@@ -21,6 +21,7 @@ import {
   updateParentCollectionLanguages,
   withAvailableLanguagesRecompute
 } from '../video/lib/updateAvailableLanguages'
+import { assertVariantWriteAllowedForContainer } from '../video/lib/videoLabelRules/videoLabelRules'
 import { VideoSubtitle } from '../video/videoSubtitle'
 import { applyVariantPublication } from '../videoVariantReconciliation/applyVariantPublication'
 import { syncParentLanguage } from '../videoVariantReconciliation/reconcileParentVariants'
@@ -573,6 +574,13 @@ builder.mutationFields((t) => ({
       input: t.arg({ type: VideoVariantCreateInput, required: true })
     },
     resolve: async (query, _parent, { input }) => {
+      await assertVariantWriteAllowedForContainer({
+        videoId: input.videoId,
+        hls: input.hls,
+        dash: input.dash,
+        muxVideoId: input.muxVideoId
+      })
+
       const publicationIntent = input.published ?? true
       const hadAnyVariantsForLanguage =
         (await prisma.videoVariant.findFirst({
@@ -682,6 +690,8 @@ builder.mutationFields((t) => ({
           languageId: true,
           edition: true,
           hls: true,
+          dash: true,
+          muxVideoId: true,
           share: true,
           muxVideo: { select: { readyToStream: true } }
         }
@@ -690,6 +700,13 @@ builder.mutationFields((t) => ({
       if (!currentVariant) {
         throw new Error(`VideoVariant with id ${input.id} not found`)
       }
+
+      await assertVariantWriteAllowedForContainer({
+        videoId: input.videoId ?? currentVariant.videoId,
+        hls: input.hls ?? currentVariant.hls,
+        dash: input.dash ?? currentVariant.dash,
+        muxVideoId: input.muxVideoId ?? currentVariant.muxVideoId
+      })
 
       const nextLanguageId = input.languageId ?? currentVariant.languageId
       const languageChanged = nextLanguageId !== currentVariant.languageId
