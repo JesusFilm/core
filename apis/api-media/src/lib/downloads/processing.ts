@@ -14,6 +14,21 @@ const DISTRO_DOWNLOAD_QUALITIES: VideoVariantDownloadQuality[] = [
   VideoVariantDownloadQuality.distroHigh
 ]
 
+// The origin server predating the Mux migration. This function also runs on
+// every live ingest pass (processVideoDownloads), not just the backfill, so
+// it must not treat every non-Mux URL as replaceable -- a publisher can set
+// an arbitrary download URL via videoVariantDownloadUpdate, and that should
+// survive reprocessing. Only this known legacy host is stale-by-definition.
+const LEGACY_DOWNLOAD_URL_HOST = 'api-media-core.jesusfilm.org'
+
+function isLegacyDownloadUrl(url: string): boolean {
+  try {
+    return new URL(url).hostname === LEGACY_DOWNLOAD_URL_HOST
+  } catch {
+    return false
+  }
+}
+
 function hasMissingDownloadMetadata(download: {
   size?: number | null
   bitrate?: number | null
@@ -366,7 +381,7 @@ export async function createDownloadsFromMuxAsset({
   const currentAssetUrlPrefix = `${MUX_STREAM_BASE_URL}${muxVideoAsset.playback_ids?.[0]?.id}/`
 
   // Create downloads individually to handle duplicates gracefully
-  let createdCount = 0
+  let changedCount = 0
   for (const download of data) {
     try {
       const existingDownload = await prisma.videoVariantDownload.findUnique({
@@ -382,21 +397,26 @@ export async function createDownloadsFromMuxAsset({
         await prisma.videoVariantDownload.create({
           data: download
         })
-        createdCount++
+        changedCount++
         continue
       }
 
-      const isMuxDownload = existingDownload.url.startsWith(MUX_STREAM_BASE_URL)
+      const isExistingMuxDownload =
+        existingDownload.url.startsWith(MUX_STREAM_BASE_URL)
 
-      // A stored URL that differs from the one the current asset would
-      // produce is stale, whether because it is on a previous playback ID
-      // (re-upload) or because the selected rendition for this quality has
-      // changed (e.g. a fallback resolution was replaced once its target
-      // resolution's metadata became valid).
+      // Replace a known-legacy row in this quality slot (stale data blocking
+      // the Mux-hosted download from landing; not a deliberate alternative
+      // like distro* rows or a publisher-set non-Mux URL), or a Mux row that
+      // is stale: missing metadata, or a stored URL that differs from the one
+      // the current asset would produce, whether because it is on a previous
+      // playback ID (re-upload) or because the selected rendition changed
+      // (e.g. a fallback resolution replaced once its target resolution's
+      // metadata became valid).
       if (
-        isMuxDownload &&
-        (hasMissingDownloadMetadata(existingDownload) ||
-          existingDownload.url !== download.url)
+        isLegacyDownloadUrl(existingDownload.url) ||
+        (isExistingMuxDownload &&
+          (hasMissingDownloadMetadata(existingDownload) ||
+            existingDownload.url !== download.url))
       ) {
         await prisma.videoVariantDownload.update({
           where: { id: existingDownload.id },
@@ -406,22 +426,28 @@ export async function createDownloadsFromMuxAsset({
             height: download.height,
             width: download.width,
             bitrate: download.bitrate,
-            url: download.url
+            url: download.url,
+            // A legacy row can carry an assetId pointing at a CloudflareR2
+            // record from the pre-Mux migration (download-migrate-r2.ts).
+            // That asset is no longer associated with this download once
+            // the url is replaced with Mux data, so clear the FK rather
+            // than leave it dangling/misleading on the publisher-facing
+            // `asset` field.
+            assetId: null
           }
         })
-        createdCount++
+        changedCount++
         continue
       }
 
       logger?.info(
         {
           videoVariantId: variantId,
-          quality: download.quality,
-          isMuxDownload: existingDownload.url.startsWith(MUX_STREAM_BASE_URL)
+          quality: download.quality
         },
-        'Existing download does not need Mux metadata refresh'
+        'Existing Mux download is already complete, no refresh needed'
       )
-    } catch (error: any) {
+    } catch (error) {
       logger?.error(
         {
           error,
@@ -476,7 +502,7 @@ export async function createDownloadsFromMuxAsset({
           { videoVariantId: variantId, count },
           'Removed downloads left from a previous Mux asset'
         )
-        createdCount += count
+        changedCount += count
       }
     } catch (error) {
       logger?.error(
@@ -486,5 +512,5 @@ export async function createDownloadsFromMuxAsset({
     }
   }
 
-  return createdCount
+  return changedCount
 }
