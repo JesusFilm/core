@@ -9,11 +9,9 @@ import {
 
 const MUX_STREAM_BASE_URL = 'https://stream.mux.com/'
 
-// The origin server predating the Mux migration. This function also runs on
-// every live ingest pass (processVideoDownloads), not just the backfill, so
-// it must not treat every non-Mux URL as replaceable -- a publisher can set
-// an arbitrary download URL via videoVariantDownloadUpdate, and that should
-// survive reprocessing. Only this known legacy host is stale-by-definition.
+// Origin server predating the Mux migration. Only this host is stale by
+// definition: createDownloadsFromMuxAsset also runs on every live ingest, so
+// other non-Mux URLs (e.g. publisher-set) must survive reprocessing.
 const LEGACY_DOWNLOAD_URL_HOST = 'api-media-core.jesusfilm.org'
 
 function isLegacyDownloadUrl(url: string): boolean {
@@ -357,6 +355,20 @@ export function previewMuxDownloadsFromAsset(
   return buildMuxDownloadRows(options) ?? []
 }
 
+function shouldReplaceDownload(existing: {
+  url: string
+  size?: number | null
+  bitrate?: number | null
+  height?: number | null
+  width?: number | null
+}): boolean {
+  if (isLegacyDownloadUrl(existing.url)) return true
+  return (
+    existing.url.startsWith(MUX_STREAM_BASE_URL) &&
+    hasMissingDownloadMetadata(existing)
+  )
+}
+
 export async function createDownloadsFromMuxAsset({
   variantId,
   muxVideoAsset,
@@ -393,18 +405,7 @@ export async function createDownloadsFromMuxAsset({
         continue
       }
 
-      const isExistingMuxDownload =
-        existingDownload.url.startsWith(MUX_STREAM_BASE_URL)
-
-      // Replace a broken Mux row, or a known-legacy row in this quality
-      // slot: the legacy origin URL is stale data blocking the Mux-hosted
-      // download from landing, not a deliberate alternative the way distro*
-      // rows are (a separate quality enum this function never touches) or
-      // any other non-Mux URL a publisher may have set deliberately.
-      if (
-        isLegacyDownloadUrl(existingDownload.url) ||
-        (isExistingMuxDownload && hasMissingDownloadMetadata(existingDownload))
-      ) {
+      if (shouldReplaceDownload(existingDownload)) {
         await prisma.videoVariantDownload.update({
           where: { id: existingDownload.id },
           data: {
@@ -414,12 +415,8 @@ export async function createDownloadsFromMuxAsset({
             width: download.width,
             bitrate: download.bitrate,
             url: download.url,
-            // A legacy row can carry an assetId pointing at a CloudflareR2
-            // record from the pre-Mux migration (download-migrate-r2.ts).
-            // That asset is no longer associated with this download once
-            // the url is replaced with Mux data, so clear the FK rather
-            // than leave it dangling/misleading on the publisher-facing
-            // `asset` field.
+            // A legacy row may point at a pre-Mux R2 asset that no longer
+            // backs this download.
             assetId: null
           }
         })
