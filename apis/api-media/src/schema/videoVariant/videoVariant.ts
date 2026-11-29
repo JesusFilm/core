@@ -357,10 +357,11 @@ async function checkAndRemoveEmptyParentVariant(
 
   // Recompute rather than write back a filtered copy of the array read above:
   // that snapshot is stale by the time it is written, so a concurrent
-  // addLanguageToVideo would be silently overwritten. The recompute reads the
-  // current state and keeps the language when the parent has a published
-  // Variant of its own in it (a dubbed film is playable without any
-  // segment), and it also resets the parent's cache and Algolia record.
+  // addLanguageToVideo would be silently overwritten. The recompute locks the
+  // parent's row before it reads, so it cannot lose a concurrent append (see
+  // updateVideoAvailableLanguages). It keeps the language when the parent has
+  // a published Variant of its own in it (a dubbed film is playable without
+  // any segment), and it also resets the parent's cache and Algolia record.
   //
   // The placeholder delete and the recompute+write run in one transaction so
   // a crash between them can never leave the placeholder gone while

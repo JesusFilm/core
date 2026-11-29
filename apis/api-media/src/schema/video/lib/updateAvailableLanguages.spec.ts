@@ -1,6 +1,6 @@
 import { vi } from 'vitest'
 
-import { Prisma, Video } from '@core/prisma/media/client'
+import { Prisma, Video, prisma } from '@core/prisma/media/client'
 
 import { prismaMock } from '../../../../test/prismaMock'
 import { videoCacheReset } from '../../../lib/videoCacheReset'
@@ -59,6 +59,26 @@ function mockContainerParentQuery(parents: ContainerParentPayload[]): void {
   prismaMock.video.findMany.mockResolvedValueOnce(parents as unknown as Video[])
 }
 
+// Asserts the first raw query was the Video row lock and that it ran before
+// the first video read; returns the values bound into it.
+function expectVideoRowLockedBeforeRead(): unknown[] {
+  const [sqlParts, ...values] = prismaMock.$queryRaw.mock.calls[0] as [
+    readonly string[],
+    ...unknown[]
+  ]
+  expect(sqlParts.join('?')).toBe(
+    'SELECT id FROM "Video" WHERE id = ? FOR NO KEY UPDATE'
+  )
+  expect(prismaMock.$queryRaw.mock.invocationCallOrder[0]).toBeLessThan(
+    prismaMock.video.findUnique.mock.invocationCallOrder[0]
+  )
+  return values
+}
+
+type CallerTransactionOption = NonNullable<
+  Parameters<typeof updateVideoAvailableLanguages>[1]
+>['client']
+
 const containerParents: ContainerParentPayload[] = [
   { id: 'parent-1' },
   { id: 'parent-2' }
@@ -74,7 +94,85 @@ describe('updateVideoAvailableLanguages', () => {
     })
     // updateVideoAvailableLanguages ignores the update() result
     prismaMock.video.update.mockResolvedValue({} as unknown as Video)
+    prismaMock.$queryRaw.mockResolvedValue([{ id: 'video-id' }])
+    prismaMock.$transaction.mockImplementation(
+      async (callback: (tx: typeof prismaMock) => Promise<unknown>) =>
+        await callback(prismaMock)
+    )
     mockedVideoCacheReset.mockResolvedValue(undefined)
+  })
+
+  // These pin the shape of the fix -- lock, then read, then write, all in one
+  // transaction -- not the race itself: a mocked client has no concurrency.
+  // updateAvailableLanguages.race.spec.ts runs the interleaving against a
+  // real Postgres.
+  it('locks the Video row, then reads, then writes, inside one transaction', async () => {
+    mockCalculateAvailableLanguagesQuery({
+      label: 'featureFilm',
+      variants: [{ languageId: '21028' }, { languageId: '529' }],
+      children: [{ availableLanguages: ['19372', '529'] }]
+    })
+
+    const result = await updateVideoAvailableLanguages('video-id')
+
+    expect(prismaMock.$transaction).toHaveBeenCalledTimes(1)
+    expect(expectVideoRowLockedBeforeRead()).toEqual(['video-id'])
+    expect(
+      prismaMock.video.findUnique.mock.invocationCallOrder[0]
+    ).toBeLessThan(prismaMock.video.update.mock.invocationCallOrder[0])
+
+    expect(prismaMock.video.update).toHaveBeenCalledWith({
+      where: { id: 'video-id' },
+      data: { availableLanguages: { set: ['529', '19372', '21028'] } }
+    })
+    expect(result).toEqual(['529', '19372', '21028'])
+  })
+
+  it('syncs Algolia and resets the cache only after the transaction commits', async () => {
+    let inTransaction = false
+    prismaMock.$transaction.mockImplementation(
+      async (callback: (tx: typeof prismaMock) => Promise<unknown>) => {
+        inTransaction = true
+        try {
+          return await callback(prismaMock)
+        } finally {
+          inTransaction = false
+        }
+      }
+    )
+    const sideEffectsInTransaction: boolean[] = []
+    mockedEnqueueVideoAlgoliaSync.mockImplementation(async () => {
+      sideEffectsInTransaction.push(inTransaction)
+    })
+    mockedVideoCacheReset.mockImplementation(async () => {
+      sideEffectsInTransaction.push(inTransaction)
+    })
+
+    await updateVideoAvailableLanguages('video-id')
+
+    expect(sideEffectsInTransaction).toEqual([false, false])
+  })
+
+  it("runs on the caller's transaction instead of opening one when given a client", async () => {
+    // The deep mock stands in for the transaction client the caller holds.
+    const callerTransaction = prismaMock as unknown as Prisma.TransactionClient
+
+    await updateVideoAvailableLanguages('video-id', {
+      client: callerTransaction,
+      skipAlgolia: true,
+      skipCache: true
+    })
+
+    expect(prismaMock.$transaction).not.toHaveBeenCalled()
+    expectVideoRowLockedBeforeRead()
+    expect(prismaMock.video.update).toHaveBeenCalledTimes(1)
+  })
+
+  // Checked by type-check (tsc), not at runtime: the global client would run
+  // the lock in autocommit, releasing it as soon as it is taken.
+  it('accepts a transaction client but not the global client', () => {
+    expectTypeOf<Prisma.TransactionClient>().toExtend<CallerTransactionOption>()
+    expectTypeOf(prisma).not.toExtend<CallerTransactionOption>()
   })
 
   it('enqueues a video-only Algolia sync by default', async () => {
@@ -152,8 +250,23 @@ describe('removeLanguageFromVideoIfUnused', () => {
         await callback(prismaMock)
     )
     prismaMock.video.update.mockResolvedValue({} as Video)
+    prismaMock.$queryRaw.mockResolvedValue([{ id: 'video-id' }])
   })
 
+  it('locks the Video row before reading the array it filters', async () => {
+    prismaMock.video.findUnique.mockResolvedValue({
+      availableLanguages: ['529', '19372']
+    } as unknown as Video)
+    prismaMock.videoVariant.count.mockResolvedValue(0)
+
+    await removeLanguageFromVideoIfUnused('video-id', '19372')
+
+    expect(expectVideoRowLockedBeforeRead()).toEqual(['video-id'])
+  })
+
+  // Only `languageId` is checked against published Variants: 529 and 21028
+  // stay although no Variant query asks about them, which is what keeps a
+  // language syncParentLanguage set on a parent alive through this removal.
   it('removes the language when the video has no published Variant of its own in it', async () => {
     prismaMock.video.findUnique.mockResolvedValue({
       availableLanguages: ['529', '19372', '21028']

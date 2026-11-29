@@ -324,6 +324,55 @@ describe('videoPublishChildren', () => {
       )
     })
 
+    it('recomputes languages one video at a time, parent last, and carries on past a failure', async () => {
+      prismaMock.userMediaRole.findUnique.mockResolvedValue({
+        id: 'userId',
+        userId: 'userId',
+        roles: ['publisher'],
+        createdAt: new Date(),
+        updatedAt: new Date()
+      })
+      prismaMock.videoVariant.findMany
+        .mockResolvedValueOnce([
+          { id: 'pv1', videoId: 'parent' },
+          { id: 'cv1', videoId: 'c1' }
+        ] as any)
+        .mockResolvedValueOnce([])
+      let openTransactions = 0
+      let maxOpenTransactions = 0
+      prismaMock.$transaction.mockImplementation(async (callback: any) => {
+        openTransactions++
+        maxOpenTransactions = Math.max(maxOpenTransactions, openTransactions)
+        try {
+          return await callback(prismaMock)
+        } finally {
+          openTransactions--
+        }
+      })
+      prismaMock.video.update.mockImplementation((async (args: any) => {
+        if (args.where.id === 'c1') throw new Error('c1 recompute failed')
+        return {}
+      }) as any)
+
+      await authClient({
+        document: VIDEO_PUBLISH_CHILDREN,
+        variables: {
+          id: 'parent',
+          mode: 'childrenVideosAndVariants',
+          dryRun: false
+        }
+      })
+
+      const recomputedVideoIds = prismaMock.video.update.mock.calls
+        .map(([args]) => args)
+        .filter((args) => args.data.availableLanguages != null)
+        .map((args) => args.where.id)
+      expect(recomputedVideoIds).toContain('c1')
+      expect(recomputedVideoIds).toContain('c3')
+      expect(recomputedVideoIds.at(-1)).toBe('parent')
+      expect(maxOpenTransactions).toBe(1)
+    })
+
     it('publishes draft variants on already published children', async () => {
       prismaMock.userMediaRole.findUnique.mockResolvedValue({
         id: 'userId',

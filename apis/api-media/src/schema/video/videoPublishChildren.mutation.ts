@@ -501,24 +501,26 @@ export async function executeVideoPublishChildren(
     }
   })
 
-  const affectedVideoIds = [
-    ...new Set([id, ...videoIdsToPublish, ...variantVideoIds])
-  ]
+  // The parent goes last so its recompute reads its children's freshly
+  // recomputed availableLanguages rather than their values before this run.
+  const affectedChildVideoIds = [
+    ...new Set([...videoIdsToPublish, ...variantVideoIds])
+  ].filter((videoId) => videoId !== id)
+  const affectedVideoIds = [...affectedChildVideoIds, id]
 
-  try {
-    await Promise.all(
-      affectedVideoIds.map(async (videoId) => {
-        await updateVideoAvailableLanguages(videoId, {
-          skipAlgolia: true,
-          skipCache: true
-        })
+  // One recompute at a time: each holds a pooled connection for its own
+  // transaction while it has the Video row locked, so starting them all at
+  // once on a large publish could exhaust the pool and time out waiting for a
+  // connection. A failure is logged per video and does not skip the rest.
+  for (const videoId of affectedVideoIds) {
+    try {
+      await updateVideoAvailableLanguages(videoId, {
+        skipAlgolia: true,
+        skipCache: true
       })
-    )
-  } catch (error) {
-    logger.error(
-      { error, videoIds: affectedVideoIds },
-      'Language sync failed during publish'
-    )
+    } catch (error) {
+      logger.error({ error, videoId }, 'Language sync failed during publish')
+    }
   }
 
   if (mode !== 'variantsOnly') {
