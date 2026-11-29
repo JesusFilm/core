@@ -1,8 +1,12 @@
 import compact from 'lodash/compact'
 
 import { Platform, prisma } from '@core/prisma/media/client'
-import type { VideoVariant as PrismaVideoVariant } from '@core/prisma/media/client'
+import type {
+  VideoVariant as PrismaVideoVariant,
+  VideoLabel
+} from '@core/prisma/media/client'
 
+import { createConcurrencyLimiter } from '../../lib/concurrencyLimiter'
 import { ensureLanguageHasVideosTrue } from '../../lib/languages/ensureLanguageHasVideos'
 import { notifyMediaSlackOfOperationFailure } from '../../lib/slack'
 import {
@@ -150,6 +154,226 @@ export async function createEmptyParentVariant(
   return newVariant
 }
 
+type ParentVideoForCascade = {
+  id: string
+  label: VideoLabel
+  availableLanguages: string[]
+}
+
+// Runs one unit of parent work; the batched path passes a concurrency limiter.
+type RunParentTask = <T>(task: () => Promise<T>) => Promise<T>
+
+const runParentTaskImmediately: RunParentTask = async (task) => await task()
+
+// A child Video's published Variant cascades its language to the child's
+// parents only when the child itself is published and is not a feature film.
+// Shared by handleParentVariantCreation and its batched form so the two
+// cannot drift.
+function canCascadeLanguageToParents(video: {
+  label: VideoLabel
+  published: boolean
+}): boolean {
+  return video.published && video.label !== 'featureFilm'
+}
+
+// Cascades one language from a published child Variant to the child's parent
+// Videos: syncs it onto every parent that doesn't list it yet, then creates
+// the empty placeholder Variant on each container parent. Each database step
+// goes through `runParentTask`, so a caller can bound how many run at once.
+async function cascadeLanguageToParents(
+  parentVideos: ParentVideoForCascade[],
+  languageId: string,
+  runParentTask: RunParentTask = runParentTaskImmediately
+): Promise<void> {
+  const containerParents = parentVideos.filter((parent) =>
+    canHavePlaceholderVariant(parent.label)
+  )
+
+  // Cascade the new language to every parent that doesn't list it yet --
+  // including featureFilm parents, which aggregate their segments' languages
+  // but (unlike collection/series) never get a placeholder Variant -- so
+  // availableLanguages stays correct even when no parent is eligible for one.
+  // A parent that already lists the language is skipped: syncParentLanguage
+  // is an UPDATE, a recompute of every container above it (queuing Algolia)
+  // and a cache revalidation, none of which change anything for it.
+  const parentsMissingLanguage = parentVideos.filter(
+    (parent) => !parent.availableLanguages.includes(languageId)
+  )
+  await Promise.allSettled(
+    parentsMissingLanguage.map(async (parent) => {
+      try {
+        await runParentTask(
+          async () => await syncParentLanguage(parent.id, languageId)
+        )
+      } catch (error) {
+        logger.error(
+          { error, parentId: parent.id },
+          'Failed to cascade language to parent'
+        )
+      }
+    })
+  )
+
+  if (containerParents.length === 0) {
+    return
+  }
+
+  // Get language slug once for all parent variants
+  const existingVariantWithLanguage = await runParentTask(
+    async () =>
+      await prisma.videoVariant.findFirst({
+        where: { languageId: languageId },
+        select: { slug: true }
+      })
+  )
+
+  // Safely extract language slug from existing variant with validation
+  let languageSlug: string
+  if (existingVariantWithLanguage?.slug) {
+    const extractedSlug = extractLanguageSlugFromVariantSlug(
+      existingVariantWithLanguage.slug
+    )
+    if (!extractedSlug) {
+      throw new Error(
+        `Invalid slug format in existing variant: ${existingVariantWithLanguage.slug}. Cannot extract language slug.`
+      )
+    }
+    languageSlug = extractedSlug
+  } else {
+    throw new Error(
+      `Cannot determine language slug for languageId: ${languageId}. No existing variant found.`
+    )
+  }
+
+  // Create empty variants for all parent videos in parallel
+  const promises = containerParents.map((parent) =>
+    runParentTask(
+      async () =>
+        await createEmptyParentVariant(parent.id, languageId, languageSlug)
+    ).catch((error) => {
+      console.error(
+        `Failed to create empty variant for parent ${parent.id}:`,
+        error
+      )
+    })
+  )
+
+  await Promise.allSettled(promises)
+}
+
+export type ParentVariantCreationFailure = {
+  // The first child Video found carrying the language -- not a parent.
+  childVideoId: string
+  languageId: string
+  error: unknown
+}
+
+// Cap on parent database steps in flight at once: each language sync (an
+// UPDATE, a recompute of the containers above the parent and a cache
+// revalidation), slug lookup or placeholder write. A bulk publish can carry
+// hundreds of languages across several parents, so it must not take the whole
+// Prisma connection pool.
+const PARENT_VARIANT_CREATION_CONCURRENCY = 5
+
+type LanguageCascade = {
+  childVideoId: string
+  parentsById: Map<string, ParentVideoForCascade>
+}
+
+// Batched handleParentVariantCreation for every published Variant of the
+// given child Videos, applying the same per-child guards.
+//
+// Calling handleParentVariantCreation once per child Variant repeats the
+// parent work for every child sharing a parent and language: each call reads
+// the parents' availableLanguages before any other call writes, so in a bulk
+// publish into a new language every call sees it missing and each one runs
+// the sync. Here each (parent, language) pair is cascaded exactly once, with
+// at most PARENT_VARIANT_CREATION_CONCURRENCY parent steps running at a time.
+//
+// A failing language does not stop the others: it is returned, attributed to
+// the first child Video that carried it, for the caller to log. Only a failure
+// of the initial bulk reads rejects.
+export async function handleParentVariantCreationForChildren(
+  childVideoIds: string[]
+): Promise<ParentVariantCreationFailure[]> {
+  if (childVideoIds.length === 0) return []
+
+  const [childVideos, parentVideos, childVariants] = await Promise.all([
+    prisma.video.findMany({
+      where: { id: { in: childVideoIds } },
+      select: { id: true, label: true, published: true }
+    }),
+    prisma.video.findMany({
+      where: { childIds: { hasSome: childVideoIds } },
+      select: {
+        id: true,
+        label: true,
+        availableLanguages: true,
+        childIds: true
+      }
+    }),
+    // The published filter is handleParentVariantCreation's
+    // published-Variant guard.
+    prisma.videoVariant.findMany({
+      where: { videoId: { in: childVideoIds }, published: true },
+      select: { videoId: true, languageId: true }
+    })
+  ])
+
+  const eligibleChildIds = new Set(
+    childVideos.filter(canCascadeLanguageToParents).map((video) => video.id)
+  )
+
+  const parentsByChildId = new Map<string, ParentVideoForCascade[]>()
+  for (const parent of parentVideos) {
+    for (const childId of parent.childIds) {
+      if (!eligibleChildIds.has(childId)) continue
+      const parents = parentsByChildId.get(childId) ?? []
+      parents.push(parent)
+      parentsByChildId.set(childId, parents)
+    }
+  }
+
+  const cascadesByLanguageId = new Map<string, LanguageCascade>()
+  for (const { videoId, languageId } of childVariants) {
+    const parents = parentsByChildId.get(videoId)
+    if (parents == null) continue
+
+    const cascade = cascadesByLanguageId.get(languageId) ?? {
+      childVideoId: videoId,
+      parentsById: new Map<string, ParentVideoForCascade>()
+    }
+    for (const parent of parents) cascade.parentsById.set(parent.id, parent)
+    cascadesByLanguageId.set(languageId, cascade)
+  }
+
+  // The limiter wraps each parent step, not each language: a language's
+  // steps are awaited outside it, so no slot is ever held while waiting on
+  // another slot.
+  const runParentTask = createConcurrencyLimiter(
+    PARENT_VARIANT_CREATION_CONCURRENCY
+  )
+  const failures: ParentVariantCreationFailure[] = []
+  await Promise.all(
+    Array.from(
+      cascadesByLanguageId,
+      async ([languageId, { childVideoId, parentsById }]) => {
+        try {
+          await cascadeLanguageToParents(
+            Array.from(parentsById.values()),
+            languageId,
+            runParentTask
+          )
+        } catch (error) {
+          failures.push({ childVideoId, languageId, error })
+        }
+      }
+    )
+  )
+
+  return failures
+}
+
 // Helper function to handle parent variant creation for child videos
 export async function handleParentVariantCreation(
   videoId: string,
@@ -177,9 +401,6 @@ export async function handleParentVariantCreation(
       select: { published: true }
     })
   ])
-  const containerParents = parentVideos.filter((parent) =>
-    canHavePlaceholderVariant(parent.label)
-  )
 
   // Only create parent variants if:
   // 1. Video exists and is not a feature film
@@ -188,78 +409,14 @@ export async function handleParentVariantCreation(
   // 4. Video has parent videos
   if (
     !video ||
-    video.label === 'featureFilm' ||
-    !video.published ||
+    !canCascadeLanguageToParents(video) ||
     !childVariant?.published ||
     parentVideos.length === 0
   ) {
     return
   }
 
-  // Cascade the new language to every parent that doesn't list it yet --
-  // including featureFilm parents, which aggregate their segments' languages
-  // but (unlike collection/series) never get a placeholder Variant -- so
-  // availableLanguages stays correct even when no parent is eligible for one.
-  // A parent that already lists the language is skipped: syncParentLanguage
-  // is an UPDATE, a recompute of every container above it (queuing Algolia)
-  // and a cache revalidation, none of which change anything for it.
-  const parentsMissingLanguage = parentVideos.filter(
-    (parent) => !parent.availableLanguages.includes(languageId)
-  )
-  await Promise.allSettled(
-    parentsMissingLanguage.map(async (parent) => {
-      try {
-        await syncParentLanguage(parent.id, languageId)
-      } catch (error) {
-        logger.error(
-          { error, parentId: parent.id },
-          'Failed to cascade language to parent'
-        )
-      }
-    })
-  )
-
-  if (containerParents.length === 0) {
-    return
-  }
-
-  // Get language slug once for all parent variants
-  const existingVariantWithLanguage = await prisma.videoVariant.findFirst({
-    where: { languageId: languageId },
-    select: { slug: true }
-  })
-
-  // Safely extract language slug from existing variant with validation
-  let languageSlug: string
-  if (existingVariantWithLanguage?.slug) {
-    const extractedSlug = extractLanguageSlugFromVariantSlug(
-      existingVariantWithLanguage.slug
-    )
-    if (!extractedSlug) {
-      throw new Error(
-        `Invalid slug format in existing variant: ${existingVariantWithLanguage.slug}. Cannot extract language slug.`
-      )
-    }
-    languageSlug = extractedSlug
-  } else {
-    throw new Error(
-      `Cannot determine language slug for languageId: ${languageId}. No existing variant found.`
-    )
-  }
-
-  // Create empty variants for all parent videos in parallel
-  const promises = containerParents.map((parent) =>
-    createEmptyParentVariant(parent.id, languageId, languageSlug).catch(
-      (error) => {
-        console.error(
-          `Failed to create empty variant for parent ${parent.id}:`,
-          error
-        )
-      }
-    )
-  )
-
-  await Promise.allSettled(promises)
+  await cascadeLanguageToParents(parentVideos, languageId)
 }
 
 // Helper function to handle parent variant cleanup for child videos

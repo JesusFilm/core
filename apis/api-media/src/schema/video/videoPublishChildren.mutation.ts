@@ -9,8 +9,9 @@ import { builder } from '../builder'
 import { logger } from '../logger'
 import { canHavePlaceholderVariant } from '../videoVariant/canHavePlaceholderVariant'
 import {
+  type ParentVariantCreationFailure,
   createEmptyParentVariant,
-  handleParentVariantCreation
+  handleParentVariantCreationForChildren
 } from '../videoVariant/videoVariant'
 
 import { updateVideoAvailableLanguages } from './lib/updateAvailableLanguages'
@@ -234,25 +235,28 @@ async function ensureParentEmptyVariantsForPublishedChildren(
     return
   }
 
-  const publishedChildVariants = await prisma.videoVariant.findMany({
-    where: {
-      videoId: { in: publishedChildIds },
-      published: true
-    },
-    select: { videoId: true, languageId: true }
-  })
-
-  await Promise.all(
-    publishedChildVariants.map(
-      ({ videoId, languageId }: { videoId: string; languageId: string }) =>
-        handleParentVariantCreation(videoId, languageId).catch((error) => {
-          logger.error(
-            { error, videoId, languageId },
-            'Parent variant creation failed'
-          )
-        })
+  // Batched rather than one handleParentVariantCreation per child Variant:
+  // every child published into the same parent and language would otherwise
+  // repeat that parent's language sync, recompute and cache revalidation.
+  let failures: ParentVariantCreationFailure[]
+  try {
+    failures = await handleParentVariantCreationForChildren(publishedChildIds)
+  } catch (error) {
+    // The bulk reads of the children, their parents and Variants failed, so
+    // no language was attempted. Logged apart from a single language failing.
+    logger.error(
+      { error, videoIds: publishedChildIds },
+      'Parent variant lookup failed'
     )
-  )
+    return
+  }
+
+  for (const { error, childVideoId, languageId } of failures) {
+    logger.error(
+      { error, videoId: childVideoId, languageId },
+      'Parent variant creation failed'
+    )
+  }
 }
 
 // Compares a parent Video against its direct published children and returns

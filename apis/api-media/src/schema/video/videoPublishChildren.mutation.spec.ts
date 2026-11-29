@@ -4,7 +4,12 @@ import { vi } from 'vitest'
 import { getClient } from '../../../test/client'
 import { prismaMock } from '../../../test/prismaMock'
 import { enqueueVideoAlgoliaSync } from '../../workers/videoAlgoliaSync'
-import { handleParentVariantCreation } from '../videoVariant/videoVariant'
+import { logger } from '../logger'
+import {
+  handleParentVariantCreation,
+  handleParentVariantCreationForChildren
+} from '../videoVariant/videoVariant'
+import { syncParentLanguage } from '../videoVariantReconciliation/reconcileParentVariants'
 
 vi.mock('../../workers/videoAlgoliaSync', () => ({
   enqueueVideoAlgoliaSync: vi.fn()
@@ -12,11 +17,26 @@ vi.mock('../../workers/videoAlgoliaSync', () => ({
 
 vi.mock('../videoVariant/videoVariant', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../videoVariant/videoVariant')>()),
-  handleParentVariantCreation: vi.fn()
+  handleParentVariantCreation: vi.fn(),
+  handleParentVariantCreationForChildren: vi.fn()
 }))
+
+vi.mock(
+  '../videoVariantReconciliation/reconcileParentVariants',
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import('../videoVariantReconciliation/reconcileParentVariants')
+    >()),
+    syncParentLanguage: vi.fn()
+  })
+)
 
 const mockedEnqueueVideoAlgoliaSync = vi.mocked(enqueueVideoAlgoliaSync)
 const mockedHandleParentVariantCreation = vi.mocked(handleParentVariantCreation)
+const mockedHandleParentVariantCreationForChildren = vi.mocked(
+  handleParentVariantCreationForChildren
+)
+const mockedSyncParentLanguage = vi.mocked(syncParentLanguage)
 
 const authClient = getClient({
   headers: {
@@ -124,6 +144,10 @@ describe('videoPublishChildren', () => {
     )
     mockedEnqueueVideoAlgoliaSync.mockReset().mockResolvedValue(undefined)
     mockedHandleParentVariantCreation.mockReset().mockResolvedValue(undefined)
+    mockedHandleParentVariantCreationForChildren
+      .mockReset()
+      .mockResolvedValue([])
+    mockedSyncParentLanguage.mockReset().mockResolvedValue(undefined)
   })
 
   describe('childrenVideosOnly mode', () => {
@@ -256,6 +280,180 @@ describe('videoPublishChildren', () => {
         data: { published: true, publishedAt: expect.any(Date) }
       })
       expect(prismaMock.video.update).not.toHaveBeenCalled()
+    })
+  })
+
+  describe('parent language cascade', () => {
+    const childIds = ['c1', 'c2', 'c3']
+
+    // Backs the real handleParentVariantCreationForChildren,
+    // handleParentVariantCreation and createEmptyParentVariant: an unpublished collection parent whose three
+    // children all end up published with a Variant in the same language the
+    // parent does not list yet.
+    function mockBulkPublishIntoNewLanguage(): void {
+      prismaMock.userMediaRole.findUnique.mockResolvedValue({
+        id: 'userId',
+        userId: 'userId',
+        roles: ['publisher'],
+        createdAt: new Date(),
+        updatedAt: new Date()
+      })
+      ;(prismaMock.video.findUnique as any).mockImplementation(
+        async (args: any) => {
+          if (args?.where?.id === 'parent') {
+            return {
+              id: 'parent',
+              slug: 'parent-slug',
+              label: 'collection',
+              published: false,
+              publishedAt: null,
+              children: [
+                { id: 'c1', published: false },
+                { id: 'c2', published: true },
+                { id: 'c3', published: false }
+              ]
+            }
+          }
+          return { label: 'shortFilm', published: true }
+        }
+      )
+      ;(prismaMock.video.findMany as any).mockImplementation(
+        async (args: any) => {
+          if (args?.where?.childIds != null) {
+            return [
+              {
+                id: 'parent',
+                label: 'collection',
+                availableLanguages: [],
+                childIds
+              }
+            ]
+          }
+          const ids: string[] = args?.where?.id?.in ?? []
+          return ids.map((id) => ({
+            id,
+            label: id === 'parent' ? 'collection' : 'shortFilm',
+            published: true,
+            title: [{ value: `${id} title` }],
+            snippet: [{ value: `${id} snippet` }],
+            description: [{ value: `${id} description` }],
+            imageAlt: [{ value: `${id} image alt` }],
+            images: [{ id: `${id}-banner` }],
+            variants: [{ id: `${id}-variant` }]
+          }))
+        }
+      )
+      prismaMock.videoVariant.findMany.mockResolvedValue(
+        childIds.map((videoId) => ({ videoId, languageId: '529' })) as any
+      )
+      ;(prismaMock.videoVariant.findFirst as any).mockImplementation(
+        async (args: any) => {
+          if (args?.where?.videoId === 'parent') return null
+          if (args?.where?.videoId != null) return { published: true }
+          return { slug: 'c1-slug/english' }
+        }
+      )
+      prismaMock.videoVariant.create.mockResolvedValue({
+        id: '529_parent'
+      } as any)
+    }
+
+    it('syncs a parent language once when many children publish into it', async () => {
+      mockBulkPublishIntoNewLanguage()
+      const actual = await vi.importActual<
+        typeof import('../videoVariant/videoVariant')
+      >('../videoVariant/videoVariant')
+      // The mutation no longer calls handleParentVariantCreation. It is wired
+      // to the real implementation anyway so this test still fails (3 syncs,
+      // not 1) if the mutation regresses to one call per child Variant.
+      mockedHandleParentVariantCreation.mockImplementation(
+        actual.handleParentVariantCreation
+      )
+      mockedHandleParentVariantCreationForChildren.mockImplementation(
+        actual.handleParentVariantCreationForChildren
+      )
+
+      const res = await authClient({
+        document: VIDEO_PUBLISH_CHILDREN,
+        variables: { id: 'parent', mode: 'childrenVideosOnly', dryRun: false }
+      })
+
+      expect((res as any).data.videoPublishChildren.publishedVideoIds).toEqual([
+        'parent',
+        'c1',
+        'c3'
+      ])
+      // One language sync (UPDATE, ancestor recompute, cache revalidation)
+      // and one placeholder Variant for the (parent, language) pair -- not
+      // one per published child.
+      expect(mockedSyncParentLanguage).toHaveBeenCalledTimes(1)
+      expect(mockedSyncParentLanguage).toHaveBeenCalledWith('parent', '529')
+      expect(prismaMock.videoVariant.create).toHaveBeenCalledTimes(1)
+      expect(prismaMock.videoVariant.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({
+          id: '529_parent',
+          videoId: 'parent',
+          slug: 'parent-slug/english'
+        })
+      })
+    })
+
+    it('logs each failed language in the existing shape and still finishes the publish', async () => {
+      mockBulkPublishIntoNewLanguage()
+      const error = new Error('no slug')
+      mockedHandleParentVariantCreationForChildren.mockResolvedValue([
+        { childVideoId: 'c1', languageId: '529', error }
+      ])
+      const loggerErrorSpy = vi.spyOn(logger, 'error')
+
+      const res = await authClient({
+        document: VIDEO_PUBLISH_CHILDREN,
+        variables: { id: 'parent', mode: 'childrenVideosOnly', dryRun: false }
+      })
+
+      expect(mockedHandleParentVariantCreationForChildren).toHaveBeenCalledWith(
+        ['c1', 'c2', 'c3']
+      )
+      expect(loggerErrorSpy).toHaveBeenCalledWith(
+        { error, videoId: 'c1', languageId: '529' },
+        'Parent variant creation failed'
+      )
+      expect((res as any).data.videoPublishChildren.publishedVideoIds).toEqual([
+        'parent',
+        'c1',
+        'c3'
+      ])
+      expect(mockedEnqueueVideoAlgoliaSync).toHaveBeenCalled()
+      loggerErrorSpy.mockRestore()
+    })
+
+    it('logs a failed bulk lookup and still finishes the publish', async () => {
+      mockBulkPublishIntoNewLanguage()
+      const error = new Error('connection reset')
+      mockedHandleParentVariantCreationForChildren.mockRejectedValue(error)
+      const loggerErrorSpy = vi.spyOn(logger, 'error')
+
+      const res = await authClient({
+        document: VIDEO_PUBLISH_CHILDREN,
+        variables: { id: 'parent', mode: 'childrenVideosOnly', dryRun: false }
+      })
+
+      expect(res).not.toHaveProperty('errors')
+      expect(loggerErrorSpy).toHaveBeenCalledWith(
+        { error, videoIds: ['c1', 'c2', 'c3'] },
+        'Parent variant lookup failed'
+      )
+      expect(loggerErrorSpy).not.toHaveBeenCalledWith(
+        expect.anything(),
+        'Parent variant creation failed'
+      )
+      expect((res as any).data.videoPublishChildren.publishedVideoIds).toEqual([
+        'parent',
+        'c1',
+        'c3'
+      ])
+      expect(mockedEnqueueVideoAlgoliaSync).toHaveBeenCalled()
+      loggerErrorSpy.mockRestore()
     })
   })
 
@@ -765,7 +963,9 @@ describe('videoPublishChildren', () => {
       expect(
         (res as any).data.videoPublishChildren.publishedVariantsCount
       ).toBe(0)
-      expect(mockedHandleParentVariantCreation).not.toHaveBeenCalled()
+      expect(
+        mockedHandleParentVariantCreationForChildren
+      ).not.toHaveBeenCalled()
       expect(prismaMock.$transaction).not.toHaveBeenCalled()
       expect(prismaMock.video.updateMany).not.toHaveBeenCalled()
       expect(prismaMock.videoVariant.updateMany).not.toHaveBeenCalled()
@@ -867,9 +1067,11 @@ describe('videoPublishChildren', () => {
       expect(
         (res as any).data.videoPublishChildren.recoveredParentLanguageIds
       ).toEqual(['es'])
-      // handleParentVariantCreation walks every parent of the child Video —
-      // the scoped recovery path must never use it.
-      expect(mockedHandleParentVariantCreation).not.toHaveBeenCalled()
+      // handleParentVariantCreationForChildren walks every parent of each
+      // child Video — the scoped recovery path must never use it.
+      expect(
+        mockedHandleParentVariantCreationForChildren
+      ).not.toHaveBeenCalled()
       expect(prismaMock.videoVariant.create).toHaveBeenCalledTimes(1)
       expect(prismaMock.videoVariant.create).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -995,7 +1197,9 @@ describe('videoPublishChildren', () => {
       expect(
         (res as any).data.videoPublishChildren.missingParentLanguageIds
       ).toEqual([])
-      expect(mockedHandleParentVariantCreation).not.toHaveBeenCalled()
+      expect(
+        mockedHandleParentVariantCreationForChildren
+      ).not.toHaveBeenCalled()
     })
   })
 

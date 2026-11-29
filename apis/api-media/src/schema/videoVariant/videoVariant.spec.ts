@@ -3353,6 +3353,159 @@ describe('videoVariant', () => {
         expect(prismaMock.videoVariant.create).toHaveBeenCalledTimes(2)
       })
 
+      describe('handleParentVariantCreationForChildren', () => {
+        // Children ep1/ep2/ep3 of series `shared`; ep2 is also a child of
+        // collection `other`; ep3 is a featureFilm (never cascades).
+        function arrangeChildren(
+          variants: Array<{ videoId: string; languageId: string }>
+        ) {
+          prismaMock.video.findMany.mockImplementation((async (args: any) => {
+            if (args.where.childIds != null) {
+              return [
+                {
+                  id: 'shared',
+                  label: 'series',
+                  availableLanguages: [],
+                  childIds: ['ep1', 'ep2', 'ep3', 'not-requested']
+                },
+                {
+                  id: 'other',
+                  label: 'collection',
+                  availableLanguages: ['529'],
+                  childIds: ['ep2']
+                }
+              ]
+            }
+            return [
+              { id: 'ep1', label: 'episode', published: true },
+              { id: 'ep2', label: 'episode', published: true },
+              { id: 'ep3', label: 'featureFilm', published: true }
+            ]
+          }) as any)
+          prismaMock.videoVariant.findMany.mockResolvedValue(variants as any)
+          prismaMock.video.findUnique.mockImplementation((async (
+            args: any
+          ) => ({
+            slug: args.where.id
+          })) as any)
+          prismaMock.videoVariant.findFirst.mockImplementation((async (
+            args: any
+          ) => {
+            if (args.where.videoId != null) return null
+            if (args.where.languageId === 'no-slug') return null
+            return { slug: `ep1/${args.where.languageId}-slug` }
+          }) as any)
+          prismaMock.$transaction.mockImplementation(
+            (async (callback: any) => await callback(prismaMock)) as any
+          )
+          prismaMock.videoVariant.create.mockResolvedValue({ id: 'x' } as any)
+        }
+
+        it('cascades each (parent, language) pair once across children', async () => {
+          const { handleParentVariantCreationForChildren } = await import(
+            /* webpackChunkName: "videoVariant" */ './videoVariant'
+          )
+          arrangeChildren([
+            { videoId: 'ep1', languageId: '529' },
+            { videoId: 'ep2', languageId: '529' },
+            { videoId: 'ep3', languageId: '529' },
+            { videoId: 'ep1', languageId: '496' },
+            { videoId: 'ep3', languageId: '22658' }
+          ])
+
+          const failures = await handleParentVariantCreationForChildren([
+            'ep1',
+            'ep2',
+            'ep3'
+          ])
+
+          expect(failures).toEqual([])
+          // `other` already lists 529, so only `shared` is synced for it.
+          expect(mockedAddLanguageToVideo.mock.calls).toEqual(
+            expect.arrayContaining([
+              ['shared', '529'],
+              ['shared', '496']
+            ])
+          )
+          expect(mockedAddLanguageToVideo).toHaveBeenCalledTimes(2)
+          expect(mockedVideoCacheReset).toHaveBeenCalledTimes(2)
+          // Placeholders: shared/529, other/529 (lists it, no Variant yet),
+          // shared/496. Nothing for 22658: only the featureFilm child has it.
+          expect(
+            prismaMock.videoVariant.create.mock.calls.map(
+              ([args]: any) => args.data.id
+            )
+          ).toEqual(
+            expect.arrayContaining(['529_shared', '529_other', '496_shared'])
+          )
+          expect(prismaMock.videoVariant.create).toHaveBeenCalledTimes(3)
+        })
+
+        it('returns a failing language without stopping the others', async () => {
+          const { handleParentVariantCreationForChildren } = await import(
+            /* webpackChunkName: "videoVariant" */ './videoVariant'
+          )
+          arrangeChildren([
+            { videoId: 'ep1', languageId: 'no-slug' },
+            { videoId: 'ep2', languageId: 'no-slug' },
+            { videoId: 'ep1', languageId: '529' }
+          ])
+
+          const failures = await handleParentVariantCreationForChildren([
+            'ep1',
+            'ep2'
+          ])
+
+          expect(failures).toEqual([
+            {
+              childVideoId: 'ep1',
+              languageId: 'no-slug',
+              error: expect.objectContaining({
+                message: expect.stringContaining(
+                  'Cannot determine language slug for languageId: no-slug'
+                )
+              })
+            }
+          ])
+          expect(prismaMock.videoVariant.create).toHaveBeenCalledWith({
+            data: expect.objectContaining({ id: '529_shared' })
+          })
+        })
+
+        it('runs at most 5 parent steps at once across languages', async () => {
+          const { handleParentVariantCreationForChildren } = await import(
+            /* webpackChunkName: "videoVariant" */ './videoVariant'
+          )
+          const languageIds = Array.from({ length: 12 }, (_, i) => `lang-${i}`)
+          arrangeChildren(
+            languageIds.map((languageId) => ({ videoId: 'ep1', languageId }))
+          )
+          let active = 0
+          let maxActive = 0
+          mockedAddLanguageToVideo.mockImplementation(async () => {
+            active++
+            maxActive = Math.max(maxActive, active)
+            await new Promise((resolve) => setTimeout(resolve, 2))
+            active--
+          })
+
+          const failures = await handleParentVariantCreationForChildren(['ep1'])
+
+          expect(failures).toEqual([])
+          expect(mockedAddLanguageToVideo).toHaveBeenCalledTimes(12)
+          expect(maxActive).toBe(5)
+        })
+
+        it('skips the reads entirely for no children', async () => {
+          const { handleParentVariantCreationForChildren } = await import(
+            /* webpackChunkName: "videoVariant" */ './videoVariant'
+          )
+
+          expect(await handleParentVariantCreationForChildren([])).toEqual([])
+          expect(prismaMock.video.findMany).not.toHaveBeenCalled()
+        })
+      })
+
       describe('handleParentVariantCleanup', () => {
         type CleanupParent = {
           id: string
