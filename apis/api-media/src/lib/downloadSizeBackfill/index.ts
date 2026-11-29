@@ -1,5 +1,4 @@
 export { classifyProvider, MUX_STREAM_BASE_URL } from './classifyProvider'
-export { createConcurrencyLimiter } from './concurrencyLimiter'
 export { createFetchHttpSizeClient, resolveHttpSize } from './httpSize'
 export { resolveLegacySize } from './resolveLegacySize'
 export { extractMuxResolutionFromUrl, resolveMuxSize } from './resolveMuxSize'
