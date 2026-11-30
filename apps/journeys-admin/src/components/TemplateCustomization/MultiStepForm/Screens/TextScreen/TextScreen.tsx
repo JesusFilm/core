@@ -27,8 +27,9 @@ export const JOURNEY_CUSTOMIZATION_FIELD_UPDATE = gql`
 // Commits a chip's text to state. A cleared (empty or whitespace-only) chip is
 // reverted in state by onValueChange, but when that reverted value equals what
 // React last rendered, React skips the DOM update and the chip stays blank. So
-// repaint the fallback into the chip here. Safe to run more than once per edit:
-// Tab/Enter blur the chip (which commits via onBlur) and then commit again.
+// repaint the fallback into the chip here. Run it once per edit, from onBlur
+// only: after the repaint the chip reads as the fallback, so a second commit
+// would save that fallback as a new value.
 function commitEditableValue(
   element: HTMLElement,
   key: string,
@@ -109,14 +110,9 @@ const renderEditableText = (
         }}
         onKeyDown={(e) => {
           if (e.key === 'Tab' || e.key === 'Enter') {
+            // Blurring commits the edit through onBlur.
             e.currentTarget.blur()
 
-            commitEditableValue(
-              e.currentTarget,
-              key,
-              onValueChange,
-              resolveFallback
-            )
             const parent = e.currentTarget.parentElement
             const editables =
               parent != null

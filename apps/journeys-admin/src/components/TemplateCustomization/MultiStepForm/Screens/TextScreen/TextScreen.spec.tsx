@@ -173,6 +173,69 @@ describe('TextScreen', () => {
       expect(chip).toHaveTextContent('Pastor')
     })
 
+    it.each(['Enter', 'Tab'])(
+      'keeps the stored value when a cleared chip is committed with %s',
+      async (key) => {
+        const handleNext = vi.fn().mockResolvedValue(undefined)
+        // What a double commit would send: the repainted default saved as the
+        // host's own value.
+        const fallbackSaved: MockLink.MockedResponse<
+          JourneyCustomizationFieldUpdate,
+          JourneyCustomizationFieldUpdateVariables
+        > = {
+          request: {
+            query: JOURNEY_CUSTOMIZATION_FIELD_UPDATE,
+            variables: {
+              journeyId: bibleStudyJourney.id,
+              input: [
+                { id: '1', key: 'time', value: '9:00' },
+                { id: '2', key: 'day', value: 'April 5th' },
+                { id: '3', key: 'host', value: 'Pastor' }
+              ]
+            }
+          },
+          result: vi.fn(() => ({
+            data: { journeyCustomizationFieldUserUpdate: [] }
+          })) as MockLink.MockedResponse<
+            JourneyCustomizationFieldUpdate,
+            JourneyCustomizationFieldUpdateVariables
+          >['result']
+        }
+
+        render(
+          <MockedProvider mocks={[fallbackSaved]}>
+            <JourneyProvider
+              value={{ journey: bibleStudyJourney, renderMode: 'admin' }}
+            >
+              <TextScreen handleNext={handleNext} />
+            </JourneyProvider>
+          </MockedProvider>
+        )
+
+        const chip = screen.getByText('Pastor')
+        chip.focus()
+        chip.textContent = ''
+        fireEvent.keyDown(chip, { key })
+
+        expect(chip).toHaveTextContent('Pastor')
+
+        fireEvent.click(screen.getByTestId('CustomizeFlowNextButton'))
+
+        await waitFor(() => expect(handleNext).toHaveBeenCalled())
+        expect(fallbackSaved.result).not.toHaveBeenCalled()
+      }
+    )
+
+    it('moves focus back to the previous chip on Shift+Tab', () => {
+      renderBibleStudy()
+
+      const chip = screen.getByText('April 5th')
+      chip.focus()
+      fireEvent.keyDown(chip, { key: 'Tab', shiftKey: true })
+
+      expect(screen.getByText('9:00')).toHaveFocus()
+    })
+
     it('shows the original value after typing, blurring, then clearing', () => {
       renderBibleStudy()
 
