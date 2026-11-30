@@ -197,8 +197,16 @@ describe('appearance through OAuth, MCP HTTP, gateway and the real Journeys stor
 
   it('isolates two authenticated users with the same journey on the real HTTP route', async () => {
     features.aiChatEditor = true
-    await f.journeys.userTeam.create({
-      data: { teamId: 'structure-team-alice', userId: 'bob', role: 'manager' }
+    await f.journeys.userTeam.upsert({
+      where: {
+        teamId_userId: { teamId: 'structure-team-alice', userId: 'bob' }
+      },
+      create: {
+        teamId: 'structure-team-alice',
+        userId: 'bob',
+        role: 'manager'
+      },
+      update: { role: 'manager' }
     })
     await f.journeys.journeyProfile.upsert({
       where: { userId: 'bob' },
