@@ -211,7 +211,13 @@ export function createRuntime(
     }
     const requestExecutorId = randomUUID()
     const reads = config.exchangeSecret
-      ? createReadSession(config, token!, requestExecutorId, features)
+      ? createReadSession(
+          config,
+          token!,
+          requestExecutorId,
+          features,
+          startedAt + config.requestDeadlineMs
+        )
       : undefined
     if (reads)
       logger.info({

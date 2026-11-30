@@ -9,7 +9,18 @@ import {
 
 import { config } from '../test/helpers'
 
+import type { AuthoringFeatures } from './authoringFeatures'
 import { createReadSession } from './reads'
+
+function deferred<T>() {
+  let resolve!: (value: T) => void
+  let reject!: (error: Error) => void
+  const promise = new Promise<T>((onResolve, onReject) => {
+    resolve = onResolve
+    reject = onReject
+  })
+  return { promise, resolve, reject }
+}
 
 describe('versioned owning-service results', () => {
   const fetchMock = vi.fn<typeof fetch>()
@@ -34,7 +45,10 @@ describe('versioned owning-service results', () => {
 
   afterEach(() => vi.unstubAllGlobals())
 
-  function authoringSession() {
+  function authoringSession(
+    evaluate: AuthoringFeatures['evaluate'] = async () => [],
+    deadlineAt?: number
+  ) {
     const keys = generateKeyPairSync('rsa', { modulusLength: 2048 })
     const trust = {
       issuer: 'http://127.0.0.1:4011',
@@ -77,11 +91,122 @@ describe('versioned owning-service results', () => {
       'token',
       randomUUID(),
       {
-        evaluate: async () => [],
+        evaluate,
         close: vi.fn()
-      }
+      },
+      deadlineAt
     )
   }
+
+  it.each(['journey_read', 'journey_history', 'journeys_list'] as const)(
+    'bounds optional capabilities for %s and discards late approvals',
+    async (tool) => {
+      vi.useFakeTimers()
+      const evaluation =
+        deferred<Awaited<ReturnType<AuthoringFeatures['evaluate']>>>()
+      const evaluate = vi.fn(() => evaluation.promise)
+      const reads = authoringSession(evaluate)
+      const request =
+        tool === 'journeys_list'
+          ? { tool, input: { limit: 20 } }
+          : tool === 'journey_history'
+            ? { tool, input: { journeyId: 'journey' } }
+            : {
+                tool,
+                input: { journeyId: 'journey', view: 'settings' as const }
+              }
+      const owner =
+        tool === 'journey_history'
+          ? {
+              contractVersion: '1',
+              kind: 'journey_history',
+              journeyId: 'journey',
+              revision: '1',
+              entries: [],
+              undoEntryId: null,
+              redoEntryId: null
+            }
+          : {
+              contractVersion: '1',
+              commands: ['tracking_set', 'typography_set'],
+              content: 'private-synthetic-data'
+            }
+      fetchMock.mockResolvedValueOnce(Response.json({ data: owner }))
+      try {
+        const pending = reads.read(request)
+        await vi.advanceTimersByTimeAsync(250)
+        const projected = await pending
+        expect(evaluate).toHaveBeenCalledExactlyOnceWith('alice')
+        expect(projected.availableFeatures).toEqual([])
+        if (tool !== 'journey_history') {
+          expect(projected.content).toBe(owner.content)
+          expect(projected.commands).toEqual(['typography_set'])
+        }
+        evaluation.resolve(['editJourneyTrackingMetrics'])
+        await vi.advanceTimersByTimeAsync(0)
+        expect(projected.availableFeatures).toEqual([])
+        fetchMock.mockResolvedValueOnce(
+          Response.json(
+            { error: 'ACCESS_DENIED_OR_NOT_FOUND' },
+            { status: 403 }
+          )
+        )
+        const body = Buffer.from(JSON.stringify(projected))
+        await expect(reads.authorizeOutput(body)).rejects.toThrow(
+          'ACCESS_DENIED_OR_NOT_FOUND'
+        )
+        expect(
+          JSON.parse(fetchMock.mock.calls[2][1]?.body as string)
+        ).toMatchObject({
+          dataHash: fingerprint(owner),
+          outputHash: fingerprint(body.toString('utf8')),
+          capabilityProjection: { contractVersion: '1', availableFeatures: [] }
+        })
+      } finally {
+        evaluation.resolve([])
+        vi.useRealTimers()
+      }
+    }
+  )
+
+  it('skips optional evaluation when the remaining request budget belongs to output authorization', async () => {
+    const evaluate = vi.fn<AuthoringFeatures['evaluate']>()
+    const reads = authoringSession(evaluate, Date.now() + 15000)
+    fetchMock.mockResolvedValueOnce(
+      Response.json({ data: { contractVersion: '1', journeys: [] } })
+    )
+    const page = await reads.read(request)
+    expect(page.availableFeatures).toEqual([])
+    expect(evaluate).not.toHaveBeenCalled()
+  })
+
+  it('removes gated capabilities when an evaluator rejects', async () => {
+    const reads = authoringSession(async () => {
+      throw new Error('Controlled targeting failure')
+    })
+    fetchMock.mockResolvedValueOnce(
+      Response.json({ data: { contractVersion: '1', journeys: [] } })
+    )
+    expect((await reads.read(request)).availableFeatures).toEqual([])
+  })
+
+  it('bounds discovery and handles an evaluator rejection after timeout', async () => {
+    vi.useFakeTimers()
+    const evaluation =
+      deferred<Awaited<ReturnType<AuthoringFeatures['evaluate']>>>()
+    const reads = authoringSession(() => evaluation.promise)
+    try {
+      const pending = reads.features()
+      await vi.advanceTimersByTimeAsync(250)
+      expect(await pending).toEqual([])
+      evaluation.reject(new Error('Controlled late provider failure'))
+      await vi.advanceTimersByTimeAsync(0)
+      expect(vi.getTimerCount()).toBe(0)
+    } finally {
+      evaluation.resolve([])
+      vi.useRealTimers()
+    }
+  })
 
   it('binds capability projection and wire output while preserving the owner data hash and final denial', async () => {
     const reads = authoringSession()

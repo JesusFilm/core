@@ -342,6 +342,40 @@ describe('appearance through OAuth, MCP HTTP, gateway and the real Journeys stor
     }
   })
 
+  it('releases authorized reads while targeting identity stalls', async () => {
+    const identity = vi.mocked(firebaseAuth.getUser).getMockImplementation()!
+    let release!: () => void
+    let markStarted!: () => void
+    const stalled = new Promise<void>((resolve) => (release = resolve))
+    const started = new Promise<void>((resolve) => (markStarted = resolve))
+    vi.mocked(firebaseAuth.getUser).mockImplementation(async (uid) => {
+      markStarted()
+      await stalled
+      return identity(uid)
+    })
+    let result: Awaited<ReturnType<typeof f.call>> | undefined
+    const pending = f
+      .call('journey_read', { journeyId: f.journeyId, view: 'settings' })
+      .then((response) => (result = response))
+    try {
+      await Promise.race([started, pending])
+      await vi.waitFor(() => expect(result).toBeDefined(), {
+        timeout: 2000,
+        interval: 25
+      })
+      expect(result!.status, result!.text).toBe(200)
+      expect(result!.json.result?.isError, result!.text).not.toBe(true)
+      const page = result!.json.result!.structuredContent!
+      expect(page.availableFeatures).toEqual([])
+      expect(page.commands).not.toContain('tracking_set')
+      expect(page.commands).toContain('typography_set')
+      expect(result!.text).toContain('Synthetic structural draft')
+    } finally {
+      release()
+      await pending
+    }
+  })
+
   it('fails closed on a provider outage without blocking unrelated reads or saves', async () => {
     providerUnavailable = true
     const before = await snapshot()
@@ -476,7 +510,13 @@ describe('appearance through OAuth, MCP HTTP, gateway and the real Journeys stor
           }
         ])
       try {
-        expect(JSON.stringify(await f.discover())).toContain('tracking_set')
+        await vi.waitFor(
+          async () =>
+            expect(JSON.stringify(await f.discover())).toContain(
+              'tracking_set'
+            ),
+          { timeout: 15000, interval: 25 }
+        )
         expect(
           streams.size,
           'warmed SDK connected to the fixture'
@@ -491,14 +531,15 @@ describe('appearance through OAuth, MCP HTTP, gateway and the real Journeys stor
         denied(await f.edit(input))
         expect(await snapshot()).toEqual(before)
         f.checkpoint = undefined
-        expect(
-          (
-            await f.call('journey_read', {
-              journeyId: f.journeyId,
-              view: 'outline'
-            })
-          ).json.result!.isError
-        ).not.toBe(true)
+        const read = await f.call('journey_read', {
+          journeyId: f.journeyId,
+          view: 'outline'
+        })
+        expect(read.status, read.text).toBe(200)
+        expect(read.json.result?.isError, read.text).not.toBe(true)
+        expect(read.json.result?.structuredContent?.availableFeatures).toEqual(
+          []
+        )
         f.receipt(
           await f.edit(
             await f.input([
