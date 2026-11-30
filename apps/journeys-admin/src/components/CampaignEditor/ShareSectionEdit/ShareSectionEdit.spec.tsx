@@ -1,4 +1,5 @@
 import {
+  act,
   fireEvent,
   render,
   screen,
@@ -19,20 +20,25 @@ import {
 } from '../../../../__generated__/globalTypes'
 import { GET_CAMPAIGN_ACCESSIBLE_JOURNEYS } from '../../../libs/useCampaignAccessibleJourneysLazyQuery'
 import { GET_CAMPAIGN_JOURNEY_BY_LINK } from '../../../libs/useCampaignJourneyByLinkLazyQuery'
+import { GET_CAMPAIGN } from '../../../libs/useCampaignQuery'
 import { CAMPAIGN_REGION_LANGUAGE_CREATE } from '../../../libs/useCampaignRegionLanguageCreateMutation'
 import { CAMPAIGN_REGION_LANGUAGE_DELETE } from '../../../libs/useCampaignRegionLanguageDeleteMutation'
 import { CAMPAIGN_REGION_LANGUAGE_SNAPSHOT_REFRESH } from '../../../libs/useCampaignRegionLanguageSnapshotRefreshMutation'
 import { CAMPAIGN_REGION_LANGUAGE_UPDATE } from '../../../libs/useCampaignRegionLanguageUpdateMutation'
-import { CommandRedoItem } from '../../Editor/Toolbar/Items/CommandRedoItem'
-import { CommandUndoItem } from '../../Editor/Toolbar/Items/CommandUndoItem'
 import { campaignWithRegions, eurEnglish, eurFrench } from '../data'
-import { CommandProbe, QueriedEditor } from '../testing'
-
 import {
-  ShareSectionEdit,
-  addLanguageOptions,
-  shareLanguageState
-} from './ShareSectionEdit'
+  CommandProbe,
+  QueriedEditor,
+  SelectionProbe,
+  UndoRedo,
+  campaignCache,
+  holdRequests,
+  landRequests
+} from '../testing'
+import { newRegion } from '../utils/useCampaignRegionCommand/useCampaignRegionCommand'
+
+import { shareLanguageState } from './shareLanguage'
+import { ShareSectionEdit, addLanguageOptions } from './ShareSectionEdit'
 
 const languagesMock = {
   request: { query: GET_LANGUAGES, variables: { languageId: '529' } },
@@ -115,7 +121,7 @@ const deleteMock = {
 }
 
 const journey = {
-  __typename: 'Journey',
+  __typename: 'Journey' as const,
   id: 'frJourneyId',
   title: 'Campagne en Europe',
   description: null,
@@ -168,39 +174,64 @@ const resolveMock = {
   result: vi.fn(() => ({ data: { journey } }))
 }
 
+const linkedFrench: typeof eurFrench = {
+  ...eurFrench,
+  journeyId: 'frJourneyId',
+  title: 'Campagne en Europe',
+  description: null,
+  snapshotEdited: false,
+  qrCodeId: 'frQrCodeId',
+  journey,
+  qrCode: {
+    __typename: 'QrCode',
+    id: 'frQrCodeId',
+    shortLink: {
+      __typename: 'ShortLink',
+      id: 'frShortLinkId',
+      pathname: 'eur-fr',
+      domain: { __typename: 'ShortLinkDomain', hostname: 'short.nextstep.is' }
+    }
+  }
+}
+
 const linkMock = {
   request: {
     query: CAMPAIGN_REGION_LANGUAGE_UPDATE,
     variables: {
-      id: 'eurRegionId-496',
+      id: eurFrench.id,
       input: { url: 'https://admin.nextstep.is/journeys/frJourneyId' }
     }
   },
   result: vi.fn(() => ({
+    data: { campaignRegionLanguageUpdate: linkedFrench }
+  }))
+}
+
+const firstUnlinkMock = {
+  request: {
+    query: CAMPAIGN_REGION_LANGUAGE_UPDATE,
+    variables: { id: eurFrench.id, input: { journeyId: null } }
+  },
+  result: vi.fn(() => ({
     data: {
       campaignRegionLanguageUpdate: {
-        ...eurFrench,
-        journeyId: 'frJourneyId',
-        title: 'Campagne en Europe',
-        description: null,
-        snapshotEdited: false,
-        qrCodeId: 'frQrCodeId',
-        journey,
-        qrCode: {
-          __typename: 'QrCode',
-          id: 'frQrCodeId',
-          shortLink: {
-            __typename: 'ShortLink',
-            id: 'frShortLinkId',
-            pathname: 'eur-fr',
-            domain: {
-              __typename: 'ShortLinkDomain',
-              hostname: 'short.nextstep.is'
-            }
-          }
-        }
+        ...linkedFrench,
+        journeyId: null,
+        journey: null,
+        title: null,
+        description: null
       }
     }
+  }))
+}
+
+const firstRelinkMock = {
+  request: {
+    query: CAMPAIGN_REGION_LANGUAGE_UPDATE,
+    variables: { id: eurFrench.id, input: { journeyId: 'frJourneyId' } }
+  },
+  result: vi.fn(() => ({
+    data: { campaignRegionLanguageUpdate: linkedFrench }
   }))
 }
 
@@ -380,16 +411,17 @@ function withEnglish(english: typeof eurEnglish): typeof campaignWithRegions {
 
 function renderShare(
   campaignProp = campaignWithRegions,
-  previewLanguageId?: string
+  previewLanguageId?: string,
+  selectedBlockId = 'regionShareId'
 ): ReturnType<typeof render> {
   return render(
     <SnackbarProvider>
       <QueriedEditor
-        campaignProp={campaignProp}
+        campaign={campaignProp}
         initialState={{
           pageKind: CampaignPageKind.regionTemplate,
           regionId: 'eurRegionId',
-          selectedBlockId: 'regionShareId',
+          selectedBlockId,
           ...(previewLanguageId != null && { previewLanguageId })
         }}
         mocks={[
@@ -401,6 +433,8 @@ function renderShare(
           accessibleJourneysMock,
           resolveBySlugMock,
           linkMock,
+          firstUnlinkMock,
+          firstRelinkMock,
           linkFailureMock,
           unlinkMock,
           swapMock,
@@ -410,9 +444,9 @@ function renderShare(
           refreshMock
         ]}
       >
-        <CommandUndoItem variant="button" />
-        <CommandRedoItem variant="button" />
+        <UndoRedo />
         <CommandProbe />
+        <SelectionProbe />
         <ShareSectionEdit block={{ id: 'regionShareId' }} />
       </QueriedEditor>
     </SnackbarProvider>
@@ -499,6 +533,41 @@ describe('ShareSectionEdit', () => {
       'ShareLanguageRow-496'
     ])
   })
+
+  it.each(['Enter', ' '])(
+    'selects a labelled Share Language container on %j without hiding its controls',
+    async (key) => {
+      renderShare(undefined, undefined, 'regionFooterId')
+      const row = await screen.findByTestId('ShareLanguageRow-496')
+      expect(row).not.toHaveAttribute('role', 'button')
+      expect(row).toHaveAttribute('tabindex', '0')
+      expect(row).toHaveAttribute(
+        'aria-label',
+        'Share language: Français (French)'
+      )
+      expect(screen.getByTestId('SelectedBlockId')).not.toHaveTextContent(
+        'regionShareId'
+      )
+
+      const pick = within(row).getByRole('button', { name: 'Pick a journey' })
+      expect(pick.closest('[role="button"]')).toBeNull()
+      fireEvent.click(pick)
+      const field = within(row).getByRole('textbox', {
+        name: 'or paste a link'
+      })
+      expect(field.closest('[role="button"], button')).toBeNull()
+      fireEvent.keyDown(field, { key })
+      expect(screen.getByTestId('SelectedBlockId')).not.toHaveTextContent(
+        'regionShareId'
+      )
+
+      row.focus()
+      fireEvent.keyDown(row, { key })
+      expect(screen.getByTestId('SelectedBlockId')).toHaveTextContent(
+        'regionShareId'
+      )
+    }
+  )
 
   describe('Campaign Strings', () => {
     function withStrings(
@@ -613,8 +682,8 @@ describe('ShareSectionEdit', () => {
       })
     ).toBeInTheDocument()
 
-    fireEvent.click(bin)
-    await new Promise((resolve) => setTimeout(resolve, 0))
+    await holdRequests(() => fireEvent.click(bin))
+    await landRequests()
     expect(englishDeleteMock.result).not.toHaveBeenCalled()
     expect(screen.getByTestId('ShareLanguageRow-529')).toBeInTheDocument()
   })
@@ -726,6 +795,89 @@ describe('ShareSectionEdit', () => {
     expect(within(linked).getByTestId('ShareLanguageCopy')).toBeEnabled()
   })
 
+  it('keeps the picker, pasted link and pending lookup when a new region receives its saved language ID', async () => {
+    const optimisticRegion = newRegion(campaignWithRegions, 'newRegionId')
+    const optimisticCampaign = {
+      ...campaignWithRegions,
+      regions: [optimisticRegion]
+    }
+    const savedEnglish = {
+      ...optimisticRegion.languages[0],
+      id: 'd628e546-3667-4b7a-b180-952c8212866d'
+    }
+    const savedCampaign = {
+      ...optimisticCampaign,
+      regions: [{ ...optimisticRegion, languages: [savedEnglish] }]
+    }
+    const savedLinkMock = {
+      request: {
+        ...swapMock.request,
+        variables: { ...swapMock.request.variables, id: savedEnglish.id }
+      },
+      result: vi.fn(() => ({
+        data: {
+          campaignRegionLanguageUpdate: {
+            ...savedEnglish,
+            journeyId: journey.id,
+            journey,
+            title: journey.title
+          }
+        }
+      }))
+    }
+    const cache = campaignCache()
+    render(
+      <QueriedEditor
+        campaign={optimisticCampaign}
+        cache={cache}
+        initialState={{
+          pageKind: CampaignPageKind.regionTemplate,
+          regionId: savedEnglish.regionId
+        }}
+        mocks={[languagesMock, { ...resolveMock, delay: 50 }, savedLinkMock]}
+      >
+        <ShareSectionEdit block={{ id: 'regionShareId' }} />
+      </QueriedEditor>
+    )
+
+    const english = await screen.findByTestId('ShareLanguageRow-529')
+    fireEvent.click(
+      within(english).getByRole('button', { name: 'Pick a journey' })
+    )
+    const field = within(english).getByRole('textbox', {
+      name: 'or paste a link'
+    })
+    const url = 'https://admin.nextstep.is/journeys/frJourneyId'
+    fireEvent.change(field, { target: { value: url } })
+    await holdRequests(() => fireEvent.keyDown(field, { key: 'Enter' }))
+    expect(within(english).getByText('Looking up journey…')).toBeInTheDocument()
+
+    await act(async () => {
+      cache.writeQuery({
+        query: GET_CAMPAIGN,
+        variables: { id: savedCampaign.id },
+        data: { campaign: savedCampaign }
+      })
+      await vi.advanceTimersByTimeAsync(0)
+    })
+    await landRequests()
+
+    const savedRow = screen.getByTestId('ShareLanguageRow-529')
+    expect(
+      within(savedRow).getByRole('textbox', { name: 'or paste a link' })
+    ).toHaveValue(url)
+    expect(
+      await within(savedRow).findByTestId('JourneyPasteResolved')
+    ).toHaveTextContent(journey.title)
+    fireEvent.click(
+      within(savedRow).getByRole('button', { name: 'Use this journey' })
+    )
+    await waitFor(() => expect(savedLinkMock.result).toHaveBeenCalled())
+    expect(
+      await within(savedRow).findByTestId('ShareLanguageJourney')
+    ).toHaveTextContent(journey.title)
+  })
+
   it('links a journey picked from the search with the admin link built from its id', async () => {
     renderShare()
 
@@ -770,7 +922,7 @@ describe('ShareSectionEdit', () => {
     ).toBeNull()
   })
 
-  it('links the first journey as a plain save, so there is nothing to undo', async () => {
+  it('links the first journey as one Command: undo unlinks it and redo links the same journey by id', async () => {
     renderShare()
 
     const french = await screen.findByTestId('ShareLanguageRow-496')
@@ -792,7 +944,29 @@ describe('ShareSectionEdit', () => {
       ).toHaveTextContent('Campagne en Europe')
     )
     expect(linkMock.result).toHaveBeenCalledTimes(1)
-    expect(screen.getByTestId('CommandCount')).toHaveTextContent('0')
+    expect(screen.getByTestId('CommandCount')).toHaveTextContent('1')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
+
+    await waitFor(() => expect(firstUnlinkMock.result).toHaveBeenCalled())
+    await waitFor(() =>
+      expect(
+        within(screen.getByTestId('ShareLanguageRow-496')).queryByTestId(
+          'ShareLanguageJourney'
+        )
+      ).toBeNull()
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: 'Redo' }))
+
+    await waitFor(() => expect(firstRelinkMock.result).toHaveBeenCalled())
+    await waitFor(() =>
+      expect(
+        within(screen.getByTestId('ShareLanguageRow-496')).getByTestId(
+          'ShareLanguageJourney'
+        )
+      ).toHaveTextContent('Campagne en Europe')
+    )
   })
 
   it('swaps as one Command: undo links the previous journey again and puts back the snapshot the author edited', async () => {
@@ -1042,11 +1216,24 @@ describe('ShareSectionEdit', () => {
     expect(await screen.findByText('Link copied')).toBeInTheDocument()
 
     fireEvent.click(within(english).getByTestId('ShareLanguageDownload'))
-    expect(toDataURL).toHaveBeenCalledWith('image/png')
+    await waitFor(() => expect(toDataURL).toHaveBeenCalledWith('image/png'))
     const clicked = click.mock.contexts[0] as HTMLAnchorElement
     expect(clicked.download).toBe('outreach-2026-eur-en.png')
     toDataURL.mockRestore()
     click.mockRestore()
+  })
+
+  it('says the link could not be copied when the clipboard refuses it', async () => {
+    vi.mocked(navigator.clipboard.writeText).mockRejectedValue(
+      new Error('Write permission denied')
+    )
+    renderShare()
+
+    const english = await screen.findByTestId('ShareLanguageRow-529')
+    fireEvent.click(within(english).getByTestId('ShareLanguageCopy'))
+
+    expect(await screen.findByText("Couldn't copy link")).toBeInTheDocument()
+    expect(screen.queryByText('Link copied')).not.toBeInTheDocument()
   })
 
   it('marks an Unlinked Language hidden in the selector preview and disables its copy and download', async () => {
@@ -1111,7 +1298,7 @@ describe('ShareSectionEdit', () => {
     render(
       <SnackbarProvider>
         <QueriedEditor
-          campaignProp={campaignWithRegions}
+          campaign={campaignWithRegions}
           initialState={{ pageKind: CampaignPageKind.landing }}
           mocks={[languagesMock]}
         >
