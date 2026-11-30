@@ -113,7 +113,10 @@ export function createProtocolServer(reads?: ReadSession): McpServer {
             text:
               code === 'LIMIT_EXCEEDED'
                 ? 'LIMIT_EXCEEDED: saves allow 50 commands, 200 changed/new objects and 256 KiB of input; structured results allow 512 KiB and read pages contain at most 100 objects.'
-                : code
+                : code === 'ACCESS_DENIED_OR_NOT_FOUND'
+                  ? code +
+                    ': Refresh tools/list and journey_read to check current feature availability and access before retrying.'
+                  : code
           }
         ],
         structuredContent: {
@@ -294,37 +297,51 @@ export function createProtocolServer(reads?: ReadSession): McpServer {
   server.server.setRequestHandler('tools/list', async () => {
     const features = (await reads.features?.()) ?? []
     return {
-      tools: tools.map((tool) =>
-        tool.name === 'journey_edit'
-          ? {
-              ...tool,
-              inputSchema: projectCommandSchema(tool.inputSchema, features),
-              description:
-                (features.includes('aiChatEditor')
-                  ? tool.description
-                  : tool.description?.replace(
-                      'card_chat_set requires the current aiChatEditor gate and explicit enabled/collapse booleans. ',
-                      ''
-                    )
-                )
-                  ?.replace(
-                    structureCommandNames.join(', '),
-                    structureCommandNames
-                      .filter((command) => availableCommand(command, features))
-                      .join(', ')
+      tools: tools.map((tool) => {
+        if (tool.name === 'journey_edit')
+          return {
+            ...tool,
+            inputSchema: projectCommandSchema(tool.inputSchema, features),
+            description:
+              (features.includes('aiChatEditor')
+                ? tool.description
+                : tool.description?.replace(
+                    'card_chat_set requires the current aiChatEditor gate and explicit enabled/collapse booleans. ',
+                    ''
                   )
-                  ?.replace(
-                    'A Card slug is the Step website slug. ',
-                    features.includes('websiteMode')
-                      ? 'A Card slug is the Step website slug. '
-                      : ''
-                  ) +
-                ' Current authoring features: ' +
-                (features.join(', ') || 'none') +
-                '. Only command alternatives and fields in this schema are advertised. Refresh tools/list and journey_read for current availability; final writes recheck it.'
-            }
-          : tool
-      )
+              )
+                ?.replace(
+                  structureCommandNames.join(', '),
+                  structureCommandNames
+                    .filter((command) => availableCommand(command, features))
+                    .join(', ')
+                )
+                ?.replace(
+                  'A Card slug is the Step website slug. ',
+                  features.includes('websiteMode')
+                    ? 'A Card slug is the Step website slug. '
+                    : ''
+                ) +
+              ' Current authoring features: ' +
+              (features.join(', ') || 'none') +
+              '. Only command alternatives and fields in this schema are advertised. Refresh tools/list and journey_read for current availability; final writes recheck it. ' +
+              (features.includes('aiChatEditor')
+                ? ''
+                : 'Step and Card copies that introduce enabled AI chat require feature access. Copies with disabled chat, unrelated edits preserving existing settings and deletions remain available subject to journey permissions.')
+          }
+        if (
+          ['journey_history', 'journey_undo', 'journey_redo'].includes(
+            tool.name
+          )
+        )
+          return {
+            ...tool,
+            description:
+              tool.description +
+              ' Restoring enabled AI chat or changing either chat setting requires current feature access. Unrelated history and removing content remain available subject to permissions and history conflicts. Refresh journey_history for current eligibility.'
+          }
+        return tool
+      })
     }
   })
   // Validate inside our result boundary so SDK schema failures cannot produce

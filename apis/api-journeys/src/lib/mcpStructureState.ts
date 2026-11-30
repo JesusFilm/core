@@ -467,6 +467,18 @@ export function finishStructure(
   }
   for (const [id, row] of state.blocks) {
     const original = state.originalBlocks.get(id)
+    // Copying/restoring a live Card introduces chat only when a setting is on.
+    // Existing live Cards require access for either setting to change. Hiding
+    // content and preserving unchanged legacy settings need no chat decision.
+    if (
+      row.typename === 'CardBlock' &&
+      live(row) &&
+      (live(original)
+        ? row.showAssistant !== original.showAssistant ||
+          row.expandChatByDefault !== original.expandChatByDefault
+        : row.showAssistant === true || row.expandChatByDefault === true)
+    )
+      plan.requiresChat = true
     const created = state.created.has(id)
     const before = original ?? { ...serialize(row), deletedAt: now }
     const fields: BlockChangeField[] = blockFields.filter(

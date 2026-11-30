@@ -50,8 +50,10 @@ export function projectCapabilities(
         !entry?.eligible ||
         !entry.requiredFeatures ||
         entry.requiredFeatures.some((feature) => !features.includes(feature))
-      )
+      ) {
+        if (entry) entry.eligible = false
         projected[key] = null
+      }
     }
   }
   projected.availableFeatures = features

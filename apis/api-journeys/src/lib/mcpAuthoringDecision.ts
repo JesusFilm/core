@@ -15,6 +15,9 @@ export function plannedAuthoringRequirements(
   content: ContentPlan[] = []
 ): AuthoringFeature[] {
   const features = new Set<AuthoringFeature>(structure?.requiredFeatures ?? [])
+  // Structure requirements compare original and final liveness/settings. A raw
+  // create/patch alone cannot distinguish removal from restoration, or disabled
+  // copies from enabled ones. Content presentation plans retain their own gate.
   if (
     structure?.requiresChat ||
     content.some((plan) => plan.gate === 'aiChatEditor')
@@ -29,8 +32,6 @@ export function plannedAuthoringRequirements(
       (write.create
         ? fields[name] !== null && fields[name] !== undefined
         : fields[name] !== undefined)
-    if (changes('showAssistant') || changes('expandChatByDefault'))
-      features.add('aiChatEditor')
     if (changes('eventLabel') || changes('endEventLabel'))
       features.add('editJourneyTrackingMetrics')
     if (changes('slug')) features.add('websiteMode')
