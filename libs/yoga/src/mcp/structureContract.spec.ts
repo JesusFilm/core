@@ -16,6 +16,34 @@ const input = {
 }
 
 describe('closed structure and navigation contract', () => {
+  it('accepts an exact insertion edge or explicit detached placement and rejects open connection shapes', () => {
+    const add = {
+      type: 'step_add',
+      key: 'new',
+      cardKey: 'card',
+      placement: { position: 'end' }
+    }
+    for (const connection of [
+      'none',
+      { predecessor: { id: 'a' }, successor: { local: 'b' } },
+      { predecessor: { local: 'a' }, successor: null }
+    ])
+      expect(structureCommand.parse({ ...add, connection })).toEqual({
+        ...add,
+        connection
+      })
+    for (const connection of [
+      'auto',
+      {},
+      { predecessor: { id: 'a' } },
+      { predecessor: { id: 'a' }, successor: { id: 'b' }, repairAnswers: true },
+      { predecessor: { id: 'a', local: 'b' }, successor: null }
+    ])
+      expect(structureCommand.safeParse({ ...add, connection }).success).toBe(
+        false
+      )
+  })
+
   it.each(structureCommandNames)(
     'validates the registered %s operation and rejects hidden writes',
     (type) => {

@@ -631,9 +631,10 @@ export function createJourneyEditHandler(
                 } catch (error) {
                   if (
                     error instanceof Error &&
-                    error.message === 'LIMIT_EXCEEDED'
+                    (error.message === 'LIMIT_EXCEEDED' ||
+                      error.message === 'AMBIGUOUS_INSERTION')
                   )
-                    return reject('LIMIT_EXCEEDED')
+                    return reject(error.message)
                   throw error
                 }
               }

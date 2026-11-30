@@ -56,6 +56,441 @@ describe('structural integration', () => {
         })
       }
 
+      const insertion = (extra: Record<string, unknown> = {}) => ({
+        type: 'step_add',
+        key: 'inserted',
+        cardKey: 'inserted_card',
+        placement: { position: 'after', anchor: ref(f.id('a')) },
+        connection: { predecessor: ref(f.id('a')), successor: ref(f.id('b')) },
+        ...extra
+      })
+
+      it.each([
+        { x: null, y: -8, expectedX: 257, expectedY: -8 },
+        { x: null, y: null, expectedX: 0, expectedY: 239 },
+        { x: 0, y: null, expectedX: 0, expectedY: 239 }
+      ])(
+        'appends from an occupied unset predecessor fallback atomically: $x, $y',
+        async ({ x, y, expectedX, expectedY }) => {
+          await f.journeys.block.update({
+            where: { id: f.id('a') },
+            data: { x, y, nextBlockId: null }
+          })
+          await f.journeys.block.update({
+            where: { id: f.id('b') },
+            data: { x: 0, y: -8 }
+          })
+          await f.journeys.block.update({
+            where: { id: f.id('c') },
+            data: { x: 2000, y: 2000 }
+          })
+          const before = await f.snapshot()
+          const priorSteps = await steps()
+          const request = await f.input([insertion({ connection: undefined })])
+          f.checkpoint = async (point) => {
+            if (point === 'before_commit')
+              throw new Error('controlled-anchor-failure')
+          }
+          const failed = await f.edit(request)
+          expect(failed.json.result?.isError, failed.text).toBe(true)
+          expect(await f.snapshot()).toEqual(before)
+          f.checkpoint = undefined
+          const saved = f.receipt(await f.edit(request))
+          const created = await f.journeys.block.findUniqueOrThrow({
+            where: { id: saved.idMap.inserted }
+          })
+          expect(await block('a')).toMatchObject({
+            x: expectedX,
+            y: expectedY,
+            nextBlockId: created.id
+          })
+          expect(created).toMatchObject({ x: expectedX + 257, y: expectedY })
+          const fields = ({
+            id,
+            x,
+            y,
+            nextBlockId,
+            parentOrder
+          }: typeof created) => ({ id, x, y, nextBlockId, parentOrder })
+          expect(
+            (await steps())
+              .filter(({ id }) => id === f.id('b') || id === f.id('c'))
+              .map(({ id, x, y }) => ({ id, x, y }))
+          ).toEqual(
+            priorSteps
+              .filter(({ id }) => id !== f.id('a'))
+              .map(({ id, x, y }) => ({ id, x, y }))
+          )
+          expect((await f.snapshot()).actions).toEqual(before.actions)
+          const read = await f.call('journey_read', {
+            journeyId: f.journeyId,
+            view: 'steps'
+          })
+          expect(read.json.result?.isError, read.text).not.toBe(true)
+          expect(read.json.result?.structuredContent?.blocks).toEqual(
+            expect.arrayContaining([
+              expect.objectContaining({
+                id: f.id('a'),
+                x: expectedX,
+                y: expectedY
+              }),
+              expect.objectContaining({
+                id: created.id,
+                x: expectedX + 257,
+                y: expectedY
+              })
+            ])
+          )
+          expect(f.receipt(await f.edit(request))).toEqual(saved)
+          expect(await f.counts()).toEqual({
+            operations: 1,
+            history: 1,
+            effects: 1
+          })
+          const afterSteps = (await steps()).map(fields)
+          const undo = await f.historyAction('undo', saved.historyId!)
+          expect(undo.json.result?.isError, undo.text).not.toBe(true)
+          expect((await steps()).map(fields)).toEqual(priorSteps.map(fields))
+          const redo = await f.historyAction('redo', saved.historyId!)
+          expect(redo.json.result?.isError, redo.text).not.toBe(true)
+          expect((await steps()).map(fields)).toEqual(afterSteps)
+          expect((await f.snapshot()).actions).toEqual(before.actions)
+        }
+      )
+
+      it('appends with a measured 41-unit gap, protected MCP readback and exact history replay', async () => {
+        const prior = await steps()
+        const actions = (await f.snapshot()).actions
+        const predecessor = await block('c')
+        const request = await f.input([
+          insertion({
+            placement: { position: 'after', anchor: ref(f.id('c')) },
+            connection: undefined
+          })
+        ])
+        const saved = f.receipt(await f.edit(request))
+        const created = await f.journeys.block.findUniqueOrThrow({
+          where: { id: saved.idMap.inserted }
+        })
+        expect(created).toMatchObject({
+          x: predecessor.x! + 216 + 41,
+          y: predecessor.y,
+          nextBlockId: null
+        })
+        expect(await block('c')).toMatchObject({ nextBlockId: created.id })
+        expect((await f.snapshot()).actions).toEqual(actions)
+        const read = await f.call('journey_read', {
+          journeyId: f.journeyId,
+          view: 'steps'
+        })
+        expect(read.json.result?.isError, read.text).not.toBe(true)
+        expect(read.json.result?.structuredContent?.blocks).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({
+              id: created.id,
+              x: created.x,
+              y: created.y,
+              nextBlockId: null
+            }),
+            expect.objectContaining({
+              id: predecessor.id,
+              nextBlockId: created.id
+            })
+          ])
+        )
+        expect(f.receipt(await f.edit(request))).toEqual(saved)
+        expect(await f.counts()).toEqual({
+          operations: 1,
+          history: 1,
+          effects: 1
+        })
+        const fields = ({
+          id,
+          parentOrder,
+          x,
+          y,
+          nextBlockId
+        }: typeof created) => ({ id, parentOrder, x, y, nextBlockId })
+        const after = (await steps()).map(fields)
+        expect(
+          (await f.historyAction('undo', saved.historyId!)).json.result?.isError
+        ).not.toBe(true)
+        expect((await steps()).map(fields)).toEqual(prior.map(fields))
+        expect((await f.snapshot()).actions).toEqual(actions)
+        expect(
+          (await f.historyAction('redo', saved.historyId!)).json.result?.isError
+        ).not.toBe(true)
+        expect((await steps()).map(fields)).toEqual(after)
+        expect((await f.snapshot()).actions).toEqual(actions)
+      })
+
+      it('splits only the named default edge and avoids occupied Step bounds without moving existing nodes', async () => {
+        const prior = await steps()
+        const actions = (await f.snapshot()).actions
+        const saved = await f.save([insertion()])
+        const created = await f.journeys.block.findUniqueOrThrow({
+          where: { id: saved.idMap.inserted }
+        })
+        expect(await block('a')).toMatchObject({ nextBlockId: created.id })
+        expect(created.nextBlockId).toBe(f.id('b'))
+        expect(created.x! - (await block('a')).x! - 216).toBe(41)
+        // B occupies the preferred lane. Only the newly created Step moves down.
+        expect(created.y).toBeGreaterThan((await block('b')).y! + 152)
+        expect(
+          (await steps())
+            .filter(({ id }) => id !== created.id)
+            .map(({ id, x, y }) => ({ id, x, y }))
+        ).toEqual(prior.map(({ id, x, y }) => ({ id, x, y })))
+        expect((await f.snapshot()).actions).toEqual(actions)
+        const undo = await f.historyAction('undo', saved.historyId!)
+        expect(undo.json.result?.isError, undo.text).not.toBe(true)
+        expect(await block('a')).toMatchObject({ nextBlockId: f.id('b') })
+        const redo = await f.historyAction('redo', saved.historyId!)
+        expect(redo.json.result?.isError, redo.text).not.toBe(true)
+        expect(
+          await f.journeys.block.findUniqueOrThrow({
+            where: { id: created.id }
+          })
+        ).toMatchObject({
+          id: created.id,
+          x: created.x,
+          y: created.y,
+          nextBlockId: f.id('b'),
+          deletedAt: null
+        })
+        expect((await f.snapshot()).actions).toEqual(actions)
+      })
+
+      it('requires an insertion decision for a connected after-anchor or multiple incoming defaults', async () => {
+        const after = await assertRejected([
+          insertion({ connection: undefined })
+        ])
+        expect(after.text).toContain('AMBIGUOUS_INSERTION')
+        await f.journeys.block.update({
+          where: { id: f.id('c') },
+          data: { nextBlockId: f.id('b') }
+        })
+        const before = await assertRejected([
+          insertion({
+            connection: undefined,
+            placement: { position: 'before', anchor: ref(f.id('b')) }
+          })
+        ])
+        expect(before.text).toContain('AMBIGUOUS_INSERTION')
+        const saved = await f.save([insertion()])
+        expect(await block('c')).toMatchObject({ nextBlockId: f.id('b') })
+        expect(await block('a')).toMatchObject({
+          nextBlockId: saved.idMap.inserted
+        })
+      })
+
+      it('infers a unique incoming default before a target while leaving answer routes unchanged', async () => {
+        const actions = (await f.snapshot()).actions
+        const saved = await f.save([
+          insertion({
+            connection: undefined,
+            placement: { position: 'before', anchor: ref(f.id('b')) }
+          })
+        ])
+        expect(await block('a')).toMatchObject({
+          nextBlockId: saved.idMap.inserted
+        })
+        expect(
+          await f.journeys.block.findUniqueOrThrow({
+            where: { id: saved.idMap.inserted }
+          })
+        ).toMatchObject({ nextBlockId: f.id('b') })
+        expect((await f.snapshot()).actions).toEqual(actions)
+      })
+
+      it.each([{ x: 1300, y: -400 }, { x: 1200 }, { y: -600 }, { y: 100 }])(
+        'honors explicit coordinate axes %j',
+        async (coordinates) => {
+          const saved = await f.save([insertion(coordinates)])
+          expect(
+            await f.journeys.block.findUniqueOrThrow({
+              where: { id: saved.idMap.inserted }
+            })
+          ).toMatchObject(coordinates)
+        }
+      )
+
+      it('rejects explicit overlap, invalid insertion edges and conflicting route writes atomically', async () => {
+        for (const extra of [
+          { x: 12, y: 34 },
+          { connection: { predecessor: ref(f.id('a')), successor: null } },
+          {
+            connection: {
+              predecessor: ref(f.id('a')),
+              successor: ref(f.id('c'))
+            }
+          },
+          {
+            connection: {
+              predecessor: ref(f.id('poll')),
+              successor: ref(f.id('b'))
+            }
+          },
+          { connection: { predecessor: ref('foreign-step'), successor: null } },
+          { connection: { predecessor: local('inserted'), successor: null } }
+        ])
+          await assertRejected([insertion(extra)])
+        await assertRejected([insertion(), defaults('c')])
+        await assertRejected([
+          insertion(),
+          { type: 'step_remove', step: ref(f.id('b')) }
+        ])
+      })
+
+      it('keeps end and explicit detached placement independent of default flow', async () => {
+        const prior = (await steps()).map(({ id, nextBlockId }) => ({
+          id,
+          nextBlockId
+        }))
+        await f.save([
+          insertion({ connection: 'none' }),
+          insertion({
+            key: 'at_end',
+            cardKey: 'at_end_card',
+            placement: end,
+            connection: undefined
+          })
+        ])
+        expect(
+          (await steps())
+            .filter(({ id }) => prior.some((row) => row.id === id))
+            .map(({ id, nextBlockId }) => ({ id, nextBlockId }))
+        ).toEqual(prior)
+      })
+
+      it('creates an empty journey start and resolves forward local connected Steps in one save', async () => {
+        await f.journeys.block.deleteMany({ where: { journeyId: f.journeyId } })
+        const saved = await f.save([
+          {
+            type: 'step_add',
+            key: 'second',
+            cardKey: 'second_card',
+            placement: { position: 'after', anchor: local('first') }
+          },
+          {
+            type: 'step_add',
+            key: 'first',
+            cardKey: 'first_card',
+            placement: end
+          }
+        ])
+        expect(await steps()).toMatchObject([
+          {
+            id: saved.idMap.first,
+            parentOrder: 0,
+            x: 0,
+            y: 0,
+            nextBlockId: saved.idMap.second
+          },
+          {
+            id: saved.idMap.second,
+            parentOrder: 1,
+            x: 257,
+            y: 0,
+            nextBlockId: null
+          }
+        ])
+        expect(await f.counts()).toEqual({
+          operations: 1,
+          history: 1,
+          effects: 1
+        })
+      })
+
+      it('rejects overflow at the owning boundary and refuses undo over a newer predecessor route', async () => {
+        await f.journeys.block.update({
+          where: { id: f.id('c') },
+          data: { x: 2147483600 }
+        })
+        await assertRejected([
+          insertion({
+            placement: { position: 'after', anchor: ref(f.id('c')) },
+            connection: undefined
+          })
+        ])
+        const saved = await f.save([insertion()])
+        await f.journeys.block.update({
+          where: { id: f.id('a') },
+          data: { nextBlockId: f.id('c') }
+        })
+        const before = await f.snapshot()
+        const undo = await f.historyAction('undo', saved.historyId!)
+        expect(undo.text).toContain('HISTORY_CONFLICT')
+        expect(await f.snapshot()).toEqual(before)
+      })
+
+      it('rejects a before-anchor with no default predecessor and invalid or deleted edge targets', async () => {
+        const ambiguous = await assertRejected([
+          insertion({
+            connection: undefined,
+            placement: { position: 'before', anchor: ref(f.id('a')) }
+          })
+        ])
+        expect(ambiguous.text).toContain('AMBIGUOUS_INSERTION')
+        await f.journeys.block.update({
+          where: { id: f.id('b') },
+          data: { deletedAt: new Date() }
+        })
+        await assertRejected([insertion()])
+        await assertRejected([
+          insertion({
+            connection: {
+              predecessor: ref(f.id('a')),
+              successor: ref(f.id('poll'))
+            }
+          })
+        ])
+      })
+
+      it('rejects stale revisions and changed replay payloads without partial insertion', async () => {
+        const stale = await f.input([insertion()])
+        await f.save([
+          { type: 'step_position_set', step: ref(f.id('c')), x: 1600, y: 100 }
+        ])
+        const before = await f.snapshot()
+        expect((await f.edit(stale)).text).toContain('REVISION_CONFLICT')
+        expect(await f.snapshot()).toEqual(before)
+        const request = await f.input([insertion()])
+        f.receipt(await f.edit(request))
+        const saved = await f.snapshot()
+        expect(
+          (await f.edit({ ...request, commands: [insertion({ x: 1900 })] }))
+            .text
+        ).toContain('IDEMPOTENCY_KEY_REUSED')
+        expect(await f.snapshot()).toEqual(saved)
+      })
+
+      it.each(['after_content', 'after_history', 'before_commit'] as const)(
+        'rolls back insertion, links and history at %s and permits exact retry',
+        async (point) => {
+          const request = await f.input([insertion()])
+          const before = await f.snapshot()
+          f.checkpoint = async (current) => {
+            if (current === point)
+              throw new Error('controlled-insertion-failure')
+          }
+          const failed = await f.edit(request)
+          expect(failed.json.result?.isError, failed.text).toBe(true)
+          expect(await f.snapshot()).toEqual(before)
+          f.checkpoint = undefined
+          const saved = f.receipt(await f.edit(request))
+          expect(f.receipt(await f.edit(request))).toEqual(saved)
+          expect(await block('a')).toMatchObject({
+            nextBlockId: saved.idMap.inserted
+          })
+          expect(await f.counts()).toEqual({
+            operations: 1,
+            history: 1,
+            effects: 1
+          })
+        }
+      )
+
       it('reads stable IDs and implemented structural capabilities through the protected MCP route', async () => {
         const read = await f.call('journey_read', {
           journeyId: f.journeyId,
@@ -242,6 +677,7 @@ describe('structural integration', () => {
             type: 'step_add',
             key: 'before',
             cardKey: 'before_card',
+            connection: 'none',
             placement: { position: 'before', anchor: local('after') }
           },
           {
