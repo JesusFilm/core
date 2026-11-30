@@ -103,15 +103,6 @@ export async function planStructureHistory(
   if (!parsed.success) throw new Error('HISTORY_UNAVAILABLE')
   const inverse = parsed.data[0],
     state = await loadStructure(tx, journey, true)
-  const requiresChat = inverse.blocks.some(
-    (change) =>
-      change.presentation?.gate === 'aiChatEditor' ||
-      change.fields.some(
-        (field) => field === 'showAssistant' || field === 'expandChatByDefault'
-      )
-  )
-  if (requiresChat && !(await canEditChat()))
-    throw new Error('ACCESS_DENIED_OR_NOT_FOUND')
   const expectedSide = direction === 'undo' ? 'after' : 'before',
     nextSide = direction === 'undo' ? 'before' : 'after'
   const websiteChange = inverse.journey.find(
@@ -469,6 +460,8 @@ export async function planStructureHistory(
     canUseFeature
   )
   const plan = finishStructure(state, new Date().toISOString())
+  if (plan.requiresChat && !(await canEditChat()))
+    throw new Error('ACCESS_DENIED_OR_NOT_FOUND')
   plan.requiredFeatures = requiredFeatures
   plan.entityWrites = await planEntityHistory(
     tx,
@@ -486,7 +479,6 @@ export async function planStructureHistory(
           : entity.fields
     })
   plan.objectCount += plan.entityWrites.length
-  plan.requiresChat = requiresChat
   plan.changes = []
   plan.warnings.push(
     'Restored recorded content, order and routes only. Successful media assets and external effects are retained.'

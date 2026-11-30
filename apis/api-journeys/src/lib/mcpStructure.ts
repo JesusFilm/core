@@ -1300,7 +1300,7 @@ export async function planStructure(
     )
   )
     for (const inverse of plan.changes) inverse.media = true
-  plan.requiresChat = commands.some(
+  plan.requiresChat ||= commands.some(
     (command) => command.type === 'card_chat_set'
   )
   plan.idMap = Object.fromEntries(locals)

@@ -147,6 +147,24 @@ The validator rejects missing, skipped, stale, wrong-environment/participant/dep
 
 ## Deferred feature checks
 
+Issue #10750 adds these unexecuted checks for release owner #10565. Local
+OAuth/MCP/gateway/Journeys tests use issue-specific PostgreSQL databases and
+controlled Firebase and LaunchDarkly adapters. They do not establish deployed
+provider, AWS or actual-client acceptance.
+
+- [ ] With two approved actors and live targeting, verify filtered discovery and
+      journey/history capabilities after refresh and reconnect without OAuth
+      reauthorization solely for a flag change.
+- [ ] Through the deployed gateway, qualify enabled-chat Step/Card descendants,
+      same-batch copies, deletion/restoration and undo/redo after loss of access.
+      Verify disabled copies and unrelated edits preserve both legacy settings.
+- [ ] Change targeting between planning and final authorization. Verify atomic
+      denial, actionable refresh guidance, unavailable-provider denial, replay
+      recovery and non-enumerating failures after permission/grant reduction.
+- [ ] Run the chat cases in actual Claude and ChatGPT conversations and regress
+      ordinary Admin/GraphQL edits and public viewer chat independently. No
+      production flag changes or environment promotion are authorized here.
+
 Issue #10752 adds the following unexecuted deployed checks to this release ledger.
 Local controlled-adapter tests do not satisfy them.
 
