@@ -24,7 +24,7 @@ import { createYoga } from 'graphql-yoga'
 import pino from 'pino'
 
 import { createAuthDatabase } from '@core/prisma/auth/client'
-import { PrismaClient } from '@core/prisma/journeys/client'
+import { type Prisma, PrismaClient } from '@core/prisma/journeys/client'
 import { PrismaClient as UsersClient } from '@core/prisma/users/client'
 import { auth as firebaseAuth } from '@core/yoga/firebaseClient'
 import {
@@ -2728,6 +2728,272 @@ describe('granted journey read authorization', () => {
           'alice'
         )
       }
+
+      it.each([true, false])(
+        'recovers concurrent sign-in serialization with pending invites: %s',
+        async (withInvite) => {
+          await journeys.userTeamInvite.deleteMany({
+            where: { email: 'alice@synthetic.example' }
+          })
+          if (withInvite)
+            await journeys.userTeamInvite.create({
+              data: {
+                teamId: 'read-team',
+                email: 'alice@synthetic.example',
+                senderId: 'bob'
+              }
+            })
+          const pause = barrier()
+          const transaction = journeys.$transaction.bind(journeys)
+          let blocked = false
+          const conflicts: unknown[] = []
+          const intercept = vi
+            .spyOn(journeys, '$transaction')
+            .mockImplementation(
+              async (
+                operation:
+                  | Array<Prisma.PrismaPromise<unknown>>
+                  | ((tx: Prisma.TransactionClient) => Promise<unknown>),
+                options?: Parameters<typeof journeys.$transaction>[1]
+              ) => {
+                if (typeof operation !== 'function')
+                  return transaction(operation, options)
+                return transaction(async (tx) => {
+                  if (options?.isolationLevel === 'Serializable' && !blocked) {
+                    blocked = true
+                    // Establish the Serializable snapshot before another real
+                    // sign-in commits the same durable execution row.
+                    await tx.mcpPermissionExecution.findMany()
+                    await pause.pause()
+                  }
+                  return operation(tx)
+                }, options).catch((error: unknown) => {
+                  conflicts.push(error)
+                  throw error
+                })
+              }
+            )
+          mockQueueAdd.mockClear().mockResolvedValue(undefined)
+          const signIn = () =>
+            humanMutation(
+              'mutation SignIn { userTeamInviteAcceptAll { id } }',
+              {},
+              'alice'
+            )
+          const first = signIn()
+          try {
+            await pause.ready
+            const second = await signIn()
+            expect(second.errors).toBeUndefined()
+            pause.resume()
+            const result = await first
+            expect(conflicts).toHaveLength(1)
+            expect(conflicts[0]).toMatchObject({
+              code: 'P2010',
+              meta: {
+                driverAdapterError: { cause: { originalCode: '40001' } }
+              }
+            })
+            expect(result.errors).toBeUndefined()
+            expect(await journeys.mcpPermissionExecution.count()).toBe(1)
+            expect(
+              await journeys.mcpPermissionExecution.findFirstOrThrow()
+            ).toMatchObject({
+              status: 'committed',
+              reportedAt: expect.any(Date)
+            })
+            expect(
+              mockQueueAdd.mock.calls.filter(
+                ([name]) => name === 'team-invite-accepted'
+              )
+            ).toHaveLength(withInvite ? 1 : 0)
+          } finally {
+            pause.resume()
+            await first
+            intercept.mockRestore()
+          }
+        }
+      )
+
+      describe.each(['invitation', 'subscription', 'template'] as const)(
+        '%s serialization recovery',
+        (participant) => {
+          it.each(['retry', 'exhausted', 'restart'] as const)(
+            'rolls back effects before retrying the same receipt: %s',
+            async (mode) => {
+              await permissionActors()
+              const subscription = vi
+                .spyOn(mailchimp.lists, 'setListMember')
+                .mockImplementation(async () => {
+                  expect(
+                    await journeys.mcpPermissionExecution.count({
+                      where: { status: 'committed' }
+                    })
+                  ).toBe(1)
+                  return {} as Awaited<
+                    ReturnType<typeof mailchimp.lists.setListMember>
+                  >
+                })
+              const configure = vi
+                .spyOn(mailchimp, 'setConfig')
+                .mockReturnValue()
+              vi.stubEnv('MAILCHIMP_AUDIENCE_ID', 'controlled-retry-audience')
+              if (participant === 'subscription')
+                await journeys.journeyProfile.delete({
+                  where: { userId: 'alice' }
+                })
+              if (participant === 'invitation') {
+                await journeys.userTeamInvite.deleteMany({
+                  where: { email: 'alice@synthetic.example' }
+                })
+                await journeys.userTeamInvite.create({
+                  data: {
+                    teamId: 'read-team',
+                    email: 'alice@synthetic.example',
+                    senderId: 'bob'
+                  }
+                })
+              }
+              await journeys.$executeRawUnsafe(
+                'CREATE SEQUENCE permission_retry_10550'
+              )
+              // Sequence increments survive rollback, so every retry executes
+              // the real resolver and fails at its final receipt update.
+              await journeys.$executeRawUnsafe(
+                `CREATE FUNCTION permission_retry_10550() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.status = 'committed' AND OLD.status = 'prepared' AND nextval('permission_retry_10550') <= ${mode === 'exhausted' ? 3 : 1} THEN RAISE EXCEPTION 'Controlled serialization abort' USING ERRCODE = '40001'; END IF; RETURN NEW; END $$`
+              )
+              await journeys.$executeRawUnsafe(
+                'CREATE TRIGGER permission_retry_10550 BEFORE UPDATE ON "McpPermissionExecution" FOR EACH ROW EXECUTE FUNCTION permission_retry_10550()'
+              )
+              permissionReportOutage = mode === 'restart'
+              mockQueueAdd.mockClear().mockImplementation(async () => {
+                expect(
+                  await journeys.mcpPermissionExecution.count({
+                    where: { status: 'committed' }
+                  })
+                ).toBe(1)
+              })
+              const deliveries = () =>
+                participant === 'subscription'
+                  ? subscription.mock.calls
+                  : mockQueueAdd.mock.calls.filter(
+                      ([name]) =>
+                        name ===
+                        (participant === 'invitation'
+                          ? 'team-invite-accepted'
+                          : 'create-template-site')
+                    )
+              try {
+                const result = await humanMutation(
+                  participant === 'subscription'
+                    ? 'mutation { journeyProfileCreate { id } }'
+                    : participant === 'invitation'
+                      ? 'mutation { userTeamInviteAcceptAll { id } }'
+                      : 'mutation { journeyTemplate(id: "read-a", input: { template: true }) { id } }',
+                  {},
+                  'alice'
+                )
+                const [attempts] = await journeys.$queryRaw<
+                  Array<{ last_value: bigint }>
+                >`SELECT last_value FROM permission_retry_10550`
+                expect(Number(attempts.last_value)).toBe(
+                  mode === 'exhausted' ? 3 : 2
+                )
+                expect(await journeys.mcpPermissionExecution.count()).toBe(1)
+                const receipt =
+                  await journeys.mcpPermissionExecution.findFirstOrThrow()
+                expect(receipt.status).toBe(
+                  mode === 'exhausted' ? 'failed' : 'committed'
+                )
+                if (mode === 'retry') {
+                  expect(result.errors).toBeUndefined()
+                  expect(deliveries()).toHaveLength(1)
+                  expect(receipt.intent).toMatchObject({
+                    effects: [expect.any(Object)]
+                  })
+                  expect(receipt.reportedAt).not.toBeNull()
+                } else {
+                  expect(result.errors).toHaveLength(1)
+                  expect(deliveries()).toHaveLength(0)
+                  expect(receipt.reportedAt).toBeNull()
+                  permissionReportOutage = false
+                  const restarted = restartPermissionCoordinator(
+                    {
+                      authorityUrl,
+                      authoritySecret: config.AUTH_PERMISSION_JOURNEYS_SECRET!
+                    },
+                    journeys
+                  )
+                  expect(await restarted.reconcile(receipt.id)).toBe(
+                    mode === 'exhausted' ? 1 : 0
+                  )
+                  expect(deliveries()).toHaveLength(
+                    mode === 'exhausted' ? 0 : 1
+                  )
+                  expect(await restarted.reconcile(receipt.id)).toBe(
+                    mode === 'exhausted' ? 1 : 0
+                  )
+                  expect(deliveries()).toHaveLength(
+                    mode === 'exhausted' ? 0 : 1
+                  )
+                  expect(await journeys.mcpPermissionExecution.count()).toBe(1)
+                }
+                if (mode === 'exhausted') {
+                  expect(
+                    await auth.permissionChange.findUnique({
+                      where: { id: receipt.id }
+                    })
+                  ).toMatchObject({ status: 'failed' })
+                  expect(
+                    await auth.authorizationGate.findMany({
+                      where: { id: { in: receipt.gateIds } }
+                    })
+                  ).toEqual(
+                    expect.arrayContaining(
+                      receipt.gateIds.map((id) =>
+                        expect.objectContaining({
+                          id,
+                          open: false
+                        })
+                      )
+                    )
+                  )
+                  if (participant === 'subscription')
+                    expect(
+                      await journeys.journeyProfile.findUnique({
+                        where: { userId: 'alice' }
+                      })
+                    ).toBeNull()
+                  if (participant === 'invitation')
+                    expect(
+                      await journeys.userTeamInvite.findFirstOrThrow({
+                        where: { email: 'alice@synthetic.example' }
+                      })
+                    ).toMatchObject({ acceptedAt: null })
+                }
+              } finally {
+                permissionReportOutage = false
+                await journeys.$executeRawUnsafe(
+                  'DROP TRIGGER permission_retry_10550 ON "McpPermissionExecution"'
+                )
+                await journeys.$executeRawUnsafe(
+                  'DROP FUNCTION permission_retry_10550()'
+                )
+                await journeys.$executeRawUnsafe(
+                  'DROP SEQUENCE permission_retry_10550'
+                )
+                await journeys.journey.update({
+                  where: { id: 'read-a' },
+                  data: { template: false }
+                })
+                subscription.mockRestore()
+                configure.mockRestore()
+                mockQueueAdd.mockResolvedValue(undefined)
+              }
+            }
+          )
+        }
+      )
 
       it.each([
         'commit',

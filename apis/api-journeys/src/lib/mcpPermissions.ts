@@ -8,7 +8,7 @@ import type { Logger } from 'pino'
 import { z } from 'zod'
 
 import {
-  type Prisma,
+  Prisma,
   type PrismaClient,
   journeyAfterCommitScope,
   journeyTransactionScope
@@ -328,6 +328,37 @@ const intentSchema = z.object({
 })
 type Intent = z.infer<typeof intentSchema>
 type Execution = Prisma.McpPermissionExecutionGetPayload<Record<string, never>>
+
+// Only these database errors prove that the transaction aborted. In particular,
+// a lost COMMIT response must settle through the existing receipt, never replay.
+function isAbortedSerializationConflict(error: unknown): boolean {
+  if (error instanceof GraphQLError && error.originalError)
+    error = error.originalError
+  if (!(error instanceof Prisma.PrismaClientKnownRequestError)) return false
+  if (error.code === 'P2034') return true
+  if (error.code !== 'P2010') return false
+  return z
+    .object({
+      driverAdapterError: z.object({
+        cause: z.object({
+          originalCode: z.literal('40001'),
+          kind: z.literal('TransactionWriteConflict')
+        })
+      })
+    })
+    .safeParse(error.meta).success
+}
+
+function settledInviteResult(intent: Intent): unknown {
+  // A concurrent sign-in already consumed this execution's invitations. This
+  // caller accepted no additional invitations, just like a later empty sign-in.
+  if (
+    intent.field === 'userTeamInviteAcceptAll' ||
+    intent.field === 'userInviteAcceptAll'
+  )
+    return []
+  return undefined
+}
 export interface PermissionActor {
   user: User
   createdAt: string
@@ -450,6 +481,7 @@ export function createJourneyPermissionCoordinator(
   }
 
   async function report(execution: Execution): Promise<void> {
+    if (execution.status === 'committed' && execution.reportedAt) return
     const outcome = execution.status === 'committed' ? 'committed' : 'cancelled'
     const result = await authority('complete', {
       changeId: execution.id,
@@ -582,7 +614,7 @@ export function createJourneyPermissionCoordinator(
       })
     if (execution.status === 'committed') {
       await report(execution)
-      return
+      return settledInviteResult(storedIntent) as T | undefined
     }
     if (execution.status === 'failed') {
       await report(execution)
@@ -590,97 +622,117 @@ export function createJourneyPermissionCoordinator(
         extensions: { code: 'PERMISSION_CHANGE_FAILED', changeId: id }
       })
     }
-    const intent = intentSchema.parse(execution.intent)
     try {
-      const context = await currentContext(execution)
-      const afterCommit: Array<() => Promise<void>> = []
-      const output = await db.$transaction(
-        async (tx) => {
-          await tx.$queryRaw`SELECT id FROM "McpPermissionExecution" WHERE id = ${id} FOR UPDATE`
-          const current = await tx.mcpPermissionExecution.findUniqueOrThrow({
-            where: { id }
-          })
-          if (current.status !== 'prepared') return undefined
-          const resources = await discover(tx, intent, context)
-          if (fingerprint(resources.gateIds) !== fingerprint(execution.gateIds))
-            throw new Error('Permission resources changed')
-          for (const teamId of resources.teamIds)
-            await tx.$queryRaw`SELECT id FROM "Team" WHERE id = ${teamId} FOR UPDATE`
-          for (const journeyId of resources.journeyIds)
-            await tx.$queryRaw`SELECT id FROM "Journey" WHERE id = ${journeyId} FOR UPDATE`
-          const lockedResources = await discover(tx, intent, context)
-          if (fingerprint(lockedResources) !== fingerprint(resources))
-            throw new Error('Permission resources changed')
-          const freshRole = await tx.userRole.findUnique({
-            where: { userId: execution.actorId }
-          })
-          context.currentRoles = freshRole?.roles ?? []
-          context.user = Object.assign({}, context.user, {
-            roles: context.currentRoles
-          })
-          if (
-            intent.field === 'anonymousJourneyCleanup' &&
-            cleanupIntentSchema.parse(intent.args).kind === 'journey'
-          )
-            intent.cleanupEffects = await captureCleanupEffects(
-              tx,
-              cleanupIntentSchema.parse(intent.args).id
-            )
-          if (
-            intent.field === 'userDeleteJourneysConfirm' &&
-            !intent.accountDeletion
-          ) {
-            const target = await usersDb.user.findUnique({
-              where: { userId: stringId(intent.args.userId) },
-              select: { id: true }
-            })
-            intent.accountDeletion = { userRecordId: target?.id ?? null }
-          }
-          intent.effects = []
-          const value = await permissionEffectsScope.run(intent.effects, () =>
-            journeyAfterCommitScope.run(afterCommit, () =>
-              journeyTransactionScope.run(tx, () =>
-                replayScope.run(id, () =>
-                  intent.field === 'anonymousJourneyCleanup'
-                    ? executeAnonymousCleanup(tx, intent.args)
-                    : operation
-                      ? operation(context)
-                      : replay(intent, context, tx)
-                )
+      for (let attempt = 0; ; attempt++) {
+        // Parse the durable input again: resolvers mutate both the intent and
+        // their deferred effect lists. Nothing from an aborted attempt survives.
+        const intent = intentSchema.parse(structuredClone(execution.intent))
+        const context = await currentContext(execution)
+        const afterCommit: Array<() => Promise<void>> = []
+        let output: unknown
+        try {
+          output = await db.$transaction(
+            async (tx) => {
+              await tx.$queryRaw`SELECT id FROM "McpPermissionExecution" WHERE id = ${id} FOR UPDATE`
+              const current = await tx.mcpPermissionExecution.findUniqueOrThrow(
+                {
+                  where: { id }
+                }
               )
-            )
+              if (current.status === 'committed')
+                return settledInviteResult(intent)
+              if (current.status !== 'prepared')
+                throw new Error('Permission execution is no longer prepared')
+              const resources = await discover(tx, intent, context)
+              if (
+                fingerprint(resources.gateIds) !==
+                fingerprint(execution.gateIds)
+              )
+                throw new Error('Permission resources changed')
+              for (const teamId of resources.teamIds)
+                await tx.$queryRaw`SELECT id FROM "Team" WHERE id = ${teamId} FOR UPDATE`
+              for (const journeyId of resources.journeyIds)
+                await tx.$queryRaw`SELECT id FROM "Journey" WHERE id = ${journeyId} FOR UPDATE`
+              const lockedResources = await discover(tx, intent, context)
+              if (fingerprint(lockedResources) !== fingerprint(resources))
+                throw new Error('Permission resources changed')
+              const freshRole = await tx.userRole.findUnique({
+                where: { userId: execution.actorId }
+              })
+              context.currentRoles = freshRole?.roles ?? []
+              context.user = Object.assign({}, context.user, {
+                roles: context.currentRoles
+              })
+              if (
+                intent.field === 'anonymousJourneyCleanup' &&
+                cleanupIntentSchema.parse(intent.args).kind === 'journey'
+              )
+                intent.cleanupEffects = await captureCleanupEffects(
+                  tx,
+                  cleanupIntentSchema.parse(intent.args).id
+                )
+              if (
+                intent.field === 'userDeleteJourneysConfirm' &&
+                !intent.accountDeletion
+              ) {
+                const target = await usersDb.user.findUnique({
+                  where: { userId: stringId(intent.args.userId) },
+                  select: { id: true }
+                })
+                intent.accountDeletion = { userRecordId: target?.id ?? null }
+              }
+              intent.effects = []
+              const value = await permissionEffectsScope.run(
+                intent.effects,
+                () =>
+                  journeyAfterCommitScope.run(afterCommit, () =>
+                    journeyTransactionScope.run(tx, () =>
+                      replayScope.run(id, () =>
+                        intent.field === 'anonymousJourneyCleanup'
+                          ? executeAnonymousCleanup(tx, intent.args)
+                          : operation
+                            ? operation(context)
+                            : replay(intent, context, tx)
+                      )
+                    )
+                  )
+              )
+              if (intent.field === 'userDeleteJourneysConfirm') {
+                assertAccountCleanupResult(value)
+                intent.accountDeletion!.result =
+                  accountCleanupResultSchema.parse(value)
+              }
+              await tx.mcpPermissionExecution.update({
+                where: { id },
+                data: {
+                  status: 'committed',
+                  completedAt: new Date(),
+                  intent: JSON.parse(
+                    JSON.stringify(intent)
+                  ) as Prisma.InputJsonValue
+                }
+              })
+              return value
+            },
+            { isolationLevel: 'Serializable', maxWait: 10000, timeout: 120000 }
           )
-          if (intent.field === 'userDeleteJourneysConfirm') {
-            assertAccountCleanupResult(value)
-            intent.accountDeletion!.result =
-              accountCleanupResultSchema.parse(value)
-          }
-          await tx.mcpPermissionExecution.update({
-            where: { id },
-            data: {
-              status: 'committed',
-              completedAt: new Date(),
-              intent: JSON.parse(
-                JSON.stringify(intent)
-              ) as Prisma.InputJsonValue
-            }
-          })
-          return value
-        },
-        { isolationLevel: 'Serializable', maxWait: 10000, timeout: 120000 }
-      )
-      for (const effect of afterCommit) await effect()
-      const committed = await db.mcpPermissionExecution.findUniqueOrThrow({
-        where: { id }
-      })
-      await report(committed)
-      if (intent.field === 'userDeleteJourneysConfirm') {
-        const receipt = intentSchema.parse(committed.intent)
-        return accountCleanupResultSchema.parse(
-          receipt.accountDeletion?.result
-        ) as T
+        } catch (error) {
+          if (attempt < 2 && isAbortedSerializationConflict(error)) continue
+          throw error
+        }
+        for (const effect of afterCommit) await effect()
+        const committed = await db.mcpPermissionExecution.findUniqueOrThrow({
+          where: { id }
+        })
+        await report(committed)
+        if (intent.field === 'userDeleteJourneysConfirm') {
+          const receipt = intentSchema.parse(committed.intent)
+          return accountCleanupResultSchema.parse(
+            receipt.accountDeletion?.result
+          ) as T
+        }
+        return output as T | undefined
       }
-      return output as T | undefined
     } catch (error) {
       // Acquiring the same row lock supplies positive stop evidence. A timeout
       // or missing remote response does not establish whether a commit occurred.

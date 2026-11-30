@@ -49,7 +49,12 @@ const required: Record<string, string[]> = {
     'await enqueueShortLinkDeletes(effect.shortLinkIds, true)',
     'await enqueueTeamRemovedEmail(',
     'await enqueueTeamInviteAcceptedEmail(effect.notification, deliveryId)',
-    'await syncMailChimp(effect.user)'
+    'await syncMailChimp(effect.user)',
+    "if (error.code === 'P2034') return true",
+    "if (error.code !== 'P2010') return false",
+    'const intent = intentSchema.parse(structuredClone(execution.intent))',
+    'if (attempt < 2 && isAbortedSerializationConflict(error)) continue',
+    'return settledInviteResult(intent)'
   ],
 
   'apis/api-users/src/schema/userDelete/service/resumeUserDeletion.ts': [
