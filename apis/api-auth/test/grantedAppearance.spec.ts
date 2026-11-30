@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { createServer, type ServerResponse } from 'node:http'
+import { type ServerResponse, createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 
 import { createLaunchDarklyClient } from '@core/shared/ui/getLaunchDarklyClient'
@@ -381,9 +381,11 @@ describe('appearance through OAuth, MCP HTTP, gateway and the real Journeys stor
   it.each(['before planning', 'after acceptance'])(
     'denies a new gated write when a warmed SDK loses its stream %s, preserves unrestricted operations and recovers',
     async (timing) => {
-      const realFactory = (await vi.importActual<
-        typeof import('@core/shared/ui/getLaunchDarklyClient')
-      >('@core/shared/ui/getLaunchDarklyClient')).createLaunchDarklyClient
+      const realFactory = (
+        await vi.importActual<
+          typeof import('@core/shared/ui/getLaunchDarklyClient')
+        >('@core/shared/ui/getLaunchDarklyClient')
+      ).createLaunchDarklyClient
       let available = true
       let warnings = 0
       let rejectedConnections = 0
@@ -444,9 +446,7 @@ describe('appearance through OAuth, MCP HTTP, gateway and the real Journeys stor
         available = false
         for (const stream of streams) stream.end()
         await vi.waitFor(() => expect(warnings).toBeGreaterThan(0))
-        await vi.waitFor(() =>
-          expect(rejectedConnections).toBeGreaterThan(0)
-        )
+        await vi.waitFor(() => expect(rejectedConnections).toBeGreaterThan(0))
       }
       const tracking = () =>
         f.input([
