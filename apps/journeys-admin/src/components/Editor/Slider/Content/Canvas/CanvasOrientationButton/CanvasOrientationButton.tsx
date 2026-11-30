@@ -39,7 +39,7 @@ export function CanvasOrientationButton(): ReactElement {
         onMouseDown={(event) => event.stopPropagation()}
         sx={{ flexShrink: 0 }}
       >
-        <ArrowRotateLeft1Icon />
+        <ArrowRotateLeft1Icon sx={{ color: 'common.white' }} />
       </IconButton>
     </Tooltip>
   )
