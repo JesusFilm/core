@@ -1,5 +1,6 @@
 import { initContextCache } from '@pothos/core'
 import {
+  GraphQLError,
   GraphQLObjectType,
   GraphQLSchema,
   GraphQLString,
@@ -9,7 +10,7 @@ import {
 import { mockDeep } from 'vitest-mock-extended'
 
 import {
-  type Prisma,
+  Prisma,
   type PrismaClient,
   deferJourneyTransactionEffect,
   journeyTransactionScope,
@@ -18,6 +19,7 @@ import {
 import { prisma as usersDb } from '@core/prisma/users/client'
 
 import type { AuthenticatedContext } from '../schema/authScopes'
+import { enqueueTemplateSite } from '../workers/plausible/templateSite'
 import { enqueueShortLinkDeletes } from '../workers/shortlinkDelete/queue'
 
 import {
@@ -255,6 +257,281 @@ function fixture() {
 
 describe('cooperative permission mutations', () => {
   afterEach(() => vi.unstubAllGlobals())
+
+  function serializationConflict(code = 'P2010', originalCode = '40001') {
+    return new Prisma.PrismaClientKnownRequestError('Controlled conflict', {
+      code,
+      clientVersion: '7.4.2',
+      meta: {
+        driverAdapterError: {
+          cause: {
+            originalCode,
+            kind: 'TransactionWriteConflict'
+          }
+        }
+      }
+    })
+  }
+
+  it.each(['P2010', 'P2034', 'graphql'])(
+    'rebuilds context, effects and callbacks on an aborted %s attempt',
+    async (code) => {
+      const f = fixture()
+      const callbacks = [
+        vi.fn(async () => undefined),
+        vi.fn(async () => undefined)
+      ]
+      const contexts: AuthenticatedContext[] = []
+      const write = vi.fn(async (fresh: AuthenticatedContext) => {
+        const attempt = contexts.length
+        contexts.push(fresh)
+        expect(deferJourneyTransactionEffect(callbacks[attempt])).toBe(true)
+        await enqueueTemplateSite(`attempt-${attempt}`)
+        if (!attempt) {
+          fresh.user.firstName = 'Aborted mutable context'
+          f.raw.userRole.findUnique.mockResolvedValue({
+            roles: ['publisher']
+          } as Awaited<ReturnType<PrismaClient['userRole']['findUnique']>>)
+          const error = serializationConflict(
+            code === 'graphql' ? 'P2010' : code
+          )
+          throw code === 'graphql'
+            ? new GraphQLError('Wrapped', { originalError: error })
+            : error
+        }
+        expect(fresh.user.firstName).toBe('Manager')
+        expect(fresh.currentRoles).toEqual(['publisher'])
+        return { value: 'changed' }
+      })
+      await expect(
+        f.coordinator.run(
+          'userTeamUpdate',
+          { id: 'membership' },
+          context,
+          write
+        )
+      ).resolves.toEqual({ value: 'changed' })
+      expect(write).toHaveBeenCalledTimes(2)
+      expect(contexts[0]).not.toBe(contexts[1])
+      expect(f.readActor).toHaveBeenCalledTimes(3)
+      expect(callbacks[0]).not.toHaveBeenCalled()
+      expect(callbacks[1]).toHaveBeenCalledOnce()
+      expect([...f.rows.values()]).toHaveLength(1)
+      expect([...f.rows.values()][0].intent).toMatchObject({
+        effects: [{ type: 'templateSite', templateId: 'attempt-1' }]
+      })
+      expect(f.requests.map(({ action }) => action)).toEqual([
+        'begin',
+        'complete'
+      ])
+    }
+  )
+
+  it.each([
+    new GraphQLError('Forbidden', { extensions: { code: 'FORBIDDEN' } }),
+    new Error('Validation failure'),
+    new Error('Connection lost during COMMIT'),
+    serializationConflict('P2010', '08006'),
+    Object.assign(new Error('Untrusted error shape'), { code: 'P2034' }),
+    new Prisma.PrismaClientKnownRequestError('Raw query failure', {
+      code: 'P2010',
+      clientVersion: '7.4.2'
+    })
+  ])('never retries a rejection or an uncertain error: %s', async (error) => {
+    const f = fixture()
+    const write = vi.fn(async () => {
+      throw error
+    })
+    await expect(
+      f.coordinator.run('userTeamUpdate', { id: 'membership' }, context, write)
+    ).rejects.toBe(error)
+    expect(write).toHaveBeenCalledOnce()
+    expect([...f.rows.values()][0].status).toBe('failed')
+    expect(f.requests.at(-1)?.body.outcome).toBe('cancelled')
+  })
+
+  it('bounds serialization retries and leaves the failed execution closed', async () => {
+    const f = fixture()
+    const error = serializationConflict()
+    f.writes.mockRejectedValue(error)
+    await expect(
+      f.coordinator.run(
+        'userTeamUpdate',
+        { id: 'membership' },
+        context,
+        f.writes
+      )
+    ).rejects.toBe(error)
+    expect(f.writes).toHaveBeenCalledTimes(3)
+    const row = [...f.rows.values()][0]
+    expect(row.status).toBe('failed')
+    expect(f.requests.filter(({ action }) => action === 'begin')).toHaveLength(
+      1
+    )
+    f.schemaFor()
+    expect(await f.coordinator.reconcile()).toBe(1)
+    expect(f.writes).toHaveBeenCalledTimes(3)
+    f.writes.mockResolvedValue({ value: 'recovered' })
+    await f.coordinator.retryFailed(row.id, row.intentHash)
+    expect([...f.rows.values()]).toHaveLength(1)
+    expect(row.status).toBe('committed')
+  })
+
+  it('does not retry a serialization-shaped after-commit failure', async () => {
+    const f = fixture()
+    const callback = vi.fn(async () => {
+      throw serializationConflict()
+    })
+    const write = vi.fn(async () => {
+      deferJourneyTransactionEffect(callback)
+      return { value: 'committed' }
+    })
+    await expect(
+      f.coordinator.run('userTeamUpdate', { id: 'membership' }, context, write)
+    ).rejects.toThrow('Controlled conflict')
+    expect(write).toHaveBeenCalledOnce()
+    expect(callback).toHaveBeenCalledOnce()
+    expect([...f.rows.values()][0].status).toBe('committed')
+    expect([...f.rows.values()][0].reportedAt).toBeInstanceOf(Date)
+    expect(await f.coordinator.reconcile()).toBe(0)
+    expect(write).toHaveBeenCalledOnce()
+  })
+
+  it('rechecks current permission resources after a serialization abort', async () => {
+    const f = fixture()
+    const write = vi.fn(async () => {
+      f.raw.userTeam.findUnique.mockResolvedValue(null)
+      throw serializationConflict()
+    })
+    await expect(
+      f.coordinator.run('userTeamUpdate', { id: 'membership' }, context, write)
+    ).rejects.toThrow('not authorized')
+    expect(write).toHaveBeenCalledOnce()
+    expect([...f.rows.values()][0].status).toBe('failed')
+    expect(f.requests.map(({ action }) => action)).toEqual([
+      'begin',
+      'complete'
+    ])
+    expect(f.requests.at(-1)?.body.outcome).toBe('cancelled')
+  })
+
+  it('rechecks external account eligibility after a serialization abort', async () => {
+    const f = fixture()
+    const write = vi.fn(async () => {
+      f.readActor.mockResolvedValue({
+        ...actor,
+        createdAt: 'recreated account'
+      })
+      throw serializationConflict()
+    })
+    await expect(
+      f.coordinator.run('userTeamUpdate', { id: 'membership' }, context, write)
+    ).rejects.toThrow('Permission actor changed')
+    expect(write).toHaveBeenCalledOnce()
+    expect([...f.rows.values()][0].status).toBe('failed')
+  })
+
+  it('rejects newly discovered invitation resources outside the closed manifest', async () => {
+    const f = fixture()
+    f.raw.userTeamInvite.findMany.mockResolvedValue([])
+    const write = vi.fn(async () => {
+      f.raw.userTeamInvite.findMany.mockResolvedValue([
+        { teamId: 'uncaptured-team' }
+      ] as Awaited<ReturnType<PrismaClient['userTeamInvite']['findMany']>>)
+      throw serializationConflict()
+    })
+    await expect(
+      f.coordinator.run('userTeamInviteAcceptAll', {}, context, write)
+    ).rejects.toThrow('Permission resources changed')
+    expect(write).toHaveBeenCalledOnce()
+    expect([...f.rows.values()][0]).toMatchObject({
+      status: 'failed',
+      gateIds: ['account:manager']
+    })
+    expect(f.requests.filter(({ action }) => action === 'begin')).toHaveLength(
+      1
+    )
+  })
+
+  it('does not execute a mutation after a concurrent executor records failure', async () => {
+    const f = fixture()
+    f.raw.$queryRaw.mockImplementationOnce(() => {
+      for (const row of f.rows.values()) row.status = 'failed'
+      return prismaResult([])
+    })
+    await expect(
+      f.coordinator.run(
+        'userTeamUpdate',
+        { id: 'membership' },
+        context,
+        f.writes
+      )
+    ).rejects.toThrow('Permission execution is no longer prepared')
+    expect(f.writes).not.toHaveBeenCalled()
+    expect([...f.rows.values()][0].status).toBe('failed')
+    expect(f.requests.at(-1)?.body.outcome).toBe('cancelled')
+  })
+
+  it('rejects a membership moving outside the resource set while acquiring owner locks', async () => {
+    const f = fixture()
+    const membership = await f.raw.userTeam.findUnique({
+      where: { id: 'membership' }
+    })
+    if (!membership) throw new Error('Missing fixture membership')
+    let locks = 0
+    f.raw.$queryRaw.mockImplementation(() => {
+      if (++locks === 2)
+        f.raw.userTeam.findUnique.mockResolvedValue({
+          ...membership,
+          teamId: 'moved-team'
+        })
+      return prismaResult([])
+    })
+    await expect(
+      f.coordinator.run(
+        'userTeamUpdate',
+        { id: 'membership' },
+        context,
+        f.writes
+      )
+    ).rejects.toThrow('Permission resources changed')
+    expect(f.writes).not.toHaveBeenCalled()
+    expect([...f.rows.values()][0].status).toBe('failed')
+    expect(f.requests.at(-1)?.body.outcome).toBe('cancelled')
+  })
+
+  it('reconciles a lost commit response without rerunning the operation', async () => {
+    const f = fixture()
+    const error = new Error('Connection lost during COMMIT')
+    f.raw.$transaction.mockImplementation((async (
+      operation: unknown,
+      options?: { isolationLevel?: Prisma.TransactionIsolationLevel }
+    ) => {
+      const value =
+        typeof operation === 'function'
+          ? await operation(f.raw)
+          : await Promise.all(operation as Promise<unknown>[])
+      if (options?.isolationLevel === 'Serializable') throw error
+      return value
+    }) as typeof f.raw.$transaction)
+    await expect(
+      f.coordinator.run(
+        'userTeamUpdate',
+        { id: 'membership' },
+        context,
+        f.writes
+      )
+    ).rejects.toBe(error)
+    expect(f.writes).toHaveBeenCalledOnce()
+    expect([...f.rows.values()]).toHaveLength(1)
+    expect([...f.rows.values()][0]).toMatchObject({
+      status: 'committed',
+      reportedAt: expect.any(Date)
+    })
+    expect(f.requests.at(-1)?.body.outcome).toBe('committed')
+    expect(await f.coordinator.reconcile()).toBe(0)
+    expect(f.writes).toHaveBeenCalledOnce()
+  })
 
   it('requires the separate coordinator credential when reads are enabled', () => {
     expect(journeyPermissionsEnvironment({ NODE_ENV: 'test' })).toBeUndefined()
