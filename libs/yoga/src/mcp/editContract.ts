@@ -225,6 +225,7 @@ export const operationReceipt = z
   })
   .strict()
 export const privateOperationErrorCodes = [
+  'AMBIGUOUS_INSERTION',
   'LIMIT_EXCEEDED',
   'IDEMPOTENCY_KEY_REUSED',
   'RESULT_EXPIRED',

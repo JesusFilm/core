@@ -165,6 +165,17 @@ export const structureCommand = z.discriminatedUnion('type', [
       key: localKey,
       cardKey: localKey,
       placement,
+      connection: z
+        .union([
+          z.literal('none'),
+          z
+            .object({
+              predecessor: blockReference,
+              successor: blockReference.nullable()
+            })
+            .strict()
+        ])
+        .optional(),
       x: coordinate.optional(),
       y: coordinate.optional(),
       card: cardAppearance.optional(),
@@ -381,7 +392,12 @@ const acceptedFixtures: Record<StructureCommand['type'], StructureCommand> = {
 }
 
 const sourceChecks: Record<StructureCommand['type'], readonly string[]> = {
-  step_add: ['complete-step-card-descendants', 'same-parent-placement'],
+  step_add: [
+    'complete-step-card-descendants',
+    'same-parent-placement',
+    'unambiguous-default-insertion',
+    'nonoverlapping-node-bounds'
+  ],
   block_add: [
     'owned-live-card',
     'registered-create-defaults',
@@ -426,7 +442,7 @@ const sourceChecks: Record<StructureCommand['type'], readonly string[]> = {
   card_slug_set: ['owned-live-step', 'unique-normalized-slug']
 }
 const writeSets: Record<StructureCommand['type'], readonly ChangedField[]> = {
-  step_add: ['created', 'parentOrder'],
+  step_add: ['created', 'parentOrder', 'x', 'y', 'nextBlockId'],
   block_add: ['created', 'parentOrder', 'startIconId', 'endIconId'],
   step_duplicate: ['created', 'parentOrder'],
   block_duplicate: ['created', 'parentOrder', 'submitEnabled'],

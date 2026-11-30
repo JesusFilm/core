@@ -249,7 +249,7 @@ describe('JourneyFlow', () => {
           { __typename: 'StepBlock', id: 'step2.id', x: 1200, y: -8 },
           { __typename: 'StepBlock', id: 'step3.id', x: 1800, y: -8 },
           { __typename: 'StepBlock', id: 'step4.id', x: 2400, y: -8 },
-          { __typename: 'StepBlock', id: 'step5.id', x: 2500, y: -8 },
+          { __typename: 'StepBlock', id: 'step5.id', x: 2500, y: 185 },
           { __typename: 'StepBlock', id: 'step6.id', x: 3600, y: -8 }
         ]
       },
@@ -260,13 +260,202 @@ describe('JourneyFlow', () => {
           { id: 'step2.id', x: 1200, y: -8 },
           { id: 'step3.id', x: 1800, y: -8 },
           { id: 'step4.id', x: 2400, y: -8 },
-          { id: 'step5.id', x: 2500, y: -8 },
+          { id: 'step5.id', x: 2500, y: 185 },
           { id: 'step6.id', x: 3600, y: -8 }
         ]
       }
     })
     expect(screen.getByRole('button', { name: 'Undo' })).toBeDisabled()
   })
+
+  it.each([
+    {
+      x: null,
+      y: null,
+      expectedX: 1200,
+      expectedY: 320,
+      socialX: 99,
+      socialY: 101
+    },
+    { x: 0, y: null, expectedX: 0, expectedY: 247, socialX: 99, socialY: 101 },
+    { x: null, y: 0, expectedX: 2057, expectedY: 0, socialX: 99, socialY: 101 },
+    {
+      x: null,
+      y: null,
+      expectedX: 1200,
+      expectedY: 320,
+      socialX: 0,
+      socialY: null
+    },
+    {
+      x: null,
+      y: null,
+      expectedX: 1200,
+      expectedY: 320,
+      socialX: null,
+      socialY: 0
+    },
+    {
+      x: null,
+      y: null,
+      expectedX: 1200,
+      expectedY: 320,
+      socialX: null,
+      socialY: null
+    }
+  ])(
+    'initializes only missing coordinates while preserving an MCP append: %j',
+    async ({ x, y, expectedX, expectedY, socialX, socialY }) => {
+      const positionedBlocks = blocksWithStepBlockPosition.map(
+        (block, index) => {
+          if (index === 0) return { ...block, x: 1000, y: 100 }
+          if (index === 1) return { ...block, x: 1257, y: 100 }
+          if (index === 2) return { ...block, x, y }
+          if (index === 3) return { ...block, x: 0, y: 0 }
+          return block
+        }
+      )
+      const mockUpdate = vi.fn()
+      mockUseStepBlockPositionUpdateMutation.mockReturnValue([
+        mockUpdate,
+        vi.fn() as unknown as useMutation.Result<StepBlockPositionUpdate>
+      ])
+      const mockJourneyUpdate = vi.fn()
+      mockUseJourneyUpdateMutation.mockReturnValue([
+        mockJourneyUpdate,
+        vi.fn() as unknown as useMutation.Result<JourneySettingsUpdate>
+      ])
+
+      render(
+        <MockedProvider
+          mocks={[
+            {
+              ...mockGetStepBlocksWithPosition,
+              result: { data: { blocks: positionedBlocks } }
+            }
+          ]}
+        >
+          <SnackbarProvider>
+            <JourneyProvider
+              value={{
+                journey: {
+                  ...defaultJourney,
+                  socialNodeX: socialX,
+                  socialNodeY: socialY
+                }
+              }}
+            >
+              <EditorProvider
+                initialState={{ steps, activeSlide: ActiveSlide.JourneyFlow }}
+              >
+                <MuxVideoUploadProvider>
+                  <CommandUndoItem variant="button" />
+                  <JourneyFlow />
+                </MuxVideoUploadProvider>
+              </EditorProvider>
+            </JourneyProvider>
+          </SnackbarProvider>
+        </MockedProvider>
+      )
+
+      await waitFor(() => expect(mockUpdate).toHaveBeenCalled())
+      for (const [options] of mockUpdate.mock.calls) {
+        expect(options.variables.input).toEqual([
+          { id: 'step2.id', x: expectedX, y: expectedY }
+        ])
+        expect(options.optimisticResponse.stepBlockPositionUpdate).toEqual([
+          {
+            __typename: 'StepBlock',
+            id: 'step2.id',
+            x: expectedX,
+            y: expectedY
+          }
+        ])
+      }
+      if (socialX == null || socialY == null) {
+        expect(mockJourneyUpdate).toHaveBeenCalledWith(
+          expect.objectContaining({
+            variables: {
+              id: defaultJourney.id,
+              input: {
+                socialNodeX: socialX ?? DEFAULT_SOCIAL_NODE_X,
+                socialNodeY: socialY ?? DEFAULT_SOCIAL_NODE_Y
+              }
+            }
+          })
+        )
+      } else {
+        expect(mockJourneyUpdate).not.toHaveBeenCalled()
+      }
+      expect(screen.getByRole('button', { name: 'Undo' })).toBeDisabled()
+    }
+  )
+
+  it.each([
+    { x: null, y: null, expectedX: 800, expectedY: 185 },
+    { x: 800, y: null, expectedX: 800, expectedY: 185 },
+    { x: null, y: -8, expectedX: 1057, expectedY: -8 }
+  ])(
+    'avoids a saved MCP append when initializing a sibling: %j',
+    async ({ x, y, expectedX, expectedY }) => {
+      const mixedSteps = steps.slice(0, 3).map((step, index) => ({
+        ...step,
+        children: [],
+        nextBlockId: index === 0 ? 'step2.id' : null
+      }))
+      const positionedBlocks = [
+        { __typename: 'StepBlock', id: 'step0.id', x: 543, y: -8 },
+        { __typename: 'StepBlock', id: 'step1.id', x, y },
+        { __typename: 'StepBlock', id: 'step2.id', x: 800, y: -8 }
+      ]
+      const mockUpdate = vi.fn()
+      mockUseStepBlockPositionUpdateMutation.mockReturnValue([
+        mockUpdate,
+        vi.fn() as unknown as useMutation.Result<StepBlockPositionUpdate>
+      ])
+
+      render(
+        <MockedProvider
+          mocks={[
+            {
+              ...mockGetStepBlocksWithPosition,
+              result: { data: { blocks: positionedBlocks } }
+            }
+          ]}
+        >
+          <SnackbarProvider>
+            <JourneyProvider value={{ journey: defaultJourney }}>
+              <EditorProvider
+                initialState={{
+                  steps: mixedSteps,
+                  activeSlide: ActiveSlide.JourneyFlow
+                }}
+              >
+                <MuxVideoUploadProvider>
+                  <JourneyFlow />
+                </MuxVideoUploadProvider>
+              </EditorProvider>
+            </JourneyProvider>
+          </SnackbarProvider>
+        </MockedProvider>
+      )
+
+      await waitFor(() => expect(mockUpdate).toHaveBeenCalled())
+      for (const [options] of mockUpdate.mock.calls) {
+        expect(options.variables.input).toEqual([
+          { id: 'step1.id', x: expectedX, y: expectedY }
+        ])
+        expect(options.optimisticResponse.stepBlockPositionUpdate).toEqual([
+          {
+            __typename: 'StepBlock',
+            id: 'step1.id',
+            x: expectedX,
+            y: expectedY
+          }
+        ])
+      }
+    }
+  )
 
   it('should reorganize graph', async () => {
     const result = vi.fn().mockReturnValue(mockGetStepBlocksWithPosition.result)

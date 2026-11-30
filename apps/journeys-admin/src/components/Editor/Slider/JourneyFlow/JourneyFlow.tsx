@@ -55,7 +55,11 @@ import { CustomEdge } from './edges/CustomEdge'
 import { ReferrerEdge } from './edges/ReferrerEdge'
 import { StartEdge } from './edges/StartEdge'
 import { JourneyAnalyticsCard } from './JourneyAnalyticsCard'
-import { type PositionMap, arrangeSteps } from './libs/arrangeSteps'
+import {
+  type PositionMap,
+  arrangeSteps,
+  initializeStepPositions
+} from './libs/arrangeSteps'
 import { convertToEdgeSource } from './libs/convertToEdgeSource'
 import { transformSteps } from './libs/transformSteps'
 import { useCreateStepFromAction } from './libs/useCreateStepFromAction'
@@ -236,10 +240,24 @@ export function JourneyFlow(): ReactElement {
       const input = [socialPreviewNodeInput, ...stepBlockInputs]
 
       if (onload) {
+        const missingStepPositions = initializeStepPositions(
+          steps,
+          data.blocks as GetStepBlocksWithPosition_blocks_StepBlock[]
+        )
+        const missingSocialPosition =
+          journey.socialNodeX == null || journey.socialNodeY == null
+            ? [
+                {
+                  id: 'SocialPreview',
+                  x: journey.socialNodeX ?? DEFAULT_SOCIAL_NODE_X,
+                  y: journey.socialNodeY ?? DEFAULT_SOCIAL_NODE_Y
+                }
+              ]
+            : []
         // Finish publishing the position query before its optimistic mutations
         // write back to the cache. Reentrant writes can leave useQuery stale.
         await Promise.resolve()
-        blockPositionUpdate(input)
+        blockPositionUpdate([...missingSocialPosition, ...missingStepPositions])
       } else {
         add({
           parameters: {

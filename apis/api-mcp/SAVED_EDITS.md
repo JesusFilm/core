@@ -384,6 +384,33 @@ Multiple insertions at an anchor preserve declared order. Receipts contain local
 complete `{sourceId, blockId}` entries per local copy key, including when the same
 source is copied several times. Opaque source IDs remain values in these entries.
 
+For `step_add`, placement after an unconnected Step automatically saves
+predecessor → new. To insert into A → B, supply
+`connection: { predecessor: { id: "A" }, successor: { id: "B" } }` alongside
+the sibling placement. The owner checks that A still points to B and saves
+A → new → B atomically. A null successor asserts that A has no continuation.
+These references also support forward locals. Placement before a Step infers
+only a unique incoming default edge. A connected after-anchor or a before-anchor
+without a unique default predecessor returns `AMBIGUOUS_INSERTION`. Name the
+intended edge after reading it. Button/poll branches and other incoming routes
+are never rewritten. Conflicting route commands in the same batch reject.
+
+`connection: "none"` requests sibling-only placement. `end` alone also means
+sibling order, without inferring a predecessor from the last stored rank or a
+fork. An empty journey starts at 0,0 and its first ordered Step is the start.
+New connected nodes default to a 41-unit visible horizontal gap measured from
+Admin's shared 216-unit Step bounds. Collision checks include mounted action
+rows. They shift only the new node along an unspecified axis. Explicit x/y stay
+fixed; a fully specified overlapping position or coordinate overflow rejects
+the whole save. Existing manual positions remain unchanged. Explicit graph
+arrangement retains its separate semantics. If the placement anchor has missing
+coordinates, initialize only those axes using Admin's collision-aware layout
+before placing the new Step. Save the anchor coordinates in the same history
+entry so opening Admin preserves the connected gap. Other unset Steps remain
+unset until Admin initializes them. Creation, placement and connections
+share one revision/history entry; undo/redo restores exact IDs, positions and
+links under the existing conflict checks.
+
 Step copies clear their default continuation and retain authorized action
 destinations according to Admin's source rules. Standalone Video duplication is
 unavailable; a whole-Step copy may include Video and preserved legacy descendants.
