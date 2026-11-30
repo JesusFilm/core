@@ -93,6 +93,97 @@ describe('owning structure planner', () => {
     readRows(base(), [action('yes', 'b'), action('no', 'c')])
   })
 
+  describe('new Step placement bounds', () => {
+    const add = (extra: Record<string, unknown> = {}) =>
+      editInput.parse({
+        journeyId: journey.id,
+        expectedRevision: '1',
+        idempotencyKey: '53e8ac4b-facd-4597-a300-a100b787ba09',
+        commands: [
+          {
+            type: 'step_add',
+            key: 'new',
+            cardKey: 'new_card',
+            placement: { position: 'after', anchor: { id: 'c' } },
+            ...extra
+          }
+        ]
+      }).commands
+
+    it('uses the predecessor bounds at negative coordinates and skips deleted obstacles', async () => {
+      readRows([
+        row('c', 'StepBlock', null, 0, { x: -1000, y: -300 }),
+        row('cc', 'CardBlock', 'c', 0),
+        row('deleted', 'StepBlock', null, 1, {
+          x: -743,
+          y: -300,
+          deletedAt: '2026-11-30T00:00:00Z'
+        })
+      ])
+      const result = await plan(add())
+      expect(
+        result.blockWrites.find(({ id }) => id === result.idMap.new)?.create
+      ).toMatchObject({ x: -743, y: -300 })
+    })
+
+    it('moves along x when y is explicit and rejects overflow without truncation', async () => {
+      readRows([
+        row('c', 'StepBlock', null, 0, { x: 0, y: 0 }),
+        row('cc', 'CardBlock', 'c', 0),
+        row('obstacle', 'StepBlock', null, 1, { x: 257, y: 0 }),
+        row('oc', 'CardBlock', 'obstacle', 0)
+      ])
+      const result = await plan(add({ y: 0 }))
+      expect(
+        result.blockWrites.find(({ id }) => id === result.idMap.new)?.create
+      ).toMatchObject({ x: 514, y: 0 })
+      readRows([
+        row('c', 'StepBlock', null, 0, { x: 2147483600, y: 0 }),
+        row('cc', 'CardBlock', 'c', 0)
+      ])
+      await expect(plan(add())).rejects.toThrow('VALIDATION_FAILED')
+    })
+
+    it('rejects forward connection cycles and newly assigned deleted targets', async () => {
+      await expect(
+        plan(
+          editInput.parse({
+            journeyId: journey.id,
+            expectedRevision: '1',
+            idempotencyKey: '53e8ac4b-facd-4597-a300-a100b787ba09',
+            commands: [
+              {
+                ...add()[0],
+                connection: { predecessor: { local: 'other' }, successor: null }
+              },
+              {
+                type: 'step_add',
+                key: 'other',
+                cardKey: 'other_card',
+                placement: end,
+                connection: { predecessor: { local: 'new' }, successor: null }
+              }
+            ]
+          }).commands
+        )
+      ).rejects.toThrow('VALIDATION_FAILED')
+      readRows(
+        base().map((block) =>
+          block.id === 'b'
+            ? { ...block, deletedAt: '2026-11-30T00:00:00Z' }
+            : block
+        )
+      )
+      await expect(
+        plan(
+          add({
+            connection: { predecessor: { id: 'a' }, successor: { id: 'b' } }
+          })
+        )
+      ).rejects.toThrow('ACCESS_DENIED_OR_NOT_FOUND')
+    })
+  })
+
   describe('Card starters', () => {
     const imageSource = { source: 'unsplash', id: 'starter-image' } as const
     const videoSource = {
@@ -375,6 +466,7 @@ describe('owning structure planner', () => {
         type: 'step_add',
         key: 'first',
         cardKey: 'first_card',
+        connection: 'none',
         placement: { position: 'before', anchor: { local: 'last' } }
       },
       { type: 'step_add', key: 'last', cardKey: 'last_card', placement: end }
@@ -552,12 +644,14 @@ describe('owning structure planner', () => {
         type: 'step_add',
         key: 'first',
         cardKey: 'first_card',
+        connection: 'none',
         placement: { position: 'after', anchor: { id: 'a' } }
       },
       {
         type: 'step_add',
         key: 'second',
         cardKey: 'second_card',
+        connection: 'none',
         placement: { position: 'after', anchor: { id: 'a' } }
       }
     ])

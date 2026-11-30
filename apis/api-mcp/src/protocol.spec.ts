@@ -356,6 +356,7 @@ describe.each(protocolVersions)('versioned tool results on %s', (version) => {
           key: 'new_step',
           cardKey: 'new_card',
           placement: { position: 'end' },
+          connection: { predecessor: { id: 'a' }, successor: { id: 'b' } },
           content: [
             { key: 'button', content: { kind: 'button', label: 'Continue' } }
           ]
