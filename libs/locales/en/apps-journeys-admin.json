@@ -1825,5 +1825,9 @@
   "Move here": "Move here",
   "Leaves {{collection}}": "Leaves {{collection}}",
   "Link here": "Link here",
-  "Keeps it where it is": "Keeps it where it is"
+  "Keeps it where it is": "Keeps it where it is",
+  "Unpublished Video": "Unpublished Video",
+  "Use Anyway": "Use Anyway",
+  "This video has not been published yet. It can still be added to a journey, but visitors will not be able to watch it until it is published.": "This video has not been published yet. It can still be added to a journey, but visitors will not be able to watch it until it is published.",
+  "Unpublished": "Unpublished"
 }
