@@ -99,7 +99,8 @@ export function HostForm({
     await updateHost({
       id: host.id,
       teamId: host.teamId,
-      input: hostLocation === '' ? { title: value } : { title: value, location: '' }
+      input:
+        hostLocation === '' ? { title: value } : { title: value, location: '' }
     })
   }
 
