@@ -1,6 +1,6 @@
 import { MockLink } from '@apollo/client/testing'
 import { MockedProvider } from '@apollo/client/testing/react'
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 
 import { JourneyProvider } from '@core/journeys/ui/JourneyProvider'
 
@@ -90,10 +90,9 @@ describe('HostForm', () => {
       'value',
       ''
     )
-    expect(getByRole('textbox', { name: 'Location' })).toHaveAttribute(
-      'value',
-      ''
-    )
+    expect(
+      screen.queryByRole('textbox', { name: 'Location' })
+    ).not.toBeInTheDocument()
     expect(getByTestId('avatar1').firstChild).toHaveAttribute(
       'data-testid',
       'UserProfile2Icon'
@@ -127,12 +126,11 @@ describe('HostForm', () => {
     expect(getByRole('button', { name: 'Clear' })).toBeInTheDocument()
     expect(getByRole('textbox', { name: 'Host Name' })).toHaveAttribute(
       'value',
-      defaultHost.title
+      'Cru International · Florida, USA'
     )
-    expect(getByRole('textbox', { name: 'Location' })).toHaveAttribute(
-      'value',
-      defaultHost.location
-    )
+    expect(
+      screen.queryByRole('textbox', { name: 'Location' })
+    ).not.toBeInTheDocument()
     expect(getByAltText('avatar1')).toHaveAttribute('src', defaultHost.src1)
     expect(getByAltText('avatar2')).toHaveAttribute('src', defaultHost.src2)
     expect(getByTestId('AlertCircleIcon')).toBeInTheDocument()
@@ -241,7 +239,7 @@ describe('HostForm', () => {
     expect(handleSelection).toHaveBeenCalledWith('selection')
   })
 
-  it('should call updatehost mutation on title change', async () => {
+  it('should move the location into the name and clear it on title change', async () => {
     const updateHostMock: MockLink.MockedResponse<
       UpdateHost,
       UpdateHostVariables
@@ -252,7 +250,8 @@ describe('HostForm', () => {
           id: 'hostId',
           teamId: 'team.id',
           input: {
-            title: 'Someone'
+            title: 'Someone',
+            location: ''
           }
         }
       },
@@ -261,8 +260,8 @@ describe('HostForm', () => {
           hostUpdate: {
             id: 'hostId',
             __typename: 'Host',
-            title: 'Title',
-            location: 'USA',
+            title: 'Someone',
+            location: '',
             src1: 'imageSrc1',
             src2: 'imageSrc2'
           }
@@ -304,7 +303,7 @@ describe('HostForm', () => {
         query: CREATE_HOST,
         variables: {
           teamId: 'team.id',
-          input: { title: 'value', location: '' }
+          input: { title: 'value' }
         }
       },
       result: {
@@ -351,7 +350,26 @@ describe('HostForm', () => {
     })
   })
 
-  it('should call updatehost mutation on location change', async () => {
+  it('should prefill the name with the location of a nameless host', () => {
+    render(
+      <MockedProvider>
+        <JourneyProvider
+          value={{
+            journey: { ...journey, host: { ...defaultHost, title: '' } },
+            renderMode: 'admin'
+          }}
+        >
+          <HostForm handleSelection={vi.fn()} getAllTeamHostsQuery={vi.fn()} />
+        </JourneyProvider>
+      </MockedProvider>
+    )
+
+    expect(screen.getByRole('textbox', { name: 'Host Name' })).toHaveValue(
+      'Florida, USA'
+    )
+  })
+
+  it('should only update the title when the host has no location', async () => {
     const updateHostMock: MockLink.MockedResponse<
       UpdateHost,
       UpdateHostVariables
@@ -361,9 +379,7 @@ describe('HostForm', () => {
         variables: {
           id: 'hostId',
           teamId: 'team.id',
-          input: {
-            location: 'California, USA'
-          }
+          input: { title: 'Someone' }
         }
       },
       result: {
@@ -371,143 +387,36 @@ describe('HostForm', () => {
           hostUpdate: {
             id: 'hostId',
             __typename: 'Host',
-            title: 'Cru International',
-            location: 'California, USA',
+            title: 'Someone',
+            location: null,
             src1: 'imageSrc1',
             src2: 'imageSrc2'
           }
         }
       }
     }
-
     const mockHostUpdateResult = vi.fn().mockReturnValue(updateHostMock.result)
 
-    const handleSelection = vi.fn()
-    const mockGetAllTeamHostsQuery = vi.fn()
     render(
       <MockedProvider
         mocks={[{ ...updateHostMock, result: mockHostUpdateResult }]}
       >
-        <JourneyProvider value={{ journey, renderMode: 'admin' }}>
-          <HostForm
-            handleSelection={handleSelection}
-            getAllTeamHostsQuery={mockGetAllTeamHostsQuery}
-          />
-        </JourneyProvider>
-      </MockedProvider>
-    )
-
-    const input = screen.getByRole('textbox', { name: 'Location' })
-    fireEvent.change(input, { target: { value: 'California, USA' } })
-    fireEvent.submit(input)
-    await waitFor(() => {
-      expect(mockHostUpdateResult).toHaveBeenCalled()
-    })
-  })
-
-  it('should not create a host when only a location is entered', async () => {
-    const mockCreateResult = vi.fn(() => ({
-      data: {
-        hostCreate: { __typename: 'Host' as const, id: 'host.id', title: '' }
-      }
-    }))
-    const hostCreateMock: MockLink.MockedResponse<
-      CreateHost,
-      CreateHostVariables
-    > = {
-      request: {
-        query: CREATE_HOST,
-        variables: {
-          teamId: 'team.id',
-          input: { title: '', location: 'California, USA' }
-        }
-      },
-      result: mockCreateResult
-    }
-
-    render(
-      <MockedProvider mocks={[hostCreateMock]}>
         <JourneyProvider
-          value={{ journey: { ...journey, host: null }, renderMode: 'admin' }}
+          value={{
+            journey: { ...journey, host: { ...defaultHost, location: null } },
+            renderMode: 'admin'
+          }}
         >
           <HostForm handleSelection={vi.fn()} getAllTeamHostsQuery={vi.fn()} />
         </JourneyProvider>
       </MockedProvider>
     )
 
-    const input = screen.getByRole('textbox', { name: 'Location' })
-    fireEvent.change(input, { target: { value: 'California, USA' } })
+    const input = screen.getByRole('textbox', { name: 'Host Name' })
+    expect(input).toHaveValue('Cru International')
+    fireEvent.change(input, { target: { value: 'Someone' } })
     fireEvent.submit(input)
-
-    // let any (unwanted) hostCreate mock resolve before asserting it never ran
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 100))
-    })
-    expect(mockCreateResult).not.toHaveBeenCalled()
-    expect(screen.getByRole('textbox', { name: 'Location' })).toHaveValue(
-      'California, USA'
-    )
-  })
-
-  it('should create a host with the pending location once a name is entered', async () => {
-    const hostCreateMock: MockLink.MockedResponse<
-      CreateHost,
-      CreateHostVariables
-    > = {
-      request: {
-        query: CREATE_HOST,
-        variables: {
-          teamId: 'team.id',
-          input: { title: 'Cru International', location: 'California, USA' }
-        }
-      },
-      result: {
-        data: {
-          hostCreate: {
-            __typename: 'Host',
-            id: 'host.id',
-            title: 'Cru International'
-          }
-        }
-      }
-    }
-
-    const mockCreateResult = vi.fn().mockReturnValue(hostCreateMock.result)
-    const mockJourneyUpdateResult = vi
-      .fn()
-      .mockReturnValue(updateJourneyHostMock.result)
-
-    render(
-      <MockedProvider
-        mocks={[
-          { ...hostCreateMock, result: mockCreateResult },
-          { ...updateJourneyHostMock, result: mockJourneyUpdateResult }
-        ]}
-      >
-        <JourneyProvider
-          value={{ journey: { ...journey, host: null }, renderMode: 'admin' }}
-        >
-          <HostForm handleSelection={vi.fn()} getAllTeamHostsQuery={vi.fn()} />
-        </JourneyProvider>
-      </MockedProvider>
-    )
-
-    const locationInput = screen.getByRole('textbox', { name: 'Location' })
-    fireEvent.change(locationInput, { target: { value: 'California, USA' } })
-    fireEvent.submit(locationInput)
-    await waitFor(() =>
-      expect(screen.getByRole('textbox', { name: 'Location' })).toHaveValue(
-        'California, USA'
-      )
-    )
-    expect(mockCreateResult).not.toHaveBeenCalled()
-
-    const titleInput = screen.getByRole('textbox', { name: 'Host Name' })
-    fireEvent.change(titleInput, { target: { value: '  Cru International  ' } })
-    fireEvent.submit(titleInput)
-
-    await waitFor(() => expect(mockCreateResult).toHaveBeenCalledTimes(1))
-    await waitFor(() => expect(mockJourneyUpdateResult).toHaveBeenCalled())
+    await waitFor(() => expect(mockHostUpdateResult).toHaveBeenCalled())
   })
 
   it('should not create a host when the name is blank', async () => {
@@ -522,7 +431,7 @@ describe('HostForm', () => {
     > = {
       request: {
         query: CREATE_HOST,
-        variables: { teamId: 'team.id', input: { title: '', location: '' } }
+        variables: { teamId: 'team.id', input: { title: '' } }
       },
       result: mockCreateResult
     }
