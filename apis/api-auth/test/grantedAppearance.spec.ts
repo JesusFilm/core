@@ -552,6 +552,15 @@ describe('appearance through OAuth, MCP HTTP, gateway and the real Journeys stor
           )
         )
         available = true
+        // The bounded read can return while a failed reconnect is still in
+        // flight. Refresh until a new client has received the recovered flags.
+        await vi.waitFor(
+          async () =>
+            expect(JSON.stringify(await f.discover())).toContain(
+              'tracking_set'
+            ),
+          { timeout: 15000, interval: 25 }
+        )
         f.receipt(await f.edit(await tracking()))
         expect((await f.snapshot()).revision).toBe(
           (BigInt(before.revision) + 2n).toString()
