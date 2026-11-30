@@ -1,3 +1,7 @@
+import { fork } from 'node:child_process'
+import { once } from 'node:events'
+import { fileURLToPath } from 'node:url'
+
 import { createLaunchDarklyClient } from '@core/shared/ui/getLaunchDarklyClient'
 import { auth } from '@core/yoga/firebaseClient'
 
@@ -43,6 +47,32 @@ describe('MCP current actor targeting', () => {
         providerError = listener
       }
     } as unknown as ReturnType<typeof createLaunchDarklyClient>)
+  })
+
+  it('contains malformed identity configuration without leaking credential diagnostics or initializing the provider', async () => {
+    const marker = 'controlled-private-credential-marker'
+    const child = fork(
+      fileURLToPath(
+        new URL('../test/authoring-provider-process.ts', import.meta.url)
+      ),
+      [],
+      {
+        execArgv: ['--import', 'tsx'],
+        env: { ...process.env, GOOGLE_APPLICATION_JSON: marker },
+        stdio: ['ignore', 'pipe', 'pipe', 'ipc']
+      }
+    )
+    let diagnostics = ''
+    child.stdout?.on('data', (chunk: Buffer) => {
+      diagnostics += chunk.toString()
+    })
+    child.stderr?.on('data', (chunk: Buffer) => {
+      diagnostics += chunk.toString()
+    })
+    const exited = once(child, 'exit')
+    expect((await once(child, 'message'))[0]).toEqual({ features: [] })
+    expect((await exited)[0]).toBe(0)
+    expect(diagnostics).not.toContain(marker)
   })
 
   it('isolates simultaneous actors, uses trusted Admin identity, and refreshes without a new grant', async () => {

@@ -1,7 +1,6 @@
 import type { LDClient } from '@launchdarkly/node-server-sdk'
 
 import { createLaunchDarklyClient } from '@core/shared/ui/getLaunchDarklyClient'
-import { auth } from '@core/yoga/firebaseClient'
 import {
   type AuthoringFeature,
   authoringFeature
@@ -16,6 +15,11 @@ export interface AuthoringFeatures {
 export function createAuthoringFeatures(sdkKey?: string): AuthoringFeatures {
   let client: LDClient | undefined
   let starting: Promise<LDClient> | undefined
+  // Load identity configuration inside the fail-closed boundary too. A broken
+  // credential must not throw during module startup or print its raw value.
+  let identityClient:
+    | Promise<typeof import('@core/yoga/firebaseClient')>
+    | undefined
   let closed = false
   const getClient = () => {
     starting ??= Promise.resolve().then(async () => {
@@ -57,7 +61,8 @@ export function createAuthoringFeatures(sdkKey?: string): AuthoringFeatures {
     async evaluate(subject) {
       try {
         if (closed || !sdkKey) return []
-        const identity = await auth.getUser(subject)
+        identityClient ??= import('@core/yoga/firebaseClient')
+        const identity = await (await identityClient).auth.getUser(subject)
         if (identity.uid !== subject || identity.disabled) return []
         const user = {
           key: identity.uid,
