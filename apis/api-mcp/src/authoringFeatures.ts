@@ -17,9 +17,7 @@ export function createAuthoringFeatures(sdkKey?: string): AuthoringFeatures {
   let starting: Promise<LDClient> | undefined
   // Load identity configuration inside the fail-closed boundary too. A broken
   // credential must not throw during module startup or print its raw value.
-  let identityClient:
-    | Promise<typeof import('@core/yoga/firebaseClient')>
-    | undefined
+  let identityClient: Promise<typeof import('./authoringIdentity')> | undefined
   let closed = false
   const getClient = () => {
     starting ??= Promise.resolve().then(async () => {
@@ -61,7 +59,9 @@ export function createAuthoringFeatures(sdkKey?: string): AuthoringFeatures {
     async evaluate(subject) {
       try {
         if (closed || !sdkKey) return []
-        identityClient ??= import('@core/yoga/firebaseClient')
+        identityClient ??= import(
+          /* webpackChunkName: "mcp-authoring-identity" */ './authoringIdentity'
+        )
         const identity = await (await identityClient).auth.getUser(subject)
         if (identity.uid !== subject || identity.disabled) return []
         const user = {
