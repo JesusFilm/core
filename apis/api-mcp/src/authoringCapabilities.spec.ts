@@ -89,4 +89,44 @@ describe('MCP capability projection', () => {
     expect(projected.commands).toEqual([])
     expect(Buffer.byteLength(JSON.stringify(projected))).toBe(524288)
   })
+
+  it('reports tracking history eligibility consistently with the available action', () => {
+    const owner = {
+      contractVersion: '1' as const,
+      kind: 'journey_history',
+      undoEntryId: 'tracking',
+      redoEntryId: null,
+      entries: [
+        {
+          entryId: 'tracking',
+          eligible: true,
+          requiredFeatures: ['editJourneyTrackingMetrics']
+        }
+      ]
+    }
+    expect(projectCapabilities(owner, [])).toMatchObject({
+      undoEntryId: null,
+      entries: [{ eligible: false }]
+    })
+    expect(
+      projectCapabilities(owner, ['editJourneyTrackingMetrics'])
+    ).toMatchObject({
+      undoEntryId: 'tracking',
+      entries: [{ eligible: true }]
+    })
+    expect(owner.entries[0].eligible).toBe(true)
+  })
+
+  it('does not advertise tracking editing beyond the owner command capabilities', () => {
+    expect(
+      projectCapabilities(
+        {
+          contractVersion: '1',
+          commands: [],
+          allowedOperations: ['journey_read']
+        },
+        ['editJourneyTrackingMetrics']
+      )
+    ).toMatchObject({ commands: [], availableFeatures: [] })
+  })
 })

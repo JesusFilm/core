@@ -27,6 +27,12 @@ describe('appearance through OAuth, MCP HTTP, gateway and the real Journeys stor
     aiChatEditor: false
   }
   let providerUnavailable = false
+  let providerState:
+    | 'valid'
+    | 'invalid'
+    | 'uninitialized'
+    | 'missing'
+    | 'nonboolean' = 'valid'
   let catalog = new Set(['529', '496'])
   let catalogUnavailable = false
   const catalogRequests: string[] = []
@@ -100,7 +106,15 @@ describe('appearance through OAuth, MCP HTTP, gateway and the real Journeys stor
     return {
       ...(await f.snapshot()),
       theme: await theme(),
-      chats: await chats()
+      chats: await chats(),
+      history: await f.journeys.mcpEditHistory.findMany({
+        where: { journeyId: f.journeyId },
+        orderBy: { id: 'asc' }
+      }),
+      receipts: await f.journeys.mcpEditOperation.findMany({
+        where: { journeyId: f.journeyId },
+        orderBy: { id: 'asc' }
+      })
     }
   }
   const denied = (
@@ -110,6 +124,13 @@ describe('appearance through OAuth, MCP HTTP, gateway and the real Journeys stor
     expect(result.text).toContain(code)
     expect(result.json.result?.isError).toBe(true)
   }
+  const trackingFields = [
+    { suffix: 'ac', field: 'eventLabel' },
+    { suffix: 'button', field: 'eventLabel' },
+    { suffix: 'yes', field: 'eventLabel' },
+    { suffix: 'video', field: 'eventLabel' },
+    { suffix: 'video', field: 'endEventLabel' }
+  ] as const
 
   beforeEach(() => {
     catalog = new Set(['529', '496'])
@@ -121,6 +142,7 @@ describe('appearance through OAuth, MCP HTTP, gateway and the real Journeys stor
       aiChatEditor: false
     }
     providerUnavailable = false
+    providerState = 'valid'
     vi.mocked(firebaseAuth.getUser).mockImplementation(
       async (uid) =>
         ({
@@ -131,15 +153,26 @@ describe('appearance through OAuth, MCP HTTP, gateway and the real Journeys stor
     )
     vi.mocked(createLaunchDarklyClient).mockReturnValue({
       waitForInitialization: async () => undefined,
-      initialized: () => true,
+      initialized: () => providerState !== 'uninitialized',
       close: () => undefined,
       on: vi.fn(),
       allFlagsState: async (user: { key: string }) => {
         if (providerUnavailable)
           throw new Error('Controlled provider unavailable')
         return {
-          valid: true,
-          toJSON: () => (user.key === 'alice' ? { ...features } : {})
+          valid: providerState !== 'invalid',
+          toJSON: () =>
+            user.key === 'alice'
+              ? {
+                  ...features,
+                  editJourneyTrackingMetrics:
+                    providerState === 'missing'
+                      ? undefined
+                      : providerState === 'nonboolean'
+                        ? 'true'
+                        : features.editJourneyTrackingMetrics
+                }
+              : {}
         }
       }
     } as unknown as ReturnType<typeof createLaunchDarklyClient>)
@@ -180,17 +213,17 @@ describe('appearance through OAuth, MCP HTTP, gateway and the real Journeys stor
         ])
       )
     )
-    denied(
-      await f.edit(
-        await f.input([
-          {
-            type: 'tracking_set',
-            block: { id: f.id('ac') },
-            eventLabel: 'share'
-          }
-        ])
-      )
+    const prohibited = await f.edit(
+      await f.input([
+        {
+          type: 'tracking_set',
+          block: { id: f.id('ac') },
+          eventLabel: 'share'
+        }
+      ])
     )
+    denied(prohibited)
+    expect(prohibited.text).toContain('Refresh tools/list and journey_read')
     features.editJourneyTrackingMetrics = true
     expect(schema(await f.discover())).toContain('tracking_set')
   })
@@ -218,6 +251,8 @@ describe('appearance through OAuth, MCP HTTP, gateway and the real Journeys stor
     const bobTools = await f.discover(bob)
     expect(JSON.stringify(aliceTools.result.tools)).toContain('card_chat_set')
     expect(JSON.stringify(bobTools.result.tools)).not.toContain('card_chat_set')
+    expect(JSON.stringify(aliceTools.result.tools)).toContain('tracking_set')
+    expect(JSON.stringify(bobTools.result.tools)).not.toContain('tracking_set')
     const [alicePage, bobPage] = await Promise.all([
       f.call('journey_read', { journeyId: f.journeyId, view: 'settings' }),
       f.call('journey_read', { journeyId: f.journeyId, view: 'settings' }, bob)
@@ -238,6 +273,79 @@ describe('appearance through OAuth, MCP HTTP, gateway and the real Journeys stor
     ])
     denied(await f.edit(input, bob))
     f.receipt(await f.edit(input))
+    const tracking = await f.input([
+      {
+        type: 'tracking_set',
+        block: { id: f.id('ac') },
+        eventLabel: 'share'
+      }
+    ])
+    denied(await f.edit(tracking, bob))
+    f.receipt(await f.edit(tracking))
+    // Tracking is the source's only non-default gated configuration.
+    await f.journeys.block.update({
+      where: { id: f.id('ac') },
+      data: { showAssistant: null, expandChatByDefault: null }
+    })
+    const beforeCopy = await snapshot()
+    denied(
+      await f.edit(
+        await f.input([
+          {
+            type: 'step_duplicate',
+            source: { id: f.id('a') },
+            key: 'copy',
+            placement: { position: 'end' }
+          }
+        ]),
+        bob
+      )
+    )
+    expect(await snapshot()).toEqual(beforeCopy)
+  })
+
+  it('keeps View only and published journey capabilities below actor tracking approval', async () => {
+    const view = await f.consent('view')
+    expect(JSON.stringify((await f.discover(view)).result.tools)).not.toContain(
+      'tracking_set'
+    )
+    const read = await f.call(
+      'journey_read',
+      { journeyId: f.journeyId, view: 'settings' },
+      view
+    )
+    expect(read.json.result!.structuredContent!.commands).toEqual([])
+    expect(
+      read.json.result!.structuredContent!.allowedOperations
+    ).not.toContain('journey_edit')
+    denied(
+      await f.edit(
+        await f.input([
+          {
+            type: 'tracking_set',
+            block: { id: f.id('ac') },
+            eventLabel: 'share'
+          }
+        ]),
+        view
+      )
+    )
+    await f.journeys.journey.update({
+      where: { id: f.journeyId },
+      data: {
+        status: 'published',
+        publishedAt: new Date(),
+        firstPublishedAt: new Date()
+      }
+    })
+    const published = await f.call('journey_read', {
+      journeyId: f.journeyId,
+      view: 'settings'
+    })
+    expect(published.json.result!.structuredContent!.commands).toEqual([])
+    expect(
+      published.json.result!.structuredContent!.availableFeatures
+    ).not.toContain('editJourneyTrackingMetrics')
   })
 
   it('retains chat guards and history eligibility with fresh final authorization', async () => {
@@ -1094,23 +1202,309 @@ describe('appearance through OAuth, MCP HTTP, gateway and the real Journeys stor
     )
   })
 
-  it.each(['ac', 'button', 'yes', 'video'])(
-    'sets/clears mounted tracking for %s and preserves unrelated fields in history',
-    async (suffix) => {
-      const blockId = f.id(suffix)
-      const receipt = await f.save([
+  it.each(trackingFields)(
+    'requires current tracking authorization to restore removed $suffix / $field',
+    async ({ suffix, field }) => {
+      await f.journeys.block.update({
+        where: { id: f.id(suffix) },
+        data: { [field]: 'prayerRequest' }
+      })
+      features.editJourneyTrackingMetrics = false
+      const removed = await f.save([
+        suffix === 'ac'
+          ? { type: 'step_remove', step: { id: f.id('a') } }
+          : { type: 'block_remove', block: { id: f.id(suffix) } }
+      ])
+      const before = await snapshot()
+      const history = (
+        await f.call('journey_history', { journeyId: f.journeyId })
+      ).json.result!.structuredContent!
+      expect(history.undoEntryId).toBeNull()
+      expect(history.entries).toContainEqual(
+        expect.objectContaining({ entryId: removed.historyId, eligible: false })
+      )
+      denied(await f.historyAction('undo', removed.historyId!))
+      expect(await snapshot()).toEqual(before)
+      features.editJourneyTrackingMetrics = true
+      f.receipt(await f.historyAction('undo', removed.historyId!))
+      expect(
+        await f.journeys.block.findUnique({ where: { id: f.id(suffix) } })
+      ).toMatchObject({ [field]: 'prayerRequest', deletedAt: null })
+      features.editJourneyTrackingMetrics = false
+      f.receipt(await f.historyAction('redo', removed.historyId!))
+    }
+  )
+
+  it.each(trackingFields)(
+    'copies actual $suffix / $field configuration and gates restoration, not deletion',
+    async ({ suffix, field }) => {
+      await f.journeys.block.update({
+        where: { id: f.id(suffix) },
+        data: { [field]: 'prayerRequest' }
+      })
+      // The fixture's legacy submit Button has no form. Use ordinary navigation
+      // state so restoration is eligible independently of the tracking flag.
+      await f.journeys.block.update({
+        where: { id: f.id('button') },
+        data: { submitEnabled: false }
+      })
+      const source =
+        suffix === 'ac'
+          ? 'a'
+          : suffix === 'video'
+            ? 'b'
+            : suffix === 'yes'
+              ? 'poll'
+              : 'button'
+      const kind = suffix === 'ac' || suffix === 'video' ? 'step' : 'block'
+      const command = {
+        type: kind === 'step' ? 'step_duplicate' : 'block_duplicate',
+        source: { id: f.id(source) },
+        key: 'copy',
+        placement: { position: 'end' }
+      }
+      features.editJourneyTrackingMetrics = false
+      const before = await snapshot()
+      denied(await f.edit(await f.input([command])))
+      expect(await snapshot()).toEqual(before)
+      features.editJourneyTrackingMetrics = true
+      const copied = await f.save([command])
+      const copyId = copied.duplicateMaps!.copy.find(
+        ({ sourceId }) => sourceId === f.id(suffix)
+      )!.blockId
+      expect(
+        await f.journeys.block.findUnique({ where: { id: copyId } })
+      ).toMatchObject({ [field]: 'prayerRequest', deletedAt: null })
+      features.editJourneyTrackingMetrics = false
+      f.receipt(await f.historyAction('undo', copied.historyId!))
+      const hidden = await snapshot()
+      denied(await f.historyAction('redo', copied.historyId!))
+      expect(await snapshot()).toEqual(hidden)
+      features.editJourneyTrackingMetrics = true
+      f.receipt(await f.historyAction('redo', copied.historyId!))
+      expect(
+        await f.journeys.block.findUnique({ where: { id: copyId } })
+      ).toMatchObject({ [field]: 'prayerRequest', deletedAt: null })
+    }
+  )
+
+  it.each(['presentation', 'structure'])(
+    'keeps default %s creation and its history available without tracking',
+    async (kind) => {
+      features.editJourneyTrackingMetrics = false
+      const created = await f.save([
+        kind === 'presentation'
+          ? {
+              type: 'block_add',
+              key: 'plain',
+              cardId: f.id('ac'),
+              placement: { position: 'end' },
+              block: { kind: 'button', label: 'Default tracking' }
+            }
+          : {
+              type: 'step_add',
+              key: 'plain',
+              cardKey: 'plain_card',
+              placement: { position: 'end' }
+            }
+      ])
+      f.receipt(await f.historyAction('undo', created.historyId!))
+      f.receipt(await f.historyAction('redo', created.historyId!))
+    }
+  )
+
+  it.each(trackingFields)(
+    'gates non-default creation for $suffix / $field without partial writes',
+    async ({ suffix, field }) => {
+      const key =
+        suffix === 'ac'
+          ? 'new_card'
+          : suffix === 'yes'
+            ? 'new_option'
+            : 'new_block'
+      const content =
+        suffix === 'ac'
+          ? []
+          : [
+              {
+                key: suffix === 'yes' ? 'new_poll' : key,
+                content:
+                  suffix === 'yes'
+                    ? {
+                        kind: 'poll',
+                        options: [{ key, label: 'Tracked option' }]
+                      }
+                    : { kind: suffix === 'video' ? 'video' : 'button' }
+              }
+            ]
+      const input = await f.input([
         {
-          type: 'tracking_set',
-          block: { id: blockId },
-          eventLabel: 'prayerRequest',
-          ...(suffix === 'video'
-            ? { endEventLabel: 'specialVideoComplete' }
-            : {})
+          type: 'typography_set',
+          blockId: f.id('heading'),
+          content: 'Atomic with tracking'
+        },
+        {
+          type: 'step_add',
+          key: 'new_step',
+          cardKey: 'new_card',
+          placement: { position: 'end' },
+          content
+        },
+        { type: 'tracking_set', block: { local: key }, [field]: 'share' }
+      ])
+      features.editJourneyTrackingMetrics = false
+      const before = await snapshot()
+      denied(await f.edit(input))
+      expect(await snapshot()).toEqual(before)
+      features.editJourneyTrackingMetrics = true
+      const saved = f.receipt(await f.edit(input))
+      expect(
+        await f.journeys.block.findUnique({ where: { id: saved.idMap[key] } })
+      ).toMatchObject({ [field]: 'share' })
+      features.editJourneyTrackingMetrics = false
+      const committed = await snapshot()
+      expect(f.receipt(await f.edit(input))).toEqual(saved)
+      expect(await snapshot()).toEqual(committed)
+    }
+  )
+
+  it.each(['planning', 'commit'])(
+    'gates same-batch copy sources at %s authorization and preserves atomic receipts/history',
+    async (phase) => {
+      await f.journeys.block.update({
+        where: { id: f.id('button') },
+        data: { eventLabel: 'share', submitEnabled: false }
+      })
+      const input = await f.input([
+        {
+          type: 'typography_set',
+          blockId: f.id('heading'),
+          content: 'Both copies or nothing'
+        },
+        {
+          type: 'block_duplicate',
+          source: { id: f.id('button') },
+          key: 'first',
+          placement: { position: 'end' }
+        },
+        {
+          type: 'block_duplicate',
+          source: { local: 'first' },
+          key: 'second',
+          placement: { position: 'end' }
         }
       ])
+      const before = await snapshot()
+      if (phase === 'planning') features.editJourneyTrackingMetrics = false
+      else
+        f.checkpoint = async (point) => {
+          if (point === 'after_accept')
+            features.editJourneyTrackingMetrics = false
+        }
+      denied(await f.edit(input))
+      expect(await snapshot()).toEqual(before)
+      f.checkpoint = undefined
+      features.editJourneyTrackingMetrics = true
+      const saved = f.receipt(await f.edit(input))
+      for (const key of ['first', 'second'])
+        expect(
+          await f.journeys.block.findUnique({ where: { id: saved.idMap[key] } })
+        ).toMatchObject({ eventLabel: 'share', deletedAt: null })
+      features.editJourneyTrackingMetrics = false
+      const committed = await snapshot()
+      expect(f.receipt(await f.edit(input))).toEqual(saved)
+      expect(await snapshot()).toEqual(committed)
+      await f.journeys.userTeam.delete({
+        where: {
+          teamId_userId: { teamId: 'structure-team-alice', userId: 'alice' }
+        }
+      })
+      denied(await f.edit(input))
+    }
+  )
+
+  it('preserves legacy tracking in sparse text, layout and navigation edits and unrelated history', async () => {
+    for (const { suffix, field } of trackingFields)
+      await f.journeys.block.update({
+        where: { id: f.id(suffix) },
+        data: { [field]: 'share' }
+      })
+    features.editJourneyTrackingMetrics = false
+    const saved = await f.save([
+      {
+        type: 'typography_set',
+        blockId: f.id('heading'),
+        content: 'Sparse text'
+      },
+      { type: 'button_set', blockId: f.id('button'), label: 'Sparse label' },
+      { type: 'card_set', blockId: f.id('ac'), backgroundColor: '#123456' },
+      {
+        type: 'action_set',
+        block: { id: f.id('yes') },
+        action: { kind: 'step', destination: { id: f.id('c') } }
+      }
+    ])
+    for (const direction of ['undo', 'redo'] as const) {
+      f.receipt(await f.historyAction(direction, saved.historyId!))
+      for (const { suffix, field } of trackingFields)
+        expect(
+          await f.journeys.block.findUnique({ where: { id: f.id(suffix) } })
+        ).toMatchObject({ [field]: 'share' })
+    }
+  })
+
+  it.each(['invalid', 'uninitialized', 'missing', 'nonboolean'] as const)(
+    'denies tracking with %s evaluation while preserving authorized reads',
+    async (state) => {
+      providerState = state
+      expect(JSON.stringify((await f.discover()).result.tools)).not.toContain(
+        'tracking_set'
+      )
+      const before = await snapshot()
+      denied(
+        await f.edit(
+          await f.input([
+            {
+              type: 'tracking_set',
+              block: { id: f.id('ac') },
+              eventLabel: 'share'
+            }
+          ])
+        )
+      )
+      expect(await snapshot()).toEqual(before)
+      expect(
+        (
+          await f.call('journey_read', {
+            journeyId: f.journeyId,
+            view: 'settings'
+          })
+        ).json.result!.isError
+      ).not.toBe(true)
+    }
+  )
+
+  it.each(trackingFields)(
+    'sets, replaces and clears $suffix / $field only with current tracking authorization',
+    async ({ suffix, field }) => {
+      const blockId = f.id(suffix)
+      const command = (value: string | null) => ({
+        type: 'tracking_set',
+        block: { id: blockId },
+        [field]: value
+      })
+      const assertDenied = async (value: string | null) => {
+        const before = await snapshot()
+        denied(await f.edit(await f.input([command(value)])))
+        expect(await snapshot()).toEqual(before)
+      }
+      features.editJourneyTrackingMetrics = false
+      await assertDenied('prayerRequest')
+      features.editJourneyTrackingMetrics = true
+      const receipt = await f.save([command('prayerRequest')])
       expect(
         await f.journeys.block.findUnique({ where: { id: blockId } })
-      ).toMatchObject({ eventLabel: 'prayerRequest' })
+      ).toMatchObject({ [field]: 'prayerRequest' })
       const admin = await f.adminRead(
         'blocks { id ... on CardBlock { eventLabel } ... on ButtonBlock { eventLabel } ... on RadioOptionBlock { eventLabel } ... on VideoBlock { eventLabel endEventLabel } }'
       )
@@ -1119,21 +1513,139 @@ describe('appearance through OAuth, MCP HTTP, gateway and the real Journeys stor
       f.receipt(await f.historyAction('undo', receipt.historyId!))
       expect(
         await f.journeys.block.findUnique({ where: { id: blockId } })
-      ).toMatchObject({ eventLabel: null })
+      ).toMatchObject({ [field]: null })
+      features.editJourneyTrackingMetrics = false
+      const undone = await snapshot()
+      denied(await f.historyAction('redo', receipt.historyId!))
+      expect(await snapshot()).toEqual(undone)
+      features.editJourneyTrackingMetrics = true
       f.receipt(await f.historyAction('redo', receipt.historyId!))
-      await f.save([
-        {
-          type: 'tracking_set',
-          block: { id: blockId },
-          eventLabel: null,
-          ...(suffix === 'video' ? { endEventLabel: null } : {})
-        }
-      ])
+      features.editJourneyTrackingMetrics = false
+      await assertDenied('share')
+      await assertDenied(null)
+      const committed = await snapshot()
+      denied(await f.historyAction('undo', receipt.historyId!))
+      expect(await snapshot()).toEqual(committed)
+      features.editJourneyTrackingMetrics = true
+      await f.save([command('share')])
       expect(
         await f.journeys.block.findUnique({ where: { id: blockId } })
-      ).toMatchObject({ eventLabel: null })
+      ).toMatchObject({ [field]: 'share' })
+      await f.save([command(null)])
+      expect(
+        await f.journeys.block.findUnique({ where: { id: blockId } })
+      ).toMatchObject({ [field]: null })
     }
   )
+
+  it.each([false, true])(
+    'preserves ordinary Admin tracking writes with template=%s while MCP remains restricted',
+    async (template) => {
+      features.editJourneyTrackingMetrics = false
+      await f.journeys.journey.update({
+        where: { id: f.journeyId },
+        data: { template }
+      })
+      const result = await f.adminMutation(
+        'mutation($id: ID!) { buttonBlockUpdate(id: $id, input: { eventLabel: share }) { id eventLabel } }',
+        { id: f.id('button') }
+      )
+      expect(result.errors).toBeUndefined()
+      expect(
+        await f.journeys.block.findUnique({ where: { id: f.id('button') } })
+      ).toMatchObject({ eventLabel: 'share' })
+      const before = await snapshot()
+      denied(
+        await f.edit(
+          await f.input([
+            {
+              type: 'tracking_set',
+              block: { id: f.id('button') },
+              eventLabel: null
+            }
+          ])
+        )
+      )
+      expect(await snapshot()).toEqual(before)
+      if (template) {
+        features.editJourneyTrackingMetrics = true
+        denied(
+          await f.edit(
+            await f.input([
+              {
+                type: 'tracking_set',
+                block: { id: f.id('button') },
+                eventLabel: null
+              }
+            ])
+          )
+        )
+        expect(await snapshot()).toEqual(before)
+      }
+    }
+  )
+
+  it('rejects forged template state and template-source references without expanding MCP authority', async () => {
+    features.editJourneyTrackingMetrics = false
+    const before = await snapshot()
+    denied(
+      await f.edit(
+        await f.input([
+          {
+            type: 'tracking_set',
+            block: { id: f.id('ac') },
+            eventLabel: 'share',
+            template: true
+          }
+        ])
+      ),
+      'VALIDATION_FAILED'
+    )
+    const source = await f.journeys.journey.create({
+      data: {
+        slug: `template-${randomUUID()}`,
+        title: 'Synthetic template source',
+        languageId: '529',
+        template: true,
+        status: 'draft',
+        teamId: 'structure-team-alice',
+        blocks: {
+          create: { typename: 'StepBlock', id: `template-step-${randomUUID()}` }
+        }
+      },
+      include: { blocks: true }
+    })
+    await f.journeys.journey.update({
+      where: { id: f.journeyId },
+      data: { fromTemplateId: source.id }
+    })
+    const adopted = await snapshot()
+    denied(
+      await f.edit(
+        await f.input([
+          {
+            type: 'tracking_set',
+            block: { id: f.id('ac') },
+            eventLabel: 'share'
+          }
+        ])
+      )
+    )
+    denied(
+      await f.edit(
+        await f.input([
+          {
+            type: 'step_duplicate',
+            source: { id: source.blocks[0].id },
+            key: 'copy',
+            placement: { position: 'end' }
+          }
+        ])
+      )
+    )
+    expect(await snapshot()).toEqual(adopted)
+    expect((await snapshot()).blocks).toEqual(before.blocks)
+  })
 
   it.each(['websiteMode', 'editJourneyTrackingMetrics'] as const)(
     'checks current %s at edit acceptance and in history',

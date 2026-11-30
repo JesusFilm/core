@@ -100,6 +100,8 @@ describe('media through the real authorized HTTP and owning-store boundary', () 
     'controlled-media-internal-10559-at-least-32-characters'
   const f = structureFixture({
     issue,
+    canUseFeature: async (_userId, feature) =>
+      feature !== 'editJourneyTrackingMetrics',
     startupTimeoutMs: 120000,
     authUrl,
     journeysUrl,
@@ -1216,6 +1218,39 @@ describe('media through the real authorized HTTP and owning-store boundary', () 
       ).not.toBeNull()
     }
   )
+
+  it('preserves tracking labels through media edits and unrelated undo/redo with tracking unavailable', async () => {
+    await f.journeys.block.update({
+      where: { id: f.id('video') },
+      data: { eventLabel: 'prayerRequest', endEventLabel: 'share' }
+    })
+    const selected = await f.save([selectVideo()])
+    const configured = await f.save([
+      {
+        type: 'video_settings_set',
+        block: ref('video'),
+        startAt: 2,
+        endAt: 5,
+        autoplay: false
+      }
+    ])
+    for (const direction of ['undo', 'redo'] as const) {
+      f.receipt(await f.historyAction(direction, configured.historyId!))
+      expect(await image('video')).toMatchObject({
+        eventLabel: 'prayerRequest',
+        endEventLabel: 'share'
+      })
+    }
+    expect(selected.historyId).not.toBeNull()
+    const before = await f.snapshot()
+    const denied = await f.edit(
+      await f.input([
+        { type: 'tracking_set', block: ref('video'), endEventLabel: null }
+      ])
+    )
+    expect(denied.text).toContain('ACCESS_DENIED_OR_NOT_FOUND')
+    expect(await f.snapshot()).toEqual(before)
+  })
 
   it.each(['internal', 'youTube', 'mux'])(
     'selects and configures ready %s video without changing its ID or adjacent content',

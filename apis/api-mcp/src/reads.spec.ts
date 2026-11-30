@@ -34,7 +34,7 @@ describe('versioned owning-service results', () => {
 
   afterEach(() => vi.unstubAllGlobals())
 
-  function authoringSession() {
+  function authoringSession(mode: 'edit' | 'view' = 'edit') {
     const keys = generateKeyPairSync('rsa', { modulusLength: 2048 })
     const trust = {
       issuer: 'http://127.0.0.1:4011',
@@ -55,7 +55,7 @@ describe('versioned owning-service results', () => {
         connectionId: 'connection',
         grantVersion: 1,
         journeyIds: ['journey'],
-        mode: 'edit',
+        mode,
         requestId: randomUUID(),
         requestHash: 'a'.repeat(64),
         expiresAt: Date.now() + 60000,
@@ -77,11 +77,16 @@ describe('versioned owning-service results', () => {
       'token',
       randomUUID(),
       {
-        evaluate: async () => [],
+        evaluate: async () =>
+          mode === 'view' ? ['editJourneyTrackingMetrics'] : [],
         close: vi.fn()
       }
     )
   }
+
+  it('does not advertise tracking commands to a View only connection with a targeted actor', async () => {
+    expect(await authoringSession('view').features()).toEqual([])
+  })
 
   it('binds capability projection and wire output while preserving the owner data hash and final denial', async () => {
     const reads = authoringSession()

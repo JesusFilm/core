@@ -50,11 +50,20 @@ export function projectCapabilities(
         !entry?.eligible ||
         !entry.requiredFeatures ||
         entry.requiredFeatures.some((feature) => !features.includes(feature))
-      )
+      ) {
+        if (entry) entry.eligible = false
         projected[key] = null
+      }
     }
   }
-  projected.availableFeatures = features
+  // Tracking approval cannot grant a command withheld by the journey owner.
+  projected.availableFeatures = Array.isArray(projected.commands)
+    ? features.filter(
+        (feature) =>
+          feature !== 'editJourneyTrackingMetrics' ||
+          (projected.commands as string[]).includes('tracking_set')
+      )
+    : features
   // Capability filtering must not evict content from a full authorized page.
   // The filtered commands remain authoritative discovery when there is no room
   // for the optional actor summary; execution always evaluates again.

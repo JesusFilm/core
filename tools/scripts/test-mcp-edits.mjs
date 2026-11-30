@@ -6,9 +6,16 @@ const require = createRequire(import.meta.url)
 const { Client } = createRequire(require.resolve('@prisma/adapter-pg'))('pg')
 const issue = process.env.MCP_EDITS_TEST_ISSUE ?? '10553'
 if (
-  !['10553', '10556', '10557', '10559', '10561', '10562', '10752'].includes(
-    issue
-  )
+  ![
+    '10553',
+    '10556',
+    '10557',
+    '10559',
+    '10561',
+    '10562',
+    '10751',
+    '10752'
+  ].includes(issue)
 )
   throw new Error('Unsupported isolated test issue')
 const source = new URL(

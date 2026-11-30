@@ -113,7 +113,10 @@ export function createProtocolServer(reads?: ReadSession): McpServer {
             text:
               code === 'LIMIT_EXCEEDED'
                 ? 'LIMIT_EXCEEDED: saves allow 50 commands, 200 changed/new objects and 256 KiB of input; structured results allow 512 KiB and read pages contain at most 100 objects.'
-                : code
+                : code === 'ACCESS_DENIED_OR_NOT_FOUND'
+                  ? code +
+                    '. Refresh tools/list and journey_read for current capabilities before retrying.'
+                  : code
           }
         ],
         structuredContent: {

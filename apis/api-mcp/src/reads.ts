@@ -48,9 +48,9 @@ export function createReadSession(
   }
   const evaluate = async (credential: string): Promise<AuthoringFeature[]> => {
     if (!config.authoring || !features) return []
-    return features.evaluate(
-      verifyReadCredential(credential, config.authoring).subject
-    )
+    const claims = verifyReadCredential(credential, config.authoring)
+    if (claims.mode !== 'edit') return []
+    return features.evaluate(claims.subject)
   }
   return {
     async features(): Promise<AuthoringFeature[]> {
