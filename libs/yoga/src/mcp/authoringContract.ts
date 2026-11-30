@@ -1,14 +1,14 @@
 import { z } from 'zod'
 
 import { authoringFeatures } from './authoringFeature'
-export { authoringFeature, type AuthoringFeature } from './authoringFeature'
-
 import {
   type ReadCredential,
   fingerprint,
   internalSignature,
   sameSecret
 } from './readContract'
+
+export { authoringFeature, type AuthoringFeature } from './authoringFeature'
 
 export const authoringDecisionWindowMs = 2000
 export const authoringPlan = z

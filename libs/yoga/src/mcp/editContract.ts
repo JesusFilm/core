@@ -1,7 +1,6 @@
 import { createHash } from 'node:crypto'
 
 import { z } from 'zod'
-import { authoringFeatures } from './authoringFeature'
 
 import {
   type AppearanceCommand,
@@ -10,6 +9,7 @@ import {
   appearanceCommandRegistry,
   isAppearanceCommand
 } from './appearanceContract'
+import { authoringFeatures } from './authoringFeature'
 import {
   type CardStarterCommand,
   cardStarterCommand

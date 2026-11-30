@@ -10,8 +10,8 @@ import {
 } from 'node:crypto'
 
 import { z } from 'zod'
-import { authoringFeatures } from './authoringFeature'
 
+import { authoringFeatures } from './authoringFeature'
 import {
   editInput,
   historyActionInput,

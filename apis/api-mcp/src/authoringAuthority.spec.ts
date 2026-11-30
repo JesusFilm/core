@@ -10,15 +10,16 @@ import {
   signEnvelope
 } from '@core/yoga/mcp/readContract'
 
+import {
+  payload,
+  post,
+  config as runtimeConfig,
+  runtimeUrl
+} from '../test/helpers'
+
 import { createAuthoringAuthority } from './authoringAuthority'
 import { createProtocolServer } from './protocol'
 import { createRuntime } from './runtime'
-import {
-  config as runtimeConfig,
-  payload,
-  post,
-  runtimeUrl
-} from '../test/helpers'
 
 describe('private MCP authoring decisions', () => {
   const keys = generateKeyPairSync('rsa', { modulusLength: 2048 })
