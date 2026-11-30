@@ -43,6 +43,7 @@ describe('closed structure and navigation contract', () => {
         false
       )
   })
+
   it.each(structureCommandNames)(
     'validates the registered %s operation and rejects hidden writes',
     (type) => {

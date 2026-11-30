@@ -6,10 +6,6 @@ import { Prisma } from '@core/prisma/journeys/client'
 import { isAppearanceCommand } from '@core/yoga/mcp/appearanceContract'
 import { expandCardStarter } from '@core/yoga/mcp/cardStarterContract'
 import {
-  CONNECTED_STEP_GAP,
-  STEP_NODE_WIDTH
-} from '@core/yoga/mcp/stepNodeBounds'
-import {
   type EditInput,
   commandRegistry,
   isStructureCommand
@@ -27,6 +23,10 @@ import {
   deriveSubmitRole,
   presentationPatch
 } from '@core/yoga/mcp/presentationContract'
+import {
+  CONNECTED_STEP_GAP,
+  STEP_NODE_WIDTH
+} from '@core/yoga/mcp/stepNodeBounds'
 import {
   type ActionValue,
   type BlockReference,
