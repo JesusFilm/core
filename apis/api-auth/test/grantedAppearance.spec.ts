@@ -394,10 +394,13 @@ describe('appearance through OAuth, MCP HTTP, gateway and the real Journeys stor
         if (!available) {
           // Exercise a slow reconnect before planning, outside the write's
           // transport budget, so the default polling deadline cannot pass.
-          setTimeout(() => {
-            rejectedConnections += 1
-            response.writeHead(503).end()
-          }, timing === 'before planning' ? 1250 : 0)
+          setTimeout(
+            () => {
+              rejectedConnections += 1
+              response.writeHead(503).end()
+            },
+            timing === 'before planning' ? 1250 : 0
+          )
           return
         }
         response.writeHead(200, { 'Content-Type': 'text/event-stream' })
@@ -474,6 +477,10 @@ describe('appearance through OAuth, MCP HTTP, gateway and the real Journeys stor
         ])
       try {
         expect(JSON.stringify(await f.discover())).toContain('tracking_set')
+        expect(
+          streams.size,
+          'warmed SDK connected to the fixture'
+        ).toBeGreaterThan(0)
         const input = await tracking()
         const before = await snapshot()
         if (timing === 'before planning') await loseStream()
