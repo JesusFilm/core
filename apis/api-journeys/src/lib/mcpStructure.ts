@@ -52,7 +52,11 @@ import {
   validateForms
 } from './mcpForms'
 import { type MediaProjection, applyMedia } from './mcpMedia'
-import { placeNewStep } from './mcpStepPlacement'
+import {
+  initializeStructurePositions,
+  placeNewStep,
+  stepActionRows
+} from './mcpStepPlacement'
 import {
   type BlockState,
   type StructurePlan,
@@ -1149,20 +1153,25 @@ export async function planStructure(
       )
     }
   }
-  // Resolve final positions after explicit position commands. Existing null
-  // coordinates use their original Admin layout, without persisting changes.
+  // Resolve missing existing positions with Admin collision rules before the
+  // new nodes participate. Persist only anchors so opening Admin cannot move
+  // an unset predecessor away from its newly connected Step.
   if (!commands.some((command) => command.type === 'graph_auto_arrange')) {
+    const initializedPositions = initializeStructurePositions(
+      state,
+      originalPositions
+    )
     const positioned = new Set<string>()
     const positioning = new Set<string>()
     const positionOf = (row: BlockState) => ({
       x:
         typeof row.x === 'number'
           ? row.x
-          : (originalPositions.get(idOf(row))?.x ?? 0),
+          : (initializedPositions.get(idOf(row))?.x ?? 0),
       y:
         typeof row.y === 'number'
           ? row.y
-          : (originalPositions.get(idOf(row))?.y ?? 0)
+          : (initializedPositions.get(idOf(row))?.y ?? 0)
     })
     const positionAddedStep = (id: string): void => {
       if (positioned.has(id)) return
@@ -1176,6 +1185,7 @@ export async function planStructure(
           ? undefined
           : resolve(command.placement.anchor, 'StepBlock'))
       if (anchor && stepAdds.has(idOf(anchor))) positionAddedStep(idOf(anchor))
+      if (anchor) Object.assign(anchor, positionOf(anchor))
       const preferred = anchor ? positionOf(anchor) : { x: 0, y: 0 }
       if (anchor)
         preferred.x +=
@@ -1189,7 +1199,7 @@ export async function planStructure(
       }
       if (fixed.x) preferred.x = typeof step.x === 'number' ? step.x : fail()
       if (fixed.y) preferred.y = typeof step.y === 'number' ? step.y : fail()
-      placeNewStep(state, step, preferred, fixed, originalPositions)
+      placeNewStep(state, step, preferred, fixed, initializedPositions)
       positioning.delete(id)
       positioned.add(id)
     }
@@ -1307,28 +1317,6 @@ export function arrangeStructure(
   const steps = siblingsFrom(state.blocks, null),
     unvisited = new Set(steps),
     columns: string[][] = []
-  const actionRows = (stepId: string): BlockState[] => {
-    const card = children(state, stepId).find(
-      (row) => row.typename === 'CardBlock'
-    )
-    if (!card) return []
-    return children(state, idOf(card))
-      .flatMap((row) =>
-        row.typename === 'RadioQuestionBlock'
-          ? children(state, idOf(row))
-          : [row]
-      )
-      .filter(
-        (row) =>
-          row.id !== card.coverBlockId &&
-          [
-            'ButtonBlock',
-            'RadioOptionBlock',
-            'VideoBlock',
-            'SignUpBlock'
-          ].includes(requiredString(row.typename))
-      )
-  }
   const visit = (id: string | null): string | undefined => {
     if (id === null || !unvisited.has(id)) return
     unvisited.delete(id)
@@ -1348,7 +1336,7 @@ export function arrangeStructure(
             : (steps[index + 1] ?? null)
         const continuation = destination !== id ? visit(destination) : undefined
         if (continuation) next.push(continuation)
-        for (const owner of actionRows(id)) {
+        for (const owner of stepActionRows(state, id)) {
           const target = state.actions.get(idOf(owner))?.blockId
           const child = typeof target === 'string' ? visit(target) : undefined
           if (child) next.push(child)
@@ -1357,7 +1345,9 @@ export function arrangeStructure(
       level = next
     }
   }
-  const hasActions = columns.flat().some((id) => actionRows(id).length > 0),
+  const hasActions = columns
+      .flat()
+      .some((id) => stepActionRows(state, id).length > 0),
     positions = new Map<string, { x: number; y: number }>()
   let previousActions = false
   columns.forEach((column, index) => {
@@ -1367,14 +1357,15 @@ export function arrangeStructure(
     for (const id of column) {
       const y = previous
         ? positions.get(previous)!.y +
-          (actionRows(previous).length + 1) * 27 +
+          (stepActionRows(state, previous).length + 1) * 27 +
           76 +
           50
         : -8
       positions.set(id, { x, y })
       previous = id
     }
-    previousActions = actionRows(column[column.length - 1]).length > 0
+    previousActions =
+      stepActionRows(state, column[column.length - 1]).length > 0
   })
   return positions
 }

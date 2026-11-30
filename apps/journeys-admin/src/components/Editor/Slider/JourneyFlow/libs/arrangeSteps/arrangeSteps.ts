@@ -4,11 +4,8 @@ import reduce from 'lodash/reduce'
 
 import { TreeBlock } from '@core/journeys/ui/block'
 import { filterActionBlocks } from '@core/journeys/ui/filterActionBlocks'
-import {
-  CONNECTED_STEP_GAP,
-  STEP_NODE_HEIGHT,
-  STEP_NODE_WIDTH
-} from '@core/yoga/mcp/stepNodeBounds'
+import { STEP_NODE_HEIGHT } from '@core/yoga/mcp/stepNodeBounds'
+import { initializeMissingStepPositions } from '@core/yoga/mcp/stepNodePlacement'
 
 import { BlockFields_StepBlock as StepBlock } from '../../../../../../../__generated__/BlockFields'
 import {
@@ -38,36 +35,13 @@ export function initializeStepPositions(
       STEP_NODE_HEIGHT + filterActionBlocks(step).length * ACTION_BUTTON_HEIGHT
     ])
   )
-  // Reserve all saved nodes before filling any missing coordinates, regardless
-  // of query order. A saved MCP append can occupy an earlier fallback position.
-  const occupied = savedPositions.flatMap((step) => {
-    const height = heights.get(step.id)
-    if (step.x == null || step.y == null || height == null) return []
-    return [{ x: step.x, y: step.y, height }]
-  })
-  return savedPositions.flatMap((step) => {
-    if (step.x != null && step.y != null) return []
-    const position = fallback[step.id]
-    const height = heights.get(step.id)
-    if (position == null || height == null) return []
-    let x = step.x ?? position.x
-    let y = step.y ?? position.y
-    for (;;) {
-      const collision = occupied.find(
-        (other) =>
-          x < other.x + STEP_NODE_WIDTH &&
-          x + STEP_NODE_WIDTH > other.x &&
-          y < other.y + other.height &&
-          y + height > other.y
-      )
-      if (collision == null) break
-      if (step.y == null)
-        y = collision.y + collision.height + CONNECTED_STEP_GAP
-      else x = collision.x + STEP_NODE_WIDTH + CONNECTED_STEP_GAP
-    }
-    occupied.push({ x, y, height })
-    return [{ id: step.id, x, y }]
-  })
+  return initializeMissingStepPositions(
+    savedPositions.flatMap((step) => {
+      const height = heights.get(step.id)
+      return height == null ? [] : [{ ...step, height }]
+    }),
+    new Map(Object.entries(fallback))
+  )
 }
 
 export function arrangeSteps(steps: TreeStepBlock[]): PositionMap {

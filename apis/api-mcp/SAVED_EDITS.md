@@ -373,7 +373,11 @@ Admin's shared 216-unit Step bounds. Collision checks include mounted action
 rows. They shift only the new node along an unspecified axis. Explicit x/y stay
 fixed; a fully specified overlapping position or coordinate overflow rejects
 the whole save. Existing manual positions remain unchanged. Explicit graph
-arrangement retains its separate semantics. Creation, placement and connections
+arrangement retains its separate semantics. If the placement anchor has missing
+coordinates, initialize only those axes using Admin's collision-aware layout
+before placing the new Step. Save the anchor coordinates in the same history
+entry so opening Admin preserves the connected gap. Other unset Steps remain
+unset until Admin initializes them. Creation, placement and connections
 share one revision/history entry; undo/redo restores exact IDs, positions and
 links under the existing conflict checks.
 

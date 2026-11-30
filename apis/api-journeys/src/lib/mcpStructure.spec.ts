@@ -110,6 +110,34 @@ describe('owning structure planner', () => {
         ]
       }).commands
 
+    it.each([
+      { x: null, y: -8, expectedX: 257, expectedY: -8 },
+      { x: null, y: null, expectedX: 0, expectedY: 185 },
+      { x: 0, y: null, expectedX: 0, expectedY: 185 }
+    ])(
+      'pins an unset predecessor at its collision-free Admin position: $x, $y',
+      async ({ x, y, expectedX, expectedY }) => {
+        readRows([
+          row('c', 'StepBlock', null, 0, { x, y }),
+          row('cc', 'CardBlock', 'c', 0),
+          row('obstacle', 'StepBlock', null, 1, { x: 0, y: -8 }),
+          row('oc', 'CardBlock', 'obstacle', 0)
+        ])
+        const result = await plan(add())
+        expect(
+          result.blockWrites.find(({ id }) => id === result.idMap.new)?.create
+        ).toMatchObject({ x: expectedX + 257, y: expectedY })
+        expect(result.blockWrites.find(({ id }) => id === 'c')?.patch).toEqual({
+          ...(x === null ? { x: expectedX } : {}),
+          ...(y === null ? { y: expectedY } : {}),
+          nextBlockId: result.idMap.new
+        })
+        expect(
+          result.blockWrites.find(({ id }) => id === 'obstacle')?.patch
+        ).toEqual({ parentOrder: 2 })
+      }
+    )
+
     it('uses the predecessor bounds at negative coordinates and skips deleted obstacles', async () => {
       readRows([
         row('c', 'StepBlock', null, 0, { x: -1000, y: -300 }),

@@ -65,6 +65,99 @@ describe('structural integration', () => {
         ...extra
       })
 
+      it.each([
+        { x: null, y: -8, expectedX: 257, expectedY: -8 },
+        { x: null, y: null, expectedX: 0, expectedY: 239 },
+        { x: 0, y: null, expectedX: 0, expectedY: 239 }
+      ])(
+        'appends from an occupied unset predecessor fallback atomically: $x, $y',
+        async ({ x, y, expectedX, expectedY }) => {
+          await f.journeys.block.update({
+            where: { id: f.id('a') },
+            data: { x, y, nextBlockId: null }
+          })
+          await f.journeys.block.update({
+            where: { id: f.id('b') },
+            data: { x: 0, y: -8 }
+          })
+          await f.journeys.block.update({
+            where: { id: f.id('c') },
+            data: { x: 2000, y: 2000 }
+          })
+          const before = await f.snapshot()
+          const priorSteps = await steps()
+          const request = await f.input([insertion({ connection: undefined })])
+          f.checkpoint = async (point) => {
+            if (point === 'before_commit')
+              throw new Error('controlled-anchor-failure')
+          }
+          const failed = await f.edit(request)
+          expect(failed.json.result?.isError, failed.text).toBe(true)
+          expect(await f.snapshot()).toEqual(before)
+          f.checkpoint = undefined
+          const saved = f.receipt(await f.edit(request))
+          const created = await f.journeys.block.findUniqueOrThrow({
+            where: { id: saved.idMap.inserted }
+          })
+          expect(await block('a')).toMatchObject({
+            x: expectedX,
+            y: expectedY,
+            nextBlockId: created.id
+          })
+          expect(created).toMatchObject({ x: expectedX + 257, y: expectedY })
+          const fields = ({
+            id,
+            x,
+            y,
+            nextBlockId,
+            parentOrder
+          }: typeof created) => ({ id, x, y, nextBlockId, parentOrder })
+          expect(
+            (await steps())
+              .filter(({ id }) => id === f.id('b') || id === f.id('c'))
+              .map(({ id, x, y }) => ({ id, x, y }))
+          ).toEqual(
+            priorSteps
+              .filter(({ id }) => id !== f.id('a'))
+              .map(({ id, x, y }) => ({ id, x, y }))
+          )
+          expect((await f.snapshot()).actions).toEqual(before.actions)
+          const read = await f.call('journey_read', {
+            journeyId: f.journeyId,
+            view: 'steps'
+          })
+          expect(read.json.result?.isError, read.text).not.toBe(true)
+          expect(read.json.result?.structuredContent?.blocks).toEqual(
+            expect.arrayContaining([
+              expect.objectContaining({
+                id: f.id('a'),
+                x: expectedX,
+                y: expectedY
+              }),
+              expect.objectContaining({
+                id: created.id,
+                x: expectedX + 257,
+                y: expectedY
+              })
+            ])
+          )
+          expect(f.receipt(await f.edit(request))).toEqual(saved)
+          expect(await f.counts()).toEqual({
+            operations: 1,
+            history: 1,
+            effects: 1
+          })
+          const afterSteps = (await steps()).map(fields)
+          const undo = await f.historyAction('undo', saved.historyId!)
+          expect(undo.json.result?.isError, undo.text).not.toBe(true)
+          expect((await steps()).map(fields)).toEqual(priorSteps.map(fields))
+          const redo = await f.historyAction('redo', saved.historyId!)
+          expect(redo.json.result?.isError, redo.text).not.toBe(true)
+          expect((await steps()).map(fields)).toEqual(afterSteps)
+          expect((await f.snapshot()).actions).toEqual(before.actions)
+        }
+      )
+
       it('appends with a measured 41-unit gap, protected MCP readback and exact history replay', async () => {
         const prior = await steps()
         const actions = (await f.snapshot()).actions
