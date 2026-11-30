@@ -23,11 +23,7 @@ vi.mock('next/router', () => ({
   useRouter: () => ({ query: {} })
 }))
 
-vi.mock('next-seo', () => ({
-  NextSeo: ({ openGraph }: { openGraph?: { url?: string } }) => (
-    <div data-testid="NextSeoMock" data-og-url={openGraph?.url} />
-  )
-}))
+vi.mock('next-seo', async () => await vi.importActual('../nextSeoMock'))
 
 vi.mock('../../../../src/components/JourneyPageWrapper', () => ({
   JourneyPageWrapper: ({ children }: { children: ReactElement }) => children
@@ -63,6 +59,8 @@ describe('custom domain /embed/<journeySlug>', () => {
     )
     if (!('props' in result)) throw new Error('expected props')
 
+    expect(result.props).toHaveProperty('hostname', HOSTNAME)
+    expect(result.props).not.toHaveProperty('host')
     render(<HostJourneyEmbedPage {...result.props} />)
 
     expect(screen.getByTestId('NextSeoMock')).toHaveAttribute(

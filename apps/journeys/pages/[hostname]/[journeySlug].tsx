@@ -41,7 +41,7 @@ const CampaignRoute = dynamic(
 )
 
 interface HostedJourneyProps {
-  host: string
+  hostname: string
   journey: Journey
   locale: string
   rtl: boolean
@@ -49,7 +49,7 @@ interface HostedJourneyProps {
 
 /** A journey on a custom domain, at `/<slug>` or as the domain's only journey at `/`. */
 export function HostedJourney({
-  host,
+  hostname,
   journey,
   locale,
   rtl
@@ -82,7 +82,7 @@ export function HostedJourney({
         openGraph={{
           type: 'website',
           title: journey.seoTitle ?? undefined,
-          url: `https://${host}/${journey.slug}`,
+          url: `https://${hostname}/${journey.slug}`,
           description: journey.seoDescription ?? undefined,
           images:
             journey.primaryImageBlock?.src != null
@@ -107,6 +107,10 @@ export function HostedJourney({
 
 type HostSlugPageProps = HostedJourneyProps | CampaignRouteProps
 
+// The route's dynamic segments. Typing them makes a misspelt key (such as
+// `params.host`) fail type-check instead of reading `undefined`.
+type HostSlugParams = { hostname: string; journeySlug: string }
+
 // `/<segment>` on a custom domain is a region of its campaign first, then a
 // journey slug (a region outranks a journey with the same spelling).
 function HostSlugPage(props: HostSlugPageProps): ReactElement {
@@ -115,18 +119,20 @@ function HostSlugPage(props: HostSlugPageProps): ReactElement {
 }
 
 /** The journey at `/<slug>` on the domain, or not found. */
-const hostSlugStaticProps: GetStaticProps<HostedJourneyProps> = async (
-  context
-) => {
+const hostSlugStaticProps: GetStaticProps<
+  HostedJourneyProps,
+  HostSlugParams
+> = async (context) => {
+  const hostname = context.params?.hostname ?? ''
   const apolloClient = createApolloClient()
   try {
     const { data } = await apolloClient.query<GetJourney, GetJourneyVariables>({
       query: GET_JOURNEY,
       variables: {
-        id: context.params?.journeySlug?.toString() ?? '',
+        id: context.params?.journeySlug ?? '',
         idType: IdType.slug,
         options: {
-          hostname: context.params?.hostname?.toString() ?? '',
+          hostname,
           status: JOURNEY_STATUS_EXCLUDE_DRAFT
         }
       }
@@ -140,7 +146,7 @@ const hostSlugStaticProps: GetStaticProps<HostedJourneyProps> = async (
     return {
       props: {
         flags: await getFlags(),
-        host: context.params?.hostname?.toString() ?? '',
+        hostname,
         ...(await serverSideTranslations(
           locale ?? 'en',
           ['apps-journeys', 'libs-journeys-ui'],
@@ -171,9 +177,10 @@ const hostSlugStaticProps: GetStaticProps<HostedJourneyProps> = async (
 }
 
 // Also the route of `_lang/[lang]/[journeySlug]`: a journey ignores the tag.
-export const getStaticProps: GetStaticProps<HostSlugPageProps> = async (
-  context
-) => {
+export const getStaticProps: GetStaticProps<
+  HostSlugPageProps,
+  HostSlugParams
+> = async (context) => {
   const result = await readCampaignPage(context)
   if (result.kind === 'notACampaign') return await hostSlugStaticProps(context)
   return await campaignStaticPropsFor(result, context.locale)
