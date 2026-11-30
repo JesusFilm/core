@@ -9,6 +9,7 @@ import {
   appearanceCommandRegistry,
   isAppearanceCommand
 } from './appearanceContract'
+import { authoringFeatures } from './authoringFeature'
 import {
   type CardStarterCommand,
   cardStarterCommand
@@ -132,6 +133,7 @@ export const historyResult = z
     kind: z.literal('journey_history'),
     journeyId: id,
     revision: revisionInput,
+    availableFeatures: authoringFeatures.optional(),
     undoEntryId: z.string().uuid().nullable(),
     redoEntryId: z.string().uuid().nullable(),
     entries: z
@@ -146,7 +148,9 @@ export const historyResult = z
               'Structure edit'
             ]),
             state: z.enum(['undo', 'redo']),
-            createdAt: z.string().datetime()
+            createdAt: z.string().datetime(),
+            requiredFeatures: authoringFeatures.optional(),
+            eligible: z.boolean().optional()
           })
           .strict()
       )

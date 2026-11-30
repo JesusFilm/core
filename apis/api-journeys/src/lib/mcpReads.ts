@@ -51,6 +51,7 @@ export interface JourneyReadsConfig extends ReadTrust {
   adminOrigin: string
   editsEnabled?: boolean
   media?: MediaClientConfig
+  authoringUrl?: string
 }
 
 export function journeyReadsEnvironment(
@@ -93,6 +94,13 @@ export function journeyReadsEnvironment(
       })
   else if (env.MCP_MEDIA_ENABLED && env.MCP_MEDIA_ENABLED !== 'false')
     throw new Error('Invalid media configuration')
+  if (env.MCP_AUTHORING_AUTHORITY_URL) {
+    config.authoringUrl = serviceUrl.parse(env.MCP_AUTHORING_AUTHORITY_URL)
+    if (
+      new URL(config.authoringUrl).pathname !== '/internal/authoring/decision'
+    )
+      throw new Error('Invalid authoring authority path')
+  }
   return config
 }
 
@@ -281,6 +289,7 @@ export function createJourneyReadHandler(
           })
         )
       const dataRequest = body.request
+      if (body.stage === 'authoring') throw new Error('Access denied')
       const mediaJob = (mediaJobTools as readonly string[]).includes(
         dataRequest.tool
       )

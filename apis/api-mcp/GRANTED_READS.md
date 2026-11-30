@@ -4,7 +4,7 @@ Implements #10573 under PRD #10157. This document covers `journeys_list`, `journ
 
 ## Service configuration
 
-Keep each service's environment separate. Supply secrets at runtime. The MCP launcher admits only its `MCP_*` settings, so gateway and owning-service secrets deliberately have other prefixes.
+Keep each service's environment separate. Supply secrets at runtime. The MCP launcher admits its `MCP_*` settings and `GOOGLE_APPLICATION_JSON` for trusted actor targeting. Database and issuer signing credentials stay outside MCP.
 
 | Process      | Settings                                                                                                                                                                                                                             |
 | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -24,6 +24,22 @@ Use three different read service credentials. The exchange secret matches MCP's 
 The external token is opaque, issued through the existing OAuth consent/PKCE flow. Exchange validates that token's subject, client, resource audience, scope and current durable grant, then issues a separate signed credential lasting at most 60 seconds. That credential binds the exact typed request, user, connection/version, resources, mode, environment and gateway audience. MCP cannot select another user. Gateway verifies the credential and signs the internal request body. The owning service verifies both signatures. These credentials cannot execute arbitrary GraphQL, federation entities, batches, mutations or public fallback paths. Analytics retains its existing Bearer authentication.
 
 ## Acceptance and output
+
+Authoring capability projection uses contract version `1`. MCP retains the original
+owner payload fingerprint. Its authenticated output request carries that `dataHash`,
+the exact projected wire response's `outputHash`, and the versioned
+`capabilityProjection` descriptor. Gateway signs this complete request. The owner
+re-reads current authorized data and compares the original fingerprint before
+accepting the exact output hash. Projection only filters command alternatives,
+history eligibility and capability metadata; it never changes or grants access to
+journey content. A permission reduction before output still denies release.
+Missing authoring configuration projects an empty feature set. No flag state or
+targeting identity is exposed. See [authoring configuration](README.md#authoring-flags).
+
+Filtered command lists always remain on journey pages. The optional actor feature
+summary is omitted when it would push an otherwise full authorized page over the
+512 KiB limit; content is preserved. Refresh discovery or a smaller settings page
+for that summary.
 
 The owner resolves resource teams, captures stable account/connection/journey/team and user-membership gate generations, then locks journeys in ascending ID order. It reads authoritative ACLs, lifecycle state, accepted terms and the shared revision in a repeatable-read transaction. The coordinator locks gate IDs in lexical order, then the connection, then the permit. It checks current Firebase eligibility before that transaction and checks matching generations, grant/version/resources/mode and authoritative `clock_timestamp()` after lock waits. No coordinator transaction waits for an owner or external service.
 

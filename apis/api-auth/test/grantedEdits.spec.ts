@@ -117,6 +117,7 @@ describe('saved edit integration', () => {
       let token: string
       let journeyId: string
       let chatEnabled = true
+      let lastOwnerStructuredBytes = 0
       let checkpoint: Checkpoint
       let clock: Date | undefined
       let beforeAcceptance: ((stage: string) => Promise<void>) | undefined
@@ -397,11 +398,25 @@ describe('saved edit integration', () => {
               MCP_PUBLIC_URL: config.AUTH_AUDIENCE,
               MCP_ISSUER_URL: config.AUTH_ISSUER,
               MCP_GATEWAY_URL: gatewayUrl,
-              MCP_EXCHANGE_CLIENT_SECRET: exchangeSecret
+              MCP_EXCHANGE_CLIENT_SECRET: exchangeSecret,
+              MCP_AUTHORING_ENABLED: 'true',
+              MCP_AUTHORING_INTERNAL_URL:
+                'http://127.0.0.1/internal/authoring/decision',
+              MCP_READ_ISSUER: config.AUTH_ISSUER,
+              MCP_READ_GATEWAY_AUDIENCE: config.AUTH_READ_GATEWAY_AUDIENCE,
+              MCP_READ_ENVIRONMENT: 'local',
+              MCP_READ_PUBLIC_KEY: JSON.stringify(publicKey),
+              MCP_AUTHORING_INTERNAL_SECRET: internalSecret
             }),
             port: 0
           },
-          { logger: pino({ enabled: false }) }
+          {
+            logger: pino({ enabled: false }),
+            features: {
+              evaluate: async () => (chatEnabled ? ['aiChatEditor'] : []),
+              close: async () => undefined
+            }
+          }
         )
         replicas.push(runtime)
         await runtime.listen()
@@ -410,8 +425,7 @@ describe('saved edit integration', () => {
       function restartOwner() {
         ownerHandler = createJourneyEditHandler(ownerConfig, journeys, {
           checkpoint: async (point, context) => checkpoint?.(point, context),
-          now: () => clock ?? new Date(),
-          canEditChat: async () => chatEnabled
+          now: () => clock ?? new Date()
         })
       }
       async function counts() {
@@ -428,10 +442,10 @@ describe('saved edit integration', () => {
 
       beforeAll(async () => {
         if (
-          !/^\/auth_issue_(10553|10556|10557|10559|10561|10562|10565)(_|$)/.test(
+          !/^\/auth_issue_(10553|10556|10557|10559|10561|10562|10565|10752)(_|$)/.test(
             new URL(authUrl!).pathname
           ) ||
-          !/^\/journeys_issue_(10553|10556|10557|10559|10561|10562|10565)(_|$)/.test(
+          !/^\/journeys_issue_(10553|10556|10557|10559|10561|10562|10565|10752)(_|$)/.test(
             new URL(journeysUrl!).pathname
           )
         )
@@ -638,6 +652,18 @@ describe('saved edit integration', () => {
                   : readHandler
               const response = await handler(incoming)
               if (
+                body.stage === 'read' &&
+                body.request.tool === 'journey_read' &&
+                response.ok
+              ) {
+                const result = (await response.clone().json()) as {
+                  data: unknown
+                }
+                lastOwnerStructuredBytes = Buffer.byteLength(
+                  JSON.stringify(result.data)
+                )
+              }
+              if (
                 discardSavedResponse &&
                 ['journey_edit', 'journey_undo', 'journey_redo'].includes(
                   body.request.tool
@@ -688,6 +714,10 @@ describe('saved edit integration', () => {
           })
         )
         mcpUrl = await replica()
+        ownerConfig.authoringUrl = new URL(
+          '/internal/authoring/decision',
+          mcpUrl
+        ).href
       }, 30000)
 
       beforeEach(async () => {
@@ -2170,14 +2200,13 @@ describe('saved edit integration', () => {
         ).toMatchObject({ content: input.commands[0].content })
       })
 
-      it('delivers and authorizes an exact 512 KiB structured read result through the gateway wrapper', async () => {
+      it('authorizes an exact 512 KiB owner result through the gateway before capability projection', async () => {
         const baseline = await call('journey_read', {
           journeyId,
           view: 'steps'
         })
-        const baselineBytes = Buffer.byteLength(
-          JSON.stringify(baseline.json.result?.structuredContent)
-        )
+        expect(baseline.json.result?.isError).not.toBe(true)
+        const baselineBytes = lastOwnerStructuredBytes
         const content = 'x'.repeat(
           524288 - baselineBytes + 'Original heading'.length
         )
@@ -2189,6 +2218,7 @@ describe('saved edit integration', () => {
           journeyId,
           view: 'steps'
         })
+        expect(lastOwnerStructuredBytes).toBe(524288)
         expect(
           response.json.result?.isError,
           response.text.slice(0, 500)
@@ -2197,7 +2227,7 @@ describe('saved edit integration', () => {
           Buffer.byteLength(
             JSON.stringify(response.json.result?.structuredContent)
           )
-        ).toBe(524288)
+        ).toBeLessThanOrEqual(524288)
         const page = z
           .object({
             complete: z.literal(true),

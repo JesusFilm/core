@@ -9,7 +9,8 @@ export default defineConfig({
     include: [
       'apis/api-auth/test/grantedAppearance.spec.ts',
       'libs/yoga/src/mcp/appearanceContract.spec.ts',
-      'apis/api-journeys/src/lib/mcpContentFeatures.spec.ts'
+      'apis/api-mcp/src/authoringFeatures.spec.ts',
+      'apis/api-mcp/src/authoringAuthority.spec.ts'
     ],
     coverage: {
       ...editsConfig.test?.coverage,

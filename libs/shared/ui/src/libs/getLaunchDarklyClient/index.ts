@@ -1,1 +1,4 @@
-export { getLaunchDarklyClient } from './getLaunchDarklyClient'
+export {
+  getLaunchDarklyClient,
+  createLaunchDarklyClient
+} from './getLaunchDarklyClient'

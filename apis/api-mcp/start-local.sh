@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
-# Keep issuer, Firebase and database credentials out of the MCP process.
+# Admit only MCP settings and its trusted Firebase identity credential.
 MCP_LOCAL_ENVIRONMENT=()
 while IFS= read -r name; do
   case "$name" in
-    PATH|HOME|PNPM_HOME|MCP_*) MCP_LOCAL_ENVIRONMENT+=("$name=${!name}") ;;
+    PATH|HOME|PNPM_HOME|GOOGLE_APPLICATION_JSON|MCP_*) MCP_LOCAL_ENVIRONMENT+=("$name=${!name}") ;;
   esac
 done < <(compgen -e)
 case "${1:-serve}" in

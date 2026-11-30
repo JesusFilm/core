@@ -147,4 +147,21 @@ The validator rejects missing, skipped, stale, wrong-environment/participant/dep
 
 ## Deferred feature checks
 
+Issue #10752 adds the following unexecuted deployed checks to this release ledger.
+Local controlled-adapter tests do not satisfy them.
+
+- [ ] Provision and verify the environment's MCP SDK key and trusted Firebase
+      identity. Confirm current Admin-equivalent targeting for two approved actors,
+      then refresh discovery and capabilities after a controlled flag change.
+- [ ] Start the deployed Journeys participant without a LaunchDarkly key and run
+      permitted reads, unrestricted edits, gated chat/tracking/website saves and
+      history through the actual gateway. Qualify live provider outage/recovery.
+- [ ] Verify private ingress, compatible rolling replacement, incompatible
+      version denial, decision expiry, cancellation, exact replay and joint rollback
+      using the recorded image digests. Reduce permission before projected output
+      release and confirm no journey data escapes.
+- [ ] Run normal Admin, public chat and Media regressions and the real Claude and
+      ChatGPT discovery/edit/history flows on the assembled candidate. Complete the
+      additional coverage in #10750 and #10751 before final #10565 qualification.
+
 Every stage and real-client check in the generated plan remains unexecuted in the initial source phase. This includes #10583 AWS setup/deployment; actual IAM/ingress/digests; live providers; complete-registry deployed full-stack tests; normal-browser private preview and human Publish; actual Claude/ChatGPT sign-in, consent, compatibility, tools-only conversation, history, upload, generation, expiry/renewal and conflict recovery; multi-replica races, operational alert delivery, rotation, limits, retention and digest rollback. Client fixes require feature incorporation, stage redeployment and affected retests. No stage/main/production promotion, production-cohort enablement or release approval is claimed. The supervising chat owns the deferred ledger on #10153 and feature merge; implementation agents never merge or close this gate on local results alone.

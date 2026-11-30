@@ -1,4 +1,9 @@
-import { LDClient, LDUser, init } from '@launchdarkly/node-server-sdk'
+import {
+  LDClient,
+  type LDOptions,
+  LDUser,
+  init
+} from '@launchdarkly/node-server-sdk'
 
 const stubClient = {
   waitForInitialization: async () => Promise.resolve(),
@@ -15,6 +20,14 @@ const stubClient = {
 // Observed cold-start init in dev containers has reached ~5.4s, so 5s was
 // still too tight.
 const INIT_TIMEOUT_SECONDS = 10
+
+/** A service-owned client, isolated from the web singleton and its lifecycle. */
+export function createLaunchDarklyClient(
+  sdkKey: string,
+  options?: LDOptions
+): LDClient {
+  return init(sdkKey, options)
+}
 
 // Cache on globalThis so the singleton survives Next.js HMR module re-evaluation
 // in dev — a module-scoped `let` is reset on each API-route recompile, which
