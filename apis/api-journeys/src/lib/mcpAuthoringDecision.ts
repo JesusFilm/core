@@ -21,7 +21,8 @@ export function plannedAuthoringRequirements(
   )
     features.add('aiChatEditor')
   for (const write of [...(structure?.blockWrites ?? []), ...content]) {
-    const fields = write.create ?? write.patch
+    const fields: Record<string, unknown> | undefined =
+      write.create ?? write.patch
     if (!fields) continue
     const changes = (name: string) =>
       Object.prototype.hasOwnProperty.call(fields, name) &&

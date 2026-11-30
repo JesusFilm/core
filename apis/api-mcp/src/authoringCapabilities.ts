@@ -1,5 +1,8 @@
 import type { AuthoringFeature } from '@core/yoga/mcp/authoringContract'
-import type { ReadResult } from '@core/yoga/mcp/readContract'
+import {
+  type ReadResult,
+  maxStructuredResultBytes
+} from '@core/yoga/mcp/readContract'
 
 const commandFeatures: Record<string, AuthoringFeature> = {
   card_chat_set: 'aiChatEditor',
@@ -52,6 +55,11 @@ export function projectCapabilities(
     }
   }
   projected.availableFeatures = features
+  // Capability filtering must not evict content from a full authorized page.
+  // The filtered commands remain authoritative discovery when there is no room
+  // for the optional actor summary; execution always evaluates again.
+  if (Buffer.byteLength(JSON.stringify(projected)) > maxStructuredResultBytes)
+    delete projected.availableFeatures
   return projected
 }
 

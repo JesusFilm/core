@@ -398,9 +398,13 @@ describe('appearance through OAuth, MCP HTTP, gateway and the real Journeys stor
       vi.stubGlobal(
         'fetch',
         async (url: Parameters<typeof fetch>[0], init?: RequestInit) => {
-          if (String(url) !== f.ownerConfig.authoringUrl)
+          if (
+            typeof url !== 'string' ||
+            url !== f.ownerConfig.authoringUrl ||
+            typeof init?.body !== 'string'
+          )
             return originalFetch(url, init)
-          const plan = JSON.parse(String(init?.body)) as { phase: string }
+          const plan = JSON.parse(init.body) as { phase: string }
           if (failure === 'missing') return Response.json({})
           if (failure === 'reused-plan' && plan.phase === 'commit')
             return Response.json(planningDecision)

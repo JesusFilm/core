@@ -106,7 +106,9 @@ describe('versioned owning-service results', () => {
     await expect(reads.authorizeOutput(body)).rejects.toThrow(
       'ACCESS_DENIED_OR_NOT_FOUND'
     )
-    expect(JSON.parse(String(fetchMock.mock.calls[2][1]?.body))).toMatchObject({
+    expect(
+      JSON.parse(fetchMock.mock.calls[2][1]?.body as string)
+    ).toMatchObject({
       dataHash: fingerprint(owner),
       outputHash: fingerprint(body.toString('utf8')),
       capabilityProjection: { contractVersion: '1', availableFeatures: [] }
@@ -132,7 +134,7 @@ describe('versioned owning-service results', () => {
       })
     ).rejects.toThrow('ACCESS_DENIED_OR_NOT_FOUND')
     expect(fetchMock).toHaveBeenCalledTimes(2)
-    expect(JSON.parse(String(fetchMock.mock.calls[1][1]?.body)).stage).toBe(
+    expect(JSON.parse(fetchMock.mock.calls[1][1]?.body as string).stage).toBe(
       'authoring'
     )
   })

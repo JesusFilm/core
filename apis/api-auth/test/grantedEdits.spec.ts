@@ -117,6 +117,7 @@ describe('saved edit integration', () => {
       let token: string
       let journeyId: string
       let chatEnabled = true
+      let lastOwnerStructuredBytes = 0
       let checkpoint: Checkpoint
       let clock: Date | undefined
       let beforeAcceptance: ((stage: string) => Promise<void>) | undefined
@@ -650,6 +651,18 @@ describe('saved edit integration', () => {
                   ? ownerHandler
                   : readHandler
               const response = await handler(incoming)
+              if (
+                body.stage === 'read' &&
+                body.request.tool === 'journey_read' &&
+                response.ok
+              ) {
+                const result = (await response.clone().json()) as {
+                  data: unknown
+                }
+                lastOwnerStructuredBytes = Buffer.byteLength(
+                  JSON.stringify(result.data)
+                )
+              }
               if (
                 discardSavedResponse &&
                 ['journey_edit', 'journey_undo', 'journey_redo'].includes(
@@ -2187,14 +2200,13 @@ describe('saved edit integration', () => {
         ).toMatchObject({ content: input.commands[0].content })
       })
 
-      it('delivers and authorizes an exact 512 KiB structured read result through the gateway wrapper', async () => {
+      it('authorizes an exact 512 KiB owner result through the gateway before capability projection', async () => {
         const baseline = await call('journey_read', {
           journeyId,
           view: 'steps'
         })
-        const baselineBytes = Buffer.byteLength(
-          JSON.stringify(baseline.json.result?.structuredContent)
-        )
+        expect(baseline.json.result?.isError).not.toBe(true)
+        const baselineBytes = lastOwnerStructuredBytes
         const content = 'x'.repeat(
           524288 - baselineBytes + 'Original heading'.length
         )
@@ -2206,6 +2218,7 @@ describe('saved edit integration', () => {
           journeyId,
           view: 'steps'
         })
+        expect(lastOwnerStructuredBytes).toBe(524288)
         expect(
           response.json.result?.isError,
           response.text.slice(0, 500)
@@ -2214,7 +2227,7 @@ describe('saved edit integration', () => {
           Buffer.byteLength(
             JSON.stringify(response.json.result?.structuredContent)
           )
-        ).toBe(524288)
+        ).toBeLessThanOrEqual(524288)
         const page = z
           .object({
             complete: z.literal(true),

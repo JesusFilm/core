@@ -36,6 +36,11 @@ journey content. A permission reduction before output still denies release.
 Missing authoring configuration projects an empty feature set. No flag state or
 targeting identity is exposed. See [authoring configuration](README.md#authoring-flags).
 
+Filtered command lists always remain on journey pages. The optional actor feature
+summary is omitted when it would push an otherwise full authorized page over the
+512 KiB limit; content is preserved. Refresh discovery or a smaller settings page
+for that summary.
+
 The owner resolves resource teams, captures stable account/connection/journey/team and user-membership gate generations, then locks journeys in ascending ID order. It reads authoritative ACLs, lifecycle state, accepted terms and the shared revision in a repeatable-read transaction. The coordinator locks gate IDs in lexical order, then the connection, then the permit. It checks current Firebase eligibility before that transaction and checks matching generations, grant/version/resources/mode and authoritative `clock_timestamp()` after lock waits. No coordinator transaction waits for an owner or external service.
 
 Each accepted bounded read has a durable `ReadPermit`, including its real owner or MCP executor boot UUID. MCP logs its boot UUID at startup; deployment/recovery must preserve the mapping needed for positive process fencing. The owner acknowledges settlement only after its read transaction succeeds. A lost response leaves an unresolved permit. There is no lease, timeout or absent-receipt rule that declares an accepted executor stopped. These reads change no owning content/history/effect state; mutation receipts remain with the write participant. Before MCP releases its bounded response, the owner repeats the current checks and verifies that a fresh authorized page has the buffered data's hash. The output permit additionally binds the exact response hash and MCP boot UUID. MCP acknowledges only once its socket closes, after the guarded sender can no longer release more bytes, including when acceptance returns after the close. A bounded action accepted before expiry may settle later; every later output acceptance must still be current.

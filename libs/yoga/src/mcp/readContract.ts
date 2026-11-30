@@ -10,6 +10,7 @@ import {
 } from 'node:crypto'
 
 import { z } from 'zod'
+import { authoringFeatures } from './authoringFeature'
 
 import {
   editInput,
@@ -154,15 +155,7 @@ export const readTransportRequest = z.discriminatedUnion('stage', [
       capabilityProjection: z
         .object({
           contractVersion: z.literal('1'),
-          availableFeatures: z
-            .array(
-              z.enum([
-                'aiChatEditor',
-                'websiteMode',
-                'editJourneyTrackingMetrics'
-              ])
-            )
-            .max(3)
+          availableFeatures: authoringFeatures
         })
         .strict()
         .optional()

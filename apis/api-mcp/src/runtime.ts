@@ -8,12 +8,12 @@ import {
 } from '@modelcontextprotocol/server'
 import pino, { type Logger } from 'pino'
 
-import { type McpConfig } from './config'
 import { createAuthoringAuthority } from './authoringAuthority'
 import {
   type AuthoringFeatures,
   createAuthoringFeatures
 } from './authoringFeatures'
+import { type McpConfig } from './config'
 import { createProtocolServer } from './protocol'
 import { type ReadSession, createReadSession } from './reads'
 
@@ -67,6 +67,9 @@ export function createRuntime(
     new URL(config.authoring?.internalUrl ?? config.publicUrl).hostname
   ])
   const active = new Set<AbortController>()
+  // Public requests await these callbacks. They need independent bounded
+  // capacity even when every public request slot is occupied.
+  const activeDecisions = new Set<AbortController>()
   const outputSettlements = new Set<ReadSession>()
   let reporting = false
   async function retryOutputSettlements(): Promise<void> {
@@ -126,18 +129,18 @@ export function createRuntime(
         !authoring ||
         draining ||
         !config.admissionEnabled ||
-        active.size >= config.maxConcurrentRequests
+        activeDecisions.size >= config.maxConcurrentRequests
       ) {
         respond(res, 503, 'Admission unavailable')
         return
       }
       const abort = new AbortController()
-      active.add(abort)
+      activeDecisions.add(abort)
       const timer = setTimeout(() => abort.abort(), config.requestDeadlineMs)
       res.once('close', () => {
         clearTimeout(timer)
         abort.abort()
-        active.delete(abort)
+        activeDecisions.delete(abort)
       })
       void (async () => {
         const request = await toWebRequest(req, undefined, {
@@ -324,6 +327,7 @@ export function createRuntime(
     await new Promise<void>((resolve) => {
       const timer = setTimeout(() => {
         for (const abort of active) abort.abort()
+        for (const abort of activeDecisions) abort.abort()
         for (const handler of handlers)
           void handler.close().catch(() => undefined)
         server.closeAllConnections()

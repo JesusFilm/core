@@ -78,4 +78,15 @@ describe('MCP capability projection', () => {
       ]).undoEntryId
     ).toBeNull()
   })
+
+  it('preserves a full owner page when optional capability metadata would exceed the response bound', () => {
+    const owner = { contractVersion: '1' as const, commands: [], content: '' }
+    owner.content = 'x'.repeat(
+      524288 - Buffer.byteLength(JSON.stringify(owner))
+    )
+    const projected = projectCapabilities(owner, ['aiChatEditor'])
+    expect(projected.content).toBe(owner.content)
+    expect(projected.commands).toEqual([])
+    expect(Buffer.byteLength(JSON.stringify(projected))).toBe(524288)
+  })
 })

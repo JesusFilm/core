@@ -1,5 +1,8 @@
 import { z } from 'zod'
 
+import { authoringFeatures } from './authoringFeature'
+export { authoringFeature, type AuthoringFeature } from './authoringFeature'
+
 import {
   type ReadCredential,
   fingerprint,
@@ -7,12 +10,6 @@ import {
   sameSecret
 } from './readContract'
 
-export const authoringFeature = z.enum([
-  'aiChatEditor',
-  'websiteMode',
-  'editJourneyTrackingMetrics'
-])
-export type AuthoringFeature = z.infer<typeof authoringFeature>
 export const authoringDecisionWindowMs = 2000
 export const authoringPlan = z
   .object({
@@ -21,7 +18,7 @@ export const authoringPlan = z
     journeyId: z.string().min(1).max(200),
     expectedRevision: z.string().regex(/^(0|[1-9]\d{0,19})$/),
     planHash: z.string().length(64),
-    features: z.array(authoringFeature).min(1).max(3),
+    features: authoringFeatures.min(1),
     phase: z.enum(['planning', 'commit'])
   })
   .strict()

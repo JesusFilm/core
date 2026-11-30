@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 
 import { z } from 'zod'
+import { authoringFeatures } from './authoringFeature'
 
 import {
   type AppearanceCommand,
@@ -132,6 +133,7 @@ export const historyResult = z
     kind: z.literal('journey_history'),
     journeyId: id,
     revision: revisionInput,
+    availableFeatures: authoringFeatures.optional(),
     undoEntryId: z.string().uuid().nullable(),
     redoEntryId: z.string().uuid().nullable(),
     entries: z
@@ -147,16 +149,7 @@ export const historyResult = z
             ]),
             state: z.enum(['undo', 'redo']),
             createdAt: z.string().datetime(),
-            requiredFeatures: z
-              .array(
-                z.enum([
-                  'aiChatEditor',
-                  'websiteMode',
-                  'editJourneyTrackingMetrics'
-                ])
-              )
-              .max(3)
-              .optional(),
+            requiredFeatures: authoringFeatures.optional(),
             eligible: z.boolean().optional()
           })
           .strict()
