@@ -387,13 +387,17 @@ describe('appearance through OAuth, MCP HTTP, gateway and the real Journeys stor
         >('@core/shared/ui/getLaunchDarklyClient')
       ).createLaunchDarklyClient
       let available = true
-      let warnings = 0
+      let forwardedFailures = 0
       let rejectedConnections = 0
       const streams = new Set<ServerResponse>()
       const provider = createServer((_request, response) => {
         if (!available) {
-          rejectedConnections += 1
-          response.writeHead(503).end()
+          // Exercise a slow reconnect before planning, outside the write's
+          // transport budget, so the default polling deadline cannot pass.
+          setTimeout(() => {
+            rejectedConnections += 1
+            response.writeHead(503).end()
+          }, timing === 'before planning' ? 1250 : 0)
           return
         }
         response.writeHead(200, { 'Content-Type': 'text/event-stream' })
@@ -434,8 +438,9 @@ describe('appearance through OAuth, MCP HTTP, gateway and the real Journeys stor
           logger: {
             ...options!.logger!,
             warn: (...args) => {
-              warnings += 1
               options?.logger?.warn(...args)
+              if (args.some((value) => String(value).includes('503')))
+                forwardedFailures += 1
             }
           }
         })
@@ -445,8 +450,19 @@ describe('appearance through OAuth, MCP HTTP, gateway and the real Journeys stor
       const loseStream = async () => {
         available = false
         for (const stream of streams) stream.end()
-        await vi.waitFor(() => expect(warnings).toBeGreaterThan(0))
-        await vi.waitFor(() => expect(rejectedConnections).toBeGreaterThan(0))
+        await vi.waitFor(
+          () => {
+            expect(
+              rejectedConnections,
+              'fixture returned HTTP 503'
+            ).toBeGreaterThan(0)
+            expect(
+              forwardedFailures,
+              'SDK forwarded the HTTP 503 warning to the authoring authority'
+            ).toBeGreaterThan(0)
+          },
+          { timeout: 15000, interval: 25 }
+        )
       }
       const tracking = () =>
         f.input([
