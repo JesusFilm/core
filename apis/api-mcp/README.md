@@ -67,6 +67,79 @@ The MCP route validates the actual Host header against the public hostname and p
 
 Logs contain fixed event names, HTTP status and duration only. They omit headers, URLs, bodies, tool arguments/results and raw errors. The SDK emits a constant warning about JSON response mode. There is no audit store in this slice. The later operational owner must configure the agreed 90-day log retention; this runtime does not claim to implement durable audit cleanup.
 
+## Authoring flags
+
+Issue #10752 moves MCP authoring targeting into this service. API Journeys retains
+ACLs, revisions, planning, atomic saves and history. Its MCP handlers have no
+LaunchDarkly import or SDK-key requirement. Admin/GraphQL, public chat, template
+tracking and API Media's independent provider are unchanged.
+
+Supply the following in the MCP process, in addition to the granted-read settings.
+Use the existing environment's secret manager; never copy a production key into
+local tests. The internal secret is the same transport key already provisioned as
+`JOURNEYS_MCP_INTERNAL_SECRET` and `GATEWAY_MCP_INTERNAL_SECRET`. The issuer
+public JWK is verification material only.
+
+```sh
+export MCP_AUTHORING_ENABLED=true
+export MCP_AUTHORING_INTERNAL_URL=http://127.0.0.1:4010/internal/authoring/decision
+export MCP_READ_ISSUER=http://127.0.0.1:4011
+export MCP_READ_GATEWAY_AUDIENCE=http://127.0.0.1:4000/mcp/reads
+export MCP_READ_ENVIRONMENT=local
+export MCP_READ_PUBLIC_KEY="$ISSUER_PUBLIC_JWK"
+export MCP_AUTHORING_INTERNAL_SECRET="$JOURNEYS_GATEWAY_TRANSPORT_SECRET"
+export MCP_LAUNCH_DARKLY_SDK_KEY="$LOCAL_ENVIRONMENT_LAUNCH_DARKLY_KEY"
+export GOOGLE_APPLICATION_JSON="$LOCAL_FIREBASE_SERVICE_ACCOUNT_JSON"
+```
+
+Configure `MCP_AUTHORING_AUTHORITY_URL` in Journeys to the exact private decision
+URL. It comes from deployment configuration, never a tool argument or callback
+supplied by the caller. The callback requires the issuer-signed request credential
+and the existing internal HMAC body signature. There is no public flag query tool.
+
+The SDK starts lazily on the first configured evaluation and has a three-second
+initialization budget. Each MCP runtime owns and closes its own SDK client after
+transport drain. SDK state is separate from the shared web singleton and from
+other runtime/environment instances. Every evaluation resolves the verified
+subject's current Firebase UID, display name and email and uses the same Admin
+targeting fields. No per-actor allow or identity result is cached across calls,
+chats, grants or reconnects. Missing keys, identity failure, invalid/uninitialized
+flag state, SDK errors and shutdown return no available features. Initialization
+failure permits another attempt; raw SDK diagnostics are suppressed.
+
+`tools/list` authenticates with a request-bound exchange and refreshes the schema
+for the current actor. Refreshing discovery or `journey_read` picks up flag changes
+without OAuth reauthorization. Unrestricted alternatives remain in `journey_edit`.
+Read capabilities intersect owner commands; history requirements come from owner
+restoration planning. Submitted commands still require a fresh decision for the
+actual write, independently of the advertised schema.
+
+Journeys classifies requirements from concrete write plans, including copied
+descendants. It requests a planning decision before coordinator acceptance and a
+new decision for the final plan under owning locks, before effects. The decision
+binds the complete signed credential and environment, journey, expected revision,
+plan/history fingerprint and phase. The credential binds actor, client,
+connection/grant, request/executor and exact payload. Version, signature, binding
+and expiry are checked locally. The final decision lasts at most two seconds and
+is checked again as the transaction's last application check before commit.
+Database commit follows that check; this is a bounded application interval, not
+atomic synchronization with a LaunchDarkly change. An expired decision rolls back
+the transaction. Current ACL/grant fences, lifecycle, output release and exact
+replay remain authoritative. Retained receipts do not need a new flag approval.
+
+Run the compatible HTTP route with synthetic local state and controlled identity,
+catalog and LaunchDarkly adapters:
+
+```sh
+MCP_STRUCTURE_TEST_ISSUE=10752 MCP_STRUCTURE_TEST_SUITE=appearance \
+  node tools/scripts/test-mcp-structure.mjs
+MCP_EDITS_TEST_ISSUE=10752 node tools/scripts/test-mcp-edits.mjs
+```
+
+Both commands create only issue-specific local databases. These results do not
+qualify live Firebase, LaunchDarkly, AWS, browsers, Claude or ChatGPT. Record those
+checks in the [release checklist](ACCEPTANCE.md#deferred-feature-checks).
+
 ## Verify
 
 ```sh

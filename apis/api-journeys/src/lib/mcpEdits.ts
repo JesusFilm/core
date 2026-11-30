@@ -37,19 +37,28 @@ import {
 } from '@core/yoga/mcp/readContract'
 
 import { Action, journeyAcl } from '../schema/journey/journey.acl'
+import {
+  type AuthoringFeature,
+  verifyAuthoringDecision,
+  type AuthoringDecision,
+  type AuthoringPlan
+} from '@core/yoga/mcp/authoringContract'
 
 import {
   lockDraftJourneyRevision,
   readJourneyRevision
 } from './journeyRevision/journeyRevision'
-import { type FeatureCheck, requireEditorFeature } from './mcpAppearance'
+import { type FeatureCheck } from './mcpAppearance'
+import {
+  requestAuthoringDecision,
+  plannedAuthoringRequirements
+} from './mcpAuthoringDecision'
 import {
   type ContentInverse,
   type ContentPlan,
   createdState,
   planContent
 } from './mcpContent'
-import { prepareEditorFeatureGate } from './mcpContentFeatures'
 import {
   cleanupJourneyEdits,
   editDatabaseTime,
@@ -90,12 +99,7 @@ export interface EditContext {
 export interface JourneyEditHooks {
   checkpoint?: (point: EditCheckpoint, context: EditContext) => Promise<void>
   now?: () => Date
-  canEditChat?: (userId: string) => Promise<boolean>
   destinationRoutes?: DestinationRoutes
-  canUseFeature?: (
-    userId: string,
-    feature: Parameters<FeatureCheck>[0]
-  ) => Promise<boolean>
 }
 
 function json(value: unknown): Prisma.InputJsonValue {
@@ -201,6 +205,8 @@ export function createJourneyEditHandler(
           (claims.mode !== 'edit' || claims.scope !== 'journeys:edit'))
       )
         throw new Error('ACCESS_DENIED_OR_NOT_FOUND')
+      if (body.stage === 'authoring')
+        return Response.json({ authoringContractVersion: '1' })
       const resource = await db.journey.findUnique({
         where: { id: operation.input.journeyId, deletedAt: null },
         select: { id: true, teamId: true }
@@ -249,33 +255,26 @@ export function createJourneyEditHandler(
             )
           : operation.tool === 'journey_undo' ||
             operation.tool === 'journey_redo'
-      const featureGate =
-        body.stage === 'read' &&
-        ((operation.tool === 'journey_edit' &&
-          !hooks.canUseFeature &&
-          operation.input.commands.some((command) =>
-            [
-              'journey_appearance_set',
-              'menu_create',
-              'menu_remove',
-              'tracking_set',
-              'card_slug_set',
-              'step_remove'
-            ].includes(command.type)
-          )) ||
-          (requiresChat && (!hooks.canEditChat || !hooks.canUseFeature)))
-          ? await prepareEditorFeatureGate(claims.subject)
-          : async () => false
-      const canUseFeature: FeatureCheck = (feature) =>
-        hooks.canUseFeature
-          ? hooks.canUseFeature(claims.subject, feature)
-          : featureGate(feature)
-      let requiredFeatures: Parameters<FeatureCheck>[0][] = []
+      const classifiedFeatures = new Set<AuthoringFeature>()
+      // Planning records requirements even when the actor is denied. It never
+      // grants execution: a bound current decision is required before effects.
+      const canUseFeature: FeatureCheck = async (feature) => {
+        classifiedFeatures.add(feature)
+        return true
+      }
+      let requiredFeatures: AuthoringFeature[] = []
       let requiredLanguageId: string | undefined
       let validatedLanguageId: string | undefined
-      const canEditChat = hooks.canEditChat
-        ? () => hooks.canEditChat!(claims.subject)
-        : () => featureGate('aiChatEditor')
+      const canEditChat = async () => {
+        classifiedFeatures.add('aiChatEditor')
+        return true
+      }
+      const authorizeFeatures = (
+        plan: AuthoringPlan
+      ): Promise<AuthoringDecision> =>
+        body.stage === 'read' && body.authoringContractVersion === '1'
+          ? requestAuthoringDecision(config, credential, plan)
+          : Promise.reject(new Error('ACCESS_DENIED_OR_NOT_FOUND'))
       const authorizedJourney = async (tx: Prisma.TransactionClient) => {
         const profile = await tx.journeyProfile.findUnique({
           where: { userId: claims.subject }
@@ -331,6 +330,7 @@ export function createJourneyEditHandler(
             )
           : undefined
       let needsChatGate = false
+      let plannedAuthorization: AuthoringPlan | undefined
       const execute = (
         preflight: boolean
       ): Promise<OperationResult | HistoryResult | null> =>
@@ -437,6 +437,62 @@ export function createJourneyEditHandler(
                     } as Parameters<typeof journeyAcl>[2])
                 )
               )
+              // Classify only the next action in each direction. The same
+              // planners derive requirements for restoration at execution.
+              for (const entry of description.entries) {
+                if (
+                  entry.entryId !== description.undoEntryId &&
+                  entry.entryId !== description.redoEntryId
+                )
+                  continue
+                const retainedEntry = entries.find(
+                  (value) => value.id === entry.entryId
+                )!
+                const requirements = new Set<AuthoringFeature>()
+                try {
+                  const chat = async () => {
+                    requirements.add('aiChatEditor')
+                    return true
+                  }
+                  const check: FeatureCheck = async (feature) => {
+                    requirements.add(feature)
+                    return true
+                  }
+                  if (hasStructureHistory(retainedEntry.changes)) {
+                    const plan = await planStructureHistory(
+                      tx,
+                      journey,
+                      retainedEntry.changes,
+                      entry.state,
+                      chat,
+                      {
+                        userId: claims.subject,
+                        routes: hooks.destinationRoutes
+                      },
+                      check
+                    )
+                    for (const feature of plannedAuthoringRequirements(plan))
+                      requirements.add(feature)
+                  } else {
+                    const plans = await planHistory(
+                      tx,
+                      journey.id,
+                      retainedEntry.changes,
+                      entry.state,
+                      chat
+                    )
+                    for (const feature of plannedAuthoringRequirements(
+                      undefined,
+                      plans
+                    ))
+                      requirements.add(feature)
+                  }
+                  entry.eligible = true
+                  entry.requiredFeatures = [...requirements].sort()
+                } catch {
+                  entry.eligible = false
+                }
+              }
               if (
                 body.stage === 'output' &&
                 fingerprint(description) !== body.dataHash
@@ -524,6 +580,7 @@ export function createJourneyEditHandler(
               if (!failure.success) throw error
               return reject(failure.data)
             }
+            classifiedFeatures.clear()
             const changes: Array<ContentInverse | StructureInverse> = []
             let structuralPlan: StructurePlan | undefined
             const plans: ContentPlan[] = []
@@ -681,7 +738,11 @@ export function createJourneyEditHandler(
                 throw error
               }
             }
-            requiredFeatures = structuralPlan?.requiredFeatures ?? []
+            for (const feature of plannedAuthoringRequirements(
+              structuralPlan,
+              plans
+            ))
+              classifiedFeatures.add(feature)
             const requestedLanguage =
               operation.tool === 'journey_edit'
                 ? operation.input.commands.find(
@@ -704,12 +765,36 @@ export function createJourneyEditHandler(
               structuralPlan?.requiresChat === true ||
               plans.some((plan) => plan.gate === 'aiChatEditor') ||
               (operation.tool === 'journey_edit' && requiresChat)
+            if (needsChatGate) classifiedFeatures.add('aiChatEditor')
+            requiredFeatures = [...classifiedFeatures].sort()
+            const featurePlan: AuthoringPlan = {
+              contractVersion: '1',
+              environment: config.environment as AuthoringPlan['environment'],
+              journeyId: journey.id,
+              expectedRevision: operation.input.expectedRevision,
+              planHash: canonicalFingerprint({
+                structuralPlan,
+                plans,
+                history: restoredEntry
+                  ? {
+                      entryId: restoredEntry.id,
+                      operationId: restoredEntry.operationId,
+                      changes: restoredEntry.changes,
+                      undone: restoredEntry.undone,
+                      historyGeneration: restoredEntry.historyGeneration,
+                      expiresAt: restoredEntry.expiresAt.toISOString()
+                    }
+                  : undefined
+              }),
+              features: requiredFeatures,
+              phase: preflight ? 'planning' : 'commit'
+            }
+            if (preflight) plannedAuthorization = featurePlan
             context.operationId ??= randomUUID()
             if (preflight) return null
-            for (const feature of requiredFeatures)
-              await requireEditorFeature(canUseFeature, feature)
-            if (needsChatGate && !(await canEditChat()))
-              throw new Error('ACCESS_DENIED_OR_NOT_FOUND')
+            const decision = requiredFeatures.length
+              ? await authorizeFeatures(featurePlan)
+              : undefined
             if (structuralPlan) {
               await executeStructure(tx, structuralPlan, async () => {
                 await hooks.checkpoint?.('after_child', context)
@@ -895,6 +980,13 @@ export function createJourneyEditHandler(
             await hooks.checkpoint?.('after_outbox', context)
             await settle('committed')
             await hooks.checkpoint?.('before_commit', context)
+            if (decision)
+              verifyAuthoringDecision(
+                decision,
+                credential,
+                featurePlan,
+                config.internalSecret
+              )
             return operationReceipt.parse(storedOperation.result)
           },
           { isolationLevel: 'ReadCommitted', timeout: 20000 }
@@ -920,10 +1012,8 @@ export function createJourneyEditHandler(
             throw new Error('VALIDATION_FAILED')
           validatedLanguageId = requiredLanguageId
         }
-        for (const feature of requiredFeatures)
-          await requireEditorFeature(canUseFeature, feature)
-        if (needsChatGate && !(await canEditChat()))
-          throw new Error('ACCESS_DENIED_OR_NOT_FOUND')
+        if (plannedAuthorization?.features.length)
+          await authorizeFeatures(plannedAuthorization)
         await authority('accept', { credential, permitId })
         await hooks.checkpoint?.('after_accept', context)
         result = await execute(false)

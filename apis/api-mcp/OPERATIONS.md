@@ -2,7 +2,59 @@
 
 Implements the local artifact phase of [#10564](https://github.com/JesusFilm/core/issues/10564) under [#10157](https://github.com/JesusFilm/core/issues/10157). These instructions target the assembled feature on AWS stage without a production merge. They do not establish that AWS, ingress, live providers or clients have passed qualification. [#10583](https://github.com/JesusFilm/core/issues/10583) supplies the AWS deployment route; [#10565](https://github.com/JesusFilm/core/issues/10565) owns the complete registry and final client/release gate.
 
-## Local checks
+## Authoring provider rollout and rollback
+
+For #10752, provision `MCP_LAUNCH_DARKLY_SDK_KEY` from the approved environment's
+existing LaunchDarkly secret and a least-privilege Firebase Auth identity in MCP.
+Keep the old Journeys configuration until its replacement is ready. No flag
+targeting, rollout settings, database or API Media secret changes are required.
+
+In an ECS task's runtime environment, use the following nonsecret configuration
+and provision the two secret values through the existing secret manager:
+
+```text
+MCP_AUTHORING_ENABLED=true
+MCP_AUTHORING_INTERNAL_URL=https://api-mcp.service.internal/internal/authoring/decision
+MCP_READ_ISSUER=https://auth.stage.example.invalid
+MCP_READ_GATEWAY_AUDIENCE=https://gateway.stage.example.invalid/mcp/reads
+MCP_READ_ENVIRONMENT=stage
+MCP_READ_PUBLIC_KEY=<existing issuer public RSA JWK>
+MCP_AUTHORING_INTERNAL_SECRET=<existing Journeys/gateway internal transport secret>
+MCP_LAUNCH_DARKLY_SDK_KEY=<existing stage SDK key>
+GOOGLE_APPLICATION_JSON=<approved stage Firebase service account JSON>
+```
+
+Journeys uses
+`MCP_AUTHORING_AUTHORITY_URL=https://api-mcp.service.internal/internal/authoring/decision`.
+The internal Host must match `MCP_AUTHORING_INTERNAL_URL`. Keep `/internal/*`
+off public MCP ingress and allow the decision route only over private service
+networking from the Journeys participant. HMAC plus the issuer credential remain
+required even inside that network. No caller URL selects a destination.
+
+Deploy the compatible gateway contract, provision and start MCP with the new
+provider configuration, then replace Journeys with the provider-free handler.
+Pause edit admission during incompatible mixed versions. New MCP probes the
+authenticated owner for authoring contract `1` before sending each edit/undo/redo;
+an old gateway or owner rejects the probe before effects. New Journeys refuses
+gated writes from an old MCP without that contract version. Reads and unrelated
+edits do not need a provider decision with the compatible version. Re-enable edits
+after the compatible local and deployed smoke checks pass. Only then remove the
+unused Journeys SDK key.
+
+For rollback, pause edit admission, retain accepted-operation settlement and
+restore the compatible prior MCP/gateway/Journeys images and their original
+Journeys key configuration together. Preserve connection, receipt and history
+state. Exact replay recovers retained results without another gated write. Do not
+roll back one participant and fall back to ungated execution. Recheck admission,
+recovery and output-release integrity before enabling edits. A stopped MCP
+participant denies new gated work; accepted Journeys work still settles or rolls
+back through its existing durable executor. A transport timeout is no proof of
+executor settlement.
+
+These are deployment examples and deferred procedures, not evidence of an AWS
+deployment or live provider qualification.
+
+## Local verification
 
 From the repository root, with Node 24, pnpm and an isolated local PostgreSQL server:
 

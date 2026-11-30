@@ -137,13 +137,35 @@ export function assertRequestInputSize(request: ReadRequest): void {
     throw new InputLimitExceeded()
 }
 export const readTransportRequest = z.discriminatedUnion('stage', [
-  z.object({ request: readRequest, stage: z.literal('read') }).strict(),
+  z
+    .object({
+      request: readRequest,
+      stage: z.literal('read'),
+      authoringContractVersion: z.literal('1').optional()
+    })
+    .strict(),
+  z.object({ request: readRequest, stage: z.literal('authoring') }).strict(),
   z
     .object({
       request: readRequest,
       stage: z.literal('output'),
       outputHash: z.string().length(64),
-      dataHash: z.string().length(64)
+      dataHash: z.string().length(64),
+      capabilityProjection: z
+        .object({
+          contractVersion: z.literal('1'),
+          availableFeatures: z
+            .array(
+              z.enum([
+                'aiChatEditor',
+                'websiteMode',
+                'editJourneyTrackingMetrics'
+              ])
+            )
+            .max(3)
+        })
+        .strict()
+        .optional()
     })
     .strict()
 ])

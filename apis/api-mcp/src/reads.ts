@@ -8,41 +8,97 @@ import {
   fingerprint,
   postJson,
   readFailure,
-  readResult
+  readResult,
+  verifyReadCredential
 } from '@core/yoga/mcp/readContract'
+import type { AuthoringFeature } from '@core/yoga/mcp/authoringContract'
 
 import type { McpConfig } from './config'
+import type { AuthoringFeatures } from './authoringFeatures'
+import { projectCapabilities } from './authoringCapabilities'
 
 export function createReadSession(
   config: McpConfig,
   token: string,
-  executorId: string
+  executorId: string,
+  features?: AuthoringFeatures
 ) {
   const releases: Array<{
     credential: string
     request: ReadRequest
     dataHash: string
+    capabilityProjection?: {
+      contractVersion: '1'
+      availableFeatures: AuthoringFeature[]
+    }
   }> = []
   let outputClosed = false
   let dataStarted = false
+  const exchange = async (request: ReadRequest) => {
+    dataStarted = true
+    return z
+      .object({ credential: z.string() })
+      .parse(
+        await postJson(
+          `${config.issuerUrl!.origin}/internal/reads/exchange`,
+          { token, request, executorId },
+          `Bearer ${config.exchangeSecret!}`
+        )
+      ).credential
+  }
+  const evaluate = async (credential: string): Promise<AuthoringFeature[]> => {
+    if (!config.authoring || !features) return []
+    return features.evaluate(
+      verifyReadCredential(credential, config.authoring).subject
+    )
+  }
   return {
+    async features(): Promise<AuthoringFeature[]> {
+      if (outputClosed) throw new Error('Sender closed')
+      if (!config.authoring || !features) return []
+      const credential = await exchange({
+        tool: 'journeys_list',
+        input: { limit: 20 }
+      })
+      const available = await evaluate(credential)
+      if (outputClosed) throw new Error('Sender closed')
+      return available
+    },
     async read(request: ReadRequest): Promise<ReadResult> {
       if (outputClosed) throw new Error('Sender closed')
       dataStarted = true
-      const { credential } = z
-        .object({ credential: z.string() })
-        .parse(
-          await postJson(
-            `${config.issuerUrl!.origin}/internal/reads/exchange`,
-            { token, request, executorId },
-            `Bearer ${config.exchangeSecret!}`
-          )
-        )
+      const credential = await exchange(request)
       if (outputClosed) throw new Error('Sender closed')
+      if (
+        config.authoring &&
+        ['journey_edit', 'journey_undo', 'journey_redo'].includes(request.tool)
+      ) {
+        // A version probe has no effects. Old gateway/owner parsers reject it
+        // before the real write can reach an incompatible participant.
+        z.object({ authoringContractVersion: z.literal('1') })
+          .strict()
+          .parse(
+            await postJson(
+              new URL('/mcp/reads', config.gatewayUrl).href,
+              { request, stage: 'authoring' },
+              `MCP ${credential}`
+            )
+          )
+        if (outputClosed) throw new Error('Sender closed')
+      }
       const response = z.object({ data: readResult }).parse(
         await postJson(
           new URL('/mcp/reads', config.gatewayUrl).href,
-          { request, stage: 'read' },
+          {
+            request,
+            stage: 'read',
+            ...(config.authoring &&
+            ['journey_edit', 'journey_undo', 'journey_redo'].includes(
+              request.tool
+            )
+              ? { authoringContractVersion: '1' }
+              : {})
+          },
           `MCP ${credential}`,
           // Owning writes plan and execute within the gateway's 15s budget.
           15000
@@ -61,11 +117,35 @@ export function createReadSession(
         historyResult.or(operationResult).parse(response.data)
       else if (response.data.kind === 'read_failure')
         readFailure.parse(response.data)
-      releases.push({
+      const release: (typeof releases)[number] = {
         credential,
         request,
         dataHash: fingerprint(response.data)
-      })
+      }
+      releases.push(release)
+      if (
+        request.tool === 'journey_read' ||
+        request.tool === 'journey_history' ||
+        request.tool === 'journeys_list'
+      ) {
+        const available = await evaluate(credential)
+        // Project only capabilities after retaining the complete owner hash.
+        // authorizeOutput still checks that original payload and the actual wire body.
+        if (
+          config.authoring ||
+          request.tool === 'journey_read' ||
+          request.tool === 'journey_history'
+        ) {
+          if (config.authoring)
+            release.capabilityProjection = {
+              contractVersion: '1',
+              availableFeatures: available
+            }
+          const projected = projectCapabilities(response.data, available)
+          assertStructuredResultSize(projected)
+          return projected
+        }
+      }
       return response.data
     },
     async authorizeOutput(body: Buffer): Promise<void> {
@@ -101,4 +181,9 @@ export function createReadSession(
     }
   }
 }
-export type ReadSession = ReturnType<typeof createReadSession>
+export type ReadSession = Omit<
+  ReturnType<typeof createReadSession>,
+  'features'
+> & {
+  features?: () => Promise<AuthoringFeature[]>
+}

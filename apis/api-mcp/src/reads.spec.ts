@@ -1,7 +1,10 @@
+import { generateKeyPairSync, randomUUID } from 'node:crypto'
+
 import {
   fingerprint,
   maxStructuredResultBytes,
-  resultContractVersion
+  resultContractVersion,
+  signEnvelope
 } from '@core/yoga/mcp/readContract'
 
 import { config } from '../test/helpers'
@@ -30,6 +33,109 @@ describe('versioned owning-service results', () => {
   })
 
   afterEach(() => vi.unstubAllGlobals())
+
+  function authoringSession() {
+    const keys = generateKeyPairSync('rsa', { modulusLength: 2048 })
+    const trust = {
+      issuer: 'http://127.0.0.1:4011',
+      audience: 'http://127.0.0.1:4000/mcp/reads',
+      environment: 'local',
+      publicKey: keys.publicKey.export({ format: 'jwk' }),
+      internalSecret: 'controlled-authoring-read-secret-32bytes'
+    }
+    const credential = signEnvelope(
+      {
+        ...trust,
+        publicKey: undefined,
+        internalSecret: undefined,
+        purpose: 'gateway-read',
+        subject: 'alice',
+        executorId: randomUUID(),
+        clientId: 'client',
+        connectionId: 'connection',
+        grantVersion: 1,
+        journeyIds: ['journey'],
+        mode: 'edit',
+        requestId: randomUUID(),
+        requestHash: 'a'.repeat(64),
+        expiresAt: Date.now() + 60000,
+        consentExpiresAt: Date.now() + 60000,
+        consentHistoryGeneration: 0,
+        scope: 'journeys:edit'
+      },
+      keys.privateKey.export({ format: 'jwk' })
+    )
+    fetchMock.mockReset().mockResolvedValueOnce(Response.json({ credential }))
+    return createReadSession(
+      {
+        ...config(),
+        issuerUrl: new URL(trust.issuer),
+        gatewayUrl: new URL(trust.audience),
+        exchangeSecret: 'controlled-exchange-secret-at-least-32',
+        authoring: trust
+      },
+      'token',
+      randomUUID(),
+      {
+        evaluate: async () => [],
+        close: vi.fn()
+      }
+    )
+  }
+
+  it('binds capability projection and wire output while preserving the owner data hash and final denial', async () => {
+    const reads = authoringSession()
+    const request = {
+      tool: 'journey_read' as const,
+      input: { journeyId: 'journey', view: 'settings' as const }
+    }
+    const owner = {
+      contractVersion: '1',
+      commands: ['tracking_set', 'typography_set'],
+      allowedOperations: ['journey_read', 'journey_edit'],
+      content: 'private-synthetic-data'
+    }
+    fetchMock.mockResolvedValueOnce(Response.json({ data: owner }))
+    const projected = await reads.read(request)
+    expect(projected.commands).toEqual(['typography_set'])
+    expect(owner.commands).toContain('tracking_set')
+    fetchMock.mockResolvedValueOnce(
+      Response.json({ error: 'ACCESS_DENIED_OR_NOT_FOUND' }, { status: 403 })
+    )
+    const body = Buffer.from(JSON.stringify(projected))
+    await expect(reads.authorizeOutput(body)).rejects.toThrow(
+      'ACCESS_DENIED_OR_NOT_FOUND'
+    )
+    expect(JSON.parse(String(fetchMock.mock.calls[2][1]?.body))).toMatchObject({
+      dataHash: fingerprint(owner),
+      outputHash: fingerprint(body.toString('utf8')),
+      capabilityProjection: { contractVersion: '1', availableFeatures: [] }
+    })
+  })
+
+  it('does not send a write to a gateway or owner that rejects the version probe', async () => {
+    const reads = authoringSession()
+    fetchMock.mockResolvedValueOnce(
+      Response.json({ error: 'ACCESS_DENIED_OR_NOT_FOUND' }, { status: 403 })
+    )
+    await expect(
+      reads.read({
+        tool: 'journey_edit',
+        input: {
+          journeyId: 'journey',
+          expectedRevision: '1',
+          idempotencyKey: randomUUID(),
+          commands: [
+            { type: 'typography_set', blockId: 'heading', content: 'new' }
+          ]
+        }
+      })
+    ).rejects.toThrow('ACCESS_DENIED_OR_NOT_FOUND')
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(JSON.parse(String(fetchMock.mock.calls[1][1]?.body)).stage).toBe(
+      'authoring'
+    )
+  })
 
   it('binds output acceptance to the complete versioned page and response', async () => {
     const data = { contractVersion: resultContractVersion, journeys: [] }

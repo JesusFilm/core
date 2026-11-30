@@ -17,6 +17,7 @@ import { z } from 'zod'
 import { createAuthDatabase } from '@core/prisma/auth/client'
 import { PrismaClient } from '@core/prisma/journeys/client'
 import { operationReceipt } from '@core/yoga/mcp/editContract'
+import { type AuthoringFeature } from '@core/yoga/mcp/authoringContract'
 import { PrismaPg } from '@prisma/adapter-pg'
 
 /* eslint-disable @nx/enforce-module-boundaries -- Exercise independent deployed HTTP participants together. */
@@ -49,9 +50,11 @@ type Checkpoint = NonNullable<
  */
 export function structureFixture(
   options: {
-    canUseFeature?: NonNullable<
-      Parameters<typeof createJourneyEditHandler>[2]
-    >['canUseFeature']
+    canUseFeature?: (
+      userId: string,
+      feature: Exclude<AuthoringFeature, 'aiChatEditor'>
+    ) => Promise<boolean>
+    canEditChat?: (userId: string) => Promise<boolean>
     useProductionFeatureGate?: boolean
     issue?: string
     startupTimeoutMs?: number
@@ -141,7 +144,7 @@ export function structureFixture(
     }
     return response
   }
-  async function consent(mode: 'edit' | 'view' = 'edit') {
+  async function consent(mode: 'edit' | 'view' = 'edit', actor = 'alice') {
     cookies.clear()
     const verifier = randomBytes(32).toString('base64url')
     const query = new URLSearchParams({
@@ -168,7 +171,7 @@ export function structureFixture(
         method: 'POST',
         headers: {
           Origin: config.AUTH_ADMIN_ORIGIN,
-          Authorization: 'Bearer alice',
+          Authorization: `Bearer ${actor}`,
           'Content-Type': 'application/json'
         },
         body: JSON.stringify(body)
@@ -399,7 +402,8 @@ export function structureFixture(
       logger: pino({ enabled: false }),
       identity: {
         async authenticate(userId) {
-          if (userId !== 'alice') throw new Error('Controlled identity denied')
+          if (!['alice', 'bob'].includes(userId))
+            throw new Error('Controlled identity denied')
           return {
             userId,
             authTime: firebaseAuthTime,
@@ -407,7 +411,7 @@ export function structureFixture(
           }
         },
         async check(evidence) {
-          if (evidence.userId !== 'alice')
+          if (!['alice', 'bob'].includes(evidence.userId))
             throw new Error('Controlled identity denied')
           await options.checkIdentity?.(evidence)
         }
@@ -446,11 +450,7 @@ export function structureFixture(
         listen
       })
     ownerHandler = createJourneyEditHandler(ownerConfig, journeys, {
-      checkpoint: async (point, context) => checkpoint?.(point, context),
-      canUseFeature: options.useProductionFeatureGate
-        ? undefined
-        : (options.canUseFeature ?? (async () => true)),
-      canEditChat: async () => false
+      checkpoint: async (point, context) => checkpoint?.(point, context)
     })
     const readHandler = createJourneyReadHandler(ownerConfig, journeys)
     const ownerUrl = await listen(
@@ -521,14 +521,54 @@ export function structureFixture(
           MCP_PUBLIC_URL: config.AUTH_AUDIENCE,
           MCP_ISSUER_URL: config.AUTH_ISSUER,
           MCP_GATEWAY_URL: gatewayUrl,
-          MCP_EXCHANGE_CLIENT_SECRET: exchangeSecret
+          MCP_EXCHANGE_CLIENT_SECRET: exchangeSecret,
+          MCP_AUTHORING_ENABLED: 'true',
+          MCP_AUTHORING_INTERNAL_URL:
+            'http://127.0.0.1/internal/authoring/decision',
+          MCP_READ_ISSUER: config.AUTH_ISSUER,
+          MCP_READ_GATEWAY_AUDIENCE: config.AUTH_READ_GATEWAY_AUDIENCE,
+          MCP_READ_ENVIRONMENT: 'local',
+          MCP_READ_PUBLIC_KEY: JSON.stringify(publicKey),
+          MCP_AUTHORING_INTERNAL_SECRET: internalSecret,
+          MCP_LAUNCH_DARKLY_SDK_KEY: options.useProductionFeatureGate
+            ? 'controlled-sdk-key'
+            : undefined
         }),
         port: 0
       },
-      { logger: pino({ enabled: false }) }
+      {
+        logger: pino({ enabled: false }),
+        features: options.useProductionFeatureGate
+          ? undefined
+          : {
+              evaluate: async (subject) => {
+                const available: AuthoringFeature[] = []
+                for (const feature of [
+                  'websiteMode',
+                  'editJourneyTrackingMetrics'
+                ] as const) {
+                  if (
+                    await (options.canUseFeature ?? (async () => true))(
+                      subject,
+                      feature
+                    )
+                  )
+                    available.push(feature)
+                }
+                if (await options.canEditChat?.(subject))
+                  available.push('aiChatEditor')
+                return available
+              },
+              close: async () => undefined
+            }
+      }
     )
     await mcp.listen()
     mcpUrl = `http://127.0.0.1:${(mcp.server.address() as AddressInfo).port}/mcp`
+    ownerConfig.authoringUrl = new URL(
+      '/internal/authoring/decision',
+      mcpUrl
+    ).href
 
     process.env.SKIP_ENV_VALIDATION = '1'
     vi.doMock('@core/prisma/journeys/client', async (importOriginal) => ({
@@ -558,6 +598,7 @@ export function structureFixture(
     })
     journeyId = `structure-${randomUUID()}`
     eligible.set('alice', [journeyId])
+    eligible.set('bob', [journeyId])
     await journeys.team.upsert({
       where: { id: 'structure-team-alice' },
       create: {
@@ -803,6 +844,28 @@ export function structureFixture(
     input,
     edit,
     call,
+    async discover(accessToken = token) {
+      const response = await fetch(mcpUrl, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json, text/event-stream',
+          Authorization: `Bearer ${accessToken}`,
+          'mcp-protocol-version': '2026-07-28',
+          'mcp-method': 'tools/list'
+        },
+        body: JSON.stringify(message('2026-07-28', 'tools/list'))
+      })
+      return (await response.json()) as {
+        result: {
+          tools: Array<{
+            name: string
+            inputSchema: Record<string, unknown>
+            description: string
+          }>
+        }
+      }
+    },
     save,
     receipt,
     historyAction,

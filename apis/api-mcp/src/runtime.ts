@@ -9,6 +9,11 @@ import {
 import pino, { type Logger } from 'pino'
 
 import { type McpConfig } from './config'
+import { createAuthoringAuthority } from './authoringAuthority'
+import {
+  type AuthoringFeatures,
+  createAuthoringFeatures
+} from './authoringFeatures'
 import { createProtocolServer } from './protocol'
 import { type ReadSession, createReadSession } from './reads'
 
@@ -43,12 +48,24 @@ async function boundedBody(response: Response, limit: number): Promise<Buffer> {
 /** The optional factory is supplied by protocol tests, never by release configuration. */
 export function createRuntime(
   config: McpConfig,
-  options: { factory?: McpServerFactory; logger?: Logger } = {}
+  options: {
+    factory?: McpServerFactory
+    logger?: Logger
+    features?: AuthoringFeatures
+  } = {}
 ) {
   const logger = options.logger ?? pino({ name: 'api-mcp', base: undefined })
   const executorId = randomUUID()
   const validateHost = hostHeaderValidation([config.publicUrl.hostname])
   let draining = false
+  const features =
+    options.features ?? createAuthoringFeatures(config.authoring?.sdkKey)
+  const authoring = config.authoring
+    ? createAuthoringAuthority(config.authoring, features)
+    : undefined
+  const validateAuthoringHost = hostHeaderValidation([
+    new URL(config.authoring?.internalUrl ?? config.publicUrl).hostname
+  ])
   const active = new Set<AbortController>()
   const outputSettlements = new Set<ReadSession>()
   let reporting = false
@@ -101,6 +118,41 @@ export function createRuntime(
           dataTools: Boolean(config.exchangeSecret)
         })
       )
+      return
+    }
+    if (req.url === '/internal/authoring/decision') {
+      if (!validateAuthoringHost(req, res)) return
+      if (
+        !authoring ||
+        draining ||
+        !config.admissionEnabled ||
+        active.size >= config.maxConcurrentRequests
+      ) {
+        respond(res, 503, 'Admission unavailable')
+        return
+      }
+      const abort = new AbortController()
+      active.add(abort)
+      const timer = setTimeout(() => abort.abort(), config.requestDeadlineMs)
+      res.once('close', () => {
+        clearTimeout(timer)
+        abort.abort()
+        active.delete(abort)
+      })
+      void (async () => {
+        const request = await toWebRequest(req, undefined, {
+          signal: abort.signal,
+          maxRequestBodySize: 4096
+        })
+        const response = await authoring(request)
+        const body = await boundedBody(response, 4096)
+        if (abort.signal.aborted || res.destroyed) return
+        res.writeHead(response.status, {
+          'Content-Type': 'application/json',
+          'Cache-Control': 'no-store'
+        })
+        res.end(body)
+      })().catch(() => respond(res, 403, 'ACCESS_DENIED_OR_NOT_FOUND'))
       return
     }
     if (!validateHost(req, res)) return
@@ -156,7 +208,7 @@ export function createRuntime(
     }
     const requestExecutorId = randomUUID()
     const reads = config.exchangeSecret
-      ? createReadSession(config, token!, requestExecutorId)
+      ? createReadSession(config, token!, requestExecutorId, features)
       : undefined
     if (reads)
       logger.info({
@@ -284,6 +336,7 @@ export function createRuntime(
     })
     await retryOutputSettlements()
     clearInterval(settlementTimer)
+    await features.close()
     logger.info({
       event: 'drain_complete',
       unresolvedOutput: outputSettlements.size

@@ -1,4 +1,8 @@
-import { maxTransportBytes } from '@core/yoga/mcp/readContract'
+import { z } from 'zod'
+
+import { maxTransportBytes, readTrustSchema } from '@core/yoga/mcp/readContract'
+
+import type { AuthoringConfig } from './authoringAuthority'
 
 export interface McpConfig {
   host: string
@@ -13,6 +17,7 @@ export interface McpConfig {
   maxConcurrentRequests: number
   admissionEnabled: boolean
   exchangeSecret?: string
+  authoring?: AuthoringConfig
 }
 
 function integer(
@@ -48,6 +53,37 @@ function endpoint(value: string | undefined, name: string): URL {
 }
 
 export function readConfig(env: NodeJS.ProcessEnv): McpConfig {
+  if (
+    env.MCP_AUTHORING_ENABLED !== undefined &&
+    !['true', 'false'].includes(env.MCP_AUTHORING_ENABLED)
+  )
+    throw new Error('Invalid authoring configuration')
+  const authoring =
+    env.MCP_AUTHORING_ENABLED === 'true'
+      ? readTrustSchema
+          .extend({
+            internalSecret: z.string().min(32),
+            sdkKey: z.string().min(1).optional(),
+            internalUrl: z.string().url()
+          })
+          .parse({
+            issuer: env.MCP_READ_ISSUER,
+            audience: env.MCP_READ_GATEWAY_AUDIENCE,
+            environment: env.MCP_READ_ENVIRONMENT,
+            publicKey: JSON.parse(env.MCP_READ_PUBLIC_KEY ?? 'null'),
+            internalSecret: env.MCP_AUTHORING_INTERNAL_SECRET,
+            sdkKey: env.MCP_LAUNCH_DARKLY_SDK_KEY,
+            internalUrl: endpoint(
+              env.MCP_AUTHORING_INTERNAL_URL,
+              'MCP_AUTHORING_INTERNAL_URL'
+            ).href
+          })
+      : undefined
+  if (
+    authoring &&
+    new URL(authoring.internalUrl).pathname !== '/internal/authoring/decision'
+  )
+    throw new Error('Invalid authoring authority path')
   if (!['disabled', 'granted-reads'].includes(env.MCP_AUTH_MODE ?? '')) {
     throw new Error(
       'MCP_AUTH_MODE must be disabled until identity is integrated'
@@ -96,6 +132,7 @@ export function readConfig(env: NodeJS.ProcessEnv): McpConfig {
     maxResponseBytes: integer(env, 'MCP_MAX_RESPONSE_BYTES', 1048576, 4194304),
     maxConcurrentRequests: integer(env, 'MCP_MAX_CONCURRENT_REQUESTS', 64, 256),
     admissionEnabled: env.MCP_ADMISSION_ENABLED !== 'false',
-    exchangeSecret: readsEnabled ? env.MCP_EXCHANGE_CLIENT_SECRET : undefined
+    exchangeSecret: readsEnabled ? env.MCP_EXCHANGE_CLIENT_SECRET : undefined,
+    authoring
   }
 }

@@ -42,6 +42,7 @@ import {
 import { structureCommandNames } from '@core/yoga/mcp/structureContract'
 
 import type { ReadSession } from './reads'
+import { availableCommand, projectCommandSchema } from './authoringCapabilities'
 
 export const protocolVersions = ['2026-07-28', '2025-11-25']
 
@@ -290,7 +291,42 @@ export function createProtocolServer(reads?: ReadSession): McpServer {
     if (definition.issues) throw new Error('Invalid tool definition')
     return definition.value
   })
-  server.server.setRequestHandler('tools/list', () => ({ tools }))
+  server.server.setRequestHandler('tools/list', async () => {
+    const features = (await reads.features?.()) ?? []
+    return {
+      tools: tools.map((tool) =>
+        tool.name === 'journey_edit'
+          ? {
+              ...tool,
+              inputSchema: projectCommandSchema(tool.inputSchema, features),
+              description:
+                (features.includes('aiChatEditor')
+                  ? tool.description
+                  : tool.description?.replace(
+                      'card_chat_set requires the current aiChatEditor gate and explicit enabled/collapse booleans. ',
+                      ''
+                    )
+                )
+                  ?.replace(
+                    structureCommandNames.join(', '),
+                    structureCommandNames
+                      .filter((command) => availableCommand(command, features))
+                      .join(', ')
+                  )
+                  ?.replace(
+                    'A Card slug is the Step website slug. ',
+                    features.includes('websiteMode')
+                      ? 'A Card slug is the Step website slug. '
+                      : ''
+                  ) +
+                ' Current authoring features: ' +
+                (features.join(', ') || 'none') +
+                '. Only command alternatives and fields in this schema are advertised. Refresh tools/list and journey_read for current availability; final writes recheck it.'
+            }
+          : tool
+      )
+    }
+  })
   // Validate inside our result boundary so SDK schema failures cannot produce
   // unversioned tool errors or echo rejected arguments. Keep protocol validation
   // and profile-specific result projection in the SDK.

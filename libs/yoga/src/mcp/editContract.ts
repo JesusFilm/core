@@ -146,7 +146,18 @@ export const historyResult = z
               'Structure edit'
             ]),
             state: z.enum(['undo', 'redo']),
-            createdAt: z.string().datetime()
+            createdAt: z.string().datetime(),
+            requiredFeatures: z
+              .array(
+                z.enum([
+                  'aiChatEditor',
+                  'websiteMode',
+                  'editJourneyTrackingMetrics'
+                ])
+              )
+              .max(3)
+              .optional(),
+            eligible: z.boolean().optional()
           })
           .strict()
       )

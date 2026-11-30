@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 
-import { getLaunchDarklyClient } from '@core/shared/ui/getLaunchDarklyClient'
+import { createLaunchDarklyClient } from '@core/shared/ui/getLaunchDarklyClient'
 import { auth as firebaseAuth } from '@core/yoga/firebaseClient'
 
 import {
@@ -12,7 +12,7 @@ import {
 } from './grantedStructureFixture'
 
 vi.mock('@core/shared/ui/getLaunchDarklyClient', () => ({
-  getLaunchDarklyClient: vi.fn()
+  createLaunchDarklyClient: vi.fn()
 }))
 vi.mock('@core/yoga/firebaseClient', () => ({ auth: { getUser: vi.fn() } }))
 
@@ -21,7 +21,12 @@ describe('appearance through OAuth, MCP HTTP, gateway and the real Journeys stor
     throw new Error(
       'Run node tools/scripts/test-mcp-appearance.mjs with isolated issue databases'
     )
-  let features = { websiteMode: true, editJourneyTrackingMetrics: true }
+  let features = {
+    websiteMode: true,
+    editJourneyTrackingMetrics: true,
+    aiChatEditor: false
+  }
+  let providerUnavailable = false
   let catalog = new Set(['529', '496'])
   let catalogUnavailable = false
   const catalogRequests: string[] = []
@@ -49,8 +54,11 @@ describe('appearance through OAuth, MCP HTTP, gateway and the real Journeys stor
   })
   let journeysEnv: { GATEWAY_URL: string }
   let originalGateway: string
+  let originalJourneysKey: string | undefined
 
   beforeAll(async () => {
+    originalJourneysKey = process.env.LAUNCH_DARKLY_SDK_KEY
+    delete process.env.LAUNCH_DARKLY_SDK_KEY
     process.env.SKIP_ENV_VALIDATION = '1'
     /* eslint-disable @nx/enforce-module-boundaries -- Configure the controlled catalog HTTP participant. */
     journeysEnv = (
@@ -67,6 +75,9 @@ describe('appearance through OAuth, MCP HTTP, gateway and the real Journeys stor
   })
 
   afterAll(async () => {
+    if (originalJourneysKey === undefined)
+      delete process.env.LAUNCH_DARKLY_SDK_KEY
+    else process.env.LAUNCH_DARKLY_SDK_KEY = originalJourneysKey
     journeysEnv.GATEWAY_URL = originalGateway
     await new Promise<void>((resolve) => catalogServer.close(() => resolve()))
   })
@@ -104,18 +115,405 @@ describe('appearance through OAuth, MCP HTTP, gateway and the real Journeys stor
     catalog = new Set(['529', '496'])
     catalogUnavailable = false
     catalogRequests.length = 0
-    features = { websiteMode: true, editJourneyTrackingMetrics: true }
-    vi.mocked(firebaseAuth.getUser).mockResolvedValue({
-      uid: 'alice',
-      email: 'alice@synthetic.example',
-      displayName: 'Alice'
-    } as Awaited<ReturnType<typeof firebaseAuth.getUser>>)
-    vi.mocked(getLaunchDarklyClient).mockResolvedValue({
-      allFlagsState: async () => ({
-        toJSON: () => ({ ...features, aiChatEditor: false })
-      })
-    } as unknown as Awaited<ReturnType<typeof getLaunchDarklyClient>>)
+    features = {
+      websiteMode: true,
+      editJourneyTrackingMetrics: true,
+      aiChatEditor: false
+    }
+    providerUnavailable = false
+    vi.mocked(firebaseAuth.getUser).mockImplementation(
+      async (uid) =>
+        ({
+          uid,
+          email: `${uid}@synthetic.example`,
+          displayName: uid
+        }) as Awaited<ReturnType<typeof firebaseAuth.getUser>>
+    )
+    vi.mocked(createLaunchDarklyClient).mockReturnValue({
+      waitForInitialization: async () => undefined,
+      initialized: () => true,
+      close: () => undefined,
+      on: vi.fn(),
+      allFlagsState: async (user: { key: string }) => {
+        if (providerUnavailable)
+          throw new Error('Controlled provider unavailable')
+        return {
+          valid: true,
+          toJSON: () => (user.key === 'alice' ? { ...features } : {})
+        }
+      }
+    } as unknown as ReturnType<typeof createLaunchDarklyClient>)
   })
+
+  it('refreshes actor-specific discovery and read capabilities without reauthorization', async () => {
+    features.aiChatEditor = true
+    const schema = (result: Awaited<ReturnType<typeof f.discover>>) =>
+      JSON.stringify(
+        result.result.tools.find((tool) => tool.name === 'journey_edit')!
+          .inputSchema
+      )
+    expect(schema(await f.discover())).toContain('card_chat_set')
+    expect(schema(await f.discover())).toContain('tracking_set')
+    features.aiChatEditor = false
+    features.editJourneyTrackingMetrics = false
+    features.websiteMode = false
+    const restricted = schema(await f.discover())
+    expect(restricted).not.toContain('card_chat_set')
+    expect(restricted).not.toContain('tracking_set')
+    expect(restricted).not.toContain('menu_create')
+    expect(restricted).toContain('typography_set')
+    expect(restricted).toContain('journey_appearance_set')
+    const page = (
+      await f.call('journey_read', { journeyId: f.journeyId, view: 'settings' })
+    ).json.result!.structuredContent!
+    expect(page.availableFeatures).toEqual([])
+    expect(page.commands).not.toContain('tracking_set')
+    expect(page.allowedOperations).toContain('journey_edit')
+    f.receipt(
+      await f.edit(
+        await f.input([
+          {
+            type: 'typography_set',
+            blockId: f.id('heading'),
+            content: 'Unrestricted'
+          }
+        ])
+      )
+    )
+    denied(
+      await f.edit(
+        await f.input([
+          {
+            type: 'tracking_set',
+            block: { id: f.id('ac') },
+            eventLabel: 'share'
+          }
+        ])
+      )
+    )
+    features.editJourneyTrackingMetrics = true
+    expect(schema(await f.discover())).toContain('tracking_set')
+  })
+
+  it('isolates two authenticated users with the same journey on the real HTTP route', async () => {
+    features.aiChatEditor = true
+    await f.journeys.userTeam.create({
+      data: { teamId: 'structure-team-alice', userId: 'bob', role: 'manager' }
+    })
+    await f.journeys.journeyProfile.upsert({
+      where: { userId: 'bob' },
+      create: { userId: 'bob', acceptedTermsAt: new Date() },
+      update: { acceptedTermsAt: new Date() }
+    })
+    const bob = await f.consent('edit', 'bob')
+    const aliceTools = await f.discover()
+    const bobTools = await f.discover(bob)
+    expect(JSON.stringify(aliceTools.result.tools)).toContain('card_chat_set')
+    expect(JSON.stringify(bobTools.result.tools)).not.toContain('card_chat_set')
+    const [alicePage, bobPage] = await Promise.all([
+      f.call('journey_read', { journeyId: f.journeyId, view: 'settings' }),
+      f.call('journey_read', { journeyId: f.journeyId, view: 'settings' }, bob)
+    ])
+    expect(
+      alicePage.json.result!.structuredContent!.availableFeatures
+    ).toContain('aiChatEditor')
+    expect(bobPage.json.result!.structuredContent!.availableFeatures).toEqual(
+      []
+    )
+    const input = await f.input([
+      {
+        type: 'card_chat_set',
+        blockId: f.id('ac'),
+        enabled: true,
+        collapse: true
+      }
+    ])
+    denied(await f.edit(input, bob))
+    f.receipt(await f.edit(input))
+  })
+
+  it('retains chat guards and history eligibility with fresh final authorization', async () => {
+    features.aiChatEditor = true
+    const input = await f.input([
+      {
+        type: 'card_chat_set',
+        blockId: f.id('ac'),
+        enabled: true,
+        collapse: true
+      }
+    ])
+    const saved = f.receipt(await f.edit(input))
+    features.aiChatEditor = false
+    const history = (
+      await f.call('journey_history', { journeyId: f.journeyId })
+    ).json.result!.structuredContent!
+    expect(history.undoEntryId).toBeNull()
+    denied(await f.historyAction('undo', saved.historyId!))
+    // Exact replay is recovery, and must not ask the provider to approve again.
+    providerUnavailable = true
+    expect(f.receipt(await f.edit(input))).toEqual(saved)
+    providerUnavailable = false
+    features.aiChatEditor = true
+    expect(
+      (await f.call('journey_history', { journeyId: f.journeyId })).json.result!
+        .structuredContent!.undoEntryId
+    ).toBe(saved.historyId)
+    f.receipt(await f.historyAction('undo', saved.historyId!))
+  })
+
+  it.each([
+    'aiChatEditor',
+    'websiteMode',
+    'editJourneyTrackingMetrics'
+  ] as const)(
+    'denies %s reduction after coordinator acceptance with no content effects',
+    async (feature) => {
+      features[feature] = true
+      const command =
+        feature === 'aiChatEditor'
+          ? {
+              type: 'card_chat_set',
+              blockId: f.id('ac'),
+              enabled: true,
+              collapse: true
+            }
+          : feature === 'websiteMode'
+            ? { type: 'journey_appearance_set', website: true }
+            : {
+                type: 'tracking_set',
+                block: { id: f.id('ac') },
+                eventLabel: 'share'
+              }
+      const before = await snapshot()
+      f.checkpoint = async (point) => {
+        if (point === 'after_accept') features[feature] = false
+      }
+      denied(await f.edit(await f.input([command])))
+      expect(await snapshot()).toEqual(before)
+    }
+  )
+
+  it('denies gated work without the private MCP participant while unrelated edits and reads remain usable', async () => {
+    const url = f.ownerConfig.authoringUrl
+    f.ownerConfig.authoringUrl = undefined
+    try {
+      const before = await snapshot()
+      denied(
+        await f.edit(
+          await f.input([
+            {
+              type: 'tracking_set',
+              block: { id: f.id('ac') },
+              eventLabel: 'share'
+            }
+          ])
+        )
+      )
+      expect(await snapshot()).toEqual(before)
+      f.receipt(
+        await f.edit(
+          await f.input([
+            {
+              type: 'typography_set',
+              blockId: f.id('heading'),
+              content: 'No flag dependency'
+            }
+          ])
+        )
+      )
+      expect(
+        (
+          await f.call('journey_read', {
+            journeyId: f.journeyId,
+            view: 'settings'
+          })
+        ).json.result!.isError
+      ).not.toBe(true)
+    } finally {
+      f.ownerConfig.authoringUrl = url
+    }
+  })
+
+  it('fails closed on a provider outage without blocking unrelated reads or saves', async () => {
+    providerUnavailable = true
+    const before = await snapshot()
+    denied(
+      await f.edit(
+        await f.input([
+          {
+            type: 'tracking_set',
+            block: { id: f.id('ac') },
+            eventLabel: 'share'
+          }
+        ])
+      )
+    )
+    expect(await snapshot()).toEqual(before)
+    expect(
+      (
+        await f.call('journey_read', {
+          journeyId: f.journeyId,
+          view: 'outline'
+        })
+      ).json.result!.isError
+    ).not.toBe(true)
+    f.receipt(
+      await f.edit(
+        await f.input([
+          {
+            type: 'typography_set',
+            blockId: f.id('heading'),
+            content: 'Provider independent'
+          }
+        ])
+      )
+    )
+  })
+
+  it('rolls back a gated transaction whose final decision expires before commit', async () => {
+    const before = await snapshot()
+    f.checkpoint = async (point) => {
+      if (point === 'before_commit')
+        await new Promise((resolve) => setTimeout(resolve, 2100))
+    }
+    denied(
+      await f.edit(
+        await f.input([
+          {
+            type: 'tracking_set',
+            block: { id: f.id('ac') },
+            eventLabel: 'share'
+          }
+        ])
+      )
+    )
+    expect(await snapshot()).toEqual(before)
+  })
+
+  it.each(['missing', 'tampered', 'reused-plan'] as const)(
+    'rejects a %s trusted decision before any content write',
+    async (failure) => {
+      const originalFetch = fetch
+      let planningDecision: unknown
+      vi.stubGlobal(
+        'fetch',
+        async (url: Parameters<typeof fetch>[0], init?: RequestInit) => {
+          if (String(url) !== f.ownerConfig.authoringUrl)
+            return originalFetch(url, init)
+          const plan = JSON.parse(String(init?.body)) as { phase: string }
+          if (failure === 'missing') return Response.json({})
+          if (failure === 'reused-plan' && plan.phase === 'commit')
+            return Response.json(planningDecision)
+          const response = await originalFetch(url, init)
+          const decision = (await response.json()) as Record<string, unknown>
+          planningDecision = decision
+          return Response.json(
+            failure === 'tampered'
+              ? { ...decision, signature: 'a'.repeat(64) }
+              : decision
+          )
+        }
+      )
+      try {
+        const before = await snapshot()
+        denied(
+          await f.edit(
+            await f.input([
+              {
+                type: 'tracking_set',
+                block: { id: f.id('ac') },
+                eventLabel: 'share'
+              }
+            ])
+          )
+        )
+        expect(await snapshot()).toEqual(before)
+      } finally {
+        vi.unstubAllGlobals()
+      }
+    }
+  )
+
+  it('refuses incompatible contract versions before gated effects', async () => {
+    const originalFetch = fetch
+    vi.stubGlobal(
+      'fetch',
+      async (url: Parameters<typeof fetch>[0], init?: RequestInit) => {
+        if (typeof init?.body !== 'string') return originalFetch(url, init)
+        const body = JSON.parse(init.body) as {
+          stage?: string
+          authoringContractVersion?: string
+        }
+        // An older MCP can send a valid request through the new gateway but has
+        // no versioned authoring contract. The owner still refuses gated effects.
+        if (body.stage === 'read') delete body.authoringContractVersion
+        return originalFetch(url, { ...init, body: JSON.stringify(body) })
+      }
+    )
+    try {
+      const before = await snapshot()
+      denied(
+        await f.edit(
+          await f.input([
+            {
+              type: 'tracking_set',
+              block: { id: f.id('ac') },
+              eventLabel: 'share'
+            }
+          ])
+        )
+      )
+      expect(await snapshot()).toEqual(before)
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('keeps the final owning permission check authoritative for projected history output', async () => {
+    const saved = await f.save([
+      { type: 'tracking_set', block: { id: f.id('ac') }, eventLabel: 'share' }
+    ])
+    let preparations = 0
+    f.checkpoint = async (point) => {
+      if (point !== 'execution_prepared' || ++preparations !== 2) return
+      await f.journeys.userTeam.delete({
+        where: {
+          teamId_userId: { teamId: 'structure-team-alice', userId: 'alice' }
+        }
+      })
+    }
+    const result = await f.call('journey_history', { journeyId: f.journeyId })
+    expect(result.status).toBe(500)
+    expect(result.text).not.toContain(saved.historyId)
+    expect(result.text).not.toContain('Structure edit')
+  })
+
+  it.each(['aiChatEditor', 'editJourneyTrackingMetrics'] as const)(
+    'derives %s requirements from the actual copied descendants',
+    async (feature) => {
+      await f.journeys.block.update({
+        where: { id: f.id('ac') },
+        data:
+          feature === 'aiChatEditor'
+            ? { showAssistant: true }
+            : { eventLabel: 'share' }
+      })
+      features[feature] = false
+      const input = await f.input([
+        {
+          type: 'step_duplicate',
+          source: { id: f.id('a') },
+          key: 'copy',
+          placement: { position: 'end' }
+        }
+      ])
+      const before = await snapshot()
+      denied(await f.edit(input))
+      expect(await snapshot()).toEqual(before)
+      features[feature] = true
+      f.receipt(await f.edit(input))
+    }
+  )
 
   it('rejects an unknown language without changing content, revision or history', async () => {
     const before = await snapshot()
