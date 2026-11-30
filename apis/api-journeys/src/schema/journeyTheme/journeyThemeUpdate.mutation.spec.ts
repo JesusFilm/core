@@ -40,7 +40,11 @@ describe('journeyThemeUpdate', () => {
     vi.mocked(getUserFromPayload).mockReturnValue(journeyThemeUser)
     prismaMock.userRole.findUnique.mockResolvedValue(null)
     prismaMock.journeyTheme.update.mockResolvedValue(
-      journeyTheme({ headerFont: 'Lato', bodyFont: 'Inter', labelFont: 'Poppins' })
+      journeyTheme({
+        headerFont: 'Lato',
+        bodyFont: 'Inter',
+        labelFont: 'Poppins'
+      })
     )
   })
 
@@ -85,7 +89,10 @@ describe('journeyThemeUpdate', () => {
 
   it.each([
     ['user with no team or journey role', {}],
-    ['user whose journey invite is still pending', { journeyRole: 'inviteRequested' as const }]
+    [
+      'user whose journey invite is still pending',
+      { journeyRole: 'inviteRequested' as const }
+    ]
   ])('returns FORBIDDEN for a %s', async (_label, access) => {
     mockThemeOn(journeyWithAccess(access))
 

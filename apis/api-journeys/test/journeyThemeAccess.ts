@@ -40,7 +40,7 @@ export function journeyWithAccess({
 
   return journeyWithAcl({
     team: {
-      ...base.team!,
+      ...base.team,
       userTeams: [
         otherManager,
         ...(teamRole == null
