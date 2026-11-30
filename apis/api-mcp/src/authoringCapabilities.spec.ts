@@ -67,7 +67,11 @@ describe('MCP capability projection', () => {
     }
     expect(projectCapabilities(owner, [])).toMatchObject({
       undoEntryId: null,
-      redoEntryId: 'plain'
+      redoEntryId: 'plain',
+      entries: [
+        { entryId: 'chat', eligible: false },
+        { entryId: 'plain', eligible: true }
+      ]
     })
     expect(projectCapabilities(owner, ['aiChatEditor']).undoEntryId).toBe(
       'chat'

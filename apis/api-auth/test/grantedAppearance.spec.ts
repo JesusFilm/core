@@ -27,12 +27,10 @@ describe('appearance through OAuth, MCP HTTP, gateway and the real Journeys stor
     aiChatEditor: false
   }
   let providerUnavailable = false
-  let providerState:
-    | 'valid'
-    | 'invalid'
-    | 'uninitialized'
-    | 'missing'
-    | 'nonboolean' = 'valid'
+  let providerInitialized = true
+  let flagStateValid = true
+  let flagOverrides: Record<string, unknown> = {}
+  let targetedActors = new Set(['alice'])
   let catalog = new Set(['529', '496'])
   let catalogUnavailable = false
   const catalogRequests: string[] = []
@@ -142,7 +140,10 @@ describe('appearance through OAuth, MCP HTTP, gateway and the real Journeys stor
       aiChatEditor: false
     }
     providerUnavailable = false
-    providerState = 'valid'
+    providerInitialized = true
+    flagStateValid = true
+    flagOverrides = {}
+    targetedActors = new Set(['alice'])
     vi.mocked(firebaseAuth.getUser).mockImplementation(
       async (uid) =>
         ({
@@ -153,25 +154,17 @@ describe('appearance through OAuth, MCP HTTP, gateway and the real Journeys stor
     )
     vi.mocked(createLaunchDarklyClient).mockReturnValue({
       waitForInitialization: async () => undefined,
-      initialized: () => providerState !== 'uninitialized',
+      initialized: () => providerInitialized,
       close: () => undefined,
       on: vi.fn(),
       allFlagsState: async (user: { key: string }) => {
         if (providerUnavailable)
           throw new Error('Controlled provider unavailable')
         return {
-          valid: providerState !== 'invalid',
+          valid: flagStateValid,
           toJSON: () =>
-            user.key === 'alice'
-              ? {
-                  ...features,
-                  editJourneyTrackingMetrics:
-                    providerState === 'missing'
-                      ? undefined
-                      : providerState === 'nonboolean'
-                        ? 'true'
-                        : features.editJourneyTrackingMetrics
-                }
+            targetedActors.has(user.key)
+              ? { ...features, ...flagOverrides }
               : {}
         }
       }
@@ -375,6 +368,268 @@ describe('appearance through OAuth, MCP HTTP, gateway and the real Journeys stor
         .structuredContent!.undoEntryId
     ).toBe(saved.historyId)
     f.receipt(await f.historyAction('undo', saved.historyId!))
+  })
+
+  it('copies disabled chat settings without feature access and preserves both values', async () => {
+    await f.journeys.block.update({
+      where: { id: f.id('ac') },
+      data: { showAssistant: false, expandChatByDefault: false }
+    })
+    const saved = f.receipt(
+      await f.edit(
+        await f.input([
+          {
+            type: 'step_duplicate',
+            source: { id: f.id('a') },
+            key: 'copy',
+            placement: { position: 'end' }
+          }
+        ])
+      )
+    )
+    const copiedCard = saved.duplicateIdMap![f.id('ac')]
+    expect(
+      await f.journeys.block.findUniqueOrThrow({ where: { id: copiedCard } })
+    ).toMatchObject({ showAssistant: false, expandChatByDefault: false })
+    f.receipt(await f.historyAction('undo', saved.historyId!))
+    f.receipt(await f.historyAction('redo', saved.historyId!))
+  })
+
+  it('permits deletion of enabled chat but gates undo that restores it', async () => {
+    await f.journeys.block.update({
+      where: { id: f.id('ac') },
+      data: { showAssistant: true, expandChatByDefault: true }
+    })
+    const saved = await f.save([
+      { type: 'step_remove', step: { id: f.id('a') } }
+    ])
+    const before = await snapshot()
+    const history = (
+      await f.call('journey_history', { journeyId: f.journeyId })
+    ).json.result!.structuredContent!
+    expect(history.undoEntryId).toBeNull()
+    denied(await f.historyAction('undo', saved.historyId!))
+    expect(await snapshot()).toEqual(before)
+    features.aiChatEditor = true
+    f.receipt(await f.historyAction('undo', saved.historyId!))
+    expect(
+      await f.journeys.block.findUniqueOrThrow({ where: { id: f.id('ac') } })
+    ).toMatchObject({
+      deletedAt: null,
+      showAssistant: true,
+      expandChatByDefault: true
+    })
+    features.aiChatEditor = false
+    f.receipt(await f.historyAction('redo', saved.historyId!))
+  })
+
+  it.each([
+    { showAssistant: true, expandChatByDefault: false },
+    { showAssistant: false, expandChatByDefault: true },
+    { showAssistant: true, expandChatByDefault: true }
+  ])(
+    'gates copied descendants and same-batch sources without stripping %j',
+    async (settings) => {
+      await f.journeys.block.update({
+        where: { id: f.id('ac') },
+        data: settings
+      })
+      const input = await f.input([
+        {
+          type: 'typography_set',
+          blockId: f.id('heading'),
+          content: 'Atomic copy'
+        },
+        {
+          type: 'step_duplicate',
+          source: { id: f.id('a') },
+          key: 'first',
+          placement: { position: 'end' }
+        },
+        {
+          type: 'step_duplicate',
+          source: { local: 'first' },
+          key: 'second',
+          placement: { position: 'end' }
+        }
+      ])
+      const before = await snapshot()
+      denied(await f.edit(input))
+      expect(await snapshot()).toEqual(before)
+      features.aiChatEditor = true
+      const saved = f.receipt(await f.edit(input))
+      for (const key of ['first', 'second']) {
+        const stepId = saved.idMap[key]
+        expect(
+          await f.journeys.block.findFirstOrThrow({
+            where: { parentBlockId: stepId, typename: 'CardBlock' }
+          })
+        ).toMatchObject(settings)
+      }
+      features.aiChatEditor = false
+      expect(f.receipt(await f.edit(input))).toEqual(saved)
+      // Undo hides the copies; redo would restore their enabled chat.
+      f.receipt(await f.historyAction('undo', saved.historyId!))
+      const undone = await snapshot()
+      const history = (
+        await f.call('journey_history', { journeyId: f.journeyId })
+      ).json.result!.structuredContent!
+      expect(history.redoEntryId).toBeNull()
+      expect(history.entries).toContainEqual(
+        expect.objectContaining({ entryId: saved.historyId, eligible: false })
+      )
+      denied(await f.historyAction('redo', saved.historyId!))
+      expect(await snapshot()).toEqual(undone)
+      features.aiChatEditor = true
+      f.receipt(await f.historyAction('redo', saved.historyId!))
+    }
+  )
+
+  it('preserves unchanged enabled legacy chat through unrelated mixed edits and history', async () => {
+    const settings = { showAssistant: true, expandChatByDefault: true }
+    await f.journeys.block.update({ where: { id: f.id('ac') }, data: settings })
+    const saved = await f.save([
+      {
+        type: 'typography_set',
+        blockId: f.id('heading'),
+        content: 'Unrelated text'
+      },
+      { type: 'card_set', blockId: f.id('ac'), backgroundColor: '#123456' },
+      { type: 'step_position_set', step: { id: f.id('a') }, x: 250, y: 100 }
+    ])
+    for (const direction of ['undo', 'redo'] as const) {
+      f.receipt(await f.historyAction(direction, saved.historyId!))
+      expect(
+        await f.journeys.block.findUniqueOrThrow({ where: { id: f.id('ac') } })
+      ).toMatchObject(settings)
+    }
+  })
+
+  it.each([
+    'missing',
+    'invalid',
+    'invalid-state',
+    'uninitialized',
+    'evaluation-failure'
+  ])(
+    'denies chat on %s evaluation through MCP without content effects',
+    async (failure) => {
+      features.aiChatEditor = true
+      if (failure === 'missing') flagOverrides.aiChatEditor = undefined
+      if (failure === 'invalid') flagOverrides.aiChatEditor = 'true'
+      if (failure === 'invalid-state') flagStateValid = false
+      if (failure === 'uninitialized') providerInitialized = false
+      if (failure === 'evaluation-failure') providerUnavailable = true
+      expect(JSON.stringify((await f.discover()).result.tools)).not.toContain(
+        'card_chat_set'
+      )
+      const before = await snapshot()
+      const result = await f.edit(
+        await f.input([
+          {
+            type: 'card_chat_set',
+            blockId: f.id('ac'),
+            enabled: true,
+            collapse: false
+          }
+        ])
+      )
+      denied(result)
+      expect(result.text).toContain('Refresh tools/list and journey_read')
+      expect(await snapshot()).toEqual(before)
+    }
+  )
+
+  it('rechecks copied chat after acceptance and rolls back the entire mixed batch on access loss', async () => {
+    await f.journeys.block.update({
+      where: { id: f.id('ac') },
+      data: { showAssistant: true, expandChatByDefault: true }
+    })
+    features.aiChatEditor = true
+    expect(JSON.stringify((await f.discover()).result.tools)).toContain(
+      'card_chat_set'
+    )
+    const before = await snapshot()
+    f.checkpoint = async (point) => {
+      if (point === 'after_accept') features.aiChatEditor = false
+    }
+    denied(
+      await f.edit(
+        await f.input([
+          {
+            type: 'typography_set',
+            blockId: f.id('heading'),
+            content: 'Must roll back'
+          },
+          {
+            type: 'step_duplicate',
+            source: { id: f.id('a') },
+            key: 'copy',
+            placement: { position: 'end' }
+          }
+        ])
+      )
+    )
+    expect(await snapshot()).toEqual(before)
+  })
+
+  it.each([
+    'view',
+    'signed-out',
+    'wrong-user',
+    'foreign-journey',
+    'revoked',
+    'role-lost'
+  ])('feature access does not authorize %s chat edits', async (failure) => {
+    features.aiChatEditor = true
+    const input = await f.input([
+      {
+        type: 'card_chat_set',
+        blockId: f.id('ac'),
+        enabled: true,
+        collapse: false
+      }
+    ])
+    const before = await snapshot()
+    let token: string | undefined
+    if (failure === 'view') {
+      token = await f.consent('view')
+      const page = (
+        await f.call(
+          'journey_read',
+          { journeyId: f.journeyId, view: 'settings' },
+          token
+        )
+      ).json.result!.structuredContent!
+      expect(page.commands).not.toContain('card_chat_set')
+    }
+    if (failure === 'signed-out') token = ''
+    if (failure === 'wrong-user') {
+      targetedActors.add('bob')
+      await f.journeys.userTeam.deleteMany({
+        where: { teamId: 'structure-team-alice', userId: 'bob' }
+      })
+      token = await f.consent('edit', 'bob')
+      expect(JSON.stringify((await f.discover(token)).result.tools)).toContain(
+        'card_chat_set'
+      )
+    }
+    if (failure === 'foreign-journey') input.journeyId = 'inaccessible-journey'
+    if (failure === 'revoked')
+      await f.auth.agentConnection.updateMany({
+        where: { userId: 'alice' },
+        data: { revokedAt: new Date() }
+      })
+    if (failure === 'role-lost')
+      await f.journeys.userTeam.delete({
+        where: {
+          teamId_userId: { teamId: 'structure-team-alice', userId: 'alice' }
+        }
+      })
+    const result = await f.edit(input, token)
+    expect(result.json.result?.isError ?? Boolean(result.json.error)).toBe(true)
+    expect(result.text).not.toContain('showAssistant')
+    expect(await snapshot()).toEqual(before)
   })
 
   it.each([
@@ -1652,7 +1907,12 @@ describe('appearance through OAuth, MCP HTTP, gateway and the real Journeys stor
   it.each(['invalid', 'uninitialized', 'missing', 'nonboolean'] as const)(
     'denies tracking with %s evaluation while preserving authorized reads',
     async (state) => {
-      providerState = state
+      if (state === 'invalid') flagStateValid = false
+      if (state === 'uninitialized') providerInitialized = false
+      if (state === 'missing')
+        flagOverrides.editJourneyTrackingMetrics = undefined
+      if (state === 'nonboolean')
+        flagOverrides.editJourneyTrackingMetrics = 'true'
       expect(JSON.stringify((await f.discover()).result.tools)).not.toContain(
         'tracking_set'
       )
