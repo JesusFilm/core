@@ -5,6 +5,12 @@ import { z } from 'zod'
 
 import { Prisma, type PrismaClient } from '@core/prisma/journeys/client'
 import {
+  type AuthoringDecision,
+  type AuthoringFeature,
+  type AuthoringPlan,
+  verifyAuthoringDecision
+} from '@core/yoga/mcp/authoringContract'
+import {
   type HistoryResult,
   type OperationReceipt,
   type OperationResult,
@@ -37,12 +43,6 @@ import {
 } from '@core/yoga/mcp/readContract'
 
 import { Action, journeyAcl } from '../schema/journey/journey.acl'
-import {
-  type AuthoringFeature,
-  verifyAuthoringDecision,
-  type AuthoringDecision,
-  type AuthoringPlan
-} from '@core/yoga/mcp/authoringContract'
 
 import {
   lockDraftJourneyRevision,
@@ -50,8 +50,8 @@ import {
 } from './journeyRevision/journeyRevision'
 import { type FeatureCheck } from './mcpAppearance'
 import {
-  requestAuthoringDecision,
-  plannedAuthoringRequirements
+  plannedAuthoringRequirements,
+  requestAuthoringDecision
 } from './mcpAuthoringDecision'
 import {
   type ContentInverse,

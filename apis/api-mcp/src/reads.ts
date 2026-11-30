@@ -1,5 +1,6 @@
 import { z } from 'zod'
 
+import type { AuthoringFeature } from '@core/yoga/mcp/authoringContract'
 import { historyResult, operationResult } from '@core/yoga/mcp/editContract'
 import {
   type ReadRequest,
@@ -11,11 +12,10 @@ import {
   readResult,
   verifyReadCredential
 } from '@core/yoga/mcp/readContract'
-import type { AuthoringFeature } from '@core/yoga/mcp/authoringContract'
 
-import type { McpConfig } from './config'
-import type { AuthoringFeatures } from './authoringFeatures'
 import { projectCapabilities } from './authoringCapabilities'
+import type { AuthoringFeatures } from './authoringFeatures'
+import type { McpConfig } from './config'
 
 export function createReadSession(
   config: McpConfig,

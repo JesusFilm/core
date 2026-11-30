@@ -21,6 +21,7 @@ describe('MCP current actor targeting', () => {
       editJourneyTrackingMetrics: 'true'
     })
   }))
+
   beforeEach(() => {
     enabled = true
     valid = true

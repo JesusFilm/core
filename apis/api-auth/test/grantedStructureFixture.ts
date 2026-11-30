@@ -16,8 +16,8 @@ import { z } from 'zod'
 
 import { createAuthDatabase } from '@core/prisma/auth/client'
 import { PrismaClient } from '@core/prisma/journeys/client'
-import { operationReceipt } from '@core/yoga/mcp/editContract'
 import { type AuthoringFeature } from '@core/yoga/mcp/authoringContract'
+import { operationReceipt } from '@core/yoga/mcp/editContract'
 import { PrismaPg } from '@prisma/adapter-pg'
 
 /* eslint-disable @nx/enforce-module-boundaries -- Exercise independent deployed HTTP participants together. */

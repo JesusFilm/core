@@ -1,12 +1,12 @@
 import {
-  type AuthoringPlan,
   type AuthoringFeature,
+  type AuthoringPlan,
   verifyAuthoringDecision
 } from '@core/yoga/mcp/authoringContract'
 import { boundedJson, internalSignature } from '@core/yoga/mcp/readContract'
 
-import type { JourneyReadsConfig } from './mcpReads'
 import type { ContentPlan } from './mcpContent'
+import type { JourneyReadsConfig } from './mcpReads'
 import type { StructurePlan } from './mcpStructureState'
 
 /** Classify concrete writes, including the fields of newly copied descendants. */
@@ -21,9 +21,7 @@ export function plannedAuthoringRequirements(
   )
     features.add('aiChatEditor')
   for (const write of [...(structure?.blockWrites ?? []), ...content]) {
-    const fields = (write.create ?? write.patch) as
-      | Record<string, unknown>
-      | undefined
+    const fields = write.create ?? write.patch
     if (!fields) continue
     const changes = (name: string) =>
       Object.prototype.hasOwnProperty.call(fields, name) &&

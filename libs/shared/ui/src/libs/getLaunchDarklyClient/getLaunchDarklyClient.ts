@@ -1,7 +1,7 @@
 import {
   LDClient,
-  LDUser,
   type LDOptions,
+  LDUser,
   init
 } from '@launchdarkly/node-server-sdk'
 

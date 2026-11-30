@@ -2,7 +2,6 @@ import type { LDClient } from '@launchdarkly/node-server-sdk'
 
 import { createLaunchDarklyClient } from '@core/shared/ui/getLaunchDarklyClient'
 import { auth } from '@core/yoga/firebaseClient'
-
 import {
   type AuthoringFeature,
   authoringFeature

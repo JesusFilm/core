@@ -41,8 +41,8 @@ import {
 } from '@core/yoga/mcp/readContract'
 import { structureCommandNames } from '@core/yoga/mcp/structureContract'
 
-import type { ReadSession } from './reads'
 import { availableCommand, projectCommandSchema } from './authoringCapabilities'
+import type { ReadSession } from './reads'
 
 export const protocolVersions = ['2026-07-28', '2025-11-25']
 
