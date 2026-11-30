@@ -236,10 +236,34 @@ export function JourneyFlow(): ReactElement {
       const input = [socialPreviewNodeInput, ...stepBlockInputs]
 
       if (onload) {
+        const missingStepPositions = (
+          data.blocks as GetStepBlocksWithPosition_blocks_StepBlock[]
+        ).flatMap((step) => {
+          if (step.x != null && step.y != null) return []
+          const position = stepBlockInputs.find((input) => input.id === step.id)
+          if (position == null) return []
+          return [
+            {
+              id: step.id,
+              x: step.x ?? position.x,
+              y: step.y ?? position.y
+            }
+          ]
+        })
+        const missingSocialPosition =
+          journey.socialNodeX == null || journey.socialNodeY == null
+            ? [
+                {
+                  id: 'SocialPreview',
+                  x: journey.socialNodeX ?? DEFAULT_SOCIAL_NODE_X,
+                  y: journey.socialNodeY ?? DEFAULT_SOCIAL_NODE_Y
+                }
+              ]
+            : []
         // Finish publishing the position query before its optimistic mutations
         // write back to the cache. Reentrant writes can leave useQuery stale.
         await Promise.resolve()
-        blockPositionUpdate(input)
+        blockPositionUpdate([...missingSocialPosition, ...missingStepPositions])
       } else {
         add({
           parameters: {
