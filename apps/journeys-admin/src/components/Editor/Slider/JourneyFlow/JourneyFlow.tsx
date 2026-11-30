@@ -55,7 +55,11 @@ import { CustomEdge } from './edges/CustomEdge'
 import { ReferrerEdge } from './edges/ReferrerEdge'
 import { StartEdge } from './edges/StartEdge'
 import { JourneyAnalyticsCard } from './JourneyAnalyticsCard'
-import { type PositionMap, arrangeSteps } from './libs/arrangeSteps'
+import {
+  type PositionMap,
+  arrangeSteps,
+  initializeStepPositions
+} from './libs/arrangeSteps'
 import { convertToEdgeSource } from './libs/convertToEdgeSource'
 import { transformSteps } from './libs/transformSteps'
 import { useCreateStepFromAction } from './libs/useCreateStepFromAction'
@@ -236,20 +240,10 @@ export function JourneyFlow(): ReactElement {
       const input = [socialPreviewNodeInput, ...stepBlockInputs]
 
       if (onload) {
-        const missingStepPositions = (
+        const missingStepPositions = initializeStepPositions(
+          steps,
           data.blocks as GetStepBlocksWithPosition_blocks_StepBlock[]
-        ).flatMap((step) => {
-          if (step.x != null && step.y != null) return []
-          const position = stepBlockInputs.find((input) => input.id === step.id)
-          if (position == null) return []
-          return [
-            {
-              id: step.id,
-              x: step.x ?? position.x,
-              y: step.y ?? position.y
-            }
-          ]
-        })
+        )
         const missingSocialPosition =
           journey.socialNodeX == null || journey.socialNodeY == null
             ? [

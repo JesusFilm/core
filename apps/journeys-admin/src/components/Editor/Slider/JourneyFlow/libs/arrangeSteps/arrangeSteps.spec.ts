@@ -11,7 +11,7 @@ import {
   ThemeName
 } from '../../../../../../../__generated__/globalTypes'
 
-import { arrangeSteps } from '.'
+import { arrangeSteps, initializeStepPositions } from '.'
 
 const button: TreeBlock<ButtonBlock> = {
   __typename: 'ButtonBlock',
@@ -130,5 +130,46 @@ describe('arrangeSteps', () => {
       'step0.id': { x: 0, y: -8 },
       'step1.id': { x: 600, y: -8 }
     })
+  })
+})
+
+describe('initializeStepPositions', () => {
+  it('reserves saved nodes and action-row bounds before initializing multiple Steps', () => {
+    const mixedSteps = [steps[0], steps[1], { ...steps[2], children: [card] }]
+    const savedPositions = [
+      { id: 'step0.id', x: 400, y: null },
+      { id: 'step1.id', x: 400, y: null },
+      { id: 'step2.id', x: 400, y: -8 }
+    ]
+    const original = structuredClone(savedPositions)
+
+    expect(initializeStepPositions(mixedSteps, savedPositions)).toEqual([
+      { id: 'step0.id', x: 400, y: 212 },
+      { id: 'step1.id', x: 400, y: 405 }
+    ])
+    expect(savedPositions).toEqual(original)
+  })
+
+  it('allows touching bounds and preserves zero axes', () => {
+    expect(
+      initializeStepPositions(steps.slice(0, 3), [
+        { id: 'step0.id', x: 0, y: 0 },
+        { id: 'step1.id', x: 216, y: null },
+        { id: 'step2.id', x: null, y: 0 }
+      ])
+    ).toEqual([
+      { id: 'step1.id', x: 216, y: -8 },
+      { id: 'step2.id', x: 800, y: 0 }
+    ])
+  })
+
+  it('leaves fully saved positions unchanged and ignores query rows outside the graph', () => {
+    expect(
+      initializeStepPositions(steps.slice(0, 1), [
+        { id: 'step0.id', x: 0, y: 0 },
+        { id: 'unmounted', x: null, y: null }
+      ])
+    ).toEqual([])
+    expect(initializeStepPositions([], [])).toEqual([])
   })
 })
