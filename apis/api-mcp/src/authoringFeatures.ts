@@ -15,33 +15,41 @@ export interface AuthoringFeatures {
 export function createAuthoringFeatures(sdkKey?: string): AuthoringFeatures {
   let client: LDClient | undefined
   let starting: Promise<LDClient> | undefined
+  let providerHealthy = true
   // Load identity configuration inside the fail-closed boundary too. A broken
   // credential must not throw during module startup or print its raw value.
   let identityClient: Promise<typeof import('./authoringIdentity')> | undefined
   let closed = false
   const getClient = () => {
+    if (client && !providerHealthy) {
+      client.close()
+      client = undefined
+      starting = undefined
+    }
     starting ??= Promise.resolve().then(async () => {
       if (!sdkKey || closed) throw new Error('Provider unavailable')
       let current: LDClient | undefined
+      providerHealthy = true
+      const markUnavailable = () => {
+        if (client === current) providerHealthy = false
+      }
       try {
         current = createLaunchDarklyClient(sdkKey, {
           logger: {
-            error: () => undefined,
-            warn: () => undefined,
+            // The pinned SDK reports retryable stream loss only as a warning,
+            // while initialized() and cached flag state remain valid. Latch
+            // failures without exposing diagnostics or closing inside its
+            // stream callback. The next evaluation needs a fresh initial put.
+            error: markUnavailable,
+            warn: markUnavailable,
             info: () => undefined,
             debug: () => undefined
           }
         })
         client = current
-        const initializedClient = current
-        current.on('error', () => {
-          if (client !== initializedClient) return
-          initializedClient.close()
-          client = undefined
-          starting = undefined
-        })
+        current.on('error', markUnavailable)
         await current.waitForInitialization({ timeout: 3 })
-        if (client !== current || closed)
+        if (client !== current || !providerHealthy || closed)
           throw new Error('Provider unavailable')
         return current
       } catch (error) {
@@ -70,9 +78,10 @@ export function createAuthoringFeatures(sdkKey?: string): AuthoringFeatures {
           email: identity.email
         }
         const sdk = await getClient()
-        if (closed || !sdk.initialized()) return []
+        if (closed || !providerHealthy || !sdk.initialized()) return []
         const state = await sdk.allFlagsState(user)
-        if (!state.valid || closed || sdk !== client) return []
+        if (!state.valid || closed || !providerHealthy || sdk !== client)
+          return []
         const flags = state.toJSON() as Record<string, unknown>
         return authoringFeature.options.filter(
           (feature) => flags[feature] === true

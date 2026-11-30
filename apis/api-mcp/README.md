@@ -104,8 +104,14 @@ other runtime/environment instances. Every evaluation resolves the verified
 subject's current Firebase UID, display name and email and uses the same Admin
 targeting fields. No per-actor allow or identity result is cached across calls,
 chats, grants or reconnects. Missing keys, identity failure, invalid/uninitialized
-flag state, SDK errors and shutdown return no available features. Initialization
-failure permits another attempt; raw SDK diagnostics are suppressed.
+flag state, SDK errors and shutdown return no available features. SDK warnings,
+including retryable stream failures, also invalidate the current client even if
+its cached flag state still reports valid. An evaluation in progress cannot
+release an allow result from that client after the failure is observed. The next
+evaluation replaces it and requires a fresh initial flag snapshot within the
+three-second initialization budget. Initialization failure permits another
+attempt; raw SDK diagnostics are suppressed. This detects failures reported by
+the SDK, not silent network loss before the SDK's stream timeout detects it.
 
 `tools/list` authenticates with a request-bound exchange and refreshes the schema
 for the current actor. Refreshing discovery or `journey_read` picks up flag changes

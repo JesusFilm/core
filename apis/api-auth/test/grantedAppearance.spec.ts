@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { createServer } from 'node:http'
+import { createServer, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 
 import { createLaunchDarklyClient } from '@core/shared/ui/getLaunchDarklyClient'
@@ -377,6 +377,129 @@ describe('appearance through OAuth, MCP HTTP, gateway and the real Journeys stor
       )
     )
   })
+
+  it.each(['before planning', 'after acceptance'])(
+    'denies a new gated write when a warmed SDK loses its stream %s, preserves unrestricted operations and recovers',
+    async (timing) => {
+      const realFactory = (await vi.importActual<
+        typeof import('@core/shared/ui/getLaunchDarklyClient')
+      >('@core/shared/ui/getLaunchDarklyClient')).createLaunchDarklyClient
+      let available = true
+      let warnings = 0
+      let rejectedConnections = 0
+      const streams = new Set<ServerResponse>()
+      const provider = createServer((_request, response) => {
+        if (!available) {
+          rejectedConnections += 1
+          response.writeHead(503).end()
+          return
+        }
+        response.writeHead(200, { 'Content-Type': 'text/event-stream' })
+        response.write(
+          `event: put\ndata: ${JSON.stringify({
+            path: '/',
+            data: {
+              flags: {
+                editJourneyTrackingMetrics: {
+                  key: 'editJourneyTrackingMetrics',
+                  version: 1,
+                  on: true,
+                  variations: [false, true],
+                  fallthrough: { variation: 1 }
+                }
+              },
+              segments: {}
+            }
+          })}\n\n`
+        )
+        streams.add(response)
+        response.on('close', () => streams.delete(response))
+      })
+      await new Promise<void>((resolve) =>
+        provider.listen(0, '127.0.0.1', resolve)
+      )
+      const url = `http://127.0.0.1:${(provider.address() as AddressInfo).port}`
+      const clients: ReturnType<typeof createLaunchDarklyClient>[] = []
+      vi.mocked(createLaunchDarklyClient).mockImplementation((key, options) => {
+        const sdk = realFactory(key, {
+          ...options,
+          streamUri: url,
+          baseUri: url,
+          eventsUri: url,
+          sendEvents: false,
+          diagnosticOptOut: true,
+          streamInitialReconnectDelay: 0.01,
+          logger: {
+            ...options!.logger!,
+            warn: (...args) => {
+              warnings += 1
+              options?.logger?.warn(...args)
+            }
+          }
+        })
+        clients.push(sdk)
+        return sdk
+      })
+      const loseStream = async () => {
+        available = false
+        for (const stream of streams) stream.end()
+        await vi.waitFor(() => expect(warnings).toBeGreaterThan(0))
+        await vi.waitFor(() =>
+          expect(rejectedConnections).toBeGreaterThan(0)
+        )
+      }
+      const tracking = () =>
+        f.input([
+          {
+            type: 'tracking_set',
+            block: { id: f.id('ac') },
+            eventLabel: 'share'
+          }
+        ])
+      try {
+        expect(JSON.stringify(await f.discover())).toContain('tracking_set')
+        const input = await tracking()
+        const before = await snapshot()
+        if (timing === 'before planning') await loseStream()
+        else
+          f.checkpoint = async (point) => {
+            if (point === 'after_accept') await loseStream()
+          }
+        denied(await f.edit(input))
+        expect(await snapshot()).toEqual(before)
+        f.checkpoint = undefined
+        expect(
+          (
+            await f.call('journey_read', {
+              journeyId: f.journeyId,
+              view: 'outline'
+            })
+          ).json.result!.isError
+        ).not.toBe(true)
+        f.receipt(
+          await f.edit(
+            await f.input([
+              {
+                type: 'typography_set',
+                blockId: f.id('heading'),
+                content: 'Stream independent'
+              }
+            ])
+          )
+        )
+        available = true
+        f.receipt(await f.edit(await tracking()))
+        expect((await f.snapshot()).revision).toBe(
+          (BigInt(before.revision) + 2n).toString()
+        )
+      } finally {
+        f.checkpoint = undefined
+        for (const sdk of clients) sdk.close()
+        provider.closeAllConnections()
+        await new Promise<void>((resolve) => provider.close(() => resolve()))
+      }
+    }
+  )
 
   it('rolls back a gated transaction whose final decision expires before commit', async () => {
     const before = await snapshot()

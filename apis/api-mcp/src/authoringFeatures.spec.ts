@@ -19,7 +19,7 @@ describe('MCP current actor targeting', () => {
   const close = vi.fn()
   const allFlagsState = vi.fn(async (user: { key: string }) => ({
     valid,
-    toJSON: () => ({
+    toJSON: (): Record<string, unknown> => ({
       aiChatEditor: enabled && user.key === 'alice',
       websiteMode: true,
       editJourneyTrackingMetrics: 'true'
@@ -106,6 +106,58 @@ describe('MCP current actor targeting', () => {
     ).toEqual(['one', 'two'])
     await first.close()
     await second.close()
+  })
+
+  it('rejects an in-flight cached result and ignores errors from a retired client after recovery', async () => {
+    const flags = createAuthoringFeatures('key')
+    try {
+      expect(await flags.evaluate('alice')).toContain('aiChatEditor')
+      const oldError = providerError
+      const options = vi.mocked(createLaunchDarklyClient).mock.calls[0][1]!
+      const retired = vi.mocked(createLaunchDarklyClient).mock.results[0].value
+      let finish: () => void = () => undefined
+      let evaluating: () => void = () => undefined
+      const started = new Promise<void>((resolve) => {
+        evaluating = resolve
+      })
+      allFlagsState.mockImplementationOnce(async () => {
+        evaluating()
+        await new Promise<void>((resolve) => {
+          finish = resolve
+        })
+        return { valid: true, toJSON: () => ({ aiChatEditor: true }) }
+      })
+      const pending = flags.evaluate('alice')
+      await started
+      options.logger!.warn('Controlled retryable streaming failure')
+      vi.mocked(createLaunchDarklyClient).mockReturnValueOnce({
+        ...retired,
+        close: vi.fn()
+      })
+      expect(await flags.evaluate('alice')).toContain('aiChatEditor')
+      oldError()
+      finish()
+      expect(await pending).toEqual([])
+      expect(await flags.evaluate('alice')).toContain('aiChatEditor')
+      expect(createLaunchDarklyClient).toHaveBeenCalledTimes(2)
+    } finally {
+      await flags.close()
+    }
+  })
+
+  it('denies a warning during flag evaluation even when the cached state is valid', async () => {
+    const flags = createAuthoringFeatures('key')
+    try {
+      await flags.evaluate('alice')
+      const options = vi.mocked(createLaunchDarklyClient).mock.calls[0][1]!
+      allFlagsState.mockImplementationOnce(async () => {
+        options.logger!.warn('Controlled retryable streaming failure')
+        return { valid: true, toJSON: () => ({ aiChatEditor: true }) }
+      })
+      expect(await flags.evaluate('alice')).toEqual([])
+    } finally {
+      await flags.close()
+    }
   })
 
   it('fails closed on missing configuration, invalid state, identity mismatch, outages and failed initialization', async () => {
