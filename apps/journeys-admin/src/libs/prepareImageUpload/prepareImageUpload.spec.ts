@@ -313,6 +313,135 @@ describe('prepareImageUpload', () => {
       )
     })
 
+    describe('viewport sizing', () => {
+      // Rasterizes an <svg> with the given attributes and returns the PNG size
+      // and the root attributes of the SVG markup that was drawn.
+      async function rasterize(attributes: string): Promise<{
+        width: number
+        height: number
+        svg: Element
+      }> {
+        await prepareImageUpload(
+          textFile(
+            `<svg xmlns="http://www.w3.org/2000/svg" ${attributes}/>`,
+            'art.svg',
+            'image/svg+xml'
+          )
+        )
+        const [, , , width, height] = drawImage.mock.calls[0]
+        const svg = new DOMParser().parseFromString(
+          (await drawnSvg?.text()) ?? '',
+          'image/svg+xml'
+        ).documentElement
+        return { width, height, svg }
+      }
+
+      it('should size by width and height when they differ from the viewBox', async () => {
+        const { width, height, svg } = await rasterize(
+          'width="200" height="100" viewBox="0 0 100 100" preserveAspectRatio="xMinYMid meet"'
+        )
+
+        expect([width, height]).toEqual([
+          SVG_RASTER_LONGEST_EDGE,
+          SVG_RASTER_LONGEST_EDGE / 2
+        ])
+        expect(svg.getAttribute('width')).toBe(String(SVG_RASTER_LONGEST_EDGE))
+        expect(svg.getAttribute('height')).toBe(
+          String(SVG_RASTER_LONGEST_EDGE / 2)
+        )
+        // The browser letterboxes the content within the viewport
+        expect(svg.getAttribute('viewBox')).toBe('0 0 100 100')
+        expect(svg.getAttribute('preserveAspectRatio')).toBe('xMinYMid meet')
+      })
+
+      it('should size by physical-unit width and height over the viewBox', async () => {
+        const { width, height, svg } = await rasterize(
+          'width="1in" height="2in" viewBox="0 0 300 100"'
+        )
+
+        expect([width, height]).toEqual([
+          SVG_RASTER_LONGEST_EDGE / 2,
+          SVG_RASTER_LONGEST_EDGE
+        ])
+        expect(svg.getAttribute('viewBox')).toBe('0 0 300 100')
+      })
+
+      it('should infer a missing height from the viewBox proportions', async () => {
+        const { width, height, svg } = await rasterize(
+          'width="50" viewBox="0 0 400 100"'
+        )
+
+        expect([width, height]).toEqual([
+          SVG_RASTER_LONGEST_EDGE,
+          SVG_RASTER_LONGEST_EDGE / 4
+        ])
+        expect(svg.getAttribute('viewBox')).toBe('0 0 400 100')
+      })
+
+      it('should infer a missing width from the viewBox proportions', async () => {
+        const { width, height } = await rasterize(
+          'height="3cm" viewBox="0 0 100 400"'
+        )
+
+        expect([width, height]).toEqual([
+          SVG_RASTER_LONGEST_EDGE / 4,
+          SVG_RASTER_LONGEST_EDGE
+        ])
+      })
+
+      it('should size by the viewBox when width and height are missing', async () => {
+        const { width, height, svg } = await rasterize('viewBox="0 0 100 300"')
+
+        expect([width, height]).toEqual([
+          Math.round(SVG_RASTER_LONGEST_EDGE / 3),
+          SVG_RASTER_LONGEST_EDGE
+        ])
+        expect(svg.getAttribute('viewBox')).toBe('0 0 100 300')
+      })
+
+      it('should treat percentage and relative lengths as missing', async () => {
+        expect(
+          await rasterize('width="100%" height="50" viewBox="0 0 400 100"')
+        ).toMatchObject({
+          width: SVG_RASTER_LONGEST_EDGE,
+          height: SVG_RASTER_LONGEST_EDGE / 4
+        })
+      })
+
+      it('should size by the viewBox when no length is usable', async () => {
+        const { width, height } = await rasterize(
+          'width="50%" height="2em" viewBox="0 0 100 200"'
+        )
+
+        expect([width, height]).toEqual([
+          SVG_RASTER_LONGEST_EDGE / 2,
+          SVG_RASTER_LONGEST_EDGE
+        ])
+      })
+
+      it('should fall back to the browser default size without a viewBox', async () => {
+        const { width, height, svg } = await rasterize(
+          'width="100%" height="auto"'
+        )
+
+        expect([width, height]).toEqual([
+          SVG_RASTER_LONGEST_EDGE,
+          SVG_RASTER_LONGEST_EDGE / 2
+        ])
+        expect(svg.getAttribute('viewBox')).toBe('0 0 300 150')
+      })
+
+      it('should use the default height for a width-only SVG without a viewBox', async () => {
+        const { width, height, svg } = await rasterize('width="600"')
+
+        expect([width, height]).toEqual([
+          SVG_RASTER_LONGEST_EDGE,
+          SVG_RASTER_LONGEST_EDGE / 4
+        ])
+        expect(svg.getAttribute('viewBox')).toBe('0 0 600 150')
+      })
+    })
+
     it('should reject an SVG the browser cannot render', async () => {
       imageLoads = false
       const file = textFile(

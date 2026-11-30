@@ -220,31 +220,59 @@ function parseViewBox(
   return { width, height }
 }
 
+interface Size {
+  width: number
+  height: number
+}
+
+/**
+ * The viewport an SVG gets as an <img> with no size of its own: its usable
+ * width and height, a missing one inferred from the viewBox proportions, else
+ * the browser default. Only the proportions matter, as it is scaled after.
+ */
+function svgViewport(
+  width: number | undefined,
+  height: number | undefined,
+  viewBox: Size | undefined
+): Size {
+  if (width != null && height != null) return { width, height }
+  if (viewBox == null)
+    return {
+      width: width ?? DEFAULT_SVG_WIDTH,
+      height: height ?? DEFAULT_SVG_HEIGHT
+    }
+  const aspectRatio = viewBox.width / viewBox.height
+  if (width != null) return { width, height: width / aspectRatio }
+  if (height != null) return { width: height * aspectRatio, height }
+  return viewBox
+}
+
 /**
  * Returns the SVG with a viewBox and pixel width/height at the raster size.
  * Without explicit dimensions Firefox refuses to draw an SVG to a canvas, and
- * without a viewBox the drawing would not scale with them.
+ * without a viewBox the drawing would not scale with them. An existing viewBox
+ * and preserveAspectRatio are kept, so content whose proportions differ from
+ * the viewport is letterboxed as a browser would.
  */
 function sizeSvgForRaster(svg: SVGSVGElement): {
   markup: string
   width: number
   height: number
 } {
-  const width = parseLength(svg.getAttribute('width'))
-  const height = parseLength(svg.getAttribute('height'))
   const viewBox = parseViewBox(svg.getAttribute('viewBox'))
-
-  const intrinsic = viewBox ?? {
-    width: width ?? DEFAULT_SVG_WIDTH,
-    height: height ?? DEFAULT_SVG_HEIGHT
-  }
+  const viewport = svgViewport(
+    parseLength(svg.getAttribute('width')),
+    parseLength(svg.getAttribute('height')),
+    viewBox
+  )
+  // Without a viewBox, one user unit is one CSS pixel of the viewport
   if (viewBox == null)
-    svg.setAttribute('viewBox', `0 0 ${intrinsic.width} ${intrinsic.height}`)
+    svg.setAttribute('viewBox', `0 0 ${viewport.width} ${viewport.height}`)
 
   const scale =
-    SVG_RASTER_LONGEST_EDGE / Math.max(intrinsic.width, intrinsic.height)
-  const rasterWidth = Math.max(1, Math.round(intrinsic.width * scale))
-  const rasterHeight = Math.max(1, Math.round(intrinsic.height * scale))
+    SVG_RASTER_LONGEST_EDGE / Math.max(viewport.width, viewport.height)
+  const rasterWidth = Math.max(1, Math.round(viewport.width * scale))
+  const rasterHeight = Math.max(1, Math.round(viewport.height * scale))
   svg.setAttribute('width', String(rasterWidth))
   svg.setAttribute('height', String(rasterHeight))
 
