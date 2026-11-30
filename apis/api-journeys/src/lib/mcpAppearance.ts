@@ -266,11 +266,20 @@ export async function checkAppearanceHistory(
   )
     throw new Error('HISTORY_CONFLICT')
   if (
-    changes.blocks.some((change) =>
-      change.fields.some((field) =>
-        ['eventLabel', 'endEventLabel'].includes(field)
+    changes.blocks.some((change) => {
+      const restored = state.blocks.get(change.id)
+      // Deletion changes visibility, not tracking configuration. Restoring a
+      // deleted row makes its retained labels active even when the inverse
+      // records only deletedAt, as with copied descendants and removed Steps.
+      if (!live(restored)) return false
+      return (['eventLabel', 'endEventLabel'] as const).some(
+        (field) =>
+          change.fields.includes(field) ||
+          (!live(state.originalBlocks.get(change.id)) &&
+            restored[field] !== null &&
+            restored[field] !== undefined)
       )
-    )
+    })
   )
     features.add('editJourneyTrackingMetrics')
   for (const feature of features) await requireEditorFeature(check, feature)

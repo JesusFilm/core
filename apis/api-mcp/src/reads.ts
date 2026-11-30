@@ -49,7 +49,8 @@ export function createReadSession(
   }
   const evaluate = async (credential: string): Promise<AuthoringFeature[]> => {
     if (!config.authoring || !features) return []
-    const subject = verifyReadCredential(credential, config.authoring).subject
+    const claims = verifyReadCredential(credential, config.authoring)
+    if (claims.mode !== 'edit') return []
     // Cap optional discovery work and reserve the output recheck's 15s budget.
     // Shorter configured requests reserve three quarters of their total budget.
     const timeoutMs = Math.min(
@@ -61,7 +62,7 @@ export function createReadSession(
     try {
       return await Promise.race([
         Promise.resolve()
-          .then(() => features.evaluate(subject))
+          .then(() => features.evaluate(claims.subject))
           .catch(() => []),
         new Promise<AuthoringFeature[]>((resolve) => {
           timer = setTimeout(() => resolve([]), timeoutMs)

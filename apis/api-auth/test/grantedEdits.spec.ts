@@ -442,10 +442,10 @@ describe('saved edit integration', () => {
 
       beforeAll(async () => {
         if (
-          !/^\/auth_issue_(10553|10556|10557|10559|10561|10562|10565|10752)(_|$)/.test(
+          !/^\/auth_issue_(10553|10556|10557|10559|10561|10562|10565|10751|10752)(_|$)/.test(
             new URL(authUrl!).pathname
           ) ||
-          !/^\/journeys_issue_(10553|10556|10557|10559|10561|10562|10565|10752)(_|$)/.test(
+          !/^\/journeys_issue_(10553|10556|10557|10559|10561|10562|10565|10751|10752)(_|$)/.test(
             new URL(journeysUrl!).pathname
           )
         )

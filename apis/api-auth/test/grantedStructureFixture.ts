@@ -905,6 +905,22 @@ export function structureFixture(
       refreshTokens.set(token, tokens.refresh_token)
     },
     adminBlockMutation,
+    async adminMutation(
+      source: string,
+      variableValues: Record<string, unknown>
+    ) {
+      return graphql({
+        schema: adminSchema,
+        source,
+        variableValues,
+        contextValue: {
+          ...initContextCache(),
+          type: 'authenticated',
+          user: { id: 'alice', email: 'alice@synthetic.example' },
+          currentRoles: []
+        }
+      })
+    },
     async adminRead(fields: string) {
       return graphql({
         schema: adminSchema,

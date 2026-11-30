@@ -18,6 +18,24 @@ Issue #10561 extends `journey_edit` with the following mounted controls. All use
 the existing Admin rights, edit grant, ordinary-draft, revision, exact-replay and
 private-output checks. Undo and redo recheck current rights and feature gates.
 
+Issue #10751 completes tracking enforcement through #10752's authenticated actor
+decisions. API MCP evaluates current `editJourneyTrackingMetrics` targeting for
+discovery, reads and final authorization. View-only connections cannot advertise
+tracking editing, and journey commands remain bounded by owner capabilities.
+Unavailable history actions also report `eligible: false`. Denials retain the
+non-enumerating error code and suggest refreshing tools and journey capabilities.
+
+Journeys classifies the actual created or restored state, including labelled
+descendants copied earlier in the same batch. Setting, replacing and clearing
+labels on existing Card, Button, RadioOption and Video blocks requires the flag;
+Video end labels use the same decision. Deleting labelled content stays available,
+but undoing deletion or redoing a copy requires current authorization to restore
+its labels. Sparse edits preserve existing labels. Default/null block creation and
+its history remain available without tracking editing. Exact completed retries
+retain current result-access checks and never repeat a write or consult the flag
+to approve the original operation again. Ordinary Admin writes, including template
+editing, public tracking and analytics behavior are unchanged.
+
 | Command                                                    | Owned fields and behavior                                                                                                                                                                                                                                                                                                                        |
 | ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `journey_details_set`                                      | Required nonempty title, nullable description and language ID. Omitted fields are retained.                                                                                                                                                                                                                                                      |
@@ -53,6 +71,18 @@ Its dedicated `coverage/integration/mcp-appearance` report includes executed own
 and shared modules and uploads separately in the `appearance` CI job. Admin
 GraphQL assertions are automated; browser rendering, private playback and real
 client qualification remain deferred to the assembled feature.
+
+The #10751 regressions use isolated local databases with controlled identity,
+catalog, provider and fault adapters:
+
+```sh
+MCP_STRUCTURE_TEST_ISSUE=10751 node tools/scripts/test-mcp-appearance.mjs
+MCP_MEDIA_TEST_ISSUE=10751_media node tools/scripts/test-mcp-media.mjs
+MCP_EDITS_TEST_ISSUE=10751 node tools/scripts/test-mcp-edits.mjs
+```
+
+Run the appearance and saved-edit commands sequentially because they reuse the
+same issue databases. The media command uses its own database suffix.
 
 ## Mounted content and presentation
 

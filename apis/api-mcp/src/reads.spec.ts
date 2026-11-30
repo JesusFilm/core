@@ -47,7 +47,8 @@ describe('versioned owning-service results', () => {
 
   function authoringSession(
     evaluate: AuthoringFeatures['evaluate'] = async () => [],
-    deadlineAt?: number
+    deadlineAt?: number,
+    mode: 'edit' | 'view' = 'edit'
   ) {
     const keys = generateKeyPairSync('rsa', { modulusLength: 2048 })
     const trust = {
@@ -69,7 +70,7 @@ describe('versioned owning-service results', () => {
         connectionId: 'connection',
         grantVersion: 1,
         journeyIds: ['journey'],
-        mode: 'edit',
+        mode,
         requestId: randomUUID(),
         requestHash: 'a'.repeat(64),
         expiresAt: Date.now() + 60000,
@@ -97,6 +98,16 @@ describe('versioned owning-service results', () => {
       deadlineAt
     )
   }
+
+  it('does not advertise tracking commands to a View only connection with a targeted actor', async () => {
+    const evaluate = vi.fn<AuthoringFeatures['evaluate']>(async () => [
+      'editJourneyTrackingMetrics'
+    ])
+    expect(
+      await authoringSession(evaluate, undefined, 'view').features()
+    ).toEqual([])
+    expect(evaluate).not.toHaveBeenCalled()
+  })
 
   it.each(['journey_read', 'journey_history', 'journeys_list'] as const)(
     'bounds optional capabilities for %s and discards late approvals',

@@ -181,5 +181,13 @@ Local controlled-adapter tests do not satisfy them.
 - [ ] Run normal Admin, public chat and Media regressions and the real Claude and
       ChatGPT discovery/edit/history flows on the assembled candidate. Complete the
       additional coverage in #10750 and #10751 before final #10565 qualification.
+- [ ] Qualify #10751 on the deployed candidate with two differently targeted
+      actors and actual Claude/ChatGPT connections. Check refreshed tracking
+      discovery, View only, all five tracking fields, copied descendants and
+      same-batch sources, deletion/restoration, undo/redo after flag loss, provider
+      outage, final-decision reduction, atomic rejection and exact replay. Confirm
+      ordinary Admin template editing, visitor tracking and analytics regressions.
+      Local PostgreSQL tests with controlled identity, catalog and flag adapters
+      do not establish these live-provider or human acceptance results.
 
 Every stage and real-client check in the generated plan remains unexecuted in the initial source phase. This includes #10583 AWS setup/deployment; actual IAM/ingress/digests; live providers; complete-registry deployed full-stack tests; normal-browser private preview and human Publish; actual Claude/ChatGPT sign-in, consent, compatibility, tools-only conversation, history, upload, generation, expiry/renewal and conflict recovery; multi-replica races, operational alert delivery, rotation, limits, retention and digest rollback. Client fixes require feature incorporation, stage redeployment and affected retests. No stage/main/production promotion, production-cohort enablement or release approval is claimed. The supervising chat owns the deferred ledger on #10153 and feature merge; implementation agents never merge or close this gate on local results alone.
