@@ -160,7 +160,7 @@ describe('initializeStepPositions', () => {
       const appendedPositions = [
         { id: graph[0].id, x: anchorX, y: anchorY },
         { id: 'new', x: anchorX + 257, y: anchorY },
-        saved[1]
+        { id: graph[1].id, x: 0, y: -8 }
       ]
       expect(initializeStepPositions(connected, appendedPositions)).toEqual([])
       expect(appendedPositions[1].x - appendedPositions[0].x - 216).toBe(41)
@@ -178,6 +178,12 @@ describe('initializeStepPositions', () => {
     const original = structuredClone(savedPositions)
 
     expect(initializeStepPositions(mixedSteps, savedPositions)).toEqual([
+      { id: 'step0.id', x: 400, y: 212 },
+      { id: 'step1.id', x: 400, y: 405 }
+    ])
+    expect(
+      initializeStepPositions(mixedSteps, [...savedPositions].reverse())
+    ).toEqual([
       { id: 'step0.id', x: 400, y: 212 },
       { id: 'step1.id', x: 400, y: 405 }
     ])

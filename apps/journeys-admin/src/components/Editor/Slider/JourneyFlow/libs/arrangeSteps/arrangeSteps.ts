@@ -35,10 +35,12 @@ export function initializeStepPositions(
       STEP_NODE_HEIGHT + filterActionBlocks(step).length * ACTION_BUTTON_HEIGHT
     ])
   )
+  const savedById = new Map(savedPositions.map((step) => [step.id, step]))
   return initializeMissingStepPositions(
-    savedPositions.flatMap((step) => {
-      const height = heights.get(step.id)
-      return height == null ? [] : [{ ...step, height }]
+    steps.flatMap(({ id }) => {
+      const step = savedById.get(id)
+      const height = heights.get(id)
+      return step == null || height == null ? [] : [{ ...step, height }]
     }),
     new Map(Object.entries(fallback))
   )

@@ -21,12 +21,13 @@ export function findStepPosition(
       )
     )
       throw new Error('VALIDATION_FAILED')
+    const candidate = { x, y }
     const collision = obstacles.find(
       (other) =>
-        x < other.x + STEP_NODE_WIDTH &&
-        x + STEP_NODE_WIDTH > other.x &&
-        y < other.y + other.height &&
-        y + height > other.y
+        candidate.x < other.x + STEP_NODE_WIDTH &&
+        candidate.x + STEP_NODE_WIDTH > other.x &&
+        candidate.y < other.y + other.height &&
+        candidate.y + height > other.y
     )
     if (!collision) return { x, y }
     if (fixed.x && fixed.y) throw new Error('VALIDATION_FAILED')
