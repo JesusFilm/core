@@ -431,6 +431,75 @@ describe('cooperative permission mutations', () => {
     expect([...f.rows.values()][0].status).toBe('failed')
   })
 
+  it('rejects newly discovered invitation resources outside the closed manifest', async () => {
+    const f = fixture()
+    f.raw.userTeamInvite.findMany.mockResolvedValue([])
+    const write = vi.fn(async () => {
+      f.raw.userTeamInvite.findMany.mockResolvedValue([
+        { teamId: 'uncaptured-team' }
+      ] as Awaited<ReturnType<PrismaClient['userTeamInvite']['findMany']>>)
+      throw serializationConflict()
+    })
+    await expect(
+      f.coordinator.run('userTeamInviteAcceptAll', {}, context, write)
+    ).rejects.toThrow('Permission resources changed')
+    expect(write).toHaveBeenCalledOnce()
+    expect([...f.rows.values()][0]).toMatchObject({
+      status: 'failed',
+      gateIds: ['account:manager']
+    })
+    expect(f.requests.filter(({ action }) => action === 'begin')).toHaveLength(
+      1
+    )
+  })
+
+  it('does not execute a mutation after a concurrent executor records failure', async () => {
+    const f = fixture()
+    f.raw.$queryRaw.mockImplementationOnce(() => {
+      for (const row of f.rows.values()) row.status = 'failed'
+      return prismaResult([])
+    })
+    await expect(
+      f.coordinator.run(
+        'userTeamUpdate',
+        { id: 'membership' },
+        context,
+        f.writes
+      )
+    ).rejects.toThrow('Permission execution is no longer prepared')
+    expect(f.writes).not.toHaveBeenCalled()
+    expect([...f.rows.values()][0].status).toBe('failed')
+    expect(f.requests.at(-1)?.body.outcome).toBe('cancelled')
+  })
+
+  it('rejects a membership moving outside the resource set while acquiring owner locks', async () => {
+    const f = fixture()
+    const membership = await f.raw.userTeam.findUnique({
+      where: { id: 'membership' }
+    })
+    if (!membership) throw new Error('Missing fixture membership')
+    let locks = 0
+    f.raw.$queryRaw.mockImplementation(() => {
+      if (++locks === 2)
+        f.raw.userTeam.findUnique.mockResolvedValue({
+          ...membership,
+          teamId: 'moved-team'
+        })
+      return prismaResult([])
+    })
+    await expect(
+      f.coordinator.run(
+        'userTeamUpdate',
+        { id: 'membership' },
+        context,
+        f.writes
+      )
+    ).rejects.toThrow('Permission resources changed')
+    expect(f.writes).not.toHaveBeenCalled()
+    expect([...f.rows.values()][0].status).toBe('failed')
+    expect(f.requests.at(-1)?.body.outcome).toBe('cancelled')
+  })
+
   it('reconciles a lost commit response without rerunning the operation', async () => {
     const f = fixture()
     const error = new Error('Connection lost during COMMIT')
