@@ -21,7 +21,8 @@ export function createReadSession(
   config: McpConfig,
   token: string,
   executorId: string,
-  features?: AuthoringFeatures
+  features?: AuthoringFeatures,
+  deadlineAt = Date.now() + config.requestDeadlineMs
 ) {
   const releases: Array<{
     credential: string
@@ -50,7 +51,26 @@ export function createReadSession(
     if (!config.authoring || !features) return []
     const claims = verifyReadCredential(credential, config.authoring)
     if (claims.mode !== 'edit') return []
-    return features.evaluate(claims.subject)
+    // Cap optional discovery work and reserve the output recheck's 15s budget.
+    // Shorter configured requests reserve three quarters of their total budget.
+    const timeoutMs = Math.min(
+      250,
+      deadlineAt - Date.now() - Math.min(15000, config.requestDeadlineMs * 0.75)
+    )
+    if (timeoutMs <= 0) return []
+    let timer: ReturnType<typeof setTimeout> | undefined
+    try {
+      return await Promise.race([
+        Promise.resolve()
+          .then(() => features.evaluate(claims.subject))
+          .catch(() => []),
+        new Promise<AuthoringFeature[]>((resolve) => {
+          timer = setTimeout(() => resolve([]), timeoutMs)
+        })
+      ])
+    } finally {
+      clearTimeout(timer)
+    }
   }
   return {
     async features(): Promise<AuthoringFeature[]> {
@@ -129,6 +149,7 @@ export function createReadSession(
         request.tool === 'journeys_list'
       ) {
         const available = await evaluate(credential)
+        if (outputClosed) throw new Error('Sender closed')
         // Project only capabilities after retaining the complete owner hash.
         // authorizeOutput still checks that original payload and the actual wire body.
         if (

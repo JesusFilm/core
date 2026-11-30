@@ -104,8 +104,14 @@ other runtime/environment instances. Every evaluation resolves the verified
 subject's current Firebase UID, display name and email and uses the same Admin
 targeting fields. No per-actor allow or identity result is cached across calls,
 chats, grants or reconnects. Missing keys, identity failure, invalid/uninitialized
-flag state, SDK errors and shutdown return no available features. Initialization
-failure permits another attempt; raw SDK diagnostics are suppressed.
+flag state, SDK errors and shutdown return no available features. SDK warnings,
+including retryable stream failures, also invalidate the current client even if
+its cached flag state still reports valid. An evaluation in progress cannot
+release an allow result from that client after the failure is observed. The next
+evaluation replaces it and requires a fresh initial flag snapshot within the
+three-second initialization budget. Initialization failure permits another
+attempt; raw SDK diagnostics are suppressed. This detects failures reported by
+the SDK, not silent network loss before the SDK's stream timeout detects it.
 
 `tools/list` authenticates with a request-bound exchange and refreshes the schema
 for the current actor. Refreshing discovery or `journey_read` picks up flag changes
@@ -113,6 +119,15 @@ without OAuth reauthorization. Unrestricted alternatives remain in `journey_edit
 Read capabilities intersect owner commands; history requirements come from owner
 restoration planning. Submitted commands still require a fresh decision for the
 actual write, independently of the advertised schema.
+
+Optional read and discovery capabilities have a 250 ms evaluation budget. MCP
+skips evaluation when the remaining request time is reserved for final output
+authorization, up to its 15-second transport budget. Requests configured below
+20 seconds reserve three quarters of their total time for output authorization.
+Timeouts and evaluator failures remove gated capabilities while preserving the
+owner content, fingerprint and final permission check. Late evaluation results
+cannot change that response or authorize a write. The SDK may finish initializing
+in the background; refreshed discovery evaluates the actor again.
 
 Journeys classifies requirements from concrete write plans, including copied
 descendants. It requests a planning decision before coordinator acceptance and a
