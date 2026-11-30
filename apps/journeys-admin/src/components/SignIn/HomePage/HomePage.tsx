@@ -130,7 +130,8 @@ export function HomePage({
                 color="solid"
                 startIcon={<MailOutlineIcon />}
                 type="submit"
-                disabled={!isValid || isSubmitting}
+                disabled={!isValid}
+                loading={isSubmitting}
               >
                 {t('Continue with email')}
               </Button>
