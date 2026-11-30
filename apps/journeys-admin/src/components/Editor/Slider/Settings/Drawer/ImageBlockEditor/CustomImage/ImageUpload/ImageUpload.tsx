@@ -256,7 +256,9 @@ export function ImageUpload({
   })
 
   const uploadSuccess = success === true && selectedBlock?.src != null
-  const hasError = error === true || errorCode != null
+  // success is false after any failed upload, including failures with no
+  // dropzone error code, which show the generic message
+  const hasError = error === true || errorCode != null || success === false
 
   function getErrorMessage(errorCode: ErrorCode | undefined) {
     switch (errorCode) {

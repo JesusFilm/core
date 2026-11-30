@@ -704,6 +704,66 @@ describe('ImageUpload', () => {
     )
   })
 
+  it('should show an error when preparing the file fails unexpectedly', async () => {
+    // The SVG loads but cannot be drawn: a plain Error, not a dropzone code
+    vi.stubGlobal(
+      'Image',
+      class {
+        onload: (() => void) | null = null
+        set src(_value: string) {
+          setTimeout(() => this.onload?.())
+        }
+      }
+    )
+    const getContext = vi
+      .spyOn(HTMLCanvasElement.prototype, 'getContext')
+      .mockReturnValue(null)
+    const setUploading = vi.fn()
+    const onChange = vi.fn()
+
+    try {
+      render(
+        <MockedProvider>
+          <ImageUpload
+            onChange={onChange}
+            setUploading={setUploading}
+            loading={false}
+            selectedBlock={imageBlock}
+          />
+        </MockedProvider>
+      )
+
+      const inputEl = screen.getByTestId('drop zone')
+      const svgFile = new File(
+        ['<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"/>'],
+        'logo.svg',
+        { type: 'image/svg+xml' }
+      )
+      Object.defineProperty(inputEl, 'files', { value: [svgFile] })
+      fireEvent.drop(inputEl)
+
+      await waitFor(() => {
+        expect(screen.getByText('Upload Failed!')).toBeInTheDocument()
+        expect(
+          screen.getByText('Something went wrong, try again')
+        ).toBeInTheDocument()
+      })
+      expect(setUploading).toHaveBeenCalledWith(false)
+      expect(onChange).not.toHaveBeenCalled()
+      await waitFor(() =>
+        expect(mockSendGTMEvent).toHaveBeenCalledWith(
+          expect.objectContaining({
+            event: 'image_upload_failure',
+            errorCode: 'upload-prepare-failed'
+          })
+        )
+      )
+    } finally {
+      getContext.mockRestore()
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('should handle Cloudflare error response', async () => {
     const cfErrorResponse = {
       result: {
@@ -1102,5 +1162,9 @@ describe('ImageUpload', () => {
         errorCode: 'upload-exception'
       })
     )
+    expect(screen.getByText('Upload Failed!')).toBeInTheDocument()
+    expect(
+      screen.getByText('Something went wrong, try again')
+    ).toBeInTheDocument()
   })
 })
