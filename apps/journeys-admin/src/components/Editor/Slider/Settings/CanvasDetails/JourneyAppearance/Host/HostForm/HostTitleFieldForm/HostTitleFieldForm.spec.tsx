@@ -1,5 +1,8 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import noop from 'lodash/noop'
+import { SnackbarProvider } from 'notistack'
+
+import { ThemeProvider } from '../../../../../../../../ThemeProvider'
 
 import { HostTitleFieldForm } from './HostTitleFieldForm'
 
@@ -59,7 +62,13 @@ describe('HostTitleFieldForm', () => {
 
   it('should trim the host name before calling on change', async () => {
     const onChange = vi.fn()
-    render(<HostTitleFieldForm value="" onChange={onChange} />)
+    render(
+      <SnackbarProvider>
+        <ThemeProvider>
+          <HostTitleFieldForm value="" onChange={onChange} />
+        </ThemeProvider>
+      </SnackbarProvider>
+    )
     const input = screen.getByRole('textbox', { name: 'Host Name' })
     fireEvent.change(input, { target: { value: '  Someone  ' } })
     fireEvent.submit(input)
@@ -69,7 +78,13 @@ describe('HostTitleFieldForm', () => {
 
   it('should require a host name', async () => {
     const onChange = vi.fn()
-    render(<HostTitleFieldForm value="" onChange={onChange} />)
+    render(
+      <SnackbarProvider>
+        <ThemeProvider>
+          <HostTitleFieldForm value="" onChange={onChange} />
+        </ThemeProvider>
+      </SnackbarProvider>
+    )
     const input = screen.getByRole('textbox', { name: 'Host Name' })
     fireEvent.change(input, { target: { value: '' } })
     fireEvent.submit(input)
@@ -82,7 +97,13 @@ describe('HostTitleFieldForm', () => {
 
   it('should reject a whitespace-only host name', async () => {
     const onChange = vi.fn()
-    render(<HostTitleFieldForm value="" onChange={onChange} />)
+    render(
+      <SnackbarProvider>
+        <ThemeProvider>
+          <HostTitleFieldForm value="" onChange={onChange} />
+        </ThemeProvider>
+      </SnackbarProvider>
+    )
     const input = screen.getByRole('textbox', { name: 'Host Name' })
     fireEvent.change(input, { target: { value: '   ' } })
     fireEvent.submit(input)

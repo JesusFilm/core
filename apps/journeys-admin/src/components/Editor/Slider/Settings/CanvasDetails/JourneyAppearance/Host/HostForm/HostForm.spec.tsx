@@ -1,6 +1,7 @@
 import { MockLink } from '@apollo/client/testing'
 import { MockedProvider } from '@apollo/client/testing/react'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { SnackbarProvider } from 'notistack'
 
 import { JourneyProvider } from '@core/journeys/ui/JourneyProvider'
 
@@ -274,16 +275,20 @@ describe('HostForm', () => {
     const handleSelection = vi.fn()
     const mockGetAllTeamHostsQuery = vi.fn()
     render(
-      <MockedProvider
-        mocks={[{ ...updateHostMock, result: mockHostUpdateResult }]}
-      >
-        <JourneyProvider value={{ journey, renderMode: 'admin' }}>
-          <HostForm
-            handleSelection={handleSelection}
-            getAllTeamHostsQuery={mockGetAllTeamHostsQuery}
-          />
-        </JourneyProvider>
-      </MockedProvider>
+      <SnackbarProvider>
+        <MockedProvider
+          mocks={[{ ...updateHostMock, result: mockHostUpdateResult }]}
+        >
+          <ThemeProvider>
+            <JourneyProvider value={{ journey, renderMode: 'admin' }}>
+              <HostForm
+                handleSelection={handleSelection}
+                getAllTeamHostsQuery={mockGetAllTeamHostsQuery}
+              />
+            </JourneyProvider>
+          </ThemeProvider>
+        </MockedProvider>
+      </SnackbarProvider>
     )
 
     const input = screen.getByRole('textbox', { name: 'Host Name' })
@@ -352,16 +357,23 @@ describe('HostForm', () => {
 
   it('should prefill the name with the location of a nameless host', () => {
     render(
-      <MockedProvider>
-        <JourneyProvider
-          value={{
-            journey: { ...journey, host: { ...defaultHost, title: '' } },
-            renderMode: 'admin'
-          }}
-        >
-          <HostForm handleSelection={vi.fn()} getAllTeamHostsQuery={vi.fn()} />
-        </JourneyProvider>
-      </MockedProvider>
+      <SnackbarProvider>
+        <MockedProvider>
+          <ThemeProvider>
+            <JourneyProvider
+              value={{
+                journey: { ...journey, host: { ...defaultHost, title: '' } },
+                renderMode: 'admin'
+              }}
+            >
+              <HostForm
+                handleSelection={vi.fn()}
+                getAllTeamHostsQuery={vi.fn()}
+              />
+            </JourneyProvider>
+          </ThemeProvider>
+        </MockedProvider>
+      </SnackbarProvider>
     )
 
     expect(screen.getByRole('textbox', { name: 'Host Name' })).toHaveValue(
@@ -398,18 +410,28 @@ describe('HostForm', () => {
     const mockHostUpdateResult = vi.fn().mockReturnValue(updateHostMock.result)
 
     render(
-      <MockedProvider
-        mocks={[{ ...updateHostMock, result: mockHostUpdateResult }]}
-      >
-        <JourneyProvider
-          value={{
-            journey: { ...journey, host: { ...defaultHost, location: null } },
-            renderMode: 'admin'
-          }}
+      <SnackbarProvider>
+        <MockedProvider
+          mocks={[{ ...updateHostMock, result: mockHostUpdateResult }]}
         >
-          <HostForm handleSelection={vi.fn()} getAllTeamHostsQuery={vi.fn()} />
-        </JourneyProvider>
-      </MockedProvider>
+          <ThemeProvider>
+            <JourneyProvider
+              value={{
+                journey: {
+                  ...journey,
+                  host: { ...defaultHost, location: null }
+                },
+                renderMode: 'admin'
+              }}
+            >
+              <HostForm
+                handleSelection={vi.fn()}
+                getAllTeamHostsQuery={vi.fn()}
+              />
+            </JourneyProvider>
+          </ThemeProvider>
+        </MockedProvider>
+      </SnackbarProvider>
     )
 
     const input = screen.getByRole('textbox', { name: 'Host Name' })
@@ -437,13 +459,23 @@ describe('HostForm', () => {
     }
 
     render(
-      <MockedProvider mocks={[hostCreateMock]}>
-        <JourneyProvider
-          value={{ journey: { ...journey, host: null }, renderMode: 'admin' }}
-        >
-          <HostForm handleSelection={vi.fn()} getAllTeamHostsQuery={vi.fn()} />
-        </JourneyProvider>
-      </MockedProvider>
+      <SnackbarProvider>
+        <MockedProvider mocks={[hostCreateMock]}>
+          <ThemeProvider>
+            <JourneyProvider
+              value={{
+                journey: { ...journey, host: null },
+                renderMode: 'admin'
+              }}
+            >
+              <HostForm
+                handleSelection={vi.fn()}
+                getAllTeamHostsQuery={vi.fn()}
+              />
+            </JourneyProvider>
+          </ThemeProvider>
+        </MockedProvider>
+      </SnackbarProvider>
     )
 
     const input = screen.getByRole('textbox', { name: 'Host Name' })
