@@ -50,6 +50,13 @@
         "cacheLocation": ".cache/api-gateway/eslint",
         "cacheStrategy": "content"
       }
+    },
+    "test-unit": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "options": {
+        "command": "node tools/scripts/test-mcp-unit.mjs api-gateway"
+      }
     }
   }
 }

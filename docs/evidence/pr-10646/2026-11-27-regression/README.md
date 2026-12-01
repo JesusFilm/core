@@ -1,5 +1,7 @@
 # Operations timeout regression, 27 November 2026
 
+Historical evidence only. #10799 removed the MCP end-to-end suites and runners used below. These commands document past observations, are no longer executable, and do not require recreating those suites. Current unit commands and manual verification requirements are in [TESTING.md](../../../../apis/api-mcp/TESTING.md).
+
 The second upload can fail during output authorization because the Media service's nested authority request uses the generic five-second budget inside a fifteen-second output flow. A one-shot 5.5-second identity-check delay inside the authority response reproduced `{"error":"Request failed"}` at the original second-start assertion. The safe probe recorded `/internal/reads/media-jobs/accept` timing out after 5011 ms, followed by MCP's output phase returning the generic error. This establishes a reproducible boundary; it does not establish what introduced latency in the original hosted run.
 
 The fix permits fifteen seconds only for deferred output acceptance. Other Media authority calls retain five seconds. The permanent capacity regression delays only the second upload's output check, then retains the existing generation, replacement-worker and final active-job assertions.

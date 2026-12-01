@@ -210,8 +210,8 @@ jobs:
           targets: test
           # Project coverage requires a complete workspace population on every head.
           all: true
-          # jf-proxy and api-auth have fewer test files than the shard count,
-          # which Vitest rejects. Run these projects unsharded below.
+          # Keep the small jf-proxy and Auth unit populations unsharded.
+          # Auth no longer runs full-path or database suites.
           args: --ci --max-workers ${{ steps.cpu-cores.outputs.count }} --shard=${{ matrix.shard }} --exclude=jf-proxy,api-auth --skip-nx-cache
           parallel: 1
       - name: run small test suites (too few files to shard)

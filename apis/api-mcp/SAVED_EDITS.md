@@ -64,25 +64,13 @@ same IDs, checks complete rows before entity removal, and preserves later change
 to unrelated fields. A child-write failure rolls the gesture, revision, receipt,
 history and effect record back together. Successful library assets are retained.
 
-Run `node tools/scripts/test-mcp-appearance.mjs` for isolated issue 10561 PostgreSQL
-setup and the OAuth/MCP/gateway/Journeys integration suite. Only identity, selection,
-feature flags and explicit fault hooks are controlled. Required tests cannot skip.
-Its dedicated `coverage/integration/mcp-appearance` report includes executed owning
-and shared modules and uploads separately in the `appearance` CI job. Admin
-GraphQL assertions are automated; browser rendering, private playback and real
-client qualification remain deferred to the assembled feature.
+MCP automated checks are unit-only under #10799. See [the unit command contract](../api-mcp/TESTING.md). Required local behavior, authorization, database, startup/image and rollback observations remain manual checks. Record unexecuted checks as pending; unit results do not qualify those behaviors.
 
-The #10751 regressions use isolated local databases with controlled identity,
-catalog, provider and fault adapters:
+Manually check #10751 tracking changes with synthetic identities, catalog/provider adapters and controlled faults.
 
-```sh
-MCP_STRUCTURE_TEST_ISSUE=10751 node tools/scripts/test-mcp-appearance.mjs
-MCP_MEDIA_TEST_ISSUE=10751_media node tools/scripts/test-mcp-media.mjs
-MCP_EDITS_TEST_ISSUE=10751 node tools/scripts/test-mcp-edits.mjs
-```
+Record the observed state and pending checks using [TESTING.md](TESTING.md).
 
-Run the appearance and saved-edit commands sequentially because they reuse the
-same issue databases. The media command uses its own database suffix.
+Record each checked participant and observed state with the source revision.
 
 ## Mounted content and presentation
 
@@ -144,13 +132,7 @@ The first response returns the persisted receipt. This matters because PostgreSQ
 JSONB orders idMap keys differently from insertion order; initial delivery and
 replay must hash the same private result before release.
 
-Reproduce the slice checks with
-`MCP_EDITS_TEST_ISSUE=10556 node tools/scripts/test-mcp-edits.mjs`. This uses
-`auth_issue_10556`, `journeys_issue_10556`, a restricted auth login, actual local
-OAuth/MCP HTTP/Hive/Journeys PostgreSQL participants, and controlled Firebase
-identity, eligibility and Card-chat flag adapters. It does not qualify normal
-Admin browser interaction, live Firebase/LaunchDarkly, containers, AWS or real
-Claude/ChatGPT clients. Those remain deferred feature checks.
+See [TESTING.md](TESTING.md) for unit commands and required manual observations.
 
 Deploy compatible shared command contracts, MCP and Journeys participants with
 edits disabled, then enable after their automated checks pass. Older binaries
@@ -251,34 +233,9 @@ and an incomplete subtree are never a whole-journey replacement document.
 
 ## Local checks
 
-Use isolated `auth_issue_10553` and `journeys_issue_10553` PostgreSQL databases.
-`node tools/scripts/test-mcp-edits.mjs` creates these databases, generates clients, applies migrations and grants, and runs the full-path suite. Override `MCP_EDITS_TEST_POSTGRES_URL` for a different loopback PostgreSQL port. Apply normal Prisma migrations with the migration role, then apply the auth
-runtime grants to a restricted login. Do not use the shared local `journeys`
-database. The checks use synthetic content and declared controlled Firebase
-identity/eligibility adapters, alongside the actual OAuth/HTTP/gateway/owning
-participants and real PostgreSQL transactions.
+Follow [TESTING.md](TESTING.md) for unit checks. Full-path and real-database runners and their coverage gates were removed under #10799.
 
-Saved edit integration tests run through `vitest.edits.config.mts`, rather than
-the default auth config used by the read/issuer coverage route. The edit runner
-provides their separate databases and rejects skipped tests.
-
-The runner also executes the shared command/credential and read-page tests. It
-collects owning-service and shared-module coverage in
-`coverage/integration/mcp-edits`, separately from workspace and shard reports.
-It fails if any required test skips or an owning/shared module has no execution
-hits. CI preserves the test counts and reports as artifacts and uploads the
-repository-relative Cobertura report to Codecov for the checked-out PR head.
-
-```sh
-EDITS_TEST_AUTH_DATABASE_URL="$ISSUE_AUTH_RUNTIME_URL" \
-EDITS_TEST_JOURNEYS_DATABASE_URL="$ISSUE_JOURNEYS_URL" \
-pnpm exec vitest run --config apis/api-auth/vitest.edits.config.mts
-```
-
-These checks do not establish normal Admin browser behavior, live Firebase,
-container hosting, AWS deployment or Claude/ChatGPT compatibility. Those checks
-remain on the assembled feature's acceptance checklist. The structural participant
-below extends the same transaction. Media-provider commands remain unavailable.
+Manually verify synthetic local edits, replay, expiry, revision conflicts, undo/redo, output release, permission loss and retention across the compatible participants. Apply committed migrations and Auth runtime grants with a migration role to issue-specific databases, then use restricted runtime roles. Verify atomic rollback and neighboring content/IDs/routes before clearing the local branch checks. Record which external adapters are controlled. Keep browser, image/startup and later release checks explicit and pending when unexecuted.
 
 ## Persistent undo and redo
 
@@ -332,20 +289,11 @@ unavailable rather than guessing structural history. Rollback must stop new
 admission, drain/fence accepted actions and retain schema/replay markers. Never
 resume an older writer against a stack that contains undone entries.
 
-Run this issue's isolated local route with:
+Manually verify persistent history, replay and conflict handling on issue-specific local state.
 
-```sh
-MCP_EDITS_TEST_ISSUE=10562 node tools/scripts/test-mcp-edits.mjs
-```
+Record the observed state and pending checks using [TESTING.md](TESTING.md).
 
-This uses auth_issue_10562 and journeys_issue_10562 on loopback PostgreSQL with
-controlled Firebase identity/eligibility adapters, actual OAuth/MCP HTTP/Hive/owning
-transactions and generated migrations. It does not qualify Admin browser behavior,
-real Firebase/providers, containers, AWS or real Claude/ChatGPT clients. Media
-attachment remains a future command family requiring its own closed descriptor,
-dependency/conflict checks, effect summaries and full-path tests. Typography
-undo restores content fields and truthfully reports that it has no external media
-provider effect to reverse.
+See [TESTING.md](TESTING.md) for unit commands and required manual observations.
 
 ## Steps, structure and navigation
 
@@ -446,27 +394,11 @@ including required descendants and duplicate/delete expansion. Oversized complet
 gestures fail without partial effects. Structural restoration has no external
 upload, generation or provider effect to reverse; successful media assets remain.
 
-Run the actual OAuth/MCP HTTP/Hive/owning-PostgreSQL structural tests with:
+Manually verify structure, action routes and restoration across the local participants.
 
-```sh
-node tools/scripts/test-mcp-structure.mjs
-MCP_EDITS_TEST_ISSUE=10557 node tools/scripts/test-mcp-edits.mjs
-# Content/presentation review fixes can run structural regressions in their own databases.
-MCP_STRUCTURE_TEST_ISSUE=10556 node tools/scripts/test-mcp-structure.mjs
-```
+Record the observed state and pending checks using [TESTING.md](TESTING.md).
 
-Both routes use issue-specific loopback PostgreSQL databases and restricted auth
-runtime grants. Firebase identity and eligibility are controlled test adapters.
-The structural suite also exercises normal Admin delete/restore mutations after
-MCP deletion and the existing issuer HTTP, replica and storage-failure cases in a
-separate isolated auth database. It collects owning-service and shared-module coverage and test counts
-in `coverage/integration/mcp-structure`, separately from the saved-edit and workspace
-reports. The runner rejects skipped tests and missing execution hits in structural
-planning, history and Admin deletion/restoration modules. CI uploads both integration
-reports to Codecov alongside the standard workspace reports for stacked PRs.
-Normal Admin browser flows, real Firebase, host/container qualification, AWS and
-Claude/ChatGPT checks remain deferred to the assembled feature. Promote code and
-migrations, never these synthetic identities, credentials or local data.
+See [TESTING.md](TESTING.md) for unit commands and required manual observations.
 
 ## Polls, response fields and form destinations
 
@@ -506,18 +438,8 @@ after owning locks, on forward writes and restoration. Integration rows remain
 locked against local replacement/deletion until commit. Provider route GETs are
 bounded and fail closed. Configuration creates no submissions, deliveries or syncs.
 
-Run the isolated PostgreSQL route with:
+Manually verify form routes, revocation and restoration using synthetic issue-local state.
 
-```sh
-MCP_STRUCTURE_TEST_ISSUE=10558 node tools/scripts/test-mcp-structure.mjs
-```
+Record the observed state and pending checks using [TESTING.md](TESTING.md).
 
-The suite executes actual OAuth, MCP HTTP, gateway, owning transactions, replay
-and undo/redo. Firebase identity is controlled. A loopback Growth Spaces adapter
-serves routes and controlled revocations; production credential decryption and
-route fetching execute against it. No real provider delivery is attempted.
-Coverage and test counts go to `coverage/integration/mcp-forms`, separately from
-other suites, and CI uploads that report to Codecov. The runner rejects missing
-execution coverage and skipped tests. Browser inspection, real Firebase/provider
-qualification, host/container checks and Claude/ChatGPT remain deferred feature
-checks. Local results do not establish deployment or release acceptance.
+See [TESTING.md](TESTING.md) for unit commands and required manual observations.

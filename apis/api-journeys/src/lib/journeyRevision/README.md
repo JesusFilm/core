@@ -102,7 +102,7 @@ all MCP writers are disabled and accepted participants have settled or been
 positively fenced. An elapsed timeout is not evidence of settlement.
 
 MCP writing remains unavailable in this slice. Do not enable an executor before
-the migration and writer tests pass, and before its actual authorization and
+the migration and manual writer checks pass, and before its actual authorization and
 acceptance participant is implemented and tested. Replacing application
 binaries alone cannot bypass the installed database triggers. A deployment
 that omits the migration or permits a participating writer to disable triggers
@@ -110,22 +110,6 @@ must keep MCP effects disabled.
 
 ## Verification
 
-The dedicated integration configuration uses real PostgreSQL, Prisma and the
-owning GraphQL schema, with synthetic identities and queue stubs. It creates
-and drops a uniquely named database. Provide a local test server with
-`CREATEDB` rights, not an application or production database credential.
+MCP checks are unit-only under #10799. Use [the unit contract](../../../../api-mcp/TESTING.md). The former revision PostgreSQL suite, its exclusive database helper/configuration and CI workflow were removed. Production revision, publication and permission fences are unchanged.
 
-```bash
-JOURNEY_REVISION_TEST_DATABASE_URL=postgresql://postgres:postgres@localhost:5432/postgres \
-  pnpm exec vitest run --root apis/api-journeys \
-  --config "$PWD/apis/api-journeys/vitest.integration.config.mts"
-```
-
-The `Journey revision integration` workflow runs the suite on pull requests.
-It verifies all mounted block writers, all seven action entry points and every
-generic branch, themes/chat/customization, compact updates, lifecycle writes,
-rollback, stale/fresh replacement, real lock waits in both lifecycle orderings,
-shared image invalidation, Host preservation, backfill and an old writer blocked
-by the uncommitted migration. The later MCP HTTP/authentication and executor
-integration belongs to #10553 and must use this boundary. These service tests
-do not claim staging, browser, client or complete-release acceptance.
+Manually observe mounted block/action/lifecycle writes, stale revision rejection, publication races, rollback, shared image invalidation, Host preservation, backfill and old-writer lock behavior in issue-specific synthetic databases with restricted runtime roles. Record migration timing and the observed revision/content state. Missing observations remain pending before branch acceptance; unit tests cannot qualify real lock waits or rolling deployments.

@@ -2,23 +2,17 @@
 
 This is the initial local artifact phase of [#10565](https://github.com/JesusFilm/core/issues/10565), under [#10153](https://github.com/JesusFilm/core/issues/10153). The [canonical cases](https://github.com/JesusFilm/core/issues/10157) and the issue's original acceptance criteria still apply. A3 is absent from that specification. Neither this document nor a passing local command qualifies AWS stage, Claude, ChatGPT web or production.
 
-## Reproduce the local checks
+## Local checks
 
-Use the repository's supported Node version, pnpm and local PostgreSQL. From the repository root:
+MCP automated verification is limited to the explicit units in [TESTING.md](TESTING.md).
 
 ```sh
-mkdir -p /tmp/phoebe-issue-10565
-pnpm exec vitest run --config apis/api-mcp/vitest.acceptance.config.mts
-pnpm exec tsx tools/scripts/mcp-acceptance.mjs local /tmp/phoebe-issue-10565/local
+pnpm exec nx run-many -t test-unit --projects=api-auth,api-mcp,api-users,api-journeys,api-gateway,api-media,journeys-admin
 ```
 
-`MCP_ACCEPTANCE_POSTGRES_URL` defaults to `postgresql://postgres:postgres@localhost:5432/postgres`. Remote hosts are rejected. Each suite gets randomly suffixed `*_issue_10565_*` databases, committed migrations and a non-superuser auth runtime role with the real `grants.sql`. The runner removes only its own databases and role in `finally`. It never resets another database. The saved-edit/read fixture guards explicitly admit #10565. A focused rerun appends suite names, for example `local /tmp/phoebe-issue-10565/retest video-upload operations`.
+The former local acceptance collector, suite map, real-database runners and report requirements were removed under #10799. The retained plan and verify-stage commands validate declarations and operator-supplied evidence offline. They do not launch participants or qualify a candidate.
 
-The runner reuses the implementing slices' Vitest configurations and test bodies. Read, expiry, renewal, withdrawal, account deletion, edits/history, structure/routes, forms, appearance, Card starters, existing media, image/video uploads, generation, operational stops and protocol/process tests run through their existing boundaries. `admin-components` runs the existing connection, upload and private-preview component suites. These component tests do not execute a normal browser. OAuth, MCP HTTP, Hive gateway, owning handlers and PostgreSQL are real in the integration suites. Firebase, storage, providers, feature gates and explicit fault/clock hooks are controlled as documented in those suites. This runner adds no production clock override or new content operation.
-
-Every required test must pass. A skip, todo, missing/empty report, nonzero process exit or missing owning-module execution hit fails the run. Output goes to the selected directory, with separate test/coverage reports per suite and SHA-256 hashes of copied test results. Use a fresh output directory for each invocation. Exclusive invocation and plan files prevent accidental replacement of earlier evidence. A failure writes a failed aggregate naming the failed suite. Partial selections always remain incomplete. Existing workspace/shard reports are preserved.
-
-The focused evidence suite itself executes the real saved-edit integration path and an unavailable-database retry. Its coverage belongs in `coverage/integration/mcp-acceptance`, separately from the capability coverage under the selected output directory. Preserve JSON counts and Cobertura together. The acceptance workflow uploads the focused report against the checked-out PR head and collects an actual-base MCP workspace baseline. Inspect Codecov patch and project results for that head. Missing uploads or baselines are collection failures, not passing coverage. Report inherited capability gaps to their implementing tickets before refreshing the stack. Do not lower thresholds or omit changed code.
+Perform the applicable local behavior, authorization, database, startup/image and rollback checks using controlled synthetic state and existing operational commands. Record participants, source revision, configuration and observed results. Missing setup leaves a check pending. Unit success cannot clear these checks or the later AWS and real-client gates.
 
 ## Pin a candidate and create its pending ledger
 
@@ -32,7 +26,7 @@ The output `plan.json` contains every executable tool/command and nested starter
 
 Before qualifying the candidate, reconcile this generated inventory with the [complete command contract](https://github.com/JesusFilm/core/blob/61e9f84821c4e4a08f2c29fc495b07fda17aa78c/docs/brainstorms/2026-11-12-journeys-mcp-update-contract.md), [mounted editor inventory](https://github.com/JesusFilm/core/blob/61e9f84821c4e4a08f2c29fc495b07fda17aa78c/docs/brainstorms/2026-11-12-journeys-mcp-editor-inventory.md) and current formal specification. Record semantic mappings where proposed names changed, such as source discovery through `journey_media_search` and `journey_read` with `form_destinations`. Missing agreed controls block qualification even if every currently executable row passes. The generator cannot infer an operation missing from its source schemas.
 
-Registry outcomes are accepted, denied, interrupted and replayed. For read-only rows, interruption/replay mean cancel/lose the response and repeat the same authorized read without leaking data or changing content; they do not invent write receipts. For aggregate saves, record each exercised typed command and nested variant. A schema inventory is not proof that an owning handler ran. Review the actual suite/test IDs and artifacts associated with each claim.
+Registry outcomes are accepted, denied, interrupted and replayed. For read-only rows, interruption/replay mean cancel/lose the response and repeat the same authorized read without leaking data or changing content; they do not invent write receipts. For aggregate saves, record each exercised typed command and nested variant. A schema inventory is not proof that an owning handler ran. Review the actual manual observations and unit test IDs associated with each claim.
 
 ## Synthetic stage setup
 
@@ -50,21 +44,7 @@ Prepare these through normal Admin or an approved isolated test fixture, never a
 | Accounts       | User with edit rights to A/B; independent manager with Manage but no journey-only role; journey-only Editor; stranger; second user with independent grants and quotas                                      |
 | Connections    | Claude edit grant for A; ChatGPT independently selected grant; first-party View only on an Admin editor; controlled short-lived/renewable connections and wrong-client/account attempts                    |
 
-For normal-browser preview reuse `apps/journeys-admin-e2e/src/e2e/agents/private-preview.spec.ts`. Supply its `PRIVATE_PREVIEW_JOURNEY_ID`, `PRIVATE_PREVIEW_WEBSITE_ID`, `PRIVATE_PREVIEW_PUBLIC_URL` and normal test-user configuration from the implementing preview runbook. Inspect that spec and its actual required settings before execution. Use the normal Playwright configuration and approved synthetic accounts. Its `@manual` cases require deliberate execution; an excluded tag or skipped test cannot qualify A8. Keep traces, videos and screenshots disabled where they could capture credentials or private content. Final AWS preview/publication belongs to this ticket, even if local preview tests passed earlier.
-
-The existing [preview fixture instructions](./GRANTED_READS.md#private-preview-and-human-publication) define the manager, journey-only Editor and stranger accounts. Its seed accepts local PostgreSQL only. Prepare matching AWS stage records through approved setup or normal Admin, then set the IDs and the public viewer URL. With the actual candidate Admin origin and normal test-user secrets loaded, run deliberately:
-
-```sh
-mkdir -p /tmp/phoebe-issue-10565/stage-evidence/browser
-cd apps/journeys-admin-e2e
-JOURNEYS_ADMIN_DAILY_E2E="${MCP_STAGE_ADMIN_ORIGIN:?set the recorded candidate Admin origin}" \
-PLAYWRIGHT_JSON_OUTPUT_FILE=/tmp/phoebe-issue-10565/stage-evidence/browser/results.json \
-  pnpm exec playwright test src/e2e/agents/private-preview.spec.ts \
-  --grep @manual --workers=1 --retries=0 --reporter=line,json \
-  --output=/tmp/phoebe-issue-10565/stage-evidence/browser/artifacts
-```
-
-This executes a real publication on the synthetic draft. Use fresh fixture records for another run. Preserve failures before retesting, review the JSON pass/skip counts and record the browser version and deployed manifest. Do not substitute the smoke target or `e2e-full`, which excludes `@manual` cases.
+For normal-browser preview, use approved synthetic Manager, Editor and stranger identities with the compatible Admin, gateway, Journeys and viewer services. Follow the manual procedure in [GRANTED_READS.md](GRANTED_READS.md#local-verification). Inspect branch playback, suppression of visitor events and external effects, denial of warmed page/serialized data to other identities, website routes, Editor publication denial and normal Manager publication. Record saved identifiers and delayed edit/history/attachment rejection after publication. Disable credential-bearing traces, videos and screenshots. Final AWS preview/publication remains required here.
 
 Record the baseline graph/IDs and Admin revision before edits. Do not publish A or revoke its connection until prior scenarios have finished; use fresh synthetic drafts/connections where a case permanently retires authority. Never recreate retired namespaces to reset limits, history or accepted keys.
 

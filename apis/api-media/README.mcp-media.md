@@ -76,15 +76,7 @@ settled without deleting any asset as part of a draft edit.
 
 ## Automated checks
 
-Run `node tools/scripts/test-mcp-media.mjs`. It creates only issue-10559 databases
-on a local PostgreSQL server, applies normal migrations and executes real OAuth,
-MCP HTTP, Hive gateway, Journeys and media participants against those databases.
-`MCP_MEDIA_TEST_POSTGRES_URL` can select another isolated local PostgreSQL port.
-Firebase identity/eligibility and external provider responses are controlled;
-source ACLs, grants, source gates, SQL writes, receipts and inverses are real.
-There are no required skipped tests. The runner rejects missing executed-module
-coverage. Reports stay in `coverage/integration/mcp-media`, independently of
-other projects and shards, and the MCP integration workflow uploads them to Codecov.
+MCP automated checks are unit-only under #10799. See [the unit command contract](../api-mcp/TESTING.md). Required local behavior, authorization, database, startup/image and rollback observations remain manual checks. Record unexecuted checks as pending; unit results do not qualify those behaviors.
 
 Normal Admin rendering, live Firebase/media configuration, provider qualification
 and real-client acceptance remain deferred feature checks. These tests provide

@@ -48,6 +48,13 @@
       "options": {
         "command": "codecov -f coverage/apis/api-mcp/cobertura-coverage.xml -F apps.api-mcp"
       }
+    },
+    "test-unit": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "options": {
+        "command": "node tools/scripts/test-mcp-unit.mjs api-mcp"
+      }
     }
   }
 }

@@ -1,5 +1,7 @@
 # Release acceptance local qualification
 
+Historical evidence only. #10799 removed the MCP end-to-end suites and runners used below. These commands document past observations, are no longer executable, and do not require recreating those suites. Current unit commands and manual verification requirements are in [TESTING.md](../../../apis/api-mcp/TESTING.md).
+
 The video fixture now derives the ticket number from its validated Media database namespace and passes it to the shared Auth/Journeys fixture. Both isolation guards remain active. This fixes the nested setup failure after the outer guard had admitted #10565.
 
 ## Tested revision and results

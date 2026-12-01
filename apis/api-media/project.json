@@ -207,6 +207,13 @@
       "options": {
         "commands": ["pnpm exec tsx apis/api-media/db/seed.ts"]
       }
+    },
+    "test-unit": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "options": {
+        "command": "node tools/scripts/test-mcp-unit.mjs api-media"
+      }
     }
   }
 }

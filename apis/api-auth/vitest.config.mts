@@ -17,31 +17,15 @@ export default defineConfig({
   },
   root: fileURLToPath(new URL('.', import.meta.url)),
   test: {
-    // These integration suites run in CI with dedicated database fixtures.
-    exclude: [
-      '**/node_modules/**',
-      '**/.git/**',
-      '**/test/grantedEdits.spec.ts',
-      '**/test/grantedStructure.spec.ts',
-      '**/test/grantedForms.spec.ts',
-      '**/test/grantedMedia.spec.ts',
-      '**/test/grantedImageUpload.spec.ts',
-      '**/test/grantedVideoUpload.spec.ts',
-      '**/test/grantedAppearance.spec.ts',
-      '**/test/operations.spec.ts'
-    ],
+    include: ['src/**/*.spec.ts'],
     globals: true,
     environment: 'node',
-    hookTimeout: 120000,
-    testTimeout: 20000,
     reporters: ['default', 'json'],
     outputFile: fileURLToPath(
       new URL('../../coverage/apis/api-auth/tests.json', import.meta.url)
     ),
     coverage: {
       enabled: true,
-      // The HTTP harness imports the real gateway, MCP and Journeys owners.
-      allowExternal: true,
       provider: 'v8',
       // Vitest 4 emptied coverage's include/exclude defaults and dropped
       // `coverage.all`. Restore the Vitest 3 report shape so untested source
