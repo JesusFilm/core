@@ -17,7 +17,7 @@ export default defineConfig({
     retry: 0,
     coverage: {
       ...base.test?.coverage,
-      include: ['src/**/*.{ts,tsx}']
+      include: ['src/**/*.{ts,tsx}', 'pages/**/*.{ts,tsx}']
     }
   }
 })
