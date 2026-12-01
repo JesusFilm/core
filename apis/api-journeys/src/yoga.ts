@@ -36,6 +36,7 @@ import {
 import { logger } from './logger'
 import { schema } from './schema'
 import { Context } from './schema/authScopes'
+import { connectionMembershipCachePolicy } from './schema/journey/agentEligibleJourneys.query'
 
 export const cache = createInMemoryCache()
 
@@ -125,6 +126,7 @@ export const yoga = createYoga<
             'Journey.blockTypenames': 0,
             'Query.adminJourney': 0,
             'Query.journeyAiEditing': 0,
+            ...connectionMembershipCachePolicy,
             ...privatePreviewCachePolicy,
             'Query.adminJourneys': 0,
             'Query.customDomain': 0,

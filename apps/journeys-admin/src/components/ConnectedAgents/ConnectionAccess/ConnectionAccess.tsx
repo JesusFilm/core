@@ -7,6 +7,8 @@ import Typography from '@mui/material/Typography'
 import { useTranslation } from 'next-i18next/pages'
 import { type ReactElement, useEffect, useState } from 'react'
 
+import { isDynamicPolicy } from '@core/yoga/mcp/accessPolicy'
+
 interface Journey {
   id: string
   title: string | null
@@ -17,6 +19,8 @@ interface Connection {
   clientId: string
   version: number
   mode: 'view' | 'edit'
+  policy?: string
+  policyVersion?: number
   expiresAt: string
   journeys: Journey[]
 }
@@ -45,11 +49,14 @@ export function ConnectionAccess({
   onComplete
 }: ConnectionAccessProps): ReactElement {
   const { t } = useTranslation('apps-journeys-admin')
+  const dynamic = isDynamicPolicy(connection)
   const [journeys, setJourneys] = useState<Journey[]>(connection.journeys)
-  const [ids, setIds] = useState(connection.journeys.map((j) => j.id))
+  const [ids, setIds] = useState(
+    dynamic ? [] : connection.journeys.map((j) => j.id)
+  )
   const [mode, setMode] = useState(connection.mode)
   const [review, setReview] = useState<AccessReview>()
-  const [busy, setBusy] = useState(!disconnect)
+  const [busy, setBusy] = useState(!disconnect && !dynamic)
   const [error, setError] = useState(false)
   const binding = {
     csrf,
@@ -59,7 +66,7 @@ export function ConnectionAccess({
   const path = `/${encodeURIComponent(connection.id)}`
 
   useEffect(() => {
-    if (disconnect) return
+    if (disconnect || dynamic) return
     let cancelled = false
     void send<{ journeys: Journey[] }>(`${path}/access-options`, {
       csrf,
@@ -84,7 +91,7 @@ export function ConnectionAccess({
     return () => {
       cancelled = true
     }
-  }, [connection, csrf, disconnect, path, send])
+  }, [connection, csrf, disconnect, dynamic, path, send])
 
   async function handleReview(): Promise<void> {
     setBusy(true)
@@ -99,6 +106,7 @@ export function ConnectionAccess({
       )
     } catch {
       setError(true)
+      setReview(undefined)
     } finally {
       setBusy(false)
     }
@@ -120,6 +128,7 @@ export function ConnectionAccess({
       await onComplete()
     } catch {
       setError(true)
+      setReview(undefined)
     } finally {
       setBusy(false)
     }
@@ -150,9 +159,13 @@ export function ConnectionAccess({
       ) : (
         <>
           <Typography>
-            {t(
-              'Access changes keep the same connection and expiry. Removed journeys retain eligible history. View only prevents edits, media creation and undo/redo.'
-            )}
+            {dynamic
+              ? t(
+                  'This changes only the connection mode. Current and future AI-enabled journeys still follow your Admin permissions. Expiry and retained history stay unchanged. View only prevents edits, media creation and undo/redo.'
+                )
+              : t(
+                  'Access changes keep the same connection and expiry. Removed journeys retain eligible history. View only prevents edits, media creation and undo/redo.'
+                )}
           </Typography>
           <Typography>
             {t('Expires at {{expiry}}', {
@@ -164,7 +177,9 @@ export function ConnectionAccess({
               <Typography>
                 {review.mode === 'view'
                   ? t('View only')
-                  : t('View and edit drafts')}
+                  : dynamic
+                    ? t('View and edit')
+                    : t('View and edit drafts')}
               </Typography>
               {review.journeys.map((j) => (
                 <Typography key={j.id}>{j.title ?? j.id}</Typography>
@@ -175,30 +190,31 @@ export function ConnectionAccess({
             </>
           ) : (
             <>
-              {journeys.map((j) => (
-                <FormControlLabel
-                  key={j.id}
-                  control={
-                    <Checkbox
-                      checked={ids.includes(j.id)}
-                      disabled={busy}
-                      onChange={(_event, checked) =>
-                        setIds((current) =>
-                          checked
-                            ? [...current, j.id]
-                            : current.filter((id) => id !== j.id)
-                        )
-                      }
-                    />
-                  }
-                  label={
-                    j.title ??
-                    t('Journey {{id}} is not currently accessible.', {
-                      id: j.id
-                    })
-                  }
-                />
-              ))}
+              {!dynamic &&
+                journeys.map((j) => (
+                  <FormControlLabel
+                    key={j.id}
+                    control={
+                      <Checkbox
+                        checked={ids.includes(j.id)}
+                        disabled={busy}
+                        onChange={(_event, checked) =>
+                          setIds((current) =>
+                            checked
+                              ? [...current, j.id]
+                              : current.filter((id) => id !== j.id)
+                          )
+                        }
+                      />
+                    }
+                    label={
+                      j.title ??
+                      t('Journey {{id}} is not currently accessible.', {
+                        id: j.id
+                      })
+                    }
+                  />
+                ))}
               <FormControlLabel
                 control={
                   <Checkbox
@@ -211,7 +227,10 @@ export function ConnectionAccess({
                 }
                 label={t('View only')}
               />
-              <Button disabled={busy || !ids.length} onClick={handleReview}>
+              <Button
+                disabled={busy || (!dynamic && !ids.length)}
+                onClick={handleReview}
+              >
                 {t('Review access change')}
               </Button>
             </>

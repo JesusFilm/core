@@ -4,11 +4,12 @@ import type OidcProvider from 'oidc-provider'
 import { mockDeep } from 'vitest-mock-extended'
 
 import type { Prisma } from '@core/prisma/auth/client'
+import { dynamicPolicy } from '@core/yoga/mcp/accessPolicy'
 
 import type { AuthConfig } from './config'
 import { createConnectionManagement } from './connections'
 import type { Identity } from './identity'
-import { type Database, databaseTime, digest } from './store'
+import { type Database, databaseTime, digest, lockGates } from './store'
 
 type AgentConnection = Prisma.AgentConnectionGetPayload<Record<string, never>>
 type AgentRenewalReview = Prisma.AgentRenewalReviewGetPayload<
@@ -28,7 +29,6 @@ vi.mock('./eligibility', () => ({
     pending: new Set()
   })
 }))
-vi.mock('./withdrawal', () => ({ reconcileConnectionChanges: vi.fn() }))
 
 const now = new Date('2026-12-01T08:00:00.000Z')
 const config = {
@@ -48,8 +48,13 @@ const payload = Buffer.from(
 const cookie = `${payload}.${createHmac('sha256', config.AUTH_COOKIE_KEYS[0]).update(payload).digest('base64url')}`
 const reviewToken = 'synthetic-review-token-longer-than-32-characters'
 
-function fixture() {
+function fixture(at = now) {
+  const payload = Buffer.from(
+    JSON.stringify({ ...evidence, csrf, expiresAt: at.getTime() + 600000 })
+  ).toString('base64url')
+  const cookie = `${payload}.${createHmac('sha256', config.AUTH_COOKIE_KEYS[0]).update(payload).digest('base64url')}`
   const db = mockDeep<Database>()
+  db.$queryRaw.mockResolvedValue([{ time: at }])
   const connection = {
     id: 'connection',
     grantId: 'old-grant',
@@ -57,9 +62,11 @@ function fixture() {
     clientId: 'sdk-client',
     environment: 'local',
     mode: 'view',
+    policy: 'fixed-journeys',
+    policyVersion: 1,
     journeyIds: ['draft'],
     version: 1,
-    expiresAt: new Date(now.getTime() - 1000),
+    expiresAt: new Date(at.getTime() - 1000),
     firebaseCreatedAt: evidence.createdAt,
     historyGeneration: 0,
     revokedAt: null
@@ -72,12 +79,17 @@ function fixture() {
     clientId: connection.clientId,
     sessionHash: digest(cookie),
     duration: 'week',
-    validUntil: new Date(now.getTime() + 60000),
+    validUntil: new Date(at.getTime() + 60000),
     consumedAt: null
   } as AgentRenewalReview
   db.agentConnection.findFirst.mockResolvedValue(connection)
   db.agentConnection.findUniqueOrThrow.mockResolvedValue(connection)
   db.agentRenewalReview.findUnique.mockResolvedValue(review)
+  db.connectionChange.findMany.mockResolvedValue([])
+  db.authorizationGate.update.mockResolvedValue({ generation: 1 } as never)
+  const change = { id: 'change', status: 'pending', version: 2 }
+  db.connectionChange.create.mockResolvedValue(change as never)
+  db.connectionChange.findUniqueOrThrow.mockResolvedValue(change as never)
   db.oAuthArtifact.findUnique.mockResolvedValue({
     payload: {
       openid: { scope: 'journeys:read' },
@@ -101,14 +113,21 @@ function fixture() {
   } as unknown as OidcProvider
   const identity = {
     authenticate: vi.fn().mockResolvedValue(evidence),
-    check: vi.fn()
+    check: vi.fn().mockResolvedValue(undefined)
   } as Identity
+  const eligibility = vi.fn().mockResolvedValue([])
+  const membership = vi.fn().mockResolvedValue({
+    journeys: [],
+    snapshot: 'a'.repeat(64),
+    nextCursor: null
+  })
   const manage = createConnectionManagement(
     config,
     db,
     identity,
-    vi.fn(),
-    provider
+    eligibility,
+    provider,
+    membership
   )
   const approve = () =>
     manage(
@@ -117,11 +136,32 @@ function fixture() {
       cookie,
       { csrf, clientId: 'sdk-client', expectedVersion: 1, reviewToken }
     )
-  return { db, connection, review, grant, approve }
+  const request = (action: string, extra: Record<string, unknown> = {}) =>
+    manage(
+      `/connections/connection/${action}`,
+      'Bearer synthetic-owner',
+      cookie,
+      { csrf, clientId: 'sdk-client', expectedVersion: 1, ...extra }
+    )
+  return {
+    db,
+    connection,
+    review,
+    grant,
+    approve,
+    request,
+    manage,
+    eligibility,
+    identity,
+    membership
+  }
 }
 
 describe('scope-preserving explicit renewal', () => {
-  beforeEach(() => vi.mocked(databaseTime).mockResolvedValue(now))
+  beforeEach(() => {
+    vi.mocked(databaseTime).mockResolvedValue(now)
+    vi.mocked(lockGates).mockReset().mockResolvedValue(undefined)
+  })
 
   it('rotates credentials while retaining a read-only authorization request', async () => {
     const { approve, db, grant } = fixture()
@@ -195,5 +235,295 @@ describe('scope-preserving explicit renewal', () => {
       .mockResolvedValueOnce(review.validUntil)
     await expect(approve()).rejects.toMatchObject({ status: 409 })
     expect(grant.save).not.toHaveBeenCalled()
+  })
+})
+
+describe('personal dynamic connection management', () => {
+  beforeEach(() => {
+    vi.mocked(databaseTime).mockReset().mockResolvedValue(now)
+    vi.mocked(lockGates).mockReset().mockResolvedValue(undefined)
+  })
+
+  function dynamicFixture(at = now) {
+    const f = fixture(at)
+    Object.assign(f.connection, dynamicPolicy, { journeyIds: [] })
+    return f
+  }
+
+  it.each([
+    ['day', '2026-12-02T08:00:00.000Z'],
+    ['week', '2026-12-08T08:00:00.000Z'],
+    ['month', '2027-01-01T08:00:00.000Z'],
+    ['year', '2027-12-01T08:00:00.000Z']
+  ])(
+    'reviews and approves %s renewal with an empty membership',
+    async (duration, expiry) => {
+      const { request, approve, review, db, eligibility } = dynamicFixture()
+      review.duration = duration
+      const result = await request('review', { duration })
+      expect(result.body).toMatchObject({ previewExpiresAt: expiry })
+      await approve()
+      expect(eligibility).toHaveBeenCalledWith(
+        'synthetic-owner',
+        evidence.userId,
+        true
+      )
+      const update = db.agentConnection.update.mock.calls.at(-1)?.[0].data
+      expect(update).toMatchObject({ expiresAt: new Date(expiry) })
+      expect(update).not.toHaveProperty('policy')
+      expect(update).not.toHaveProperty('journeyIds')
+      expect(update?.historyGeneration).toBeUndefined()
+    }
+  )
+
+  it.each([
+    ['2028-01-31T08:00:00.000Z', 'month', '2028-02-29T08:00:00.000Z'],
+    ['2028-02-29T08:00:00.000Z', 'year', '2029-02-28T08:00:00.000Z']
+  ])(
+    'starts a calendar renewal at approval on %s',
+    async (approved, duration, expiry) => {
+      const approvalTime = new Date(approved)
+      const { approve, review, connection, db } = dynamicFixture(approvalTime)
+      connection.expiresAt = new Date('2029-12-31T00:00:00.000Z')
+      review.duration = duration
+      vi.mocked(databaseTime).mockResolvedValue(approvalTime)
+      await approve()
+      expect(
+        db.agentConnection.update.mock.calls.at(-1)?.[0].data.expiresAt
+      ).toEqual(new Date(expiry))
+    }
+  )
+
+  it('uses the approval clock and deliberately shortens early renewal', async () => {
+    const { approve, review, connection, db } = dynamicFixture()
+    connection.expiresAt = new Date('2027-12-01T00:00:00.000Z')
+    review.duration = 'day'
+    const approvedAt = new Date(now.getTime() + 30000)
+    vi.mocked(databaseTime)
+      .mockResolvedValueOnce(now)
+      .mockResolvedValueOnce(now)
+      .mockResolvedValue(approvedAt)
+    await approve()
+    expect(db.agentConnection.update.mock.calls.at(-1)?.[0].data).toMatchObject(
+      {
+        approvedAt,
+        expiresAt: new Date('2026-12-02T08:00:30.000Z')
+      }
+    )
+  })
+
+  it.each([29, 30, 31])(
+    'preserves or retires history generation at %i days after expiry',
+    async (days) => {
+      const { approve, connection, db } = dynamicFixture()
+      connection.expiresAt = new Date(now.getTime() - days * 86400000)
+      await approve()
+      expect(
+        db.agentConnection.update.mock.calls.at(-1)?.[0].data.historyGeneration
+      ).toEqual(days >= 30 ? { increment: 1 } : undefined)
+      expect(db.connectionHistoryPurge.upsert).not.toHaveBeenCalled()
+    }
+  )
+
+  it('reviews only a mode, never a dynamic membership snapshot or expiry change', async () => {
+    const { request, db, connection } = dynamicFixture()
+    connection.mode = 'edit'
+    const result = await request('access-review', {
+      mode: 'view',
+      journeyIds: []
+    })
+    expect(result.body).toMatchObject({
+      ...dynamicPolicy,
+      mode: 'view',
+      journeys: [],
+      expiresAt: connection.expiresAt.toISOString()
+    })
+    expect(db.agentAccessReview.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ journeyIds: [], mode: 'view' })
+      })
+    )
+    expect(db.agentConnection.update).not.toHaveBeenCalled()
+    await expect(
+      request('access-review', { mode: 'edit', journeyIds: ['injected'] })
+    ).rejects.toMatchObject({ status: 400 })
+  })
+
+  it('requires explicit bound approval and current profile for a mode increase', async () => {
+    const { request, db, eligibility, grant } = dynamicFixture()
+    await expect(
+      request('access-approve', { reviewToken })
+    ).rejects.toMatchObject({ status: 409 })
+    expect(grant.save).not.toHaveBeenCalled()
+    db.agentAccessReview.findUnique.mockResolvedValue({
+      connectionId: 'connection',
+      connectionVersion: 1,
+      userId: evidence.userId,
+      clientId: 'sdk-client',
+      sessionHash: digest(cookie),
+      mode: 'edit',
+      journeyIds: [],
+      consumedAt: null
+    } as never)
+    eligibility.mockRejectedValue(new Error('Profile no longer eligible'))
+    await expect(request('access-approve', { reviewToken })).rejects.toThrow(
+      'Profile no longer eligible'
+    )
+    expect(grant.save).not.toHaveBeenCalled()
+  })
+
+  it('reduces mode without owning-API availability and preserves expiry, history and replay storage', async () => {
+    const { request, connection, db, eligibility } = dynamicFixture()
+    connection.mode = 'edit'
+    const accessReview = {
+      id: digest(reviewToken),
+      connectionId: 'connection',
+      connectionVersion: 1,
+      userId: evidence.userId,
+      clientId: 'sdk-client',
+      sessionHash: digest(cookie),
+      mode: 'view',
+      journeyIds: [],
+      consumedAt: null,
+      validUntil: new Date(now.getTime() + 60000)
+    }
+    db.agentAccessReview.findUnique.mockResolvedValue(accessReview)
+    db.agentAccessReview.findUniqueOrThrow.mockResolvedValue(accessReview)
+    eligibility.mockRejectedValue(new Error('Owning service unavailable'))
+    expect(
+      (await request('access-approve', { reviewToken })).body
+    ).toMatchObject({ status: 'pending', version: 2 })
+    expect(eligibility).not.toHaveBeenCalled()
+    expect(db.agentConnection.update.mock.calls.at(-1)?.[0].data).toEqual({
+      version: { increment: 1 },
+      mode: 'view'
+    })
+    expect(db.authorizationGate.update).toHaveBeenCalledWith({
+      where: { id: 'connection:connection' },
+      data: { open: false, generation: { increment: 1 } }
+    })
+    expect(db.readPermit.deleteMany).not.toHaveBeenCalled()
+    expect(db.connectionHistoryPurge.upsert).not.toHaveBeenCalled()
+  })
+
+  it.each(['review', 'access-review', 'members', 'disconnect'])(
+    'binds %s to the owner, client and environment before data access',
+    async (action) => {
+      const { request, db, membership, eligibility } = dynamicFixture()
+      db.agentConnection.findFirst.mockResolvedValue(null)
+      await expect(
+        request(
+          action,
+          action === 'review'
+            ? { duration: 'week' }
+            : action === 'access-review'
+              ? { mode: 'edit', journeyIds: [] }
+              : {}
+        )
+      ).rejects.toMatchObject({ status: 403 })
+      expect(db.agentConnection.findFirst).toHaveBeenCalledWith({
+        where: {
+          id: 'connection',
+          userId: evidence.userId,
+          clientId: 'sdk-client',
+          environment: 'local'
+        }
+      })
+      expect(membership).not.toHaveBeenCalled()
+      expect(eligibility).not.toHaveBeenCalled()
+    }
+  )
+
+  it.each(['review', 'approve', 'access-review', 'disconnect', 'members'])(
+    'denies stale or withdrawn %s without reopening it',
+    async (action) => {
+      const { request, connection, db } = dynamicFixture()
+      connection.revokedAt = now
+      await expect(
+        request(action, {
+          ...(action === 'review'
+            ? { duration: 'week' }
+            : action === 'access-review'
+              ? { mode: 'edit', journeyIds: [] }
+              : action === 'approve'
+                ? { reviewToken }
+                : {})
+        })
+      ).rejects.toMatchObject({ status: 409 })
+      expect(db.agentConnection.update).not.toHaveBeenCalled()
+    }
+  )
+
+  it('rechecks version under the renewal lock after a concurrent disconnect', async () => {
+    const { approve, db, grant, connection } = dynamicFixture()
+    db.agentConnection.findUniqueOrThrow.mockResolvedValue({
+      ...connection,
+      version: 2,
+      revokedAt: now
+    })
+    await expect(approve()).rejects.toMatchObject({ status: 409 })
+    expect(grant.save).not.toHaveBeenCalled()
+  })
+
+  it('lists policy metadata without treating stored IDs as dynamic membership', async () => {
+    const { manage, db, connection } = dynamicFixture()
+    db.agentConnection.findMany.mockResolvedValue([connection])
+    const result = await manage(
+      '/connections',
+      'Bearer synthetic-owner',
+      undefined,
+      {}
+    )
+    expect(result.body).toMatchObject({
+      connections: [
+        { ...dynamicPolicy, id: 'connection', journeys: [], status: 'expired' }
+      ]
+    })
+    expect(db.agentConnection.update).not.toHaveBeenCalled()
+  })
+
+  it('revalidates current members and returns a bounded page without team identities or changing consent', async () => {
+    const { request, membership, db } = dynamicFixture()
+    membership.mockResolvedValue({
+      journeys: [{ id: 'enabled', teamId: 'team', title: 'Current title' }],
+      snapshot: 'a'.repeat(64),
+      nextCursor: 'signed-next'
+    })
+    const result = await request('members', { cursor: 'signed-current' })
+    expect(membership).toHaveBeenCalledTimes(2)
+    expect(membership.mock.calls[0]).toEqual([
+      'synthetic-owner',
+      expect.stringMatching(/^[0-9a-f]{64}$/),
+      'signed-current'
+    ])
+    expect(result.body).toMatchObject({
+      journeys: [{ id: 'enabled', title: 'Current title' }],
+      nextCursor: 'signed-next'
+    })
+    expect(result.body).not.toHaveProperty('journeys.0.teamId')
+    expect(db.agentConnection.update).not.toHaveBeenCalled()
+  })
+
+  it('discards member titles after permission loss or a changed generation during output', async () => {
+    const { request, membership } = dynamicFixture()
+    membership.mockResolvedValueOnce({
+      journeys: [{ id: 'removed', teamId: 'team', title: 'Private title' }],
+      snapshot: 'a'.repeat(64),
+      nextCursor: null
+    })
+    await expect(request('members')).rejects.toMatchObject({ status: 409 })
+    vi.mocked(lockGates).mockRejectedValue(new Error('Generation changed'))
+    await expect(request('members')).rejects.toThrow('Generation changed')
+  })
+
+  it('fails closed on unsupported policy versions while permitting explicit disconnect', async () => {
+    const { request, connection } = dynamicFixture()
+    connection.policyVersion = 2
+    await expect(request('review', { duration: 'week' })).rejects.toMatchObject(
+      { status: 403 }
+    )
+    await expect(request('disconnect')).resolves.toMatchObject({
+      body: { status: 'pending' }
+    })
   })
 })

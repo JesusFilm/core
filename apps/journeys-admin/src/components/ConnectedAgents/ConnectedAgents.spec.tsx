@@ -578,4 +578,211 @@ describe('connection management boundaries', () => {
     ).toBeEnabled()
     expect(screen.queryByText('Selected A')).not.toBeInTheDocument()
   })
+
+  it('inspects current dynamic membership page by page, clearing old titles after rights change and allowing a first-page retry', async () => {
+    const requests: Array<Record<string, unknown>> = []
+    let membershipReads = 0
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init: RequestInit) => {
+        if (url.endsWith('/members')) {
+          requests.push(JSON.parse(init.body as string))
+          membershipReads++
+          if (membershipReads === 1)
+            return Response.json({
+              journeys: [{ id: 'first', title: 'First current journey' }],
+              nextCursor: 'signed-next'
+            })
+          if (membershipReads === 2)
+            return Response.json({
+              journeys: [{ id: 'second', title: 'Second current journey' }],
+              nextCursor: null
+            })
+          if (membershipReads === 3) return new Response('{}', { status: 409 })
+          return Response.json({ journeys: [], nextCursor: null })
+        }
+        return Response.json({
+          csrf: 'csrf',
+          connections: [
+            {
+              ...connection,
+              policy: 'eligible-journeys',
+              policyVersion: 1,
+              journeys: []
+            }
+          ],
+          nextCursor: null
+        })
+      })
+    )
+    render(<ConnectedAgents issuer="https://auth.example" />)
+    const load = await screen.findByRole('button', {
+      name: 'View current eligible journeys for connection connection-a'
+    })
+    expect(
+      screen.getByText(/All current and future AI-enabled journeys/)
+    ).toBeVisible()
+    fireEvent.click(load)
+    expect(await screen.findByText('First current journey')).toBeVisible()
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Next eligible journeys' })
+    )
+    expect(await screen.findByText('Second current journey')).toBeVisible()
+    expect(screen.queryByText('First current journey')).not.toBeInTheDocument()
+    expect(requests[1]).toEqual({
+      csrf: 'csrf',
+      clientId: 'client-a',
+      expectedVersion: 7,
+      cursor: 'signed-next'
+    })
+    fireEvent.click(load)
+    expect(
+      await screen.findByText(/Membership changed or is unavailable/)
+    ).toBeVisible()
+    expect(screen.queryByText('Second current journey')).not.toBeInTheDocument()
+    fireEvent.click(load)
+    expect(
+      await screen.findByText(
+        'No eligible journeys are available for this account.'
+      )
+    ).toBeVisible()
+    expect(requests.at(-1)).not.toHaveProperty('cursor')
+  })
+
+  it('reviews a dynamic mode change without a journey picker and requires fresh review after denied approval', async () => {
+    const requests: Array<{ url: string; body: Record<string, unknown> }> = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init: RequestInit) => {
+        requests.push({ url, body: JSON.parse(init.body as string) })
+        if (url.endsWith('/access-review'))
+          return Response.json({
+            reviewToken: 'bound-review',
+            version: 7,
+            mode: 'edit',
+            expiresAt: connection.expiresAt,
+            journeys: []
+          })
+        if (url.endsWith('/access-approve'))
+          return new Response('{}', { status: 409 })
+        return Response.json({
+          csrf: 'csrf',
+          connections: [
+            {
+              ...connection,
+              policy: 'eligible-journeys',
+              policyVersion: 1,
+              journeys: []
+            }
+          ],
+          nextCursor: null
+        })
+      })
+    )
+    render(<ConnectedAgents issuer="https://auth.example" />)
+    fireEvent.click(
+      await screen.findByRole('button', {
+        name: 'Change access for connection connection-a'
+      })
+    )
+    expect(screen.getAllByRole('checkbox')).toHaveLength(1)
+    expect(screen.getByRole('checkbox', { name: 'View only' })).toBeChecked()
+    fireEvent.click(screen.getByRole('checkbox', { name: 'View only' }))
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Review access change' })
+    )
+    expect(await screen.findByText('View and edit')).toBeVisible()
+    expect(
+      requests.find((r) => r.url.endsWith('/access-review'))?.body
+    ).toEqual({
+      csrf: 'csrf',
+      expectedVersion: 7,
+      clientId: 'client-a',
+      mode: 'edit',
+      journeyIds: []
+    })
+    expect(requests.some((r) => r.url.endsWith('/access-options'))).toBe(false)
+    expect(requests.some((r) => r.url.endsWith('/access-approve'))).toBe(false)
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Approve access change' })
+    )
+    expect(await screen.findByRole('alert')).toBeVisible()
+    expect(
+      screen.queryByRole('button', { name: 'Approve access change' })
+    ).not.toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: 'Review access change' })
+    ).toBeEnabled()
+  })
+
+  it('renews one of two dynamic connections with no members and displays the server-approved shorter date', async () => {
+    let renewed = false
+    const expiresAt = '2026-12-02T10:00:20.000Z'
+    const requests: Array<{ url: string; body: Record<string, unknown> }> = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init: RequestInit) => {
+        requests.push({ url, body: JSON.parse(init.body as string) })
+        if (url.endsWith('/review'))
+          return Response.json({
+            reviewToken: 'renewal',
+            version: 7,
+            previousExpiresAt: connection.expiresAt,
+            previewExpiresAt: '2026-12-02T10:00:00.000Z'
+          })
+        if (url.endsWith('/approve')) {
+          renewed = true
+          return Response.json({ expiresAt })
+        }
+        const dynamic = {
+          ...connection,
+          policy: 'eligible-journeys',
+          policyVersion: 1,
+          journeys: []
+        }
+        return Response.json({
+          csrf: 'csrf',
+          connections: [
+            {
+              ...dynamic,
+              expiresAt: renewed ? expiresAt : connection.expiresAt,
+              version: renewed ? 8 : 7
+            },
+            { ...dynamic, id: 'connection-b' }
+          ],
+          nextCursor: null
+        })
+      })
+    )
+    render(<ConnectedAgents issuer="https://auth.example" />)
+    fireEvent.click(
+      await screen.findByRole('button', {
+        name: 'Renew connection connection-a'
+      })
+    )
+    expect(
+      screen.getByText(/Renewal keeps the dynamic policy and access mode/)
+    ).toBeVisible()
+    fireEvent.mouseDown(screen.getByRole('combobox'))
+    fireEvent.click(await screen.findByRole('option', { name: 'One day' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Review renewal' }))
+    expect(
+      await screen.findByText(
+        'This duration shortens the current connection lifetime.'
+      )
+    ).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: 'Approve renewal' }))
+    expect(
+      await screen.findByText(/Connection renewed until 2026-12-02T10:00:20/)
+    ).toBeVisible()
+    expect(screen.getByText('Expires at ' + expiresAt)).toBeVisible()
+    expect(screen.getByText('Expires at ' + connection.expiresAt)).toBeVisible()
+    expect(requests.find((r) => r.url.endsWith('/review'))).toMatchObject({
+      url: 'https://auth.example/connections/connection-a/review',
+      body: { duration: 'day', clientId: 'client-a', expectedVersion: 7 }
+    })
+    expect(
+      requests.filter((r) => r.url.includes('/connection-b/'))
+    ).toHaveLength(0)
+  })
 })

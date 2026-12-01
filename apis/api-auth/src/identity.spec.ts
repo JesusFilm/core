@@ -3,7 +3,8 @@ import { consentFailure } from './consent'
 import {
   IdentityIneligible,
   firebaseIdentity,
-  gatewayEligibility
+  gatewayEligibility,
+  gatewayMembership
 } from './identity'
 
 const controlled = vi.hoisted(() => ({
@@ -298,4 +299,72 @@ describe('consent eligibility dependencies', () => {
       body: { error: 'request_denied', recovery: 'retry' }
     })
   })
+
+  it('requests a bounded membership page with the verified human token and bound cursor', async () => {
+    const page = {
+      journeys: [{ id: 'enabled', teamId: 'team', title: 'Current title' }],
+      nextCursor: 'signed-next',
+      snapshot: 'a'.repeat(64)
+    }
+    const request = vi.fn(async () =>
+      Response.json({ data: { agentEligibleJourneys: page } })
+    )
+    vi.stubGlobal('fetch', request)
+    const read = gatewayMembership({
+      AUTH_GATEWAY_URL: 'https://gateway.example/graphql'
+    } as AuthConfig)
+    expect(await read('human-token', 'b'.repeat(64), 'signed-current')).toEqual(
+      page
+    )
+    expect(request).toHaveBeenCalledWith(
+      'https://gateway.example/graphql',
+      expect.objectContaining({
+        redirect: 'error',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: 'JWT human-token'
+        },
+        body: expect.stringContaining('signed-current')
+      })
+    )
+  })
+
+  it.each([
+    {
+      data: {
+        agentEligibleJourneys: {
+          journeys: [],
+          snapshot: 'a'.repeat(64),
+          nextCursor: null
+        }
+      },
+      errors: [{ message: 'REVISION_CONFLICT' }]
+    },
+    { data: { agentEligibleJourneys: { journeys: [], nextCursor: null } } },
+    {
+      data: {
+        agentEligibleJourneys: {
+          journeys: Array.from({ length: 51 }, () => ({
+            id: 'a',
+            teamId: 'team',
+            title: 'Private'
+          })),
+          snapshot: 'a'.repeat(64),
+          nextCursor: null
+        }
+      }
+    }
+  ])(
+    'rejects unavailable, changed or oversized membership pages',
+    async (response) => {
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async () => Response.json(response))
+      )
+      const read = gatewayMembership({
+        AUTH_GATEWAY_URL: 'https://gateway.example/graphql'
+      } as AuthConfig)
+      await expect(read('human-token', 'b'.repeat(64))).rejects.toThrow()
+    }
+  )
 })

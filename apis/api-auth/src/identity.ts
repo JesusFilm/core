@@ -162,49 +162,103 @@ export type ReadEligibility = (
   profileOnly?: boolean
 ) => Promise<EligibleJourney[]>
 
+export const membershipPage = z.object({
+  journeys: z
+    .array(
+      z.object({
+        id: z.string(),
+        teamId: z.string(),
+        title: z.string()
+      })
+    )
+    .max(50),
+  snapshot: z.string().length(64),
+  nextCursor: z.string().max(4096).nullable()
+})
+export type ReadMembership = (
+  token: string,
+  connectionKey: string,
+  cursor?: string
+) => Promise<z.infer<typeof membershipPage>>
+
+export function gatewayMembership(config: AuthConfig): ReadMembership {
+  return async (token, connectionKey, cursor) => {
+    const result = z
+      .object({
+        errors: z.array(z.unknown()).optional(),
+        data: z.object({ agentEligibleJourneys: membershipPage }).optional()
+      })
+      .parse(
+        await gatewayJson(config, token, {
+          query: `query AgentMembership($connectionKey: String!, $cursor: String) {
+        agentEligibleJourneys(connectionKey: $connectionKey, cursor: $cursor) {
+          journeys { id teamId title } snapshot nextCursor
+        }
+      }`,
+          variables: { connectionKey, cursor }
+        })
+      )
+    if (result.errors?.length || !result.data)
+      throw new Error('Membership unavailable')
+    return result.data.agentEligibleJourneys
+  }
+}
+
+async function gatewayJson(
+  config: AuthConfig,
+  token: string,
+  body: unknown
+): Promise<unknown> {
+  const response = await fetch(config.AUTH_GATEWAY_URL, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `JWT ${token}`
+    },
+    signal: AbortSignal.timeout(5000),
+    redirect: 'error',
+    body: JSON.stringify(body)
+  })
+  if (!response.ok || !response.body) throw new Error('Eligibility unavailable')
+  const reader = response.body.getReader()
+  const chunks: Uint8Array[] = []
+  let size = 0
+  try {
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done) break
+      size += value.length
+      if (size > 1048576) throw new Error('Eligibility exceeds limit')
+      chunks.push(value)
+    }
+  } finally {
+    await reader.cancel().catch(() => undefined)
+  }
+  try {
+    return JSON.parse(Buffer.concat(chunks).toString('utf8')) as unknown
+  } catch {
+    throw new Error('Eligibility unavailable')
+  }
+}
+
 export function gatewayEligibility(config: AuthConfig): ReadEligibility {
   return async (token, userId, profileOnly = false) => {
-    const response = await fetch(config.AUTH_GATEWAY_URL, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `JWT ${token}`
-      },
-      signal: AbortSignal.timeout(5000),
-      redirect: 'error',
-      body: JSON.stringify({
-        query: profileOnly
-          ? `query AgentConsentProfile { getJourneyProfile { userId acceptedTermsAt } }`
-          : `query AgentConsentEligibility {
+    const response = await gatewayJson(config, token, {
+      query: profileOnly
+        ? `query AgentConsentProfile { getJourneyProfile { userId acceptedTermsAt } }`
+        : `query AgentConsentEligibility {
         getJourneyProfile { userId acceptedTermsAt }
         adminJourneys(allAccessible: true, template: false, status: [draft, published]) {
           id title status template deletedAt team { id }
         }
       }`
-      })
     })
-    if (!response.ok || !response.body)
-      throw new Error('Eligibility unavailable')
-    const reader = response.body.getReader()
-    const chunks: Uint8Array[] = []
-    let size = 0
-    try {
-      while (true) {
-        const { done, value } = await reader.read()
-        if (done) break
-        size += value.length
-        if (size > 1048576) throw new Error('Eligibility exceeds limit')
-        chunks.push(value)
-      }
-    } finally {
-      await reader.cancel().catch(() => undefined)
-    }
     let result:
       | z.infer<typeof responseSchema>
       | z.infer<typeof profileResponseSchema>
     try {
       result = (profileOnly ? profileResponseSchema : responseSchema).parse(
-        JSON.parse(Buffer.concat(chunks).toString('utf8'))
+        response
       )
     } catch {
       throw new Error('Eligibility unavailable')

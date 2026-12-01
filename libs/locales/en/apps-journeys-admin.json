@@ -1895,5 +1895,12 @@
   "Retry request": "Retry request",
   "{{client}} wants access to your AI-enabled journeys.": "{{client}} wants access to your AI-enabled journeys.",
   "This includes current and future ordinary journeys with Allow AI editing enabled that you can access in Admin, including teams you join later. You can approve with no eligible journeys. Supported edits to published journeys change live content. Existing Admin permissions always apply. This version supports reads and private previews; content and media changes are unavailable.": "This includes current and future ordinary journeys with Allow AI editing enabled that you can access in Admin, including teams you join later. You can approve with no eligible journeys. Supported edits to published journeys change live content. Existing Admin permissions always apply. This version supports reads and private previews; content and media changes are unavailable.",
-  "View and edit": "View and edit"
+  "View and edit": "View and edit",
+  "All current and future AI-enabled journeys within your Admin permissions. Membership updates do not change consent or expiry.": "All current and future AI-enabled journeys within your Admin permissions. Membership updates do not change consent or expiry.",
+  "This version supports reads and private previews; content and media changes are unavailable.": "This version supports reads and private previews; content and media changes are unavailable.",
+  "Renewal keeps the dynamic policy and access mode, including when no journeys are currently eligible. It does not reset retention or restart jobs.": "Renewal keeps the dynamic policy and access mode, including when no journeys are currently eligible. It does not reset retention or restart jobs.",
+  "View current eligible journeys for connection {{id}}": "View current eligible journeys for connection {{id}}",
+  "Membership changed or is unavailable. Retry from the first page.": "Membership changed or is unavailable. Retry from the first page.",
+  "Next eligible journeys": "Next eligible journeys",
+  "This changes only the connection mode. Current and future AI-enabled journeys still follow your Admin permissions. Expiry and retained history stay unchanged. View only prevents edits, media creation and undo/redo.": "This changes only the connection mode. Current and future AI-enabled journeys still follow your Admin permissions. Expiry and retained history stay unchanged. View only prevents edits, media creation and undo/redo."
 }

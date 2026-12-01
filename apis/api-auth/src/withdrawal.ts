@@ -29,6 +29,9 @@ export async function beginConnectionChange(
     where: { id: connection.id },
     data: {
       version: { increment: 1 },
+      // Publish a reduction with the closed gate. Accepted work still has to
+      // settle before the new version may admit requests.
+      ...(selection?.mode === 'view' ? { mode: 'view' } : {}),
       ...(selection ? {} : { revokedAt: now, credentialsPending: false })
     }
   })

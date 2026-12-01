@@ -13,7 +13,12 @@ import {
   durations
 } from './consent'
 import { createEligibilityReader } from './eligibility'
-import type { Identity, ReadEligibility } from './identity'
+import {
+  type Identity,
+  type ReadEligibility,
+  type ReadMembership,
+  gatewayMembership
+} from './identity'
 import {
   AuthorizationChanged,
   type Database,
@@ -49,7 +54,7 @@ const managementInput = z.object({
 const accessInput = managementInput
   .extend({
     mode: z.enum(['view', 'edit']),
-    journeyIds: z.array(z.string().min(1).max(128)).min(1).max(50)
+    journeyIds: z.array(z.string().min(1).max(128)).max(50)
   })
   .strict()
 const reviewInput = managementInput
@@ -58,13 +63,17 @@ const reviewInput = managementInput
 const approvalInput = managementInput
   .extend({ reviewToken: z.string().min(32).max(128) })
   .strict()
+const membershipInput = managementInput
+  .extend({ cursor: z.string().max(4096).optional() })
+  .strict()
 
 export function createConnectionManagement(
   config: AuthConfig,
   db: Database,
   identity: Identity,
   eligibility: ReadEligibility,
-  provider: OidcProvider
+  provider: OidcProvider,
+  membership: ReadMembership = gatewayMembership(config)
 ) {
   const currentRights = createEligibilityReader(db, identity, eligibility)
   function sign(payload: string, key: string): string {
@@ -138,15 +147,27 @@ export function createConnectionManagement(
         }
       }
       let titlesUnavailable = false
-      const rights = await currentRights({
-        token,
-        evidence,
-        journeyIds: connections
-          .slice(0, 100)
-          .flatMap((connection) => connection.journeyIds),
-        gates,
-        allowPending: true
-      }).catch(async () => {
+      const fixedJourneyIds = connections
+        .slice(0, 100)
+        .filter(
+          (connection) =>
+            connection.policy === 'fixed-journeys' &&
+            connection.policyVersion === 1
+        )
+        .flatMap((connection) => connection.journeyIds)
+      const rights = await (
+        fixedJourneyIds.length
+          ? currentRights({
+              token,
+              evidence,
+              journeyIds: fixedJourneyIds,
+              gates,
+              allowPending: true
+            })
+          : identity
+              .check(evidence)
+              .then(() => ({ journeys: [], pending: new Set<string>() }))
+      ).catch(async () => {
         // The owner may still relinquish consent during an owning-API outage.
         // No journey data is released, and current identity is mandatory.
         await identity.check(evidence)
@@ -200,6 +221,8 @@ export function createConnectionManagement(
             id: current.id,
             clientId: current.clientId,
             mode: current.mode,
+            policy: current.policy,
+            policyVersion: current.policyVersion,
             version: current.version,
             credentialsPending: current.credentialsPending,
             expiresAt: current.expiresAt.toISOString(),
@@ -207,12 +230,15 @@ export function createConnectionManagement(
             change: change
               ? { id: change.id, kind: change.kind, status: change.status }
               : null,
-            journeys: current.journeyIds.map((id) => ({
-              id,
-              title: pending.has(current.id)
-                ? null
-                : (journeys.find((journey) => journey.id === id)?.title ?? null)
-            }))
+            journeys: (isDynamicPolicy(current) ? [] : current.journeyIds).map(
+              (id) => ({
+                id,
+                title: pending.has(current.id)
+                  ? null
+                  : (journeys.find((journey) => journey.id === id)?.title ??
+                    null)
+              })
+            )
           })
         }
         await audit(tx, 'connection_view', 'allowed', {
@@ -230,7 +256,7 @@ export function createConnectionManagement(
       })
     }
     const route =
-      /^\/connections\/([A-Za-z0-9-]{1,128})\/(review|approve|access-options|access-review|access-approve|disconnect)$/.exec(
+      /^\/connections\/([A-Za-z0-9-]{1,128})\/(review|approve|access-options|access-review|access-approve|disconnect|members)$/.exec(
         path
       )
     if (!route) throw new ConnectionFailure(404)
@@ -241,7 +267,9 @@ export function createConnectionManagement(
           ? accessInput.parse(body)
           : ['approve', 'access-approve'].includes(route[2])
             ? approvalInput.parse(body)
-            : managementInput.strict().parse(body)
+            : route[2] === 'members'
+              ? membershipInput.parse(body)
+              : managementInput.strict().parse(body)
     const session = readSession(cookie, evidence, await databaseTime(db))
     if (session.csrf !== input.csrf) throw new ConnectionFailure(403)
     const connection = await db.agentConnection.findFirst({
@@ -256,8 +284,77 @@ export function createConnectionManagement(
       throw new ConnectionFailure(403)
     if (connection.version !== input.expectedVersion || connection.revokedAt)
       throw new ConnectionFailure(409)
-    if (isDynamicPolicy(connection) && route[2] !== 'disconnect')
+    const dynamic = isDynamicPolicy(connection)
+    if (
+      !dynamic &&
+      (connection.policy !== 'fixed-journeys' ||
+        connection.policyVersion !== 1) &&
+      route[2] !== 'disconnect'
+    )
       throw new ConnectionFailure(403)
+    if (dynamic && connection.journeyIds.length && route[2] !== 'disconnect')
+      throw new ConnectionFailure(403)
+    if (route[2] === 'members') {
+      if (!dynamic) throw new ConnectionFailure(403)
+      const gates = await captureGates(db, connectionGateIds(connection))
+      const { cursor } = membershipInput.parse(body)
+      const key = digest(
+        JSON.stringify([
+          evidence.userId,
+          evidence.createdAt,
+          connection.id,
+          connection.clientId,
+          connection.version,
+          connection.policy,
+          connection.policyVersion,
+          connection.mode
+        ])
+      )
+      await identity.check(evidence)
+      const discovered = await membership(token, key, cursor)
+      gates.push(
+        ...(await captureGates(
+          db,
+          discovered.journeys.flatMap((journey) => [
+            `journey:${journey.id}`,
+            `user-journey:${evidence.userId}:${journey.id}`,
+            `team:${journey.teamId}`,
+            `user-team:${evidence.userId}:${journey.teamId}`
+          ])
+        ))
+      )
+      await identity.check(evidence)
+      const currentPage = await membership(token, key, cursor)
+      if (JSON.stringify(currentPage) !== JSON.stringify(discovered))
+        throw new ConnectionFailure(409)
+      return db.$transaction(async (tx) => {
+        await lockGates(tx, gates)
+        await tx.$queryRaw`SELECT id FROM "AgentConnection" WHERE id = ${connection.id} FOR SHARE`
+        const current = await tx.agentConnection.findUniqueOrThrow({
+          where: { id: connection.id }
+        })
+        const now = await databaseTime(tx)
+        if (
+          current.version !== connection.version ||
+          current.revokedAt ||
+          session.expiresAt <= now.getTime()
+        )
+          throw new ConnectionFailure(409)
+        await audit(tx, 'connection_view', 'allowed', {
+          userId: current.userId,
+          clientId: current.clientId
+        })
+        return {
+          body: {
+            ...currentPage,
+            journeys: currentPage.journeys.map(({ id, title }) => ({
+              id,
+              title
+            }))
+          }
+        }
+      })
+    }
     if (route[2].startsWith('access-') || route[2] === 'disconnect') {
       const selectionInput =
         route[2] === 'access-review' ? accessInput.parse(body) : undefined
@@ -267,6 +364,13 @@ export function createConnectionManagement(
             mode: selectionInput.mode
           }
         : undefined
+      if (
+        selection &&
+        (dynamic
+          ? selection.journeyIds.length !== 0
+          : selection.journeyIds.length === 0)
+      )
+        throw new ConnectionFailure(400)
       let accessReview: Awaited<
         ReturnType<typeof db.agentAccessReview.findUnique>
       > = null
@@ -289,12 +393,13 @@ export function createConnectionManagement(
           mode: accessReview.mode as 'view' | 'edit',
           journeyIds: accessReview.journeyIds
         }
+        if (dynamic && selection.journeyIds.length)
+          throw new ConnectionFailure(409)
       }
       const options = route[2] === 'access-options'
       // Discovery supplies IDs only; eligibility permissions are read again after gate capture.
-      const discovered = options
-        ? await eligibility(token, evidence.userId)
-        : []
+      const discovered =
+        options && !dynamic ? await eligibility(token, evidence.userId) : []
       const ids = [
         ...new Set([
           ...connection.journeyIds,
@@ -315,7 +420,10 @@ export function createConnectionManagement(
           : [`account:${connection.userId}`, `connection:${connection.id}`]
       )
       let journeys: Awaited<ReturnType<ReadEligibility>> = []
-      if (options || expansion) {
+      if (dynamic && (options || expansion)) {
+        await identity.check(evidence)
+        await eligibility(token, evidence.userId, true)
+      } else if (options || expansion) {
         journeys = (
           await currentRights({ token, evidence, journeyIds: ids, gates })
         ).journeys
@@ -324,6 +432,7 @@ export function createConnectionManagement(
         await identity.check(evidence)
       }
       if (
+        !dynamic &&
         expansion &&
         !selection!.journeyIds.every((id) =>
           journeys.some(
@@ -346,7 +455,13 @@ export function createConnectionManagement(
           session.expiresAt <= now.getTime()
         )
           throw new ConnectionFailure(409)
-        if (options) return { journeys, version: current.version }
+        if (options)
+          return {
+            journeys,
+            version: current.version,
+            policy: current.policy,
+            policyVersion: current.policyVersion
+          }
         if (route[2] === 'access-review' && selection) {
           await tx.agentAccessReview.updateMany({
             where: {
@@ -371,6 +486,8 @@ export function createConnectionManagement(
           return {
             reviewToken,
             version: current.version,
+            policy: current.policy,
+            policyVersion: current.policyVersion,
             ...selection,
             expiresAt: current.expiresAt.toISOString(),
             journeys: selection.journeyIds.map((id) => ({
@@ -445,21 +562,31 @@ export function createConnectionManagement(
       return { body: result }
     }
     const gates = await captureGates(db, connectionGateIds(connection))
-    const { journeys } = await currentRights({
-      token,
-      evidence,
-      journeyIds: connection.journeyIds,
-      gates
-    })
+    let journeys: Awaited<ReturnType<ReadEligibility>> = []
+    if (dynamic) {
+      await identity.check(evidence)
+      await eligibility(token, evidence.userId, true)
+    } else {
+      journeys = (
+        await currentRights({
+          token,
+          evidence,
+          journeyIds: connection.journeyIds,
+          gates
+        })
+      ).journeys
+    }
     if (
-      !connection.journeyIds.length ||
+      (!dynamic && !connection.journeyIds.length) ||
       !['view', 'edit'].includes(connection.mode) ||
-      !connection.journeyIds.every((id) =>
-        journeys.some(
-          (journey) =>
-            journey.id === id && (connection.mode === 'view' || journey.canEdit)
-        )
-      )
+      (!dynamic &&
+        !connection.journeyIds.every((id) =>
+          journeys.some(
+            (journey) =>
+              journey.id === id &&
+              (connection.mode === 'view' || journey.canEdit)
+          )
+        ))
     )
       throw new ConnectionFailure(403)
     const reviewToken = randomBytes(32).toString('base64url')

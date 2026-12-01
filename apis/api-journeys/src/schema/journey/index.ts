@@ -1,6 +1,7 @@
 import './adminJourney.query'
 import './adminJourneys.query'
 import './adminJourneysReport.query'
+import './agentEligibleJourneys.query'
 import './journey'
 import './journeyAiEditing'
 import './journey.query'
