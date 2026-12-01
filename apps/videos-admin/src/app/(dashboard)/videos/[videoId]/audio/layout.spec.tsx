@@ -235,7 +235,7 @@ describe('ClientLayout', () => {
               'variantCreated'
             ]
           },
-          limit: 100,
+          limit: 500,
           languageId: '529'
         },
         previousData: undefined
@@ -266,7 +266,7 @@ describe('ClientLayout', () => {
               'variantCreated'
             ]
           },
-          limit: 100,
+          limit: 500,
           languageId: '529'
         }
       })

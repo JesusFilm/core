@@ -183,7 +183,8 @@ export default function ClientLayout({
   } = useQuery(GET_VIDEO_VARIANT_UPLOADS, {
     variables: {
       input: { videoId, statuses: videoVariantUploadStatusesToFetch },
-      limit: 100,
+      // Sized for success rows sharing the budget with incomplete attempts.
+      limit: 500,
       languageId: DEFAULT_VIDEO_LANGUAGE_ID
     },
     fetchPolicy: 'cache-and-network'
