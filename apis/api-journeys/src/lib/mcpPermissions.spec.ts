@@ -347,10 +347,11 @@ describe('cooperative permission mutations', () => {
       f.raw.userInvite.findMany.mockRejectedValue(
         new Error('Outside admission')
       )
-      f.raw.$transaction.mockImplementation((async (operation: unknown) =>
+      f.raw.$transaction.mockImplementation(async (operation: unknown) =>
         (operation as (database: Prisma.TransactionClient) => Promise<unknown>)(
           tx
-        )))
+        )
+      )
       await expect(
         f.coordinator.run(field, {}, context, f.writes)
       ).resolves.toEqual([])
