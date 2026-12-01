@@ -214,48 +214,21 @@ explicitly refuses that staging transport instead of provisioning it. This ticke
 does not implement or claim the future upload transport. Keep existing job,
 provider and public ingress bindings for applicable controlled observations.
 
-## Explicit rollback
+## Rollback after source retirement
 
-1. Record the replacement and previous binary revisions, exact endpoint matrix,
-   process PIDs and database identities before starting. Preserve both stores and
-   old credentials in their approved secret workflow. Never change an existing
-   database's durable environment binding to make rollback start.
-2. Stop the replacement MCP group, Admin, Users/API group and task-owned public
-   proxy. Verify their listeners closed before enabling the standalone route.
-3. For host-only rollback at this revision, start normal APIs with
-   `USERS_AUTHORIZATION_ENABLED=false`. Restore the standalone wrapper's exact
-   persisted issuer/resource/database binding and its explicit `AUTH_HOST`/port.
-   Set `MCP_AUTHORITY_URL` explicitly to its trusted standalone endpoint, restore
-   Journeys/Media authority URLs and Users HTTP retirement URL/credential, and set
-   Admin's public `MCP_ISSUER_URL` to that issuer. Do not use the embedded local
-   profile validator for the deliberately separate rollback topology.
+Restore the pinned pre-cleanup revision `900a9dba3180082dcbcf11a234c5ccd81964bcc8`
+and its recorded Users/MCP images and matching configuration in an isolated
+checkout. That immediate predecessor runs the same embedded Users authority.
+Keep Users data, applied migration checksums and old Auth storage intact. Stop
+this invocation before starting its predecessor; only one authority may run.
 
-   ```sh
-   pnpm exec nf --procfile Procfile.mcp-rollback --env /approved/rollback.env start
-   ```
-
-   This retained wrapper uses the Users adapter from #10778. It is a host rollback,
-   not a claim that old Auth-database grants become Users grants. To return to the
-   original Auth store, use the pinned previous binary/adapter and previous
-   configuration in a separate checkout instead. Do not point this revision's
-   Users adapter at the old Auth schema.
-
-   For this document's host-only example, keep the persisted public issuer
-   `http://localhost:14879`, stop nginx first, and bind the standalone wrapper
-   directly with `AUTH_HOST=127.0.0.1` and `AUTH_PORT=14879`. Its explicit trusted
-   transport URLs are then also `http://localhost:14879`. Only this rollback route
-   uses that direct standalone listener. The embedded route always restores the
-   allowlisted public proxy and separate private transport.
-
-4. Verify public discovery/JWK, private authenticated exchange/operator calls,
-   resource/environment binding, a fresh approval and owning read. Check ordinary
-   Admin and saved history. Explicitly select the old client's connection only
-   under its original issuer; never copy credentials between stores or issuers.
-5. To return to Users, stop rollback first, restore the verified replacement
-   matrix/proxy and restart the composed normal services. Obtain fresh approval
-   where the selected binding requires it. No table drops, reversed migrations,
-   profile resets, history deletion or automatic grant migration are part of either
-   direction.
+The earlier standalone rollback procedure is preserved in that revision's
+`LOCAL_AUTHORIZATION.md` and `Procfile.mcp-rollback`. It requires fresh approval
+for that deliberate topology change. Its retained wrapper uses the Users adapter;
+a return to the original Auth database instead needs the recorded older
+Auth-schema binary and its original configuration. Never point the standalone
+Auth adapter at Users, copy grants or keys, or reactivate an old grant implicitly.
+No live rollback is authorized by #10781. See [the retirement inventory](../api-users/AUTHORIZATION-RETIREMENT.md).
 
 ## Verification and deferred feature checks
 

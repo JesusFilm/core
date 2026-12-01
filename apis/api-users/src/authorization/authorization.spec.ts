@@ -11,7 +11,6 @@ import { environmentBinding, readConfig } from './config'
 import { IdentityIneligible } from './identity'
 import { createMetadataFetcher } from './metadataFetch'
 import { retireAccount } from './permissions'
-import { createRuntime } from './runtime'
 import { requestGateSnapshots } from './store'
 import { type Database, digest } from './store'
 
@@ -743,23 +742,5 @@ describe('embeddable authorization lifecycle', () => {
     await authorization.stop()
     expect(res.writeHead).toHaveBeenCalledWith(503, expect.any(Object))
     expect(res.end).toHaveBeenCalledWith('{"error":"unavailable"}')
-  })
-
-  it('keeps the standalone wrapper scheduling and shutdown idempotent', async () => {
-    const listener = vi.spyOn(Server.prototype, 'listen')
-    const interval = vi.spyOn(globalThis, 'setInterval')
-    const runtime = await createRuntime(config, {
-      db: db as unknown as Database,
-      identity,
-      eligibility
-    })
-    expect(listener).not.toHaveBeenCalled()
-    expect(interval).toHaveBeenCalledTimes(1)
-    expect(interval).toHaveBeenCalledWith(expect.any(Function), 60000)
-    expect(runtime.server.requestTimeout).toBe(10000)
-    expect(runtime.server.headersTimeout).toBe(10000)
-    const closing = runtime.close()
-    expect(runtime.close()).toBe(closing)
-    await expect(closing).resolves.toBe(true)
   })
 })

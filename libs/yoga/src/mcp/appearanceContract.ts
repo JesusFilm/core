@@ -396,12 +396,12 @@ function appearanceRow(type: AppearanceCommand['type']) {
     inverseType: 'structure_restore',
     evidence: {
       positive:
-        'apis/api-auth/test/grantedAppearance.spec.ts: supported fields, menu recipe, fonts, chats and tracking',
+        'Historical #10556 grantedAppearance suite, removed by #10799: supported fields, menu recipe, fonts, chats and tracking',
       negative:
-        'apis/api-auth/test/grantedAppearance.spec.ts: rejects stale, read-only, role-ineligible and published writes without effects',
+        'Historical #10556 grantedAppearance suite, removed by #10799: rejects stale, read-only, role-ineligible and published writes without effects',
       replay:
-        'apis/api-auth/test/grantedAppearance.spec.ts: stable replay/history IDs and lost font/chat response',
-      race: 'apis/api-auth/test/grantedAppearance.spec.ts: current feature checks at acceptance, affected-field history conflicts and child-write rollback',
+        'Historical #10556 grantedAppearance suite, removed by #10799: stable replay/history IDs and lost font/chat response',
+      race: 'Historical #10556 grantedAppearance suite, removed by #10799: current feature checks at acceptance, affected-field history conflicts and child-write rollback',
       deferred: [
         'normal Admin browser',
         'private playback',

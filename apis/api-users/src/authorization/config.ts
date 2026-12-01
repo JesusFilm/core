@@ -49,8 +49,6 @@ const configuration = z.object({
   AUTH_PERMISSION_USERS_SECRET: z.string().min(32).optional(),
   AUTH_PERMISSION_MEDIA_SECRET: z.string().min(32).optional(),
   PG_DATABASE_URL_USERS_AUTH: z.string().url(),
-  AUTH_HOST: z.string().default('127.0.0.1'),
-  AUTH_PORT: z.coerce.number().int().min(1).max(65535).default(4011),
   AUTH_CLIENTS: z
     .string()
     .default('[]')

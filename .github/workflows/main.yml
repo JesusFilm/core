@@ -210,16 +210,16 @@ jobs:
           targets: test
           # Project coverage requires a complete workspace population on every head.
           all: true
-          # Keep the small jf-proxy and Auth unit populations unsharded.
-          # Auth no longer runs full-path or database suites.
-          args: --ci --max-workers ${{ steps.cpu-cores.outputs.count }} --shard=${{ matrix.shard }} --exclude=jf-proxy,api-auth --skip-nx-cache
+          # API Users owns the authority units in the normal shard population.
+          # Keep the small jf-proxy population unsharded.
+          args: --ci --max-workers ${{ steps.cpu-cores.outputs.count }} --shard=${{ matrix.shard }} --exclude=jf-proxy --skip-nx-cache
           parallel: 1
       - name: run small test suites (too few files to shard)
         if: ${{ matrix.shard == '1/3' }}
         uses: mansagroup/nrwl-nx-action@v3
         with:
           targets: test
-          projects: jf-proxy,api-auth
+          projects: jf-proxy
           args: --ci --max-workers ${{ steps.cpu-cores.outputs.count }} --skip-nx-cache
           parallel: 1
       - name: download codecov
@@ -240,5 +240,3 @@ jobs:
         with:
           targets: codecov
           all: true
-          # Auth runs unsharded above; only the first shard owns its report.
-          args: ${{ matrix.shard != '1/3' && '--exclude=api-auth' || '' }}
