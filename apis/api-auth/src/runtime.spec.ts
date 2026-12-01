@@ -56,18 +56,16 @@ function databaseFixture() {
     deleteMany: vi.fn().mockResolvedValue({ count: 0 })
   })
   const db = {
-    $queryRaw: vi
-      .fn()
-      .mockResolvedValue([
-        {
-          id: 'profile-alice',
-          unsafe: false,
-          allowed: true,
-          time: now,
-          generation: 0,
-          open: true
-        }
-      ]),
+    $queryRaw: vi.fn().mockResolvedValue([
+      {
+        id: 'profile-alice',
+        unsafe: false,
+        allowed: true,
+        time: now,
+        generation: 0,
+        open: true
+      }
+    ]),
     $transaction: vi.fn(),
     $disconnect: vi.fn(),
     authEnvironment: {

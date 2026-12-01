@@ -36,8 +36,8 @@ import {
   connectionGateIds,
   databaseTime,
   digest,
-  lockGates,
   lockApprovalProfile,
+  lockGates,
   requestGateSnapshots,
   transactionScope
 } from './store'

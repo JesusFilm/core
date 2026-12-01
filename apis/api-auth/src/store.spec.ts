@@ -40,7 +40,7 @@ function fixture() {
   })
   db.$queryRaw.mockResolvedValue([{ time: now, generation: 0, open: true }])
   db.$transaction.mockImplementation(async (callback) =>
-    (callback as (tx: Prisma.TransactionClient) => Promise<unknown>)(db)
+    (callback)(db)
   )
   db.authorizationGate.upsert.mockImplementation(
     ({ where }) =>

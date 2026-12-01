@@ -43,6 +43,7 @@ describe('permission coordination configuration', () => {
       })
     ).toThrow('Migration authority in runtime')
   })
+
   it('requires operator controls before enabling data access outside local development', () => {
     const stage = {
       ...base,
