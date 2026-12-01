@@ -135,6 +135,7 @@ describe('AgentConsent', () => {
             clientId: 'client-a',
             redirectUri: 'https://client.example/callback',
             csrf: 'fresh-csrf',
+            canRequestEdit: true,
             journeys: [{ id: 'draft-a', title: 'Draft A', canEdit: true }]
           })
         )
