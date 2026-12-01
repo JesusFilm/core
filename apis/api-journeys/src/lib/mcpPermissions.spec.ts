@@ -342,7 +342,7 @@ describe('cooperative permission mutations', () => {
       f.raw.$transaction.mockImplementation((async (operation: unknown) =>
         (operation as (database: Prisma.TransactionClient) => Promise<unknown>)(
           tx
-        )) as typeof f.raw.$transaction)
+        )))
       await expect(
         f.coordinator.run(field, {}, context, f.writes)
       ).resolves.toEqual([])
