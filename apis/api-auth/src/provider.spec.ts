@@ -1,3 +1,8 @@
+import {
+  auth,
+  type OAuthClientProvider
+} from '@modelcontextprotocol/sdk/client/auth.js'
+import type { OAuthClientInformationMixed } from '@modelcontextprotocol/sdk/shared/auth.js'
 import OidcProvider, {
   type AllClientMetadata,
   type Configuration
@@ -135,40 +140,36 @@ describe('issuer scope and client policy', () => {
 
 describe('standard SDK registration request', () => {
   it('keeps the resource scopes resolved by SDK 1.32.2', async () => {
-    const { auth } = await import('@modelcontextprotocol/sdk/client/auth.js')
     let registration: Record<string, unknown> | undefined
-    let information:
-      | import('@modelcontextprotocol/sdk/shared/auth.js').OAuthClientInformationMixed
-      | undefined
+    let information: OAuthClientInformationMixed | undefined
     let authorization: URL | undefined
     let verifier: string | undefined
-    const provider: import('@modelcontextprotocol/sdk/client/auth.js').OAuthClientProvider =
-      {
-        redirectUrl: metadata.redirect_uris![0],
-        clientMetadata: {
-          client_name: 'Synthetic scope regression',
-          redirect_uris: ['http://127.0.0.1:19994/callback'],
-          grant_types: ['authorization_code', 'refresh_token'],
-          response_types: ['code'],
-          token_endpoint_auth_method: 'none'
-        },
-        clientInformation: () => information,
-        saveClientInformation: (value) => {
-          information = value
-        },
-        tokens: () => undefined,
-        saveTokens: vi.fn(),
-        saveCodeVerifier: (value) => {
-          verifier = value
-        },
-        codeVerifier: () => verifier!,
-        redirectToAuthorization: (value) => {
-          authorization = value
-        }
+    const provider: OAuthClientProvider = {
+      redirectUrl: metadata.redirect_uris![0],
+      clientMetadata: {
+        client_name: 'Synthetic scope regression',
+        redirect_uris: ['http://127.0.0.1:19994/callback'],
+        grant_types: ['authorization_code', 'refresh_token'],
+        response_types: ['code'],
+        token_endpoint_auth_method: 'none'
+      },
+      clientInformation: () => information,
+      saveClientInformation: (value) => {
+        information = value
+      },
+      tokens: () => undefined,
+      saveTokens: vi.fn(),
+      saveCodeVerifier: (value) => {
+        verifier = value
+      },
+      codeVerifier: () => verifier!,
+      redirectToAuthorization: (value) => {
+        authorization = value
       }
+    }
     const fetchFn = vi.fn(
       async (input: string | URL | Request, init?: RequestInit) => {
-        const url = String(input)
+        const url = input instanceof Request ? input.url : input.toString()
         if (url.includes('oauth-protected-resource'))
           return Response.json({
             resource: config.AUTH_AUDIENCE,
