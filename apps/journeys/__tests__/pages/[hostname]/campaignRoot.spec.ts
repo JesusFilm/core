@@ -271,26 +271,31 @@ describe('ordinary canonical redirects preserve each visitor address', () => {
     })
   })
 
-  it.each([
+  it.each<{
+    renderPage: (journeyRedirect: string) => ReturnType<typeof createElement>
+    getProps: typeof getHostRootStaticProps | typeof getLangHostSlugStaticProps
+    params: Record<string, string>
+    path: string
+  }>([
     {
       renderPage: (journeyRedirect: string) =>
         createElement(HostRootPage, { journeyRedirect }),
       getProps: getHostRootStaticProps,
-      params: {} as Record<string, string>,
+      params: {},
       path: '/'
     },
     {
       renderPage: (journeyRedirect: string) =>
         createElement(HostRootPage, { journeyRedirect }),
       getProps: getLangHostRootStaticProps,
-      params: { lang: 'es' } as Record<string, string>,
+      params: { lang: 'es' },
       path: '/'
     },
     {
       renderPage: (journeyRedirect: string) =>
         createElement(LangHostSlugPage, { journeyRedirect }),
       getProps: getLangHostSlugStaticProps,
-      params: { lang: 'es', journeySlug: 'only' } as Record<string, string>,
+      params: { lang: 'es', journeySlug: 'only' },
       path: '/only'
     }
   ])(
