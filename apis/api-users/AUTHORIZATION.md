@@ -4,6 +4,10 @@ Issue #10779, part of #10153 and the #10157 API Users amendment. API Users owns
 one HTTP listener on port 4002. The extracted authorization module supplies the
 provider, handler, readiness, maintenance and trusted account-retirement boundary.
 The standalone Auth wrapper remains available until #10780/#10781 complete cutover.
+The three `@core/agent-authorization` entry points name its extracted handler,
+configuration and identity adapters. Users allows only those scoped imports while
+the rollback wrapper remains an Nx application; other module boundaries remain
+enforced.
 
 ## Configuration
 

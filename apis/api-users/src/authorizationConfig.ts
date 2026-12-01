@@ -1,6 +1,6 @@
 import { z } from 'zod'
 
-import { readConfig } from '../../api-auth/src/config'
+import { readConfig } from '@core/agent-authorization/config'
 
 export function usersAuthorizationEnabled(env: NodeJS.ProcessEnv): boolean {
   return (

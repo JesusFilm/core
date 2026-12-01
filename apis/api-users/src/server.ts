@@ -4,7 +4,7 @@ import {
   createServer
 } from 'node:http'
 
-import type { createAuthorization } from '../../api-auth/src/authorization'
+import type { createAuthorization } from '@core/agent-authorization'
 
 import { authorizationRoute, canonicalRequestPath } from './authorizationRoutes'
 import { bindMcpAccountRetirement } from './schema/userDelete/service/retireMcpAccount'
@@ -102,7 +102,9 @@ export async function createUsersHost(dependencies: UsersHostDependencies) {
     stopWorkers = await dependencies.startWorkers()
     if (embedded) {
       maintenance = setInterval(() => {
-        void embedded.authorization.maintain().catch(dependencies.onError)
+        void embedded.authorization
+          .maintain()
+          .catch(() => dependencies.onError())
       }, 60000)
       maintenance.unref()
     }
@@ -138,7 +140,7 @@ export async function createUsersHost(dependencies: UsersHostDependencies) {
         if (results.some((result) => result.status === 'rejected'))
           throw new Error('Users shutdown failed')
       })()
-      void settled.catch(dependencies.onError)
+      void settled.catch(() => dependencies.onError())
       closing = (async () => {
         await transportsClosed
         const drained = (await stopped) ?? true

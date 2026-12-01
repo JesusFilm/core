@@ -37,13 +37,13 @@ const privateRoutes: Array<{ path: RegExp; methods: readonly string[] }> = [
 export function canonicalRequestPath(
   url: string | undefined
 ): string | undefined {
+  if (!url || !url.startsWith('/')) return
+  const path = url.split('?')[0]
   if (
-    !url ||
-    !url.startsWith('/') ||
-    /[\\#%\u0000-\u0020]/.test(url.split('?')[0])
+    /[\\#%]/.test(path) ||
+    [...path].some((character) => character.charCodeAt(0) <= 32)
   )
     return
-  const path = url.split('?')[0]
   if (path.includes('//')) return
   try {
     if (new URL(url, 'http://request.invalid').pathname !== path) return

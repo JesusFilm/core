@@ -1,10 +1,10 @@
-import { createUsersAuthorizationDatabase } from '@core/prisma/users/authorizationClient'
 
-import { createAuthorization } from '../../api-auth/src/authorization'
+import { createAuthorization } from '@core/agent-authorization'
 import {
   firebaseIdentity,
   gatewayEligibility
-} from '../../api-auth/src/identity'
+} from '@core/agent-authorization/identity'
+import { createUsersAuthorizationDatabase } from '@core/prisma/users/authorizationClient'
 
 import type { readUsersAuthorizationConfig } from './authorizationConfig'
 import { logger } from './logger'

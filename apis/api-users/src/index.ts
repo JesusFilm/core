@@ -9,7 +9,11 @@ import { yoga } from './yoga'
 async function main(): Promise<void> {
   const settings = readUsersAuthorizationConfig(process.env)
   const embedded = settings
-    ? (await import('./authorization')).createUsersAuthorization(settings)
+    ? (
+        await import(
+          /* webpackChunkName: 'agent-authorization' */ './authorization'
+        )
+      ).createUsersAuthorization(settings)
     : undefined
   const host = await createUsersHost({
     graphql: yoga,
