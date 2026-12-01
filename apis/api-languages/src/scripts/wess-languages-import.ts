@@ -1,6 +1,9 @@
 import { prisma } from '@core/prisma/languages/client'
 
-import { demoteNonEnglishPrimaryNames } from '../lib/primaryLanguageName'
+import {
+  ENGLISH_LANGUAGE_ID,
+  demoteNonEnglishPrimaryNames
+} from '../lib/primaryLanguageName'
 
 import { withWessImportLock } from './wess-import-lock'
 import {
@@ -28,8 +31,6 @@ export {
 const WESS_API_BASE_URL = 'https://www.mydigitalwork.space'
 const WESS_LANGUAGES_QUERY_ID = '154'
 const WESS_ENDPOINT_PATH = '/QueryRunner/rest/QueryAPI/GetData'
-/** Matches GraphQL default in `apis/api-languages/src/schema/language/language.ts` (`name` relation). */
-const WESS_ENGLISH_LANGUAGE_ID = '529'
 
 /** Log upsert progress every N rows (plus first and last). */
 const WESS_IMPORT_PROGRESS_LOG_EVERY = 2500
@@ -196,7 +197,7 @@ async function upsertLanguage(row: WessLanguageRow): Promise<void> {
     return
   }
 
-  const englishLanguageId = WESS_ENGLISH_LANGUAGE_ID
+  const englishLanguageId = ENGLISH_LANGUAGE_ID
 
   if (row.id === englishLanguageId) {
     return
