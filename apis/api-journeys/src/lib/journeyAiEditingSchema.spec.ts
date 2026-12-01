@@ -1,7 +1,10 @@
 import { createRequire } from 'node:module'
 
+import type { Plugin } from 'graphql-yoga'
+
 import { journeyWithAcl } from '../../test/journeyWithAcl'
 import { prismaMock } from '../../test/prismaMock'
+import { connectionMembershipCachePolicy } from '../schema/journey/agentEligibleJourneys.query'
 import { schema } from '../schema/schema'
 
 // Pothos constructs the schema with the CommonJS GraphQL runtime.
@@ -93,6 +96,7 @@ describe('personal dynamic membership GraphQL boundary', () => {
       journeys { id teamId title } nextCursor snapshot
     }
   }`
+
   beforeEach(() => {
     vi.stubEnv(
       'JOURNEYS_MCP_INTERNAL_SECRET',
@@ -106,6 +110,7 @@ describe('personal dynamic membership GraphQL boundary', () => {
       acceptedTermsAt: new Date()
     } as never)
   })
+
   afterEach(() => vi.unstubAllEnvs())
 
   it.each([{ type: 'public' }, { type: 'interop', user: editor.user }])(
@@ -186,5 +191,62 @@ describe('personal dynamic membership GraphQL boundary', () => {
     const result = await graphql({ schema, source, contextValue: editor })
     expect(result.errors?.[0].message).toBe('Access denied')
     expect(prismaMock.journey.findMany).not.toHaveBeenCalled()
+  })
+
+  it('rechecks identities and permission loss through the production cache policy', async () => {
+    const require = createRequire(import.meta.url)
+    const { createYoga } =
+      require('graphql-yoga') as typeof import('graphql-yoga')
+    const { useResponseCache } = require(
+      require.resolve('@envelop/response-cache', {
+        paths: [require.resolve('@graphql-yoga/plugin-response-cache')]
+      })
+    ) as {
+      useResponseCache: (options: {
+        session: () => null
+        ttlPerSchemaCoordinate: Record<string, number>
+      }) => Plugin
+    }
+    const yoga = createYoga({
+      schema,
+      plugins: [
+        useResponseCache({
+          session: () => null,
+          ttlPerSchemaCoordinate: connectionMembershipCachePolicy
+        })
+      ]
+    })
+    // Exercise the GraphQL execution plugin directly, without an HTTP harness.
+    const read = async (contextValue: typeof editor) => {
+      const execution = yoga.getEnveloped({ ...contextValue })
+      return execution.execute({
+        schema,
+        document: execution.parse(source),
+        contextValue: await execution.contextFactory()
+      })
+    }
+    prismaMock.journey.findMany.mockResolvedValue([
+      {
+        id: 'private',
+        teamId: 'team',
+        title: 'Private membership sentinel',
+        aiEditingGeneration: 1n,
+        revision: { revision: 1n },
+        status: 'draft'
+      }
+    ] as never)
+    expect(JSON.stringify(await read(editor))).toContain(
+      'Private membership sentinel'
+    )
+    prismaMock.journey.findMany.mockResolvedValue([])
+    expect(
+      JSON.stringify(
+        await read({ ...editor, user: { ...editor.user, id: 'other-owner' } })
+      )
+    ).not.toContain('Private membership sentinel')
+    expect(JSON.stringify(await read(editor))).not.toContain(
+      'Private membership sentinel'
+    )
+    expect(prismaMock.journey.findMany).toHaveBeenCalledTimes(3)
   })
 })

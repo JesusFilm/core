@@ -113,7 +113,7 @@ function fixture(at = now) {
   } as unknown as OidcProvider
   const identity = {
     authenticate: vi.fn().mockResolvedValue(evidence),
-    check: vi.fn()
+    check: vi.fn().mockResolvedValue(undefined)
   } as Identity
   const eligibility = vi.fn().mockResolvedValue([])
   const membership = vi.fn().mockResolvedValue({

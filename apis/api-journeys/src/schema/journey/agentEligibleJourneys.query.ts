@@ -8,6 +8,10 @@ import { listInput } from '@core/yoga/mcp/readContract'
 import { discoverJourneys, discoveryCursor } from '../../lib/mcpDiscovery'
 import { builder } from '../builder'
 
+export const connectionMembershipCachePolicy = {
+  'Query.agentEligibleJourneys': 0
+} as const
+
 const Member = builder.objectRef<{
   id: string
   teamId: string
