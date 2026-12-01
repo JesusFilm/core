@@ -1,27 +1,572 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { signOut } from 'firebase/auth'
 
 import { AgentConsent } from './AgentConsent'
 
 const authStateReady = vi.hoisted(() =>
   vi.fn(async (): Promise<void> => undefined)
 )
+const identity = vi.hoisted(() => ({
+  userId: 'alice' as string | undefined,
+  firebaseId: 'alice' as string | undefined,
+  getIdToken: vi.fn(async (_force?: boolean) => 'firebase-evidence'),
+  listener: undefined as undefined | ((user: { uid: string } | null) => void)
+}))
+
+vi.mock('firebase/auth', () => ({
+  onAuthStateChanged: (_auth: unknown, listener: typeof identity.listener) => {
+    identity.listener = listener
+    return () => {
+      identity.listener = undefined
+    }
+  },
+  signOut: vi.fn(async () => undefined)
+}))
 
 vi.mock('../../libs/auth', () => ({
-  useAuth: () => ({ user: { id: 'alice' } })
+  useAuth: () => ({ user: identity.userId ? { id: identity.userId } : null })
 }))
 vi.mock('../../libs/auth/firebase', () => ({
   getFirebaseAuth: () => ({
     authStateReady,
-    currentUser: { uid: 'alice', getIdToken: async () => 'firebase-evidence' }
+    get currentUser() {
+      return identity.firebaseId
+        ? { uid: identity.firebaseId, getIdToken: identity.getIdToken }
+        : null
+    }
   })
 }))
 
+const consentDetails = {
+  clientName: 'Synthetic agent',
+  clientId: 'client-a',
+  redirectUri: 'https://client.example/callback',
+  csrf: 'csrf',
+  journeys: [{ id: 'draft-a', title: 'Draft A', canEdit: true }]
+}
+const consentReview = {
+  reviewToken: 'review',
+  expiresAt: '2027-01-31T14:15:16.000Z',
+  mode: 'edit',
+  duration: 'week',
+  journeyIds: ['draft-a']
+}
+function jsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), { status })
+}
+
 describe('AgentConsent', () => {
-  beforeEach(() => authStateReady.mockResolvedValue(undefined))
+  beforeEach(() => {
+    authStateReady.mockResolvedValue(undefined)
+    identity.userId = 'alice'
+    identity.firebaseId = 'alice'
+    identity.getIdToken.mockReset().mockResolvedValue('firebase-evidence')
+  })
 
   afterEach(() => {
     vi.unstubAllGlobals()
     authStateReady.mockReset()
+  })
+
+  it.each(['503', 'network'])(
+    'recovers from an initial %s failure without making a decision',
+    async (failure) => {
+      const request = vi
+        .fn()
+        .mockImplementationOnce(async () => {
+          if (failure === 'network')
+            throw new TypeError('controlled network failure')
+          return new Response(JSON.stringify({ error: 'request_denied' }), {
+            status: 503
+          })
+        })
+        .mockResolvedValueOnce(
+          new Response(
+            JSON.stringify({
+              clientName: 'Synthetic agent',
+              clientId: 'client-a',
+              redirectUri: 'https://client.example/callback',
+              csrf: 'synthetic-csrf',
+              journeys: [{ id: 'draft-a', title: 'Draft A', canEdit: true }]
+            })
+          )
+        )
+      vi.stubGlobal('fetch', request)
+      render(<AgentConsent issuer="https://auth.example" interaction="retry" />)
+      expect(await screen.findByRole('alert')).toBeVisible()
+      fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+      expect(
+        await screen.findByRole('checkbox', { name: 'Draft A' })
+      ).toBeEnabled()
+      expect(request).toHaveBeenCalledTimes(2)
+      expect(
+        request.mock.calls.every(([url]) => String(url).endsWith('/details'))
+      ).toBe(true)
+      expect(
+        screen.queryByRole('button', { name: 'Approve connection' })
+      ).not.toBeInTheDocument()
+    }
+  )
+
+  it('refreshes eligible stale evidence once, then revalidates details without approving', async () => {
+    const request = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({ recovery: 'identity_refresh_required' }),
+          { status: 401 }
+        )
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            clientName: 'Synthetic agent',
+            clientId: 'client-a',
+            redirectUri: 'https://client.example/callback',
+            csrf: 'fresh-csrf',
+            journeys: [{ id: 'draft-a', title: 'Draft A', canEdit: true }]
+          })
+        )
+      )
+    vi.stubGlobal('fetch', request)
+    render(<AgentConsent issuer="https://auth.example" interaction="stale" />)
+    expect(await screen.findByText('Draft A')).toBeVisible()
+    expect(
+      identity.getIdToken.mock.calls.filter(([force]) => force === true)
+    ).toHaveLength(1)
+    expect(request).toHaveBeenCalledTimes(2)
+    expect(
+      screen.queryByRole('button', { name: 'Approve connection' })
+    ).not.toBeInTheDocument()
+  })
+
+  it('stops refreshing when revalidation still rejects the identity', async () => {
+    const request = vi.fn(
+      async () =>
+        new Response(
+          JSON.stringify({ recovery: 'identity_refresh_required' }),
+          { status: 401 }
+        )
+    )
+    vi.stubGlobal('fetch', request)
+    render(
+      <AgentConsent issuer="https://auth.example" interaction="still-stale" />
+    )
+    expect(
+      await screen.findByRole('button', { name: 'Sign in again' })
+    ).toBeEnabled()
+    expect(
+      identity.getIdToken.mock.calls.filter(([force]) => force === true)
+    ).toHaveLength(1)
+    expect(request).toHaveBeenCalledTimes(2)
+    expect(
+      screen.queryByRole('button', { name: 'Retry' })
+    ).not.toBeInTheDocument()
+  })
+
+  it.each([
+    'sign_in_required',
+    'verification_required',
+    'interaction_invalid',
+    'retry'
+  ])('does not refresh evidence for %s', async (recovery) => {
+    const request = vi.fn(async () => jsonResponse({ recovery }, 503))
+    vi.stubGlobal('fetch', request)
+    render(
+      <AgentConsent issuer="https://auth.example" interaction="ineligible" />
+    )
+    await screen.findByRole('alert')
+    expect(identity.getIdToken).not.toHaveBeenCalledWith(true)
+    expect(request).toHaveBeenCalledTimes(1)
+    if (recovery === 'interaction_invalid') {
+      expect(
+        screen.getByText(/Restart connection from your agent/)
+      ).toBeVisible()
+      expect(screen.queryByRole('button')).not.toBeInTheDocument()
+    }
+  })
+
+  it('requires sign-in when forced refresh fails', async () => {
+    identity.getIdToken.mockImplementation(async (force) => {
+      if (force) throw new Error('controlled refresh failure')
+      return 'stale'
+    })
+    const request = vi.fn(async () =>
+      jsonResponse({ recovery: 'identity_refresh_required' }, 401)
+    )
+    vi.stubGlobal('fetch', request)
+    render(
+      <AgentConsent
+        issuer="https://auth.example"
+        interaction="refresh-failed"
+      />
+    )
+    expect(
+      await screen.findByRole('button', { name: 'Sign in again' })
+    ).toBeEnabled()
+    expect(request).toHaveBeenCalledTimes(1)
+  })
+
+  it('ignores responses from the previous identity or interaction and after unmount', async () => {
+    const completions: Array<(response: Response) => void> = []
+    const request = vi.fn(
+      () =>
+        new Promise<Response>((resolve) => {
+          completions.push(resolve)
+        })
+    )
+    vi.stubGlobal('fetch', request)
+    const view = render(
+      <AgentConsent issuer="https://auth.example" interaction="old" />
+    )
+    await waitFor(() => expect(request).toHaveBeenCalledTimes(1))
+    identity.userId = 'bob'
+    identity.firebaseId = 'bob'
+    view.rerender(
+      <AgentConsent issuer="https://auth.example" interaction="new" />
+    )
+    await waitFor(() => expect(request).toHaveBeenCalledTimes(2))
+    await act(async () => {
+      completions[0](jsonResponse(consentDetails))
+    })
+    expect(screen.queryByText('Draft A')).not.toBeInTheDocument()
+    await act(async () => {
+      completions[1](
+        jsonResponse({ ...consentDetails, clientName: 'Current client' })
+      )
+    })
+    expect(await screen.findByText(/Current client wants access/)).toBeVisible()
+    view.rerender(
+      <AgentConsent issuer="https://auth.example" interaction="third" />
+    )
+    expect(screen.queryByText('Draft A')).not.toBeInTheDocument()
+    await waitFor(() => expect(request).toHaveBeenCalledTimes(3))
+    view.unmount()
+    await act(async () => {
+      completions[2](jsonResponse(consentDetails))
+    })
+    expect(request).toHaveBeenCalledTimes(3)
+  })
+
+  it('removes reviewed approval on Firebase logout even if the server identity is unchanged', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi
+        .fn()
+        .mockResolvedValueOnce(jsonResponse(consentDetails))
+        .mockResolvedValueOnce(jsonResponse(consentReview))
+    )
+    render(<AgentConsent issuer="https://auth.example" interaction="logout" />)
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Draft A' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Review connection' }))
+    await screen.findByRole('button', { name: 'Approve connection' })
+    act(() => {
+      identity.firebaseId = undefined
+      identity.listener?.(null)
+    })
+    expect(
+      screen.queryByRole('button', { name: 'Approve connection' })
+    ).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Sign in again' })).toBeEnabled()
+  })
+
+  it('blocks duplicate retries while details are pending and survives repeated failure', async () => {
+    let complete!: (response: Response) => void
+    const request = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse({ recovery: 'retry' }, 503))
+      .mockImplementationOnce(
+        () =>
+          new Promise<Response>((resolve) => {
+            complete = resolve
+          })
+      )
+      .mockResolvedValueOnce(jsonResponse(consentDetails))
+    vi.stubGlobal('fetch', request)
+    render(
+      <AgentConsent issuer="https://auth.example" interaction="duplicate" />
+    )
+    const retry = await screen.findByRole('button', { name: 'Retry' })
+    fireEvent.click(retry)
+    fireEvent.click(retry)
+    await waitFor(() => expect(request).toHaveBeenCalledTimes(2))
+    await act(async () => {
+      complete(jsonResponse({ recovery: 'retry' }, 503))
+    })
+    fireEvent.click(await screen.findByRole('button', { name: 'Retry' }))
+    expect(await screen.findByText('Draft A')).toBeVisible()
+    expect(request).toHaveBeenCalledTimes(3)
+  })
+
+  it.each(['approve', 'deny'])(
+    'requires a restart after a lost %s response without automatically retrying',
+    async (decision) => {
+      const request = vi
+        .fn()
+        .mockResolvedValueOnce(jsonResponse(consentDetails))
+        .mockResolvedValueOnce(jsonResponse(consentReview))
+        .mockRejectedValueOnce(new TypeError('lost response'))
+      vi.stubGlobal('fetch', request)
+      render(
+        <AgentConsent issuer="https://auth.example" interaction="uncertain" />
+      )
+      fireEvent.click(await screen.findByRole('checkbox', { name: 'Draft A' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Review connection' }))
+      await screen.findByRole('button', { name: 'Approve connection' })
+      fireEvent.click(
+        screen.getByRole('button', {
+          name:
+            decision === 'approve' ? 'Approve connection' : 'Deny connection'
+        })
+      )
+      expect(
+        await screen.findByText(/result could not be confirmed/)
+      ).toBeVisible()
+      expect(screen.queryByRole('button')).not.toBeInTheDocument()
+      expect(request).toHaveBeenCalledTimes(3)
+    }
+  )
+
+  it('recovers review failures by reloading CSRF while preserving the same access choices', async () => {
+    const request = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse(consentDetails))
+      .mockResolvedValueOnce(jsonResponse({ recovery: 'retry' }, 503))
+      .mockResolvedValueOnce(
+        jsonResponse({
+          ...consentDetails,
+          csrf: 'new-csrf',
+          journeys: [
+            ...consentDetails.journeys,
+            { id: 'draft-b', title: 'Draft B', canEdit: true }
+          ]
+        })
+      )
+      .mockResolvedValueOnce(jsonResponse(consentReview))
+    vi.stubGlobal('fetch', request)
+    render(
+      <AgentConsent issuer="https://auth.example" interaction="review-retry" />
+    )
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Draft A' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Review connection' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Retry' }))
+    expect(
+      await screen.findByRole('checkbox', { name: 'Draft A' })
+    ).toBeChecked()
+    expect(screen.getByRole('checkbox', { name: 'Draft B' })).not.toBeChecked()
+    fireEvent.click(screen.getByRole('button', { name: 'Review connection' }))
+    await screen.findByRole('button', { name: 'Approve connection' })
+    expect(JSON.parse(request.mock.calls[3][1].body)).toEqual({
+      csrf: 'new-csrf',
+      journeyIds: ['draft-a'],
+      mode: 'edit',
+      duration: 'week'
+    })
+  })
+
+  it.each([
+    { mode: 'view' },
+    { journeyIds: ['draft-a', 'unselected'] },
+    { duration: 'year' },
+    { expiresAt: 'invalid' }
+  ])('rejects an altered or malformed review response', async (alteration) => {
+    vi.stubGlobal(
+      'fetch',
+      vi
+        .fn()
+        .mockResolvedValueOnce(jsonResponse(consentDetails))
+        .mockResolvedValueOnce(
+          jsonResponse({ ...consentReview, ...alteration })
+        )
+    )
+    render(
+      <AgentConsent
+        issuer="https://auth.example"
+        interaction="altered-review"
+      />
+    )
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Draft A' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Review connection' }))
+    await screen.findByRole('alert')
+    expect(
+      screen.queryByRole('button', { name: 'Approve connection' })
+    ).not.toBeInTheDocument()
+  })
+
+  it('rejects a different callback after recovering details', async () => {
+    const request = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse(consentDetails))
+      .mockResolvedValueOnce(jsonResponse({ recovery: 'retry' }, 503))
+      .mockResolvedValueOnce(
+        jsonResponse({
+          ...consentDetails,
+          redirectUri: 'https://altered.example/callback'
+        })
+      )
+    vi.stubGlobal('fetch', request)
+    render(
+      <AgentConsent
+        issuer="https://auth.example"
+        interaction="altered-callback"
+      />
+    )
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Draft A' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Review connection' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Retry' }))
+    expect(await screen.findByText(/no longer valid/)).toBeVisible()
+    expect(screen.queryByRole('button')).not.toBeInTheDocument()
+  })
+
+  it('signs out and returns through sign-in using only the current local interaction', async () => {
+    const request = vi
+      .fn()
+      .mockResolvedValueOnce(
+        jsonResponse({ recovery: 'sign_in_required' }, 401)
+      )
+      .mockResolvedValueOnce(new Response(null, { status: 200 }))
+    vi.stubGlobal('fetch', request)
+    render(
+      <AgentConsent
+        issuer="https://auth.example"
+        interaction="safe_interaction"
+      />
+    )
+    const button = await screen.findByRole('button', { name: 'Sign in again' })
+    const assign = vi.fn()
+    vi.stubGlobal(
+      'window',
+      new Proxy(window, {
+        get: (target, property) =>
+          property === 'location' ? { assign } : Reflect.get(target, property)
+      })
+    )
+    fireEvent.click(button)
+    await waitFor(() =>
+      expect(assign).toHaveBeenCalledWith(
+        '/users/sign-in?redirect=%2Fagents%2Fconnect%3Finteraction%3Dsafe_interaction'
+      )
+    )
+    expect(signOut).toHaveBeenCalled()
+    expect(request.mock.calls[1][0]).toBe('/api/logout')
+  })
+
+  it.each([
+    'https://external.example/return',
+    'https://auth.example/auth/another-interaction',
+    'https://auth.example/auth/current?redirect=https://external.example'
+  ])('rejects an altered decision return address %s', async (redirectUrl) => {
+    const request = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse(consentDetails))
+      .mockResolvedValueOnce(jsonResponse(consentReview))
+      .mockResolvedValueOnce(jsonResponse({ redirectUrl }))
+    vi.stubGlobal('fetch', request)
+    const assign = vi.fn()
+    vi.stubGlobal(
+      'window',
+      new Proxy(window, {
+        get: (target, property) =>
+          property === 'location' ? { assign } : Reflect.get(target, property)
+      })
+    )
+    render(<AgentConsent issuer="https://auth.example" interaction="current" />)
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Draft A' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Review connection' }))
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Approve connection' })
+    )
+    expect(
+      await screen.findByText(/result could not be confirmed/)
+    ).toBeVisible()
+    expect(assign).not.toHaveBeenCalled()
+    expect(request).toHaveBeenCalledTimes(3)
+  })
+
+  it.each(['review', 'decision'])(
+    'ignores a stale %s response after the account changes',
+    async (step) => {
+      let complete!: (response: Response) => void
+      const request = vi.fn(async (url: string) => {
+        if (url.endsWith('/details')) return jsonResponse(consentDetails)
+        if (url.endsWith(`/${step}`))
+          return new Promise<Response>((resolve) => {
+            complete = resolve
+          })
+        return jsonResponse(consentReview)
+      })
+      vi.stubGlobal('fetch', request)
+      const assign = vi.fn()
+      vi.stubGlobal(
+        'window',
+        new Proxy(window, {
+          get: (target, property) =>
+            property === 'location' ? { assign } : Reflect.get(target, property)
+        })
+      )
+      const view = render(
+        <AgentConsent issuer="https://auth.example" interaction="old-account" />
+      )
+      fireEvent.click(await screen.findByRole('checkbox', { name: 'Draft A' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Review connection' }))
+      if (step === 'decision')
+        fireEvent.click(
+          await screen.findByRole('button', { name: 'Approve connection' })
+        )
+      await waitFor(() => expect(complete).toBeDefined())
+      identity.userId = 'bob'
+      identity.firebaseId = 'bob'
+      view.rerender(
+        <AgentConsent issuer="https://auth.example" interaction="old-account" />
+      )
+      await screen.findByRole('checkbox', { name: 'Draft A' })
+      await act(async () => {
+        complete(
+          jsonResponse(
+            step === 'review'
+              ? consentReview
+              : { redirectUrl: 'https://auth.example/auth/old-account' }
+          )
+        )
+      })
+      expect(
+        screen.queryByRole('button', { name: 'Approve connection' })
+      ).not.toBeInTheDocument()
+      expect(
+        screen.getByRole('checkbox', { name: 'Draft A' })
+      ).not.toBeChecked()
+      expect(assign).not.toHaveBeenCalled()
+    }
+  )
+
+  it('continues an explicit decision only to the issuer resume for this interaction', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi
+        .fn()
+        .mockResolvedValueOnce(jsonResponse(consentDetails))
+        .mockResolvedValueOnce(jsonResponse(consentReview))
+        .mockResolvedValueOnce(
+          jsonResponse({ redirectUrl: 'https://auth.example/auth/current' })
+        )
+    )
+    const assign = vi.fn()
+    vi.stubGlobal(
+      'window',
+      new Proxy(window, {
+        get: (target, property) =>
+          property === 'location' ? { assign } : Reflect.get(target, property)
+      })
+    )
+    render(<AgentConsent issuer="https://auth.example" interaction="current" />)
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Draft A' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Review connection' }))
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Approve connection' })
+    )
+    await waitFor(() =>
+      expect(assign).toHaveBeenCalledWith('https://auth.example/auth/current')
+    )
   })
 
   it('waits for Firebase client-session hydration before requesting consent details', async () => {
@@ -175,7 +720,7 @@ describe('AgentConsent', () => {
                 }
               : {
                   reviewToken: 'review',
-                  reconnect: true,
+                  reconnect: Boolean(requests.at(-1)?.connectionId),
                   expiresAt: '2027-01-01T00:00:00.000Z',
                   mode: 'view',
                   duration: 'week',

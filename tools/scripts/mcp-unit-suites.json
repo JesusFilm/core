@@ -4,7 +4,8 @@
     "files": [
       "apis/api-auth/src/config.spec.ts",
       "apis/api-auth/src/consent.spec.ts",
-      "apis/api-auth/src/identity.spec.ts"
+      "apis/api-auth/src/identity.spec.ts",
+      "apis/api-auth/src/runtime.spec.ts"
     ]
   },
   "api-mcp": {
