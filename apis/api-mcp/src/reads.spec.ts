@@ -64,7 +64,7 @@ describe('versioned owning-service results', () => {
         ...trust,
         publicKey: undefined,
         internalSecret: undefined,
-        purpose: 'gateway-read',
+        purpose: 'gateway-dynamic-read-v1',
         subject: 'alice',
         executorId: randomUUID(),
         clientId: 'client',

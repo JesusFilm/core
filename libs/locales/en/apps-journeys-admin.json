@@ -1880,11 +1880,20 @@
   "Waiting for one file": "Waiting for one file",
   "Choose the same file to upload or resume": "Choose the same file to upload or resume",
   "Resume video processing": "Resume video processing",
+  "The connection result could not be confirmed. Restart connection from your agent before trying again.": "The connection result could not be confirmed. Restart connection from your agent before trying again.",
+  "This connection request is no longer valid. Restart connection from your agent.": "This connection request is no longer valid. Restart connection from your agent.",
+  "Verify your email and sign in again to continue connecting your agent.": "Verify your email and sign in again to continue connecting your agent.",
+  "Sign in again to continue connecting your agent.": "Sign in again to continue connecting your agent.",
+  "Connection details could not be loaded. Retry to review your connection. Nothing will be approved automatically.": "Connection details could not be loaded. Retry to review your connection. Nothing will be approved automatically.",
+  "Sign in again": "Sign in again",
   "The journey changed. Review the current setting and try again.": "The journey changed. Review the current setting and try again.",
   "The setting could not be confirmed. Refresh or retry the request.": "The setting could not be confirmed. Refresh or retry the request.",
   "Allow AI editing": "Allow AI editing",
   "Setting unavailable": "Setting unavailable",
   "An authorized agent can edit enabled journeys when AI editing is available. Published changes are live. Turning this off does not unpublish your journey.": "An authorized agent can edit enabled journeys when AI editing is available. Published changes are live. Turning this off does not unpublish your journey.",
   "The setting is unavailable. Refresh to try again.": "The setting is unavailable. Refresh to try again.",
-  "Retry request": "Retry request"
+  "Retry request": "Retry request",
+  "{{client}} wants access to your AI-enabled journeys.": "{{client}} wants access to your AI-enabled journeys.",
+  "This includes current and future ordinary journeys with Allow AI editing enabled that you can access in Admin, including teams you join later. You can approve with no eligible journeys. Supported edits to published journeys change live content. Existing Admin permissions always apply. This version supports reads and private previews; content and media changes are unavailable.": "This includes current and future ordinary journeys with Allow AI editing enabled that you can access in Admin, including teams you join later. You can approve with no eligible journeys. Supported edits to published journeys change live content. Existing Admin permissions always apply. This version supports reads and private previews; content and media changes are unavailable.",
+  "View and edit": "View and edit"
 }

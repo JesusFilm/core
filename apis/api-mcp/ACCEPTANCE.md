@@ -192,4 +192,20 @@ respective implementations land.
       only after the corresponding slices land. Check ordinary Admin and public
       playback independently, including that disabling never unpublishes.
 
+Issue #10764 adds dynamic consent and private discovery/read/preview. Local
+synthetic SDK and database observations do not clear the following checks.
+
+- [ ] Qualify normal Admin/browser/Firebase consent with zero eligible journeys,
+      future team inclusion, translated copy, exact expiry and private previews.
+- [ ] Qualify PostgreSQL 16, compatible image startup and rolling replacement,
+      multi-replica ACL/setting/transfer/retirement/expiry/disconnect races,
+      final output fencing and rollback. Local observations used PostgreSQL 13.23.
+- [ ] Exercise real Claude/ChatGPT discovery, pagination restart and View only
+      after feature incorporation. Confirm the existing SDK denied-write
+      envelope/output-schema incompatibility before real-client qualification.
+- [ ] Keep dynamic content/history/media writes denied until #10766–#10768
+      implement and negotiate them. Dynamic connection management/renewal belongs
+      to #10765. Check independent surviving rights and restored eligibility on
+      the assembled candidate, plus ordinary Admin/public playback regressions.
+
 Every stage and real-client check in the generated plan remains unexecuted in the initial source phase. This includes #10583 AWS setup/deployment; actual IAM/ingress/digests; live providers; complete-registry deployed full-stack tests; normal-browser private preview and human Publish; actual Claude/ChatGPT sign-in, consent, compatibility, tools-only conversation, history, upload, generation, expiry/renewal and conflict recovery; multi-replica races, operational alert delivery, rotation, limits, retention and digest rollback. Client fixes require feature incorporation, stage redeployment and affected retests. No stage/main/production promotion, production-cohort enablement or release approval is claimed. The supervising chat owns the deferred ledger on #10153 and feature merge; implementation agents never merge or close this gate on local results alone.

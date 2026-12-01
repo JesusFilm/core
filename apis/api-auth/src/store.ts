@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto'
 import { type Adapter, type AdapterPayload, errors } from 'oidc-provider'
 
 import { type Prisma, type PrismaClient } from '@core/prisma/auth/client'
+import { isDynamicPolicy } from '@core/yoga/mcp/accessPolicy'
 
 import { type AuthConfig, environmentBinding } from './config'
 import { beginConnectionChange, reconcileConnectionChanges } from './withdrawal'
@@ -126,6 +127,7 @@ export function adapterFactory(
         const now = await databaseTime(db)
         if (
           !connection ||
+          !isDynamicPolicy(connection) ||
           connection.revokedAt ||
           connection.expiresAt <= now ||
           connection.environment !== config.AUTH_ENVIRONMENT

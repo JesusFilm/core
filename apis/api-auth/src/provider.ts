@@ -5,7 +5,10 @@ import OidcProvider, {
   interactionPolicy
 } from 'oidc-provider'
 
+import { isDynamicPolicy } from '@core/yoga/mcp/accessPolicy'
+
 import type { AuthConfig } from './config'
+import { journeyScopes, supportedScopes } from './consent'
 import type { Identity } from './identity'
 import { createMetadataFetcher } from './metadataFetch'
 import { type Database, adapterFactory, databaseTime } from './store'
@@ -22,6 +25,9 @@ export function validateClient(
   )
     return
   if (
+    metadata.scope
+      ?.split(' ')
+      .some((scope) => !supportedScopes.includes(scope)) ||
     metadata.token_endpoint_auth_method !== 'none' ||
     metadata.application_type === 'native' ||
     metadata.grant_types?.some(
@@ -113,7 +119,7 @@ export function createProvider(
       }
     },
     responseTypes: ['code'],
-    scopes: ['offline_access'],
+    scopes: supportedScopes,
     pkce: { required: () => true },
     interactions: {
       policy,
@@ -145,7 +151,7 @@ export function createProvider(
           if (resource !== config.AUTH_AUDIENCE)
             throw new errors.InvalidTarget('Invalid resource')
           return {
-            scope: 'journeys:read journeys:edit',
+            scope: journeyScopes.join(' '),
             audience: config.AUTH_AUDIENCE,
             accessTokenFormat: 'opaque',
             accessTokenTTL: 300
@@ -190,6 +196,7 @@ export function createProvider(
           : null
       if (
         !connection ||
+        !isDynamicPolicy(connection) ||
         connection.revokedAt ||
         connection.expiresAt <= (await databaseTime(db))
       )
@@ -205,7 +212,8 @@ export function createProvider(
         connection_id: connection.id,
         grant_version: connection.version,
         consent_expires_at: Math.floor(connection.expiresAt.getTime() / 1000),
-        journey_ids: connection.journeyIds,
+        policy: connection.policy,
+        policy_version: connection.policyVersion,
         mode: connection.mode
       }
     },

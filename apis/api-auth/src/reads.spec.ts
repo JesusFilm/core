@@ -1,0 +1,276 @@
+import { generateKeyPairSync } from 'node:crypto'
+
+import type OidcProvider from 'oidc-provider'
+import { mockDeep } from 'vitest-mock-extended'
+
+import { dynamicPolicy } from '@core/yoga/mcp/accessPolicy'
+import {
+  type ReadRequest,
+  verifyReadCredential
+} from '@core/yoga/mcp/readContract'
+
+import type { AuthConfig } from './config'
+import type { Identity } from './identity'
+import { createReadAuthority } from './reads'
+import { type Database, captureGates, databaseTime, lockGates } from './store'
+
+vi.mock('./store', async (original) => ({
+  ...(await original<typeof import('./store')>()),
+  databaseTime: vi.fn(),
+  captureGates: vi.fn(),
+  lockGates: vi.fn(),
+  audit: vi.fn()
+}))
+
+const config = {
+  AUTH_ISSUER: 'https://auth.example',
+  AUTH_ENVIRONMENT: 'local',
+  AUTH_AUDIENCE: 'https://mcp.example/mcp',
+  AUTH_READ_GATEWAY_AUDIENCE: 'https://gateway.example/mcp/reads',
+  AUTH_EXCHANGE_CLIENT_SECRET: 'synthetic-exchange-secret-at-least-32',
+  AUTH_READ_OWNER_SECRET: 'synthetic-owner-secret-at-least-32',
+  AUTH_JWKS: {
+    keys: [
+      generateKeyPairSync('rsa', { modulusLength: 2048 }).privateKey.export({
+        format: 'jwk'
+      })
+    ]
+  }
+} as AuthConfig
+const edit = {
+  journeyId: 'draft',
+  expectedRevision: '1',
+  idempotencyKey: 'synthetic-write-key-10794'
+}
+const requests: ReadRequest[] = [
+  {
+    tool: 'journey_edit',
+    input: {
+      ...edit,
+      commands: [
+        { type: 'typography_set', blockId: 'text', content: 'Denied change' }
+      ]
+    }
+  },
+  {
+    tool: 'journey_edit',
+    input: {
+      ...edit,
+      commands: [
+        {
+          type: 'image_set',
+          block: { id: 'image' },
+          source: { source: 'library', id: 'ready-image' }
+        }
+      ]
+    }
+  },
+  {
+    tool: 'journey_undo',
+    input: { ...edit, entryId: '11111111-1111-4111-8111-111111111111' }
+  },
+  {
+    tool: 'journey_redo',
+    input: { ...edit, entryId: '11111111-1111-4111-8111-111111111111' }
+  },
+  {
+    tool: 'journey_media_start',
+    input: {
+      journeyId: 'draft',
+      idempotencyKey: 'upload',
+      kind: 'image_upload'
+    }
+  },
+  {
+    tool: 'journey_media_start',
+    input: {
+      journeyId: 'draft',
+      idempotencyKey: 'generation',
+      kind: 'image_generation',
+      prompt: 'Synthetic fixture'
+    }
+  }
+]
+
+describe('approved scope at restricted exchange', () => {
+  it.each(requests)(
+    'denies unapproved capability before effects: $tool',
+    async (request) => {
+      const db = mockDeep<Database>()
+      const find = vi.fn().mockResolvedValue({
+        grantId: 'grant',
+        exp: 1796112300,
+        aud: config.AUTH_AUDIENCE,
+        scope: 'journeys:read'
+      })
+      const provider = { AccessToken: { find } } as unknown as OidcProvider
+      const exchange = createReadAuthority(config, db, {} as Identity, provider)
+      await expect(
+        exchange(
+          '/internal/reads/exchange',
+          `Bearer ${config.AUTH_EXCHANGE_CLIENT_SECRET}`,
+          {
+            token: 'synthetic-read-token',
+            executorId: '11111111-1111-4111-8111-111111111111',
+            request
+          }
+        )
+      ).rejects.toThrow('Access denied')
+      expect(find).toHaveBeenCalledWith('synthetic-read-token')
+      expect(db.agentConnection.findUniqueOrThrow).not.toHaveBeenCalled()
+      expect(db.readExecutor.upsert).not.toHaveBeenCalled()
+      expect(db.$transaction).not.toHaveBeenCalled()
+    }
+  )
+
+  it.each(['https://other.example/mcp', config.AUTH_ISSUER])(
+    'rejects a token with the wrong audience: %s',
+    async (aud) => {
+      const db = mockDeep<Database>()
+      const provider = {
+        AccessToken: {
+          find: vi.fn().mockResolvedValue({
+            grantId: 'grant',
+            exp: 1796112300,
+            aud,
+            scope: 'journeys:read journeys:edit'
+          })
+        }
+      } as unknown as OidcProvider
+      const exchange = createReadAuthority(config, db, {} as Identity, provider)
+      await expect(
+        exchange(
+          '/internal/reads/exchange',
+          `Bearer ${config.AUTH_EXCHANGE_CLIENT_SECRET}`,
+          {
+            token: 'synthetic-token',
+            executorId: '11111111-1111-4111-8111-111111111111',
+            request: requests[0]
+          }
+        )
+      ).rejects.toThrow('Access denied')
+      expect(db.$transaction).not.toHaveBeenCalled()
+    }
+  )
+})
+
+describe('versioned dynamic exchange', () => {
+  const now = new Date()
+  function fixture(mode = 'view') {
+    const db = mockDeep<Database>()
+    const connection = {
+      ...dynamicPolicy,
+      id: 'connection',
+      userId: 'alice',
+      clientId: 'client',
+      grantId: 'grant',
+      environment: 'local',
+      mode,
+      journeyIds: [],
+      version: 1,
+      expiresAt: new Date(now.getTime() + 86400000),
+      revokedAt: null,
+      historyGeneration: 0
+    } as unknown as Awaited<
+      ReturnType<Database['agentConnection']['findUniqueOrThrow']>
+    >
+    db.agentConnection.findUniqueOrThrow.mockResolvedValue(connection)
+    db.readExecutor.findUniqueOrThrow.mockResolvedValue({
+      executor: 'mcp',
+      fencedAt: null
+    } as never)
+    db.$transaction.mockImplementation(async (callback) =>
+      (callback as (tx: Database) => Promise<unknown>)(db)
+    )
+    const provider = {
+      AccessToken: {
+        find: vi.fn().mockResolvedValue({
+          grantId: 'grant',
+          accountId: 'alice',
+          clientId: 'client',
+          exp: now.getTime() / 1000 + 300,
+          aud: config.AUTH_AUDIENCE,
+          scope: 'journeys:read journeys:edit'
+        })
+      }
+    } as unknown as OidcProvider
+    const authority = createReadAuthority(
+      config,
+      db,
+      { check: vi.fn() } as unknown as Identity,
+      provider
+    )
+    const exchange = (request: unknown) =>
+      authority(
+        '/internal/reads/exchange',
+        `Bearer ${config.AUTH_EXCHANGE_CLIENT_SECRET}`,
+        {
+          token: 'synthetic-token',
+          executorId: '11111111-1111-4111-8111-111111111111',
+          request
+        }
+      )
+    return { db, connection, exchange, authority }
+  }
+
+  beforeEach(() => {
+    vi.mocked(databaseTime).mockResolvedValue(now)
+    vi.mocked(captureGates).mockResolvedValue([
+      { id: 'operations:admission', generation: 1 }
+    ])
+    vi.mocked(lockGates).mockReset().mockResolvedValue(undefined)
+  })
+
+  it.each(['view', 'edit'])(
+    'issues bounded read authority for %s without copying a grant list',
+    async (mode) => {
+      const { exchange } = fixture(mode)
+      for (const request of [
+        { tool: 'journeys_list', input: { limit: 50 } },
+        {
+          tool: 'journey_read',
+          input: { journeyId: 'newly-enabled', view: 'outline' }
+        }
+      ]) {
+        const result = (await exchange(request)) as { credential: string }
+        const claims = verifyReadCredential(result.credential, {
+          issuer: config.AUTH_ISSUER,
+          audience: config.AUTH_READ_GATEWAY_AUDIENCE!,
+          environment: 'local',
+          publicKey: config.AUTH_JWKS.keys[0]
+        })
+        expect(claims).toMatchObject({
+          ...dynamicPolicy,
+          mode,
+          scope: 'journeys:read'
+        })
+        expect(claims.journeyIds).toEqual(
+          request.tool === 'journeys_list' ? [] : ['newly-enabled']
+        )
+      }
+    }
+  )
+
+  it.each(requests)(
+    'denies new-policy $tool before effects even with editing scope',
+    async (request) => {
+      const { exchange, db } = fixture('edit')
+      await expect(exchange(request)).rejects.toThrow('Access denied')
+      expect(db.readExecutor.upsert).not.toHaveBeenCalled()
+      expect(db.$transaction).not.toHaveBeenCalled()
+    }
+  )
+
+  it.each(['legacy', 'unknown'])(
+    'fails closed on %s policy without upgrading stored authority',
+    async (kind) => {
+      const { exchange, connection, db } = fixture()
+      if (kind === 'legacy') connection.policy = 'fixed-journeys'
+      else connection.policyVersion = 2
+      await expect(
+        exchange({ tool: 'journeys_list', input: {} })
+      ).rejects.toThrow('Access denied')
+      expect(db.agentConnection.update).not.toHaveBeenCalled()
+    }
+  )
+})
