@@ -786,6 +786,9 @@ export function createJourneyPermissionCoordinator(
   ): Promise<T> {
     const actor = await readActor(context.user.id)
     if (actor.user.id !== context.user.id) deny()
+    const acceptingInvitations =
+      intent.field === 'userTeamInviteAcceptAll' ||
+      intent.field === 'userInviteAcceptAll'
     intent = {
       ...intent,
       ...(actor.revocationTime ? { revocationTime: actor.revocationTime } : {})
@@ -793,11 +796,15 @@ export function createJourneyPermissionCoordinator(
     const currentRole = await db.userRole.findUnique({
       where: { userId: actor.user.id }
     })
-    const resources = await discover(db, intent, {
-      ...context,
-      user: Object.assign({}, actor.user, { roles: currentRole?.roles ?? [] }),
-      currentRoles: currentRole?.roles ?? []
-    })
+    const resources = acceptingInvitations
+      ? undefined
+      : await discover(db, intent, {
+          ...context,
+          user: Object.assign({}, actor.user, {
+            roles: currentRole?.roles ?? []
+          }),
+          currentRoles: currentRole?.roles ?? []
+        })
     const intentHash = fingerprint({
       ...intent,
       actorId: actor.user.id,
@@ -852,6 +859,16 @@ export function createJourneyPermissionCoordinator(
         orderBy: { createdAt: 'asc' }
       })
       if (existing) return existing
+      if (acceptingInvitations) {
+        const freshActor = await readActor(actor.user.id)
+        if (
+          freshActor.user.id !== actor.user.id ||
+          freshActor.createdAt !== actor.createdAt ||
+          freshActor.revocationTime !== actor.revocationTime ||
+          freshActor.user.email !== actor.user.email
+        )
+          deny()
+      }
       // Another exact intent may have completed while this request waited for
       // the advisory lock. Recheck its current rights/resources before creating
       // a new executor or closing any gates.
@@ -863,12 +880,21 @@ export function createJourneyPermissionCoordinator(
         user: Object.assign({}, actor.user, { roles: role?.roles ?? [] }),
         currentRoles: role?.roles ?? []
       })
-      if (fingerprint(current) !== fingerprint(resources))
+      // This lookup is the no-op's decision point. Return its empty result
+      // directly: invoking the resolver would let a later invitation write
+      // membership without a captured manifest or closed gates.
+      if (
+        acceptingInvitations &&
+        current.journeyIds.length === 0 &&
+        current.teamIds.length === 0
+      )
+        return null
+      if (resources && fingerprint(current) !== fingerprint(resources))
         throw new Error('Permission resources changed before admission')
       return tx.mcpPermissionExecution.create({
         data: {
           id: randomUUID(),
-          gateIds: resources.gateIds,
+          gateIds: current.gateIds,
           intentHash,
           intent: JSON.parse(JSON.stringify(intent)) as Prisma.InputJsonValue,
           actorId: actor.user.id,
@@ -876,6 +902,7 @@ export function createJourneyPermissionCoordinator(
         }
       })
     })
+    if (!execution) return [] as T
     const id = execution.id
     running.add(id)
     try {
