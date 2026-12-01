@@ -1,6 +1,6 @@
 import {
-  auth,
-  type OAuthClientProvider
+  type OAuthClientProvider,
+  auth
 } from '@modelcontextprotocol/sdk/client/auth.js'
 import type { OAuthClientInformationMixed } from '@modelcontextprotocol/sdk/shared/auth.js'
 import OidcProvider, {

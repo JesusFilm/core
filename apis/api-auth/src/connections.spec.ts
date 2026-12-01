@@ -84,9 +84,8 @@ function fixture() {
       resources: { [config.AUTH_AUDIENCE]: 'journeys:read' }
     }
   } as never)
-  db.$transaction.mockImplementation(
-    async (callback) =>
-      (callback as (tx: Database) => Promise<unknown>)(db)
+  db.$transaction.mockImplementation(async (callback) =>
+    (callback as (tx: Database) => Promise<unknown>)(db)
   )
   const grant = {
     addOIDCScope: vi.fn(),
