@@ -197,11 +197,10 @@ describe('personal dynamic membership GraphQL boundary', () => {
     const require = createRequire(import.meta.url)
     const { createYoga } =
       require('graphql-yoga') as typeof import('graphql-yoga')
-    const { useResponseCache } = require(
-      require.resolve('@envelop/response-cache', {
-        paths: [require.resolve('@graphql-yoga/plugin-response-cache')]
-      })
-    ) as {
+    const cacheRequire = createRequire(
+      require.resolve('@graphql-yoga/plugin-response-cache')
+    )
+    const { useResponseCache } = cacheRequire('@envelop/response-cache') as {
       useResponseCache: (options: {
         session: () => null
         ttlPerSchemaCoordinate: Record<string, number>
