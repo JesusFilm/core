@@ -1,11 +1,16 @@
 import type OidcProvider from 'oidc-provider'
+import { errors } from 'oidc-provider'
+import { z } from 'zod'
 
 import {
+  ConsentFailure,
   agentGrantScope,
+  consentFailure,
   calculateExpiry,
   createAgentGrant,
   requestedAccessMode
 } from './consent'
+import { IdentityIneligible } from './identity'
 
 describe('agent scope approval', () => {
   it('accounts for View only in both consent namespaces', async () => {
@@ -190,4 +195,40 @@ describe('consent duration', () => {
   it('rejects a duration outside the offered choices', () => {
     expect(() => calculateExpiry(new Date(), 'forever')).toThrow()
   })
+})
+
+describe('safe consent recovery outcomes', () => {
+  it.each([
+    [new Error('raw upstream secret'), 503, 'retry'],
+    [new IdentityIneligible('raw identity'), 401, 'sign_in_required'],
+    [
+      new IdentityIneligible('raw identity', 'verification_required'),
+      403,
+      'verification_required'
+    ],
+    [
+      new IdentityIneligible('raw identity', 'identity_refresh_required'),
+      401,
+      'identity_refresh_required'
+    ],
+    [new errors.SessionNotFound('raw session'), 410, 'interaction_invalid'],
+    [new ConsentFailure(403), 403, 'interaction_invalid'],
+    [
+      new ConsentFailure(409, 'interaction_invalid'),
+      409,
+      'interaction_invalid'
+    ],
+    [new z.ZodError([]), 400, 'interaction_invalid']
+  ])(
+    'redacts failures and offers only the appropriate recovery',
+    (error, status, recovery) => {
+      expect(consentFailure(error)).toEqual({
+        status,
+        body: {
+          error: status === 409 ? 'review_again' : 'request_denied',
+          recovery
+        }
+      })
+    }
+  )
 })

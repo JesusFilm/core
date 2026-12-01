@@ -10,7 +10,9 @@ import type { AuthConfig } from './config'
 import { ConnectionFailure, createConnectionManagement } from './connections'
 import {
   type AccessMode,
+  ConsentFailure as HttpFailure,
   calculateExpiry,
+  consentFailure,
   createAgentGrant,
   durations,
   requestedAccessMode
@@ -39,12 +41,6 @@ import {
   transactionScope
 } from './store'
 import { reconcileConnectionChanges } from './withdrawal'
-
-class HttpFailure extends Error {
-  constructor(readonly status: number) {
-    super('Request denied')
-  }
-}
 
 function securityAction(path: string): AuditAction | undefined {
   if (path === '/internal/permissions/retire-account') return 'account_retire'
@@ -365,7 +361,7 @@ export async function createRuntime(
           existing.clientId !== verifiedClient ||
           existing.consumedAt)
       )
-        throw new HttpFailure(409)
+        throw new HttpFailure(409, 'interaction_invalid')
       if (route[2] === 'details') {
         const gates = await captureGates(db, [`account:${evidence.userId}`])
         await identity.check(evidence)
@@ -719,17 +715,13 @@ export async function createRuntime(
         userId: verifiedUser,
         clientId: verifiedClient
       }).catch(() => undefined)
-      ctx.status =
+      const failure = consentFailure(
         error instanceof AuthorizationChanged
-          ? 409
-          : error instanceof HttpFailure
-            ? error.status
-            : error instanceof z.ZodError || error instanceof SyntaxError
-              ? 400
-              : 503
-      ctx.body = {
-        error: ctx.status === 409 ? 'review_again' : 'request_denied'
-      }
+          ? new HttpFailure(409, 'retry')
+          : error
+      )
+      ctx.status = failure.status
+      ctx.body = failure.body
     }
   })
 

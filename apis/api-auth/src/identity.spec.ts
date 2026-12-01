@@ -1,4 +1,10 @@
-import { IdentityIneligible, firebaseIdentity } from './identity'
+import type { AuthConfig } from './config'
+import { consentFailure } from './consent'
+import {
+  IdentityIneligible,
+  firebaseIdentity,
+  gatewayEligibility
+} from './identity'
 
 const controlled = vi.hoisted(() => ({
   getUser: vi.fn(),
@@ -86,8 +92,7 @@ describe('fresh external account eligibility', () => {
 
   it.each([
     { aud: 'another-project' },
-    { firebase: { sign_in_provider: 'anonymous' } },
-    { email_verified: false }
+    { firebase: { sign_in_provider: 'anonymous' } }
   ])(
     'rejects ineligible sign-in evidence before reading the account',
     async (changed) => {
@@ -108,6 +113,102 @@ describe('fresh external account eligibility', () => {
       expect(controlled.getUser).not.toHaveBeenCalled()
     }
   )
+
+  it('offers refresh only for stale verification evidence with a currently eligible account', async () => {
+    const identity = firebaseIdentity({
+      AUTH_FIREBASE_PROJECT_ID: 'controlled'
+    })
+    controlled.verifyIdToken.mockResolvedValue({
+      uid: 'alice',
+      aud: 'controlled',
+      email_verified: false,
+      auth_time: 100,
+      firebase: { sign_in_provider: 'password' }
+    })
+    await expect(identity.authenticate('stale')).rejects.toMatchObject({
+      recovery: 'identity_refresh_required'
+    })
+    controlled.getUser.mockResolvedValue({ ...account, emailVerified: false })
+    await expect(identity.authenticate('unverified')).rejects.toMatchObject({
+      recovery: 'verification_required'
+    })
+    controlled.getUser.mockResolvedValue({ ...account, disabled: true })
+    await expect(identity.authenticate('disabled')).rejects.toMatchObject({
+      recovery: 'sign_in_required'
+    })
+  })
+
+  it.each([
+    'auth/id-token-expired',
+    'auth/id-token-revoked',
+    'auth/invalid-id-token',
+    'auth/user-disabled',
+    'auth/user-not-found'
+  ])(
+    'requires sign-in for %s without making stale evidence eligible',
+    async (code) => {
+      const identity = firebaseIdentity({
+        AUTH_FIREBASE_PROJECT_ID: 'controlled'
+      })
+      controlled.verifyIdToken.mockRejectedValue(
+        Object.assign(new Error('private Firebase message'), { code })
+      )
+      await expect(identity.authenticate('invalid')).rejects.toMatchObject({
+        recovery: 'sign_in_required',
+        message: 'Identity ineligible'
+      })
+      expect(controlled.getUser).not.toHaveBeenCalled()
+    }
+  )
+
+  it.each([
+    { disabled: true },
+    { tokensValidAfterTime: '1970-01-01T00:01:41.000Z' },
+    { email: undefined }
+  ])(
+    'does not refresh stale claims when the current account is ineligible',
+    async (changed) => {
+      const identity = firebaseIdentity({
+        AUTH_FIREBASE_PROJECT_ID: 'controlled'
+      })
+      controlled.verifyIdToken.mockResolvedValue({
+        uid: 'alice',
+        aud: 'controlled',
+        email_verified: false,
+        auth_time: 100,
+        firebase: { sign_in_provider: 'password' }
+      })
+      controlled.getUser.mockResolvedValue({ ...account, ...changed })
+      await expect(
+        identity.authenticate('stale-ineligible')
+      ).rejects.toMatchObject({ recovery: 'sign_in_required' })
+    }
+  )
+
+  it('does not offer refresh when a stale token belongs to a deleted account or the provider is unavailable', async () => {
+    const identity = firebaseIdentity({
+      AUTH_FIREBASE_PROJECT_ID: 'controlled'
+    })
+    controlled.verifyIdToken.mockResolvedValue({
+      uid: 'alice',
+      aud: 'controlled',
+      email_verified: false,
+      auth_time: 100,
+      firebase: { sign_in_provider: 'password' }
+    })
+    controlled.getUser.mockRejectedValue(
+      Object.assign(new Error('raw deleted account'), {
+        code: 'auth/user-not-found'
+      })
+    )
+    await expect(identity.authenticate('deleted')).rejects.toMatchObject({
+      recovery: 'sign_in_required'
+    })
+    controlled.getUser.mockRejectedValue(new Error('controlled outage'))
+    await expect(identity.authenticate('unavailable')).rejects.toThrow(
+      'controlled outage'
+    )
+  })
 
   it('binds authentication to verified non-anonymous sign-in and current revocation state', async () => {
     const identity = firebaseIdentity({
@@ -132,5 +233,29 @@ describe('fresh external account eligibility', () => {
     await expect(identity.authenticate('controlled-token')).rejects.toThrow(
       'Identity ineligible'
     )
+  })
+})
+
+describe('consent eligibility dependencies', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  it.each([
+    'invalid json',
+    JSON.stringify({ data: { adminJourneys: 'invalid' } })
+  ])('keeps malformed upstream responses retryable', async (body) => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response(body))
+    )
+    const eligibility = gatewayEligibility({
+      AUTH_GATEWAY_URL: 'https://gateway.example/graphql'
+    } as AuthConfig)
+    const result = await eligibility('synthetic-token', 'alice').catch(
+      consentFailure
+    )
+    expect(result).toEqual({
+      status: 503,
+      body: { error: 'request_denied', recovery: 'retry' }
+    })
   })
 })
