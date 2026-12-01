@@ -33,11 +33,13 @@ describe('Users authorization configuration', () => {
       readUsersAuthorizationConfig({ USERS_AUTHORIZATION_ENABLED: 'false' })
     ).toBeUndefined()
   })
+
   it.each(['TRUE', '1', ''])('rejects ambiguous enable flag %j', (value) => {
     expect(() =>
       readUsersAuthorizationConfig({ USERS_AUTHORIZATION_ENABLED: value })
     ).toThrow()
   })
+
   it('uses the existing provider configuration and a separate credential for the same database', () => {
     expect(readUsersAuthorizationConfig(enabled)).toMatchObject({
       publicHost: 'localhost:4002',
@@ -45,6 +47,7 @@ describe('Users authorization configuration', () => {
       config: { AUTH_FIREBASE_PROJECT_ID: 'synthetic-users' }
     })
   })
+
   it.each([
     { USERS_AUTHORIZATION_PRIVATE_ORIGIN: undefined },
     { USERS_AUTHORIZATION_PRIVATE_ORIGIN: enabled.AUTH_ISSUER },

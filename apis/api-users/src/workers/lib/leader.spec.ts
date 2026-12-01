@@ -18,6 +18,7 @@ describe('Users host-owned leadership', () => {
     vi.restoreAllMocks()
     vi.clearAllMocks()
   })
+
   it('releases the lock and scheduler once without registering process exit handlers', async () => {
     vi.useFakeTimers()
     controlled.set.mockResolvedValue('OK')
@@ -36,6 +37,7 @@ describe('Users host-owned leadership', () => {
     expect(controlled.quit).toHaveBeenCalledOnce()
     expect(controlled.eval).toHaveBeenCalledOnce()
   })
+
   it('does not start work or a contender when shutdown wins an acquisition race', async () => {
     vi.useFakeTimers()
     let acquired!: (value: string) => void

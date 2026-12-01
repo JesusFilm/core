@@ -2,7 +2,7 @@ import { EventEmitter } from 'node:events'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 
 import { retireMcpAccount } from './schema/userDelete/service/retireMcpAccount'
-import { createUsersHost, type UsersHostDependencies } from './server'
+import { type UsersHostDependencies, createUsersHost } from './server'
 
 function fixture() {
   const authorization = {
@@ -52,6 +52,7 @@ function request(
 
 describe('composed Users host', () => {
   let host: Awaited<ReturnType<typeof createUsersHost>> | undefined
+
   afterEach(async () => {
     await host?.close()
     vi.unstubAllEnvs()

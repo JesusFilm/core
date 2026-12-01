@@ -26,9 +26,11 @@ describe('Users worker lifecycle', () => {
   beforeEach(() => {
     vi.clearAllMocks()
   })
+
   afterEach(() => {
     vi.unstubAllEnvs()
   })
+
   it('retains development email work and closes the worker and producer', async () => {
     vi.stubEnv('NODE_ENV', 'development')
     const stop = await startWorkers()
@@ -41,6 +43,7 @@ describe('Users worker lifecycle', () => {
     expect(controlled.close).toHaveBeenCalledWith(true)
     expect(queue.close).toHaveBeenCalledOnce()
   })
+
   it('uses host-owned leader cleanup without starting a late worker after shutdown', async () => {
     vi.stubEnv('NODE_ENV', 'production')
     let becomeLeader!: () => Promise<void> | void
