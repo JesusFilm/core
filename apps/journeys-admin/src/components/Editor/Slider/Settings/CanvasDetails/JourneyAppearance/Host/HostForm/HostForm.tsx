@@ -96,11 +96,15 @@ export function HostForm({
     }
     // Location is no longer edited separately: it was folded into the name
     // field above, so clear it on save or the footer would show it twice.
+    // Check the stored value, not the trimmed one: the footer renders a
+    // separator for any non-empty location, including whitespace only.
+    const hasStoredLocation = host.location != null && host.location !== ''
     await updateHost({
       id: host.id,
       teamId: host.teamId,
-      input:
-        hostLocation === '' ? { title: value } : { title: value, location: '' }
+      input: hasStoredLocation
+        ? { title: value, location: '' }
+        : { title: value }
     })
   }
 

@@ -441,6 +441,66 @@ describe('HostForm', () => {
     await waitFor(() => expect(mockHostUpdateResult).toHaveBeenCalled())
   })
 
+  it('should clear a whitespace-only location on title change', async () => {
+    const updateHostMock: MockLink.MockedResponse<
+      UpdateHost,
+      UpdateHostVariables
+    > = {
+      request: {
+        query: UPDATE_HOST,
+        variables: {
+          id: 'hostId',
+          teamId: 'team.id',
+          input: { title: 'Someone', location: '' }
+        }
+      },
+      result: {
+        data: {
+          hostUpdate: {
+            id: 'hostId',
+            __typename: 'Host',
+            title: 'Someone',
+            location: '',
+            src1: 'imageSrc1',
+            src2: 'imageSrc2'
+          }
+        }
+      }
+    }
+    const mockHostUpdateResult = vi.fn().mockReturnValue(updateHostMock.result)
+
+    render(
+      <SnackbarProvider>
+        <MockedProvider
+          mocks={[{ ...updateHostMock, result: mockHostUpdateResult }]}
+        >
+          <ThemeProvider>
+            <JourneyProvider
+              value={{
+                journey: {
+                  ...journey,
+                  host: { ...defaultHost, location: '   ' }
+                },
+                renderMode: 'admin'
+              }}
+            >
+              <HostForm
+                handleSelection={vi.fn()}
+                getAllTeamHostsQuery={vi.fn()}
+              />
+            </JourneyProvider>
+          </ThemeProvider>
+        </MockedProvider>
+      </SnackbarProvider>
+    )
+
+    const input = screen.getByRole('textbox', { name: 'Host Name' })
+    expect(input).toHaveValue('Cru International')
+    fireEvent.change(input, { target: { value: 'Someone' } })
+    fireEvent.submit(input)
+    await waitFor(() => expect(mockHostUpdateResult).toHaveBeenCalled())
+  })
+
   it('should not create a host when the name is blank', async () => {
     const mockCreateResult = vi.fn(() => ({
       data: {
