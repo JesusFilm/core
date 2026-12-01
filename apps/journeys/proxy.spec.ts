@@ -48,6 +48,17 @@ describe('journeys proxy', () => {
     )
   })
 
+  it.each(['/', '/?ref=shared'])(
+    'rewrites a custom-domain root %s without an internal trailing-slash redirect',
+    async (path) => {
+      const result = await proxy(buildRequest('custom.example.com', path))
+
+      expect(result?.headers.get('x-middleware-rewrite')).toBe(
+        `http://custom.example.com/custom.example.com${path.slice(1)}`
+      )
+    }
+  )
+
   describe('Vercel preview deployment', () => {
     it('treats deployment-suffix hosts as the root domain', async () => {
       process.env.NEXT_PUBLIC_ROOT_DOMAIN = 'your.nextstep.is'
@@ -142,7 +153,7 @@ describe('journeys proxy', () => {
 
       // Absence of the secret IS the gate — falls through to /[hostname][path]
       expect(result?.headers.get('x-middleware-rewrite')).toBe(
-        'http://tailscale-dev-siyang.taila2a609.ts.net/tailscale-dev-siyang.taila2a609.ts.net/'
+        'http://tailscale-dev-siyang.taila2a609.ts.net/tailscale-dev-siyang.taila2a609.ts.net'
       )
     })
 
@@ -154,7 +165,7 @@ describe('journeys proxy', () => {
       )
 
       expect(result?.headers.get('x-middleware-rewrite')).toBe(
-        'http://tailscale-dev-siyang.taila2a609.ts.net/tailscale-dev-siyang.taila2a609.ts.net/'
+        'http://tailscale-dev-siyang.taila2a609.ts.net/tailscale-dev-siyang.taila2a609.ts.net'
       )
     })
 
@@ -166,7 +177,7 @@ describe('journeys proxy', () => {
       )
 
       expect(result?.headers.get('x-middleware-rewrite')).toBe(
-        'http://tailscale-dev-siyang.taila2a609.ts.net/tailscale-dev-siyang.taila2a609.ts.net/'
+        'http://tailscale-dev-siyang.taila2a609.ts.net/tailscale-dev-siyang.taila2a609.ts.net'
       )
     })
   })

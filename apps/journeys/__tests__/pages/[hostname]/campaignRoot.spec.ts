@@ -192,21 +192,38 @@ describe('custom domain', () => {
       mockRead.mockImplementation(nothingPublished)
     })
 
-    it('serves the only journey of the collection', async () => {
-      mockQuery
-        .mockResolvedValueOnce({ data: { journeys: [journeyRow('only')] } })
-        .mockResolvedValueOnce({ data: { journey: journeyRow('only') } })
+    it.each([undefined, 'es', 'fr', 'zh-Hans-CN'])(
+      'redirects the single-journey root to its canonical cache with language %s',
+      async (lang) => {
+        mockQuery.mockResolvedValueOnce({
+          data: { journeys: [journeyRow('only')] }
+        })
 
-      const result = await getHostRootStaticProps(context())
+        const result = await (lang == null
+          ? getHostRootStaticProps(context())
+          : getLangHostRootStaticProps(context({ lang })))
 
-      expect(mockQuery.mock.calls[0][0].variables).toEqual({
-        options: { hostname: HOSTNAME, journeyCollection: true }
+        expect(mockQuery.mock.calls[0][0].variables).toEqual({
+          options: { hostname: HOSTNAME, journeyCollection: true }
+        })
+        expect(result).toEqual({
+          redirect: { destination: '/only', permanent: false },
+          revalidate: 60
+        })
+        expect(mockQuery).toHaveBeenCalledTimes(1)
+      }
+    )
+
+    it('encodes the single journey slug as one local path segment', async () => {
+      mockQuery.mockResolvedValueOnce({
+        data: { journeys: [journeyRow('path/with?query#fragment')] }
       })
-      expect(result).toEqual({
-        props: expect.objectContaining({
-          journey: journeyRow('only'),
-          journeys: []
-        }),
+
+      expect(await getHostRootStaticProps(context())).toEqual({
+        redirect: {
+          destination: '/path%2Fwith%3Fquery%23fragment',
+          permanent: false
+        },
         revalidate: 60
       })
     })
