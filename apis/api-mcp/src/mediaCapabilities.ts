@@ -10,6 +10,69 @@ export function readMediaAvailability(data: unknown): MediaAvailability {
   return parsed.success ? parsed.data : unavailableMedia('unavailable')
 }
 
+const mediaEditDescription =
+  'Media commands: ' +
+  mediaCommandNames.join(', ') +
+  '. image_set preserves omitted metadata and focal fields. image_source_clear retains an ordinary Image. video_source_clear retains an ordinary Video and its playback preferences and layout while clearing the source and owned poster. media_slot_set and media_slot_clear own cover/poster/poll/logo/social references and their children, retaining shared provider assets. video_source_set accepts catalog video plus language, canonical YouTube IDs or ready authorized Mux IDs and optional nested settings for atomic source and playback configuration. video_settings_set enforces fit, timing, captions and background restrictions. ' +
+  'card_starter_apply fills an empty existing Card or a Card created by step_add in the same batch. Supply a unique key prefix and one of video, intro, poll, form, quote or cta with an authorized ready source. Use the recipe’s named text fields to replace sample text. Button and poll routes start empty. The entire starter is one saved edit. '
+
+function mediaToolDescription(name: string, media: MediaAvailability): string {
+  const allocationGuidance = [
+    media.imageUploads ? 'Upload images with journey_media_start.' : '',
+    media.videoUploads ? 'Upload videos with journey_media_start.' : '',
+    media.imageGeneration
+      ? 'Generate only when explicitly requested with journey_media_start.'
+      : ''
+  ]
+    .filter(Boolean)
+    .join(' ')
+  switch (name) {
+    case 'journey_read':
+      return [
+        media.sources
+          ? 'Discover permitted ready sources with journey_media_search and attach through typed journey_edit media commands.'
+          : '',
+        allocationGuidance
+      ]
+        .filter(Boolean)
+        .join(' ')
+    case 'journey_media_search':
+      return `Sources include image library/history, catalog videos, languages and existing Mux media${media.unsplash ? ', and Unsplash' : ''}. ${allocationGuidance}`.trim()
+    case 'journey_edit':
+      return [
+        media.sources ? mediaEditDescription : '',
+        allocationGuidance,
+        `Media participant: ${media.state}. Only advertised media alternatives are configured. Provider operation and current access are checked on use.`
+      ]
+        .filter(Boolean)
+        .join(' ')
+    case 'journey_media_start':
+      return [
+        'Start ' +
+          [
+            media.imageUploads ? 'an image upload up to 10,000,000 bytes' : '',
+            media.videoUploads
+              ? 'an MP4/MOV video upload up to 1,000,000,000 bytes'
+              : '',
+            media.imageGeneration ? 'explicitly requested image_generation' : ''
+          ]
+            .filter(Boolean)
+            .join(', ') +
+          ' under the ordinary editing grant, without an extra permission prompt.',
+        media.imageGeneration
+          ? 'Generate ONLY when the user requests generation or accepts a generation suggestion. Ordinary text/layout editing, selecting existing media, and an unaccepted suggestion MUST NOT call image_generation. A model intent flag is not human consent. Generation takes a prompt, allows ten new dispatches per user per rolling 24 hours and one active generation across connections.'
+          : '',
+        media.imageUploads || media.videoUploads
+          ? 'Uploads share a per-user slot limit and bind one immutable file and an absolute one-hour transfer deadline.'
+          : ''
+      ]
+        .filter(Boolean)
+        .join(' ')
+    default:
+      return ''
+  }
+}
+
 export function projectMediaTools<
   T extends {
     name: string
@@ -76,10 +139,8 @@ export function projectMediaTools<
     .map((tool) => ({
       ...tool,
       inputSchema: visit(tool.inputSchema) as T['inputSchema'],
-      description:
-        tool.description +
-        (tool.name === 'journey_edit'
-          ? ` Media participant: ${media.state}. Only advertised media alternatives are configured. Provider operation and current access are checked on use.`
-          : '')
+      description: [tool.description, mediaToolDescription(tool.name, media)]
+        .filter(Boolean)
+        .join(' ')
     }))
 }
