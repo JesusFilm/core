@@ -1,4 +1,10 @@
-import { IdentityIneligible, firebaseIdentity } from './identity'
+import type { AuthConfig } from './config'
+import { consentFailure } from './consent'
+import {
+  IdentityIneligible,
+  firebaseIdentity,
+  gatewayEligibility
+} from './identity'
 
 const controlled = vi.hoisted(() => ({
   getUser: vi.fn(),
@@ -227,5 +233,29 @@ describe('fresh external account eligibility', () => {
     await expect(identity.authenticate('controlled-token')).rejects.toThrow(
       'Identity ineligible'
     )
+  })
+})
+
+describe('consent eligibility dependencies', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  it.each([
+    'invalid json',
+    JSON.stringify({ data: { adminJourneys: 'invalid' } })
+  ])('keeps malformed upstream responses retryable', async (body) => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response(body))
+    )
+    const eligibility = gatewayEligibility({
+      AUTH_GATEWAY_URL: 'https://gateway.example/graphql'
+    } as AuthConfig)
+    const result = await eligibility('synthetic-token', 'alice').catch(
+      consentFailure
+    )
+    expect(result).toEqual({
+      status: 503,
+      body: { error: 'request_denied', recovery: 'retry' }
+    })
   })
 })

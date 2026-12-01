@@ -1,17 +1,26 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { signOut } from 'firebase/auth'
+import type { Mock } from 'vitest'
 
 import { AgentConsent } from './AgentConsent'
 
 const authStateReady = vi.hoisted(() =>
   vi.fn(async (): Promise<void> => undefined)
 )
-const identity = vi.hoisted(() => ({
-  userId: 'alice' as string | undefined,
-  firebaseId: 'alice' as string | undefined,
-  getIdToken: vi.fn(async (_force?: boolean) => 'firebase-evidence'),
-  listener: undefined as undefined | ((user: { uid: string } | null) => void)
-}))
+interface IdentityFixture {
+  userId?: string
+  firebaseId?: string
+  getIdToken: Mock<(force?: boolean) => Promise<string>>
+  listener?: (user: { uid: string } | null) => void
+}
+const identity = vi.hoisted(
+  (): IdentityFixture => ({
+    userId: 'alice',
+    firebaseId: 'alice',
+    getIdToken: vi.fn(async (_force?: boolean) => 'firebase-evidence'),
+    listener: undefined
+  })
+)
 
 vi.mock('firebase/auth', () => ({
   onAuthStateChanged: (_auth: unknown, listener: typeof identity.listener) => {
@@ -323,6 +332,41 @@ describe('AgentConsent', () => {
         await screen.findByText(/result could not be confirmed/)
       ).toBeVisible()
       expect(screen.queryByRole('button')).not.toBeInTheDocument()
+      expect(request).toHaveBeenCalledTimes(3)
+    }
+  )
+
+  it.each([
+    'sign_in_required',
+    'verification_required',
+    'identity_refresh_required'
+  ])(
+    'offers sign-in after a known decision identity rejection %s without replay',
+    async (recovery) => {
+      const request = vi
+        .fn()
+        .mockResolvedValueOnce(jsonResponse(consentDetails))
+        .mockResolvedValueOnce(jsonResponse(consentReview))
+        .mockResolvedValueOnce(jsonResponse({ recovery }, 401))
+      vi.stubGlobal('fetch', request)
+      render(
+        <AgentConsent
+          issuer="https://auth.example"
+          interaction="decision-identity"
+        />
+      )
+      fireEvent.click(await screen.findByRole('checkbox', { name: 'Draft A' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Review connection' }))
+      fireEvent.click(
+        await screen.findByRole('button', { name: 'Approve connection' })
+      )
+      expect(
+        await screen.findByRole('button', { name: 'Sign in again' })
+      ).toBeEnabled()
+      expect(
+        screen.queryByRole('button', { name: 'Approve connection' })
+      ).not.toBeInTheDocument()
+      expect(identity.getIdToken).not.toHaveBeenCalledWith(true)
       expect(request).toHaveBeenCalledTimes(3)
     }
   )

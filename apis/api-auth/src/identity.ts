@@ -189,9 +189,14 @@ export function gatewayEligibility(config: AuthConfig): ReadEligibility {
     } finally {
       await reader.cancel().catch(() => undefined)
     }
-    const result = responseSchema.parse(
-      JSON.parse(Buffer.concat(chunks).toString('utf8'))
-    )
+    let result: z.infer<typeof responseSchema>
+    try {
+      result = responseSchema.parse(
+        JSON.parse(Buffer.concat(chunks).toString('utf8'))
+      )
+    } catch {
+      throw new Error('Eligibility unavailable')
+    }
     if (
       result.errors?.length ||
       !result.data?.getJourneyProfile?.acceptedTermsAt ||

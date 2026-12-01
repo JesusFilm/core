@@ -14,7 +14,6 @@ import Typography from '@mui/material/Typography'
 import { onAuthStateChanged, signOut } from 'firebase/auth'
 import { useTranslation } from 'next-i18next/pages'
 import { ReactElement, useEffect, useRef, useState } from 'react'
-
 import { z } from 'zod'
 
 import { useAuth } from '../../libs/auth'
@@ -326,11 +325,20 @@ function ConsentSession({
       )
         throw new RequestFailure('interaction_invalid')
       window.location.assign(redirect.href)
-    } catch {
+    } catch (error) {
       if (isCurrent(request)) {
         setDetails(undefined)
         setReview(undefined)
-        setError('decision_unknown')
+        const recovery =
+          error instanceof RequestFailure ? error.recovery : undefined
+        setError(
+          recovery === 'verification_required'
+            ? recovery
+            : recovery === 'sign_in_required' ||
+                recovery === 'identity_refresh_required'
+              ? 'sign_in_required'
+              : 'decision_unknown'
+        )
         finish(request)
       }
     }
