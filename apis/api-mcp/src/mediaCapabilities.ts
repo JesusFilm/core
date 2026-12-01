@@ -1,9 +1,9 @@
-import { mediaCommandNames } from '@core/yoga/mcp/mediaContract'
 import {
   type MediaAvailability,
   mediaAvailability,
   unavailableMedia
 } from '@core/yoga/mcp/mediaAvailability'
+import { mediaCommandNames } from '@core/yoga/mcp/mediaContract'
 
 export function readMediaAvailability(data: unknown): MediaAvailability {
   const parsed = mediaAvailability.safeParse(data)

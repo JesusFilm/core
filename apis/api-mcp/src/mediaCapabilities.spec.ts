@@ -1,11 +1,12 @@
+import { z } from 'zod'
+
 import {
   configuredMedia,
   unavailableMedia
 } from '@core/yoga/mcp/mediaAvailability'
+import { mediaStartInput } from '@core/yoga/mcp/mediaJobContract'
 
 import { projectMediaTools, readMediaAvailability } from './mediaCapabilities'
-import { z } from 'zod'
-import { mediaStartInput } from '@core/yoga/mcp/mediaJobContract'
 
 const command = (type: string) => ({ properties: { type: { const: type } } })
 const tools = [
@@ -45,6 +46,7 @@ describe('media discovery', () => {
     expect(wireSchema).not.toContain('video_upload')
     expect(wireSchema).not.toContain('image_generation')
   })
+
   it('keeps content tools and commands when the participant is disabled or unreachable', () => {
     for (const state of ['disabled', 'unavailable'] as const) {
       const projected = projectMediaTools(tools, unavailableMedia(state))
@@ -57,6 +59,7 @@ describe('media discovery', () => {
       })
     }
   })
+
   it('advertises source selection independently of allocation and treats old owners conservatively', () => {
     expect(
       projectMediaTools(
