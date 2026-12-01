@@ -49,6 +49,7 @@ function fixture(hooks: JourneyEditHooks = {}) {
   const db = mockDeep<PrismaClient>()
   const journey = {
     id: 'journey',
+    menuStepBlockId: null,
     teamId: 'team',
     status: 'draft',
     aiEditingEnabled: true,
@@ -91,7 +92,9 @@ function fixture(hooks: JourneyEditHooks = {}) {
   db.journeyRevision.findUnique.mockImplementation(() => resolved({ revision }))
   db.$queryRaw.mockImplementation((strings) =>
     resolved(
-      String(strings).includes('clock_timestamp')
+      ('sql' in strings ? strings.sql : strings.join('')).includes(
+        'clock_timestamp'
+      )
         ? [{ time: new Date() }]
         : [journey]
     )
@@ -126,6 +129,21 @@ function fixture(hooks: JourneyEditHooks = {}) {
     revision++
     return resolved(row)
   })
+  db.block.create.mockImplementation((args) => {
+    const row = {
+      ...emptyBlock(
+        'journey',
+        String(args.data.typename),
+        String(args.data.id)
+      ),
+      ...args.data,
+      action: null
+    } as unknown as Block
+    blocks.push(row)
+    revision++
+    return resolved(row)
+  })
+  db.action.findMany.mockResolvedValue([])
   db.mcpEditOperation.findFirst.mockImplementation((args) =>
     resolved(
       operations.find(
@@ -262,7 +280,53 @@ function fixture(hooks: JourneyEditHooks = {}) {
 
 describe('dynamic draft edit owner', () => {
   beforeEach(() => vi.clearAllMocks())
+
   afterEach(() => vi.unstubAllGlobals())
+
+  it('inserts non-media content beside an unchanged image and restores its sibling order', async () => {
+    const { invoke, edit, state } = fixture()
+    state().blocks.push({
+      ...emptyBlock('journey', 'ImageBlock', 'image'),
+      parentBlockId: 'card',
+      parentOrder: 2,
+      src: 'https://example.com/legacy.jpg',
+      action: null
+    } as unknown as Block)
+    const response = await invoke(
+      edit([
+        {
+          type: 'block_add',
+          key: 'heading',
+          card: { id: 'card' },
+          content: { kind: 'typography', content: 'New heading' },
+          placement: { position: 'before', anchor: { id: 'text' } }
+        }
+      ])
+    )
+    expect(response.status).toBe(200)
+    const { data } = await response.json()
+    expect(state().blocks.find((row) => row.id === 'image')).toMatchObject({
+      parentOrder: 3,
+      src: 'https://example.com/legacy.jpg'
+    })
+    expect(
+      (
+        await invoke({
+          tool: 'journey_undo',
+          input: {
+            journeyId: 'journey',
+            entryId: data.historyId,
+            expectedRevision: state().revision.toString(),
+            idempotencyKey: randomUUID()
+          }
+        })
+      ).status
+    ).toBe(200)
+    expect(state().blocks.find((row) => row.id === 'image')).toMatchObject({
+      parentOrder: 2,
+      src: 'https://example.com/legacy.jpg'
+    })
+  })
 
   it('retains five batches and clears redo on a new edit while keeping saved operations and audit', async () => {
     const { db, invoke, edit, state } = fixture()
@@ -519,7 +583,7 @@ describe('dynamic draft edit owner', () => {
   })
 
   it('rechecks eligibility and revision after acceptance and owning lock waits', async () => {
-    let change: () => Promise<void> = async () => {}
+    let change: () => Promise<void> = async () => undefined
     const { db, journey, invoke, edit, state } = fixture({
       checkpoint: async (point) => {
         if (point === 'after_accept') await change()

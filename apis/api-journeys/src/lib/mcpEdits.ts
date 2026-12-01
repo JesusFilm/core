@@ -132,7 +132,9 @@ async function assertNonMediaStructure(
       (await tx.block.findUnique({ where: { id: write.id } }))?.typename
     if (
       typeof typename === 'string' &&
-      ['ImageBlock', 'VideoBlock', 'VideoTriggerBlock'].includes(typename)
+      ['ImageBlock', 'VideoBlock', 'VideoTriggerBlock'].includes(typename) &&
+      (write.create ||
+        Object.keys(write.patch).some((field) => field !== 'parentOrder'))
     )
       throw new Error('ACCESS_DENIED_OR_NOT_FOUND')
   }
@@ -603,17 +605,6 @@ export function createJourneyEditHandler(
                 return reject('HISTORY_UNAVAILABLE')
               if (restoredEntry.id !== operation.input.entryId)
                 return reject('HISTORY_CONFLICT')
-              if (
-                Array.isArray(restoredEntry.changes) &&
-                restoredEntry.changes.some(
-                  (change) =>
-                    change &&
-                    typeof change === 'object' &&
-                    'media' in change &&
-                    change.media === true
-                )
-              )
-                throw new Error('ACCESS_DENIED_OR_NOT_FOUND')
 
               try {
                 if (hasStructureHistory(restoredEntry.changes)) {
