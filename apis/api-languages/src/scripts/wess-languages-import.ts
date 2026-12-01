@@ -1,5 +1,7 @@
 import { prisma } from '@core/prisma/languages/client'
 
+import { demoteNonEnglishPrimaryNames } from '../lib/primaryLanguageName'
+
 import { withWessImportLock } from './wess-import-lock'
 import {
   createWessImportLogger,
@@ -207,6 +209,8 @@ async function upsertLanguage(row: WessLanguageRow): Promise<void> {
     value: row.name,
     primary: true
   })
+  // Guard: the English name is the only primary; never leave a second one.
+  await demoteNonEnglishPrimaryNames(row.id)
 }
 
 /**
