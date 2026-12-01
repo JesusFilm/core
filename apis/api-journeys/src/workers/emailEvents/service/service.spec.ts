@@ -108,6 +108,8 @@ const team = {
 }
 
 const journey: JourneyWithTeamAndUserJourney = {
+  aiEditingEnabled: false,
+  aiEditingGeneration: 0n,
   id: 'journeyId',
   slug: 'journey-slug',
   title: 'published',
