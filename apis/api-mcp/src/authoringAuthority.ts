@@ -2,6 +2,7 @@ import {
   authoringPlan,
   issueAuthoringDecision
 } from '@core/yoga/mcp/authoringContract'
+import { isDynamicPolicy } from '@core/yoga/mcp/accessPolicy'
 import {
   type ReadTrust,
   boundedJson,
@@ -46,6 +47,7 @@ export function createAuthoringAuthority(
           )
         ) ||
         plan.environment !== config.environment ||
+        !isDynamicPolicy(claims) ||
         claims.mode !== 'edit' ||
         claims.scope !== 'journeys:edit' ||
         !claims.journeyIds.includes(plan.journeyId)

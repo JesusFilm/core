@@ -4,6 +4,7 @@ import { GraphQLError } from 'graphql'
 import { z } from 'zod'
 
 import { Prisma, type PrismaClient } from '@core/prisma/journeys/client'
+import { assertDynamicRequest } from '@core/yoga/mcp/accessPolicy'
 import {
   type AuthoringDecision,
   type AuthoringFeature,
@@ -72,7 +73,6 @@ import {
   planHistory
 } from './mcpHistory'
 import { validateMediaPlan } from './mcpMedia'
-import { hasMediaCommands, resolveEditMedia } from './mcpMediaClient'
 import type { JourneyReadsConfig } from './mcpReads'
 import { executeStructure, planStructure } from './mcpStructure'
 import { planStructureHistory } from './mcpStructureHistory'
@@ -116,6 +116,28 @@ function editError(error: unknown): string {
   return safeReadError(error)
 }
 
+async function assertNonMediaStructure(
+  tx: Prisma.TransactionClient,
+  plan: StructurePlan
+): Promise<void> {
+  if (
+    ['logoImageBlockId', 'primaryImageBlockId'].some((field) =>
+      Object.prototype.hasOwnProperty.call(plan.journeyPatch, field)
+    )
+  )
+    throw new Error('ACCESS_DENIED_OR_NOT_FOUND')
+  for (const write of plan.blockWrites) {
+    const typename =
+      write.create?.typename ??
+      (await tx.block.findUnique({ where: { id: write.id } }))?.typename
+    if (
+      typeof typename === 'string' &&
+      ['ImageBlock', 'VideoBlock', 'VideoTriggerBlock'].includes(typename)
+    )
+      throw new Error('ACCESS_DENIED_OR_NOT_FOUND')
+  }
+}
+
 /** Execution/recovery lock order: execution, namespace, journey, owned blocks.
  * Coordinator preparation captures gates before authoritative ACL reads. Final
  * acceptance precedes the content transaction. Its local fences and current ACLs
@@ -152,6 +174,7 @@ export function createJourneyEditHandler(
       )
       const body = readTransportRequest.parse(raw)
       assertRequestInputSize(body.request)
+      assertDynamicRequest(claims, body.request)
       if (
         ![
           'journey_edit',
@@ -172,20 +195,6 @@ export function createJourneyEditHandler(
       )
         throw new Error('ACCESS_DENIED_OR_NOT_FOUND')
       const operation = body.request
-      if (hasMediaCommands(operation) && !config.media)
-        throw new Error('ACCESS_DENIED_OR_NOT_FOUND')
-      const usesMedia = Boolean(
-        config.media &&
-          (hasMediaCommands(operation) ||
-            (operation.tool === 'journey_edit' &&
-              operation.input.commands.some(
-                (command) =>
-                  command.type === 'step_duplicate' ||
-                  command.type === 'block_duplicate'
-              )) ||
-            operation.tool === 'journey_undo' ||
-            operation.tool === 'journey_redo')
-      )
       const payloadHash = canonicalFingerprint(
         operation.tool === 'journey_edit'
           ? operation.input
@@ -201,8 +210,12 @@ export function createJourneyEditHandler(
         throw new Error('VALIDATION_FAILED')
       if (
         !claims.journeyIds.includes(operation.input.journeyId) ||
-        (isContentWrite(operation.tool) &&
-          (claims.mode !== 'edit' || claims.scope !== 'journeys:edit'))
+        claims.mode !== 'edit' ||
+        claims.scope !== 'journeys:edit' ||
+        !config.editsEnabled ||
+        (body.stage === 'read' &&
+          isContentWrite(operation.tool) &&
+          body.authoringContractVersion !== '1')
       )
         throw new Error('ACCESS_DENIED_OR_NOT_FOUND')
       if (body.stage === 'authoring')
@@ -219,7 +232,7 @@ export function createJourneyEditHandler(
           executorId: body.stage === 'read' ? executorId : claims.executorId,
           stage: body.stage,
           resources: [{ journeyId: resource.id, teamId: resource.teamId }],
-          media: usesMedia,
+          media: false,
           outputHash: body.stage === 'output' ? body.outputHash : undefined
         })
       )
@@ -297,38 +310,16 @@ export function createJourneyEditHandler(
           journey.teamId !== resource.teamId ||
           journey.template === true ||
           journey.templateSite === true ||
-          !['draft', 'published'].includes(journey.status) ||
-          !journeyAcl(Action.Read, journey, {
+          journey.aiEditingEnabled !== true ||
+          journey.status !== 'draft' ||
+          !journeyAcl(Action.Update, journey, {
             id: claims.subject
           } as Parameters<typeof journeyAcl>[2])
         )
           throw new Error('ACCESS_DENIED_OR_NOT_FOUND')
         return journey
       }
-      const authorized = await authorizedJourney(db)
-      const retained =
-        usesMedia && 'idempotencyKey' in operation.input
-          ? await db.mcpEditOperation.findFirst({
-              where: {
-                namespaceId: claims.connectionId,
-                journeyId: authorized.id,
-                idempotencyKey: operation.input.idempotencyKey
-              }
-            })
-          : null
-      const mediaProjection =
-        usesMedia && body.stage === 'read' && !retained
-          ? await resolveEditMedia(
-              config.media!,
-              credential,
-              permitId,
-              operation,
-              db,
-              claims.connectionId,
-              claims.consentHistoryGeneration,
-              { website: authorized.website, languageId: authorized.languageId }
-            )
-          : undefined
+      await authorizedJourney(db)
       let needsChatGate = false
       let plannedAuthorization: AuthoringPlan | undefined
       const execute = (
@@ -471,6 +462,7 @@ export function createJourneyEditHandler(
                       },
                       check
                     )
+                    await assertNonMediaStructure(tx, plan)
                     for (const feature of plannedAuthoringRequirements(plan))
                       requirements.add(feature)
                   } else {
@@ -612,7 +604,6 @@ export function createJourneyEditHandler(
               if (restoredEntry.id !== operation.input.entryId)
                 return reject('HISTORY_CONFLICT')
               if (
-                !config.media &&
                 Array.isArray(restoredEntry.changes) &&
                 restoredEntry.changes.some(
                   (change) =>
@@ -680,7 +671,7 @@ export function createJourneyEditHandler(
                     tx,
                     journey,
                     commands,
-                    mediaProjection,
+                    undefined,
                     canEditChat,
                     { userId: claims.subject, routes: hooks.destinationRoutes },
                     { actorId: claims.subject, check: canUseFeature }
@@ -697,27 +688,14 @@ export function createJourneyEditHandler(
               }
             }
             if (structuralPlan) {
-              if (
-                usesMedia ||
-                operation.tool === 'journey_undo' ||
-                operation.tool === 'journey_redo'
+              await assertNonMediaStructure(tx, structuralPlan)
+              // No media dispatch or restoration is enabled by draft authority.
+              await validateMediaPlan(
+                tx,
+                structuralPlan,
+                undefined,
+                journey.website === true
               )
-                await validateMediaPlan(
-                  tx,
-                  structuralPlan,
-                  mediaProjection
-                    ? {
-                        ...mediaProjection,
-                        website: Object.prototype.hasOwnProperty.call(
-                          structuralPlan.journeyPatch,
-                          'website'
-                        )
-                          ? structuralPlan.journeyPatch.website === true
-                          : journey.website === true
-                      }
-                    : undefined,
-                  journey.website === true
-                )
               // Make room for the fixed receipt envelope before accepting a
               // plan that may report many incoming links and copied IDs.
               try {

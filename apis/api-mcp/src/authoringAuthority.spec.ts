@@ -23,7 +23,7 @@ describe('private MCP authoring decisions', () => {
     internalSecret: 'controlled-authoring-secret-at-least-32'
   }
   const claims = (): ReadCredential => ({
-    policy: 'fixed-journeys',
+    policy: 'eligible-journeys',
     policyVersion: 1,
     executorId: randomUUID(),
     subject: 'alice',
