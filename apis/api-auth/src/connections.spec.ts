@@ -5,15 +5,15 @@ import { mockDeep } from 'vitest-mock-extended'
 
 import type { Prisma } from '@core/prisma/auth/client'
 
-type AgentConnection = Prisma.AgentConnectionGetPayload<Record<string, never>>
-type AgentRenewalReview = Prisma.AgentRenewalReviewGetPayload<
-  Record<string, never>
->
-
 import type { AuthConfig } from './config'
 import { createConnectionManagement } from './connections'
 import type { Identity } from './identity'
 import { type Database, databaseTime, digest } from './store'
+
+type AgentConnection = Prisma.AgentConnectionGetPayload<Record<string, never>>
+type AgentRenewalReview = Prisma.AgentRenewalReviewGetPayload<
+  Record<string, never>
+>
 
 vi.mock('./store', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./store')>()),
@@ -86,7 +86,7 @@ function fixture() {
   } as never)
   db.$transaction.mockImplementation(
     async (callback) =>
-      (callback as (tx: Database) => Promise<unknown>)(db) as never
+      (callback as (tx: Database) => Promise<unknown>)(db)
   )
   const grant = {
     addOIDCScope: vi.fn(),

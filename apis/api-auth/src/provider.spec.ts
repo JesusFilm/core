@@ -61,6 +61,7 @@ describe('issuer scope and client policy', () => {
   ])('accepts supported registration scope %s', (scope) => {
     expect(() => validateClient({ ...metadata, scope }, config)).not.toThrow()
   })
+
   it.each(['arbitrary', 'journeys:write', 'journeys:read arbitrary'])(
     'rejects unsupported registration scope %s',
     (scope) => {
@@ -69,6 +70,7 @@ describe('issuer scope and client policy', () => {
       )
     }
   )
+
   it('advertises registration scopes that cover the protected resource', () => {
     const configuration = settings()
     expect(configuration.scopes).toEqual([
@@ -89,6 +91,7 @@ describe('issuer scope and client policy', () => {
       resource({} as never, 'http://127.0.0.1:4012/other', {} as never)
     ).toThrow('invalid_target')
   })
+
   it('keeps an exact registered callback and explicit audience', () => {
     const redirect = (settings().extraParams as Record<string, unknown>)
       .redirect_uri as (ctx: unknown, value: string, client: unknown) => void
@@ -116,11 +119,13 @@ describe('issuer scope and client policy', () => {
         )
       ).toThrow('invalid_target')
   })
+
   it('retains PKCE and rotating refresh tokens', () => {
     const configuration = settings()
     expect(configuration.rotateRefreshToken).toBe(true)
     expect(configuration.pkce!.required!({} as never, {} as never)).toBe(true)
   })
+
   it('refuses HTTP callbacks outside local development', () => {
     expect(() =>
       validateClient(metadata, { ...config, AUTH_ENVIRONMENT: 'stage' })
@@ -175,7 +180,7 @@ describe('standard SDK registration request', () => {
             string,
             unknown
           >
-          validateClient(registration as AllClientMetadata, config)
+          validateClient(registration, config)
           return Response.json(
             { ...registration, client_id: 'sdk-client' },
             { status: 201 }

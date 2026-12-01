@@ -85,14 +85,12 @@ describe('approved scope at restricted exchange', () => {
     'denies unapproved capability before effects: $tool',
     async (request) => {
       const db = mockDeep<Database>()
-      const find = vi
-        .fn()
-        .mockResolvedValue({
-          grantId: 'grant',
-          exp: 1796112300,
-          aud: config.AUTH_AUDIENCE,
-          scope: 'journeys:read'
-        })
+      const find = vi.fn().mockResolvedValue({
+        grantId: 'grant',
+        exp: 1796112300,
+        aud: config.AUTH_AUDIENCE,
+        scope: 'journeys:read'
+      })
       const provider = { AccessToken: { find } } as unknown as OidcProvider
       const exchange = createReadAuthority(config, db, {} as Identity, provider)
       await expect(
@@ -119,14 +117,12 @@ describe('approved scope at restricted exchange', () => {
       const db = mockDeep<Database>()
       const provider = {
         AccessToken: {
-          find: vi
-            .fn()
-            .mockResolvedValue({
-              grantId: 'grant',
-              exp: 1796112300,
-              aud,
-              scope: 'journeys:read journeys:edit'
-            })
+          find: vi.fn().mockResolvedValue({
+            grantId: 'grant',
+            exp: 1796112300,
+            aud,
+            scope: 'journeys:read journeys:edit'
+          })
         }
       } as unknown as OidcProvider
       const exchange = createReadAuthority(config, db, {} as Identity, provider)
