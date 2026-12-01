@@ -49,29 +49,38 @@ app.onError((err, c) => {
 
 const LanguageSchema = z
   .object({
-    code: z.string().openapi({ example: 'es' }),
-    name: z.string().openapi({ example: 'Spanish, Latin American' })
+    bcp47: z.string().openapi({ example: 'es' }),
+    name: z.string().openapi({ example: 'Spanish, Latin American' }),
+    nativeName: z.string().openapi({ example: 'Español' })
   })
   .openapi('Language')
 
+const LanguageQuery = z.string().optional().openapi({
+  description: 'BCP-47 code. Defaults to en. Never falls back.',
+  example: 'es'
+})
+
 const SearchResultSchema = z
   .object({
-    mediaId: z.string().openapi({ example: '1_jf6102-0-0' }),
+    id: z.string().openapi({ example: '1_jf6102-0-0' }),
     kind: z.string().openapi({ example: 'segment' }),
     collection: z.string().openapi({ example: 'JESUS' }),
-    parentMediaId: z.string().nullable(),
+    parentId: z.string().nullable(),
     title: z.string(),
     durationSeconds: z.number(),
     imageUrl: z.string().nullable()
   })
   .openapi('SearchResult')
 
-const MediaSchema = z
+const VideoSchema = z
   .object({
-    mediaId: z.string().openapi({ example: '1_jf6102-0-0' }),
+    id: z.string().openapi({ example: '1_jf6102-0-0' }),
     kind: z.string(),
     collection: z.string().openapi({ example: 'JESUS' }),
     language: LanguageSchema,
+    languages: z
+      .array(z.string())
+      .openapi({ description: 'Every code this video is offered in' }),
     title: z.string(),
     description: z.string(),
     snippet: z.string().nullable(),
@@ -107,22 +116,23 @@ const MediaSchema = z
         'Optional fields with no translation in this language. They are null or empty, never another language.'
     })
   })
-  .openapi('Media')
+  .openapi('Video')
 
 const ErrorSchema = z
   .object({
     error: z.enum([
-      'media_not_offered',
-      'language_not_offered',
+      'not_offered',
+      'video_not_found',
       'bad_request',
       'invalid_api_key',
       'rate_limited'
     ]),
     message: z.string(),
-    mediaId: z.string().optional(),
+    videoId: z.string().optional(),
     language: z.string().optional(),
-    reason: z.enum(['no_video', 'not_translated']).optional(),
-    supportedLanguages: z.array(z.string()).optional()
+    languages: z.array(z.string()).optional().openapi({
+      description: 'On not_offered: the codes to retry with'
+    })
   })
   .openapi('Error')
 
@@ -131,23 +141,32 @@ const errorResponse = (description: string) => ({
   content: { 'application/json': { schema: ErrorSchema } }
 })
 
-const MediaIdParam = z.string().openapi({
-  param: { name: 'mediaId', in: 'path' },
-  example: '1_jf6102-0-0'
+const VideoIdParam = z.object({
+  id: z.string().openapi({
+    param: { name: 'id', in: 'path' },
+    example: '1_jf6102-0-0'
+  })
 })
+
+const languagesResponse = {
+  description: 'Offered languages',
+  content: {
+    'application/json': {
+      schema: z.object({ languages: z.array(LanguageSchema) })
+    }
+  }
+}
 
 const searchRoute = createRoute({
   method: 'get',
   path: '/search',
-  operationId: 'searchMedia',
+  operationId: 'searchVideos',
   summary: 'Search JESUS, Magdalena and the LUMO gospels in one language',
   description:
-    'Matches every word of q against titles in the requested language. Omit q to list everything offered in that language. Only media offered in that language are returned.',
+    'Matches every word of q against titles in the requested language. Omit q to list everything offered in that language.',
   request: {
     query: z.object({
-      language: z
-        .string()
-        .openapi({ description: 'BCP-47 code', example: 'es' }),
+      language: LanguageQuery,
       q: z.string().optional().openapi({ example: 'jesús' }),
       collection: z.string().optional().openapi({
         description: 'Limit to one collection: JESUS, Magdalena or LUMO',
@@ -176,61 +195,51 @@ const searchRoute = createRoute({
         }
       }
     },
-    400: errorResponse('Missing language'),
-    404: errorResponse('Language not offered (see supportedLanguages)'),
+    400: errorResponse('Bad collection or limit'),
+    404: errorResponse('Language not offered (retry with languages)'),
     429: errorResponse('Rate limited')
   }
 })
 
-const mediaRoute = createRoute({
+const videoRoute = createRoute({
   method: 'get',
-  path: '/media/{mediaId}/{language}',
-  operationId: 'getMedia',
-  summary: 'Get one media in one language: embed, files and translated text',
+  path: '/videos/{id}',
+  operationId: 'getVideo',
+  summary: 'Get one video in one language: embed, files and translated text',
   description:
-    'Returns an iframe embed, HLS, MP4 downloads, share link, title, description, snippet, study questions and Bible citations in exactly the requested language. Never falls back to another language.',
+    'Returns an iframe embed, HLS, MP4 downloads, share link, title, description, snippet, study questions and Bible citations in exactly the requested language. Never falls back: an unoffered or invalid language is a 404 not_offered listing the languages to retry with.',
   request: {
-    params: z.object({
-      mediaId: MediaIdParam,
-      language: z.string().openapi({
-        param: { name: 'language', in: 'path' },
-        description: 'BCP-47 code',
-        example: 'es'
-      })
-    })
+    params: VideoIdParam,
+    query: z.object({ language: LanguageQuery })
   },
   responses: {
     200: {
-      description: 'Media in the requested language',
-      content: { 'application/json': { schema: MediaSchema } }
+      description: 'Video in the requested language',
+      content: { 'application/json': { schema: VideoSchema } }
     },
-    404: errorResponse(
-      'Media or language not offered (see supportedLanguages)'
-    ),
+    404: errorResponse('Video not found, or not offered in that language'),
     429: errorResponse('Rate limited')
+  }
+})
+
+const videoLanguagesRoute = createRoute({
+  method: 'get',
+  path: '/videos/{id}/languages',
+  operationId: 'listVideoLanguages',
+  summary: 'List the languages one video is offered in',
+  request: { params: VideoIdParam },
+  responses: {
+    200: languagesResponse,
+    404: errorResponse('Video not found')
   }
 })
 
 const languagesRoute = createRoute({
   method: 'get',
-  path: '/media/{mediaId}/languages',
+  path: '/languages',
   operationId: 'listLanguages',
-  summary: 'List the language codes one media is offered in',
-  request: { params: z.object({ mediaId: MediaIdParam }) },
-  responses: {
-    200: {
-      description: 'Offered languages',
-      content: {
-        'application/json': {
-          schema: z.object({
-            mediaId: z.string(),
-            languages: z.array(LanguageSchema)
-          })
-        }
-      }
-    },
-    404: errorResponse('Media not offered')
-  }
+  summary: 'List every offered language',
+  responses: { 200: languagesResponse }
 })
 
 app.openapi(searchRoute, async (c) => {
@@ -241,18 +250,20 @@ app.openapi(searchRoute, async (c) => {
   )
 })
 
-app.openapi(languagesRoute, async (c) => {
-  const { mediaId } = c.req.valid('param')
-  return c.json(
-    { mediaId, languages: await agents.listLanguages(mediaId) },
-    200
-  )
+app.openapi(videoRoute, async (c) => {
+  const { id } = c.req.valid('param')
+  const { language } = c.req.valid('query')
+  return c.json(await agents.getVideo(id, language), 200)
 })
 
-app.openapi(mediaRoute, async (c) => {
-  const { mediaId, language } = c.req.valid('param')
-  return c.json(await agents.getMedia(mediaId, language), 200)
+app.openapi(videoLanguagesRoute, async (c) => {
+  const { id } = c.req.valid('param')
+  return c.json({ languages: await agents.listVideoLanguages(id) }, 200)
 })
+
+app.openapi(languagesRoute, async (c) =>
+  c.json({ languages: await agents.listLanguages() }, 200)
+)
 
 app.doc('/openapi.json', {
   openapi: '3.0.0',

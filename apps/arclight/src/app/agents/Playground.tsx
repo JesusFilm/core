@@ -3,13 +3,13 @@
 import { ReactNode, useEffect, useState } from 'react'
 
 type Protocol = 'rest' | 'mcp'
-type Operation = 'search' | 'get' | 'tools'
+type Operation = 'search' | 'get' | 'languages' | 'tools'
 
 interface Inputs {
   language: string
   query: string
   collection: string
-  mediaId: string
+  videoId: string
   apiKey: string
 }
 
@@ -56,25 +56,31 @@ const EXAMPLES: Array<
   {
     label: 'Get Birth of Jesus, es',
     operation: 'get',
-    mediaId: '1_jf6102-0-0',
+    videoId: '1_jf6102-0-0',
     language: 'es'
+  },
+  {
+    label: 'Get JESUS, no language (en)',
+    operation: 'get',
+    videoId: '1_jf-0-0',
+    language: ''
   },
   {
     label: 'Get Magdalena, ko',
     operation: 'get',
-    mediaId: '1_wl60-0-0',
+    videoId: '1_wl60-0-0',
     language: 'ko'
   },
   {
     label: 'Not offered: zh-hans',
     operation: 'get',
-    mediaId: '1_jf6102-0-0',
+    videoId: '1_jf6102-0-0',
     language: 'zh-hans'
   },
   {
-    label: 'Not offered: outside the set',
+    label: 'Not found: outside the set',
     operation: 'get',
-    mediaId: '1_cl-0-0',
+    videoId: '1_cl-0-0',
     language: 'en'
   }
 ]
@@ -86,15 +92,23 @@ function prepare(
 ): PreparedRequest {
   const keyHeader: Record<string, string> =
     inputs.apiKey === '' ? {} : { 'x-api-key': inputs.apiKey }
+  const languageParam =
+    inputs.language === ''
+      ? ''
+      : `?language=${encodeURIComponent(inputs.language)}`
   if (protocol === 'rest') {
+    if (operation === 'languages') {
+      return { method: 'GET', path: '/agents/v1/languages', headers: keyHeader }
+    }
     if (operation === 'get') {
       return {
         method: 'GET',
-        path: `/agents/v1/media/${encodeURIComponent(inputs.mediaId)}/${encodeURIComponent(inputs.language)}`,
+        path: `/agents/v1/videos/${encodeURIComponent(inputs.videoId)}${languageParam}`,
         headers: keyHeader
       }
     }
-    const params = new URLSearchParams({ language: inputs.language })
+    const params = new URLSearchParams()
+    if (inputs.language !== '') params.set('language', inputs.language)
     if (inputs.query !== '') params.set('q', inputs.query)
     if (inputs.collection !== '') params.set('collection', inputs.collection)
     return {
@@ -103,7 +117,9 @@ function prepare(
       headers: keyHeader
     }
   }
-  const searchArguments: Record<string, string> = { language: inputs.language }
+  const languageArgument: Record<string, string> =
+    inputs.language === '' ? {} : { language: inputs.language }
+  const searchArguments: Record<string, string> = { ...languageArgument }
   if (inputs.query !== '') searchArguments.query = inputs.query
   if (inputs.collection !== '') searchArguments.collection = inputs.collection
   const message =
@@ -117,10 +133,7 @@ function prepare(
             operation === 'get'
               ? {
                   name: 'get',
-                  arguments: {
-                    mediaId: inputs.mediaId,
-                    language: inputs.language
-                  }
+                  arguments: { id: inputs.videoId, ...languageArgument }
                 }
               : { name: 'search', arguments: searchArguments }
         }
@@ -260,7 +273,7 @@ export function Playground(): ReactNode {
     language: 'es',
     query: 'jesus',
     collection: '',
-    mediaId: '1_jf6102-0-0',
+    videoId: '1_jf6102-0-0',
     apiKey: 'demo'
   })
   const [result, setResult] = useState<Result | null>(null)
@@ -271,7 +284,10 @@ export function Playground(): ReactNode {
   }, [])
 
   const activeOperation =
-    operation === 'tools' && protocol !== 'mcp' ? 'search' : operation
+    (operation === 'tools' && protocol !== 'mcp') ||
+    (operation === 'languages' && protocol !== 'rest')
+      ? 'search'
+      : operation
   const request = prepare(protocol, activeOperation, inputs)
 
   function update(field: keyof Inputs): (value: string) => void {
@@ -328,11 +344,11 @@ export function Playground(): ReactNode {
           <h1 className="text-2xl font-bold">Arclight for agents</h1>
           <p className="max-w-3xl text-sm text-stone-600">
             JESUS, Magdalena and the LUMO gospels. Search in a language, then
-            get one film in that language: an embed you can paste, raw HLS and
-            MP4, and translated text. If a language is not offered you get an
-            error listing the ones that are, never English instead. Demo key{' '}
-            <code className="font-mono">demo</code> allows 60 requests a minute;
-            no key allows 10.
+            get one video in that language: an embed you can paste, raw HLS and
+            MP4, and translated text. Language defaults to en. If a video is not
+            offered in a language you get an error listing the ones it is, never
+            English instead. Demo key <code className="font-mono">demo</code>{' '}
+            allows 60 requests a minute; no key allows 10.
           </p>
           <p className="flex flex-wrap gap-x-4 gap-y-1 text-sm">
             <a className="text-blue-700 underline" href="/agents/v1/docs">
@@ -379,6 +395,14 @@ export function Playground(): ReactNode {
               >
                 Get
               </Tab>
+              {protocol === 'rest' && (
+                <Tab
+                  active={activeOperation === 'languages'}
+                  onClick={() => setOperation('languages')}
+                >
+                  Languages
+                </Tab>
+              )}
               {protocol === 'mcp' && (
                 <Tab
                   active={activeOperation === 'tools'}
@@ -395,12 +419,13 @@ export function Playground(): ReactNode {
               label="Language (BCP-47)"
               value={inputs.language}
               onChange={update('language')}
+              placeholder="en"
             />
             {activeOperation === 'get' ? (
               <Field
-                label="Media id"
-                value={inputs.mediaId}
-                onChange={update('mediaId')}
+                label="Video id"
+                value={inputs.videoId}
+                onChange={update('videoId')}
               />
             ) : (
               <Field
@@ -410,7 +435,7 @@ export function Playground(): ReactNode {
                 placeholder="all"
               />
             )}
-            {activeOperation === 'get' ? (
+            {activeOperation !== 'search' ? (
               <div />
             ) : (
               <Field

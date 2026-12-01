@@ -26,9 +26,12 @@ function createServer(): McpServer {
     {
       title: 'Search Jesus films',
       description:
-        'Search JESUS, Magdalena and the LUMO gospels (films and their chapters) in one language. Every word of query must appear in the title in that language. Omit query to list everything offered in that language. Returns media ids for get.',
+        'Search JESUS, Magdalena and the LUMO gospels (films and their chapters) in one language. Every word of query must appear in the title in that language. Omit query to list everything offered in that language. Returns video ids for get.',
       inputSchema: {
-        language: z.string().describe('BCP-47 code, e.g. es'),
+        language: z
+          .string()
+          .optional()
+          .describe('BCP-47 code, e.g. es. Defaults to en'),
         query: z.string().optional().describe('Words to find in titles'),
         collection: z
           .string()
@@ -47,15 +50,17 @@ function createServer(): McpServer {
     {
       title: 'Get a film in a language',
       description:
-        'One media in exactly one language: embed (iframe HTML for the Jesus Film player), HLS and MP4 URLs, share link, and translated title, description, snippet, study questions and Bible citations. Never falls back to another language; an unoffered language returns an error with supportedLanguages.',
+        'One video in exactly one language: embed (iframe HTML for the Jesus Film player), HLS and MP4 URLs, share link, and translated title, description, snippet, study questions and Bible citations. Never falls back to another language; an unoffered language returns a not_offered error whose languages lists the codes to retry with. The result also lists every language the video is offered in.',
       inputSchema: {
-        mediaId: z.string().describe('Media id from search, e.g. 1_jf6102-0-0'),
-        language: z.string().describe('BCP-47 code, e.g. es')
+        id: z.string().describe('Video id from search, e.g. 1_jf6102-0-0'),
+        language: z
+          .string()
+          .optional()
+          .describe('BCP-47 code, e.g. es. Defaults to en')
       },
       annotations: { readOnlyHint: true, openWorldHint: false }
     },
-    async ({ mediaId, language }) =>
-      run(() => agents.getMedia(mediaId, language))
+    async ({ id, language }) => run(() => agents.getVideo(id, language))
   )
 
   return server

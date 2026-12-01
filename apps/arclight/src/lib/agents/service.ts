@@ -1,3 +1,4 @@
+import { OfferedLanguage, OfferedSet } from './offered'
 import {
   AgentsSource,
   BibleCitationRecord,
@@ -19,17 +20,15 @@ const PLAYER_URL =
   process.env.AGENTS_PLAYER_URL ?? 'https://api.arclight.org/videoPlayerUrl'
 const MP4_QUALITIES = ['low', 'sd', 'high', 'fhd']
 const SEARCH_LIMIT_MAX = 50
+const DEFAULT_LANGUAGE = 'en'
 
-export interface Language {
-  code: string
-  name: string
-}
+export type Language = OfferedLanguage
 
 export interface SearchResult {
-  mediaId: string
+  id: string
   kind: string
   collection: string
-  parentMediaId: string | null
+  parentId: string | null
   title: string
   durationSeconds: number
   imageUrl: string | null
@@ -42,11 +41,12 @@ export interface SearchResponse {
   results: SearchResult[]
 }
 
-export interface Media {
-  mediaId: string
+export interface Video {
+  id: string
   kind: string
   collection: string
   language: Language
+  languages: string[]
   title: string
   description: string
   snippet: string | null
@@ -68,8 +68,8 @@ export interface Media {
 }
 
 export type AgentsErrorCode =
-  | 'media_not_offered'
-  | 'language_not_offered'
+  | 'video_not_found'
+  | 'not_offered'
   | 'bad_request'
   | 'upstream_error'
 
@@ -89,9 +89,9 @@ export class AgentsError extends Error {
 }
 
 interface CatalogItem {
-  mediaId: string
+  id: string
   collection: string
-  parentMediaId: string | null
+  parentId: string | null
 }
 
 function normalize(text: string): string {
@@ -125,7 +125,7 @@ function escapeAttribute(value: string): string {
     .replace(/>/g, '&gt;')
 }
 
-function embedFor(variantId: string, title: string): Media['embed'] {
+function embedFor(variantId: string, title: string): Video['embed'] {
   const url = `${PLAYER_URL}?refId=${encodeURIComponent(variantId)}`
   const html = `<div style="position:relative;width:100%;padding-top:56.25%"><iframe src="${url}" title="${escapeAttribute(title)}" style="position:absolute;inset:0;width:100%;height:100%;border:0" allow="autoplay; fullscreen; picture-in-picture" allowfullscreen></iframe></div>`
   return { url, html }
@@ -138,19 +138,47 @@ function isTranslated(media: MediaRecord, languageId: string): boolean {
   )
 }
 
-function offeredLanguages(media: MediaRecord): Language[] {
-  const byCode = new Map<string, Language>()
-  for (const language of media.variantLanguages) {
-    if (byCode.has(language.code) || !isTranslated(media, language.id)) continue
-    byCode.set(language.code, { code: language.code, name: language.name })
-  }
-  return [...byCode.values()].sort((a, b) => a.code.localeCompare(b.code))
+function videoLanguages(
+  media: MediaRecord,
+  offered: OfferedLanguage[]
+): OfferedLanguage[] {
+  return offered.filter((language) =>
+    media.variantLanguages.some(
+      (v) => v.code === language.bcp47 && isTranslated(media, v.id)
+    )
+  )
+}
+
+function languageCode(language: string | undefined): string {
+  const code = (language ?? '').trim().toLowerCase()
+  return code === '' ? DEFAULT_LANGUAGE : code
+}
+
+function notOffered(
+  code: string,
+  languages: OfferedLanguage[],
+  videoId?: string
+): AgentsError {
+  const message =
+    videoId == null
+      ? `Language "${code}" is not offered.`
+      : `Video "${videoId}" is not offered in "${code}".`
+  return new AgentsError(
+    'not_offered',
+    404,
+    `${message} Retry with one of languages.`,
+    {
+      ...(videoId == null ? {} : { videoId }),
+      language: code,
+      languages: languages.map((l) => l.bcp47)
+    }
+  )
 }
 
 export const COLLECTIONS = ['JESUS', 'Magdalena', 'LUMO'] as const
 
 export interface SearchInput {
-  language: string
+  language?: string
   query?: string
   collection?: string
   limit?: number
@@ -158,11 +186,15 @@ export interface SearchInput {
 
 export interface AgentsService {
   search(input: SearchInput): Promise<SearchResponse>
-  getMedia(mediaId: string, language: string): Promise<Media>
-  listLanguages(mediaId: string): Promise<Language[]>
+  getVideo(id: string, language?: string): Promise<Video>
+  listVideoLanguages(id: string): Promise<Language[]>
+  listLanguages(): Promise<Language[]>
 }
 
-export function createAgentsService(source: AgentsSource): AgentsService {
+export function createAgentsService(
+  source: AgentsSource,
+  offeredSet: OfferedSet
+): AgentsService {
   let catalogPromise: Promise<CatalogItem[]> | null = null
 
   async function guard<T>(action: () => Promise<T>): Promise<T> {
@@ -181,23 +213,19 @@ export function createAgentsService(source: AgentsSource): AgentsService {
       CURATED_ROOTS.map(async (root) => {
         const childIds = await source.getChildIds(root.id)
         return [
-          {
-            mediaId: root.id,
-            collection: root.collection,
-            parentMediaId: null
-          },
+          { id: root.id, collection: root.collection, parentId: null },
           ...childIds.map((id) => ({
-            mediaId: id,
+            id,
             collection: root.collection,
-            parentMediaId: root.id
+            parentId: root.id
           }))
         ]
       })
     )
     const seen = new Set<string>()
     return groups.flat().filter((item) => {
-      if (seen.has(item.mediaId)) return false
-      seen.add(item.mediaId)
+      if (seen.has(item.id)) return false
+      seen.add(item.id)
       return true
     })
   }
@@ -210,25 +238,18 @@ export function createAgentsService(source: AgentsSource): AgentsService {
     return catalogPromise
   }
 
-  async function curatedItem(mediaId: string): Promise<CatalogItem> {
-    const item = (await catalog()).find((i) => i.mediaId === mediaId)
-    if (item != null) return item
+  async function curatedVideo(
+    id: string
+  ): Promise<{ item: CatalogItem; media: MediaRecord }> {
+    const item = (await catalog()).find((i) => i.id === id)
+    const media = item == null ? null : await source.getMedia(id)
+    if (item != null && media != null) return { item, media }
     throw new AgentsError(
-      'media_not_offered',
+      'video_not_found',
       404,
-      `Media "${mediaId}" is not offered. Use search to find media ids.`,
-      { mediaId }
+      `Video "${id}" is not in the catalog. Use search to find video ids.`,
+      { videoId: id }
     )
-  }
-
-  async function catalogLanguages(): Promise<string[]> {
-    const codes = new Set<string>()
-    for (const root of CURATED_ROOTS) {
-      const media = await source.getMedia(root.id)
-      if (media == null) continue
-      for (const language of offeredLanguages(media)) codes.add(language.code)
-    }
-    return [...codes].sort()
   }
 
   async function search({
@@ -237,14 +258,11 @@ export function createAgentsService(source: AgentsSource): AgentsService {
     collection,
     limit = 20
   }: SearchInput): Promise<SearchResponse> {
-    const code = language.trim().toLowerCase()
-    if (code === '') {
-      throw new AgentsError(
-        'bad_request',
-        400,
-        'language is required, e.g. "es".'
-      )
-    }
+    const code = languageCode(language)
+    const offered = await offeredSet()
+    const entry = offered.find((l) => l.bcp47 === code)
+    if (entry == null) throw notOffered(code, offered)
+
     const wanted = COLLECTIONS.find(
       (c) => c.toLowerCase() === collection?.trim().toLowerCase()
     )
@@ -258,34 +276,33 @@ export function createAgentsService(source: AgentsSource): AgentsService {
     const items = (await catalog()).filter(
       (i) => wanted == null || i.collection === wanted
     )
-    const languages = await source.findLanguages(code)
+    const ids = items.map((i) => i.id)
     const terms = normalize(query).split(/\s+/).filter(Boolean)
-    const ids = items.map((i) => i.mediaId)
 
-    let offeredLanguage: Language | null = null
     const matches: SearchResult[] = []
     const seen = new Set<string>()
-    for (const candidate of languages) {
+    for (const candidate of await source.findLanguages(code)) {
       const listing = await source.listInLanguage(ids, candidate.id)
       const byId = new Map(listing.map((l) => [l.id, l]))
       for (const item of items) {
-        const record = byId.get(item.mediaId)
+        const record = byId.get(item.id)
         if (
+          seen.has(item.id) ||
           record?.title == null ||
           !record.hasDescription ||
           record.variant == null
         )
           continue
-        offeredLanguage ??= { code: candidate.code, name: candidate.name }
-        if (seen.has(item.mediaId)) continue
-        const title = normalize(record.title)
-        if (!terms.every((term) => title.includes(term))) continue
-        seen.add(item.mediaId)
+        if (
+          !terms.every((term) => normalize(record.title ?? '').includes(term))
+        )
+          continue
+        seen.add(item.id)
         matches.push({
-          mediaId: item.mediaId,
+          id: item.id,
           kind: record.label,
           collection: item.collection,
-          parentMediaId: item.parentMediaId,
+          parentId: item.parentId,
           title: record.title,
           durationSeconds: Math.round(record.variant.durationMs / 1000),
           imageUrl: record.imageUrl
@@ -293,74 +310,27 @@ export function createAgentsService(source: AgentsSource): AgentsService {
       }
     }
 
-    if (offeredLanguage == null) {
-      throw new AgentsError(
-        'language_not_offered',
-        404,
-        `Language "${code}" is not offered. Use one of supportedLanguages.`,
-        { language: code, supportedLanguages: await catalogLanguages() }
-      )
-    }
-
     const capped = Math.min(Math.max(1, Math.floor(limit)), SEARCH_LIMIT_MAX)
     return {
-      language: offeredLanguage,
+      language: entry,
       query,
       total: matches.length,
       results: matches.slice(0, capped)
     }
   }
 
-  function notOffered(
-    mediaId: string,
-    code: string,
-    reason: 'no_video' | 'not_translated',
-    supported: Language[]
-  ): AgentsError {
-    const why =
-      reason === 'no_video'
-        ? 'there is no video in that language'
-        : 'its title or description is not translated'
-    return new AgentsError(
-      'language_not_offered',
-      404,
-      `Media "${mediaId}" is not offered in "${code}": ${why}. Use one of supportedLanguages.`,
-      {
-        mediaId,
-        language: code,
-        reason,
-        supportedLanguages: supported.map((l) => l.code)
-      }
+  async function getVideo(id: string, language?: string): Promise<Video> {
+    const code = languageCode(language)
+    const { item, media } = await curatedVideo(id)
+    const languages = videoLanguages(media, await offeredSet())
+    const entry = languages.find((l) => l.bcp47 === code)
+    const match = media.variantLanguages.find(
+      (v) => v.code === code && isTranslated(media, v.id)
     )
-  }
+    if (entry == null || match == null) throw notOffered(code, languages, id)
 
-  async function getMedia(mediaId: string, language: string): Promise<Media> {
-    const code = language.trim().toLowerCase()
-    const item = await curatedItem(mediaId)
-    const media = await source.getMedia(mediaId)
-    if (media == null) {
-      throw new AgentsError(
-        'media_not_offered',
-        404,
-        `Media "${mediaId}" is not offered.`,
-        { mediaId }
-      )
-    }
-
-    const offered = offeredLanguages(media)
-    const candidates = media.variantLanguages.filter((l) => l.code === code)
-    const match = candidates.find((l) => isTranslated(media, l.id))
-    if (match == null) {
-      throw notOffered(
-        mediaId,
-        code,
-        candidates.length === 0 ? 'no_video' : 'not_translated',
-        offered
-      )
-    }
-
-    const variant = await source.getVariant(mediaId, match.id)
-    if (variant == null) throw notOffered(mediaId, code, 'no_video', offered)
+    const variant = await source.getVariant(id, match.id)
+    if (variant == null) throw notOffered(code, languages, id)
 
     const title = forLanguage(media.title, match.id)[0]
     const snippet = forLanguage(media.snippet, match.id)[0] ?? null
@@ -376,10 +346,11 @@ export function createAgentsService(source: AgentsSource): AgentsService {
     })
 
     return {
-      mediaId: media.id,
+      id: media.id,
       kind: media.label,
       collection: item.collection,
-      language: { code: match.code, name: match.name },
+      language: entry,
+      languages: languages.map((l) => l.bcp47),
       title,
       description: forLanguage(media.description, match.id)[0],
       snippet,
@@ -407,15 +378,15 @@ export function createAgentsService(source: AgentsSource): AgentsService {
     }
   }
 
-  async function listLanguages(mediaId: string): Promise<Language[]> {
-    await curatedItem(mediaId)
-    const media = await source.getMedia(mediaId)
-    return media == null ? [] : offeredLanguages(media)
+  async function listVideoLanguages(id: string): Promise<Language[]> {
+    const { media } = await curatedVideo(id)
+    return videoLanguages(media, await offeredSet())
   }
 
   return {
     search: (input) => guard(() => search(input)),
-    getMedia: (mediaId, language) => guard(() => getMedia(mediaId, language)),
-    listLanguages: (mediaId) => guard(() => listLanguages(mediaId))
+    getVideo: (id, language) => guard(() => getVideo(id, language)),
+    listVideoLanguages: (id) => guard(() => listVideoLanguages(id)),
+    listLanguages: () => guard(() => offeredSet())
   }
 }
