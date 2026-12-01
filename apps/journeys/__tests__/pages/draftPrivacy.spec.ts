@@ -41,14 +41,7 @@ describe('public journey page data', () => {
     })
   })
 
-  it.each([
-    home,
-    homeStep,
-    homeEmbed,
-    hosted,
-    hostedStep,
-    hostedEmbed
-  ])(
+  it.each([home, homeStep, homeEmbed, hosted, hostedStep, hostedEmbed])(
     'does not serialize draft content into public HTML or page data',
     async (getProps) => {
       const result = await getProps(
@@ -65,9 +58,7 @@ describe('public journey page data', () => {
 
   it('redirects a language alias without private data and denies its canonical draft page', async () => {
     const params = { hostname: 'example.org', journeySlug: 'private' }
-    const result = await hostedLanguage(
-      routeContext({ ...params, lang: 'es' })
-    )
+    const result = await hostedLanguage(routeContext({ ...params, lang: 'es' }))
     expect(result).toEqual({
       redirect: { destination: '/private', permanent: false },
       revalidate: 60
