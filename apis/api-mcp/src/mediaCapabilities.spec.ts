@@ -2,8 +2,8 @@ import { InMemoryTransport } from '@modelcontextprotocol/server'
 import { z } from 'zod'
 
 import {
-  configuredMedia,
   type MediaAvailability,
+  configuredMedia,
   unavailableMedia
 } from '@core/yoga/mcp/mediaAvailability'
 import { mediaCommandNames } from '@core/yoga/mcp/mediaContract'
