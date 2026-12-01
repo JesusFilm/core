@@ -41,7 +41,8 @@ change shared preview configuration.
    the runtime from creating temporary schemas/tables as well. The setup refuses that posture; it does not change shared schema
    ownership or database/schema-wide PUBLIC ACLs.
 3. As the fixture administrator or approved provisioner, run the role setup.
-   Supply explicit role names and externally supplied passwords. Rerunning it
+   Supply explicit role names and externally supplied passwords. It rejects unsafe migrator default grants before creating any tables and
+   rejects table or column profile-write grants on an existing runtime. Rerunning it
    preserves existing role passwords. Password rotation is a separate operation.
 
    ```sh

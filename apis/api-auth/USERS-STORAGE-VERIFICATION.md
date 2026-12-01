@@ -76,6 +76,12 @@ reader denial from an administrator session.
 | Retained Auth sentinel                                                | Hash stayed `349ed349510546b31b712567cda38e77` across Users adapter/retirement activity                                                                                                 |
 | Persistence rollback                                                  | New Users storage had no old registration; restoring the unchanged Auth client/credential read its old registration successfully without copying/deleting either store                  |
 
+Review hardening was reproduced on the same synthetic database. A column-level
+profile UPDATE grant on the runtime originally escaped the table-only check.
+After the fix, both the verifier and runtime startup rejected it. Removing that
+grant restored startup. An unsafe migrator default SELECT grant was also rejected
+by role setup before migration, then removed. Runtime CREATE TEMP TABLE was denied.
+
 These are manual SQL and direct module observations, not a coded MCP integration
 suite or full HTTP/OAuth/client qualification. The retirement calls used the real
 permission-authority implementation and database, with synthetic coordination

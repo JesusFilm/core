@@ -14,6 +14,11 @@ BEGIN
   THEN RAISE EXCEPTION 'Separate restricted roles without inherited powers required'; END IF;
   IF EXISTS (SELECT FROM pg_tables WHERE schemaname = 'public' AND tablename IN ('User', 'UserDeleteAuditLog', '_prisma_migrations') AND pg_has_role(current_setting('agent.migration_role'), tableowner, 'MEMBER'))
   THEN RAISE EXCEPTION 'Dedicated authorization migrator cannot own existing Users objects'; END IF;
+  IF EXISTS (SELECT FROM pg_default_acl d CROSS JOIN LATERAL aclexplode(d.defaclacl) a WHERE d.defaclrole = current_setting('agent.migration_role')::regrole AND a.grantee <> d.defaclrole AND d.defaclobjtype IN ('r','S'))
+  THEN RAISE EXCEPTION 'Migrator default table/sequence grants must be private before migration'; END IF;
+  IF has_any_column_privilege(current_setting('agent.runtime_role'), 'public."User"', 'INSERT,UPDATE')
+    OR has_table_privilege(current_setting('agent.runtime_role'), 'public."User"', 'DELETE,TRUNCATE')
+  THEN RAISE EXCEPTION 'Authorization runtime must not have profile write privileges'; END IF;
   IF has_database_privilege(current_setting('agent.runtime_role'), current_database(), 'CREATE,TEMP')
     OR EXISTS (SELECT FROM pg_namespace WHERE nspname = 'public' AND has_schema_privilege(current_setting('agent.runtime_role'), oid, 'CREATE'))
   THEN RAISE EXCEPTION 'Users owner must remove inherited/PUBLIC database CREATE/TEMP and schema CREATE before provisioning authorization'; END IF;

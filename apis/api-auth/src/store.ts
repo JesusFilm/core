@@ -52,6 +52,8 @@ export async function assertEnvironment(
 export async function assertRuntimeRole(db: Database): Promise<void> {
   const [role] = await db.$queryRaw<Array<{ unsafe: boolean }>>`
     SELECT (rolsuper OR rolcreatedb OR rolcreaterole OR rolbypassrls
+      OR has_any_column_privilege(current_user, 'public."User"', 'INSERT,UPDATE')
+      OR has_table_privilege(current_user, 'public."User"', 'DELETE,TRUNCATE')
       OR has_database_privilege(current_user, current_database(), 'CREATE,TEMP')
       OR EXISTS (SELECT 1 FROM pg_database WHERE datname = current_database() AND pg_has_role(current_user, datdba, 'MEMBER'))
       OR EXISTS (SELECT 1 FROM pg_namespace WHERE nspname !~ '^pg_' AND nspname <> 'information_schema' AND has_schema_privilege(current_user, oid, 'CREATE'))

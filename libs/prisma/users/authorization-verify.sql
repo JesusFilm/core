@@ -23,7 +23,8 @@ BEGIN
     OR NOT has_column_privilege(runtime, 'public."User"', 'id', 'SELECT')
     OR NOT has_column_privilege(runtime, 'public."User"', 'userId', 'SELECT')
   THEN RAISE EXCEPTION 'Required runtime privileges missing'; END IF;
-  IF has_table_privilege(runtime, 'public."User"', 'INSERT,UPDATE,DELETE,TRUNCATE')
+  IF has_any_column_privilege(runtime, 'public."User"', 'INSERT,UPDATE')
+    OR has_table_privilege(runtime, 'public."User"', 'DELETE,TRUNCATE')
     OR NOT has_function_privilege(runtime, 'public.agent_approval_profile(text)', 'EXECUTE')
   THEN RAISE EXCEPTION 'Runtime must use the bounded profile-lock function, without profile writes'; END IF;
   IF EXISTS (SELECT FROM pg_default_acl d CROSS JOIN LATERAL aclexplode(d.defaclacl) a WHERE d.defaclrole = migrator::regrole AND a.grantee <> d.defaclrole AND d.defaclobjtype IN ('r','S'))
