@@ -1,6 +1,9 @@
 import { mockDeep } from 'vitest-mock-extended'
 
-import type { UserAIAgent } from '@core/prisma/users/authorizationClient'
+import type {
+  Prisma,
+  UserAIAgent
+} from '@core/prisma/users/authorizationClient'
 import { dynamicPolicy } from '@core/yoga/mcp/accessPolicy'
 
 import type { AuthConfig } from './config'
@@ -236,13 +239,220 @@ describe('Users authorization persistence', () => {
 })
 
 describe('Users profile retirement reference', () => {
+  function retirementFixture() {
+    const db = mockDeep<Database>()
+    const original = fixture().connection
+    const historical: UserAIAgent = {
+      ...original,
+      profileId: 'profile-x',
+      userId: 'uid-a'
+    }
+    const fresh: UserAIAgent = {
+      ...original,
+      id: 'fresh-approval',
+      grantId: 'fresh-grant',
+      profileId: 'profile-y',
+      userId: 'uid-a',
+      firebaseCreatedAt: '2026-12-01T00:00:00Z'
+    }
+    const target: UserAIAgent = {
+      ...original,
+      id: 'target-approval',
+      grantId: 'target-grant',
+      profileId: 'profile-x',
+      userId: 'uid-b'
+    }
+    const rows = [historical, fresh, target]
+    const retiredAccounts = new Map<
+      string,
+      { userId: string; retiredAt: Date }
+    >()
+    const accepted = new Set([historical.id])
+    const changes: Prisma.ConnectionChangeGetPayload<Record<string, never>>[] =
+      []
+    const gates = new Map(
+      [
+        'account:uid-a',
+        'account:uid-b',
+        ...rows.map((row) => 'connection:' + row.id)
+      ].map((id) => [id, { id, open: true, generation: 0 }])
+    )
+    const matches = (
+      row: UserAIAgent,
+      where: Prisma.UserAIAgentWhereInput = {}
+    ) =>
+      (!where.profile || row.profileId === 'profile-x') &&
+      (!where.id || row.id === where.id) &&
+      (!where.userId || row.userId === where.userId) &&
+      (!where.profileId || row.profileId === where.profileId) &&
+      (!where.firebaseCreatedAt ||
+        row.firebaseCreatedAt === where.firebaseCreatedAt) &&
+      (where.revokedAt === undefined ||
+        (where.revokedAt === null
+          ? row.revokedAt === null
+          : row.revokedAt !== null))
+    const prismaResult = <T>(value: T): Prisma.PrismaPromise<T> =>
+      Object.defineProperty(Promise.resolve(value), Symbol.toStringTag, {
+        value: 'PrismaPromise'
+      }) as Prisma.PrismaPromise<T>
+    db.$transaction.mockImplementation(async (callback) => callback(db))
+    db.$queryRaw.mockResolvedValue([{ time: now }])
+    db.retiredAccount.findUnique.mockImplementation(({ where }) =>
+      prismaResult(retiredAccounts.get(where.userId!) ?? null)
+    )
+    db.retiredAccount.create.mockImplementation(({ data }) => {
+      const account = { userId: data.userId, retiredAt: now }
+      retiredAccounts.set(account.userId, account)
+      return prismaResult(account)
+    })
+    db.userAIAgent.findMany.mockImplementation(({ where } = {}) =>
+      prismaResult(rows.filter((row) => matches(row, where)))
+    )
+    db.userAIAgent.findUniqueOrThrow.mockImplementation(
+      ({ where }) =>
+        prismaResult(rows.find((row) => row.id === where.id)!) as never
+    )
+    db.userAIAgent.findUnique.mockImplementation(
+      ({ where }) =>
+        prismaResult(rows.find((row) => matches(row, where)) ?? null) as never
+    )
+    db.userAIAgent.update.mockImplementation(({ where, data }) => {
+      const row = rows.find((row) => row.id === where.id)!
+      row.revokedAt = data.revokedAt as Date
+      row.version++
+      return prismaResult(row) as never
+    })
+    db.userAIAgent.updateMany.mockImplementation(({ where }) => {
+      const matching = rows.filter((row) => matches(row, where))
+      matching.forEach((row) => {
+        row.profileId = null
+      })
+      return prismaResult({ count: matching.length })
+    })
+    db.authorizationGate.findUniqueOrThrow.mockImplementation(({ where }) =>
+      prismaResult({ ...gates.get(where.id!)! })
+    )
+    db.authorizationGate.update.mockImplementation(({ where, data }) => {
+      const gate = gates.get(where.id!)!
+      gate.open = data.open as boolean
+      if (data.generation) gate.generation++
+      return prismaResult({ ...gate })
+    })
+    db.connectionChange.create.mockImplementation(({ data }) => {
+      const change = {
+        ...data,
+        id: 'change-' + data.connectionId,
+        status: 'pending'
+      } as (typeof changes)[number]
+      changes.push(change)
+      return prismaResult(change)
+    })
+    db.connectionChange.findMany.mockImplementation(({ where } = {}) =>
+      prismaResult(
+        changes.filter(
+          (change) =>
+            change.status === 'pending' &&
+            (!where?.id ||
+              change.id > String((where.id as Prisma.StringFilter).gt)) &&
+            (!where?.connectionId ||
+              (where.connectionId as Prisma.StringFilter).in?.includes(
+                change.connectionId
+              ))
+        )
+      )
+    )
+    db.connectionChange.findUniqueOrThrow.mockImplementation(({ where }) =>
+      prismaResult(changes.find((change) => change.id === where.id)!)
+    )
+    db.connectionChange.update.mockImplementation(({ where }) => {
+      const change = changes.find((change) => change.id === where.id)!
+      change.status = 'complete'
+      return prismaResult(change)
+    })
+    db.connectionChange.count.mockImplementation(({ where } = {}) =>
+      prismaResult(
+        changes.filter(
+          (change) =>
+            change.status === 'pending' &&
+            (where?.connectionId as Prisma.StringFilter).in?.includes(
+              change.connectionId
+            )
+        ).length
+      )
+    )
+    db.readPermit.count.mockImplementation(({ where } = {}) =>
+      prismaResult(
+        typeof where?.connectionId === 'string' &&
+          accepted.has(where.connectionId)
+          ? 1
+          : 0
+      )
+    )
+    const secret = 'synthetic-users-secret-with-at-least-32-characters'
+    const retire = () =>
+      createPermissionAuthority(
+        { AUTH_PERMISSION_USERS_SECRET: secret } as AuthConfig,
+        db
+      )('/internal/permissions/retire-account', 'Bearer ' + secret, {
+        userId: 'uid-b'
+      })
+    return { db, historical, fresh, target, accepted, gates, retire }
+  }
+
+  it.each(['same', 'recreated'])(
+    'retires relinked approvals without revoking the %s UID incarnation on a different profile',
+    async (incarnation) => {
+      const f = retirementFixture()
+      if (incarnation === 'same')
+        f.fresh.firebaseCreatedAt = f.historical.firebaseCreatedAt
+      const fresh = structuredClone(f.fresh)
+      expect(await f.retire()).toEqual({ status: 'pending' })
+      expect(
+        f.db.retiredAccount.create.mock.calls.map(([args]) => args.data.userId)
+      ).toEqual(['uid-b'])
+      expect(f.gates.get('account:uid-a')).toEqual({
+        id: 'account:uid-a',
+        open: true,
+        generation: 0
+      })
+      expect(f.gates.get('account:uid-b')?.open).toBe(false)
+      expect(f.historical.revokedAt).toEqual(now)
+      expect(f.historical.profileId).toBe('profile-x')
+      expect(f.fresh).toEqual(fresh)
+      expect(f.db.oAuthArtifact.deleteMany).not.toHaveBeenCalledWith({
+        where: {
+          OR: [
+            { grantId: f.fresh.grantId },
+            { model: 'Grant', id: f.fresh.grantId }
+          ]
+        }
+      })
+      f.accepted.clear()
+      expect(await f.retire()).toEqual({ status: 'complete' })
+      expect(f.historical.profileId).toBeNull()
+      expect(f.target.profileId).toBeNull()
+      expect(f.historical.userId).toBe('uid-a')
+      expect(f.historical.firebaseCreatedAt).toBe('2026-01-01T00:00:00Z')
+      expect(f.fresh).toEqual(fresh)
+      expect(f.gates.get('connection:' + f.fresh.id)?.open).toBe(true)
+      expect(f.db.userAIAgent.deleteMany).not.toHaveBeenCalled()
+    }
+  )
+
   it.each([true, false])(
     'releases only settled original-identity references, pending=%s',
     async (pending) => {
       const { db } = fixture()
       db.userAIAgent.findMany.mockImplementation(({ where, select } = {}) => {
         if (where?.profile)
-          return Promise.resolve([{ userId: 'original-uid' }]) as never
+          return Promise.resolve([
+            {
+              id: 'connection-a',
+              profileId: 'profile-uuid',
+              userId: 'original-uid',
+              firebaseCreatedAt: '2026-01-01T00:00:00Z'
+            }
+          ]) as never
         return Promise.resolve(
           select?.id ? [{ id: 'connection-a' }] : []
         ) as never
@@ -269,7 +479,13 @@ describe('Users profile retirement reference', () => {
         return
       }
       expect(db.userAIAgent.updateMany).toHaveBeenCalledWith({
-        where: { userId: 'original-uid', revokedAt: { not: null } },
+        where: {
+          id: 'connection-a',
+          profileId: 'profile-uuid',
+          userId: 'original-uid',
+          firebaseCreatedAt: '2026-01-01T00:00:00Z',
+          revokedAt: { not: null }
+        },
         data: { profileId: null }
       })
       expect(db.userAIAgent.deleteMany).not.toHaveBeenCalled()

@@ -361,16 +361,17 @@ export function createPermissionAuthority(config: AuthConfig, db: Database) {
 
 export async function retireAccount(db: Database, userId: string) {
   z.string().min(1).max(200).parse(userId)
-  // A verified-email relink can retain a profile with earlier UID approvals.
-  // Drain those accounts too before releasing the profile for deletion.
+  // A relinked profile can retain approvals from an earlier Firebase account.
+  // Capture their identities without retiring a recreated UID on another profile.
   const linked = await db.userAIAgent.findMany({
     where: { profile: { userId } },
-    select: { userId: true },
-    distinct: ['userId']
+    select: { id: true, profileId: true, userId: true, firebaseCreatedAt: true }
   })
-  let pending = false
-  for (const uid of new Set([userId, ...linked.map((row) => row.userId)])) {
-    const result = await retireFirebaseAccount(db, uid)
+  const account = await retireFirebaseAccount(db, userId)
+  let pending = account.status === 'pending'
+  for (const approval of linked) {
+    if (approval.userId === userId) continue
+    const result = await retireApprovalReferences(db, approval)
     if (result.status === 'pending') pending = true
   }
   return { status: pending ? 'pending' : 'complete' }
@@ -400,27 +401,42 @@ async function retireFirebaseAccount(db: Database, userId: string) {
       await audit(tx, 'account_retire', 'allowed', { userId })
     }
   })
-  // Close account authority durably before retiring bounded connection batches.
-  // An interrupted request resumes from the remaining unretired connections.
+  return retireApprovalReferences(db, { userId })
+}
+
+async function retireApprovalReferences(
+  db: Database,
+  where: {
+    userId: string
+    id?: string
+    profileId?: string | null
+    firebaseCreatedAt?: string
+  }
+) {
+  // Historical approvals close only their connection gates. An interrupted
+  // request resumes from the remaining unretired connections.
   while (true) {
     const connections = await db.userAIAgent.findMany({
-      where: { userId, revokedAt: null },
+      where: { ...where, revokedAt: null },
       orderBy: { id: 'asc' },
       take: 100
     })
     if (!connections.length) break
     await db.$transaction(async (tx) => {
-      await lockGateRows(tx, [`account:${userId}`])
+      await lockGateRows(
+        tx,
+        [...new Set(connections.map((row) => `account:${row.userId}`))].sort()
+      )
       await lockGateRows(
         tx,
         connections.map((connection) => `connection:${connection.id}`).sort()
       )
       for (const connection of connections) {
         await tx.$queryRaw`SELECT id FROM "UserAIAgent" WHERE id = ${connection.id} FOR UPDATE`
-        const current = await tx.userAIAgent.findUniqueOrThrow({
-          where: { id: connection.id }
+        const current = await tx.userAIAgent.findUnique({
+          where: { ...where, id: connection.id, revokedAt: null }
         })
-        if (current.revokedAt) continue
+        if (!current) continue
         await tx.connectionChange.updateMany({
           where: {
             connectionId: connection.id,
@@ -435,7 +451,7 @@ async function retireFirebaseAccount(db: Database, userId: string) {
   }
   const connectionIds = (
     await db.userAIAgent.findMany({
-      where: { userId },
+      where,
       select: { id: true }
     })
   ).map((connection) => connection.id)
@@ -451,7 +467,7 @@ async function retireFirebaseAccount(db: Database, userId: string) {
     // RESTRICT prevents profile cleanup from bypassing settlement. Preserve
     // immutable Firebase evidence and history after releasing the profile FK.
     await db.userAIAgent.updateMany({
-      where: { userId, revokedAt: { not: null } },
+      where: { ...where, revokedAt: { not: null } },
       data: { profileId: null }
     })
   }

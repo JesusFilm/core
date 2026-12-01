@@ -95,6 +95,45 @@ redemption, refresh replay markers, rotation/reapproval, withdrawal/restart and
 profile retirement. The Users unit inventory includes existing verified-email
 relink/concurrent reconciliation cases and profile lookup cases.
 
+## Review correction: retirement after UID reuse
+
+The initial retirement observation did not include a recreated Firebase UID on a
+second profile. The review identified that historical approvals on a relinked
+profile incorrectly sent that UID through account-wide retirement. Historical
+cleanup now selects each approval by its connection ID, profile reference,
+original UID and recorded Firebase creation identity. Only the actual deletion
+target receives an account tombstone and a closed account gate.
+
+Added unit cases for both the same account incarnation and a recreated UID on
+another profile. The recreated-UID regression failed before the fix because it
+observed tombstones for both the target and historical UIDs. Both cases now
+preserve the other profile's approval and gates while historical accepted work
+keeps cleanup pending, then release the historical reference after settlement
+through a new authority invocation.
+
+Repeated the recreated-UID scenario manually on PostgreSQL **13.23** in the existing
+`users_issue_10778_populated` synthetic database. Used the production permission
+authority and Users authorization client with a temporary login inheriting only
+`agent10778_runtime`; the runtime-role check passed. The fixture administrator
+created two new synthetic profiles and relinked the first. No Firebase or other
+external provider participated.
+
+- With an accepted historical permit, retirement returned `pending`. Only the
+  deletion target was tombstoned. The recreated UID's account gate stayed open,
+  its fresh approval stayed unchanged, and deleting the historical profile was
+  denied by the restrictive FK.
+- After explicitly recording synthetic owner settlement and replacing the client
+  and authority, retirement returned `complete`. Historical references were
+  released with their original UID and creation identity preserved. Deleting the
+  synthetic historical profile succeeded. The second profile, fresh approval,
+  refresh artifact and open connection gate remained unchanged.
+- The temporary login was removed after observation. Existing fixture records and
+  the retained Auth databases were left intact.
+
+These are supplemental PG13 observations with controlled settlement evidence,
+not PostgreSQL 16 or live Firebase qualification. The deferred checks below still
+apply.
+
 ## Deferred feature checks
 
 - Repeat the fresh/populated migration, role, concurrency and rollback observations
