@@ -5,8 +5,10 @@ export function agentIssuer(env: NodeJS.ProcessEnv): string | undefined {
     const issuer = new URL(env.MCP_ISSUER_URL)
     if (
       (issuer.protocol !== 'https:' &&
-        !(issuer.protocol === 'http:' &&
-          ['localhost', '127.0.0.1', '[::1]'].includes(issuer.hostname))) ||
+        !(
+          issuer.protocol === 'http:' &&
+          ['localhost', '127.0.0.1', '[::1]'].includes(issuer.hostname)
+        )) ||
       issuer.username ||
       issuer.password ||
       issuer.search ||
