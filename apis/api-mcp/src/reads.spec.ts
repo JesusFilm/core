@@ -1,12 +1,12 @@
 import { generateKeyPairSync, randomUUID } from 'node:crypto'
 
+import { unavailableMedia } from '@core/yoga/mcp/mediaAvailabilityContract'
 import {
   fingerprint,
   maxStructuredResultBytes,
   resultContractVersion,
   signEnvelope
 } from '@core/yoga/mcp/readContract'
-import { unavailableMedia } from '@core/yoga/mcp/mediaAvailabilityContract'
 
 import { config } from '../test/helpers'
 

@@ -1,6 +1,11 @@
 import { z } from 'zod'
 
 import {
+  type MediaAvailability,
+  mediaAvailability,
+  unavailableMedia
+} from './mediaAvailabilityContract'
+import {
   type ReadTrust,
   boundedJson,
   fingerprint,
@@ -8,11 +13,6 @@ import {
   sameSecret
 } from './readContract'
 
-import {
-  type MediaAvailability,
-  mediaAvailability,
-  unavailableMedia
-} from './mediaAvailabilityContract'
 export {
   type MediaAvailability,
   configuredMedia,
