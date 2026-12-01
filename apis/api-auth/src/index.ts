@@ -31,7 +31,16 @@ try {
     process.once(signal, () => {
       void runtime
         .close()
-        .then(() => db.$disconnect())
+        .then(async (drained) => {
+          if (!drained) {
+            logger.error({ event: 'shutdown_pending' })
+            process.exitCode = 1
+            // A transport deadline cannot settle authoritative work. Keep
+            // persistence available until the accepted operations finish.
+            await runtime.stop()
+          }
+          await db.$disconnect()
+        })
         .catch(() => {
           process.exitCode = 1
         })
