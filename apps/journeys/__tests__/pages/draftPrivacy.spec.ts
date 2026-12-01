@@ -60,7 +60,7 @@ describe('public journey page data', () => {
     const params = { hostname: 'example.org', journeySlug: 'private' }
     const result = await hostedLanguage(routeContext({ ...params, lang: 'es' }))
     expect(result).toEqual({
-      redirect: { destination: '/private', permanent: false },
+      props: { journeyRedirect: '/private' },
       revalidate: 60
     })
     expect(query).not.toHaveBeenCalled()

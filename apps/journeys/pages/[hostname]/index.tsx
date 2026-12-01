@@ -8,6 +8,10 @@ import {
   GetJourneysSummaryVariables
 } from '../../__generated__/GetJourneysSummary'
 import i18nConfig from '../../next-i18next.config'
+import {
+  JourneyCanonicalRedirect,
+  JourneyRedirectProps
+} from '../../src/components/JourneyCanonicalRedirect'
 import { createApolloClient } from '../../src/libs/apolloClient'
 import { getFlags } from '../../src/libs/getFlags'
 import {
@@ -33,19 +37,23 @@ interface HostCollectionProps {
   journeys?: GetJourneysSummary['journeys']
 }
 
-type HostRootPageProps = HostCollectionProps | CampaignRouteProps
+type HostRootPageProps =
+  | HostCollectionProps
+  | CampaignRouteProps
+  | JourneyRedirectProps
 
 // A custom domain renders its Campaign or journey collection at `/`.
 // A single journey redirects to its canonical page and shares its ISR cache.
 function HostRootPage(props: HostRootPageProps): ReactElement {
+  if ('journeyRedirect' in props) return <JourneyCanonicalRedirect {...props} />
   if ('kind' in props) return <CampaignRoute {...props} />
   return <JourneysPage journeys={props.journeys ?? []} />
 }
 
 /** The domain's collection, a redirect to its only journey, or not found. */
-const hostRootStaticProps: GetStaticProps<HostCollectionProps> = async (
-  context
-) => {
+const hostRootStaticProps: GetStaticProps<
+  HostCollectionProps | JourneyRedirectProps
+> = async (context) => {
   const apolloClient = createApolloClient()
   const { data } = await apolloClient.query<
     GetJourneysSummary,
@@ -79,9 +87,8 @@ const hostRootStaticProps: GetStaticProps<HostCollectionProps> = async (
   }
   if (data.journeys.length === 1) {
     return {
-      redirect: {
-        destination: `/${encodeURIComponent(data.journeys[0].slug)}`,
-        permanent: false
+      props: {
+        journeyRedirect: `/${encodeURIComponent(data.journeys[0].slug)}`
       },
       revalidate: 60
     }
