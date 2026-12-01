@@ -1232,6 +1232,13 @@ type Mutation @join__type(graph: API_ANALYTICS)  @join__type(graph: API_JOURNEYS
   integrationGoogleCreate(input: IntegrationGoogleCreateInput!) : IntegrationGoogle! @join__field(graph: API_JOURNEYS_MODERN) 
   integrationGoogleUpdate(id: ID!, input: IntegrationGoogleUpdateInput!) : IntegrationGoogle! @join__field(graph: API_JOURNEYS_MODERN) 
   integrationDelete(id: ID!) : Integration! @join__field(graph: API_JOURNEYS_MODERN) 
+  journeyAiEditingSet(
+    id: ID!
+    enabled: Boolean!
+    expectedRevision: String!
+    expectedGeneration: String!
+    requestId: String!
+  ): JourneyAiEditingState! @join__field(graph: API_JOURNEYS_MODERN) 
   journeyCreate(input: JourneyCreateInput!, teamId: ID!) : Journey! @join__field(graph: API_JOURNEYS_MODERN) 
   journeyDuplicate(id: ID!, teamId: ID!, forceNonTemplate: Boolean, duplicateAsDraft: Boolean) : Journey! @join__field(graph: API_JOURNEYS_MODERN) 
   journeyFeature(id: ID!, feature: Boolean!) : Journey @join__field(graph: API_JOURNEYS_MODERN) 
@@ -1719,6 +1726,7 @@ type Query @join__type(graph: API_ANALYTICS)  @join__type(graph: API_JOURNEYS_MO
     allAccessible: Boolean
   ): [Journey!]! @join__field(graph: API_JOURNEYS_MODERN) 
   adminJourneysReport(reportType: JourneysReportType!) : PowerBiEmbed @join__field(graph: API_JOURNEYS_MODERN) 
+  journeyAiEditing(id: ID!) : JourneyAiEditingState! @join__field(graph: API_JOURNEYS_MODERN) 
   journey(id: ID!, idType: IdType = slug, options: JourneysQueryOptions) : Journey! @join__field(graph: API_JOURNEYS_MODERN) 
   journeys(where: JourneysFilter, options: JourneysQueryOptions) : [Journey!]! @join__field(graph: API_JOURNEYS_MODERN) 
   """
@@ -3860,6 +3868,15 @@ type Journey @join__type(graph: API_JOURNEYS_MODERN, key: "id")  {
   """
   blockTypenames: [String!]!
   journeyCollections: [JourneyCollection!]!
+}
+
+type JourneyAiEditingState @join__type(graph: API_JOURNEYS_MODERN)  {
+  journeyId: ID!
+  enabled: Boolean!
+  generation: String!
+  revision: String!
+  status: JourneyAiEditingStatus!
+  changeId: String
 }
 
 type JourneyAiTranslateProgress @join__type(graph: API_JOURNEYS_MODERN)  {
@@ -6819,6 +6836,13 @@ enum JourneyMenuButtonIcon @join__type(graph: API_JOURNEYS_MODERN)  {
   ellipsis @join__enumValue(graph: API_JOURNEYS_MODERN) 
   grid1 @join__enumValue(graph: API_JOURNEYS_MODERN) 
   chevronDown @join__enumValue(graph: API_JOURNEYS_MODERN) 
+}
+
+enum JourneyAiEditingStatus @join__type(graph: API_JOURNEYS_MODERN)  {
+  ON @join__enumValue(graph: API_JOURNEYS_MODERN) 
+  OFF @join__enumValue(graph: API_JOURNEYS_MODERN) 
+  PENDING @join__enumValue(graph: API_JOURNEYS_MODERN) 
+  CONFLICT @join__enumValue(graph: API_JOURNEYS_MODERN) 
 }
 
 enum JourneyVisitorSort @join__type(graph: API_JOURNEYS_MODERN)  {

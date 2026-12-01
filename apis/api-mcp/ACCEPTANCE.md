@@ -170,4 +170,26 @@ Local controlled-adapter tests do not satisfy them.
       Local PostgreSQL tests with controlled identity, catalog and flag adapters
       do not establish these live-provider or human acceptance results.
 
+Issue #10763 adds the human-controlled setting foundation. Its stored On value
+does not negotiate dynamic access or broaden existing fixed grants. #10764 owns
+fresh dynamic consent and reads, #10765 connection management and renewal,
+#10766 draft edits and history, #10767 published edits and public delivery, and
+#10768 media. Consumers must reject unsupported policy versions until their
+respective implementations land.
+
+- [ ] In normal Admin with approved Firebase identities, verify the translated,
+      keyboard-accessible Allow AI editing control with two editor sessions,
+      denied identities, stale revisions, unavailable authority and Pending
+      recovery. Local component tests and controlled identity adapters do not
+      establish browser/provider acceptance.
+- [ ] On the assembled candidate, race disable/re-enable with transfer, ACL loss,
+      publication and accepted work across replicas. Confirm that old generations
+      cannot release protected output after reopening, and that elapsed time or a
+      missing participant response never clears Pending. Qualify PostgreSQL 16
+      migration/defaults and host-built image startup on the approved host.
+- [ ] With fresh explicit dynamic approvals in real Claude and ChatGPT, verify
+      current eligibility, View only, live published changes and media attachment
+      only after the corresponding slices land. Check ordinary Admin and public
+      playback independently, including that disabling never unpublishes.
+
 Every stage and real-client check in the generated plan remains unexecuted in the initial source phase. This includes #10583 AWS setup/deployment; actual IAM/ingress/digests; live providers; complete-registry deployed full-stack tests; normal-browser private preview and human Publish; actual Claude/ChatGPT sign-in, consent, compatibility, tools-only conversation, history, upload, generation, expiry/renewal and conflict recovery; multi-replica races, operational alert delivery, rotation, limits, retention and digest rollback. Client fixes require feature incorporation, stage redeployment and affected retests. No stage/main/production promotion, production-cohort enablement or release approval is claimed. The supervising chat owns the deferred ledger on #10153 and feature merge; implementation agents never merge or close this gate on local results alone.

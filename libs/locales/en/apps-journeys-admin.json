@@ -1885,5 +1885,12 @@
   "Verify your email and sign in again to continue connecting your agent.": "Verify your email and sign in again to continue connecting your agent.",
   "Sign in again to continue connecting your agent.": "Sign in again to continue connecting your agent.",
   "Connection details could not be loaded. Retry to review your connection. Nothing will be approved automatically.": "Connection details could not be loaded. Retry to review your connection. Nothing will be approved automatically.",
-  "Sign in again": "Sign in again"
+  "Sign in again": "Sign in again",
+  "The journey changed. Review the current setting and try again.": "The journey changed. Review the current setting and try again.",
+  "The setting could not be confirmed. Refresh or retry the request.": "The setting could not be confirmed. Refresh or retry the request.",
+  "Allow AI editing": "Allow AI editing",
+  "Setting unavailable": "Setting unavailable",
+  "An authorized agent can edit enabled journeys when AI editing is available. Published changes are live. Turning this off does not unpublish your journey.": "An authorized agent can edit enabled journeys when AI editing is available. Published changes are live. Turning this off does not unpublish your journey.",
+  "The setting is unavailable. Refresh to try again.": "The setting is unavailable. Refresh to try again.",
+  "Retry request": "Retry request"
 }

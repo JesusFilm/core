@@ -1,6 +1,9 @@
 import { initContextCache } from '@pothos/core'
 import {
+  GraphQLBoolean,
   GraphQLError,
+  type GraphQLFieldConfigArgumentMap,
+  GraphQLList,
   GraphQLObjectType,
   GraphQLSchema,
   GraphQLString,
@@ -18,10 +21,15 @@ import {
 } from '@core/prisma/journeys/client'
 import { prisma as usersDb } from '@core/prisma/users/client'
 
+import { journeyWithAcl } from '../../test/journeyWithAcl'
 import type { AuthenticatedContext } from '../schema/authScopes'
 import { enqueueTemplateSite } from '../workers/plausible/templateSite'
 import { enqueueShortLinkDeletes } from '../workers/shortlinkDelete/queue'
 
+import {
+  changeJourneyAiEditing,
+  journeyAiEditingInput
+} from './journeyAiEditing'
 import {
   type PermissionActor,
   coordinateJourneyPermissionMutations,
@@ -65,11 +73,24 @@ const config = {
   authorityUrl: 'http://localhost:4011',
   authoritySecret: 'p'.repeat(32)
 }
+const invitationFields = [
+  'userTeamInviteAcceptAll',
+  'userInviteAcceptAll'
+] as const
+type InvitationField = (typeof invitationFields)[number]
 
-function prismaResult<T>(value: T): Prisma.PrismaPromise<T> {
+function prismaResult<T>(value: T | Promise<T>): Prisma.PrismaPromise<T> {
   return Object.defineProperty(Promise.resolve(value), Symbol.toStringTag, {
     value: 'PrismaPromise'
   }) as Prisma.PrismaPromise<T>
+}
+
+function barrier() {
+  let resume!: () => void
+  const promise = new Promise<void>((resolve) => {
+    resume = resolve
+  })
+  return { promise, resume }
 }
 
 function fixture() {
@@ -114,6 +135,8 @@ function fixture() {
     )
   )
   raw.journey.findMany.mockResolvedValue([])
+  raw.userTeamInvite.findMany.mockResolvedValue([])
+  raw.userInvite.findMany.mockResolvedValue([])
   raw.userRole.findUnique.mockResolvedValue(null)
   raw.mcpPermissionExecution.create.mockImplementation(({ data }) => {
     const row = {
@@ -132,6 +155,9 @@ function fixture() {
       if (!row) throw new Error('No execution')
       return prismaResult(row)
     }
+  )
+  raw.mcpPermissionExecution.findUnique.mockImplementation(({ where }) =>
+    prismaResult(rows.get(String(where.id)) ?? null)
   )
   raw.mcpPermissionExecution.findMany.mockImplementation(({ where } = {}) =>
     prismaResult(
@@ -204,6 +230,24 @@ function fixture() {
     readActor
   )
   const writes = vi.fn(async () => ({ value: 'changed' }))
+  const aiEditingWrites = vi.fn(
+    async (
+      _parent: unknown,
+      args: Record<string, unknown>,
+      current: AuthenticatedContext
+    ) => changeJourneyAiEditing(db, journeyAiEditingInput.parse(args), current)
+  )
+  const AiEditingResult = new GraphQLObjectType({
+    name: 'AiEditingResult',
+    fields: {
+      journeyId: { type: GraphQLString },
+      enabled: { type: GraphQLBoolean },
+      generation: { type: GraphQLString },
+      revision: { type: GraphQLString },
+      status: { type: GraphQLString },
+      changeId: { type: GraphQLString }
+    }
+  })
   const Result = new GraphQLObjectType({
     name: 'PermissionResult',
     fields: { value: { type: GraphQLString } }
@@ -217,14 +261,33 @@ function fixture() {
       mutation: new GraphQLObjectType({
         name: 'Mutation',
         fields: Object.fromEntries(
-          coordinatedPermissionMutations.map((name) => [
-            name,
-            {
-              type: Result,
-              args: { id: { type: GraphQLString } },
-              resolve: writes
+          coordinatedPermissionMutations.map((name) => {
+            const mutationArgs: GraphQLFieldConfigArgumentMap = {
+              id: { type: GraphQLString }
             }
-          ])
+            if (name === 'journeyAiEditingSet')
+              Object.assign(mutationArgs, {
+                enabled: { type: GraphQLBoolean },
+                expectedRevision: { type: GraphQLString },
+                expectedGeneration: { type: GraphQLString },
+                requestId: { type: GraphQLString }
+              })
+            return [
+              name,
+              {
+                type:
+                  name === 'journeyAiEditingSet'
+                    ? AiEditingResult
+                    : name === 'userTeamInviteAcceptAll' ||
+                        name === 'userInviteAcceptAll'
+                      ? new GraphQLList(Result)
+                      : Result,
+                args: mutationArgs,
+                resolve:
+                  name === 'journeyAiEditingSet' ? aiEditingWrites : writes
+              }
+            ]
+          })
         )
       })
     })
@@ -239,6 +302,7 @@ function fixture() {
     readActor,
     requests,
     writes,
+    aiEditingWrites,
     schemaFor,
     setPending: () => {
       status = 'pending'
@@ -255,8 +319,342 @@ function fixture() {
   }
 }
 
+function setInvitations(
+  f: ReturnType<typeof fixture>,
+  field: InvitationField,
+  resourceIds: string[]
+) {
+  if (field === 'userTeamInviteAcceptAll') {
+    f.raw.userTeamInvite.findMany.mockResolvedValue(
+      resourceIds.map((teamId) => ({ teamId })) as Awaited<
+        ReturnType<PrismaClient['userTeamInvite']['findMany']>
+      >
+    )
+    return
+  }
+  f.raw.userInvite.findMany.mockResolvedValue(
+    resourceIds.map((journeyId) => ({ journeyId })) as Awaited<
+      ReturnType<PrismaClient['userInvite']['findMany']>
+    >
+  )
+}
+
 describe('cooperative permission mutations', () => {
   afterEach(() => vi.unstubAllGlobals())
+
+  it.each(invitationFields)(
+    'returns an empty %s result without closing gates or running the resolver',
+    async (field) => {
+      const f = fixture()
+      f.raw.userTeamInvite.findMany.mockResolvedValue([])
+      f.raw.userInvite.findMany.mockResolvedValue([])
+
+      await expect(
+        f.coordinator.run(field, {}, context, f.writes)
+      ).resolves.toEqual([])
+
+      expect(f.requests).toEqual([])
+      expect(f.rows.size).toBe(0)
+      expect(f.writes).not.toHaveBeenCalled()
+      const lookup =
+        field === 'userTeamInviteAcceptAll'
+          ? f.raw.userTeamInvite.findMany
+          : f.raw.userInvite.findMany
+      expect(lookup).toHaveBeenCalledWith({
+        where: {
+          email: 'manager@example.com',
+          acceptedAt: null,
+          removedAt: null
+        },
+        select:
+          field === 'userTeamInviteAcceptAll'
+            ? { teamId: true }
+            : { journeyId: true }
+      })
+    }
+  )
+
+  it.each(invitationFields)(
+    'decides empty %s from the admission transaction rather than a preliminary lookup',
+    async (field) => {
+      const f = fixture()
+      const tx = mockDeep<Prisma.TransactionClient>()
+      tx.$executeRaw.mockResolvedValue(0)
+      tx.mcpPermissionExecution.findFirst.mockResolvedValue(null)
+      tx.userRole.findUnique.mockResolvedValue(null)
+      tx.userTeamInvite.findMany.mockResolvedValue([])
+      tx.userInvite.findMany.mockResolvedValue([])
+      tx.journey.findMany.mockResolvedValue([])
+      f.raw.userTeamInvite.findMany.mockRejectedValue(
+        new Error('Outside admission')
+      )
+      f.raw.userInvite.findMany.mockRejectedValue(
+        new Error('Outside admission')
+      )
+      f.raw.$transaction.mockImplementation(async (operation: unknown) =>
+        (operation as (database: Prisma.TransactionClient) => Promise<unknown>)(
+          tx
+        )
+      )
+      await expect(
+        f.coordinator.run(field, {}, context, f.writes)
+      ).resolves.toEqual([])
+      expect(f.raw.userTeamInvite.findMany).not.toHaveBeenCalled()
+      expect(f.raw.userInvite.findMany).not.toHaveBeenCalled()
+      expect(f.requests).toEqual([])
+      expect(f.writes).not.toHaveBeenCalled()
+    }
+  )
+
+  it('denies public callers and current identities without email before an empty result', async () => {
+    const f = fixture()
+    const result = await execute({
+      schema: f.schemaFor(),
+      document: parse('mutation { userTeamInviteAcceptAll { value } }'),
+      contextValue: { type: 'public' }
+    })
+    expect(result.errors?.[0].extensions.code).toBe('FORBIDDEN')
+    expect(f.readActor).not.toHaveBeenCalled()
+    f.readActor.mockResolvedValue({
+      ...actor,
+      user: { ...actor.user, email: null }
+    })
+    for (const field of invitationFields)
+      await expect(
+        f.coordinator.run(field, {}, context, f.writes)
+      ).rejects.toThrow('not authorized')
+    expect(f.requests).toEqual([])
+    expect(f.writes).not.toHaveBeenCalled()
+  })
+
+  it('keeps concurrent empty Admin initializations out of permission coordination', async () => {
+    const f = fixture()
+    const schema = f.schemaFor()
+    const initialize = () =>
+      execute({
+        schema,
+        document: parse(`mutation AcceptAllInvites {
+          userTeamInviteAcceptAll { value }
+          userInviteAcceptAll { value }
+        }`),
+        contextValue: { ...initContextCache(), ...context }
+      })
+    for (const result of await Promise.all([initialize(), initialize()])) {
+      expect(result.errors).toBeUndefined()
+      expect(result.data).toEqual({
+        userTeamInviteAcceptAll: [],
+        userInviteAcceptAll: []
+      })
+    }
+    expect(f.requests).toEqual([])
+    expect(f.rows.size).toBe(0)
+    expect(f.writes).not.toHaveBeenCalled()
+  })
+
+  it.each(invitationFields)(
+    'coordinates real %s invitations with a receipt and the captured resources',
+    async (field) => {
+      const f = fixture()
+      setInvitations(f, field, ['invited'])
+      const accept = vi.fn(async () => {
+        expect(journeyTransactionScope.getStore()).toBe(f.raw)
+        expect(f.requests[0]).toMatchObject({ action: 'begin' })
+        setInvitations(f, field, [])
+        return [{ id: 'accepted' }]
+      })
+      await expect(
+        f.coordinator.run(field, {}, context, accept)
+      ).resolves.toEqual([{ id: 'accepted' }])
+      expect(accept).toHaveBeenCalledOnce()
+      expect([...f.rows.values()][0]).toMatchObject({
+        status: 'committed',
+        gateIds: [
+          'account:manager',
+          field === 'userTeamInviteAcceptAll'
+            ? 'team:invited'
+            : 'journey:invited'
+        ],
+        reportedAt: expect.any(Date)
+      })
+      // A response-loss retry sees the consumed invitations and performs no
+      // second membership write or authority change.
+      await expect(
+        f.coordinator.run(field, {}, context, accept)
+      ).resolves.toEqual([])
+      expect(accept).toHaveBeenCalledOnce()
+      expect(f.requests.map(({ action }) => action)).toEqual([
+        'begin',
+        'complete'
+      ])
+      expect(f.rows.size).toBe(1)
+    }
+  )
+
+  it.each(invitationFields)(
+    'keeps a prior pending %s execution when its invitations disappear',
+    async (field) => {
+      const f = fixture()
+      setInvitations(f, field, ['invited'])
+      f.setPending()
+      await expect(
+        f.coordinator.run(field, {}, context, f.writes)
+      ).rejects.toMatchObject({
+        extensions: { code: 'PERMISSION_CHANGE_PENDING' }
+      })
+      setInvitations(f, field, [])
+      await expect(
+        f.coordinator.run(field, {}, context, f.writes)
+      ).rejects.toMatchObject({
+        extensions: { code: 'PERMISSION_CHANGE_PENDING' }
+      })
+      expect(f.rows.size).toBe(1)
+      expect([...f.rows.values()][0].status).toBe('prepared')
+      expect(f.writes).not.toHaveBeenCalled()
+      f.schemaFor()
+      f.setReady()
+      expect(await f.coordinator.reconcile()).toBe(1)
+      expect([...f.rows.values()][0].status).toBe('failed')
+      expect(f.writes).not.toHaveBeenCalled()
+    }
+  )
+
+  it.each(invitationFields)(
+    'does not hide a failed %s execution behind an empty result',
+    async (field) => {
+      const f = fixture()
+      setInvitations(f, field, ['invited'])
+      f.writes.mockRejectedValueOnce(new Error('Controlled mutation failure'))
+      await expect(
+        f.coordinator.run(field, {}, context, f.writes)
+      ).rejects.toThrow('Controlled mutation failure')
+      setInvitations(f, field, [])
+      await expect(
+        f.coordinator.run(field, {}, context, f.writes)
+      ).rejects.toMatchObject({
+        extensions: { code: 'PERMISSION_CHANGE_FAILED' }
+      })
+      expect(f.rows.size).toBe(1)
+      expect(f.writes).toHaveBeenCalledOnce()
+    }
+  )
+
+  it.each(invitationFields)(
+    'fails closed on an unavailable %s invitation lookup',
+    async (field) => {
+      const f = fixture()
+      const error = new Error('Invitation store unavailable')
+      if (field === 'userTeamInviteAcceptAll')
+        f.raw.userTeamInvite.findMany.mockRejectedValue(error)
+      else f.raw.userInvite.findMany.mockRejectedValue(error)
+      await expect(
+        f.coordinator.run(field, {}, context, f.writes)
+      ).rejects.toBe(error)
+      expect(f.rows.size).toBe(0)
+      expect(f.requests).toEqual([])
+      expect(f.writes).not.toHaveBeenCalled()
+    }
+  )
+
+  it.each([
+    ['missing email', { ...actor, user: { ...actor.user, email: null } }],
+    ['changed identity', { ...actor, user: { ...actor.user, id: 'other' } }],
+    ['recreated account', { ...actor, createdAt: 'recreated' }],
+    ['revoked session', { ...actor, revocationTime: 'revoked' }],
+    [
+      'changed email',
+      { ...actor, user: { ...actor.user, email: 'new@example.com' } }
+    ]
+  ] as const)(
+    'denies an empty invitation result for %s at admission',
+    async (_name, changedActor) => {
+      for (const field of invitationFields) {
+        const f = fixture()
+        f.readActor.mockResolvedValueOnce(actor).mockResolvedValue(changedActor)
+        await expect(
+          f.coordinator.run(field, {}, context, f.writes)
+        ).rejects.toThrow('not authorized')
+        expect(f.requests).toEqual([])
+        expect(f.rows.size).toBe(0)
+        expect(f.writes).not.toHaveBeenCalled()
+      }
+    }
+  )
+
+  it.each(invitationFields)(
+    'fails closed when current identity is unavailable for empty %s',
+    async (field) => {
+      const f = fixture()
+      f.readActor
+        .mockResolvedValueOnce(actor)
+        .mockRejectedValue(new Error('Identity unavailable'))
+      await expect(
+        f.coordinator.run(field, {}, context, f.writes)
+      ).rejects.toThrow('Identity unavailable')
+      expect(f.requests).toEqual([])
+      expect(f.writes).not.toHaveBeenCalled()
+    }
+  )
+
+  it.each(invitationFields)(
+    'captures a real %s invitation arriving while admission waits',
+    async (field) => {
+      const f = fixture()
+      const entered = barrier()
+      const release = barrier()
+      f.raw.$executeRaw.mockImplementationOnce(() => {
+        entered.resume()
+        return prismaResult(release.promise.then(() => 0))
+      })
+      const pending = f.coordinator.run(field, {}, context, f.writes)
+      await entered.promise
+      setInvitations(f, field, ['arrived'])
+      release.resume()
+      await expect(pending).resolves.toEqual({ value: 'changed' })
+      expect(f.writes).toHaveBeenCalledOnce()
+      expect(f.requests[0].body.gateIds).toContain(
+        field === 'userTeamInviteAcceptAll' ? 'team:arrived' : 'journey:arrived'
+      )
+      expect([...f.rows.values()][0].status).toBe('committed')
+    }
+  )
+
+  it.each(invitationFields)(
+    'returns empty when a %s invitation is consumed before admission',
+    async (field) => {
+      const f = fixture()
+      setInvitations(f, field, ['consumed'])
+      f.raw.$executeRaw.mockImplementationOnce(() => {
+        setInvitations(f, field, [])
+        return prismaResult(0)
+      })
+      await expect(
+        f.coordinator.run(field, {}, context, f.writes)
+      ).resolves.toEqual([])
+      expect(f.requests).toEqual([])
+      expect(f.rows.size).toBe(0)
+      expect(f.writes).not.toHaveBeenCalled()
+    }
+  )
+
+  it.each(invitationFields)(
+    'rejects %s resources arriving after its manifest was captured',
+    async (field) => {
+      const f = fixture()
+      setInvitations(f, field, ['captured'])
+      const beforeCreate =
+        f.raw.mcpPermissionExecution.create.getMockImplementation()!
+      f.raw.mcpPermissionExecution.create.mockImplementationOnce((args) => {
+        setInvitations(f, field, ['captured', 'uncaptured'])
+        return beforeCreate(args)
+      })
+      await expect(
+        f.coordinator.run(field, {}, context, f.writes)
+      ).rejects.toThrow('Permission resources changed')
+      expect(f.writes).not.toHaveBeenCalled()
+      expect([...f.rows.values()][0].status).toBe('failed')
+      expect(f.requests.at(-1)?.body.outcome).toBe('cancelled')
+    }
+  )
 
   function serializationConflict(code = 'P2010', originalCode = '40001') {
     return new Prisma.PrismaClientKnownRequestError('Controlled conflict', {
@@ -433,7 +831,7 @@ describe('cooperative permission mutations', () => {
 
   it('rejects newly discovered invitation resources outside the closed manifest', async () => {
     const f = fixture()
-    f.raw.userTeamInvite.findMany.mockResolvedValue([])
+    setInvitations(f, 'userTeamInviteAcceptAll', ['captured-team'])
     const write = vi.fn(async () => {
       f.raw.userTeamInvite.findMany.mockResolvedValue([
         { teamId: 'uncaptured-team' }
@@ -446,7 +844,7 @@ describe('cooperative permission mutations', () => {
     expect(write).toHaveBeenCalledOnce()
     expect([...f.rows.values()][0]).toMatchObject({
       status: 'failed',
-      gateIds: ['account:manager']
+      gateIds: ['account:manager', 'team:captured-team']
     })
     expect(f.requests.filter(({ action }) => action === 'begin')).toHaveLength(
       1
@@ -1034,20 +1432,20 @@ describe('cooperative permission mutations', () => {
     ).toThrow('Invalid read')
   })
 
-  it('fences an empty invitation discovery before a later lookup can alter a membership', async () => {
+  it('returns the empty invitation snapshot without a later resolver lookup or uncaptured write', async () => {
     const f = fixture()
     f.raw.userTeamInvite.findMany
-      .mockResolvedValueOnce([])
       .mockResolvedValueOnce([])
       .mockResolvedValue([{ teamId: 'new-team' }] as unknown as Awaited<
         ReturnType<PrismaClient['userTeamInvite']['findMany']>
       >)
     await expect(
       f.coordinator.run('userTeamInviteAcceptAll', {}, context, f.writes)
-    ).rejects.toThrow('resources changed')
-    expect(f.requests[0].body.gateIds).toEqual(['account:manager'])
+    ).resolves.toEqual([])
+    expect(f.raw.userTeamInvite.findMany).toHaveBeenCalledOnce()
+    expect(f.requests).toEqual([])
     expect(f.writes).not.toHaveBeenCalled()
-    expect([...f.rows.values()][0].status).toBe('failed')
+    expect(f.rows.size).toBe(0)
   })
 
   it('reuses an identical active intent when a normal Admin caller retries Pending', async () => {
@@ -1517,5 +1915,235 @@ describe('cooperative permission mutations', () => {
     expect(await f.coordinator.reconcile()).toBe(1)
     expect([...f.rows.values()][0].status).toBe('failed')
     expect(f.raw.journey.delete).not.toHaveBeenCalled()
+  })
+})
+
+describe('durable human AI editing requests', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  function aiFixture() {
+    const f = fixture()
+    const journey = journeyWithAcl({
+      aiEditingEnabled: true,
+      userJourneys: [{ userId: 'manager', role: 'editor' }] as ReturnType<
+        typeof journeyWithAcl
+      >['userJourneys']
+    })
+    f.raw.journey.findMany.mockResolvedValue([journey])
+    f.raw.journey.findUnique.mockResolvedValue(journey)
+    let revision = 4n
+    f.raw.journeyRevision.findUnique.mockImplementation((() =>
+      prismaResult({
+        journeyId: journey.id,
+        revision,
+        lastTransactionId: null
+      })) as unknown as typeof f.raw.journeyRevision.findUnique)
+    f.raw.journey.update.mockImplementation((({
+      data
+    }: Prisma.JourneyUpdateArgs) => {
+      journey.aiEditingEnabled = data.aiEditingEnabled as boolean
+      journey.aiEditingGeneration++
+      revision++
+      return prismaResult(journey)
+    }) as unknown as typeof f.raw.journey.update)
+    const args = {
+      id: journey.id,
+      enabled: false,
+      expectedRevision: '4',
+      expectedGeneration: '0',
+      requestId: 'c9c44309-6671-4a76-a962-e2e8be89ca01'
+    }
+    const operation = (current: AuthenticatedContext) =>
+      f.aiEditingWrites(null, args, current)
+    return { ...f, journey, args, operation }
+  }
+
+  it('persists one intent, stays pending before owner writes, then recovers through the real resolver after restart', async () => {
+    const f = aiFixture()
+    f.setPending()
+    await expect(
+      f.coordinator.run('journeyAiEditingSet', f.args, context, f.operation)
+    ).rejects.toMatchObject({
+      extensions: {
+        code: 'PERMISSION_CHANGE_PENDING',
+        changeId: f.args.requestId
+      }
+    })
+    expect(f.journey.aiEditingEnabled).toBe(true)
+    expect(f.aiEditingWrites).not.toHaveBeenCalled()
+    expect(f.rows.get(f.args.requestId)?.status).toBe('prepared')
+    const restarted = createJourneyPermissionCoordinator(
+      config,
+      f.db,
+      undefined,
+      f.readActor
+    )
+    f.schemaFor(restarted)
+    f.setReady()
+    expect(await restarted.reconcile()).toBe(0)
+    expect(f.journey.aiEditingEnabled).toBe(false)
+    expect(f.journey.aiEditingGeneration).toBe(1n)
+    expect(f.rows.get(f.args.requestId)?.reportedAt).toBeInstanceOf(Date)
+    await expect(
+      f.coordinator.run('journeyAiEditingSet', f.args, context, f.operation)
+    ).resolves.toMatchObject({ status: 'OFF', generation: '1' })
+    expect(f.aiEditingWrites).toHaveBeenCalledTimes(1)
+    expect(f.rows.size).toBe(1)
+  })
+
+  it('reconciles a lost completion response without repeating the setting change', async () => {
+    const f = aiFixture()
+    f.failReports()
+    await expect(
+      f.coordinator.run('journeyAiEditingSet', f.args, context, f.operation)
+    ).rejects.toThrow('Report unavailable')
+    expect(f.rows.get(f.args.requestId)?.status).toBe('committed')
+    expect(f.rows.get(f.args.requestId)?.reportedAt).toBeNull()
+    f.restoreReports()
+    await expect(
+      f.coordinator.run('journeyAiEditingSet', f.args, context, f.operation)
+    ).resolves.toMatchObject({ status: 'OFF', generation: '1' })
+    expect(f.aiEditingWrites).toHaveBeenCalledTimes(1)
+  })
+
+  it('returns the durable result when another executor commits while the caller waits for its lock', async () => {
+    const f = aiFixture()
+    const result = {
+      journeyId: f.journey.id,
+      enabled: false,
+      generation: '1',
+      revision: '5',
+      status: 'OFF',
+      changeId: f.args.requestId
+    }
+    f.raw.$queryRaw.mockImplementationOnce(() => {
+      const row = f.rows.get(f.args.requestId)!
+      row.status = 'committed'
+      row.intent = {
+        ...(row.intent as Prisma.JsonObject),
+        aiEditingResult: result
+      }
+      return prismaResult([])
+    })
+    await expect(
+      f.coordinator.run('journeyAiEditingSet', f.args, context, f.operation)
+    ).resolves.toEqual(result)
+    expect(f.aiEditingWrites).not.toHaveBeenCalled()
+    expect(f.rows.get(f.args.requestId)?.reportedAt).toBeInstanceOf(Date)
+  })
+
+  it('settles conflicting enable/re-enable requests without overwriting the later accepted state', async () => {
+    const f = aiFixture()
+    await f.coordinator.run('journeyAiEditingSet', f.args, context, f.operation)
+    const newer = {
+      ...f.args,
+      enabled: true,
+      expectedRevision: '5',
+      expectedGeneration: '1',
+      requestId: '2391d7ce-b140-4bcd-b157-c4944477f129'
+    }
+    await f.coordinator.run('journeyAiEditingSet', newer, context, (current) =>
+      f.aiEditingWrites(null, newer, current)
+    )
+    const stale = {
+      ...f.args,
+      requestId: 'c887866c-e137-4386-9b57-7785a2888a9f'
+    }
+    await expect(
+      f.coordinator.run('journeyAiEditingSet', stale, context, (current) =>
+        f.aiEditingWrites(null, stale, current)
+      )
+    ).resolves.toMatchObject({
+      status: 'CONFLICT',
+      enabled: true,
+      generation: '2'
+    })
+    expect(f.journey.aiEditingEnabled).toBe(true)
+    expect(f.raw.journey.update).toHaveBeenCalledTimes(2)
+    expect([...f.rows.values()].every((row) => row.reportedAt != null)).toBe(
+      true
+    )
+  })
+
+  it('fences a queued disable when a later editor reaffirms On before its recovery', async () => {
+    const f = aiFixture()
+    vi.mocked(fetch).mockRejectedValueOnce(new Error('begin response lost'))
+    await expect(
+      f.coordinator.run('journeyAiEditingSet', f.args, context, f.operation)
+    ).rejects.toThrow('begin response lost')
+    expect(f.rows.get(f.args.requestId)?.status).toBe('prepared')
+    const newer = {
+      ...f.args,
+      enabled: true,
+      requestId: '2391d7ce-b140-4bcd-b157-c4944477f129'
+    }
+    await expect(
+      f.coordinator.run('journeyAiEditingSet', newer, context, (current) =>
+        f.aiEditingWrites(null, newer, current)
+      )
+    ).resolves.toMatchObject({ status: 'ON', generation: '1' })
+    const restarted = createJourneyPermissionCoordinator(
+      config,
+      f.db,
+      undefined,
+      f.readActor
+    )
+    f.schemaFor(restarted)
+    expect(await restarted.reconcile()).toBe(0)
+    expect(f.journey.aiEditingEnabled).toBe(true)
+    expect(f.journey.aiEditingGeneration).toBe(1n)
+    expect(f.raw.journey.update).toHaveBeenCalledOnce()
+    expect(
+      (f.rows.get(f.args.requestId)?.intent as Prisma.JsonObject)
+        .aiEditingResult
+    ).toMatchObject({ status: 'CONFLICT' })
+  })
+
+  it('rechecks destination rights when a pending toggle resumes after a permission change', async () => {
+    const f = aiFixture()
+    f.setPending()
+    await expect(
+      f.coordinator.run('journeyAiEditingSet', f.args, context, f.operation)
+    ).rejects.toMatchObject({
+      extensions: { code: 'PERMISSION_CHANGE_PENDING' }
+    })
+    f.journey.userJourneys = []
+    f.journey.team.userTeams = []
+    f.setReady()
+    const restarted = createJourneyPermissionCoordinator(
+      config,
+      f.db,
+      undefined,
+      f.readActor
+    )
+    f.schemaFor(restarted)
+    expect(await restarted.reconcile()).toBe(1)
+    expect(f.journey.aiEditingEnabled).toBe(true)
+    expect(f.aiEditingWrites).not.toHaveBeenCalled()
+    expect(f.rows.get(f.args.requestId)?.status).toBe('failed')
+    expect(f.rows.get(f.args.requestId)?.reportedAt).toBeNull()
+    expect(f.requests.at(-1)).toMatchObject({
+      action: 'complete',
+      body: { outcome: 'cancelled' }
+    })
+  })
+
+  it('denies changed request payloads and a user who lost access before a retry', async () => {
+    const f = aiFixture()
+    await f.coordinator.run('journeyAiEditingSet', f.args, context, f.operation)
+    await expect(
+      f.coordinator.run(
+        'journeyAiEditingSet',
+        { ...f.args, enabled: true },
+        context,
+        f.operation
+      )
+    ).rejects.toMatchObject({ extensions: { code: 'BAD_USER_INPUT' } })
+    f.journey.userJourneys = []
+    f.journey.team.userTeams = []
+    await expect(
+      f.coordinator.run('journeyAiEditingSet', f.args, context, f.operation)
+    ).rejects.toMatchObject({ extensions: { code: 'FORBIDDEN' } })
+    expect(f.aiEditingWrites).toHaveBeenCalledTimes(1)
   })
 })

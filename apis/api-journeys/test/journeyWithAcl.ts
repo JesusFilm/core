@@ -2,6 +2,8 @@ import { Journey } from '../src/schema/journey/journey.acl'
 
 export function journeyWithAcl(overrides: Partial<Journey> = {}): Journey {
   return {
+    aiEditingEnabled: false,
+    aiEditingGeneration: 0n,
     id: 'journeyId',
     title: 'Test Journey',
     description: null,
