@@ -85,3 +85,106 @@ describe('human-only AI editing GraphQL boundary', () => {
     expect(prismaMock.journey.update).not.toHaveBeenCalled()
   })
 })
+
+describe('personal dynamic membership GraphQL boundary', () => {
+  const connectionKey = 'a'.repeat(64)
+  const source = `query Membership($cursor: String) {
+    agentEligibleJourneys(connectionKey: "${connectionKey}", cursor: $cursor) {
+      journeys { id teamId title } nextCursor snapshot
+    }
+  }`
+  beforeEach(() => {
+    vi.stubEnv(
+      'JOURNEYS_MCP_INTERNAL_SECRET',
+      'synthetic-personal-membership-signing-secret'
+    )
+    prismaMock.$transaction.mockImplementation(
+      async (operation: (tx: typeof prismaMock) => Promise<unknown>) =>
+        operation(prismaMock)
+    )
+    prismaMock.journeyProfile.findUnique.mockResolvedValue({
+      acceptedTermsAt: new Date()
+    } as never)
+  })
+  afterEach(() => vi.unstubAllEnvs())
+
+  it.each([{ type: 'public' }, { type: 'interop', user: editor.user }])(
+    'denies non-human requests before discovery',
+    async (contextValue) => {
+      const result = await graphql({ schema, source, contextValue })
+      expect(result.errors?.[0].message).toContain('Not authorized')
+      expect(prismaMock.journey.findMany).not.toHaveBeenCalled()
+    }
+  )
+
+  it('returns an empty policy membership without making a grant or changing a journey', async () => {
+    prismaMock.journey.findMany.mockResolvedValue([])
+    const result = await graphql({ schema, source, contextValue: editor })
+    expect(result.errors).toBeUndefined()
+    expect(result.data?.agentEligibleJourneys).toMatchObject({
+      journeys: [],
+      nextCursor: null
+    })
+    expect(prismaMock.journey.update).not.toHaveBeenCalled()
+  })
+
+  it('paginates current human rights and requires restart after a membership change or actor switch', async () => {
+    const journeys = Array.from({ length: 51 }, (_, index) => ({
+      id: `journey-${String(index).padStart(3, '0')}`,
+      teamId: 'team',
+      title: `Title ${index}`,
+      aiEditingGeneration: 1n,
+      status: 'published',
+      revision: { revision: 1n }
+    }))
+    prismaMock.journey.findMany.mockResolvedValue(journeys as never)
+    const read = (cursor?: unknown, contextValue = editor) =>
+      graphql({ schema, source, contextValue, variableValues: { cursor } })
+    const first = await read()
+    expect(first.errors).toBeUndefined()
+    const firstPage = first.data?.agentEligibleJourneys as {
+      journeys: unknown[]
+      nextCursor: string
+    }
+    expect(firstPage.journeys).toHaveLength(50)
+    const second = await read(firstPage.nextCursor)
+    expect(second.data?.agentEligibleJourneys).toMatchObject({
+      journeys: [{ id: 'journey-050' }],
+      nextCursor: null
+    })
+    expect(prismaMock.journey.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          aiEditingEnabled: true,
+          AND: expect.arrayContaining([
+            expect.objectContaining({
+              OR: expect.arrayContaining([
+                {
+                  userJourneys: {
+                    some: { userId: editor.user.id, role: 'editor' }
+                  }
+                }
+              ])
+            })
+          ])
+        })
+      })
+    )
+    const other = await read(firstPage.nextCursor, {
+      ...editor,
+      user: { ...editor.user, id: 'other-owner' }
+    })
+    expect(other.errors?.[0].extensions.code).toBe('REVISION_CONFLICT')
+    journeys.shift()
+    const changed = await read(firstPage.nextCursor)
+    expect(changed.errors?.[0].extensions.code).toBe('REVISION_CONFLICT')
+    expect(changed.data).toBeNull()
+  })
+
+  it('denies missing current terms without enumerating private membership', async () => {
+    prismaMock.journeyProfile.findUnique.mockResolvedValue(null)
+    const result = await graphql({ schema, source, contextValue: editor })
+    expect(result.errors?.[0].message).toBe('Access denied')
+    expect(prismaMock.journey.findMany).not.toHaveBeenCalled()
+  })
+})

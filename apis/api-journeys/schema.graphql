@@ -7,6 +7,18 @@ interface Action {
   parentBlock: Block!
 }
 
+type AgentEligibleJourney {
+  id: ID!
+  teamId: ID!
+  title: String!
+}
+
+type AgentEligibleJourneyPage {
+  journeys: [AgentEligibleJourney!]!
+  snapshot: String!
+  nextCursor: String
+}
+
 interface Block {
   id: ID!
   journeyId: ID!
@@ -6326,6 +6338,7 @@ type Query {
     allAccessible: Boolean
   ): [Journey!]!
   adminJourneysReport(reportType: JourneysReportType!): PowerBiEmbed
+  agentEligibleJourneys(connectionKey: String!, cursor: String): AgentEligibleJourneyPage!
   journeyAiEditing(id: ID!): JourneyAiEditingState!
   journey(id: ID!, idType: IdType = slug, options: JourneysQueryOptions): Journey!
   journeys(where: JourneysFilter, options: JourneysQueryOptions): [Journey!]!

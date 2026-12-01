@@ -48,6 +48,7 @@ function securityAction(path: string): AuditAction | undefined {
   if (path === '/internal/reads/exchange') return 'read_exchange'
   if (path.startsWith('/internal/reads/')) return 'read_accept'
   if (path === '/connections') return 'connection_view'
+  if (/^\/connections\/[^/]+\/members$/.test(path)) return 'connection_view'
   if (path.endsWith('/disconnect')) return 'disconnect'
   if (/\/connections\/[^/]+\/access-/.test(path)) return 'access_change'
   if (path.startsWith('/connections/')) return 'renewal'

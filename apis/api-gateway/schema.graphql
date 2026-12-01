@@ -1726,6 +1726,7 @@ type Query @join__type(graph: API_ANALYTICS)  @join__type(graph: API_JOURNEYS_MO
     allAccessible: Boolean
   ): [Journey!]! @join__field(graph: API_JOURNEYS_MODERN) 
   adminJourneysReport(reportType: JourneysReportType!) : PowerBiEmbed @join__field(graph: API_JOURNEYS_MODERN) 
+  agentEligibleJourneys(connectionKey: String!, cursor: String) : AgentEligibleJourneyPage! @join__field(graph: API_JOURNEYS_MODERN) 
   journeyAiEditing(id: ID!) : JourneyAiEditingState! @join__field(graph: API_JOURNEYS_MODERN) 
   journey(id: ID!, idType: IdType = slug, options: JourneysQueryOptions) : Journey! @join__field(graph: API_JOURNEYS_MODERN) 
   journeys(where: JourneysFilter, options: JourneysQueryOptions) : [Journey!]! @join__field(graph: API_JOURNEYS_MODERN) 
@@ -2069,6 +2070,18 @@ type SiteMembership @join__type(graph: API_ANALYTICS)  {
 type SiteSharedLink @join__type(graph: API_ANALYTICS)  {
   id: String!
   slug: String!
+}
+
+type AgentEligibleJourney @join__type(graph: API_JOURNEYS_MODERN)  {
+  id: ID!
+  teamId: ID!
+  title: String!
+}
+
+type AgentEligibleJourneyPage @join__type(graph: API_JOURNEYS_MODERN)  {
+  journeys: [AgentEligibleJourney!]!
+  snapshot: String!
+  nextCursor: String
 }
 
 type Browser @join__type(graph: API_JOURNEYS_MODERN)  {

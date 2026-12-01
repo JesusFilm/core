@@ -71,7 +71,16 @@ function readCursor(token: string | undefined, secret: string) {
 export async function discoverJourneys(
   db: Prisma.TransactionClient,
   request: Extract<ReadRequest, { tool: 'journeys_list' }>,
-  claims: ReadCredential,
+  claims: Pick<
+    ReadCredential,
+    | 'subject'
+    | 'clientId'
+    | 'connectionId'
+    | 'grantVersion'
+    | 'policy'
+    | 'policyVersion'
+    | 'mode'
+  >,
   secret: string
 ) {
   assertDynamicRead(claims, request.tool)

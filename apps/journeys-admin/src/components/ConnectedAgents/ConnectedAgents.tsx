@@ -11,15 +11,20 @@ import Typography from '@mui/material/Typography'
 import { useTranslation } from 'next-i18next/pages'
 import { ReactElement, useCallback, useEffect, useState } from 'react'
 
+import { isDynamicPolicy } from '@core/yoga/mcp/accessPolicy'
+
 import { useAuth } from '../../libs/auth'
 import { getFirebaseAuth } from '../../libs/auth/firebase'
 
 import { ConnectionAccess } from './ConnectionAccess'
+import { ConnectionMembership } from './ConnectionMembership'
 
 interface Connection {
   id: string
   clientId: string
   mode: 'view' | 'edit'
+  policy?: string
+  policyVersion?: number
   status: 'active' | 'expired' | 'pending' | 'disconnected'
   version: number
   change?: { id: string; kind: string; status: 'pending' | 'complete' } | null
@@ -235,8 +240,39 @@ export function ConnectedAgents({ issuer }: { issuer: string }): ReactElement {
                   <Typography>
                     {connection.mode === 'view'
                       ? t('View only')
-                      : t('View and edit drafts')}
+                      : isDynamicPolicy(connection)
+                        ? t('View and edit')
+                        : t('View and edit drafts')}
                   </Typography>
+                  {isDynamicPolicy(connection) && (
+                    <>
+                      <Typography>
+                        {t(
+                          'All current and future AI-enabled journeys within your Admin permissions. Membership updates do not change consent or expiry.'
+                        )}
+                      </Typography>
+                      <Typography>
+                        {t(
+                          'This version supports reads and private previews; content and media changes are unavailable.'
+                        )}
+                      </Typography>
+                      {connection.status !== 'disconnected' &&
+                        connection.status !== 'pending' && (
+                          <ConnectionMembership
+                            key={
+                              connection.id +
+                              ':' +
+                              connection.version +
+                              ':' +
+                              page.csrf
+                            }
+                            connection={connection}
+                            csrf={page.csrf}
+                            send={send}
+                          />
+                        )}
+                    </>
+                  )}
                   <Typography>{statuses[connection.status]}</Typography>
                   {connection.change && (
                     <Typography>
@@ -335,9 +371,13 @@ export function ConnectedAgents({ issuer }: { issuer: string }): ReactElement {
                 {t('Renew connection {{id}}', { id: selected.id })}
               </Typography>
               <Typography>
-                {t(
-                  'Renewal keeps the selected journeys and access. It does not reset usage or retention, restore disconnected access or start unfinished jobs.'
-                )}
+                {isDynamicPolicy(selected)
+                  ? t(
+                      'Renewal keeps the dynamic policy and access mode, including when no journeys are currently eligible. It does not reset retention or restart jobs.'
+                    )
+                  : t(
+                      'Renewal keeps the selected journeys and access. It does not reset usage or retention, restore disconnected access or start unfinished jobs.'
+                    )}
               </Typography>
               {!review ? (
                 <>

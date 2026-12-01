@@ -1,0 +1,1 @@
+export { ConnectionMembership } from './ConnectionMembership'
