@@ -72,10 +72,18 @@ const invitationFields = [
 ] as const
 type InvitationField = (typeof invitationFields)[number]
 
-function prismaResult<T>(value: T): Prisma.PrismaPromise<T> {
+function prismaResult<T>(value: T | Promise<T>): Prisma.PrismaPromise<T> {
   return Object.defineProperty(Promise.resolve(value), Symbol.toStringTag, {
     value: 'PrismaPromise'
   }) as Prisma.PrismaPromise<T>
+}
+
+function barrier() {
+  let resume!: () => void
+  const promise = new Promise<void>((resolve) => {
+    resume = resolve
+  })
+  return { promise, resume }
 }
 
 function fixture() {
@@ -546,17 +554,16 @@ describe('cooperative permission mutations', () => {
     'captures a real %s invitation arriving while admission waits',
     async (field) => {
       const f = fixture()
-      const entered = Promise.withResolvers<void>()
-      const release = Promise.withResolvers<void>()
-      f.raw.$executeRaw.mockImplementationOnce(async () => {
-        entered.resolve()
-        await release.promise
-        return 0
+      const entered = barrier()
+      const release = barrier()
+      f.raw.$executeRaw.mockImplementationOnce(() => {
+        entered.resume()
+        return prismaResult(release.promise.then(() => 0))
       })
       const pending = f.coordinator.run(field, {}, context, f.writes)
       await entered.promise
       setInvitations(f, field, ['arrived'])
-      release.resolve()
+      release.resume()
       await expect(pending).resolves.toEqual({ value: 'changed' })
       expect(f.writes).toHaveBeenCalledOnce()
       expect(f.requests[0].body.gateIds).toContain(
@@ -571,9 +578,9 @@ describe('cooperative permission mutations', () => {
     async (field) => {
       const f = fixture()
       setInvitations(f, field, ['consumed'])
-      f.raw.$executeRaw.mockImplementationOnce(async () => {
+      f.raw.$executeRaw.mockImplementationOnce(() => {
         setInvitations(f, field, [])
-        return 0
+        return prismaResult(0)
       })
       await expect(
         f.coordinator.run(field, {}, context, f.writes)
