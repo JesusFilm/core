@@ -42,6 +42,7 @@ import {
 import { structureCommandNames } from '@core/yoga/mcp/structureContract'
 
 import { availableCommand, projectCommandSchema } from './authoringCapabilities'
+import { projectMediaTools, readMediaAvailability } from './mediaCapabilities'
 import type { ReadSession } from './reads'
 
 export const protocolVersions = ['2026-07-28', '2025-11-25']
@@ -296,8 +297,13 @@ export function createProtocolServer(reads?: ReadSession): McpServer {
   })
   server.server.setRequestHandler('tools/list', async () => {
     const features = (await reads.features?.()) ?? []
+    const discovery = await reads.read({
+      tool: 'journeys_list',
+      input: { limit: 1 }
+    })
+    const media = readMediaAvailability(discovery.mediaAvailability)
     return {
-      tools: tools.map((tool) => {
+      tools: projectMediaTools(tools, media).map((tool) => {
         if (tool.name === 'journey_edit')
           return {
             ...tool,

@@ -1,3 +1,7 @@
+import {
+  type MediaAvailability,
+  probeMediaAvailability
+} from '@core/yoga/mcp/mediaAvailability'
 import { createHmac, randomUUID } from 'node:crypto'
 
 import type { Plugin } from 'graphql-yoga'
@@ -365,6 +369,10 @@ export function createJourneyReadHandler(
               }
             )
           : undefined
+      const mediaAvailability = await probeMediaAvailability(
+        config.media,
+        config
+      )
       const result = await db.$transaction(
         async (tx) => {
           if (readPermit) {
@@ -444,6 +452,7 @@ export function createJourneyReadHandler(
                       claims,
                       allowed,
                       config,
+                      mediaAvailability,
                       editHooks?.destinationRoutes
                     )
             } catch (error) {
@@ -531,6 +540,7 @@ async function snapshot(
   claims: ReadCredential,
   journeys: ReadJourney[],
   config: JourneyReadsConfig,
+  mediaAvailability: MediaAvailability,
   destinationRoutes?: DestinationRoutes
 ): Promise<ReadResult> {
   const link = (id: string) =>
@@ -539,7 +549,15 @@ async function snapshot(
     'journey_read',
     'journey_preview',
     'journey_operation_get',
-    ...(config.media ? ['journey_media_search'] : []),
+    ...(mediaAvailability.sources ? ['journey_media_search'] : []),
+    ...(config.editsEnabled &&
+    claims.mode === 'edit' &&
+    journey.status === 'draft' &&
+    (mediaAvailability.imageUploads ||
+      mediaAvailability.videoUploads ||
+      mediaAvailability.imageGeneration)
+      ? [...mediaJobTools]
+      : []),
     ...(journey.status === 'draft' ? ['journey_history'] : []),
     ...(config.editsEnabled &&
     claims.mode === 'edit' &&
@@ -569,6 +587,7 @@ async function snapshot(
     ])
     const offset = offsetFrom(input.cursor, binding, config.internalSecret)
     return boundedResult({
+      mediaAvailability,
       journeys: filtered.slice(offset, offset + input.limit).map((journey) => ({
         id: journey.id,
         title: journey.title,
@@ -673,6 +692,7 @@ async function snapshot(
   const base = {
     journeyId: journey.id,
     revision,
+    mediaAvailability,
     status: journey.status,
     allowedOperations: allowedOperations(journey),
     commands:
@@ -684,7 +704,7 @@ async function snapshot(
             ...structureCommandNames,
             ...formCommandNames,
             ...appearanceCommandNames,
-            ...(config.media
+            ...(mediaAvailability.sources
               ? [...mediaCommandNames, 'card_starter_apply']
               : [])
           ]
