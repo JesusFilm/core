@@ -16,6 +16,7 @@ import { LanguageAutocomplete } from '@core/shared/ui/LanguageAutocomplete'
 
 import { GetAdminJourneys_journeys as Journey } from '../../../../../../__generated__/GetAdminJourneys'
 import { useTitleDescLanguageUpdateMutation } from '../../../../../libs/useTitleDescLanguageUpdateMutation'
+import { JourneyAiEditing } from '../../../../JourneyAiEditing'
 
 interface JourneyDetailsDialogProps {
   open: boolean
@@ -214,6 +215,12 @@ export function JourneyDetailsDialog({
                       placement: !smUp ? 'top' : 'bottom'
                     }}
                   />
+                  {open && journeyData.template !== true && (
+                    <JourneyAiEditing
+                      key={journeyData.id}
+                      journeyId={journeyData.id}
+                    />
+                  )}
                 </Stack>
               </Form>
             </Dialog>

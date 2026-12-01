@@ -36,6 +36,12 @@ import { enqueueTemplateSite } from '../workers/plausible/templateSite'
 import { enqueueShortLinkDeletes } from '../workers/shortlinkDelete/queue'
 
 import {
+  assertJourneyAiEditingAccess,
+  assertOrdinaryAiEditingJourney,
+  journeyAiEditingInput,
+  journeyAiEditingState
+} from './journeyAiEditing'
+import {
   permissionEffectSchema,
   permissionEffectsScope
 } from './mcpPermissionEffects'
@@ -76,6 +82,7 @@ export function journeyPermissionsEnvironment(
 // This inventory is the set of cooperative Admin entrypoints. It changes no
 // GraphQL shape or Admin role. MCP still cannot invoke these mutations.
 export const coordinatedPermissionMutations = [
+  'journeyAiEditingSet',
   'userTeamUpdate',
   'userTeamDelete',
   'userTeamInviteAcceptAll',
@@ -260,6 +267,12 @@ async function affectedResources(
   if (field === 'journeyPublish') {
     if (!journeys[0] || !journeyAcl(Action.Manage, journeys[0], user)) deny()
   }
+  if (field === 'journeyAiEditingSet') {
+    journeyAiEditingInput.parse(args)
+    const journey = journeys[0] ?? null
+    assertJourneyAiEditingAccess(journey, context)
+    assertOrdinaryAiEditingJourney(journey)
+  }
   if (field === 'journeyTemplate') {
     if (
       !journeys[0] ||
@@ -319,6 +332,7 @@ const intentSchema = z.object({
   revocationTime: z.string().optional(),
   cleanupEffects: cleanupEffectsSchema.optional(),
   effects: z.array(permissionEffectSchema).optional(),
+  aiEditingResult: journeyAiEditingState.optional(),
   accountDeletion: z
     .object({
       userRecordId: z.string().nullable(),
@@ -350,6 +364,7 @@ function isAbortedSerializationConflict(error: unknown): boolean {
 }
 
 function settledInviteResult(intent: Intent): unknown {
+  if (intent.field === 'journeyAiEditingSet') return intent.aiEditingResult
   // A concurrent sign-in already consumed this execution's invitations. This
   // caller accepted no additional invitations, just like a later empty sign-in.
   if (
@@ -551,9 +566,11 @@ export function createJourneyPermissionCoordinator(
       .map(({ name }) => `${name}: $${name}`)
       .join(', ')
     const selection =
-      intent.field === 'userDeleteJourneysConfirm'
-        ? 'success deletedJourneyIds deletedTeamIds deletedUserJourneyIds deletedUserTeamIds logs { message level timestamp }'
-        : '__typename'
+      intent.field === 'journeyAiEditingSet'
+        ? 'journeyId enabled generation revision status changeId'
+        : intent.field === 'userDeleteJourneysConfirm'
+          ? 'success deletedJourneyIds deletedTeamIds deletedUserJourneyIds deletedUserTeamIds logs { message level timestamp }'
+          : '__typename'
     const document =
       parse(`mutation PermissionRecovery${definitions ? `(${definitions})` : ''} {
       ${intent.field}${argumentsList ? `(${argumentsList})` : ''} { ${selection} }
@@ -565,7 +582,8 @@ export function createJourneyPermissionCoordinator(
       contextValue: context
     })
     if (result.errors?.length) throw result.errors[0]
-    return intent.field === 'userDeleteJourneysConfirm'
+    return intent.field === 'userDeleteJourneysConfirm' ||
+      intent.field === 'journeyAiEditingSet'
       ? result.data?.[intent.field]
       : result.data
   }
@@ -640,7 +658,7 @@ export function createJourneyPermissionCoordinator(
                 }
               )
               if (current.status === 'committed')
-                return settledInviteResult(intent)
+                return settledInviteResult(intentSchema.parse(current.intent))
               if (current.status !== 'prepared')
                 throw new Error('Permission execution is no longer prepared')
               const resources = await discover(tx, intent, context)
@@ -702,6 +720,8 @@ export function createJourneyPermissionCoordinator(
                 intent.accountDeletion!.result =
                   accountCleanupResultSchema.parse(value)
               }
+              if (intent.field === 'journeyAiEditingSet')
+                intent.aiEditingResult = journeyAiEditingState.parse(value)
               await tx.mcpPermissionExecution.update({
                 where: { id },
                 data: {
@@ -786,6 +806,9 @@ export function createJourneyPermissionCoordinator(
   ): Promise<T> {
     const actor = await readActor(context.user.id)
     if (actor.user.id !== context.user.id) deny()
+    const acceptingInvitations =
+      intent.field === 'userTeamInviteAcceptAll' ||
+      intent.field === 'userInviteAcceptAll'
     intent = {
       ...intent,
       ...(actor.revocationTime ? { revocationTime: actor.revocationTime } : {})
@@ -793,11 +816,15 @@ export function createJourneyPermissionCoordinator(
     const currentRole = await db.userRole.findUnique({
       where: { userId: actor.user.id }
     })
-    const resources = await discover(db, intent, {
-      ...context,
-      user: Object.assign({}, actor.user, { roles: currentRole?.roles ?? [] }),
-      currentRoles: currentRole?.roles ?? []
-    })
+    const resources = acceptingInvitations
+      ? undefined
+      : await discover(db, intent, {
+          ...context,
+          user: Object.assign({}, actor.user, {
+            roles: currentRole?.roles ?? []
+          }),
+          currentRoles: currentRole?.roles ?? []
+        })
     const intentHash = fingerprint({
       ...intent,
       actorId: actor.user.id,
@@ -828,7 +855,8 @@ export function createJourneyPermissionCoordinator(
           intentHash,
           status: {
             in:
-              intent.field === 'userDeleteJourneysConfirm'
+              intent.field === 'userDeleteJourneysConfirm' ||
+              intent.field === 'journeyAiEditingSet'
                 ? ['prepared', 'failed', 'committed']
                 : ['prepared', 'failed']
           }
@@ -852,6 +880,28 @@ export function createJourneyPermissionCoordinator(
         orderBy: { createdAt: 'asc' }
       })
       if (existing) return existing
+      if (intent.field === 'journeyAiEditingSet') {
+        const previous = await tx.mcpPermissionExecution.findUnique({
+          where: { id: journeyAiEditingInput.parse(intent.args).requestId }
+        })
+        if (previous) {
+          if (previous.intentHash !== intentHash)
+            throw new GraphQLError('AI editing request changed', {
+              extensions: { code: 'BAD_USER_INPUT' }
+            })
+          return previous
+        }
+      }
+      if (acceptingInvitations) {
+        const freshActor = await readActor(actor.user.id)
+        if (
+          freshActor.user.id !== actor.user.id ||
+          freshActor.createdAt !== actor.createdAt ||
+          freshActor.revocationTime !== actor.revocationTime ||
+          freshActor.user.email !== actor.user.email
+        )
+          deny()
+      }
       // Another exact intent may have completed while this request waited for
       // the advisory lock. Recheck its current rights/resources before creating
       // a new executor or closing any gates.
@@ -863,12 +913,24 @@ export function createJourneyPermissionCoordinator(
         user: Object.assign({}, actor.user, { roles: role?.roles ?? [] }),
         currentRoles: role?.roles ?? []
       })
-      if (fingerprint(current) !== fingerprint(resources))
+      // This lookup is the no-op's decision point. Return its empty result
+      // directly: invoking the resolver would let a later invitation write
+      // membership without a captured manifest or closed gates.
+      if (
+        acceptingInvitations &&
+        current.journeyIds.length === 0 &&
+        current.teamIds.length === 0
+      )
+        return null
+      if (resources && fingerprint(current) !== fingerprint(resources))
         throw new Error('Permission resources changed before admission')
       return tx.mcpPermissionExecution.create({
         data: {
-          id: randomUUID(),
-          gateIds: resources.gateIds,
+          id:
+            intent.field === 'journeyAiEditingSet'
+              ? journeyAiEditingInput.parse(intent.args).requestId
+              : randomUUID(),
+          gateIds: current.gateIds,
           intentHash,
           intent: JSON.parse(JSON.stringify(intent)) as Prisma.InputJsonValue,
           actorId: actor.user.id,
@@ -876,7 +938,20 @@ export function createJourneyPermissionCoordinator(
         }
       })
     })
+    if (!execution) return [] as T
     const id = execution.id
+    if (
+      intent.field === 'journeyAiEditingSet' &&
+      execution.status === 'failed'
+    ) {
+      await db.$transaction(async (tx) => {
+        await tx.$queryRaw`SELECT id FROM "McpPermissionExecution" WHERE id = ${id} FOR UPDATE`
+        await tx.mcpPermissionExecution.updateMany({
+          where: { id, status: 'failed', intentHash },
+          data: { status: 'prepared', completedAt: null }
+        })
+      })
+    }
     running.add(id)
     try {
       return (await perform(id, operation)) as T

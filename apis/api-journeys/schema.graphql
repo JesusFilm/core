@@ -3909,6 +3909,22 @@ type Journey
   journeyCollections: [JourneyCollection!]!
 }
 
+type JourneyAiEditingState {
+  journeyId: ID!
+  enabled: Boolean!
+  generation: String!
+  revision: String!
+  status: JourneyAiEditingStatus!
+  changeId: String
+}
+
+enum JourneyAiEditingStatus {
+  ON
+  OFF
+  PENDING
+  CONFLICT
+}
+
 input JourneyAiTranslateInput {
   """The ID of the journey to translate"""
   journeyId: ID!
@@ -5667,6 +5683,7 @@ type Mutation {
   integrationGoogleCreate(input: IntegrationGoogleCreateInput!): IntegrationGoogle!
   integrationGoogleUpdate(id: ID!, input: IntegrationGoogleUpdateInput!): IntegrationGoogle!
   integrationDelete(id: ID!): Integration!
+  journeyAiEditingSet(id: ID!, enabled: Boolean!, expectedRevision: String!, expectedGeneration: String!, requestId: String!): JourneyAiEditingState!
   journeyCreate(input: JourneyCreateInput!, teamId: ID!): Journey!
   journeyDuplicate(id: ID!, teamId: ID!, forceNonTemplate: Boolean, duplicateAsDraft: Boolean): Journey!
   journeyFeature(id: ID!, feature: Boolean!): Journey
@@ -6309,6 +6326,7 @@ type Query {
     allAccessible: Boolean
   ): [Journey!]!
   adminJourneysReport(reportType: JourneysReportType!): PowerBiEmbed
+  journeyAiEditing(id: ID!): JourneyAiEditingState!
   journey(id: ID!, idType: IdType = slug, options: JourneysQueryOptions): Journey!
   journeys(where: JourneysFilter, options: JourneysQueryOptions): [Journey!]!
 
