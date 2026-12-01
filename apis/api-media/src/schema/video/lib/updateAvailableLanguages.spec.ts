@@ -673,6 +673,40 @@ describe('cascading availableLanguages upward to the root', () => {
     expect(store.outer.availableLanguages).toEqual(['529'])
   })
 
+  it('records a failed parent lookup and still completes the sibling branches', async () => {
+    const store = buildFixtureGraph({
+      leaf: {
+        variants: ['529', '496'],
+        childIds: [],
+        availableLanguages: ['529', '496']
+      },
+      A: { variants: [], childIds: ['leaf'], availableLanguages: ['529'] },
+      B: { variants: [], childIds: ['leaf'], availableLanguages: ['529'] },
+      outerB: { variants: [], childIds: ['B'], availableLanguages: ['529'] }
+    })
+    const lookup = prismaMock.video.findMany.getMockImplementation() as (
+      args: unknown
+    ) => Promise<Video[]>
+    // Looking up A's parents fails; B's lookup still works.
+    prismaMock.video.findMany.mockImplementation(((args: {
+      where?: { children?: { some?: { id?: string } } }
+    }) =>
+      args.where?.children?.some?.id === 'A'
+        ? Promise.reject(new Error('lookup failed'))
+        : lookup(args)) as never)
+
+    const error = await captureRejection(
+      updateParentCollectionLanguages('leaf')
+    )
+
+    expect(error).toBeInstanceOf(AggregateError)
+    expect((error as AggregateError).errors).toHaveLength(1)
+    expect(store.outerB.availableLanguages.slice().sort()).toEqual([
+      '496',
+      '529'
+    ])
+  })
+
   it('reports every failed ancestor, not just the first', async () => {
     const store = buildFixtureGraph({
       leaf: {

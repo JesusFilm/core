@@ -375,7 +375,7 @@ export async function updateParentCollectionLanguages(
 ): Promise<void> {
   const failures: Array<{ videoId: string; error: unknown }> = []
 
-  let currentLevel = await collectNextLevel([childVideoId], childVideoId)
+  let currentLevel = await collectNextLevel([childVideoId], childVideoId, failures)
   let levelsWalked = 0
 
   while (currentLevel.length > 0) {
@@ -407,7 +407,7 @@ export async function updateParentCollectionLanguages(
       }
     }
 
-    currentLevel = await collectNextLevel(changed, childVideoId)
+    currentLevel = await collectNextLevel(changed, childVideoId, failures)
   }
 
   if (failures.length > 0) {
@@ -425,14 +425,25 @@ export async function updateParentCollectionLanguages(
 // that started the cascade is excluded - the caller has already written it.
 async function collectNextLevel(
   videoIds: readonly string[],
-  originVideoId: string
+  originVideoId: string,
+  failures: Array<{ videoId: string; error: unknown }>
 ): Promise<string[]> {
   const nextLevel = new Set<string>()
 
   for (const videoId of videoIds) {
-    for (const parentId of await findContainerParentIds(videoId)) {
-      if (parentId === originVideoId) continue
-      nextLevel.add(parentId)
+    try {
+      for (const parentId of await findContainerParentIds(videoId)) {
+        if (parentId === originVideoId) continue
+        nextLevel.add(parentId)
+      }
+    } catch (error) {
+      // Its ancestors can't be found, so they can't be walked; record it and
+      // keep the sibling branches going.
+      failures.push({ videoId, error })
+      logger.error(
+        { videoId, error },
+        'Failed to look up parents for the availableLanguages cascade - continuing the rest of the cascade, but the error will be rethrown'
+      )
     }
   }
 

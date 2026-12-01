@@ -919,12 +919,16 @@ builder.mutationFields((t) => ({
       // change upward through its own parents to the root of the container
       // hierarchy.
       let languageSyncFailed = false
+      // `video` was loaded before this recompute, so a client selecting
+      // `availableLanguages` would otherwise get the pre-change list.
+      let recomputedLanguages: string[] | undefined
       if (input.childIds !== undefined) {
         try {
           const { before, after } = await updateVideoAvailableLanguages(
             video.id,
             { skipCache: true, skipAlgolia: true }
           )
+          recomputedLanguages = after
           if (!sameLanguageSet(before, after)) {
             await updateParentCollectionLanguages(video.id)
           }
@@ -1012,7 +1016,9 @@ builder.mutationFields((t) => ({
         )
       }
 
-      return video
+      return recomputedLanguages != null
+        ? { ...video, availableLanguages: recomputedLanguages }
+        : video
     }
   }),
   videoDelete: t.withAuth({ isPublisher: true }).prismaField({
