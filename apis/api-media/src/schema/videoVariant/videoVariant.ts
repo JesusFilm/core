@@ -9,10 +9,7 @@ import {
   videoCacheReset,
   videoVariantCacheReset
 } from '../../lib/videoCacheReset'
-import {
-  enqueueVideoAlgoliaSync,
-  videoOnlyScope
-} from '../../workers/videoAlgoliaSync'
+import { enqueueVideoAlgoliaSync } from '../../workers/videoAlgoliaSync'
 import { builder, toPrismaDateTimeFilter } from '../builder'
 import { deleteR2File } from '../cloudflare/r2/asset'
 import { Language } from '../language'

@@ -4060,16 +4060,16 @@ describe('videoVariant', () => {
           )
           await handleParentVariantCreation('child-1', '529')
 
-          const [sqlParts, ...values] = prismaMock.$queryRaw.mock
-            .calls[0] as [readonly string[], ...unknown[]]
+          const [sqlParts, ...values] = prismaMock.$queryRaw.mock.calls[0] as [
+            readonly string[],
+            ...unknown[]
+          ]
           expect(sqlParts.join(' ')).toContain('FOR NO KEY UPDATE')
           expect(values).toEqual(['parent-1'])
           // Taken before the variant write, so two concurrent callers acquire
           // the parent row in the same order rather than deadlocking on a
           // shared-to-exclusive upgrade.
-          expect(
-            prismaMock.$queryRaw.mock.invocationCallOrder[0]
-          ).toBeLessThan(
+          expect(prismaMock.$queryRaw.mock.invocationCallOrder[0]).toBeLessThan(
             prismaMock.videoVariant.create.mock.invocationCallOrder[0]
           )
         })
