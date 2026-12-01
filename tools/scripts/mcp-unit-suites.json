@@ -4,7 +4,8 @@
     "files": [
       "apis/api-auth/src/config.spec.ts",
       "apis/api-auth/src/consent.spec.ts",
-      "apis/api-auth/src/identity.spec.ts"
+      "apis/api-auth/src/identity.spec.ts",
+      "apis/api-auth/src/permissionSettlement.spec.ts"
     ]
   },
   "api-mcp": {
@@ -37,7 +38,10 @@
       "apis/api-journeys/src/lib/mcpMedia.spec.ts",
       "apis/api-journeys/src/lib/mcpPermissions.spec.ts",
       "apis/api-journeys/src/lib/mcpReadPage.spec.ts",
-      "apis/api-journeys/src/lib/mcpStructure.spec.ts"
+      "apis/api-journeys/src/lib/mcpStructure.spec.ts",
+      "apis/api-journeys/src/lib/journeyAiEditing.spec.ts",
+      "apis/api-journeys/src/schema/journey/journeyDuplicate.mutation.spec.ts",
+      "apis/api-journeys/src/lib/journeyAiEditingSchema.spec.ts"
     ]
   },
   "api-gateway": {
@@ -64,7 +68,8 @@
       "apps/journeys-admin/test/pages/agents.spec.tsx",
       "apps/journeys-admin/test/privatePreview/application.spec.tsx",
       "apps/journeys-admin/test/privatePreview/previewApi.spec.ts",
-      "apps/journeys-admin/test/privatePreview/previewPage.spec.tsx"
+      "apps/journeys-admin/test/privatePreview/previewPage.spec.tsx",
+      "apps/journeys-admin/src/components/JourneyAiEditing/JourneyAiEditing.spec.tsx"
     ]
   }
 }

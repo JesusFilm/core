@@ -1,6 +1,7 @@
 import { initContextCache } from '@pothos/core'
 import {
   GraphQLError,
+  GraphQLBoolean,
   GraphQLObjectType,
   GraphQLSchema,
   GraphQLString,
@@ -19,6 +20,7 @@ import {
 import { prisma as usersDb } from '@core/prisma/users/client'
 
 import type { AuthenticatedContext } from '../schema/authScopes'
+import { journeyWithAcl } from '../../test/journeyWithAcl'
 import { enqueueTemplateSite } from '../workers/plausible/templateSite'
 import { enqueueShortLinkDeletes } from '../workers/shortlinkDelete/queue'
 
@@ -30,6 +32,10 @@ import {
   journeyPermissionsEnvironment
 } from './mcpPermissions'
 import { deleteUnusedMedia } from './mediaCleanup/mediaCleanup'
+import {
+  changeJourneyAiEditing,
+  journeyAiEditingInput
+} from './journeyAiEditing'
 
 vi.mock('@core/prisma/users/client', () => ({
   prisma: { user: { findUnique: vi.fn(), findFirst: vi.fn() } }
@@ -133,6 +139,9 @@ function fixture() {
       return prismaResult(row)
     }
   )
+  raw.mcpPermissionExecution.findUnique.mockImplementation(({ where }) =>
+    prismaResult(rows.get(String(where.id)) ?? null)
+  )
   raw.mcpPermissionExecution.findMany.mockImplementation(({ where } = {}) =>
     prismaResult(
       [...rows.values()]
@@ -204,6 +213,24 @@ function fixture() {
     readActor
   )
   const writes = vi.fn(async () => ({ value: 'changed' }))
+  const aiEditingWrites = vi.fn(
+    async (
+      _parent: unknown,
+      args: Record<string, unknown>,
+      current: AuthenticatedContext
+    ) => changeJourneyAiEditing(db, journeyAiEditingInput.parse(args), current)
+  )
+  const AiEditingResult = new GraphQLObjectType({
+    name: 'AiEditingResult',
+    fields: {
+      journeyId: { type: GraphQLString },
+      enabled: { type: GraphQLBoolean },
+      generation: { type: GraphQLString },
+      revision: { type: GraphQLString },
+      status: { type: GraphQLString },
+      changeId: { type: GraphQLString }
+    }
+  })
   const Result = new GraphQLObjectType({
     name: 'PermissionResult',
     fields: { value: { type: GraphQLString } }
@@ -220,9 +247,21 @@ function fixture() {
           coordinatedPermissionMutations.map((name) => [
             name,
             {
-              type: Result,
-              args: { id: { type: GraphQLString } },
-              resolve: writes
+              type: name === 'journeyAiEditingSet' ? AiEditingResult : Result,
+              args:
+                name === 'journeyAiEditingSet'
+                  ? {
+                      id: { type: GraphQLString },
+                      enabled: { type: GraphQLBoolean },
+                      expectedRevision: { type: GraphQLString },
+                      expectedGeneration: { type: GraphQLString },
+                      requestId: { type: GraphQLString }
+                    }
+                  : ({ id: { type: GraphQLString } } as Record<
+                      string,
+                      { type: typeof GraphQLString | typeof GraphQLBoolean }
+                    >),
+              resolve: name === 'journeyAiEditingSet' ? aiEditingWrites : writes
             }
           ])
         )
@@ -239,6 +278,7 @@ function fixture() {
     readActor,
     requests,
     writes,
+    aiEditingWrites,
     schemaFor,
     setPending: () => {
       status = 'pending'
@@ -1517,5 +1557,235 @@ describe('cooperative permission mutations', () => {
     expect(await f.coordinator.reconcile()).toBe(1)
     expect([...f.rows.values()][0].status).toBe('failed')
     expect(f.raw.journey.delete).not.toHaveBeenCalled()
+  })
+})
+
+describe('durable human AI editing requests', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  function aiFixture() {
+    const f = fixture()
+    const journey = journeyWithAcl({
+      aiEditingEnabled: true,
+      userJourneys: [{ userId: 'manager', role: 'editor' }] as ReturnType<
+        typeof journeyWithAcl
+      >['userJourneys']
+    })
+    f.raw.journey.findMany.mockResolvedValue([journey])
+    f.raw.journey.findUnique.mockResolvedValue(journey)
+    let revision = 4n
+    f.raw.journeyRevision.findUnique.mockImplementation((() =>
+      prismaResult({
+        journeyId: journey.id,
+        revision,
+        lastTransactionId: null
+      })) as unknown as typeof f.raw.journeyRevision.findUnique)
+    f.raw.journey.update.mockImplementation((({
+      data
+    }: Prisma.JourneyUpdateArgs) => {
+      journey.aiEditingEnabled = data.aiEditingEnabled as boolean
+      journey.aiEditingGeneration++
+      revision++
+      return prismaResult(journey)
+    }) as unknown as typeof f.raw.journey.update)
+    const args = {
+      id: journey.id,
+      enabled: false,
+      expectedRevision: '4',
+      expectedGeneration: '0',
+      requestId: 'c9c44309-6671-4a76-a962-e2e8be89ca01'
+    }
+    const operation = (current: AuthenticatedContext) =>
+      f.aiEditingWrites(null, args, current)
+    return { ...f, journey, args, operation }
+  }
+
+  it('persists one intent, stays pending before owner writes, then recovers through the real resolver after restart', async () => {
+    const f = aiFixture()
+    f.setPending()
+    await expect(
+      f.coordinator.run('journeyAiEditingSet', f.args, context, f.operation)
+    ).rejects.toMatchObject({
+      extensions: {
+        code: 'PERMISSION_CHANGE_PENDING',
+        changeId: f.args.requestId
+      }
+    })
+    expect(f.journey.aiEditingEnabled).toBe(true)
+    expect(f.aiEditingWrites).not.toHaveBeenCalled()
+    expect(f.rows.get(f.args.requestId)?.status).toBe('prepared')
+    const restarted = createJourneyPermissionCoordinator(
+      config,
+      f.db,
+      undefined,
+      f.readActor
+    )
+    f.schemaFor(restarted)
+    f.setReady()
+    expect(await restarted.reconcile()).toBe(0)
+    expect(f.journey.aiEditingEnabled).toBe(false)
+    expect(f.journey.aiEditingGeneration).toBe(1n)
+    expect(f.rows.get(f.args.requestId)?.reportedAt).toBeInstanceOf(Date)
+    await expect(
+      f.coordinator.run('journeyAiEditingSet', f.args, context, f.operation)
+    ).resolves.toMatchObject({ status: 'OFF', generation: '1' })
+    expect(f.aiEditingWrites).toHaveBeenCalledTimes(1)
+    expect(f.rows.size).toBe(1)
+  })
+
+  it('reconciles a lost completion response without repeating the setting change', async () => {
+    const f = aiFixture()
+    f.failReports()
+    await expect(
+      f.coordinator.run('journeyAiEditingSet', f.args, context, f.operation)
+    ).rejects.toThrow('Report unavailable')
+    expect(f.rows.get(f.args.requestId)?.status).toBe('committed')
+    expect(f.rows.get(f.args.requestId)?.reportedAt).toBeNull()
+    f.restoreReports()
+    await expect(
+      f.coordinator.run('journeyAiEditingSet', f.args, context, f.operation)
+    ).resolves.toMatchObject({ status: 'OFF', generation: '1' })
+    expect(f.aiEditingWrites).toHaveBeenCalledTimes(1)
+  })
+
+  it('returns the durable result when another executor commits while the caller waits for its lock', async () => {
+    const f = aiFixture()
+    const result = {
+      journeyId: f.journey.id,
+      enabled: false,
+      generation: '1',
+      revision: '5',
+      status: 'OFF',
+      changeId: f.args.requestId
+    }
+    f.raw.$queryRaw.mockImplementationOnce(() => {
+      const row = f.rows.get(f.args.requestId)!
+      row.status = 'committed'
+      row.intent = {
+        ...(row.intent as Prisma.JsonObject),
+        aiEditingResult: result
+      }
+      return prismaResult([])
+    })
+    await expect(
+      f.coordinator.run('journeyAiEditingSet', f.args, context, f.operation)
+    ).resolves.toEqual(result)
+    expect(f.aiEditingWrites).not.toHaveBeenCalled()
+    expect(f.rows.get(f.args.requestId)?.reportedAt).toBeInstanceOf(Date)
+  })
+
+  it('settles conflicting enable/re-enable requests without overwriting the later accepted state', async () => {
+    const f = aiFixture()
+    await f.coordinator.run('journeyAiEditingSet', f.args, context, f.operation)
+    const newer = {
+      ...f.args,
+      enabled: true,
+      expectedRevision: '5',
+      expectedGeneration: '1',
+      requestId: '2391d7ce-b140-4bcd-b157-c4944477f129'
+    }
+    await f.coordinator.run('journeyAiEditingSet', newer, context, (current) =>
+      f.aiEditingWrites(null, newer, current)
+    )
+    const stale = {
+      ...f.args,
+      requestId: 'c887866c-e137-4386-9b57-7785a2888a9f'
+    }
+    await expect(
+      f.coordinator.run('journeyAiEditingSet', stale, context, (current) =>
+        f.aiEditingWrites(null, stale, current)
+      )
+    ).resolves.toMatchObject({
+      status: 'CONFLICT',
+      enabled: true,
+      generation: '2'
+    })
+    expect(f.journey.aiEditingEnabled).toBe(true)
+    expect(f.raw.journey.update).toHaveBeenCalledTimes(2)
+    expect([...f.rows.values()].every((row) => row.reportedAt != null)).toBe(
+      true
+    )
+  })
+
+  it('fences a queued disable when a later editor reaffirms On before its recovery', async () => {
+    const f = aiFixture()
+    vi.mocked(fetch).mockRejectedValueOnce(new Error('begin response lost'))
+    await expect(
+      f.coordinator.run('journeyAiEditingSet', f.args, context, f.operation)
+    ).rejects.toThrow('begin response lost')
+    expect(f.rows.get(f.args.requestId)?.status).toBe('prepared')
+    const newer = {
+      ...f.args,
+      enabled: true,
+      requestId: '2391d7ce-b140-4bcd-b157-c4944477f129'
+    }
+    await expect(
+      f.coordinator.run('journeyAiEditingSet', newer, context, (current) =>
+        f.aiEditingWrites(null, newer, current)
+      )
+    ).resolves.toMatchObject({ status: 'ON', generation: '1' })
+    const restarted = createJourneyPermissionCoordinator(
+      config,
+      f.db,
+      undefined,
+      f.readActor
+    )
+    f.schemaFor(restarted)
+    expect(await restarted.reconcile()).toBe(0)
+    expect(f.journey.aiEditingEnabled).toBe(true)
+    expect(f.journey.aiEditingGeneration).toBe(1n)
+    expect(f.raw.journey.update).toHaveBeenCalledOnce()
+    expect(
+      (f.rows.get(f.args.requestId)?.intent as Prisma.JsonObject)
+        .aiEditingResult
+    ).toMatchObject({ status: 'CONFLICT' })
+  })
+
+  it('rechecks destination rights when a pending toggle resumes after a permission change', async () => {
+    const f = aiFixture()
+    f.setPending()
+    await expect(
+      f.coordinator.run('journeyAiEditingSet', f.args, context, f.operation)
+    ).rejects.toMatchObject({
+      extensions: { code: 'PERMISSION_CHANGE_PENDING' }
+    })
+    f.journey.userJourneys = []
+    f.journey.team.userTeams = []
+    f.setReady()
+    const restarted = createJourneyPermissionCoordinator(
+      config,
+      f.db,
+      undefined,
+      f.readActor
+    )
+    f.schemaFor(restarted)
+    expect(await restarted.reconcile()).toBe(1)
+    expect(f.journey.aiEditingEnabled).toBe(true)
+    expect(f.aiEditingWrites).not.toHaveBeenCalled()
+    expect(f.rows.get(f.args.requestId)?.status).toBe('failed')
+    expect(f.rows.get(f.args.requestId)?.reportedAt).toBeNull()
+    expect(f.requests.at(-1)).toMatchObject({
+      action: 'complete',
+      body: { outcome: 'cancelled' }
+    })
+  })
+
+  it('denies changed request payloads and a user who lost access before a retry', async () => {
+    const f = aiFixture()
+    await f.coordinator.run('journeyAiEditingSet', f.args, context, f.operation)
+    await expect(
+      f.coordinator.run(
+        'journeyAiEditingSet',
+        { ...f.args, enabled: true },
+        context,
+        f.operation
+      )
+    ).rejects.toMatchObject({ extensions: { code: 'BAD_USER_INPUT' } })
+    f.journey.userJourneys = []
+    f.journey.team.userTeams = []
+    await expect(
+      f.coordinator.run('journeyAiEditingSet', f.args, context, f.operation)
+    ).rejects.toMatchObject({ extensions: { code: 'FORBIDDEN' } })
+    expect(f.aiEditingWrites).toHaveBeenCalledTimes(1)
   })
 })
