@@ -1879,5 +1879,11 @@
   "Uploading your file": "Uploading your file",
   "Waiting for one file": "Waiting for one file",
   "Choose the same file to upload or resume": "Choose the same file to upload or resume",
-  "Resume video processing": "Resume video processing"
+  "Resume video processing": "Resume video processing",
+  "The connection result could not be confirmed. Restart connection from your agent before trying again.": "The connection result could not be confirmed. Restart connection from your agent before trying again.",
+  "This connection request is no longer valid. Restart connection from your agent.": "This connection request is no longer valid. Restart connection from your agent.",
+  "Verify your email and sign in again to continue connecting your agent.": "Verify your email and sign in again to continue connecting your agent.",
+  "Sign in again to continue connecting your agent.": "Sign in again to continue connecting your agent.",
+  "Connection details could not be loaded. Retry to review your connection. Nothing will be approved automatically.": "Connection details could not be loaded. Retry to review your connection. Nothing will be approved automatically.",
+  "Sign in again": "Sign in again"
 }
