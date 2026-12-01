@@ -1,62 +1,84 @@
-const GATEWAY_URL =
-  process.env.AGENTS_GATEWAY_URL ?? 'https://api-gateway.central.jesusfilm.org/'
+import {
+  AgentsSource,
+  BibleCitationRecord,
+  LocalizedText,
+  MediaRecord,
+  SourceError
+} from './source'
 
-const CACHE_TTL_MS = 10 * 60 * 1000
-const REQUIRED_FIELDS = ['title', 'description'] as const
+export const CURATED_ROOTS = [
+  { id: '1_jf-0-0', collection: 'JESUS' },
+  { id: '1_wl60-0-0', collection: 'Magdalena' },
+  { id: 'GOMattCollection', collection: 'LUMO' },
+  { id: 'GOMarkCollection', collection: 'LUMO' },
+  { id: 'GOLukeCollection', collection: 'LUMO' },
+  { id: 'GOJohnCollection', collection: 'LUMO' }
+] as const
 
-export interface SupportedLanguage {
+const PLAYER_URL =
+  process.env.AGENTS_PLAYER_URL ?? 'https://api.arclight.org/videoPlayerUrl'
+const MP4_QUALITIES = ['low', 'sd', 'high', 'fhd']
+const SEARCH_LIMIT_MAX = 50
+
+export interface Language {
   code: string
   name: string
 }
 
-export interface Mp4File {
-  quality: string
-  width: number
-  height: number
-  sizeInBytes: number
-  url: string
+export interface SearchResult {
+  mediaId: string
+  kind: string
+  collection: string
+  parentMediaId: string | null
+  title: string
+  durationSeconds: number
+  imageUrl: string | null
 }
 
-export interface BibleCitation {
-  book: string
-  osisId: string
-  reference: string
+export interface SearchResponse {
+  language: Language
+  query: string
+  total: number
+  results: SearchResult[]
 }
 
 export interface Media {
   mediaId: string
-  language: SupportedLanguage
+  kind: string
+  collection: string
+  language: Language
   title: string
   description: string
   snippet: string | null
   studyQuestions: string[]
-  bibleCitations: BibleCitation[]
+  bibleCitations: Array<{ book: string; osisId: string; reference: string }>
   durationSeconds: number
   imageUrl: string | null
+  embed: { url: string; html: string }
   hls: string | null
+  mp4: Array<{
+    quality: string
+    width: number
+    height: number
+    sizeInBytes: number
+    url: string
+  }>
   shareUrl: string | null
-  downloadable: boolean
-  mp4: Mp4File[]
   untranslated: string[]
 }
 
 export type AgentsErrorCode =
-  | 'media_not_found'
-  | 'language_not_supported'
-  | 'translation_incomplete'
+  | 'media_not_offered'
+  | 'language_not_offered'
+  | 'bad_request'
   | 'upstream_error'
 
 export class AgentsError extends Error {
   constructor(
     readonly code: AgentsErrorCode,
-    readonly status: 404 | 422 | 502,
+    readonly status: 400 | 404 | 502,
     message: string,
-    readonly details: {
-      mediaId: string
-      language?: string
-      missing?: string[]
-      supportedLanguages?: string[]
-    }
+    readonly details: Record<string, unknown> = {}
   ) {
     super(message)
   }
@@ -66,149 +88,21 @@ export class AgentsError extends Error {
   }
 }
 
-interface Translation {
-  value: string
-  language: { id: string }
+interface CatalogItem {
+  mediaId: string
+  collection: string
+  parentMediaId: string | null
 }
 
-interface LanguageName {
-  value: string
-  primary: boolean
+function normalize(text: string): string {
+  return text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
 }
 
-interface CatalogResponse {
-  video: {
-    id: string
-    title: Translation[]
-    description: Translation[]
-    snippet: Translation[]
-    studyQuestions: Translation[]
-    bibleCitations: Array<{
-      osisId: string
-      bibleBook: { name: Translation[] }
-      chapterStart: number
-      verseStart: number | null
-      chapterEnd: number | null
-      verseEnd: number | null
-    }>
-    images: Array<{ videoStill: string | null }>
-    variants: Array<{
-      language: { id: string; bcp47: string | null; name: LanguageName[] }
-    }>
-  } | null
+function forLanguage(texts: LocalizedText[], languageId: string): string[] {
+  return texts.filter((t) => t.languageId === languageId).map((t) => t.value)
 }
 
-interface VariantResponse {
-  video: {
-    variants: Array<{
-      hls: string | null
-      share: string | null
-      lengthInMilliseconds: number
-      downloadable: boolean
-      downloads: Array<{
-        quality: string
-        size: number
-        height: number
-        width: number
-        url: string
-      }>
-    }>
-  } | null
-}
-
-const CATALOG_QUERY = `
-  query AgentsCatalog($id: ID!) {
-    video(id: $id) {
-      id
-      title(primary: false) { value language { id } }
-      description(primary: false) { value language { id } }
-      snippet(primary: false) { value language { id } }
-      studyQuestions(primary: false) { value language { id } }
-      bibleCitations {
-        osisId
-        bibleBook { name(primary: false) { value language { id } } }
-        chapterStart
-        verseStart
-        chapterEnd
-        verseEnd
-      }
-      images { videoStill }
-      variants(input: { onlyPublished: true }) {
-        language { id bcp47 name { value primary } }
-      }
-    }
-  }
-`
-
-const VARIANT_QUERY = `
-  query AgentsVariant($id: ID!, $languageId: ID!) {
-    video(id: $id) {
-      variants(input: { languageId: $languageId, onlyPublished: true }) {
-        hls
-        share
-        lengthInMilliseconds
-        downloadable
-        downloads { quality size height width url }
-      }
-    }
-  }
-`
-
-const MP4_QUALITIES = ['low', 'sd', 'high', 'fhd']
-
-const cache = new Map<string, { expires: number; value: unknown }>()
-
-async function gateway<T>(
-  query: string,
-  variables: Record<string, string>
-): Promise<T> {
-  const key = JSON.stringify([query.length, variables])
-  const hit = cache.get(key)
-  if (hit != null && hit.expires > Date.now()) return hit.value as T
-
-  const response = await fetch(GATEWAY_URL, {
-    method: 'POST',
-    headers: {
-      'content-type': 'application/json',
-      'x-graphql-client-name': 'arclight-agents'
-    },
-    body: JSON.stringify({ query, variables })
-  })
-  const body = (await response.json()) as {
-    data?: T
-    errors?: Array<{ message: string }>
-  }
-  if (body.errors != null && body.errors.length > 0) {
-    if (body.errors.some((e) => /not found/i.test(e.message))) {
-      return { video: null } as T
-    }
-    throw new AgentsError('upstream_error', 502, 'Upstream data error', {
-      mediaId: variables.id
-    })
-  }
-  if (body.data == null) {
-    throw new AgentsError('upstream_error', 502, 'Upstream returned no data', {
-      mediaId: variables.id
-    })
-  }
-  cache.set(key, { expires: Date.now() + CACHE_TTL_MS, value: body.data })
-  return body.data
-}
-
-function pickName(names: LanguageName[], code: string): string {
-  return names.find((n) => n.primary)?.value ?? names[0]?.value ?? code
-}
-
-function byLanguage(
-  translations: Translation[],
-  languageId: string
-): Translation[] {
-  return translations.filter((t) => t.language.id === languageId)
-}
-
-type Citation = NonNullable<CatalogResponse['video']>['bibleCitations'][number]
-
-function formatReference(citation: Citation, book: string): string {
+function formatReference(citation: BibleCitationRecord, book: string): string {
   const start =
     citation.verseStart != null
       ? `${citation.chapterStart}:${citation.verseStart}`
@@ -223,149 +117,305 @@ function formatReference(citation: Citation, book: string): string {
   return end === '' ? `${book} ${start}` : `${book} ${start}-${end}`
 }
 
-interface CatalogEntry {
-  languageId: string
-  code: string
-  name: string
-  missing: string[]
+function escapeAttribute(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/"/g, '&quot;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
 }
 
-async function loadCatalog(mediaId: string): Promise<{
-  video: NonNullable<CatalogResponse['video']>
-  entries: CatalogEntry[]
-}> {
-  const data = await gateway<CatalogResponse>(CATALOG_QUERY, { id: mediaId })
-  if (data.video == null) {
+function embedFor(variantId: string, title: string): Media['embed'] {
+  const url = `${PLAYER_URL}?refId=${encodeURIComponent(variantId)}`
+  const html = `<div style="position:relative;width:100%;padding-top:56.25%"><iframe src="${url}" title="${escapeAttribute(title)}" style="position:absolute;inset:0;width:100%;height:100%;border:0" allow="autoplay; fullscreen; picture-in-picture" allowfullscreen></iframe></div>`
+  return { url, html }
+}
+
+function isTranslated(media: MediaRecord, languageId: string): boolean {
+  return (
+    forLanguage(media.title, languageId).length > 0 &&
+    forLanguage(media.description, languageId).length > 0
+  )
+}
+
+function offeredLanguages(media: MediaRecord): Language[] {
+  const byCode = new Map<string, Language>()
+  for (const language of media.variantLanguages) {
+    if (byCode.has(language.code) || !isTranslated(media, language.id)) continue
+    byCode.set(language.code, { code: language.code, name: language.name })
+  }
+  return [...byCode.values()].sort((a, b) => a.code.localeCompare(b.code))
+}
+
+export const COLLECTIONS = ['JESUS', 'Magdalena', 'LUMO'] as const
+
+export interface SearchInput {
+  language: string
+  query?: string
+  collection?: string
+  limit?: number
+}
+
+export interface AgentsService {
+  search(input: SearchInput): Promise<SearchResponse>
+  getMedia(mediaId: string, language: string): Promise<Media>
+  listLanguages(mediaId: string): Promise<Language[]>
+}
+
+export function createAgentsService(source: AgentsSource): AgentsService {
+  let catalogPromise: Promise<CatalogItem[]> | null = null
+
+  async function guard<T>(action: () => Promise<T>): Promise<T> {
+    try {
+      return await action()
+    } catch (error) {
+      if (error instanceof SourceError) {
+        throw new AgentsError('upstream_error', 502, error.message)
+      }
+      throw error
+    }
+  }
+
+  async function loadCatalog(): Promise<CatalogItem[]> {
+    const groups = await Promise.all(
+      CURATED_ROOTS.map(async (root) => {
+        const childIds = await source.getChildIds(root.id)
+        return [
+          {
+            mediaId: root.id,
+            collection: root.collection,
+            parentMediaId: null
+          },
+          ...childIds.map((id) => ({
+            mediaId: id,
+            collection: root.collection,
+            parentMediaId: root.id
+          }))
+        ]
+      })
+    )
+    const seen = new Set<string>()
+    return groups.flat().filter((item) => {
+      if (seen.has(item.mediaId)) return false
+      seen.add(item.mediaId)
+      return true
+    })
+  }
+
+  function catalog(): Promise<CatalogItem[]> {
+    catalogPromise ??= loadCatalog().catch((error: unknown) => {
+      catalogPromise = null
+      throw error
+    })
+    return catalogPromise
+  }
+
+  async function curatedItem(mediaId: string): Promise<CatalogItem> {
+    const item = (await catalog()).find((i) => i.mediaId === mediaId)
+    if (item != null) return item
     throw new AgentsError(
-      'media_not_found',
+      'media_not_offered',
       404,
-      `No media with id "${mediaId}"`,
+      `Media "${mediaId}" is not offered. Use search to find media ids.`,
       { mediaId }
     )
   }
-  const video = data.video
-  const seen = new Set<string>()
-  const entries: CatalogEntry[] = []
-  for (const variant of video.variants) {
-    const { id, bcp47, name } = variant.language
-    if (bcp47 == null || seen.has(id)) continue
-    seen.add(id)
-    const missing = REQUIRED_FIELDS.filter(
-      (field) => byLanguage(video[field], id).length === 0
+
+  async function catalogLanguages(): Promise<string[]> {
+    const codes = new Set<string>()
+    for (const root of CURATED_ROOTS) {
+      const media = await source.getMedia(root.id)
+      if (media == null) continue
+      for (const language of offeredLanguages(media)) codes.add(language.code)
+    }
+    return [...codes].sort()
+  }
+
+  async function search({
+    language,
+    query = '',
+    collection,
+    limit = 20
+  }: SearchInput): Promise<SearchResponse> {
+    const code = language.trim().toLowerCase()
+    if (code === '') {
+      throw new AgentsError(
+        'bad_request',
+        400,
+        'language is required, e.g. "es".'
+      )
+    }
+    const wanted = COLLECTIONS.find(
+      (c) => c.toLowerCase() === collection?.trim().toLowerCase()
     )
-    entries.push({
-      languageId: id,
-      code: bcp47.toLowerCase(),
-      name: pickName(name, bcp47),
-      missing
-    })
+    if (collection != null && collection.trim() !== '' && wanted == null) {
+      throw new AgentsError(
+        'bad_request',
+        400,
+        `Unknown collection "${collection}". Use one of ${COLLECTIONS.join(', ')}.`
+      )
+    }
+    const items = (await catalog()).filter(
+      (i) => wanted == null || i.collection === wanted
+    )
+    const languages = await source.findLanguages(code)
+    const terms = normalize(query).split(/\s+/).filter(Boolean)
+    const ids = items.map((i) => i.mediaId)
+
+    let offeredLanguage: Language | null = null
+    const matches: SearchResult[] = []
+    const seen = new Set<string>()
+    for (const candidate of languages) {
+      const listing = await source.listInLanguage(ids, candidate.id)
+      const byId = new Map(listing.map((l) => [l.id, l]))
+      for (const item of items) {
+        const record = byId.get(item.mediaId)
+        if (
+          record?.title == null ||
+          !record.hasDescription ||
+          record.variant == null
+        )
+          continue
+        offeredLanguage ??= { code: candidate.code, name: candidate.name }
+        if (seen.has(item.mediaId)) continue
+        const title = normalize(record.title)
+        if (!terms.every((term) => title.includes(term))) continue
+        seen.add(item.mediaId)
+        matches.push({
+          mediaId: item.mediaId,
+          kind: record.label,
+          collection: item.collection,
+          parentMediaId: item.parentMediaId,
+          title: record.title,
+          durationSeconds: Math.round(record.variant.durationMs / 1000),
+          imageUrl: record.imageUrl
+        })
+      }
+    }
+
+    if (offeredLanguage == null) {
+      throw new AgentsError(
+        'language_not_offered',
+        404,
+        `Language "${code}" is not offered. Use one of supportedLanguages.`,
+        { language: code, supportedLanguages: await catalogLanguages() }
+      )
+    }
+
+    const capped = Math.min(Math.max(1, Math.floor(limit)), SEARCH_LIMIT_MAX)
+    return {
+      language: offeredLanguage,
+      query,
+      total: matches.length,
+      results: matches.slice(0, capped)
+    }
   }
-  return { video, entries }
-}
 
-export async function listLanguages(
-  mediaId: string
-): Promise<SupportedLanguage[]> {
-  const { entries } = await loadCatalog(mediaId)
-  const languages = new Map<string, SupportedLanguage>()
-  for (const entry of entries) {
-    if (entry.missing.length > 0 || languages.has(entry.code)) continue
-    languages.set(entry.code, { code: entry.code, name: entry.name })
-  }
-  return [...languages.values()].sort((a, b) => a.code.localeCompare(b.code))
-}
-
-export async function getMedia(
-  mediaId: string,
-  languageCode: string
-): Promise<Media> {
-  const code = languageCode.trim().toLowerCase()
-  const { video, entries } = await loadCatalog(mediaId)
-  const supported = [
-    ...new Set(entries.filter((e) => e.missing.length === 0).map((e) => e.code))
-  ].sort()
-
-  const matches = entries.filter((e) => e.code === code)
-  if (matches.length === 0) {
-    throw new AgentsError(
-      'language_not_supported',
+  function notOffered(
+    mediaId: string,
+    code: string,
+    reason: 'no_video' | 'not_translated',
+    supported: Language[]
+  ): AgentsError {
+    const why =
+      reason === 'no_video'
+        ? 'there is no video in that language'
+        : 'its title or description is not translated'
+    return new AgentsError(
+      'language_not_offered',
       404,
-      `Media "${mediaId}" has no video in language "${code}". Use one of supportedLanguages.`,
-      { mediaId, language: code, supportedLanguages: supported }
-    )
-  }
-
-  const entry = matches.find((e) => e.missing.length === 0)
-  if (entry == null) {
-    throw new AgentsError(
-      'translation_incomplete',
-      422,
-      `Media "${mediaId}" has video in "${code}" but its ${matches[0].missing.join(' and ')} ${matches[0].missing.length > 1 ? 'are' : 'is'} not translated. Use one of supportedLanguages.`,
+      `Media "${mediaId}" is not offered in "${code}": ${why}. Use one of supportedLanguages.`,
       {
         mediaId,
         language: code,
-        missing: matches[0].missing,
-        supportedLanguages: supported
+        reason,
+        supportedLanguages: supported.map((l) => l.code)
       }
     )
   }
 
-  const variantData = await gateway<VariantResponse>(VARIANT_QUERY, {
-    id: mediaId,
-    languageId: entry.languageId
-  })
-  const variant = variantData.video?.variants[0]
-  const snippet = byLanguage(video.snippet, entry.languageId)[0]?.value ?? null
-  const studyQuestions = byLanguage(video.studyQuestions, entry.languageId).map(
-    (q) => q.value
-  )
-  const bibleCitations = video.bibleCitations.map((citation) => {
-    const book = byLanguage(citation.bibleBook.name, entry.languageId)[0]?.value
-    return {
-      book: book ?? citation.osisId,
-      osisId: citation.osisId,
-      reference: formatReference(citation, book ?? citation.osisId),
-      translated: book != null
+  async function getMedia(mediaId: string, language: string): Promise<Media> {
+    const code = language.trim().toLowerCase()
+    const item = await curatedItem(mediaId)
+    const media = await source.getMedia(mediaId)
+    if (media == null) {
+      throw new AgentsError(
+        'media_not_offered',
+        404,
+        `Media "${mediaId}" is not offered.`,
+        { mediaId }
+      )
     }
-  })
-  const untranslated = [
-    ...(snippet == null ? ['snippet'] : []),
-    ...(studyQuestions.length === 0 ? ['studyQuestions'] : []),
-    ...(bibleCitations.some((c) => !c.translated) ? ['bibleCitations'] : [])
-  ]
-  const mp4 =
-    variant?.downloadable === true
-      ? variant.downloads
-          .filter((d) => MP4_QUALITIES.includes(d.quality))
-          .sort((a, b) => a.height - b.height)
-          .map((d) => ({
-            quality: d.quality,
-            width: d.width,
-            height: d.height,
-            sizeInBytes: d.size,
-            url: d.url
-          }))
-      : []
+
+    const offered = offeredLanguages(media)
+    const candidates = media.variantLanguages.filter((l) => l.code === code)
+    const match = candidates.find((l) => isTranslated(media, l.id))
+    if (match == null) {
+      throw notOffered(
+        mediaId,
+        code,
+        candidates.length === 0 ? 'no_video' : 'not_translated',
+        offered
+      )
+    }
+
+    const variant = await source.getVariant(mediaId, match.id)
+    if (variant == null) throw notOffered(mediaId, code, 'no_video', offered)
+
+    const title = forLanguage(media.title, match.id)[0]
+    const snippet = forLanguage(media.snippet, match.id)[0] ?? null
+    const studyQuestions = forLanguage(media.studyQuestions, match.id)
+    const citations = media.bibleCitations.map((citation) => {
+      const book = forLanguage(citation.bookNames, match.id)[0]
+      return {
+        book: book ?? citation.osisId,
+        osisId: citation.osisId,
+        reference: formatReference(citation, book ?? citation.osisId),
+        translated: book != null
+      }
+    })
+
+    return {
+      mediaId: media.id,
+      kind: media.label,
+      collection: item.collection,
+      language: { code: match.code, name: match.name },
+      title,
+      description: forLanguage(media.description, match.id)[0],
+      snippet,
+      studyQuestions,
+      bibleCitations: citations.map(({ book, osisId, reference }) => ({
+        book,
+        osisId,
+        reference
+      })),
+      durationSeconds: Math.round(variant.durationMs / 1000),
+      imageUrl: media.imageUrl,
+      embed: embedFor(variant.id, title),
+      hls: variant.hls,
+      mp4: variant.downloadable
+        ? variant.downloads
+            .filter((d) => MP4_QUALITIES.includes(d.quality))
+            .sort((a, b) => a.height - b.height)
+        : [],
+      shareUrl: variant.shareUrl,
+      untranslated: [
+        ...(snippet == null ? ['snippet'] : []),
+        ...(studyQuestions.length === 0 ? ['studyQuestions'] : []),
+        ...(citations.some((c) => !c.translated) ? ['bibleCitations'] : [])
+      ]
+    }
+  }
+
+  async function listLanguages(mediaId: string): Promise<Language[]> {
+    await curatedItem(mediaId)
+    const media = await source.getMedia(mediaId)
+    return media == null ? [] : offeredLanguages(media)
+  }
 
   return {
-    mediaId: video.id,
-    language: { code: entry.code, name: entry.name },
-    title: byLanguage(video.title, entry.languageId)[0].value,
-    description: byLanguage(video.description, entry.languageId)[0].value,
-    snippet,
-    studyQuestions,
-    bibleCitations: bibleCitations.map(({ book, osisId, reference }) => ({
-      book,
-      osisId,
-      reference
-    })),
-    durationSeconds: Math.round((variant?.lengthInMilliseconds ?? 0) / 1000),
-    imageUrl:
-      video.images.find((i) => i.videoStill != null)?.videoStill ?? null,
-    hls: variant?.hls ?? null,
-    shareUrl: variant?.share?.replace(/^http:/, 'https:') ?? null,
-    downloadable: variant?.downloadable ?? false,
-    mp4,
-    untranslated
+    search: (input) => guard(() => search(input)),
+    getMedia: (mediaId, language) => guard(() => getMedia(mediaId, language)),
+    listLanguages: (mediaId) => guard(() => listLanguages(mediaId))
   }
 }

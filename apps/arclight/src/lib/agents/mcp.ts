@@ -1,15 +1,11 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js'
+import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js'
 import { z } from 'zod'
 
-import { AgentsError, getMedia, listLanguages } from './service'
+import { AgentsError, agents } from '.'
 
-type ToolResult = {
-  content: Array<{ type: 'text'; text: string }>
-  isError?: boolean
-}
-
-async function run(action: () => Promise<unknown>): Promise<ToolResult> {
+async function run(action: () => Promise<unknown>): Promise<CallToolResult> {
   try {
     const value = await action()
     return { content: [{ type: 'text', text: JSON.stringify(value, null, 2) }] }
@@ -23,36 +19,43 @@ async function run(action: () => Promise<unknown>): Promise<ToolResult> {
 }
 
 function createServer(): McpServer {
-  const server = new McpServer({ name: 'arclight', version: '0.1.0' })
+  const server = new McpServer({ name: 'arclight', version: '1.0.0' })
 
   server.registerTool(
-    'get_media',
+    'search',
     {
-      title: 'Get media in a language',
+      title: 'Search Jesus films',
       description:
-        'Video files (HLS, MP4 downloads, share link) and metadata (title, description, snippet, study questions, Bible citations) for one Arclight media in exactly one language. Never falls back to English. If the language is not supported the error lists supportedLanguages.',
+        'Search JESUS, Magdalena and the LUMO gospels (films and their chapters) in one language. Every word of query must appear in the title in that language. Omit query to list everything offered in that language. Returns media ids for get.',
       inputSchema: {
-        mediaId: z.string().describe('Arclight media id, e.g. 1_jf6102-0-0'),
+        language: z.string().describe('BCP-47 code, e.g. es'),
+        query: z.string().optional().describe('Words to find in titles'),
+        collection: z
+          .string()
+          .optional()
+          .describe('Limit to one collection: JESUS, Magdalena or LUMO'),
+        limit: z.number().int().min(1).max(50).optional()
+      },
+      annotations: { readOnlyHint: true, openWorldHint: false }
+    },
+    async ({ language, query, collection, limit }) =>
+      run(() => agents.search({ language, query, collection, limit }))
+  )
+
+  server.registerTool(
+    'get',
+    {
+      title: 'Get a film in a language',
+      description:
+        'One media in exactly one language: embed (iframe HTML for the Jesus Film player), HLS and MP4 URLs, share link, and translated title, description, snippet, study questions and Bible citations. Never falls back to another language; an unoffered language returns an error with supportedLanguages.',
+      inputSchema: {
+        mediaId: z.string().describe('Media id from search, e.g. 1_jf6102-0-0'),
         language: z.string().describe('BCP-47 code, e.g. es')
       },
       annotations: { readOnlyHint: true, openWorldHint: false }
     },
-    async ({ mediaId, language }) => run(() => getMedia(mediaId, language))
-  )
-
-  server.registerTool(
-    'list_languages',
-    {
-      title: 'List supported languages',
-      description:
-        'BCP-47 codes in which this media has both video and translated title and description.',
-      inputSchema: {
-        mediaId: z.string().describe('Arclight media id, e.g. 1_jf6102-0-0')
-      },
-      annotations: { readOnlyHint: true, openWorldHint: false }
-    },
-    async ({ mediaId }) =>
-      run(async () => ({ mediaId, languages: await listLanguages(mediaId) }))
+    async ({ mediaId, language }) =>
+      run(() => agents.getMedia(mediaId, language))
   )
 
   return server

@@ -2,8 +2,16 @@
 
 import { ReactNode, useEffect, useState } from 'react'
 
-type Protocol = 'rest' | 'graphql' | 'mcp'
-type Operation = 'media' | 'languages' | 'tools'
+type Protocol = 'rest' | 'mcp'
+type Operation = 'search' | 'get' | 'tools'
+
+interface Inputs {
+  language: string
+  query: string
+  collection: string
+  mediaId: string
+  apiKey: string
+}
 
 interface PreparedRequest {
   method: 'GET' | 'POST'
@@ -17,6 +25,7 @@ interface Result {
   ms: number
   rateLimit: Array<[string, string]>
   body: string
+  embedUrl: string | null
 }
 
 const RATE_LIMIT_HEADERS = [
@@ -27,72 +36,76 @@ const RATE_LIMIT_HEADERS = [
   'retry-after'
 ]
 
-const EXAMPLES = [
-  { mediaId: '1_jf6102-0-0', language: 'es', label: 'Birth of Jesus, es' },
-  { mediaId: '1_jf6102-0-0', language: 'ja', label: 'Birth of Jesus, ja' },
-  { mediaId: '1_jf-0-0', language: 'fr', label: 'JESUS film, fr' },
-  { mediaId: '1_jf6102-0-0', language: 'zh-hans', label: '404: unsupported' },
-  { mediaId: '1_jf6102-0-0', language: 'xyz', label: '404: unknown code' }
+const EXAMPLES: Array<
+  { label: string; operation: Operation } & Partial<Inputs>
+> = [
+  {
+    label: 'Search "jesus" in es',
+    operation: 'search',
+    language: 'es',
+    query: 'jesus',
+    collection: ''
+  },
+  {
+    label: 'All LUMO in fr',
+    operation: 'search',
+    language: 'fr',
+    query: '',
+    collection: 'LUMO'
+  },
+  {
+    label: 'Get Birth of Jesus, es',
+    operation: 'get',
+    mediaId: '1_jf6102-0-0',
+    language: 'es'
+  },
+  {
+    label: 'Get Magdalena, ko',
+    operation: 'get',
+    mediaId: '1_wl60-0-0',
+    language: 'ko'
+  },
+  {
+    label: 'Not offered: zh-hans',
+    operation: 'get',
+    mediaId: '1_jf6102-0-0',
+    language: 'zh-hans'
+  },
+  {
+    label: 'Not offered: outside the set',
+    operation: 'get',
+    mediaId: '1_cl-0-0',
+    language: 'en'
+  }
 ]
-
-function graphqlQuery(operation: Operation): string {
-  if (operation === 'languages') {
-    return `query Languages($mediaId: ID!) {
-  languages(mediaId: $mediaId) { code name }
-}`
-  }
-  return `query Media($mediaId: ID!, $language: String!) {
-  media(id: $mediaId, language: $language) {
-    title
-    description
-    snippet
-    studyQuestions
-    bibleCitations { reference }
-    hls
-    shareUrl
-    mp4 { quality height url }
-    untranslated
-  }
-}`
-}
 
 function prepare(
   protocol: Protocol,
   operation: Operation,
-  mediaId: string,
-  language: string,
-  apiKey: string,
-  query: string
+  inputs: Inputs
 ): PreparedRequest {
   const keyHeader: Record<string, string> =
-    apiKey === '' ? {} : { 'x-api-key': apiKey }
-  const id = encodeURIComponent(mediaId)
+    inputs.apiKey === '' ? {} : { 'x-api-key': inputs.apiKey }
   if (protocol === 'rest') {
+    if (operation === 'get') {
+      return {
+        method: 'GET',
+        path: `/agents/v1/media/${encodeURIComponent(inputs.mediaId)}/${encodeURIComponent(inputs.language)}`,
+        headers: keyHeader
+      }
+    }
+    const params = new URLSearchParams({ language: inputs.language })
+    if (inputs.query !== '') params.set('q', inputs.query)
+    if (inputs.collection !== '') params.set('collection', inputs.collection)
     return {
       method: 'GET',
-      path:
-        operation === 'languages'
-          ? `/agents/v1/media/${id}/languages`
-          : `/agents/v1/media/${id}/${encodeURIComponent(language)}`,
+      path: `/agents/v1/search?${params.toString()}`,
       headers: keyHeader
     }
   }
-  if (protocol === 'graphql') {
-    return {
-      method: 'POST',
-      path: '/agents/graphql',
-      headers: { 'content-type': 'application/json', ...keyHeader },
-      body: JSON.stringify(
-        {
-          query,
-          variables:
-            operation === 'languages' ? { mediaId } : { mediaId, language }
-        },
-        null,
-        2
-      )
-    }
-  }
+  const searchArguments: Record<string, string> = { language: inputs.language }
+  if (inputs.query !== '') searchArguments.query = inputs.query
+  if (inputs.collection !== '') searchArguments.collection = inputs.collection
   const message =
     operation === 'tools'
       ? { jsonrpc: '2.0', id: 1, method: 'tools/list' }
@@ -101,9 +114,15 @@ function prepare(
           id: 1,
           method: 'tools/call',
           params:
-            operation === 'languages'
-              ? { name: 'list_languages', arguments: { mediaId } }
-              : { name: 'get_media', arguments: { mediaId, language } }
+            operation === 'get'
+              ? {
+                  name: 'get',
+                  arguments: {
+                    mediaId: inputs.mediaId,
+                    language: inputs.language
+                  }
+                }
+              : { name: 'search', arguments: searchArguments }
         }
   return {
     method: 'POST',
@@ -129,25 +148,39 @@ function toCurl(request: PreparedRequest, origin: string): string {
   return parts.join(' \\\n  ')
 }
 
-function prettyBody(protocol: Protocol, text: string): string {
+function parseBody(
+  protocol: Protocol,
+  text: string
+): { pretty: string; embedUrl: string | null } {
   try {
     const json = JSON.parse(text) as {
+      embed?: { url?: string }
       result?: { content?: Array<{ type: string; text?: string }> }
     }
     const inner = json.result?.content?.[0]?.text
     if (protocol === 'mcp' && inner != null) {
-      const unwrapped = {
-        ...json,
-        result: {
-          ...json.result,
-          content: [{ type: 'text', text: JSON.parse(inner) as unknown }]
-        }
+      const payload = JSON.parse(inner) as { embed?: { url?: string } }
+      return {
+        pretty: JSON.stringify(
+          {
+            ...json,
+            result: {
+              ...json.result,
+              content: [{ type: 'text', text: payload }]
+            }
+          },
+          null,
+          2
+        ),
+        embedUrl: payload.embed?.url ?? null
       }
-      return JSON.stringify(unwrapped, null, 2)
     }
-    return JSON.stringify(json, null, 2)
+    return {
+      pretty: JSON.stringify(json, null, 2),
+      embedUrl: json.embed?.url ?? null
+    }
   } catch {
-    return text
+    return { pretty: text, embedUrl: null }
   }
 }
 
@@ -170,6 +203,30 @@ function Tab({
     >
       {children}
     </button>
+  )
+}
+
+function Field({
+  label,
+  value,
+  onChange,
+  placeholder
+}: {
+  label: string
+  value: string
+  onChange: (value: string) => void
+  placeholder?: string
+}): ReactNode {
+  return (
+    <label className="flex min-w-0 flex-col gap-1 text-xs font-semibold text-stone-500">
+      {label}
+      <input
+        value={value}
+        placeholder={placeholder}
+        onChange={(e) => onChange(e.target.value)}
+        className="rounded-md border border-stone-300 px-3 py-2 font-mono text-sm text-stone-900"
+      />
+    </label>
   )
 }
 
@@ -198,11 +255,14 @@ function Panel({
 export function Playground(): ReactNode {
   const [origin, setOrigin] = useState('')
   const [protocol, setProtocol] = useState<Protocol>('rest')
-  const [operation, setOperation] = useState<Operation>('media')
-  const [mediaId, setMediaId] = useState('1_jf6102-0-0')
-  const [language, setLanguage] = useState('es')
-  const [apiKey, setApiKey] = useState('demo')
-  const [query, setQuery] = useState(graphqlQuery('media'))
+  const [operation, setOperation] = useState<Operation>('search')
+  const [inputs, setInputs] = useState<Inputs>({
+    language: 'es',
+    query: 'jesus',
+    collection: '',
+    mediaId: '1_jf6102-0-0',
+    apiKey: 'demo'
+  })
   const [result, setResult] = useState<Result | null>(null)
   const [loading, setLoading] = useState(false)
 
@@ -211,19 +271,11 @@ export function Playground(): ReactNode {
   }, [])
 
   const activeOperation =
-    operation === 'tools' && protocol !== 'mcp' ? 'media' : operation
-  const request = prepare(
-    protocol,
-    activeOperation,
-    mediaId,
-    language,
-    apiKey,
-    query
-  )
+    operation === 'tools' && protocol !== 'mcp' ? 'search' : operation
+  const request = prepare(protocol, activeOperation, inputs)
 
-  function chooseOperation(next: Operation): void {
-    setOperation(next)
-    if (next !== 'tools') setQuery(graphqlQuery(next))
+  function update(field: keyof Inputs): (value: string) => void {
+    return (value) => setInputs((current) => ({ ...current, [field]: value }))
   }
 
   async function send(): Promise<void> {
@@ -236,6 +288,7 @@ export function Playground(): ReactNode {
         body: request.body
       })
       const text = await response.text()
+      const { pretty, embedUrl } = parseBody(protocol, text)
       setResult({
         status: response.status,
         ms: Math.round(performance.now() - started),
@@ -243,14 +296,16 @@ export function Playground(): ReactNode {
           const value = response.headers.get(name)
           return value == null ? [] : [[name, value] as [string, string]]
         }),
-        body: prettyBody(protocol, text)
+        body: pretty,
+        embedUrl
       })
     } catch (error) {
       setResult({
         status: 0,
         ms: Math.round(performance.now() - started),
         rateLimit: [],
-        body: String(error)
+        body: String(error),
+        embedUrl: null
       })
     } finally {
       setLoading(false)
@@ -272,11 +327,12 @@ export function Playground(): ReactNode {
         <header className="flex flex-col gap-2">
           <h1 className="text-2xl font-bold">Arclight for agents</h1>
           <p className="max-w-3xl text-sm text-stone-600">
-            One call: a media id and a BCP-47 code. You get the video files and
-            every bit of metadata in exactly that language, or a clear error
-            listing the languages that work. Same operation over REST, GraphQL
-            and MCP. Demo key <code className="font-mono">demo</code> allows 60
-            requests a minute; no key allows 10.
+            JESUS, Magdalena and the LUMO gospels. Search in a language, then
+            get one film in that language: an embed you can paste, raw HLS and
+            MP4, and translated text. If a language is not offered you get an
+            error listing the ones that are, never English instead. Demo key{' '}
+            <code className="font-mono">demo</code> allows 60 requests a minute;
+            no key allows 10.
           </p>
           <p className="flex flex-wrap gap-x-4 gap-y-1 text-sm">
             <a className="text-blue-700 underline" href="/agents/v1/docs">
@@ -288,10 +344,7 @@ export function Playground(): ReactNode {
             >
               openapi.json
             </a>
-            <a className="text-blue-700 underline" href="/agents/graphql">
-              GraphiQL
-            </a>
-            <span className="font-mono text-stone-600">
+            <span className="font-mono break-all text-stone-600">
               MCP: {origin}/agents/mcp
             </span>
           </p>
@@ -307,12 +360,6 @@ export function Playground(): ReactNode {
                 REST
               </Tab>
               <Tab
-                active={protocol === 'graphql'}
-                onClick={() => setProtocol('graphql')}
-              >
-                GraphQL
-              </Tab>
-              <Tab
                 active={protocol === 'mcp'}
                 onClick={() => setProtocol('mcp')}
               >
@@ -321,21 +368,21 @@ export function Playground(): ReactNode {
             </div>
             <div className="flex gap-1 rounded-lg bg-stone-100 p-1">
               <Tab
-                active={activeOperation === 'media'}
-                onClick={() => chooseOperation('media')}
+                active={activeOperation === 'search'}
+                onClick={() => setOperation('search')}
               >
-                Get media
+                Search
               </Tab>
               <Tab
-                active={activeOperation === 'languages'}
-                onClick={() => chooseOperation('languages')}
+                active={activeOperation === 'get'}
+                onClick={() => setOperation('get')}
               >
-                List languages
+                Get
               </Tab>
               {protocol === 'mcp' && (
                 <Tab
                   active={activeOperation === 'tools'}
-                  onClick={() => chooseOperation('tools')}
+                  onClick={() => setOperation('tools')}
                 >
                   List tools
                 </Tab>
@@ -343,33 +390,42 @@ export function Playground(): ReactNode {
             </div>
           </div>
 
-          <div className="grid gap-3 sm:grid-cols-[2fr_1fr_1fr_auto]">
-            <label className="flex flex-col gap-1 text-xs font-semibold text-stone-500">
-              Media id
-              <input
-                value={mediaId}
-                onChange={(e) => setMediaId(e.target.value)}
-                className="rounded-md border border-stone-300 px-3 py-2 font-mono text-sm text-stone-900"
+          <div className="grid gap-3 sm:grid-cols-[1fr_2fr_1fr_1fr_auto]">
+            <Field
+              label="Language (BCP-47)"
+              value={inputs.language}
+              onChange={update('language')}
+            />
+            {activeOperation === 'get' ? (
+              <Field
+                label="Media id"
+                value={inputs.mediaId}
+                onChange={update('mediaId')}
               />
-            </label>
-            <label className="flex flex-col gap-1 text-xs font-semibold text-stone-500">
-              Language (BCP-47)
-              <input
-                value={language}
-                disabled={activeOperation !== 'media'}
-                onChange={(e) => setLanguage(e.target.value)}
-                className="rounded-md border border-stone-300 px-3 py-2 font-mono text-sm text-stone-900 disabled:opacity-40"
+            ) : (
+              <Field
+                label="Search words"
+                value={inputs.query}
+                onChange={update('query')}
+                placeholder="all"
               />
-            </label>
-            <label className="flex flex-col gap-1 text-xs font-semibold text-stone-500">
-              x-api-key
-              <input
-                value={apiKey}
-                placeholder="none"
-                onChange={(e) => setApiKey(e.target.value)}
-                className="rounded-md border border-stone-300 px-3 py-2 font-mono text-sm text-stone-900"
+            )}
+            {activeOperation === 'get' ? (
+              <div />
+            ) : (
+              <Field
+                label="Collection"
+                value={inputs.collection}
+                onChange={update('collection')}
+                placeholder="JESUS, Magdalena, LUMO"
               />
-            </label>
+            )}
+            <Field
+              label="x-api-key"
+              value={inputs.apiKey}
+              onChange={update('apiKey')}
+              placeholder="none"
+            />
             <button
               type="button"
               onClick={() => void send()}
@@ -381,42 +437,45 @@ export function Playground(): ReactNode {
           </div>
 
           <div className="flex flex-wrap gap-2">
-            {EXAMPLES.map((example) => (
-              <button
-                key={example.label}
-                type="button"
-                onClick={() => {
-                  setMediaId(example.mediaId)
-                  setLanguage(example.language)
-                  chooseOperation('media')
-                }}
-                className="rounded-full border border-stone-300 px-3 py-1 text-xs text-stone-700 hover:bg-stone-100"
-              >
-                {example.label}
-              </button>
-            ))}
+            {EXAMPLES.map(
+              ({ label, operation: exampleOperation, ...values }) => (
+                <button
+                  key={label}
+                  type="button"
+                  onClick={() => {
+                    setOperation(exampleOperation)
+                    setInputs((current) => ({ ...current, ...values }))
+                  }}
+                  className="rounded-full border border-stone-300 px-3 py-1 text-xs text-stone-700 hover:bg-stone-100"
+                >
+                  {label}
+                </button>
+              )
+            )}
           </div>
-
-          {protocol === 'graphql' && activeOperation !== 'tools' && (
-            <label className="flex flex-col gap-1 text-xs font-semibold text-stone-500">
-              Query (max depth 4, max cost 40)
-              <textarea
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                rows={12}
-                spellCheck={false}
-                className="rounded-md border border-stone-300 px-3 py-2 font-mono text-xs text-stone-900"
-              />
-            </label>
-          )}
         </div>
 
         <div className="grid gap-6 lg:grid-cols-2">
-          <Panel title="Request">
-            <pre className="overflow-x-auto font-mono text-xs leading-relaxed break-all whitespace-pre-wrap">
-              {toCurl(request, origin)}
-            </pre>
-          </Panel>
+          <div className="flex min-w-0 flex-col gap-6">
+            <Panel title="Request">
+              <pre className="overflow-x-auto font-mono text-xs leading-relaxed break-all whitespace-pre-wrap">
+                {toCurl(request, origin)}
+              </pre>
+            </Panel>
+            {result?.embedUrl != null && (
+              <Panel title="Embed preview">
+                <div className="relative w-full pt-[56.25%]">
+                  <iframe
+                    src={result.embedUrl}
+                    title="Embed preview"
+                    allow="autoplay; fullscreen; picture-in-picture"
+                    allowFullScreen
+                    className="absolute inset-0 h-full w-full border-0"
+                  />
+                </div>
+              </Panel>
+            )}
+          </div>
           <Panel
             title="Response"
             aside={
@@ -452,7 +511,7 @@ export function Playground(): ReactNode {
                     </div>
                   ))}
                 </dl>
-                <pre className="max-h-[60vh] overflow-auto rounded bg-stone-50 p-3 font-mono text-xs leading-relaxed">
+                <pre className="max-h-[70vh] overflow-auto rounded bg-stone-50 p-3 font-mono text-xs leading-relaxed">
                   {result.body}
                 </pre>
               </div>
