@@ -26,9 +26,10 @@ function fixture() {
     gates: [{ id: 'journey:synthetic', generation: 0 }]
   }
   let now = new Date('2026-12-01T00:00:00Z')
-  db.$transaction.mockImplementation((async (
-    operation: (tx: Prisma.TransactionClient) => Promise<unknown>
-  ) => operation(db)) as typeof db.$transaction)
+  db.$transaction.mockImplementation(
+    async (operation: (tx: Prisma.TransactionClient) => Promise<unknown>) =>
+      operation(db)
+  )
   db.$executeRaw.mockResolvedValue(0)
   db.$queryRaw.mockImplementation(((
     strings: TemplateStringsArray,

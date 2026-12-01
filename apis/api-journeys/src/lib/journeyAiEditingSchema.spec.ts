@@ -49,9 +49,10 @@ describe('human-only AI editing GraphQL boundary', () => {
   })
 
   it('reads private setting state only through the narrow authenticated query', async () => {
-    prismaMock.$transaction.mockImplementation((async (
-      operation: (tx: typeof prismaMock) => Promise<unknown>
-    ) => operation(prismaMock)) as unknown as typeof prismaMock.$transaction)
+    prismaMock.$transaction.mockImplementation(
+      async (operation: (tx: typeof prismaMock) => Promise<unknown>) =>
+        operation(prismaMock)
+    )
     prismaMock.journey.findUnique.mockResolvedValue(journeyWithAcl())
     prismaMock.journeyRevision.findUnique.mockResolvedValue({
       journeyId: 'journeyId',

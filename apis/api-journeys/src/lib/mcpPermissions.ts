@@ -36,15 +36,15 @@ import { enqueueTemplateSite } from '../workers/plausible/templateSite'
 import { enqueueShortLinkDeletes } from '../workers/shortlinkDelete/queue'
 
 import {
-  permissionEffectSchema,
-  permissionEffectsScope
-} from './mcpPermissionEffects'
-import {
   assertJourneyAiEditingAccess,
   assertOrdinaryAiEditingJourney,
   journeyAiEditingInput,
   journeyAiEditingState
 } from './journeyAiEditing'
+import {
+  permissionEffectSchema,
+  permissionEffectsScope
+} from './mcpPermissionEffects'
 import {
   deleteUnusedMedia,
   extractCloudflareImageId
@@ -271,7 +271,7 @@ async function affectedResources(
     journeyAiEditingInput.parse(args)
     const journey = journeys[0] ?? null
     assertJourneyAiEditingAccess(journey, context)
-    assertOrdinaryAiEditingJourney(journey!)
+    assertOrdinaryAiEditingJourney(journey)
   }
   if (field === 'journeyTemplate') {
     if (
