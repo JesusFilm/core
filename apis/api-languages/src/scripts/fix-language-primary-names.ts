@@ -1,7 +1,7 @@
 import { prisma } from '@core/prisma/languages/client'
 
-import { logger as baseLogger } from '../logger'
 import { planPrimaryNameFixes } from '../lib/primaryLanguageName'
+import { logger as baseLogger } from '../logger'
 
 const log = baseLogger.child({ module: 'fix-language-primary-names' })
 
@@ -27,9 +27,7 @@ async function main(): Promise<void> {
       `${plan.unresolvedParentIds.length} language(s) with 2+ primaries and no English name left untouched`
   )
   if (plan.unresolvedParentIds.length > 0)
-    log.info(
-      `Unresolved language ids: ${plan.unresolvedParentIds.join(', ')}`
-    )
+    log.info(`Unresolved language ids: ${plan.unresolvedParentIds.join(', ')}`)
   if (!apply) return
 
   // Condition each write on the state the plan was built from, so a row
