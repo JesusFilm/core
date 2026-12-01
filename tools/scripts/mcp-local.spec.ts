@@ -1,8 +1,15 @@
 import { generateKeyPairSync } from 'node:crypto'
+import type { ChildProcess } from 'node:child_process'
+import { EventEmitter } from 'node:events'
+import { readFileSync } from 'node:fs'
 
 import {
   type LocalProfiles,
+  checkAuthorityTopology,
+  checkStartPorts,
   preflight,
+  localParticipants,
+  superviseLocalProcess,
   validateLocalProfiles
 } from './mcp-local'
 
@@ -12,10 +19,11 @@ const { privateKey, publicKey } = generateKeyPairSync('rsa', {
 const secret = (name: string) =>
   `controlled-${name}-secret-at-least-32-characters`
 function fixture(): LocalProfiles {
-  const issuer = 'http://127.0.0.1:4011'
+  const issuer = 'http://localhost:14879'
+  const privateOrigin = 'http://127.0.0.1:4002'
   const audience = 'http://127.0.0.1:4000/mcp/reads'
   const db = (name: string) =>
-    `postgresql://postgres:postgres@127.0.0.1:5432/${name}_issue_10795`
+    `postgresql://postgres:postgres@127.0.0.1:5432/${name}_issue_10780`
   const databases = {
     PG_DATABASE_URL_MEDIA: db('media'),
     PG_DATABASE_URL_JOURNEYS: db('journeys'),
@@ -30,36 +38,37 @@ function fixture(): LocalProfiles {
   }
   const workers = { REDIS_URL: '127.0.0.1', REDIS_PORT: '16379' }
   const gatewaySigning = { GATEWAY_HMAC_SECRET: secret('gateway-signing') }
+  const authority = {
+    AUTH_ENVIRONMENT: 'local',
+    AUTH_ISSUER: issuer,
+    AUTH_ADMIN_ORIGIN: 'http://127.0.0.1:4201',
+    AUTH_AUDIENCE: 'http://127.0.0.1:4010/mcp',
+    AUTH_GATEWAY_URL: 'http://127.0.0.1:4000',
+    AUTH_FIREBASE_PROJECT_ID: 'synthetic',
+    AUTH_COOKIE_KEYS: secret('cookie'),
+    AUTH_JWKS: JSON.stringify({
+      keys: [{ ...privateKey.export({ format: 'jwk' }), kid: 'synthetic' }]
+    }),
+    AUTH_INTROSPECTION_CLIENT_ID: 'local',
+    AUTH_INTROSPECTION_CLIENT_SECRET: secret('introspection'),
+    AUTH_EXCHANGE_CLIENT_SECRET: secret('exchange'),
+    AUTH_READ_OWNER_SECRET: secret('owner'),
+    AUTH_READ_GATEWAY_AUDIENCE: audience,
+    AUTH_PERMISSION_JOURNEYS_SECRET: secret('journeys-permission'),
+    AUTH_PERMISSION_USERS_SECRET: secret('users-permission'),
+    AUTH_READ_MEDIA_SECRET: secret('media-read'),
+    AUTH_PERMISSION_MEDIA_SECRET: secret('media-permission'),
+    PG_DATABASE_URL_USERS_AUTH: db('users').replace(
+      'postgres:postgres@',
+      'authority:fixture@'
+    )
+  }
   return {
-    'api-auth': {
-      AUTH_ENVIRONMENT: 'local',
-      AUTH_ISSUER: issuer,
-      AUTH_ADMIN_ORIGIN: 'http://127.0.0.1:4201',
-      AUTH_AUDIENCE: 'http://127.0.0.1:4010/mcp',
-      AUTH_GATEWAY_URL: 'http://127.0.0.1:4000',
-      AUTH_FIREBASE_PROJECT_ID: 'synthetic',
-      AUTH_COOKIE_KEYS: secret('cookie'),
-      AUTH_JWKS: JSON.stringify({
-        keys: [{ ...privateKey.export({ format: 'jwk' }), kid: 'synthetic' }]
-      }),
-      AUTH_INTROSPECTION_CLIENT_ID: 'local',
-      AUTH_INTROSPECTION_CLIENT_SECRET: secret('introspection'),
-      AUTH_EXCHANGE_CLIENT_SECRET: secret('exchange'),
-      AUTH_READ_OWNER_SECRET: secret('owner'),
-      AUTH_READ_GATEWAY_AUDIENCE: audience,
-      AUTH_PERMISSION_JOURNEYS_SECRET: secret('journeys-permission'),
-      AUTH_PERMISSION_USERS_SECRET: secret('users-permission'),
-      AUTH_READ_MEDIA_SECRET: secret('media-read'),
-      AUTH_PERMISSION_MEDIA_SECRET: secret('media-permission'),
-      PG_DATABASE_URL_USERS_AUTH: db('users').replace(
-        'postgres:postgres@',
-        'authority:fixture@'
-      )
-    },
     'api-mcp': {
       MCP_AUTH_MODE: 'granted-reads',
       MCP_PUBLIC_URL: 'http://127.0.0.1:4010/mcp',
       MCP_ISSUER_URL: issuer,
+      MCP_AUTHORITY_URL: privateOrigin,
       MCP_GATEWAY_URL: 'http://127.0.0.1:4000',
       MCP_EXCHANGE_CLIENT_SECRET: secret('exchange')
     },
@@ -75,8 +84,9 @@ function fixture(): LocalProfiles {
       ...trust,
       ...databases,
       ...workers,
+      JOURNEYS_ADMIN_URL: 'http://127.0.0.1:4201',
       MCP_READS_ENABLED: 'true',
-      MCP_READ_AUTHORITY_URL: issuer,
+      MCP_READ_AUTHORITY_URL: privateOrigin,
       MCP_MEDIA_ENABLED: 'true',
       MCP_MEDIA_OWNER_URL: 'http://127.0.0.1:4005/mcp/media-sources',
       MEDIA_MCP_INTERNAL_SECRET: secret('media-internal'),
@@ -89,8 +99,9 @@ function fixture(): LocalProfiles {
       ...trust,
       ...databases,
       ...workers,
+      JOURNEYS_ADMIN_URL: 'http://127.0.0.1:4201',
       MCP_MEDIA_ENABLED: 'true',
-      MCP_READ_AUTHORITY_URL: issuer,
+      MCP_READ_AUTHORITY_URL: privateOrigin,
       MEDIA_MCP_INTERNAL_SECRET: secret('media-internal'),
       MEDIA_MCP_AUTHORITY_SECRET: secret('media-read'),
       MCP_PERMISSION_MEDIA_SECRET: secret('media-permission'),
@@ -103,19 +114,124 @@ function fixture(): LocalProfiles {
     },
     'api-users': {
       ...gatewaySigning,
+      ...authority,
+      ...workers,
+      USERS_AUTHORIZATION_ENABLED: 'true',
+      USERS_AUTHORIZATION_PRIVATE_ORIGIN: privateOrigin,
+      GOOGLE_APPLICATION_JSON: JSON.stringify({ project_id: 'synthetic' }),
       PG_DATABASE_URL_USERS: db('users'),
-      MCP_READS_ENABLED: 'true',
-      MCP_ACCOUNT_AUTHORITY_URL: issuer,
-      MCP_ACCOUNT_AUTHORITY_SECRET: secret('users-permission')
+      MCP_READS_ENABLED: 'true'
     },
+    'api-analytics': {
+      ...gatewaySigning,
+      PG_DATABASE_URL_ANALYTICS: db('analytics')
+    },
+    'journeys-admin': { MCP_ISSUER_URL: issuer },
     'api-languages': {
       ...gatewaySigning,
+      ...workers,
       PG_DATABASE_URL_LANGUAGES: db('languages')
     }
   }
 }
 
 describe('local media preflight', () => {
+  it('composes all normal APIs and the watcher with one Users host and no standalone wrapper', () => {
+    const normal = readFileSync('Procfile', 'utf8').trim().split('\n')
+    const mcp = readFileSync('Procfile.mcp', 'utf8').trim().split('\n')
+    const isolated = readFileSync('Procfile.mcp-local', 'utf8')
+      .trim()
+      .split('\n')
+    expect(isolated.map((line) => line.split(':')[0]).sort()).toEqual(
+      [...normal, ...mcp].map((line) => line.split(':')[0]).sort()
+    )
+    expect(localParticipants).not.toContain('api-auth')
+    expect(isolated.filter((line) => line.endsWith('api-users'))).toHaveLength(
+      1
+    )
+    expect(mcp).toEqual(['mcp: pnpm exec nx serve api-mcp'])
+    expect(readFileSync('Procfile.mcp-rollback', 'utf8')).toContain(
+      'serve api-auth'
+    )
+  })
+
+  it.each(['api-mcp', 'api-journeys', 'api-media'] as const)(
+    'rejects public-issuer transport fallback in %s before any probe',
+    async (participant) => {
+      const profiles = fixture()
+      profiles[participant][
+        participant === 'api-mcp'
+          ? 'MCP_AUTHORITY_URL'
+          : 'MCP_READ_AUTHORITY_URL'
+      ] = profiles['api-users'].AUTH_ISSUER
+      const probe = vi.fn()
+      expect(await preflight(profiles, probe)).toContainEqual({
+        component: 'participants',
+        category: 'owner-routing',
+        state: 'failed'
+      })
+      expect(probe).not.toHaveBeenCalled()
+    }
+  )
+
+  it.each(['api-gateway', 'api-journeys', 'api-media'] as const)(
+    'rejects mixed issuer, environment, audience and keys in %s',
+    (participant) => {
+      for (const [name, value] of Object.entries({
+        MCP_READ_ISSUER: 'http://127.0.0.1:4011',
+        MCP_READ_ENVIRONMENT: 'stage',
+        MCP_READ_GATEWAY_AUDIENCE: 'http://127.0.0.1:4999/mcp/reads',
+        MCP_READ_PUBLIC_KEY: JSON.stringify(
+          privateKey.export({ format: 'jwk' })
+        )
+      })) {
+        const profiles = fixture()
+        profiles[participant][name] = value
+        expect(validateLocalProfiles(profiles)).toContainEqual({
+          component: 'participants',
+          category: 'issuer-binding',
+          state: 'failed'
+        })
+      }
+    }
+  )
+
+  it('rejects disabled Users, old retirement callbacks, shared signing material and migration credentials', () => {
+    for (const changed of [
+      { USERS_AUTHORIZATION_ENABLED: 'false' },
+      { MCP_ACCOUNT_AUTHORITY_URL: 'http://127.0.0.1:4011' },
+      { GOOGLE_APPLICATION_JSON: JSON.stringify({ project_id: 'other' }) },
+      { PG_DATABASE_URL_USERS_AUTH_MIGRATION: 'sentinel' },
+      { PG_DATABASE_URL_AUTH: 'sentinel' }
+    ]) {
+      const profiles = fixture()
+      Object.assign(profiles['api-users'], changed)
+      expect(
+        validateLocalProfiles(profiles).some(
+          (entry) => entry.state === 'failed'
+        )
+      ).toBe(true)
+    }
+    const profiles = fixture()
+    profiles['api-mcp'].AUTH_JWKS = profiles['api-users'].AUTH_JWKS
+    expect(validateLocalProfiles(profiles)).toContainEqual({
+      component: 'api-mcp',
+      category: 'local-runtime',
+      state: 'failed'
+    })
+  })
+
+  it('rejects private consent URLs and stale browser issuers', () => {
+    const profiles = fixture()
+    profiles['journeys-admin'].MCP_ISSUER_URL =
+      profiles['api-users'].USERS_AUTHORIZATION_PRIVATE_ORIGIN
+    expect(validateLocalProfiles(profiles)).toContainEqual({
+      component: 'journeys-admin',
+      category: 'browser-binding',
+      state: 'failed'
+    })
+  })
+
   it('requires authority and profiles in the same Users logical database with separate credentials', () => {
     const profiles = fixture()
     expect(
@@ -123,8 +239,8 @@ describe('local media preflight', () => {
         (entry) => entry.state === 'failed'
       )
     ).toEqual([])
-    profiles['api-auth'].PG_DATABASE_URL_USERS_AUTH =
-      'postgresql://authority:fixture@127.0.0.1:5432/auth_issue_10795'
+    profiles['api-users'].PG_DATABASE_URL_USERS_AUTH =
+      'postgresql://authority:fixture@127.0.0.1:5432/auth_issue_10780'
     expect(validateLocalProfiles(profiles)).toContainEqual({
       component: 'participants',
       category: 'database-consistency',
@@ -133,7 +249,7 @@ describe('local media preflight', () => {
   })
   it('rejects reuse of the ordinary profile credential for authorization', () => {
     const profiles = fixture()
-    profiles['api-auth'].PG_DATABASE_URL_USERS_AUTH =
+    profiles['api-users'].PG_DATABASE_URL_USERS_AUTH =
       profiles['api-users'].PG_DATABASE_URL_USERS
     expect(validateLocalProfiles(profiles)).toContainEqual({
       component: 'participants',
@@ -147,7 +263,8 @@ describe('local media preflight', () => {
     'api-journeys',
     'api-media',
     'api-users',
-    'api-languages'
+    'api-languages',
+    'api-analytics'
   ] as const)(
     'rejects missing or mismatched Gateway signing credentials in %s before probing',
     async (participant) => {
@@ -328,4 +445,102 @@ describe('local media preflight', () => {
     })
     expect(JSON.stringify(diagnostics)).not.toContain('sentinel')
   })
+})
+
+describe('bounded local process ownership', () => {
+  afterEach(() => vi.useRealTimers())
+  it('forwards stop to only its owned group and escalates after 30 seconds', async () => {
+    vi.useFakeTimers()
+    const child = Object.assign(new EventEmitter(), {
+      pid: 10780
+    }) as ChildProcess
+    const signals = new EventEmitter()
+    const kill = vi.fn<typeof process.kill>(() => true)
+    const completion = superviseLocalProcess(child, signals, kill)
+    signals.emit('SIGINT')
+    expect(kill).toHaveBeenCalledWith(-10780, 'SIGTERM')
+    await vi.advanceTimersByTimeAsync(30000)
+    expect(kill).toHaveBeenCalledWith(-10780, 'SIGKILL')
+    child.emit('exit', null)
+    child.emit('close', null)
+    expect(await completion).toBe(1)
+    expect(signals.listenerCount('SIGTERM')).toBe(0)
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('preserves exit status and cleans remaining descendants without signaling other groups', async () => {
+    vi.useFakeTimers()
+    const child = Object.assign(new EventEmitter(), {
+      pid: 10780
+    }) as ChildProcess
+    const signals = new EventEmitter()
+    const kill = vi.fn<typeof process.kill>(() => true)
+    const completion = superviseLocalProcess(child, signals, kill)
+    child.emit('exit', 0)
+    child.emit('close', 0)
+    expect(await completion).toBe(0)
+    expect(kill.mock.calls).toEqual([[-10780, 'SIGTERM']])
+    expect(vi.getTimerCount()).toBe(0)
+  })
+})
+
+describe('local authority topology diagnostics', () => {
+  it('refuses to start over an existing API or standalone process', async () => {
+    const listening = vi.fn(async (_host: string, port: number) => {
+      if (port !== 4002) throw new Error('refused')
+    })
+    await expect(checkStartPorts(4010, listening)).rejects.toThrow('occupied')
+    expect(listening.mock.calls.map(([, port]) => port)).toEqual([4000, 4002])
+    const empty = vi.fn().mockRejectedValue(new Error('refused'))
+    await checkStartPorts(4010, empty)
+    expect(empty.mock.calls.map(([, port]) => port)).toEqual([
+      4000, 4002, 4003, 4004, 4005, 4008, 4010, 4011
+    ])
+  })
+  it('checks public/private exposure and absence of the legacy listener without sending credentials', async () => {
+    const profiles = fixture()
+    const request = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response(null, { status: 200 }))
+      .mockResolvedValueOnce(
+        Response.json({ issuer: profiles['api-users'].AUTH_ISSUER })
+      )
+      .mockResolvedValue(new Response(null, { status: 404 }))
+    const listening = vi.fn().mockRejectedValue(new Error('refused'))
+    await checkAuthorityTopology(profiles, request, listening)
+    expect(String(request.mock.calls[0][0])).toBe(
+      'http://127.0.0.1:4002/.well-known/apollo/server-health'
+    )
+    expect(String(request.mock.calls[2][0])).toBe(
+      'http://localhost:14879/internal/reads/exchange'
+    )
+    for (const [, options] of request.mock.calls)
+      expect(options?.headers).toBeUndefined()
+    expect(listening).toHaveBeenCalledWith('127.0.0.1', 4011)
+  })
+
+  it.each(['issuer', 'ingress', 'legacy'] as const)(
+    'refuses an invalid %s observation',
+    async (failure) => {
+      const profiles = fixture()
+      const request = vi
+        .fn<typeof fetch>()
+        .mockResolvedValueOnce(new Response(null, { status: 200 }))
+        .mockResolvedValueOnce(
+          Response.json({
+            issuer:
+              failure === 'issuer'
+                ? 'http://old.invalid'
+                : profiles['api-users'].AUTH_ISSUER
+          })
+        )
+        .mockResolvedValue(
+          new Response(null, { status: failure === 'ingress' ? 403 : 404 })
+        )
+      const listening = vi.fn().mockResolvedValue(undefined)
+      await expect(
+        checkAuthorityTopology(profiles, request, listening)
+      ).rejects.toThrow()
+    }
+  )
 })

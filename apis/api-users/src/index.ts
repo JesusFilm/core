@@ -1,3 +1,5 @@
+import { serverHost } from '@core/yoga/serverHost'
+
 import { prisma } from '@core/prisma/users/client'
 
 import { readUsersAuthorizationConfig } from './authorizationConfig'
@@ -35,7 +37,7 @@ async function main(): Promise<void> {
   try {
     await new Promise<void>((resolve, reject) => {
       host.server.once('error', reject)
-      host.server.listen(port, () => {
+      host.server.listen(port, serverHost(process.env), () => {
         host.server.off('error', reject)
         resolve()
       })
