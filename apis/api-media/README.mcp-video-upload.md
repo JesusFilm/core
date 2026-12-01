@@ -84,16 +84,7 @@ qualification of those controls.
 
 ## Local verification and deferred checks
 
-Run `node tools/scripts/test-mcp-video-upload.mjs`. It provisions only issue-10554
-logical databases and a restricted Auth runtime role on local PostgreSQL. It runs
-OAuth, MCP HTTP, Hive gateway, Journeys and Media. Firebase, private storage and
-Mux network responses are explicitly controlled. The production Mux HTTP adapter,
-stream validation, callbacks and owning service execute in those tests. The two
-1 GB tests send every byte through the ordinary authenticated chunk route, once
-with forwarding credentials and once with the Admin credential. Allow up to
-90 minutes for the complete CI job on a slow runner. Coverage and executed test
-counts stay in `coverage/integration/mcp-video-upload` and upload with their own
-Codecov flag. Required cases cannot skip.
+MCP automated checks are unit-only under #10799. See [the unit command contract](../api-mcp/TESTING.md). Required local behavior, authorization, database, startup/image and rollback observations remain manual checks. Record unexecuted checks as pending; unit results do not qualify those behaviors.
 
 Normal Admin browser identity/refresh, supported live video formats, live Mux
 transfer/cancellation/callback behavior, deployed ingress/bucket controls,

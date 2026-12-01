@@ -1,4 +1,3 @@
-import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { mkdir, readFile, realpath, writeFile } from 'node:fs/promises'
 import { dirname, resolve, sep } from 'node:path'
@@ -6,14 +5,11 @@ import { pathToFileURL } from 'node:url'
 
 import * as acceptanceModule from '../../apis/api-mcp/src/acceptance.ts'
 import * as releaseModule from '../../apis/api-mcp/src/release.ts'
-import { executeLocalSuite } from './mcp-acceptance-local.mjs'
 
 const {
   acceptanceCases,
   evidenceDigest,
   evidenceLedger,
-  executedCounts,
-  localSuites,
   registryDigest,
   registryRows,
   releaseChecks,
@@ -64,7 +60,6 @@ export async function createAcceptancePlan(
       ...ledger,
       acceptanceCases,
       registryRows,
-      controlledLocalSuites: localSuites,
       checks: releaseChecks().map((check) => ({
         ...check,
         status: 'unexecuted'
@@ -74,92 +69,11 @@ export async function createAcceptancePlan(
   )
 }
 
-export async function runLocalAcceptance(
-  directory,
-  selected = localSuites.map((suite) => suite.id)
-) {
-  if (
-    !selected.length ||
-    new Set(selected).size !== selected.length ||
-    selected.some((id) => !localSuites.some((suite) => suite.id === id))
-  )
-    throw new Error('Unknown or duplicate suite')
-  const root = resolve(directory)
-  await mkdir(root, { recursive: true })
-  await save(
-    resolve(root, 'invocation.json'),
-    { startedAt: new Date().toISOString(), selected },
-    'wx'
-  )
-  const command = spawnSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' })
-  if (command.status !== 0) throw new Error('Missing source revision')
-  const sourceCommit = command.stdout.trim()
-  const status = spawnSync('git', ['status', '--porcelain'], {
-    encoding: 'utf8'
-  })
-  if (status.status !== 0) throw new Error('Cannot verify worktree')
-  const worktreeDirty = status.stdout.length > 0
-  const results = []
-  let runningSuite
-  try {
-    for (const id of selected) {
-      const suite = localSuites.find((item) => item.id === id)
-      runningSuite = id
-      const startedAt = new Date().toISOString()
-      const reportBytes = await executeLocalSuite(suite, root)
-      const counts = executedCounts(JSON.parse(reportBytes))
-      await writeFile(resolve(root, `${id}-tests.json`), reportBytes)
-      results.push({
-        id,
-        sourceCommit,
-        registryDigest,
-        environment: 'local',
-        participant: 'controlled-local',
-        startedAt,
-        finishedAt: new Date().toISOString(),
-        status: 'passed',
-        counts,
-        config: suite.config,
-        report: `${id}-tests.json`,
-        sha256: createHash('sha256').update(reportBytes).digest('hex')
-      })
-      await save(resolve(root, 'local-results.json'), {
-        sourceCommit,
-        worktreeDirty,
-        registryDigest,
-        qualification: 'local-only',
-        complete: results.length === localSuites.length,
-        productionApproved: false,
-        results
-      })
-    }
-  } catch {
-    await save(resolve(root, 'local-results.json'), {
-      sourceCommit,
-      worktreeDirty,
-      registryDigest,
-      qualification: 'failed',
-      complete: false,
-      productionApproved: false,
-      failedSuite: runningSuite,
-      results
-    })
-    throw new Error('Local acceptance failed; inspect the owning suite output')
-  }
-}
-
 export async function acceptanceCommand(args, write = console.log) {
   try {
     const [mode, first, second, ...rest] = args
     if (mode === 'plan' && first && second && !rest.length)
       await createAcceptancePlan(await json(first), second)
-    else if (mode === 'local' && first)
-      await runLocalAcceptance(
-        first,
-        [second, ...rest].filter(Boolean).length
-          ? [second, ...rest].filter(Boolean)
-          : undefined
-      )
     else if (mode === 'verify-stage' && first && second && !rest.length) {
       const ledger = evidenceLedger.parse(await json(first))
       const result = validateAcceptance(ledger, await json(second))

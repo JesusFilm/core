@@ -7,6 +7,7 @@ export default defineConfig({
   plugins: [tsconfigPaths()],
   root: fileURLToPath(new URL('.', import.meta.url)),
   test: {
+    include: ['src/**/*.spec.ts'],
     globals: true,
     environment: 'node',
     testTimeout: 15000,

@@ -45,18 +45,17 @@
       },
       "outputs": ["{workspaceRoot}/coverage/apis/api-auth"]
     },
-    "test-coverage": {
-      "executor": "nx:run-commands",
-      "cache": false,
-      "outputs": ["{workspaceRoot}/coverage/apis/api-auth"],
-      "options": {
-        "command": "pnpm exec tsx apis/api-auth/test/runCoverage.ts"
-      }
-    },
     "codecov": {
       "executor": "nx:run-commands",
       "options": {
         "command": "codecov -f coverage/apis/api-auth/cobertura-coverage.xml -F apps.api-auth"
+      }
+    },
+    "test-unit": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "options": {
+        "command": "node tools/scripts/test-mcp-unit.mjs api-auth"
       }
     }
   }

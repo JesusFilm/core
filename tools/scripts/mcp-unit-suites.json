@@ -1,0 +1,70 @@
+{
+  "api-auth": {
+    "root": "apis/api-auth",
+    "files": [
+      "apis/api-auth/src/config.spec.ts",
+      "apis/api-auth/src/consent.spec.ts",
+      "apis/api-auth/src/identity.spec.ts"
+    ]
+  },
+  "api-mcp": {
+    "root": "apis/api-mcp",
+    "files": [
+      "apis/api-mcp/src/acceptance.spec.ts",
+      "apis/api-mcp/src/authoringAuthority.spec.ts",
+      "apis/api-mcp/src/authoringCapabilities.spec.ts",
+      "apis/api-mcp/src/authoringFeatures.spec.ts",
+      "apis/api-mcp/src/config.spec.ts",
+      "apis/api-mcp/src/protocolCancellation.spec.ts",
+      "apis/api-mcp/src/reads.spec.ts",
+      "apis/api-mcp/src/release.spec.ts",
+      "apis/api-mcp/src/shutdown.spec.ts",
+      "tools/scripts/mcp-acceptance.spec.mjs",
+      "tools/scripts/mcp-operations.spec.mjs",
+      "tools/scripts/mcp-release.spec.mjs"
+    ]
+  },
+  "api-users": {
+    "root": "apis/api-users",
+    "files": [
+      "apis/api-users/src/schema/userDelete/service/retireMcpAccount.spec.ts"
+    ]
+  },
+  "api-journeys": {
+    "root": "apis/api-journeys",
+    "files": [
+      "apis/api-journeys/src/lib/mcpFormDestinations.spec.ts",
+      "apis/api-journeys/src/lib/mcpMedia.spec.ts",
+      "apis/api-journeys/src/lib/mcpPermissions.spec.ts",
+      "apis/api-journeys/src/lib/mcpReadPage.spec.ts",
+      "apis/api-journeys/src/lib/mcpStructure.spec.ts"
+    ]
+  },
+  "api-gateway": {
+    "root": "apis/api-gateway",
+    "files": ["apis/api-gateway/src/mcpReads.spec.ts"]
+  },
+  "api-media": {
+    "root": "apis/api-media",
+    "files": [
+      "apis/api-media/src/lib/mcpImageGenerationProvider.spec.ts",
+      "apis/api-media/src/lib/mcpImageUploadAdapters.spec.ts",
+      "apis/api-media/src/lib/mcpMediaExecutor.spec.ts",
+      "apis/api-media/src/lib/mcpMediaProviders.spec.ts",
+      "apis/api-media/src/lib/mcpUploadStorage.spec.ts",
+      "apis/api-media/src/lib/mcpVideoProvider.spec.ts"
+    ]
+  },
+  "journeys-admin": {
+    "root": "apps/journeys-admin",
+    "files": [
+      "apps/journeys-admin/src/components/AgentConsent/AgentConsent.spec.tsx",
+      "apps/journeys-admin/src/components/ConnectedAgents/ConnectedAgents.spec.tsx",
+      "apps/journeys-admin/src/components/McpImageUpload/McpImageUpload.spec.tsx",
+      "apps/journeys-admin/test/pages/agents.spec.tsx",
+      "apps/journeys-admin/test/privatePreview/application.spec.tsx",
+      "apps/journeys-admin/test/privatePreview/previewApi.spec.ts",
+      "apps/journeys-admin/test/privatePreview/previewPage.spec.tsx"
+    ]
+  }
+}

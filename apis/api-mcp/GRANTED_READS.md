@@ -55,15 +55,19 @@ Read pages contain at most 100 content objects, explicit Step selection caps at 
 
 ## Local verification
 
-Use isolated `auth_issue_10573*` and `journeys_issue_10573*` databases. Deploy auth migrations with its migration role, grant the restricted runtime role the listed table permissions, and initialize the Journeys test database from its current Prisma schema. The test installs the existing shared-revision migration's real triggers when absent. It rejects database names outside this issue's namespace.
+Follow [TESTING.md](TESTING.md) for unit checks. The former full-path coverage runner and Playwright cases were removed under #10799. Manual authorization and preview checks remain required.
+
+Use three distinct approved synthetic identities: a Manager, a journey-only Editor and a stranger. Prepare a never-published ordinary draft and website draft with poll branches, media, forms and external actions. Use an issue-specific local Journeys database and the compatible Admin, gateway, Users, identity and viewer configuration. The existing loopback-only seeding command is available for this manual check:
 
 ```sh
-READS_TEST_AUTH_DATABASE_URL="$ISSUE_AUTH_RUNTIME_URL" \
-READS_TEST_JOURNEYS_DATABASE_URL="$ISSUE_JOURNEYS_URL" \
-pnpm exec vitest run --config apis/api-auth/vitest.config.mts apis/api-auth/test/grantedReads.spec.ts
+PRIVATE_PREVIEW_TEST_POSTGRES_URL=postgresql://postgres:postgres@localhost:5432/postgres \
+PRIVATE_PREVIEW_MANAGER_UID=<manager-firebase-uid> \
+PRIVATE_PREVIEW_EDITOR_UID=<editor-firebase-uid> \
+PRIVATE_PREVIEW_STRANGER_UID=<stranger-firebase-uid> \
+  pnpm exec tsx apis/api-journeys/test/seedPrivatePreview.ts
 ```
 
-The suite uses actual OAuth authorization codes and token issuance for separate Alice/Bob identities, the actual MCP HTTP runtime, Hive gateway and the production owning-service read handler over HTTP, real Prisma/PostgreSQL and the shared Admin revision triggers. Firebase identity and consent-eligibility lookup are declared controlled adapters. Generic GraphQL resolver execution is unnecessary for the closed read relay; direct/entity/batch requests with restricted credentials are separately rejected. Local results are not normal Admin browser, live Firebase, AWS or Claude/ChatGPT evidence. Those remain with their existing owners.
+Record its printed database and journey IDs. Manually play saved branches, verify form/external-effect and visitor/analytics suppression, warm page and serialized data as the Manager, and confirm Editor/stranger restrictions including website routes. Publish through normal Admin with Manage rights; confirm Editor denial and subsequent public playback. Observe delayed edit/history/attachment denial after publication. Check archive, trash and restore for never-published drafts. Retain media-player and identity observations. Dispose only the synthetic fixture database when its services are stopped. Missing local identity/browser setup leaves these checks pending; later staged and real-client qualification remain separate.
 
 ## Private preview and human publication
 
@@ -89,58 +93,4 @@ The ordinary publication mutation independently enforces that right and uses the
 existing permission coordinator and shared database publication/revision fence.
 MCP has no Publish operation.
 
-Run the real MCP/auth/gateway/owning-service coverage route locally without
-running every UI workspace during iteration:
-
-```sh
-MCP_READS_TEST_POSTGRES_URL=postgresql://postgres:postgres@localhost:5432/postgres \
-  pnpm exec tsx apis/api-auth/test/runCoverage.ts --preview
-```
-
-It creates uniquely named issue 10563 logical databases and a restricted runtime
-role, migrates them, runs every Auth integration test without required skips and
-verifies owning-service execution hits. Default invocation still collects every
-workspace for CI. Add `--ready` to run the foreground Phoebe ready gate against
-those same isolated dependencies. Reports retain their existing separate project
-locations; do not replace other shards' reports.
-
-The browser cases are in
-`apps/journeys-admin-e2e/src/e2e/agents/private-preview.spec.ts`. They use normal
-Firebase sign-in and real Admin/gateway/Journeys endpoints. They require three
-synthetic accounts in an approved development project or supported emulator.
-`admin` is the manager, `admin2` is a journey-only Editor and `admin3` has no
-access. Set the normal `PLAYWRIGHT_EMAIL/PASSWORD` pairs for those accounts.
-No fixed test identity header is browser evidence.
-
-Create the synthetic content in a fresh local database:
-
-```sh
-PRIVATE_PREVIEW_TEST_POSTGRES_URL=postgresql://postgres:postgres@localhost:5432/postgres \
-PRIVATE_PREVIEW_MANAGER_UID=<manager-firebase-uid> \
-PRIVATE_PREVIEW_EDITOR_UID=<editor-firebase-uid> \
-PRIVATE_PREVIEW_STRANGER_UID=<stranger-firebase-uid> \
-  pnpm exec tsx apis/api-journeys/test/seedPrivatePreview.ts
-```
-
-The seed accepts loopback PostgreSQL only and prints its new database name and
-two journey IDs. Point local Journeys at that database, use normal local gateway,
-Users, identity and Admin configuration, and point the viewer at the same backend.
-Set `PRIVATE_PREVIEW_JOURNEY_ID`, `PRIVATE_PREVIEW_WEBSITE_ID` from the output and
-`PRIVATE_PREVIEW_PUBLIC_URL` to the first journey's public slug on that viewer.
-With Admin running on `http://localhost:4200`:
-
-```sh
-cd apps/journeys-admin-e2e
-pnpm exec playwright test src/e2e/agents/private-preview.spec.ts --grep @manual --workers=1
-```
-
-These tests publish the first synthetic draft. Reseed for another run. Dispose
-only the printed fixture database after stopping its local services. The cases
-cover branch playback, form/external-effect suppression, page and serialized-data
-denial after warming, website routes, Editor/stranger denial and normal human
-Manage publication. The backend suites separately exercise direct-invocation
-rejection and publication fencing. Record media-player, identity, browser and
-assembled delayed edit/history/attachment observations with the final release
-owner after all participants are integrated. Local automated evidence does not
-claim staging, AWS, Claude or ChatGPT acceptance. The final gate reruns the same
-browser cases against compatible staging services and records deployed versions.
+The manual procedure above replaces the removed automated browser and full-path runners. Observe the real owning read and output-release boundaries, grant expiry/withdrawal and publication fencing. Record pending checks with their existing owners.

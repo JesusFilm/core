@@ -1,0 +1,120 @@
+import { generateKeyPairSync, randomUUID } from 'node:crypto'
+
+import { fingerprint, signEnvelope } from '@core/yoga/mcp/readContract'
+
+import { useMcpReads } from './mcpReads'
+
+const keys = generateKeyPairSync('rsa', { modulusLength: 2048 })
+const config = {
+  issuer: 'http://127.0.0.1:4011',
+  audience: 'http://127.0.0.1:4000/mcp/reads',
+  environment: 'local',
+  publicKey: keys.publicKey.export({ format: 'jwk' }),
+  ownerUrl: 'http://127.0.0.1:4004/internal/mcp/reads',
+  internalSecret: 'controlled-gateway-secret-at-least-32'
+}
+const input = { tool: 'journeys_list', input: { limit: 20 } }
+const credential = () =>
+  signEnvelope(
+    {
+      purpose: 'gateway-read',
+      ...config,
+      executorId: randomUUID(),
+      subject: 'alice',
+      clientId: 'client',
+      connectionId: 'connection',
+      grantVersion: 1,
+      journeyIds: ['journey'],
+      mode: 'view',
+      requestId: randomUUID(),
+      requestHash: fingerprint(input),
+      expiresAt: Date.now() + 60000,
+      consentExpiresAt: Date.now() + 60000,
+      consentHistoryGeneration: 0,
+      scope: 'journeys:read'
+    },
+    keys.privateKey.export({ format: 'jwk' })
+  )
+
+async function invoke(request: Request, configured = true) {
+  const endResponse = vi.fn()
+  const hook = useMcpReads(configured ? config : undefined).onRequest
+  if (typeof hook !== 'function') throw new Error('Missing request hook')
+  await hook({ request, endResponse } as unknown as Parameters<typeof hook>[0])
+  return endResponse.mock.calls[0]?.[0] as Response | undefined
+}
+
+describe('MCP gateway relay', () => {
+  const fetchOwner = vi.fn()
+  beforeEach(() => {
+    fetchOwner.mockReset()
+    vi.stubGlobal('fetch', fetchOwner)
+  })
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('leaves ordinary GraphQL to federation and denies restricted credentials there', async () => {
+    expect(await invoke(new Request('http://gateway/graphql'))).toBeUndefined()
+    expect(
+      (
+        await invoke(
+          new Request('http://gateway/graphql', {
+            headers: { Authorization: 'MCP private-token' }
+          })
+        )
+      )?.status
+    ).toBe(403)
+    expect(fetchOwner).not.toHaveBeenCalled()
+  })
+
+  it('denies missing configuration, malformed credentials and forged internal headers before forwarding', async () => {
+    const invalidHeaders: Record<string, string>[] = [
+      {},
+      { Authorization: 'MCP invalid' },
+      { 'x-mcp-context': 'forged' }
+    ]
+    for (const headers of invalidHeaders) {
+      const response = await invoke(
+        new Request('http://gateway/mcp/reads', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', ...headers },
+          body: '{}'
+        })
+      )
+      expect(response?.status).toBe(403)
+      expect(await response?.text()).not.toContain('forged')
+    }
+    expect(
+      (await invoke(new Request('http://gateway/mcp/reads'), false))?.status
+    ).toBe(403)
+    expect(fetchOwner).not.toHaveBeenCalled()
+  })
+
+  it('forwards a bound read only to its owner and contains dependency failures', async () => {
+    const token = credential()
+    const request = () =>
+      new Request('http://gateway/mcp/reads', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `MCP ${token}`
+        },
+        body: JSON.stringify({ request: input, stage: 'read' })
+      })
+    fetchOwner.mockResolvedValueOnce(Response.json({ data: { journeys: [] } }))
+    const response = await invoke(request())
+    expect(response?.status).toBe(200)
+    expect(await response?.json()).toEqual({ data: { journeys: [] } })
+    expect(response?.headers.get('Cache-Control')).toBe('private, no-store')
+    expect(fetchOwner).toHaveBeenCalledWith(
+      config.ownerUrl,
+      expect.objectContaining({
+        redirect: 'error',
+        headers: expect.objectContaining({ 'x-mcp-context': token })
+      })
+    )
+    fetchOwner.mockRejectedValueOnce(new Error('private-provider-secret'))
+    const failed = await invoke(request())
+    expect(failed?.status).toBe(403)
+    expect(await failed?.text()).not.toContain('private-provider-secret')
+  })
+})

@@ -1,15 +1,15 @@
-import { spawn } from 'node:child_process'
-import { once } from 'node:events'
-
 import { mediaExecutorIdentity, mediaExecutorStopped } from './mcpMediaExecutor'
 
 const taskArn =
   'arn:aws:ecs:us-east-2:111122223333:task/core/0123456789abcdef0123456789abcdef'
 const clusterArn = 'arn:aws:ecs:us-east-2:111122223333:cluster/core'
-const { send, destroy } = vi.hoisted(() => ({
+const { send, destroy, readFile, readlink } = vi.hoisted(() => ({
   send: vi.fn(),
-  destroy: vi.fn()
+  destroy: vi.fn(),
+  readFile: vi.fn(),
+  readlink: vi.fn()
 }))
+vi.mock('node:fs/promises', () => ({ readFile, readlink }))
 vi.mock('@aws-sdk/client-ecs', async (original) => ({
   ...(await original<typeof import('@aws-sdk/client-ecs')>()),
   ECSClient: vi.fn(function () {
@@ -22,9 +22,19 @@ describe('media output executor recovery', () => {
     send.mockReset()
     destroy.mockReset()
     vi.stubEnv('ECS_CONTAINER_METADATA_URI_V4', '')
+    vi.spyOn(process, 'kill').mockReturnValue(true)
+    readlink.mockReset().mockResolvedValue('pid:[10799]')
+    readFile.mockReset().mockImplementation(async (file: string) => {
+      if (file === '/proc/sys/kernel/random/boot_id')
+        return '11111111-1111-4111-8111-111111111111'
+      if (file === `/proc/${process.pid}/stat`)
+        return `${process.pid} (controlled process) ${['S', ...Array<string>(18).fill('0'), '100'].join(' ')}`
+      throw new Error('Controlled unreadable process')
+    })
   })
 
   afterEach(() => {
+    vi.restoreAllMocks()
     vi.unstubAllEnvs()
     vi.unstubAllGlobals()
   })
@@ -46,6 +56,19 @@ describe('media output executor recovery', () => {
       expect(await mediaExecutorStopped({ ...identity, pid: 0 })).toBe(false)
     })
 
+    it('recognizes PID reuse and a missing process using controlled kernel responses', async () => {
+      const identity = await mediaExecutorIdentity()
+      expect(await mediaExecutorStopped({ ...identity, started: '0' })).toBe(
+        true
+      )
+      vi.mocked(process.kill).mockImplementation(() => {
+        throw Object.assign(new Error('Controlled missing process'), {
+          code: 'ESRCH'
+        })
+      })
+      expect(await mediaExecutorStopped(identity)).toBe(true)
+    })
+
     it('keeps a process unresolved when the kernel denies the liveness probe', async () => {
       const identity = await mediaExecutorIdentity()
       const probe = vi.spyOn(process, 'kill').mockImplementation(() => {
@@ -57,31 +80,6 @@ describe('media output executor recovery', () => {
         expect(await mediaExecutorStopped(identity)).toBe(false)
       } finally {
         probe.mockRestore()
-      }
-    })
-
-    it('proves an exited executor stopped and detects PID reuse', async () => {
-      const child = spawn(
-        process.execPath,
-        ['-e', 'setInterval(() => {}, 1000)'],
-        { stdio: 'ignore' }
-      )
-      await once(child, 'spawn')
-      try {
-        const identity = await mediaExecutorIdentity(child.pid)
-        expect(await mediaExecutorStopped(identity)).toBe(false)
-        expect(
-          await mediaExecutorStopped({
-            ...identity,
-            started: '0'
-          })
-        ).toBe(true)
-        const exit = once(child, 'exit')
-        child.kill('SIGKILL')
-        await exit
-        expect(await mediaExecutorStopped(identity)).toBe(true)
-      } finally {
-        if (child.exitCode === null) child.kill('SIGKILL')
       }
     })
   })

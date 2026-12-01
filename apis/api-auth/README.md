@@ -53,27 +53,16 @@ Audit contains typed action/outcome, original event/expiry time and verified use
 
 ## Verify and build an image
 
+MCP automated checks are unit-only under #10799. See [the unit command contract](../api-mcp/TESTING.md). Required local behavior, authorization, database, startup/image and rollback observations remain manual checks. Record unexecuted checks as pending; unit results do not qualify those behaviors.
+
 ```sh
+pnpm exec nx run-many -t test-unit --projects=api-auth,journeys-admin
 pnpm exec nx build api-auth
-pnpm exec nx type-check api-auth
-AUTH_TEST_DATABASE_URL="$PG_DATABASE_URL_AUTH" pnpm exec vitest run --config apis/api-auth/vitest.config.mts
-pnpm exec vitest run --root apps/journeys-admin --config "$PWD/apps/journeys-admin/vitest.config.mts" src/components/AgentConsent/AgentConsent.spec.tsx --coverage=false
-docker build --platform linux/amd64 -f apis/api-auth/Dockerfile -t journeys-auth:10549 .
-docker run --rm --env-file /path/to/private-auth-env -p 4011:4011 journeys-auth:10549
+docker build -f apis/api-auth/Dockerfile -t journeys-auth:local .
 ```
 
-Use a disposable issue-specific auth database for HTTP tests: they clear their auth tables. Without `AUTH_TEST_DATABASE_URL`, that suite explicitly skips. The storage-permission fault test also requires its isolated migration URL in `AUTH_TEST_MIGRATION_DATABASE_URL`; it temporarily removes and restores the runtime role's read permission. A skip is not verification. Tests exercise real OAuth HTTP, PostgreSQL, separate Node replicas/replacement and concurrent redemption with declared synthetic identity/eligibility adapters imported only by test entrypoints. Metadata tests include real private-destination listeners plus controlled oversized, redirect and timeout responses. Component tests verify UI behavior. Neither supplies normal-browser/live-Firebase/owning-backend end-to-end evidence.
-
-The bundle was executed from an isolated directory containing only `main.mjs`, with a synthetic Firebase service-account key for startup and the restricted database role. Readiness returned 200. The image contains only that bundle, runs as the Node user and receives configuration externally. Docker execution and the normal Admin browser flow with approved Firebase and actual local owning APIs remain unexecuted in this runner, which has no Docker/Doppler CLI or configured Firebase credentials. These remain local acceptance requirements. AWS and actual Claude/ChatGPT staging proof belong to the designated deployment/release owners.
+Manually run the bundle/image with the documented local configuration, synthetic Firebase material and an issue-specific restricted database role. Record readiness, clean shutdown, image digest and architecture. Never claim image qualification from a compilation result.
 
 ## Browser qualification
 
-The manual [browser suite](../../apps/journeys-admin-e2e/src/e2e/agents/connection.spec.ts) runs normal Firebase sign-in from the OAuth redirect, Admin resource/mode selection, approval, token exchange/introspection/rotation, another user's tampered selection and denial. It controls only its synthetic OAuth callback and the tampered outgoing form. Firebase, Admin, issuer, gateway and owning-service responses remain real. Traces, screenshots and video are disabled to avoid recording credentials.
-
-Prepare two existing approved development Firebase test accounts with verified email and accepted terms, and three synthetic ordinary drafts in the local journeys database. The first account owns drafts A/B; the second owns C and cannot access A. Supply `PLAYWRIGHT_EMAIL`/`PLAYWRIGHT_PASSWORD`, `PLAYWRIGHT_EMAIL2`/`PLAYWRIGHT_PASSWORD2`, `AUTH_E2E_JOURNEY_A_TITLE`, `AUTH_E2E_JOURNEY_A_ID`, `AUTH_E2E_JOURNEY_B_TITLE`, and `AUTH_E2E_STRANGER_JOURNEY_TITLE` for C. Supply the configured issuer introspection client ID/secret to the test process. Set `DEPLOYMENT_URL` to the local Admin origin, `AUTH_E2E_ISSUER` to the issuer origin and `AUTH_E2E_AUDIENCE` to the MCP URL. Admin and issuer must share a loopback hostname. Start all normal services first, then run from the repo root:
-
-```sh
-pnpm exec playwright test --config apps/journeys-admin-e2e/playwright.config.ts apps/journeys-admin-e2e/src/e2e/agents/connection.spec.ts --grep @manual
-```
-
-The suite is intentionally outside smoke and excluded from unattended full runs by the existing `@manual` convention. It fails when required local configuration is missing. Listing or type-checking it is not browser qualification. It has not been executed in this runner.
+Use approved development identities with verified email and accepted terms, and synthetic drafts owned by different identities. Start compatible Admin, issuer, MCP, gateway and owning services. Manually sign in from the OAuth redirect, review selected journeys and View/Edit mode, approve, exchange and rotate the resulting credentials. Verify that another signed-in identity cannot approve a tampered selection and that denial returns no authorization code. Keep credentials out of recordings and logs. The coded browser suite was removed under #10799. These observations remain pending until executed; later AWS and actual Claude/ChatGPT evidence keep their existing owners.

@@ -36,16 +36,6 @@ ORDER BY status, id;
 
 The viewer's public loaders also reject draft responses before serialization, even if an outdated upstream returns one. Protected content is fetched through `adminJourney`; it never enters those public loaders. Campaign image projections require an undeleted image block owned by the linked public journey, so a foreign private block reference cannot disclose its URL or alt text. Ready public image/video byte URLs are unchanged.
 
-## Automated evidence
+## Verification
 
-`apis/api-journeys/integration/journeyPrivacy.spec.ts` runs the real Yoga HTTP schema, production response-cache plugin and Prisma against an isolated PostgreSQL database. Only synthetic identity injection and external queues are substituted. It exercises root ID/slug/status variants, simple reads, Journey/VideoBlock hydration, nested blocks, a forged foreign private image in a public campaign, cross-user cache warming, normal Admin lifecycle operations, explicit Publish, migration classification, old restore SQL rejection, immutable provenance and a new database connection after migration. The fixture report is one current publication, one draft, one ambiguous archived timestamp and one inactive row without evidence. The current publication remains playable after every inactive transition.
-
-Run against an **empty, disposable localhost database named `privacy_test`**. This suite creates the full current schema and applies the actual migration to a pre-column shape. It does not touch production:
-
-```bash
-JOURNEY_PRIVACY_TEST_DATABASE_URL=postgresql://USER:PASSWORD@localhost:PORT/privacy_test \
-  pnpm exec vitest run --root apis/api-journeys \
-  --config "$PWD/apis/api-journeys/vitest.privacy.config.mts"
-```
-
-The normal Vitest config excludes `integration/`; the ready gate and ordinary CI still run the mock-database HTTP regressions, cache regressions, existing template visibility tests and viewer page-data tests. The integration command is an additional required check for this change. No browser, gateway-issuer, staging CDN purge or real-client release acceptance is claimed by these local tests. Those deployment checks remain required before this slice's rollout and the final release gate.
+The MCP real-database privacy suite and its exclusive configuration were removed under #10799. Use [the unit contract](../../apis/api-mcp/TESTING.md) for automated checks. Manually verify the rollout with synthetic local state: migration classification, private root/slug/simple/nested reads, cross-user warmed caches, foreign private images in public campaigns, normal lifecycle transitions, explicit Manager publication, old restore-writer rejection and persistence through reconnect. Record public playback after inactive transitions and preserve the rollout acceptance criteria above. Unit results do not prove database isolation or migration behavior.

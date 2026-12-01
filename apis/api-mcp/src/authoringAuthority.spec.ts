@@ -10,16 +10,7 @@ import {
   signEnvelope
 } from '@core/yoga/mcp/readContract'
 
-import {
-  payload,
-  post,
-  config as runtimeConfig,
-  runtimeUrl
-} from '../test/helpers'
-
 import { createAuthoringAuthority } from './authoringAuthority'
-import { createProtocolServer } from './protocol'
-import { createRuntime } from './runtime'
 
 describe('private MCP authoring decisions', () => {
   const keys = generateKeyPairSync('rsa', { modulusLength: 2048 })
@@ -90,63 +81,6 @@ describe('private MCP authoring decisions', () => {
     )
 
   beforeEach(() => evaluate.mockClear())
-
-  it('reserves bounded callback capacity while the sole public request slot awaits its decision', async () => {
-    const token = credential()
-    const binding = plan()
-    const runtime = createRuntime(
-      { ...runtimeConfig(), authoring: config, maxConcurrentRequests: 1 },
-      {
-        features: { evaluate, close: vi.fn() },
-        factory: () =>
-          createProtocolServer({
-            async read() {
-              const body = JSON.stringify(binding)
-              const response = await fetch(
-                new URL('/internal/authoring/decision', runtimeUrl(runtime)),
-                {
-                  method: 'POST',
-                  headers: {
-                    'Content-Type': 'application/json',
-                    'x-mcp-context': token,
-                    'x-mcp-signature': internalSignature(
-                      token,
-                      body,
-                      config.internalSecret
-                    )
-                  },
-                  body
-                }
-              )
-              expect(response.status).toBe(200)
-              verifyAuthoringDecision(
-                await response.json(),
-                token,
-                binding,
-                config.internalSecret
-              )
-              return { contractVersion: '1', decisionValidated: true }
-            },
-            authorizeOutput: vi.fn(),
-            settleOutput: vi.fn()
-          })
-      }
-    )
-    await runtime.listen()
-    try {
-      const response = await payload(
-        await post(runtimeUrl(runtime), '2026-07-28', 'tools/call', {
-          name: 'journey_read',
-          arguments: { journeyId: 'journey', view: 'settings' }
-        })
-      )
-      expect(response.result.structuredContent).toMatchObject({
-        decisionValidated: true
-      })
-    } finally {
-      await runtime.shutdown()
-    }
-  })
 
   it('evaluates only verified identity and issues a short decision for this exact credential and plan', async () => {
     const token = credential()

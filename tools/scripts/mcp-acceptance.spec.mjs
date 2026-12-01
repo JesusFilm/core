@@ -1,6 +1,5 @@
 import { createHash } from 'node:crypto'
 import {
-  cp,
   mkdir,
   mkdtemp,
   readFile,
@@ -17,8 +16,6 @@ import {
   createAcceptancePlan,
   verifyArtifacts
 } from './mcp-acceptance.mjs'
-import { localDatabaseSource } from './mcp-acceptance-local.mjs'
-import { suiteConfiguration } from './mcp-acceptance-config.mjs'
 
 const { releaseChecks } = acceptanceModule.default ?? acceptanceModule
 
@@ -191,79 +188,4 @@ describe('acceptance artifact commands', () => {
       ])
     }
   })
-
-  it('allows isolated local database sources and rejects remote hosts or another protocol', () => {
-    expect(
-      localDatabaseSource(
-        'postgresql://postgres:postgres@localhost:5432/postgres'
-      ).hostname
-    ).toBe('localhost')
-    expect(() =>
-      localDatabaseSource('postgresql://db.example.com/postgres')
-    ).toThrow()
-    expect(() => localDatabaseSource('https://localhost/postgres')).toThrow()
-  })
-
-  it('keeps owning suite roots and pins Cobertura to the repository without replacing thresholds', () => {
-    const source = suiteConfiguration(
-      { config: 'apis/api-mcp/vitest.config.mts', root: 'apis/api-mcp' },
-      directory
-    )
-    expect(source).toContain(`root: ${JSON.stringify(resolve('apis/api-mcp'))}`)
-    expect(source).toContain(`projectRoot: ${JSON.stringify(resolve('.'))}`)
-    expect(source).toContain('...base.test.coverage')
-  })
-
-  it('executes the real saved-edit suite with isolated databases and records local proof only', async () => {
-    expect(
-      await acceptanceCommand(['local', directory, 'edits'], () => undefined)
-    ).toBe(0)
-    const result = JSON.parse(
-      await readFile(`${directory}/local-results.json`, 'utf8')
-    )
-    expect(result).toMatchObject({
-      qualification: 'local-only',
-      complete: false,
-      productionApproved: false
-    })
-    expect(result.results[0]).toMatchObject({
-      participant: 'controlled-local',
-      environment: 'local',
-      counts: { failed: 0, skipped: 0, pending: 0 }
-    })
-    expect(result.results[0].counts.passed).toBeGreaterThan(10)
-    await cp(
-      `${directory}/edits`,
-      'coverage/integration/mcp-acceptance/saved-edits',
-      { recursive: true }
-    )
-    expect(
-      await acceptanceCommand(['local', directory, 'edits'], () => undefined)
-    ).toBe(1)
-    expect(
-      JSON.parse(await readFile(`${directory}/local-results.json`, 'utf8'))
-    ).toEqual(result)
-    const previous = process.env.MCP_ACCEPTANCE_POSTGRES_URL
-    const retry = `${directory}/failed-retry`
-    try {
-      process.env.MCP_ACCEPTANCE_POSTGRES_URL =
-        'postgresql://localhost:1/postgres?connect_timeout=1'
-      expect(
-        await acceptanceCommand(['local', retry, 'edits'], () => undefined)
-      ).toBe(1)
-      const failure = JSON.parse(
-        await readFile(`${retry}/local-results.json`, 'utf8')
-      )
-      expect(failure).toMatchObject({
-        qualification: 'failed',
-        complete: false,
-        failedSuite: 'edits',
-        results: []
-      })
-      await expect(readFile(`${retry}/edits-tests.json`)).rejects.toThrow()
-    } finally {
-      if (previous === undefined) delete process.env.MCP_ACCEPTANCE_POSTGRES_URL
-      else process.env.MCP_ACCEPTANCE_POSTGRES_URL = previous
-    }
-  }, 1800000)
 })

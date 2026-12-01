@@ -142,32 +142,21 @@ atomic synchronization with a LaunchDarkly change. An expired decision rolls bac
 the transaction. Current ACL/grant fences, lifecycle, output release and exact
 replay remain authoritative. Retained receipts do not need a new flag approval.
 
-Run the compatible HTTP route with synthetic local state and controlled identity,
-catalog and LaunchDarkly adapters:
-
-```sh
-MCP_STRUCTURE_TEST_ISSUE=10752 MCP_STRUCTURE_TEST_SUITE=appearance \
-  node tools/scripts/test-mcp-structure.mjs
-MCP_EDITS_TEST_ISSUE=10752 node tools/scripts/test-mcp-edits.mjs
-```
-
-Both commands create only issue-specific local databases. These results do not
-qualify live Firebase, LaunchDarkly, AWS, browsers, Claude or ChatGPT. Record those
-checks in the [release checklist](ACCEPTANCE.md#deferred-feature-checks).
-
 ## Verify
+
+Follow [TESTING.md](TESTING.md) for the explicit unit inventory and required manual branch observations.
 
 ```sh
 pnpm exec nx lint api-mcp
 pnpm exec nx type-check api-mcp
-pnpm exec vitest run --config apis/api-mcp/vitest.config.mts
+pnpm exec nx run-many -t test-unit --projects=api-auth,api-mcp,api-users,api-journeys,api-gateway,api-media,journeys-admin
 ```
 
-Tests invoke real listening HTTP endpoints. `test/replicas.spec.ts` starts two separate processes behind a round-robin test proxy, sends both supported protocol profiles across them, abruptly replaces one and checks the survivor. It also checks graceful settlement and bounded forced transport shutdown. `test/fixture.ts` registers synthetic echo/delay/size tools through a test factory; the release entrypoint never imports it. There is no environment switch that enables fixtures. Fixed synthetic data is protocol evidence only, not authentication, current-rights, grant, database-participant or real-client evidence.
+Listener, provider-stream, replica and cross-service suites were removed under #10799. Runtime health/readiness, Host/Origin checks, deadlines, drain and redaction remain production controls. Manually observe their behavior with synthetic local participants; record unavailable checks as pending. Owning accepted work still needs positive settlement. Unit results do not establish isolation, distributed settlement, OAuth compatibility or deployed ingress.
 
-Tests cover missing/invalid configuration, empty release tools, unsupported POST capabilities, Host/Origin rejection, unavailable admission, request isolation, input/output bounds, deadlines, health/readiness, redacted logs and replacement. SIGTERM and SIGINT share one shutdown handler. After transport cleanup and log flushing, the process exits even if outstanding work ignores cancellation. A transport timeout or terminated replica proves nothing about an owning backend executor. The implemented Typography participant uses durable permits, current generations, transactional receipts, expiry checks after locks and positive executor fencing. It also protects failed results at final output. Later data capabilities must supply their own real participants before enablement. See [saved edits](SAVED_EDITS.md) for accepted-write draining and retention. No media assets are removed. A1/A9/A17/A19 remain broader release cases; this ticket supplies only their runtime prerequisite evidence.
+## Historical local evidence, 13 November 2026
 
-## Local evidence, 13 November 2026
+The following records the former suites at that revision. Those suites were removed under #10799 and must not be recreated as a requirement of this record.
 
 Workspace build, lint and TypeScript 7 checks passed. The Vitest suite passed 37 tests through real HTTP listeners, including both profiles across two processes and replacement. A separate smoke run used `pnpm exec nx start api-mcp` with `MCP_PUBLIC_URL=http://127.0.0.1:14010/agents/mcp` and verified readiness, legacy initialization, an empty release catalog and fixture denial. The built bundle exited 1 for an unsupported auth mode with only a redacted startup event. Container build/run and image identity evidence remain unexecuted for the runner reason below.
 
@@ -184,10 +173,10 @@ docker run --rm --name journeys-mcp-10572 -p 4010:4010 \
   -e MCP_PUBLIC_URL=http://127.0.0.1:4010/mcp journeys-mcp:10572
 ```
 
-The `MCP portable runtime` PR workflow uses the existing Core CI runner to build and load this image without credentials or publication. It runs both protocol profiles against the actual container, verifies empty release tools and fixture denial, and uploads `mcp-image-qualification` with the build manifest digest, image ID, OS/architecture and HTTP observations. This is local container evidence on CI, not an AWS deployment. The image is not qualified until that job passes.
+The `MCP portable runtime` PR workflow compiles the release bundle and builds the image without starting an application container. Image startup, endpoint behavior, architecture and digest observations require a separate manual host check.
 
 Repeat the curl checks against the container. Record the image ID and architecture from inspect; when publishing later, also record the registry manifest digest and deploy by that digest. No registry publication is required for local qualification. `Dockerfile.dockerignore` restricts the build context to the bundled release file, excluding `.env`, databases, source fixtures and local data. The image runs as the Node user with no installation or network fetch at startup. Configuration and endpoints remain outside it. For ARM, build and qualify `linux/arm64` separately rather than treating an amd64 run as ARM evidence.
 
 [#10583](https://github.com/JesusFilm/core/issues/10583) owns registry publication, AWS task permissions, secrets, DNS/TLS/ingress, two deployed replicas, replacement and deployed digest evidence. Set the ingress/task stop timeout above the configured drain bound, preserve external Host/path and route liveness/readiness probes. Package and deploy this service independently of GraphQL/Hive publication. It needs no direct database, issuer signing key, Firebase admin, gateway HMAC, unrestricted interop token or provider credential. Do not add these to its image or task role. Later scoped identity/gateway trust must arrive through their owning slices.
 
-The portable image has not yet been built or run in this runner: it has neither Docker/Podman nor a daemon socket, and `unshare -Ur true` is denied. No image digest or architecture qualification is claimed until that check runs on a container-capable local runner or the Core CI qualification job passes. Local process replacement does not qualify ECS tasks, ingress or AWS availability. No AWS deployment, production deployment, Claude or ChatGPT product test is claimed.
+The portable image has not yet been built or run in this runner: it has neither Docker/Podman nor a daemon socket, and `unshare -Ur true` is denied. No image digest or architecture qualification is claimed until that check runs manually on a container-capable local runner. Local process replacement does not qualify ECS tasks, ingress or AWS availability. No AWS deployment, production deployment, Claude or ChatGPT product test is claimed.

@@ -101,15 +101,7 @@ between 1 second and 5 minutes. `MCP_GENERATION_OBSERVATION_MS` configures the
 processing warning threshold, default 15 minutes, between 1 second and 24 hours.
 Neither setting cancels work or changes dispatch entitlement.
 
-Run `node tools/scripts/test-mcp-image-generation.mjs` with
-`MCP_UPLOAD_TEST_POSTGRES_URL` pointing to isolated local PostgreSQL. The runner
-creates issue-10548 logical databases and a restricted Auth runtime role, applies
-migrations and executes the image-upload suite plus generation regressions.
-OAuth, MCP HTTP, gateway, owning services and SQL are production implementations.
-Firebase, storage and provider outcomes are explicitly controlled. Adapter tests
-exercise the actual generation HTTP implementation. Required cases cannot skip.
-Coverage uses repository-relative paths in
-`coverage/integration/mcp-image-generation`, separate from other jobs/shards.
+MCP automated checks are unit-only under #10799. See [the unit command contract](../api-mcp/TESTING.md). Required local behavior, authorization, database, startup/image and rollback observations remain manual checks. Record unexecuted checks as pending; unit results do not qualify those behaviors.
 
 Normal Admin browser flows, live provider qualification, deployment/container
 controls and real-agent instruction transcripts remain deferred feature checks.

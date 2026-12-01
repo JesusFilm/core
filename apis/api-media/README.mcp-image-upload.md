@@ -179,13 +179,7 @@ enabling admission. Do not install an age-only S3 lifecycle rule that can delete
 active or unresolved input. AWS provisioning and deployed ingress qualification
 remain with the deployment/operations tickets.
 
-Run `node tools/scripts/test-mcp-image-upload.mjs` against isolated local PostgreSQL.
-It creates only issue-10560 logical databases and a restricted Auth runtime role,
-applies normal migrations, and runs OAuth, MCP HTTP, Hive gateway, Journeys and
-Media. Firebase, external storage and Cloudflare are declared controlled adapters.
-The production provider/storage adapters have separate failure and content tests.
-No database-dependent required tests may skip. Reports and Codecov uploads use
-`coverage/integration/mcp-image-upload`, preserving other suites and shards.
+MCP automated checks are unit-only under #10799. See [the unit command contract](../api-mcp/TESTING.md). Required local behavior, authorization, database, startup/image and rollback observations remain manual checks. Record unexecuted checks as pending; unit results do not qualify those behaviors.
 
 Normal Admin browser identity/refresh/resume qualification, live provider format
 and cancellation evidence, deployed private-bucket/ingress controls, container
