@@ -17,6 +17,8 @@ describe('MCP configuration', () => {
     { ...valid, MCP_PORT: '12abc' },
     { ...valid, MCP_MAX_RESPONSE_BYTES: '0' },
     { ...valid, MCP_ISSUER_URL: 'not a url' },
+    { ...valid, MCP_AUTHORITY_URL: 'not a url' },
+    { ...valid, MCP_AUTHORITY_URL: 'https://private.example/internal' },
     { ...valid, MCP_ADMISSION_ENABLED: 'yes' },
     { ...valid, MCP_ADMISSION_ENABLED: '' },
     { ...valid, MCP_HOST: '' }
@@ -47,5 +49,15 @@ describe('MCP configuration', () => {
     expect(result.exchangeSecret).toBe(
       'synthetic-read-exchange-credential-32bytes'
     )
+  })
+
+  it('keeps public discovery issuer separate from the private authority transport', () => {
+    const result = readConfig({
+      ...valid,
+      MCP_ISSUER_URL: 'https://issuer.example',
+      MCP_AUTHORITY_URL: 'https://users.internal'
+    })
+    expect(result.issuerUrl?.origin).toBe('https://issuer.example')
+    expect(result.authorityUrl?.origin).toBe('https://users.internal')
   })
 })

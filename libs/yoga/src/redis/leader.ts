@@ -23,6 +23,7 @@ type RunIfLeaderOptions = {
    * Optional shutdown hook to be executed when onLeadershipLoss is 'shutdown'.
    */
   onLeadershipLossShutdown?: () => Promise<void> | void
+  registerShutdown?: (close: () => Promise<void>) => void
 }
 
 const DEFAULT_LOCK_TTL_MS = 60_000
@@ -97,6 +98,8 @@ export async function runIfLeader(
   let taskHasRun = false
   let renewInterval: NodeJS.Timeout | undefined
   let contendInterval: NodeJS.Timeout | undefined
+  let closed = false
+  let releasing: Promise<void> | undefined
 
   const renewScript = `
     if redis.call('GET', KEYS[1]) == ARGV[1] then
@@ -185,7 +188,7 @@ export async function runIfLeader(
   }
 
   const becomeLeader = async (): Promise<void> => {
-    if (isLeader) return
+    if (isLeader || closed) return
     isLeader = true
     if (contendInterval != null) clearInterval(contendInterval)
     contendInterval = undefined
@@ -213,7 +216,7 @@ export async function runIfLeader(
   }
 
   const startContending = (): void => {
-    if (!contend || contendInterval != null) return
+    if (closed || !contend || contendInterval != null) return
     logger?.info(
       { lockKey, delayMs: contendDelayMs },
       'contending for leader lock'
@@ -223,17 +226,32 @@ export async function runIfLeader(
     }, contendDelayMs)
   }
 
-  const release = async (): Promise<void> => {
-    try {
-      stopRenewal()
-      if (contendInterval != null) clearInterval(contendInterval)
-      contendInterval = undefined
-      if (isLeader) await redis.eval(releaseScript, 1, lockKey, instanceId)
-    } catch (error) {
-      logger?.error({ error }, 'failed to release leader lock')
-    } finally {
-      await redis.quit()
-    }
+  const release = (): Promise<void> => {
+    if (releasing) return releasing
+    closed = true
+    stopRenewal()
+    if (contendInterval != null) clearInterval(contendInterval)
+    contendInterval = undefined
+    releasing = new Promise<void>((resolve) => {
+      const deadline = setTimeout(() => {
+        redis.disconnect()
+        resolve()
+      }, 5000)
+      deadline.unref()
+      void (async () => {
+        try {
+          if (isLeader) await redis.eval(releaseScript, 1, lockKey, instanceId)
+          await redis.quit()
+        } catch (error) {
+          logger?.error({ error }, 'failed to release leader lock')
+        } finally {
+          clearTimeout(deadline)
+          redis.disconnect()
+          resolve()
+        }
+      })()
+    })
+    return releasing
   }
 
   const onExit = async (): Promise<void> => {
@@ -241,15 +259,18 @@ export async function runIfLeader(
     // eslint-disable-next-line no-process-exit
     process.exit()
   }
-  process.once('SIGINT', () => {
-    void onExit()
-  })
-  process.once('SIGTERM', () => {
-    void onExit()
-  })
-  process.once('beforeExit', () => {
-    void release()
-  })
+  if (options.registerShutdown) options.registerShutdown(release)
+  else {
+    process.once('SIGINT', () => {
+      void onExit()
+    })
+    process.once('SIGTERM', () => {
+      void onExit()
+    })
+    process.once('beforeExit', () => {
+      void release()
+    })
+  }
 
   // Initial attempt
   const setResult = await redis.set(lockKey, instanceId, 'PX', lockTtlMs, 'NX')

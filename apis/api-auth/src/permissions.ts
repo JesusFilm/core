@@ -359,7 +359,8 @@ export function createPermissionAuthority(config: AuthConfig, db: Database) {
   }
 }
 
-async function retireAccount(db: Database, userId: string) {
+export async function retireAccount(db: Database, userId: string) {
+  z.string().min(1).max(200).parse(userId)
   // A verified-email relink can retain a profile with earlier UID approvals.
   // Drain those accounts too before releasing the profile for deletion.
   const linked = await db.userAIAgent.findMany({

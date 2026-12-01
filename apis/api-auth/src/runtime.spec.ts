@@ -10,11 +10,13 @@ import { createAuthorization } from './authorization'
 import { environmentBinding, readConfig } from './config'
 import { IdentityIneligible } from './identity'
 import { createMetadataFetcher } from './metadataFetch'
+import { retireAccount } from './permissions'
 import { createRuntime } from './runtime'
 import { requestGateSnapshots } from './store'
 import { type Database, digest } from './store'
 
 vi.mock('./metadataFetch', { spy: true })
+vi.mock('./permissions', { spy: true })
 
 const now = new Date('2026-12-01T00:00:00.000Z')
 const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 })
@@ -428,11 +430,12 @@ describe('embeddable authorization lifecycle', () => {
     vi.restoreAllMocks()
   })
 
-  function construct() {
+  function construct(internalHost?: string) {
     authorization = createAuthorization(config, {
       db: db as unknown as Database,
       identity,
-      eligibility
+      eligibility,
+      internalHost
     })
     return authorization
   }
@@ -484,6 +487,109 @@ describe('embeddable authorization lifecycle', () => {
     expect(closeMetadata).toHaveBeenCalledTimes(1)
     await expect(authorization.start()).rejects.toThrow('stopped')
     await expect(authorization.maintain()).rejects.toThrow('Unavailable')
+  })
+
+  it('keeps internal routes on the private host and preserves credential denial', async () => {
+    let middleware!: Parameters<OidcProvider['use']>[0]
+    const capture = vi
+      .spyOn(OidcProvider.prototype, 'use')
+      .mockImplementation(function (this: OidcProvider, handler) {
+        middleware = handler
+        return this
+      })
+    construct('users.internal')
+    capture.mockRestore()
+    await authorization.start()
+    for (const [host, path, expected] of [
+      [
+        new URL(config.AUTH_ISSUER).host,
+        '/internal/permissions/retire-account',
+        400
+      ],
+      ['users.internal', '/internal/permissions/retire-account', 403],
+      [new URL(config.AUTH_ISSUER).host, '/token/introspection', 400]
+    ] as const) {
+      const ctx = {
+        path,
+        method: 'POST',
+        req: { headers: { host } },
+        status: 200,
+        body: undefined as unknown,
+        get: () => '',
+        set: vi.fn()
+      }
+      await middleware(
+        ctx as unknown as Parameters<typeof middleware>[0],
+        vi.fn()
+      )
+      expect(ctx.status).toBe(expected)
+    }
+    const next = vi.fn().mockResolvedValue(undefined)
+    const ctx = {
+      path: '/token/introspection',
+      method: 'POST',
+      req: { headers: { host: 'users.internal' } },
+      state: {},
+      status: 200,
+      get: () => '',
+      set: vi.fn()
+    }
+    await middleware(ctx as unknown as Parameters<typeof middleware>[0], next)
+    expect(next).toHaveBeenCalledOnce()
+  })
+
+  it('tracks trusted retirement in drain without HTTP and denies it before start or after stop', async () => {
+    construct()
+    await expect(authorization.retireAccount('alice')).rejects.toThrow(
+      'Unavailable'
+    )
+    await authorization.start()
+    const pending = deferred()
+    const retire = vi.mocked(retireAccount).mockImplementationOnce(async () => {
+      await pending.promise
+      return { status: 'pending' }
+    })
+    const retirement = authorization.retireAccount('alice')
+    expect(retire).toHaveBeenCalledWith(db, 'alice')
+    const deadline = new AbortController()
+    const stopping = authorization.stop(deadline.signal)
+    deadline.abort()
+    await expect(stopping).resolves.toBe(false)
+    expect(closeMetadata).not.toHaveBeenCalled()
+    pending.resolve()
+    await expect(retirement).resolves.toEqual({ status: 'pending' })
+    await authorization.stop()
+    await expect(authorization.retireAccount('alice')).rejects.toThrow(
+      'Unavailable'
+    )
+  })
+
+  it('bounds active protocol work even after a transport closes', async () => {
+    const pending = deferred()
+    const callback = vi.fn().mockImplementation(async () => pending.promise)
+    vi.spyOn(OidcProvider.prototype, 'callback').mockReturnValue(callback)
+    construct()
+    await authorization.start()
+    for (let i = 0; i < 32; i++) {
+      const res = responseFixture()
+      authorization.handler(
+        {} as IncomingMessage,
+        res as unknown as ServerResponse
+      )
+      res.emit('close')
+    }
+    const rejected = responseFixture()
+    authorization.handler(
+      {} as IncomingMessage,
+      rejected as unknown as ServerResponse
+    )
+    expect(rejected.writeHead).toHaveBeenCalledWith(503, expect.any(Object))
+    expect(callback).toHaveBeenCalledTimes(32)
+    await expect(authorization.retireAccount('alice')).rejects.toThrow(
+      'Unavailable'
+    )
+    pending.resolve()
+    await authorization.stop()
   })
 
   it.each(['role', 'environment', 'cleanup', 'reconciliation'])(

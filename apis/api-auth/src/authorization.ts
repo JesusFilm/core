@@ -21,7 +21,7 @@ import {
 import type { Identity, ReadEligibility } from './identity'
 import { AuditedMediaDenial } from './mediaJobs'
 import { createOperations } from './operations'
-import { createPermissionAuthority } from './permissions'
+import { createPermissionAuthority, retireAccount } from './permissions'
 import { createProvider } from './provider'
 import { createReadAuthority } from './reads'
 import {
@@ -98,6 +98,7 @@ export interface AuthorizationDependencies {
   identity: Identity
   eligibility: ReadEligibility
   logger?: Logger
+  internalHost?: string
 }
 
 export function createAuthorization(
@@ -130,7 +131,7 @@ export function createAuthorization(
   let stopping: Promise<void> | undefined
   let releasingMetadata: Promise<void> | undefined
   const releaseMetadata = () => (releasingMetadata ??= closeMetadata())
-  const requests = new Set<Promise<void>>()
+  const requests = new Set<Promise<unknown>>()
   const publicHost = new URL(config.AUTH_ISSUER).host
 
   provider.use(async (ctx, next) => {
@@ -160,9 +161,7 @@ export function createAuthorization(
     }
     if (ctx.path === '/ready') {
       try {
-        if (!running || draining) throw new Error('Unavailable')
-        await assertRuntimeRole(db)
-        await assertEnvironment(db, config)
+        await ready()
         ctx.body = { status: 'ready' }
       } catch {
         ctx.status = 503
@@ -170,7 +169,12 @@ export function createAuthorization(
       }
       return
     }
-    if (ctx.req.headers.host !== publicHost) {
+    const privateRoute =
+      ctx.path.startsWith('/internal/') || ctx.path === '/token/introspection'
+    if (
+      ctx.req.headers.host !==
+      (privateRoute ? (dependencies.internalHost ?? publicHost) : publicHost)
+    ) {
       await reject(400, 'invalid_host')
       return
     }
@@ -729,6 +733,22 @@ export function createAuthorization(
 
   const callback = provider.callback()
 
+  async function ready(): Promise<void> {
+    if (!running || draining) throw new Error('Unavailable')
+    await assertRuntimeRole(db)
+    await assertEnvironment(db, config)
+  }
+
+  function retire(userId: string) {
+    if (!running || draining || requests.size >= 32)
+      return Promise.reject(new Error('Unavailable'))
+    const request = retireAccount(db, userId).finally(() =>
+      requests.delete(request)
+    )
+    requests.add(request)
+    return request
+  }
+
   // Concurrent host ticks share one pass. Cross-host effects remain protected
   // by durable withdrawal locks and conditional retention deletes.
   function maintain(): Promise<void> {
@@ -793,7 +813,7 @@ export function createAuthorization(
 
   function handler(req: IncomingMessage, res: ServerResponse): void {
     const healthRequest = req.url?.split('?')[0] === '/health'
-    if ((!running || draining) && !healthRequest) {
+    if ((!running || draining || requests.size >= 32) && !healthRequest) {
       res.writeHead(503, {
         'Content-Type': 'application/json',
         'Cache-Control': 'no-store'
@@ -818,5 +838,13 @@ export function createAuthorization(
     requests.add(request)
   }
 
-  return { handler, provider, start, maintain, stop }
+  return {
+    handler,
+    provider,
+    start,
+    maintain,
+    stop,
+    ready,
+    retireAccount: retire
+  }
 }

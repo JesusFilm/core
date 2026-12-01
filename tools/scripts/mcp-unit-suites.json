@@ -38,7 +38,14 @@
     "files": [
       "apis/api-users/src/schema/userDelete/service/retireMcpAccount.spec.ts",
       "apis/api-users/src/schema/user/findOrFetchUser.spec.ts",
-      "apis/api-users/src/schema/user/findUserByEmail.spec.ts"
+      "apis/api-users/src/schema/user/findUserByEmail.spec.ts",
+      "apis/api-users/src/server.spec.ts",
+      "apis/api-users/src/authorizationConfig.spec.ts",
+      "apis/api-users/src/workers/server.spec.ts",
+      "apis/api-users/src/workers/lib/leader.spec.ts",
+      "apis/api-users/src/schema/userDelete/service/deleteUserData.spec.ts",
+      "apis/api-users/src/schema/userDelete/service/resumeUserDeletion.spec.ts",
+      "apis/api-users/src/schema/userDelete/service/deleteFirebaseOnlyAccount.spec.ts"
     ]
   },
   "api-journeys": {

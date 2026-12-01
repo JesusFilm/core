@@ -3,6 +3,7 @@ import { vi } from 'vitest'
 import { prismaMock } from '../../../../test/prismaMock'
 
 import { deleteFirebaseUser, deleteUserData } from './deleteUserData'
+import { bindMcpAccountRetirement } from './retireMcpAccount'
 
 const mockDeleteUser = vi.fn()
 const mockGetUserByEmail = vi.fn()
@@ -287,22 +288,62 @@ describe('MCP retirement through existing account deletion', () => {
     vi.unstubAllGlobals()
   })
 
-  it('keeps the DB and Firebase identity while accepted MCP work is unresolved', async () => {
-    vi.stubGlobal(
-      'fetch',
-      vi
-        .fn()
-        .mockImplementation(async () => Response.json({ status: 'pending' }))
-    )
-    const result = await deleteUserData(baseInput)
-    expect(result.success).toBe(false)
-    expect(
-      result.logs.some((log) =>
-        log.message.includes('MCP withdrawal is Pending')
+  it.each(['standalone', 'embedded'])(
+    'keeps the DB and Firebase identity while %s MCP work is unresolved',
+    async (adapter) => {
+      const unbind =
+        adapter === 'embedded'
+          ? bindMcpAccountRetirement(async () => ({ status: 'pending' }))
+          : undefined
+      if (adapter === 'embedded')
+        vi.stubEnv('USERS_AUTHORIZATION_ENABLED', 'true')
+      vi.stubGlobal(
+        'fetch',
+        vi
+          .fn()
+          .mockImplementation(async () => Response.json({ status: 'pending' }))
       )
-    ).toBe(true)
-    expect(prismaMock.user.delete).not.toHaveBeenCalled()
-    expect(mockDeleteUser).not.toHaveBeenCalled()
+      try {
+        const result = await deleteUserData(baseInput)
+        expect(result.success).toBe(false)
+        expect(
+          result.logs.some((log) =>
+            log.message.includes('MCP withdrawal is Pending')
+          )
+        ).toBe(true)
+        expect(prismaMock.user.delete).not.toHaveBeenCalled()
+        expect(mockDeleteUser).not.toHaveBeenCalled()
+      } finally {
+        unbind?.()
+      }
+    }
+  )
+
+  it('retires reconciled identities through the embedded boundary before profile deletion', async () => {
+    vi.stubEnv('USERS_AUTHORIZATION_ENABLED', 'true')
+    const retire = vi.fn().mockResolvedValue({ status: 'complete' })
+    const unbind = bindMcpAccountRetirement(retire)
+    const send = vi.fn()
+    vi.stubGlobal('fetch', send)
+    mockDeleteUser.mockResolvedValue(undefined)
+    try {
+      const result = await deleteUserData({
+        ...baseInput,
+        firebaseUidOverride: 'reconciled-uid',
+        allowReconciledUid: true
+      })
+      expect(result.success).toBe(true)
+      expect(retire.mock.calls.slice(0, 2)).toEqual([
+        ['fb-uid-1'],
+        ['reconciled-uid']
+      ])
+      expect(retire.mock.invocationCallOrder[1]).toBeLessThan(
+        prismaMock.user.delete.mock.invocationCallOrder[0]
+      )
+      expect(send).not.toHaveBeenCalled()
+    } finally {
+      unbind()
+    }
   })
 
   it('fails closed when the authority cannot confirm retirement', async () => {

@@ -14,6 +14,7 @@ export async function runIfLeader(
     lockTtlMs?: number
     contend?: boolean
     contendDelayMs?: number
+    registerShutdown?: (close: () => Promise<void>) => void
   } = {}
 ): Promise<void> {
   await sharedRunIfLeader(task, {
@@ -21,6 +22,7 @@ export async function runIfLeader(
     lockTtlMs: options.lockTtlMs ?? DEFAULT_LOCK_TTL_MS,
     contend: options.contend ?? DEFAULT_CONTEND,
     contendDelayMs: options.contendDelayMs ?? DEFAULT_CONTEND_DELAY_MS,
-    logger
+    logger,
+    registerShutdown: options.registerShutdown
   })
 }
