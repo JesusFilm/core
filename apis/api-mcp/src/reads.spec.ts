@@ -6,6 +6,7 @@ import {
   resultContractVersion,
   signEnvelope
 } from '@core/yoga/mcp/readContract'
+import { unavailableMedia } from '@core/yoga/mcp/mediaAvailabilityContract'
 
 import { config } from '../test/helpers'
 
@@ -290,6 +291,30 @@ describe('versioned owning-service results', () => {
       stage: 'output',
       dataHash: fingerprint(data),
       outputHash: fingerprint(body.toString('utf8'))
+    })
+  })
+
+  it('carries the original informational Media snapshot alongside its complete output hash', async () => {
+    const availability = unavailableMedia('unavailable')
+    const data = {
+      contractVersion: resultContractVersion,
+      journeys: [],
+      mediaAvailability: availability
+    }
+    fetchMock.mockResolvedValueOnce(Response.json({ data }))
+    const reads = session()
+    await reads.read(request)
+    fetchMock.mockResolvedValueOnce(
+      Response.json({ permitId: '6a8ced4d-22fd-433b-824f-d56510717135' })
+    )
+    const body = Buffer.from(JSON.stringify({ structuredContent: data }))
+    await reads.authorizeOutput(body)
+    expect(JSON.parse(fetchMock.mock.calls[2][1]?.body as string)).toEqual({
+      request,
+      stage: 'output',
+      dataHash: fingerprint(data),
+      outputHash: fingerprint(body.toString('utf8')),
+      mediaAvailability: availability
     })
   })
 

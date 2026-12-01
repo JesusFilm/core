@@ -154,6 +154,10 @@ Authorized `journeys_list` and `journey_read` carry `mediaAvailability`.
 Source selection, Unsplash configuration, image/video uploads and generation are
 separate fields. Refresh `tools/list` or the read after configuration changes or
 recovery. Old owners without this metadata conservatively withhold media tools.
+Final output checks carry the original informational capability snapshot with its
+complete data hash. They still recheck content, rights, grants and revision. A
+Media transition during output does not invalidate an otherwise unchanged content
+read; the next fresh read probes the participant again.
 These diagnostics confer no authority. Crafted requests still pass through owning
 ACL/grant, flags, readiness, revision, replay and final output checks.
 

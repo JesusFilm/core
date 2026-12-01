@@ -12,6 +12,7 @@ import {
 import { z } from 'zod'
 
 import { authoringFeatures } from './authoringFeature'
+import { mediaAvailability } from './mediaAvailabilityContract'
 import {
   editInput,
   historyActionInput,
@@ -152,6 +153,7 @@ export const readTransportRequest = z.discriminatedUnion('stage', [
       stage: z.literal('output'),
       outputHash: z.string().length(64),
       dataHash: z.string().length(64),
+      mediaAvailability: mediaAvailability.optional(),
       capabilityProjection: z
         .object({
           contractVersion: z.literal('1'),

@@ -23,7 +23,7 @@
       "tools/scripts/mcp-operations.spec.mjs",
       "tools/scripts/mcp-release.spec.mjs",
       "apis/api-mcp/src/mediaCapabilities.spec.ts",
-      "apis/api-mcp/src/localSetup.spec.ts"
+      "tools/scripts/mcp-local.spec.ts"
     ]
   },
   "api-users": {

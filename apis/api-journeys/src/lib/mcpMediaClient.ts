@@ -73,7 +73,7 @@ export async function mediaRequest(
       ].includes(code)
     )
       throw error
-    throw new Error('DEPENDENCY_UNAVAILABLE')
+    throw new Error('DEPENDENCY_UNAVAILABLE', { cause: error })
   }
 }
 export function hasMediaCommands(request: ReadRequest): boolean {

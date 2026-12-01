@@ -39,6 +39,13 @@ type Diagnostic = {
 function localUrl(value: string | undefined, protocol: string, path?: RegExp) {
   const url = new URL(value ?? '')
   if (
+    protocol === 'postgresql:' &&
+    [...url.searchParams].some(
+      ([key, value]) => key !== 'schema' || value !== 'public'
+    )
+  )
+    throw new Error('Invalid local database options')
+  if (
     url.protocol !== protocol ||
     !['localhost', '127.0.0.1', '[::1]'].includes(url.hostname) ||
     url.hash ||
@@ -156,6 +163,7 @@ export function validateLocalProfiles(profiles: LocalProfiles): Diagnostic[] {
     for (const participant of [
       'api-gateway',
       'api-journeys',
+      ...(mcp.MCP_AUTHORING_ENABLED === 'true' ? ['api-mcp'] : []),
       ...(enabled ? ['api-media'] : [])
     ] as Participant[]) {
       const env = profiles[participant]
@@ -213,7 +221,21 @@ export function validateLocalProfiles(profiles: LocalProfiles): Diagnostic[] {
     ]
     if (pairs.some(([a, b]) => !a || a.length < 32 || a !== b))
       throw new Error()
+    if (
+      mcp.MCP_AUTHORING_ENABLED === 'true' &&
+      mcp.MCP_AUTHORING_INTERNAL_SECRET !== owner.JOURNEYS_MCP_INTERNAL_SECRET
+    )
+      throw new Error()
   })
+  if (mcp.MCP_AUTHORING_ENABLED === 'true')
+    check('api-mcp', 'authoring-participant', () => {
+      if (
+        owner.MCP_AUTHORING_AUTHORITY_URL !== mcp.MCP_AUTHORING_INTERNAL_URL ||
+        !mcp.MCP_LAUNCH_DARKLY_SDK_KEY ||
+        !mcp.GOOGLE_APPLICATION_JSON
+      )
+        throw new Error()
+    })
   check('api-media', 'participant', () => {
     configuredMedia(owner)
     const capability = configuredMedia(media)
@@ -238,6 +260,10 @@ export function validateLocalProfiles(profiles: LocalProfiles): Diagnostic[] {
       state: 'disabled'
     })
   else {
+    check('api-media', 'admin-image-provider-config', () => {
+      if (!media.CLOUDFLARE_ACCOUNT_ID || !media.CLOUDFLARE_IMAGES_TOKEN)
+        throw new Error()
+    })
     check('api-media', 'unsplash-provider-config', () => {
       if (!media.UNSPLASH_ACCESS_KEY) throw new Error()
     })

@@ -178,10 +178,11 @@ export function mediaRuntime(
     jobs,
     plugins: [
       {
-        async onRequest({ request, endResponse }) {
+        async onRequest(payload) {
+          const { request } = payload
           if (new URL(request.url).pathname !== '/mcp/media-capabilities')
             return
-          endResponse(
+          payload.endResponse(
             await createMediaAvailabilityHandler(
               config,
               config.internalSecret,

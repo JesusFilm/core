@@ -4,7 +4,7 @@ import {
   type LocalProfiles,
   preflight,
   validateLocalProfiles
-} from '../../../tools/scripts/mcp-local'
+} from './mcp-local'
 
 const { privateKey, publicKey } = generateKeyPairSync('rsa', {
   modulusLength: 2048
@@ -88,6 +88,8 @@ function fixture(): LocalProfiles {
       MEDIA_MCP_AUTHORITY_SECRET: secret('media-read'),
       MCP_PERMISSION_MEDIA_SECRET: secret('media-permission'),
       CLOUDFLARE_IMAGE_ACCOUNT: 'synthetic',
+      CLOUDFLARE_ACCOUNT_ID: 'synthetic',
+      CLOUDFLARE_IMAGES_TOKEN: secret('cloudflare'),
       UNSPLASH_ACCESS_KEY: secret('unsplash'),
       GOOGLE_APPLICATION_JSON: '{}',
       LAUNCH_DARKLY_SDK_KEY: secret('flags')
@@ -103,6 +105,60 @@ function fixture(): LocalProfiles {
 }
 
 describe('local media preflight', () => {
+  it('checks enabled MCP authoring binding, credential and authority routing', () => {
+    const profiles = fixture()
+    Object.assign(profiles['api-mcp'], {
+      MCP_AUTHORING_ENABLED: 'true',
+      MCP_AUTHORING_INTERNAL_URL:
+        'http://127.0.0.1:4010/internal/authoring/decision',
+      MCP_AUTHORING_INTERNAL_SECRET: secret('wrong-authoring'),
+      MCP_LAUNCH_DARKLY_SDK_KEY: secret('flags'),
+      GOOGLE_APPLICATION_JSON: '{}',
+      MCP_READ_ISSUER: profiles['api-journeys'].MCP_READ_ISSUER,
+      MCP_READ_GATEWAY_AUDIENCE:
+        profiles['api-journeys'].MCP_READ_GATEWAY_AUDIENCE,
+      MCP_READ_ENVIRONMENT: 'stage',
+      MCP_READ_PUBLIC_KEY: profiles['api-journeys'].MCP_READ_PUBLIC_KEY
+    })
+    expect(
+      validateLocalProfiles(profiles)
+        .filter((entry) => entry.state === 'failed')
+        .map((entry) => entry.category)
+    ).toEqual(
+      expect.arrayContaining([
+        'issuer-binding',
+        'credentials',
+        'authoring-participant'
+      ])
+    )
+    profiles['api-mcp'].MCP_READ_ENVIRONMENT = 'local'
+    profiles['api-mcp'].MCP_AUTHORING_INTERNAL_SECRET =
+      profiles['api-journeys'].JOURNEYS_MCP_INTERNAL_SECRET
+    profiles['api-journeys'].MCP_AUTHORING_AUTHORITY_URL =
+      profiles['api-mcp'].MCP_AUTHORING_INTERNAL_URL
+    expect(
+      validateLocalProfiles(profiles).filter(
+        (entry) => entry.state === 'failed'
+      )
+    ).toEqual([])
+  })
+  it('rejects driver query overrides that could redirect a loopback URL to shared state', () => {
+    for (const query of [
+      'host=remote.invalid',
+      'database=journeys',
+      'dbname=journeys',
+      'hostaddr=192.0.2.1',
+      'port=5433'
+    ]) {
+      const profiles = fixture()
+      profiles['api-media'].PG_DATABASE_URL_MEDIA += `?${query}`
+      expect(validateLocalProfiles(profiles)).toContainEqual({
+        component: 'api-media',
+        category: 'local-databases',
+        state: 'failed'
+      })
+    }
+  })
   it('validates isolated matching participants without contacting a provider', async () => {
     const profiles = fixture()
     expect(

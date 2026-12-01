@@ -1,7 +1,3 @@
-import {
-  type MediaAvailability,
-  probeMediaAvailability
-} from '@core/yoga/mcp/mediaAvailability'
 import { createHmac, randomUUID } from 'node:crypto'
 
 import type { Plugin } from 'graphql-yoga'
@@ -12,6 +8,10 @@ import { toAiChatSettings } from '@core/journeys/ui/aiChatSettings'
 import { type Prisma, type PrismaClient } from '@core/prisma/journeys/client'
 import { appearanceCommandNames } from '@core/yoga/mcp/appearanceContract'
 import { formCommandNames } from '@core/yoga/mcp/formContract'
+import {
+  type MediaAvailability,
+  probeMediaAvailability
+} from '@core/yoga/mcp/mediaAvailability'
 import { mediaCommandNames } from '@core/yoga/mcp/mediaContract'
 import { mediaJobTools } from '@core/yoga/mcp/mediaJobContract'
 import {
@@ -369,10 +369,13 @@ export function createJourneyReadHandler(
               }
             )
           : undefined
-      const mediaAvailability = await probeMediaAvailability(
-        config.media,
-        config
-      )
+      // Capabilities are informational. Reuse the hashed read snapshot during
+      // output checks so transient Media loss cannot invalidate content reads.
+      // Every new read probes again; protected operations still check Media.
+      const mediaAvailability =
+        body.stage === 'output' && body.mediaAvailability
+          ? body.mediaAvailability
+          : await probeMediaAvailability(config.media, config)
       const result = await db.$transaction(
         async (tx) => {
           if (readPermit) {
