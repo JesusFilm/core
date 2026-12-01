@@ -1,0 +1,7 @@
+auth: pnpm exec tsx tools/scripts/mcp-local.ts service "$MCP_LOCAL_ENV_DIR" api-auth
+mcp: pnpm exec tsx tools/scripts/mcp-local.ts service "$MCP_LOCAL_ENV_DIR" api-mcp
+gateway: pnpm exec tsx tools/scripts/mcp-local.ts service "$MCP_LOCAL_ENV_DIR" api-gateway
+journeys: pnpm exec tsx tools/scripts/mcp-local.ts service "$MCP_LOCAL_ENV_DIR" api-journeys
+media: pnpm exec tsx tools/scripts/mcp-local.ts service "$MCP_LOCAL_ENV_DIR" api-media
+users: pnpm exec tsx tools/scripts/mcp-local.ts service "$MCP_LOCAL_ENV_DIR" api-users
+languages: pnpm exec tsx tools/scripts/mcp-local.ts service "$MCP_LOCAL_ENV_DIR" api-languages

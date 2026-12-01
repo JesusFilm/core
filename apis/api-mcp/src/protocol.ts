@@ -15,10 +15,7 @@ import {
   operationResult,
   privateOperationErrorCodes
 } from '@core/yoga/mcp/editContract'
-import {
-  mediaCommandNames,
-  mediaSearchInput
-} from '@core/yoga/mcp/mediaContract'
+import { mediaSearchInput } from '@core/yoga/mcp/mediaContract'
 import {
   mediaCancelInput,
   mediaJobInput,
@@ -42,6 +39,7 @@ import {
 import { structureCommandNames } from '@core/yoga/mcp/structureContract'
 
 import { availableCommand, projectCommandSchema } from './authoringCapabilities'
+import { projectMediaTools, readMediaAvailability } from './mediaCapabilities'
 import type { ReadSession } from './reads'
 
 export const protocolVersions = ['2026-07-28', '2025-11-25']
@@ -145,7 +143,7 @@ export function createProtocolServer(reads?: ReadSession): McpServer {
         [
           'journey_media_start',
           mediaStartInput,
-          'Start an image upload up to 10,000,000 bytes, an MP4/MOV video upload up to 1,000,000,000 bytes, or explicitly requested image_generation under the ordinary editing grant, without an extra permission prompt. Generate ONLY when the user requests generation or accepts a generation suggestion. Ordinary text/layout editing, selecting existing media, and an unaccepted suggestion MUST NOT call image_generation. A model intent flag is not human consent. Generation takes a prompt, allows ten new dispatches per user per rolling 24 hours and one active generation across connections. Image and video uploads share a per-user slot limit. Uploads bind one immutable file and an absolute one-hour transfer deadline. Reuse the exact key and payload after lost responses; failed/uncertain dispatches count, replay does not. Never repeat an ambiguous creation with a new key. Use the authenticated Admin link or bounded ingress for uploads; never expose credentials or fetch arbitrary URLs. No attachment occurs.'
+          'Reuse the exact key and payload after lost responses; failed/uncertain dispatches count, replay does not. Never repeat an ambiguous creation with a new key. Use the authenticated Admin link or bounded ingress for uploads; never expose credentials or fetch arbitrary URLs. No attachment occurs.'
         ],
         [
           'journey_media_status',
@@ -174,7 +172,7 @@ export function createProtocolServer(reads?: ReadSession): McpServer {
     {
       name: 'journey_media_search',
       description:
-        'Discover ready authorized image library/history/Unsplash or catalog videos, languages and existing Mux media for this granted journey. Source IDs do not grant access. Preserve public file delivery; source metadata and search results require current rights and this grant. Follow nextCursor with identical filters. Use canonical YouTube IDs directly with video_source_set. Upload an image with journey_media_start; generate only when explicitly requested with journey_media_start.',
+        'Discover ready authorized sources for this granted journey. Source IDs do not grant access. Preserve public file delivery; source metadata and search results require current rights and this grant. Follow nextCursor with identical filters. Use canonical YouTube IDs directly with video_source_set.',
       inputSchema: {
         ...z.toJSONSchema(mediaSearchInput, { io: 'input' }),
         type: 'object' as const
@@ -194,7 +192,7 @@ export function createProtocolServer(reads?: ReadSession): McpServer {
     {
       name: 'journey_read',
       description:
-        'Read revision-bound outline, steps or settings of an authorized ordinary journey. Pages contain at most 100 objects and 512 KiB; select at most 20 Steps. Follow nextCursor without combining revisions. Read affected content, routes and dependencies before editing; preserve omitted content. Published journeys remain read-only. Use journey_edit for supported structure, routing, content and presentation commands, and journey_history for retained batches. Discover permitted ready sources with journey_media_search and attach through typed journey_edit media commands. Upload images with journey_media_start; generate only when explicitly requested with journey_media_start.',
+        'Read revision-bound outline, steps or settings of an authorized ordinary journey. Pages contain at most 100 objects and 512 KiB; select at most 20 Steps. Follow nextCursor without combining revisions. Read affected content, routes and dependencies before editing; preserve omitted content. Published journeys remain read-only. Use journey_edit for supported structure, routing, content and presentation commands, and journey_history for retained batches.',
       inputSchema: {
         ...z.toJSONSchema(journeyInput, { io: 'input' }),
         type: 'object' as const
@@ -211,11 +209,7 @@ export function createProtocolServer(reads?: ReadSession): McpServer {
         structureCommandNames.join(', ') +
         '. Existing references are {id}; new objects have unique lowercase keys and references {local}, including forward references. step_add creates a complete Step/Card and ordered typed content. Structural block_add uses card and content; an Image/Video is an empty placeholder. Placement is before/after an owned sibling anchor or end. For step_add, after an unconnected Step automatically connects predecessor to new. To split A to B, supply connection:{predecessor:{id:A},successor:{id:B}}; null successor asserts an unconnected predecessor. Before a Step infers only a unique incoming default edge. Ambiguous insertion returns AMBIGUOUS_INSERTION; read and name the intended edge rather than guessing. connection:"none" explicitly requests sibling-only placement; end alone also supplies only sibling order. New Steps use a 41-unit visible gap beyond the 216-unit node width, avoid overlapping Step bounds and preserve saved axes. Missing anchor coordinates are initialized with Admin collision rules and saved in the same history entry so the connected gap stays stable. Explicit x/y override default axes; a fully specified overlapping position rejects. Empty journeys start at 0,0. Creation and default links are one save and one history entry. Reorder supplies the complete sibling set; Step order determines the start. A Card slug is the Step website slug. Actions configure navigation only. Step duplication clears default continuation, remaps owned references and preserves authorized action destinations. Standalone Video duplication is unavailable. Deleting a requested Step preserves and reports incoming routes. Repair only routes the user requested or accepted; a proposal makes no write. Explicit delete and repair can share the atomic batch. ' +
         'Form content kinds are poll, multiselect and response. Options have globally unique local keys and labels. Multiselect creation requires at least two initial options and creates a shared submit Button with two Icons when absent. response_set uses responseType and optional Admin locale for default labels; omitted fields are preserved and nullable fields reset on null. poll_set edits gridView. poll_option_add/set/remove, multiselect_set, multiselect_option_add/set/remove and options_reorder edit complete option sets. Final-option removal is allowed and clamps set bounds atomically. signup_set and signup_icon_set edit existing legacy SignUp only. form_destination_set selects an existing integrationId and optional routeId or clears with null; read form_destinations first. Only name/email fields support destinations. Switching integration clears an omitted route. No visitor responses, credentials, delivery or sync operations are available. ' +
-        'Media commands: ' +
-        mediaCommandNames.join(', ') +
-        '. image_set preserves omitted metadata and focal fields. image_source_clear retains an ordinary Image. video_source_clear retains an ordinary Video and its playback preferences and layout while clearing the source and owned poster. media_slot_set and media_slot_clear own cover/poster/poll/logo/social references and their children, retaining shared provider assets. video_source_set accepts catalog video plus language, canonical YouTube IDs or ready authorized Mux IDs and optional nested settings for atomic source and playback configuration. video_settings_set enforces fit, timing, captions and background restrictions. ' +
-        'card_starter_apply fills an empty existing Card or a Card created by step_add in the same batch. Supply a unique key prefix and one of video, intro, poll, form, quote or cta with an authorized ready source. Use the recipe’s named text fields to replace sample text. Button and poll routes start empty. The entire starter is one saved edit. ' +
-        'Omitted and legacy fields and unrelated Host state are preserved. idMap returns generated IDs; the receipt revision is historical. Host, publication, HTML/rich text, arbitrary settings, raw GraphQL, whole-journey replacement, journey-wide font/theme creation are unavailable. Image and video uploads and explicitly requested generation use journey_media_start. Ordinary edits never generate.',
+        'Omitted and legacy fields and unrelated Host state are preserved. idMap returns generated IDs; the receipt revision is historical. Host, publication, HTML/rich text, arbitrary settings, raw GraphQL, whole-journey replacement, journey-wide font/theme creation are unavailable. Ordinary edits never generate.',
       inputSchema: {
         ...z.toJSONSchema(editInput, { io: 'input' }),
         type: 'object' as const
@@ -296,8 +290,13 @@ export function createProtocolServer(reads?: ReadSession): McpServer {
   })
   server.server.setRequestHandler('tools/list', async () => {
     const features = (await reads.features?.()) ?? []
+    const discovery = await reads.read({
+      tool: 'journeys_list',
+      input: { limit: 1 }
+    })
+    const media = readMediaAvailability(discovery.mediaAvailability)
     return {
-      tools: tools.map((tool) => {
+      tools: projectMediaTools(tools, media).map((tool) => {
         if (tool.name === 'journey_edit')
           return {
             ...tool,

@@ -26,7 +26,9 @@
       "apis/api-mcp/src/shutdown.spec.ts",
       "tools/scripts/mcp-acceptance.spec.mjs",
       "tools/scripts/mcp-operations.spec.mjs",
-      "tools/scripts/mcp-release.spec.mjs"
+      "tools/scripts/mcp-release.spec.mjs",
+      "apis/api-mcp/src/mediaCapabilities.spec.ts",
+      "tools/scripts/mcp-local.spec.ts"
     ]
   },
   "api-users": {
@@ -43,6 +45,7 @@
       "apis/api-journeys/src/lib/mcpPermissions.spec.ts",
       "apis/api-journeys/src/lib/mcpReadPage.spec.ts",
       "apis/api-journeys/src/lib/mcpStructure.spec.ts",
+      "apis/api-journeys/src/lib/mcpMediaClient.spec.ts",
       "apis/api-journeys/src/lib/journeyAiEditing.spec.ts",
       "apis/api-journeys/src/schema/journey/journeyDuplicate.mutation.spec.ts",
       "apis/api-journeys/src/lib/journeyAiEditingSchema.spec.ts",
@@ -62,7 +65,8 @@
       "apis/api-media/src/lib/mcpMediaExecutor.spec.ts",
       "apis/api-media/src/lib/mcpMediaProviders.spec.ts",
       "apis/api-media/src/lib/mcpUploadStorage.spec.ts",
-      "apis/api-media/src/lib/mcpVideoProvider.spec.ts"
+      "apis/api-media/src/lib/mcpVideoProvider.spec.ts",
+      "apis/api-media/src/lib/mcpMediaAvailability.spec.ts"
     ]
   },
   "journeys-admin": {

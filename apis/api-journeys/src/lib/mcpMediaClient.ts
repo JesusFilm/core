@@ -27,39 +27,54 @@ export async function mediaRequest(
   credential: string,
   body: Record<string, unknown>
 ): Promise<unknown> {
-  const input = { credential, ...body }
-  const response = await fetch(config.url, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'x-mcp-signature': internalSignature(
-        credential,
-        JSON.stringify(input),
-        config.internalSecret
-      )
-    },
-    body: JSON.stringify(input),
-    redirect: 'error',
-    signal: AbortSignal.timeout(15000)
-  })
-  const value = z
-    .object({
-      data: z.unknown().optional(),
-      error: z
-        .enum([
-          'ACCESS_DENIED_OR_NOT_FOUND',
-          'DEPENDENCY_UNAVAILABLE',
-          'VALIDATION_FAILED',
-          'LIMIT_EXCEEDED',
-          'REVISION_CONFLICT'
-        ])
-        .optional()
+  try {
+    const input = { credential, ...body }
+    const response = await fetch(config.url, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-mcp-signature': internalSignature(
+          credential,
+          JSON.stringify(input),
+          config.internalSecret
+        )
+      },
+      body: JSON.stringify(input),
+      redirect: 'error',
+      signal: AbortSignal.timeout(15000)
     })
-    .strict()
-    .parse(await boundedJson(response))
-  if (value.error) throw new Error(value.error)
-  if (!response.ok || !value.data) throw new Error('DEPENDENCY_UNAVAILABLE')
-  return value.data
+    const value = z
+      .object({
+        data: z.unknown().optional(),
+        error: z
+          .enum([
+            'ACCESS_DENIED_OR_NOT_FOUND',
+            'DEPENDENCY_UNAVAILABLE',
+            'VALIDATION_FAILED',
+            'LIMIT_EXCEEDED',
+            'REVISION_CONFLICT'
+          ])
+          .optional()
+      })
+      .strict()
+      .parse(await boundedJson(response))
+    if (value.error) throw new Error(value.error)
+    if (!response.ok || !value.data) throw new Error('DEPENDENCY_UNAVAILABLE')
+    return value.data
+  } catch (error) {
+    const code = error instanceof Error ? error.message : ''
+    if (
+      [
+        'ACCESS_DENIED_OR_NOT_FOUND',
+        'DEPENDENCY_UNAVAILABLE',
+        'VALIDATION_FAILED',
+        'LIMIT_EXCEEDED',
+        'REVISION_CONFLICT'
+      ].includes(code)
+    )
+      throw error
+    throw new Error('DEPENDENCY_UNAVAILABLE', { cause: error })
+  }
 }
 export function hasMediaCommands(request: ReadRequest): boolean {
   return (

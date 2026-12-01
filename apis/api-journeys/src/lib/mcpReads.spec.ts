@@ -157,6 +157,30 @@ describe('dynamic private owner release', () => {
     ).toBe(200)
   })
 
+  it('reports Media availability without adding capabilities to dynamic discovery', async () => {
+    const { invoke, db, journey } = fixture()
+    db.journey.findMany.mockReset().mockResolvedValue([journey] as never)
+    const request = { tool: 'journeys_list' as const, input: { limit: 50 } }
+    const overrides = { requestHash: fingerprint(request), journeyIds: [] }
+
+    const response = await invoke(request, overrides)
+    expect(response.status).toBe(200)
+    const { data } = await response.json()
+    expect(data).toMatchObject({
+      mediaAvailability: { state: 'disabled', sources: false },
+      journeys: [
+        {
+          id: journey.id,
+          allowedOperations: ['journey_read', 'journey_preview']
+        }
+      ],
+      nextCursor: null
+    })
+    expect(
+      (await invoke(request, overrides, 'output', fingerprint(data))).status
+    ).toBe(200)
+  })
+
   it('reads published private preview under current rights with no visitor effects', async () => {
     const { invoke, db } = fixture()
     const response = await invoke()

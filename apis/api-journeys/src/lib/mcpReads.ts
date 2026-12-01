@@ -7,6 +7,10 @@ import { z } from 'zod'
 import { toAiChatSettings } from '@core/journeys/ui/aiChatSettings'
 import { type Prisma, type PrismaClient } from '@core/prisma/journeys/client'
 import { assertDynamicRead } from '@core/yoga/mcp/accessPolicy'
+import {
+  type MediaAvailability,
+  probeMediaAvailability
+} from '@core/yoga/mcp/mediaAvailability'
 import { mediaJobTools } from '@core/yoga/mcp/mediaJobContract'
 import {
   type ReadCredential,
@@ -389,6 +393,13 @@ export function createJourneyReadHandler(
               }
             )
           : undefined
+      // Capabilities are informational. Reuse the hashed read snapshot during
+      // output checks so transient Media loss cannot invalidate content reads.
+      // Every new read probes again; protected operations still check Media.
+      const mediaAvailability =
+        body.stage === 'output' && body.mediaAvailability
+          ? body.mediaAvailability
+          : await probeMediaAvailability(config.media, config)
       const result = await db.$transaction(
         async (tx) => {
           if (readPermit) {
@@ -472,6 +483,7 @@ export function createJourneyReadHandler(
                           code: 'REVISION_CONFLICT'
                         })
                       : boundedResult({
+                          mediaAvailability,
                           journeys: allowed.map((journey) => ({
                             id: journey.id,
                             title: journey.title,
@@ -499,6 +511,7 @@ export function createJourneyReadHandler(
                         claims,
                         allowed,
                         config,
+                        mediaAvailability,
                         editHooks?.destinationRoutes
                       )
             } catch (error) {
@@ -586,6 +599,7 @@ async function snapshot(
   claims: ReadCredential,
   journeys: ReadJourney[],
   config: JourneyReadsConfig,
+  mediaAvailability: MediaAvailability,
   destinationRoutes?: DestinationRoutes
 ): Promise<ReadResult> {
   const link = (id: string) =>
@@ -681,6 +695,7 @@ async function snapshot(
   const base = {
     journeyId: journey.id,
     revision,
+    mediaAvailability,
     status: journey.status,
     allowedOperations: ['journey_read', 'journey_preview'],
     commands: [],

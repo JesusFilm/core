@@ -6,5 +6,9 @@
     "target": "es2022",
     "types": ["node", "vitest/globals"]
   },
-  "include": ["src/**/*.ts", "test/**/*.ts"]
+  "include": [
+    "src/**/*.ts",
+    "test/**/*.ts",
+    "../../tools/scripts/mcp-local*.ts"
+  ]
 }

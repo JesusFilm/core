@@ -1,3 +1,4 @@
+import type { Plugin } from 'graphql-yoga'
 import { z } from 'zod'
 
 import { prisma as journeys } from '@core/prisma/journeys/client'
@@ -9,6 +10,10 @@ import {
 } from '@core/prisma/media/client'
 import { getLaunchDarklyClient } from '@core/shared/ui/getLaunchDarklyClient'
 import { auth } from '@core/yoga/firebaseClient'
+import {
+  configuredMedia,
+  createMediaAvailabilityHandler
+} from '@core/yoga/mcp/mediaAvailability'
 import { readTrustSchema, serviceUrl } from '@core/yoga/mcp/readContract'
 
 import {
@@ -51,6 +56,7 @@ export function mediaRuntime(
     }
   } = {}
 ) {
+  const availability = configuredMedia(env)
   if (!env.MCP_MEDIA_ENABLED || env.MCP_MEDIA_ENABLED === 'false')
     return { plugins: [useMcpMediaSources()], mutations: undefined }
   if (env.MCP_MEDIA_ENABLED !== 'true')
@@ -171,6 +177,20 @@ export function mediaRuntime(
     mutations,
     jobs,
     plugins: [
+      {
+        async onRequest(payload) {
+          const { request } = payload
+          if (new URL(request.url).pathname !== '/mcp/media-capabilities')
+            return
+          payload.endResponse(
+            await createMediaAvailabilityHandler(
+              config,
+              config.internalSecret,
+              availability
+            )(request)
+          )
+        }
+      } satisfies Plugin,
       ...(jobs && uploads
         ? [
             mediaJobHttp(

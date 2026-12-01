@@ -19,6 +19,7 @@ import {
   historyInput,
   operationInput
 } from './editContract'
+import { mediaAvailability } from './mediaAvailabilityContract'
 import { mediaSearchInput } from './mediaContract'
 import {
   mediaCancelInput,
@@ -153,6 +154,7 @@ export const readTransportRequest = z.discriminatedUnion('stage', [
       stage: z.literal('output'),
       outputHash: z.string().length(64),
       dataHash: z.string().length(64),
+      mediaAvailability: mediaAvailability.optional(),
       capabilityProjection: z
         .object({
           contractVersion: z.literal('1'),
