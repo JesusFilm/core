@@ -60,40 +60,65 @@ const LanguageQuery = z.string().optional().openapi({
   example: 'es'
 })
 
+const ParentSchema = z
+  .object({
+    id: z.string().openapi({ example: '1_jf-0-0' }),
+    title: z
+      .string()
+      .nullable()
+      .openapi({
+        description: 'null if the parent is not offered in this language'
+      })
+  })
+  .nullable()
+  .openapi('Parent')
+
+const PageLimit = z.coerce
+  .number()
+  .int()
+  .min(1)
+  .max(50)
+  .optional()
+  .openapi({ example: 20 })
+
 const SearchResultSchema = z
   .object({
     id: z.string().openapi({ example: '1_jf6102-0-0' }),
-    kind: z.string().openapi({ example: 'segment' }),
+    type: z.string().openapi({ example: 'segment' }),
     collection: z.string().openapi({ example: 'JESUS' }),
-    parentId: z.string().nullable(),
+    parent: ParentSchema,
     title: z.string(),
-    durationSeconds: z.number(),
+    durationSeconds: z.number().nullable(),
     imageUrl: z.string().nullable()
   })
   .openapi('SearchResult')
 
-const VideoSchema = z
+const ChildSchema = z
   .object({
     id: z.string().openapi({ example: '1_jf6102-0-0' }),
-    kind: z.string(),
-    collection: z.string().openapi({ example: 'JESUS' }),
-    language: LanguageSchema,
-    languages: z
-      .array(z.string())
-      .openapi({ description: 'Every code this video is offered in' }),
     title: z.string(),
-    description: z.string(),
-    snippet: z.string().nullable(),
-    studyQuestions: z.array(z.string()),
-    bibleCitations: z.array(
-      z.object({
-        book: z.string(),
-        osisId: z.string(),
-        reference: z.string().openapi({ example: 'Lucas 1:1-2:20' })
-      })
-    ),
-    durationSeconds: z.number(),
+    durationSeconds: z.number().nullable(),
     imageUrl: z.string().nullable(),
+    order: z
+      .number()
+      .openapi({ description: 'Position among all children, 1-based' }),
+    type: z.string().openapi({ example: 'segment' })
+  })
+  .openapi('Child')
+
+const childrenFields = {
+  childrenCount: z
+    .number()
+    .openapi({ description: 'Children offered in this language' }),
+  omittedChildren: z.number().openapi({
+    description:
+      'Children left out because they are not offered in this language'
+  })
+}
+
+const MediaSchema = z
+  .object({
+    durationSeconds: z.number(),
     embed: z.object({
       url: z.string().openapi({ description: 'Player URL for an iframe src' }),
       html: z
@@ -110,11 +135,49 @@ const VideoSchema = z
         url: z.string()
       })
     ),
-    shareUrl: z.string().nullable(),
+    shareUrl: z.string().nullable()
+  })
+  .nullable()
+  .openapi('Media', {
+    description: 'null for collections, which have no video of their own'
+  })
+
+const VideoSchema = z
+  .object({
+    id: z.string().openapi({ example: '1_jf6102-0-0' }),
+    type: z.string().openapi({ example: 'segment' }),
+    collection: z.string().openapi({ example: 'JESUS' }),
+    language: LanguageSchema,
+    languages: z
+      .array(z.string())
+      .openapi({ description: 'Every code this video is offered in' }),
+    parent: ParentSchema,
+    title: z.string(),
+    description: z.string(),
+    snippet: z.string().nullable(),
+    studyQuestions: z.array(z.string()),
+    bibleCitations: z.array(
+      z.object({
+        book: z.string(),
+        osisId: z.string(),
+        reference: z.string().openapi({ example: 'Lucas 1:1-2:20' })
+      })
+    ),
+    imageUrl: z.string().nullable(),
+    media: MediaSchema,
+    hint: z.string().optional(),
+    ...childrenFields,
+    children: z
+      .array(ChildSchema)
+      .openapi({ description: 'First 20 children offered in this language' }),
+    childrenNextCursor: z.string().nullable().openapi({
+      description: 'Pass as cursor to /videos/{id}/children for the rest'
+    }),
     untranslated: z.array(z.string()).openapi({
       description:
         'Optional fields with no translation in this language. They are null or empty, never another language.'
-    })
+    }),
+    terms: z.object({ attribution: z.string(), url: z.string() })
   })
   .openapi('Video')
 
@@ -163,7 +226,7 @@ const searchRoute = createRoute({
   operationId: 'searchVideos',
   summary: 'Search JESUS, Magdalena and the LUMO gospels in one language',
   description:
-    'Matches every word of q against titles in the requested language. Omit q to list everything offered in that language.',
+    'Films, collections and their clips. Matches every word of q against titles in the requested language. Omit q to list everything offered in that language.',
   request: {
     query: z.object({
       language: LanguageQuery,
@@ -172,13 +235,7 @@ const searchRoute = createRoute({
         description: 'Limit to one collection: JESUS, Magdalena or LUMO',
         example: 'LUMO'
       }),
-      limit: z.coerce
-        .number()
-        .int()
-        .min(1)
-        .max(50)
-        .optional()
-        .openapi({ example: 20 })
+      limit: PageLimit
     })
   },
   responses: {
@@ -207,7 +264,7 @@ const videoRoute = createRoute({
   operationId: 'getVideo',
   summary: 'Get one video in one language: embed, files and translated text',
   description:
-    'Returns an iframe embed, HLS, MP4 downloads, share link, title, description, snippet, study questions and Bible citations in exactly the requested language. Never falls back: an unoffered or invalid language is a 404 not_offered listing the languages to retry with.',
+    'Returns media (iframe embed, HLS, MP4, share link), translated text and the first 20 children, all in exactly the requested language. Collections have media null; use their children. Never falls back: an unoffered or invalid language is a 404 not_offered listing the languages to retry with.',
   request: {
     params: VideoIdParam,
     query: z.object({ language: LanguageQuery })
@@ -217,6 +274,45 @@ const videoRoute = createRoute({
       description: 'Video in the requested language',
       content: { 'application/json': { schema: VideoSchema } }
     },
+    404: errorResponse('Video not found, or not offered in that language'),
+    429: errorResponse('Rate limited')
+  }
+})
+
+const childrenRoute = createRoute({
+  method: 'get',
+  path: '/videos/{id}/children',
+  operationId: 'listChildren',
+  summary: 'Page through the children of a video in one language',
+  description:
+    'Children not offered in the language are omitted and counted in omittedChildren, never shown in another language.',
+  request: {
+    params: VideoIdParam,
+    query: z.object({
+      language: LanguageQuery,
+      limit: PageLimit,
+      cursor: z
+        .string()
+        .optional()
+        .openapi({ description: 'nextCursor from the previous page' })
+    })
+  },
+  responses: {
+    200: {
+      description: 'One page of children',
+      content: {
+        'application/json': {
+          schema: z.object({
+            id: z.string(),
+            language: LanguageSchema,
+            ...childrenFields,
+            children: z.array(ChildSchema),
+            nextCursor: z.string().nullable()
+          })
+        }
+      }
+    },
+    400: errorResponse('Bad cursor or limit'),
     404: errorResponse('Video not found, or not offered in that language'),
     429: errorResponse('Rate limited')
   }
@@ -254,6 +350,11 @@ app.openapi(videoRoute, async (c) => {
   const { id } = c.req.valid('param')
   const { language } = c.req.valid('query')
   return c.json(await agents.getVideo(id, language), 200)
+})
+
+app.openapi(childrenRoute, async (c) => {
+  const { id } = c.req.valid('param')
+  return c.json(await agents.listChildren(id, c.req.valid('query')), 200)
 })
 
 app.openapi(videoLanguagesRoute, async (c) => {

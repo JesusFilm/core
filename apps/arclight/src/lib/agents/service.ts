@@ -2,35 +2,69 @@ import { OfferedLanguage, OfferedSet } from './offered'
 import {
   AgentsSource,
   BibleCitationRecord,
+  ListingRecord,
   LocalizedText,
   MediaRecord,
   SourceError
 } from './source'
 
-export const CURATED_ROOTS = [
+export interface CuratedRoot {
+  id: string
+  collection: string
+}
+
+export const CURATED_ROOTS: CuratedRoot[] = [
   { id: '1_jf-0-0', collection: 'JESUS' },
   { id: '1_wl60-0-0', collection: 'Magdalena' },
   { id: 'GOMattCollection', collection: 'LUMO' },
   { id: 'GOMarkCollection', collection: 'LUMO' },
   { id: 'GOLukeCollection', collection: 'LUMO' },
   { id: 'GOJohnCollection', collection: 'LUMO' }
-] as const
+]
 
 const PLAYER_URL =
   process.env.AGENTS_PLAYER_URL ?? 'https://api.arclight.org/videoPlayerUrl'
 const MP4_QUALITIES = ['low', 'sd', 'high', 'fhd']
-const SEARCH_LIMIT_MAX = 50
+const PAGE_MAX = 50
+const PAGE_DEFAULT = 20
 const DEFAULT_LANGUAGE = 'en'
+const COLLECTION_TYPE = 'collection'
+
+export const TERMS = {
+  attribution: 'Video from Jesus Film Project® — jesusfilm.org',
+  url: 'https://www.jesusfilm.org/terms/'
+}
 
 export type Language = OfferedLanguage
 
+export interface ParentRef {
+  id: string
+  title: string | null
+}
+
+export interface ChildEntry {
+  id: string
+  title: string
+  durationSeconds: number | null
+  imageUrl: string | null
+  order: number
+  type: string
+}
+
+export interface ChildrenPage {
+  childrenCount: number
+  omittedChildren: number
+  children: ChildEntry[]
+  nextCursor: string | null
+}
+
 export interface SearchResult {
   id: string
-  kind: string
+  type: string
   collection: string
-  parentId: string | null
+  parent: ParentRef | null
   title: string
-  durationSeconds: number
+  durationSeconds: number | null
   imageUrl: string | null
 }
 
@@ -41,19 +75,8 @@ export interface SearchResponse {
   results: SearchResult[]
 }
 
-export interface Video {
-  id: string
-  kind: string
-  collection: string
-  language: Language
-  languages: string[]
-  title: string
-  description: string
-  snippet: string | null
-  studyQuestions: string[]
-  bibleCitations: Array<{ book: string; osisId: string; reference: string }>
+export interface VideoMedia {
   durationSeconds: number
-  imageUrl: string | null
   embed: { url: string; html: string }
   hls: string | null
   mp4: Array<{
@@ -64,7 +87,34 @@ export interface Video {
     url: string
   }>
   shareUrl: string | null
+}
+
+export interface Video {
+  id: string
+  type: string
+  collection: string
+  language: Language
+  languages: string[]
+  parent: ParentRef | null
+  title: string
+  description: string
+  snippet: string | null
+  studyQuestions: string[]
+  bibleCitations: Array<{ book: string; osisId: string; reference: string }>
+  imageUrl: string | null
+  media: VideoMedia | null
+  hint?: string
+  childrenCount: number
+  omittedChildren: number
+  children: ChildEntry[]
+  childrenNextCursor: string | null
   untranslated: string[]
+  terms: typeof TERMS
+}
+
+export interface VideoChildren extends ChildrenPage {
+  id: string
+  language: Language
 }
 
 export type AgentsErrorCode =
@@ -125,7 +175,7 @@ function escapeAttribute(value: string): string {
     .replace(/>/g, '&gt;')
 }
 
-function embedFor(variantId: string, title: string): Video['embed'] {
+function embedFor(variantId: string, title: string): VideoMedia['embed'] {
   const url = `${PLAYER_URL}?refId=${encodeURIComponent(variantId)}`
   const html = `<div style="position:relative;width:100%;padding-top:56.25%"><iframe src="${url}" title="${escapeAttribute(title)}" style="position:absolute;inset:0;width:100%;height:100%;border:0" allow="autoplay; fullscreen; picture-in-picture" allowfullscreen></iframe></div>`
   return { url, html }
@@ -138,6 +188,17 @@ function isTranslated(media: MediaRecord, languageId: string): boolean {
   )
 }
 
+function isOfferedListing(record: ListingRecord | undefined): boolean {
+  return (
+    record?.title != null && record.hasDescription && record.variant != null
+  )
+}
+
+function durationOf(record: ListingRecord): number | null {
+  if (record.label === COLLECTION_TYPE || record.variant == null) return null
+  return Math.round(record.variant.durationMs / 1000)
+}
+
 function videoLanguages(
   media: MediaRecord,
   offered: OfferedLanguage[]
@@ -147,6 +208,17 @@ function videoLanguages(
       (v) => v.code === language.bcp47 && isTranslated(media, v.id)
     )
   )
+}
+
+function pageSize(limit: number | undefined): number {
+  return Math.min(Math.max(1, Math.floor(limit ?? PAGE_DEFAULT)), PAGE_MAX)
+}
+
+function parseCursor(cursor: string | undefined): number {
+  if (cursor == null || cursor === '') return 0
+  const offset = Number(cursor)
+  if (Number.isInteger(offset) && offset >= 0) return offset
+  throw new AgentsError('bad_request', 400, `Invalid cursor "${cursor}".`)
 }
 
 function languageCode(language: string | undefined): string {
@@ -184,16 +256,24 @@ export interface SearchInput {
   limit?: number
 }
 
+export interface ChildrenInput {
+  language?: string
+  limit?: number
+  cursor?: string
+}
+
 export interface AgentsService {
   search(input: SearchInput): Promise<SearchResponse>
   getVideo(id: string, language?: string): Promise<Video>
+  listChildren(id: string, input: ChildrenInput): Promise<VideoChildren>
   listVideoLanguages(id: string): Promise<Language[]>
   listLanguages(): Promise<Language[]>
 }
 
 export function createAgentsService(
   source: AgentsSource,
-  offeredSet: OfferedSet
+  offeredSet: OfferedSet,
+  roots: CuratedRoot[] = CURATED_ROOTS
 ): AgentsService {
   let catalogPromise: Promise<CatalogItem[]> | null = null
 
@@ -210,7 +290,7 @@ export function createAgentsService(
 
   async function loadCatalog(): Promise<CatalogItem[]> {
     const groups = await Promise.all(
-      CURATED_ROOTS.map(async (root) => {
+      roots.map(async (root) => {
         const childIds = await source.getChildIds(root.id)
         return [
           { id: root.id, collection: root.collection, parentId: null },
@@ -238,6 +318,29 @@ export function createAgentsService(
     return catalogPromise
   }
 
+  async function offeredListing(
+    ids: string[],
+    code: string
+  ): Promise<Map<string, ListingRecord>> {
+    const offered = new Map<string, ListingRecord>()
+    if (ids.length === 0) return offered
+    for (const language of await source.findLanguages(code)) {
+      for (const record of await source.listInLanguage(ids, language.id)) {
+        if (!offered.has(record.id) && isOfferedListing(record)) {
+          offered.set(record.id, record)
+        }
+      }
+    }
+    return offered
+  }
+
+  async function offeredEntry(code: string): Promise<OfferedLanguage> {
+    const offered = await offeredSet()
+    const entry = offered.find((l) => l.bcp47 === code)
+    if (entry == null) throw notOffered(code, offered)
+    return entry
+  }
+
   async function curatedVideo(
     id: string
   ): Promise<{ item: CatalogItem; media: MediaRecord }> {
@@ -252,16 +355,74 @@ export function createAgentsService(
     )
   }
 
+  async function offeredVideo(
+    id: string,
+    code: string
+  ): Promise<{
+    item: CatalogItem
+    media: MediaRecord
+    entry: OfferedLanguage
+    languages: OfferedLanguage[]
+    languageId: string
+  }> {
+    const { item, media } = await curatedVideo(id)
+    const languages = videoLanguages(media, await offeredSet())
+    const entry = languages.find((l) => l.bcp47 === code)
+    const match = media.variantLanguages.find(
+      (v) => v.code === code && isTranslated(media, v.id)
+    )
+    if (entry == null || match == null) throw notOffered(code, languages, id)
+    return { item, media, entry, languages, languageId: match.id }
+  }
+
+  async function childrenPage(
+    id: string,
+    code: string,
+    offset: number,
+    limit: number
+  ): Promise<ChildrenPage> {
+    const childIds = await source.getChildIds(id)
+    const listing = await offeredListing(childIds, code)
+    const offered = childIds.flatMap((childId, index): ChildEntry[] => {
+      const record = listing.get(childId)
+      if (record?.title == null) return []
+      return [
+        {
+          id: childId,
+          title: record.title,
+          durationSeconds: durationOf(record),
+          imageUrl: record.imageUrl,
+          order: index + 1,
+          type: record.label
+        }
+      ]
+    })
+    const end = offset + limit
+    return {
+      childrenCount: offered.length,
+      omittedChildren: childIds.length - offered.length,
+      children: offered.slice(offset, end),
+      nextCursor: end < offered.length ? String(end) : null
+    }
+  }
+
+  async function parentRef(
+    parentId: string | null,
+    code: string
+  ): Promise<ParentRef | null> {
+    if (parentId == null) return null
+    const listing = await offeredListing([parentId], code)
+    return { id: parentId, title: listing.get(parentId)?.title ?? null }
+  }
+
   async function search({
     language,
     query = '',
     collection,
-    limit = 20
+    limit
   }: SearchInput): Promise<SearchResponse> {
     const code = languageCode(language)
-    const offered = await offeredSet()
-    const entry = offered.find((l) => l.bcp47 === code)
-    if (entry == null) throw notOffered(code, offered)
+    const entry = await offeredEntry(code)
 
     const wanted = COLLECTIONS.find(
       (c) => c.toLowerCase() === collection?.trim().toLowerCase()
@@ -273,95 +434,60 @@ export function createAgentsService(
         `Unknown collection "${collection}". Use one of ${COLLECTIONS.join(', ')}.`
       )
     }
-    const items = (await catalog()).filter(
-      (i) => wanted == null || i.collection === wanted
+    const all = await catalog()
+    const items = all.filter((i) => wanted == null || i.collection === wanted)
+    const listing = await offeredListing(
+      all.map((i) => i.id),
+      code
     )
-    const ids = items.map((i) => i.id)
     const terms = normalize(query).split(/\s+/).filter(Boolean)
 
-    const matches: SearchResult[] = []
-    const seen = new Set<string>()
-    for (const candidate of await source.findLanguages(code)) {
-      const listing = await source.listInLanguage(ids, candidate.id)
-      const byId = new Map(listing.map((l) => [l.id, l]))
-      for (const item of items) {
-        const record = byId.get(item.id)
-        if (
-          seen.has(item.id) ||
-          record?.title == null ||
-          !record.hasDescription ||
-          record.variant == null
-        )
-          continue
-        if (
-          !terms.every((term) => normalize(record.title ?? '').includes(term))
-        )
-          continue
-        seen.add(item.id)
-        matches.push({
+    const matches = items.flatMap((item): SearchResult[] => {
+      const record = listing.get(item.id)
+      if (record?.title == null) return []
+      const title = normalize(record.title)
+      if (!terms.every((term) => title.includes(term))) return []
+      return [
+        {
           id: item.id,
-          kind: record.label,
+          type: record.label,
           collection: item.collection,
-          parentId: item.parentId,
+          parent:
+            item.parentId == null
+              ? null
+              : {
+                  id: item.parentId,
+                  title: listing.get(item.parentId)?.title ?? null
+                },
           title: record.title,
-          durationSeconds: Math.round(record.variant.durationMs / 1000),
+          durationSeconds: durationOf(record),
           imageUrl: record.imageUrl
-        })
-      }
-    }
+        }
+      ]
+    })
 
-    const capped = Math.min(Math.max(1, Math.floor(limit)), SEARCH_LIMIT_MAX)
     return {
       language: entry,
       query,
       total: matches.length,
-      results: matches.slice(0, capped)
+      results: matches.slice(0, pageSize(limit))
     }
   }
 
-  async function getVideo(id: string, language?: string): Promise<Video> {
-    const code = languageCode(language)
-    const { item, media } = await curatedVideo(id)
-    const languages = videoLanguages(media, await offeredSet())
-    const entry = languages.find((l) => l.bcp47 === code)
-    const match = media.variantLanguages.find(
-      (v) => v.code === code && isTranslated(media, v.id)
+  async function mediaFor(
+    media: MediaRecord,
+    languageId: string,
+    title: string
+  ): Promise<VideoMedia | null> {
+    if (media.label === COLLECTION_TYPE) return null
+    const variant = await source.getVariant(media.id, languageId)
+    if (
+      variant == null ||
+      (variant.hls == null && variant.downloads.length === 0)
     )
-    if (entry == null || match == null) throw notOffered(code, languages, id)
-
-    const variant = await source.getVariant(id, match.id)
-    if (variant == null) throw notOffered(code, languages, id)
-
-    const title = forLanguage(media.title, match.id)[0]
-    const snippet = forLanguage(media.snippet, match.id)[0] ?? null
-    const studyQuestions = forLanguage(media.studyQuestions, match.id)
-    const citations = media.bibleCitations.map((citation) => {
-      const book = forLanguage(citation.bookNames, match.id)[0]
-      return {
-        book: book ?? citation.osisId,
-        osisId: citation.osisId,
-        reference: formatReference(citation, book ?? citation.osisId),
-        translated: book != null
-      }
-    })
-
+      return null
     return {
-      id: media.id,
-      kind: media.label,
-      collection: item.collection,
-      language: entry,
-      languages: languages.map((l) => l.bcp47),
-      title,
-      description: forLanguage(media.description, match.id)[0],
-      snippet,
-      studyQuestions,
-      bibleCitations: citations.map(({ book, osisId, reference }) => ({
-        book,
-        osisId,
-        reference
-      })),
       durationSeconds: Math.round(variant.durationMs / 1000),
-      imageUrl: media.imageUrl,
       embed: embedFor(variant.id, title),
       hls: variant.hls,
       mp4: variant.downloadable
@@ -369,13 +495,80 @@ export function createAgentsService(
             .filter((d) => MP4_QUALITIES.includes(d.quality))
             .sort((a, b) => a.height - b.height)
         : [],
-      shareUrl: variant.shareUrl,
+      shareUrl: variant.shareUrl
+    }
+  }
+
+  async function getVideo(id: string, language?: string): Promise<Video> {
+    const code = languageCode(language)
+    const { item, media, entry, languages, languageId } = await offeredVideo(
+      id,
+      code
+    )
+
+    const title = forLanguage(media.title, languageId)[0]
+    const snippet = forLanguage(media.snippet, languageId)[0] ?? null
+    const studyQuestions = forLanguage(media.studyQuestions, languageId)
+    const citations = media.bibleCitations.map((citation) => {
+      const book = forLanguage(citation.bookNames, languageId)[0]
+      return {
+        book: book ?? citation.osisId,
+        osisId: citation.osisId,
+        reference: formatReference(citation, book ?? citation.osisId),
+        translated: book != null
+      }
+    })
+    const [videoMedia, parent, page] = await Promise.all([
+      mediaFor(media, languageId, title),
+      parentRef(item.parentId, code),
+      childrenPage(id, code, 0, PAGE_DEFAULT)
+    ])
+
+    return {
+      id: media.id,
+      type: media.label,
+      collection: item.collection,
+      language: entry,
+      languages: languages.map((l) => l.bcp47),
+      parent,
+      title,
+      description: forLanguage(media.description, languageId)[0],
+      snippet,
+      studyQuestions,
+      bibleCitations: citations.map(({ book, osisId, reference }) => ({
+        book,
+        osisId,
+        reference
+      })),
+      imageUrl: media.imageUrl,
+      media: videoMedia,
+      ...(videoMedia == null
+        ? {
+            hint: `No video of its own. Pick one of children, or page through GET /agents/v1/videos/${id}/children?language=${code}.`
+          }
+        : {}),
+      childrenCount: page.childrenCount,
+      omittedChildren: page.omittedChildren,
+      children: page.children,
+      childrenNextCursor: page.nextCursor,
       untranslated: [
         ...(snippet == null ? ['snippet'] : []),
         ...(studyQuestions.length === 0 ? ['studyQuestions'] : []),
         ...(citations.some((c) => !c.translated) ? ['bibleCitations'] : [])
-      ]
+      ],
+      terms: TERMS
     }
+  }
+
+  async function listChildren(
+    id: string,
+    { language, limit, cursor }: ChildrenInput
+  ): Promise<VideoChildren> {
+    const code = languageCode(language)
+    const offset = parseCursor(cursor)
+    const { entry } = await offeredVideo(id, code)
+    const page = await childrenPage(id, code, offset, pageSize(limit))
+    return { id, language: entry, ...page }
   }
 
   async function listVideoLanguages(id: string): Promise<Language[]> {
@@ -386,6 +579,7 @@ export function createAgentsService(
   return {
     search: (input) => guard(() => search(input)),
     getVideo: (id, language) => guard(() => getVideo(id, language)),
+    listChildren: (id, input) => guard(() => listChildren(id, input)),
     listVideoLanguages: (id) => guard(() => listVideoLanguages(id)),
     listLanguages: () => guard(() => offeredSet())
   }

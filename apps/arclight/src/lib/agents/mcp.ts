@@ -26,7 +26,7 @@ function createServer(): McpServer {
     {
       title: 'Search Jesus films',
       description:
-        'Search JESUS, Magdalena and the LUMO gospels (films and their chapters) in one language. Every word of query must appear in the title in that language. Omit query to list everything offered in that language. Returns video ids for get.',
+        'Search JESUS, Magdalena and the LUMO gospels (films, collections and their clips) in one language. Every word of query must appear in the title in that language. Omit query to list everything offered in that language. Returns video ids for get.',
       inputSchema: {
         language: z
           .string()
@@ -50,7 +50,7 @@ function createServer(): McpServer {
     {
       title: 'Get a film in a language',
       description:
-        'One video in exactly one language: embed (iframe HTML for the Jesus Film player), HLS and MP4 URLs, share link, and translated title, description, snippet, study questions and Bible citations. Never falls back to another language; an unoffered language returns a not_offered error whose languages lists the codes to retry with. The result also lists every language the video is offered in.',
+        'One video in exactly one language: media (iframe embed for the Jesus Film player, HLS and MP4 URLs, share link), translated title, description, snippet, study questions and Bible citations, and its first 20 children. Collections have media null; pick a child. Never falls back to another language; an unoffered language returns a not_offered error whose languages lists the codes to retry with. The result also lists every language the video is offered in.',
       inputSchema: {
         id: z.string().describe('Video id from search, e.g. 1_jf6102-0-0'),
         language: z
@@ -61,6 +61,30 @@ function createServer(): McpServer {
       annotations: { readOnlyHint: true, openWorldHint: false }
     },
     async ({ id, language }) => run(() => agents.getVideo(id, language))
+  )
+
+  server.registerTool(
+    'children',
+    {
+      title: 'List more children of a video',
+      description:
+        'Pages through the children of a film or collection in one language, after the first 20 that get returns. Children not offered in the language are omitted and counted in omittedChildren.',
+      inputSchema: {
+        id: z.string().describe('Video id, e.g. 1_jf-0-0'),
+        language: z
+          .string()
+          .optional()
+          .describe('BCP-47 code, e.g. es. Defaults to en'),
+        cursor: z
+          .string()
+          .optional()
+          .describe('childrenNextCursor from get, or nextCursor from here'),
+        limit: z.number().int().min(1).max(50).optional()
+      },
+      annotations: { readOnlyHint: true, openWorldHint: false }
+    },
+    async ({ id, language, cursor, limit }) =>
+      run(() => agents.listChildren(id, { language, cursor, limit }))
   )
 
   return server

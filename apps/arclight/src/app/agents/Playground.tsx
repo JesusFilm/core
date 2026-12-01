@@ -3,13 +3,14 @@
 import { ReactNode, useEffect, useState } from 'react'
 
 type Protocol = 'rest' | 'mcp'
-type Operation = 'search' | 'get' | 'languages' | 'tools'
+type Operation = 'search' | 'get' | 'children' | 'languages' | 'tools'
 
 interface Inputs {
   language: string
   query: string
   collection: string
   videoId: string
+  cursor: string
   apiKey: string
 }
 
@@ -66,6 +67,19 @@ const EXAMPLES: Array<
     language: ''
   },
   {
+    label: 'JESUS children, page 2',
+    operation: 'children',
+    videoId: '1_jf-0-0',
+    language: 'es',
+    cursor: '20'
+  },
+  {
+    label: 'Get LUMO Matthew (collection)',
+    operation: 'get',
+    videoId: 'GOMattCollection',
+    language: 'en'
+  },
+  {
     label: 'Get Magdalena, ko',
     operation: 'get',
     videoId: '1_wl60-0-0',
@@ -107,6 +121,17 @@ function prepare(
         headers: keyHeader
       }
     }
+    if (operation === 'children') {
+      const params = new URLSearchParams()
+      if (inputs.language !== '') params.set('language', inputs.language)
+      if (inputs.cursor !== '') params.set('cursor', inputs.cursor)
+      const query = params.toString()
+      return {
+        method: 'GET',
+        path: `/agents/v1/videos/${encodeURIComponent(inputs.videoId)}/children${query === '' ? '' : `?${query}`}`,
+        headers: keyHeader
+      }
+    }
     const params = new URLSearchParams()
     if (inputs.language !== '') params.set('language', inputs.language)
     if (inputs.query !== '') params.set('q', inputs.query)
@@ -135,7 +160,16 @@ function prepare(
                   name: 'get',
                   arguments: { id: inputs.videoId, ...languageArgument }
                 }
-              : { name: 'search', arguments: searchArguments }
+              : operation === 'children'
+                ? {
+                    name: 'children',
+                    arguments: {
+                      id: inputs.videoId,
+                      ...languageArgument,
+                      ...(inputs.cursor === '' ? {} : { cursor: inputs.cursor })
+                    }
+                  }
+                : { name: 'search', arguments: searchArguments }
         }
   return {
     method: 'POST',
@@ -167,12 +201,14 @@ function parseBody(
 ): { pretty: string; embedUrl: string | null } {
   try {
     const json = JSON.parse(text) as {
-      embed?: { url?: string }
+      media?: { embed?: { url?: string } } | null
       result?: { content?: Array<{ type: string; text?: string }> }
     }
     const inner = json.result?.content?.[0]?.text
     if (protocol === 'mcp' && inner != null) {
-      const payload = JSON.parse(inner) as { embed?: { url?: string } }
+      const payload = JSON.parse(inner) as {
+        media?: { embed?: { url?: string } } | null
+      }
       return {
         pretty: JSON.stringify(
           {
@@ -185,12 +221,12 @@ function parseBody(
           null,
           2
         ),
-        embedUrl: payload.embed?.url ?? null
+        embedUrl: payload.media?.embed?.url ?? null
       }
     }
     return {
       pretty: JSON.stringify(json, null, 2),
-      embedUrl: json.embed?.url ?? null
+      embedUrl: json.media?.embed?.url ?? null
     }
   } catch {
     return { pretty: text, embedUrl: null }
@@ -274,6 +310,7 @@ export function Playground(): ReactNode {
     query: 'jesus',
     collection: '',
     videoId: '1_jf6102-0-0',
+    cursor: '',
     apiKey: 'demo'
   })
   const [result, setResult] = useState<Result | null>(null)
@@ -395,6 +432,12 @@ export function Playground(): ReactNode {
               >
                 Get
               </Tab>
+              <Tab
+                active={activeOperation === 'children'}
+                onClick={() => setOperation('children')}
+              >
+                Children
+              </Tab>
               {protocol === 'rest' && (
                 <Tab
                   active={activeOperation === 'languages'}
@@ -421,7 +464,7 @@ export function Playground(): ReactNode {
               onChange={update('language')}
               placeholder="en"
             />
-            {activeOperation === 'get' ? (
+            {activeOperation === 'get' || activeOperation === 'children' ? (
               <Field
                 label="Video id"
                 value={inputs.videoId}
@@ -435,7 +478,14 @@ export function Playground(): ReactNode {
                 placeholder="all"
               />
             )}
-            {activeOperation !== 'search' ? (
+            {activeOperation === 'children' ? (
+              <Field
+                label="Cursor"
+                value={inputs.cursor}
+                onChange={update('cursor')}
+                placeholder="first page"
+              />
+            ) : activeOperation !== 'search' ? (
               <div />
             ) : (
               <Field
