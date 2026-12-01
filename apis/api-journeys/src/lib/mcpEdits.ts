@@ -1068,7 +1068,9 @@ export function createJourneyEditHandler(
     reconcile: (permitId?: string) =>
       reconcileJourneyEdits(db, config, permitId),
     async dispatchPublicDelivery() {
-      const { queue } = await import('../workers/revalidate/queue')
+      const { queue } = await import(
+        /* webpackChunkName: 'mcp-public-queue' */ '../workers/revalidate/queue'
+      )
       return dispatchPublicRevalidations(db, queue)
     },
     cleanup: () => cleanupJourneyEdits(db, config, hooks.now)

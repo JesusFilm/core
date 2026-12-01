@@ -575,18 +575,24 @@ export function createJourneyReadHandler(
     }
   }
   let reconciling = false
+  let dispatchingPublicDelivery = false
   return Object.assign(handler, {
+    async dispatchPublicDelivery() {
+      if (dispatchingPublicDelivery) return
+      dispatchingPublicDelivery = true
+      try {
+        const failed = await edits.dispatchPublicDelivery()
+        if (failed)
+          logger?.info({ event: 'mcp_public_delivery_pending', failed })
+      } finally {
+        dispatchingPublicDelivery = false
+      }
+    },
     async reconcile() {
       if (reconciling) return
       reconciling = true
       try {
         const failed = await reconcileJourneyReads(db, config)
-        const deliveryFailed = await edits.dispatchPublicDelivery()
-        if (deliveryFailed)
-          logger?.info({
-            event: 'mcp_public_delivery_pending',
-            failed: deliveryFailed
-          })
         await edits.reconcile()
         await edits.cleanup()
         if (failed)
@@ -1009,6 +1015,7 @@ export function useJourneyMcpReads(
       if (!handler) return
       const recover = () => {
         void handler.reconcile().catch(() => undefined)
+        void handler.dispatchPublicDelivery().catch(() => undefined)
       }
       recover()
       timer = setInterval(recover, 60000)

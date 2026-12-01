@@ -374,7 +374,11 @@ function appearanceRow(type: AppearanceCommand['type']) {
     requiredRole: 'journey:update',
     requiredGrant: 'journeys:edit',
     featureChecks: row.flags,
-    sourceChecks: ['ordinary-active-journey', 'live-owned-journey', ...row.sources],
+    sourceChecks: [
+      'ordinary-active-journey',
+      'live-owned-journey',
+      ...row.sources
+    ],
     dependencies: [
       'journey-revision',
       'current-authorization-generations',

@@ -381,7 +381,11 @@ function row<T extends z.ZodType>(
     writeSet,
     requiredRole: 'journey:update',
     requiredGrant: 'journeys:edit',
-    sourceChecks: ['ordinary-active-journey', 'actual-parent-chain', 'owned-children'],
+    sourceChecks: [
+      'ordinary-active-journey',
+      'actual-parent-chain',
+      'owned-children'
+    ],
     effects: ['journey_content_changed'],
     apply: presentationPatch
   }

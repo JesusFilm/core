@@ -14,7 +14,10 @@ import {
 } from '@core/yoga/mcp/readContract'
 
 import { discoveryCursor } from './mcpDiscovery'
-import { createJourneyReadHandler } from './mcpReads'
+import { createJourneyReadHandler, useJourneyMcpReads } from './mcpReads'
+
+const deliveryQueue = vi.hoisted(() => ({ getJob: vi.fn() }))
+vi.mock('../workers/revalidate/queue', () => ({ queue: deliveryQueue }))
 
 vi.mock('@core/yoga/mcp/readContract', async (original) => ({
   ...(await original<typeof import('@core/yoga/mcp/readContract')>()),
@@ -125,6 +128,34 @@ function fixture() {
 
 describe('dynamic private owner release', () => {
   beforeEach(() => vi.clearAllMocks())
+
+  it('settles and cleans up accepted work while Redis delivery readiness never resolves', async () => {
+    const { db } = fixture()
+    db.mcpEditExecution.findMany.mockResolvedValue([])
+    db.mcpEditNamespace.findMany.mockResolvedValue([])
+    db.mcpEditEffect.findMany
+      .mockResolvedValueOnce([
+        {
+          id: 'intent',
+          payload: { version: '1', revision: '2', paths: ['/home/live'] }
+        }
+      ] as never)
+      .mockResolvedValue([])
+    deliveryQueue.getJob.mockImplementation(() => new Promise(() => {}))
+    const handler = createJourneyReadHandler(config, db)
+    const plugin = useJourneyMcpReads(handler)
+    try {
+      ;(plugin.onYogaInit as () => void)()
+      await vi.waitFor(
+        () => expect(db.mcpEditNamespace.findMany).toHaveBeenCalled(),
+        { timeout: 200 }
+      )
+      await handler.reconcile()
+      expect(db.mcpEditExecution.findMany).toHaveBeenCalledTimes(2)
+    } finally {
+      await (plugin.onDispose as () => void)()
+    }
+  })
 
   it('advertises non-media commands for eligible draft and published journeys', async () => {
     const { invoke, db, journey } = fixture()

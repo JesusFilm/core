@@ -1,18 +1,19 @@
 import { prisma } from '@core/prisma/journeys/client'
 
 import {
+  dispatchPublicRevalidations,
   publicDeliveryKind,
   publicDeliveryPayload,
-  retryPublicRevalidation,
-  dispatchPublicRevalidations
+  retryPublicRevalidation
 } from '../../lib/mcpPublicDelivery'
-
-import { queue } from './queue'
 
 async function main(): Promise<void> {
   const [action, id] = process.argv.slice(2)
   if (!['status', 'retry'].includes(action) || !id)
     throw new Error('Usage: publicDeliveryCli.ts status|retry <intent-id>')
+  const { queue } = await import(
+    /* webpackChunkName: 'mcp-public-queue' */ './queue'
+  )
   try {
     if (action === 'retry') {
       await retryPublicRevalidation(prisma, queue, id)

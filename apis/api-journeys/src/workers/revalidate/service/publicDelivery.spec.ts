@@ -32,12 +32,18 @@ function fixture() {
   } as never)
   return { db, intent, job }
 }
+
 describe('published worker acknowledgment', () => {
   beforeEach(() => vi.resetAllMocks())
+
   it('acknowledges only after every trusted path succeeds, with redirects and response time bounded', async () => {
     const { db, job } = fixture()
     await deliverPublicRevalidation(job, db)
-    expect(mockFetch.mock.calls.map(([url]) => String(url))).toEqual([
+    expect(
+      mockFetch.mock.calls.map(([url]) =>
+        typeof url === 'string' ? url : url instanceof URL ? url.href : url.url
+      )
+    ).toEqual([
       'https://example.com/api/revalidate?accessToken=test-token&path=%2Fhome%2Flive',
       'https://example.com/api/revalidate?accessToken=test-token&path=%2Fhome%2Fembed%2Flive'
     ])
@@ -51,6 +57,7 @@ describe('published worker acknowledgment', () => {
       data: { status: 'delivered', completedAt: expect.any(Date) }
     })
   })
+
   it.each(['http', 'network', 'incompatible'])(
     'rejects %s and partial failure for retry without acknowledging delivery',
     async (fault) => {
@@ -73,6 +80,7 @@ describe('published worker acknowledgment', () => {
       expect(db.mcpEditEffect.updateMany).toHaveBeenCalledOnce()
     }
   )
+
   it('retains exhausted intent and skips duplicate delivery after a committed acknowledgment', async () => {
     const { db, intent, job } = fixture()
     job.attemptsMade = 4
@@ -89,6 +97,7 @@ describe('published worker acknowledgment', () => {
     await deliverPublicRevalidation(job, db)
     expect(mockFetch).not.toHaveBeenCalled()
   })
+
   it('retries a lost database acknowledgment after successful invalidation', async () => {
     const { db, job } = fixture()
     db.mcpEditEffect.updateMany.mockRejectedValueOnce(

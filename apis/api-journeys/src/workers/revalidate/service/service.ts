@@ -5,8 +5,8 @@ import { Logger } from 'pino'
 
 import { env } from '../../../env'
 import { publicDeliveryJob } from '../../../lib/mcpPublicDelivery'
-import { deliverPublicRevalidation } from './publicDelivery'
 
+import { deliverPublicRevalidation } from './publicDelivery'
 import {
   ApiRevalidateJobs,
   RevalidatePathsJob,
