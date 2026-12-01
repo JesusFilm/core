@@ -485,6 +485,7 @@ model Journey {
   templateGalleryPageTemplates    TemplateGalleryPageTemplate[] @relation("JourneyTemplateGalleryPageTemplate")
   campaignRegionLanguages         CampaignRegionLanguage[]
   revision                        JourneyRevision?
+  saveCounts                      JourneySaveCounts?
 
   @@index(title)
 }
@@ -495,6 +496,16 @@ model JourneyRevision {
   journeyId         String  @id
   revision          BigInt  @default(0)
   lastTransactionId BigInt?
+  journey           Journey @relation(fields: [journeyId], references: [id], onDelete: Cascade)
+}
+
+// Lifetime committed saves since rollout. Missing rows read as zero.
+// Kept outside Journey so aggregate updates never advance content revisions.
+model JourneySaveCounts {
+  journeyId         String  @id
+  adminSaveCount    BigInt  @default(0)
+  mcpSaveCount      BigInt  @default(0)
+  lastTransactionId BigInt
   journey           Journey @relation(fields: [journeyId], references: [id], onDelete: Cascade)
 }
 

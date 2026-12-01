@@ -138,6 +138,12 @@ function fixture(hooks: JourneyEditHooks = {}) {
   let operations: Operation[] = []
   let history: History[] = []
   let revision = 1n
+  let mcpSaveCount = 0n
+  db.$executeRaw.mockImplementation((strings) => {
+    const sql = 'sql' in strings ? strings.sql : strings.join('')
+    if (sql.includes('INSERT INTO "JourneySaveCounts"')) mcpSaveCount++
+    return resolved(1)
+  })
   db.journey.findUnique.mockImplementation(() => resolved(journey))
   db.journey.findFirst.mockResolvedValue(null)
   db.journeyProfile.findUnique.mockResolvedValue({
@@ -244,7 +250,13 @@ function fixture(hooks: JourneyEditHooks = {}) {
     return resolved({ count: 1 })
   })
   db.$transaction.mockImplementation(async (callback) => {
-    const saved = structuredClone({ blocks, operations, history, revision })
+    const saved = structuredClone({
+      blocks,
+      operations,
+      history,
+      revision,
+      mcpSaveCount
+    })
     try {
       return await (callback as (tx: PrismaClient) => Promise<unknown>)(db)
     } catch (error) {
@@ -252,6 +264,7 @@ function fixture(hooks: JourneyEditHooks = {}) {
       operations = saved.operations
       history = saved.history
       revision = saved.revision
+      mcpSaveCount = saved.mcpSaveCount
       throw error
     }
   })
@@ -328,7 +341,7 @@ function fixture(hooks: JourneyEditHooks = {}) {
     journey,
     invoke,
     edit,
-    state: () => ({ blocks, operations, history, revision })
+    state: () => ({ blocks, operations, history, revision, mcpSaveCount })
   }
 }
 
@@ -336,6 +349,57 @@ describe('dynamic draft edit owner', () => {
   beforeEach(() => vi.clearAllMocks())
 
   afterEach(() => vi.unstubAllGlobals())
+
+  it('counts a multi-block save once and a second commit once more, excluding a no-op', async () => {
+    const { invoke, edit, state } = fixture()
+    expect(
+      (
+        await invoke(
+          edit([
+            { type: 'typography_set', blockId: 'text', content: 'First' },
+            { type: 'typography_set', blockId: 'sibling', content: 'Second' }
+          ])
+        )
+      ).status
+    ).toBe(200)
+    expect(state().mcpSaveCount).toBe(1n)
+    expect((await invoke(edit())).status).toBe(200)
+    expect(state().mcpSaveCount).toBe(2n)
+    const revision = state().revision
+    expect((await invoke(edit())).status).toBe(200)
+    expect(state().mcpSaveCount).toBe(2n)
+    expect(state().revision).toBe(revision)
+  })
+
+  it('rolls a count back with its content and receipt on failure', async () => {
+    const { invoke, edit, state } = fixture({
+      checkpoint: async (point) => {
+        if (point === 'after_receipt') throw new Error('Controlled failure')
+      }
+    })
+    expect((await invoke(edit())).status).toBe(403)
+    expect(state().mcpSaveCount).toBe(0n)
+    expect(state().revision).toBe(1n)
+    expect(state().operations).toHaveLength(0)
+    expect(state().blocks.find((row) => row.id === 'text')?.content).toBe(
+      'Original'
+    )
+  })
+
+  it('retains a committed count when response processing later fails', async () => {
+    const { invoke, edit, state } = fixture({
+      checkpoint: async (point) => {
+        if (point === 'after_commit')
+          throw new Error('Controlled response failure')
+      }
+    })
+    const request = edit()
+    expect((await invoke(request)).status).toBe(403)
+    expect(state().mcpSaveCount).toBe(1n)
+    expect(state().operations).toHaveLength(1)
+    await invoke(request)
+    expect(state().mcpSaveCount).toBe(1n)
+  })
 
   it('inserts non-media content beside an unchanged image and restores its sibling order', async () => {
     const { invoke, edit, state } = fixture()
@@ -359,6 +423,7 @@ describe('dynamic draft edit owner', () => {
     )
     expect(response.status).toBe(200)
     const { data } = await response.json()
+    expect(state().mcpSaveCount).toBe(1n)
     expect(state().blocks.find((row) => row.id === 'image')).toMatchObject({
       parentOrder: 3,
       src: 'https://example.com/legacy.jpg'
@@ -380,6 +445,21 @@ describe('dynamic draft edit owner', () => {
       parentOrder: 2,
       src: 'https://example.com/legacy.jpg'
     })
+    expect(state().mcpSaveCount).toBe(2n)
+    expect(
+      (
+        await invoke({
+          tool: 'journey_redo',
+          input: {
+            journeyId: 'journey',
+            entryId: data.historyId,
+            expectedRevision: state().revision.toString(),
+            idempotencyKey: randomUUID()
+          }
+        })
+      ).status
+    ).toBe(200)
+    expect(state().mcpSaveCount).toBe(3n)
   })
 
   it('retains five batches and clears redo on a new edit while keeping saved operations and audit', async () => {
@@ -769,6 +849,7 @@ describe('dynamic draft edit owner', () => {
       null
     )
     expect((await (await invoke(request)).json()).data).toEqual(receipt)
+    expect(state().mcpSaveCount).toBe(1n)
     expect(
       (
         await (
@@ -799,6 +880,7 @@ describe('dynamic draft edit owner', () => {
     )
     expect(state().history).toHaveLength(1)
     expect(state().operations).toHaveLength(3)
+    expect(state().mcpSaveCount).toBe(3n)
   })
 
   it.each([
@@ -842,6 +924,7 @@ describe('dynamic draft edit owner', () => {
     expect(state().operations).toHaveLength(0)
     expect(state().history).toHaveLength(0)
     expect(state().revision).toBe(1n)
+    expect(state().mcpSaveCount).toBe(0n)
   })
 
   it('rechecks eligibility and revision after acceptance and owning lock waits', async () => {
