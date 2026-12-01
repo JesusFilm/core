@@ -1,8 +1,9 @@
+import { serverHost } from '@core/yoga/serverHost'
+
 import {
   readUsersAuthorizationConfig,
   usersAuthorizationEnabled
 } from './authorizationConfig'
-import { serverHost } from '@core/yoga/serverHost'
 
 const enabled = {
   USERS_AUTHORIZATION_ENABLED: 'true',
@@ -33,6 +34,7 @@ describe('Users authorization configuration', () => {
     expect(serverHost({ NODE_ENV: 'production' })).toBe('0.0.0.0')
     expect(serverHost({ API_HOST: '::1' })).toBe('::1')
   })
+
   it('disables authorization without requiring issuer secrets', () => {
     expect(usersAuthorizationEnabled({})).toBe(false)
     expect(readUsersAuthorizationConfig({})).toBeUndefined()

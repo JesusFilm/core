@@ -1,6 +1,5 @@
-import { serverHost } from '@core/yoga/serverHost'
-
 import { prisma } from '@core/prisma/users/client'
+import { serverHost } from '@core/yoga/serverHost'
 
 import { readUsersAuthorizationConfig } from './authorizationConfig'
 import { logger } from './logger'

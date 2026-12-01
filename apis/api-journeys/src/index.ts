@@ -1,6 +1,6 @@
-import { serverHost } from '@core/yoga/serverHost'
-
 import { createServer } from 'node:http'
+
+import { serverHost } from '@core/yoga/serverHost'
 
 import { env } from './env'
 import { logger } from './logger'
