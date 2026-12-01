@@ -126,7 +126,7 @@ function fixture() {
 describe('dynamic private owner release', () => {
   beforeEach(() => vi.clearAllMocks())
 
-  it('advertises non-media draft commands only for edit mode and current draft eligibility', async () => {
+  it('advertises non-media commands for eligible draft and published journeys', async () => {
     const { invoke, db, journey } = fixture()
     journey.status = 'draft'
     db.journey.findMany.mockReset().mockResolvedValue([journey] as never)
@@ -160,11 +160,11 @@ describe('dynamic private owner release', () => {
     ).toBe(200)
     journey.status = 'published'
     const published = await (await invoke(request, overrides)).json()
-    expect(published.data.journeys[0].allowedOperations).toEqual([
-      'journey_read',
-      'journey_preview'
-    ])
-    expect(published.data.journeys[0].commands).toEqual([])
+    expect(published.data.journeys[0].allowedOperations).toContain(
+      'journey_edit'
+    )
+    expect(published.data.journeys[0].commands).toContain('step_add')
+    expect(published.data.journeys[0].commands).not.toContain('image_set')
   })
 
   it('releases an explicit restart result through normal admission after a snapshot change', async () => {

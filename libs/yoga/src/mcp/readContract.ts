@@ -144,7 +144,7 @@ export const readTransportRequest = z.discriminatedUnion('stage', [
     .object({
       request: readRequest,
       stage: z.literal('read'),
-      authoringContractVersion: z.literal('1').optional()
+      authoringContractVersion: z.literal('2').optional()
     })
     .strict(),
   z.object({ request: readRequest, stage: z.literal('authoring') }).strict(),

@@ -169,7 +169,7 @@ describe('AI editing permission settlement', () => {
     for (const request of [
       {
         stage: 'read',
-        authoringContractVersion: '2',
+        authoringContractVersion: '3',
         request: { tool: 'journeys_list', input: {} }
       },
       {

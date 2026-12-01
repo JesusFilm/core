@@ -4,6 +4,8 @@ import fetch from 'node-fetch'
 import { Logger } from 'pino'
 
 import { env } from '../../../env'
+import { publicDeliveryJob } from '../../../lib/mcpPublicDelivery'
+import { deliverPublicRevalidation } from './publicDelivery'
 
 import {
   ApiRevalidateJobs,
@@ -39,6 +41,9 @@ export async function service(
   logger?: Logger
 ): Promise<void> {
   switch (job.name) {
+    case publicDeliveryJob:
+      await deliverPublicRevalidation(job as Job<{ intentId: string }>)
+      break
     case 'revalidate':
       if (isRevalidatePathsJob(job.data)) {
         await revalidatePaths(job as Job<RevalidatePathsJob>, logger)

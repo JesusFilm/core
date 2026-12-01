@@ -190,7 +190,7 @@ export async function cleanupJourneyEdits(
             await tx.mcpEditEffect.deleteMany({
               where: {
                 namespaceId: namespace.id,
-                status: { in: ['recorded', 'settled', 'cancelled'] }
+                status: { in: ['recorded', 'settled', 'cancelled', 'delivered'] }
               }
             })
             await tx.mcpEditExecution.deleteMany({
