@@ -12,7 +12,6 @@ import {
 } from '@core/yoga/mcp/accessPolicy'
 import { commandRegistry } from '@core/yoga/mcp/editContract'
 import { formCommandNames } from '@core/yoga/mcp/formContract'
-import { structureCommandNames } from '@core/yoga/mcp/structureContract'
 import {
   type MediaAvailability,
   probeMediaAvailability
@@ -38,6 +37,7 @@ import {
   serviceUrl,
   verifyReadCredential
 } from '@core/yoga/mcp/readContract'
+import { structureCommandNames } from '@core/yoga/mcp/structureContract'
 
 import { Action, type Journey, journeyAcl } from '../schema/journey/journey.acl'
 

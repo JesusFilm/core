@@ -1,8 +1,8 @@
+import { isDynamicPolicy } from '@core/yoga/mcp/accessPolicy'
 import {
   authoringPlan,
   issueAuthoringDecision
 } from '@core/yoga/mcp/authoringContract'
-import { isDynamicPolicy } from '@core/yoga/mcp/accessPolicy'
 import {
   type ReadTrust,
   boundedJson,
