@@ -4,7 +4,10 @@
     "files": [
       "apis/api-auth/src/config.spec.ts",
       "apis/api-auth/src/consent.spec.ts",
-      "apis/api-auth/src/identity.spec.ts"
+      "apis/api-auth/src/identity.spec.ts",
+      "apis/api-auth/src/provider.spec.ts",
+      "apis/api-auth/src/connections.spec.ts",
+      "apis/api-auth/src/reads.spec.ts"
     ]
   },
   "api-mcp": {
@@ -42,7 +45,9 @@
   },
   "api-gateway": {
     "root": "apis/api-gateway",
-    "files": ["apis/api-gateway/src/mcpReads.spec.ts"]
+    "files": [
+      "apis/api-gateway/src/mcpReads.spec.ts"
+    ]
   },
   "api-media": {
     "root": "apis/api-media",

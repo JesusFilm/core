@@ -22,6 +22,7 @@ interface ConsentDetails {
   clientId: string
   redirectUri: string
   csrf: string
+  canRequestEdit: boolean
   journeys: Array<{ id: string; title: string; canEdit: boolean }>
   reconnectableConnections?: Array<{
     id: string
@@ -91,6 +92,7 @@ export function AgentConsent({
       .then((result) => {
         if (!cancelled) {
           setDetails(result)
+          setMode(result.canRequestEdit ? 'edit' : 'view')
           setReview(undefined)
           setSelected([])
           setReconnect(undefined)
@@ -227,7 +229,7 @@ export function AgentConsent({
                   <FormControlLabel
                     value="edit"
                     control={<Radio />}
-                    disabled={Boolean(reconnect)}
+                    disabled={Boolean(reconnect) || !details.canRequestEdit}
                     label={t('View and edit drafts')}
                   />
                 </RadioGroup>

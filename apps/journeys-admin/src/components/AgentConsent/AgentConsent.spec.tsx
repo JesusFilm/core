@@ -39,6 +39,7 @@ describe('AgentConsent', () => {
             clientId: 'client-a',
             redirectUri: 'https://client.example/callback',
             csrf: 'synthetic-csrf',
+            canRequestEdit: true,
             journeys: [{ id: 'draft-a', title: 'Draft A', canEdit: true }]
           })
         )
@@ -74,6 +75,7 @@ describe('AgentConsent', () => {
                   clientId: 'client-a',
                   redirectUri: 'https://client.example/callback',
                   csrf: 'synthetic-csrf',
+                  canRequestEdit: true,
                   journeys: [
                     { id: 'draft-a', title: 'Draft A', canEdit: true },
                     { id: 'draft-b', title: 'Draft B', canEdit: true }
@@ -110,6 +112,47 @@ describe('AgentConsent', () => {
     expect(requests).toHaveLength(2)
   })
 
+  it('offers only View only when authorization requested read access', async () => {
+    const requests: Array<Record<string, unknown>> = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init: RequestInit) => {
+        requests.push(
+          JSON.parse(init.body as string) as Record<string, unknown>
+        )
+        return Response.json(
+          url.endsWith('/details')
+            ? {
+                clientName: 'Read agent',
+                clientId: 'client-a',
+                redirectUri: 'https://client.example/callback',
+                csrf: 'synthetic-csrf',
+                canRequestEdit: false,
+                journeys: [{ id: 'draft-a', title: 'Draft A', canEdit: true }]
+              }
+            : {
+                reviewToken: 'server-review',
+                expiresAt: '2027-01-31T14:15:16.000Z',
+                mode: 'view',
+                duration: 'week',
+                journeyIds: ['draft-a']
+              }
+        )
+      })
+    )
+    render(
+      <AgentConsent issuer="https://auth.example" interaction="read-only" />
+    )
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Draft A' }))
+    expect(screen.getByRole('radio', { name: 'View only' })).toBeChecked()
+    expect(
+      screen.getByRole('radio', { name: 'View and edit drafts' })
+    ).toBeDisabled()
+    fireEvent.click(screen.getByRole('button', { name: 'Review connection' }))
+    await screen.findByRole('button', { name: 'Approve connection' })
+    expect(requests[1].mode).toBe('view')
+  })
+
   it('does not offer approval when the server rejects consent review', async () => {
     vi.stubGlobal(
       'fetch',
@@ -123,6 +166,7 @@ describe('AgentConsent', () => {
                     clientId: 'client-a',
                     redirectUri: 'https://client.example/callback',
                     csrf: 'synthetic-csrf',
+                    canRequestEdit: true,
                     journeys: [
                       { id: 'draft-a', title: 'Draft A', canEdit: true }
                     ]
