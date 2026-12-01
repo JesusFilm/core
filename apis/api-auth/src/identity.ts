@@ -143,6 +143,13 @@ const responseSchema = z.object({
     .optional()
 })
 
+const profileResponseSchema = responseSchema.extend({
+  data: responseSchema.shape.data
+    .unwrap()
+    .omit({ adminJourneys: true })
+    .optional()
+})
+
 export interface EligibleJourney {
   id: string
   teamId: string
@@ -151,11 +158,12 @@ export interface EligibleJourney {
 }
 export type ReadEligibility = (
   token: string,
-  userId: string
+  userId: string,
+  profileOnly?: boolean
 ) => Promise<EligibleJourney[]>
 
 export function gatewayEligibility(config: AuthConfig): ReadEligibility {
-  return async (token, userId) => {
+  return async (token, userId, profileOnly = false) => {
     const response = await fetch(config.AUTH_GATEWAY_URL, {
       method: 'POST',
       headers: {
@@ -165,7 +173,9 @@ export function gatewayEligibility(config: AuthConfig): ReadEligibility {
       signal: AbortSignal.timeout(5000),
       redirect: 'error',
       body: JSON.stringify({
-        query: `query AgentConsentEligibility {
+        query: profileOnly
+          ? `query AgentConsentProfile { getJourneyProfile { userId acceptedTermsAt } }`
+          : `query AgentConsentEligibility {
         getJourneyProfile { userId acceptedTermsAt }
         adminJourneys(allAccessible: true, template: false, status: [draft, published]) {
           id title status template deletedAt team { id }
@@ -189,9 +199,11 @@ export function gatewayEligibility(config: AuthConfig): ReadEligibility {
     } finally {
       await reader.cancel().catch(() => undefined)
     }
-    let result: z.infer<typeof responseSchema>
+    let result:
+      | z.infer<typeof responseSchema>
+      | z.infer<typeof profileResponseSchema>
     try {
-      result = responseSchema.parse(
+      result = (profileOnly ? profileResponseSchema : responseSchema).parse(
         JSON.parse(Buffer.concat(chunks).toString('utf8'))
       )
     } catch {
@@ -203,9 +215,12 @@ export function gatewayEligibility(config: AuthConfig): ReadEligibility {
       result.data.getJourneyProfile.userId !== userId
     )
       throw new Error('Terms not accepted')
+    if (profileOnly || !('adminJourneys' in result.data)) return []
     // For ordinary journeys the owning ACL gives the same roles Read and Update.
     // Publication state still restricts editing to drafts.
-    return result.data.adminJourneys
+    return responseSchema.shape.data
+      .unwrap()
+      .shape.adminJourneys.parse(result.data.adminJourneys)
       .filter((journey) => !journey.deletedAt && !journey.template)
       .map((journey) => ({
         id: journey.id,

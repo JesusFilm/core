@@ -3,6 +3,8 @@ import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
 import type OidcProvider from 'oidc-provider'
 import { z } from 'zod'
 
+import { isDynamicPolicy } from '@core/yoga/mcp/accessPolicy'
+
 import type { AuthConfig } from './config'
 import {
   agentGrantScope,
@@ -254,6 +256,8 @@ export function createConnectionManagement(
       throw new ConnectionFailure(403)
     if (connection.version !== input.expectedVersion || connection.revokedAt)
       throw new ConnectionFailure(409)
+    if (isDynamicPolicy(connection) && route[2] !== 'disconnect')
+      throw new ConnectionFailure(403)
     if (route[2].startsWith('access-') || route[2] === 'disconnect') {
       const selectionInput =
         route[2] === 'access-review' ? accessInput.parse(body) : undefined

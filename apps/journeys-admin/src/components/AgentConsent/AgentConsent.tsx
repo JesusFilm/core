@@ -16,10 +16,14 @@ import { useTranslation } from 'next-i18next/pages'
 import { ReactElement, useEffect, useRef, useState } from 'react'
 import { z } from 'zod'
 
+import { dynamicPolicy, isDynamicPolicy } from '@core/yoga/mcp/accessPolicy'
+
 import { useAuth } from '../../libs/auth'
 import { getFirebaseAuth } from '../../libs/auth/firebase'
 
 const detailsSchema = z.object({
+  policy: z.literal(dynamicPolicy.policy).optional(),
+  policyVersion: z.literal(dynamicPolicy.policyVersion).optional(),
   clientName: z.string(),
   clientId: z.string().min(1),
   redirectUri: z.string().url(),
@@ -41,6 +45,8 @@ const detailsSchema = z.object({
     .optional()
 })
 const reviewSchema = z.object({
+  policy: z.literal(dynamicPolicy.policy).optional(),
+  policyVersion: z.literal(dynamicPolicy.policyVersion).optional(),
   reconnect: z.boolean().optional(),
   reviewToken: z.string().min(1),
   expiresAt: z.string().datetime(),
@@ -264,6 +270,7 @@ function ConsentSession({
           'review',
           {
             csrf: details.csrf,
+            ...(isDynamicPolicy(details) ? dynamicPolicy : {}),
             journeyIds: selected,
             mode,
             duration,
@@ -279,6 +286,7 @@ function ConsentSession({
       )
       assertCurrent(request)
       if (
+        (isDynamicPolicy(details) && !isDynamicPolicy(result)) ||
         result.mode !== mode ||
         result.duration !== duration ||
         result.journeyIds.length !== selected.length ||
@@ -412,9 +420,13 @@ function ConsentSession({
       {details && (
         <>
           <Typography>
-            {t('{{client}} wants access to your selected journeys.', {
-              client: details.clientName
-            })}
+            {isDynamicPolicy(details)
+              ? t('{{client}} wants access to your AI-enabled journeys.', {
+                  client: details.clientName
+                })
+              : t('{{client}} wants access to your selected journeys.', {
+                  client: details.clientName
+                })}
           </Typography>
           <Typography sx={{ overflowWrap: 'anywhere' }}>
             {t('Client: {{clientId}}', { clientId: details.clientId })}
@@ -424,11 +436,20 @@ function ConsentSession({
               redirectUri: details.redirectUri
             })}
           </Typography>
-          <Typography>
-            {t(
-              'Existing Admin permissions always apply. Editing is limited to ordinary drafts. Publishing, Hosts and creating journeys are excluded.'
-            )}
-          </Typography>
+          {isDynamicPolicy(details) && (
+            <Alert severity="info">
+              {t(
+                'This includes current and future ordinary journeys with Allow AI editing enabled that you can access in Admin, including teams you join later. You can approve with no eligible journeys. Supported edits to published journeys change live content. Existing Admin permissions always apply. This version supports reads and private previews; content and media changes are unavailable.'
+              )}
+            </Alert>
+          )}
+          {!isDynamicPolicy(details) && (
+            <Typography>
+              {t(
+                'Existing Admin permissions always apply. Editing is limited to ordinary drafts. Publishing, Hosts and creating journeys are excluded.'
+              )}
+            </Typography>
+          )}
           {!review ? (
             <>
               {details.reconnectableConnections?.map((connection) => (
@@ -476,48 +497,58 @@ function ConsentSession({
                     disabled={
                       busy || Boolean(reconnect) || !details.canRequestEdit
                     }
-                    label={t('View and edit drafts')}
+                    label={
+                      isDynamicPolicy(details)
+                        ? t('View and edit')
+                        : t('View and edit drafts')
+                    }
                   />
                 </RadioGroup>
               </FormControl>
-              <Typography>
-                {mode === 'view'
-                  ? t(
-                      'Read and preview selected journeys. No changes, uploads, image generation, attachment or undo/redo.'
-                    )
-                  : t(
-                      'Read and preview selected journeys, edit draft content, upload or generate media on request, attach media and undo/redo eligible agent edits.'
-                    )}
-              </Typography>
-              <FormControl component="fieldset">
-                <FormLabel component="legend">{t('Select journeys')}</FormLabel>
-                <FormGroup>
-                  {details.journeys.map((journey) => (
-                    <FormControlLabel
-                      key={journey.id}
-                      control={
-                        <Checkbox
-                          checked={selected.includes(journey.id)}
-                          disabled={
-                            busy ||
-                            Boolean(reconnect) ||
-                            (mode === 'edit' && !journey.canEdit)
-                          }
-                          onChange={(_event, checked) =>
-                            setSelected((current) =>
-                              checked
-                                ? [...current, journey.id]
-                                : current.filter((id) => id !== journey.id)
-                            )
-                          }
-                        />
-                      }
-                      label={journey.title}
-                    />
-                  ))}
-                </FormGroup>
-              </FormControl>
-              {details.journeys.length === 0 && (
+              {!isDynamicPolicy(details) && (
+                <Typography>
+                  {mode === 'view'
+                    ? t(
+                        'Read and preview selected journeys. No changes, uploads, image generation, attachment or undo/redo.'
+                      )
+                    : t(
+                        'Read and preview selected journeys, edit draft content, upload or generate media on request, attach media and undo/redo eligible agent edits.'
+                      )}
+                </Typography>
+              )}
+              {!isDynamicPolicy(details) && (
+                <FormControl component="fieldset">
+                  <FormLabel component="legend">
+                    {t('Select journeys')}
+                  </FormLabel>
+                  <FormGroup>
+                    {details.journeys.map((journey) => (
+                      <FormControlLabel
+                        key={journey.id}
+                        control={
+                          <Checkbox
+                            checked={selected.includes(journey.id)}
+                            disabled={
+                              busy ||
+                              Boolean(reconnect) ||
+                              (mode === 'edit' && !journey.canEdit)
+                            }
+                            onChange={(_event, checked) =>
+                              setSelected((current) =>
+                                checked
+                                  ? [...current, journey.id]
+                                  : current.filter((id) => id !== journey.id)
+                              )
+                            }
+                          />
+                        }
+                        label={journey.title}
+                      />
+                    ))}
+                  </FormGroup>
+                </FormControl>
+              )}
+              {!isDynamicPolicy(details) && details.journeys.length === 0 && (
                 <Typography>
                   {t('No eligible journeys are available for this account.')}
                 </Typography>
@@ -551,7 +582,9 @@ function ConsentSession({
               )}
               <Button
                 variant="contained"
-                disabled={busy || selected.length === 0}
+                disabled={
+                  busy || (!isDynamicPolicy(details) && selected.length === 0)
+                }
                 onClick={handleReview}
               >
                 {t('Review connection')}
@@ -565,7 +598,9 @@ function ConsentSession({
               <Typography>
                 {review.mode === 'view'
                   ? t('View only')
-                  : t('View and edit drafts')}
+                  : isDynamicPolicy(details)
+                    ? t('View and edit')
+                    : t('View and edit drafts')}
               </Typography>
               {review.journeyIds.map((id) => (
                 <Typography key={id}>

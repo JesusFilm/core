@@ -18,7 +18,7 @@ describe('restricted journey read credentials', () => {
   it('binds a signed credential to its purpose, audience and environment', () => {
     const token = signEnvelope(
       {
-        purpose: 'gateway-read',
+        purpose: 'gateway-dynamic-read-v1',
         issuer: 'issuer',
         audience: 'gateway',
         environment: 'local',
@@ -28,7 +28,7 @@ describe('restricted journey read credentials', () => {
       privateKey
     )
     const binding = {
-      purpose: 'gateway-read',
+      purpose: 'gateway-dynamic-read-v1',
       issuer: 'issuer',
       audience: 'gateway',
       environment: 'local'
@@ -53,7 +53,7 @@ describe('restricted journey read credentials', () => {
 
   it('binds edit authority to a verified OAuth client and finite scope', () => {
     const claims = {
-      purpose: 'gateway-read',
+      purpose: 'gateway-dynamic-read-v1',
       issuer: 'issuer',
       audience: 'gateway',
       environment: 'local',
@@ -128,7 +128,7 @@ describe('restricted journey read credentials', () => {
 
   it('rejects expired credentials, arbitrary identity and raw query inputs', () => {
     const binding = {
-      purpose: 'gateway-read',
+      purpose: 'gateway-dynamic-read-v1',
       issuer: 'issuer',
       audience: 'gateway',
       environment: 'local'

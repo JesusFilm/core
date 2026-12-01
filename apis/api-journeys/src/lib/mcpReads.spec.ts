@@ -1,0 +1,226 @@
+import { generateKeyPairSync, randomUUID } from 'node:crypto'
+
+import { mockDeep } from 'vitest-mock-extended'
+
+import type { PrismaClient } from '@core/prisma/journeys/client'
+import { dynamicPolicy } from '@core/yoga/mcp/accessPolicy'
+import {
+  type ReadRequest,
+  fingerprint,
+  internalSignature,
+  postJson,
+  readTransportRequest,
+  signEnvelope
+} from '@core/yoga/mcp/readContract'
+
+import { discoveryCursor } from './mcpDiscovery'
+import { createJourneyReadHandler } from './mcpReads'
+
+vi.mock('@core/yoga/mcp/readContract', async (original) => ({
+  ...(await original<typeof import('@core/yoga/mcp/readContract')>()),
+  postJson: vi.fn()
+}))
+
+const keys = generateKeyPairSync('rsa', { modulusLength: 2048 })
+const config = {
+  issuer: 'https://auth.example',
+  audience: 'https://gateway.example/mcp/reads',
+  environment: 'local',
+  publicKey: keys.publicKey.export({ format: 'jwk' }),
+  internalSecret: 'synthetic-internal-secret-at-least-32',
+  authorityUrl: 'https://auth.example',
+  authoritySecret: 'synthetic-authority-secret-at-least-32',
+  adminOrigin: 'https://admin.example'
+}
+const permitId = '11111111-1111-4111-8111-111111111111'
+const input = {
+  tool: 'journey_preview' as const,
+  input: { journeyId: 'journey', expectedRevision: '1' }
+}
+
+function fixture() {
+  const db = mockDeep<PrismaClient>()
+  const journey = {
+    id: 'journey',
+    teamId: 'team',
+    title: 'private-title',
+    status: 'published',
+    aiEditingEnabled: true,
+    aiEditingGeneration: 1n,
+    revision: { revision: 1n },
+    userJourneys: [],
+    team: { userTeams: [{ userId: 'alice', role: 'member' }] }
+  }
+  db.journey.findMany
+    .mockResolvedValue([journey] as never)
+    .mockResolvedValueOnce([{ id: 'journey', teamId: 'team' }] as never)
+  db.journeyProfile.findUnique.mockResolvedValue({
+    acceptedTermsAt: new Date()
+  } as never)
+  db.block.findMany.mockResolvedValue([])
+  db.mcpReadExecution.findUniqueOrThrow.mockResolvedValue({
+    status: 'prepared'
+  } as never)
+  db.mcpReadExecution.findMany.mockResolvedValue([])
+  db.$transaction.mockImplementation(async (callback) =>
+    (callback as (tx: PrismaClient) => Promise<unknown>)(db)
+  )
+  vi.mocked(postJson).mockImplementation(async (url) =>
+    url.endsWith('/prepare') ? { permitId } : {}
+  )
+  const claims = {
+    ...dynamicPolicy,
+    ...config,
+    purpose: 'gateway-dynamic-read-v1',
+    executorId: randomUUID(),
+    subject: 'alice',
+    clientId: 'client',
+    connectionId: 'connection',
+    grantVersion: 1,
+    journeyIds: ['journey'],
+    mode: 'view',
+    requestId: randomUUID(),
+    requestHash: fingerprint(input),
+    expiresAt: Date.now() + 60000,
+    consentExpiresAt: Date.now() + 86400000,
+    consentHistoryGeneration: 0,
+    scope: 'journeys:read'
+  }
+  const handler = createJourneyReadHandler(config, db)
+  const invoke = (
+    requestInput: ReadRequest = input,
+    overrides: Record<string, unknown> = {},
+    stage: 'read' | 'output' = 'read',
+    dataHash?: string
+  ) => {
+    const credential = signEnvelope(
+      { ...claims, ...overrides },
+      keys.privateKey.export({ format: 'jwk' })
+    )
+    const body = JSON.stringify(
+      readTransportRequest.parse({
+        stage,
+        request: requestInput,
+        ...(stage === 'output' ? { dataHash, outputHash: 'a'.repeat(64) } : {})
+      })
+    )
+    return handler(
+      new Request('https://journeys.example/mcp/reads', {
+        method: 'POST',
+        headers: {
+          'x-mcp-context': credential,
+          'x-mcp-signature': internalSignature(
+            credential,
+            body,
+            config.internalSecret
+          )
+        },
+        body
+      })
+    )
+  }
+  return { db, journey, invoke }
+}
+
+describe('dynamic private owner release', () => {
+  beforeEach(() => vi.clearAllMocks())
+
+  it('releases an explicit restart result through normal admission after a snapshot change', async () => {
+    const { invoke, db, journey } = fixture()
+    db.journey.findMany.mockReset().mockImplementation((args) => {
+      const ids = args?.where?.id
+      const selectedIds =
+        typeof ids === 'object' && Array.isArray(ids.in) ? ids.in : undefined
+      const selected = selectedIds
+        ? [journey].filter(({ id }) => selectedIds.includes(id))
+        : [journey]
+      return Promise.resolve(selected) as never
+    })
+    const request = {
+      tool: 'journeys_list' as const,
+      input: {
+        cursor: discoveryCursor('a'.repeat(64), 50, config.internalSecret),
+        limit: 50
+      }
+    }
+    const overrides = { requestHash: fingerprint(request), journeyIds: [] }
+    const response = await invoke(request, overrides)
+    expect(response.status).toBe(200)
+    const { data } = await response.json()
+    expect(data).toEqual({
+      contractVersion: '1',
+      kind: 'read_failure',
+      code: 'REVISION_CONFLICT'
+    })
+    expect(
+      (await invoke(request, overrides, 'output', fingerprint(data))).status
+    ).toBe(200)
+  })
+
+  it('reads published private preview under current rights with no visitor effects', async () => {
+    const { invoke, db } = fixture()
+    const response = await invoke()
+    expect(response.status).toBe(200)
+    expect(response.headers.get('Cache-Control')).toBe('private, no-store')
+    expect(await response.json()).toMatchObject({
+      data: {
+        journeyId: 'journey',
+        previewLink: expect.stringContaining('/journeys/journey/preview')
+      }
+    })
+    expect(db.journey.findMany).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ aiEditingEnabled: true })
+      })
+    )
+    expect(db.visitor.create).not.toHaveBeenCalled()
+    expect(db.event.create).not.toHaveBeenCalled()
+  })
+
+  it.each(['subject', 'resource', 'payload', 'version', 'team'])(
+    'denies changed %s before private output',
+    async (change) => {
+      const { invoke, journey } = fixture()
+      if (change === 'team') {
+        vi.mocked(postJson).mockImplementation(async (url) => {
+          if (url.endsWith('/prepare')) {
+            journey.teamId = 'forged-team'
+            return { permitId }
+          }
+          return {}
+        })
+      }
+      const response = await invoke(
+        change === 'payload'
+          ? { ...input, input: { ...input.input, expectedRevision: '2' } }
+          : input,
+        change === 'subject'
+          ? { subject: 'bob' }
+          : change === 'resource'
+            ? { journeyIds: ['foreign'] }
+            : change === 'version'
+              ? { policyVersion: 2 }
+              : {}
+      )
+      expect(response.status).toBe(403)
+      expect(await response.text()).not.toContain('private-title')
+    }
+  )
+
+  it('rechecks rights and setting before buffered output and contains stale gate denial', async () => {
+    const { invoke, db } = fixture()
+    const first = await invoke()
+    const { data } = await first.json()
+    db.journey.findMany
+      .mockResolvedValueOnce([{ id: 'journey', teamId: 'team' }] as never)
+      .mockResolvedValueOnce([])
+    const denied = await invoke(input, {}, 'output', fingerprint(data))
+    expect(denied.status).toBe(403)
+    expect(await denied.text()).not.toContain('private-title')
+    vi.mocked(postJson).mockImplementation(async (url) => {
+      if (url.endsWith('/accept')) throw new Error('stale generation')
+      return { permitId }
+    })
+    expect((await invoke()).status).toBe(403)
+  })
+})

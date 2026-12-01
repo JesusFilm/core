@@ -66,6 +66,46 @@ function jsonResponse(body: unknown, status = 200): Response {
 }
 
 describe('AgentConsent', () => {
+  it.each(['view', 'edit'])(
+    'reviews dynamic %s consent with zero journeys and no fixed selection',
+    async (mode) => {
+      const policy = { policy: 'eligible-journeys', policyVersion: 1 }
+      const request = vi
+        .fn()
+        .mockResolvedValueOnce(
+          jsonResponse({ ...consentDetails, ...policy, journeys: [] })
+        )
+        .mockResolvedValueOnce(
+          jsonResponse({ ...consentReview, ...policy, mode, journeyIds: [] })
+        )
+      vi.stubGlobal('fetch', request)
+      render(
+        <AgentConsent issuer="https://auth.example" interaction="dynamic" />
+      )
+      const review = await screen.findByRole('button', {
+        name: 'Review connection'
+      })
+      expect(review).toBeEnabled()
+      expect(
+        screen.getByText(/current and future ordinary journeys/)
+      ).toBeVisible()
+      expect(screen.queryByRole('checkbox')).not.toBeInTheDocument()
+      if (mode === 'view')
+        fireEvent.click(screen.getByRole('radio', { name: 'View only' }))
+      fireEvent.click(review)
+      expect(
+        await screen.findByRole('button', { name: 'Approve connection' })
+      ).toBeEnabled()
+      expect(JSON.parse(request.mock.calls[1][1].body)).toMatchObject({
+        ...policy,
+        mode,
+        journeyIds: [],
+        duration: 'week'
+      })
+      expect(request).toHaveBeenCalledTimes(2)
+    }
+  )
+
   beforeEach(() => {
     authStateReady.mockResolvedValue(undefined)
     identity.userId = 'alice'

@@ -5,6 +5,8 @@ import OidcProvider, {
   interactionPolicy
 } from 'oidc-provider'
 
+import { isDynamicPolicy } from '@core/yoga/mcp/accessPolicy'
+
 import type { AuthConfig } from './config'
 import { journeyScopes, supportedScopes } from './consent'
 import type { Identity } from './identity'
@@ -194,6 +196,7 @@ export function createProvider(
           : null
       if (
         !connection ||
+        !isDynamicPolicy(connection) ||
         connection.revokedAt ||
         connection.expiresAt <= (await databaseTime(db))
       )
@@ -209,7 +212,8 @@ export function createProvider(
         connection_id: connection.id,
         grant_version: connection.version,
         consent_expires_at: Math.floor(connection.expiresAt.getTime() / 1000),
-        journey_ids: connection.journeyIds,
+        policy: connection.policy,
+        policy_version: connection.policyVersion,
         mode: connection.mode
       }
     },

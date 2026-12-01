@@ -6,9 +6,7 @@ import { z } from 'zod'
 
 import { toAiChatSettings } from '@core/journeys/ui/aiChatSettings'
 import { type Prisma, type PrismaClient } from '@core/prisma/journeys/client'
-import { appearanceCommandNames } from '@core/yoga/mcp/appearanceContract'
-import { formCommandNames } from '@core/yoga/mcp/formContract'
-import { mediaCommandNames } from '@core/yoga/mcp/mediaContract'
+import { assertDynamicRead } from '@core/yoga/mcp/accessPolicy'
 import { mediaJobTools } from '@core/yoga/mcp/mediaJobContract'
 import {
   type ReadCredential,
@@ -30,10 +28,14 @@ import {
   serviceUrl,
   verifyReadCredential
 } from '@core/yoga/mcp/readContract'
-import { structureCommandNames } from '@core/yoga/mcp/structureContract'
 
 import { Action, journeyAcl } from '../schema/journey/journey.acl'
 
+import {
+  discoverJourneys,
+  discoveryCursor,
+  dynamicJourneyWhere
+} from './mcpDiscovery'
 import { type JourneyEditHooks, createJourneyEditHandler } from './mcpEdits'
 import {
   type DestinationRoutes,
@@ -267,6 +269,7 @@ export function createJourneyReadHandler(
         throw new Error('Access denied')
       const credential = request.headers.get('x-mcp-context') ?? ''
       const claims = verifyReadCredential(credential, config)
+      assertDynamicRead(claims, 'journeys_list')
       verifiedCredential = credential
       const raw = await boundedJson(
         new Response(request.body),
@@ -274,6 +277,7 @@ export function createJourneyReadHandler(
       )
       const body = readTransportRequest.parse(raw)
       assertRequestInputSize(body.request)
+      assertDynamicRead(claims, body.request.tool)
       if (
         body.request.tool === 'journey_edit' ||
         body.request.tool === 'journey_operation_get' ||
@@ -310,11 +314,31 @@ export function createJourneyReadHandler(
         fingerprint(body.request) !== claims.requestHash
       )
         throw new Error('Access denied')
-      const ids =
-        body.request.tool !== 'journeys_list'
+      const discovery =
+        body.request.tool === 'journeys_list'
+          ? await db.$transaction(
+              (tx) =>
+                discoverJourneys(
+                  tx,
+                  body.request as Extract<
+                    ReadRequest,
+                    { tool: 'journeys_list' }
+                  >,
+                  claims,
+                  config.internalSecret
+                ),
+              { isolationLevel: 'RepeatableRead' }
+            )
+          : undefined
+      const ids = discovery
+        ? discovery.journeys.map(({ id }) => id)
+        : body.request.tool !== 'journeys_list'
           ? [body.request.input.journeyId]
-          : claims.journeyIds
-      if (ids.some((id) => !claims.journeyIds.includes(id)))
+          : []
+      if (
+        body.request.tool !== 'journeys_list' &&
+        ids.some((id) => !claims.journeyIds.includes(id))
+      )
         throw new Error('Access denied')
       // Resolve owning teams before gate capture; never read rights before it.
       const resources = await db.journey.findMany({
@@ -385,17 +409,7 @@ export function createJourneyReadHandler(
           })
           if (!profile?.acceptedTermsAt) throw new Error('Access denied')
           const journeys = await tx.journey.findMany({
-            where: {
-              id: { in: ids },
-              deletedAt: null,
-              archivedAt: null,
-              trashedAt: null,
-              AND: [
-                { OR: [{ template: false }, { template: null }] },
-                { OR: [{ templateSite: false }, { templateSite: null }] }
-              ],
-              status: { in: ['draft', 'published'] }
-            },
+            where: { ...dynamicJourneyWhere(claims.subject), id: { in: ids } },
             include: {
               userJourneys: true,
               team: { include: { userTeams: true } },
@@ -403,6 +417,16 @@ export function createJourneyReadHandler(
             },
             orderBy: { id: 'asc' }
           })
+          if (discovery && body.request.tool === 'journeys_list') {
+            const current = await discoverJourneys(
+              tx,
+              body.request,
+              claims,
+              config.internalSecret
+            )
+            if (current.binding !== discovery.binding)
+              throw new Error('REVISION_CONFLICT')
+          }
           const allowed = journeys.filter((journey) => {
             if (
               resources.find((resource) => resource.id === journey.id)
@@ -413,6 +437,8 @@ export function createJourneyReadHandler(
               id: claims.subject
             } as Parameters<typeof journeyAcl>[2])
           })
+          if (discovery && allowed.length !== discovery.journeys.length)
+            throw new Error('Access denied')
           if (body.request.tool !== 'journeys_list' && allowed.length !== 1)
             throw new Error('Access denied')
           const witness =
@@ -438,14 +464,43 @@ export function createJourneyReadHandler(
                       journeyId: ids[0],
                       ...z.record(z.string(), z.unknown()).parse(mediaSearch)
                     }
-                  : await snapshot(
-                      tx,
-                      dataRequest as Parameters<typeof snapshot>[1],
-                      claims,
-                      allowed,
-                      config,
-                      editHooks?.destinationRoutes
-                    )
+                  : discovery && dataRequest.tool === 'journeys_list'
+                    ? discovery.restart
+                      ? readFailure.parse({
+                          contractVersion: resultContractVersion,
+                          kind: 'read_failure',
+                          code: 'REVISION_CONFLICT'
+                        })
+                      : boundedResult({
+                          journeys: allowed.map((journey) => ({
+                            id: journey.id,
+                            title: journey.title,
+                            status: journey.status,
+                            allowedOperations: [
+                              'journey_read',
+                              'journey_preview'
+                            ],
+                            adminLink: new URL(
+                              `/journeys/${encodeURIComponent(journey.id)}`,
+                              config.adminOrigin
+                            ).href
+                          })),
+                          nextCursor: discovery.hasMore
+                            ? discoveryCursor(
+                                discovery.binding,
+                                discovery.offset + allowed.length,
+                                config.internalSecret
+                              )
+                            : null
+                        })
+                    : await snapshot(
+                        tx,
+                        dataRequest as Parameters<typeof snapshot>[1],
+                        claims,
+                        allowed,
+                        config,
+                        editHooks?.destinationRoutes
+                      )
             } catch (error) {
               const failure = z
                 .enum(['REVISION_CONFLICT', 'LIMIT_EXCEEDED'])
@@ -535,56 +590,7 @@ async function snapshot(
 ): Promise<ReadResult> {
   const link = (id: string) =>
     new URL(`/journeys/${encodeURIComponent(id)}`, config.adminOrigin).href
-  const allowedOperations = (journey: ReadJourney) => [
-    'journey_read',
-    'journey_preview',
-    'journey_operation_get',
-    ...(config.media ? ['journey_media_search'] : []),
-    ...(journey.status === 'draft' ? ['journey_history'] : []),
-    ...(config.editsEnabled &&
-    claims.mode === 'edit' &&
-    journey.status === 'draft'
-      ? ['journey_edit', 'journey_undo', 'journey_redo']
-      : [])
-  ]
-  if (request.tool === 'journeys_list') {
-    const { input } = request
-    const filtered = journeys.filter(
-      (journey) =>
-        (!input.status || journey.status === input.status) &&
-        (!input.query ||
-          journey.title
-            .toLocaleLowerCase()
-            .includes(input.query.toLocaleLowerCase()))
-    )
-    const binding = fingerprint([
-      claims.subject,
-      claims.connectionId,
-      claims.grantVersion,
-      { ...input, cursor: undefined },
-      filtered.map((journey) => [
-        journey.id,
-        journey.revision?.revision.toString()
-      ])
-    ])
-    const offset = offsetFrom(input.cursor, binding, config.internalSecret)
-    return boundedResult({
-      journeys: filtered.slice(offset, offset + input.limit).map((journey) => ({
-        id: journey.id,
-        title: journey.title,
-        status: journey.status,
-        allowedOperations: allowedOperations(journey),
-        adminLink: link(journey.id)
-      })),
-      nextCursor:
-        offset + input.limit < filtered.length
-          ? cursor(
-              { binding, offset: offset + input.limit },
-              config.internalSecret
-            )
-          : null
-    })
-  }
+  if (request.tool === 'journeys_list') throw new Error('Access denied')
   const journey = journeys[0]
   if (!journey.revision) throw new Error('Access denied')
   const revision = journey.revision.revision.toString()
@@ -658,6 +664,8 @@ async function snapshot(
     claims.subject,
     claims.connectionId,
     claims.grantVersion,
+    claims.policy,
+    claims.policyVersion,
     { ...request.input, cursor: undefined, revision: undefined },
     revision
   ])
@@ -674,21 +682,8 @@ async function snapshot(
     journeyId: journey.id,
     revision,
     status: journey.status,
-    allowedOperations: allowedOperations(journey),
-    commands:
-      config.editsEnabled &&
-      claims.mode === 'edit' &&
-      journey.status === 'draft'
-        ? [
-            'typography_set',
-            ...structureCommandNames,
-            ...formCommandNames,
-            ...appearanceCommandNames,
-            ...(config.media
-              ? [...mediaCommandNames, 'card_starter_apply']
-              : [])
-          ]
-        : [],
+    allowedOperations: ['journey_read', 'journey_preview'],
+    commands: [],
     adminLink: link(journey.id),
     warnings
   }

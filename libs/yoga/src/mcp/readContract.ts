@@ -11,6 +11,7 @@ import {
 
 import { z } from 'zod'
 
+import { accessPolicy } from './accessPolicy'
 import { authoringFeatures } from './authoringFeature'
 import {
   editInput,
@@ -245,13 +246,13 @@ export function verifyEnvelope(
   return value
 }
 
-export const credentialClaims = z.object({
+export const credentialClaims = accessPolicy.extend({
   executorId: z.string().uuid(),
   subject: id,
   clientId: z.string().min(1).max(2048),
   connectionId: id,
   grantVersion: z.number().int().positive(),
-  journeyIds: z.array(id).min(1).max(50),
+  journeyIds: z.array(id).max(50),
   mode: z.enum(['view', 'edit']),
   requestId: z.string().uuid(),
   requestHash: z.string().length(64),
@@ -308,7 +309,7 @@ export function verifyReadCredential(
       issuer: trust.issuer,
       audience: trust.audience,
       environment: trust.environment,
-      purpose: 'gateway-read'
+      purpose: 'gateway-dynamic-read-v1'
     })
   )
 }

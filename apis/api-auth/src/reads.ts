@@ -3,6 +3,7 @@ import { createPublicKey, randomUUID } from 'node:crypto'
 import type OidcProvider from 'oidc-provider'
 import { z } from 'zod'
 
+import { assertDynamicRead, isDynamicPolicy } from '@core/yoga/mcp/accessPolicy'
 import {
   assertRequestInputSize,
   fingerprint,
@@ -74,6 +75,9 @@ export function createReadAuthority(
       where: { id: claims.connectionId }
     })
     if (
+      !isDynamicPolicy(connection) ||
+      connection.policy !== claims.policy ||
+      connection.policyVersion !== claims.policyVersion ||
       connection.userId !== claims.subject ||
       connection.clientId !== claims.clientId ||
       (claims.scope === 'journeys:edit' && connection.mode !== 'edit') ||
@@ -274,6 +278,7 @@ export function createReadAuthority(
         connection.clientId !== token.clientId
       )
         throw new Error('Access denied')
+      assertDynamicRead(connection, input.request.tool)
       await db.readExecutor.upsert({
         where: { id: input.executorId },
         create: { id: input.executorId, executor: 'mcp' },
@@ -310,14 +315,10 @@ export function createReadAuthority(
           (edit && current.mode !== 'edit')
         )
           throw new Error('Access denied')
-        if (
-          input.request.tool !== 'journeys_list' &&
-          !current.journeyIds.includes(input.request.input.journeyId)
-        )
-          throw new Error('Access denied')
+        assertDynamicRead(current, input.request.tool)
         const claims = {
           executorId: input.executorId,
-          purpose: 'gateway-read',
+          purpose: 'gateway-dynamic-read-v1',
           issuer: trust.issuer,
           audience: trust.audience,
           environment: trust.environment,
@@ -325,7 +326,12 @@ export function createReadAuthority(
           clientId: current.clientId,
           connectionId: current.id,
           grantVersion: current.version,
-          journeyIds: current.journeyIds,
+          policy: current.policy,
+          policyVersion: current.policyVersion,
+          journeyIds:
+            input.request.tool === 'journeys_list'
+              ? []
+              : [input.request.input.journeyId],
           mode: current.mode,
           scope,
           requestId: randomUUID(),
@@ -394,7 +400,9 @@ export function createReadAuthority(
         throw new Error('Access denied')
       if (
         input.resources.some(
-          (resource) => !connection.journeyIds.includes(resource.journeyId)
+          (resource) =>
+            claims.journeyIds.length > 0 &&
+            !claims.journeyIds.includes(resource.journeyId)
         ) ||
         (input.stage === 'output' && !input.outputHash)
       )
@@ -525,7 +533,7 @@ export function createReadAuthority(
           claims.expiresAt <= now.getTime() ||
           current.mode !== claims.mode ||
           (claims.scope === 'journeys:edit' && current.mode !== 'edit') ||
-          permit.journeyIds.some((id) => !current.journeyIds.includes(id))
+          !isDynamicPolicy(current)
         )
           throw new Error('Access denied')
         const accepted = await tx.readPermit.updateMany({
