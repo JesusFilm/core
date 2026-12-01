@@ -141,7 +141,7 @@ describe('dynamic private owner release', () => {
         }
       ] as never)
       .mockResolvedValue([])
-    deliveryQueue.getJob.mockImplementation(() => new Promise(() => {}))
+    deliveryQueue.getJob.mockImplementation(() => new Promise(() => undefined))
     const handler = createJourneyReadHandler(config, db)
     const plugin = useJourneyMcpReads(handler)
     try {
