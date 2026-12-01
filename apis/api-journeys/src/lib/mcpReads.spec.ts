@@ -127,7 +127,14 @@ describe('dynamic private owner release', () => {
 
   it('releases an explicit restart result through normal admission after a snapshot change', async () => {
     const { invoke, db, journey } = fixture()
-    db.journey.findMany.mockReset().mockResolvedValue([journey] as never)
+    db.journey.findMany.mockReset().mockImplementation((args) => {
+      const ids = args?.where?.id
+      const selectedIds = typeof ids === 'object' && Array.isArray(ids.in) ? ids.in : undefined
+      const selected = selectedIds
+        ? [journey].filter(({ id }) => selectedIds.includes(id))
+        : [journey]
+      return Promise.resolve(selected) as never
+    })
     const request = {
       tool: 'journeys_list' as const,
       input: {
