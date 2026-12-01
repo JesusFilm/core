@@ -152,6 +152,21 @@ describe('proxy', () => {
     expect(response.headers.get('x-middleware-next')).toBe('1')
   })
 
+  it('redirects a protected path carrying ?error= to sign-in when the me query fails', async () => {
+    mockMeQuery(async () => {
+      throw new Error('gateway unavailable')
+    })
+
+    const response = await proxy(
+      new NextRequest('http://localhost/videos?error=x')
+    )
+
+    expect(response.headers.get('x-middleware-next')).toBeNull()
+    expect(response.headers.get('location')).toBe(
+      'http://localhost/users/sign-in?error=account-check-failed'
+    )
+  })
+
   it('adds an explicit error when visiting sign-in directly with a failed me query', async () => {
     mockMeQuery(async () => {
       throw new Error('gateway unavailable')
