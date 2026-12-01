@@ -1,9 +1,6 @@
 import { mockDeep } from 'vitest-mock-extended'
 
-import type {
-  Prisma,
-  UserAIAgent
-} from '@core/prisma/users/authorizationClient'
+import type { UserAIAgent } from '@core/prisma/users/authorizationClient'
 import { dynamicPolicy } from '@core/yoga/mcp/accessPolicy'
 
 import type { AuthConfig } from './config'
@@ -39,9 +36,7 @@ function fixture() {
     authorizationGate: { upsert: vi.fn(), createMany: vi.fn() }
   })
   db.$queryRaw.mockResolvedValue([{ time: now, generation: 0, open: true }])
-  db.$transaction.mockImplementation(async (callback) =>
-    (callback)(db)
-  )
+  db.$transaction.mockImplementation(async (callback) => callback(db))
   db.authorizationGate.upsert.mockImplementation(
     ({ where }) =>
       Promise.resolve({ id: where.id, generation: 0, open: true }) as never
