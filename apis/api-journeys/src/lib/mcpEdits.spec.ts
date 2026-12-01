@@ -4,7 +4,12 @@ import { mockDeep } from 'vitest-mock-extended'
 
 import type { Prisma, PrismaClient } from '@core/prisma/journeys/client'
 import { dynamicPolicy } from '@core/yoga/mcp/accessPolicy'
-import { issueAuthoringDecision } from '@core/yoga/mcp/authoringContract'
+import {
+  type AuthoringFeature,
+  type AuthoringPlan,
+  authoringPlan,
+  issueAuthoringDecision
+} from '@core/yoga/mcp/authoringContract'
 import { type EditInput } from '@core/yoga/mcp/editContract'
 import {
   type ReadRequest,
@@ -12,7 +17,8 @@ import {
   internalSignature,
   postJson,
   readRequest,
-  signEnvelope
+  signEnvelope,
+  verifyReadCredential
 } from '@core/yoga/mcp/readContract'
 
 import { type JourneyEditHooks, createJourneyEditHandler } from './mcpEdits'
@@ -43,6 +49,54 @@ type History = Prisma.McpEditHistoryGetPayload<Record<string, never>>
 
 function resolved(value: unknown): never {
   return Promise.resolve(value) as never
+}
+
+function featureAuthority() {
+  const disabled = new Set<AuthoringFeature>()
+  const requests: AuthoringPlan[] = []
+  vi.stubGlobal(
+    'fetch',
+    vi.fn<typeof fetch>(async (_url, options) => {
+      if (typeof options?.body !== 'string')
+        throw new Error('Expected a serialized authoring plan')
+      const plan = authoringPlan.parse(JSON.parse(options.body))
+      const credential = new Headers(options?.headers).get('x-mcp-context')!
+      requests.push(plan)
+      if (plan.features.some((feature) => disabled.has(feature)))
+        return Response.json(
+          { error: 'ACCESS_DENIED_OR_NOT_FOUND' },
+          { status: 403 }
+        )
+      return Response.json(
+        issueAuthoringDecision(
+          credential,
+          plan,
+          verifyReadCredential(credential, config),
+          config.internalSecret
+        )
+      )
+    })
+  )
+  return { disabled, requests }
+}
+
+const gatedFeatures = ['aiChatEditor', 'editJourneyTrackingMetrics'] as const
+
+function gatedCommand(
+  feature: (typeof gatedFeatures)[number]
+): EditInput['commands'][number] {
+  return feature === 'aiChatEditor'
+    ? {
+        type: 'card_chat_set',
+        blockId: 'card',
+        enabled: true,
+        collapse: true
+      }
+    : {
+        type: 'tracking_set',
+        block: { id: 'card' },
+        eventLabel: 'custom1'
+      }
 }
 
 function fixture(hooks: JourneyEditHooks = {}) {
@@ -457,6 +511,214 @@ describe('dynamic draft edit owner', () => {
     expect((await invoke(edit())).status).toBe(200)
     expect(state().blocks.find((row) => row.id === 'card')?.showAssistant).toBe(
       true
+    )
+  })
+
+  it.each(gatedFeatures)(
+    'denies direct %s changes when disabled after planning without saving the mixed batch',
+    async (feature) => {
+      const authority = featureAuthority()
+      const { invoke, edit, state } = fixture({
+        checkpoint: async (point) => {
+          if (point === 'after_accept') authority.disabled.add(feature)
+        }
+      })
+      const before = structuredClone(state())
+      const commands: EditInput['commands'] = [
+        { type: 'typography_set', blockId: 'text', content: 'Mixed edit' },
+        gatedCommand(feature)
+      ]
+      const response = await invoke(edit(commands))
+      expect(response.status).toBe(403)
+      expect(await response.json()).toEqual({
+        error: 'ACCESS_DENIED_OR_NOT_FOUND'
+      })
+      expect(
+        authority.requests.map(({ phase, features }) => ({ phase, features }))
+      ).toEqual([
+        { phase: 'planning', features: [feature] },
+        { phase: 'commit', features: [feature] }
+      ])
+      expect(state()).toEqual(before)
+      expect((await invoke(edit())).status).toBe(200)
+      expect(state().operations).toHaveLength(1)
+      expect(state().history).toHaveLength(1)
+      expect(state().blocks.find((row) => row.id === 'text')?.content).toBe(
+        'Changed'
+      )
+    }
+  )
+
+  describe.each(gatedFeatures)('%s structural descendants', (feature) => {
+    it.each(['existing', 'same-batch'] as const)(
+      'denies copying %s gated descendants at commit and succeeds with the flag available',
+      async (source) => {
+        const authority = featureAuthority()
+        let disableAtCommit = true
+        const { invoke, edit, state } = fixture({
+          checkpoint: async (point) => {
+            if (point === 'after_accept' && disableAtCommit)
+              authority.disabled.add(feature)
+          }
+        })
+        const card = state().blocks.find((row) => row.id === 'card')!
+        if (feature === 'aiChatEditor') card.showAssistant = true
+        else card.eventLabel = 'custom1'
+        const commands: EditInput['commands'] = [
+          ...(source === 'same-batch'
+            ? [
+                {
+                  type: 'step_duplicate' as const,
+                  source: { id: 'step' },
+                  key: 'new_step',
+                  placement: { position: 'end' as const }
+                }
+              ]
+            : []),
+          {
+            type: 'step_duplicate',
+            source:
+              source === 'existing' ? { id: 'step' } : { local: 'new_step' },
+            key: 'copy',
+            placement: { position: 'end' }
+          }
+        ]
+        const before = structuredClone(state())
+        expect((await invoke(edit(commands))).status).toBe(403)
+        expect(
+          authority.requests.map(({ phase, features }) => ({ phase, features }))
+        ).toEqual([
+          { phase: 'planning', features: [feature] },
+          { phase: 'commit', features: [feature] }
+        ])
+        expect(state()).toEqual(before)
+        disableAtCommit = false
+        authority.disabled.clear()
+        const response = await invoke(edit(commands))
+        expect(response.status).toBe(200)
+        const { data } = await response.json()
+        expect(data.kind).toBe('historical_receipt')
+        const sourceCardId =
+          source === 'existing'
+            ? 'card'
+            : data.duplicateMaps.new_step.find(
+                (mapping: { sourceId: string; blockId: string }) =>
+                  mapping.sourceId === 'card'
+              ).blockId
+        expect(
+          state().blocks.find(
+            (row) => row.id === data.duplicateIdMap[sourceCardId]
+          )
+        ).toMatchObject(
+          feature === 'aiChatEditor'
+            ? { showAssistant: true }
+            : { eventLabel: 'custom1' }
+        )
+        expect(state().operations).toHaveLength(1)
+        expect(state().history).toHaveLength(1)
+        authority.disabled.add(feature)
+        expect((await invoke(edit())).status).toBe(200)
+      }
+    )
+
+    it.each(['undo', 'redo'] as const)(
+      'classifies retained structural %s and denies restoration after the flag is disabled',
+      async (direction) => {
+        const authority = featureAuthority()
+        let disableAtCommit = false
+        const { invoke, edit, state } = fixture({
+          checkpoint: async (point) => {
+            if (point === 'after_accept' && disableAtCommit)
+              authority.disabled.add(feature)
+          }
+        })
+        const card = state().blocks.find((row) => row.id === 'card')!
+        if (feature === 'aiChatEditor') card.showAssistant = true
+        else card.eventLabel = 'custom1'
+        const response = await invoke(
+          edit([
+            direction === 'undo'
+              ? { type: 'step_remove', step: { id: 'step' } }
+              : {
+                  type: 'step_duplicate',
+                  source: { id: 'step' },
+                  key: 'copy',
+                  placement: { position: 'end' }
+                }
+          ])
+        )
+        expect(response.status).toBe(200)
+        const { data: receipt } = await response.json()
+        const restore = (
+          tool: 'journey_undo' | 'journey_redo'
+        ): ReadRequest => ({
+          tool,
+          input: {
+            journeyId: 'journey',
+            entryId: receipt.historyId,
+            expectedRevision: state().revision.toString(),
+            idempotencyKey: randomUUID()
+          }
+        })
+        if (direction === 'redo')
+          expect((await invoke(restore('journey_undo'))).status).toBe(200)
+        const before = structuredClone(state())
+        authority.disabled.add(feature)
+        const history = await invoke({
+          tool: 'journey_history',
+          input: { journeyId: 'journey' }
+        })
+        expect(history.status).toBe(200)
+        const { data: description } = await history.json()
+        expect(description.entries).toEqual([
+          expect.objectContaining({
+            entryId: receipt.historyId,
+            label: 'Structure edit',
+            state: direction,
+            eligible: true,
+            requiredFeatures: [feature]
+          })
+        ])
+        expect(state()).toEqual(before)
+        const tool = direction === 'undo' ? 'journey_undo' : 'journey_redo'
+        expect((await invoke(restore(tool))).status).toBe(403)
+        expect(state()).toEqual(before)
+        authority.disabled.clear()
+        authority.requests.length = 0
+        disableAtCommit = true
+        expect((await invoke(restore(tool))).status).toBe(403)
+        expect(
+          authority.requests.map(({ phase, features }) => ({ phase, features }))
+        ).toEqual([
+          { phase: 'planning', features: [feature] },
+          { phase: 'commit', features: [feature] }
+        ])
+        expect(state()).toEqual(before)
+        disableAtCommit = false
+        authority.disabled.clear()
+        const restored = await invoke(restore(tool))
+        expect(restored.status).toBe(200)
+        expect((await restored.json()).data).toMatchObject({
+          kind: 'historical_receipt',
+          historyId: receipt.historyId,
+          historyAction: direction
+        })
+        expect(state().revision).toBeGreaterThan(before.revision)
+        expect(state().history).toHaveLength(1)
+        expect(state().history[0].undone).toBe(direction === 'undo')
+        const restoredCardId =
+          direction === 'undo' ? 'card' : receipt.duplicateIdMap.card
+        expect(
+          state().blocks.find((row) => row.id === restoredCardId)
+        ).toMatchObject({
+          deletedAt: null,
+          ...(feature === 'aiChatEditor'
+            ? { showAssistant: true }
+            : { eventLabel: 'custom1' })
+        })
+        authority.disabled.add(feature)
+        expect((await invoke(edit())).status).toBe(200)
+      }
     )
   })
 
