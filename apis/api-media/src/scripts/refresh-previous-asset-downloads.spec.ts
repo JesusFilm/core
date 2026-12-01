@@ -102,6 +102,7 @@ describe('refreshPreviousAssetDownloads', () => {
     expect(summary).toEqual({ found: 1, refreshed: 0, skipped: 1 })
     expect(mockedCreateDownloadsFromMuxAsset).not.toHaveBeenCalled()
   })
+
   it('counts a variant as skipped when its Mux lookup fails and keeps going', async () => {
     mockedGetVideo.mockRejectedValue(new Error('mux unavailable'))
 
