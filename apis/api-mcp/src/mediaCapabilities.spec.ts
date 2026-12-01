@@ -1,0 +1,217 @@
+import { InMemoryTransport } from '@modelcontextprotocol/server'
+import { z } from 'zod'
+
+import {
+  type MediaAvailability,
+  configuredMedia,
+  unavailableMedia
+} from '@core/yoga/mcp/mediaAvailability'
+import { mediaCommandNames } from '@core/yoga/mcp/mediaContract'
+import { mediaStartInput } from '@core/yoga/mcp/mediaJobContract'
+
+import { projectMediaTools, readMediaAvailability } from './mediaCapabilities'
+import { createProtocolServer } from './protocol'
+
+const command = (type: string) => ({ properties: { type: { const: type } } })
+const tools = [
+  {
+    name: 'journey_edit',
+    inputSchema: {
+      anyOf: [
+        command('typography_set'),
+        command('image_set'),
+        command('card_starter_apply')
+      ]
+    }
+  },
+  { name: 'journey_media_search', inputSchema: {} },
+  { name: 'journey_media_start', inputSchema: {} },
+  { name: 'journey_media_status', inputSchema: {} },
+  { name: 'journey_read', inputSchema: {} }
+]
+
+describe('media discovery', () => {
+  it.each([
+    ['disabled', unavailableMedia('disabled')],
+    ['unreachable', unavailableMedia('unavailable')],
+    ['source-only', configuredMedia({ MCP_MEDIA_ENABLED: 'true' })],
+    [
+      'image-upload-only',
+      configuredMedia({
+        MCP_MEDIA_ENABLED: 'true',
+        MCP_IMAGE_UPLOADS_ENABLED: 'true'
+      })
+    ],
+    [
+      'all media',
+      configuredMedia({
+        MCP_MEDIA_ENABLED: 'true',
+        MCP_IMAGE_UPLOADS_ENABLED: 'true',
+        MCP_VIDEO_UPLOADS_ENABLED: 'true',
+        MCP_IMAGE_GENERATION_ENABLED: 'true',
+        UNSPLASH_ACCESS_KEY: 'controlled-key'
+      })
+    ]
+  ] satisfies Array<[string, MediaAvailability]>)(
+    'keeps SDK tool descriptions consistent with names and schemas for %s',
+    async (_label, media) => {
+      const server = createProtocolServer({
+        read: vi.fn(async () => ({
+          contractVersion: '1' as const,
+          journeys: [],
+          mediaAvailability: media
+        })),
+        authorizeOutput: vi.fn(),
+        settleOutput: vi.fn()
+      })
+      const [client, owner] = InMemoryTransport.createLinkedPair()
+      let requestId = 0
+      const pending = new Map<number, (message: unknown) => void>()
+      client.onmessage = (message) => {
+        if ('id' in message && typeof message.id === 'number') {
+          pending.get(message.id)?.(message)
+          pending.delete(message.id)
+        }
+      }
+      const request = async (
+        method: string,
+        params: Record<string, unknown>
+      ) => {
+        const id = ++requestId
+        const response = new Promise<unknown>((resolve) =>
+          pending.set(id, resolve)
+        )
+        await client.send({ jsonrpc: '2.0', id, method, params })
+        return response
+      }
+      await server.connect(owner)
+      await client.start()
+      try {
+        await request('initialize', {
+          protocolVersion: '2025-11-25',
+          capabilities: {},
+          clientInfo: { name: 'controlled-discovery', version: '1' }
+        })
+        await client.send({
+          jsonrpc: '2.0',
+          method: 'notifications/initialized'
+        })
+        const response = z
+          .object({
+            result: z.object({
+              tools: z.array(
+                z.object({
+                  name: z.string(),
+                  description: z.string(),
+                  inputSchema: z.record(z.string(), z.unknown())
+                })
+              )
+            })
+          })
+          .parse(await request('tools/list', {})).result.tools
+        const names = response.map((tool) => tool.name)
+        const jobs =
+          media.imageUploads || media.videoUploads || media.imageGeneration
+        expect(names.includes('journey_media_search')).toBe(media.sources)
+        expect(names.includes('journey_media_start')).toBe(jobs)
+        for (const tool of response) {
+          for (const reference of tool.description.match(
+            /journeys?_[a-z_]+/g
+          ) ?? [])
+            expect(names, tool.name + ' references ' + reference).toContain(
+              reference
+            )
+        }
+        const edit = response.find((tool) => tool.name === 'journey_edit')!
+        for (const command of [...mediaCommandNames, 'card_starter_apply']) {
+          expect(edit.description.includes(command)).toBe(media.sources)
+          expect(
+            JSON.stringify(edit.inputSchema).includes(
+              '"const":"' + command + '"'
+            )
+          ).toBe(media.sources)
+        }
+        const descriptions = response.map((tool) => tool.description).join(' ')
+        expect(descriptions.includes('Unsplash')).toBe(media.unsplash)
+        expect(
+          descriptions.includes('Upload images with journey_media_start')
+        ).toBe(media.imageUploads)
+        expect(
+          descriptions.includes('Upload videos with journey_media_start')
+        ).toBe(media.videoUploads)
+        expect(
+          descriptions.includes(
+            'Generate only when explicitly requested with journey_media_start'
+          )
+        ).toBe(media.imageGeneration)
+        if (jobs) {
+          const start = response.find(
+            (tool) => tool.name === 'journey_media_start'
+          )!
+          expect(start.description.includes('image upload')).toBe(
+            media.imageUploads
+          )
+          expect(start.description.includes('video upload')).toBe(
+            media.videoUploads
+          )
+          expect(start.description.includes('image_generation')).toBe(
+            media.imageGeneration
+          )
+          const schema = JSON.stringify(start.inputSchema)
+          expect(schema.includes('image_upload')).toBe(media.imageUploads)
+          expect(schema.includes('video_upload')).toBe(media.videoUploads)
+          expect(schema.includes('image_generation')).toBe(
+            media.imageGeneration
+          )
+        }
+      } finally {
+        await client.close()
+        await server.close()
+      }
+    }
+  )
+
+  it('filters unavailable alternatives in the actual job input schema', () => {
+    const media = configuredMedia({
+      MCP_MEDIA_ENABLED: 'true',
+      MCP_IMAGE_UPLOADS_ENABLED: 'true'
+    })
+    const projected = projectMediaTools(
+      [
+        {
+          name: 'journey_media_start',
+          inputSchema: z.toJSONSchema(mediaStartInput)
+        }
+      ],
+      media
+    )
+    const wireSchema = JSON.stringify(projected[0].inputSchema)
+    expect(wireSchema).toContain('image_upload')
+    expect(wireSchema).not.toContain('video_upload')
+    expect(wireSchema).not.toContain('image_generation')
+  })
+
+  it('keeps content tools and commands when the participant is disabled or unreachable', () => {
+    for (const state of ['disabled', 'unavailable'] as const) {
+      const projected = projectMediaTools(tools, unavailableMedia(state))
+      expect(projected.map((tool) => tool.name)).toEqual([
+        'journey_edit',
+        'journey_read'
+      ])
+      expect(projected[0].inputSchema).toEqual({
+        anyOf: [command('typography_set')]
+      })
+    }
+  })
+
+  it('advertises source selection independently of allocation and treats old owners conservatively', () => {
+    expect(
+      projectMediaTools(
+        tools,
+        configuredMedia({ MCP_MEDIA_ENABLED: 'true' })
+      ).map((tool) => tool.name)
+    ).toEqual(['journey_edit', 'journey_media_search', 'journey_read'])
+    expect(readMediaAvailability(undefined).state).toBe('unavailable')
+    expect(tools[0].inputSchema.anyOf).toHaveLength(3)
+  })
+})

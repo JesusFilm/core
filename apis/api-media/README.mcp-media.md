@@ -25,6 +25,8 @@ flag. Provider, Firebase or flag failures never create broader authority.
 
 ## Local services
 
+Use [the repository local Media launcher and preflight](../api-mcp/LOCAL_MEDIA.md) to assemble existing participants with separate local profiles. Transport readiness, signed participant configuration, dependency reachability and live-provider verification are separate observations.
+
 Keep the existing api-auth, api-mcp, gateway and Journeys granted-edit configuration.
 Enable `MCP_MEDIA_ENABLED=true` in Journeys and media only after applying the media
 migration and configuring both participants. Configure these additional values

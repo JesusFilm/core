@@ -4,6 +4,10 @@ import { isDynamicPolicy } from '@core/yoga/mcp/accessPolicy'
 import type { AuthoringFeature } from '@core/yoga/mcp/authoringContract'
 import { historyResult, operationResult } from '@core/yoga/mcp/editContract'
 import {
+  type MediaAvailability,
+  mediaAvailability
+} from '@core/yoga/mcp/mediaAvailabilityContract'
+import {
   type ReadRequest,
   type ReadResult,
   assertStructuredResultSize,
@@ -29,6 +33,7 @@ export function createReadSession(
     credential: string
     request: ReadRequest
     dataHash: string
+    mediaAvailability?: MediaAvailability
     capabilityProjection?: {
       contractVersion: '1'
       availableFeatures: AuthoringFeature[]
@@ -144,6 +149,12 @@ export function createReadSession(
         dataHash: fingerprint(response.data)
       }
       releases.push(release)
+      if (request.tool === 'journey_read' || request.tool === 'journeys_list') {
+        const availability = mediaAvailability.safeParse(
+          response.data.mediaAvailability
+        )
+        if (availability.success) release.mediaAvailability = availability.data
+      }
       if (
         request.tool === 'journey_read' ||
         request.tool === 'journey_history' ||

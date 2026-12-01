@@ -17,6 +17,7 @@ export default defineConfig({
       ...base.test?.coverage,
       include: [
         'apis/api-mcp/src/**/*.ts',
+        'tools/scripts/mcp-local.ts',
         'tools/scripts/mcp-{acceptance,operations,release}.mjs'
       ],
       exclude: ['**/*.spec.ts', '**/*.spec.mjs', 'apis/api-mcp/src/index.ts'],
