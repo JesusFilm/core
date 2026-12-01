@@ -121,7 +121,7 @@ export function JourneyAiEditing({
               pending ||
               request.current != null
             }
-            onChange={() => void handleChange()}
+            onChange={handleChange}
           />
         }
       />
@@ -144,9 +144,7 @@ export function JourneyAiEditing({
           {message ?? t('The setting is unavailable. Refresh to try again.')}
           <Button
             onClick={() =>
-              void (request.current
-                ? handleSave()
-                : refetch().catch(() => undefined))
+              request.current ? handleSave() : refetch().catch(() => undefined)
             }
             disabled={saving}
           >
