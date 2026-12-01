@@ -5,8 +5,8 @@ import { z } from 'zod'
 import {
   ConsentFailure,
   agentGrantScope,
-  consentFailure,
   calculateExpiry,
+  consentFailure,
   createAgentGrant,
   requestedAccessMode
 } from './consent'
