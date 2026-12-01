@@ -1,6 +1,9 @@
 import { prisma } from '@core/prisma/languages/client'
 
+import { logger as baseLogger } from '../logger'
 import { planPrimaryNameFixes } from '../lib/primaryLanguageName'
+
+const log = baseLogger.child({ module: 'fix-language-primary-names' })
 
 /**
  * Leaves exactly one primary `LanguageName` per language: the English one.
@@ -18,33 +21,36 @@ async function main(): Promise<void> {
   })
   const plan = planPrimaryNameFixes(names)
 
-  console.log(
+  log.info(
     `${apply ? 'APPLY' : 'DRY RUN'}: demote ${plan.demoteIds.length} name(s), ` +
       `promote ${plan.promoteIds.length} English name(s), ` +
       `${plan.unresolvedParentIds.length} language(s) with 2+ primaries and no English name left untouched`
   )
   if (plan.unresolvedParentIds.length > 0)
-    console.log(
+    log.info(
       `Unresolved language ids: ${plan.unresolvedParentIds.join(', ')}`
     )
   if (!apply) return
 
+  // Condition each write on the state the plan was built from, so a row
+  // changed by a concurrent WESS import or admin mutation between the read
+  // above and this transaction is left alone instead of clobbered.
   await prisma.$transaction([
     prisma.languageName.updateMany({
-      where: { id: { in: plan.demoteIds } },
+      where: { id: { in: plan.demoteIds }, primary: true },
       data: { primary: false }
     }),
     prisma.languageName.updateMany({
-      where: { id: { in: plan.promoteIds } },
+      where: { id: { in: plan.promoteIds }, primary: false },
       data: { primary: true }
     })
   ])
-  console.log('Done.')
+  log.info('Done.')
 }
 
 main()
   .then(() => process.exit(0))
   .catch((error) => {
-    console.error(error)
+    log.error({ err: error }, 'fix-language-primary-names failed')
     process.exit(1)
   })
