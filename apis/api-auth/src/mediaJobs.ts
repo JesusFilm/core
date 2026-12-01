@@ -66,7 +66,7 @@ export function createMediaJobAuthority(
         .object({ connectionIds: z.array(id).max(100) })
         .strict()
         .parse(body)
-      const connections = await db.agentConnection.findMany({
+      const connections = await db.userAIAgent.findMany({
         where: { id: { in: input.connectionIds } }
       })
       const retired = await db.retiredAccount.findMany({
@@ -103,7 +103,7 @@ export function createMediaJobAuthority(
         })
         .strict()
         .parse(body)
-      const verified = await db.agentConnection.findUniqueOrThrow({
+      const verified = await db.userAIAgent.findUniqueOrThrow({
         where: { id: input.connectionId }
       })
       if (
@@ -133,8 +133,8 @@ export function createMediaJobAuthority(
           )
           return db.$transaction(async (tx) => {
             await lockGates(tx, gates)
-            await tx.$queryRaw`SELECT id FROM "AgentConnection" WHERE id = ${input.connectionId} FOR SHARE`
-            const connection = await tx.agentConnection.findUniqueOrThrow({
+            await tx.$queryRaw`SELECT id FROM "UserAIAgent" WHERE id = ${input.connectionId} FOR SHARE`
+            const connection = await tx.userAIAgent.findUniqueOrThrow({
               where: { id: input.connectionId }
             })
             const now = await databaseTime(tx)
@@ -194,7 +194,7 @@ export function createMediaJobAuthority(
     if (!path.endsWith('/accept') && !path.endsWith('/deny'))
       throw new Error('Access denied')
     const action = mediaAuditAction.parse(permit.stage)
-    const connection = await db.agentConnection.findUniqueOrThrow({
+    const connection = await db.userAIAgent.findUniqueOrThrow({
       where: { id: permit.connectionId }
     })
     if (path.endsWith('/deny')) {
@@ -223,9 +223,9 @@ export function createMediaJobAuthority(
           const gates = gatesSchema.parse(permit.gates)
           assertOperationGates(gates, permit.stage === 'media_dispatch')
           await lockGates(tx, gates)
-          await tx.$queryRaw`SELECT id FROM "AgentConnection" WHERE id = ${connection.id} FOR SHARE`
+          await tx.$queryRaw`SELECT id FROM "UserAIAgent" WHERE id = ${connection.id} FOR SHARE`
           await tx.$queryRaw`SELECT id FROM "ReadPermit" WHERE id = ${permit.id} FOR UPDATE`
-          const current = await tx.agentConnection.findUniqueOrThrow({
+          const current = await tx.userAIAgent.findUniqueOrThrow({
             where: { id: connection.id }
           })
           const now = await databaseTime(tx)

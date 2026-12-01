@@ -117,7 +117,7 @@ describe('approved scope at restricted exchange', () => {
         )
       ).rejects.toThrow('Access denied')
       expect(find).toHaveBeenCalledWith('synthetic-read-token')
-      expect(db.agentConnection.findUniqueOrThrow).not.toHaveBeenCalled()
+      expect(db.userAIAgent.findUniqueOrThrow).not.toHaveBeenCalled()
       expect(db.readExecutor.upsert).not.toHaveBeenCalled()
       expect(db.$transaction).not.toHaveBeenCalled()
     }
@@ -172,9 +172,9 @@ describe('versioned dynamic exchange', () => {
       revokedAt: null,
       historyGeneration: 0
     } as unknown as Awaited<
-      ReturnType<Database['agentConnection']['findUniqueOrThrow']>
+      ReturnType<Database['userAIAgent']['findUniqueOrThrow']>
     >
-    db.agentConnection.findUniqueOrThrow.mockResolvedValue(connection)
+    db.userAIAgent.findUniqueOrThrow.mockResolvedValue(connection)
     db.readExecutor.findUniqueOrThrow.mockResolvedValue({
       executor: 'mcp',
       fencedAt: null
@@ -270,7 +270,7 @@ describe('versioned dynamic exchange', () => {
       await expect(
         exchange({ tool: 'journeys_list', input: {} })
       ).rejects.toThrow('Access denied')
-      expect(db.agentConnection.update).not.toHaveBeenCalled()
+      expect(db.userAIAgent.update).not.toHaveBeenCalled()
     }
   )
 })

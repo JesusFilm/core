@@ -37,6 +37,7 @@ import {
   databaseTime,
   digest,
   lockGates,
+  lockApprovalProfile,
   requestGateSnapshots,
   transactionScope
 } from './store'
@@ -407,7 +408,7 @@ export function createAuthorization(
           ...dynamicPolicy,
           journeys,
           reconnectableConnections: (
-            await db.agentConnection.findMany({
+            await db.userAIAgent.findMany({
               where: {
                 userId: evidence.userId,
                 clientId: verifiedClient,
@@ -455,7 +456,7 @@ export function createAuthorization(
         )
           throw new HttpFailure(403)
         const reconnect = selection.connectionId
-          ? await db.agentConnection.findFirst({
+          ? await db.userAIAgent.findFirst({
               where: {
                 id: selection.connectionId,
                 userId: evidence.userId,
@@ -491,10 +492,10 @@ export function createAuthorization(
         const review = await db.$transaction(async (transaction) => {
           await lockGates(transaction, gates)
           if (reconnect) {
-            await transaction.$queryRaw`SELECT id FROM "AgentConnection" WHERE id = ${reconnect.id} FOR SHARE`
-            const current = await transaction.agentConnection.findUniqueOrThrow(
-              { where: { id: reconnect.id } }
-            )
+            await transaction.$queryRaw`SELECT id FROM "UserAIAgent" WHERE id = ${reconnect.id} FOR SHARE`
+            const current = await transaction.userAIAgent.findUniqueOrThrow({
+              where: { id: reconnect.id }
+            })
             if (current.version !== reconnect.version || current.revokedAt)
               throw new HttpFailure(409)
           }
@@ -588,7 +589,7 @@ export function createAuthorization(
         async (transaction) => {
           await lockGates(transaction, gates)
           if (existing.connectionId) {
-            await transaction.$queryRaw`SELECT id FROM "AgentConnection" WHERE id = ${existing.connectionId} FOR UPDATE`
+            await transaction.$queryRaw`SELECT id FROM "UserAIAgent" WHERE id = ${existing.connectionId} FOR UPDATE`
           }
           await transaction.$queryRaw`SELECT "interactionId" FROM "ConsentReview" WHERE "interactionId" = ${details.uid} FOR UPDATE`
           const now = await databaseTime(transaction)
@@ -611,10 +612,9 @@ export function createAuthorization(
           })
           if (consumed.count !== 1) throw new HttpFailure(409)
           if (existing.connectionId) {
-            const connection =
-              await transaction.agentConnection.findUniqueOrThrow({
-                where: { id: existing.connectionId }
-              })
+            const connection = await transaction.userAIAgent.findUniqueOrThrow({
+              where: { id: existing.connectionId }
+            })
             if (
               !isDynamicPolicy(connection) ||
               connection.userId !== evidence.userId ||
@@ -647,7 +647,7 @@ export function createAuthorization(
                 ]
               }
             })
-            await transaction.agentConnection.update({
+            await transaction.userAIAgent.update({
               where: { id: connection.id },
               data: { grantId: id, credentialsPending: false }
             })
@@ -658,6 +658,10 @@ export function createAuthorization(
             })
             return id
           }
+          const profileId = await lockApprovalProfile(
+            transaction,
+            evidence.userId
+          )
           return transactionScope.run(transaction, async () => {
             const id = await createAgentGrant(
               provider,
@@ -667,9 +671,10 @@ export function createAuthorization(
               approvedMode,
               requestedScope
             )
-            await transaction.agentConnection.create({
+            await transaction.userAIAgent.create({
               data: {
                 grantId: id,
+                profileId,
                 userId: evidence.userId,
                 clientId: verifiedClient!,
                 environment: config.AUTH_ENVIRONMENT,

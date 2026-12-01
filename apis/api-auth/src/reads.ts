@@ -71,7 +71,7 @@ export function createReadAuthority(
   async function connectionFor(credential: string) {
     if (!trust) throw new Error('Reads unavailable')
     const claims = verifyReadCredential(credential, trust)
-    const connection = await db.agentConnection.findUniqueOrThrow({
+    const connection = await db.userAIAgent.findUniqueOrThrow({
       where: { id: claims.connectionId }
     })
     if (
@@ -133,8 +133,8 @@ export function createReadAuthority(
         if (!gates.some((gate) => gate.id === 'media:sources'))
           throw new Error('Access denied')
         await lockGates(tx, gates)
-        await tx.$queryRaw`SELECT id FROM "AgentConnection" WHERE id = ${connection.id} FOR SHARE`
-        const current = await tx.agentConnection.findUniqueOrThrow({
+        await tx.$queryRaw`SELECT id FROM "UserAIAgent" WHERE id = ${connection.id} FOR SHARE`
+        const current = await tx.userAIAgent.findUniqueOrThrow({
           where: { id: connection.id }
         })
         const now = await databaseTime(tx)
@@ -167,8 +167,8 @@ export function createReadAuthority(
         .strict()
         .parse(body)
       return db.$transaction(async (tx) => {
-        await tx.$queryRaw`SELECT id FROM "AgentConnection" WHERE id = ${input.connectionId} FOR SHARE`
-        const connection = await tx.agentConnection.findUniqueOrThrow({
+        await tx.$queryRaw`SELECT id FROM "UserAIAgent" WHERE id = ${input.connectionId} FOR SHARE`
+        const connection = await tx.userAIAgent.findUniqueOrThrow({
           where: { id: input.connectionId }
         })
         if (!connection.revokedAt) throw new Error('Access denied')
@@ -204,8 +204,8 @@ export function createReadAuthority(
       // deadline with a post-renewal observation time.
       return db.$transaction(async (tx) => {
         for (const id of [...new Set(input.connectionIds)].sort())
-          await tx.$queryRaw`SELECT id FROM "AgentConnection" WHERE id = ${id} FOR SHARE`
-        const connections = await tx.agentConnection.findMany({
+          await tx.$queryRaw`SELECT id FROM "UserAIAgent" WHERE id = ${id} FOR SHARE`
+        const connections = await tx.userAIAgent.findMany({
           where: {
             id: { in: input.connectionIds },
             environment: config.AUTH_ENVIRONMENT
@@ -270,7 +270,7 @@ export function createReadAuthority(
       )
         throw new Error('Access denied')
       const tokenExpiry = token.exp * 1000
-      const connection = await db.agentConnection.findUniqueOrThrow({
+      const connection = await db.userAIAgent.findUniqueOrThrow({
         where: { grantId: token.grantId }
       })
       if (
@@ -295,8 +295,8 @@ export function createReadAuthority(
       })
       return db.$transaction(async (tx) => {
         await lockGates(tx, gates)
-        await tx.$queryRaw`SELECT id FROM "AgentConnection" WHERE id = ${connection.id} FOR SHARE`
-        const current = await tx.agentConnection.findUniqueOrThrow({
+        await tx.$queryRaw`SELECT id FROM "UserAIAgent" WHERE id = ${connection.id} FOR SHARE`
+        const current = await tx.userAIAgent.findUniqueOrThrow({
           where: { id: connection.id }
         })
         await tx.$queryRaw`SELECT id FROM "ReadExecutor" WHERE id = ${input.executorId} FOR UPDATE`
@@ -426,8 +426,8 @@ export function createReadAuthority(
       })
       const permit = await db.$transaction(async (tx) => {
         await lockGates(tx, gates)
-        await tx.$queryRaw`SELECT id FROM "AgentConnection" WHERE id = ${connection.id} FOR SHARE`
-        const current = await tx.agentConnection.findUniqueOrThrow({
+        await tx.$queryRaw`SELECT id FROM "UserAIAgent" WHERE id = ${connection.id} FOR SHARE`
+        const current = await tx.userAIAgent.findUniqueOrThrow({
           where: { id: connection.id }
         })
         const now = await databaseTime(tx)
@@ -503,7 +503,7 @@ export function createReadAuthority(
       assertOperationGates(gates)
       await db.$transaction(async (tx) => {
         await lockGates(tx, gates)
-        await tx.$queryRaw`SELECT id FROM "AgentConnection" WHERE id = ${connection.id} FOR SHARE`
+        await tx.$queryRaw`SELECT id FROM "UserAIAgent" WHERE id = ${connection.id} FOR SHARE`
         for (const id of [
           ...new Set([claims.executorId, permit.executorId])
         ].sort())
@@ -522,7 +522,7 @@ export function createReadAuthority(
         )
           throw new Error('Executor fenced')
         await tx.$queryRaw`SELECT id FROM "ReadPermit" WHERE id = ${permit.id} FOR UPDATE`
-        const current = await tx.agentConnection.findUniqueOrThrow({
+        const current = await tx.userAIAgent.findUniqueOrThrow({
           where: { id: connection.id }
         })
         const now = await databaseTime(tx)

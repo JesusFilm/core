@@ -1,6 +1,6 @@
 import { z } from 'zod'
 
-import { Prisma } from '@core/prisma/auth/client'
+import { Prisma } from '@core/prisma/users/authorizationClient'
 import { fingerprint, sameSecret } from '@core/yoga/mcp/readContract'
 
 import type { AuthConfig } from './config'
@@ -360,6 +360,22 @@ export function createPermissionAuthority(config: AuthConfig, db: Database) {
 }
 
 async function retireAccount(db: Database, userId: string) {
+  // A verified-email relink can retain a profile with earlier UID approvals.
+  // Drain those accounts too before releasing the profile for deletion.
+  const linked = await db.userAIAgent.findMany({
+    where: { profile: { userId } },
+    select: { userId: true },
+    distinct: ['userId']
+  })
+  let pending = false
+  for (const uid of new Set([userId, ...linked.map((row) => row.userId)])) {
+    const result = await retireFirebaseAccount(db, uid)
+    if (result.status === 'pending') pending = true
+  }
+  return { status: pending ? 'pending' : 'complete' }
+}
+
+async function retireFirebaseAccount(db: Database, userId: string) {
   await db.$transaction(async (tx) => {
     const accountId = `account:${userId}`
     await lockGateRows(tx, [accountId])
@@ -386,7 +402,7 @@ async function retireAccount(db: Database, userId: string) {
   // Close account authority durably before retiring bounded connection batches.
   // An interrupted request resumes from the remaining unretired connections.
   while (true) {
-    const connections = await db.agentConnection.findMany({
+    const connections = await db.userAIAgent.findMany({
       where: { userId, revokedAt: null },
       orderBy: { id: 'asc' },
       take: 100
@@ -399,8 +415,8 @@ async function retireAccount(db: Database, userId: string) {
         connections.map((connection) => `connection:${connection.id}`).sort()
       )
       for (const connection of connections) {
-        await tx.$queryRaw`SELECT id FROM "AgentConnection" WHERE id = ${connection.id} FOR UPDATE`
-        const current = await tx.agentConnection.findUniqueOrThrow({
+        await tx.$queryRaw`SELECT id FROM "UserAIAgent" WHERE id = ${connection.id} FOR UPDATE`
+        const current = await tx.userAIAgent.findUniqueOrThrow({
           where: { id: connection.id }
         })
         if (current.revokedAt) continue
@@ -417,7 +433,7 @@ async function retireAccount(db: Database, userId: string) {
     })
   }
   const connectionIds = (
-    await db.agentConnection.findMany({
+    await db.userAIAgent.findMany({
       where: { userId },
       select: { id: true }
     })
@@ -430,5 +446,13 @@ async function retireAccount(db: Database, userId: string) {
       status: 'pending'
     }
   })
+  if (!pending) {
+    // RESTRICT prevents profile cleanup from bypassing settlement. Preserve
+    // immutable Firebase evidence and history after releasing the profile FK.
+    await db.userAIAgent.updateMany({
+      where: { userId, revokedAt: { not: null } },
+      data: { profileId: null }
+    })
+  }
   return { status: pending ? 'pending' : 'complete' }
 }

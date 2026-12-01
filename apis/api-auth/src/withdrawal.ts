@@ -1,11 +1,11 @@
-import type { Prisma } from '@core/prisma/auth/client'
+import type { Prisma } from '@core/prisma/users/authorizationClient'
 
 import { type Database, type Transaction, audit, databaseTime } from './store'
 
 /** Caller holds the captured gates and the connection row, in that order. */
 export async function beginConnectionChange(
   tx: Transaction,
-  connection: Prisma.AgentConnectionGetPayload<Record<string, never>>,
+  connection: Prisma.UserAIAgentGetPayload<Record<string, never>>,
   selection: { mode: string; journeyIds: string[] } | undefined
 ) {
   const now = await databaseTime(tx)
@@ -25,7 +25,7 @@ export async function beginConnectionChange(
       requestedAt: now
     }
   })
-  await tx.agentConnection.update({
+  await tx.userAIAgent.update({
     where: { id: connection.id },
     data: {
       version: { increment: 1 },
@@ -80,7 +80,7 @@ export async function reconcileConnectionChanges(
         await db.$transaction(async (tx) => {
           const gateId = `connection:${change.connectionId}`
           await tx.$queryRaw`SELECT id FROM "AuthorizationGate" WHERE id = ${gateId} FOR UPDATE`
-          await tx.$queryRaw`SELECT id FROM "AgentConnection" WHERE id = ${change.connectionId} FOR UPDATE`
+          await tx.$queryRaw`SELECT id FROM "UserAIAgent" WHERE id = ${change.connectionId} FOR UPDATE`
           const current = await tx.connectionChange.findUniqueOrThrow({
             where: { id: change.id }
           })
@@ -88,7 +88,7 @@ export async function reconcileConnectionChanges(
           const gate = await tx.authorizationGate.findUniqueOrThrow({
             where: { id: gateId }
           })
-          const connection = await tx.agentConnection.findUniqueOrThrow({
+          const connection = await tx.userAIAgent.findUniqueOrThrow({
             where: { id: change.connectionId }
           })
           if (
@@ -106,7 +106,7 @@ export async function reconcileConnectionChanges(
           const now = await databaseTime(tx)
           if (current.kind === 'access') {
             if (connection.revokedAt) throw new Error('Connection retired')
-            await tx.agentConnection.update({
+            await tx.userAIAgent.update({
               where: { id: current.connectionId },
               data: { mode: current.mode, journeyIds: current.journeyIds }
             })
