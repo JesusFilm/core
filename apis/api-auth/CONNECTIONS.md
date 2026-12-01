@@ -1,5 +1,13 @@
 # Personal connections and renewal
 
+The protocol below describes fixed grants. Under #10764, fresh connections use
+the versioned dynamic policy documented in [README.md](README.md). Dynamic
+connections may be listed and disconnected, and an active matching connection
+may receive fresh reconnect credentials without extending its deadline.
+Dynamic renewal and access-change routes deny until #10765 implements them.
+Existing fixed records are retained; their credentials cannot bypass the shared
+eligibility setting or become dynamic through renewal.
+
 Implements [#10574](https://github.com/JesusFilm/core/issues/10574), under PRD [#10157](https://github.com/JesusFilm/core/issues/10157). Admin's personal menu opens `/agents`. The owner sees the OAuth client ID, logical connection ID, selected journeys, mode, status and exact stored UTC expiry. Journey titles require current Admin access. An inaccessible journey displays only its grant identifier. Disconnected connections and pending authorization changes cannot be renewed.
 
 ## Browser and approval boundaries

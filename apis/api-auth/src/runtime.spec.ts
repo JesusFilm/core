@@ -66,6 +66,7 @@ function databaseFixture() {
     consentReview: {
       ...cleanup(),
       findUnique: vi.fn().mockResolvedValue(null),
+      findUniqueOrThrow: vi.fn(),
       upsert: vi.fn(),
       updateMany: vi.fn()
     },
@@ -168,7 +169,7 @@ describe('consent HTTP handler units', () => {
   }
 
   it('returns safe retry after a details dependency failure and fresh CSRF on a healthy retry', async () => {
-    eligibility.mockRejectedValueOnce(
+    identity.check.mockRejectedValueOnce(
       new Error('raw provider failure with private data')
     )
     const failed = await request()
@@ -179,8 +180,98 @@ describe('consent HTTP handler units', () => {
     expect(healthy.body).toMatchObject({
       clientId: 'client-a',
       csrf: expect.any(String),
-      journeys: [{ id: 'draft-a' }]
+      policy: 'eligible-journeys',
+      policyVersion: 1,
+      journeys: []
     })
+    expect(db.agentConnection.create).not.toHaveBeenCalled()
+  })
+
+  it.each(['view', 'edit'])(
+    'persists explicit dynamic %s policy with no fixed IDs at fresh approval',
+    async (mode) => {
+      const csrf = 'synthetic-csrf-10764-at-least-32-characters'
+      const policy = { policy: 'eligible-journeys', policyVersion: 1 }
+      interaction.mockResolvedValue({
+        uid: 'interaction-a',
+        params: {
+          client_id: 'client-a',
+          redirect_uri: 'https://client.example/callback',
+          scope: 'journeys:read journeys:edit'
+        }
+      } as never)
+      const currentReview = {
+        ...existing,
+        ...policy,
+        csrfHash: digest(csrf),
+        mode,
+        duration: 'week',
+        approvedAt: now,
+        expiresAt: new Date(now.getTime() + 604800000),
+        connectionId: null
+      }
+      db.consentReview.findUnique.mockResolvedValue(currentReview as never)
+      db.consentReview.findUniqueOrThrow.mockResolvedValue(currentReview)
+      db.consentReview.updateMany.mockResolvedValue({ count: 1 } as never)
+      const reviewed = await request('review', {
+        csrf,
+        ...policy,
+        mode,
+        duration: 'week',
+        journeyIds: []
+      })
+      expect(reviewed.status).toBe(200)
+      expect(db.consentReview.updateMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({ ...policy, mode, journeyIds: [] })
+        })
+      )
+      const reviewToken = (reviewed.body as { reviewToken: string }).reviewToken
+      db.consentReview.findUnique.mockResolvedValue({
+        ...currentReview,
+        reviewHash: digest(reviewToken)
+      } as never)
+      vi.spyOn(runtime.provider.Grant.prototype, 'save').mockResolvedValue(
+        'new-dynamic-grant'
+      )
+      vi.spyOn(runtime.provider, 'interactionResult').mockResolvedValue(
+        `${config.AUTH_ISSUER}/auth/interaction-a`
+      )
+      const approved = await request('decision', {
+        csrf,
+        reviewToken,
+        decision: 'approve'
+      })
+      expect(approved.status).toBe(200)
+      expect(db.agentConnection.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({
+          ...policy,
+          mode,
+          journeyIds: [],
+          grantId: 'new-dynamic-grant'
+        })
+      })
+      expect(eligibility).toHaveBeenCalledWith('synthetic-evidence', 'alice', true)
+    }
+  )
+
+  it.each([
+    { policy: 'fixed-journeys', policyVersion: 1, journeyIds: [] },
+    { policy: 'eligible-journeys', policyVersion: 2, journeyIds: [] },
+    { policy: 'eligible-journeys', policyVersion: 1, journeyIds: ['foreign'] }
+  ])('rejects an incompatible or fixed selection: %j', async (selection) => {
+    const csrf = 'synthetic-csrf-10764-at-least-32-characters'
+    db.consentReview.findUnique.mockResolvedValue({
+      ...existing,
+      csrfHash: digest(csrf)
+    } as never)
+    const response = await request('review', {
+      csrf,
+      ...selection,
+      mode: 'view',
+      duration: 'week'
+    })
+    expect(response.status).toBe(400)
     expect(db.agentConnection.create).not.toHaveBeenCalled()
   })
 

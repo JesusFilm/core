@@ -17,7 +17,7 @@ const input = { tool: 'journeys_list', input: { limit: 20 } }
 const credential = () =>
   signEnvelope(
     {
-      purpose: 'gateway-read',
+      purpose: 'gateway-dynamic-read-v1',
       ...config,
       executorId: randomUUID(),
       subject: 'alice',

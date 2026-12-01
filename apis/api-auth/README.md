@@ -39,7 +39,54 @@ Stage/production require HTTPS. Their trusted ingress must preserve Host and ove
 
 `/health` reports process liveness. `/ready` checks the database, role and persisted environment binding. Firebase/gateway failure denies the affected request; readiness does not certify live sign-in. Retain previous signing/cookie keys during rotation. Promote code/migrations, never local identities, grants, clients or keys. Deployment owns backups and operational log retention.
 
-## Consent and persistence
+## Dynamic consent and compatibility
+
+Issue #10764 introduces `eligible-journeys`, policy version 1. Fresh approval
+stores that policy on the consent review and connection, with an empty fixed ID
+list. It covers current and future ordinary AI-enabled journeys under the
+human's current Admin rights, including teams joined later. Approval can succeed
+with no eligible journeys. View only remains a connection restriction. The page
+explains future inclusion and live published edits, while making clear that this
+version implements reads and private previews only. Content, history and media
+operations deny for both dynamic access modes until their owning slices land.
+
+The additive Auth migration preserves existing records as `fixed-journeys`,
+version 1. They are never upgraded implicitly. Their unsupported credentials
+cannot be hydrated or exchanged by this version; the owner can disconnect them
+through the existing lifecycle and give fresh explicit approval. Dynamic
+renewal/access-management changes remain unavailable pending #10765. Fresh
+reconnect approval for an active matching dynamic connection preserves its
+deadline and restrictions.
+
+Apply the migration and generate the Auth client before starting the new issuer.
+Deploy compatible Auth, MCP, gateway, Journeys and Admin participants together.
+Restricted credentials use purpose `gateway-dynamic-read-v1`; older relays and
+owners reject that purpose, rather than strip policy fields and reinterpret the
+credential as a fixed grant. Unknown policy versions deny without deleting data.
+Rolling back application code does not remove policy columns or authorize a
+dynamic connection through old fixed-list paths.
+
+The signed issuer interaction cookie binds the browser and verified identity as
+before. One week remains the default, with day/week/month/year choices and a
+server-calculated deadline reviewed before approval. Refresh rotates credentials
+without extending consent. Introspection carries policy, policy version, mode,
+connection identity and deadline, never an enumerated dynamic resource set.
+
+Each single-journey request binds only its requested journey ID and exact input
+hash. Discovery credentials contain no journey IDs. Journeys streams the current
+eligible set in batches of 100, retaining at most the requested 50-item page,
+with an explicit 100,000-item scan ceiling. Signed cursors bind actor, client,
+connection/version, policy/version, mode, filters, page size and the owning
+snapshot digest. Changed eligibility returns an authorized `REVISION_CONFLICT`
+restart result with no entries or counts. Every page and buffered output repeats
+current identity, terms, ACL, setting and gate checks. Private previews stay in
+authenticated Admin with no-store responses and no visitor effects.
+
+## Original fixed-consent implementation
+
+The following describes the historical fixed-grant protocol. Its stored records
+are preserved, but fresh approvals and protected access now use the dynamic
+contract above.
 
 The signed issuer interaction cookie binds the browser to `/interaction/:id`, which redirects to authenticated Admin `/agents/connect`. Existing sign-in, verification and terms flows preserve that return path. The page sends a fresh Firebase ID token. Server verification checks revocation, disabled/deleted/unverified accounts and original account creation time. Existing authenticated gateway profile and `adminJourneys` reads enforce current eligibility. Ordinary Read/Update ACL roles are identical; templates/deleted journeys are excluded and published journeys cannot receive editing consent.
 

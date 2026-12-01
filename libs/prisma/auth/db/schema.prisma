@@ -37,6 +37,8 @@ model AgentConnection {
   environment         String
   mode                String
   journeyIds          String[]
+  policy              String   @default("fixed-journeys")
+  policyVersion       Int      @default(1)
   version             Int      @default(1)
   expiresAt           DateTime
   historyGeneration   Int      @default(0)
@@ -59,6 +61,8 @@ model ConsentReview {
   mode          String?
   duration      String?
   journeyIds    String[]
+  policy        String   @default("fixed-journeys")
+  policyVersion Int      @default(1)
   approvedAt    DateTime?
   expiresAt     DateTime?
   validUntil    DateTime

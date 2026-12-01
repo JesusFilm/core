@@ -1,3 +1,4 @@
+import { dynamicPolicy, isDynamicPolicy } from '@core/yoga/mcp/accessPolicy'
 import { randomBytes } from 'node:crypto'
 import { type IncomingMessage, createServer } from 'node:http'
 
@@ -17,7 +18,6 @@ import {
   durations,
   requestedAccessMode
 } from './consent'
-import { createEligibilityReader } from './eligibility'
 import type { Identity, ReadEligibility } from './identity'
 import { AuditedMediaDenial } from './mediaJobs'
 import { createOperations } from './operations'
@@ -74,7 +74,9 @@ async function jsonBody(req: IncomingMessage, limit = 16384): Promise<unknown> {
 const selectionSchema = z
   .object({
     csrf: z.string().min(32).max(128),
-    journeyIds: z.array(z.string().min(1).max(128)).min(1).max(50),
+    journeyIds: z.array(z.string().min(1).max(128)).max(50),
+    policy: z.literal(dynamicPolicy.policy),
+    policyVersion: z.literal(dynamicPolicy.policyVersion),
     mode: z.enum(['view', 'edit']),
     duration: z.enum(durations),
     connectionId: z.string().uuid().optional(),
@@ -116,7 +118,6 @@ export async function createRuntime(
   const readAuthority = createReadAuthority(config, db, identity, provider)
   const permissionAuthority = createPermissionAuthority(config, db)
   const operations = createOperations(config, db)
-  const currentRights = createEligibilityReader(db, identity, eligibility)
   const manageConnections = createConnectionManagement(
     config,
     db,
@@ -365,7 +366,8 @@ export async function createRuntime(
       if (route[2] === 'details') {
         const gates = await captureGates(db, [`account:${evidence.userId}`])
         await identity.check(evidence)
-        const journeys = await eligibility(token, evidence.userId)
+        await eligibility(token, evidence.userId, true)
+        const journeys: Awaited<ReturnType<ReadEligibility>> = []
         const csrf = randomBytes(32).toString('base64url')
         await db.$transaction(async (transaction) => {
           await lockGates(transaction, gates)
@@ -398,6 +400,7 @@ export async function createRuntime(
           redirectUri: details.params.redirect_uri,
           canRequestEdit:
             requestedAccessMode('edit', requestedScope) === 'edit',
+          ...dynamicPolicy,
           journeys,
           reconnectableConnections: (
             await db.agentConnection.findMany({
@@ -414,6 +417,7 @@ export async function createRuntime(
           )
             .filter(
               (connection) =>
+                isDynamicPolicy(connection) &&
                 requestedAccessMode(
                   connection.mode as AccessMode,
                   requestedScope
@@ -422,6 +426,7 @@ export async function createRuntime(
             .map((connection) => ({
               id: connection.id,
               version: connection.version,
+              ...dynamicPolicy,
               journeyIds: connection.journeyIds,
               mode: connection.mode,
               expiresAt: connection.expiresAt.toISOString()
@@ -440,6 +445,7 @@ export async function createRuntime(
         throw new HttpFailure(403)
       if (route[2] === 'review') {
         const selection = selectionSchema.parse(body)
+        if (selection.journeyIds.length !== 0) throw new HttpFailure(400)
         if (
           requestedAccessMode(selection.mode, requestedScope) !== selection.mode
         )
@@ -458,6 +464,7 @@ export async function createRuntime(
         if (
           selection.connectionId &&
           (!reconnect ||
+            !isDynamicPolicy(reconnect) ||
             reconnect.revokedAt ||
             reconnect.version !== selection.expectedVersion ||
             reconnect.mode !== selection.mode ||
@@ -475,17 +482,7 @@ export async function createRuntime(
           ...(reconnect ? connectionGateIds(reconnect) : [])
         ])
         await identity.check(evidence)
-        const journeys = reconnect
-          ? (
-              await currentRights({
-                token,
-                evidence,
-                journeyIds: selection.journeyIds,
-                gates
-              })
-            ).journeys
-          : await eligibility(token, evidence.userId)
-        assertSelection(journeys, selection.journeyIds, selection.mode)
+        await eligibility(token, evidence.userId, true)
         const reviewToken = randomBytes(32).toString('base64url')
         const review = await db.$transaction(async (transaction) => {
           await lockGates(transaction, gates)
@@ -506,6 +503,7 @@ export async function createRuntime(
             },
             data: {
               reviewHash: digest(reviewToken),
+              ...dynamicPolicy,
               mode: selection.mode,
               duration: selection.duration,
               journeyIds: selection.journeyIds,
@@ -525,6 +523,7 @@ export async function createRuntime(
           })
         })
         ctx.body = {
+          ...dynamicPolicy,
           reviewToken,
           expiresAt: review.expiresAt!.toISOString(),
           mode: review.mode,
@@ -577,18 +576,10 @@ export async function createRuntime(
           ? [`connection:${existing.connectionId}`]
           : [])
       ])
-      const journeys = existing.connectionId
-        ? (
-            await currentRights({
-              token,
-              evidence,
-              journeyIds: existing.journeyIds,
-              gates
-            })
-          ).journeys
-        : await eligibility(token, evidence.userId)
-      assertSelection(journeys, existing.journeyIds, approvedMode)
+      if (!isDynamicPolicy(existing) || existing.journeyIds.length)
+        throw new HttpFailure(409)
       await identity.check(evidence)
+      await eligibility(token, evidence.userId, true)
       const grantId = await db.$transaction(
         async (transaction) => {
           await lockGates(transaction, gates)
@@ -621,6 +612,7 @@ export async function createRuntime(
                 where: { id: existing.connectionId }
               })
             if (
+              !isDynamicPolicy(connection) ||
               connection.userId !== evidence.userId ||
               connection.clientId !== verifiedClient ||
               connection.environment !== config.AUTH_ENVIRONMENT ||
@@ -677,6 +669,7 @@ export async function createRuntime(
                 userId: evidence.userId,
                 clientId: verifiedClient!,
                 environment: config.AUTH_ENVIRONMENT,
+                ...dynamicPolicy,
                 mode: approvedMode,
                 journeyIds: existing.journeyIds,
                 expiresAt,
@@ -771,20 +764,4 @@ export async function createRuntime(
       await closeMetadata()
     }
   }
-}
-
-function assertSelection(
-  journeys: Array<{ id: string; canEdit: boolean }>,
-  ids: string[],
-  mode: AccessMode
-): void {
-  if (
-    !ids.length ||
-    !ids.every((id) =>
-      journeys.some(
-        (journey) => journey.id === id && (mode === 'view' || journey.canEdit)
-      )
-    )
-  )
-    throw new HttpFailure(403)
 }

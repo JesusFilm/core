@@ -23,6 +23,8 @@ describe('private MCP authoring decisions', () => {
     internalSecret: 'controlled-authoring-secret-at-least-32'
   }
   const claims = (): ReadCredential => ({
+    policy: 'fixed-journeys',
+    policyVersion: 1,
     executorId: randomUUID(),
     subject: 'alice',
     clientId: 'client',
@@ -40,7 +42,7 @@ describe('private MCP authoring decisions', () => {
   const credential = (overrides: Record<string, unknown> = {}) =>
     signEnvelope(
       {
-        purpose: 'gateway-read',
+        purpose: 'gateway-dynamic-read-v1',
         issuer: config.issuer,
         audience: config.audience,
         environment: config.environment,

@@ -239,6 +239,26 @@ describe('fresh external account eligibility', () => {
 describe('consent eligibility dependencies', () => {
   afterEach(() => vi.unstubAllGlobals())
 
+  it('checks the current profile for dynamic consent without enumerating journeys', async () => {
+    const request = vi.fn(async (_url: string, _options: { body: string }) => Response.json({ data: {
+      getJourneyProfile: { userId: 'alice', acceptedTermsAt: '2026-12-01' }
+    } }))
+    vi.stubGlobal('fetch', request)
+    const eligibility = gatewayEligibility({ AUTH_GATEWAY_URL: 'https://gateway.example/graphql' } as AuthConfig)
+    expect(await eligibility('synthetic-token', 'alice', true)).toEqual([])
+    expect(JSON.parse(request.mock.calls[0][1].body).query).not.toContain('adminJourneys')
+  })
+
+  it.each([
+    { userId: 'bob', acceptedTermsAt: '2026-12-01' },
+    { userId: 'alice', acceptedTermsAt: null },
+    null
+  ])('denies dynamic consent with an ineligible current profile: %j', async (profile) => {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ data: { getJourneyProfile: profile } })))
+    const eligibility = gatewayEligibility({ AUTH_GATEWAY_URL: 'https://gateway.example/graphql' } as AuthConfig)
+    await expect(eligibility('synthetic-token', 'alice', true)).rejects.toThrow('Terms not accepted')
+  })
+
   it.each([
     'invalid json',
     JSON.stringify({ data: { adminJourneys: 'invalid' } })

@@ -1,3 +1,4 @@
+import { isDynamicPolicy } from '@core/yoga/mcp/accessPolicy'
 import { z } from 'zod'
 
 import type { AuthoringFeature } from '@core/yoga/mcp/authoringContract'
@@ -50,7 +51,7 @@ export function createReadSession(
   const evaluate = async (credential: string): Promise<AuthoringFeature[]> => {
     if (!config.authoring || !features) return []
     const claims = verifyReadCredential(credential, config.authoring)
-    if (claims.mode !== 'edit') return []
+    if (isDynamicPolicy(claims) || claims.mode !== 'edit') return []
     // Cap optional discovery work and reserve the output recheck's 15s budget.
     // Shorter configured requests reserve three quarters of their total budget.
     const timeoutMs = Math.min(

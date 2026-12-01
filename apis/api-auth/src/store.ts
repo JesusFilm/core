@@ -1,3 +1,4 @@
+import { isDynamicPolicy } from '@core/yoga/mcp/accessPolicy'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { createHash } from 'node:crypto'
 
@@ -126,6 +127,7 @@ export function adapterFactory(
         const now = await databaseTime(db)
         if (
           !connection ||
+          !isDynamicPolicy(connection) ||
           connection.revokedAt ||
           connection.expiresAt <= now ||
           connection.environment !== config.AUTH_ENVIRONMENT

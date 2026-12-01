@@ -3,12 +3,24 @@ import { generateKeyPairSync } from 'node:crypto'
 import type OidcProvider from 'oidc-provider'
 import { mockDeep } from 'vitest-mock-extended'
 
-import type { ReadRequest } from '@core/yoga/mcp/readContract'
+import { dynamicPolicy } from '@core/yoga/mcp/accessPolicy'
+import {
+  type ReadRequest,
+  verifyReadCredential
+} from '@core/yoga/mcp/readContract'
 
 import type { AuthConfig } from './config'
 import type { Identity } from './identity'
 import { createReadAuthority } from './reads'
-import type { Database } from './store'
+import { type Database, captureGates, databaseTime, lockGates } from './store'
+
+vi.mock('./store', async (original) => ({
+  ...(await original<typeof import('./store')>()),
+  databaseTime: vi.fn(),
+  captureGates: vi.fn(),
+  lockGates: vi.fn(),
+  audit: vi.fn()
+}))
 
 const config = {
   AUTH_ISSUER: 'https://auth.example',
@@ -138,6 +150,127 @@ describe('approved scope at restricted exchange', () => {
         )
       ).rejects.toThrow('Access denied')
       expect(db.$transaction).not.toHaveBeenCalled()
+    }
+  )
+})
+
+describe('versioned dynamic exchange', () => {
+  const now = new Date()
+  function fixture(mode = 'view') {
+    const db = mockDeep<Database>()
+    const connection = {
+      ...dynamicPolicy,
+      id: 'connection',
+      userId: 'alice',
+      clientId: 'client',
+      grantId: 'grant',
+      environment: 'local',
+      mode,
+      journeyIds: [],
+      version: 1,
+      expiresAt: new Date(now.getTime() + 86400000),
+      revokedAt: null,
+      historyGeneration: 0
+    } as unknown as Awaited<
+      ReturnType<Database['agentConnection']['findUniqueOrThrow']>
+    >
+    db.agentConnection.findUniqueOrThrow.mockResolvedValue(connection)
+    db.readExecutor.findUniqueOrThrow.mockResolvedValue({
+      executor: 'mcp',
+      fencedAt: null
+    } as never)
+    db.$transaction.mockImplementation(async (callback) =>
+      (callback as (tx: Database) => Promise<unknown>)(db)
+    )
+    const provider = {
+      AccessToken: {
+        find: vi.fn().mockResolvedValue({
+          grantId: 'grant',
+          accountId: 'alice',
+          clientId: 'client',
+          exp: now.getTime() / 1000 + 300,
+          aud: config.AUTH_AUDIENCE,
+          scope: 'journeys:read journeys:edit'
+        })
+      }
+    } as unknown as OidcProvider
+    const authority = createReadAuthority(
+      config,
+      db,
+      { check: vi.fn() } as unknown as Identity,
+      provider
+    )
+    const exchange = (request: unknown) =>
+      authority(
+        '/internal/reads/exchange',
+        `Bearer ${config.AUTH_EXCHANGE_CLIENT_SECRET}`,
+        {
+          token: 'synthetic-token',
+          executorId: '11111111-1111-4111-8111-111111111111',
+          request
+        }
+      )
+    return { db, connection, exchange, authority }
+  }
+
+  beforeEach(() => {
+    vi.mocked(databaseTime).mockResolvedValue(now)
+    vi.mocked(captureGates).mockResolvedValue([
+      { id: 'operations:admission', generation: 1 }
+    ])
+    vi.mocked(lockGates).mockReset().mockResolvedValue(undefined)
+  })
+
+  it.each(['view', 'edit'])(
+    'issues bounded read authority for %s without copying a grant list',
+    async (mode) => {
+      const { exchange } = fixture(mode)
+      for (const request of [
+        { tool: 'journeys_list', input: { limit: 50 } },
+        {
+          tool: 'journey_read',
+          input: { journeyId: 'newly-enabled', view: 'outline' }
+        }
+      ]) {
+        const result = (await exchange(request)) as { credential: string }
+        const claims = verifyReadCredential(result.credential, {
+          issuer: config.AUTH_ISSUER,
+          audience: config.AUTH_READ_GATEWAY_AUDIENCE!,
+          environment: 'local',
+          publicKey: config.AUTH_JWKS.keys[0]
+        })
+        expect(claims).toMatchObject({
+          ...dynamicPolicy,
+          mode,
+          scope: 'journeys:read'
+        })
+        expect(claims.journeyIds).toEqual(
+          request.tool === 'journeys_list' ? [] : ['newly-enabled']
+        )
+      }
+    }
+  )
+
+  it.each(requests)(
+    'denies new-policy $tool before effects even with editing scope',
+    async (request) => {
+      const { exchange, db } = fixture('edit')
+      await expect(exchange(request)).rejects.toThrow('Access denied')
+      expect(db.readExecutor.upsert).not.toHaveBeenCalled()
+      expect(db.$transaction).not.toHaveBeenCalled()
+    }
+  )
+
+  it.each(['legacy', 'unknown'])(
+    'fails closed on %s policy without upgrading stored authority',
+    async (kind) => {
+      const { exchange, connection, db } = fixture()
+      if (kind === 'legacy') connection.policy = 'fixed-journeys'
+      else connection.policyVersion = 2
+      await expect(
+        exchange({ tool: 'journeys_list', input: {} })
+      ).rejects.toThrow('Access denied')
+      expect(db.agentConnection.update).not.toHaveBeenCalled()
     }
   )
 })

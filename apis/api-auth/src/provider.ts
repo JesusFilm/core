@@ -1,3 +1,4 @@
+import { isDynamicPolicy } from '@core/yoga/mcp/accessPolicy'
 import OidcProvider, {
   type AllClientMetadata,
   type Configuration,
@@ -194,6 +195,7 @@ export function createProvider(
           : null
       if (
         !connection ||
+        !isDynamicPolicy(connection) ||
         connection.revokedAt ||
         connection.expiresAt <= (await databaseTime(db))
       )
@@ -209,7 +211,8 @@ export function createProvider(
         connection_id: connection.id,
         grant_version: connection.version,
         consent_expires_at: Math.floor(connection.expiresAt.getTime() / 1000),
-        journey_ids: connection.journeyIds,
+        policy: connection.policy,
+        policy_version: connection.policyVersion,
         mode: connection.mode
       }
     },
