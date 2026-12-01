@@ -47,7 +47,7 @@ export function createReadSession(
       .object({ credential: z.string() })
       .parse(
         await postJson(
-          `${(config.authorityUrl ?? config.issuerUrl)!.origin}/internal/reads/exchange`,
+          `${config.authorityUrl!.origin}/internal/reads/exchange`,
           { token, request, executorId },
           `Bearer ${config.exchangeSecret!}`
         )
@@ -207,7 +207,7 @@ export function createReadSession(
       // Close admission for delayed unaccepted work too. This sender fence
       // settles only its own output permits, never an accepted owning save.
       await postJson(
-        `${(config.authorityUrl ?? config.issuerUrl)!.origin}/internal/reads/fence`,
+        `${config.authorityUrl!.origin}/internal/reads/fence`,
         { executorId, executor: 'mcp' },
         `Bearer ${config.exchangeSecret!}`
       )

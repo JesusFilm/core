@@ -42,7 +42,8 @@ describe('MCP configuration', () => {
     const result = readConfig({
       ...valid,
       MCP_AUTH_MODE: 'granted-reads',
-      MCP_ISSUER_URL: 'http://127.0.0.1:4011',
+      MCP_ISSUER_URL: 'http://localhost:4002',
+      MCP_AUTHORITY_URL: 'http://127.0.0.1:4002',
       MCP_GATEWAY_URL: 'http://127.0.0.1:4000',
       MCP_EXCHANGE_CLIENT_SECRET: 'synthetic-read-exchange-credential-32bytes'
     })
@@ -59,5 +60,17 @@ describe('MCP configuration', () => {
     })
     expect(result.issuerUrl?.origin).toBe('https://issuer.example')
     expect(result.authorityUrl?.origin).toBe('https://users.internal')
+  })
+
+  it('never derives private transport from the public issuer in granted mode', () => {
+    expect(() =>
+      readConfig({
+        ...valid,
+        MCP_AUTH_MODE: 'granted-reads',
+        MCP_ISSUER_URL: 'https://issuer.example',
+        MCP_GATEWAY_URL: 'https://gateway.example',
+        MCP_EXCHANGE_CLIENT_SECRET: 'controlled-exchange-credential-at-least-32'
+      })
+    ).toThrow('private authority')
   })
 })

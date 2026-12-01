@@ -90,11 +90,11 @@ TLS at the trusted ingress, set the forwarded scheme from that listener, and
 apply private network policy. No AWS ingress is applied by this ticket.
 
 MCP uses `MCP_ISSUER_URL` for public discovery and issuer identity, and
-`MCP_AUTHORITY_URL` for private exchange/fence transport. The optional latter
-setting preserves standalone compatibility when absent; embedded configuration
-must set it to the private service origin. Existing Journeys/Media
+`MCP_AUTHORITY_URL` for private exchange/fence transport. Granted-read configuration requires both settings explicitly. Embedded configuration
+uses the private service origin; standalone rollback must explicitly select its
+trusted transport endpoint. No private transport is inferred from discovery. Existing Journeys/Media
 `MCP_READ_AUTHORITY_URL` settings also point there. Their `MCP_READ_ISSUER` remains
-the public issuer. Local-client configuration cutover belongs to #10780.
+the public issuer. See [the #10780 local cutover workflow](../api-mcp/LOCAL_AUTHORIZATION.md).
 
 ## Lifecycle and account retirement
 

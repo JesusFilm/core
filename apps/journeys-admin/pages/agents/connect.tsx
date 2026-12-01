@@ -4,6 +4,7 @@ import { ReactElement } from 'react'
 
 import { AgentConsent } from '../../src/components/AgentConsent'
 import { PageWrapper } from '../../src/components/PageWrapper'
+import { agentIssuer } from '../../src/libs/agentIssuer'
 import {
   getAuthTokens,
   redirectToLogin,
@@ -33,7 +34,7 @@ export default function ConnectAgentPage({
 export async function getServerSideProps(ctx: GetServerSidePropsContext) {
   ctx.res.setHeader('Cache-Control', 'private, no-store')
   ctx.res.setHeader('Referrer-Policy', 'no-referrer')
-  const issuer = process.env.AUTH_ISSUER
+  const issuer = agentIssuer(process.env)
   if (
     !issuer ||
     typeof ctx.query.interaction !== 'string' ||

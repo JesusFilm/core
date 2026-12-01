@@ -44,7 +44,7 @@ export async function operate(
   write = console.log
 ) {
   try {
-    const url = new URL(env.AUTH_ISSUER)
+    const url = new URL(env.AUTH_OPERATIONS_URL)
     if (
       (url.protocol !== 'https:' &&
         !(
