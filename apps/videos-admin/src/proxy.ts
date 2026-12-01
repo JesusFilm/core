@@ -129,7 +129,12 @@ export default async function proxy(
         // with no explanation: signed in to Firebase, unable to get further.
         console.error('proxy: me query failed for a signed-in user', error)
 
-        if (req.nextUrl.searchParams.has(signInErrorParam)) {
+        // Only the sign-in page may render through a failed me query; any
+        // other path carrying ?error= must still be sent to sign-in.
+        if (
+          req.nextUrl.pathname === authPage &&
+          req.nextUrl.searchParams.has(signInErrorParam)
+        ) {
           return NextResponse.next({ request: { headers } })
         }
 
