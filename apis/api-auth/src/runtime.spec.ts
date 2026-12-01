@@ -210,9 +210,9 @@ describe('consent HTTP handler units', () => {
         expiresAt: new Date(now.getTime() + 604800000),
         connectionId: null
       }
-      db.consentReview.findUnique.mockResolvedValue(currentReview as never)
+      db.consentReview.findUnique.mockResolvedValue(currentReview)
       db.consentReview.findUniqueOrThrow.mockResolvedValue(currentReview)
-      db.consentReview.updateMany.mockResolvedValue({ count: 1 } as never)
+      db.consentReview.updateMany.mockResolvedValue({ count: 1 })
       const reviewed = await request('review', {
         csrf,
         ...policy,
@@ -230,7 +230,7 @@ describe('consent HTTP handler units', () => {
       db.consentReview.findUnique.mockResolvedValue({
         ...currentReview,
         reviewHash: digest(reviewToken)
-      } as never)
+      })
       vi.spyOn(runtime.provider.Grant.prototype, 'save').mockResolvedValue(
         'new-dynamic-grant'
       )
@@ -251,7 +251,11 @@ describe('consent HTTP handler units', () => {
           grantId: 'new-dynamic-grant'
         })
       })
-      expect(eligibility).toHaveBeenCalledWith('synthetic-evidence', 'alice', true)
+      expect(eligibility).toHaveBeenCalledWith(
+        'synthetic-evidence',
+        'alice',
+        true
+      )
     }
   )
 
@@ -264,7 +268,7 @@ describe('consent HTTP handler units', () => {
     db.consentReview.findUnique.mockResolvedValue({
       ...existing,
       csrfHash: digest(csrf)
-    } as never)
+    })
     const response = await request('review', {
       csrf,
       ...selection,

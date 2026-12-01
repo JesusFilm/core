@@ -1,10 +1,11 @@
-import { isDynamicPolicy } from '@core/yoga/mcp/accessPolicy'
 import OidcProvider, {
   type AllClientMetadata,
   type Configuration,
   errors,
   interactionPolicy
 } from 'oidc-provider'
+
+import { isDynamicPolicy } from '@core/yoga/mcp/accessPolicy'
 
 import type { AuthConfig } from './config'
 import { journeyScopes, supportedScopes } from './consent'

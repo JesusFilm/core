@@ -1,4 +1,3 @@
-import { accessPolicy } from './accessPolicy'
 import {
   type JsonWebKey,
   createHash,
@@ -12,6 +11,7 @@ import {
 
 import { z } from 'zod'
 
+import { accessPolicy } from './accessPolicy'
 import { authoringFeatures } from './authoringFeature'
 import {
   editInput,

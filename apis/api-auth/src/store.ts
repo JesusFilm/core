@@ -1,10 +1,10 @@
-import { isDynamicPolicy } from '@core/yoga/mcp/accessPolicy'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { createHash } from 'node:crypto'
 
 import { type Adapter, type AdapterPayload, errors } from 'oidc-provider'
 
 import { type Prisma, type PrismaClient } from '@core/prisma/auth/client'
+import { isDynamicPolicy } from '@core/yoga/mcp/accessPolicy'
 
 import { type AuthConfig, environmentBinding } from './config'
 import { beginConnectionChange, reconcileConnectionChanges } from './withdrawal'

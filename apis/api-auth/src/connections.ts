@@ -1,8 +1,9 @@
-import { isDynamicPolicy } from '@core/yoga/mcp/accessPolicy'
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
 
 import type OidcProvider from 'oidc-provider'
 import { z } from 'zod'
+
+import { isDynamicPolicy } from '@core/yoga/mcp/accessPolicy'
 
 import type { AuthConfig } from './config'
 import {

@@ -1,10 +1,10 @@
-import { dynamicPolicy, isDynamicPolicy } from '@core/yoga/mcp/accessPolicy'
 import { randomBytes } from 'node:crypto'
 import { type IncomingMessage, createServer } from 'node:http'
 
 import pino, { type Logger } from 'pino'
 import { z } from 'zod'
 
+import { dynamicPolicy, isDynamicPolicy } from '@core/yoga/mcp/accessPolicy'
 import { maxTransportBytes } from '@core/yoga/mcp/readContract'
 
 import type { AuthConfig } from './config'

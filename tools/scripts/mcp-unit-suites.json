@@ -52,9 +52,7 @@
   },
   "api-gateway": {
     "root": "apis/api-gateway",
-    "files": [
-      "apis/api-gateway/src/mcpReads.spec.ts"
-    ]
+    "files": ["apis/api-gateway/src/mcpReads.spec.ts"]
   },
   "api-media": {
     "root": "apis/api-media",

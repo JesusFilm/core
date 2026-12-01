@@ -1,4 +1,3 @@
-import { dynamicPolicy, isDynamicPolicy } from '@core/yoga/mcp/accessPolicy'
 import Alert from '@mui/material/Alert'
 import Button from '@mui/material/Button'
 import Checkbox from '@mui/material/Checkbox'
@@ -16,6 +15,8 @@ import { onAuthStateChanged, signOut } from 'firebase/auth'
 import { useTranslation } from 'next-i18next/pages'
 import { ReactElement, useEffect, useRef, useState } from 'react'
 import { z } from 'zod'
+
+import { dynamicPolicy, isDynamicPolicy } from '@core/yoga/mcp/accessPolicy'
 
 import { useAuth } from '../../libs/auth'
 import { getFirebaseAuth } from '../../libs/auth/firebase'
@@ -420,8 +421,12 @@ function ConsentSession({
         <>
           <Typography>
             {isDynamicPolicy(details)
-              ? t('{{client}} wants access to your AI-enabled journeys.', { client: details.clientName })
-              : t('{{client}} wants access to your selected journeys.', { client: details.clientName })}
+              ? t('{{client}} wants access to your AI-enabled journeys.', {
+                  client: details.clientName
+                })
+              : t('{{client}} wants access to your selected journeys.', {
+                  client: details.clientName
+                })}
           </Typography>
           <Typography sx={{ overflowWrap: 'anywhere' }}>
             {t('Client: {{clientId}}', { clientId: details.clientId })}

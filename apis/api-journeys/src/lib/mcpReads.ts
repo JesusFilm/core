@@ -1,9 +1,3 @@
-import { assertDynamicRead } from '@core/yoga/mcp/accessPolicy'
-import {
-  discoverJourneys,
-  discoveryCursor,
-  dynamicJourneyWhere
-} from './mcpDiscovery'
 import { createHmac, randomUUID } from 'node:crypto'
 
 import type { Plugin } from 'graphql-yoga'
@@ -12,6 +6,7 @@ import { z } from 'zod'
 
 import { toAiChatSettings } from '@core/journeys/ui/aiChatSettings'
 import { type Prisma, type PrismaClient } from '@core/prisma/journeys/client'
+import { assertDynamicRead } from '@core/yoga/mcp/accessPolicy'
 import { mediaJobTools } from '@core/yoga/mcp/mediaJobContract'
 import {
   type ReadCredential,
@@ -36,6 +31,11 @@ import {
 
 import { Action, journeyAcl } from '../schema/journey/journey.acl'
 
+import {
+  discoverJourneys,
+  discoveryCursor,
+  dynamicJourneyWhere
+} from './mcpDiscovery'
 import { type JourneyEditHooks, createJourneyEditHandler } from './mcpEdits'
 import {
   type DestinationRoutes,

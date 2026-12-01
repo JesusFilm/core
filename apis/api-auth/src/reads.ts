@@ -1,9 +1,9 @@
-import { assertDynamicRead, isDynamicPolicy } from '@core/yoga/mcp/accessPolicy'
 import { createPublicKey, randomUUID } from 'node:crypto'
 
 import type OidcProvider from 'oidc-provider'
 import { z } from 'zod'
 
+import { assertDynamicRead, isDynamicPolicy } from '@core/yoga/mcp/accessPolicy'
 import {
   assertRequestInputSize,
   fingerprint,

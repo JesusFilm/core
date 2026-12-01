@@ -129,7 +129,8 @@ describe('dynamic private owner release', () => {
     const { invoke, db, journey } = fixture()
     db.journey.findMany.mockReset().mockImplementation((args) => {
       const ids = args?.where?.id
-      const selectedIds = typeof ids === 'object' && Array.isArray(ids.in) ? ids.in : undefined
+      const selectedIds =
+        typeof ids === 'object' && Array.isArray(ids.in) ? ids.in : undefined
       const selected = selectedIds
         ? [journey].filter(({ id }) => selectedIds.includes(id))
         : [journey]

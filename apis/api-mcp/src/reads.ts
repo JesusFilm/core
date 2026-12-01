@@ -1,6 +1,6 @@
-import { isDynamicPolicy } from '@core/yoga/mcp/accessPolicy'
 import { z } from 'zod'
 
+import { isDynamicPolicy } from '@core/yoga/mcp/accessPolicy'
 import type { AuthoringFeature } from '@core/yoga/mcp/authoringContract'
 import { historyResult, operationResult } from '@core/yoga/mcp/editContract'
 import {

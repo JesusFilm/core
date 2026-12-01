@@ -144,7 +144,10 @@ const responseSchema = z.object({
 })
 
 const profileResponseSchema = responseSchema.extend({
-  data: responseSchema.shape.data.unwrap().omit({ adminJourneys: true }).optional()
+  data: responseSchema.shape.data
+    .unwrap()
+    .omit({ adminJourneys: true })
+    .optional()
 })
 
 export interface EligibleJourney {
@@ -170,7 +173,9 @@ export function gatewayEligibility(config: AuthConfig): ReadEligibility {
       signal: AbortSignal.timeout(5000),
       redirect: 'error',
       body: JSON.stringify({
-        query: profileOnly ? `query AgentConsentProfile { getJourneyProfile { userId acceptedTermsAt } }` : `query AgentConsentEligibility {
+        query: profileOnly
+          ? `query AgentConsentProfile { getJourneyProfile { userId acceptedTermsAt } }`
+          : `query AgentConsentEligibility {
         getJourneyProfile { userId acceptedTermsAt }
         adminJourneys(allAccessible: true, template: false, status: [draft, published]) {
           id title status template deletedAt team { id }
@@ -194,7 +199,9 @@ export function gatewayEligibility(config: AuthConfig): ReadEligibility {
     } finally {
       await reader.cancel().catch(() => undefined)
     }
-    let result: z.infer<typeof responseSchema> | z.infer<typeof profileResponseSchema>
+    let result:
+      | z.infer<typeof responseSchema>
+      | z.infer<typeof profileResponseSchema>
     try {
       result = (profileOnly ? profileResponseSchema : responseSchema).parse(
         JSON.parse(Buffer.concat(chunks).toString('utf8'))
@@ -211,7 +218,9 @@ export function gatewayEligibility(config: AuthConfig): ReadEligibility {
     if (profileOnly || !('adminJourneys' in result.data)) return []
     // For ordinary journeys the owning ACL gives the same roles Read and Update.
     // Publication state still restricts editing to drafts.
-    return responseSchema.shape.data.unwrap().shape.adminJourneys.parse(result.data.adminJourneys)
+    return responseSchema.shape.data
+      .unwrap()
+      .shape.adminJourneys.parse(result.data.adminJourneys)
       .filter((journey) => !journey.deletedAt && !journey.template)
       .map((journey) => ({
         id: journey.id,
