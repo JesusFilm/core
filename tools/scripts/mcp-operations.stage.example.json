@@ -11,9 +11,7 @@
   "gatewayOrigin": "https://gateway.stage.example.invalid",
   "firebaseProject": "synthetic-stage",
   "production": {
-    "origins": [
-      "https://example.invalid"
-    ],
+    "origins": ["https://example.invalid"],
     "firebaseProject": "synthetic-production"
   },
   "components": {
@@ -47,18 +45,10 @@
     "usersAuthorization": "1111111111111111111111111111111111111111"
   },
   "readableDatabaseRevisions": {
-    "journeys": [
-      "1111111111111111111111111111111111111111"
-    ],
-    "media": [
-      "1111111111111111111111111111111111111111"
-    ],
-    "users": [
-      "1111111111111111111111111111111111111111"
-    ],
-    "usersAuthorization": [
-      "1111111111111111111111111111111111111111"
-    ]
+    "journeys": ["1111111111111111111111111111111111111111"],
+    "media": ["1111111111111111111111111111111111111111"],
+    "users": ["1111111111111111111111111111111111111111"],
+    "usersAuthorization": ["1111111111111111111111111111111111111111"]
   },
   "protections": {
     "privateReaders": 1,

@@ -20,9 +20,15 @@
     "strictNullChecks": true,
     "esModuleInterop": true,
     "paths": {
-      "@core/agent-authorization": ["./apis/api-users/src/authorization/authorization.ts"],
-      "@core/agent-authorization/config": ["./apis/api-users/src/authorization/config.ts"],
-      "@core/agent-authorization/identity": ["./apis/api-users/src/authorization/identity.ts"],
+      "@core/agent-authorization": [
+        "./apis/api-users/src/authorization/authorization.ts"
+      ],
+      "@core/agent-authorization/config": [
+        "./apis/api-users/src/authorization/config.ts"
+      ],
+      "@core/agent-authorization/identity": [
+        "./apis/api-users/src/authorization/identity.ts"
+      ],
       "@core/locales/*": ["./libs/locales/*"],
       "@core/journeys/ui/test/*": ["./libs/journeys/ui/src/test/*"],
       "@core/journeys/ui/*": [

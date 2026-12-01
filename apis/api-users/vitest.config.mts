@@ -12,7 +12,9 @@ export default defineConfig({
   ],
   resolve: {
     dedupe: ['graphql'],
-    alias: { graphql: resolve(__dirname, '../../node_modules/graphql/index.js') }
+    alias: {
+      graphql: resolve(__dirname, '../../node_modules/graphql/index.js')
+    }
   },
   test: {
     globals: true,
