@@ -92,6 +92,13 @@ The following bindings are required in addition to each API's normal settings:
 | Users       | Users database; `MCP_READS_ENABLED=true`; `MCP_ACCOUNT_AUTHORITY_URL` and `MCP_ACCOUNT_AUTHORITY_SECRET` matching Auth's users permission credential                                                                                                                                                                                         |
 | Languages   | Languages database and normal service configuration                                                                                                                                                                                                                                                                                          |
 
+Set the same nonempty `GATEWAY_HMAC_SECRET` in Gateway, Journeys, Media, Users
+and Languages, without surrounding whitespace. This signs and verifies ordinary
+Admin GraphQL requests, separately from the MCP credentials. It is required
+even when MCP media is disabled because the launcher still starts those subgraphs.
+A missing or mismatched value produces a redacted `participants` / `credentials`
+failure before any dependency probe runs.
+
 Use consistent exact URLs and public JWKs. Example service origins are
 `http://127.0.0.1:4011` for Auth, `http://127.0.0.1:4010/mcp` for MCP and
 `http://127.0.0.1:4000` for Gateway. The Media owner URL is

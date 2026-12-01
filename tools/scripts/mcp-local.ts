@@ -193,6 +193,18 @@ export function validateLocalProfiles(profiles: LocalProfiles): Diagnostic[] {
       throw new Error()
   })
   check('participants', 'credentials', () => {
+    const gatewaySecret = profiles['api-gateway'].GATEWAY_HMAC_SECRET
+    if (
+      !gatewaySecret ||
+      gatewaySecret !== gatewaySecret.trim() ||
+      (
+        ['api-journeys', 'api-media', 'api-users', 'api-languages'] as const
+      ).some(
+        (participant) =>
+          profiles[participant].GATEWAY_HMAC_SECRET !== gatewaySecret
+      )
+    )
+      throw new Error()
     const pairs = [
       [auth.AUTH_EXCHANGE_CLIENT_SECRET, mcp.MCP_EXCHANGE_CLIENT_SECRET],
       [auth.AUTH_READ_OWNER_SECRET, owner.JOURNEYS_MCP_AUTHORITY_SECRET],

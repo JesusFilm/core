@@ -29,6 +29,7 @@ function fixture(): LocalProfiles {
     MCP_READ_PUBLIC_KEY: JSON.stringify(publicKey.export({ format: 'jwk' }))
   }
   const workers = { REDIS_URL: '127.0.0.1', REDIS_PORT: '16379' }
+  const gatewaySigning = { GATEWAY_HMAC_SECRET: secret('gateway-signing') }
   return {
     'api-auth': {
       AUTH_ENVIRONMENT: 'local',
@@ -60,12 +61,14 @@ function fixture(): LocalProfiles {
       MCP_EXCHANGE_CLIENT_SECRET: secret('exchange')
     },
     'api-gateway': {
+      ...gatewaySigning,
       ...trust,
       MCP_READS_ENABLED: 'true',
       MCP_READ_OWNER_URL: 'http://127.0.0.1:4004/mcp/reads',
       GATEWAY_MCP_INTERNAL_SECRET: secret('gateway-owner')
     },
     'api-journeys': {
+      ...gatewaySigning,
       ...trust,
       ...databases,
       ...workers,
@@ -79,6 +82,7 @@ function fixture(): LocalProfiles {
       MCP_PERMISSION_AUTHORITY_SECRET: secret('journeys-permission')
     },
     'api-media': {
+      ...gatewaySigning,
       ...trust,
       ...databases,
       ...workers,
@@ -95,16 +99,78 @@ function fixture(): LocalProfiles {
       LAUNCH_DARKLY_SDK_KEY: secret('flags')
     },
     'api-users': {
+      ...gatewaySigning,
       PG_DATABASE_URL_USERS: db('users'),
       MCP_READS_ENABLED: 'true',
       MCP_ACCOUNT_AUTHORITY_URL: issuer,
       MCP_ACCOUNT_AUTHORITY_SECRET: secret('users-permission')
     },
-    'api-languages': { PG_DATABASE_URL_LANGUAGES: db('languages') }
+    'api-languages': {
+      ...gatewaySigning,
+      PG_DATABASE_URL_LANGUAGES: db('languages')
+    }
   }
 }
 
 describe('local media preflight', () => {
+  it.each([
+    'api-gateway',
+    'api-journeys',
+    'api-media',
+    'api-users',
+    'api-languages'
+  ] as const)(
+    'rejects missing or mismatched Gateway signing credentials in %s before probing',
+    async (participant) => {
+      for (const value of [secret('wrong-signing'), undefined, '', '   ']) {
+        const profiles = fixture()
+        profiles[participant].GATEWAY_HMAC_SECRET = value
+        const probe = vi.fn().mockResolvedValue(undefined)
+        const diagnostics = await preflight(profiles, probe)
+        expect(diagnostics.filter((entry) => entry.state === 'failed')).toEqual(
+          [
+            {
+              component: 'participants',
+              category: 'credentials',
+              state: 'failed'
+            }
+          ]
+        )
+        expect(probe).not.toHaveBeenCalled()
+        expect(JSON.stringify(diagnostics)).not.toMatch(
+          /controlled-|GATEWAY_HMAC_SECRET/
+        )
+      }
+    }
+  )
+
+  it.each([undefined, '', '   ', ` ${secret('gateway-signing')} `])(
+    'rejects an absent, blank or padded signing secret even when all profiles agree: %j',
+    (value) => {
+      const profiles = fixture()
+      for (const env of Object.values(profiles)) env.GATEWAY_HMAC_SECRET = value
+      expect(validateLocalProfiles(profiles)).toContainEqual({
+        component: 'participants',
+        category: 'credentials',
+        state: 'failed'
+      })
+    }
+  )
+
+  it('requires Media GraphQL signing credentials in content-only MCP mode', async () => {
+    const profiles = fixture()
+    profiles['api-media'].MCP_MEDIA_ENABLED = 'false'
+    profiles['api-journeys'].MCP_MEDIA_ENABLED = 'false'
+    profiles['api-media'].GATEWAY_HMAC_SECRET = secret('wrong-signing')
+    const probe = vi.fn().mockResolvedValue(undefined)
+    expect(await preflight(profiles, probe)).toContainEqual({
+      component: 'participants',
+      category: 'credentials',
+      state: 'failed'
+    })
+    expect(probe).not.toHaveBeenCalled()
+  })
+
   it('checks enabled MCP authoring binding, credential and authority routing', () => {
     const profiles = fixture()
     Object.assign(profiles['api-mcp'], {
