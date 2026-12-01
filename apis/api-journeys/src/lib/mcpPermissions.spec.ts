@@ -1,7 +1,8 @@
 import { initContextCache } from '@pothos/core'
 import {
-  GraphQLError,
   GraphQLBoolean,
+  GraphQLError,
+  type GraphQLFieldConfigArgumentMap,
   GraphQLObjectType,
   GraphQLSchema,
   GraphQLString,
@@ -19,11 +20,15 @@ import {
 } from '@core/prisma/journeys/client'
 import { prisma as usersDb } from '@core/prisma/users/client'
 
-import type { AuthenticatedContext } from '../schema/authScopes'
 import { journeyWithAcl } from '../../test/journeyWithAcl'
+import type { AuthenticatedContext } from '../schema/authScopes'
 import { enqueueTemplateSite } from '../workers/plausible/templateSite'
 import { enqueueShortLinkDeletes } from '../workers/shortlinkDelete/queue'
 
+import {
+  changeJourneyAiEditing,
+  journeyAiEditingInput
+} from './journeyAiEditing'
 import {
   type PermissionActor,
   coordinateJourneyPermissionMutations,
@@ -32,10 +37,6 @@ import {
   journeyPermissionsEnvironment
 } from './mcpPermissions'
 import { deleteUnusedMedia } from './mediaCleanup/mediaCleanup'
-import {
-  changeJourneyAiEditing,
-  journeyAiEditingInput
-} from './journeyAiEditing'
 
 vi.mock('@core/prisma/users/client', () => ({
   prisma: { user: { findUnique: vi.fn(), findFirst: vi.fn() } }
@@ -244,26 +245,27 @@ function fixture() {
       mutation: new GraphQLObjectType({
         name: 'Mutation',
         fields: Object.fromEntries(
-          coordinatedPermissionMutations.map((name) => [
-            name,
-            {
-              type: name === 'journeyAiEditingSet' ? AiEditingResult : Result,
-              args:
-                name === 'journeyAiEditingSet'
-                  ? {
-                      id: { type: GraphQLString },
-                      enabled: { type: GraphQLBoolean },
-                      expectedRevision: { type: GraphQLString },
-                      expectedGeneration: { type: GraphQLString },
-                      requestId: { type: GraphQLString }
-                    }
-                  : ({ id: { type: GraphQLString } } as Record<
-                      string,
-                      { type: typeof GraphQLString | typeof GraphQLBoolean }
-                    >),
-              resolve: name === 'journeyAiEditingSet' ? aiEditingWrites : writes
+          coordinatedPermissionMutations.map((name) => {
+            const mutationArgs: GraphQLFieldConfigArgumentMap = {
+              id: { type: GraphQLString }
             }
-          ])
+            if (name === 'journeyAiEditingSet')
+              Object.assign(mutationArgs, {
+                enabled: { type: GraphQLBoolean },
+                expectedRevision: { type: GraphQLString },
+                expectedGeneration: { type: GraphQLString },
+                requestId: { type: GraphQLString }
+              })
+            return [
+              name,
+              {
+                type: name === 'journeyAiEditingSet' ? AiEditingResult : Result,
+                args: mutationArgs,
+                resolve:
+                  name === 'journeyAiEditingSet' ? aiEditingWrites : writes
+              }
+            ]
+          })
         )
       })
     })
