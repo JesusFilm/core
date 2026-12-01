@@ -826,22 +826,22 @@ describe('serializing concurrent recomputes of the same video', () => {
     // which only holds for the length of a transaction.
     expect(prismaMock.$transaction).toHaveBeenCalledTimes(1)
 
-    const [sqlParts, ...values] = prismaMock.$executeRaw.mock.calls[0] as [
+    const [sqlParts, ...values] = prismaMock.$queryRaw.mock.calls[0] as [
       readonly string[],
       ...unknown[]
     ]
-    expect(sqlParts.join(' ')).toContain('FOR UPDATE')
+    expect(sqlParts.join(' ')).toContain('FOR NO KEY UPDATE')
     expect(values).toEqual(['video-id'])
 
     // Lock before read: otherwise two concurrent variant writes against the
     // same parent both read the pre-write snapshot and the second write
     // clobbers the first.
-    expect(prismaMock.$executeRaw.mock.invocationCallOrder[0]).toBeLessThan(
+    expect(prismaMock.$queryRaw.mock.invocationCallOrder[0]).toBeLessThan(
       prismaMock.video.findUnique.mock.invocationCallOrder[0]
     )
     // ...and write while it is still held.
     expect(prismaMock.video.update.mock.invocationCallOrder[0]).toBeGreaterThan(
-      prismaMock.$executeRaw.mock.invocationCallOrder[0]
+      prismaMock.$queryRaw.mock.invocationCallOrder[0]
     )
   })
 })
@@ -863,17 +863,17 @@ describe('removeLanguageFromVideoIfUnused', () => {
     // Same column, same lost-update hazard as the cascade's own recompute: a
     // concurrent cascade write to this video must not be overwritten by this
     // function reading a pre-commit snapshot.
-    const [sqlParts, ...values] = prismaMock.$executeRaw.mock.calls[0] as [
+    const [sqlParts, ...values] = prismaMock.$queryRaw.mock.calls[0] as [
       readonly string[],
       ...unknown[]
     ]
-    expect(sqlParts.join(' ')).toContain('FOR UPDATE')
+    expect(sqlParts.join(' ')).toContain('FOR NO KEY UPDATE')
     expect(values).toEqual(['video-id'])
-    expect(prismaMock.$executeRaw.mock.invocationCallOrder[0]).toBeLessThan(
+    expect(prismaMock.$queryRaw.mock.invocationCallOrder[0]).toBeLessThan(
       prismaMock.video.findUnique.mock.invocationCallOrder[0]
     )
     expect(prismaMock.video.update.mock.invocationCallOrder[0]).toBeGreaterThan(
-      prismaMock.$executeRaw.mock.invocationCallOrder[0]
+      prismaMock.$queryRaw.mock.invocationCallOrder[0]
     )
     expect(prismaMock.video.update).toHaveBeenCalledWith({
       where: { id: 'video-id' },
@@ -926,7 +926,7 @@ describe('withAvailableLanguagesRecompute', () => {
     // variant insert/delete makes Postgres take a shared lock on the video
     // row, and upgrading that to exclusive afterwards lets two concurrent
     // callers deadlock on each other.
-    expect(prismaMock.$executeRaw.mock.invocationCallOrder[0]).toBeLessThan(
+    expect(prismaMock.$queryRaw.mock.invocationCallOrder[0]).toBeLessThan(
       write.mock.invocationCallOrder[0]
     )
     expect(write.mock.invocationCallOrder[0]).toBeLessThan(

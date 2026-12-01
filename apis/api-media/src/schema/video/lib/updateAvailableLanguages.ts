@@ -112,14 +112,19 @@ interface AvailableLanguagesSyncOptions {
 // Every transaction that recomputes a video must take this lock *first*,
 // before any other write. A write to a row that references the video (a
 // variant insert or delete) makes Postgres take a FOR KEY SHARE lock on the
-// video row; upgrading that to FOR UPDATE afterwards lets two concurrent
-// callers deadlock, each holding the shared lock and waiting on the other.
-// Locking up front gives every caller the same acquisition order.
+// video row; upgrading that to an exclusive lock afterwards lets two
+// concurrent callers deadlock, each holding the shared lock and waiting on
+// the other. Locking up front gives every caller the same acquisition order.
+//
+// FOR NO KEY UPDATE rather than FOR UPDATE: it is the lock the UPDATE below
+// takes anyway (the key is never touched), so it adds no new lock mode and,
+// unlike FOR UPDATE, does not block a concurrent VideoVariant insert's KEY
+// SHARE lock. $queryRaw because the statement returns a row (apis/AGENTS.md).
 async function lockVideoRow(
   tx: Prisma.TransactionClient,
   videoId: string
 ): Promise<void> {
-  await tx.$executeRaw`SELECT id FROM "Video" WHERE id = ${videoId} FOR UPDATE`
+  await tx.$queryRaw`SELECT id FROM "Video" WHERE id = ${videoId} FOR NO KEY UPDATE`
 }
 
 // Recomputes a video's availableLanguages from its current source data and
