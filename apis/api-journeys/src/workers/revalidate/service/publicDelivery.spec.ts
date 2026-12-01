@@ -39,11 +39,7 @@ describe('published worker acknowledgment', () => {
   it('acknowledges only after every trusted path succeeds, with redirects and response time bounded', async () => {
     const { db, job } = fixture()
     await deliverPublicRevalidation(job, db)
-    expect(
-      mockFetch.mock.calls.map(([url]) =>
-        typeof url === 'string' ? url : url instanceof URL ? url.href : url.url
-      )
-    ).toEqual([
+    expect(mockFetch.mock.calls.map(([url]) => url)).toEqual([
       'https://example.com/api/revalidate?accessToken=test-token&path=%2Fhome%2Flive',
       'https://example.com/api/revalidate?accessToken=test-token&path=%2Fhome%2Fembed%2Flive'
     ])
