@@ -375,7 +375,11 @@ export async function updateParentCollectionLanguages(
 ): Promise<void> {
   const failures: Array<{ videoId: string; error: unknown }> = []
 
-  let currentLevel = await collectNextLevel([childVideoId], childVideoId, failures)
+  let currentLevel = await collectNextLevel(
+    [childVideoId],
+    childVideoId,
+    failures
+  )
   let levelsWalked = 0
 
   while (currentLevel.length > 0) {
