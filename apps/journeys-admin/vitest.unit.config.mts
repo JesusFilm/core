@@ -17,6 +17,9 @@ export default defineConfig({
     retry: 0,
     coverage: {
       ...base.test?.coverage,
+      // External paths lift the uncovered-file scan above this root, where the
+      // inherited dotfile exclusion can prune the entire Admin source tree.
+      allowExternal: false,
       include: ['src/**/*.{ts,tsx}', 'pages/**/*.{ts,tsx}']
     }
   }
