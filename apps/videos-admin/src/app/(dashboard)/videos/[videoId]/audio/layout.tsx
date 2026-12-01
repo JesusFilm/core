@@ -91,9 +91,9 @@ const GET_VIDEO_VARIANT_UPLOADS = graphql(`
   }
 `)
 
-const videoVariantUploadStatusesToFetch: Array<
-  VideoVariantUploadRow['status']
-> = [...incompleteUploadStatuses, 'variantCreated']
+const supersessionEvidenceStatuses: Array<VideoVariantUploadRow['status']> = [
+  'variantCreated'
+]
 
 function partitionVideoVariantUploads(uploads: VideoVariantUploadRow[]): {
   outstandingUploads: VideoVariantUploadRow[]
@@ -182,8 +182,23 @@ export default function ClientLayout({
     stopPolling: stopUploadPolling
   } = useQuery(GET_VIDEO_VARIANT_UPLOADS, {
     variables: {
-      input: { videoId, statuses: videoVariantUploadStatusesToFetch },
-      // Sized for success rows sharing the budget with incomplete attempts.
+      input: { videoId, statuses: incompleteUploadStatuses },
+      limit: 100,
+      languageId: DEFAULT_VIDEO_LANGUAGE_ID
+    },
+    fetchPolicy: 'cache-and-network'
+  })
+
+  // Successful attempts are only supersession evidence. They are fetched
+  // separately so they cannot evict incomplete attempts from the 100-row
+  // budget above (rows are ordered by updatedAt desc across all languages).
+  const {
+    data: successfulUploadsData,
+    startPolling: startSuccessfulUploadPolling,
+    stopPolling: stopSuccessfulUploadPolling
+  } = useQuery(GET_VIDEO_VARIANT_UPLOADS, {
+    variables: {
+      input: { videoId, statuses: supersessionEvidenceStatuses },
       limit: 500,
       languageId: DEFAULT_VIDEO_LANGUAGE_ID
     },
@@ -194,10 +209,14 @@ export default function ClientLayout({
 
   const { outstandingUploads, supersededUploads } = useMemo(
     () =>
-      partitionVideoVariantUploads(
-        (uploadsData?.videoVariantUploads ?? []) as VideoVariantUploadRow[]
-      ),
-    [uploadsData?.videoVariantUploads]
+      partitionVideoVariantUploads([
+        ...(uploadsData?.videoVariantUploads ?? []),
+        ...(successfulUploadsData?.videoVariantUploads ?? [])
+      ] as VideoVariantUploadRow[]),
+    [
+      uploadsData?.videoVariantUploads,
+      successfulUploadsData?.videoVariantUploads
+    ]
   )
 
   useEffect(() => {
@@ -216,15 +235,22 @@ export default function ClientLayout({
   useEffect(() => {
     if (outstandingUploads.length > 0 || resumingUploadId != null) {
       startUploadPolling(3000)
-      return () => stopUploadPolling()
+      startSuccessfulUploadPolling(3000)
+      return () => {
+        stopUploadPolling()
+        stopSuccessfulUploadPolling()
+      }
     }
 
     stopUploadPolling()
+    stopSuccessfulUploadPolling()
   }, [
     outstandingUploads.length,
     resumingUploadId,
     startUploadPolling,
-    stopUploadPolling
+    stopUploadPolling,
+    startSuccessfulUploadPolling,
+    stopSuccessfulUploadPolling
   ])
 
   const hasPendingPublish = useMemo(

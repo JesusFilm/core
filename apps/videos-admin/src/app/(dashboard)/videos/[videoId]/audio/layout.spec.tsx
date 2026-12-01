@@ -231,11 +231,10 @@ describe('ClientLayout', () => {
               'r2Uploaded',
               'muxCreated',
               'muxReady',
-              'failed',
-              'variantCreated'
+              'failed'
             ]
           },
-          limit: 500,
+          limit: 100,
           languageId: '529'
         },
         previousData: undefined
@@ -262,11 +261,10 @@ describe('ClientLayout', () => {
               'r2Uploaded',
               'muxCreated',
               'muxReady',
-              'failed',
-              'variantCreated'
+              'failed'
             ]
           },
-          limit: 500,
+          limit: 100,
           languageId: '529'
         }
       })
@@ -382,6 +380,57 @@ describe('ClientLayout', () => {
       expect(screen.getByText('1 previous attempt')).toBeTruthy()
       expect(screen.queryByText('Retry')).toBeNull()
       expect(screen.queryByText('Add again')).toBeNull()
+    })
+
+    it('fetches successful attempts separately so they cannot evict incomplete attempts from the 100-row budget', () => {
+      const mockedUseQuery = useQuery as MockedFunction<typeof useQuery>
+      // 100 incomplete rows fill the incomplete query's whole budget, and the
+      // successes live in their own query instead of sharing that budget.
+      const incompleteRows = Array.from({ length: 100 }, (_, index) =>
+        makeUpload({
+          id: `upload-failed-${index}`,
+          status: 'failed',
+          languageId: `lang-${index}`,
+          errorMessage: `error-${index}`,
+          createdAt: '2026-06-01T00:00:00.000Z'
+        })
+      )
+
+      mockedUseQuery.mockImplementation(((_query: unknown, options: any) => {
+        const statuses: string[] | undefined =
+          options?.variables?.input?.statuses
+        if (statuses == null) return buildAdminVideoResult()
+        if (statuses.includes('variantCreated')) {
+          return buildUploadsResult([
+            makeUpload({
+              id: 'upload-success-0',
+              status: 'variantCreated',
+              languageId: 'lang-0',
+              createdAt: '2026-06-02T00:00:00.000Z'
+            })
+          ])
+        }
+        return buildUploadsResult(incompleteRows)
+      }) as any)
+
+      render(
+        <MockedProvider>
+          <ClientLayout>
+            <div>Child content</div>
+          </ClientLayout>
+        </MockedProvider>
+      )
+
+      const requestedStatuses = mockedUseQuery.mock.calls.map(
+        ([, options]) => (options as any)?.variables?.input?.statuses
+      )
+      expect(requestedStatuses).toContainEqual(
+        expect.not.arrayContaining(['variantCreated'])
+      )
+      expect(requestedStatuses).toContainEqual(['variantCreated'])
+      expect(screen.getByText('1 previous attempt')).toBeTruthy()
+      expect(screen.queryByText('error-0')).toBeNull()
+      expect(screen.getAllByText('Failed')).toHaveLength(99)
     })
 
     it('keeps an attempt outstanding when its only later success is for a different edition', () => {
@@ -1048,7 +1097,10 @@ describe('ClientLayout', () => {
       }
     ])
     mockedUseQuery.mockImplementation((_query, options?: any) => {
-      if (options?.variables?.input?.statuses != null) {
+      if (
+        options?.variables?.input?.statuses != null &&
+        !options.variables.input.statuses.includes('variantCreated')
+      ) {
         return {
           data: {
             videoVariantUploads: [
@@ -1291,7 +1343,10 @@ describe('ClientLayout', () => {
       }
     ])
     mockedUseQuery.mockImplementation((_query, options?: any) => {
-      if (options?.variables?.input?.statuses != null) {
+      if (
+        options?.variables?.input?.statuses != null &&
+        !options.variables.input.statuses.includes('variantCreated')
+      ) {
         return {
           data: {
             videoVariantUploads: [
@@ -1415,7 +1470,10 @@ describe('ClientLayout', () => {
       }
     ])
     mockedUseQuery.mockImplementation((_query, options?: any) => {
-      if (options?.variables?.input?.statuses != null) {
+      if (
+        options?.variables?.input?.statuses != null &&
+        !options.variables.input.statuses.includes('variantCreated')
+      ) {
         return {
           data: {
             videoVariantUploads: [
@@ -1564,7 +1622,10 @@ describe('ClientLayout', () => {
       }
     ])
     mockedUseQuery.mockImplementation((_query, options?: any) => {
-      if (options?.variables?.input?.statuses != null) {
+      if (
+        options?.variables?.input?.statuses != null &&
+        !options.variables.input.statuses.includes('variantCreated')
+      ) {
         return {
           data: { videoVariantUploads: uploadRows },
           loading: false,
