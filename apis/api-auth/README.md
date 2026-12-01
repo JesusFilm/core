@@ -4,6 +4,43 @@ Implements first approval in [#10549](https://github.com/JesusFilm/core/issues/1
 
 The pinned implementation is [oidc-provider 9.15.0](https://github.com/panva/node-oidc-provider/tree/v9.15.0). Development interactions and in-memory persistence are disabled. Supports pre-registered public web clients, public DCR and allowlisted CIMD draft-03. Requires PKCE S256 and exact redirects, binds the MCP resource audience, authenticates introspection and rotates refresh tokens. External clients receive opaque five-minute MCP tokens, never Firebase credentials.
 
+## Hosting the authorization module
+
+Issue #10777 extracts the existing authority as `createAuthorization` in
+`src/authorization.ts`. The database, issuer/configuration, identity adapter and
+eligibility adapter remain explicit inputs. Construction creates the provider
+and its handler without opening a listener, accessing persistence, installing
+signals or scheduling work.
+
+A host mounts `authorization.handler` on its Node HTTP server at the existing
+issuer paths. The original Host, origin, audience, internal-route authentication,
+request context and provider callback checks still apply. This slice does not
+relocate storage or change issuer URLs.
+
+- Await `start()` before admitting traffic. It checks the restricted database
+  role and environment binding, then runs startup cleanup and reconciliation.
+  Concurrent calls share initialization. Failure releases owned provider
+  resources; construct a new instance to retry.
+- Schedule `maintain()` explicitly. Concurrent ticks on one instance share a
+  pass. Across instances, existing database locks and conditional deletes
+  coordinate effects; no process-local leader or grant store is introduced.
+  A failed pass rejects and can be retried by the host.
+- Call `stop(signal?)` to close admission and wait for initialization, admitted
+  requests and maintenance before releasing provider resources. Repeated calls
+  are safe. It never closes the injected database or the host's HTTP server.
+  An aborted signal returns `false`, meaning work is still pending. It does not
+  cancel or settle authoritative operations. Call `stop()` again to await actual
+  completion before disconnecting persistence. Successful drain returns `true`.
+
+`createRuntime` in `src/runtime.ts` remains the standalone compatibility host.
+It uses this module, configures the existing HTTP server and owns the 60-second
+maintenance schedule and ten-second transport/drain deadline. `index.ts` retains
+port binding, process signals and database ownership. Shutdown reports pending
+work if the deadline expires and keeps persistence available until it settles.
+Liveness remains available while draining; readiness and new authorization
+requests reject. Embedding hosts supply their own scheduling, signal and server
+policies instead of calling `createRuntime`.
+
 ## Local startup
 
 Use Node 24 and the repository pnpm toolchain. Reuse the approved development Firebase project, normal local gateway/Journeys services and Admin. No new project or emulator is needed. Start the existing backend with `pnpm dev:api` and Admin normally. Use the same hostname for Admin and issuer, such as `127.0.0.1`, for browser cookie site matching.

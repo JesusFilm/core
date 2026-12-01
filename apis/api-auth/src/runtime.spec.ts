@@ -1,13 +1,20 @@
 import { generateKeyPairSync } from 'node:crypto'
+import { EventEmitter } from 'node:events'
+import { type IncomingMessage, Server, type ServerResponse } from 'node:http'
 import { Readable } from 'node:stream'
 
 import OidcProvider, { errors } from 'oidc-provider'
 import type { MockInstance } from 'vitest'
 
+import { createAuthorization } from './authorization'
 import { environmentBinding, readConfig } from './config'
 import { IdentityIneligible } from './identity'
+import { createMetadataFetcher } from './metadataFetch'
 import { createRuntime } from './runtime'
+import { requestGateSnapshots } from './store'
 import { type Database, digest } from './store'
+
+vi.mock('./metadataFetch', { spy: true })
 
 const now = new Date('2026-12-01T00:00:00.000Z')
 const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 })
@@ -55,6 +62,7 @@ function databaseFixture() {
         { unsafe: false, allowed: true, time: now, generation: 0, open: true }
       ]),
     $transaction: vi.fn(),
+    $disconnect: vi.fn(),
     authEnvironment: {
       upsert: vi.fn(),
       findUniqueOrThrow: vi
@@ -95,7 +103,7 @@ function databaseFixture() {
 // No listener, database, Firebase service or complete OAuth flow is started.
 describe('consent HTTP handler units', () => {
   let db: ReturnType<typeof databaseFixture>
-  let runtime: Awaited<ReturnType<typeof createRuntime>>
+  let runtime: ReturnType<typeof createAuthorization>
   let handler: Parameters<OidcProvider['use']>[0]
   let interaction: MockInstance<OidcProvider['interactionDetails']>
 
@@ -114,11 +122,12 @@ describe('consent HTTP handler units', () => {
         handler = middleware
         return this
       })
-    runtime = await createRuntime(config, {
+    runtime = createAuthorization(config, {
       db: db as unknown as Database,
       identity,
       eligibility
     })
+    await runtime.start()
     capture.mockRestore()
     interaction = vi.spyOn(runtime.provider, 'interactionDetails')
     interaction.mockResolvedValue({
@@ -135,7 +144,7 @@ describe('consent HTTP handler units', () => {
   })
 
   afterEach(async () => {
-    await runtime.close()
+    await runtime.stop()
     vi.restoreAllMocks()
   })
 
@@ -167,6 +176,44 @@ describe('consent HTTP handler units', () => {
     )
     return ctx
   }
+
+  it.each([
+    ['/.well-known/openid-configuration', 'GET', '', ''],
+    ['/auth', 'GET', '', ''],
+    ['/reg', 'POST', '', ''],
+    ['/token', 'POST', '', ''],
+    ['/token/introspection', 'POST', '', ''],
+    ['/token', 'POST', '16385', ''],
+    ['/reg', 'POST', '', 'chunked']
+  ])(
+    'preserves provider routing and bounded bodies for %s %s %s %s',
+    async (path, method, length, transfer) => {
+      const next = vi.fn().mockResolvedValue(undefined)
+      const headers: Record<string, string> = {
+        'Content-Length': length,
+        'Transfer-Encoding': transfer
+      }
+      const ctx = {
+        path,
+        method,
+        req: { headers: { host: new URL(config.AUTH_ISSUER).host } },
+        state: {},
+        status: 200,
+        body: undefined as unknown,
+        set: vi.fn(),
+        get: (name: string) => headers[name] ?? ''
+      }
+      await handler(ctx as unknown as Parameters<typeof handler>[0], next)
+      if (length || transfer) {
+        expect(ctx.status).toBe(413)
+        expect(ctx.body).toEqual({ error: 'request_too_large' })
+        expect(next).not.toHaveBeenCalled()
+        return
+      }
+      expect(next).toHaveBeenCalledOnce()
+      expect(ctx.set).toHaveBeenCalledWith('Cache-Control', 'no-store')
+    }
+  )
 
   it('returns safe retry after a details dependency failure and fresh CSRF on a healthy retry', async () => {
     identity.check.mockRejectedValueOnce(
@@ -334,5 +381,271 @@ describe('consent HTTP handler units', () => {
       body: { recovery: 'interaction_invalid' }
     })
     expect(eligibility).not.toHaveBeenCalled()
+  })
+})
+
+function deferred() {
+  let resolve!: () => void
+  const promise = new Promise<void>((done) => {
+    resolve = done
+  })
+  return { promise, resolve }
+}
+
+function responseFixture() {
+  return Object.assign(new EventEmitter(), {
+    writeHead: vi.fn(),
+    end: vi.fn(),
+    headersSent: false
+  })
+}
+
+// All HTTP boundaries are invoked in memory. No port or external service is used.
+describe('embeddable authorization lifecycle', () => {
+  let db: ReturnType<typeof databaseFixture>
+  let closeMetadata: ReturnType<typeof vi.fn<() => Promise<void>>>
+  let authorization: ReturnType<typeof createAuthorization>
+
+  beforeEach(() => {
+    db = databaseFixture()
+    closeMetadata = vi.fn().mockResolvedValue(undefined)
+    vi.mocked(createMetadataFetcher).mockReturnValue({
+      fetch: vi.fn(),
+      close: closeMetadata
+    })
+  })
+
+  afterEach(async () => {
+    await authorization?.stop()
+    vi.restoreAllMocks()
+  })
+
+  function construct() {
+    authorization = createAuthorization(config, {
+      db: db as unknown as Database,
+      identity,
+      eligibility
+    })
+    return authorization
+  }
+
+  it('imports and constructs without persistence access, listeners, signals or scheduled work', async () => {
+    const listener = vi.spyOn(Server.prototype, 'listen')
+    const interval = vi.spyOn(globalThis, 'setInterval')
+    const timeout = vi.spyOn(globalThis, 'setTimeout')
+    const signal = vi.spyOn(process, 'once')
+    vi.resetModules()
+    const { createAuthorization: imported } = await import(
+      /* webpackChunkName: "agent-authorization" */ './authorization'
+    )
+    const instance = imported(config, {
+      db: db as unknown as Database,
+      identity,
+      eligibility
+    })
+    expect(db.$queryRaw).not.toHaveBeenCalled()
+    expect(db.readPermit.deleteMany).not.toHaveBeenCalled()
+    expect(listener).not.toHaveBeenCalled()
+    expect(interval).not.toHaveBeenCalled()
+    expect(timeout).not.toHaveBeenCalled()
+    expect(signal).not.toHaveBeenCalled()
+    expect('server' in instance).toBe(false)
+    await instance.stop()
+  })
+
+  it('initializes only on explicit start and shares concurrent startup and maintenance', async () => {
+    construct()
+    await expect(authorization.maintain()).rejects.toThrow('Unavailable')
+    await Promise.all([authorization.start(), authorization.start()])
+    expect(db.readPermit.deleteMany).toHaveBeenCalledTimes(1)
+    const pending = deferred()
+    db.readPermit.deleteMany.mockImplementationOnce(async () => {
+      await pending.promise
+      return { count: 0 }
+    })
+    const first = authorization.maintain()
+    const second = authorization.maintain()
+    expect(first).toBe(second)
+    pending.resolve()
+    await Promise.all([first, second])
+    expect(db.readPermit.deleteMany).toHaveBeenCalledTimes(2)
+    await authorization.maintain()
+    expect(db.readPermit.deleteMany).toHaveBeenCalledTimes(3)
+    await expect(authorization.stop()).resolves.toBe(true)
+    await expect(authorization.stop()).resolves.toBe(true)
+    expect(closeMetadata).toHaveBeenCalledTimes(1)
+    await expect(authorization.start()).rejects.toThrow('stopped')
+    await expect(authorization.maintain()).rejects.toThrow('Unavailable')
+  })
+
+  it.each(['role', 'environment', 'cleanup', 'reconciliation'])(
+    'releases owned resources on %s startup failure without closing injected storage',
+    async (step) => {
+      construct()
+      if (step === 'role')
+        db.$queryRaw.mockRejectedValueOnce(new Error('failed'))
+      if (step === 'environment')
+        db.authEnvironment.findUniqueOrThrow.mockRejectedValueOnce(
+          new Error('failed')
+        )
+      if (step === 'cleanup')
+        db.readPermit.deleteMany.mockRejectedValueOnce(new Error('failed'))
+      if (step === 'reconciliation')
+        db.connectionChange.findMany.mockRejectedValueOnce(new Error('failed'))
+      await expect(authorization.start()).rejects.toThrow('failed')
+      await authorization.stop()
+      await authorization.stop()
+      expect(closeMetadata).toHaveBeenCalledTimes(1)
+      expect(db.$disconnect).not.toHaveBeenCalled()
+    }
+  )
+
+  it('stops during partial startup without becoming ready or leaking resources', async () => {
+    construct()
+    const pending = deferred()
+    db.readPermit.deleteMany.mockImplementationOnce(async () => {
+      await pending.promise
+      return { count: 0 }
+    })
+    const starting = authorization.start()
+    const stopping = authorization.stop()
+    pending.resolve()
+    await starting
+    await expect(stopping).resolves.toBe(true)
+    const res = responseFixture()
+    authorization.handler(
+      {} as IncomingMessage,
+      res as unknown as ServerResponse
+    )
+    expect(res.writeHead).toHaveBeenCalledWith(503, expect.any(Object))
+    expect(closeMetadata).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps accepted work pending after the host deadline and rejects new admission', async () => {
+    const accepted = deferred()
+    const entered = deferred()
+    vi.spyOn(OidcProvider.prototype, 'callback').mockReturnValue(async () => {
+      entered.resolve()
+      await accepted.promise
+    })
+    construct()
+    const res = responseFixture()
+    authorization.handler(
+      {} as IncomingMessage,
+      res as unknown as ServerResponse
+    )
+    expect(res.writeHead).toHaveBeenCalledWith(503, expect.any(Object))
+    await authorization.start()
+    authorization.handler(
+      {} as IncomingMessage,
+      responseFixture() as unknown as ServerResponse
+    )
+    await entered.promise
+    const deadline = new AbortController()
+    const stopping = authorization.stop(deadline.signal)
+    deadline.abort()
+    await expect(stopping).resolves.toBe(false)
+    expect(closeMetadata).not.toHaveBeenCalled()
+    res.writeHead.mockClear()
+    authorization.handler(
+      {} as IncomingMessage,
+      res as unknown as ServerResponse
+    )
+    expect(res.writeHead).toHaveBeenCalledWith(503, expect.any(Object))
+    accepted.resolve()
+    await expect(authorization.stop()).resolves.toBe(true)
+    expect(closeMetadata).toHaveBeenCalledTimes(1)
+  })
+
+  it('waits for a running maintenance pass and recovers from a failed pass', async () => {
+    construct()
+    await authorization.start()
+    db.readPermit.deleteMany.mockRejectedValueOnce(
+      new Error('storage unavailable')
+    )
+    await expect(authorization.maintain()).rejects.toThrow(
+      'storage unavailable'
+    )
+    const pending = deferred()
+    db.readPermit.deleteMany.mockImplementationOnce(async () => {
+      await pending.promise
+      return { count: 0 }
+    })
+    const maintenance = authorization.maintain()
+    const deadline = new AbortController()
+    const stopping = authorization.stop(deadline.signal)
+    deadline.abort()
+    await expect(stopping).resolves.toBe(false)
+    expect(closeMetadata).not.toHaveBeenCalled()
+    pending.resolve()
+    await maintenance
+    await authorization.stop()
+    expect(closeMetadata).toHaveBeenCalledTimes(1)
+  })
+
+  it('isolates request context and host shutdown while sharing injected storage', async () => {
+    const contexts: unknown[] = []
+    const callback = vi.fn(async () => {
+      contexts.push(requestGateSnapshots.getStore())
+    })
+    vi.spyOn(OidcProvider.prototype, 'callback').mockReturnValue(callback)
+    construct()
+    const second = createAuthorization(config, {
+      db: db as unknown as Database,
+      identity,
+      eligibility
+    })
+    await Promise.all([authorization.start(), second.start()])
+    authorization.handler(
+      {} as IncomingMessage,
+      responseFixture() as unknown as ServerResponse
+    )
+    expect(callback).toHaveBeenCalledOnce()
+    await authorization.stop()
+    second.handler(
+      {} as IncomingMessage,
+      responseFixture() as unknown as ServerResponse
+    )
+    await second.stop()
+    expect(callback).toHaveBeenCalledTimes(2)
+    expect(contexts[0]).toBeInstanceOf(Map)
+    expect(contexts[1]).toBeInstanceOf(Map)
+    expect(contexts[0]).not.toBe(contexts[1])
+    expect(requestGateSnapshots.getStore()).toBeUndefined()
+    expect(db.$disconnect).not.toHaveBeenCalled()
+  })
+
+  it('contains provider failures through the mounted handler', async () => {
+    vi.spyOn(OidcProvider.prototype, 'callback').mockReturnValue(async () => {
+      throw new Error('private failure')
+    })
+    construct()
+    await authorization.start()
+    const res = responseFixture()
+    authorization.handler(
+      {} as IncomingMessage,
+      res as unknown as ServerResponse
+    )
+    await authorization.stop()
+    expect(res.writeHead).toHaveBeenCalledWith(503, expect.any(Object))
+    expect(res.end).toHaveBeenCalledWith('{"error":"unavailable"}')
+  })
+
+  it('keeps the standalone wrapper scheduling and shutdown idempotent', async () => {
+    const listener = vi.spyOn(Server.prototype, 'listen')
+    const interval = vi.spyOn(globalThis, 'setInterval')
+    const runtime = await createRuntime(config, {
+      db: db as unknown as Database,
+      identity,
+      eligibility
+    })
+    expect(listener).not.toHaveBeenCalled()
+    expect(interval).toHaveBeenCalledTimes(1)
+    expect(interval).toHaveBeenCalledWith(expect.any(Function), 60000)
+    expect(runtime.server.requestTimeout).toBe(10000)
+    expect(runtime.server.headersTimeout).toBe(10000)
+    const closing = runtime.close()
+    expect(runtime.close()).toBe(closing)
+    await expect(closing).resolves.toBe(true)
   })
 })
