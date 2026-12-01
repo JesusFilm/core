@@ -10,13 +10,14 @@ export default defineConfig({
   root: fileURLToPath(new URL('.', import.meta.url)),
   test: {
     ...base.test,
-    include: suites['journeys-admin'].files.map((file) => file.slice('apps/journeys-admin/'.length)),
+    include: suites['journeys-admin'].files.map((file) =>
+      file.slice('apps/journeys-admin/'.length)
+    ),
     passWithNoTests: false,
     retry: 0,
     coverage: {
       ...base.test?.coverage,
-      include: ['src/**/*.{ts,tsx}'],
-      
+      include: ['src/**/*.{ts,tsx}']
     }
   }
 })

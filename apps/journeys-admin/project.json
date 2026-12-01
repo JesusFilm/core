@@ -3,12 +3,8 @@
   "$schema": "../../node_modules/nx/schemas/project-schema.json",
   "sourceRoot": "apps/journeys-admin",
   "projectType": "application",
-  "tags": [
-    "doppler_config:stg_dev"
-  ],
-  "implicitDependencies": [
-    "locales"
-  ],
+  "tags": ["doppler_config:stg_dev"],
+  "implicitDependencies": ["locales"],
   "targets": {
     "build": {
       "executor": "nx:run-commands",
@@ -32,9 +28,7 @@
     },
     "_build": {
       "executor": "@nx/next:build",
-      "outputs": [
-        "{options.outputPath}"
-      ],
+      "outputs": ["{options.outputPath}"],
       "options": {
         "outputPath": "dist/apps/journeys-admin"
       },
@@ -129,18 +123,14 @@
     },
     "test": {
       "executor": "@nx/vitest:test",
-      "outputs": [
-        "{workspaceRoot}/coverage/apps/journeys-admin"
-      ],
+      "outputs": ["{workspaceRoot}/coverage/apps/journeys-admin"],
       "options": {
         "configFile": "apps/journeys-admin/vitest.config.mts"
       }
     },
     "lint": {
       "executor": "@nx/eslint:lint",
-      "outputs": [
-        "{options.outputFile}"
-      ],
+      "outputs": ["{options.outputFile}"],
       "options": {
         "cache": true,
         "cacheLocation": ".cache/journeys-admin/eslint",
@@ -167,9 +157,7 @@
     },
     "codegen": {
       "executor": "nx:run-commands",
-      "outputs": [
-        "{projectRoot}/__generated__"
-      ],
+      "outputs": ["{projectRoot}/__generated__"],
       "options": {
         "commands": [
           {

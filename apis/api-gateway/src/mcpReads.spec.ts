@@ -46,10 +46,12 @@ async function invoke(request: Request, configured = true) {
 
 describe('MCP gateway relay', () => {
   const fetchOwner = vi.fn()
+
   beforeEach(() => {
     fetchOwner.mockReset()
     vi.stubGlobal('fetch', fetchOwner)
   })
+
   afterEach(() => vi.unstubAllGlobals())
 
   it('leaves ordinary GraphQL to federation and denies restricted credentials there', async () => {
