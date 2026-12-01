@@ -381,7 +381,12 @@ describe('Users profile retirement reference', () => {
       )
     )
     db.readPermit.count.mockImplementation(({ where } = {}) =>
-      prismaResult(accepted.has(String(where?.connectionId)) ? 1 : 0)
+      prismaResult(
+        typeof where?.connectionId === 'string' &&
+          accepted.has(where.connectionId)
+          ? 1
+          : 0
+      )
     )
     const secret = 'synthetic-users-secret-with-at-least-32-characters'
     const retire = () =>
