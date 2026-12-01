@@ -14,7 +14,8 @@ import {
   calculateExpiry,
   consentFailure,
   createAgentGrant,
-  durations
+  durations,
+  requestedAccessMode
 } from './consent'
 import { createEligibilityReader } from './eligibility'
 import type { Identity, ReadEligibility } from './identity'
@@ -333,6 +334,8 @@ export async function createRuntime(
       )
         throw new HttpFailure(403)
       verifiedClient = details.params.client_id
+      const requestedScope =
+        typeof details.params.scope === 'string' ? details.params.scope : ''
       if (ctx.method === 'GET' && !route[2]) {
         ctx.redirect(
           `${config.AUTH_ADMIN_ORIGIN}/agents/connect?interaction=${encodeURIComponent(details.uid)}`
@@ -393,6 +396,8 @@ export async function createRuntime(
           clientName: client.clientName ?? client.clientId,
           clientId: client.clientId,
           redirectUri: details.params.redirect_uri,
+          canRequestEdit:
+            requestedAccessMode('edit', requestedScope) === 'edit',
           journeys,
           reconnectableConnections: (
             await db.agentConnection.findMany({
@@ -406,13 +411,21 @@ export async function createRuntime(
               },
               take: 100
             })
-          ).map((connection) => ({
-            id: connection.id,
-            version: connection.version,
-            journeyIds: connection.journeyIds,
-            mode: connection.mode,
-            expiresAt: connection.expiresAt.toISOString()
-          })),
+          )
+            .filter(
+              (connection) =>
+                requestedAccessMode(
+                  connection.mode as AccessMode,
+                  requestedScope
+                ) === connection.mode
+            )
+            .map((connection) => ({
+              id: connection.id,
+              version: connection.version,
+              journeyIds: connection.journeyIds,
+              mode: connection.mode,
+              expiresAt: connection.expiresAt.toISOString()
+            })),
           csrf,
           duration: 'week'
         }
@@ -427,6 +440,10 @@ export async function createRuntime(
         throw new HttpFailure(403)
       if (route[2] === 'review') {
         const selection = selectionSchema.parse(body)
+        if (
+          requestedAccessMode(selection.mode, requestedScope) !== selection.mode
+        )
+          throw new HttpFailure(403)
         const reconnect = selection.connectionId
           ? await db.agentConnection.findFirst({
               where: {
@@ -551,6 +568,8 @@ export async function createRuntime(
         return
       }
       const approvedMode = z.enum(['view', 'edit']).parse(existing.mode)
+      if (requestedAccessMode(approvedMode, requestedScope) !== approvedMode)
+        throw new HttpFailure(403)
       const gates = await captureGates(db, [
         `account:${evidence.userId}`,
         ...existing.journeyIds.map((id) => `journey:${id}`),
@@ -612,16 +631,36 @@ export async function createRuntime(
               connection.expiresAt.getTime() !== expiresAt.getTime()
             )
               throw new HttpFailure(409)
+            // Reconnect may request fewer scopes than the previous credentials.
+            // Replace the grant so the callback and durable authority agree.
+            const id = await transactionScope.run(transaction, () =>
+              createAgentGrant(
+                provider,
+                config.AUTH_AUDIENCE,
+                evidence.userId,
+                verifiedClient!,
+                approvedMode,
+                requestedScope
+              )
+            )
+            await transaction.oAuthArtifact.deleteMany({
+              where: {
+                OR: [
+                  { grantId: connection.grantId },
+                  { model: 'Grant', id: connection.grantId }
+                ]
+              }
+            })
             await transaction.agentConnection.update({
               where: { id: connection.id },
-              data: { credentialsPending: false }
+              data: { grantId: id, credentialsPending: false }
             })
             await audit(transaction, 'consent', 'allowed', {
               userId: evidence.userId,
               clientId: verifiedClient,
               journeyIds: connection.journeyIds
             })
-            return connection.grantId
+            return id
           }
           return transactionScope.run(transaction, async () => {
             const id = await createAgentGrant(
@@ -629,7 +668,8 @@ export async function createRuntime(
               config.AUTH_AUDIENCE,
               evidence.userId,
               verifiedClient!,
-              approvedMode
+              approvedMode,
+              requestedScope
             )
             await transaction.agentConnection.create({
               data: {

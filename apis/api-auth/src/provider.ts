@@ -6,6 +6,7 @@ import OidcProvider, {
 } from 'oidc-provider'
 
 import type { AuthConfig } from './config'
+import { journeyScopes, supportedScopes } from './consent'
 import type { Identity } from './identity'
 import { createMetadataFetcher } from './metadataFetch'
 import { type Database, adapterFactory, databaseTime } from './store'
@@ -22,6 +23,9 @@ export function validateClient(
   )
     return
   if (
+    metadata.scope
+      ?.split(' ')
+      .some((scope) => !supportedScopes.includes(scope)) ||
     metadata.token_endpoint_auth_method !== 'none' ||
     metadata.application_type === 'native' ||
     metadata.grant_types?.some(
@@ -113,7 +117,7 @@ export function createProvider(
       }
     },
     responseTypes: ['code'],
-    scopes: ['offline_access'],
+    scopes: supportedScopes,
     pkce: { required: () => true },
     interactions: {
       policy,
@@ -145,7 +149,7 @@ export function createProvider(
           if (resource !== config.AUTH_AUDIENCE)
             throw new errors.InvalidTarget('Invalid resource')
           return {
-            scope: 'journeys:read journeys:edit',
+            scope: journeyScopes.join(' '),
             audience: config.AUTH_AUDIENCE,
             accessTokenFormat: 'opaque',
             accessTokenTTL: 300

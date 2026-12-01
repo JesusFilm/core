@@ -4,7 +4,12 @@ import type OidcProvider from 'oidc-provider'
 import { z } from 'zod'
 
 import type { AuthConfig } from './config'
-import { calculateExpiry, createAgentGrant, durations } from './consent'
+import {
+  agentGrantScope,
+  calculateExpiry,
+  createAgentGrant,
+  durations
+} from './consent'
 import { createEligibilityReader } from './eligibility'
 import type { Identity, ReadEligibility } from './identity'
 import {
@@ -390,12 +395,21 @@ export function createConnectionManagement(
         }
         if (selection)
           await transactionScope.run(tx, async () => {
+            const previous = await tx.oAuthArtifact.findUnique({
+              where: { model_id: { model: 'Grant', id: current.grantId } }
+            })
+            const requestedScope = agentGrantScope(
+              previous?.payload ?? {},
+              config.AUTH_AUDIENCE
+            )
             const grantId = await createAgentGrant(
               provider,
               config.AUTH_AUDIENCE,
               current.userId,
               current.clientId,
-              selection.mode === 'edit' ? 'edit' : 'view'
+              selection.mode === 'edit' ? 'edit' : 'view',
+              // Access review is a separate, explicit approval of expansion.
+              `${requestedScope} journeys:read${selection.mode === 'edit' ? ' journeys:edit' : ''}`
             )
             await tx.oAuthArtifact.deleteMany({
               where: {
@@ -514,12 +528,16 @@ export function createConnectionManagement(
         throw new ConnectionFailure(409)
       const expiresAt = calculateExpiry(approvedAt, review.duration)
       await transactionScope.run(tx, async () => {
+        const previous = await tx.oAuthArtifact.findUnique({
+          where: { model_id: { model: 'Grant', id: current.grantId } }
+        })
         const grantId = await createAgentGrant(
           provider,
           config.AUTH_AUDIENCE,
           current.userId,
           current.clientId,
-          current.mode === 'edit' ? 'edit' : 'view'
+          current.mode === 'edit' ? 'edit' : 'view',
+          agentGrantScope(previous?.payload ?? {}, config.AUTH_AUDIENCE)
         )
         await tx.oAuthArtifact.deleteMany({
           where: {

@@ -51,6 +51,7 @@ const consentDetails = {
   clientId: 'client-a',
   redirectUri: 'https://client.example/callback',
   csrf: 'csrf',
+  canRequestEdit: true,
   journeys: [{ id: 'draft-a', title: 'Draft A', canEdit: true }]
 }
 const consentReview = {
@@ -96,6 +97,7 @@ describe('AgentConsent', () => {
               clientId: 'client-a',
               redirectUri: 'https://client.example/callback',
               csrf: 'synthetic-csrf',
+              canRequestEdit: true,
               journeys: [{ id: 'draft-a', title: 'Draft A', canEdit: true }]
             })
           )
@@ -133,6 +135,7 @@ describe('AgentConsent', () => {
             clientId: 'client-a',
             redirectUri: 'https://client.example/callback',
             csrf: 'fresh-csrf',
+            canRequestEdit: true,
             journeys: [{ id: 'draft-a', title: 'Draft A', canEdit: true }]
           })
         )
@@ -408,6 +411,44 @@ describe('AgentConsent', () => {
     })
   })
 
+  it.each([true, false])(
+    'preserves View only through review recovery when editing is requested: %s',
+    async (canRequestEdit) => {
+      const details = { ...consentDetails, canRequestEdit }
+      const request = vi
+        .fn()
+        .mockResolvedValueOnce(jsonResponse(details))
+        .mockResolvedValueOnce(jsonResponse({ recovery: 'retry' }, 503))
+        .mockResolvedValueOnce(jsonResponse({ ...details, csrf: 'new-csrf' }))
+        .mockResolvedValueOnce(jsonResponse({ ...consentReview, mode: 'view' }))
+      vi.stubGlobal('fetch', request)
+      render(
+        <AgentConsent issuer="https://auth.example" interaction="view-retry" />
+      )
+      const viewOnly = await screen.findByRole('radio', { name: 'View only' })
+      if (canRequestEdit) fireEvent.click(viewOnly)
+      expect(viewOnly).toBeChecked()
+      fireEvent.click(screen.getByRole('checkbox', { name: 'Draft A' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Review connection' }))
+      fireEvent.click(await screen.findByRole('button', { name: 'Retry' }))
+      expect(
+        await screen.findByRole('checkbox', { name: 'Draft A' })
+      ).toBeChecked()
+      expect(screen.getByRole('radio', { name: 'View only' })).toBeChecked()
+      expect(
+        screen.getByRole('radio', { name: 'View and edit drafts' })
+      ).toHaveProperty('disabled', !canRequestEdit)
+      fireEvent.click(screen.getByRole('button', { name: 'Review connection' }))
+      await screen.findByRole('button', { name: 'Approve connection' })
+      expect(JSON.parse(request.mock.calls[3][1].body)).toEqual({
+        csrf: 'new-csrf',
+        journeyIds: ['draft-a'],
+        mode: 'view',
+        duration: 'week'
+      })
+    }
+  )
+
   it.each([
     { mode: 'view' },
     { journeyIds: ['draft-a', 'unselected'] },
@@ -628,6 +669,7 @@ describe('AgentConsent', () => {
             clientId: 'client-a',
             redirectUri: 'https://client.example/callback',
             csrf: 'synthetic-csrf',
+            canRequestEdit: true,
             journeys: [{ id: 'draft-a', title: 'Draft A', canEdit: true }]
           })
         )
@@ -663,6 +705,7 @@ describe('AgentConsent', () => {
                   clientId: 'client-a',
                   redirectUri: 'https://client.example/callback',
                   csrf: 'synthetic-csrf',
+                  canRequestEdit: true,
                   journeys: [
                     { id: 'draft-a', title: 'Draft A', canEdit: true },
                     { id: 'draft-b', title: 'Draft B', canEdit: true }
@@ -699,6 +742,47 @@ describe('AgentConsent', () => {
     expect(requests).toHaveLength(2)
   })
 
+  it('offers only View only when authorization requested read access', async () => {
+    const requests: Array<Record<string, unknown>> = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init: RequestInit) => {
+        requests.push(
+          JSON.parse(init.body as string) as Record<string, unknown>
+        )
+        return Response.json(
+          url.endsWith('/details')
+            ? {
+                clientName: 'Read agent',
+                clientId: 'client-a',
+                redirectUri: 'https://client.example/callback',
+                csrf: 'synthetic-csrf',
+                canRequestEdit: false,
+                journeys: [{ id: 'draft-a', title: 'Draft A', canEdit: true }]
+              }
+            : {
+                reviewToken: 'server-review',
+                expiresAt: '2027-01-31T14:15:16.000Z',
+                mode: 'view',
+                duration: 'week',
+                journeyIds: ['draft-a']
+              }
+        )
+      })
+    )
+    render(
+      <AgentConsent issuer="https://auth.example" interaction="read-only" />
+    )
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Draft A' }))
+    expect(screen.getByRole('radio', { name: 'View only' })).toBeChecked()
+    expect(
+      screen.getByRole('radio', { name: 'View and edit drafts' })
+    ).toBeDisabled()
+    fireEvent.click(screen.getByRole('button', { name: 'Review connection' }))
+    await screen.findByRole('button', { name: 'Approve connection' })
+    expect(requests[1].mode).toBe('view')
+  })
+
   it('does not offer approval when the server rejects consent review', async () => {
     vi.stubGlobal(
       'fetch',
@@ -712,6 +796,7 @@ describe('AgentConsent', () => {
                     clientId: 'client-a',
                     redirectUri: 'https://client.example/callback',
                     csrf: 'synthetic-csrf',
+                    canRequestEdit: true,
                     journeys: [
                       { id: 'draft-a', title: 'Draft A', canEdit: true }
                     ]
@@ -749,6 +834,7 @@ describe('AgentConsent', () => {
                   clientId: 'client-a',
                   redirectUri: 'https://client.example/callback',
                   csrf: 'csrf',
+                  canRequestEdit: true,
                   journeys: [
                     { id: 'draft-a', title: 'Draft A', canEdit: true }
                   ],

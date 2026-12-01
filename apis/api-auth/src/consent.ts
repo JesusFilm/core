@@ -1,4 +1,5 @@
-import OidcProvider, { errors } from 'oidc-provider'
+import type OidcProvider from 'oidc-provider'
+import { errors } from 'oidc-provider'
 import { z } from 'zod'
 
 import { IdentityIneligible } from './identity'
@@ -53,20 +54,71 @@ export const durations = ['day', 'week', 'month', 'year'] as const
 export type Duration = (typeof durations)[number]
 export type AccessMode = 'view' | 'edit'
 
+export const journeyScopes = ['journeys:read', 'journeys:edit'] as const
+export const supportedScopes = ['openid', 'offline_access', ...journeyScopes]
+
+export function requestedAccessMode(
+  mode: AccessMode,
+  scope: string
+): AccessMode {
+  return mode === 'edit' && scope.split(' ').includes('journeys:edit')
+    ? 'edit'
+    : 'view'
+}
+
+// Read the durable grant directly so explicit renewal also works after expiry.
+// Encountered scopes include refusals, which must still satisfy provider consent.
+export function agentGrantScope(payload: unknown, audience: string): string {
+  const namespace = z.object({
+    openid: z.object({ scope: z.string().optional() }).optional(),
+    resources: z.record(z.string(), z.string()).optional()
+  })
+  const grant = namespace
+    .extend({ rejected: namespace.optional() })
+    .parse(payload)
+  return [
+    ...new Set(
+      [
+        grant.openid?.scope,
+        grant.resources?.[audience],
+        grant.rejected?.openid?.scope,
+        grant.rejected?.resources?.[audience]
+      ]
+        .filter((scope): scope is string => Boolean(scope))
+        .flatMap((scope) => scope.split(' '))
+    )
+  ].join(' ')
+}
+
 export async function createAgentGrant(
   provider: OidcProvider,
   audience: string,
   userId: string,
   clientId: string,
-  mode: AccessMode
+  mode: AccessMode,
+  requestedScope: string
 ): Promise<string> {
+  const requested = [...new Set(requestedScope.split(' ').filter(Boolean))]
+  if (requested.some((scope) => !supportedScopes.includes(scope)))
+    throw new Error('Unsupported scope')
   const grant = new provider.Grant({ accountId: userId, clientId })
-  grant.addResourceScope(
-    audience,
-    mode === 'edit' ? 'journeys:read journeys:edit' : 'journeys:read'
+  const approved = requested.filter(
+    (scope) => mode === 'edit' || scope !== 'journeys:edit'
   )
-  if (mode === 'view') grant.rejectResourceScope(audience, 'journeys:edit')
-  grant.addOIDCScope('offline_access')
+  const resourceScope = approved
+    .filter((scope) =>
+      journeyScopes.some((journeyScope) => journeyScope === scope)
+    )
+    .join(' ')
+  if (resourceScope) grant.addResourceScope(audience, resourceScope)
+  if (approved.length) grant.addOIDCScope(approved.join(' '))
+  const rejected = requested
+    .filter((scope) => !approved.includes(scope))
+    .join(' ')
+  if (rejected) {
+    grant.rejectResourceScope(audience, rejected)
+    grant.rejectOIDCScope(rejected)
+  }
   return grant.save()
 }
 

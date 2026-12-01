@@ -24,6 +24,7 @@ const detailsSchema = z.object({
   clientId: z.string().min(1),
   redirectUri: z.string().url(),
   csrf: z.string().min(1),
+  canRequestEdit: z.boolean(),
   journeys: z.array(
     z.object({ id: z.string(), title: z.string(), canEdit: z.boolean() })
   ),
@@ -208,12 +209,14 @@ function ConsentSession({
         throw new RequestFailure('interaction_invalid')
       binding.current = result
       setDetails(result)
+      const allowedMode = result.canRequestEdit ? mode : 'view'
+      setMode(allowedMode)
       // Retain only the user's existing choices. Never select new journeys on reload.
       setSelected((current) =>
         current.filter((id) =>
           result.journeys.some(
             (journey) =>
-              journey.id === id && (mode === 'view' || journey.canEdit)
+              journey.id === id && (allowedMode === 'view' || journey.canEdit)
           )
         )
       )
@@ -470,7 +473,9 @@ function ConsentSession({
                   <FormControlLabel
                     value="edit"
                     control={<Radio />}
-                    disabled={busy || Boolean(reconnect)}
+                    disabled={
+                      busy || Boolean(reconnect) || !details.canRequestEdit
+                    }
                     label={t('View and edit drafts')}
                   />
                 </RadioGroup>
