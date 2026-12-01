@@ -985,7 +985,7 @@ export function createJourneyEditHandler(
                   kind: publicDeliveryKind,
                   status: 'pending',
                   createdAt: completedAt,
-                  completedAt: undefined,
+                  completedAt: null,
                   payload: {
                     version: '1',
                     revision,

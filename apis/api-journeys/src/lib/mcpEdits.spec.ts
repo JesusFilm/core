@@ -840,7 +840,7 @@ describe('dynamic draft and published edit owner', () => {
         data: expect.objectContaining({
           kind: 'public_revalidation',
           status: 'pending',
-          completedAt: undefined,
+          completedAt: null,
           payload: expect.objectContaining({
             revision: '2',
             paths: expect.arrayContaining([
