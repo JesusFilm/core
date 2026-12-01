@@ -4,7 +4,7 @@ See [operations and rollback](OPERATIONS.md) for durable cross-replica admission
 
 This workspace implements the portable runtime and granted journey reads, under [#10157](https://github.com/JesusFilm/core/issues/10157). `disabled` mode has an empty tool catalog. `granted-reads` mode registers `journeys_list`, `journey_read`, `journey_edit`, `journey_operation_get`, `journey_history`, `journey_undo` and `journey_redo`, using the separate issuer, restricted exchange, gateway and owning Journeys API. See [granted-read setup](GRANTED_READS.md) and [saved draft edits](SAVED_EDITS.md). The owning edit switch defaults off. Public URLs and guest access supply no authority. Source discovery, media jobs and private preview are implemented behind their owning configuration and authorization. See [local Media setup](LOCAL_MEDIA.md) for the complete participant launcher, preflight and pending manual checks.
 
-For normal authorized local work, use [the API Users cutover workflow](LOCAL_AUTHORIZATION.md). `pnpm dev:api` owns Users and Media; `pnpm dev:mcp` adds only MCP. The standalone wrapper is available only through the explicit rollback process file.
+For normal authorized local work, use [the API Users cutover workflow](LOCAL_AUTHORIZATION.md). `pnpm dev:api` owns Users and Media; `pnpm dev:mcp` adds only MCP. Rollback restores the pinned predecessor checkout/image and its configuration; see the retirement runbook.
 
 ## Start locally
 
@@ -152,7 +152,7 @@ Follow [TESTING.md](TESTING.md) for the explicit unit inventory and required man
 ```sh
 pnpm exec nx lint api-mcp
 pnpm exec nx type-check api-mcp
-pnpm exec nx run-many -t test-unit --projects=api-auth,api-mcp,api-users,api-journeys,api-gateway,api-media,journeys-admin
+pnpm exec nx run-many -t test-unit --projects=api-mcp,api-users,api-journeys,api-gateway,api-media,journeys-admin
 ```
 
 Listener, provider-stream, replica and cross-service suites were removed under #10799. Runtime health/readiness, Host/Origin checks, deadlines, drain and redaction remain production controls. Manually observe their behavior with synthetic local participants; record unavailable checks as pending. Owning accepted work still needs positive settlement. Unit results do not establish isolation, distributed settlement, OAuth compatibility or deployed ingress.

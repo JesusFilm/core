@@ -150,9 +150,6 @@ describe('local media preflight', () => {
       1
     )
     expect(mcp).toEqual(['mcp: pnpm exec nx serve api-mcp'])
-    expect(readFileSync('Procfile.mcp-rollback', 'utf8')).toContain(
-      'serve api-auth'
-    )
   })
 
   it.each(['api-mcp', 'api-journeys', 'api-media'] as const)(

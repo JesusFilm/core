@@ -1,3 +1,7 @@
+# Historical standalone authority documentation
+
+Inert source record from pre-retirement revision `900a9dba3180082dcbcf11a234c5ccd81964bcc8`. Commands and relative links below describe that checkout only. Use the current API Users runbook for startup.
+
 # Agent sign-in and consent
 
 Implements first approval in [#10549](https://github.com/JesusFilm/core/issues/10549), under [#10157](https://github.com/JesusFilm/core/issues/10157). `api-auth` owns OAuth state and application grants in private tables in the Users logical database. It does not replace api-users. [Granted reads and restricted exchange](../api-mcp/GRANTED_READS.md) are implemented by #10573. [Personal connections and renewal](CONNECTIONS.md) are implemented by #10574. Withdrawal and account-change coordination remain with their implementing slices.

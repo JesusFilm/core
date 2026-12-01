@@ -38,7 +38,7 @@ describe('stage release declarations and previous-digest rollback', () => {
       r.components.media.digest = 'latest'
     },
     (r: Release) => {
-      r.components.auth.revision = 'main'
+      r.components.users.revision = 'main'
     },
     (r: Release) => {
       r.bounds.replicas = 1
@@ -71,10 +71,10 @@ describe('stage release declarations and previous-digest rollback', () => {
       r.firebaseProject = r.production.firebaseProject
     },
     (r: Release) => {
-      r.roles.auth = r.roles.mcp
+      r.roles.users = r.roles.mcp
     },
     (r: Release) => {
-      r.roles.auth = 'arn:aws:iam::123456789012:role/production'
+      r.roles.users = 'arn:aws:iam::123456789012:role/production'
     },
     (r: Release) => {
       r.secrets[0].parameterArn =
@@ -102,12 +102,126 @@ describe('stage release declarations and previous-digest rollback', () => {
       r.secrets = r.secrets.slice(0, 1)
     },
     (r: Release) => {
-      r.readableDatabaseRevisions.auth = ['3'.repeat(40)]
+      r.readableDatabaseRevisions.usersAuthorization = ['3'.repeat(40)]
     }
   ])('rejects unsafe configuration case %#', (change) => {
     const manifest = example()
     change(manifest)
     expect(() => validateRelease(manifest)).toThrow()
+  })
+
+  it('rejects obsolete or mixed standalone topology and missing authorization migration evidence', () => {
+    const manifest = example()
+    expect(() => validateRelease({ ...manifest, schemaVersion: 1 })).toThrow(
+      'schemaVersion 2'
+    )
+    for (const invalid of [
+      {
+        ...manifest,
+        components: { ...manifest.components, auth: manifest.components.users }
+      },
+      { ...manifest, roles: { ...manifest.roles, auth: manifest.roles.users } },
+      {
+        ...manifest,
+        databaseRevisions: {
+          ...manifest.databaseRevisions,
+          auth: manifest.databaseRevisions.users
+        }
+      },
+      { ...manifest, authority: { ...manifest.authority, host: 'api-auth' } },
+      {
+        ...manifest,
+        authority: { ...manifest.authority, privateOrigin: manifest.issuer }
+      },
+      {
+        ...manifest,
+        retention: { ...manifest.retention, auditOwner: 'api-auth' }
+      },
+      {
+        ...manifest,
+        databaseRevisions: {
+          users: manifest.databaseRevisions.users,
+          journeys: manifest.databaseRevisions.journeys,
+          media: manifest.databaseRevisions.media
+        }
+      },
+      {
+        ...manifest,
+        databaseRoles: {
+          ...manifest.databaseRoles,
+          usersAuthorization: manifest.databaseRoles.usersAuthorizationMigration
+        }
+      },
+      {
+        ...manifest,
+        secrets: [
+          ...manifest.secrets,
+          {
+            participant: 'auth',
+            variable: 'AUTH_JWKS',
+            parameterArn:
+              'arn:aws:ssm:us-east-2:000000000000:parameter/stage/auth/keys'
+          }
+        ]
+      },
+      {
+        ...manifest,
+        secrets: [
+          ...manifest.secrets,
+          {
+            participant: 'mcp',
+            variable: 'AUTH_COOKIE_KEYS',
+            parameterArn:
+              'arn:aws:ssm:us-east-2:000000000000:parameter/stage/users/cookies'
+          }
+        ]
+      },
+      {
+        ...manifest,
+        secrets: [
+          ...manifest.secrets,
+          {
+            participant: 'users',
+            variable: 'PG_DATABASE_URL_AUTH',
+            parameterArn:
+              'arn:aws:ssm:us-east-2:000000000000:parameter/stage/users/legacy'
+          }
+        ]
+      }
+    ])
+      expect(() => validateRelease(invalid)).toThrow()
+  })
+
+  it('keeps per-image revision pins and checks both Users migration streams on rollback', () => {
+    const current = example()
+    const previous = example()
+    current.components.users.revision = '9'.repeat(40)
+    expect(validateRelease(current).components.users.revision).toBe(
+      '9'.repeat(40)
+    )
+    current.components.users.revision = 'main'
+    expect(() => validateRelease(current)).toThrow()
+    current.components.users.revision = current.sourceCommit
+    current.databaseRevisions.usersAuthorization = '7'.repeat(40)
+    current.readableDatabaseRevisions.usersAuthorization.push('7'.repeat(40))
+    expect(() => rollbackPlan(current, previous)).toThrow(
+      'Previous version cannot read'
+    )
+    previous.readableDatabaseRevisions.usersAuthorization.push('7'.repeat(40))
+    const plan = rollbackPlan(current, previous)
+    expect(plan.images.map((image) => image.participant)).toEqual([
+      'mcp',
+      'gateway',
+      'journeys',
+      'media',
+      'users'
+    ])
+    expect(plan.databaseRevisions.usersAuthorization).toBe('7'.repeat(40))
+    previous.authority.privateOrigin =
+      'https://other.stage.internal.example.invalid'
+    expect(() => rollbackPlan(current, previous)).toThrow(
+      'Rollback authority topology mismatch'
+    )
   })
 
   it('rejects unknown settings, public temporary storage, extended retention and disabled rollout protections', () => {

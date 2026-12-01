@@ -1,3 +1,5 @@
+> Historical investigation. Commands and source paths refer to its recorded revision only; current verification follows #10799 and API Users ownership.
+
 # Saved-edit and structural reliability recheck
 
 Historical evidence only. #10799 removed the MCP end-to-end suites and runners used below. These commands document past observations, are no longer executable, and do not require recreating those suites. Current unit commands and manual verification requirements are in [TESTING.md](../../api-mcp/TESTING.md).

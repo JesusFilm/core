@@ -113,11 +113,10 @@ Users storage topology. Use an isolated issuer/configuration and fresh explicit
 approval for this cutover. Existing clients must register/approve again. A profile
 must already exist through the ordinary API Users reconciliation path.
 
-Rollback stops the new isolated authority and restores the previously pinned
+The historical original-store rollback stops the new isolated authority and restores the previously pinned
 binary/adapter plus its prior issuer/configuration and `PG_DATABASE_URL_AUTH`.
 Keep both databases intact. The previous adapter uses the unchanged Auth schema;
 new Users approvals do not become old grants. Do not drop tables, reverse Users
 migration history, copy credentials or broaden privileges during rollback.
-Later host/cutover and retirement tickets own shared service activation and source
-removal. Environment, provider, actual image and real-client checks remain explicit
+After #10781, normal rollback restores the embedded Users predecessor, not the standalone topology. See [source retirement and rollback](../../../apis/api-users/AUTHORIZATION-RETIREMENT.md). Environment, provider, actual image and real-client checks remain explicit
 pending checks until executed.

@@ -11,7 +11,8 @@ export default defineConfig({
     })
   ],
   resolve: {
-    dedupe: ['graphql']
+    dedupe: ['graphql'],
+    alias: { graphql: resolve(__dirname, '../../node_modules/graphql/index.js') }
   },
   test: {
     globals: true,
@@ -39,7 +40,7 @@ export default defineConfig({
         '**/*{.,-}{test,spec,bench,benchmark}?(-d).?(c|m)[jt]s?(x)',
         '**/{karma,rollup,webpack,vite,vitest,jest,ava,babel,nyc,cypress,tsup,build,eslint,prettier}.config.*'
       ],
-      reporter: ['cobertura'],
+      reporter: ['cobertura', 'json', 'json-summary'],
       reportsDirectory: '../../coverage/apis/api-users'
     },
     passWithNoTests: true

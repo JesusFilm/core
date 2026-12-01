@@ -141,7 +141,7 @@ keep new edit admission off before any binary rollback. Preserve retained histor
 receipts and replay markers.
 
 Implements #10553 under PRD #10157. This extends the existing signed data relay
-through MCP, api-auth, Hive gateway and api-journeys. It adds `journey_edit` and
+through MCP, api-users, Hive gateway and api-journeys. It adds `journey_edit` and
 `journey_operation_get`. The first command is `typography_set` on an existing
 Typography block in an ordinary draft. Its optional fields are plain `content`,
 whole-block `variant`, `align` and hex RGB `color`. Empty text is valid. Unknown

@@ -1,5 +1,5 @@
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "environment": "stage",
   "integrationBranch": "feature/11-12-SC-journeys-mcp",
   "sourceCommit": "1111111111111111111111111111111111111111",
@@ -11,15 +11,13 @@
   "gatewayOrigin": "https://gateway.stage.example.invalid",
   "firebaseProject": "synthetic-stage",
   "production": {
-    "origins": ["https://example.invalid"],
+    "origins": [
+      "https://example.invalid"
+    ],
     "firebaseProject": "synthetic-production"
   },
   "components": {
     "mcp": {
-      "revision": "1111111111111111111111111111111111111111",
-      "digest": "sha256:2222222222222222222222222222222222222222222222222222222222222222"
-    },
-    "auth": {
       "revision": "1111111111111111111111111111111111111111",
       "digest": "sha256:2222222222222222222222222222222222222222222222222222222222222222"
     },
@@ -43,16 +41,24 @@
   "adminRevision": "1111111111111111111111111111111111111111",
   "viewerRevision": "1111111111111111111111111111111111111111",
   "databaseRevisions": {
-    "auth": "1111111111111111111111111111111111111111",
     "journeys": "1111111111111111111111111111111111111111",
     "media": "1111111111111111111111111111111111111111",
-    "users": "1111111111111111111111111111111111111111"
+    "users": "1111111111111111111111111111111111111111",
+    "usersAuthorization": "1111111111111111111111111111111111111111"
   },
   "readableDatabaseRevisions": {
-    "auth": ["1111111111111111111111111111111111111111"],
-    "journeys": ["1111111111111111111111111111111111111111"],
-    "media": ["1111111111111111111111111111111111111111"],
-    "users": ["1111111111111111111111111111111111111111"]
+    "journeys": [
+      "1111111111111111111111111111111111111111"
+    ],
+    "media": [
+      "1111111111111111111111111111111111111111"
+    ],
+    "users": [
+      "1111111111111111111111111111111111111111"
+    ],
+    "usersAuthorization": [
+      "1111111111111111111111111111111111111111"
+    ]
   },
   "protections": {
     "privateReaders": 1,
@@ -78,7 +84,7 @@
     "securityAuditDays": 90,
     "telemetryDays": 90,
     "resultDays": 30,
-    "auditOwner": "api-auth",
+    "auditOwner": "api-users",
     "journeyResultOwner": "api-journeys",
     "mediaResultOwner": "api-media",
     "copies": [
@@ -96,8 +102,8 @@
     "deployment": "arn:aws:iam::000000000000:role/mcp-deployment-stage",
     "execution": "arn:aws:iam::000000000000:role/mcp-execution-stage",
     "mcp": "arn:aws:iam::000000000000:role/mcp-mcp-stage",
-    "auth": "arn:aws:iam::000000000000:role/mcp-auth-stage",
-    "media": "arn:aws:iam::000000000000:role/mcp-media-stage"
+    "media": "arn:aws:iam::000000000000:role/mcp-media-stage",
+    "users": "arn:aws:iam::000000000000:role/mcp-users-stage"
   },
   "secrets": [
     {
@@ -106,9 +112,20 @@
       "parameterArn": "arn:aws:ssm:us-east-2:000000000000:parameter/stage/mcp/exchange"
     },
     {
-      "participant": "auth",
+      "participant": "users",
       "variable": "AUTH_OPERATIONS_SECRET",
-      "parameterArn": "arn:aws:ssm:us-east-2:000000000000:parameter/stage/auth/operations"
+      "parameterArn": "arn:aws:ssm:us-east-2:000000000000:parameter/stage/users/operations"
     }
-  ]
+  ],
+  "authority": {
+    "host": "api-users",
+    "storage": "users-user-ai-agent-v1",
+    "privateOrigin": "https://api-users.stage.internal.example.invalid"
+  },
+  "databaseRoles": {
+    "usersProfile": "users_profile_stage",
+    "usersAuthorization": "users_authorization_stage",
+    "usersMigration": "users_migration_stage",
+    "usersAuthorizationMigration": "users_authorization_migration_stage"
+  }
 }
