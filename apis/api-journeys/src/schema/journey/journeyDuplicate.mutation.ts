@@ -292,6 +292,8 @@ builder.mutationField('journeyDuplicate', (t) =>
                     'chatButtons'
                   ]) as any),
                   id: duplicateJourneyId,
+                  aiEditingEnabled: false,
+                  aiEditingGeneration: 0n,
                   slug,
                   title: duplicateTitle,
                   status: duplicateStatus,

@@ -411,6 +411,8 @@ enum JourneyMenuButtonIcon {
 model Journey {
   id                              String                        @id @default(uuid())
   title                           String
+  aiEditingEnabled                Boolean                       @default(false)
+  aiEditingGeneration             BigInt                        @default(0)
   languageId                      String
   description                     String?
   slug                            String                        @unique

@@ -1879,5 +1879,12 @@
   "Uploading your file": "Uploading your file",
   "Waiting for one file": "Waiting for one file",
   "Choose the same file to upload or resume": "Choose the same file to upload or resume",
-  "Resume video processing": "Resume video processing"
+  "Resume video processing": "Resume video processing",
+  "The journey changed. Review the current setting and try again.": "The journey changed. Review the current setting and try again.",
+  "The setting could not be confirmed. Refresh or retry the request.": "The setting could not be confirmed. Refresh or retry the request.",
+  "Allow AI editing": "Allow AI editing",
+  "Setting unavailable": "Setting unavailable",
+  "An authorized agent can edit enabled journeys when AI editing is available. Published changes are live. Turning this off does not unpublish your journey.": "An authorized agent can edit enabled journeys when AI editing is available. Published changes are live. Turning this off does not unpublish your journey.",
+  "The setting is unavailable. Refresh to try again.": "The setting is unavailable. Refresh to try again.",
+  "Retry request": "Retry request"
 }
