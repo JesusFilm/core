@@ -1,4 +1,3 @@
-
 import { createAuthorization } from '@core/agent-authorization'
 import {
   firebaseIdentity,
