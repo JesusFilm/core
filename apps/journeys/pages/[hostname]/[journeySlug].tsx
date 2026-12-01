@@ -175,13 +175,22 @@ const hostSlugStaticProps: GetStaticProps<HostedJourneyProps> = async (
   }
 }
 
-// Also the route of `_lang/[lang]/[journeySlug]`: a journey ignores the tag.
+// Ordinary journey language aliases redirect to the canonical ISR entry.
 export const getStaticProps: GetStaticProps<HostSlugPageProps> = async (
   context
 ) => {
   const result = await readCampaignPage(context)
-  if (result.kind === 'notACampaign') return await hostSlugStaticProps(context)
-  return await campaignStaticPropsFor(result, context.locale)
+  if (result.kind !== 'notACampaign')
+    return await campaignStaticPropsFor(result, context.locale)
+  if (context.params?.lang != null)
+    return {
+      redirect: {
+        destination: `/${encodeURIComponent(context.params?.journeySlug?.toString() ?? '')}`,
+        permanent: false
+      },
+      revalidate: 60
+    }
+  return await hostSlugStaticProps(context)
 }
 
 export const getStaticPaths = getBlockingStaticPaths

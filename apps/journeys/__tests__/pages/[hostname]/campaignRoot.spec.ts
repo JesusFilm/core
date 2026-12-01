@@ -95,6 +95,23 @@ describe('custom domain', () => {
       )
     })
 
+    it('keeps a Campaign region in its requested Page Language', async () => {
+      expect(
+        await getLangHostSlugStaticProps(
+          context({ lang: 'fr', journeySlug: eurRegion.slug })
+        )
+      ).toEqual({
+        props: expect.objectContaining({
+          kind: 'page',
+          campaign: french,
+          pageKind: CampaignPageKind.regionTemplate,
+          region: eurRegion
+        }),
+        revalidate: 60
+      })
+      expect(mockQuery).not.toHaveBeenCalled()
+    })
+
     it('sends a tag that is not a campaign language to the plain region', async () => {
       expect(
         await getLangHostSlugStaticProps(
@@ -112,17 +129,52 @@ describe('custom domain', () => {
   })
 
   describe('a journey on ?lang=', () => {
-    it('renders on the first response when the domain has no campaign', async () => {
+    it.each(['es', 'fr', 'zh-Hans-CN'])(
+      'redirects the %s alias to the canonical journey cache when the domain has no campaign',
+      async (lang) => {
+        mockRead.mockImplementation(nothingPublished)
+        mockQuery.mockResolvedValue({
+          data: { journey: journeyRow('my-journey') }
+        })
+
+        expect(
+          await getLangHostSlugStaticProps(
+            context({ lang, journeySlug: 'my-journey' })
+          )
+        ).toEqual({
+          redirect: { destination: '/my-journey', permanent: false },
+          revalidate: 60
+        })
+        expect(mockQuery).not.toHaveBeenCalled()
+      }
+    )
+
+    it('redirects a non-region alias on a Campaign Domain without caching journey content', async () => {
+      mockQuery.mockResolvedValue({
+        data: { journey: journeyRow('my-journey') }
+      })
+
+      expect(
+        await getLangHostSlugStaticProps(
+          context({ lang: 'fr', journeySlug: 'my-journey' })
+        )
+      ).toEqual({
+        redirect: { destination: '/my-journey', permanent: false },
+        revalidate: 60
+      })
+      expect(mockRead).toHaveBeenCalledTimes(1)
+      expect(mockQuery).not.toHaveBeenCalled()
+    })
+
+    it('continues to render the canonical journey cache after the redirect', async () => {
       mockRead.mockImplementation(nothingPublished)
       mockQuery.mockResolvedValueOnce({
         data: { journey: journeyRow('my-journey') }
       })
 
-      const result = await getLangHostSlugStaticProps(
-        context({ lang: 'es', journeySlug: 'my-journey' })
-      )
-
-      expect(result).toEqual({
+      expect(
+        await getHostSlugStaticProps(context({ journeySlug: 'my-journey' }))
+      ).toEqual({
         props: expect.objectContaining({ journey: journeyRow('my-journey') }),
         revalidate: 60
       })
@@ -132,22 +184,6 @@ describe('custom domain', () => {
           options: expect.objectContaining({ hostname: HOSTNAME })
         })
       )
-    })
-
-    it('renders on the first response when the segment is no region of the campaign', async () => {
-      mockQuery.mockResolvedValueOnce({
-        data: { journey: journeyRow('my-journey') }
-      })
-
-      const result = await getLangHostSlugStaticProps(
-        context({ lang: 'fr', journeySlug: 'my-journey' })
-      )
-
-      expect(result).toEqual({
-        props: expect.objectContaining({ journey: journeyRow('my-journey') }),
-        revalidate: 60
-      })
-      expect(mockRead).toHaveBeenCalledTimes(1)
     })
   })
 
