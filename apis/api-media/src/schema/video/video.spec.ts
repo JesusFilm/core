@@ -2877,6 +2877,61 @@ describe('video', () => {
           }
         })
       })
+
+      it('stores only child IDs that resolve to an existing video', async () => {
+        prismaMock.userMediaRole.findUnique.mockResolvedValue({
+          id: 'userId',
+          userId: 'userId',
+          roles: ['publisher'],
+          createdAt: new Date(),
+          updatedAt: new Date()
+        })
+        prismaMock.video.findMany.mockResolvedValue([
+          { id: 'child1' }
+        ] as any)
+        prismaMock.video.create.mockResolvedValue({
+          id: 'id',
+          label: VideoLabel.shortFilm,
+          primaryLanguageId: 'primaryLanguageId',
+          published: true,
+          slug: 'slug',
+          noIndex: true,
+          childIds: ['child1'],
+          availableLanguages: [],
+          originId: 'originId'
+        } as unknown as Video)
+
+        await authClient({
+          document: CREATE_VIDEO_MUTATION,
+          variables: {
+            input: {
+              id: 'id',
+              label: VideoLabel.shortFilm,
+              primaryLanguageId: 'primaryLanguageId',
+              published: true,
+              slug: 'slug',
+              noIndex: true,
+              childIds: ['child1', 'missing-child'],
+              originId: 'originId'
+            }
+          }
+        })
+
+        expect(prismaMock.video.create).toHaveBeenCalledWith({
+          data: {
+            id: 'id',
+            label: 'shortFilm',
+            primaryLanguageId: 'primaryLanguageId',
+            published: true,
+            publishedAt: expect.any(Date),
+            slug: 'slug',
+            noIndex: true,
+            childIds: ['child1'],
+            originId: 'originId',
+            children: { connect: [{ id: 'child1' }] }
+          }
+        })
+      })
     })
 
     describe('videoUpdate', () => {
@@ -3275,6 +3330,50 @@ describe('video', () => {
             childIds: ['child1', 'child2'],
             children: {
               set: [{ id: 'child1' }, { id: 'child2' }]
+            }
+          }
+        })
+        expect(result).toHaveProperty('data.videoUpdate', {
+          id: 'parent-id'
+        })
+      })
+
+      it('stores only child IDs that resolve to an existing video', async () => {
+        prismaMock.userMediaRole.findUnique.mockResolvedValue({
+          id: 'userId',
+          userId: 'userId',
+          roles: ['publisher'],
+          createdAt: new Date(),
+          updatedAt: new Date()
+        })
+        prismaMock.video.findMany.mockResolvedValue([
+          { id: 'child1' },
+          { id: 'parent-id' }
+        ] as any)
+        prismaMock.video.update.mockResolvedValue({
+          id: 'parent-id',
+          label: VideoLabel.series,
+          childIds: ['child1'],
+          children: [{ id: 'child1' }]
+        } as unknown as Video)
+
+        const result = await authClient({
+          document: VIDEO_UPDATE_MUTATION,
+          variables: {
+            input: {
+              id: 'parent-id',
+              childIds: ['child1', 'missing-child']
+            }
+          }
+        })
+
+        expect(prismaMock.video.update).toHaveBeenCalledWith({
+          where: { id: 'parent-id' },
+          include: { children: true },
+          data: {
+            childIds: ['child1'],
+            children: {
+              set: [{ id: 'child1' }]
             }
           }
         })

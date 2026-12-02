@@ -1711,6 +1711,56 @@ describe('videoVariant', () => {
         )
         expect(prismaMock.videoVariant.create).not.toHaveBeenCalled()
       })
+
+      it('rejects a share-only playable variant on a childless series or collection', async () => {
+        prismaMock.userMediaRole.findUnique.mockResolvedValue({
+          id: 'userId',
+          userId: 'userId',
+          roles: ['publisher'],
+          createdAt: new Date(),
+          updatedAt: new Date()
+        })
+        prismaMock.video.findUnique.mockResolvedValue({
+          id: 'videoId',
+          published: true,
+          slug: 'video-slug',
+          label: 'series',
+          primaryLanguageId: 'en',
+          noIndex: false,
+          createdAt: new Date(),
+          updatedAt: new Date(),
+          childIds: [],
+          locked: false,
+          availableLanguages: ['en'],
+          originId: null,
+          restrictDownloadPlatforms: [],
+          restrictViewPlatforms: [],
+          restrictTranslations: false,
+          publishedAt: null
+        })
+
+        const result = (await authClient({
+          document: VIDEO_VARIANT_CREATE_MUTATION,
+          variables: {
+            input: {
+              id: 'id',
+              duration: 1024,
+              lengthInMilliseconds: 123456,
+              languageId: 'languageId',
+              edition: 'base',
+              slug: 'videoSlug',
+              videoId: 'videoId',
+              share: 'share',
+              downloadable: true
+            }
+          }
+        })) as { errors?: { message: string }[] }
+
+        expect(result.errors?.[0].message).toContain(
+          'series with no children cannot have playable variants'
+        )
+        expect(prismaMock.videoVariant.create).not.toHaveBeenCalled()
+      })
     })
 
     describe('videoVariantUpdate', () => {
@@ -2518,6 +2568,55 @@ describe('videoVariant', () => {
           document: VIDEO_VARIANT_UPDATE_MUTATION,
           variables: {
             input: { id: 'id', hls: 'hls' }
+          }
+        })) as { errors?: { message: string }[] }
+
+        expect(result.errors?.[0].message).toContain(
+          'collection with no children cannot have playable variants'
+        )
+        expect(prismaMock.videoVariant.update).not.toHaveBeenCalled()
+      })
+
+      it('rejects making a variant playable via share alone on a childless series or collection', async () => {
+        prismaMock.userMediaRole.findUnique.mockResolvedValue({
+          id: 'userId',
+          userId: 'userId',
+          roles: ['publisher'],
+          createdAt: new Date(),
+          updatedAt: new Date()
+        })
+        prismaMock.videoVariant.findUnique.mockResolvedValue({
+          published: false,
+          videoId: 'videoId',
+          languageId: 'languageId',
+          hls: null,
+          dash: null,
+          muxVideoId: null,
+          share: null
+        } as any)
+        prismaMock.video.findUnique.mockResolvedValue({
+          id: 'videoId',
+          published: true,
+          slug: 'video-slug',
+          label: 'collection',
+          primaryLanguageId: 'en',
+          noIndex: false,
+          createdAt: new Date(),
+          updatedAt: new Date(),
+          childIds: [],
+          locked: false,
+          availableLanguages: ['en'],
+          originId: null,
+          restrictDownloadPlatforms: [],
+          restrictViewPlatforms: [],
+          restrictTranslations: false,
+          publishedAt: null
+        })
+
+        const result = (await authClient({
+          document: VIDEO_VARIANT_UPDATE_MUTATION,
+          variables: {
+            input: { id: 'id', share: 'share' }
           }
         })) as { errors?: { message: string }[] }
 

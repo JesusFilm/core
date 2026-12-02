@@ -691,8 +691,11 @@ builder.mutationFields((t) => ({
 
         await assertChildIdsAllowedUnderLabel(input.label, validChildIds)
 
-        // Update the children relation
+        // Update the children relation, and store only the IDs that actually
+        // resolved so the childIds scalar (sort order) never diverges from
+        // the children relation it orders.
         childRelationData = {
+          childIds: validChildIds,
           children: {
             connect: validChildIds.map((id) => ({ id }))
           }
@@ -844,8 +847,11 @@ builder.mutationFields((t) => ({
         addedChildIds = validChildIds.filter((id) => !previousChildIds.has(id))
         nextValidChildIds = validChildIds
 
-        // Update the children relation
+        // Update the children relation, and store only the IDs that
+        // actually resolved so the childIds scalar (sort order) never
+        // diverges from the children relation it orders.
         childRelationUpdate = {
+          childIds: validChildIds,
           children: {
             set: validChildIds.map((id) => ({ id }))
           }
