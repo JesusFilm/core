@@ -330,7 +330,10 @@ export async function handleParentVariantCreationForChildren(
     // relation is still found -- matching handleParentVariantCreation's
     // single-child lookup below.
     prisma.video.findMany({
-      where: { children: { some: { id: { in: childVideoIds } } } },
+      where: {
+        children: { some: { id: { in: childVideoIds } } },
+        label: { in: CONTAINER_VIDEO_LABELS }
+      },
       select: {
         id: true,
         label: true,

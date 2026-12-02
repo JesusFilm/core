@@ -3470,7 +3470,8 @@ describe('videoVariant', () => {
             .map(([args]: any) => args)
             .find((args: any) => args.where.children != null)
           expect(parentLookupArgs.where).toEqual({
-            children: { some: { id: { in: ['ep1', 'ep2', 'ep3'] } } }
+            children: { some: { id: { in: ['ep1', 'ep2', 'ep3'] } } },
+            label: { in: ['collection', 'series', 'featureFilm'] }
           })
         })
 
