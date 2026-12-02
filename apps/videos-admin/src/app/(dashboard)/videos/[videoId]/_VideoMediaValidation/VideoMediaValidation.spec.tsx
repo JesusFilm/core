@@ -175,19 +175,24 @@ describe('VideoMediaValidation', () => {
     ).toBeInTheDocument()
   })
 
-  it.each(['1:75', 'abc', '1:2:03'])('blocks malformed timestamp %s', async (value) => {
-    const user = userEvent.setup()
-    const result = vi.fn()
-    renderComponent([queryMock, buildUpdateMock({}, result)])
+  it.each(['1:75', 'abc', '1:2:03'])(
+    'blocks malformed timestamp %s',
+    async (value) => {
+      const user = userEvent.setup()
+      const result = vi.fn()
+      renderComponent([queryMock, buildUpdateMock({}, result)])
 
-    const start = await screen.findByLabelText('Gospel Start')
-    await user.clear(start)
-    await user.type(start, value)
-    await user.click(screen.getByRole('button', { name: 'Save' }))
+      const start = await screen.findByLabelText('Gospel Start')
+      await user.clear(start)
+      await user.type(start, value)
+      await user.click(screen.getByRole('button', { name: 'Save' }))
 
-    expect(await screen.findByText('Use HH:MM:SS or MM:SS')).toBeInTheDocument()
-    expect(result).not.toHaveBeenCalled()
-  })
+      expect(
+        await screen.findByText('Use HH:MM:SS or MM:SS')
+      ).toBeInTheDocument()
+      expect(result).not.toHaveBeenCalled()
+    }
+  )
 
   it('blocks inverted gospel span', async () => {
     const user = userEvent.setup()
