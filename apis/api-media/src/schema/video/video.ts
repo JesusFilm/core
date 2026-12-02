@@ -959,24 +959,21 @@ builder.mutationFields((t) => ({
             // slug-value lock below can't do this on its own.
             await lockVideo(tx, input.id)
 
-            // Re-read the slug (and variants) fresh, now that the lock
-            // above guarantees no concurrent rename of this video can
-            // still be in flight - rather than trusting the `currentVideo`
-            // snapshot taken before any lock was held. Whether a rename is
-            // even needed is also decided from this fresh read, not from
-            // `currentVideo?.slug`: that snapshot is taken before any lock
-            // is held, so a concurrent rename could land between the
-            // snapshot and this transaction and make the snapshot stale,
-            // which previously let this call fall through to the unlocked
-            // `prisma.video.update` branch below with its own `input.slug`
-            // still writing `Video.slug` directly - no lock, no alias
-            // bookkeeping, no recheck (see PR #9978 review thread).
+            // Re-read the slug fresh, now that the lock above guarantees no
+            // concurrent rename of this video can still be in flight -
+            // rather than trusting the `currentVideo` snapshot taken before
+            // any lock was held. Whether a rename is even needed is also
+            // decided from this fresh read, not from `currentVideo?.slug`:
+            // that snapshot is taken before any lock is held, so a
+            // concurrent rename could land between the snapshot and this
+            // transaction and make the snapshot stale, which previously let
+            // this call fall through to the unlocked `prisma.video.update`
+            // branch below with its own `input.slug` still writing
+            // `Video.slug` directly - no lock, no alias bookkeeping, no
+            // recheck (see PR #9978 review thread).
             const fresh = await tx.video.findUnique({
               where: { id: input.id },
-              select: {
-                slug: true,
-                variants: { select: { id: true, slug: true } }
-              }
+              select: { slug: true }
             })
             const lockKeys = Array.from(
               new Set(compact([newSlug, fresh?.slug]))
@@ -992,8 +989,19 @@ builder.mutationFields((t) => ({
               // variant-creation time and never recomputed from the parent. Renaming
               // the video must resync every variant's slug prefix so the new slug is
               // actually reachable through the variant-based idType:slug lookup.
-              const renamedVariants = (fresh?.variants ?? []).filter(
-                (variant) => variant.slug.startsWith(`${previousSlug}/`)
+              //
+              // Read after the slug locks above, not before: a
+              // videoVariantCreate/Update racing on the same video-slug
+              // prefix only takes lockVideoSlug, not lockVideo, so a variant
+              // committed between an earlier read and this lock would
+              // otherwise be missed here and left pointing at the
+              // now-retired prefix (see PR #9978 review thread).
+              const variants = await tx.videoVariant.findMany({
+                where: { videoId: input.id },
+                select: { id: true, slug: true }
+              })
+              const renamedVariants = (variants ?? []).filter((variant) =>
+                variant.slug.startsWith(`${previousSlug}/`)
               )
               renamedVariantIds = renamedVariants.map((variant) => variant.id)
               await tx.videoSlug.create({

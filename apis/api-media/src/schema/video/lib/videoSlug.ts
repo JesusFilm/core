@@ -26,6 +26,31 @@ export async function assertSlugNotAliasOfOtherVideo(
   ])
 }
 
+// A VideoVariant's `<videoSlug>/<languageSlug>` prefix is only ever rewritten
+// by the video rename it belongs to (video.ts's $transaction), so it can only
+// ever be correct if it equals that video's own current slug. Without this,
+// a variant create/update could set a prefix equal to a *different* video's
+// still-current slug (not yet an alias, so assertSlugNotAliasOfOtherVideo
+// doesn't see it) and that row would never get rewritten by anyone - once
+// the other video renames away from that slug and it becomes an alias, the
+// direct slug lookups in video.ts resolve this stale variant instead of
+// following the alias (see PR #9978 review thread).
+export async function assertSlugPrefixOwnedByVideo(
+  slugPrefix: string | null | undefined,
+  videoId: string,
+  client: PrismaClientOrTx = prisma
+): Promise<void> {
+  if (slugPrefix == null) return
+  const video = await client.video.findUnique({
+    where: { id: videoId },
+    select: { slug: true }
+  })
+  if (video?.slug === slugPrefix) return
+  throw new NotUniqueError('Video slug already exists', [
+    { path: ['input', 'slug'], value: slugPrefix }
+  ])
+}
+
 // assertSlugNotAliasOfOtherVideo only sees committed rows at the instant it
 // runs - without this, a concurrent create/rename targeting the same slug
 // value can commit between the check and the write, leaving the slug live

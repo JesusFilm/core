@@ -3180,6 +3180,9 @@ describe('video', () => {
             }
           ]
         } as any)
+        prismaMock.videoVariant.findMany.mockResolvedValue([
+          { id: 'variantId', slug: 'old-slug/en' }
+        ] as any)
         prismaMock.video.findMany.mockResolvedValue([{ id: 'id' }] as any)
         prismaMock.video.update.mockResolvedValue({
           id: 'id',
@@ -3991,6 +3994,9 @@ describe('video', () => {
             }
           ]
         } as any)
+        prismaMock.videoVariant.findMany.mockResolvedValue([
+          { id: 'variantId', slug: 'old-slug/en' }
+        ] as any)
         prismaMock.video.update.mockResolvedValue({
           id: 'id',
           slug: 'new-slug'
@@ -4055,16 +4061,13 @@ describe('video', () => {
             ]
           } as any)
           .mockResolvedValueOnce({
-            slug: 'already-renamed',
-            variants: [
-              {
-                id: 'variantId',
-                slug: 'already-renamed/en',
-                languageId: 'en',
-                published: true
-              }
-            ]
+            slug: 'already-renamed'
           } as any)
+        // The lock-held variants read is now its own query, after the slug
+        // locks, rather than part of the second `video.findUnique` call.
+        prismaMock.videoVariant.findMany.mockResolvedValue([
+          { id: 'variantId', slug: 'already-renamed/en' }
+        ] as any)
         prismaMock.video.update.mockResolvedValue({
           id: 'id',
           slug: 'new-slug'
@@ -4116,16 +4119,11 @@ describe('video', () => {
             variants: []
           } as any)
           .mockResolvedValueOnce({
-            slug: 'newer-slug',
-            variants: [
-              {
-                id: 'variantId',
-                slug: 'newer-slug/en',
-                languageId: 'en',
-                published: true
-              }
-            ]
+            slug: 'newer-slug'
           } as any)
+        prismaMock.videoVariant.findMany.mockResolvedValue([
+          { id: 'variantId', slug: 'newer-slug/en' }
+        ] as any)
         prismaMock.video.update.mockResolvedValue({
           id: 'id',
           slug: 'old-slug'

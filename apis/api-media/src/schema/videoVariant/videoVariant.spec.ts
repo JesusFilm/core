@@ -1718,6 +1718,11 @@ describe('videoVariant', () => {
             videoId: 'other-video',
             createdAt: new Date()
           })
+        // Owned by this variant's own video, so assertSlugPrefixOwnedByVideo
+        // passes and the alias race above is what actually catches it.
+        prismaMock.video.findUnique.mockResolvedValue({
+          slug: 'old-slug'
+        } as any)
 
         const result = await authClient({
           document: VIDEO_VARIANT_CREATE_MUTATION,
@@ -2592,6 +2597,11 @@ describe('videoVariant', () => {
             videoId: 'other-video',
             createdAt: new Date()
           })
+        // Owned by this variant's own video, so assertSlugPrefixOwnedByVideo
+        // passes and the alias race above is what actually catches it.
+        prismaMock.video.findUnique.mockResolvedValue({
+          slug: 'old-slug'
+        } as any)
 
         const result = await authClient({
           document: VIDEO_VARIANT_UPDATE_MUTATION,
