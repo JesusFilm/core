@@ -755,13 +755,20 @@ builder.mutationFields((t) => ({
     resolve: async (query, _parent, { input }) => {
       const publicationIntent = input.published ?? true
       const videoSlugPrefix = extractVideoSlugPrefixFromVariantSlug(input.slug)
+      // A slug with no '/' has no prefix for assertSlugPrefixOwnedByVideo to
+      // check, but its full value can still equal another video's alias -
+      // the same hijack the prefix check exists to close, just reachable
+      // via a slash-less slug instead of a mismatched prefix (see PR #9978
+      // review thread). Fall back to the full slug so that case is still
+      // locked and rechecked below.
+      const slugAliasCheckValue = videoSlugPrefix ?? input.slug
 
       // Fast-fail pre-check outside any lock, so an obviously-taken slug
       // doesn't pay for opening a transaction. The authoritative recheck
       // happens under lock just before the write, below - otherwise a freed
       // slug (e.g. a video's previous slug, now a VideoSlug alias) could be
       // claimed here for a different video, silently hijacking that alias.
-      await assertSlugNotAliasOfOtherVideo(videoSlugPrefix, input.videoId)
+      await assertSlugNotAliasOfOtherVideo(slugAliasCheckValue, input.videoId)
       // A prefix that isn't aliased to another video could still be that
       // video's still-live slug - require it to match this variant's own
       // video instead, so it can never squat on a slug that later becomes
@@ -777,13 +784,15 @@ builder.mutationFields((t) => ({
       let newVariant: PrismaVideoVariant
       try {
         newVariant = await prisma.$transaction(async (tx) => {
-          if (videoSlugPrefix != null) {
-            await lockVideoSlug(tx, videoSlugPrefix)
+          if (slugAliasCheckValue != null) {
+            await lockVideoSlug(tx, slugAliasCheckValue)
             await assertSlugNotAliasOfOtherVideo(
-              videoSlugPrefix,
+              slugAliasCheckValue,
               input.videoId,
               tx
             )
+          }
+          if (videoSlugPrefix != null) {
             await assertSlugPrefixOwnedByVideo(
               videoSlugPrefix,
               input.videoId,
@@ -941,13 +950,21 @@ builder.mutationFields((t) => ({
         input.slug != null
           ? extractVideoSlugPrefixFromVariantSlug(input.slug)
           : null
+      // A slug with no '/' has no prefix for assertSlugPrefixOwnedByVideo to
+      // check, but its full value can still equal another video's alias -
+      // the same hijack the prefix check exists to close, just reachable
+      // via a slash-less slug instead of a mismatched prefix (see PR #9978
+      // review thread). Fall back to the full slug so that case is still
+      // locked and rechecked below.
+      const slugAliasCheckValue =
+        videoSlugPrefix ?? (input.slug != null ? input.slug : null)
 
       // Fast-fail pre-check outside any lock, so an obviously-taken slug
       // doesn't pay for opening a transaction. The authoritative recheck
       // happens under lock just before the write, below - otherwise a freed
       // slug (e.g. a video's previous slug, now a VideoSlug alias) could be
       // claimed here for a different video, silently hijacking that alias.
-      await assertSlugNotAliasOfOtherVideo(videoSlugPrefix, targetVideoId)
+      await assertSlugNotAliasOfOtherVideo(slugAliasCheckValue, targetVideoId)
       // A prefix that isn't aliased to another video could still be that
       // video's still-live slug - require it to match this variant's own
       // video instead, so it can never squat on a slug that later becomes
@@ -957,13 +974,15 @@ builder.mutationFields((t) => ({
       let updated: PrismaVideoVariant
       try {
         updated = await prisma.$transaction(async (tx) => {
-          if (videoSlugPrefix != null) {
-            await lockVideoSlug(tx, videoSlugPrefix)
+          if (slugAliasCheckValue != null) {
+            await lockVideoSlug(tx, slugAliasCheckValue)
             await assertSlugNotAliasOfOtherVideo(
-              videoSlugPrefix,
+              slugAliasCheckValue,
               targetVideoId,
               tx
             )
+          }
+          if (videoSlugPrefix != null) {
             await assertSlugPrefixOwnedByVideo(
               videoSlugPrefix,
               targetVideoId,
