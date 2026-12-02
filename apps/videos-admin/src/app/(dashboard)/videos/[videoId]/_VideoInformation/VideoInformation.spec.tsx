@@ -690,9 +690,9 @@ describe('VideoInformation', () => {
       })
       await waitFor(() => expect(refetch).toHaveBeenCalled())
 
-      expect(
-        screen.getByRole('combobox', { name: 'Label' })
-      ).toHaveTextContent('Feature Film')
+      expect(screen.getByRole('combobox', { name: 'Label' })).toHaveTextContent(
+        'Feature Film'
+      )
       expect(await openLabelOptions()).toEqual([
         'Episode',
         'Feature Film',
