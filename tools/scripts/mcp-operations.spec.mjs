@@ -1,7 +1,7 @@
 import { operate } from './mcp-operations.mjs'
 
 const env = {
-  AUTH_ISSUER: 'http://127.0.0.1:4011',
+  AUTH_OPERATIONS_URL: 'http://127.0.0.1:4002',
   AUTH_OPERATIONS_SECRET: 'controlled-operations-at-least-32-characters'
 }
 const status = {
@@ -24,7 +24,7 @@ describe('operator command arguments and redacted output', () => {
           args,
           env,
           async (url, request) => {
-            expect(url.href).toBe('http://127.0.0.1:4011/internal/operations')
+            expect(url.href).toBe('http://127.0.0.1:4002/internal/operations')
             expect(request.redirect).toBe('error')
             expect(request.headers.Authorization).toBe(
               `Bearer ${env.AUTH_OPERATIONS_SECRET}`
@@ -56,12 +56,19 @@ describe('operator command arguments and redacted output', () => {
       [['set', 'effects', 'yes', '0'], env],
       [['set', 'effects', 'true', '-1'], env],
       [['set', 'effects', 'true', '2147483647'], env],
-      [['status'], { ...env, AUTH_ISSUER: 'http://remote.invalid' }],
+      [['status'], { ...env, AUTH_OPERATIONS_URL: 'http://remote.invalid' }],
       [
         ['status'],
-        { ...env, AUTH_ISSUER: 'https://user:secret@remote.invalid' }
+        { ...env, AUTH_OPERATIONS_URL: 'https://user:secret@remote.invalid' }
       ],
-      [['status'], { ...env, AUTH_OPERATIONS_SECRET: '' }]
+      [['status'], { ...env, AUTH_OPERATIONS_SECRET: '' }],
+      [
+        ['status'],
+        {
+          AUTH_ISSUER: env.AUTH_OPERATIONS_URL,
+          AUTH_OPERATIONS_SECRET: env.AUTH_OPERATIONS_SECRET
+        }
+      ]
     ]) {
       const send = vi.fn()
       expect(await operate(args, settings, send, () => undefined)).toBe(1)

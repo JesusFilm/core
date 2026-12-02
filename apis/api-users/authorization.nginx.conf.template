@@ -4,12 +4,12 @@ upstream users_authorization_backend {
   server 127.0.0.1:4002;
 }
 server {
-  listen 14879 default_server;
+  listen 127.0.0.1:14879 default_server;
   server_name _;
   return 404;
 }
 server {
-  listen 14879;
+  listen 127.0.0.1:14879;
   server_name ${AUTH_PUBLIC_HOSTNAME};
   client_max_body_size 16k;
   proxy_set_header Host ${AUTH_PUBLIC_HOST};

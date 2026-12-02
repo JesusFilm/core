@@ -30,7 +30,8 @@ describe('versioned owning-service results', () => {
     createReadSession(
       {
         ...config(),
-        issuerUrl: new URL('http://127.0.0.1:4011'),
+        issuerUrl: new URL('http://localhost:4002'),
+        authorityUrl: new URL('http://127.0.0.1:4002'),
         gatewayUrl: new URL('http://127.0.0.1:4000'),
         exchangeSecret: 'controlled-exchange-secret-at-least-32'
       },
@@ -116,6 +117,7 @@ describe('versioned owning-service results', () => {
       {
         ...config(),
         issuerUrl: new URL(trust.issuer),
+        authorityUrl: new URL('http://127.0.0.1:4002'),
         gatewayUrl: new URL(trust.audience),
         exchangeSecret: 'controlled-exchange-secret-at-least-32',
         authoring: trust
@@ -484,7 +486,7 @@ describe('versioned owning-service results', () => {
     await denied.settleOutput()
     expect(fetchMock).toHaveBeenCalledTimes(2)
     expect(fetchMock.mock.calls[1][0]).toBe(
-      'http://127.0.0.1:4011/internal/reads/fence'
+      'http://127.0.0.1:4002/internal/reads/fence'
     )
   })
 
@@ -594,7 +596,7 @@ describe('versioned owning-service results', () => {
     fetchMock.mockResolvedValueOnce(Response.json({ fenced: true }))
     await reads.settleOutput()
     expect(fetchMock.mock.calls[3][0]).toBe(
-      'http://127.0.0.1:4011/internal/reads/fence'
+      'http://127.0.0.1:4002/internal/reads/fence'
     )
     expect(JSON.parse(fetchMock.mock.calls[3][1]?.body as string)).toEqual({
       executorId: '0b276608-2afd-4d72-8567-09c90e7433dc',

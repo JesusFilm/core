@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process'
+import { type ChildProcess, spawn } from 'node:child_process'
 import { readFile } from 'node:fs/promises'
 import { createConnection } from 'node:net'
 import { resolve } from 'node:path'
@@ -6,7 +6,8 @@ import { parseEnv } from 'node:util'
 
 import { PrismaPg } from '@prisma/adapter-pg'
 
-import { readConfig as authConfig } from '../../apis/api-auth/src/config'
+import { readUsersAuthorizationConfig } from '../../apis/api-users/src/authorizationConfig'
+import { agentIssuer } from '../../apps/journeys-admin/src/libs/agentIssuer'
 import { readConfig as mcpConfig } from '../../apis/api-mcp/src/config'
 import {
   configuredMedia,
@@ -15,18 +16,20 @@ import {
 import { readTrustSchema } from '../../libs/yoga/src/mcp/readContract'
 
 export const localParticipants = [
-  'api-auth',
   'api-mcp',
   'api-gateway',
   'api-journeys',
   'api-media',
   'api-users',
-  'api-languages'
+  'api-languages',
+  'api-analytics'
 ] as const
 type Participant = (typeof localParticipants)[number]
-export type LocalProfiles = Record<Participant, NodeJS.ProcessEnv>
+const profileNames = [...localParticipants, 'journeys-admin'] as const
+type ProfileName = (typeof profileNames)[number]
+export type LocalProfiles = Record<ProfileName, NodeJS.ProcessEnv>
 class ProfileReadError extends Error {
-  constructor(readonly component: Participant) {
+  constructor(readonly component: ProfileName) {
     super('Local profile unavailable')
   }
 }
@@ -66,19 +69,40 @@ export function validateLocalProfiles(profiles: LocalProfiles): Diagnostic[] {
       diagnostics.push({ component, category, state: 'failed' })
     }
   }
-  const auth = profiles['api-auth']
+  const auth = profiles['api-users']
+  const admin = profiles['journeys-admin']
   const mcp = profiles['api-mcp']
   const owner = profiles['api-journeys']
   const media = profiles['api-media']
-  check('api-auth', 'runtime', () => {
-    authConfig(auth)
-    if (auth.AUTH_ENVIRONMENT !== 'local') throw new Error()
+  check('api-users', 'runtime', () => {
+    if (!readUsersAuthorizationConfig(auth)) throw new Error()
+    if (
+      auth.AUTH_ENVIRONMENT !== 'local' ||
+      JSON.parse(auth.GOOGLE_APPLICATION_JSON ?? '{}').project_id !==
+        auth.AUTH_FIREBASE_PROJECT_ID ||
+      auth.MCP_ACCOUNT_AUTHORITY_URL ||
+      auth.MCP_ACCOUNT_AUTHORITY_SECRET ||
+      auth.AUTH_HOST ||
+      auth.AUTH_PORT
+    )
+      throw new Error()
   })
   check('api-mcp', 'runtime', () => {
     mcpConfig(mcp)
     if (mcp.MCP_AUTH_MODE !== 'granted-reads') throw new Error()
   })
   const enabled = owner.MCP_MEDIA_ENABLED === 'true'
+  const privateOrigin = auth.USERS_AUTHORIZATION_PRIVATE_ORIGIN
+  check('journeys-admin', 'browser-binding', () => {
+    if (
+      agentIssuer(admin) !== auth.AUTH_ISSUER ||
+      owner.JOURNEYS_ADMIN_URL !== auth.AUTH_ADMIN_ORIGIN ||
+      (enabled && media.JOURNEYS_ADMIN_URL !== auth.AUTH_ADMIN_ORIGIN) ||
+      (media.MCP_IMAGE_UPLOADS_ENABLED === 'true' &&
+        admin.MCP_MEDIA_INGRESS_URL !== media.MCP_MEDIA_INGRESS_URL)
+    )
+      throw new Error()
+  })
   check('participants', 'owner-routing', () => {
     for (const participant of [
       'api-gateway',
@@ -87,9 +111,12 @@ export function validateLocalProfiles(profiles: LocalProfiles): Diagnostic[] {
     ] as Participant[])
       if (profiles[participant].MCP_READS_ENABLED !== 'true') throw new Error()
     if (
-      owner.MCP_READ_AUTHORITY_URL !== auth.AUTH_ISSUER ||
-      profiles['api-users'].MCP_ACCOUNT_AUTHORITY_URL !== auth.AUTH_ISSUER ||
-      (enabled && media.MCP_READ_AUTHORITY_URL !== auth.AUTH_ISSUER)
+      !privateOrigin ||
+      privateOrigin === auth.AUTH_ISSUER ||
+      mcp.MCP_AUTHORITY_URL !== privateOrigin ||
+      owner.MCP_READ_AUTHORITY_URL !== privateOrigin ||
+      (enabled && media.MCP_READ_AUTHORITY_URL !== privateOrigin) ||
+      mcp.MCP_GATEWAY_URL !== auth.AUTH_GATEWAY_URL
     )
       throw new Error()
     if (
@@ -100,7 +127,7 @@ export function validateLocalProfiles(profiles: LocalProfiles): Diagnostic[] {
   })
   check('participants', 'database-consistency', () => {
     if (
-      new URL(profiles['api-auth'].PG_DATABASE_URL_USERS_AUTH!).username ===
+      new URL(auth.PG_DATABASE_URL_USERS_AUTH!).username ===
       new URL(profiles['api-users'].PG_DATABASE_URL_USERS!).username
     )
       throw new Error()
@@ -125,11 +152,22 @@ export function validateLocalProfiles(profiles: LocalProfiles): Diagnostic[] {
         databases.set(logicalName, database)
       }
   })
-  for (const participant of localParticipants) {
+  for (const participant of profileNames) {
     const env = profiles[participant]
     check(participant, 'local-runtime', () => {
       if (env.NODE_ENV && env.NODE_ENV !== 'development') throw new Error()
       if (env.SKIP_ENV_VALIDATION) throw new Error()
+      if (
+        env.PG_DATABASE_URL_AUTH ||
+        Object.keys(env).some((name) => name.endsWith('_MIGRATION')) ||
+        (participant !== 'api-users' &&
+          (env.PG_DATABASE_URL_USERS_AUTH ||
+            env.AUTH_JWKS ||
+            env.AUTH_COOKIE_KEYS))
+      )
+        throw new Error()
+      if (env.API_HOST && env.API_HOST !== '127.0.0.1') throw new Error()
+      if (env.MCP_HOST && env.MCP_HOST !== '127.0.0.1') throw new Error()
       if (
         participant === 'api-mcp' &&
         Object.keys(env).some((name) =>
@@ -143,12 +181,12 @@ export function validateLocalProfiles(profiles: LocalProfiles): Diagnostic[] {
         if (!name.startsWith('PG_DATABASE_URL_')) continue
         localUrl(value, 'postgresql:', /^\/[a-z]+_issue_[0-9]+(?:_[0-9]+)?$/)
       }
-      const domains: Partial<Record<Participant, string[]>> = {
-        'api-auth': ['USERS_AUTH'],
+      const domains: Partial<Record<ProfileName, string[]>> = {
         'api-journeys': ['JOURNEYS', 'USERS', 'MEDIA'],
         'api-media': ['MEDIA', 'JOURNEYS', 'LANGUAGES', 'USERS'],
-        'api-users': ['USERS'],
-        'api-languages': ['LANGUAGES']
+        'api-users': ['USERS', 'USERS_AUTH'],
+        'api-languages': ['LANGUAGES'],
+        'api-analytics': ['ANALYTICS']
       }
       for (const domain of domains[participant] ?? [])
         if (!env[`PG_DATABASE_URL_${domain}`]) throw new Error()
@@ -157,7 +195,7 @@ export function validateLocalProfiles(profiles: LocalProfiles): Diagnostic[] {
       for (const [name, value] of Object.entries(env))
         if (
           value &&
-          /^(MCP_.*(?:URL|ISSUER|AUDIENCE)|AUTH_(?:ISSUER|AUDIENCE|GATEWAY_URL|ADMIN_ORIGIN|READ_GATEWAY_AUDIENCE)|JOURNEYS_ADMIN_URL|GATEWAY_URL)$/.test(
+          /^(MCP_.*(?:URL|ISSUER|AUDIENCE)|USERS_AUTHORIZATION_PRIVATE_ORIGIN|AUTH_(?:ISSUER|AUDIENCE|GATEWAY_URL|ADMIN_ORIGIN|READ_GATEWAY_AUDIENCE)|JOURNEYS_ADMIN_URL|GATEWAY_URL)$/.test(
             name
           )
         ) {
@@ -175,6 +213,9 @@ export function validateLocalProfiles(profiles: LocalProfiles): Diagnostic[] {
       ...(enabled ? ['api-media'] : [])
     ] as Participant[]) {
       const env = profiles[participant]
+      const publicKey = JSON.parse(env.MCP_READ_PUBLIC_KEY ?? 'null')
+      if (['d', 'p', 'q', 'dp', 'dq', 'qi'].some((name) => name in publicKey))
+        throw new Error()
       const trust = readTrustSchema.parse({
         issuer: env.MCP_READ_ISSUER,
         audience: env.MCP_READ_GATEWAY_AUDIENCE,
@@ -206,7 +247,13 @@ export function validateLocalProfiles(profiles: LocalProfiles): Diagnostic[] {
       !gatewaySecret ||
       gatewaySecret !== gatewaySecret.trim() ||
       (
-        ['api-journeys', 'api-media', 'api-users', 'api-languages'] as const
+        [
+          'api-journeys',
+          'api-media',
+          'api-users',
+          'api-languages',
+          'api-analytics'
+        ] as const
       ).some(
         (participant) =>
           profiles[participant].GATEWAY_HMAC_SECRET !== gatewaySecret
@@ -219,10 +266,6 @@ export function validateLocalProfiles(profiles: LocalProfiles): Diagnostic[] {
       [
         auth.AUTH_PERMISSION_JOURNEYS_SECRET,
         owner.MCP_PERMISSION_AUTHORITY_SECRET
-      ],
-      [
-        auth.AUTH_PERMISSION_USERS_SECRET,
-        profiles['api-users'].MCP_ACCOUNT_AUTHORITY_SECRET
       ],
       [
         profiles['api-gateway'].GATEWAY_MCP_INTERNAL_SECRET,
@@ -325,7 +368,7 @@ export function validateLocalProfiles(profiles: LocalProfiles): Diagnostic[] {
     })
   }
   check('workers', 'isolated-redis', () => {
-    for (const env of [media, owner]) {
+    for (const env of [media, owner, auth, profiles['api-languages']]) {
       const port = Number(env.REDIS_PORT)
       if (
         !['127.0.0.1', 'localhost', '::1'].includes(env.REDIS_URL ?? '') ||
@@ -338,7 +381,11 @@ export function validateLocalProfiles(profiles: LocalProfiles): Diagnostic[] {
     }
     if (
       media.REDIS_URL !== owner.REDIS_URL ||
-      media.REDIS_PORT !== owner.REDIS_PORT
+      media.REDIS_PORT !== owner.REDIS_PORT ||
+      auth.REDIS_URL !== owner.REDIS_URL ||
+      auth.REDIS_PORT !== owner.REDIS_PORT ||
+      profiles['api-languages'].REDIS_URL !== owner.REDIS_URL ||
+      profiles['api-languages'].REDIS_PORT !== owner.REDIS_PORT
     )
       throw new Error()
   })
@@ -380,6 +427,81 @@ async function tcp(host: string, port: number) {
   })
 }
 
+/** Read-only deployment checks. Never send service credentials to public ingress. */
+export async function checkAuthorityTopology(
+  profiles: LocalProfiles,
+  request: typeof fetch = fetch,
+  listening: typeof tcp = tcp
+): Promise<void> {
+  const env = profiles['api-users']
+  const options = {
+    redirect: 'error' as const,
+    signal: AbortSignal.timeout(3000)
+  }
+  const ready = await request(
+    new URL(
+      '/.well-known/apollo/server-health',
+      env.USERS_AUTHORIZATION_PRIVATE_ORIGIN
+    ),
+    options
+  )
+  if (!ready.ok) throw new Error('Authority unavailable')
+  const discovery = await request(
+    new URL('/.well-known/oauth-authorization-server', env.AUTH_ISSUER),
+    options
+  )
+  if (
+    !discovery.ok ||
+    ((await discovery.json()) as { issuer?: string }).issuer !== env.AUTH_ISSUER
+  )
+    throw new Error('Issuer mismatch')
+  for (const path of [
+    '/internal/reads/exchange',
+    '/internal/operations',
+    '/token/introspection',
+    '/graphql'
+  ]) {
+    const response = await request(new URL(path, env.AUTH_ISSUER), {
+      ...options,
+      method: 'POST'
+    })
+    if (response.status !== 404) throw new Error('Public private route')
+  }
+  let legacyListening = false
+  try {
+    await listening('127.0.0.1', 4011)
+    legacyListening = true
+  } catch {
+    // Refusal is expected at the retired default standalone port.
+  }
+  if (legacyListening) throw new Error('Standalone listener present')
+}
+
+export async function checkStartPorts(
+  mcpPort: number,
+  listening: typeof tcp = tcp
+): Promise<void> {
+  for (const port of new Set([
+    4000,
+    4002,
+    4003,
+    4004,
+    4005,
+    4008,
+    mcpPort,
+    4011
+  ])) {
+    let occupied = false
+    try {
+      await listening('127.0.0.1', port)
+      occupied = true
+    } catch {
+      // Only start an isolated composition when all its listeners are absent.
+    }
+    if (occupied) throw new Error('Local port already occupied')
+  }
+}
+
 async function dependencies(
   component: string,
   env: NodeJS.ProcessEnv,
@@ -412,7 +534,11 @@ async function dependencies(
       await adapter.dispose()
     }
   }
-  if (component === 'api-media' || component === 'api-journeys')
+  if (
+    ['api-media', 'api-journeys', 'api-users', 'api-languages'].includes(
+      component
+    )
+  )
     await tcp(env.REDIS_URL!, Number(env.REDIS_PORT))
   if (!running) return
   await Promise.all(
@@ -420,6 +546,7 @@ async function dependencies(
       'MCP_READ_AUTHORITY_URL',
       'MCP_READ_OWNER_URL',
       'MCP_ISSUER_URL',
+      'MCP_AUTHORITY_URL',
       'MCP_GATEWAY_URL',
       'MCP_ACCOUNT_AUTHORITY_URL',
       'AUTH_GATEWAY_URL',
@@ -436,15 +563,98 @@ async function dependencies(
       })
   )
   const ports: Record<string, number> = {
-    'api-auth': Number(env.AUTH_PORT ?? 4011),
     'api-mcp': Number(env.MCP_PORT ?? 4010),
     'api-gateway': 4000,
     'api-journeys': 4004,
     'api-media': 4005,
     'api-users': 4002,
-    'api-languages': 4003
+    'api-languages': 4003,
+    'api-analytics': 4008
   }
   await tcp('127.0.0.1', ports[component])
+}
+
+/** Signal only the process group created by this invocation, with a finite stop. */
+export function superviseLocalProcess(
+  child: ChildProcess,
+  signals: {
+    once(signal: 'SIGINT' | 'SIGTERM', listener: () => void): unknown
+    off(signal: 'SIGINT' | 'SIGTERM', listener: () => void): unknown
+  } = process,
+  kill: typeof process.kill = process.kill
+): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const groupId = child.pid ? -child.pid : undefined
+    let deadline: NodeJS.Timeout | undefined
+    let poll: NodeJS.Timeout | undefined
+    let stopping = false
+    let settled = false
+    let exitCode: number | undefined
+    const signalGroup = (signal: NodeJS.Signals | 0): boolean => {
+      if (groupId === undefined) return false
+      try {
+        kill(groupId, signal)
+        return true
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error
+        return false
+      }
+    }
+    const cleanup = () => {
+      settled = true
+      clearTimeout(deadline)
+      clearInterval(poll)
+      signals.off('SIGINT', stop)
+      signals.off('SIGTERM', stop)
+    }
+    const fail = () => {
+      cleanup()
+      reject(new Error('Local process group shutdown failed'))
+    }
+    const checkStopped = (): boolean => {
+      if (settled) return true
+      try {
+        if (exitCode === undefined || signalGroup(0)) return false
+        cleanup()
+        resolve(exitCode)
+      } catch {
+        fail()
+      }
+      return true
+    }
+    const stop = () => {
+      if (stopping || settled) return
+      stopping = true
+      try {
+        signalGroup('SIGTERM')
+      } catch {
+        fail()
+        return
+      }
+      deadline = setTimeout(() => {
+        try {
+          signalGroup('SIGKILL')
+          if (!checkStopped()) fail()
+        } catch {
+          fail()
+        }
+      }, 30000)
+      poll = setInterval(checkStopped, 100)
+      checkStopped()
+    }
+    signals.once('SIGINT', stop)
+    signals.once('SIGTERM', stop)
+    child.once('exit', stop)
+    child.once('error', () => {
+      cleanup()
+      reject(new Error('Local process unavailable'))
+    })
+    child.once('close', (code) => {
+      exitCode = code ?? 1
+      stop()
+      checkStopped()
+    })
+  })
 }
 
 export async function localMain(args: string[]) {
@@ -456,7 +666,7 @@ export async function localMain(args: string[]) {
     throw new Error('Invalid local command')
   const profiles = Object.fromEntries(
     await Promise.all(
-      localParticipants.map(async (name) => {
+      profileNames.map(async (name) => {
         try {
           return [
             name,
@@ -473,22 +683,43 @@ export async function localMain(args: string[]) {
       validateLocalProfiles(profiles).some((entry) => entry.state === 'failed')
     )
       throw new Error('Invalid local configuration')
-    if (!localParticipants.includes(participant as Participant))
+    if (
+      !profileNames.includes(participant as ProfileName) &&
+      participant !== 'gateway-watcher'
+    )
       throw new Error('Invalid participant')
-    const child = spawn('pnpm', ['exec', 'nx', 'serve', participant], {
-      stdio: 'inherit',
-      env: {
-        PATH: process.env.PATH,
-        HOME: process.env.HOME,
-        PNPM_HOME: process.env.PNPM_HOME,
-        ...profiles[participant as Participant],
-        NX_LOAD_DOT_ENV_FILES: 'false',
-        NX_DAEMON: 'false'
+    const profile =
+      participant === 'gateway-watcher'
+        ? 'api-gateway'
+        : (participant as ProfileName)
+    // Foreman's wrappers and their workers must stay in the launcher's group.
+    const inheritedGroup = process.env.MCP_LOCAL_ENV_DIR === resolve(directory)
+    const child = spawn(
+      'pnpm',
+      participant === 'gateway-watcher'
+        ? ['exec', 'nx', 'generate-graphql', 'api-gateway', '--watch']
+        : ['exec', 'nx', 'serve', participant],
+      {
+        detached: !inheritedGroup,
+        stdio: 'inherit',
+        env: {
+          PATH: process.env.PATH,
+          HOME: process.env.HOME,
+          PNPM_HOME: process.env.PNPM_HOME,
+          ...profiles[profile],
+          NX_LOAD_DOT_ENV_FILES: 'false',
+          NX_DAEMON: 'false'
+        }
       }
-    })
-    child.once('exit', (code) => {
-      process.exitCode = code ?? 1
-    })
+    )
+    process.exitCode = inheritedGroup
+      ? await new Promise<number>((resolve, reject) => {
+          child.once('error', () =>
+            reject(new Error('Local process unavailable'))
+          )
+          child.once('close', (code) => resolve(code ?? 1))
+        })
+      : await superviseLocalProcess(child)
     return
   }
   const diagnostics =
@@ -501,6 +732,20 @@ export async function localMain(args: string[]) {
     command === 'preflight' &&
     !diagnostics.some((entry) => entry.state === 'failed')
   ) {
+    try {
+      await checkAuthorityTopology(profiles)
+      diagnostics.push({
+        component: 'api-users',
+        category: 'authority-topology',
+        state: 'reachable'
+      })
+    } catch {
+      diagnostics.push({
+        component: 'api-users',
+        category: 'authority-topology',
+        state: 'failed'
+      })
+    }
     const env = profiles['api-journeys']
     const trust = readTrustSchema.parse({
       issuer: env.MCP_READ_ISSUER,
@@ -535,6 +780,7 @@ export async function localMain(args: string[]) {
     return
   }
   if (command !== 'start') return
+  await checkStartPorts(Number(profiles['api-mcp'].MCP_PORT ?? 4010))
   const child = spawn(
     'pnpm',
     [
@@ -547,6 +793,7 @@ export async function localMain(args: string[]) {
       'start'
     ],
     {
+      detached: true,
       stdio: 'inherit',
       env: {
         PATH: process.env.PATH,
@@ -556,9 +803,7 @@ export async function localMain(args: string[]) {
       }
     }
   )
-  child.once('exit', (code) => {
-    process.exitCode = code ?? 1
-  })
+  process.exitCode = await superviseLocalProcess(child)
 }
 
 if (process.argv[1]?.endsWith('/mcp-local.ts'))

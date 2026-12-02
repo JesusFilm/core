@@ -96,16 +96,24 @@ export function readConfig(env: NodeJS.ProcessEnv): McpConfig {
     )
   }
   const publicUrl = endpoint(env.MCP_PUBLIC_URL, 'MCP_PUBLIC_URL')
+  const issuerUrl = env.MCP_ISSUER_URL
+    ? endpoint(env.MCP_ISSUER_URL, 'MCP_ISSUER_URL')
+    : undefined
+  if (issuerUrl && issuerUrl.pathname !== '/')
+    throw new Error('MCP_ISSUER_URL requires an origin')
   const readsEnabled = env.MCP_AUTH_MODE === 'granted-reads'
   if (
     readsEnabled &&
-    (!env.MCP_ISSUER_URL ||
+    (!issuerUrl ||
+      !authorityUrl ||
       !env.MCP_GATEWAY_URL ||
       (env.MCP_EXCHANGE_CLIENT_SECRET?.length ?? 0) < 32)
   )
     throw new Error(
-      'Granted reads require issuer, gateway and exchange credentials'
+      'Granted reads require public issuer, private authority, gateway and exchange credentials'
     )
+  if (authoring && authoring.issuer !== issuerUrl?.origin)
+    throw new Error('Authoring issuer must match discovery issuer')
   if (['/', '/health', '/ready'].includes(publicUrl.pathname)) {
     throw new Error('MCP_PUBLIC_URL requires a distinct MCP path')
   }
@@ -122,9 +130,7 @@ export function readConfig(env: NodeJS.ProcessEnv): McpConfig {
     port: integer(env, 'MCP_PORT', 4010, 65535),
     publicUrl,
     authorityUrl,
-    issuerUrl: env.MCP_ISSUER_URL
-      ? endpoint(env.MCP_ISSUER_URL, 'MCP_ISSUER_URL')
-      : undefined,
+    issuerUrl,
     gatewayUrl: env.MCP_GATEWAY_URL
       ? endpoint(env.MCP_GATEWAY_URL, 'MCP_GATEWAY_URL')
       : undefined,
