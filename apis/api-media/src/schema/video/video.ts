@@ -9,6 +9,7 @@ import {
   prisma
 } from '@core/prisma/media/client'
 
+import { isPublicSlug } from '../../lib/slugify'
 import { videoCacheReset } from '../../lib/videoCacheReset'
 import {
   enqueueVideoAlgoliaSync,
@@ -727,6 +728,12 @@ builder.mutationFields((t) => ({
       input: t.arg({ type: VideoCreateInput, required: true })
     },
     resolve: async (query, _parent, { input }) => {
+      if (!isPublicSlug(input.slug)) {
+        throw new Error(
+          'Slug must be lowercase, with words separated by hyphens (e.g. "jesus-walks-on-water")'
+        )
+      }
+
       // Fast-fail pre-check outside any lock, so an obviously-taken slug
       // doesn't pay for opening a transaction. The authoritative recheck
       // happens under lock just before the write, below.
@@ -839,6 +846,16 @@ builder.mutationFields((t) => ({
               }
             })
           : null
+
+      if (
+        input.slug != null &&
+        input.slug !== currentVideo?.slug &&
+        !isPublicSlug(input.slug)
+      ) {
+        throw new Error(
+          'Slug must be lowercase, with words separated by hyphens (e.g. "jesus-walks-on-water")'
+        )
+      }
 
       if (
         input.restrictTranslations === false &&
