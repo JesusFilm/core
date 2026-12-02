@@ -1022,6 +1022,7 @@ builder.mutationFields((t) => ({
 
       let video
       let renamedVariantIds: string[] = []
+      let renamedFromSlug: string | undefined
       try {
         const videoUpdateArgs = {
           ...query,
@@ -1115,6 +1116,7 @@ builder.mutationFields((t) => ({
                 variant.slug.startsWith(`${previousSlug}/`)
               )
               renamedVariantIds = renamedVariants.map((variant) => variant.id)
+              renamedFromSlug = previousSlug
               await tx.videoSlug.create({
                 data: { value: previousSlug, videoId: input.id }
               })
@@ -1308,7 +1310,7 @@ builder.mutationFields((t) => ({
       }
 
       try {
-        await videoCacheReset(video.id)
+        await videoCacheReset(video.id, renamedFromSlug)
       } catch {}
 
       if (languageSyncFailed) {

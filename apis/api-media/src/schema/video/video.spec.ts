@@ -22,6 +22,7 @@ import { ResultOf, graphql } from '@core/shared/gql'
 
 import { getClient } from '../../../test/client'
 import { prismaMock } from '../../../test/prismaMock'
+import { videoCacheReset } from '../../lib/videoCacheReset'
 import { enqueueVideoAlgoliaSync } from '../../workers/videoAlgoliaSync'
 import { requestVideoVariantReconciliation } from '../videoVariantReconciliation/requestVideoVariantReconciliation'
 
@@ -63,6 +64,10 @@ vi.mock(
   })
 )
 
+vi.mock('../../lib/videoCacheReset', () => ({
+  videoCacheReset: vi.fn()
+}))
+
 const mockedFindContainerParentIds = vi.mocked(findContainerParentIds)
 const mockedUpdateParentCollectionLanguages = vi.mocked(
   updateParentCollectionLanguages
@@ -74,6 +79,7 @@ const mockedRequestVideoVariantReconciliation = vi.mocked(
 const mockedUpdateVideoAvailableLanguages = vi.mocked(
   updateVideoAvailableLanguages
 )
+const mockedVideoCacheReset = vi.mocked(videoCacheReset)
 
 describe('video', () => {
   const client = getClient()
@@ -4397,6 +4403,75 @@ describe('video', () => {
           },
           expect.anything()
         )
+      })
+
+      it('should pass the previous slug to videoCacheReset so the old cached URL is revalidated too', async () => {
+        prismaMock.userMediaRole.findUnique.mockResolvedValue({
+          id: 'userId',
+          userId: 'userId',
+          roles: ['publisher'],
+          createdAt: new Date(),
+          updatedAt: new Date()
+        })
+        prismaMock.video.findUnique.mockResolvedValue({
+          published: false,
+          publishedAt: new Date('2023-01-01'),
+          slug: 'old-slug',
+          variants: []
+        } as any)
+        prismaMock.videoVariant.findMany.mockResolvedValue([])
+        prismaMock.video.update.mockResolvedValue({
+          id: 'id',
+          slug: 'new-slug'
+        } as unknown as Video)
+
+        await authClient({
+          document: VIDEO_UPDATE_MUTATION,
+          variables: {
+            input: {
+              id: 'id',
+              slug: 'new-slug'
+            }
+          }
+        })
+
+        // The old slug's rendering-app cache entry is only known here, right
+        // after the rename transaction - videoCacheReset re-reads the fresh
+        // (new) slug on its own, so without this it would have no way to
+        // revalidate the stale page still cached at the previous URL.
+        expect(mockedVideoCacheReset).toHaveBeenCalledWith('id', 'old-slug')
+      })
+
+      it('should pass undefined as the previous slug to videoCacheReset when the slug did not change', async () => {
+        prismaMock.userMediaRole.findUnique.mockResolvedValue({
+          id: 'userId',
+          userId: 'userId',
+          roles: ['publisher'],
+          createdAt: new Date(),
+          updatedAt: new Date()
+        })
+        prismaMock.video.findUnique.mockResolvedValue({
+          published: false,
+          publishedAt: new Date('2023-01-01'),
+          slug: 'old-slug',
+          variants: []
+        } as any)
+        prismaMock.video.update.mockResolvedValue({
+          id: 'id',
+          slug: 'old-slug'
+        } as unknown as Video)
+
+        await authClient({
+          document: VIDEO_UPDATE_MUTATION,
+          variables: {
+            input: {
+              id: 'id',
+              label: 'behindTheScenes'
+            }
+          }
+        })
+
+        expect(mockedVideoCacheReset).toHaveBeenCalledWith('id', undefined)
       })
 
       it('should derive the previous slug and renamed variants from the lock-held re-read, not the pre-lock snapshot', async () => {

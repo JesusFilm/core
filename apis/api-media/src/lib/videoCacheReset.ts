@@ -31,7 +31,10 @@ async function invalidateYogaCache(
   }
 }
 
-export async function videoCacheReset(videoId: string): Promise<void> {
+export async function videoCacheReset(
+  videoId: string,
+  previousSlug?: string
+): Promise<void> {
   try {
     const slug = await prisma.video.findUnique({
       where: { id: videoId },
@@ -42,6 +45,16 @@ export async function videoCacheReset(videoId: string): Promise<void> {
     await revalidateWatchApp(
       `/watch/${encodeURIComponent(slug.slug)}.html/english.html`
     )
+    if (previousSlug != null && previousSlug !== slug.slug) {
+      // The old slug's cached page is never otherwise revalidated: the
+      // GraphQL layer resolves it via the VideoSlug alias, but a rendering
+      // app's ISR/edge cache for that URL keeps serving the pre-rename
+      // snapshot until told to revalidate it too (see PR #9978 review
+      // thread).
+      await revalidateWatchApp(
+        `/watch/${encodeURIComponent(previousSlug)}.html/english.html`
+      )
+    }
     await invalidateYogaCache('Video', videoId)
   } catch {
     // Fail silently
