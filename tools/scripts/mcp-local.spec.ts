@@ -1,7 +1,8 @@
 import { generateKeyPairSync } from 'node:crypto'
-import type { ChildProcess } from 'node:child_process'
+import { type ChildProcess, spawn } from 'node:child_process'
 import { EventEmitter } from 'node:events'
 import { readFileSync } from 'node:fs'
+import { readFile } from 'node:fs/promises'
 
 import {
   type LocalProfiles,
@@ -9,9 +10,19 @@ import {
   checkStartPorts,
   preflight,
   localParticipants,
+  localMain,
   superviseLocalProcess,
   validateLocalProfiles
 } from './mcp-local'
+
+vi.mock('node:child_process', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('node:child_process')>()),
+  spawn: vi.fn()
+}))
+vi.mock('node:fs/promises', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('node:fs/promises')>()),
+  readFile: vi.fn()
+}))
 
 const { privateKey, publicKey } = generateKeyPairSync('rsa', {
   modulusLength: 2048
@@ -448,6 +459,21 @@ describe('local media preflight', () => {
 })
 
 describe('bounded local process ownership', () => {
+  function serviceProcess() {
+    const profiles = fixture()
+    vi.mocked(readFile).mockImplementation(async (path) => {
+      const participant = String(path).split('/').at(-1)!.replace('.env', '')
+      return Object.entries(profiles[participant as keyof LocalProfiles])
+        .map(([name, value]) => `${name}=${value}`)
+        .join('\n')
+    })
+    const worker = Object.assign(new EventEmitter(), {
+      pid: 10781
+    }) as ChildProcess
+    vi.mocked(spawn).mockReset().mockReturnValue(worker)
+    return worker
+  }
+
   function processGroup() {
     const child = Object.assign(new EventEmitter(), {
       pid: 10780
@@ -466,6 +492,117 @@ describe('bounded local process ownership', () => {
 
   beforeEach(() => vi.useFakeTimers())
   afterEach(() => vi.useRealTimers())
+
+  it.each(['api-users', 'api-mcp', 'gateway-watcher'])(
+    'kills composed %s within the outer deadline even when its wrapper receives SIGTERM late',
+    async (participant) => {
+      const worker = serviceProcess()
+      vi.stubEnv('MCP_LOCAL_ENV_DIR', '/controlled/profiles')
+      const wrapperSignals = new EventEmitter()
+      const originalOnce = process.once.bind(process)
+      const originalOff = process.off.bind(process)
+      vi.spyOn(process, 'once').mockImplementation((event, listener) => {
+        if (event === 'SIGINT' || event === 'SIGTERM') {
+          wrapperSignals.once(event, listener)
+          return process
+        }
+        return originalOnce(event, listener)
+      })
+      vi.spyOn(process, 'off').mockImplementation((event, listener) => {
+        if (event === 'SIGINT' || event === 'SIGTERM') {
+          wrapperSignals.off(event, listener)
+          return process
+        }
+        return originalOff(event, listener)
+      })
+      let workerAlive = true
+      let wrapperAlive = true
+      let workerDetached = true
+      const kill = vi
+        .spyOn(process, 'kill')
+        .mockImplementation((pid, signal) => {
+          const ownsWorker =
+            pid === -10781 || (pid === -10780 && !workerDetached)
+          const exists =
+            (pid === -10780 && wrapperAlive) || (ownsWorker && workerAlive)
+          if (!exists) throw Object.assign(new Error('gone'), { code: 'ESRCH' })
+          if (signal === 'SIGKILL') {
+            if (pid === -10780) wrapperAlive = false
+            if (ownsWorker) {
+              workerAlive = false
+              worker.emit('exit', null)
+              worker.emit('close', null)
+            }
+          }
+          return true
+        })
+      const previousExitCode = process.exitCode
+      try {
+        const service = localMain([
+          'service',
+          '/controlled/profiles',
+          participant
+        ])
+        await vi.advanceTimersByTimeAsync(0)
+        workerDetached = vi.mocked(spawn).mock.calls[0][2]!.detached === true
+        const outer = Object.assign(new EventEmitter(), {
+          pid: 10780
+        }) as ChildProcess
+        const signals = new EventEmitter()
+        const completion = superviseLocalProcess(outer, signals, kill)
+        signals.emit('SIGTERM')
+        outer.emit('exit', 0)
+        outer.emit('close', 0)
+        await vi.advanceTimersByTimeAsync(5000)
+        wrapperSignals.emit('SIGTERM')
+        await vi.advanceTimersByTimeAsync(24999)
+        expect(workerAlive).toBe(true)
+        await vi.advanceTimersByTimeAsync(1)
+        expect(await completion).toBe(0)
+        expect(workerAlive).toBe(false)
+        expect(workerDetached).toBe(false)
+        await service
+        expect(vi.getTimerCount()).toBe(0)
+      } finally {
+        vi.clearAllTimers()
+        vi.restoreAllMocks()
+        vi.unstubAllEnvs()
+        process.exitCode = previousExitCode
+      }
+    }
+  )
+
+  it('keeps a standalone Admin service in its own supervised group', async () => {
+    const worker = serviceProcess()
+    vi.stubEnv('MCP_LOCAL_ENV_DIR', undefined)
+    const kill = vi.spyOn(process, 'kill').mockImplementation(() => {
+      throw Object.assign(new Error('gone'), { code: 'ESRCH' })
+    })
+    const previousExitCode = process.exitCode
+    try {
+      const service = localMain([
+        'service',
+        '/controlled/profiles',
+        'journeys-admin'
+      ])
+      await vi.advanceTimersByTimeAsync(0)
+      expect(spawn).toHaveBeenCalledWith(
+        'pnpm',
+        ['exec', 'nx', 'serve', 'journeys-admin'],
+        expect.objectContaining({ detached: true })
+      )
+      worker.emit('exit', 7)
+      worker.emit('close', 7)
+      await service
+      expect(process.exitCode).toBe(7)
+      expect(kill).toHaveBeenCalledWith(-10781, 'SIGTERM')
+      expect(vi.getTimerCount()).toBe(0)
+    } finally {
+      vi.restoreAllMocks()
+      vi.unstubAllEnvs()
+      process.exitCode = previousExitCode
+    }
+  })
 
   it('forwards stop to only its owned group and escalates after 30 seconds', async () => {
     const { child, signals, kill } = processGroup()

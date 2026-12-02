@@ -692,13 +692,15 @@ export async function localMain(args: string[]) {
       participant === 'gateway-watcher'
         ? 'api-gateway'
         : (participant as ProfileName)
+    // Foreman's wrappers and their workers must stay in the launcher's group.
+    const inheritedGroup = process.env.MCP_LOCAL_ENV_DIR === resolve(directory)
     const child = spawn(
       'pnpm',
       participant === 'gateway-watcher'
         ? ['exec', 'nx', 'generate-graphql', 'api-gateway', '--watch']
         : ['exec', 'nx', 'serve', participant],
       {
-        detached: true,
+        detached: !inheritedGroup,
         stdio: 'inherit',
         env: {
           PATH: process.env.PATH,
@@ -710,7 +712,14 @@ export async function localMain(args: string[]) {
         }
       }
     )
-    process.exitCode = await superviseLocalProcess(child)
+    process.exitCode = inheritedGroup
+      ? await new Promise<number>((resolve, reject) => {
+          child.once('error', () =>
+            reject(new Error('Local process unavailable'))
+          )
+          child.once('close', (code) => resolve(code ?? 1))
+        })
+      : await superviseLocalProcess(child)
     return
   }
   const diagnostics =
