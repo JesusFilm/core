@@ -411,7 +411,7 @@ export async function loadStructure(
   const actions = new Map(
     rows
       .filter((row) => row.action !== null)
-      .map((row) => [row.id, actionState(row.action!)])
+      .map((row) => [row.id, actionState(row.action!)]) // eslint-disable-line @typescript-eslint/no-unnecessary-type-assertion -- Required by TypeScript 7.
   )
   const journeyState: JourneyState = {
     ...Object.fromEntries(

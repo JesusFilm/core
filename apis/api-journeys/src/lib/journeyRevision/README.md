@@ -110,6 +110,6 @@ must keep MCP effects disabled.
 
 ## Verification
 
-MCP checks are unit-only under #10799. Use [the unit contract](../../../../api-mcp/TESTING.md). The former revision PostgreSQL suite, its exclusive database helper/configuration and CI workflow were removed. Production revision, publication and permission fences are unchanged.
+MCP checks are unit-only under #10799. Use [the unit contract](../../../../../mcps/next-steps/TESTING.md). The former revision PostgreSQL suite, its exclusive database helper/configuration and CI workflow were removed. Production revision, publication and permission fences are unchanged.
 
 Manually observe mounted block/action/lifecycle writes, stale revision rejection, publication races, rollback, shared image invalidation, Host preservation, backfill and old-writer lock behavior in issue-specific synthetic databases with restricted runtime roles. Record migration timing and the observed revision/content state. Missing observations remain pending before branch acceptance; unit tests cannot qualify real lock waits or rolling deployments.

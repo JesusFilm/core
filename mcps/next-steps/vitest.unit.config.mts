@@ -10,18 +10,22 @@ export default defineConfig({
   root: fileURLToPath(new URL('../..', import.meta.url)),
   test: {
     ...base.test,
-    include: suites['api-mcp'].files,
+    include: suites['mcp-next-steps'].files,
     passWithNoTests: false,
     retry: 0,
     coverage: {
       ...base.test?.coverage,
       include: [
-        'apis/api-mcp/src/**/*.ts',
+        'mcps/next-steps/src/**/*.ts',
         'tools/scripts/mcp-local.ts',
         'tools/scripts/mcp-{acceptance,operations,release}.mjs'
       ],
-      exclude: ['**/*.spec.ts', '**/*.spec.mjs', 'apis/api-mcp/src/index.ts'],
-      reportsDirectory: 'coverage/apis/api-mcp'
+      exclude: [
+        '**/*.spec.ts',
+        '**/*.spec.mjs',
+        'mcps/next-steps/src/index.ts'
+      ],
+      reportsDirectory: 'coverage/mcps/next-steps'
     }
   }
 })

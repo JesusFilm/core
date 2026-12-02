@@ -35,7 +35,7 @@ Admin metadata continuation. There is no file ingress, upload ticket secret or
 staging bucket. Video additionally needs its existing UGC Mux configuration;
 generation additionally needs the Workers AI configuration. Both still depend
 on the image-job runtime. The preflight reports `direct-upload-config`.
-[The upload contract](../api-media/README.mcp-image-upload.md) records cutover,
+[The upload contract](../../apis/api-media/README.mcp-image-upload.md) records cutover,
 provider defaults, same-job recovery and the limits of cancellation.
 
 MCP readiness describes transport admission, not Media or provider success.
@@ -94,7 +94,7 @@ The verified starting revision was `251ac514a5aac6092d0bc85a4ad824de07193552`,
 including prerequisite #10799 through PR #10801. The unit command is:
 
 ```sh
-pnpm exec nx run-many -t test-unit --projects=api-media,api-journeys,api-mcp
+pnpm exec nx run-many -t test-unit --projects=api-media,api-journeys,mcp-next-steps
 ```
 
 The PR records final test counts and checked commit. Isolated configuration,

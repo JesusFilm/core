@@ -4,8 +4,13 @@ on:
   pull_request:
     branches: [main, feature/*]
     paths:
-      - 'apis/api-mcp/**'
+      - 'mcps/next-steps/**'
+      - 'libs/**'
+      - 'package.json'
       - 'pnpm-lock.yaml'
+      - 'pnpm-workspace.yaml'
+      - 'nx.json'
+      - 'tsconfig*.json'
       - '.github/workflows/mcp-runtime.yml'
 
 permissions:
@@ -29,14 +34,14 @@ jobs:
           node-version: 24
           package-manager-cache: false
       - run: pnpm install --frozen-lockfile --ignore-scripts
-      - run: pnpm exec nx build api-mcp
+      - run: pnpm exec nx build mcp-next-steps
       - uses: docker/setup-buildx-action@v3
       - name: Build the portable release image
         id: image
         uses: docker/build-push-action@v6
         with:
           context: .
-          file: apis/api-mcp/Dockerfile
+          file: mcps/next-steps/Dockerfile
           platforms: linux/amd64
           push: false
           provenance: false

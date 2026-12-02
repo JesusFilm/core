@@ -329,8 +329,8 @@ export async function planStructureHistory(
       if (!live(button) || button[owner.slot] !== row.id) conflict()
       await assertOwnedButtonIcon(
         tx,
-        button as unknown as ContentBlock,
-        row as unknown as ContentBlock,
+        button as unknown as ContentBlock, // eslint-disable-line @typescript-eslint/no-unnecessary-type-assertion -- Required by TypeScript 7.
+        row as unknown as ContentBlock, // eslint-disable-line @typescript-eslint/no-unnecessary-type-assertion -- Required by TypeScript 7.
         projected
       )
     }
@@ -350,8 +350,8 @@ export async function planStructureHistory(
         try {
           await assertOwnedButtonIcon(
             tx,
-            row as unknown as ContentBlock,
-            icon as unknown as ContentBlock,
+            row as unknown as ContentBlock, // eslint-disable-line @typescript-eslint/no-unnecessary-type-assertion -- Required by TypeScript 7.
+            icon as unknown as ContentBlock, // eslint-disable-line @typescript-eslint/no-unnecessary-type-assertion -- Required by TypeScript 7.
             projected
           )
         } catch (error) {

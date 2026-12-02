@@ -1,21 +1,23 @@
 {
-  "api-mcp": {
-    "root": "apis/api-mcp",
+  "mcp-next-steps": {
+    "root": "mcps/next-steps",
     "files": [
-      "apis/api-mcp/src/acceptance.spec.ts",
-      "apis/api-mcp/src/authoringAuthority.spec.ts",
-      "apis/api-mcp/src/authoringCapabilities.spec.ts",
-      "apis/api-mcp/src/authoringFeatures.spec.ts",
-      "apis/api-mcp/src/config.spec.ts",
-      "apis/api-mcp/src/protocolCancellation.spec.ts",
-      "apis/api-mcp/src/reads.spec.ts",
-      "apis/api-mcp/src/release.spec.ts",
-      "apis/api-mcp/src/shutdown.spec.ts",
+      "mcps/next-steps/src/acceptance.spec.ts",
+      "mcps/next-steps/src/authoringAuthority.spec.ts",
+      "mcps/next-steps/src/authoringCapabilities.spec.ts",
+      "mcps/next-steps/src/authoringFeatures.spec.ts",
+      "mcps/next-steps/src/config.spec.ts",
+      "mcps/next-steps/src/protocolCancellation.spec.ts",
+      "mcps/next-steps/src/reads.spec.ts",
+      "mcps/next-steps/src/release.spec.ts",
+      "mcps/next-steps/src/shutdown.spec.ts",
       "tools/scripts/mcp-acceptance.spec.mjs",
       "tools/scripts/mcp-operations.spec.mjs",
       "tools/scripts/mcp-release.spec.mjs",
-      "apis/api-mcp/src/mediaCapabilities.spec.ts",
-      "tools/scripts/mcp-local.spec.ts"
+      "mcps/next-steps/src/mediaCapabilities.spec.ts",
+      "tools/scripts/mcp-local.spec.ts",
+      "mcps/next-steps/src/runtimeDecisions.spec.ts",
+      "mcps/next-steps/src/protocolValidation.spec.ts"
     ]
   },
   "api-users": {

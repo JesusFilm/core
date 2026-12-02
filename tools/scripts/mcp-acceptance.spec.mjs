@@ -9,7 +9,7 @@ import {
 } from 'node:fs/promises'
 import { resolve } from 'node:path'
 
-import * as acceptanceModule from '../../apis/api-mcp/src/acceptance.ts'
+import * as acceptanceModule from '../../mcps/next-steps/src/acceptance.ts'
 
 import {
   acceptanceCommand,

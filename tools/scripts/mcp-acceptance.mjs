@@ -3,8 +3,8 @@ import { mkdir, readFile, realpath, writeFile } from 'node:fs/promises'
 import { dirname, resolve, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
-import * as acceptanceModule from '../../apis/api-mcp/src/acceptance.ts'
-import * as releaseModule from '../../apis/api-mcp/src/release.ts'
+import * as acceptanceModule from '../../mcps/next-steps/src/acceptance.ts'
+import * as releaseModule from '../../mcps/next-steps/src/release.ts'
 
 const {
   acceptanceCases,

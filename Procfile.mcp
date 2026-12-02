@@ -1,1 +1,1 @@
-mcp: pnpm exec nx serve api-mcp
+mcp: pnpm exec nx serve mcp-next-steps

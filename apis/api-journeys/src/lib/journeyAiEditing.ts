@@ -107,7 +107,7 @@ export async function changeJourneyAiEditing(
     include: { userJourneys: true, team: { include: { userTeams: true } } }
   })
   assertJourneyAiEditingAccess(journey, context)
-  assertOrdinaryAiEditingJourney(journey!)
+  assertOrdinaryAiEditingJourney(journey!) // eslint-disable-line @typescript-eslint/no-unnecessary-type-assertion -- Required by TypeScript 7.
   const revision = await readJourneyRevision(tx, args.id)
   if (
     revision !== args.expectedRevision ||

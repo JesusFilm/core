@@ -1053,21 +1053,6 @@ importers:
         specifier: ^7.0.0
         version: 7.4.2(@types/react@19.2.2)(magicast@0.3.5)(react-dom@19.2.6(react@19.2.6))(react@19.2.6)(typescript@7.0.2)
 
-  apis/api-mcp:
-    dependencies:
-      '@modelcontextprotocol/node':
-        specifier: 2.1.2
-        version: 2.1.2(@modelcontextprotocol/server@2.4.0)
-      '@modelcontextprotocol/server':
-        specifier: 2.4.0
-        version: 2.4.0
-      pino:
-        specifier: 9.6.0
-        version: 9.6.0
-      zod:
-        specifier: 4.3.5
-        version: 4.3.5
-
   apis/api-media:
     dependencies:
       '@prisma/adapter-pg':
@@ -1116,6 +1101,21 @@ importers:
       '@types/oidc-provider':
         specifier: 9.13.1
         version: 9.13.1
+
+  mcps/next-steps:
+    dependencies:
+      '@modelcontextprotocol/node':
+        specifier: 2.1.2
+        version: 2.1.2(@modelcontextprotocol/server@2.4.0)
+      '@modelcontextprotocol/server':
+        specifier: 2.4.0
+        version: 2.4.0
+      pino:
+        specifier: 9.6.0
+        version: 9.6.0
+      zod:
+        specifier: 4.3.5
+        version: 4.3.5
 
   tools/typescript7:
     dependencies:
