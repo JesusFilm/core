@@ -27,14 +27,23 @@ import { requestVideoVariantReconciliation } from '../videoVariantReconciliation
 
 import {
   findContainerParentIds,
+  updateParentCollectionLanguages,
   updateVideoAvailableLanguages
 } from './lib/updateAvailableLanguages'
 import { getLanguageIdFromInfo } from './video'
 
-vi.mock('./lib/updateAvailableLanguages', () => ({
-  updateVideoAvailableLanguages: vi.fn(),
-  findContainerParentIds: vi.fn().mockResolvedValue([])
-}))
+vi.mock('./lib/updateAvailableLanguages', async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import('./lib/updateAvailableLanguages')>()
+  return {
+    ...actual,
+    updateVideoAvailableLanguages: vi
+      .fn()
+      .mockResolvedValue({ before: [], after: [] }),
+    updateParentCollectionLanguages: vi.fn(),
+    findContainerParentIds: vi.fn().mockResolvedValue([])
+  }
+})
 
 vi.mock('../../workers/videoAlgoliaSync', () => ({
   enqueueVideoAlgoliaSync: vi.fn(),
@@ -55,9 +64,15 @@ vi.mock(
 )
 
 const mockedFindContainerParentIds = vi.mocked(findContainerParentIds)
+const mockedUpdateParentCollectionLanguages = vi.mocked(
+  updateParentCollectionLanguages
+)
 const mockedEnqueueVideoAlgoliaSync = vi.mocked(enqueueVideoAlgoliaSync)
 const mockedRequestVideoVariantReconciliation = vi.mocked(
   requestVideoVariantReconciliation
+)
+const mockedUpdateVideoAvailableLanguages = vi.mocked(
+  updateVideoAvailableLanguages
 )
 
 describe('video', () => {
@@ -2724,6 +2739,41 @@ describe('video', () => {
         expect(result).toHaveProperty('data', null)
       })
 
+      it('should reject a non-public-style slug', async () => {
+        prismaMock.userMediaRole.findUnique.mockResolvedValue({
+          id: 'userId',
+          userId: 'userId',
+          roles: ['publisher'],
+          createdAt: new Date(),
+          updatedAt: new Date()
+        })
+
+        const result = await authClient({
+          document: CREATE_VIDEO_MUTATION,
+          variables: {
+            input: {
+              id: 'id',
+              label: VideoLabel.featureFilm,
+              primaryLanguageId: 'primaryLanguageId',
+              published: true,
+              slug: 'Nua_Know_God',
+              noIndex: true,
+              childIds: [],
+              originId: 'originId'
+            }
+          }
+        })
+
+        expect(prismaMock.video.create).not.toHaveBeenCalled()
+        expect(result).toHaveProperty('data', null)
+        expect(result).toHaveProperty('errors')
+        expect(
+          'errors' in result ? result.errors?.[0]?.message : undefined
+        ).toBe(
+          'Slug must be lowercase, with words separated by hyphens (e.g. "jesus-walks-on-water")'
+        )
+      })
+
       it('should create video with publishedAt when published is true', async () => {
         prismaMock.userMediaRole.findUnique.mockResolvedValue({
           id: 'userId',
@@ -2838,6 +2888,11 @@ describe('video', () => {
         }
       `)
 
+      beforeEach(() => {
+        mockedUpdateVideoAvailableLanguages.mockClear()
+        mockedUpdateParentCollectionLanguages.mockClear()
+      })
+
       it('should update video', async () => {
         prismaMock.userMediaRole.findUnique.mockResolvedValue({
           id: 'userId',
@@ -2921,6 +2976,82 @@ describe('video', () => {
           expect.anything()
         )
         expect(mockedFindContainerParentIds).toHaveBeenCalledWith('id')
+      })
+
+      it('should reject a non-public-style slug', async () => {
+        prismaMock.userMediaRole.findUnique.mockResolvedValue({
+          id: 'userId',
+          userId: 'userId',
+          roles: ['publisher'],
+          createdAt: new Date(),
+          updatedAt: new Date()
+        })
+        prismaMock.video.findUnique.mockResolvedValue({
+          published: false,
+          publishedAt: null,
+          slug: 'old-slug',
+          variants: []
+        } as any)
+
+        const result = await authClient({
+          document: VIDEO_UPDATE_MUTATION,
+          variables: {
+            input: {
+              id: 'id',
+              slug: 'Nua_Know_God'
+            }
+          }
+        })
+
+        expect(prismaMock.video.update).not.toHaveBeenCalled()
+        expect(result).toHaveProperty('data', null)
+        expect(result).toHaveProperty('errors')
+        expect(
+          'errors' in result ? result.errors?.[0]?.message : undefined
+        ).toBe(
+          'Slug must be lowercase, with words separated by hyphens (e.g. "jesus-walks-on-water")'
+        )
+      })
+
+      it('should allow updating other fields when the existing slug is non-public-style but unchanged', async () => {
+        prismaMock.userMediaRole.findUnique.mockResolvedValue({
+          id: 'userId',
+          userId: 'userId',
+          roles: ['publisher'],
+          createdAt: new Date(),
+          updatedAt: new Date()
+        })
+        prismaMock.video.findUnique.mockResolvedValue({
+          published: false,
+          publishedAt: null,
+          slug: 'Nua_Know_God',
+          variants: []
+        } as any)
+        prismaMock.video.update.mockResolvedValue({
+          id: 'id'
+        } as unknown as Video)
+
+        const result = await authClient({
+          document: VIDEO_UPDATE_MUTATION,
+          variables: {
+            input: {
+              id: 'id',
+              slug: 'Nua_Know_God'
+            }
+          }
+        })
+
+        expect(prismaMock.video.update).toHaveBeenCalledWith(
+          expect.objectContaining({
+            where: { id: 'id' },
+            data: expect.objectContaining({
+              slug: 'Nua_Know_God'
+            })
+          })
+        )
+        expect(result).toHaveProperty('data.videoUpdate', {
+          id: 'id'
+        })
       })
 
       it('should enable restrictTranslations', async () => {
@@ -3212,6 +3343,161 @@ describe('video', () => {
             reason: 'video-relationship-change'
           })
         )
+      })
+
+      it('recomputes and cascades availableLanguages when childIds changes and the value actually changes', async () => {
+        prismaMock.userMediaRole.findUnique.mockResolvedValue({
+          id: 'userId',
+          userId: 'userId',
+          roles: ['publisher'],
+          createdAt: new Date(),
+          updatedAt: new Date()
+        })
+        prismaMock.video.findMany.mockResolvedValue([
+          { id: 'child1' },
+          { id: 'parent-id' }
+        ] as any)
+        prismaMock.video.update.mockResolvedValue({
+          id: 'parent-id',
+          label: VideoLabel.series,
+          childIds: ['child1'],
+          children: [{ id: 'child1' }]
+        } as unknown as Video)
+        // The removed child ('child2') uniquely provided 'lang-1' — the
+        // recomputed value no longer includes it.
+        mockedUpdateVideoAvailableLanguages.mockResolvedValueOnce({
+          before: ['lang-1'],
+          after: []
+        })
+
+        const result = await authClient({
+          document: VIDEO_UPDATE_MUTATION,
+          variables: {
+            input: {
+              id: 'parent-id',
+              childIds: ['child1']
+            }
+          }
+        })
+
+        expect(result).toHaveProperty('data.videoUpdate', {
+          id: 'parent-id'
+        })
+        expect(mockedUpdateVideoAvailableLanguages).toHaveBeenCalledWith(
+          'parent-id',
+          { skipCache: true, skipAlgolia: true }
+        )
+        // The recompute changed this container's value, so the cascade
+        // continues upward to this container's own parents/root.
+        expect(mockedUpdateParentCollectionLanguages).toHaveBeenCalledWith(
+          'parent-id'
+        )
+      })
+
+      it('reports failure when the recompute after a childIds change fails, since the stored value is then stale', async () => {
+        prismaMock.userMediaRole.findUnique.mockResolvedValue({
+          id: 'userId',
+          userId: 'userId',
+          roles: ['publisher'],
+          createdAt: new Date(),
+          updatedAt: new Date()
+        })
+        prismaMock.video.findMany.mockResolvedValue([
+          { id: 'child1' },
+          { id: 'parent-id' }
+        ] as any)
+        prismaMock.video.update.mockResolvedValue({
+          id: 'parent-id',
+          label: VideoLabel.series,
+          childIds: ['child1'],
+          children: [{ id: 'child1' }]
+        } as unknown as Video)
+        mockedUpdateVideoAvailableLanguages.mockRejectedValueOnce(
+          new Error('recompute failed')
+        )
+
+        const result = await authClient({
+          document: VIDEO_UPDATE_MUTATION,
+          variables: { input: { id: 'parent-id', childIds: ['child1'] } }
+        })
+
+        expect(result).toHaveProperty('errors')
+        expect(mockedUpdateParentCollectionLanguages).not.toHaveBeenCalled()
+        // The update itself committed, so the rest of the mutation (Algolia
+        // sync) still ran instead of being skipped by the language failure.
+        expect(mockedEnqueueVideoAlgoliaSync).toHaveBeenCalled()
+      })
+
+      it('does not cascade when childIds changes but the recomputed value is unchanged', async () => {
+        prismaMock.userMediaRole.findUnique.mockResolvedValue({
+          id: 'userId',
+          userId: 'userId',
+          roles: ['publisher'],
+          createdAt: new Date(),
+          updatedAt: new Date()
+        })
+        prismaMock.video.findMany.mockResolvedValue([
+          { id: 'child1' },
+          { id: 'parent-id' }
+        ] as any)
+        prismaMock.video.update.mockResolvedValue({
+          id: 'parent-id',
+          label: VideoLabel.series,
+          childIds: ['child1'],
+          children: [{ id: 'child1' }]
+        } as unknown as Video)
+        // The removed child was redundant — the remaining child still
+        // provides the same language, so the recompute doesn't change
+        // anything.
+        mockedUpdateVideoAvailableLanguages.mockResolvedValueOnce({
+          before: ['lang-1'],
+          after: ['lang-1']
+        })
+
+        const result = await authClient({
+          document: VIDEO_UPDATE_MUTATION,
+          variables: {
+            input: {
+              id: 'parent-id',
+              childIds: ['child1']
+            }
+          }
+        })
+
+        expect(result).toHaveProperty('data.videoUpdate', {
+          id: 'parent-id'
+        })
+        expect(mockedUpdateParentCollectionLanguages).not.toHaveBeenCalled()
+      })
+
+      it('does not recompute availableLanguages when childIds is not part of the update', async () => {
+        prismaMock.userMediaRole.findUnique.mockResolvedValue({
+          id: 'userId',
+          userId: 'userId',
+          roles: ['publisher'],
+          createdAt: new Date(),
+          updatedAt: new Date()
+        })
+        prismaMock.video.update.mockResolvedValue({
+          id: 'parent-id',
+          label: VideoLabel.series
+        } as unknown as Video)
+
+        const result = await authClient({
+          document: VIDEO_UPDATE_MUTATION,
+          variables: {
+            input: {
+              id: 'parent-id',
+              label: VideoLabel.series
+            }
+          }
+        })
+
+        expect(result).toHaveProperty('data.videoUpdate', {
+          id: 'parent-id'
+        })
+        expect(mockedUpdateVideoAvailableLanguages).not.toHaveBeenCalled()
+        expect(mockedUpdateParentCollectionLanguages).not.toHaveBeenCalled()
       })
 
       it('should only reconcile children that were added or removed', async () => {
@@ -4283,9 +4569,11 @@ describe('video', () => {
 
       beforeEach(() => {
         mockUpdateVideoAvailableLanguages.mockClear()
+        mockedUpdateParentCollectionLanguages.mockClear()
+        mockedUpdateParentCollectionLanguages.mockResolvedValue(undefined)
       })
 
-      it('should fix video languages successfully', async () => {
+      it('should fix video languages successfully and cascade to ancestors', async () => {
         prismaMock.userMediaRole.findUnique.mockResolvedValue({
           id: 'userId',
           userId: 'userId',
@@ -4296,7 +4584,10 @@ describe('video', () => {
         prismaMock.video.findUnique.mockResolvedValue({
           id: 'videoId'
         } as any)
-        mockUpdateVideoAvailableLanguages.mockResolvedValue([])
+        mockUpdateVideoAvailableLanguages.mockResolvedValue({
+          before: [],
+          after: []
+        })
 
         const result = await authClient({
           document: FIX_VIDEO_LANGUAGES_MUTATION,
@@ -4312,7 +4603,46 @@ describe('video', () => {
         expect(mockUpdateVideoAvailableLanguages).toHaveBeenCalledWith(
           'videoId'
         )
+        // The recompute must cascade past the immediate parent, so a leaf's
+        // language change reaches its grandparent too, not just the fixed
+        // video's own value.
+        expect(mockedUpdateParentCollectionLanguages).toHaveBeenCalledWith(
+          'videoId'
+        )
+        expect(
+          mockUpdateVideoAvailableLanguages.mock.invocationCallOrder[0]
+        ).toBeLessThan(
+          mockedUpdateParentCollectionLanguages.mock.invocationCallOrder[0]
+        )
         expect(result).toHaveProperty('data.fixVideoLanguages', true)
+      })
+
+      it('reports failure instead of success when the cascade to ancestors fails', async () => {
+        prismaMock.userMediaRole.findUnique.mockResolvedValue({
+          id: 'userId',
+          userId: 'userId',
+          roles: ['publisher'],
+          createdAt: new Date(),
+          updatedAt: new Date()
+        })
+        prismaMock.video.findUnique.mockResolvedValue({
+          id: 'videoId'
+        } as any)
+        mockUpdateVideoAvailableLanguages.mockResolvedValue({
+          before: [],
+          after: []
+        })
+        mockedUpdateParentCollectionLanguages.mockRejectedValueOnce(
+          new AggregateError([new Error('write failed')], 'cascade failed')
+        )
+
+        const result = await authClient({
+          document: FIX_VIDEO_LANGUAGES_MUTATION,
+          variables: { videoId: 'videoId' }
+        })
+
+        expect(result).toHaveProperty('data', null)
+        expect(result).toHaveProperty('errors')
       })
 
       it('should fail if video not found', async () => {
@@ -4337,6 +4667,7 @@ describe('video', () => {
           select: { id: true }
         })
         expect(mockUpdateVideoAvailableLanguages).not.toHaveBeenCalled()
+        expect(mockedUpdateParentCollectionLanguages).not.toHaveBeenCalled()
         expect(result).toHaveProperty('data', null)
         expect(result).toHaveProperty('errors')
       })
@@ -4351,6 +4682,7 @@ describe('video', () => {
 
         expect(result).toHaveProperty('data', null)
         expect(mockUpdateVideoAvailableLanguages).not.toHaveBeenCalled()
+        expect(mockedUpdateParentCollectionLanguages).not.toHaveBeenCalled()
       })
     })
 
