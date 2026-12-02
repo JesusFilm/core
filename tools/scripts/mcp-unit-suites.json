@@ -54,7 +54,8 @@
       "apis/api-journeys/src/schema/journey/journeyDuplicate.mutation.spec.ts",
       "apis/api-journeys/src/lib/journeyAiEditingSchema.spec.ts",
       "apis/api-journeys/src/lib/mcpDiscovery.spec.ts",
-      "apis/api-journeys/src/lib/mcpReads.spec.ts"
+      "apis/api-journeys/src/lib/mcpReads.spec.ts",
+      "apis/api-journeys/src/lib/mcpEdits.spec.ts"
     ]
   },
   "api-gateway": {

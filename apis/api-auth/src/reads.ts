@@ -3,7 +3,11 @@ import { createPublicKey, randomUUID } from 'node:crypto'
 import type OidcProvider from 'oidc-provider'
 import { z } from 'zod'
 
-import { assertDynamicRead, isDynamicPolicy } from '@core/yoga/mcp/accessPolicy'
+import {
+  assertDynamicRequest,
+  isDraftEditTool,
+  isDynamicPolicy
+} from '@core/yoga/mcp/accessPolicy'
 import {
   assertRequestInputSize,
   fingerprint,
@@ -258,7 +262,9 @@ export function createReadAuthority(
         .strict()
         .parse(body)
       assertRequestInputSize(input.request)
-      const edit = isContentWrite(input.request.tool)
+      const edit =
+        isContentWrite(input.request.tool) ||
+        isDraftEditTool(input.request.tool)
       const scope = edit ? 'journeys:edit' : 'journeys:read'
       const token = await provider.AccessToken.find(input.token)
       if (
@@ -278,7 +284,7 @@ export function createReadAuthority(
         connection.clientId !== token.clientId
       )
         throw new Error('Access denied')
-      assertDynamicRead(connection, input.request.tool)
+      assertDynamicRequest(connection, input.request)
       await db.readExecutor.upsert({
         where: { id: input.executorId },
         create: { id: input.executorId, executor: 'mcp' },
@@ -315,7 +321,7 @@ export function createReadAuthority(
           (edit && current.mode !== 'edit')
         )
           throw new Error('Access denied')
-        assertDynamicRead(current, input.request.tool)
+        assertDynamicRequest(current, input.request)
         const claims = {
           executorId: input.executorId,
           purpose: 'gateway-dynamic-read-v1',
