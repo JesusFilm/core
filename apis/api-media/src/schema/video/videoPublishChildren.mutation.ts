@@ -1,3 +1,5 @@
+import { GraphQLError } from 'graphql'
+
 import { prisma } from '@core/prisma/media/client'
 
 import {
@@ -13,7 +15,10 @@ import {
   handleParentVariantCreation
 } from '../videoVariant/videoVariant'
 
-import { updateVideoAvailableLanguages } from './lib/updateAvailableLanguages'
+import {
+  updateParentCollectionLanguages,
+  updateVideoAvailableLanguages
+} from './lib/updateAvailableLanguages'
 
 type PublishValidationVideo = {
   id: string
@@ -501,25 +506,65 @@ export async function executeVideoPublishChildren(
     }
   })
 
-  // The parent goes last so its recompute reads its children's freshly
-  // recomputed availableLanguages rather than their values before this run.
-  const affectedChildVideoIds = [
-    ...new Set([...videoIdsToPublish, ...variantVideoIds])
-  ].filter((videoId) => videoId !== id)
-  const affectedVideoIds = [...affectedChildVideoIds, id]
+  const affectedVideoIds = [
+    ...new Set([id, ...videoIdsToPublish, ...variantVideoIds])
+  ]
+  // `id` is the parent of every other affected video here (its own
+  // children, published as part of this request); its recompute reads
+  // those children's stored `availableLanguages`, so it must not run until
+  // every child's own recompute has committed. Running the children first,
+  // then the parent, then cascading past the parent avoids racing a
+  // same-request child write - recomputing all of them together in one
+  // `Promise.all` (as before) gave no such ordering guarantee.
+  const childVideoIds = affectedVideoIds.filter((videoId) => videoId !== id)
 
-  // One recompute at a time: each holds a pooled connection for its own
-  // transaction while it has the Video row locked, so starting them all at
-  // once on a large publish could exhaust the pool and time out waiting for a
-  // connection. A failure is logged per video and does not skip the rest.
-  for (const videoId of affectedVideoIds) {
-    try {
-      await updateVideoAvailableLanguages(videoId, {
+  let languageSyncFailed = false
+  const childResults = await Promise.allSettled(
+    childVideoIds.map((videoId) =>
+      updateVideoAvailableLanguages(videoId, {
         skipAlgolia: true,
         skipCache: true
       })
+    )
+  )
+  const failedChildIds = childVideoIds.filter(
+    (_videoId, index) => childResults[index].status === 'rejected'
+  )
+  if (failedChildIds.length > 0) {
+    // `id` and its ancestors would only be recomputed from a child value
+    // known to be stale, so they are left for a retry.
+    languageSyncFailed = true
+    logger.error(
+      {
+        videoIds: failedChildIds,
+        errors: childResults
+          .filter(
+            (result): result is PromiseRejectedResult =>
+              result.status === 'rejected'
+          )
+          .map((result) =>
+            result.reason instanceof Error
+              ? result.reason.message
+              : String(result.reason)
+          )
+      },
+      'Language sync failed for published children'
+    )
+  } else {
+    try {
+      await updateVideoAvailableLanguages(id, {
+        skipAlgolia: true,
+        skipCache: true
+      })
+      // Cascade past `id` to any further ancestors (grandparent and beyond),
+      // not just the immediate parent this mutation was called on.
+      await updateParentCollectionLanguages(id)
     } catch (error) {
-      logger.error({ error, videoId }, 'Language sync failed during publish')
+      languageSyncFailed = true
+      logger.error(
+        { error, videoIds: affectedVideoIds },
+        'Language sync failed during publish'
+      )
     }
   }
 
@@ -563,6 +608,15 @@ export async function executeVideoPublishChildren(
       })
     })
   )
+
+  // Everything has been published and synced by now; report an incomplete
+  // availableLanguages sync instead of returning success. Re-running the
+  // mutation recomputes it.
+  if (languageSyncFailed) {
+    throw new GraphQLError(
+      `Published, but availableLanguages could not be fully synced for ${id}; re-run to retry`
+    )
+  }
 
   return {
     parentId: id,
