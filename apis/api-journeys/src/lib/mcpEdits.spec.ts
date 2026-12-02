@@ -945,6 +945,7 @@ describe('dynamic draft and published edit owner', () => {
         ])
       )
       expect(response.status).toBe(200)
+      expect(state().mcpSaveCount).toBe(1n)
       const entryId = state().history[0].id
       const image = state().blocks.find((block) => block.alt === 'Human alt')!
       expect(image).toMatchObject({
@@ -964,6 +965,7 @@ describe('dynamic draft and published edit owner', () => {
           }
         })
         expect(result.status).toBe(200)
+        expect(state().mcpSaveCount).toBe(tool === 'journey_undo' ? 2n : 3n)
       }
       expect(state().history).toHaveLength(1)
       expect(
