@@ -4103,7 +4103,7 @@ describe('video', () => {
       }
 
       // Existing video as stored. `playable` stands for the single
-      // playable variant the validation query selects (hls, dash or mux).
+      // playable variant the validation query selects (hls, dash, share or mux).
       function mockStoredVideo({
         label,
         childIds,
@@ -4197,6 +4197,7 @@ describe('video', () => {
             OR: [
               { AND: [{ hls: { not: null } }, { hls: { not: '' } }] },
               { AND: [{ dash: { not: null } }, { dash: { not: '' } }] },
+              { AND: [{ share: { not: null } }, { share: { not: '' } }] },
               { muxVideoId: { not: null } }
             ]
           }

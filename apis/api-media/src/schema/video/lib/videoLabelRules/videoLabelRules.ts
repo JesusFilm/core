@@ -21,6 +21,7 @@ const PLAYABLE_VARIANT_WHERE: Prisma.VideoVariantWhereInput = {
   OR: [
     { AND: [{ hls: { not: null } }, { hls: { not: '' } }] },
     { AND: [{ dash: { not: null } }, { dash: { not: '' } }] },
+    { AND: [{ share: { not: null } }, { share: { not: '' } }] },
     { muxVideoId: { not: null } }
   ]
 }
