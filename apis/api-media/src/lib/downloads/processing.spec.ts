@@ -620,7 +620,223 @@ describe('download processing utilities', () => {
       expect(prismaMock.videoVariantDownload.update).not.toHaveBeenCalled()
     })
 
-    it('should preserve existing non-Mux downloads for the same quality', async () => {
+    it('should repoint populated downloads left on a previous Mux asset after a re-upload', async () => {
+      const muxVideoAsset = {
+        playback_ids: [{ id: 'new-playback-id' }],
+        static_renditions: {
+          files: [
+            {
+              resolution: '720p',
+              status: 'ready',
+              filesize: '157286400',
+              height: 720,
+              width: 1280,
+              bitrate: 2500000
+            }
+          ]
+        }
+      }
+      const previousAssetDownload = {
+        videoVariantId: 'variant-1',
+        url: 'https://stream.mux.com/old-playback-id/720p.mp4',
+        size: 1048576,
+        height: 720,
+        width: 1280,
+        bitrate: 500000,
+        version: 1,
+        assetId: null,
+        createdAt: new Date(),
+        updatedAt: new Date()
+      }
+
+      prismaMock.videoVariantDownload.findUnique
+        .mockResolvedValueOnce({
+          ...previousAssetDownload,
+          id: 'existing-high-download',
+          quality: VideoVariantDownloadQuality.high
+        })
+        .mockResolvedValueOnce({
+          ...previousAssetDownload,
+          id: 'existing-highest-download',
+          quality: VideoVariantDownloadQuality.highest
+        })
+      prismaMock.videoVariantDownload.update.mockResolvedValue({} as any)
+
+      const result = await createDownloadsFromMuxAsset({
+        variantId: 'variant-1',
+        muxVideoAsset
+      })
+
+      expect(result).toBe(2)
+      expect(prismaMock.videoVariantDownload.create).not.toHaveBeenCalled()
+      for (const id of [
+        'existing-high-download',
+        'existing-highest-download'
+      ]) {
+        expect(prismaMock.videoVariantDownload.update).toHaveBeenCalledWith({
+          where: { id },
+          data: expect.objectContaining({
+            url: 'https://stream.mux.com/new-playback-id/720p.mp4',
+            size: 157286400,
+            bitrate: 2500000
+          })
+        })
+      }
+    })
+
+    it('should repoint a Mux row when its selected rendition advances from a fallback to a direct match', async () => {
+      const muxVideoAsset = {
+        playback_ids: [{ id: 'test-playback-id' }],
+        static_renditions: {
+          files: [
+            {
+              resolution: '720p',
+              status: 'ready',
+              filesize: '157286400',
+              height: 720,
+              width: 1280,
+              bitrate: 2500000
+            }
+          ]
+        }
+      }
+      const fallbackDownload = {
+        videoVariantId: 'variant-1',
+        url: 'https://stream.mux.com/test-playback-id/480p.mp4',
+        size: 1048576,
+        height: 480,
+        width: 854,
+        bitrate: 500000,
+        version: 1,
+        assetId: null,
+        createdAt: new Date(),
+        updatedAt: new Date()
+      }
+
+      prismaMock.videoVariantDownload.findUnique
+        .mockResolvedValueOnce({
+          ...fallbackDownload,
+          id: 'existing-high-download',
+          quality: VideoVariantDownloadQuality.high
+        })
+        .mockResolvedValueOnce({
+          ...fallbackDownload,
+          id: 'existing-highest-download',
+          quality: VideoVariantDownloadQuality.highest
+        })
+      prismaMock.videoVariantDownload.update.mockResolvedValue({} as any)
+
+      const result = await createDownloadsFromMuxAsset({
+        variantId: 'variant-1',
+        muxVideoAsset
+      })
+
+      expect(result).toBe(2)
+      expect(prismaMock.videoVariantDownload.create).not.toHaveBeenCalled()
+      for (const id of [
+        'existing-high-download',
+        'existing-highest-download'
+      ]) {
+        expect(prismaMock.videoVariantDownload.update).toHaveBeenCalledWith({
+          where: { id },
+          data: expect.objectContaining({
+            url: 'https://stream.mux.com/test-playback-id/720p.mp4',
+            size: 157286400,
+            bitrate: 2500000
+          })
+        })
+      }
+    })
+
+    it('should remove qualities a previous Mux asset had that the current asset does not produce', async () => {
+      const muxVideoAsset = {
+        playback_ids: [{ id: 'new-playback-id' }],
+        static_renditions: {
+          files: [
+            {
+              resolution: '720p',
+              status: 'ready',
+              filesize: '157286400',
+              height: 720,
+              width: 1280,
+              bitrate: 2500000
+            }
+          ]
+        }
+      }
+
+      prismaMock.videoVariantDownload.findUnique.mockResolvedValue(null)
+      prismaMock.videoVariantDownload.create.mockResolvedValue({} as any)
+      prismaMock.videoVariantDownload.deleteMany.mockResolvedValue({
+        count: 1
+      })
+
+      const result = await createDownloadsFromMuxAsset({
+        variantId: 'variant-1',
+        muxVideoAsset
+      })
+
+      expect(result).toBe(3)
+      expect(prismaMock.videoVariantDownload.deleteMany).toHaveBeenCalledWith({
+        where: {
+          videoVariantId: 'variant-1',
+          quality: {
+            notIn: [
+              VideoVariantDownloadQuality.high,
+              VideoVariantDownloadQuality.highest,
+              VideoVariantDownloadQuality.distroLow,
+              VideoVariantDownloadQuality.distroSd,
+              VideoVariantDownloadQuality.distroHigh
+            ]
+          },
+          url: { startsWith: 'https://stream.mux.com/' },
+          NOT: {
+            url: { startsWith: 'https://stream.mux.com/new-playback-id/' }
+          }
+        }
+      })
+    })
+
+    it('should defer removing a previous-asset row while another rendition still has incomplete metadata', async () => {
+      const muxVideoAsset = {
+        playback_ids: [{ id: 'new-playback-id' }],
+        static_renditions: {
+          files: [
+            {
+              resolution: '720p',
+              status: 'ready',
+              filesize: '157286400',
+              height: 720,
+              width: 1280,
+              bitrate: 2500000
+            },
+            {
+              resolution: '270p',
+              status: 'ready',
+              filesize: undefined,
+              height: 270,
+              width: 480,
+              bitrate: 400000
+            }
+          ]
+        }
+      }
+
+      prismaMock.videoVariantDownload.findUnique.mockResolvedValue(null)
+      prismaMock.videoVariantDownload.create.mockResolvedValue({} as any)
+
+      const result = await createDownloadsFromMuxAsset({
+        variantId: 'variant-1',
+        muxVideoAsset
+      })
+
+      // high + highest only; low is omitted because 270p's metadata hasn't
+      // propagated yet, not because the current asset lacks it.
+      expect(result).toBe(2)
+      expect(prismaMock.videoVariantDownload.deleteMany).not.toHaveBeenCalled()
+    })
+
+    it('replaces an existing non-Mux download for the same quality with the Mux-hosted one', async () => {
       const muxVideoAsset = {
         playback_ids: [{ id: 'test-playback-id' }],
         static_renditions: {
@@ -642,17 +858,22 @@ describe('download processing utilities', () => {
           id: 'existing-high-download',
           quality: VideoVariantDownloadQuality.high,
           videoVariantId: 'variant-1',
-          url: 'https://example.com/download.mp4',
+          // A legacy origin-server URL predating the Mux migration -- not a
+          // distro* row (those are a separate quality enum, untouched here).
+          url: 'https://api-media-core.jesusfilm.org/download.mp4',
           size: 157286400,
           height: 720,
           width: 1280,
           bitrate: 2500000,
           version: 1,
-          assetId: null,
+          // Legacy rows can carry an assetId from the pre-Mux R2 migration
+          // (download-migrate-r2.ts) -- it must not survive the replacement.
+          assetId: 'r2-asset-1',
           createdAt: new Date(),
           updatedAt: new Date()
         })
         .mockResolvedValueOnce(null)
+      prismaMock.videoVariantDownload.update.mockResolvedValue({} as any)
       prismaMock.videoVariantDownload.create.mockResolvedValue({} as any)
 
       const result = await createDownloadsFromMuxAsset({
@@ -660,14 +881,148 @@ describe('download processing utilities', () => {
         muxVideoAsset
       })
 
-      expect(result).toBe(1)
-      expect(prismaMock.videoVariantDownload.update).not.toHaveBeenCalled()
+      expect(result).toBe(2)
+      expect(prismaMock.videoVariantDownload.update).toHaveBeenCalledWith({
+        where: { id: 'existing-high-download' },
+        data: expect.objectContaining({
+          quality: VideoVariantDownloadQuality.high,
+          url: 'https://stream.mux.com/test-playback-id/720p.mp4',
+          assetId: null
+        })
+      })
       expect(prismaMock.videoVariantDownload.create).toHaveBeenCalledTimes(1)
       expect(prismaMock.videoVariantDownload.create).toHaveBeenCalledWith({
         data: expect.objectContaining({
           quality: VideoVariantDownloadQuality.highest
         })
       })
+    })
+
+    it('does not treat a URL that merely contains the legacy host as a substring as legacy', async () => {
+      const muxVideoAsset = {
+        playback_ids: [{ id: 'test-playback-id' }],
+        static_renditions: {
+          files: [
+            {
+              resolution: '720p',
+              status: 'ready',
+              filesize: '157286400',
+              height: 720,
+              width: 1280,
+              bitrate: 2500000
+            }
+          ]
+        }
+      }
+
+      prismaMock.videoVariantDownload.findUnique.mockResolvedValue({
+        id: 'existing-high-download',
+        quality: VideoVariantDownloadQuality.high,
+        videoVariantId: 'variant-1',
+        // Not actually hosted on the legacy origin -- the host name only
+        // contains it as a substring, e.g. in a path segment.
+        url: 'https://attacker.example.com/api-media-core.jesusfilm.org/download.mp4',
+        size: 157286400,
+        height: 720,
+        width: 1280,
+        bitrate: 2500000,
+        version: 1,
+        assetId: null,
+        createdAt: new Date(),
+        updatedAt: new Date()
+      })
+
+      const result = await createDownloadsFromMuxAsset({
+        variantId: 'variant-1',
+        muxVideoAsset
+      })
+
+      expect(result).toBe(0)
+      expect(prismaMock.videoVariantDownload.create).not.toHaveBeenCalled()
+      expect(prismaMock.videoVariantDownload.update).not.toHaveBeenCalled()
+    })
+
+    it('does not overwrite a complete non-Mux, non-legacy download (e.g. a publisher-curated URL)', async () => {
+      const muxVideoAsset = {
+        playback_ids: [{ id: 'test-playback-id' }],
+        static_renditions: {
+          files: [
+            {
+              resolution: '720p',
+              status: 'ready',
+              filesize: '157286400',
+              height: 720,
+              width: 1280,
+              bitrate: 2500000
+            }
+          ]
+        }
+      }
+
+      prismaMock.videoVariantDownload.findUnique.mockResolvedValue({
+        id: 'existing-high-download',
+        quality: VideoVariantDownloadQuality.high,
+        videoVariantId: 'variant-1',
+        url: 'https://publisher-curated.example.com/download.mp4',
+        size: 157286400,
+        height: 720,
+        width: 1280,
+        bitrate: 2500000,
+        version: 1,
+        assetId: null,
+        createdAt: new Date(),
+        updatedAt: new Date()
+      })
+
+      const result = await createDownloadsFromMuxAsset({
+        variantId: 'variant-1',
+        muxVideoAsset
+      })
+
+      expect(result).toBe(0)
+      expect(prismaMock.videoVariantDownload.create).not.toHaveBeenCalled()
+      expect(prismaMock.videoVariantDownload.update).not.toHaveBeenCalled()
+    })
+
+    it('does not overwrite a complete download whose URL cannot be parsed', async () => {
+      const muxVideoAsset = {
+        playback_ids: [{ id: 'test-playback-id' }],
+        static_renditions: {
+          files: [
+            {
+              resolution: '720p',
+              status: 'ready',
+              filesize: '157286400',
+              height: 720,
+              width: 1280,
+              bitrate: 2500000
+            }
+          ]
+        }
+      }
+
+      prismaMock.videoVariantDownload.findUnique.mockResolvedValue({
+        id: 'existing-high-download',
+        quality: VideoVariantDownloadQuality.high,
+        videoVariantId: 'variant-1',
+        url: 'not a url',
+        size: 157286400,
+        height: 720,
+        width: 1280,
+        bitrate: 2500000,
+        version: 1,
+        assetId: null,
+        createdAt: new Date(),
+        updatedAt: new Date()
+      })
+
+      const result = await createDownloadsFromMuxAsset({
+        variantId: 'variant-1',
+        muxVideoAsset
+      })
+
+      expect(result).toBe(0)
+      expect(prismaMock.videoVariantDownload.update).not.toHaveBeenCalled()
     })
 
     it('should handle other database errors', async () => {
