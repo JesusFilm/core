@@ -153,10 +153,7 @@ export function startRuntimeMetrics({
   // reads the sampling interval itself. Subtract it to report pure delay.
   function delayMs(nanoseconds: number): number {
     if (delayHistogram.count === 0) return 0
-    return Math.max(
-      0,
-      Math.round(nanoseconds / 1e6 - HISTOGRAM_RESOLUTION_MS)
-    )
+    return Math.max(0, Math.round(nanoseconds / 1e6 - HISTOGRAM_RESOLUTION_MS))
   }
 
   let utilizationSince: EventLoopUtilization =
