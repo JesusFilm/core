@@ -15,7 +15,10 @@ keep their existing owning services.
 2. An authorized start with a manifest or explicit same-job resume allocates
    through Admin's `createImageByDirectUpload` or `createVideoByDirectUpload`.
    UGC Mux options, CORS configuration and public delivery match Admin. The only
-   extra provider option is the stable job identity. Allocation SDK retries are
+   extra provider option is the stable job identity. The existing Admin team
+   resolver preserves personal ownership for direct journey editors without team
+   membership; its library team decision is pinned before dispatch and reused
+   during late reconciliation. Allocation SDK retries are
    disabled and HTTP observation is bounded to ten seconds to preserve the
    existing no-duplicate-send protocol. These are allocation controls, not a
    custom file-transfer deadline.

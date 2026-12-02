@@ -42,8 +42,11 @@ describe('signed-in same-job upload continuation', () => {
         if (url === 'https://upload.imagedelivery.net/capability')
           return Response.json({ success: true })
         const action = new Headers(init?.headers).get('X-Upload-Action')
-        if (action === 'bind')
-          expect(JSON.parse(String(init?.body)).mime).toBe(expectedMime)
+        if (action === 'bind') {
+          if (typeof init?.body !== 'string')
+            throw new Error('Expected a JSON manifest')
+          expect(JSON.parse(init.body).mime).toBe(expectedMime)
+        }
         return Response.json({
           data:
             action === 'bind'

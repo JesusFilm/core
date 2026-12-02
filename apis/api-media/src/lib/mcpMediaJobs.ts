@@ -23,6 +23,7 @@ import {
   postJson
 } from '@core/yoga/mcp/readContract'
 
+import { resolveJourneyUploadTeamId } from './journeysAccess/journeysAccess'
 import {
   type ImageGenerationProvider,
   generatedImageMetadata
@@ -71,6 +72,12 @@ function directUpload(metadata: unknown): ProviderUpload | undefined {
     })
     .safeParse(metadata)
   return result.success ? result.data.upload : undefined
+}
+function uploadLibraryTeamId(job: McpMediaJob): string | null {
+  const value = z
+    .object({ libraryTeamId: z.string().nullable() })
+    .safeParse(job.metadata)
+  return value.success ? value.data.libraryTeamId : null
 }
 async function clock(tx: Transaction) {
   const rows = await tx.$queryRaw<
@@ -665,7 +672,8 @@ export function createMediaJobs(
       permitId: receiptId,
       kind,
       providerId,
-      prompt
+      prompt,
+      libraryTeamId
     } = await authorized(
       { ...context, jobId },
       'dispatch',
@@ -682,6 +690,12 @@ export function createMediaJobs(
         const generating = job.kind === 'image_generation'
         if (generating && (!generation || !job.generationPrompt)) denied()
         if (!generating && !job.file) throw new Error('VALIDATION_FAILED')
+        const libraryTeamId = generating
+          ? job.teamId
+          : await resolveJourneyUploadTeamId({
+              journeyId: job.journeyId,
+              userId: job.userId
+            })
         await accept()
         if (job.kind === 'video_upload')
           await tx.muxVideo.upsert({
@@ -689,7 +703,7 @@ export function createMediaJobs(
             create: {
               id: job.providerId,
               userId: job.userId,
-              teamId: job.teamId
+              teamId: libraryTeamId
             },
             update: {}
           })
@@ -699,13 +713,19 @@ export function createMediaJobs(
         })
         await tx.mcpMediaJob.update({
           where: { id: jobId },
-          data: { dispatchReceiptId: permitId }
+          data: {
+            dispatchReceiptId: permitId,
+            ...(!generating
+              ? { metadata: { transport: 'direct-provider-v1', libraryTeamId } }
+              : {})
+          }
         })
         return {
           permitId,
           kind: job.kind,
           providerId: job.providerId,
-          prompt: job.generationPrompt
+          prompt: job.generationPrompt,
+          libraryTeamId
         }
       }
     )
@@ -821,7 +841,7 @@ export function createMediaJobs(
             create: {
               id: providerId,
               userId: job.userId,
-              teamId: job.teamId,
+              teamId: libraryTeamId,
               uploaded: false,
               isAi: false
             },
@@ -836,6 +856,7 @@ export function createMediaJobs(
                 : 'provider_allocated',
             metadata: {
               transport: 'direct-provider-v1',
+              libraryTeamId,
               upload: { ...allocation }
             }
           }
@@ -1080,7 +1101,10 @@ export function createMediaJobs(
           create: {
             id: job.providerId,
             userId: job.userId,
-            teamId: job.teamId,
+            teamId:
+              job.kind === 'image_generation'
+                ? job.teamId
+                : uploadLibraryTeamId(job),
             uploaded: true,
             blurhash: metadata.blurhash,
             isAi: job.kind === 'image_generation'

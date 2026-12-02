@@ -10,11 +10,15 @@ import type {
 } from '@core/prisma/media/client'
 import { postJson } from '@core/yoga/mcp/readContract'
 
+import { resolveJourneyUploadTeamId } from './journeysAccess/journeysAccess'
 import type { ImageGenerationProvider } from './mcpImageGenerationProvider'
 import type { ImageUploadProvider } from './mcpImageProvider'
 import { createMediaJobs } from './mcpMediaJobs'
 import type { VideoUploadProvider } from './mcpVideoProvider'
 
+vi.mock('./journeysAccess/journeysAccess', () => ({
+  resolveJourneyUploadTeamId: vi.fn()
+}))
 vi.mock('@core/yoga/mcp/readContract', async (original) => ({
   ...(await original<typeof import('@core/yoga/mcp/readContract')>()),
   postJson: vi.fn()
@@ -46,6 +50,7 @@ function resolved(value: unknown): never {
 }
 
 function fixture(hooks: Parameters<typeof createMediaJobs>[4] = {}) {
+  vi.mocked(resolveJourneyUploadTeamId).mockResolvedValue('team')
   const media = mockDeep<PrismaClient>()
   const journeys = mockDeep<JourneysDatabase>()
   const provider = mockDeep<ImageUploadProvider>()
@@ -243,6 +248,39 @@ describe('media job owner with controlled database and authority', () => {
     f.deny()
     await expect(f.service.result(context, id)).rejects.toThrow('ACCESS_DENIED')
     await expect(f.service.resume(context, id)).rejects.toThrow('ACCESS_DENIED')
+  })
+
+  it('keeps Admin personal ownership for a delegated journey editor through late provider completion', async () => {
+    const f = fixture()
+    vi.mocked(resolveJourneyUploadTeamId).mockResolvedValue(null)
+    const id = await f.admit()
+    await f.service.start(context, id)
+    expect(resolveJourneyUploadTeamId).toHaveBeenCalledWith({
+      userId: 'alice',
+      journeyId: 'journey'
+    })
+    expect(f.media.cloudflareImage.upsert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        create: expect.objectContaining({
+          userId: 'alice',
+          teamId: null,
+          uploaded: false
+        })
+      })
+    )
+    f.deny()
+    f.provider.status.mockResolvedValue('ready')
+    await f.service.reconcileJob(id)
+    expect(f.media.cloudflareImage.upsert).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        create: expect.objectContaining({
+          userId: 'alice',
+          teamId: null,
+          uploaded: true
+        })
+      })
+    )
+    expect(f.jobs.get(id)?.teamId).toBe('team')
   })
 
   it('never repeats uncertain allocation and reconciles a late ready asset without granting output', async () => {
