@@ -25,9 +25,9 @@ flag. Provider, Firebase or flag failures never create broader authority.
 
 ## Local services
 
-Use [the repository local Media launcher and preflight](../api-mcp/LOCAL_MEDIA.md) to assemble existing participants with separate local profiles. Transport readiness, signed participant configuration, dependency reachability and live-provider verification are separate observations.
+Use [the repository local Media launcher and preflight](../../mcps/next-steps/LOCAL_MEDIA.md) to assemble existing participants with separate local profiles. Transport readiness, signed participant configuration, dependency reachability and live-provider verification are separate observations.
 
-Keep the existing api-users, api-mcp, gateway and Journeys granted-edit configuration.
+Keep the existing api-users, mcp-next-steps, gateway and Journeys granted-edit configuration.
 Enable `MCP_MEDIA_ENABLED=true` in Journeys and media only after applying the media
 migration and configuring both participants. Configure these additional values
 through the normal local secret/configuration route:
@@ -78,7 +78,7 @@ settled without deleting any asset as part of a draft edit.
 
 ## Automated checks
 
-MCP automated checks are unit-only under #10799. See [the unit command contract](../api-mcp/TESTING.md). Required local behavior, authorization, database, startup/image and rollback observations remain manual checks. Record unexecuted checks as pending; unit results do not qualify those behaviors.
+MCP automated checks are unit-only under #10799. See [the unit command contract](../../mcps/next-steps/TESTING.md). Required local behavior, authorization, database, startup/image and rollback observations remain manual checks. Record unexecuted checks as pending; unit results do not qualify those behaviors.
 
 Normal Admin rendering, live Firebase/media configuration, provider qualification
 and real-client acceptance remain deferred feature checks. These tests provide

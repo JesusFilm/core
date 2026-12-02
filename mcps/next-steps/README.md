@@ -1,5 +1,7 @@
 # Journeys MCP local runtime
 
+The Nx/pnpm project is `mcp-next-steps`. See [the workspace relocation and #10583 handoff](RELOCATION.md) for build mapping, CI selection, profile naming and rollback.
+
 See [operations and rollback](OPERATIONS.md) for durable cross-replica admission/effect controls, local fault checks, release declarations, cleanup ownership and deferred AWS qualification.
 
 This workspace implements the portable runtime and granted journey reads, under [#10157](https://github.com/JesusFilm/core/issues/10157). `disabled` mode has an empty tool catalog. `granted-reads` mode registers `journeys_list`, `journey_read`, `journey_edit`, `journey_operation_get`, `journey_history`, `journey_undo` and `journey_redo`, using the separate issuer, restricted exchange, gateway and owning Journeys API. See [granted-read setup](GRANTED_READS.md) and [saved draft edits](SAVED_EDITS.md). The owning edit switch defaults off. Public URLs and guest access supply no authority. Source discovery, media jobs and private preview are implemented behind their owning configuration and authorization. See [local Media setup](LOCAL_MEDIA.md) for the complete participant launcher, preflight and pending manual checks.
@@ -12,13 +14,13 @@ Use the repository's Node 24 and pnpm installation, from the repository root:
 
 ```sh
 pnpm install --frozen-lockfile
-pnpm exec nx build api-mcp
+pnpm exec nx build mcp-next-steps
 export MCP_AUTH_MODE=disabled
 export MCP_PUBLIC_URL=http://127.0.0.1:4010/mcp
-pnpm exec nx start api-mcp
+pnpm exec nx start mcp-next-steps
 ```
 
-For source watch/restart during development, use `pnpm exec nx serve api-mcp`. No database, Firebase, Doppler, AWS identity, gateway secret or Hive publication is required. Neither build nor startup has a subgraph target.
+For source watch/restart during development, use `pnpm exec nx serve mcp-next-steps`. No database, Firebase, Doppler, AWS identity, gateway secret or Hive publication is required. Neither build nor startup has a subgraph target.
 
 In a second terminal:
 
@@ -150,9 +152,9 @@ replay remain authoritative. Retained receipts do not need a new flag approval.
 Follow [TESTING.md](TESTING.md) for the explicit unit inventory and required manual branch observations.
 
 ```sh
-pnpm exec nx lint api-mcp
-pnpm exec nx type-check api-mcp
-pnpm exec nx run-many -t test-unit --projects=api-mcp,api-users,api-journeys,api-gateway,api-media,journeys-admin
+pnpm exec nx lint mcp-next-steps
+pnpm exec nx type-check mcp-next-steps
+pnpm exec nx run-many -t test-unit --projects=mcp-next-steps,api-users,api-journeys,api-gateway,api-media,journeys-admin
 ```
 
 Listener, provider-stream, replica and cross-service suites were removed under #10799. Runtime health/readiness, Host/Origin checks, deadlines, drain and redaction remain production controls. Manually observe their behavior with synthetic local participants; record unavailable checks as pending. Owning accepted work still needs positive settlement. Unit results do not establish isolation, distributed settlement, OAuth compatibility or deployed ingress.
@@ -161,19 +163,19 @@ Listener, provider-stream, replica and cross-service suites were removed under #
 
 The following records the former suites at that revision. Those suites were removed under #10799 and must not be recreated as a requirement of this record.
 
-Workspace build, lint and TypeScript 7 checks passed. The Vitest suite passed 37 tests through real HTTP listeners, including both profiles across two processes and replacement. A separate smoke run used `pnpm exec nx start api-mcp` with `MCP_PUBLIC_URL=http://127.0.0.1:14010/agents/mcp` and verified readiness, legacy initialization, an empty release catalog and fixture denial. The built bundle exited 1 for an unsupported auth mode with only a redacted startup event. Container build/run and image identity evidence remain unexecuted for the runner reason below.
+Workspace build, lint and TypeScript 7 checks passed. The Vitest suite passed 37 tests through real HTTP listeners, including both profiles across two processes and replacement. A separate smoke run used the former `pnpm exec nx start api-mcp` with `MCP_PUBLIC_URL=http://127.0.0.1:14010/agents/mcp` and verified readiness, legacy initialization, an empty release catalog and fixture denial. The built bundle exited 1 for an unsupported auth mode with only a redacted startup event. Container build/run and image identity evidence remain unexecuted for the runner reason below.
 
 ## Portable image and AWS handoff
 
 Build the same release bundle first, then build and run the image from the repository root:
 
 ```sh
-pnpm exec nx build api-mcp
-docker build --platform linux/amd64 -f apis/api-mcp/Dockerfile -t journeys-mcp:10572 .
-docker image inspect journeys-mcp:10572 --format '{{.Id}} {{.Os}}/{{.Architecture}}'
-docker run --rm --name journeys-mcp-10572 -p 4010:4010 \
+pnpm exec nx build mcp-next-steps
+docker build --platform linux/amd64 -f mcps/next-steps/Dockerfile -t journeys-mcp:issue-10783 .
+docker image inspect journeys-mcp:issue-10783 --format '{{.Id}} {{.Os}}/{{.Architecture}}'
+docker run --rm --name journeys-mcp-issue-10783 -p 4010:4010 \
   -e MCP_HOST=0.0.0.0 -e MCP_AUTH_MODE=disabled \
-  -e MCP_PUBLIC_URL=http://127.0.0.1:4010/mcp journeys-mcp:10572
+  -e MCP_PUBLIC_URL=http://127.0.0.1:4010/mcp journeys-mcp:issue-10783
 ```
 
 The `MCP portable runtime` PR workflow compiles the release bundle and builds the image without starting an application container. Image startup, endpoint behavior, architecture and digest observations require a separate manual host check.

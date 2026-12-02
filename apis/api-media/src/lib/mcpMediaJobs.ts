@@ -800,7 +800,7 @@ export function createMediaJobs(
     let outcome: 'rejected' | 'processing' | 'ready' | 'unknown'
     try {
       if (kind === 'image_generation')
-        outcome = await generation!.dispatch(providerId, prompt!)
+        outcome = await generation!.dispatch(providerId, prompt!) // eslint-disable-line @typescript-eslint/no-unnecessary-type-assertion -- Required by TypeScript 7.
       else {
         allocation =
           kind === 'video_upload'

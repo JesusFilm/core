@@ -64,7 +64,7 @@ same IDs, checks complete rows before entity removal, and preserves later change
 to unrelated fields. A child-write failure rolls the gesture, revision, receipt,
 history and effect record back together. Successful library assets are retained.
 
-MCP automated checks are unit-only under #10799. See [the unit command contract](../api-mcp/TESTING.md). Required local behavior, authorization, database, startup/image and rollback observations remain manual checks. Record unexecuted checks as pending; unit results do not qualify those behaviors.
+MCP automated checks are unit-only under #10799. See [the unit command contract](TESTING.md). Required local behavior, authorization, database, startup/image and rollback observations remain manual checks. Record unexecuted checks as pending; unit results do not qualify those behaviors.
 
 Manually check #10751 tracking changes with synthetic identities, catalog/provider adapters and controlled faults.
 

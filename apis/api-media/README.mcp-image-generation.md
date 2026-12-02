@@ -101,7 +101,7 @@ between 1 second and 5 minutes. `MCP_GENERATION_OBSERVATION_MS` configures the
 processing warning threshold, default 15 minutes, between 1 second and 24 hours.
 Neither setting cancels work or changes dispatch entitlement.
 
-MCP automated checks are unit-only under #10799. See [the unit command contract](../api-mcp/TESTING.md). Required local behavior, authorization, database, startup/image and rollback observations remain manual checks. Record unexecuted checks as pending; unit results do not qualify those behaviors.
+MCP automated checks are unit-only under #10799. See [the unit command contract](../../mcps/next-steps/TESTING.md). Required local behavior, authorization, database, startup/image and rollback observations remain manual checks. Record unexecuted checks as pending; unit results do not qualify those behaviors.
 
 Normal Admin browser flows, live provider qualification, deployment/container
 controls and real-agent instruction transcripts remain deferred feature checks.

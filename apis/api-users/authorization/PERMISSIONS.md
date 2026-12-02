@@ -8,7 +8,7 @@ Apply the ordered Users profile/authorization and Journeys migrations. The autho
 
 When granted reads are configured, API Users requires `AUTH_PERMISSION_JOURNEYS_SECRET` and `AUTH_PERMISSION_USERS_SECRET`. They must differ from each other and the introspection, exchange and read-owner credentials. Set the matching Journeys credential as `MCP_PERMISSION_AUTHORITY_SECRET` and use the existing `MCP_READ_AUTHORITY_URL` private Users origin. The Journeys process and anonymous-cleanup worker require these settings when `MCP_READS_ENABLED=true`. A configured participant keeps coordinating when local reads are disabled, so a write-only replica cannot bypass other readers.
 
-Set `MCP_READS_ENABLED=true`, `MCP_ACCOUNT_AUTHORITY_URL` to the issuer origin, and `MCP_ACCOUNT_AUTHORITY_SECRET` to the users credential in api-users. Startup rejects invalid enable flags and incomplete lifecycle configuration. All participating services must be configured before enabling the assembled feature. Keep the users and Journeys coordination credentials out of api-mcp and the gateway. Use private service networking and HTTPS outside local loopback. No runtime receives migration authority.
+Set `MCP_READS_ENABLED=true`, `MCP_ACCOUNT_AUTHORITY_URL` to the issuer origin, and `MCP_ACCOUNT_AUTHORITY_SECRET` to the users credential in api-users. Startup rejects invalid enable flags and incomplete lifecycle configuration. All participating services must be configured before enabling the assembled feature. Keep the users and Journeys coordination credentials out of mcp-next-steps and the gateway. Use private service networking and HTTPS outside local loopback. No runtime receives migration authority.
 
 ## Cooperative changes
 
@@ -57,7 +57,7 @@ Unexpected Firebase Console, privileged direct-SQL or other non-cooperating chan
 
 ## Local verification
 
-Use [the Users local workflow](../../api-mcp/LOCAL_AUTHORIZATION.md) with
+Use [the Users local workflow](../../../mcps/next-steps/LOCAL_AUTHORIZATION.md) with
 issue-specific Users/Journeys databases and separate runtime/migration roles.
 The retired HTTP/database fixtures are historical scenarios under #10799.
 Do not recreate them, reset tables or use a shared preview. Run the surviving units:

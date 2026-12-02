@@ -7,7 +7,7 @@ This is the initial local artifact phase of [#10565](https://github.com/JesusFil
 MCP automated verification is limited to the explicit units in [TESTING.md](TESTING.md).
 
 ```sh
-pnpm exec nx run-many -t test-unit --projects=api-mcp,api-users,api-journeys,api-gateway,api-media,journeys-admin
+pnpm exec nx run-many -t test-unit --projects=mcp-next-steps,api-users,api-journeys,api-gateway,api-media,journeys-admin
 ```
 
 The former local acceptance collector, suite map, real-database runners and report requirements were removed under #10799. The retained plan and verify-stage commands validate declarations and operator-supplied evidence offline. They do not launch participants or qualify a candidate.
@@ -16,7 +16,7 @@ Perform the applicable local behavior, authorization, database, startup/image an
 
 ## Pin a candidate and create its pending ledger
 
-After all required feature changes are assembled and deployed to AWS stage through #10583's approved route, populate the actual manifest described in [OPERATIONS.md](./OPERATIONS.md). Include every backend image digest, source/app revision, database migration set, origin, Firebase project and operational/storage configuration. The committed example is synthetic and is never deployment evidence.
+After all required feature changes are assembled and deployed to AWS stage through #10583's approved route, populate the actual manifest described in [OPERATIONS.md](OPERATIONS.md). Include every backend image digest, source/app revision, database migration set, origin, Firebase project and operational/storage configuration. The committed example is synthetic and is never deployment evidence.
 
 ```sh
 pnpm exec tsx tools/scripts/mcp-acceptance.mjs plan "$MCP_CANDIDATE_MANIFEST" /tmp/phoebe-issue-10565/stage-evidence
@@ -111,7 +111,7 @@ Retain separate results for all nine [resolved connection cases](https://github.
 
 Cover coordinator/owner outage, positive executor fencing and cooperative versus out-of-band permission changes. Pending remains until accepted participants settle or are positively fenced; no claim can recall released bytes or public-media files.
 
-Follow [OPERATIONS.md](./OPERATIONS.md) for two replicas, replacement, independent write/effect disable, key/grant rotation, actual alert delivery and previous-digest rollback. Include assembled Admin/identity/gateway/owners/media versions, live provider recovery, limits, all retention sinks and accountable service owners. Earlier subset evidence cannot certify a new participant. Name the release owner and independent reviewer, restricted initial cohort, measured rollback triggers and incident contacts in the redacted operations artifact before any production-cohort approval. This tool does not deploy, reopen gates or promote environments.
+Follow [OPERATIONS.md](OPERATIONS.md) for two replicas, replacement, independent write/effect disable, key/grant rotation, actual alert delivery and previous-digest rollback. Include assembled Admin/identity/gateway/owners/media versions, live provider recovery, limits, all retention sinks and accountable service owners. Earlier subset evidence cannot certify a new participant. Name the release owner and independent reviewer, restricted initial cohort, measured rollback triggers and incident contacts in the redacted operations artifact before any production-cohort approval. This tool does not deploy, reopen gates or promote environments.
 
 ## Evidence records and review
 

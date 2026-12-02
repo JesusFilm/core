@@ -47,6 +47,7 @@ AI-enabled draft/published eligibility, source ownership/readiness and current
 revision are required. Published attachment and undo/redo use the existing public
 invalidation protocol. History changes content and retains the library asset.
 
+See [the unit command contract](../../mcps/next-steps/TESTING.md).
 Units cover provider helper/options, state mapping, current authority, exact
 retry identity and late reconciliation with controlled dependencies. Actual
 provider transfer/expiry/interruption/callback, signed-in fallback, distributed

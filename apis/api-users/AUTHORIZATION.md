@@ -94,7 +94,7 @@ MCP uses `MCP_ISSUER_URL` for public discovery and issuer identity, and
 uses the private service origin; standalone rollback must explicitly select its
 trusted transport endpoint. No private transport is inferred from discovery. Existing Journeys/Media
 `MCP_READ_AUTHORITY_URL` settings also point there. Their `MCP_READ_ISSUER` remains
-the public issuer. See [the #10780 local cutover workflow](../api-mcp/LOCAL_AUTHORIZATION.md).
+the public issuer. See [the #10780 local cutover workflow](../../mcps/next-steps/LOCAL_AUTHORIZATION.md).
 
 ## Lifecycle and account retirement
 
@@ -131,7 +131,7 @@ restricted roles; use isolated Redis. Do not reuse preview accounts or stores.
 ```sh
 pnpm install --frozen-lockfile
 DISABLE_ERD=true pnpm exec nx run-many -t prisma-generate --all
-pnpm exec nx run-many -t test-unit --projects=api-users,api-mcp
+pnpm exec nx run-many -t test-unit --projects=api-users,mcp-next-steps
 pnpm exec nx build api-users --configuration=production
 ```
 

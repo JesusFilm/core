@@ -68,7 +68,7 @@ function fixture() {
   db.oAuthArtifact.findFirst.mockResolvedValue({
     payload: { grantId: 'grant-a', sub: connection.userId },
     consumedAt: null
-  } as never)
+  } as never) // eslint-disable-line @typescript-eslint/no-unnecessary-type-assertion -- Required by TypeScript 7.
   return {
     db,
     connection,
@@ -297,8 +297,8 @@ describe('Users profile retirement reference', () => {
       }) as Prisma.PrismaPromise<T>
     db.$transaction.mockImplementation(async (callback) => callback(db))
     db.$queryRaw.mockResolvedValue([{ time: now }])
-    db.retiredAccount.findUnique.mockImplementation(({ where }) =>
-      prismaResult(retiredAccounts.get(where.userId!) ?? null)
+    db.retiredAccount.findUnique.mockImplementation(
+      ({ where }) => prismaResult(retiredAccounts.get(where.userId!) ?? null) // eslint-disable-line @typescript-eslint/no-unnecessary-type-assertion -- Required by TypeScript 7.
     )
     db.retiredAccount.create.mockImplementation(({ data }) => {
       const account = { userId: data.userId, retiredAt: now }
@@ -310,7 +310,7 @@ describe('Users profile retirement reference', () => {
     )
     db.userAIAgent.findUniqueOrThrow.mockImplementation(
       ({ where }) =>
-        prismaResult(rows.find((row) => row.id === where.id)!) as never
+        prismaResult(rows.find((row) => row.id === where.id)!) as never // eslint-disable-line @typescript-eslint/no-unnecessary-type-assertion -- Required by TypeScript 7.
     )
     db.userAIAgent.findUnique.mockImplementation(
       ({ where }) =>
@@ -329,11 +329,11 @@ describe('Users profile retirement reference', () => {
       })
       return prismaResult({ count: matching.length })
     })
-    db.authorizationGate.findUniqueOrThrow.mockImplementation(({ where }) =>
-      prismaResult({ ...gates.get(where.id!)! })
+    db.authorizationGate.findUniqueOrThrow.mockImplementation(
+      ({ where }) => prismaResult({ ...gates.get(where.id!)! }) // eslint-disable-line @typescript-eslint/no-unnecessary-type-assertion -- Required by TypeScript 7.
     )
     db.authorizationGate.update.mockImplementation(({ where, data }) => {
-      const gate = gates.get(where.id!)!
+      const gate = gates.get(where.id!)! // eslint-disable-line @typescript-eslint/no-unnecessary-type-assertion -- Required by TypeScript 7.
       gate.open = data.open as boolean
       if (data.generation) gate.generation++
       return prismaResult({ ...gate })
@@ -361,8 +361,9 @@ describe('Users profile retirement reference', () => {
         )
       )
     )
-    db.connectionChange.findUniqueOrThrow.mockImplementation(({ where }) =>
-      prismaResult(changes.find((change) => change.id === where.id)!)
+    db.connectionChange.findUniqueOrThrow.mockImplementation(
+      ({ where }) =>
+        prismaResult(changes.find((change) => change.id === where.id)!) // eslint-disable-line @typescript-eslint/no-unnecessary-type-assertion -- Required by TypeScript 7.
     )
     db.connectionChange.update.mockImplementation(({ where }) => {
       const change = changes.find((change) => change.id === where.id)!

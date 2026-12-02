@@ -8,7 +8,7 @@ import { PrismaPg } from '@prisma/adapter-pg'
 
 import { readUsersAuthorizationConfig } from '../../apis/api-users/src/authorizationConfig'
 import { agentIssuer } from '../../apps/journeys-admin/src/libs/agentIssuer'
-import { readConfig as mcpConfig } from '../../apis/api-mcp/src/config'
+import { readConfig as mcpConfig } from '../../mcps/next-steps/src/config'
 import {
   configuredMedia,
   probeMediaAvailability
@@ -16,7 +16,7 @@ import {
 import { readTrustSchema } from '../../libs/yoga/src/mcp/readContract'
 
 export const localParticipants = [
-  'api-mcp',
+  'mcp-next-steps',
   'api-gateway',
   'api-journeys',
   'api-media',
@@ -71,7 +71,7 @@ export function validateLocalProfiles(profiles: LocalProfiles): Diagnostic[] {
   }
   const auth = profiles['api-users']
   const admin = profiles['journeys-admin']
-  const mcp = profiles['api-mcp']
+  const mcp = profiles['mcp-next-steps']
   const owner = profiles['api-journeys']
   const media = profiles['api-media']
   check('api-users', 'runtime', () => {
@@ -87,7 +87,7 @@ export function validateLocalProfiles(profiles: LocalProfiles): Diagnostic[] {
     )
       throw new Error()
   })
-  check('api-mcp', 'runtime', () => {
+  check('mcp-next-steps', 'runtime', () => {
     mcpConfig(mcp)
     if (mcp.MCP_AUTH_MODE !== 'granted-reads') throw new Error()
   })
@@ -169,7 +169,7 @@ export function validateLocalProfiles(profiles: LocalProfiles): Diagnostic[] {
       if (env.API_HOST && env.API_HOST !== '127.0.0.1') throw new Error()
       if (env.MCP_HOST && env.MCP_HOST !== '127.0.0.1') throw new Error()
       if (
-        participant === 'api-mcp' &&
+        participant === 'mcp-next-steps' &&
         Object.keys(env).some((name) =>
           /^(PG_DATABASE_URL_|AUTH_|AWS_|MEDIA_MCP_)/.test(name)
         )
@@ -209,7 +209,7 @@ export function validateLocalProfiles(profiles: LocalProfiles): Diagnostic[] {
     for (const participant of [
       'api-gateway',
       'api-journeys',
-      ...(mcp.MCP_AUTHORING_ENABLED === 'true' ? ['api-mcp'] : []),
+      ...(mcp.MCP_AUTHORING_ENABLED === 'true' ? ['mcp-next-steps'] : []),
       ...(enabled ? ['api-media'] : [])
     ] as Participant[]) {
       const env = profiles[participant]
@@ -291,7 +291,7 @@ export function validateLocalProfiles(profiles: LocalProfiles): Diagnostic[] {
       throw new Error()
   })
   if (mcp.MCP_AUTHORING_ENABLED === 'true')
-    check('api-mcp', 'authoring-participant', () => {
+    check('mcp-next-steps', 'authoring-participant', () => {
       if (
         owner.MCP_AUTHORING_AUTHORITY_URL !== mcp.MCP_AUTHORING_INTERNAL_URL ||
         !mcp.MCP_LAUNCH_DARKLY_SDK_KEY ||
@@ -553,7 +553,7 @@ async function dependencies(
       })
   )
   const ports: Record<string, number> = {
-    'api-mcp': Number(env.MCP_PORT ?? 4010),
+    'mcp-next-steps': Number(env.MCP_PORT ?? 4010),
     'api-gateway': 4000,
     'api-journeys': 4004,
     'api-media': 4005,
@@ -770,7 +770,7 @@ export async function localMain(args: string[]) {
     return
   }
   if (command !== 'start') return
-  await checkStartPorts(Number(profiles['api-mcp'].MCP_PORT ?? 4010))
+  await checkStartPorts(Number(profiles['mcp-next-steps'].MCP_PORT ?? 4010))
   const child = spawn(
     'pnpm',
     [

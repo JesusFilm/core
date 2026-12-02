@@ -86,16 +86,16 @@ function fixture(at = now) {
   db.userAIAgent.findUniqueOrThrow.mockResolvedValue(connection)
   db.agentRenewalReview.findUnique.mockResolvedValue(review)
   db.connectionChange.findMany.mockResolvedValue([])
-  db.authorizationGate.update.mockResolvedValue({ generation: 1 } as never)
+  db.authorizationGate.update.mockResolvedValue({ generation: 1 } as never) // eslint-disable-line @typescript-eslint/no-unnecessary-type-assertion -- Required by TypeScript 7.
   const change = { id: 'change', status: 'pending', version: 2 }
-  db.connectionChange.create.mockResolvedValue(change as never)
-  db.connectionChange.findUniqueOrThrow.mockResolvedValue(change as never)
+  db.connectionChange.create.mockResolvedValue(change as never) // eslint-disable-line @typescript-eslint/no-unnecessary-type-assertion -- Required by TypeScript 7.
+  db.connectionChange.findUniqueOrThrow.mockResolvedValue(change as never) // eslint-disable-line @typescript-eslint/no-unnecessary-type-assertion -- Required by TypeScript 7.
   db.oAuthArtifact.findUnique.mockResolvedValue({
     payload: {
       openid: { scope: 'journeys:read' },
       resources: { [config.AUTH_AUDIENCE]: 'journeys:read' }
     }
-  } as never)
+  } as never) // eslint-disable-line @typescript-eslint/no-unnecessary-type-assertion -- Required by TypeScript 7.
   db.$transaction.mockImplementation(async (callback) =>
     (callback as (tx: Database) => Promise<unknown>)(db)
   )
@@ -362,7 +362,7 @@ describe('personal dynamic connection management', () => {
       mode: 'edit',
       journeyIds: [],
       consumedAt: null
-    } as never)
+    } as never) // eslint-disable-line @typescript-eslint/no-unnecessary-type-assertion -- Required by TypeScript 7.
     eligibility.mockRejectedValue(new Error('Profile no longer eligible'))
     await expect(request('access-approve', { reviewToken })).rejects.toThrow(
       'Profile no longer eligible'

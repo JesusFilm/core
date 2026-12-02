@@ -5,7 +5,7 @@ import { pathToFileURL } from 'node:url'
 import {
   rollbackPlan,
   validateRelease
-} from '../../apis/api-mcp/src/release.ts'
+} from '../../mcps/next-steps/src/release.ts'
 
 export async function checkReleaseFiles(paths, write = console.log) {
   try {
@@ -26,7 +26,7 @@ export async function checkReleaseFiles(paths, write = console.log) {
     return 0
   } catch {
     write(
-      'Release check failed. Use schemaVersion 2 with embedded API Users authority; validate against api-mcp/src/release.ts; no deployment was attempted.'
+      'Release check failed. Use schemaVersion 2 with embedded API Users authority; validate against mcps/next-steps/src/release.ts; no deployment was attempted.'
     )
     return 1
   }

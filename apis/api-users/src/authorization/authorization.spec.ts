@@ -100,7 +100,7 @@ function databaseFixture() {
   }
   db.$transaction.mockImplementation(
     async (callback: (transaction: Database) => Promise<unknown>) =>
-      callback(db as unknown as Database)
+      callback(db as unknown as Database) // eslint-disable-line @typescript-eslint/no-unnecessary-type-assertion -- Required by TypeScript 7.
   )
   return db
 }
@@ -129,7 +129,7 @@ describe('consent HTTP handler units', () => {
         return this
       })
     runtime = createAuthorization(config, {
-      db: db as unknown as Database,
+      db: db as unknown as Database, // eslint-disable-line @typescript-eslint/no-unnecessary-type-assertion -- Required by TypeScript 7.
       identity,
       eligibility
     })
@@ -431,7 +431,7 @@ describe('embeddable authorization lifecycle', () => {
 
   function construct(internalHost?: string) {
     authorization = createAuthorization(config, {
-      db: db as unknown as Database,
+      db: db as unknown as Database, // eslint-disable-line @typescript-eslint/no-unnecessary-type-assertion -- Required by TypeScript 7.
       identity,
       eligibility,
       internalHost
@@ -449,7 +449,7 @@ describe('embeddable authorization lifecycle', () => {
       /* webpackChunkName: "agent-authorization" */ './authorization'
     )
     const instance = imported(config, {
-      db: db as unknown as Database,
+      db: db as unknown as Database, // eslint-disable-line @typescript-eslint/no-unnecessary-type-assertion -- Required by TypeScript 7.
       identity,
       eligibility
     })
@@ -704,7 +704,7 @@ describe('embeddable authorization lifecycle', () => {
     vi.spyOn(OidcProvider.prototype, 'callback').mockReturnValue(callback)
     construct()
     const second = createAuthorization(config, {
-      db: db as unknown as Database,
+      db: db as unknown as Database, // eslint-disable-line @typescript-eslint/no-unnecessary-type-assertion -- Required by TypeScript 7.
       identity,
       eligibility
     })

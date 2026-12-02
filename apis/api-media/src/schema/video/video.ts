@@ -59,7 +59,7 @@ function isValidClientName(clientName?: string): boolean {
   return (
     clientName != null &&
     clientName !== '' &&
-    Object.values(PrismaPlatform).includes(clientName as PrismaPlatform)
+    Object.values(PrismaPlatform).includes(clientName as PrismaPlatform) // eslint-disable-line @typescript-eslint/no-unnecessary-type-assertion -- Required by TypeScript 7.
   )
 }
 

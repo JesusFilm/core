@@ -2,6 +2,7 @@ packages:
   - apis/**
   - apps/**
   - libs/**
+  - mcps/**
   - tools/**
   - workers/**
   # Node module scope for the shared read contract, not a workspace package.

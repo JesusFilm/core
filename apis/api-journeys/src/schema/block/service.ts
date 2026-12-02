@@ -234,7 +234,7 @@ export async function update<T>(
     return updatedBlock
   })
   await recalculateJourneyCustomizable(result.journeyId)
-  return result as unknown as T
+  return result as unknown as T // eslint-disable-line @typescript-eslint/no-unnecessary-type-assertion -- Required by TypeScript 7.
 }
 
 export interface BlockDuplicateIdMap {

@@ -49,12 +49,12 @@ function fixture(kind = 'access') {
       (args?.where?.id || change.status !== 'pending' ? [] : [change]) as never
     )
   )
-  db.connectionChange.findUniqueOrThrow.mockResolvedValue(change as never)
-  db.userAIAgent.findUniqueOrThrow.mockResolvedValue(connection as never)
+  db.connectionChange.findUniqueOrThrow.mockResolvedValue(change as never) // eslint-disable-line @typescript-eslint/no-unnecessary-type-assertion -- Required by TypeScript 7.
+  db.userAIAgent.findUniqueOrThrow.mockResolvedValue(connection as never) // eslint-disable-line @typescript-eslint/no-unnecessary-type-assertion -- Required by TypeScript 7.
   db.authorizationGate.findUniqueOrThrow.mockResolvedValue({
     open: false,
     generation: 5
-  } as never)
+  } as never) // eslint-disable-line @typescript-eslint/no-unnecessary-type-assertion -- Required by TypeScript 7.
   db.readPermit.count.mockResolvedValue(1)
   db.$transaction.mockImplementation(async (callback) =>
     (callback as (tx: Database) => Promise<unknown>)(db)
@@ -133,7 +133,7 @@ describe('durable dynamic withdrawal settlement', () => {
         db.authorizationGate.findUniqueOrThrow.mockResolvedValue({
           open: false,
           generation: 6
-        } as never)
+        } as never) // eslint-disable-line @typescript-eslint/no-unnecessary-type-assertion -- Required by TypeScript 7.
       expect(await reconcileConnectionChanges(db)).toBe(1)
       expect(db.authorizationGate.update).not.toHaveBeenCalled()
       expect(db.userAIAgent.update).not.toHaveBeenCalled()
@@ -143,11 +143,11 @@ describe('durable dynamic withdrawal settlement', () => {
 
   it('publishes the reduction and fences prepared output without deleting accepted work or replay records', async () => {
     const { db, connection } = fixture()
-    db.authorizationGate.update.mockResolvedValue({ generation: 5 } as never)
-    db.connectionChange.create.mockResolvedValue({ journeyIds: [] } as never)
+    db.authorizationGate.update.mockResolvedValue({ generation: 5 } as never) // eslint-disable-line @typescript-eslint/no-unnecessary-type-assertion -- Required by TypeScript 7.
+    db.connectionChange.create.mockResolvedValue({ journeyIds: [] } as never) // eslint-disable-line @typescript-eslint/no-unnecessary-type-assertion -- Required by TypeScript 7.
     await beginConnectionChange(
       db,
-      { ...connection, version: 1, mode: 'edit' } as never,
+      { ...connection, version: 1, mode: 'edit' } as never, // eslint-disable-line @typescript-eslint/no-unnecessary-type-assertion -- Required by TypeScript 7.
       { mode: 'view', journeyIds: [] }
     )
     expect(db.userAIAgent.update).toHaveBeenCalledWith({

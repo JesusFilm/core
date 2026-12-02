@@ -2,7 +2,7 @@
 
 # Saved-edit and structural reliability recheck
 
-Historical evidence only. #10799 removed the MCP end-to-end suites and runners used below. These commands document past observations, are no longer executable, and do not require recreating those suites. Current unit commands and manual verification requirements are in [TESTING.md](../../api-mcp/TESTING.md).
+Historical evidence only. #10799 removed the MCP end-to-end suites and runners used below. These commands document past observations, are no longer executable, and do not require recreating those suites. Current unit commands and manual verification requirements are in [TESTING.md](../../../mcps/next-steps/TESTING.md).
 
 Investigation for [#10618](https://github.com/JesusFilm/core/issues/10618).
 The PR base is `feature/11-12-SC-journeys-mcp`.

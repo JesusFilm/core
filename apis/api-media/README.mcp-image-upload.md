@@ -120,8 +120,9 @@ The old staged runtime must not process direct-provider jobs. Restore its prior
 code/configuration only against its preserved legacy fixture, or use a separate
 fresh per-issue fixture. Never reset a shared database or replay uncertain work.
 
-Automated MCP checks remain units of individual owners with mocked dependencies:
-`pnpm exec nx run-many -t test-unit --projects=api-media,api-journeys,api-auth,api-mcp,journeys-admin`.
+Automated MCP checks remain units of individual owners with mocked dependencies.
+See [the unit command contract](../../mcps/next-steps/TESTING.md). Run:
+`pnpm exec nx run-many -t test-unit --projects=api-media,api-journeys,api-users,mcp-next-steps,journeys-admin`.
 Actual HTTP/process/database/provider transfers, rendered image/background/video,
 normal sign-in/consent and Claude/ChatGPT qualification remain separately recorded
 manual feature checks. Unit success does not establish those observations.
