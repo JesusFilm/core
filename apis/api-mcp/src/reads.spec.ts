@@ -92,6 +92,8 @@ describe('versioned owning-service results', () => {
         ...trust,
         publicKey: undefined,
         internalSecret: undefined,
+        policy: 'eligible-journeys',
+        policyVersion: 1,
         purpose: 'gateway-dynamic-read-v1',
         subject: 'alice',
         executorId: randomUUID(),

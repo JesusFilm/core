@@ -1,3 +1,4 @@
+import { isDynamicPolicy } from '@core/yoga/mcp/accessPolicy'
 import {
   authoringPlan,
   issueAuthoringDecision
@@ -46,6 +47,7 @@ export function createAuthoringAuthority(
           )
         ) ||
         plan.environment !== config.environment ||
+        !isDynamicPolicy(claims) ||
         claims.mode !== 'edit' ||
         claims.scope !== 'journeys:edit' ||
         !claims.journeyIds.includes(plan.journeyId)
