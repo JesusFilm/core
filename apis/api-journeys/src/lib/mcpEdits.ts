@@ -46,9 +46,10 @@ import {
 import { Action, journeyAcl } from '../schema/journey/journey.acl'
 
 import {
-  lockDraftJourneyRevision,
+  lockEditableJourneyRevision,
   readJourneyRevision
 } from './journeyRevision/journeyRevision'
+import { countJourneySave } from './journeySaveCounts'
 import { type FeatureCheck } from './mcpAppearance'
 import {
   plannedAuthoringRequirements,
@@ -73,6 +74,11 @@ import {
   planHistory
 } from './mcpHistory'
 import { validateMediaPlan } from './mcpMedia'
+import {
+  dispatchPublicRevalidations,
+  publicDeliveryKind,
+  publicJourneyPaths
+} from './mcpPublicDelivery'
 import type { JourneyReadsConfig } from './mcpReads'
 import { executeStructure, planStructure } from './mcpStructure'
 import { planStructureHistory } from './mcpStructureHistory'
@@ -217,11 +223,11 @@ export function createJourneyEditHandler(
         !config.editsEnabled ||
         (body.stage === 'read' &&
           isContentWrite(operation.tool) &&
-          body.authoringContractVersion !== '1')
+          body.authoringContractVersion !== '2')
       )
         throw new Error('ACCESS_DENIED_OR_NOT_FOUND')
       if (body.stage === 'authoring')
-        return Response.json({ authoringContractVersion: '1' })
+        return Response.json({ authoringContractVersion: '2' })
       const resource = await db.journey.findUnique({
         where: { id: operation.input.journeyId, deletedAt: null },
         select: { id: true, teamId: true }
@@ -287,7 +293,7 @@ export function createJourneyEditHandler(
       const authorizeFeatures = (
         plan: AuthoringPlan
       ): Promise<AuthoringDecision> =>
-        body.stage === 'read' && body.authoringContractVersion === '1'
+        body.stage === 'read' && body.authoringContractVersion === '2'
           ? requestAuthoringDecision(config, credential, plan)
           : Promise.reject(new Error('ACCESS_DENIED_OR_NOT_FOUND'))
       const authorizedJourney = async (tx: Prisma.TransactionClient) => {
@@ -313,7 +319,7 @@ export function createJourneyEditHandler(
           journey.template === true ||
           journey.templateSite === true ||
           journey.aiEditingEnabled !== true ||
-          journey.status !== 'draft' ||
+          !['draft', 'published'].includes(journey.status) ||
           !journeyAcl(Action.Update, journey, {
             id: claims.subject
           } as Parameters<typeof journeyAcl>[2])
@@ -407,11 +413,12 @@ export function createJourneyEditHandler(
               (operation.tool === 'journey_undo' ||
                 operation.tool === 'journey_redo') &&
               !responseWitness &&
-              journey.status !== 'draft'
+              !['draft', 'published'].includes(journey.status)
             )
               return reject('NOT_EDITABLE')
             if (operation.tool === 'journey_history' && !responseWitness) {
-              if (journey.status !== 'draft') return reject('NOT_EDITABLE')
+              if (!['draft', 'published'].includes(journey.status))
+                return reject('NOT_EDITABLE')
               const entries = await historyEntries(
                 tx,
                 namespace.id,
@@ -561,7 +568,7 @@ export function createJourneyEditHandler(
             if (operation.tool === 'journey_history')
               throw new Error('VALIDATION_FAILED')
             try {
-              await lockDraftJourneyRevision(
+              await lockEditableJourneyRevision(
                 tx,
                 journey.id,
                 operation.input.expectedRevision
@@ -680,7 +687,7 @@ export function createJourneyEditHandler(
             }
             if (structuralPlan) {
               await assertNonMediaStructure(tx, structuralPlan)
-              // No media dispatch or restoration is enabled by draft authority.
+              // Media dispatch and restoration remain closed for dynamic edit authority.
               await validateMediaPlan(
                 tx,
                 structuralPlan,
@@ -765,6 +772,10 @@ export function createJourneyEditHandler(
             const decision = requiredFeatures.length
               ? await authorizeFeatures(featurePlan)
               : undefined
+            const beforePaths =
+              journey.status === 'published'
+                ? await publicJourneyPaths(tx, journey)
+                : []
             if (structuralPlan) {
               await executeStructure(tx, structuralPlan, async () => {
                 await hooks.checkpoint?.('after_child', context)
@@ -800,6 +811,13 @@ export function createJourneyEditHandler(
                 )
               }
             }
+            await countJourneySave(tx, {
+              journeyId: journey.id,
+              source: 'mcp',
+              contentChanged:
+                plans.some((plan) => plan.create || plan.patch) ||
+                (structuralPlan?.objectCount ?? 0) > 0
+            })
             await hooks.checkpoint?.('after_content', context)
             const revision = await readJourneyRevision(tx, journey.id)
             await hooks.checkpoint?.('after_revision', context)
@@ -817,6 +835,11 @@ export function createJourneyEditHandler(
               plan.fields.forEach((field) => fields.add(field))
               changedFields.set(plan.blockId, fields)
             }
+            const deliveryId =
+              journey.status === 'published' &&
+              (changes.length || restoredEntry)
+                ? randomUUID()
+                : undefined
             const receipt: OperationReceipt = {
               contractVersion: '1',
               status: 'committed',
@@ -828,6 +851,15 @@ export function createJourneyEditHandler(
               ).href,
               committedRevision: revision,
               kind: 'historical_receipt',
+              ...(deliveryId
+                ? {
+                    publicDelivery: {
+                      intentId: deliveryId,
+                      state: 'pending' as const,
+                      observedAt: 'commit' as const
+                    }
+                  }
+                : {}),
               completedAt: completedAt.toISOString(),
               historyId,
               ...(restoredEntry
@@ -947,6 +979,34 @@ export function createJourneyEditHandler(
                 }
               })
             }
+            if (deliveryId) {
+              const afterJourney = await tx.journey.findUniqueOrThrow({
+                where: { id: journey.id },
+                select: { id: true, slug: true, teamId: true }
+              })
+              await tx.mcpEditEffect.create({
+                data: {
+                  id: deliveryId,
+                  operationId: receipt.operationId,
+                  namespaceId: namespace.id,
+                  journeyId: journey.id,
+                  kind: publicDeliveryKind,
+                  status: 'pending',
+                  createdAt: completedAt,
+                  completedAt: null,
+                  payload: {
+                    version: '1',
+                    revision,
+                    paths: [
+                      ...new Set([
+                        ...beforePaths,
+                        ...(await publicJourneyPaths(tx, afterJourney))
+                      ])
+                    ]
+                  }
+                }
+              })
+            }
             await hooks.checkpoint?.('after_outbox', context)
             await settle('committed')
             await hooks.checkpoint?.('before_commit', context)
@@ -1015,6 +1075,12 @@ export function createJourneyEditHandler(
   return Object.assign(handler, {
     reconcile: (permitId?: string) =>
       reconcileJourneyEdits(db, config, permitId),
+    async dispatchPublicDelivery() {
+      const { queue } = await import(
+        /* webpackChunkName: 'mcp-public-queue' */ '../workers/revalidate/queue'
+      )
+      return dispatchPublicRevalidations(db, queue)
+    },
     cleanup: () => cleanupJourneyEdits(db, config, hooks.now)
   })
 }

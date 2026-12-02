@@ -1,10 +1,17 @@
+import { render } from '@testing-library/react'
+import { createElement } from 'react'
+
 import { campaignPublic, eurRegion } from '@core/journeys/ui/Campaign/testData'
 
 import { CampaignPageKind } from '../../../__generated__/globalTypes'
-import { getStaticProps as getHostRootStaticProps } from '../../../pages/[hostname]'
+import HostRootPage, {
+  getStaticProps as getHostRootStaticProps
+} from '../../../pages/[hostname]'
 import { getStaticProps as getHostSlugStaticProps } from '../../../pages/[hostname]/[journeySlug]'
 import { getStaticProps as getLangHostRootStaticProps } from '../../../pages/[hostname]/_lang/[lang]'
-import { getStaticProps as getLangHostSlugStaticProps } from '../../../pages/[hostname]/_lang/[lang]/[journeySlug]'
+import LangHostSlugPage, {
+  getStaticProps as getLangHostSlugStaticProps
+} from '../../../pages/[hostname]/_lang/[lang]/[journeySlug]'
 import type { CampaignReader } from '../../../src/libs/resolveCampaignPage/resolveCampaignPage'
 import {
   french,
@@ -95,6 +102,23 @@ describe('custom domain', () => {
       )
     })
 
+    it('keeps a Campaign region in its requested Page Language', async () => {
+      expect(
+        await getLangHostSlugStaticProps(
+          context({ lang: 'fr', journeySlug: eurRegion.slug })
+        )
+      ).toEqual({
+        props: expect.objectContaining({
+          kind: 'page',
+          campaign: french,
+          pageKind: CampaignPageKind.regionTemplate,
+          region: eurRegion
+        }),
+        revalidate: 60
+      })
+      expect(mockQuery).not.toHaveBeenCalled()
+    })
+
     it('sends a tag that is not a campaign language to the plain region', async () => {
       expect(
         await getLangHostSlugStaticProps(
@@ -112,17 +136,52 @@ describe('custom domain', () => {
   })
 
   describe('a journey on ?lang=', () => {
-    it('renders on the first response when the domain has no campaign', async () => {
+    it.each(['es', 'fr', 'zh-Hans-CN'])(
+      'redirects the %s alias to the canonical journey cache when the domain has no campaign',
+      async (lang) => {
+        mockRead.mockImplementation(nothingPublished)
+        mockQuery.mockResolvedValue({
+          data: { journey: journeyRow('my-journey') }
+        })
+
+        expect(
+          await getLangHostSlugStaticProps(
+            context({ lang, journeySlug: 'my-journey' })
+          )
+        ).toEqual({
+          props: { journeyRedirect: '/my-journey' },
+          revalidate: 60
+        })
+        expect(mockQuery).not.toHaveBeenCalled()
+      }
+    )
+
+    it('redirects a non-region alias on a Campaign Domain without caching journey content', async () => {
+      mockQuery.mockResolvedValue({
+        data: { journey: journeyRow('my-journey') }
+      })
+
+      expect(
+        await getLangHostSlugStaticProps(
+          context({ lang: 'fr', journeySlug: 'my-journey' })
+        )
+      ).toEqual({
+        props: { journeyRedirect: '/my-journey' },
+        revalidate: 60
+      })
+      expect(mockRead).toHaveBeenCalledTimes(1)
+      expect(mockQuery).not.toHaveBeenCalled()
+    })
+
+    it('continues to render the canonical journey cache after the redirect', async () => {
       mockRead.mockImplementation(nothingPublished)
       mockQuery.mockResolvedValueOnce({
         data: { journey: journeyRow('my-journey') }
       })
 
-      const result = await getLangHostSlugStaticProps(
-        context({ lang: 'es', journeySlug: 'my-journey' })
-      )
-
-      expect(result).toEqual({
+      expect(
+        await getHostSlugStaticProps(context({ journeySlug: 'my-journey' }))
+      ).toEqual({
         props: expect.objectContaining({ journey: journeyRow('my-journey') }),
         revalidate: 60
       })
@@ -133,22 +192,6 @@ describe('custom domain', () => {
         })
       )
     })
-
-    it('renders on the first response when the segment is no region of the campaign', async () => {
-      mockQuery.mockResolvedValueOnce({
-        data: { journey: journeyRow('my-journey') }
-      })
-
-      const result = await getLangHostSlugStaticProps(
-        context({ lang: 'fr', journeySlug: 'my-journey' })
-      )
-
-      expect(result).toEqual({
-        props: expect.objectContaining({ journey: journeyRow('my-journey') }),
-        revalidate: 60
-      })
-      expect(mockRead).toHaveBeenCalledTimes(1)
-    })
   })
 
   describe('/ with no campaign', () => {
@@ -156,21 +199,35 @@ describe('custom domain', () => {
       mockRead.mockImplementation(nothingPublished)
     })
 
-    it('serves the only journey of the collection', async () => {
-      mockQuery
-        .mockResolvedValueOnce({ data: { journeys: [journeyRow('only')] } })
-        .mockResolvedValueOnce({ data: { journey: journeyRow('only') } })
+    it.each([undefined, 'es', 'fr', 'zh-Hans-CN'])(
+      'redirects the single-journey root to its canonical cache with language %s',
+      async (lang) => {
+        mockQuery.mockResolvedValueOnce({
+          data: { journeys: [journeyRow('only')] }
+        })
 
-      const result = await getHostRootStaticProps(context())
+        const result = await (lang == null
+          ? getHostRootStaticProps(context())
+          : getLangHostRootStaticProps(context({ lang })))
 
-      expect(mockQuery.mock.calls[0][0].variables).toEqual({
-        options: { hostname: HOSTNAME, journeyCollection: true }
+        expect(mockQuery.mock.calls[0][0].variables).toEqual({
+          options: { hostname: HOSTNAME, journeyCollection: true }
+        })
+        expect(result).toEqual({
+          props: { journeyRedirect: '/only' },
+          revalidate: 60
+        })
+        expect(mockQuery).toHaveBeenCalledTimes(1)
+      }
+    )
+
+    it('encodes the single journey slug as one local path segment', async () => {
+      mockQuery.mockResolvedValueOnce({
+        data: { journeys: [journeyRow('path/with?query#fragment')] }
       })
-      expect(result).toEqual({
-        props: expect.objectContaining({
-          journey: journeyRow('only'),
-          journeys: []
-        }),
+
+      expect(await getHostRootStaticProps(context())).toEqual({
+        props: { journeyRedirect: '/path%2Fwith%3Fquery%23fragment' },
         revalidate: 60
       })
     })
@@ -195,4 +252,91 @@ describe('custom domain', () => {
       )
     })
   })
+})
+
+describe('ordinary canonical redirects preserve each visitor address', () => {
+  const originalLocation = window.location
+  const replace = vi.fn()
+
+  beforeEach(() => {
+    mockRead.mockImplementation(nothingPublished)
+    mockQuery.mockResolvedValue({ data: { journeys: [journeyRow('only')] } })
+    replace.mockReset()
+  })
+
+  afterEach(() => {
+    Object.defineProperty(window, 'location', {
+      configurable: true,
+      value: originalLocation
+    })
+  })
+
+  it.each<{
+    renderPage: (journeyRedirect: string) => ReturnType<typeof createElement>
+    getProps: typeof getHostRootStaticProps | typeof getLangHostSlugStaticProps
+    params: Record<string, string>
+    path: string
+  }>([
+    {
+      renderPage: (journeyRedirect: string) =>
+        createElement(HostRootPage, { journeyRedirect }),
+      getProps: getHostRootStaticProps,
+      params: {},
+      path: '/'
+    },
+    {
+      renderPage: (journeyRedirect: string) =>
+        createElement(HostRootPage, { journeyRedirect }),
+      getProps: getLangHostRootStaticProps,
+      params: { lang: 'es' },
+      path: '/'
+    },
+    {
+      renderPage: (journeyRedirect: string) =>
+        createElement(LangHostSlugPage, { journeyRedirect }),
+      getProps: getLangHostSlugStaticProps,
+      params: { lang: 'es', journeySlug: 'only' },
+      path: '/only'
+    }
+  ])(
+    'keeps attribution on $path with params $params without caching visitor data',
+    async ({ renderPage, getProps, params, path }) => {
+      const result = await getProps(context(params))
+      expect(result).toHaveProperty('props.journeyRedirect', '/only')
+      if (!('props' in result)) throw new Error('Expected redirect page props')
+      const props = await result.props
+      if (!('journeyRedirect' in props))
+        throw new Error('Expected canonical destination')
+      for (const [search, expected] of [
+        [
+          '?lang=es&utm_source=newsletter&utm_campaign=christmas',
+          '?utm_source=newsletter&utm_campaign=christmas'
+        ],
+        [
+          '?utm_source=second&tag=a&tag=b&return=%2Fnext%3Fq%3Done&lang=fr&lang=es',
+          '?utm_source=second&tag=a&tag=b&return=%2Fnext%3Fq%3Done'
+        ],
+        ['?lang=es', ''],
+        ['', '']
+      ]) {
+        const location = new URL(
+          'https://' + HOSTNAME + path + search + '#step'
+        )
+        Object.defineProperty(window, 'location', {
+          configurable: true,
+          value: {
+            href: location.href,
+            search: location.search,
+            hash: location.hash,
+            replace
+          }
+        })
+        const view = render(renderPage(props.journeyRedirect))
+        expect(replace).toHaveBeenLastCalledWith('/only' + expected + '#step')
+        expect(view.container).toBeEmptyDOMElement()
+        expect(JSON.stringify(props)).not.toContain('utm_source')
+        view.unmount()
+      }
+    }
+  )
 })

@@ -180,6 +180,14 @@ export const operationReceipt = z
     completedAt: z.string().datetime(),
     historyId: z.string().uuid().nullable(),
     historyAction: z.enum(['undo', 'redo']).optional(),
+    publicDelivery: z
+      .object({
+        intentId: z.string().uuid(),
+        state: z.literal('pending'),
+        observedAt: z.literal('commit')
+      })
+      .strict()
+      .optional(),
     changedFields: z
       .array(
         z
@@ -365,7 +373,7 @@ export const commandRegistry = {
     requiredRole: 'journey:update',
     requiredGrant: 'journeys:edit',
     sourceChecks: [
-      'ordinary-draft',
+      'ordinary-active-journey',
       'live-owned-typography',
       'owned-card-and-step'
     ],
