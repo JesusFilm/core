@@ -802,6 +802,21 @@ describe('dynamic draft and published edit owner', () => {
     }
   )
 
+  it('keeps a content-only save independent of an unavailable Media participant and source gate', async () => {
+    const { invoke, edit, state } = fixture({}, true)
+    vi.mocked(resolveEditMedia).mockRejectedValue(
+      new Error('Media unavailable')
+    )
+    expect((await invoke(edit())).status).toBe(200)
+    expect(state().history).toHaveLength(1)
+    expect(resolveEditMedia).not.toHaveBeenCalled()
+    expect(
+      vi
+        .mocked(postJson)
+        .mock.calls.find(([url]) => url.endsWith('/prepare'))?.[1]
+    ).toMatchObject({ media: false })
+  })
+
   it.each(['draft', 'published'])(
     'attaches a ready image and background under dynamic %s authority and saves exact undo/redo with public delivery',
     async (status) => {

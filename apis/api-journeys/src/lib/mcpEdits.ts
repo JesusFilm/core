@@ -210,6 +210,16 @@ export function createJourneyEditHandler(
         select: { id: true, teamId: true }
       })
       if (!resource) throw new Error('ACCESS_DENIED_OR_NOT_FOUND')
+      const mayReadMedia =
+        hasMediaCommands(operation) ||
+        operation.tool === 'journey_undo' ||
+        operation.tool === 'journey_redo' ||
+        (operation.tool === 'journey_edit' &&
+          operation.input.commands.some(
+            (command) =>
+              command.type === 'step_duplicate' ||
+              command.type === 'block_duplicate'
+          ))
       const executorId = randomUUID()
       const { permitId } = z.object({ permitId: z.string().uuid() }).parse(
         await authority('prepare', {
@@ -217,7 +227,7 @@ export function createJourneyEditHandler(
           executorId: body.stage === 'read' ? executorId : claims.executorId,
           stage: body.stage,
           resources: [{ journeyId: resource.id, teamId: resource.teamId }],
-          media: Boolean(config.media),
+          media: Boolean(config.media && mayReadMedia),
           outputHash: body.stage === 'output' ? body.outputHash : undefined
         })
       )
