@@ -40,6 +40,12 @@ interface UploadStatus {
   code?: string
   file?: { name: string; size: number; sha256: string } | null
 }
+
+interface UploadAttempt {
+  cancelled: boolean
+  abort?: () => void
+}
+
 export function McpImageUpload({
   endpoint
 }: {
@@ -52,8 +58,17 @@ export function McpImageUpload({
   const [job, setJob] = useState<UploadStatus>()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(false)
-  const transfer = useRef<(() => void) | undefined>(undefined)
-  useEffect(() => () => transfer.current?.(), [])
+  const transfer = useRef<UploadAttempt | undefined>(undefined)
+  useEffect(
+    () => () => {
+      const attempt = transfer.current
+      if (!attempt) return
+      attempt.cancelled = true
+      attempt.abort?.()
+      transfer.current = undefined
+    },
+    []
+  )
   const request = useCallback(
     async (
       method = 'GET',
@@ -113,6 +128,8 @@ export function McpImageUpload({
     const file = event.target.files?.[0]
     event.target.value = ''
     if (!file || busy) return
+    const attempt: UploadAttempt = { cancelled: false }
+    transfer.current = attempt
     setBusy(true)
     setError(false)
     try {
@@ -126,12 +143,12 @@ export function McpImageUpload({
         throw new Error('Invalid file')
       const digest = new Sha256()
       for (let offset = 0; offset < file.size; offset += 1_048_576) {
-        digest.update(
-          new Uint8Array(
-            await file.slice(offset, offset + 1_048_576).arrayBuffer()
-          )
-        )
+        const bytes = await file.slice(offset, offset + 1_048_576).arrayBuffer()
+        if (attempt.cancelled) return
+        digest.update(new Uint8Array(bytes))
       }
+      const sha256 = await digest.digest()
+      if (attempt.cancelled) return
       // Admin accepts HEIC/HEIF by extension when the OS omits their MIME type.
       const extensionMime: Record<string, string> = {
         heic: 'image/heic',
@@ -145,13 +162,14 @@ export function McpImageUpload({
         name: file.name,
         mime,
         size: file.size,
-        sha256: Array.from(await digest.digest(), (value) =>
+        sha256: Array.from(sha256, (value) =>
           value.toString(16).padStart(2, '0')
         ).join('')
       }
       const status = await request('POST', 'bind', JSON.stringify(manifest), {
         'Content-Type': 'application/json'
       })
+      if (attempt.cancelled) return
       if (!status.upload || status.state !== 'provider_allocated')
         throw new Error('Allocation pending')
       if (status.upload.provider === 'mux') {
@@ -161,7 +179,7 @@ export function McpImageUpload({
             endpoint: status.upload!.url,
             chunkSize: 5120
           })
-          transfer.current = () => {
+          attempt.abort = () => {
             upload.abort()
             reject(new Error('Transfer stopped'))
           }
@@ -170,7 +188,7 @@ export function McpImageUpload({
         })
       } else {
         const controller = new AbortController()
-        transfer.current = () => controller.abort()
+        attempt.abort = () => controller.abort()
         const body = new FormData()
         body.append('file', file)
         const response = await fetch(status.upload.url, {
@@ -184,12 +202,14 @@ export function McpImageUpload({
         if (!response.ok || value.success !== true)
           throw new Error('Transfer failed')
       }
-      await request('POST', 'resume')
+      if (!attempt.cancelled) await request('POST', 'resume')
     } catch {
-      setError(true)
+      if (!attempt.cancelled) setError(true)
     } finally {
-      transfer.current = undefined
-      setBusy(false)
+      if (transfer.current === attempt) {
+        transfer.current = undefined
+        setBusy(false)
+      }
     }
   }
   return (
@@ -284,7 +304,11 @@ export function McpImageUpload({
           ) && (
             <Button
               onClick={() => {
-                transfer.current?.()
+                const attempt = transfer.current
+                if (attempt) {
+                  attempt.cancelled = true
+                  attempt.abort?.()
+                }
                 void request('POST', 'cancel').catch(() => setError(true))
               }}
             >
