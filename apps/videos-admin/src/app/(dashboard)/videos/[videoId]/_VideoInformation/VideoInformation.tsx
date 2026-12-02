@@ -158,6 +158,14 @@ export function VideoInformation({
     }
   })
 
+  // The label the form last accepted as sent, as opposed to `savedLabel`
+  // below (the latest query value). A publish attempt refetches the query,
+  // which can change `savedLabel` without the form's own label value
+  // changing. Comparing the submission against this baseline instead keeps
+  // an unrelated save from resending a label that only looks stale because
+  // of that refetch. It only advances on mount and after a successful save.
+  const [labelBaseline, setLabelBaseline] = useState(data.adminVideo.label)
+
   // If the query data is in sync, clear the local createdTitleId
   useEffect(() => {
     if (createdTitleId && data.adminVideo.title?.[0]?.id) {
@@ -412,7 +420,7 @@ export function VideoInformation({
           id: videoId,
           slug: values.url,
           published: values.published === 'published',
-          ...(values.label !== savedLabel ? { label: values.label } : {}),
+          ...(values.label !== labelBaseline ? { label: values.label } : {}),
           keywordIds: values.keywords.map((k) => k.id)
         },
         titleInput: {
@@ -424,6 +432,7 @@ export function VideoInformation({
         enqueueSnackbar('Successfully updated video information', {
           variant: 'success'
         })
+        setLabelBaseline(values.label)
         resetForm({ values })
         router.push('?', { scroll: false })
       },

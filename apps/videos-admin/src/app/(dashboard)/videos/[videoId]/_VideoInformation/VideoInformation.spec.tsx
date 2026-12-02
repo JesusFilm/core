@@ -571,6 +571,83 @@ describe('VideoInformation', () => {
       await waitFor(() => expect(result).toHaveBeenCalled())
     })
 
+    it('does not resend a stale label after a publish-triggered refetch changes it', async () => {
+      // Simulates another editor changing the label while this form is
+      // open: selecting "Published" triggers a refetch (to validate the
+      // video is complete) that returns the other editor's new label,
+      // without this form's own label value changing.
+      let currentVideo = { ...mockVideoData.adminVideo, label: 'episode' }
+      const refetch = vi.fn().mockImplementation(async () => {
+        currentVideo = { ...currentVideo, label: 'featureFilm' }
+        return { data: { adminVideo: currentVideo } }
+      })
+      ;(
+        useSuspenseQuery as MockedFunction<typeof useSuspenseQuery>
+      ).mockImplementation(() => ({
+        data: { adminVideo: currentVideo },
+        fetchMore: vi.fn(),
+        subscribeToMore: vi.fn(),
+        client: {} as any,
+        error: undefined,
+        dataState: 'complete' as const,
+        networkStatus: NetworkStatus.ready,
+        refetch
+      }))
+
+      const result = vi.fn(() => ({
+        data: {
+          videoTitleUpdate: {
+            __typename: 'VideoTitle',
+            id: 'title-id',
+            value: 'Renamed Title'
+          },
+          videoUpdate: {
+            __typename: 'Video',
+            id: mockVideoId,
+            label: 'episode',
+            slug: 'test-video',
+            published: true
+          }
+        }
+      }))
+
+      render(
+        <MockedProvider
+          mocks={[
+            keywordsMock,
+            updateMock(
+              {
+                id: mockVideoId,
+                slug: 'test-video',
+                published: true,
+                keywordIds: []
+              },
+              result
+            )
+          ]}
+        >
+          <VideoInformation videoId={mockVideoId} />
+        </MockedProvider>
+      )
+
+      // Select "Published" to trigger the publish-validation refetch.
+      fireEvent.mouseDown(await screen.findByLabelText('Status'))
+      await waitFor(() => {
+        fireEvent.click(screen.getByText('Published'))
+      })
+      await waitFor(() => expect(refetch).toHaveBeenCalled())
+
+      // Save an unrelated change without touching the label field.
+      fireEvent.change(screen.getByLabelText('Title'), {
+        target: { value: 'Renamed Title' }
+      })
+      fireEvent.click(screen.getByRole('button', { name: /save/i }))
+
+      // The update only matches the mock (and succeeds) if `label` was
+      // omitted, i.e. the untouched label was not resent as a stale value.
+      await waitFor(() => expect(result).toHaveBeenCalled())
+    })
+
     it('sends the label when the user changes it', async () => {
       mockVideo({ label: 'series' })
       const result = vi.fn(() => ({
