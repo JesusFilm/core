@@ -1,3 +1,4 @@
+import { upsertAdminAction } from '../../../lib/adminJourneySaves'
 import { GraphQLError } from 'graphql'
 
 import { prisma } from '@core/prisma/journeys/client'
@@ -59,17 +60,20 @@ builder.mutationField('blockUpdatePhoneAction', (t) =>
         })
       }
 
-      const action = await prisma.action.upsert({
-        where: { parentBlockId: id },
-        create: {
-          ...input,
-          parentBlock: { connect: { id: block.id } }
-        },
-        update: {
-          ...ACTION_UPDATE_RESET,
-          ...input
-        }
-      })
+      const action = await prisma.$transaction(
+        async (tx) =>
+          await upsertAdminAction(tx, block.journeyId, {
+            where: { parentBlockId: id },
+            create: {
+              ...input,
+              parentBlock: { connect: { id: block.id } }
+            },
+            update: {
+              ...ACTION_UPDATE_RESET,
+              ...input
+            }
+          })
+      )
 
       await recalculateJourneyCustomizable(block.journeyId)
 

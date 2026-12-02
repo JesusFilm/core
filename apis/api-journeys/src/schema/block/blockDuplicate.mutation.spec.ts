@@ -3,7 +3,7 @@ import { type MockedFunction, vi } from 'vitest'
 
 import { getClient } from '../../../test/client'
 import { mockJourneyRead } from '../../../test/journeyReadFixture'
-import { prismaMock } from '../../../test/prismaMock'
+import { createTransactionMock, prismaMock } from '../../../test/prismaMock'
 import { Action, ability } from '../../lib/auth/ability'
 import { fetchBlockWithJourneyAcl } from '../../lib/auth/fetchBlockWithJourneyAcl'
 import { graphql } from '../../lib/graphql/subgraphGraphql'
@@ -125,9 +125,9 @@ describe('blockDuplicate', () => {
         action: null
       } as any)
 
-    const tx = {
+    const tx = createTransactionMock({
       journey: { update: vi.fn().mockResolvedValue(journey) }
-    }
+    })
     prismaMock.$transaction.mockImplementation(async (cb: any) => await cb(tx))
 
     const result = await authClient({
@@ -216,9 +216,9 @@ describe('blockDuplicate', () => {
         action: null
       } as any)
 
-    const tx = {
+    const tx = createTransactionMock({
       journey: { update: vi.fn().mockResolvedValue(journey) }
-    }
+    })
     prismaMock.$transaction.mockImplementation(async (cb: any) => await cb(tx))
 
     const idMap = [{ oldId: 'blockId', newId: 'customNewId' }]
@@ -319,9 +319,9 @@ describe('blockDuplicate', () => {
         action: null
       } as any)
 
-    const tx = {
+    const tx = createTransactionMock({
       journey: { update: vi.fn().mockResolvedValue(journey) }
-    }
+    })
     prismaMock.$transaction.mockImplementation(async (cb: any) => await cb(tx))
 
     const idMap = [{ oldId: 'stepBlockId', newId: 'duplicatedStepId' }]
@@ -427,9 +427,9 @@ describe('blockDuplicate', () => {
         parentOrder: 1
       } as any)
 
-    const tx = {
+    const tx = createTransactionMock({
       journey: { update: vi.fn().mockResolvedValue(journey) }
-    }
+    })
     prismaMock.$transaction.mockImplementation(async (cb: any) => await cb(tx))
 
     await authClient({

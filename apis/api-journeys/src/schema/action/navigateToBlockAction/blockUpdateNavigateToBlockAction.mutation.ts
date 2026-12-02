@@ -1,3 +1,4 @@
+import { upsertAdminAction } from '../../../lib/adminJourneySaves'
 import { GraphQLError } from 'graphql'
 import omit from 'lodash/omit'
 
@@ -69,19 +70,22 @@ builder.mutationField('blockUpdateNavigateToBlockAction', (t) =>
       }
 
       // Create or update the action
-      const action = await prisma.action.upsert({
-        where: { parentBlockId: id },
-        create: {
-          ...omit(input, 'blockId'),
-          parentBlock: { connect: { id: block.id } },
-          block: { connect: { id: input.blockId } }
-        },
-        update: {
-          ...ACTION_UPDATE_RESET,
-          ...omit(input, 'blockId'),
-          block: { connect: { id: input.blockId } }
-        }
-      })
+      const action = await prisma.$transaction(
+        async (tx) =>
+          await upsertAdminAction(tx, block.journeyId, {
+            where: { parentBlockId: id },
+            create: {
+              ...omit(input, 'blockId'),
+              parentBlock: { connect: { id: block.id } },
+              block: { connect: { id: input.blockId } }
+            },
+            update: {
+              ...ACTION_UPDATE_RESET,
+              ...omit(input, 'blockId'),
+              block: { connect: { id: input.blockId } }
+            }
+          })
+      )
 
       await recalculateJourneyCustomizable(block.journeyId)
 

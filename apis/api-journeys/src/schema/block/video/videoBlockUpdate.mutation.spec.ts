@@ -2,7 +2,7 @@ import { type MockedFunction, vi } from 'vitest'
 
 import { getClient } from '../../../../test/client'
 import { mockJourneyRead } from '../../../../test/journeyReadFixture'
-import { prismaMock } from '../../../../test/prismaMock'
+import { createTransactionMock, prismaMock } from '../../../../test/prismaMock'
 import { Action, ability } from '../../../lib/auth/ability'
 import { fetchBlockWithJourneyAcl } from '../../../lib/auth/fetchBlockWithJourneyAcl'
 import { graphql } from '../../../lib/graphql/subgraphGraphql'
@@ -101,7 +101,7 @@ describe('videoBlockUpdate', () => {
     })
     mockAbility.mockReturnValue(true)
 
-    const tx = {
+    const tx = createTransactionMock({
       block: {
         update: vi.fn().mockResolvedValue({
           id,
@@ -113,7 +113,7 @@ describe('videoBlockUpdate', () => {
         })
       },
       journey: { update: vi.fn().mockResolvedValue({ id: 'journeyId' }) }
-    }
+    })
     prismaMock.$transaction.mockImplementation(async (cb: any) => await cb(tx))
 
     const result = await authClient({
@@ -180,7 +180,7 @@ describe('videoBlockUpdate', () => {
     mockAbility.mockReturnValue(true)
 
     const notesInput = { notes: 'test trailer note' }
-    const tx = {
+    const tx = createTransactionMock({
       block: {
         update: vi.fn().mockResolvedValue({
           id,
@@ -192,7 +192,7 @@ describe('videoBlockUpdate', () => {
         })
       },
       journey: { update: vi.fn().mockResolvedValue({ id: 'journeyId' }) }
-    }
+    })
     prismaMock.$transaction.mockImplementation(async (cb: any) => await cb(tx))
 
     const result = await authClient({
@@ -219,7 +219,7 @@ describe('videoBlockUpdate', () => {
     })
     mockAbility.mockReturnValue(true)
 
-    const tx = {
+    const tx = createTransactionMock({
       block: {
         update: vi.fn().mockResolvedValue({
           id,
@@ -231,7 +231,7 @@ describe('videoBlockUpdate', () => {
         })
       },
       journey: { update: vi.fn().mockResolvedValue({ id: 'journeyId' }) }
-    }
+    })
     prismaMock.$transaction.mockImplementation(async (cb: any) => await cb(tx))
 
     const result = await authClient({

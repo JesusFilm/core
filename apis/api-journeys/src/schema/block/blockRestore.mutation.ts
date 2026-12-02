@@ -1,3 +1,4 @@
+import { saveAdminContent } from '../../lib/adminJourneySaves'
 import { GraphQLError } from 'graphql'
 
 import { prisma } from '@core/prisma/journeys/client'
@@ -48,42 +49,50 @@ builder.mutationField('blockRestore', (t) =>
           extensions: { code: 'FORBIDDEN' }
         })
 
-      const result = await prisma.$transaction(async (tx) => {
-        const updatedBlock = await tx.block.update({
-          where: { id: String(id) },
-          data: { deletedAt: null },
-          include: { action: true }
-        })
+      const result = await prisma.$transaction(
+        async (tx) =>
+          await saveAdminContent(
+            tx,
+            { journeyId: block.journeyId, entity: 'block', id: String(id) },
+            async () => {
+              const updatedBlock = await tx.block.update({
+                where: { id: String(id) },
+                data: { deletedAt: null },
+                include: { action: true }
+              })
 
-        let siblings: BlockWithAction[] = [updatedBlock]
-        if (updatedBlock.parentOrder != null)
-          siblings = await reorderBlock(
-            updatedBlock,
-            updatedBlock.parentOrder,
-            tx
+              let siblings: BlockWithAction[] = [updatedBlock]
+              if (updatedBlock.parentOrder != null)
+                siblings = await reorderBlock(
+                  updatedBlock,
+                  updatedBlock.parentOrder,
+                  tx,
+                  true
+                )
+
+              const blocks = await tx.block.findMany({
+                where: {
+                  journeyId: updatedBlock.journeyId,
+                  deletedAt: null,
+                  NOT: { id: updatedBlock.id }
+                },
+                include: { action: true }
+              })
+
+              const children = getDescendants(updatedBlock.id, blocks)
+
+              await tx.journey.update({
+                where: { id: updatedBlock.journeyId },
+                data: { updatedAt: new Date().toISOString() }
+              })
+
+              return {
+                blocks: [...siblings, ...children],
+                journeyId: updatedBlock.journeyId
+              }
+            }
           )
-
-        const blocks = await tx.block.findMany({
-          where: {
-            journeyId: updatedBlock.journeyId,
-            deletedAt: null,
-            NOT: { id: updatedBlock.id }
-          },
-          include: { action: true }
-        })
-
-        const children = getDescendants(updatedBlock.id, blocks)
-
-        await tx.journey.update({
-          where: { id: updatedBlock.journeyId },
-          data: { updatedAt: new Date().toISOString() }
-        })
-
-        return {
-          blocks: [...siblings, ...children],
-          journeyId: updatedBlock.journeyId
-        }
-      })
+      )
 
       await recalculateJourneyCustomizable(result.journeyId)
       return result.blocks

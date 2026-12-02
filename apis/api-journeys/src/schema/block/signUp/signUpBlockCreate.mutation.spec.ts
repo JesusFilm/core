@@ -2,7 +2,7 @@ import { type MockedFunction, vi } from 'vitest'
 
 import { getClient } from '../../../../test/client'
 import { mockJourneyRead } from '../../../../test/journeyReadFixture'
-import { prismaMock } from '../../../../test/prismaMock'
+import { createTransactionMock, prismaMock } from '../../../../test/prismaMock'
 import { Action, ability } from '../../../lib/auth/ability'
 import { fetchJourneyWithAclIncludes } from '../../../lib/auth/fetchJourneyWithAclIncludes'
 import { graphql } from '../../../lib/graphql/subgraphGraphql'
@@ -56,7 +56,7 @@ describe('signUpBlockCreate', () => {
   })
 
   it('creates sign up block when authorized', async () => {
-    const tx = {
+    const tx = createTransactionMock({
       block: {
         create: vi.fn().mockResolvedValue({
           id: 'blockId',
@@ -70,7 +70,7 @@ describe('signUpBlockCreate', () => {
         findMany: vi.fn().mockResolvedValue([])
       },
       journey: { update: vi.fn().mockResolvedValue({ id: 'journeyId' }) }
-    }
+    })
     prismaMock.$transaction.mockImplementation(async (cb: any) => await cb(tx))
 
     const result = await authClient({
@@ -122,7 +122,7 @@ describe('signUpBlockCreate', () => {
   })
 
   it('creates with custom id and correct parent order', async () => {
-    const tx = {
+    const tx = createTransactionMock({
       block: {
         create: vi.fn().mockResolvedValue({
           id: 'customId',
@@ -136,7 +136,7 @@ describe('signUpBlockCreate', () => {
         findMany: vi.fn().mockResolvedValue([{}, {}])
       },
       journey: { update: vi.fn().mockResolvedValue({ id: 'journeyId' }) }
-    }
+    })
     prismaMock.$transaction.mockImplementation(async (cb: any) => await cb(tx))
 
     const result = await authClient({

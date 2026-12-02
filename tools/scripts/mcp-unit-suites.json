@@ -53,7 +53,9 @@
       "apis/api-journeys/src/lib/mcpDiscovery.spec.ts",
       "apis/api-journeys/src/lib/mcpReads.spec.ts",
       "apis/api-journeys/src/lib/mcpEdits.spec.ts",
-      "apis/api-journeys/src/lib/journeySaveCounts.spec.ts"
+      "apis/api-journeys/src/lib/journeySaveCounts.spec.ts",
+      "apis/api-journeys/src/lib/adminJourneySaves.spec.ts",
+      "apis/api-journeys/src/lib/adminSaveRouting.spec.ts"
     ]
   },
   "api-gateway": {

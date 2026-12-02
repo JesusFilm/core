@@ -2,7 +2,7 @@ import { type MockedFunction, vi } from 'vitest'
 
 import { getClient } from '../../../../test/client'
 import { mockJourneyRead } from '../../../../test/journeyReadFixture'
-import { prismaMock } from '../../../../test/prismaMock'
+import { createTransactionMock, prismaMock } from '../../../../test/prismaMock'
 import { Action, ability } from '../../../lib/auth/ability'
 import { fetchJourneyWithAclIncludes } from '../../../lib/auth/fetchJourneyWithAclIncludes'
 import { graphql } from '../../../lib/graphql/subgraphGraphql'
@@ -56,7 +56,7 @@ describe('radioOptionBlockCreate', () => {
   })
 
   it('creates radio option block when authorized', async () => {
-    const tx = {
+    const tx = createTransactionMock({
       block: {
         create: vi.fn().mockResolvedValue({
           id: 'blockId',
@@ -70,7 +70,7 @@ describe('radioOptionBlockCreate', () => {
         findMany: vi.fn().mockResolvedValue([])
       },
       journey: { update: vi.fn().mockResolvedValue({ id: 'journeyId' }) }
-    }
+    })
     prismaMock.$transaction.mockImplementation(async (cb: any) => await cb(tx))
 
     const result = await authClient({
@@ -122,7 +122,7 @@ describe('radioOptionBlockCreate', () => {
   })
 
   it('creates with all optional fields', async () => {
-    const tx = {
+    const tx = createTransactionMock({
       block: {
         create: vi.fn().mockResolvedValue({
           id: 'customId',
@@ -137,7 +137,7 @@ describe('radioOptionBlockCreate', () => {
         findMany: vi.fn().mockResolvedValue([{}, {}, {}])
       },
       journey: { update: vi.fn().mockResolvedValue({ id: 'journeyId' }) }
-    }
+    })
     prismaMock.$transaction.mockImplementation(async (cb: any) => await cb(tx))
 
     const fullInput = {

@@ -1,3 +1,4 @@
+import { saveAdminContent } from '../../../lib/adminJourneySaves'
 import { GraphQLError } from 'graphql'
 
 import { prisma } from '@core/prisma/journeys/client'
@@ -68,10 +69,19 @@ builder.mutationField('stepBlockPositionUpdate', (t) =>
         return await Promise.all(
           input.map(
             async (item) =>
-              await tx.block.update({
-                where: { id: item.id },
-                data: { x: item.x, y: item.y }
-              })
+              await saveAdminContent(
+                tx,
+                {
+                  journeyId: blocks.find(({ id }) => id === item.id)!.journeyId,
+                  entity: 'block',
+                  id: item.id
+                },
+                async () =>
+                  await tx.block.update({
+                    where: { id: item.id },
+                    data: { x: item.x, y: item.y }
+                  })
+              )
           )
         )
       })

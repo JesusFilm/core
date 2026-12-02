@@ -1,3 +1,4 @@
+import { saveAdminContent } from '../../lib/adminJourneySaves'
 import { GraphQLError } from 'graphql'
 import omit from 'lodash/omit'
 import slugify from 'slugify'
@@ -104,33 +105,38 @@ builder.mutationField('journeyUpdate', (t) =>
               })
             }
 
-            const updated = await tx.journey.update({
-              ...query,
-              where: { id: journeyId },
-              include: {
-                ...query.include,
-                team: {
+            const updated = await saveAdminContent(
+              tx,
+              { journeyId, entity: 'journey', id: journeyId },
+              async () =>
+                await tx.journey.update({
+                  ...query,
+                  where: { id: journeyId },
                   include: {
-                    userTeams: true,
-                    customDomains: { where: TEAM_DOMAINS_WHERE }
-                  }
-                }
-              },
-              data: {
-                ...(omit(input, ['tagIds']) as any),
-                title: input.title ?? undefined,
-                languageId: input.languageId ?? undefined,
-                slug: input.slug ?? undefined,
-                journeyTags:
-                  input.tagIds != null
-                    ? {
-                        create: input.tagIds.map((tagId: string) => ({
-                          tagId
-                        }))
+                    ...query.include,
+                    team: {
+                      include: {
+                        userTeams: true,
+                        customDomains: { where: TEAM_DOMAINS_WHERE }
                       }
-                    : undefined
-              }
-            })
+                    }
+                  },
+                  data: {
+                    ...(omit(input, ['tagIds']) as any),
+                    title: input.title ?? undefined,
+                    languageId: input.languageId ?? undefined,
+                    slug: input.slug ?? undefined,
+                    journeyTags:
+                      input.tagIds != null
+                        ? {
+                            create: input.tagIds.map((tagId: string) => ({
+                              tagId
+                            }))
+                          }
+                        : undefined
+                  }
+                })
+            )
 
             return updated
           })

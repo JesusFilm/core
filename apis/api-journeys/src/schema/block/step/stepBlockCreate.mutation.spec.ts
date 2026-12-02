@@ -2,7 +2,7 @@ import { type MockedFunction, vi } from 'vitest'
 
 import { getClient } from '../../../../test/client'
 import { mockJourneyRead } from '../../../../test/journeyReadFixture'
-import { prismaMock } from '../../../../test/prismaMock'
+import { createTransactionMock, prismaMock } from '../../../../test/prismaMock'
 import { Action, ability } from '../../../lib/auth/ability'
 import { fetchJourneyWithAclIncludes } from '../../../lib/auth/fetchJourneyWithAclIncludes'
 import { graphql } from '../../../lib/graphql/subgraphGraphql'
@@ -55,7 +55,7 @@ describe('stepBlockCreate', () => {
   })
 
   it('creates step block when authorized', async () => {
-    const tx = {
+    const tx = createTransactionMock({
       block: {
         create: vi.fn().mockResolvedValue({
           id: 'blockId',
@@ -72,7 +72,7 @@ describe('stepBlockCreate', () => {
         findMany: vi.fn().mockResolvedValue([])
       },
       journey: { update: vi.fn().mockResolvedValue({ id: 'journeyId' }) }
-    }
+    })
     prismaMock.$transaction.mockImplementation(async (cb: any) => await cb(tx))
 
     const result = await authClient({
@@ -127,7 +127,7 @@ describe('stepBlockCreate', () => {
   ])(
     'creates with all optional fields after live sibling ranks $ranks',
     async ({ ranks, expectedOrder }) => {
-      const tx = {
+      const tx = createTransactionMock({
         block: {
           create: vi.fn().mockResolvedValue({
             id: 'customId',
@@ -146,7 +146,7 @@ describe('stepBlockCreate', () => {
             .mockResolvedValue(ranks.map((parentOrder) => ({ parentOrder })))
         },
         journey: { update: vi.fn().mockResolvedValue({ id: 'journeyId' }) }
-      }
+      })
       prismaMock.$transaction.mockImplementation(
         async (cb: any) => await cb(tx)
       )

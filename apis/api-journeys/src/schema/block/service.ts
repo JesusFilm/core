@@ -7,12 +7,17 @@ import { User } from '@core/yoga/firebaseClient'
 import { deriveSubmitRole } from '@core/yoga/mcp/presentationContract'
 
 import {
+  saveAdminContent,
+  upsertAdminAction
+} from '../../lib/adminJourneySaves'
+import {
   Action as AuthAction,
   ability,
   subject as abilitySubject
 } from '../../lib/auth/ability'
 import { fetchBlockWithJourneyAcl } from '../../lib/auth/fetchBlockWithJourneyAcl'
 import { fetchJourneyWithAclIncludes } from '../../lib/auth/fetchJourneyWithAclIncludes'
+import { countJourneySave } from '../../lib/journeySaveCounts'
 import { recalculateJourneyCustomizable } from '../../lib/recalculateJourneyCustomizable/recalculateJourneyCustomizable'
 
 export const OMITTED_BLOCK_FIELDS = ['__typename', 'journeyId', 'isCover']
@@ -131,24 +136,33 @@ export async function removeBlockAndChildren(
 
 async function reorderSiblings(
   siblings: BlockWithAction[],
-  tx: Prisma.TransactionClient = prisma
+  tx: Prisma.TransactionClient = prisma,
+  adminSave = false
 ): Promise<BlockWithAction[]> {
   return await Promise.all(
-    siblings.map(
-      async (block, parentOrder) =>
+    siblings.map(async (block, parentOrder) => {
+      const write = async () =>
         await tx.block.update({
           where: { id: block.id },
           data: { parentOrder },
           include: { action: true }
         })
-    )
+      return adminSave
+        ? await saveAdminContent(
+            tx,
+            { journeyId: block.journeyId, entity: 'block', id: block.id },
+            write
+          )
+        : await write()
+    })
   )
 }
 
 export async function reorderBlock(
   block: BlockWithAction,
   parentOrder: number,
-  tx: Prisma.TransactionClient = prisma
+  tx: Prisma.TransactionClient = prisma,
+  adminSave = false
 ): Promise<BlockWithAction[]> {
   if (block.parentOrder == null) return []
 
@@ -160,7 +174,7 @@ export async function reorderBlock(
   )
 
   siblings.splice(parentOrder, 0, block)
-  return await reorderSiblings(siblings, tx)
+  return await reorderSiblings(siblings, tx, adminSave)
 }
 
 export async function setJourneyUpdatedAt(
@@ -180,29 +194,42 @@ export async function update<T>(
   input: Prisma.BlockUpdateInput | Prisma.BlockUncheckedUpdateInput
 ): Promise<T> {
   const result = await prisma.$transaction(async (tx) => {
-    if (input.action != null) {
-      const data = {
-        parentBlock: { connect: { id } },
-        ...omit(input.action, 'id')
+    if (input.action !== undefined) {
+      const owner = await tx.block.findUniqueOrThrow({ where: { id } })
+      if (input.action != null) {
+        const data = {
+          parentBlock: { connect: { id } },
+          ...omit(input.action, 'id')
+        }
+        await upsertAdminAction(tx, owner.journeyId, {
+          where: { parentBlockId: id },
+          create: data,
+          update: data
+        })
+      } else {
+        await tx.action.delete({ where: { parentBlockId: id } })
+        await countJourneySave(tx, {
+          journeyId: owner.journeyId,
+          source: 'admin',
+          contentChanged: true
+        })
       }
-      await tx.action.upsert({
-        where: { parentBlockId: id },
-        create: data,
-        update: data
-      })
-    } else if (input.action === null) {
-      await tx.action.delete({ where: { parentBlockId: id } })
     }
-    const updatedBlock = await tx.block.update({
-      where: { id },
-      data: omit(input, [
-        ...OMITTED_BLOCK_FIELDS,
-        'action',
-        // deletedAt should only be updated using removeBlockAndChildren
-        'deletedAt'
-      ]),
-      include: { action: true }
-    })
+    const updatedBlock = await saveAdminContent(
+      tx,
+      { entity: 'block', id },
+      async () =>
+        await tx.block.update({
+          where: { id },
+          data: omit(input, [
+            ...OMITTED_BLOCK_FIELDS,
+            'action',
+            // deletedAt should only be updated using removeBlockAndChildren
+            'deletedAt'
+          ]),
+          include: { action: true }
+        })
+    )
     await setJourneyUpdatedAt(tx, updatedBlock)
     return updatedBlock
   })
@@ -221,9 +248,10 @@ async function getDuplicateBlockAndChildren(
   parentBlockId: string | null,
   isStepBlock: boolean,
   duplicateId?: string,
-  idMap?: BlockDuplicateIdMap[]
+  idMap?: BlockDuplicateIdMap[],
+  tx: Prisma.TransactionClient = prisma
 ): Promise<BlockWithAction[]> {
-  const block = await prisma.block.findUnique({
+  const block = await tx.block.findUnique({
     where: { id, deletedAt: null },
     include: { action: true }
   })
@@ -233,7 +261,7 @@ async function getDuplicateBlockAndChildren(
 
   const duplicateBlockId = duplicateId ?? uuidv4()
 
-  const children = await prisma.block.findMany({
+  const children = await tx.block.findMany({
     where: { parentBlockId: block.id, journeyId, deletedAt: null },
     include: { action: true },
     orderBy: { parentOrder: 'asc' }
@@ -283,7 +311,8 @@ async function getDuplicateBlockAndChildren(
     duplicateBlockId,
     isStepBlock,
     childIds,
-    idMap
+    idMap,
+    tx
   )
 
   return [duplicateBlock, ...duplicateChildren]
@@ -295,7 +324,8 @@ async function getDuplicateChildren(
   parentBlockId: string | null,
   isStepBlock: boolean,
   duplicateIds: Map<string, string>,
-  idMap?: BlockDuplicateIdMap[]
+  idMap?: BlockDuplicateIdMap[],
+  tx: Prisma.TransactionClient = prisma
 ): Promise<BlockWithAction[]> {
   const duplicateChildren = await Promise.all(
     children.map(async (child) => {
@@ -305,7 +335,8 @@ async function getDuplicateChildren(
         parentBlockId,
         isStepBlock,
         duplicateIds.get(child.id),
-        idMap
+        idMap,
+        tx
       )
     })
   )
@@ -318,7 +349,8 @@ export async function duplicateBlock(
   parentOrder?: number | null,
   idMap?: BlockDuplicateIdMap[],
   x?: number | null,
-  y?: number | null
+  y?: number | null,
+  tx: Prisma.TransactionClient = prisma
 ): Promise<BlockWithAction[]> {
   const duplicateBlockId = idMap?.find((map) => block.id === map.oldId)?.newId
   const blockAndChildrenData = await getDuplicateBlockAndChildren(
@@ -327,12 +359,13 @@ export async function duplicateBlock(
     block.parentBlockId ?? null,
     isStepBlock,
     duplicateBlockId,
-    idMap
+    idMap,
+    tx
   )
 
   await Promise.all(
     blockAndChildrenData.map(async (b) =>
-      prisma.block.create({
+      tx.block.create({
         data: {
           ...omit(b, [
             ...OMITTED_BLOCK_FIELDS,
@@ -381,7 +414,7 @@ export async function duplicateBlock(
               : undefined
         }
         if (newBlock.typename === 'StepBlock') {
-          return await prisma.block.update({
+          return await tx.block.update({
             where: { id: newBlock.id },
             include: { action: true },
             data: {
@@ -391,7 +424,7 @@ export async function duplicateBlock(
             }
           })
         }
-        return await prisma.block.update({
+        return await tx.block.update({
           where: { id: newBlock.id },
           include: { action: true },
           data: updateBlockData
@@ -406,7 +439,8 @@ export async function duplicateBlock(
 
   const siblings = await getSiblingsInternal(
     block.journeyId,
-    block.parentBlockId
+    block.parentBlockId,
+    tx
   )
   const defaultDuplicateBlockIndex = siblings.findIndex(
     (s) => s.id === duplicatedBlock.id
@@ -414,7 +448,7 @@ export async function duplicateBlock(
   const insertIndex = parentOrder != null ? parentOrder : siblings.length + 1
   siblings.splice(defaultDuplicateBlockIndex, 1)
   siblings.splice(insertIndex, 0, duplicatedBlock)
-  const reorderedBlocks = await reorderSiblings(siblings)
+  const reorderedBlocks = await reorderSiblings(siblings, tx)
 
   return reorderedBlocks.concat(duplicatedChildren)
 }

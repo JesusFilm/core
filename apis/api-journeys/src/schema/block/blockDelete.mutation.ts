@@ -1,3 +1,5 @@
+import { prisma } from '@core/prisma/journeys/client'
+import { saveAdminContent } from '../../lib/adminJourneySaves'
 import { GraphQLError } from 'graphql'
 
 import {
@@ -45,7 +47,14 @@ builder.mutationField('blockDelete', (t) =>
         })
       }
 
-      const result = await removeBlockAndChildren(block)
+      const result = await prisma.$transaction(
+        async (tx) =>
+          await saveAdminContent(
+            tx,
+            { journeyId: block.journeyId, entity: 'block', id },
+            async () => await removeBlockAndChildren(block, tx)
+          )
+      )
       await recalculateJourneyCustomizable(block.journeyId)
       return result
     }

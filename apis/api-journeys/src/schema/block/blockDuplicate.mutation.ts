@@ -9,6 +9,7 @@ import {
 } from '../../lib/auth/ability'
 import { fetchBlockWithJourneyAcl } from '../../lib/auth/fetchBlockWithJourneyAcl'
 import { recalculateJourneyCustomizable } from '../../lib/recalculateJourneyCustomizable/recalculateJourneyCustomizable'
+import { countJourneySave } from '../../lib/journeySaveCounts'
 import { builder } from '../builder'
 
 import { Block } from './block'
@@ -56,11 +57,17 @@ builder.mutationField('blockDuplicate', (t) =>
           parentOrder,
           idMap ?? undefined,
           x,
-          y
+          y,
+          tx
         )
         await tx.journey.update({
           where: { id: block.journeyId },
           data: { updatedAt: new Date().toISOString() }
+        })
+        await countJourneySave(tx, {
+          journeyId: block.journeyId,
+          source: 'admin',
+          contentChanged: duplicatedBlocks.length > 0
         })
         return duplicatedBlocks
       })

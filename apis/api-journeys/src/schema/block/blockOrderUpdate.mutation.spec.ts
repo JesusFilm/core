@@ -3,7 +3,7 @@ import { type MockedFunction, vi } from 'vitest'
 
 import { getClient } from '../../../test/client'
 import { mockJourneyRead } from '../../../test/journeyReadFixture'
-import { prismaMock } from '../../../test/prismaMock'
+import { createTransactionMock, prismaMock } from '../../../test/prismaMock'
 import { Action, ability } from '../../lib/auth/ability'
 import { fetchBlockWithJourneyAcl } from '../../lib/auth/fetchBlockWithJourneyAcl'
 import { graphql } from '../../lib/graphql/subgraphGraphql'
@@ -63,7 +63,7 @@ describe('blockOrderUpdate', () => {
     ;(fetchBlockWithJourneyAcl as any).mockResolvedValue(block)
     mockAbility.mockReturnValue(true)
 
-    const tx = {
+    const tx = createTransactionMock({
       block: {
         findMany: vi.fn().mockResolvedValue([sibling]),
         update: vi
@@ -72,7 +72,7 @@ describe('blockOrderUpdate', () => {
           .mockResolvedValueOnce({ ...block, parentOrder: 1 })
       },
       journey: { update: vi.fn().mockResolvedValue(journey) }
-    }
+    })
     prismaMock.$transaction.mockImplementation(async (cb: any) => await cb(tx))
 
     const result = await authClient({
@@ -129,13 +129,13 @@ describe('blockOrderUpdate', () => {
     })
     mockAbility.mockReturnValue(true)
 
-    const tx = {
+    const tx = createTransactionMock({
       block: {
         findMany: vi.fn(),
         update: vi.fn()
       },
       journey: { update: vi.fn().mockResolvedValue(journey) }
-    }
+    })
     prismaMock.$transaction.mockImplementation(async (cb: any) => await cb(tx))
 
     const result = await authClient({
