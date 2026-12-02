@@ -189,7 +189,7 @@ export function VideoMediaValidation({
         enableReinitialize
         onSubmit={handleSubmit}
       >
-        {({ isSubmitting, dirty, resetForm, values }) => (
+        {({ isSubmitting, dirty, resetForm }) => (
           <Form>
             <Stack sx={{ gap: 2 }}>
               <FormSelectField
@@ -232,11 +232,7 @@ export function VideoMediaValidation({
                 label="Comments"
                 multiline
                 minRows={3}
-                slotProps={{
-                  inputLabel: {
-                    shrink: values.validationComments !== '' ? true : undefined
-                  }
-                }}
+                sx={{ '& .MuiOutlinedInput-root': { height: 'fit-content' } }}
               />
               <Stack
                 direction="row"
