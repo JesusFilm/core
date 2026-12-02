@@ -21,6 +21,7 @@ import {
 } from './blockTranslation'
 import { getCardBlocksContent } from './getCardBlocksContent'
 import { translateCustomizationFields } from './translateCustomizationFields'
+import { updateTranslatedJourney } from './updateTranslatedJourney'
 import {
   TRANSLATION_SYSTEM_PROMPT,
   translateJourneyMetadata
@@ -731,13 +732,9 @@ builder.subscriptionField('journeyAiTranslateCreateSubscription', (t) =>
             customizationTranslation.translatedDescription
         }
 
-        const updatedJourney = await prisma.journey.update({
-          where: { id: input.journeyId },
-          data: updateData,
-          include: {
-            blocks: true,
-            journeyCustomizationFields: true
-          }
+        const updatedJourney = await updateTranslatedJourney({
+          journey,
+          data: updateData
         })
 
         yield {
@@ -967,8 +964,8 @@ builder.mutationField('journeyAiTranslateCreate', (t) =>
         }
 
         // Update the journey using Prisma
-        await prisma.journey.update({
-          where: { id: input.journeyId },
+        await updateTranslatedJourney({
+          journey,
           data: {
             title: analysisAndTranslation.title,
             // Only update displayTitle if the original journey had one and a

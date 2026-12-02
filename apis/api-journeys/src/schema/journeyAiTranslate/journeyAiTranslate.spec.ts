@@ -1,15 +1,21 @@
 import { Output, streamText } from 'ai'
+import { parse } from 'graphql'
 import { type MockedFunction, vi } from 'vitest'
+
+import { Prisma } from '@core/prisma/journeys/client'
 
 import { getClient } from '../../../test/client'
 import { prismaMock } from '../../../test/prismaMock'
 import { promptOf } from '../../../test/promptOf'
 import { Action, ability } from '../../lib/auth/ability'
 import { graphql } from '../../lib/graphql/subgraphGraphql'
+import { graphqlRequest } from '../../lib/gateway/graphqlRequest'
 
 import { getCardBlocksContent } from './getCardBlocksContent'
 import { translateCustomizationFields } from './translateCustomizationFields/translateCustomizationFields'
 import { translateJourneyMetadata } from './translateJourneyMetadata/translateJourneyMetadata'
+
+vi.mock('../../lib/gateway/graphqlRequest', () => ({ graphqlRequest: vi.fn() }))
 
 // Mock all external dependencies
 vi.mock('@openrouter/ai-sdk-provider', () => ({
@@ -271,6 +277,89 @@ describe('journeyAiTranslateCreate mutation', () => {
     // Mock journeyCustomizationField.update
     prismaMock.journeyCustomizationField.update.mockResolvedValue({} as any)
   })
+
+  it.each(['mutation', 'subscription'])(
+    'stores reversed button icons through the %s translation path',
+    async (operation) => {
+      const copiedJourney = {
+        ...mockJourney,
+        languageId: '529',
+        displayTitle: null,
+        seoTitle: null,
+        seoDescription: null,
+        blocks: [
+          ...mockJourney.blocks.map((block) =>
+            block.id === 'button1'
+              ? { ...block, startIconId: 'button-icon' }
+              : block
+          ),
+          {
+            id: 'button-icon',
+            typename: 'IconBlock',
+            parentBlockId: 'button1',
+            name: 'ArrowForwardRounded',
+            deletedAt: null
+          }
+        ]
+      } as unknown as Prisma.JourneyGetPayload<{
+        include: {
+          blocks: true
+          userJourneys: true
+          journeyCustomizationFields: true
+          team: { include: { userTeams: true } }
+        }
+      }>
+      prismaMock.journey.findUnique.mockResolvedValueOnce(copiedJourney)
+      prismaMock.$transaction.mockImplementation(
+        async (callback) => await callback(prismaMock)
+      )
+      prismaMock.block.updateMany.mockResolvedValue({ count: 1 })
+      vi.mocked(graphqlRequest).mockResolvedValue({
+        sourceLanguage: { bcp47: 'en' },
+        targetLanguage: { bcp47: 'ar' }
+      })
+      const field =
+        operation === 'subscription'
+          ? 'journeyAiTranslateCreateSubscription'
+          : 'journeyAiTranslateCreate'
+      const selection =
+        operation === 'subscription' ? 'progress journey { id }' : 'id'
+      const result = await authClient({
+        document:
+          parse(`${operation} TranslateIcons($input: JourneyAiTranslateInput!) {
+        ${field}(input: $input) { ${selection} }
+      }`),
+        variables: {
+          input: {
+            ...mockInput,
+            textLanguageId: '22658',
+            textLanguageName: 'العربية'
+          }
+        }
+      })
+      if (Symbol.asyncIterator in result) {
+        for await (const payload of result)
+          expect(payload.errors).toBeUndefined()
+      } else expect(result.errors).toBeUndefined()
+
+      expect(prismaMock.block.updateMany).toHaveBeenCalledExactlyOnceWith({
+        where: {
+          id: 'button-icon',
+          journeyId: mockJourneyId,
+          typename: 'IconBlock',
+          deletedAt: null,
+          name: 'ArrowForwardRounded'
+        },
+        data: { name: 'ArrowBackRounded' }
+      })
+      expect(prismaMock.journey.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { id: mockJourneyId },
+          data: expect.objectContaining({ languageId: '22658' })
+        })
+      )
+    }
+  )
 
   it('should translate a journey successfully', async () => {
     // Call the mutation via test client

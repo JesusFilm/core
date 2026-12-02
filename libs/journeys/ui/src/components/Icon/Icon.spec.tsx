@@ -143,6 +143,31 @@ describe('Icon', () => {
       )
     }
 
+    describe.each(['admin', 'default'] as const)(
+      '%s rendering of translated directional icons',
+      (renderMode) => {
+        it.each([
+          [IconName.ArrowBackRounded, 'ArrowBackRoundedIcon'],
+          [IconName.ArrowForwardRounded, 'ArrowForwardRoundedIcon'],
+          [IconName.ChevronLeftRounded, 'ChevronLeftRoundedIcon'],
+          [IconName.ChevronRightRounded, 'ChevronRightRoundedIcon'],
+          [IconName.ArrowLeftContained2, 'ArrowLeftContained2Icon'],
+          [IconName.ArrowRightContained2, 'ArrowRightContained2Icon']
+        ] as const)(
+          'renders stored %s without a CSS flip',
+          (iconName, testId) => {
+            const { getByTestId } = render(
+              <JourneyProvider value={{ journey: rtlJourney, renderMode }}>
+                <Icon {...block} iconName={iconName} />
+              </JourneyProvider>
+            )
+            expect(getByTestId(testId)).not.toHaveStyle('transform: scaleX(-1)')
+            expect(getByTestId(testId)).toHaveStyle('font-size: 20px')
+          }
+        )
+      }
+    )
+
     it('should flip icons that should be flipped in RTL', () => {
       const iconsToFlip = [
         { iconName: IconName.MenuBookRounded, testId: 'BibleIcon' },
