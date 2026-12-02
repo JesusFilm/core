@@ -54,8 +54,8 @@ function fixture() {
     prismaResult(structuredClone([...gates.values()]))
   )
   db.authorizationGate.upsert.mockImplementation(({ where }) => {
+    // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-assertion -- Required by TypeScript 7.
     const gate = gates.get(where.id!) ?? {
-      // eslint-disable-line @typescript-eslint/no-unnecessary-type-assertion -- Required by TypeScript 7.
       id: where.id!,
       open: true,
       generation: 0
