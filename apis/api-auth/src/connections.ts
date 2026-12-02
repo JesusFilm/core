@@ -128,7 +128,7 @@ export function createConnectionManagement(
         .strict()
         .parse(body)
       const gates = await captureGates(db, [`account:${evidence.userId}`])
-      const connections = await db.agentConnection.findMany({
+      const connections = await db.userAIAgent.findMany({
         where: {
           userId: evidence.userId,
           environment: config.AUTH_ENVIRONMENT,
@@ -193,8 +193,8 @@ export function createConnectionManagement(
         )
         const result = []
         for (const connection of connections.slice(0, 100)) {
-          await tx.$queryRaw`SELECT id FROM "AgentConnection" WHERE id = ${connection.id} FOR SHARE`
-          const current = await tx.agentConnection.findUniqueOrThrow({
+          await tx.$queryRaw`SELECT id FROM "UserAIAgent" WHERE id = ${connection.id} FOR SHARE`
+          const current = await tx.userAIAgent.findUniqueOrThrow({
             where: { id: connection.id }
           })
           if (
@@ -272,7 +272,7 @@ export function createConnectionManagement(
               : managementInput.strict().parse(body)
     const session = readSession(cookie, evidence, await databaseTime(db))
     if (session.csrf !== input.csrf) throw new ConnectionFailure(403)
-    const connection = await db.agentConnection.findFirst({
+    const connection = await db.userAIAgent.findFirst({
       where: {
         id: route[1],
         userId: evidence.userId,
@@ -329,8 +329,8 @@ export function createConnectionManagement(
         throw new ConnectionFailure(409)
       return db.$transaction(async (tx) => {
         await lockGates(tx, gates)
-        await tx.$queryRaw`SELECT id FROM "AgentConnection" WHERE id = ${connection.id} FOR SHARE`
-        const current = await tx.agentConnection.findUniqueOrThrow({
+        await tx.$queryRaw`SELECT id FROM "UserAIAgent" WHERE id = ${connection.id} FOR SHARE`
+        const current = await tx.userAIAgent.findUniqueOrThrow({
           where: { id: connection.id }
         })
         const now = await databaseTime(tx)
@@ -444,8 +444,8 @@ export function createConnectionManagement(
       const reviewToken = randomBytes(32).toString('base64url')
       const result = await db.$transaction(async (tx) => {
         await lockGates(tx, gates)
-        await tx.$queryRaw`SELECT id FROM "AgentConnection" WHERE id = ${connection.id} FOR UPDATE`
-        const current = await tx.agentConnection.findUniqueOrThrow({
+        await tx.$queryRaw`SELECT id FROM "UserAIAgent" WHERE id = ${connection.id} FOR UPDATE`
+        const current = await tx.userAIAgent.findUniqueOrThrow({
           where: { id: connection.id }
         })
         const now = await databaseTime(tx)
@@ -540,7 +540,7 @@ export function createConnectionManagement(
                 ]
               }
             })
-            await tx.agentConnection.update({
+            await tx.userAIAgent.update({
               where: { id: current.id },
               data: { grantId, credentialsPending: true }
             })
@@ -592,8 +592,8 @@ export function createConnectionManagement(
     const reviewToken = randomBytes(32).toString('base64url')
     return db.$transaction(async (tx) => {
       await lockGates(tx, gates)
-      await tx.$queryRaw`SELECT id FROM "AgentConnection" WHERE id = ${connection.id} FOR UPDATE`
-      const current = await tx.agentConnection.findUniqueOrThrow({
+      await tx.$queryRaw`SELECT id FROM "UserAIAgent" WHERE id = ${connection.id} FOR UPDATE`
+      const current = await tx.userAIAgent.findUniqueOrThrow({
         where: { id: connection.id }
       })
       const now = await databaseTime(tx)
@@ -678,7 +678,7 @@ export function createConnectionManagement(
             ]
           }
         })
-        await tx.agentConnection.update({
+        await tx.userAIAgent.update({
           where: { id: current.id },
           data: {
             grantId,

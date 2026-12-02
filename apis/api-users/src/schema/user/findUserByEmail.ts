@@ -15,7 +15,7 @@ import { Prisma, User, prisma } from '@core/prisma/users/client'
 // of whichever row the planner returns, which matters for userImpersonate.
 export async function findUserByEmail(
   email: string,
-  query: { select?: Prisma.UserSelect; include?: undefined } = {}
+  query: { select?: Prisma.UserSelect; include?: Prisma.UserInclude } = {}
 ): Promise<User | null> {
   const rows = await prisma.$queryRaw<
     Array<{ id: string }>
