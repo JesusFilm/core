@@ -1,5 +1,6 @@
 import { prisma } from '@core/prisma/journeys/client'
 
+import { saveAdminContent } from '../../lib/adminJourneySaves'
 import { recalculateJourneyCustomizable } from '../../lib/recalculateJourneyCustomizable/recalculateJourneyCustomizable'
 import { builder } from '../builder'
 
@@ -20,14 +21,22 @@ builder.mutationField('chatButtonUpdate', (t) =>
       resolve: async (query, _parent, args, _context) => {
         const { id, journeyId, input } = args
 
-        const result = await prisma.chatButton.update({
-          ...query,
-          where: { id },
-          data: {
-            journeyId,
-            ...input
-          }
-        })
+        const result = await prisma.$transaction(
+          async (tx) =>
+            await saveAdminContent(
+              tx,
+              { entity: 'chatButton', id },
+              async () =>
+                await tx.chatButton.update({
+                  ...query,
+                  where: { id },
+                  data: {
+                    journeyId,
+                    ...input
+                  }
+                })
+            )
+        )
 
         await recalculateJourneyCustomizable(journeyId)
 

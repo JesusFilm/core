@@ -2,7 +2,7 @@ import { type MockedFunction, vi } from 'vitest'
 
 import { getClient } from '../../../../test/client'
 import { mockJourneyRead } from '../../../../test/journeyReadFixture'
-import { prismaMock } from '../../../../test/prismaMock'
+import { createTransactionMock, prismaMock } from '../../../../test/prismaMock'
 import { Action, ability } from '../../../lib/auth/ability'
 import { graphql } from '../../../lib/graphql/subgraphGraphql'
 
@@ -78,7 +78,7 @@ describe('stepBlockPositionUpdate', () => {
     mockAbility.mockReturnValue(true)
     prismaMock.block.findMany.mockResolvedValue([block1, block2] as any)
 
-    const tx = {
+    const tx = createTransactionMock({
       journey: { update: vi.fn().mockResolvedValue(journey) },
       block: {
         update: vi
@@ -94,7 +94,7 @@ describe('stepBlockPositionUpdate', () => {
             y: 400
           })
       }
-    }
+    })
     prismaMock.$transaction.mockImplementation(async (cb: any) => await cb(tx))
 
     const result = await authClient({

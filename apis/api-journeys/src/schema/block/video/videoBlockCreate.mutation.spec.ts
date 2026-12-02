@@ -2,7 +2,7 @@ import { type MockedFunction, vi } from 'vitest'
 
 import { getClient } from '../../../../test/client'
 import { mockJourneyRead } from '../../../../test/journeyReadFixture'
-import { prismaMock } from '../../../../test/prismaMock'
+import { createTransactionMock, prismaMock } from '../../../../test/prismaMock'
 import { Action, ability } from '../../../lib/auth/ability'
 import { fetchJourneyWithAclIncludes } from '../../../lib/auth/fetchJourneyWithAclIncludes'
 import { graphql } from '../../../lib/graphql/subgraphGraphql'
@@ -81,7 +81,7 @@ describe('videoBlockCreate', () => {
     ;(fetchJourneyWithAclIncludes as any).mockResolvedValue({ id: 'journeyId' })
     mockAbility.mockReturnValue(true)
 
-    const tx = {
+    const tx = createTransactionMock({
       block: {
         create: vi.fn().mockResolvedValue({
           id: 'blockId',
@@ -94,7 +94,7 @@ describe('videoBlockCreate', () => {
         findMany: vi.fn().mockResolvedValue([])
       },
       journey: { update: vi.fn().mockResolvedValue({ id: 'journeyId' }) }
-    }
+    })
     prismaMock.$transaction.mockImplementation(async (cb: any) => await cb(tx))
 
     const result = await authClient({

@@ -78,6 +78,8 @@
       "apis/api-journeys/src/lib/mcpReads.spec.ts",
       "apis/api-journeys/src/lib/mcpEdits.spec.ts",
       "apis/api-journeys/src/lib/journeySaveCounts.spec.ts",
+      "apis/api-journeys/src/lib/adminJourneySaves.spec.ts",
+      "apis/api-journeys/src/lib/adminSaveRouting.spec.ts",
       "apis/api-journeys/src/lib/mcpPublicDelivery.spec.ts",
       "apis/api-journeys/src/workers/revalidate/service/publicDelivery.spec.ts",
       "apis/api-journeys/src/workers/revalidate/service/service.spec.ts"

@@ -2,6 +2,7 @@ import { GraphQLError } from 'graphql'
 
 import { prisma } from '@core/prisma/journeys/client'
 
+import { upsertAdminAction } from '../../../lib/adminJourneySaves'
 import { Action, ability, subject } from '../../../lib/auth/ability'
 import { recalculateJourneyCustomizable } from '../../../lib/recalculateJourneyCustomizable/recalculateJourneyCustomizable'
 import { builder } from '../../builder'
@@ -58,17 +59,20 @@ builder.mutationField('blockUpdateChatAction', (t) =>
       }
 
       // Create or update the action
-      const action = await prisma.action.upsert({
-        where: { parentBlockId: id },
-        create: {
-          ...input,
-          parentBlock: { connect: { id: block.id } }
-        },
-        update: {
-          ...ACTION_UPDATE_RESET,
-          ...input
-        }
-      })
+      const action = await prisma.$transaction(
+        async (tx) =>
+          await upsertAdminAction(tx, block.journeyId, {
+            where: { parentBlockId: id },
+            create: {
+              ...input,
+              parentBlock: { connect: { id: block.id } }
+            },
+            update: {
+              ...ACTION_UPDATE_RESET,
+              ...input
+            }
+          })
+      )
 
       await recalculateJourneyCustomizable(block.journeyId)
 

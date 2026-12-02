@@ -3,7 +3,7 @@ import { type MockedFunction, vi } from 'vitest'
 
 import { getClient } from '../../../test/client'
 import { mockJourneyRead } from '../../../test/journeyReadFixture'
-import { prismaMock } from '../../../test/prismaMock'
+import { createTransactionMock, prismaMock } from '../../../test/prismaMock'
 import { Action, ability } from '../../lib/auth/ability'
 import { fetchBlockWithJourneyAcl } from '../../lib/auth/fetchBlockWithJourneyAcl'
 import { graphql } from '../../lib/graphql/subgraphGraphql'
@@ -77,8 +77,9 @@ describe('blockDelete', () => {
 
     const reorderedSibling = { ...sibling, parentOrder: 0 }
 
-    const tx = {
+    const tx = createTransactionMock({
       block: {
+        findUnique: vi.fn().mockResolvedValue(block),
         update: vi
           .fn()
           .mockResolvedValueOnce({
@@ -89,7 +90,7 @@ describe('blockDelete', () => {
         findMany: vi.fn().mockResolvedValue([sibling])
       },
       journey: { update: vi.fn().mockResolvedValue(journey) }
-    }
+    })
     prismaMock.$transaction.mockImplementation(async (cb: any) => await cb(tx))
 
     const result = await authClient({

@@ -1,5 +1,8 @@
 import { GraphQLError } from 'graphql'
 
+import { prisma } from '@core/prisma/journeys/client'
+
+import { saveAdminContent } from '../../lib/adminJourneySaves'
 import {
   Action,
   ability,
@@ -45,7 +48,24 @@ builder.mutationField('blockDelete', (t) =>
         })
       }
 
-      const result = await removeBlockAndChildren(block)
+      const result = await prisma.$transaction(
+        async (tx) =>
+          await saveAdminContent(
+            tx,
+            { journeyId: block.journeyId, entity: 'block', id },
+            async () => {
+              const currentBlock = await tx.block.findUnique({
+                where: { id, deletedAt: null }
+              })
+              if (currentBlock == null || currentBlock.deletedAt != null) {
+                throw new GraphQLError('block not found', {
+                  extensions: { code: 'NOT_FOUND' }
+                })
+              }
+              return await removeBlockAndChildren(currentBlock, tx)
+            }
+          )
+      )
       await recalculateJourneyCustomizable(block.journeyId)
       return result
     }

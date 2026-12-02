@@ -6,6 +6,7 @@ import {
   prisma
 } from '@core/prisma/journeys/client'
 
+import { saveAdminContent } from '../../lib/adminJourneySaves'
 import { builder } from '../builder'
 
 import { JourneyThemeRef } from './journeyTheme'
@@ -58,10 +59,22 @@ builder.mutationField('journeyThemeDelete', (t) =>
             { extensions: { code: 'FORBIDDEN' } }
           )
 
-        return prisma.journeyTheme.delete({
-          ...query,
-          where: { id: String(args.id) }
-        })
+        return prisma.$transaction(
+          async (tx) =>
+            await saveAdminContent(
+              tx,
+              {
+                journeyId: journey.id,
+                entity: 'journeyTheme',
+                id: String(args.id)
+              },
+              async () =>
+                await tx.journeyTheme.delete({
+                  ...query,
+                  where: { id: String(args.id) }
+                })
+            )
+        )
       }
     })
 )

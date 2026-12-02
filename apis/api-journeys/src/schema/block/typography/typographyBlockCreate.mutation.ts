@@ -1,5 +1,6 @@
 import { Prisma, prisma } from '@core/prisma/journeys/client'
 
+import { countJourneySave } from '../../../lib/journeySaveCounts'
 import { builder } from '../../builder'
 import {
   authorizeBlockCreate,
@@ -45,6 +46,11 @@ builder.mutationField('typographyBlockCreate', (t) =>
         })
 
         await setJourneyUpdatedAt(tx, block)
+        await countJourneySave(tx, {
+          journeyId: block.journeyId,
+          source: 'admin',
+          contentChanged: true
+        })
 
         return block
       })
