@@ -500,145 +500,145 @@ export function VideoInformation({
         )
 
         return (
-        <Form>
-          <Stack
-            sx={{
-              gap: 2
-            }}
-          >
+          <Form>
             <Stack
               sx={{
-                gap: 2,
-                flexDirection: { xs: 'col', sm: 'row' }
+                gap: 2
               }}
             >
-              <TextField
-                id="title"
-                name="title"
-                label="Title"
-                fullWidth
-                value={values.title}
-                variant="outlined"
-                error={Boolean(errors.title)}
-                onChange={handleChange}
-                helperText={
-                  errors.title
-                    ? (errors.title as string)
-                    : `${values.title.length}/60`
-                }
-                sx={{ flexGrow: 1 }}
-                slotProps={{
-                  htmlInput: { maxLength: 60 }
+              <Stack
+                sx={{
+                  gap: 2,
+                  flexDirection: { xs: 'col', sm: 'row' }
                 }}
-              />
-              <TextField
-                id="url"
-                name="url"
-                label="Video URL"
-                fullWidth
-                value={`${jesusFilmUrl}${values.url}`}
-                variant="outlined"
-                helperText="URLs cannot be changed after creation"
-                disabled
-                sx={{ flexGrow: 1 }}
-              />
-            </Stack>
-            <Stack
-              sx={{
-                gap: 2,
-                flexDirection: { xs: 'col', sm: 'row' },
-                alignItems: { xs: 'start', sm: 'end' },
-                justifyContent: { sm: 'flex-end' }
-              }}
-            >
-              <FormControl variant="standard">
-                <InputLabel id="status-select-label">Status</InputLabel>
-                <Select
-                  labelId="status-select-label"
-                  id="status"
-                  name="published"
-                  label="Status"
-                  value={values.published}
-                  onChange={(event) =>
-                    handleStatusChange(event, setFieldValue, values)
-                  }
-                >
-                  {videoStatuses.map(({ label, value }) => (
-                    <MenuItem key={value} value={value}>
-                      {label}
-                    </MenuItem>
-                  ))}
-                </Select>
-              </FormControl>
-              <FormControl variant="standard">
-                <InputLabel id="label-select-label">Label</InputLabel>
-                <Select
-                  labelId="label-select-label"
-                  id="label"
-                  name="label"
-                  label="Label"
-                  value={values.label}
-                  onChange={handleChange}
-                >
-                  {labelOptions.map(({ label, value }) => (
-                    <MenuItem key={value} value={value}>
-                      {label}
-                    </MenuItem>
-                  ))}
-                </Select>
-              </FormControl>
-              <Box sx={{ ml: 'auto' }}>
-                <Button
+              >
+                <TextField
+                  id="title"
+                  name="title"
+                  label="Title"
+                  fullWidth
+                  value={values.title}
                   variant="outlined"
-                  color="primary"
-                  href={`${process.env.NEXT_PUBLIC_WATCH_URL ?? ''}/watch/${values.url}.html/${data.adminVideo.variant?.language.slug}.html`}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  startIcon={<OpenInNewIcon />}
-                  aria-label="View public watch page"
-                  sx={{
-                    alignSelf: { xs: 'stretch', sm: 'center' },
-                    whiteSpace: 'nowrap'
-                  }}
-                  disabled={
-                    !(data.adminVideo.published && data.adminVideo.variant)
+                  error={Boolean(errors.title)}
+                  onChange={handleChange}
+                  helperText={
+                    errors.title
+                      ? (errors.title as string)
+                      : `${values.title.length}/60`
                   }
-                >
-                  View Public Page
-                </Button>
-              </Box>
-            </Stack>
-            <VideoKeywords
-              primaryLanguageId={data.adminVideo.primaryLanguageId}
-              initialKeywords={values.keywords}
-              onChange={(keywords) =>
-                handleChange({
-                  target: { name: 'keywords', value: keywords }
-                })
-              }
-            />
-            <ValidationStatus values={values} setFieldValue={setFieldValue} />
-            <Divider sx={{ mx: -4 }} />
-            <Stack
-              direction="row"
-              sx={{
-                justifyContent: 'flex-end',
-                gap: 1
-              }}
-            >
-              <CancelButton show={dirty} handleCancel={() => resetForm()} />
-              <SaveButton
-                disabled={
-                  !isValid ||
-                  isSubmitting ||
-                  !dirty ||
-                  (values.published === 'published' && hasValidationErrors)
+                  sx={{ flexGrow: 1 }}
+                  slotProps={{
+                    htmlInput: { maxLength: 60 }
+                  }}
+                />
+                <TextField
+                  id="url"
+                  name="url"
+                  label="Video URL"
+                  fullWidth
+                  value={`${jesusFilmUrl}${values.url}`}
+                  variant="outlined"
+                  helperText="URLs cannot be changed after creation"
+                  disabled
+                  sx={{ flexGrow: 1 }}
+                />
+              </Stack>
+              <Stack
+                sx={{
+                  gap: 2,
+                  flexDirection: { xs: 'col', sm: 'row' },
+                  alignItems: { xs: 'start', sm: 'end' },
+                  justifyContent: { sm: 'flex-end' }
+                }}
+              >
+                <FormControl variant="standard">
+                  <InputLabel id="status-select-label">Status</InputLabel>
+                  <Select
+                    labelId="status-select-label"
+                    id="status"
+                    name="published"
+                    label="Status"
+                    value={values.published}
+                    onChange={(event) =>
+                      handleStatusChange(event, setFieldValue, values)
+                    }
+                  >
+                    {videoStatuses.map(({ label, value }) => (
+                      <MenuItem key={value} value={value}>
+                        {label}
+                      </MenuItem>
+                    ))}
+                  </Select>
+                </FormControl>
+                <FormControl variant="standard">
+                  <InputLabel id="label-select-label">Label</InputLabel>
+                  <Select
+                    labelId="label-select-label"
+                    id="label"
+                    name="label"
+                    label="Label"
+                    value={values.label}
+                    onChange={handleChange}
+                  >
+                    {labelOptions.map(({ label, value }) => (
+                      <MenuItem key={value} value={value}>
+                        {label}
+                      </MenuItem>
+                    ))}
+                  </Select>
+                </FormControl>
+                <Box sx={{ ml: 'auto' }}>
+                  <Button
+                    variant="outlined"
+                    color="primary"
+                    href={`${process.env.NEXT_PUBLIC_WATCH_URL ?? ''}/watch/${values.url}.html/${data.adminVideo.variant?.language.slug}.html`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    startIcon={<OpenInNewIcon />}
+                    aria-label="View public watch page"
+                    sx={{
+                      alignSelf: { xs: 'stretch', sm: 'center' },
+                      whiteSpace: 'nowrap'
+                    }}
+                    disabled={
+                      !(data.adminVideo.published && data.adminVideo.variant)
+                    }
+                  >
+                    View Public Page
+                  </Button>
+                </Box>
+              </Stack>
+              <VideoKeywords
+                primaryLanguageId={data.adminVideo.primaryLanguageId}
+                initialKeywords={values.keywords}
+                onChange={(keywords) =>
+                  handleChange({
+                    target: { name: 'keywords', value: keywords }
+                  })
                 }
-                loading={isSubmitting}
               />
+              <ValidationStatus values={values} setFieldValue={setFieldValue} />
+              <Divider sx={{ mx: -4 }} />
+              <Stack
+                direction="row"
+                sx={{
+                  justifyContent: 'flex-end',
+                  gap: 1
+                }}
+              >
+                <CancelButton show={dirty} handleCancel={() => resetForm()} />
+                <SaveButton
+                  disabled={
+                    !isValid ||
+                    isSubmitting ||
+                    !dirty ||
+                    (values.published === 'published' && hasValidationErrors)
+                  }
+                  loading={isSubmitting}
+                />
+              </Stack>
             </Stack>
-          </Stack>
-        </Form>
+          </Form>
         )
       }}
     </Formik>
