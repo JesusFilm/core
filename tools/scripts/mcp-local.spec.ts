@@ -448,38 +448,159 @@ describe('local media preflight', () => {
 })
 
 describe('bounded local process ownership', () => {
-  afterEach(() => vi.useRealTimers())
-  it('forwards stop to only its owned group and escalates after 30 seconds', async () => {
-    vi.useFakeTimers()
+  function processGroup() {
     const child = Object.assign(new EventEmitter(), {
       pid: 10780
     }) as ChildProcess
     const signals = new EventEmitter()
-    const kill = vi.fn<typeof process.kill>(() => true)
+    const group = { alive: true, survivesKill: false }
+    const kill = vi.fn<typeof process.kill>((pid, signal) => {
+      expect(pid).toBe(-10780)
+      if (!group.alive)
+        throw Object.assign(new Error('gone'), { code: 'ESRCH' })
+      if (signal === 'SIGKILL' && !group.survivesKill) group.alive = false
+      return true
+    })
+    return { child, signals, group, kill }
+  }
+
+  beforeEach(() => vi.useFakeTimers())
+  afterEach(() => vi.useRealTimers())
+
+  it('forwards stop to only its owned group and escalates after 30 seconds', async () => {
+    const { child, signals, kill } = processGroup()
     const completion = superviseLocalProcess(child, signals, kill)
     signals.emit('SIGINT')
     expect(kill).toHaveBeenCalledWith(-10780, 'SIGTERM')
-    await vi.advanceTimersByTimeAsync(30000)
-    expect(kill).toHaveBeenCalledWith(-10780, 'SIGKILL')
+    await vi.advanceTimersByTimeAsync(29999)
+    expect(kill).not.toHaveBeenCalledWith(-10780, 'SIGKILL')
     child.emit('exit', null)
     child.emit('close', null)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(kill).toHaveBeenCalledWith(-10780, 'SIGKILL')
     expect(await completion).toBe(1)
+    expect(signals.listenerCount('SIGTERM')).toBe(0)
+    expect(signals.listenerCount('SIGINT')).toBe(0)
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('keeps shutdown pending and escalation armed when the child closes before its worker', async () => {
+    const { child, signals, kill } = processGroup()
+    const finished = vi.fn()
+    const completion = superviseLocalProcess(child, signals, kill).then(
+      (code) => {
+        finished(code)
+        return code
+      }
+    )
+    signals.emit('SIGTERM')
+    child.emit('exit', 0)
+    child.emit('close', 0)
+    await vi.advanceTimersByTimeAsync(29999)
+    expect(finished).not.toHaveBeenCalled()
+    expect(kill).not.toHaveBeenCalledWith(-10780, 'SIGKILL')
+    await vi.advanceTimersByTimeAsync(1)
+    expect(kill).toHaveBeenCalledWith(-10780, 'SIGKILL')
+    expect(await completion).toBe(0)
     expect(signals.listenerCount('SIGTERM')).toBe(0)
     expect(vi.getTimerCount()).toBe(0)
   })
 
-  it('preserves exit status and cleans remaining descendants without signaling other groups', async () => {
-    vi.useFakeTimers()
-    const child = Object.assign(new EventEmitter(), {
-      pid: 10780
-    }) as ChildProcess
-    const signals = new EventEmitter()
-    const kill = vi.fn<typeof process.kill>(() => true)
+  it('preserves a nonzero exit status once the group disappears without escalation', async () => {
+    const { child, signals, group, kill } = processGroup()
+    const finished = vi.fn()
+    const completion = superviseLocalProcess(child, signals, kill).then(
+      (code) => {
+        finished(code)
+        return code
+      }
+    )
+    child.emit('exit', 7)
+    child.emit('close', 7)
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(finished).not.toHaveBeenCalled()
+    group.alive = false
+    await vi.advanceTimersByTimeAsync(100)
+    expect(await completion).toBe(7)
+    expect(kill.mock.calls.filter(([, signal]) => signal !== 0)).toEqual([
+      [-10780, 'SIGTERM']
+    ])
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('finishes immediately when the child and its group have already exited', async () => {
+    const { child, signals, group, kill } = processGroup()
     const completion = superviseLocalProcess(child, signals, kill)
+    group.alive = false
     child.emit('exit', 0)
     child.emit('close', 0)
     expect(await completion).toBe(0)
-    expect(kill.mock.calls).toEqual([[-10780, 'SIGTERM']])
+    expect(kill).toHaveBeenCalledWith(-10780, 0)
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('fails within the bound if the group remains after SIGKILL', async () => {
+    const { child, signals, group, kill } = processGroup()
+    group.survivesKill = true
+    const completion = superviseLocalProcess(child, signals, kill)
+    const failure = expect(completion).rejects.toThrow(
+      'Local process group shutdown failed'
+    )
+    child.emit('exit', 0)
+    child.emit('close', 0)
+    await vi.advanceTimersByTimeAsync(30000)
+    await failure
+    expect(kill).toHaveBeenCalledWith(-10780, 'SIGKILL')
+    expect(signals.listenerCount('SIGTERM')).toBe(0)
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('fails within the bound if the child never closes', async () => {
+    const { child, signals, kill } = processGroup()
+    const completion = superviseLocalProcess(child, signals, kill)
+    const failure = expect(completion).rejects.toThrow(
+      'Local process group shutdown failed'
+    )
+    signals.emit('SIGTERM')
+    await vi.advanceTimersByTimeAsync(30000)
+    await failure
+    child.emit('close', 0)
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it.each(['SIGTERM', 'SIGKILL', 0] as const)(
+    'fails safely when signaling the group with %s is denied',
+    async (deniedSignal) => {
+      const { child, signals, kill } = processGroup()
+      const allowedKill = kill.getMockImplementation()!
+      kill.mockImplementation((pid, signal) => {
+        if (signal === deniedSignal)
+          throw Object.assign(new Error('denied'), { code: 'EPERM' })
+        return allowedKill(pid, signal)
+      })
+      const completion = superviseLocalProcess(child, signals, kill)
+      const failure = expect(completion).rejects.toThrow(
+        'Local process group shutdown failed'
+      )
+      child.emit('exit', 0)
+      child.emit('close', 0)
+      await vi.advanceTimersByTimeAsync(30000)
+      await failure
+      expect(signals.listenerCount('SIGTERM')).toBe(0)
+      expect(vi.getTimerCount()).toBe(0)
+    }
+  )
+
+  it('reports spawn failure without signaling a process group or leaving timers', async () => {
+    const child = new EventEmitter() as ChildProcess
+    const signals = new EventEmitter()
+    const kill = vi.fn<typeof process.kill>()
+    const completion = superviseLocalProcess(child, signals, kill)
+    child.emit('error', new Error('spawn failed'))
+    await expect(completion).rejects.toThrow('Local process unavailable')
+    child.emit('close', -1)
+    expect(kill).not.toHaveBeenCalled()
+    expect(signals.listenerCount('SIGINT')).toBe(0)
     expect(vi.getTimerCount()).toBe(0)
   })
 })

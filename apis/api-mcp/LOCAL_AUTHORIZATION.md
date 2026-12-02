@@ -170,6 +170,9 @@ the runtime role and persisted issuer/resource/environment binding.
 
 Stop the foreground launcher and Admin with Ctrl-C or SIGTERM. Each supervisor
 forwards SIGTERM only to its own process group and escalates after 30 seconds.
+A closed pnpm child does not complete shutdown while that group still exists.
+The supervisor checks group exit and reports failure if the group remains after
+SIGKILL at the deadline, or if the child has not closed.
 Do not use broad `pkill`, shared Compose shutdown, or preview service-manager
 commands. Stop the task-owned proxy and Redis by their own invocation/PID. Retain
 all databases and saved content for readback and recovery evidence.
