@@ -1,6 +1,6 @@
 # Agent sign-in and consent
 
-Implements first approval in [#10549](https://github.com/JesusFilm/core/issues/10549), under [#10157](https://github.com/JesusFilm/core/issues/10157). `api-auth` owns OAuth state and application grants in the separate auth logical database. It does not replace api-users. [Granted reads and restricted exchange](../api-mcp/GRANTED_READS.md) are implemented by #10573. [Personal connections and renewal](CONNECTIONS.md) are implemented by #10574. Withdrawal and account-change coordination remain with their implementing slices.
+Implements first approval in [#10549](https://github.com/JesusFilm/core/issues/10549), under [#10157](https://github.com/JesusFilm/core/issues/10157). `api-auth` owns OAuth state and application grants in private tables in the Users logical database. It does not replace api-users. [Granted reads and restricted exchange](../api-mcp/GRANTED_READS.md) are implemented by #10573. [Personal connections and renewal](CONNECTIONS.md) are implemented by #10574. Withdrawal and account-change coordination remain with their implementing slices.
 
 The pinned implementation is [oidc-provider 9.15.0](https://github.com/panva/node-oidc-provider/tree/v9.15.0). Development interactions and in-memory persistence are disabled. Supports pre-registered public web clients, public DCR and allowlisted CIMD draft-03. Requires PKCE S256 and exact redirects, binds the MCP resource audience, authenticates introspection and rotates refresh tokens. External clients receive opaque five-minute MCP tokens, never Firebase credentials.
 
@@ -14,8 +14,8 @@ signals or scheduling work.
 
 A host mounts `authorization.handler` on its Node HTTP server at the existing
 issuer paths. The original Host, origin, audience, internal-route authentication,
-request context and provider callback checks still apply. This slice does not
-relocate storage or change issuer URLs.
+request context and provider callback checks still apply. The Users adapter introduced by #10778 preserves these protocol and lifecycle
+contracts. Issuer activation remains separate.
 
 - Await `start()` before admitting traffic. It checks the restricted database
   role and environment binding, then runs startup cleanup and reconciliation.
@@ -45,14 +45,15 @@ policies instead of calling `createRuntime`.
 
 Use Node 24 and the repository pnpm toolchain. Reuse the approved development Firebase project, normal local gateway/Journeys services and Admin. No new project or emulator is needed. Start the existing backend with `pnpm dev:api` and Admin normally. Use the same hostname for Admin and issuer, such as `127.0.0.1`, for browser cookie site matching.
 
-Create a separate auth logical database on the PostgreSQL sidecar. Never use the shared journeys database. For this issue use `auth_issue_10549` or a new issue-specific suffix.
+Use an issue-specific Users database such as `users_issue_10778`, with a separate
+restricted authority credential. Follow the ordered migration, role audit, fresh
+approval and rollback procedure in [Users authorization storage](../../libs/prisma/users/AUTHORIZATION.md).
+Do not apply the legacy Auth roles script to the shared Users database.
 
-1. As database administrator, execute [roles.sql](../../libs/prisma/auth/roles.sql) against auth only. Supply `migration_role`, `runtime_role`, `migration_password` and `runtime_password` as psql variables, using fresh external credentials.
-2. Supply the migration-role URL as `PG_DATABASE_URL_AUTH_MIGRATION`, then run `pnpm exec nx prisma-migrate prisma-auth`.
-3. As the migration role, execute [grants.sql](../../libs/prisma/auth/grants.sql), supplying `runtime_role`. Repeat after migrations introducing tables. Runtime gets DML on the auth tables, without DDL, ownership or access to Prisma's migration journal.
-4. Remove the migration URL from the runtime environment. Supply the restricted role as `PG_DATABASE_URL_AUTH`. Startup/readiness reject elevated or owning roles and a database bound to a different issuer/environment.
-
-Run `pnpm exec nx prisma-generate prisma-auth`, then `pnpm dev:mcp`. `Procfile.mcp` starts the separate issuer and MCP processes. The MCP launcher inherits only MCP settings and basic execution settings, excluding auth database, issuer and Firebase secrets. Supply configuration through the existing secrets workflow. Also set Admin's server-side `AUTH_ISSUER`.
+Generate `prisma-users`, then use `pnpm dev:mcp` with explicit isolated settings.
+`Procfile.mcp` keeps issuer and MCP processes separate. The MCP launcher excludes
+private authority database, issuer and Firebase secrets. Also set Admin's
+server-side `AUTH_ISSUER`. Shared preview activation is outside #10778.
 
 | Setting                                                             | Purpose                                                                                                   |
 | ------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
@@ -63,7 +64,7 @@ Run `pnpm exec nx prisma-generate prisma-auth`, then `pnpm dev:mcp`. `Procfile.m
 | `AUTH_GATEWAY_URL`                                                  | Existing GraphQL gateway URL. Eligibility uses the owner's Firebase token.                                |
 | `AUTH_FIREBASE_PROJECT_ID`                                          | Approved Firebase project for this environment.                                                           |
 | `GOOGLE_APPLICATION_JSON`                                           | Existing Firebase service-account JSON with matching project.                                             |
-| `PG_DATABASE_URL_AUTH`                                              | Restricted runtime URL. Stage/production require `sslmode=verify-full` and the trusted CA.                |
+| `PG_DATABASE_URL_USERS_AUTH`                                        | Restricted runtime URL. Stage/production require `sslmode=verify-full` and the trusted CA.                |
 | `AUTH_JWKS`                                                         | Private signing JWK set with `kid`, `kty` and private key material.                                       |
 | `AUTH_COOKIE_KEYS`                                                  | Comma-separated signing keys, at least 32 characters each, newest first.                                  |
 | `AUTH_INTROSPECTION_CLIENT_ID` / `AUTH_INTROSPECTION_CLIENT_SECRET` | Dedicated confidential resource-server credentials, secret at least 32 characters.                        |

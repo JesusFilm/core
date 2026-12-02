@@ -48,7 +48,7 @@ const configuration = z.object({
   AUTH_PERMISSION_JOURNEYS_SECRET: z.string().min(32).optional(),
   AUTH_PERMISSION_USERS_SECRET: z.string().min(32).optional(),
   AUTH_PERMISSION_MEDIA_SECRET: z.string().min(32).optional(),
-  PG_DATABASE_URL_AUTH: z.string().url(),
+  PG_DATABASE_URL_USERS_AUTH: z.string().url(),
   AUTH_HOST: z.string().default('127.0.0.1'),
   AUTH_PORT: z.coerce.number().int().min(1).max(65535).default(4011),
   AUTH_CLIENTS: z
@@ -114,7 +114,10 @@ export function readConfig(env: NodeJS.ProcessEnv): AuthConfig {
   ].filter((secret): secret is string => Boolean(secret))
   if (new Set(serviceSecrets).size !== serviceSecrets.length)
     throw new Error('Separate service credentials required')
-  if (env.PG_DATABASE_URL_AUTH_MIGRATION)
+  if (
+    env.PG_DATABASE_URL_USERS_AUTH_MIGRATION ||
+    env.PG_DATABASE_URL_AUTH_MIGRATION
+  )
     throw new Error('Migration authority in runtime')
   if (
     config.AUTH_JWKS.keys.length === 0 ||
@@ -136,7 +139,7 @@ export function readConfig(env: NodeJS.ProcessEnv): AuthConfig {
         throw new Error('HTTPS required')
     }
     if (
-      new URL(config.PG_DATABASE_URL_AUTH).searchParams.get('sslmode') !==
+      new URL(config.PG_DATABASE_URL_USERS_AUTH).searchParams.get('sslmode') !==
       'verify-full'
     ) {
       throw new Error('Verified database TLS required')
@@ -175,6 +178,7 @@ export function environmentBinding(config: AuthConfig): string {
   return createHash('sha256')
     .update(
       JSON.stringify([
+        'users-user-ai-agent-v1',
         config.AUTH_ENVIRONMENT,
         config.AUTH_ISSUER,
         config.AUTH_ADMIN_ORIGIN,

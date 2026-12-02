@@ -1,17 +1,17 @@
 import pino from 'pino'
 
-import { createAuthDatabase } from '@core/prisma/auth/client'
+import { createUsersAuthorizationDatabase } from '@core/prisma/users/authorizationClient'
 
 import { readConfig } from './config'
 import { firebaseIdentity, gatewayEligibility } from './identity'
 import { createRuntime } from './runtime'
 
 const logger = pino({ name: 'api-auth', base: undefined })
-let database: ReturnType<typeof createAuthDatabase> | undefined
+let database: ReturnType<typeof createUsersAuthorizationDatabase> | undefined
 let startedRuntime: Awaited<ReturnType<typeof createRuntime>> | undefined
 try {
   const config = readConfig(process.env)
-  const db = createAuthDatabase(config.PG_DATABASE_URL_AUTH)
+  const db = createUsersAuthorizationDatabase(config.PG_DATABASE_URL_USERS_AUTH)
   database = db
   const runtime = await createRuntime(config, {
     db,

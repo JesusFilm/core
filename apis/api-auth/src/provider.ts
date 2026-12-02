@@ -190,7 +190,7 @@ export function createProvider(
     async extraTokenClaims(_ctx, token) {
       const connection =
         'grantId' in token && token.grantId
-          ? await db.agentConnection.findUnique({
+          ? await db.userAIAgent.findUnique({
               where: { grantId: token.grantId }
             })
           : null

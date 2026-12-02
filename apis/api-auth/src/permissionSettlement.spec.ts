@@ -2,7 +2,10 @@ import { randomUUID } from 'node:crypto'
 
 import { mockDeep } from 'vitest-mock-extended'
 
-import { type Prisma, type PrismaClient } from '@core/prisma/auth/client'
+import {
+  type Prisma,
+  type PrismaClient
+} from '@core/prisma/users/authorizationClient'
 import { fingerprint, readTransportRequest } from '@core/yoga/mcp/readContract'
 
 import type { AuthConfig } from './config'
@@ -169,7 +172,7 @@ describe('AI editing permission settlement', () => {
     for (const request of [
       {
         stage: 'read',
-        authoringContractVersion: '2',
+        authoringContractVersion: '3',
         request: { tool: 'journeys_list', input: {} }
       },
       {

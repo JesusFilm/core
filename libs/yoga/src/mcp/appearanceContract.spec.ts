@@ -32,7 +32,7 @@ describe('closed mounted appearance commands', () => {
         inverseType: 'structure_restore'
       })
       expect(row.handler).toContain('mcpStructure.ts:planStructure')
-      expect(row.sourceChecks).toContain('ordinary-draft')
+      expect(row.sourceChecks).toContain('ordinary-active-journey')
       expect(row.preserved).toContain('Host')
       for (const values of [
         row.mountedControls,

@@ -605,6 +605,7 @@ model McpEditEffect {
   namespaceId String
   journeyId   String
   kind        String
+  payload     Json?
   status      String           @default("pending")
   createdAt   DateTime
   completedAt DateTime?

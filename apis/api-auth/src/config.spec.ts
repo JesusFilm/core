@@ -14,7 +14,7 @@ const base = {
   AUTH_INTROSPECTION_CLIENT_ID: 'permissions-client',
   AUTH_INTROSPECTION_CLIENT_SECRET:
     'controlled-introspection-secret-at-least-32',
-  PG_DATABASE_URL_AUTH:
+  PG_DATABASE_URL_USERS_AUTH:
     'postgresql://controlled:controlled@127.0.0.1:5432/permissions'
 }
 const reads = {
@@ -28,6 +28,22 @@ const permissions = {
 }
 
 describe('permission coordination configuration', () => {
+  it('requires the dedicated Users credential and rejects migration authority', () => {
+    expect(() =>
+      readConfig({
+        ...base,
+        PG_DATABASE_URL_USERS_AUTH: undefined,
+        PG_DATABASE_URL_AUTH: base.PG_DATABASE_URL_USERS_AUTH
+      })
+    ).toThrow()
+    expect(() =>
+      readConfig({
+        ...base,
+        PG_DATABASE_URL_USERS_AUTH_MIGRATION: base.PG_DATABASE_URL_USERS_AUTH
+      })
+    ).toThrow('Migration authority in runtime')
+  })
+
   it('requires operator controls before enabling data access outside local development', () => {
     const stage = {
       ...base,
@@ -40,7 +56,8 @@ describe('permission coordination configuration', () => {
       AUTH_GATEWAY_URL: 'https://gateway.stage.example.invalid/graphql',
       AUTH_READ_GATEWAY_AUDIENCE:
         'https://gateway.stage.example.invalid/mcp/reads',
-      PG_DATABASE_URL_AUTH: base.PG_DATABASE_URL_AUTH + '?sslmode=verify-full'
+      PG_DATABASE_URL_USERS_AUTH:
+        base.PG_DATABASE_URL_USERS_AUTH + '?sslmode=verify-full'
     }
     expect(() => readConfig(stage)).toThrow('Operational controls required')
     const mediaOnly = {

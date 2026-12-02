@@ -494,7 +494,7 @@ export function createJourneyReadHandler(
                             id: journey.id,
                             title: journey.title,
                             status: journey.status,
-                            ...draftCapabilities(config, claims, journey),
+                            ...editCapabilities(config, claims, journey),
                             adminLink: new URL(
                               `/journeys/${encodeURIComponent(journey.id)}`,
                               config.adminOrigin
@@ -575,7 +575,19 @@ export function createJourneyReadHandler(
     }
   }
   let reconciling = false
+  let dispatchingPublicDelivery = false
   return Object.assign(handler, {
+    async dispatchPublicDelivery() {
+      if (dispatchingPublicDelivery) return
+      dispatchingPublicDelivery = true
+      try {
+        const failed = await edits.dispatchPublicDelivery()
+        if (failed)
+          logger?.info({ event: 'mcp_public_delivery_pending', failed })
+      } finally {
+        dispatchingPublicDelivery = false
+      }
+    },
     async reconcile() {
       if (reconciling) return
       reconciling = true
@@ -594,7 +606,7 @@ export function createJourneyReadHandler(
 
 type ReadJourney = Journey &
   Prisma.JourneyGetPayload<{ include: { revision: true } }>
-function draftCapabilities(
+function editCapabilities(
   config: JourneyReadsConfig,
   claims: ReadCredential,
   journey: Journey
@@ -602,7 +614,7 @@ function draftCapabilities(
   const editable =
     config.editsEnabled &&
     claims.mode === 'edit' &&
-    journey.status === 'draft' &&
+    ['draft', 'published'].includes(journey.status) &&
     journey.aiEditingEnabled &&
     journeyAcl(Action.Update, journey, { id: claims.subject } as Parameters<
       typeof journeyAcl
@@ -738,7 +750,7 @@ async function snapshot(
     revision,
     mediaAvailability,
     status: journey.status,
-    ...draftCapabilities(config, claims, journey),
+    ...editCapabilities(config, claims, journey),
     adminLink: link(journey.id),
     warnings
   }
@@ -1003,6 +1015,7 @@ export function useJourneyMcpReads(
       if (!handler) return
       const recover = () => {
         void handler.reconcile().catch(() => undefined)
+        void handler.dispatchPublicDelivery().catch(() => undefined)
       }
       recover()
       timer = setInterval(recover, 60000)
