@@ -325,13 +325,17 @@ export async function handleParentVariantCreationForChildren(
       where: { id: { in: childVideoIds } },
       select: { id: true, label: true, published: true }
     }),
+    // Reads the live `children` relation, not the hand-maintained `childIds`
+    // scalar array, so a child linked to its parent only through the
+    // relation is still found -- matching handleParentVariantCreation's
+    // single-child lookup below.
     prisma.video.findMany({
-      where: { childIds: { hasSome: childVideoIds } },
+      where: { children: { some: { id: { in: childVideoIds } } } },
       select: {
         id: true,
         label: true,
         availableLanguages: true,
-        childIds: true
+        children: { where: { id: { in: childVideoIds } }, select: { id: true } }
       }
     }),
     // The published filter is handleParentVariantCreation's
@@ -348,7 +352,7 @@ export async function handleParentVariantCreationForChildren(
 
   const parentsByChildId = new Map<string, ParentVideoForCascade[]>()
   for (const parent of parentVideos) {
-    for (const childId of parent.childIds) {
+    for (const { id: childId } of parent.children) {
       if (!eligibleChildIds.has(childId)) continue
       const parents = parentsByChildId.get(childId) ?? []
       parents.push(parent)

@@ -3404,19 +3404,24 @@ describe('videoVariant', () => {
           variants: Array<{ videoId: string; languageId: string }>
         ) {
           prismaMock.video.findMany.mockImplementation((async (args: any) => {
-            if (args.where.childIds != null) {
+            if (args.where.children != null) {
               return [
                 {
                   id: 'shared',
                   label: 'series',
                   availableLanguages: [],
-                  childIds: ['ep1', 'ep2', 'ep3', 'not-requested']
+                  children: [
+                    { id: 'ep1' },
+                    { id: 'ep2' },
+                    { id: 'ep3' },
+                    { id: 'not-requested' }
+                  ]
                 },
                 {
                   id: 'other',
                   label: 'collection',
                   availableLanguages: ['529'],
-                  childIds: ['ep2']
+                  children: [{ id: 'ep2' }]
                 }
               ]
             }
@@ -3452,6 +3457,22 @@ describe('videoVariant', () => {
           )
           prismaMock.videoVariant.create.mockResolvedValue({ id: 'x' } as any)
         }
+
+        it('looks up parents via the children relation, not the hand-maintained childIds array', async () => {
+          const { handleParentVariantCreationForChildren } = await import(
+            /* webpackChunkName: "videoVariant" */ './videoVariant'
+          )
+          arrangeChildren([{ videoId: 'ep1', languageId: '529' }])
+
+          await handleParentVariantCreationForChildren(['ep1', 'ep2', 'ep3'])
+
+          const parentLookupCall = prismaMock.video.findMany.mock.calls.find(
+            ([args]: any) => args.where.children != null
+          )
+          expect(parentLookupCall?.[0].where).toEqual({
+            children: { some: { id: { in: ['ep1', 'ep2', 'ep3'] } } }
+          })
+        })
 
         it('cascades each (parent, language) pair once across children', async () => {
           const { handleParentVariantCreationForChildren } = await import(

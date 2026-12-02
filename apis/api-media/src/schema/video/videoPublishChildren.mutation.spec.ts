@@ -346,13 +346,13 @@ describe('videoPublishChildren', () => {
       )
       ;(prismaMock.video.findMany as any).mockImplementation(
         async (args: any) => {
-          if (args?.where?.childIds != null) {
+          if (args?.where?.children != null) {
             return [
               {
                 id: 'parent',
                 label: 'collection',
                 availableLanguages: [],
-                childIds
+                children: childIds.map((id) => ({ id }))
               }
             ]
           }
