@@ -70,16 +70,19 @@ export async function assertVariantWriteAllowedForContainer({
   videoId,
   hls,
   dash,
-  muxVideoId
+  muxVideoId,
+  share
 }: {
   videoId: string
   hls?: string | null
   dash?: string | null
   muxVideoId?: string | null
+  share?: string | null
 }): Promise<void> {
   const playable =
     (hls != null && hls !== '') ||
     (dash != null && dash !== '') ||
+    (share != null && share !== '') ||
     muxVideoId != null
   if (!playable) return
 

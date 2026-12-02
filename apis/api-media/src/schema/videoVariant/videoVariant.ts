@@ -578,7 +578,8 @@ builder.mutationFields((t) => ({
         videoId: input.videoId,
         hls: input.hls,
         dash: input.dash,
-        muxVideoId: input.muxVideoId
+        muxVideoId: input.muxVideoId,
+        share: input.share
       })
 
       const publicationIntent = input.published ?? true
@@ -709,13 +710,15 @@ builder.mutationFields((t) => ({
         input.videoId != null ||
         input.hls != null ||
         input.dash != null ||
-        input.muxVideoId != null
+        input.muxVideoId != null ||
+        input.share != null
       if (touchesContainerOrMedia) {
         await assertVariantWriteAllowedForContainer({
           videoId: input.videoId ?? currentVariant.videoId,
           hls: input.hls ?? currentVariant.hls,
           dash: input.dash ?? currentVariant.dash,
-          muxVideoId: input.muxVideoId ?? currentVariant.muxVideoId
+          muxVideoId: input.muxVideoId ?? currentVariant.muxVideoId,
+          share: input.share ?? currentVariant.share
         })
       }
 
