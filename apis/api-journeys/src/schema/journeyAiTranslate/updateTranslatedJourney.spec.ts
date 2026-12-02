@@ -45,19 +45,19 @@ function journey(blocks = [block({})]): TranslationJourney {
 const data = { title: 'Translated title', languageId: '22658' }
 const tx = mockDeep<Prisma.TransactionClient>()
 
-beforeEach(() => {
-  vi.clearAllMocks()
-  vi.mocked(graphqlRequest).mockResolvedValue({
-    sourceLanguage: { bcp47: 'en' },
-    targetLanguage: { bcp47: 'ar' }
-  })
-  tx.block.updateMany.mockResolvedValue({ count: 1 })
-  prismaMock.$transaction.mockImplementation(
-    async (callback) => await callback(tx)
-  )
-})
-
 describe('updateTranslatedJourney', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    vi.mocked(graphqlRequest).mockResolvedValue({
+      sourceLanguage: { bcp47: 'en' },
+      targetLanguage: { bcp47: 'ar' }
+    })
+    tx.block.updateMany.mockResolvedValue({ count: 1 })
+    prismaMock.$transaction.mockImplementation(
+      async (callback) => await callback(tx)
+    )
+  })
+
   it.each([
     ['ArrowForwardRounded', 'ArrowBackRounded'],
     ['ArrowBackRounded', 'ArrowForwardRounded'],

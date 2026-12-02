@@ -21,11 +21,11 @@ import {
 } from './blockTranslation'
 import { getCardBlocksContent } from './getCardBlocksContent'
 import { translateCustomizationFields } from './translateCustomizationFields'
-import { updateTranslatedJourney } from './updateTranslatedJourney'
 import {
   TRANSLATION_SYSTEM_PROMPT,
   translateJourneyMetadata
 } from './translateJourneyMetadata/translateJourneyMetadata'
+import { updateTranslatedJourney } from './updateTranslatedJourney'
 
 // Define the translation progress interface
 interface JourneyAiTranslateProgress {
