@@ -701,6 +701,63 @@ describe('VideoInformation', () => {
       ])
     })
 
+    it('keeps a newly picked, unsaved label selected after a publish-triggered refetch changes its parent', async () => {
+      // The user picks a label that's currently valid but hasn't saved yet.
+      // A publish-triggered refetch then changes the parent so that picked
+      // label is no longer valid under it, and it isn't the baseline either.
+      // Pinning only the baseline (not the live, dirty form value) would
+      // drop the just-picked value from the options and render the select
+      // blank.
+      let currentVideo = {
+        ...mockVideoData.adminVideo,
+        label: 'episode',
+        parents: [{ id: 'parent-id', label: 'series' }]
+      }
+      const refetch = vi.fn().mockImplementation(async () => {
+        currentVideo = {
+          ...currentVideo,
+          parents: [{ id: 'parent-id', label: 'collection' }]
+        }
+        return { data: { adminVideo: currentVideo } }
+      })
+      ;(
+        useSuspenseQuery as MockedFunction<typeof useSuspenseQuery>
+      ).mockImplementation(() => ({
+        data: { adminVideo: currentVideo },
+        fetchMore: vi.fn(),
+        subscribeToMore: vi.fn(),
+        client: {} as any,
+        error: undefined,
+        dataState: 'complete' as const,
+        networkStatus: NetworkStatus.ready,
+        refetch
+      }))
+
+      render(
+        <MockedProvider mocks={[keywordsMock]}>
+          <VideoInformation videoId={mockVideoId} />
+        </MockedProvider>
+      )
+
+      const user = userEvent.setup()
+      await user.click(await screen.findByLabelText('Label'))
+      await user.click(screen.getByRole('option', { name: 'Trailer/Preview' }))
+
+      // Select "Published" to trigger the publish-validation refetch.
+      fireEvent.mouseDown(screen.getByLabelText('Status'))
+      await waitFor(() => {
+        fireEvent.click(screen.getByText('Published'))
+      })
+      await waitFor(() => expect(refetch).toHaveBeenCalled())
+
+      expect(screen.getByRole('combobox', { name: 'Label' })).toHaveTextContent(
+        'Trailer/Preview'
+      )
+      expect(await openLabelOptions()).toEqual(
+        expect.arrayContaining(['Trailer/Preview'])
+      )
+    })
+
     it('sends the label when the user changes it', async () => {
       mockVideo({ label: 'series' })
       const result = vi.fn(() => ({

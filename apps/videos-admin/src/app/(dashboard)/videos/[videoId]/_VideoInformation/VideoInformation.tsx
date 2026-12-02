@@ -343,22 +343,6 @@ export function VideoInformation({
     )
   }
 
-  // Only labels valid under every parent are offered. The form's current
-  // baseline label always stays in the list so the select can display it
-  // (pinning against the live query value instead would let an incidental
-  // refetch — e.g. a publish attempt — drop the untouched form value out of
-  // the options and render the select blank), but it is only sent back when
-  // the user picks a different one.
-  const labelOptions = videoLabels.filter(
-    ({ value }) =>
-      value === labelBaseline ||
-      data.adminVideo.parents.every(({ label }) =>
-        getValidChildLabels(label).validChildLabels.some(
-          (validLabel) => validLabel.value === value
-        )
-      )
-  )
-
   async function handleUpdateVideoInformation(
     values: FormikValues,
     { resetForm }: FormikProps<FormikValues>
@@ -496,7 +480,26 @@ export function VideoInformation({
         dirty,
         resetForm,
         setFieldValue
-      }) => (
+      }) => {
+        // Only labels valid under every parent are offered. The form's
+        // baseline label and the live (possibly dirty, unsaved) form
+        // selection both stay in the list so the select can always display
+        // them (pinning against the live query value instead would let an
+        // incidental refetch — e.g. a publish attempt — drop either one out
+        // of the options and render the select blank), but a label is only
+        // sent back when the user picks a different one from the baseline.
+        const labelOptions = videoLabels.filter(
+          ({ value }) =>
+            value === labelBaseline ||
+            value === values.label ||
+            data.adminVideo.parents.every(({ label }) =>
+              getValidChildLabels(label).validChildLabels.some(
+                (validLabel) => validLabel.value === value
+              )
+            )
+        )
+
+        return (
         <Form>
           <Stack
             sx={{
@@ -636,7 +639,8 @@ export function VideoInformation({
             </Stack>
           </Stack>
         </Form>
-      )}
+        )
+      }}
     </Formik>
   )
 }
