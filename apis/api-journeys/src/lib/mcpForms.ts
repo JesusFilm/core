@@ -323,9 +323,9 @@ export async function validateFormIcons(
     if (!live(icon)) throw new Error('HISTORY_CONFLICT')
     await assertOwnedIcon(
       tx,
-      row as unknown as ContentBlock,
-      icon as unknown as ContentBlock,
-      state.blocks as unknown as Map<string, ContentBlock>
+      row,
+      icon,
+      state.blocks
     )
   }
 }

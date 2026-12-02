@@ -54,7 +54,7 @@ function fixture() {
     prismaResult(structuredClone([...gates.values()]))
   )
   db.authorizationGate.upsert.mockImplementation(({ where }) => {
-    const gate = gates.get(where.id!) ?? {
+    const gate = gates.get(where.id) ?? {
       id: where.id!,
       open: true,
       generation: 0
@@ -77,10 +77,10 @@ function fixture() {
     )
   )
   db.permissionChange.findUnique.mockImplementation(({ where }) =>
-    prismaResult(changes.get(where.id!) ?? null)
+    prismaResult(changes.get(where.id) ?? null)
   )
   db.permissionChange.findUniqueOrThrow.mockImplementation(({ where }) =>
-    prismaResult(changes.get(where.id!)!)
+    prismaResult(changes.get(where.id))
   )
   db.permissionChange.create.mockImplementation(({ data }) => {
     const change = {
@@ -94,7 +94,7 @@ function fixture() {
     return prismaResult(change)
   })
   db.permissionChange.update.mockImplementation(({ where, data }) => {
-    const change = changes.get(where.id!)!
+    const change = changes.get(where.id)!
     Object.assign(change, data)
     return prismaResult(change)
   })

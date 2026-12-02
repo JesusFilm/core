@@ -329,8 +329,8 @@ export async function planStructureHistory(
       if (!live(button) || button[owner.slot] !== row.id) conflict()
       await assertOwnedButtonIcon(
         tx,
-        button as unknown as ContentBlock,
-        row as unknown as ContentBlock,
+        button,
+        row,
         projected
       )
     }
@@ -350,8 +350,8 @@ export async function planStructureHistory(
         try {
           await assertOwnedButtonIcon(
             tx,
-            row as unknown as ContentBlock,
-            icon as unknown as ContentBlock,
+            row,
+            icon,
             projected
           )
         } catch (error) {

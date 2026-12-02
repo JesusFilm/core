@@ -207,7 +207,7 @@ export async function update<T>(
     return updatedBlock
   })
   await recalculateJourneyCustomizable(result.journeyId)
-  return result as unknown as T
+  return result
 }
 
 export interface BlockDuplicateIdMap {

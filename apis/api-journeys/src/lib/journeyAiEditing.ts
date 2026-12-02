@@ -107,7 +107,7 @@ export async function changeJourneyAiEditing(
     include: { userJourneys: true, team: { include: { userTeams: true } } }
   })
   assertJourneyAiEditingAccess(journey, context)
-  assertOrdinaryAiEditingJourney(journey!)
+  assertOrdinaryAiEditingJourney(journey)
   const revision = await readJourneyRevision(tx, args.id)
   if (
     revision !== args.expectedRevision ||

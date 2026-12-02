@@ -414,8 +414,8 @@ export function createMediaSourceHandler(
           }))
         )
           denied()
-        catalogStreamUrl(variant.hls!)
-        await providers.catalog(variant.hls!)
+        catalogStreamUrl(variant.hls)
+        await providers.catalog(variant.hls)
         return readyVideo.parse({
           kind: 'video',
           source: 'internal',

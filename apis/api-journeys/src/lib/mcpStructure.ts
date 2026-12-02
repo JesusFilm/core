@@ -1131,9 +1131,9 @@ export async function planStructure(
         } else target = get(requiredString(row[slot]), 'IconBlock')
         await assertOwnedButtonIcon(
           tx,
-          row as unknown as ContentBlock,
-          target as unknown as ContentBlock,
-          state.blocks as unknown as Map<string, ContentBlock>
+          row,
+          target,
+          state.blocks
         )
       }
       if (command.type === 'card_chat_set' && !(await canEditChat())) missing()

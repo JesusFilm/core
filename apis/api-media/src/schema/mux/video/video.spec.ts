@@ -270,7 +270,7 @@ describe('mux/video', () => {
         })
         journeysPrismaMock.userTeam.findUnique.mockResolvedValue({
           id: 'userTeamId'
-        } as never)
+        })
         ;(prismaMock.muxVideo.findMany as Mock).mockResolvedValue([])
 
         await authClient({
@@ -756,7 +756,7 @@ describe('mux/video', () => {
         journeysPrismaMock.journey.findUnique.mockResolvedValue({
           teamId: 'teamId',
           team: { userTeams: [{ id: 'userTeamId' }] }
-        } as never)
+        })
         ;(prismaMock.muxVideo.create as Mock).mockResolvedValue({
           id: 'videoId'
         })
@@ -782,7 +782,7 @@ describe('mux/video', () => {
         journeysPrismaMock.journey.findUnique.mockResolvedValue({
           teamId: 'teamId',
           team: { userTeams: [] }
-        } as never)
+        })
         ;(prismaMock.muxVideo.create as Mock).mockResolvedValue({
           id: 'videoId'
         })
@@ -997,7 +997,7 @@ describe('mux/video', () => {
         journeysPrismaMock.journey.findUnique.mockResolvedValue({
           teamId: 'teamId',
           team: { userTeams: [{ id: 'userTeamId' }] }
-        } as never)
+        })
         ;(prismaMock.muxVideo.create as Mock).mockResolvedValue({
           id: 'videoId'
         })
@@ -1026,7 +1026,7 @@ describe('mux/video', () => {
         journeysPrismaMock.journey.findUnique.mockResolvedValue({
           teamId: 'teamId',
           team: { userTeams: [] }
-        } as never)
+        })
         ;(prismaMock.muxVideo.create as Mock).mockResolvedValue({
           id: 'videoId'
         })
