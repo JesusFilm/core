@@ -178,7 +178,9 @@ export function validateRelease(value: unknown): Release {
       (secret.participant !== 'media' &&
         /CLOUDFLARE|MUX/.test(secret.variable)) ||
       (secret.participant !== 'auth' &&
-        /OPERATIONS|JWKS|COOKIE|PG_DATABASE_URL_AUTH/.test(secret.variable))
+        /OPERATIONS|JWKS|COOKIE|PG_DATABASE_URL_(?:AUTH|USERS_AUTH)/.test(
+          secret.variable
+        ))
     )
       throw new Error('Scoped stage secrets required')
     parameterArns.add(secret.parameterArn)

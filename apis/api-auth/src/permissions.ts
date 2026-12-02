@@ -1,6 +1,6 @@
 import { z } from 'zod'
 
-import { Prisma } from '@core/prisma/auth/client'
+import { Prisma } from '@core/prisma/users/authorizationClient'
 import { fingerprint, sameSecret } from '@core/yoga/mcp/readContract'
 
 import type { AuthConfig } from './config'
@@ -360,6 +360,23 @@ export function createPermissionAuthority(config: AuthConfig, db: Database) {
 }
 
 async function retireAccount(db: Database, userId: string) {
+  // A relinked profile can retain approvals from an earlier Firebase account.
+  // Capture their identities without retiring a recreated UID on another profile.
+  const linked = await db.userAIAgent.findMany({
+    where: { profile: { userId } },
+    select: { id: true, profileId: true, userId: true, firebaseCreatedAt: true }
+  })
+  const account = await retireFirebaseAccount(db, userId)
+  let pending = account.status === 'pending'
+  for (const approval of linked) {
+    if (approval.userId === userId) continue
+    const result = await retireApprovalReferences(db, approval)
+    if (result.status === 'pending') pending = true
+  }
+  return { status: pending ? 'pending' : 'complete' }
+}
+
+async function retireFirebaseAccount(db: Database, userId: string) {
   await db.$transaction(async (tx) => {
     const accountId = `account:${userId}`
     await lockGateRows(tx, [accountId])
@@ -383,27 +400,42 @@ async function retireAccount(db: Database, userId: string) {
       await audit(tx, 'account_retire', 'allowed', { userId })
     }
   })
-  // Close account authority durably before retiring bounded connection batches.
-  // An interrupted request resumes from the remaining unretired connections.
+  return retireApprovalReferences(db, { userId })
+}
+
+async function retireApprovalReferences(
+  db: Database,
+  where: {
+    userId: string
+    id?: string
+    profileId?: string | null
+    firebaseCreatedAt?: string
+  }
+) {
+  // Historical approvals close only their connection gates. An interrupted
+  // request resumes from the remaining unretired connections.
   while (true) {
-    const connections = await db.agentConnection.findMany({
-      where: { userId, revokedAt: null },
+    const connections = await db.userAIAgent.findMany({
+      where: { ...where, revokedAt: null },
       orderBy: { id: 'asc' },
       take: 100
     })
     if (!connections.length) break
     await db.$transaction(async (tx) => {
-      await lockGateRows(tx, [`account:${userId}`])
+      await lockGateRows(
+        tx,
+        [...new Set(connections.map((row) => `account:${row.userId}`))].sort()
+      )
       await lockGateRows(
         tx,
         connections.map((connection) => `connection:${connection.id}`).sort()
       )
       for (const connection of connections) {
-        await tx.$queryRaw`SELECT id FROM "AgentConnection" WHERE id = ${connection.id} FOR UPDATE`
-        const current = await tx.agentConnection.findUniqueOrThrow({
-          where: { id: connection.id }
+        await tx.$queryRaw`SELECT id FROM "UserAIAgent" WHERE id = ${connection.id} FOR UPDATE`
+        const current = await tx.userAIAgent.findUnique({
+          where: { ...where, id: connection.id, revokedAt: null }
         })
-        if (current.revokedAt) continue
+        if (!current) continue
         await tx.connectionChange.updateMany({
           where: {
             connectionId: connection.id,
@@ -417,8 +449,8 @@ async function retireAccount(db: Database, userId: string) {
     })
   }
   const connectionIds = (
-    await db.agentConnection.findMany({
-      where: { userId },
+    await db.userAIAgent.findMany({
+      where,
       select: { id: true }
     })
   ).map((connection) => connection.id)
@@ -430,5 +462,13 @@ async function retireAccount(db: Database, userId: string) {
       status: 'pending'
     }
   })
+  if (!pending) {
+    // RESTRICT prevents profile cleanup from bypassing settlement. Preserve
+    // immutable Firebase evidence and history after releasing the profile FK.
+    await db.userAIAgent.updateMany({
+      where: { ...where, revokedAt: { not: null } },
+      data: { profileId: null }
+    })
+  }
   return { status: pending ? 'pending' : 'complete' }
 }

@@ -99,22 +99,30 @@ export function validateLocalProfiles(profiles: LocalProfiles): Diagnostic[] {
       throw new Error()
   })
   check('participants', 'database-consistency', () => {
+    if (
+      new URL(profiles['api-auth'].PG_DATABASE_URL_USERS_AUTH!).username ===
+      new URL(profiles['api-users'].PG_DATABASE_URL_USERS!).username
+    )
+      throw new Error()
     const databases = new Map<string, string>()
     let namespace: string | undefined
     for (const env of Object.values(profiles))
       for (const [name, value] of Object.entries(env)) {
         if (!name.startsWith('PG_DATABASE_URL_') || !value) continue
+        const logicalName =
+          name === 'PG_DATABASE_URL_USERS_AUTH' ? 'PG_DATABASE_URL_USERS' : name
         const url = localUrl(value, 'postgresql:')
         const database = url.host + url.pathname
         const suffix = /_issue_[0-9]+(?:_[0-9]+)?$/.exec(url.pathname)?.[0]
         if (
           !suffix ||
           (namespace && namespace !== suffix) ||
-          (databases.has(name) && databases.get(name) !== database)
+          (databases.has(logicalName) &&
+            databases.get(logicalName) !== database)
         )
           throw new Error()
         namespace = suffix
-        databases.set(name, database)
+        databases.set(logicalName, database)
       }
   })
   for (const participant of localParticipants) {
@@ -136,7 +144,7 @@ export function validateLocalProfiles(profiles: LocalProfiles): Diagnostic[] {
         localUrl(value, 'postgresql:', /^\/[a-z]+_issue_[0-9]+(?:_[0-9]+)?$/)
       }
       const domains: Partial<Record<Participant, string[]>> = {
-        'api-auth': ['AUTH'],
+        'api-auth': ['USERS_AUTH'],
         'api-journeys': ['JOURNEYS', 'USERS', 'MEDIA'],
         'api-media': ['MEDIA', 'JOURNEYS', 'LANGUAGES', 'USERS'],
         'api-users': ['USERS'],
@@ -377,7 +385,7 @@ async function dependencies(
     const client = adapter.underlyingDriver()
     try {
       const tables: Record<string, string[]> = {
-        AUTH: ['AgentConnection', 'ReadPermit'],
+        USERS_AUTH: ['User', 'UserAIAgent', 'ReadPermit'],
         JOURNEYS: ['Journey', 'JourneyRevision', 'McpReadExecution'],
         MEDIA: ['CloudflareImage', 'McpMediaJob'],
         USERS: ['User'],

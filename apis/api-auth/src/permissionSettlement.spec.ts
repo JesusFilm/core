@@ -2,7 +2,10 @@ import { randomUUID } from 'node:crypto'
 
 import { mockDeep } from 'vitest-mock-extended'
 
-import { type Prisma, type PrismaClient } from '@core/prisma/auth/client'
+import {
+  type Prisma,
+  type PrismaClient
+} from '@core/prisma/users/authorizationClient'
 import { fingerprint, readTransportRequest } from '@core/yoga/mcp/readContract'
 
 import type { AuthConfig } from './config'

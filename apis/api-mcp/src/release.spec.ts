@@ -84,7 +84,7 @@ describe('stage release declarations and previous-digest rollback', () => {
       r.secrets.push({ ...r.secrets[0] })
     },
     (r: Release) => {
-      r.secrets[0].variable = 'PG_DATABASE_URL_AUTH_MIGRATION'
+      r.secrets[0].variable = 'PG_DATABASE_URL_USERS_AUTH'
     },
     (r: Release) => {
       r.secrets[0].variable = 'MUX_TOKEN_SECRET'

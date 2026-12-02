@@ -11,7 +11,8 @@
       "apis/api-auth/src/reads.spec.ts",
       "apis/api-auth/src/runtime.spec.ts",
       "apis/api-auth/src/permissionSettlement.spec.ts",
-      "apis/api-auth/src/mediaJobs.spec.ts"
+      "apis/api-auth/src/mediaJobs.spec.ts",
+      "apis/api-auth/src/store.spec.ts"
     ]
   },
   "api-mcp": {
@@ -36,7 +37,9 @@
   "api-users": {
     "root": "apis/api-users",
     "files": [
-      "apis/api-users/src/schema/userDelete/service/retireMcpAccount.spec.ts"
+      "apis/api-users/src/schema/userDelete/service/retireMcpAccount.spec.ts",
+      "apis/api-users/src/schema/user/findOrFetchUser.spec.ts",
+      "apis/api-users/src/schema/user/findUserByEmail.spec.ts"
     ]
   },
   "api-journeys": {
