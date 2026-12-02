@@ -1930,7 +1930,9 @@ describe('video', () => {
         ...video,
         slug: 'new-slug'
       })
-      prismaMock.video.findUnique.mockResolvedValueOnce({ slug: 'new-slug' } as any)
+      prismaMock.video.findUnique.mockResolvedValueOnce({
+        slug: 'new-slug'
+      } as any)
       prismaMock.videoVariant.findFirst.mockResolvedValueOnce({
         id: 'variantId'
       } as unknown as VideoVariant)
