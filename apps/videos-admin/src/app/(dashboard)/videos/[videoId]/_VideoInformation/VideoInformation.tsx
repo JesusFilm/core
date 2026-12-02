@@ -343,13 +343,15 @@ export function VideoInformation({
     )
   }
 
-  // Only labels valid under every parent are offered. The saved label always
-  // stays in the list so the select can display it, but it is only sent back
-  // when the user picks a different one.
-  const savedLabel = data.adminVideo.label
+  // Only labels valid under every parent are offered. The form's current
+  // baseline label always stays in the list so the select can display it
+  // (pinning against the live query value instead would let an incidental
+  // refetch — e.g. a publish attempt — drop the untouched form value out of
+  // the options and render the select blank), but it is only sent back when
+  // the user picks a different one.
   const labelOptions = videoLabels.filter(
     ({ value }) =>
-      value === savedLabel ||
+      value === labelBaseline ||
       data.adminVideo.parents.every(({ label }) =>
         getValidChildLabels(label).validChildLabels.some(
           (validLabel) => validLabel.value === value

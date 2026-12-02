@@ -648,6 +648,59 @@ describe('VideoInformation', () => {
       await waitFor(() => expect(result).toHaveBeenCalled())
     })
 
+    it('keeps the untouched label selected after a publish-triggered refetch changes it', async () => {
+      // Same scenario as above, but the video's own label ("featureFilm")
+      // isn't itself valid under its parent, so it only appears in the
+      // dropdown because it's pinned as the form's current value. Pinning
+      // against the live query value instead of the form baseline would
+      // drop it from the options as soon as the refetch returns a different
+      // label, leaving the select with no matching option to display.
+      let currentVideo = {
+        ...mockVideoData.adminVideo,
+        label: 'featureFilm',
+        parents: [{ id: 'parent-id', label: 'series' }]
+      }
+      const refetch = vi.fn().mockImplementation(async () => {
+        currentVideo = { ...currentVideo, label: 'episode' }
+        return { data: { adminVideo: currentVideo } }
+      })
+      ;(
+        useSuspenseQuery as MockedFunction<typeof useSuspenseQuery>
+      ).mockImplementation(() => ({
+        data: { adminVideo: currentVideo },
+        fetchMore: vi.fn(),
+        subscribeToMore: vi.fn(),
+        client: {} as any,
+        error: undefined,
+        dataState: 'complete' as const,
+        networkStatus: NetworkStatus.ready,
+        refetch
+      }))
+
+      render(
+        <MockedProvider mocks={[keywordsMock]}>
+          <VideoInformation videoId={mockVideoId} />
+        </MockedProvider>
+      )
+
+      // Select "Published" to trigger the publish-validation refetch.
+      fireEvent.mouseDown(await screen.findByLabelText('Status'))
+      await waitFor(() => {
+        fireEvent.click(screen.getByText('Published'))
+      })
+      await waitFor(() => expect(refetch).toHaveBeenCalled())
+
+      expect(
+        screen.getByRole('combobox', { name: 'Label' })
+      ).toHaveTextContent('Feature Film')
+      expect(await openLabelOptions()).toEqual([
+        'Episode',
+        'Feature Film',
+        'Trailer/Preview',
+        'Behind The Scenes'
+      ])
+    })
+
     it('sends the label when the user changes it', async () => {
       mockVideo({ label: 'series' })
       const result = vi.fn(() => ({
