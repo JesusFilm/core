@@ -17,6 +17,8 @@ describe('MCP configuration', () => {
     { ...valid, MCP_PORT: '12abc' },
     { ...valid, MCP_MAX_RESPONSE_BYTES: '0' },
     { ...valid, MCP_ISSUER_URL: 'not a url' },
+    { ...valid, MCP_AUTHORITY_URL: 'not a url' },
+    { ...valid, MCP_AUTHORITY_URL: 'https://private.example/internal' },
     { ...valid, MCP_ADMISSION_ENABLED: 'yes' },
     { ...valid, MCP_ADMISSION_ENABLED: '' },
     { ...valid, MCP_HOST: '' }
@@ -40,12 +42,35 @@ describe('MCP configuration', () => {
     const result = readConfig({
       ...valid,
       MCP_AUTH_MODE: 'granted-reads',
-      MCP_ISSUER_URL: 'http://127.0.0.1:4011',
+      MCP_ISSUER_URL: 'http://localhost:4002',
+      MCP_AUTHORITY_URL: 'http://127.0.0.1:4002',
       MCP_GATEWAY_URL: 'http://127.0.0.1:4000',
       MCP_EXCHANGE_CLIENT_SECRET: 'synthetic-read-exchange-credential-32bytes'
     })
     expect(result.exchangeSecret).toBe(
       'synthetic-read-exchange-credential-32bytes'
     )
+  })
+
+  it('keeps public discovery issuer separate from the private authority transport', () => {
+    const result = readConfig({
+      ...valid,
+      MCP_ISSUER_URL: 'https://issuer.example',
+      MCP_AUTHORITY_URL: 'https://users.internal'
+    })
+    expect(result.issuerUrl?.origin).toBe('https://issuer.example')
+    expect(result.authorityUrl?.origin).toBe('https://users.internal')
+  })
+
+  it('never derives private transport from the public issuer in granted mode', () => {
+    expect(() =>
+      readConfig({
+        ...valid,
+        MCP_AUTH_MODE: 'granted-reads',
+        MCP_ISSUER_URL: 'https://issuer.example',
+        MCP_GATEWAY_URL: 'https://gateway.example',
+        MCP_EXCHANGE_CLIENT_SECRET: 'controlled-exchange-credential-at-least-32'
+      })
+    ).toThrow('private authority')
   })
 })

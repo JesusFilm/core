@@ -359,7 +359,8 @@ export function createPermissionAuthority(config: AuthConfig, db: Database) {
   }
 }
 
-async function retireAccount(db: Database, userId: string) {
+export async function retireAccount(db: Database, userId: string) {
+  z.string().min(1).max(200).parse(userId)
   // A relinked profile can retain approvals from an earlier Firebase account.
   // Capture their identities without retiring a recreated UID on another profile.
   const linked = await db.userAIAgent.findMany({

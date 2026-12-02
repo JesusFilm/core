@@ -9,6 +9,7 @@ export interface McpConfig {
   port: number
   publicUrl: URL
   issuerUrl?: URL
+  authorityUrl?: URL
   gatewayUrl?: URL
   requestDeadlineMs: number
   drainDeadlineMs: number
@@ -53,6 +54,11 @@ function endpoint(value: string | undefined, name: string): URL {
 }
 
 export function readConfig(env: NodeJS.ProcessEnv): McpConfig {
+  const authorityUrl = env.MCP_AUTHORITY_URL
+    ? endpoint(env.MCP_AUTHORITY_URL, 'MCP_AUTHORITY_URL')
+    : undefined
+  if (authorityUrl && authorityUrl.pathname !== '/')
+    throw new Error('MCP_AUTHORITY_URL requires an origin')
   if (
     env.MCP_AUTHORING_ENABLED !== undefined &&
     !['true', 'false'].includes(env.MCP_AUTHORING_ENABLED)
@@ -90,16 +96,24 @@ export function readConfig(env: NodeJS.ProcessEnv): McpConfig {
     )
   }
   const publicUrl = endpoint(env.MCP_PUBLIC_URL, 'MCP_PUBLIC_URL')
+  const issuerUrl = env.MCP_ISSUER_URL
+    ? endpoint(env.MCP_ISSUER_URL, 'MCP_ISSUER_URL')
+    : undefined
+  if (issuerUrl && issuerUrl.pathname !== '/')
+    throw new Error('MCP_ISSUER_URL requires an origin')
   const readsEnabled = env.MCP_AUTH_MODE === 'granted-reads'
   if (
     readsEnabled &&
-    (!env.MCP_ISSUER_URL ||
+    (!issuerUrl ||
+      !authorityUrl ||
       !env.MCP_GATEWAY_URL ||
       (env.MCP_EXCHANGE_CLIENT_SECRET?.length ?? 0) < 32)
   )
     throw new Error(
-      'Granted reads require issuer, gateway and exchange credentials'
+      'Granted reads require public issuer, private authority, gateway and exchange credentials'
     )
+  if (authoring && authoring.issuer !== issuerUrl?.origin)
+    throw new Error('Authoring issuer must match discovery issuer')
   if (['/', '/health', '/ready'].includes(publicUrl.pathname)) {
     throw new Error('MCP_PUBLIC_URL requires a distinct MCP path')
   }
@@ -115,9 +129,8 @@ export function readConfig(env: NodeJS.ProcessEnv): McpConfig {
     host,
     port: integer(env, 'MCP_PORT', 4010, 65535),
     publicUrl,
-    issuerUrl: env.MCP_ISSUER_URL
-      ? endpoint(env.MCP_ISSUER_URL, 'MCP_ISSUER_URL')
-      : undefined,
+    authorityUrl,
+    issuerUrl,
     gatewayUrl: env.MCP_GATEWAY_URL
       ? endpoint(env.MCP_GATEWAY_URL, 'MCP_GATEWAY_URL')
       : undefined,

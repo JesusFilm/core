@@ -1,6 +1,7 @@
 import { Job, Worker } from 'bullmq'
 import { Logger } from 'pino'
 
+import { queue } from './email/queue'
 import { connection } from './lib/connection'
 import { runIfLeader } from './lib/leader'
 import { logger } from './lib/logger'
@@ -11,9 +12,8 @@ function run({
 }: {
   service: (job: Job, logger?: Logger) => Promise<void>
   queueName: string
-}): void {
-  // eslint-disable-next-line no-new
-  new Worker(queueName, job, {
+}): Worker {
+  const worker = new Worker(queueName, job, {
     connection
   })
 
@@ -29,28 +29,35 @@ function run({
   }
 
   logger.info({ queue: queueName }, 'waiting for jobs')
+  return worker
 }
 
-async function main(): Promise<void> {
-  if (process.env.NODE_ENV !== 'production') {
-    run(
-      await import(
-        /* webpackChunkName: 'email' */
-        './email'
-      )
-    )
-    return
+export async function startWorkers(): Promise<() => Promise<void>> {
+  let closed = false
+  let worker: Worker | undefined
+  let releaseLeadership: (() => Promise<void>) | undefined
+  const start = async () => {
+    const email = await import(/* webpackChunkName: 'email' */ './email')
+    if (!closed) worker = run(email)
   }
-
-  await runIfLeader(async () => {
-    run(
-      await import(
-        /* webpackChunkName: 'email' */
-        './email'
-      )
-    )
-  })
+  if (process.env.NODE_ENV !== 'production') {
+    await start()
+  } else {
+    void runIfLeader(start, {
+      registerShutdown: (close) => {
+        releaseLeadership = close
+      }
+    }).catch(() => logger.error({ event: 'worker_start_failed' }))
+  }
+  return async () => {
+    closed = true
+    await worker?.close(true)
+    await releaseLeadership?.()
+    await closeWorkerQueues()
+  }
 }
 
-// avoid running on test environment
-if (process.env.NODE_ENV !== 'test') void main()
+export async function closeWorkerQueues(): Promise<void> {
+  await queue.disconnect()
+  await queue.close()
+}

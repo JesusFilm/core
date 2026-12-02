@@ -3,6 +3,7 @@ import type { GetServerSidePropsContext } from 'next'
 import type { ReactNode } from 'react'
 
 import ConnectedAgentsPage, { getServerSideProps } from '../../pages/agents'
+import { getServerSideProps as consentProps } from '../../pages/agents/connect'
 import { getAuthTokens, redirectToLogin, toUser } from '../../src/libs/auth'
 import { initAndAuthApp } from '../../src/libs/initAndAuthApp'
 
@@ -32,7 +33,8 @@ const context = {
 describe('ConnectedAgentsPage', () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    vi.stubEnv('AUTH_ISSUER', 'https://auth.example/issuer')
+    vi.stubEnv('AUTH_ISSUER', '')
+    vi.stubEnv('MCP_ISSUER_URL', 'https://auth.example')
     vi.mocked(getAuthTokens).mockResolvedValue(
       tokens as unknown as NonNullable<
         Awaited<ReturnType<typeof getAuthTokens>>
@@ -49,11 +51,41 @@ describe('ConnectedAgentsPage', () => {
   })
 
   it('disables the route when the issuer is not configured and prohibits caching', async () => {
-    vi.stubEnv('AUTH_ISSUER', '')
+    vi.stubEnv('MCP_ISSUER_URL', '')
     expect(await getServerSideProps(context)).toEqual({ notFound: true })
     expect(setHeader).toHaveBeenCalledWith('Cache-Control', 'private, no-store')
     expect(setHeader).toHaveBeenCalledWith('Referrer-Policy', 'no-referrer')
     expect(getAuthTokens).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    'http://remote.invalid',
+    'https://user:secret@issuer.example',
+    'https://issuer.example/internal',
+    'https://issuer.example?secret=sentinel',
+    'malformed'
+  ])(
+    'withholds both pages for an invalid browser issuer %s',
+    async (issuer) => {
+      vi.stubEnv('MCP_ISSUER_URL', issuer)
+      expect(await getServerSideProps(context)).toEqual({ notFound: true })
+      expect(
+        await consentProps({ ...context, query: { interaction: 'valid' } })
+      ).toEqual({ notFound: true })
+      expect(getAuthTokens).not.toHaveBeenCalled()
+    }
+  )
+
+  it('rejects a stale standalone issuer and never substitutes a private authority URL', async () => {
+    vi.stubEnv('AUTH_ISSUER', 'https://old.example')
+    vi.stubEnv('MCP_AUTHORITY_URL', 'https://private.example')
+    expect(await getServerSideProps(context)).toEqual({ notFound: true })
+    expect(
+      await consentProps({ ...context, query: { interaction: 'valid' } })
+    ).toEqual({ notFound: true })
+    vi.stubEnv('MCP_ISSUER_URL', '')
+    vi.stubEnv('AUTH_ISSUER', 'https://auth.example')
+    expect(await getServerSideProps(context)).toEqual({ notFound: true })
   })
 
   it('redirects unauthenticated requests before initializing the application', async () => {
@@ -101,5 +133,21 @@ describe('ConnectedAgentsPage', () => {
       }
     })
     expect(toUser).toHaveBeenCalledWith(tokens)
+    vi.stubEnv('MCP_AUTHORITY_URL', 'https://private.example')
+    const consent = await consentProps({
+      ...context,
+      query: { interaction: 'nonce' }
+    })
+    expect(consent).toEqual({
+      props: {
+        ...state.translations,
+        issuer: 'https://auth.example',
+        interaction: 'nonce',
+        flags: state.flags,
+        userSerialized: JSON.stringify(user),
+        initialApolloState
+      }
+    })
+    expect(JSON.stringify(consent)).not.toContain('private.example')
   })
 })

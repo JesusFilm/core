@@ -1128,9 +1128,18 @@ importers:
       dotenv:
         specifier: ^16.3.1
         version: 16.6.1
+      ipaddr.js:
+        specifier: 2.5.0
+        version: 2.5.0
+      oidc-provider:
+        specifier: 9.15.0
+        version: 9.15.0
       prisma:
         specifier: ^7.0.0
         version: 7.4.2(@types/react@19.2.2)(magicast@0.3.5)(react-dom@19.2.6(react@19.2.6))(react@19.2.6)(typescript@7.0.2)
+      undici:
+        specifier: 6.23.0
+        version: 6.23.0
 
   libs/prisma/auth: {}
 
