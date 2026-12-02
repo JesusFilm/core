@@ -2886,9 +2886,7 @@ describe('video', () => {
           createdAt: new Date(),
           updatedAt: new Date()
         })
-        prismaMock.video.findMany.mockResolvedValue([
-          { id: 'child1' }
-        ] as any)
+        prismaMock.video.findMany.mockResolvedValue([{ id: 'child1' }] as any)
         prismaMock.video.create.mockResolvedValue({
           id: 'id',
           label: VideoLabel.shortFilm,
