@@ -1,6 +1,6 @@
 import { mockDeep } from 'vitest-mock-extended'
 
-import type { Prisma } from '@core/prisma/auth/client'
+import type { Prisma } from '@core/prisma/users/authorizationClient'
 import { dynamicPolicy } from '@core/yoga/mcp/accessPolicy'
 
 import { type Database, databaseTime } from './store'
@@ -50,7 +50,7 @@ function fixture(kind = 'access') {
     )
   )
   db.connectionChange.findUniqueOrThrow.mockResolvedValue(change as never)
-  db.agentConnection.findUniqueOrThrow.mockResolvedValue(connection as never)
+  db.userAIAgent.findUniqueOrThrow.mockResolvedValue(connection as never)
   db.authorizationGate.findUniqueOrThrow.mockResolvedValue({
     open: false,
     generation: 5
@@ -92,7 +92,7 @@ describe('durable dynamic withdrawal settlement', () => {
     db.readPermit.count.mockResolvedValue(0)
     await reconcileConnectionChanges(db)
     expect(change.status).toBe('complete')
-    expect(db.agentConnection.update).toHaveBeenCalledWith({
+    expect(db.userAIAgent.update).toHaveBeenCalledWith({
       where: { id: 'connection-a' },
       data: { mode: 'view', journeyIds: [] }
     })
@@ -119,7 +119,7 @@ describe('durable dynamic withdrawal settlement', () => {
       update: {}
     })
     expect(db.authorizationGate.update).not.toHaveBeenCalled()
-    expect(db.agentConnection.update).not.toHaveBeenCalled()
+    expect(db.userAIAgent.update).not.toHaveBeenCalled()
   })
 
   it.each(['version', 'generation', 'revoked'])(
@@ -136,7 +136,7 @@ describe('durable dynamic withdrawal settlement', () => {
         } as never)
       expect(await reconcileConnectionChanges(db)).toBe(1)
       expect(db.authorizationGate.update).not.toHaveBeenCalled()
-      expect(db.agentConnection.update).not.toHaveBeenCalled()
+      expect(db.userAIAgent.update).not.toHaveBeenCalled()
       expect(db.connectionChange.update).not.toHaveBeenCalled()
     }
   )
@@ -150,7 +150,7 @@ describe('durable dynamic withdrawal settlement', () => {
       { ...connection, version: 1, mode: 'edit' } as never,
       { mode: 'view', journeyIds: [] }
     )
-    expect(db.agentConnection.update).toHaveBeenCalledWith({
+    expect(db.userAIAgent.update).toHaveBeenCalledWith({
       where: { id: 'connection-a' },
       data: { version: { increment: 1 }, mode: 'view' }
     })

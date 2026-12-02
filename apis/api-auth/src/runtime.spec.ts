@@ -32,7 +32,7 @@ const config = readConfig({
   AUTH_INTROSPECTION_CLIENT_ID: 'synthetic-introspection',
   AUTH_INTROSPECTION_CLIENT_SECRET:
     'synthetic-introspection-secret-at-least-32',
-  PG_DATABASE_URL_AUTH: 'postgresql://unused:unused@127.0.0.1:5432/unused'
+  PG_DATABASE_URL_USERS_AUTH: 'postgresql://unused:unused@127.0.0.1:5432/unused'
 })
 const evidence = {
   userId: 'alice',
@@ -56,11 +56,16 @@ function databaseFixture() {
     deleteMany: vi.fn().mockResolvedValue({ count: 0 })
   })
   const db = {
-    $queryRaw: vi
-      .fn()
-      .mockResolvedValue([
-        { unsafe: false, allowed: true, time: now, generation: 0, open: true }
-      ]),
+    $queryRaw: vi.fn().mockResolvedValue([
+      {
+        id: 'profile-alice',
+        unsafe: false,
+        allowed: true,
+        time: now,
+        generation: 0,
+        open: true
+      }
+    ]),
     $transaction: vi.fn(),
     $disconnect: vi.fn(),
     authEnvironment: {
@@ -87,7 +92,7 @@ function databaseFixture() {
         .fn()
         .mockResolvedValue({ id: 'account:alice', generation: 0, open: true })
     },
-    agentConnection: {
+    userAIAgent: {
       findMany: vi.fn().mockResolvedValue([]),
       create: vi.fn()
     }
@@ -231,7 +236,7 @@ describe('consent HTTP handler units', () => {
       policyVersion: 1,
       journeys: []
     })
-    expect(db.agentConnection.create).not.toHaveBeenCalled()
+    expect(db.userAIAgent.create).not.toHaveBeenCalled()
   })
 
   it.each(['view', 'edit'])(
@@ -290,12 +295,15 @@ describe('consent HTTP handler units', () => {
         decision: 'approve'
       })
       expect(approved.status).toBe(200)
-      expect(db.agentConnection.create).toHaveBeenCalledWith({
+      expect(db.userAIAgent.create).toHaveBeenCalledWith({
         data: expect.objectContaining({
           ...policy,
           mode,
           journeyIds: [],
-          grantId: 'new-dynamic-grant'
+          grantId: 'new-dynamic-grant',
+          profileId: 'profile-alice',
+          userId: 'alice',
+          firebaseCreatedAt: evidence.createdAt
         })
       })
       expect(eligibility).toHaveBeenCalledWith(
@@ -323,7 +331,7 @@ describe('consent HTTP handler units', () => {
       duration: 'week'
     })
     expect(response.status).toBe(400)
-    expect(db.agentConnection.create).not.toHaveBeenCalled()
+    expect(db.userAIAgent.create).not.toHaveBeenCalled()
   })
 
   it.each([
@@ -342,7 +350,7 @@ describe('consent HTTP handler units', () => {
       )
       expect(result.body).toEqual({ error: 'request_denied', recovery })
       expect(db.consentReview.upsert).not.toHaveBeenCalled()
-      expect(db.agentConnection.create).not.toHaveBeenCalled()
+      expect(db.userAIAgent.create).not.toHaveBeenCalled()
     }
   )
 

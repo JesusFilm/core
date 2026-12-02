@@ -51,7 +51,10 @@ function fixture(): LocalProfiles {
       AUTH_PERMISSION_USERS_SECRET: secret('users-permission'),
       AUTH_READ_MEDIA_SECRET: secret('media-read'),
       AUTH_PERMISSION_MEDIA_SECRET: secret('media-permission'),
-      PG_DATABASE_URL_AUTH: db('auth')
+      PG_DATABASE_URL_USERS_AUTH: db('users').replace(
+        'postgres:postgres@',
+        'authority:fixture@'
+      )
     },
     'api-mcp': {
       MCP_AUTH_MODE: 'granted-reads',
@@ -113,6 +116,32 @@ function fixture(): LocalProfiles {
 }
 
 describe('local media preflight', () => {
+  it('requires authority and profiles in the same Users logical database with separate credentials', () => {
+    const profiles = fixture()
+    expect(
+      validateLocalProfiles(profiles).filter(
+        (entry) => entry.state === 'failed'
+      )
+    ).toEqual([])
+    profiles['api-auth'].PG_DATABASE_URL_USERS_AUTH =
+      'postgresql://authority:fixture@127.0.0.1:5432/auth_issue_10795'
+    expect(validateLocalProfiles(profiles)).toContainEqual({
+      component: 'participants',
+      category: 'database-consistency',
+      state: 'failed'
+    })
+  })
+  it('rejects reuse of the ordinary profile credential for authorization', () => {
+    const profiles = fixture()
+    profiles['api-auth'].PG_DATABASE_URL_USERS_AUTH =
+      profiles['api-users'].PG_DATABASE_URL_USERS
+    expect(validateLocalProfiles(profiles)).toContainEqual({
+      component: 'participants',
+      category: 'database-consistency',
+      state: 'failed'
+    })
+  })
+
   it.each([
     'api-gateway',
     'api-journeys',
