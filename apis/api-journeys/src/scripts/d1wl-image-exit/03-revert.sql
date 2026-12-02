@@ -60,7 +60,7 @@ CREATE TEMP TABLE d1wl_before (
 
 SELECT count(*) AS csv_rows,
        coalesce(count(*) > 0
-                AND bool_and(old_src LIKE 'https://d1wl257kev7hsz.cloudfront.net/%')
+                AND bool_and(lower(old_src) LIKE 'https://d1wl257kev7hsz.cloudfront.net/%')
                 AND bool_and(new_src LIKE 'https://imagedelivery.net/%'), false) AS csv_ok
 FROM d1wl_before \gset
 \if :csv_ok

@@ -185,8 +185,13 @@ The UPDATE touches ~488 rows and takes well under a second. It sets
 ## 6. Verify
 
 ```bash
+cp dry-run-revalidate.csv dry-run-revalidate.pre-migration.csv
 psqlp -f "$SCRIPTS/01-dry-run.sql" | sed -n '/== Summary/,/== Journeys by status/p'
 ```
+
+The `cp` preserves the step 3 list before this re-run overwrites
+`dry-run-revalidate.csv` with an empty one (no `Block.src` still matches a
+d1wl key post-migration). Step 8 reads the saved copy.
 
 (`mapping.csv` must still be in the directory.) `blocks_to_rewrite` and
 `unmapped_blocks` must both be 0, and the residual scan shows only what you
@@ -226,15 +231,15 @@ What was checked in the code:
   equivalents) use ISR with `revalidate: 60`, so a stale page refreshes itself
   on the first request after 60 seconds. Doing nothing is acceptable.
 - **To refresh immediately** (optional), call the app's own endpoint for every
-  live journey. `dry-run-revalidate.csv` has `slug,hostname` rows (empty
-  hostname = `/home/<slug>`, otherwise that team custom domain; custom-domain
-  rows for a journey the domain does not route simply return an error you can
-  ignore):
+  live journey. `dry-run-revalidate.pre-migration.csv` (saved in step 6) has
+  `slug,hostname` rows (empty hostname = `/home/<slug>`, otherwise that team
+  custom domain; custom-domain rows for a journey the domain does not route
+  simply return an error you can ignore):
 
   ```bash
   JOURNEYS_URL="$(doppler secrets get JOURNEYS_URL --project api-journeys --config prd --plain)"
   TOKEN="$(doppler secrets get JOURNEYS_REVALIDATE_ACCESS_TOKEN --project api-journeys --config prd --plain)"
-  tail -n +2 dry-run-revalidate.csv | while IFS=, read -r slug hostname; do
+  tail -n +2 dry-run-revalidate.pre-migration.csv | while IFS=, read -r slug hostname; do
     args=(--data-urlencode "accessToken=$TOKEN" --data-urlencode "slug=$slug")
     [ -n "$hostname" ] && args+=(--data-urlencode "hostname=$hostname")
     code=$(curl -s -o /dev/null -w '%{http_code}' -G "$JOURNEYS_URL/api/revalidate" "${args[@]}")
