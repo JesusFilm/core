@@ -79,6 +79,7 @@ describe('blockDelete', () => {
 
     const tx = createTransactionMock({
       block: {
+        findUnique: vi.fn().mockResolvedValue(block),
         update: vi
           .fn()
           .mockResolvedValueOnce({

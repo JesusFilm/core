@@ -53,7 +53,17 @@ builder.mutationField('blockDelete', (t) =>
           await saveAdminContent(
             tx,
             { journeyId: block.journeyId, entity: 'block', id },
-            async () => await removeBlockAndChildren(block, tx)
+            async () => {
+              const currentBlock = await tx.block.findUnique({
+                where: { id, deletedAt: null }
+              })
+              if (currentBlock == null || currentBlock.deletedAt != null) {
+                throw new GraphQLError('block not found', {
+                  extensions: { code: 'NOT_FOUND' }
+                })
+              }
+              return await removeBlockAndChildren(currentBlock, tx)
+            }
           )
       )
       await recalculateJourneyCustomizable(block.journeyId)

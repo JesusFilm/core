@@ -35,6 +35,10 @@ describe('ordinary save routing', () => {
     prismaMock.journey.findUnique.mockResolvedValue(journey as never)
   })
 
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
   const textDocument = parse(`mutation {
     typographyBlockUpdate(id: "text", input: { content: "after" }) {
       ... on TypographyBlock { content }
@@ -121,6 +125,73 @@ describe('ordinary save routing', () => {
     })
     expect(prismaMock.$transaction).not.toHaveBeenCalled()
     expect(prismaMock.$executeRaw).not.toHaveBeenCalled()
+  })
+
+  it('counts only the live deletion when two requests authorize before either transaction', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-12-02T00:00:00Z'))
+    let storedBlock = {
+      ...block,
+      parentBlockId: null,
+      parentOrder: 0,
+      deletedAt: null as Date | null
+    }
+    prismaMock.block.findFirst.mockResolvedValue({ ...storedBlock } as never)
+    const tx = mockDeep<PrismaClient>()
+    tx.block.findUnique.mockImplementation(
+      () => Promise.resolve({ ...storedBlock }) as never
+    )
+    tx.block.findMany.mockImplementation(
+      () =>
+        Promise.resolve(
+          storedBlock.deletedAt == null ? [{ ...storedBlock }] : []
+        ) as never
+    )
+    tx.block.update.mockImplementation(() => {
+      storedBlock = { ...storedBlock, deletedAt: new Date() }
+      return Promise.resolve({ ...storedBlock }) as never
+    })
+    tx.journey.update.mockImplementation(() => {
+      vi.advanceTimersByTime(1000)
+      return Promise.resolve(journey) as never
+    })
+
+    let releaseTransactions: () => void = vi.fn()
+    const bothAuthorized = new Promise<void>((resolve) => {
+      releaseTransactions = resolve
+    })
+    let transactionCount = 0
+    let previousTransaction: Promise<unknown> = Promise.resolve()
+    prismaMock.$transaction.mockImplementation(async (callback) => {
+      transactionCount += 1
+      if (transactionCount === 2) releaseTransactions()
+      const result = previousTransaction.then(async () => {
+        await bothAuthorized
+        return await callback(tx)
+      })
+      previousTransaction = result.catch(() => undefined)
+      return await result
+    })
+
+    const document = parse('mutation { blockDelete(id: "text") { id } }')
+    const results = await Promise.all([
+      client('journeys-admin')({ document }),
+      client('automated-caller')({ document })
+    ])
+
+    expect(prismaMock.block.findFirst).toHaveBeenCalledTimes(2)
+    expect(tx.$executeRaw).toHaveBeenCalledTimes(1)
+    expect(tx.$executeRaw.mock.calls[0].slice(1)).toEqual(['owner', 1n, 0n])
+    expect(tx.block.update).toHaveBeenCalledTimes(1)
+    expect(tx.journey.update).toHaveBeenCalledTimes(1)
+    expect(storedBlock.deletedAt).toEqual(new Date('2026-12-02T00:00:00Z'))
+    expect(results[0]).toEqual({ data: { blockDelete: [] } })
+    expect(results[1]).toMatchObject({
+      errors: [
+        { message: 'block not found', extensions: { code: 'NOT_FOUND' } }
+      ]
+    })
+    expect(prismaMock.block.update).not.toHaveBeenCalled()
   })
 
   it('keeps recursive duplication reads and writes inside the resolver transaction', async () => {

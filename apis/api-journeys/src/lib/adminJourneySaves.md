@@ -49,6 +49,11 @@ foundation's `countJourneySave` on the same transaction. Journey capture selects
 content fields explicitly, so unrelated management changes cannot qualify it.
 No new journey-wide lock or session source is installed.
 
+Block deletion rechecks the current block after acquiring that row lock. An
+overlapping request that already deleted the block makes the later request fail
+with `NOT_FOUND` before it can rewrite the deletion timestamp, reorder siblings
+or add another save. Deletion uses the current row's parent and order fields.
+
 Direct action, theme and chat writes now include capture in an interactive
 transaction. Duplication previously escaped its outer transaction through global
 Prisma calls; passing that transaction through makes the existing intended batch
