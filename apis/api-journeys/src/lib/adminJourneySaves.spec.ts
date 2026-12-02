@@ -117,6 +117,66 @@ describe('ordinary Admin save capture', () => {
     }
   )
 
+  it.each([
+    ['direct', 'destination', 'same', 'same', ['direct', 'destination']],
+    ['direct', 'destination', 'before', 'after', ['direct', 'destination']],
+    ['direct', 'direct', 'before', 'after', ['direct']],
+    ['direct', 'direct', 'same', 'same', []],
+    [null, 'direct', null, 'new', ['direct']],
+    ['direct', null, 'old', null, ['direct']]
+  ])(
+    'captures chat owners %s to %s with link %s to %s',
+    async (beforeOwner, afterOwner, beforeLink, afterLink, expectedOwners) => {
+      const tx = mockDeep<PrismaClient>()
+      tx.chatButton.findUnique
+        .mockResolvedValueOnce(
+          beforeOwner == null
+            ? null
+            : ({ journeyId: beforeOwner, link: beforeLink } as never)
+        )
+        .mockResolvedValueOnce(
+          afterOwner == null
+            ? null
+            : ({ journeyId: afterOwner, link: afterLink } as never)
+        )
+      const write = vi.fn().mockResolvedValue('saved')
+
+      await expect(
+        saveAdminContent(tx, { entity: 'chatButton', id: 'chat' }, write)
+      ).resolves.toBe('saved')
+
+      expect(tx.$executeRaw.mock.calls.map((call) => call.slice(1))).toEqual(
+        expectedOwners.map((journeyId) => [journeyId, 1n, 0n])
+      )
+      for (const captureOrder of tx.$executeRaw.mock.invocationCallOrder) {
+        expect(captureOrder).toBeGreaterThan(write.mock.invocationCallOrder[0])
+      }
+    }
+  )
+
+  it('preserves the explicit action owner when its destination changes', async () => {
+    const tx = mockDeep<PrismaClient>()
+    tx.action.findUnique
+      .mockResolvedValueOnce({
+        journeyId: 'old-destination',
+        url: 'before'
+      } as never)
+      .mockResolvedValueOnce({
+        journeyId: 'new-destination',
+        url: 'after'
+      } as never)
+
+    await saveAdminContent(
+      tx,
+      { journeyId: 'direct', entity: 'action', id: 'button' },
+      async () => undefined
+    )
+
+    expect(tx.$executeRaw.mock.calls.map((call) => call.slice(1))).toEqual([
+      ['direct', 1n, 0n]
+    ])
+  })
+
   it('does not capture a failed write or inherit attribution on a later transaction', async () => {
     const tx = mockDeep<PrismaClient>()
     tx.block.findUnique.mockResolvedValue({

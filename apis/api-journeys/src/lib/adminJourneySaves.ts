@@ -125,15 +125,24 @@ export async function saveAdminContent<T>(
     contentValue(after, owner.entity)
   )
   if (!contentChanged) return result
-  const direct = (after ?? before) as { journeyId?: string } | null
-  const journeyId = owner.journeyId ?? direct?.journeyId
-  if (journeyId == null)
+  const directOwners =
+    owner.entity === 'chatButton' ? [before, after] : [after ?? before]
+  const journeyIds = new Set(
+    owner.journeyId != null
+      ? [owner.journeyId]
+      : directOwners
+          .map((row) => (row as { journeyId?: string } | null)?.journeyId)
+          .filter((journeyId): journeyId is string => journeyId != null)
+  )
+  if (journeyIds.size === 0)
     throw new Error('Admin content save has no owning journey')
-  await countJourneySave(tx, {
-    journeyId,
-    source: 'admin',
-    contentChanged
-  })
+  for (const journeyId of journeyIds) {
+    await countJourneySave(tx, {
+      journeyId,
+      source: 'admin',
+      contentChanged
+    })
+  }
   return result
 }
 
