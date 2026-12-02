@@ -2,6 +2,8 @@ import { GraphQLError } from 'graphql'
 
 import { Prisma, VideoLabel, prisma } from '@core/prisma/media/client'
 
+import { canHavePlaceholderVariant } from '../../../videoVariant/canHavePlaceholderVariant'
+
 // Mirrors the child-label choices in videos-admin VideoCreateForm. Parent
 // labels not listed here (shortFilm, trailer, ...) leave children unrestricted.
 const ALLOWED_CHILD_LABELS: Partial<Record<VideoLabel, readonly VideoLabel[]>> =
@@ -11,8 +13,6 @@ const ALLOWED_CHILD_LABELS: Partial<Record<VideoLabel, readonly VideoLabel[]>> =
     series: ['episode', 'trailer', 'behindTheScenes'],
     episode: ['segment', 'trailer', 'behindTheScenes']
   }
-
-const CONTAINER_LABELS: readonly VideoLabel[] = ['collection', 'series']
 
 // A variant a viewer can actually stream. Neither the empty English variant
 // the create form adds to series and collections (no hls, dash or mux) nor the
@@ -88,7 +88,7 @@ export async function assertVariantWriteAllowedForContainer({
     select: { label: true, childIds: true }
   })
   if (video == null) return
-  if (!CONTAINER_LABELS.includes(video.label) || video.childIds.length > 0)
+  if (!canHavePlaceholderVariant(video.label) || video.childIds.length > 0)
     return
 
   throw invalidLabelError(
@@ -135,7 +135,7 @@ export async function assertVideoUpdateLabelsValid({
   const nextChildIds = childIds?.next ?? current.childIds
 
   if (
-    CONTAINER_LABELS.includes(nextLabel) &&
+    canHavePlaceholderVariant(nextLabel) &&
     nextChildIds.length === 0 &&
     current.variants.length > 0
   ) {
