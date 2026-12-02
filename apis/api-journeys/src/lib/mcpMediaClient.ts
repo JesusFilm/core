@@ -220,6 +220,17 @@ export async function resolveEditMedia(
             video(row)
         }
   }
+  if (
+    request.tool === 'journey_edit' &&
+    !hasMediaCommands(request) &&
+    sources.size === 0
+  )
+    return {
+      sources: new Map(),
+      website: journey.website,
+      languageId: journey.languageId,
+      websiteMode: false
+    }
   const response = z
     .object({
       sources: z.record(z.string(), z.union([readyImage, readyVideo])),

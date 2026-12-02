@@ -72,7 +72,9 @@ import {
   historyEntries,
   planHistory
 } from './mcpHistory'
-import { validateMediaPlan } from './mcpMedia'
+import { hasMediaCommands, resolveEditMedia } from './mcpMediaClient'
+import type { MediaProjection } from './mcpMedia'
+import { classifyMediaPlan, validateMediaPlan } from './mcpMedia'
 import {
   dispatchPublicRevalidations,
   publicDeliveryKind,
@@ -119,30 +121,6 @@ function editError(error: unknown): string {
     if (result.success) return result.data.code
   }
   return safeReadError(error)
-}
-
-async function assertNonMediaStructure(
-  tx: Prisma.TransactionClient,
-  plan: StructurePlan
-): Promise<void> {
-  if (
-    ['logoImageBlockId', 'primaryImageBlockId'].some((field) =>
-      Object.prototype.hasOwnProperty.call(plan.journeyPatch, field)
-    )
-  )
-    throw new Error('ACCESS_DENIED_OR_NOT_FOUND')
-  for (const write of plan.blockWrites) {
-    const typename =
-      write.create?.typename ??
-      (await tx.block.findUnique({ where: { id: write.id } }))?.typename
-    if (
-      typeof typename === 'string' &&
-      ['ImageBlock', 'VideoBlock', 'VideoTriggerBlock'].includes(typename) &&
-      (write.create ||
-        Object.keys(write.patch).some((field) => field !== 'parentOrder'))
-    )
-      throw new Error('ACCESS_DENIED_OR_NOT_FOUND')
-  }
 }
 
 /** Execution/recovery lock order: execution, namespace, journey, owned blocks.
@@ -239,7 +217,7 @@ export function createJourneyEditHandler(
           executorId: body.stage === 'read' ? executorId : claims.executorId,
           stage: body.stage,
           resources: [{ journeyId: resource.id, teamId: resource.teamId }],
-          media: false,
+          media: Boolean(config.media),
           outputHash: body.stage === 'output' ? body.outputHash : undefined
         })
       )
@@ -326,7 +304,50 @@ export function createJourneyEditHandler(
           throw new Error('ACCESS_DENIED_OR_NOT_FOUND')
         return journey
       }
-      await authorizedJourney(db)
+      const initialJourney = await authorizedJourney(db)
+      let mediaProjection: MediaProjection | undefined
+      const structuralHistory =
+        operation.tool === 'journey_undo' || operation.tool === 'journey_redo'
+          ? await db.mcpEditHistory.findFirst({
+              where: {
+                id: operation.input.entryId,
+                namespaceId: claims.connectionId,
+                journeyId: resource.id,
+                historyGeneration: claims.consentHistoryGeneration
+              }
+            })
+          : undefined
+      const needsMedia =
+        hasMediaCommands(operation) ||
+        (config.media &&
+          operation.tool === 'journey_edit' &&
+          operation.input.commands.some(
+            (command) =>
+              command.type === 'step_duplicate' ||
+              command.type === 'block_duplicate'
+          )) ||
+        (config.media &&
+          Array.isArray(structuralHistory?.changes) &&
+          structuralHistory.changes.some(
+            (change) =>
+              change &&
+              typeof change === 'object' &&
+              'media' in change &&
+              change.media === true
+          ))
+      if (needsMedia) {
+        if (!config.media) throw new Error('DEPENDENCY_UNAVAILABLE')
+        mediaProjection = await resolveEditMedia(
+          config.media,
+          credential,
+          permitId,
+          operation,
+          db,
+          claims.connectionId,
+          claims.consentHistoryGeneration,
+          initialJourney
+        )
+      }
       let needsChatGate = false
       let plannedAuthorization: AuthoringPlan | undefined
       const execute = (
@@ -470,7 +491,7 @@ export function createJourneyEditHandler(
                       },
                       check
                     )
-                    await assertNonMediaStructure(tx, plan)
+                    await classifyMediaPlan(tx, plan)
                     for (const feature of plannedAuthoringRequirements(plan))
                       requirements.add(feature)
                   } else {
@@ -668,7 +689,7 @@ export function createJourneyEditHandler(
                     tx,
                     journey,
                     commands,
-                    undefined,
+                    mediaProjection,
                     canEditChat,
                     { userId: claims.subject, routes: hooks.destinationRoutes },
                     { actorId: claims.subject, check: canUseFeature }
@@ -685,12 +706,10 @@ export function createJourneyEditHandler(
               }
             }
             if (structuralPlan) {
-              await assertNonMediaStructure(tx, structuralPlan)
-              // Media dispatch and restoration remain closed for dynamic edit authority.
               await validateMediaPlan(
                 tx,
                 structuralPlan,
-                undefined,
+                mediaProjection,
                 journey.website === true
               )
               // Make room for the fixed receipt envelope before accepting a

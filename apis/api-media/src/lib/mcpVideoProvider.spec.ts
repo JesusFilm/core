@@ -1,8 +1,13 @@
 import { createHmac, randomUUID } from 'node:crypto'
 
-import { imageHash } from './mcpImageInput'
-import { validateVideoInput } from './mcpVideoInput'
-import { muxCallbackJob } from './mcpVideoProvider'
+import { mockDeep } from 'vitest-mock-extended'
+import type { PrismaClient } from '@core/prisma/media/client'
+import { createVideoByDirectUpload } from '../schema/mux/video/service'
+import { muxCallbackJob, muxUploadProvider } from './mcpVideoProvider'
+
+vi.mock('../schema/mux/video/service', () => ({
+  createVideoByDirectUpload: vi.fn()
+}))
 
 describe('video provider authentication and input', () => {
   it('authenticates the exact callback bytes and tolerates signature rotation without trusting raw URLs', () => {
@@ -29,39 +34,95 @@ describe('video provider authentication and input', () => {
     ).toThrow()
   })
 
-  it.each([
-    ['video/mp4', 'isom'],
-    ['video/mp4', 'iso4'],
-    ['video/mp4', 'iso5'],
-    ['video/mp4', 'iso6'],
-    ['video/quicktime', 'qt  ']
-  ] as const)(
-    'validates immutable streamed %s %s input and rejects spoofed content, sizes and hashes',
-    async (mime, brand) => {
-      const bytes = Buffer.alloc(128)
-      bytes.writeUInt32BE(24)
-      bytes.write('ftyp' + brand, 4)
-      const file = {
-        name: mime === 'video/mp4' ? 'one.mp4' : 'one.mov',
-        mime,
-        size: bytes.length,
-        sha256: imageHash(bytes)
-      }
-      async function* input() {
-        yield bytes.subarray(0, 7)
-        yield bytes.subarray(7)
-      }
-      await expect(validateVideoInput(input(), file)).resolves.toBeUndefined()
-      await expect(
-        validateVideoInput(input(), { ...file, size: 127 })
-      ).rejects.toThrow()
-      await expect(
-        validateVideoInput(input(), { ...file, sha256: 'a'.repeat(64) })
-      ).rejects.toThrow()
-      bytes.write('xxxx', 4)
-      await expect(
-        validateVideoInput(input(), { ...file, sha256: imageHash(bytes) })
-      ).rejects.toThrow()
-    }
-  )
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('reuses Admin Mux options and records one direct upload without forwarding bytes', async () => {
+    const db = mockDeep<PrismaClient>()
+    vi.mocked(createVideoByDirectUpload).mockResolvedValue({
+      id: 'provider-upload',
+      uploadUrl: 'https://storage.googleapis.com/capability'
+    })
+    const provider = muxUploadProvider(
+      {
+        MUX_UGC_ACCESS_TOKEN_ID: 'server-token',
+        MUX_UGC_SECRET_KEY: 'server-secret'
+      },
+      db
+    )
+    const result = await provider.allocate('stable-media-id')
+    expect(createVideoByDirectUpload).toHaveBeenCalledWith(
+      true,
+      undefined,
+      false,
+      undefined,
+      'stable-media-id'
+    )
+    expect(db.muxVideo.update).toHaveBeenCalledWith({
+      where: { id: 'stable-media-id' },
+      data: { uploadId: 'provider-upload' }
+    })
+    expect(result).toMatchObject({
+      provider: 'mux',
+      method: 'PUT',
+      encoding: 'application/octet-stream'
+    })
+    expect(JSON.stringify(result)).not.toContain('server-secret')
+  })
+
+  it('distinguishes provider allocation, processing and ready and does not claim client cancellation revokes Mux', async () => {
+    const db = mockDeep<PrismaClient>()
+    db.muxVideo.findUniqueOrThrow.mockResolvedValue({
+      uploadId: 'provider-upload'
+    } as never)
+    const provider = muxUploadProvider(
+      {
+        MUX_UGC_ACCESS_TOKEN_ID: 'server-token',
+        MUX_UGC_SECRET_KEY: 'server-secret'
+      },
+      db
+    )
+    let status = 'waiting'
+    let assetStatus = 'preparing'
+    const fetch = vi.fn(async (url: string, init?: RequestInit) => {
+      expect(init?.method).toBe('GET')
+      return url.includes('/uploads/')
+        ? Response.json({
+            data: {
+              id: 'provider-upload',
+              status,
+              asset_id: status === 'asset_created' ? 'asset' : undefined,
+              new_asset_settings: { passthrough: 'stable' }
+            }
+          })
+        : Response.json({
+            data: {
+              id: 'asset',
+              passthrough: 'stable',
+              status: assetStatus,
+              duration: 10.9,
+              playback_ids: [{ id: 'playback', policy: 'public' }],
+              tracks: [{ type: 'video' }]
+            }
+          })
+    })
+    vi.stubGlobal('fetch', fetch)
+    expect(await provider.status('stable', true)).toEqual({
+      state: 'allocated'
+    })
+    status = 'asset_created'
+    expect(await provider.status('stable', false)).toEqual({
+      state: 'processing'
+    })
+    assetStatus = 'ready'
+    expect(await provider.status('stable', false)).toEqual({
+      state: 'ready',
+      assetId: 'asset',
+      playbackId: 'playback',
+      duration: 10
+    })
+    status = 'timed_out'
+    expect(await provider.status('stable', false)).toEqual({
+      state: 'cancelled'
+    })
+  })
 })

@@ -149,6 +149,9 @@ export function createReadAuthority(
           permit.requestId !== claims.requestId ||
           permit.grantVersion !== claims.grantVersion ||
           current.version !== claims.grantVersion ||
+          !isDynamicPolicy(current) ||
+          current.mode !== 'edit' ||
+          claims.mode !== 'edit' ||
           current.revokedAt ||
           current.expiresAt <= now ||
           claims.expiresAt <= now.getTime()

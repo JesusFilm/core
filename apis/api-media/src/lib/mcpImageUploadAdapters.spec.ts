@@ -2,6 +2,11 @@ import sharp from 'sharp'
 
 import { imageHash, validateImageInput } from './mcpImageInput'
 import { cloudflareUploadProvider } from './mcpImageProvider'
+import { createImageByDirectUpload } from '../schema/cloudflare/image/service'
+
+vi.mock('../schema/cloudflare/image/service', () => ({
+  createImageByDirectUpload: vi.fn()
+}))
 
 const file = (bytes: Buffer, mime = 'image/png', name = 'fixture.png') => ({
   name,
@@ -70,6 +75,32 @@ describe('credential-owning Cloudflare upload adapter', () => {
       CLOUDFLARE_ACCOUNT_ID: 'controlled-account',
       CLOUDFLARE_IMAGES_TOKEN: 'credential-sentinel'
     })
+
+  it('allocates through the ordinary Admin helper with a stable identity and returns only bounded upload instructions', async () => {
+    vi.mocked(createImageByDirectUpload).mockResolvedValue({
+      id: 'stable-id',
+      uploadURL: 'https://upload.imagedelivery.net/capability'
+    })
+    const result = await provider().allocate('stable-id')
+    expect(createImageByDirectUpload).toHaveBeenCalledWith('stable-id')
+    expect(result).toEqual({
+      provider: 'cloudflare-images',
+      url: 'https://upload.imagedelivery.net/capability',
+      method: 'POST',
+      encoding: 'multipart/form-data'
+    })
+    expect(JSON.stringify(result)).not.toContain('credential-sentinel')
+    vi.mocked(createImageByDirectUpload).mockResolvedValue({
+      id: 'foreign',
+      uploadURL: 'https://upload.imagedelivery.net/capability'
+    })
+    await expect(provider().allocate('stable-id')).rejects.toThrow()
+    vi.mocked(createImageByDirectUpload).mockResolvedValue({
+      id: 'stable-id',
+      uploadURL: 'http://169.254.169.254/private'
+    })
+    await expect(provider().allocate('stable-id')).rejects.toThrow()
+  })
 
   it('uses one persisted custom identity and authenticated status, without exposing credentials or allocation as readiness', async () => {
     const calls: Array<{ url: string; init?: RequestInit }> = []

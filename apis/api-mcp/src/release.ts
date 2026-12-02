@@ -78,16 +78,7 @@ const release = z
         stopSeconds: z.number().int().min(1).max(120)
       })
       .strict(),
-    storage: z
-      .object({
-        bucket: z.string().regex(/^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/),
-        prefix: z.string().regex(/^stage\/[a-z0-9/-]+\/$/),
-        blockPublicAccess: z.literal(true),
-        encryption: z.literal('aws:kms'),
-        cleanupOwner: z.literal('api-media'),
-        automaticObjectExpiry: z.literal(false)
-      })
-      .strict(),
+    uploadTransport: z.literal('direct-provider'),
     retention: z
       .object({
         securityAuditDays: z.literal(90),
@@ -179,11 +170,13 @@ export function validateRelease(value: unknown): Release {
       !secretPattern.test(secret.parameterArn) ||
       parameterArns.has(secret.parameterArn) ||
       variables.has(variable) ||
-      /MIGRATION|AWS_ACCESS_KEY|AWS_SECRET|INTEROP/.test(secret.variable) ||
+      /MIGRATION|AWS_ACCESS_KEY|AWS_SECRET|INTEROP|MCP_MEDIA_STAGING_BUCKET|MCP_MEDIA_UPLOAD_TICKET_SECRET/.test(
+        secret.variable
+      ) ||
       (secret.participant === 'mcp' &&
         secret.variable !== 'MCP_EXCHANGE_CLIENT_SECRET') ||
       (secret.participant !== 'media' &&
-        /CLOUDFLARE|MUX|STAGING_BUCKET/.test(secret.variable)) ||
+        /CLOUDFLARE|MUX/.test(secret.variable)) ||
       (secret.participant !== 'auth' &&
         /OPERATIONS|JWKS|COOKIE|PG_DATABASE_URL_AUTH/.test(secret.variable))
     )
@@ -220,8 +213,6 @@ export function rollbackPlan(currentValue: unknown, previousValue: unknown) {
   ] as const)
     if (current[key] !== previous[key])
       throw new Error('Rollback environment mismatch')
-  if (JSON.stringify(current.storage) !== JSON.stringify(previous.storage))
-    throw new Error('Rollback storage mismatch')
   for (const domain of databases)
     if (
       !previous.readableDatabaseRevisions[domain].includes(

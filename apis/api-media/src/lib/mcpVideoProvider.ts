@@ -1,15 +1,13 @@
 import { createHmac } from 'node:crypto'
-import { Readable } from 'node:stream'
 
 import { z } from 'zod'
 
 import type { PrismaClient } from '@core/prisma/media/client'
 import { boundedJson, sameSecret } from '@core/yoga/mcp/readContract'
 
-class MuxCreationRejected extends Error {}
+import { createVideoByDirectUpload } from '../schema/mux/video/service'
 
-// The direct upload gets its own hour after staging completes.
-const muxUploadLifetimeSeconds = 3600
+import type { ProviderUpload } from './mcpImageProvider'
 
 const providerId = z.string().regex(/^[a-zA-Z0-9_-]{1,200}$/)
 const upload = z.object({
@@ -29,17 +27,13 @@ export type VideoUploadStatus =
   | { state: 'unknown' | 'allocated' | 'processing' | 'failed' | 'cancelled' }
   | { state: 'ready'; assetId: string; playbackId: string; duration: number }
 export interface VideoUploadProvider {
-  dispatch(
-    id: string,
-    input: AsyncIterable<Buffer>,
-    size: number
-  ): Promise<void | 'rejected'>
+  allocate(id: string): Promise<ProviderUpload>
   status(id: string, cancel: boolean): Promise<VideoUploadStatus>
 }
 
 /** The UUID passthrough binds a single creation attempt to its durable job.
  * A lost creation response is reconciled by authenticated upload listing, never
- * another POST. Signed upload URLs remain inside this server-side adapter.
+ * another POST. Only fresh authorized output may disclose an upload URL.
  */
 export function muxUploadProvider(
   env: NodeJS.ProcessEnv,
@@ -59,17 +53,6 @@ export function muxUploadProvider(
       redirect: 'error',
       signal: AbortSignal.timeout(10000)
     })
-    if (path === 'uploads' && method === 'POST' && response.status === 429) {
-      const refusal = z
-        .object({ errors: z.array(z.string()).min(1) })
-        .strict()
-        .safeParse(
-          await boundedJson(new Response(response.body)).catch(() => undefined)
-        )
-      // Mux documents that an empty rate-limit bucket does not process work.
-      // Redirects/retries are disabled, so no earlier send is hidden here.
-      if (refusal.success) throw new MuxCreationRejected()
-    }
     if (!response.ok) throw new Error('DEPENDENCY_UNAVAILABLE')
     return boundedJson(response)
   }
@@ -108,30 +91,20 @@ export function muxUploadProvider(
     }
   }
   return {
-    async dispatch(id, input, size) {
-      let value: z.infer<typeof upload>
-      try {
-        value = await recordUpload(
-          id,
-          z.object({ data: upload }).parse(
-            await request('uploads', 'POST', {
-              timeout: muxUploadLifetimeSeconds,
-              new_asset_settings: {
-                passthrough: id,
-                playback_policies: ['public'],
-                video_quality: 'basic',
-                max_resolution_tier: '1080p'
-              }
-            })
-          ).data
-        )
-      } catch (error) {
-        if (error instanceof MuxCreationRejected) return 'rejected'
-        throw error
-      }
-      const url = new URL(value.url ?? '')
+    async allocate(id) {
+      const value = await createVideoByDirectUpload(
+        true,
+        undefined,
+        false,
+        undefined,
+        id
+      )
+      await media.muxVideo.update({
+        where: { id },
+        data: { uploadId: value.id }
+      })
+      const url = new URL(value.uploadUrl)
       if (
-        value.status !== 'waiting' ||
         url.protocol !== 'https:' ||
         url.hostname !== 'storage.googleapis.com' ||
         url.username ||
@@ -139,41 +112,17 @@ export function muxUploadProvider(
         url.port ||
         url.hash
       )
-        throw new Error('VALIDATION_FAILED')
-      const stream = Readable.from(input)
-      try {
-        const response = await fetch(url, {
-          method: 'PUT',
-          body: stream as unknown as BodyInit,
-          headers: {
-            'Content-Length': String(size),
-            'Content-Type': 'application/octet-stream'
-          },
-          redirect: 'error',
-          signal: AbortSignal.timeout(muxUploadLifetimeSeconds * 1000),
-          ...{ duplex: 'half' }
-        })
-        await response.body?.cancel()
-        if (!response.ok) throw new Error('DEPENDENCY_UNAVAILABLE')
-      } finally {
-        stream.destroy()
+        throw new Error('DEPENDENCY_UNAVAILABLE')
+      return {
+        provider: 'mux',
+        url: value.uploadUrl,
+        method: 'PUT',
+        encoding: 'application/octet-stream'
       }
     },
-    async status(id, cancel) {
-      let value = await findUpload(id)
+    async status(id, _cancel) {
+      const value = await findUpload(id)
       if (!value) return { state: 'unknown' }
-      if (cancel && value.status === 'waiting') {
-        value = z
-          .object({ data: upload })
-          .parse(
-            await request(
-              `uploads/${encodeURIComponent(value.id)}/cancel`,
-              'PUT'
-            )
-          ).data
-        if (value.new_asset_settings.passthrough !== id)
-          throw new Error('VALIDATION_FAILED')
-      }
       if (value.status === 'waiting') return { state: 'allocated' }
       if (value.status === 'cancelled' || value.status === 'timed_out')
         return { state: 'cancelled' }

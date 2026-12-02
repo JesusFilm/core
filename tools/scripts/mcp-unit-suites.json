@@ -10,7 +10,8 @@
       "apis/api-auth/src/withdrawal.spec.ts",
       "apis/api-auth/src/reads.spec.ts",
       "apis/api-auth/src/runtime.spec.ts",
-      "apis/api-auth/src/permissionSettlement.spec.ts"
+      "apis/api-auth/src/permissionSettlement.spec.ts",
+      "apis/api-auth/src/mediaJobs.spec.ts"
     ]
   },
   "api-mcp": {
@@ -69,9 +70,13 @@
       "apis/api-media/src/lib/mcpImageUploadAdapters.spec.ts",
       "apis/api-media/src/lib/mcpMediaExecutor.spec.ts",
       "apis/api-media/src/lib/mcpMediaProviders.spec.ts",
-      "apis/api-media/src/lib/mcpUploadStorage.spec.ts",
       "apis/api-media/src/lib/mcpVideoProvider.spec.ts",
-      "apis/api-media/src/lib/mcpMediaAvailability.spec.ts"
+      "apis/api-media/src/lib/mcpMediaAvailability.spec.ts",
+      "apis/api-media/src/lib/mcpMediaJobs.spec.ts",
+      "apis/api-media/src/lib/mcpMediaSources.spec.ts",
+      "apis/api-media/src/lib/mcpMediaJobHttp.spec.ts",
+      "apis/api-media/src/schema/cloudflare/image/service.spec.ts",
+      "apis/api-media/src/schema/mux/video/service.spec.ts"
     ]
   },
   "journeys-admin": {

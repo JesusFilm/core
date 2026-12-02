@@ -22,6 +22,14 @@ import {
 } from '@core/yoga/mcp/readContract'
 
 import { type JourneyEditHooks, createJourneyEditHandler } from './mcpEdits'
+import { mediaSourceKey } from '@core/yoga/mcp/mediaContract'
+import { resolveEditMedia } from './mcpMediaClient'
+
+vi.mock('./mcpMediaClient', async (original) => ({
+  ...(await original<typeof import('./mcpMediaClient')>()),
+  resolveEditMedia: vi.fn()
+}))
+
 import { emptyBlock } from './mcpStructureState'
 
 vi.mock('@core/yoga/mcp/readContract', async (original) => ({
@@ -99,13 +107,14 @@ function gatedCommand(
       }
 }
 
-function fixture(hooks: JourneyEditHooks = {}) {
+function fixture(hooks: JourneyEditHooks = {}, media = false) {
   const db = mockDeep<PrismaClient>()
   const journey = {
     id: 'journey',
     slug: 'saved-journey',
     publishedAt: new Date('2026-11-01T00:00:00Z'),
     menuStepBlockId: null,
+    logoImageBlockId: null as string | null,
     teamId: 'team',
     status: 'draft',
     website: false,
@@ -143,6 +152,7 @@ function fixture(hooks: JourneyEditHooks = {}) {
   let history: History[] = []
   let revision = 1n
   db.journey.findUnique.mockImplementation(() => resolved(journey))
+  db.journey.findMany.mockResolvedValue([])
   db.journey.findFirst.mockResolvedValue(null)
   db.journey.findUniqueOrThrow.mockImplementation(() => resolved(journey))
   db.journeyProfile.findUnique.mockResolvedValue({
@@ -278,7 +288,24 @@ function fixture(hooks: JourneyEditHooks = {}) {
   vi.mocked(postJson).mockImplementation(async (url) =>
     url.endsWith('/prepare') ? { permitId: randomUUID() } : {}
   )
-  const handler = createJourneyEditHandler(config, db, hooks)
+  db.mcpEditHistory.findFirst.mockImplementation((args) =>
+    resolved(history.find((entry) => entry.id === args?.where?.id))
+  )
+  const handler = createJourneyEditHandler(
+    {
+      ...config,
+      ...(media
+        ? {
+            media: {
+              url: 'https://media.example/mcp/media-sources',
+              internalSecret: config.internalSecret
+            }
+          }
+        : {})
+    },
+    db,
+    hooks
+  )
   const invoke = async (
     request: ReadRequest,
     overrides: Record<string, unknown> = {},
@@ -743,7 +770,7 @@ describe('dynamic draft and published edit owner', () => {
     )
   })
 
-  it.each(['media', 'placeholder', 'incompatible'])(
+  it.each(['media', 'incompatible'])(
     'denies %s before content effects',
     async (kind) => {
       const { invoke, edit, state } = fixture()
@@ -775,6 +802,147 @@ describe('dynamic draft and published edit owner', () => {
       expect(state().revision).toBe(1n)
     }
   )
+
+  it.each(['draft', 'published'])(
+    'attaches a ready image and background under dynamic %s authority and saves exact undo/redo with public delivery',
+    async (status) => {
+      const { invoke, edit, state, journey } = fixture({}, true)
+      journey.status = status
+      const source = { source: 'library' as const, id: 'ready-image' }
+      vi.mocked(resolveEditMedia).mockResolvedValue({
+        website: false,
+        websiteMode: false,
+        sources: new Map([
+          [
+            mediaSourceKey(source),
+            {
+              kind: 'image',
+              src: 'https://imagedelivery.net/account/ready/public',
+              width: 800,
+              height: 600,
+              blurhash: 'trusted'
+            }
+          ]
+        ])
+      })
+      const response = await invoke(
+        edit([
+          {
+            type: 'block_add',
+            card: { id: 'card' },
+            key: 'image',
+            content: { kind: 'image' },
+            placement: { position: 'end' }
+          },
+          {
+            type: 'image_set',
+            block: { local: 'image' },
+            source,
+            alt: 'Human alt',
+            focalLeft: 25
+          },
+          {
+            type: 'media_slot_set',
+            target: { owner: { id: 'card' }, slot: 'cover' },
+            media: { kind: 'image', source }
+          }
+        ])
+      )
+      expect(response.status).toBe(200)
+      const entryId = state().history[0].id
+      const image = state().blocks.find((block) => block.alt === 'Human alt')!
+      expect(image).toMatchObject({
+        src: 'https://imagedelivery.net/account/ready/public',
+        focalLeft: 25,
+        width: 800
+      })
+      expect(state().history).toHaveLength(1)
+      for (const tool of ['journey_undo', 'journey_redo'] as const) {
+        const result = await invoke({
+          tool,
+          input: {
+            journeyId: 'journey',
+            expectedRevision: state().revision.toString(),
+            idempotencyKey: randomUUID(),
+            entryId
+          }
+        })
+        expect(result.status).toBe(200)
+      }
+      expect(state().history).toHaveLength(1)
+      expect(
+        state().effects.filter(
+          (effect) => effect.kind === 'public_revalidation'
+        )
+      ).toHaveLength(status === 'published' ? 3 : 0)
+      expect(journey.status).toBe(status)
+      expect(
+        vi
+          .mocked(postJson)
+          .mock.calls.filter(([url]) => url.endsWith('/prepare'))
+          .every(([, body]) => (body as { media: boolean }).media)
+      ).toBe(true)
+    }
+  )
+
+  it('requires the current website rollout for media changes to an existing logo and its undo', async () => {
+    const { db, invoke, edit, state, journey } = fixture({}, true)
+    journey.website = true
+    journey.logoImageBlockId = 'logo'
+    state().blocks.push({
+      ...emptyBlock('journey', 'ImageBlock', 'logo'),
+      parentOrder: null,
+      src: 'https://imagedelivery.net/account/old/public',
+      action: null
+    } as unknown as Block)
+    db.journey.findFirst.mockResolvedValue(journey as never)
+    const source = { source: 'library' as const, id: 'ready-image' }
+    const ready = {
+      kind: 'image' as const,
+      src: 'https://imagedelivery.net/account/ready/public',
+      width: 800,
+      height: 600,
+      blurhash: 'trusted'
+    }
+    vi.mocked(resolveEditMedia).mockResolvedValue({
+      website: true,
+      websiteMode: true,
+      sources: new Map([[mediaSourceKey(source), ready]])
+    })
+    const authority = featureAuthority()
+    authority.disabled.add('websiteMode')
+    expect(
+      (
+        await invoke(
+          edit([{ type: 'image_set', block: { id: 'logo' }, source }])
+        )
+      ).status
+    ).toBe(403)
+    expect(state().history).toHaveLength(0)
+    authority.disabled.clear()
+    expect(
+      (
+        await invoke(
+          edit([{ type: 'image_set', block: { id: 'logo' }, source }])
+        )
+      ).status
+    ).toBe(200)
+    expect(
+      authority.requests.some((plan) => plan.features.includes('websiteMode'))
+    ).toBe(true)
+    authority.disabled.add('websiteMode')
+    const undo = await invoke({
+      tool: 'journey_undo',
+      input: {
+        journeyId: 'journey',
+        expectedRevision: state().revision.toString(),
+        idempotencyKey: randomUUID(),
+        entryId: state().history[0].id
+      }
+    })
+    expect(undo.status).toBe(403)
+    expect(state().history[0].undone).toBe(false)
+  })
 
   it('saves one batch, recovers its exact receipt and restores the same values through undo and redo', async () => {
     const { invoke, edit, state } = fixture()

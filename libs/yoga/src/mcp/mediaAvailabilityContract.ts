@@ -8,7 +8,7 @@ export const mediaAvailability = z
     videoUploads: z.boolean(),
     imageGeneration: z.boolean(),
     unsplash: z.boolean(),
-    uploadTransport: z.enum(['disabled', 'staged-awaiting-10768'])
+    uploadTransport: z.enum(['disabled', 'direct-provider'])
   })
   .strict()
   .refine((value) =>
@@ -65,6 +65,6 @@ export function configuredMedia(env: NodeJS.ProcessEnv): MediaAvailability {
     videoUploads: videos,
     imageGeneration: generation,
     unsplash: Boolean(env.UNSPLASH_ACCESS_KEY),
-    uploadTransport: uploads ? 'staged-awaiting-10768' : 'disabled'
+    uploadTransport: uploads ? 'direct-provider' : 'disabled'
   }
 }

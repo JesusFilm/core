@@ -1,8 +1,17 @@
 import { z } from 'zod'
 
+import { createImageByDirectUpload } from '../schema/cloudflare/image/service'
+
 import { boundedJson } from '@core/yoga/mcp/readContract'
 
+export interface ProviderUpload {
+  provider: 'cloudflare-images' | 'mux'
+  url: string
+  method: 'POST' | 'PUT'
+  encoding: 'multipart/form-data' | 'application/octet-stream'
+}
 export interface ImageUploadProvider {
+  allocate(id: string): Promise<ProviderUpload>
   dispatch(
     id: string,
     bytes: Buffer,
@@ -39,6 +48,27 @@ export function cloudflareUploadProvider(
       : ('ready' as const)
   }
   return {
+    async allocate(id) {
+      const value = await createImageByDirectUpload(id)
+      if (value.id !== id || !value.uploadURL)
+        throw new Error('DEPENDENCY_UNAVAILABLE')
+      const url = new URL(value.uploadURL)
+      if (
+        url.protocol !== 'https:' ||
+        url.hostname !== 'upload.imagedelivery.net' ||
+        url.username ||
+        url.password ||
+        url.port ||
+        url.hash
+      )
+        throw new Error('DEPENDENCY_UNAVAILABLE')
+      return {
+        provider: 'cloudflare-images',
+        url: value.uploadURL,
+        method: 'POST',
+        encoding: 'multipart/form-data'
+      }
+    },
     async dispatch(id, bytes, mime) {
       const body = new FormData()
       body.set('id', id)

@@ -107,14 +107,15 @@ Use consistent exact URLs and public JWKs. Example service origins are
 `MCP_MEDIA_ENABLED=true`. Configure Admin separately with the same issuer and
 gateway. The user performs sign-in/consent.
 
-Keep image/video upload and generation flags off for the source-selection
-profile. The reviewed implementation still couples generation and video to the
-image-job runtime, which requires private staging. Setting generation alone now
-fails configuration validation. The local command rejects staged upload startup
-as `local-upload-transport-awaiting-10768`; it does not provision a bucket or
-claim direct provider uploads exist. #10768 owns replacing that transport.
-Existing application/provider restrictions remain authoritative. This setup adds
-no transfer lifetime, cancellation, retry or resume guarantees.
+For source-only work, leave the image/video upload and generation flags off.
+For direct uploads, enable MCP_IMAGE_UPLOADS_ENABLED and supply JOURNEYS_ADMIN_URL,
+the existing Images configuration, and MCP_MEDIA_INGRESS_URL for the signed-in
+Admin metadata continuation. There is no file ingress, upload ticket secret or
+staging bucket. Video additionally needs its existing UGC Mux configuration;
+generation additionally needs the Workers AI configuration. Both still depend
+on the image-job runtime. The preflight reports direct-upload-config.
+[The upload contract](../api-media/README.mcp-image-upload.md) records cutover,
+provider defaults, same-job recovery and the limits of cancellation.
 
 For intentional content-only authoring, set `MCP_MEDIA_ENABLED=false` in both
 Journeys and Media and leave all job flags false. Keep normal Admin Media
@@ -190,7 +191,7 @@ unattended run.
    handlers with approved controlled providers. Through authenticated MCP, select
    library/history and Unsplash sources, explicitly request generation when that
    revision supports its local dependencies, and observe background/status paths.
-   Record staged upload/generation limitations as awaiting #10768 where applicable.
+   Record direct upload, fallback and generation observations under #10768, including every unexecuted check.
 3. Attach ready sources to an Image and Card cover. Check replacement, clear,
    sparse crop/focal/alt changes, exact undo/redo and persisted readback. Exercise
    foreign/unready sources, View only, changed rights, expiry and revoked grants.

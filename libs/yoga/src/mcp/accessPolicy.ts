@@ -1,6 +1,5 @@
 import { z } from 'zod'
 
-import { mediaCommandNames } from './mediaContract'
 import type { ReadRequest } from './readContract'
 
 export const dynamicPolicy = {
@@ -42,7 +41,11 @@ export function isDraftEditTool(tool: string): boolean {
     'journey_operation_get',
     'journey_history',
     'journey_undo',
-    'journey_redo'
+    'journey_redo',
+    'journey_media_search',
+    'journey_media_start',
+    'journey_media_status',
+    'journey_media_cancel'
   ].includes(tool)
 }
 
@@ -55,15 +58,6 @@ export function assertDynamicRequest(
     assertDynamicRead(value, request.tool)
     return
   }
-  if (
-    !isDynamicPolicy(value) ||
-    value.mode !== 'edit' ||
-    (request.tool === 'journey_edit' &&
-      request.input.commands.some(
-        (command) =>
-          command.type === 'card_starter_apply' ||
-          (mediaCommandNames as readonly string[]).includes(command.type)
-      ))
-  )
+  if (!isDynamicPolicy(value) || value.mode !== 'edit')
     throw new Error('Access denied')
 }

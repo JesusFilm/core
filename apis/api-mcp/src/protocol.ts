@@ -143,7 +143,7 @@ export function createProtocolServer(reads?: ReadSession): McpServer {
         [
           'journey_media_start',
           mediaStartInput,
-          'Reuse the exact key and payload after lost responses; failed/uncertain dispatches count, replay does not. Never repeat an ambiguous creation with a new key. Use the authenticated Admin link or bounded ingress for uploads; never expose credentials or fetch arbitrary URLs. No attachment occurs.'
+          'Reuse the exact key and payload after lost responses; failed/uncertain dispatches count, replay does not. Never repeat an ambiguous creation with a new key. Send file bytes directly to the authorized provider upload URL. Keep it out of chat and logs. If binary transfer is unavailable, use the same-job signed-in Admin link. Never fetch arbitrary URLs. No attachment occurs.'
         ],
         [
           'journey_media_status',
