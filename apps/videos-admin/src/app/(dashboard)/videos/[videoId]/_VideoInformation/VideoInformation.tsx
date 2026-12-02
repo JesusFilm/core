@@ -216,7 +216,10 @@ export function VideoInformation({
 
     // Check if video has at least one published variant with streaming data
     // Only required for content videos (not collections or series which are containers)
-    // Use the current form label if provided, otherwise fall back to saved label
+    // Callers only pass currentLabel when the user has picked a different,
+    // unsaved label; otherwise they omit it so this falls back to the fresh
+    // (just-refetched) label, which catches a label changed by another
+    // editor instead of trusting the form's unchanged, possibly stale value.
     const labelToCheck = currentLabel || video.label
     const isContainerVideo =
       labelToCheck === 'collection' || labelToCheck === 'series'
@@ -239,7 +242,7 @@ export function VideoInformation({
     setFieldValue: (field: string, value: any) => void
   ) => {
     const missingFields = await validateVideoForPublishing(
-      values.label,
+      values.label !== labelBaseline ? values.label : undefined,
       values.title
     )
 
@@ -350,7 +353,9 @@ export function VideoInformation({
   ): Promise<void> {
     // If trying to publish, validate required fields first
     if (values.published === 'published') {
-      const missingFields = await validateVideoForPublishing(values.label)
+      const missingFields = await validateVideoForPublishing(
+        values.label !== labelBaseline ? values.label : undefined
+      )
       if (missingFields.length > 0) {
         enqueueSnackbar(
           `Cannot publish video. Missing required fields: ${missingFields.join(', ')}. Please complete all required content before publishing.`,

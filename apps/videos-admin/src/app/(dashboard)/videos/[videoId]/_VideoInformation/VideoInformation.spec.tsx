@@ -758,6 +758,56 @@ describe('VideoInformation', () => {
       )
     })
 
+    it('validates against the fresh label when an unrelated editor changed it on the server', async () => {
+      // The form's label is untouched ("series", a container type that
+      // needs no published content), but another editor changed the saved
+      // label to "episode" (a content type) before this publish attempt's
+      // refetch. The missing-content check must use the fresh label, not
+      // the form's stale, unchanged value, or it would wrongly let an
+      // episode with no variant publish.
+      let currentVideo = {
+        ...mockVideoData.adminVideo,
+        label: 'series',
+        variant: null
+      }
+      const refetch = vi.fn().mockImplementation(async () => {
+        currentVideo = { ...currentVideo, label: 'episode' }
+        return { data: { adminVideo: currentVideo } }
+      })
+      ;(
+        useSuspenseQuery as MockedFunction<typeof useSuspenseQuery>
+      ).mockImplementation(() => ({
+        data: { adminVideo: currentVideo },
+        fetchMore: vi.fn(),
+        subscribeToMore: vi.fn(),
+        client: {} as any,
+        error: undefined,
+        dataState: 'complete' as const,
+        networkStatus: NetworkStatus.ready,
+        refetch
+      }))
+
+      render(
+        <MockedProvider mocks={[keywordsMock]}>
+          <VideoInformation videoId={mockVideoId} />
+        </MockedProvider>
+      )
+
+      // Select "Published" without touching the label field.
+      fireEvent.mouseDown(await screen.findByLabelText('Status'))
+      await waitFor(() => {
+        fireEvent.click(screen.getByText('Published'))
+      })
+
+      await waitFor(() => {
+        expect(
+          screen.getByText('Cannot Publish - Missing Required Fields')
+        ).toBeInTheDocument()
+        expect(screen.getByText('Published Video Content')).toBeInTheDocument()
+        expect(screen.getByDisplayValue('unpublished')).toBeInTheDocument()
+      })
+    })
+
     it('sends the label when the user changes it', async () => {
       mockVideo({ label: 'series' })
       const result = vi.fn(() => ({
