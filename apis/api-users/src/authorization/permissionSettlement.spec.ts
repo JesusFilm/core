@@ -54,7 +54,8 @@ function fixture() {
     prismaResult(structuredClone([...gates.values()]))
   )
   db.authorizationGate.upsert.mockImplementation(({ where }) => {
-    const gate = gates.get(where.id) ?? {
+    const gate = gates.get(where.id!) ?? {
+      // eslint-disable-line @typescript-eslint/no-unnecessary-type-assertion -- Required by TypeScript 7.
       id: where.id!,
       open: true,
       generation: 0
@@ -76,11 +77,11 @@ function fixture() {
         : []) as unknown as Awaited<ReturnType<typeof db.readPermit.findMany>>
     )
   )
-  db.permissionChange.findUnique.mockImplementation(({ where }) =>
-    prismaResult(changes.get(where.id) ?? null)
+  db.permissionChange.findUnique.mockImplementation(
+    ({ where }) => prismaResult(changes.get(where.id!) ?? null) // eslint-disable-line @typescript-eslint/no-unnecessary-type-assertion -- Required by TypeScript 7.
   )
-  db.permissionChange.findUniqueOrThrow.mockImplementation(({ where }) =>
-    prismaResult(changes.get(where.id))
+  db.permissionChange.findUniqueOrThrow.mockImplementation(
+    ({ where }) => prismaResult(changes.get(where.id!)!) // eslint-disable-line @typescript-eslint/no-unnecessary-type-assertion -- Required by TypeScript 7.
   )
   db.permissionChange.create.mockImplementation(({ data }) => {
     const change = {
@@ -94,7 +95,7 @@ function fixture() {
     return prismaResult(change)
   })
   db.permissionChange.update.mockImplementation(({ where, data }) => {
-    const change = changes.get(where.id)!
+    const change = changes.get(where.id!)! // eslint-disable-line @typescript-eslint/no-unnecessary-type-assertion -- Required by TypeScript 7.
     Object.assign(change, data)
     return prismaResult(change)
   })

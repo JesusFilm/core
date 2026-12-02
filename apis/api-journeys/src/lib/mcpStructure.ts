@@ -1129,7 +1129,12 @@ export async function planStructure(
           row[slot] = target.id
           recordPresentation(target, ['name'], { owner })
         } else target = get(requiredString(row[slot]), 'IconBlock')
-        await assertOwnedButtonIcon(tx, row, target, state.blocks)
+        await assertOwnedButtonIcon(
+          tx,
+          row as unknown as ContentBlock, // eslint-disable-line @typescript-eslint/no-unnecessary-type-assertion -- Required by TypeScript 7.
+          target as unknown as ContentBlock, // eslint-disable-line @typescript-eslint/no-unnecessary-type-assertion -- Required by TypeScript 7.
+          state.blocks as unknown as Map<string, ContentBlock> // eslint-disable-line @typescript-eslint/no-unnecessary-type-assertion -- Required by TypeScript 7.
+        )
       }
       if (command.type === 'card_chat_set' && !(await canEditChat())) missing()
       for (const { field } of presentationPatch({}, command).fields)

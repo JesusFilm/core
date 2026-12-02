@@ -178,7 +178,7 @@ describe('versioned dynamic exchange', () => {
     db.readExecutor.findUniqueOrThrow.mockResolvedValue({
       executor: 'mcp',
       fencedAt: null
-    })
+    } as never) // eslint-disable-line @typescript-eslint/no-unnecessary-type-assertion -- Required by TypeScript 7.
     db.$transaction.mockImplementation(async (callback) =>
       (callback as (tx: Database) => Promise<unknown>)(db)
     )
@@ -322,7 +322,7 @@ describe('versioned dynamic exchange', () => {
         executorId: claims.executorId,
         executor: 'mcp',
         gates: [{ id: 'operations:admission', generation: 1 }]
-      })
+      } as never) // eslint-disable-line @typescript-eslint/no-unnecessary-type-assertion -- Required by TypeScript 7.
       vi.mocked(lockGates).mockImplementationOnce(async () => {
         if (change === 'mode') connection.mode = 'view'
         if (change === 'revoked') connection.revokedAt = now

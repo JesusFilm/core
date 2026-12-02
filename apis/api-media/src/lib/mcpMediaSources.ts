@@ -414,8 +414,8 @@ export function createMediaSourceHandler(
           }))
         )
           denied()
-        catalogStreamUrl(variant.hls)
-        await providers.catalog(variant.hls)
+        catalogStreamUrl(variant.hls!) // eslint-disable-line @typescript-eslint/no-unnecessary-type-assertion -- Required by TypeScript 7.
+        await providers.catalog(variant.hls!) // eslint-disable-line @typescript-eslint/no-unnecessary-type-assertion -- Required by TypeScript 7.
         return readyVideo.parse({
           kind: 'video',
           source: 'internal',

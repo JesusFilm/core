@@ -1300,7 +1300,7 @@ export function createMediaJobs(
           size
         )
       else if (kind === 'image_generation')
-        outcome = await generation!.dispatch(providerId, prompt)
+        outcome = await generation!.dispatch(providerId, prompt!) // eslint-disable-line @typescript-eslint/no-unnecessary-type-assertion -- Required by TypeScript 7.
       else outcome = await provider.dispatch(providerId, bytes!, mime)
       await hooks.afterSend?.()
     } catch {
