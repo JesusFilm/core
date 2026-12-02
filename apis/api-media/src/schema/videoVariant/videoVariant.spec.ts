@@ -3466,10 +3466,10 @@ describe('videoVariant', () => {
 
           await handleParentVariantCreationForChildren(['ep1', 'ep2', 'ep3'])
 
-          const parentLookupCall = prismaMock.video.findMany.mock.calls.find(
-            ([args]: any) => args.where.children != null
-          )
-          expect(parentLookupCall?.[0].where).toEqual({
+          const parentLookupArgs = prismaMock.video.findMany.mock.calls
+            .map(([args]: any) => args)
+            .find((args: any) => args.where.children != null)
+          expect(parentLookupArgs.where).toEqual({
             children: { some: { id: { in: ['ep1', 'ep2', 'ep3'] } } }
           })
         })
