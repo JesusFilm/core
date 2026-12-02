@@ -30,9 +30,11 @@ describe('ordinary save routing', () => {
     action: null,
     journey
   }
+
   beforeEach(() => {
     prismaMock.journey.findUnique.mockResolvedValue(journey as never)
   })
+
   const textDocument = parse(`mutation {
     typographyBlockUpdate(id: "text", input: { content: "after" }) {
       ... on TypographyBlock { content }

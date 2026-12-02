@@ -1,4 +1,3 @@
-import { saveAdminContent } from '../../lib/adminJourneySaves'
 import { GraphQLError } from 'graphql'
 
 import {
@@ -7,6 +6,7 @@ import {
   prisma
 } from '@core/prisma/journeys/client'
 
+import { saveAdminContent } from '../../lib/adminJourneySaves'
 import { builder } from '../builder'
 
 import { JourneyThemeUpdateInput } from './inputs'
