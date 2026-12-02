@@ -166,13 +166,17 @@ export function mediaJobHttp(
           if (input.tool === 'journey_media_start') {
             const { journeyId: _journeyId, ...start } = input.input
             jobId = await jobs.admit(context, start)
+            if (body.stage !== 'output') await jobs.start(context, jobId)
           } else jobId = input.input.jobId
           if (
             body.stage !== 'output' &&
             input.tool === 'journey_media_status' &&
             input.input.resume === true
           )
-            await jobs.resume(context, jobId, { deferProcessing: true })
+            await jobs.resume(context, jobId, {
+              deferProcessing:
+                (await jobs.own(jobId, context)).kind === 'image_generation'
+            })
           const cancellation =
             input.tool === 'journey_media_cancel'
               ? await jobs.cancel(context, jobId, input.input.idempotencyKey)
@@ -191,9 +195,9 @@ export function mediaJobHttp(
               status: 204,
               headers: {
                 ...headers,
-                'Access-Control-Allow-Methods': 'GET, POST, PUT, OPTIONS',
+                'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
                 'Access-Control-Allow-Headers':
-                  'Authorization, Content-Type, X-Upload-Offset, X-Upload-Sha256, X-Upload-Action'
+                  'Authorization, Content-Type, X-Upload-Action'
               }
             })
           )
@@ -207,9 +211,7 @@ export function mediaJobHttp(
         if (!job) throw new Error('ACCESS_DENIED_OR_NOT_FOUND')
         const authorization = request.headers.get('authorization') ?? ''
         let context: { userId: string; connectionId: string; journeyId: string }
-        if (authorization.startsWith('Upload '))
-          context = jobs.ticketContext(authorization.slice(7), job)
-        else {
+        {
           const match = /^JWT ([^\s]+)$/.exec(authorization)
           if (!match || (await browserIdentity(match[1])) !== job.userId)
             throw new Error('ACCESS_DENIED_OR_NOT_FOUND')
@@ -219,16 +221,7 @@ export function mediaJobHttp(
             journeyId: job.journeyId
           }
         }
-        if (request.method === 'PUT') {
-          if (!request.body) throw new Error('VALIDATION_FAILED')
-          await jobs.chunk(
-            context,
-            jobId,
-            Number(request.headers.get('x-upload-offset')),
-            request.headers.get('x-upload-sha256') ?? '',
-            request.body
-          )
-        } else if (request.method === 'POST') {
+        if (request.method === 'POST') {
           const action = request.headers.get('x-upload-action')
           if (action === 'bind')
             await jobs.bind(
@@ -245,6 +238,11 @@ export function mediaJobHttp(
           else throw new Error('VALIDATION_FAILED')
         } else if (request.method !== 'GET')
           throw new Error('VALIDATION_FAILED')
+        if (
+          request.method === 'POST' &&
+          request.headers.get('x-upload-action') === 'bind'
+        )
+          await jobs.resume(context, jobId)
         await privateResponse(context, jobId)
       } catch (error) {
         payload.endResponse(

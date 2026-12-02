@@ -224,18 +224,32 @@ describe('stage release declarations and previous-digest rollback', () => {
     )
   })
 
-  it('rejects unknown settings, public temporary storage, extended retention and disabled rollout protections', () => {
+  it('rejects unknown settings, retired upload storage, extended retention and disabled rollout protections', () => {
     const manifest = example()
     for (const invalid of [
+      ...['MCP_MEDIA_STAGING_BUCKET', 'MCP_MEDIA_UPLOAD_TICKET_SECRET'].map(
+        (variable) => ({
+          ...manifest,
+          secrets: [
+            ...manifest.secrets,
+            {
+              participant: 'media',
+              variable,
+              parameterArn:
+                'arn:aws:ssm:us-east-2:000000000000:parameter/stage/media/retired'
+            }
+          ]
+        })
+      ),
       { ...manifest, token: 'credential-sentinel' },
       { ...manifest, environment: 'production' },
       {
         ...manifest,
-        storage: { ...manifest.storage, blockPublicAccess: false }
+        storage: { bucket: 'retired-stage-upload-bucket' }
       },
       {
         ...manifest,
-        storage: { ...manifest.storage, automaticObjectExpiry: true }
+        uploadTransport: 'staged'
       },
       {
         ...manifest,
@@ -256,7 +270,7 @@ describe('stage release declarations and previous-digest rollback', () => {
       expect(() => validateRelease(invalid)).toThrow()
   })
 
-  it('rejects cross-environment, storage-changing and database-incompatible rollback without changing migrations', () => {
+  it('rejects cross-environment, staged-upload and database-incompatible rollback without changing migrations', () => {
     const current = example()
     const previous = example()
     previous.issuer = 'https://old.stage.example.invalid'
@@ -264,11 +278,9 @@ describe('stage release declarations and previous-digest rollback', () => {
       'Rollback environment mismatch'
     )
     previous.issuer = current.issuer
-    previous.storage.bucket = 'other-stage-bucket'
-    expect(() => rollbackPlan(current, previous)).toThrow(
-      'Rollback storage mismatch'
-    )
-    previous.storage = current.storage
+    expect(() =>
+      rollbackPlan(current, { ...previous, uploadTransport: 'staged' })
+    ).toThrow()
     current.databaseRevisions.journeys = '5'.repeat(40)
     current.readableDatabaseRevisions.journeys.push(
       current.databaseRevisions.journeys

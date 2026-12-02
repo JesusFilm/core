@@ -53,6 +53,24 @@ describe('ImageService', () => {
       })
     })
 
+    it('binds an MCP allocation to its existing identity without SDK retries or a transfer deadline override', async () => {
+      mockCloudflare.images.v2.directUploads.create.mockResolvedValueOnce({
+        id: 'stable-id',
+        uploadURL: 'https://upload.imagedelivery.net/capability'
+      })
+      await createImageByDirectUpload('stable-id')
+      expect(
+        mockCloudflare.images.v2.directUploads.create
+      ).toHaveBeenCalledWith(
+        {
+          account_id: 'cf_account_id',
+          requireSignedURLs: false,
+          id: 'stable-id'
+        },
+        { maxRetries: 0, timeout: 10000 }
+      )
+    })
+
     it('throws error when missing CLOUDFLARE_ACCOUNT_ID', async () => {
       delete process.env.CLOUDFLARE_ACCOUNT_ID
       await expect(createImageByDirectUpload()).rejects.toThrow(

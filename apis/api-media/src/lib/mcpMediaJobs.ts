@@ -1,4 +1,4 @@
-import { createHmac, randomUUID } from 'node:crypto'
+import { randomUUID } from 'node:crypto'
 
 import { z } from 'zod'
 
@@ -8,34 +8,28 @@ import {
   Prisma,
   type PrismaClient
 } from '@core/prisma/media/client'
+import { isDynamicPolicy } from '@core/yoga/mcp/accessPolicy'
 import {
   type MediaFile,
   type MediaStart,
   fileMatchesKind,
   generationDispatchLimit,
   generationWindowMs,
-  imageByteLimit,
-  mediaFile,
-  transferLifetimeMs,
-  uploadChunkBytes,
-  videoByteLimit
+  mediaFile
 } from '@core/yoga/mcp/mediaJobContract'
 import {
   type ReadCredential,
   fingerprint,
-  postJson,
-  sameSecret
+  postJson
 } from '@core/yoga/mcp/readContract'
 
+import { resolveJourneyUploadTeamId } from './journeysAccess/journeysAccess'
 import {
   type ImageGenerationProvider,
   generatedImageMetadata
 } from './mcpImageGenerationProvider'
-import { imageHash, validateImageInput } from './mcpImageInput'
-import type { ImageUploadProvider } from './mcpImageProvider'
+import type { ImageUploadProvider, ProviderUpload } from './mcpImageProvider'
 import { mediaExecutorIdentity, mediaExecutorStopped } from './mcpMediaExecutor'
-import type { UploadStorage } from './mcpUploadStorage'
-import { InvalidVideoInput, validateVideoInput } from './mcpVideoInput'
 import type { VideoUploadProvider, VideoUploadStatus } from './mcpVideoProvider'
 
 interface JobContext {
@@ -43,13 +37,12 @@ interface JobContext {
   connectionId: string
   journeyId: string
   grantVersion?: number
+  jobId?: string
 }
 interface JobConfig {
   authorityUrl: string
   authoritySecret: string
-  ticketSecret: string
   adminOrigin: string
-  ingressOrigin: string
   uploadLimit: number
   generationPollIntervalMs?: number
   generationObservationMs?: number
@@ -60,22 +53,32 @@ const resultLifetime = 30 * 86400000
 // Allow the bounded execution (up to 65s plus lock acquisition) to start.
 const backgroundFenceDelayMs = 120_000
 const terminal = ['ready', 'failed', 'cancelled', 'transfer_expired']
-const videoCleanupStates = new Map([
-  ['video_cleanup_ready', 'ready'],
-  ['video_cleanup_failed', 'failed'],
-  ['video_cleanup_cancelled', 'cancelled']
-])
 const generationPoll = z.object({
   attempt: z.number().int().min(0).max(32),
   nextAt: z.number().int().min(0).max(8_640_000_000_000_000)
 })
-const stagingDescriptor = z.object({
-  objectKey: z.string(),
-  offset: z.number().int(),
-  bytes: z.number().int(),
-  sha256: z.string(),
-  receivedAt: z.string().datetime()
-})
+function directUpload(metadata: unknown): ProviderUpload | undefined {
+  const result = z
+    .object({
+      transport: z.literal('direct-provider-v1'),
+      upload: z
+        .object({
+          provider: z.enum(['cloudflare-images', 'mux']),
+          url: z.url(),
+          method: z.enum(['POST', 'PUT']),
+          encoding: z.enum(['multipart/form-data', 'application/octet-stream'])
+        })
+        .strict()
+    })
+    .safeParse(metadata)
+  return result.success ? result.data.upload : undefined
+}
+function uploadLibraryTeamId(job: McpMediaJob): string | null {
+  const value = z
+    .object({ libraryTeamId: z.string().nullable() })
+    .safeParse(job.metadata)
+  return value.success ? value.data.libraryTeamId : null
+}
 async function clock(tx: Transaction) {
   const rows = await tx.$queryRaw<
     Array<{ now: Date }>
@@ -90,14 +93,12 @@ export function createMediaJobs(
   config: JobConfig,
   media: PrismaClient,
   journeys: JourneysDatabase,
-  storage: UploadStorage,
   provider: ImageUploadProvider,
   hooks: {
     afterPrepare?: (action: Action) => Promise<void>
     beforeAccept?: (action: Action) => Promise<void>
     beforeSend?: () => Promise<void>
     afterSend?: () => Promise<void>
-    beforeStagingWrite?: () => Promise<void>
   } = {},
   videoProvider?: VideoUploadProvider,
   generation?: ImageGenerationProvider
@@ -109,45 +110,48 @@ export function createMediaJobs(
       `Bearer ${config.authoritySecret}`,
       timeoutMs
     )
-  const signTicket = (job: McpMediaJob) => {
-    const payload = Buffer.from(
-      JSON.stringify({
-        audience: 'media-ingress',
-        jobId: job.id,
-        userId: job.userId,
-        connectionId: job.connectionId,
-        expiresAt: job.transferDeadline.getTime()
+  async function verifyCutover() {
+    let after: string | undefined
+    while (true) {
+      const jobs = await media.mcpMediaJob.findMany({
+        where: {
+          active: true,
+          kind: { in: ['image_upload', 'video_upload'] },
+          ...(after ? { id: { gt: after } } : {})
+        },
+        select: { id: true, metadata: true },
+        orderBy: { id: 'asc' },
+        take: 100
       })
-    ).toString('base64url')
-    return `${payload}.${createHmac('sha256', config.ticketSecret).update(payload).digest('hex')}`
-  }
-  function ticketContext(ticket: string, job: McpMediaJob): JobContext {
-    const [payload, signature, extra] = ticket.split('.')
-    if (
-      !payload ||
-      !signature ||
-      extra ||
-      !sameSecret(
-        signature,
-        createHmac('sha256', config.ticketSecret).update(payload).digest('hex')
+      if (
+        jobs.some(
+          (job) =>
+            !job.metadata ||
+            typeof job.metadata !== 'object' ||
+            Array.isArray(job.metadata) ||
+            job.metadata.transport !== 'direct-provider-v1'
+        )
       )
-    )
-      denied()
-    const value = z
-      .object({
-        audience: z.literal('media-ingress'),
-        jobId: z.literal(job.id),
-        userId: z.literal(job.userId),
-        connectionId: z.literal(job.connectionId),
-        expiresAt: z.number().gt(Date.now())
-      })
-      .strict()
-      .parse(JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')))
-    return {
-      userId: value.userId,
-      connectionId: value.connectionId,
-      journeyId: job.journeyId
+        throw new Error('LEGACY_UPLOAD_CUTOVER_REQUIRED')
+      if (jobs.length < 100) break
+      after = jobs[jobs.length - 1].id
     }
+    const writes = await media.mcpMediaExecution.count({
+      where: {
+        status: {
+          in: [
+            'staging',
+            'writing',
+            'staging_prepared',
+            'staging_rejected',
+            'video_cleanup_ready',
+            'video_cleanup_failed',
+            'video_cleanup_cancelled'
+          ]
+        }
+      }
+    })
+    if (writes) throw new Error('LEGACY_UPLOAD_CUTOVER_REQUIRED')
   }
   async function own(jobId: string, context: JobContext) {
     const job = await media.mcpMediaJob.findUnique({ where: { id: jobId } })
@@ -186,6 +190,7 @@ export function createMediaJobs(
     ) => Promise<T>,
     deferred: boolean | 'output' = false
   ): Promise<T> {
+    await verifyCutover()
     const resource = await journeys.journey.findUnique({
       where: { id: context.journeyId },
       select: { teamId: true }
@@ -201,8 +206,9 @@ export function createMediaJobs(
       })
       .parse(
         await authority('prepare', {
-          ...context,
-          grantVersion: undefined,
+          userId: context.userId,
+          connectionId: context.connectionId,
+          journeyId: context.journeyId,
           teamId: resource.teamId,
           executorId,
           action,
@@ -231,6 +237,7 @@ export function createMediaJobs(
             where: {
               id: context.journeyId,
               teamId: resource.teamId,
+              aiEditingEnabled: true,
               deletedAt: null,
               archivedAt: null,
               trashedAt: null,
@@ -265,11 +272,14 @@ export function createMediaJobs(
           if (
             !profile?.acceptedTermsAt ||
             !journey ||
-            (action !== 'release' && journey.status !== 'draft') ||
             !['draft', 'published'].includes(journey.status)
           ) {
             await authority('deny', { permitId: prepared.permitId })
             denied()
+          }
+          if (context.jobId) {
+            const job = await own(context.jobId, context)
+            if (job.teamId !== journey.teamId) denied()
           }
           return media.$transaction(
             async (tx) => {
@@ -347,21 +357,6 @@ export function createMediaJobs(
     return now
   }
   async function terminalJob(tx: Transaction, job: McpMediaJob, state: string) {
-    if (
-      await tx.mcpMediaChunk.count({ where: { jobId: job.id, stored: false } })
-    )
-      return false
-    if (job.kind === 'video_upload') {
-      // Unsent work is stopped under the job lock. Commit its cleanup
-      // obligation before touching storage, retaining the capacity slot.
-      await tx.mcpMediaJob.update({
-        where: { id: job.id },
-        data: { state }
-      })
-      return true
-    }
-    // Only call while every transfer/dispatch is stopped under the job lock.
-    await storage.removeJob(job.id)
     await completeJob(tx, job, state)
     return true
   }
@@ -371,92 +366,15 @@ export function createMediaJobs(
       where: { id: job.id },
       data: {
         state,
+        ...(state === 'ready'
+          ? { transferCompletedAt: job.transferCompletedAt ?? now }
+          : {}),
         generationPrompt: null,
         active: false,
         completedAt: now,
         resultExpiresAt: new Date(now.getTime() + resultLifetime)
       }
     })
-  }
-  async function recordVideoCleanup(
-    tx: Transaction,
-    job: McpMediaJob,
-    state: 'ready' | 'failed' | 'cancelled'
-  ) {
-    if (
-      await tx.mcpMediaChunk.count({ where: { jobId: job.id, stored: false } })
-    )
-      return
-    // Positive provider evidence and the library asset commit before S3 I/O.
-    // Keep the job active and the receipt recoverable until cleanup succeeds.
-    await tx.mcpMediaExecution.update({
-      where: { id: job.dispatchReceiptId! },
-      data: {
-        status: `video_cleanup_${state}`,
-        completedAt: await clock(tx),
-        reportedAt: null
-      }
-    })
-  }
-  function needsUnsentVideoCleanup(job: McpMediaJob) {
-    return (
-      job.kind === 'video_upload' &&
-      job.active &&
-      ['failed', 'cancelled', 'transfer_expired'].includes(job.state) &&
-      !job.dispatchReceiptId
-    )
-  }
-  async function finishVideoCleanup(jobId: string, receiptId?: string) {
-    const pending = await media.$transaction(async (tx) => {
-      if (!receiptId) {
-        const job = await lockJob(tx, jobId)
-        if (needsUnsentVideoCleanup(job))
-          return { state: job.state, status: undefined }
-        return
-      }
-      await tx.$queryRaw`SELECT id FROM "McpMediaExecution" WHERE id = ${receiptId} FOR UPDATE`
-      const receipt = await tx.mcpMediaExecution.findUniqueOrThrow({
-        where: { id: receiptId }
-      })
-      const state = videoCleanupStates.get(receipt.status)
-      if (!state || receipt.jobId !== jobId) return
-      const job = await lockJob(tx, jobId)
-      if (
-        job.kind !== 'video_upload' ||
-        !job.active ||
-        job.dispatchReceiptId !== receiptId
-      )
-        return
-      return { state, status: receipt.status }
-    })
-    if (!pending) return
-    // A committed terminal state or cleanup receipt fences new writes.
-    // Repeated prefix deletion is safe if another worker or a restart joins us.
-    await storage.removeJob(jobId)
-    const completed = await media.$transaction(async (tx) => {
-      if (!receiptId) {
-        const job = await lockJob(tx, jobId)
-        if (!needsUnsentVideoCleanup(job) || job.state !== pending.state)
-          return false
-        await completeJob(tx, job, pending.state)
-        return true
-      }
-      await tx.$queryRaw`SELECT id FROM "McpMediaExecution" WHERE id = ${receiptId} FOR UPDATE`
-      const receipt = await tx.mcpMediaExecution.findUniqueOrThrow({
-        where: { id: receiptId }
-      })
-      if (receipt.status !== pending.status || receipt.jobId !== jobId)
-        return false
-      const job = await lockJob(tx, jobId)
-      if (!job.active || job.dispatchReceiptId !== receiptId) return false
-      await completeJob(tx, job, pending.state)
-      await tx.mcpMediaExecution.update({
-        where: { id: receiptId },
-        data: { status: 'settled', completedAt: await clock(tx) }
-      })
-      return true
-    })
-    if (completed && receiptId) await settle(receiptId)
   }
   async function recoverExecution(
     id: string,
@@ -468,12 +386,7 @@ export function createMediaJobs(
         where: { id }
       })
       if (
-        [
-          'prepared',
-          'accepted',
-          'staging_prepared',
-          'staging_rejected'
-        ].includes(receipt.status) ||
+        ['prepared', 'accepted'].includes(receipt.status) ||
         (receipt.status === 'output' &&
           (await mediaExecutorStopped(receipt.executor)))
       ) {
@@ -481,7 +394,7 @@ export function createMediaJobs(
         const lastTransition = receipt.completedAt ?? receipt.createdAt
         if (
           mode === 'background' &&
-          !['output', 'staging_rejected'].includes(receipt.status) &&
+          receipt.status !== 'output' &&
           now.getTime() - lastTransition.getTime() < backgroundFenceDelayMs
         )
           return receipt.status
@@ -490,13 +403,6 @@ export function createMediaJobs(
           data: { status: 'fenced', completedAt: now }
         })
         if (receipt.jobId) {
-          await tx.mcpMediaChunk.deleteMany({
-            where: {
-              jobId: receipt.jobId,
-              executionId: receipt.id,
-              stored: false
-            }
-          })
           await tx.mcpMediaJob.updateMany({
             where: {
               id: receipt.jobId,
@@ -511,77 +417,6 @@ export function createMediaJobs(
       return receipt.status
     })
     if (status === 'settled' || status === 'fenced') await settle(id)
-    else if (['staging', 'writing'].includes(status)) await reconcileStaging(id)
-    else if (videoCleanupStates.has(status)) {
-      const receipt = await media.mcpMediaExecution.findUniqueOrThrow({
-        where: { id }
-      })
-      if (receipt.jobId) await finishVideoCleanup(receipt.jobId, id)
-    }
-  }
-  async function acknowledgeStaging(tx: Transaction, id: string) {
-    const receipt = await tx.mcpMediaExecution.findUniqueOrThrow({
-      where: { id }
-    })
-    if (!['staging', 'writing'].includes(receipt.status) || !receipt.jobId)
-      denied()
-    const input = stagingDescriptor.parse(receipt.staging)
-    const job = await lockJob(tx, receipt.jobId)
-    const file = mediaFile.parse(job.file)
-    if (job.receivedBytes !== input.offset) throw new Error('VALIDATION_FAILED')
-    await tx.mcpMediaChunk.update({
-      where: { jobId_offset: { jobId: job.id, offset: input.offset } },
-      data: { stored: true }
-    })
-    const completed = input.offset + input.bytes === file.size
-    await tx.mcpMediaJob.update({
-      where: { id: job.id },
-      data: {
-        receivedBytes: input.offset + input.bytes,
-        state:
-          job.state === 'cancel_requested'
-            ? job.state
-            : completed
-              ? 'validating'
-              : 'transferring',
-        ...(completed
-          ? { transferCompletedAt: new Date(input.receivedAt) }
-          : {})
-      }
-    })
-    await tx.mcpMediaExecution.update({
-      where: { id },
-      data: { status: 'settled', completedAt: await clock(tx) }
-    })
-  }
-  async function reconcileStaging(id: string) {
-    const observed = await media.mcpMediaExecution.findUniqueOrThrow({
-      where: { id }
-    })
-    if (!['staging', 'writing'].includes(observed.status)) return
-    const input = stagingDescriptor.parse(observed.staging)
-    const bytes = await storage.get(input.objectKey).catch(() => undefined)
-    if (
-      !bytes ||
-      bytes.length !== input.bytes ||
-      imageHash(bytes) !== input.sha256
-    )
-      return
-    const resolved = await media.$transaction(async (tx) => {
-      await tx.$queryRaw`SELECT id FROM "McpMediaExecution" WHERE id = ${id} FOR UPDATE`
-      const current = await tx.mcpMediaExecution.findUniqueOrThrow({
-        where: { id }
-      })
-      if (
-        !['staging', 'writing'].includes(current.status) ||
-        current.jobId !== observed.jobId ||
-        fingerprint(current.staging) !== fingerprint(observed.staging)
-      )
-        return false
-      await acknowledgeStaging(tx, id)
-      return true
-    })
-    if (resolved) await settle(id)
   }
   async function admit(
     context: JobContext,
@@ -671,6 +506,13 @@ export function createMediaJobs(
             progressionGrantVersion: grantVersion,
             progressionPermissionHash: permissionHash,
             file: input.kind !== 'image_generation' ? input.file : undefined,
+            metadata:
+              input.kind === 'image_generation'
+                ? undefined
+                : { transport: 'direct-provider-v1' },
+            ...(input.kind !== 'image_generation' && input.file
+              ? { state: 'dispatch_pending' }
+              : {}),
             ...(input.kind === 'image_generation'
               ? {
                   generationPrompt: input.prompt,
@@ -680,7 +522,10 @@ export function createMediaJobs(
               : {}),
             providerId: randomUUID(),
             admittedAt: now,
-            transferDeadline: new Date(now.getTime() + transferLifetimeMs)
+            transferDeadline: new Date(
+              now.getTime() +
+                (input.kind === 'video_upload' ? 3600000 : 1800000)
+            )
           }
         })
         return job.id
@@ -712,8 +557,9 @@ export function createMediaJobs(
       admittedAt: job.admittedAt.toISOString(),
       ...(job.kind !== 'image_generation'
         ? {
-            transferDeadline: job.transferDeadline.toISOString(),
-            receivedBytes: job.receivedBytes,
+            providerExpiresAt: job.dispatchedAt
+              ? job.transferDeadline.toISOString()
+              : null,
             file: job.file
           }
         : {}),
@@ -752,16 +598,17 @@ export function createMediaJobs(
           }
         : {
             adminLink: new URL(`/mcp/uploads/${job.id}`, config.adminOrigin)
-              .href,
-            ingressUrl: new URL(`/mcp/uploads/${job.id}`, config.ingressOrigin)
               .href
           }),
-      ...(!terminal.includes(job.state) &&
+      ...(job.active &&
       job.kind !== 'image_generation' &&
-      !job.transferCompletedAt &&
+      job.state === 'provider_allocated' &&
       job.transferDeadline > now
-        ? { ingressTicket: signTicket(job) }
-        : {})
+        ? { upload: directUpload(job.metadata) }
+        : {}),
+      expiryIsEstimate: job.kind !== 'image_generation',
+      transferControl:
+        'Provider capability expiry and client cancellation follow Admin. Issued capabilities cannot be revoked by application permission changes. Do not display or log the upload URL.'
     }
   }
   async function readResult(
@@ -771,7 +618,7 @@ export function createMediaJobs(
   ) {
     await own(jobId, context)
     return authorized(
-      context,
+      { ...context, jobId },
       'release',
       async (tx, { permitId, accept }) => {
         // Protect the job's identity through final output admission. A key
@@ -796,394 +643,39 @@ export function createMediaJobs(
   async function bind(context: JobContext, jobId: string, input: MediaFile) {
     if ((await own(jobId, context)).kind === 'image_generation') denied()
     const file = mediaFile.parse(input)
-    await authorized(context, 'transfer', async (tx, { accept }) => {
-      const job = await lockJob(tx, jobId)
-      if (!fileMatchesKind(file, job.kind)) throw new Error('VALIDATION_FAILED')
-      if (job.file) {
-        if (fingerprint(mediaFile.parse(job.file)) !== fingerprint(file))
-          throw new Error('IDEMPOTENCY_KEY_REUSED')
-        await accept()
-        return
-      }
-      if (
-        job.state !== 'waiting_for_file' ||
-        job.transferDeadline <= (await clock(tx))
-      )
-        throw new Error('VALIDATION_FAILED')
-      await accept()
-      await tx.mcpMediaJob.update({ where: { id: job.id }, data: { file } })
-    })
-  }
-  async function chunk(
-    context: JobContext,
-    jobId: string,
-    offset: number,
-    checksum: string,
-    body: ReadableStream<Uint8Array>
-  ) {
-    const initial = await own(jobId, context)
-    if (initial.kind === 'image_generation') denied()
-    const initialFile = mediaFile.parse(initial.file)
-    if (
-      !['waiting_for_file', 'transferring'].includes(initial.state) ||
-      initial.transferDeadline.getTime() <= Date.now() ||
-      !Number.isInteger(offset) ||
-      offset < 0 ||
-      !/^[a-f0-9]{64}$/.test(checksum)
-    )
-      throw new Error('VALIDATION_FAILED')
-    const expectedBytes = Math.min(uploadChunkBytes, initialFile.size - offset)
-    if (expectedBytes <= 0 || offset % uploadChunkBytes !== 0)
-      throw new Error('VALIDATION_FAILED')
-    // Collect and hash the bounded body before opening any admission locks.
-    const reader = body.getReader()
-    const parts: Uint8Array[] = []
-    let bytes = 0
-    const deadline = Math.min(
-      initial.transferDeadline.getTime(),
-      Date.now() + 30000
-    )
-    let timer: ReturnType<typeof setTimeout> | undefined
-    const expired = new Promise<never>((_resolve, reject) => {
-      timer = setTimeout(
-        () => reject(new Error('VALIDATION_FAILED')),
-        Math.max(0, deadline - Date.now())
-      )
-    })
-    try {
-      while (true) {
-        const next = await Promise.race([reader.read(), expired])
-        if (Date.now() >= deadline) throw new Error('VALIDATION_FAILED')
-        if (next.done) break
-        bytes += next.value.length
-        if (
-          bytes > expectedBytes ||
-          offset + bytes >
-            (initial.kind === 'video_upload' ? videoByteLimit : imageByteLimit)
-        )
-          throw new Error('LIMIT_EXCEEDED')
-        parts.push(next.value)
-      }
-    } finally {
-      clearTimeout(timer)
-      await reader.cancel().catch(() => undefined)
-    }
-    const data = Buffer.concat(parts)
-    if (
-      bytes !== expectedBytes ||
-      imageHash(data) !== checksum ||
-      initial.transferDeadline.getTime() <= Date.now()
-    )
-      throw new Error('VALIDATION_FAILED')
-    const plan = await authorized(
-      context,
+    await authorized(
+      { ...context, jobId },
       'transfer',
-      async (tx, { permitId, accept }) => {
+      async (tx, { accept }) => {
         const job = await lockJob(tx, jobId)
-        if (
-          !job.active ||
-          !['waiting_for_file', 'transferring'].includes(job.state) ||
-          job.transferDeadline <= (await clock(tx)) ||
-          fingerprint(job.file) !== fingerprint(initial.file)
-        )
+        if (!fileMatchesKind(file, job.kind))
           throw new Error('VALIDATION_FAILED')
-        const prior = await tx.mcpMediaChunk.findUnique({
-          where: { jobId_offset: { jobId, offset } }
-        })
-        if (prior) {
-          if (prior.sha256 !== checksum || prior.bytes !== bytes)
+        if (job.file) {
+          if (fingerprint(mediaFile.parse(job.file)) !== fingerprint(file))
             throw new Error('IDEMPOTENCY_KEY_REUSED')
           await accept()
-          return {
-            permitId,
-            data,
-            objectKey: prior.objectKey,
-            prior: prior.executionId,
-            duplicate: true
-          }
-        }
-        // A safely fenced reservation may have been removed for retry. Its
-        // durable receipt still binds the original immutable chunk identity.
-        const original = await tx.mcpMediaExecution.findFirst({
-          where: { jobId, staging: { path: ['offset'], equals: offset } },
-          orderBy: { createdAt: 'asc' },
-          select: { staging: true }
-        })
-        if (original) {
-          const recorded = stagingDescriptor.parse(original.staging)
-          if (recorded.sha256 !== checksum || recorded.bytes !== bytes)
-            throw new Error('IDEMPOTENCY_KEY_REUSED')
-        }
-        if (offset !== job.receivedBytes) throw new Error('VALIDATION_FAILED')
-        await accept()
-        const transferReceivedAt = await clock(tx)
-        if (job.transferDeadline <= transferReceivedAt)
-          throw new Error('VALIDATION_FAILED')
-        const objectKey = `${job.id}/${offset}-${checksum}`
-        await tx.mcpMediaChunk.create({
-          data: {
-            jobId,
-            offset,
-            bytes,
-            sha256: checksum,
-            objectKey,
-            executionId: permitId
-          }
-        })
-        await tx.mcpMediaExecution.update({
-          where: { id: permitId },
-          data: {
-            jobId,
-            staging: {
-              objectKey,
-              offset,
-              bytes,
-              sha256: checksum,
-              receivedAt: transferReceivedAt.toISOString()
-            }
-          }
-        })
-        await tx.mcpMediaJob.update({
-          where: { id: jobId },
-          data: { state: 'transferring' }
-        })
-        return { permitId, data, objectKey, prior: null, duplicate: false }
-      },
-      true
-    )
-    if (plan.duplicate) {
-      await recoverExecution(plan.permitId)
-      if (plan.prior) await recoverExecution(plan.prior)
-      return
-    }
-    await media.$transaction(async (tx) => {
-      await tx.$queryRaw`SELECT id FROM "McpMediaExecution" WHERE id = ${plan.permitId} FOR UPDATE`
-      const receipt = await tx.mcpMediaExecution.findUniqueOrThrow({
-        where: { id: plan.permitId }
-      })
-      if (receipt.status !== 'accepted') denied()
-      await tx.mcpMediaExecution.update({
-        where: { id: plan.permitId },
-        data: { status: 'staging_prepared' }
-      })
-    })
-    await hooks.beforeStagingWrite?.()
-    // Recovery can fence staging intents. A writing marker means an external
-    // send may have happened and requires storage evidence to settle.
-    await media.$transaction(async (tx) => {
-      await tx.$queryRaw`SELECT id FROM "McpMediaExecution" WHERE id = ${plan.permitId} FOR UPDATE`
-      const receipt = await tx.mcpMediaExecution.findUniqueOrThrow({
-        where: { id: plan.permitId }
-      })
-      if (receipt.status !== 'staging_prepared') denied()
-      await tx.mcpMediaExecution.update({
-        where: { id: plan.permitId },
-        data: { status: 'writing' }
-      })
-    })
-    try {
-      const outcome = await storage.put(plan.objectKey, plan.data)
-      await media.$transaction(async (tx) => {
-        await tx.$queryRaw`SELECT id FROM "McpMediaExecution" WHERE id = ${plan.permitId} FOR UPDATE`
-        const receipt = await tx.mcpMediaExecution.findUniqueOrThrow({
-          where: { id: plan.permitId }
-        })
-        // Recovery may already have acknowledged the same immutable object.
-        if (receipt.status !== 'writing') return
-        if (outcome === 'rejected') {
-          await tx.mcpMediaExecution.update({
-            where: { id: plan.permitId },
-            data: { status: 'staging_rejected', completedAt: await clock(tx) }
-          })
           return
         }
-        await acknowledgeStaging(tx, plan.permitId)
-      })
-      await recoverExecution(plan.permitId)
-    } catch {
-      // A lost PUT response can leave an input write running. Confirm the exact
-      // immutable object through strong storage reads before settlement/cleanup.
-      await reconcileStaging(plan.permitId)
-    }
-  }
-  async function assembled(tx: Transaction, job: McpMediaJob) {
-    const chunks = await tx.mcpMediaChunk.findMany({
-      where: { jobId: job.id, stored: true },
-      orderBy: { offset: 'asc' }
-    })
-    const parts: Buffer[] = []
-    for (const chunk of chunks) {
-      const bytes = await storage.get(chunk.objectKey)
-      if (bytes.length !== chunk.bytes || imageHash(bytes) !== chunk.sha256)
-        throw new Error('VALIDATION_FAILED')
-      parts.push(bytes)
-    }
-    return Buffer.concat(parts)
-  }
-  async function* stagedInput(
-    chunks: Array<{ objectKey: string; bytes: number; sha256: string }>
-  ) {
-    for (const chunk of chunks) {
-      const bytes = await storage.get(chunk.objectKey)
-      if (bytes.length !== chunk.bytes || imageHash(bytes) !== chunk.sha256)
-        throw new Error('VALIDATION_FAILED')
-      yield bytes
-    }
-  }
-  async function videoChunks(tx: Transaction, job: McpMediaJob) {
-    const chunks = await tx.mcpMediaChunk.findMany({
-      where: { jobId: job.id, stored: true },
-      orderBy: { offset: 'asc' }
-    })
-    let offset = 0
-    for (const chunk of chunks) {
-      if (chunk.offset !== offset) throw new Error('VALIDATION_FAILED')
-      offset += chunk.bytes
-    }
-    if (offset !== mediaFile.parse(job.file).size)
-      throw new Error('VALIDATION_FAILED')
-    return chunks
-  }
-  async function videoSnapshot(tx: Transaction, job: McpMediaJob) {
-    const chunks = await videoChunks(tx, job)
-    return {
-      file: mediaFile.parse(job.file),
-      chunks,
-      signature: fingerprint([
-        job.kind,
-        job.file,
-        job.providerId,
-        job.state,
-        job.active,
-        job.receivedBytes,
-        job.transferCompletedAt,
-        job.dispatchReceiptId,
-        job.progressionGrantVersion,
-        job.progressionPermissionHash,
-        chunks
-      ])
-    }
-  }
-  async function verifiedVideo(
-    context: JobContext,
-    jobId: string,
-    state: 'validating' | 'dispatch_pending'
-  ) {
-    const snapshot = await authorized(
-      context,
-      'transfer',
-      async (tx, { accept, grantVersion, permissionHash }) => {
-        const job = await lockJob(tx, jobId)
-        if (
-          job.kind !== 'video_upload' ||
-          job.state !== state ||
-          !job.active ||
-          job.dispatchReceiptId
-        )
+        if (job.state !== 'waiting_for_file')
           throw new Error('VALIDATION_FAILED')
-        if (
-          job.progressionGrantVersion !== grantVersion ||
-          job.progressionPermissionHash !== permissionHash
-        )
-          denied()
-        const snapshot = await videoSnapshot(tx, job)
         await accept()
-        return snapshot
+        await tx.mcpMediaJob.update({
+          where: { id: job.id },
+          data: { file, state: 'dispatch_pending' }
+        })
       }
     )
-    // Storage reads and hashing hold no database transaction or accepted permit.
-    // The caller must reauthorize and compare this manifest under the job lock.
-    let valid = true
-    try {
-      await validateVideoInput(stagedInput(snapshot.chunks), snapshot.file)
-    } catch (error) {
-      if (!(error instanceof InvalidVideoInput)) throw error
-      valid = false
-    }
-    return { ...snapshot, valid }
-  }
-  async function recheckVideo(
-    tx: Transaction,
-    job: McpMediaJob,
-    verified: Awaited<ReturnType<typeof verifiedVideo>>
-  ) {
-    if ((await videoSnapshot(tx, job)).signature !== verified.signature)
-      throw new Error('VALIDATION_FAILED')
-  }
-  async function validate(context: JobContext, jobId: string) {
-    const known = await own(jobId, context)
-    const verified =
-      known.kind === 'video_upload' && known.state === 'validating'
-        ? await verifiedVideo(context, jobId, 'validating')
-        : undefined
-    await authorized(
-      context,
-      'transfer',
-      async (tx, { accept, grantVersion, permissionHash }) => {
-        const job = await lockJob(tx, jobId)
-        if (
-          job.progressionGrantVersion !== grantVersion ||
-          job.progressionPermissionHash !== permissionHash
-        )
-          denied()
-        if (job.kind === 'video_upload' && job.state === 'validating') {
-          if (!verified) throw new Error('VALIDATION_FAILED')
-          await recheckVideo(tx, job, verified)
-        }
-        await accept()
-        if (job.state !== 'validating') return
-        const file = mediaFile.parse(job.file)
-        const bytes =
-          job.kind === 'video_upload' ? undefined : await assembled(tx, job)
-        try {
-          if (job.kind === 'video_upload' && !verified?.valid)
-            throw new InvalidVideoInput('VALIDATION_FAILED')
-          const metadata =
-            job.kind === 'video_upload'
-              ? { kind: 'video' }
-              : await validateImageInput(bytes!, file)
-          await tx.mcpMediaJob.update({
-            where: { id: job.id },
-            data: { state: 'dispatch_pending', metadata }
-          })
-        } catch (error) {
-          if (
-            job.kind === 'video_upload' &&
-            !(error instanceof InvalidVideoInput)
-          )
-            throw error
-          if (job.kind === 'video_upload') {
-            // Reject under lock to fence writes and progression. Keep capacity
-            // until staging is removed outside the transaction.
-            await tx.mcpMediaJob.update({
-              where: { id: job.id },
-              data: { state: 'failed' }
-            })
-          } else await terminalJob(tx, job, 'failed')
-        }
-      }
-    )
-    if (known.kind === 'video_upload') await finishVideoCleanup(jobId)
   }
   async function dispatch(context: JobContext, jobId: string) {
-    const known = await own(jobId, context)
-    const verified =
-      known.kind === 'video_upload'
-        ? await verifiedVideo(context, jobId, 'dispatch_pending')
-        : undefined
-    if (verified && !verified.valid)
-      throw new InvalidVideoInput('VALIDATION_FAILED')
+    await own(jobId, context)
     const {
       permitId: receiptId,
-      bytes,
-      mime,
-      chunks,
-      size,
       kind,
       providerId,
-      prompt
+      prompt,
+      libraryTeamId
     } = await authorized(
-      context,
+      { ...context, jobId },
       'dispatch',
       async (tx, { permitId, accept, grantVersion, permissionHash }) => {
         await tx.$queryRaw`SELECT "userId" FROM "McpMediaUser" WHERE "userId" = ${context.userId} FOR UPDATE`
@@ -1197,19 +689,21 @@ export function createMediaJobs(
           denied()
         const generating = job.kind === 'image_generation'
         if (generating && (!generation || !job.generationPrompt)) denied()
-        const file = generating ? undefined : mediaFile.parse(job.file)
-        const video = job.kind === 'video_upload'
-        if (verified) await recheckVideo(tx, job, verified)
-        const chunks = verified?.chunks ?? []
-        const bytes = generating || video ? undefined : await assembled(tx, job)
+        if (!generating && !job.file) throw new Error('VALIDATION_FAILED')
+        const libraryTeamId = generating
+          ? job.teamId
+          : await resolveJourneyUploadTeamId({
+              journeyId: job.journeyId,
+              userId: job.userId
+            })
         await accept()
-        if (video)
+        if (job.kind === 'video_upload')
           await tx.muxVideo.upsert({
             where: { id: job.providerId },
             create: {
               id: job.providerId,
               userId: job.userId,
-              teamId: job.teamId
+              teamId: libraryTeamId
             },
             update: {}
           })
@@ -1219,17 +713,19 @@ export function createMediaJobs(
         })
         await tx.mcpMediaJob.update({
           where: { id: jobId },
-          data: { dispatchReceiptId: permitId }
+          data: {
+            dispatchReceiptId: permitId,
+            ...(!generating
+              ? { metadata: { transport: 'direct-provider-v1', libraryTeamId } }
+              : {})
+          }
         })
         return {
           permitId,
-          bytes,
-          mime: file?.mime ?? 'image/jpeg',
-          chunks,
-          size: file?.size ?? 0,
           kind: job.kind,
           providerId: job.providerId,
-          prompt: job.generationPrompt
+          prompt: job.generationPrompt,
+          libraryTeamId
         }
       }
     )
@@ -1259,15 +755,25 @@ export function createMediaJobs(
           return false
         }
         if (job.state !== 'dispatch_pending') denied()
-        if (job.kind === 'image_generation') {
-          // Admission already owns the user's sole active generation slot.
-          // Count only the durable send boundary, including uncertain sends.
-          const now = await checkGenerationUsage(tx, context.userId)
-          await tx.mcpMediaJob.update({
-            where: { id: jobId },
-            data: { dispatchedAt: now, generationPrompt: null }
-          })
-        }
+        const now =
+          job.kind === 'image_generation'
+            ? await checkGenerationUsage(tx, context.userId)
+            : await clock(tx)
+        await tx.mcpMediaJob.update({
+          where: { id: jobId },
+          data: {
+            dispatchedAt: now,
+            generationPrompt: null,
+            ...(job.kind !== 'image_generation'
+              ? {
+                  transferDeadline: new Date(
+                    now.getTime() +
+                      (job.kind === 'video_upload' ? 3600000 : 1800000)
+                  )
+                }
+              : {})
+          }
+        })
         await tx.mcpMediaExecution.update({
           where: { id: receiptId },
           data: { status: 'sending' }
@@ -1281,7 +787,6 @@ export function createMediaJobs(
         return true
       })
       if (!sending) {
-        if (kind === 'video_upload') await finishVideoCleanup(jobId)
         await settle(receiptId)
         return
       }
@@ -1291,17 +796,18 @@ export function createMediaJobs(
     }
     // Only the executor that committed accepted -> sending may contact the
     // provider. Recovery observes this same identity while the request is open.
-    let outcome: 'rejected' | 'processing' | 'ready' | void | 'unknown'
+    let allocation: ProviderUpload | undefined
+    let outcome: 'rejected' | 'processing' | 'ready' | 'unknown'
     try {
-      if (kind === 'video_upload')
-        outcome = await videoProvider!.dispatch(
-          providerId,
-          stagedInput(chunks),
-          size
-        )
-      else if (kind === 'image_generation')
+      if (kind === 'image_generation')
         outcome = await generation!.dispatch(providerId, prompt!)
-      else outcome = await provider.dispatch(providerId, bytes!, mime)
+      else {
+        allocation =
+          kind === 'video_upload'
+            ? await videoProvider!.allocate(providerId)
+            : await provider.allocate(providerId)
+        outcome = 'processing'
+      }
       await hooks.afterSend?.()
     } catch {
       outcome = 'unknown'
@@ -1328,6 +834,34 @@ export function createMediaJobs(
           data: { state: 'reconciling' }
         })
       if (outcome === 'unknown') return false
+      if (allocation) {
+        if (kind === 'image_upload')
+          await tx.cloudflareImage.upsert({
+            where: { id: providerId },
+            create: {
+              id: providerId,
+              userId: job.userId,
+              teamId: libraryTeamId,
+              uploaded: false,
+              isAi: false
+            },
+            update: {}
+          })
+        await tx.mcpMediaJob.update({
+          where: { id: jobId },
+          data: {
+            state:
+              job.state === 'cancel_requested'
+                ? 'cancel_requested'
+                : 'provider_allocated',
+            metadata: {
+              transport: 'direct-provider-v1',
+              libraryTeamId,
+              upload: { ...allocation }
+            }
+          }
+        })
+      }
       await tx.mcpMediaExecution.update({
         where: { id: receiptId },
         data: {
@@ -1388,16 +922,17 @@ export function createMediaJobs(
       where: { id: jobId }
     })
     if (!known.dispatchReceiptId || !known.active) return
+    if (
+      known.kind !== 'image_generation' &&
+      (!known.metadata ||
+        typeof known.metadata !== 'object' ||
+        Array.isArray(known.metadata) ||
+        known.metadata.transport !== 'direct-provider-v1')
+    )
+      throw new Error('LEGACY_UPLOAD_CUTOVER_REQUIRED')
     const execution = await media.mcpMediaExecution.findUniqueOrThrow({
       where: { id: known.dispatchReceiptId }
     })
-    if (
-      known.kind === 'video_upload' &&
-      videoCleanupStates.has(execution.status)
-    ) {
-      await finishVideoCleanup(jobId, execution.id)
-      return
-    }
     if (
       known.kind === 'image_generation' &&
       execution.status !== 'rejected' &&
@@ -1425,6 +960,23 @@ export function createMediaJobs(
             : await provider
                 .status(known.providerId)
                 .catch(() => 'unknown' as const)
+    if (known.kind === 'image_upload' && status === 'processing') {
+      if (execution.status === 'sending') {
+        await media.$transaction(async (tx) => {
+          await tx.$queryRaw`SELECT id FROM "McpMediaExecution" WHERE id = ${execution.id} FOR UPDATE`
+          const current = await tx.mcpMediaExecution.findUniqueOrThrow({
+            where: { id: execution.id }
+          })
+          if (current.status !== 'sending') return
+          await tx.mcpMediaExecution.update({
+            where: { id: execution.id },
+            data: { status: 'settled', completedAt: await clock(tx) }
+          })
+        })
+        await settle(execution.id)
+      }
+      return
+    }
     if (status === 'unknown') {
       if (
         known.kind === 'video_upload' &&
@@ -1467,12 +1019,7 @@ export function createMediaJobs(
         if (!job.active) return false
         if (status === 'rejected') {
           if (receipt.status !== 'rejected') return false
-          // The durable rejection survives failed cleanup and worker restarts.
-          // Capacity and withdrawal stay pending until private input is removed.
-          if (job.kind === 'video_upload') {
-            await recordVideoCleanup(tx, job, 'failed')
-            return false
-          }
+          // Reconcile the persisted refusal without repeating the provider send.
           if (!(await terminalJob(tx, job, 'failed'))) return false
           await tx.mcpMediaExecution.update({
             where: { id: receipt.id },
@@ -1481,22 +1028,22 @@ export function createMediaJobs(
           return true
         }
         if (status === 'allocated') {
-          if (
-            job.state === 'provider_allocated' ||
-            (job.state === 'reconciling' &&
-              receipt.createdAt.getTime() + 6 * 3600000 > Date.now())
-          )
+          if (job.state !== 'cancel_requested')
             await tx.mcpMediaJob.update({
               where: { id: jobId },
-              data: { state: 'provider_allocated' }
+              data: {
+                state: directUpload(job.metadata)
+                  ? 'provider_allocated'
+                  : 'reconciling'
+              }
             })
-          return false
+          await tx.mcpMediaExecution.update({
+            where: { id: receipt.id },
+            data: { status: 'settled', completedAt: await clock(tx) }
+          })
+          return true
         }
         if (status === 'failed' || status === 'cancelled') {
-          if (job.kind === 'video_upload') {
-            await recordVideoCleanup(tx, job, status)
-            return false
-          }
           if (!(await terminalJob(tx, job, status))) return false
           await tx.mcpMediaExecution.update({
             where: { id: receipt.id },
@@ -1523,7 +1070,9 @@ export function createMediaJobs(
                       (config.generationObservationMs ?? 15 * 60 * 1000) <=
                       Date.now())
                     ? 'reconciling'
-                    : 'processing'
+                    : 'processing',
+                transferCompletedAt:
+                  job.transferCompletedAt ?? (await clock(tx))
               }
             })
           return true
@@ -1538,27 +1087,24 @@ export function createMediaJobs(
               readyToStream: true
             }
           })
-          await recordVideoCleanup(tx, job, 'ready')
-          return false
+          await terminalJob(tx, job, 'ready')
+          return true
         }
         const metadata =
           known.kind === 'image_generation'
             ? generatedImageMetadata.parse(
                 typeof status === 'object' ? status.metadata : undefined
               )
-            : z
-                .object({
-                  width: z.number(),
-                  height: z.number(),
-                  blurhash: z.string()
-                })
-                .parse(job.metadata)
+            : { blurhash: null }
         await tx.cloudflareImage.upsert({
           where: { id: job.providerId },
           create: {
             id: job.providerId,
             userId: job.userId,
-            teamId: job.teamId,
+            teamId:
+              job.kind === 'image_generation'
+                ? job.teamId
+                : uploadLibraryTeamId(job),
             uploaded: true,
             blurhash: metadata.blurhash,
             isAi: job.kind === 'image_generation'
@@ -1570,15 +1116,12 @@ export function createMediaJobs(
       },
       { timeout: 60000 }
     )
-    if (known.kind === 'video_upload')
-      await finishVideoCleanup(jobId, known.dispatchReceiptId)
     if (settled) await settle(known.dispatchReceiptId)
   }
   async function cancel(context: JobContext, jobId: string, key: string) {
     await own(jobId, context)
-    let cleanupVideo = false
     const outcome = await authorized(
-      context,
+      { ...context, jobId },
       'cancel',
       async (tx, { accept }) => {
         await tx.mcpMediaUser.upsert({
@@ -1594,10 +1137,8 @@ export function createMediaJobs(
         })
         if (prior) {
           if (prior.jobId !== jobId) throw new Error('IDEMPOTENCY_KEY_REUSED')
-          const job = await lockJob(tx, jobId)
+          await lockJob(tx, jobId)
           await accept()
-          cleanupVideo =
-            needsUnsentVideoCleanup(job) && job.state === 'cancelled'
           if (!prior.outcome || prior.resultExpiresAt <= (await clock(tx)))
             return { code: 'RESULT_EXPIRED' }
           return prior.outcome
@@ -1612,11 +1153,7 @@ export function createMediaJobs(
           throw new Error('IDEMPOTENCY_KEY_REUSED')
         const job = await lockJob(tx, jobId)
         await accept()
-        if (
-          !terminal.includes(job.state) &&
-          (job.dispatchReceiptId ||
-            (await tx.mcpMediaChunk.count({ where: { jobId, stored: false } })))
-        ) {
+        if (!terminal.includes(job.state) && job.dispatchReceiptId) {
           await tx.mcpMediaJob.update({
             where: { id: jobId },
             data: { state: 'cancel_requested' }
@@ -1626,8 +1163,6 @@ export function createMediaJobs(
         const current = await tx.mcpMediaJob.findUniqueOrThrow({
           where: { id: jobId }
         })
-        cleanupVideo =
-          needsUnsentVideoCleanup(current) && current.state === 'cancelled'
         const now = await clock(tx)
         const outcome = { state: current.state, completedAt: now.toISOString() }
         await tx.mcpMediaCancellation.create({
@@ -1643,10 +1178,10 @@ export function createMediaJobs(
         return outcome
       }
     )
-    if (cleanupVideo) await finishVideoCleanup(jobId)
     return outcome
   }
   async function recover() {
+    await verifyCutover()
     let after: string | undefined
     while (true) {
       const executions = await media.mcpMediaExecution.findMany({
@@ -1694,45 +1229,23 @@ export function createMediaJobs(
         const revoked = connection?.revoked === true
         // Revocation cancels only unsent work. Uncertain writes and dispatch
         // receipts still prevent cleanup until positively reconciled or fenced.
-        if (needsUnsentVideoCleanup(job))
-          await finishVideoCleanup(job.id).catch(() => undefined)
-        else if (job.dispatchReceiptId)
+        if (job.dispatchReceiptId)
           await reconcileJob(job.id, false, retired || revoked).catch(
             () => undefined
           )
         else if (
           job.active &&
-          (retired ||
-            revoked ||
-            job.state === 'cancel_requested' ||
-            (!job.transferCompletedAt && job.transferDeadline <= new Date()))
+          (retired || revoked || job.state === 'cancel_requested')
         ) {
-          const stopped = await media
+          await media
             .$transaction(async (tx) => {
               const current = await lockJob(tx, job.id)
-              if (
-                !current.active ||
-                current.dispatchReceiptId ||
-                needsUnsentVideoCleanup(current)
-              )
+              if (!current.active || current.dispatchReceiptId) return
+              if (!retired && !revoked && current.state !== 'cancel_requested')
                 return
-              const transferExpired =
-                !current.transferCompletedAt &&
-                current.transferDeadline <= (await clock(tx))
-              const cancelUnsent =
-                retired ||
-                current.state === 'cancel_requested' ||
-                (revoked && !transferExpired)
-              if (!cancelUnsent && !transferExpired) return
-              return terminalJob(
-                tx,
-                current,
-                cancelUnsent ? 'cancelled' : 'transfer_expired'
-              )
+              return terminalJob(tx, current, 'cancelled')
             })
             .catch(() => undefined)
-          if (stopped && job.kind === 'video_upload')
-            await finishVideoCleanup(job.id).catch(() => undefined)
         }
         if (retired)
           await media.mcpMediaCancellation.updateMany({
@@ -1767,7 +1280,7 @@ export function createMediaJobs(
       data: { outcome: Prisma.DbNull }
     })
   }
-  async function processCompletedTransfers() {
+  async function processQueuedGeneration() {
     // Recover only within the authorized grant and permission generations.
     // An interruption requires explicit same-job resume, even if no worker ran.
     let after: string | undefined
@@ -1775,8 +1288,9 @@ export function createMediaJobs(
       const jobs: McpMediaJob[] = await media.mcpMediaJob.findMany({
         where: {
           active: true,
+          kind: 'image_generation',
           dispatchReceiptId: null,
-          state: { in: ['validating', 'dispatch_pending'] },
+          state: 'dispatch_pending',
           ...(after ? { id: { gt: after } } : {})
         },
         take: 100,
@@ -1810,7 +1324,7 @@ export function createMediaJobs(
         current.dispatchReceiptId)
     )
       await authorized(
-        context,
+        { ...context, jobId },
         'transfer',
         async (tx, { accept, grantVersion, permissionHash }) => {
           const job = await lockJob(tx, jobId)
@@ -1852,7 +1366,6 @@ export function createMediaJobs(
   }
   async function progress(context: JobContext, job: McpMediaJob) {
     const jobId = job.id
-    if (job.state === 'validating') await validate(context, jobId)
     const current = await own(jobId, context)
     if (current.state === 'dispatch_pending' && !current.dispatchReceiptId)
       await dispatch(context, jobId)
@@ -1860,6 +1373,7 @@ export function createMediaJobs(
   }
   function fromClaims(claims: ReadCredential, journeyId: string): JobContext {
     if (
+      !isDynamicPolicy(claims) ||
       claims.mode !== 'edit' ||
       claims.scope !== 'journeys:edit' ||
       !claims.journeyIds.includes(journeyId)
@@ -1886,6 +1400,7 @@ export function createMediaJobs(
     await recoverExecution(id)
   }
   return {
+    verifyCutover,
     async callback(providerId: string) {
       const job = await media.mcpMediaJob.findUnique({ where: { providerId } })
       if (job?.kind === 'video_upload' && job.dispatchReceiptId)
@@ -1894,20 +1409,21 @@ export function createMediaJobs(
     holdOutput,
     closeOutput,
     admit,
+    async start(context: JobContext, jobId: string) {
+      const job = await own(jobId, context)
+      if (job.kind !== 'image_generation') await progress(context, job)
+    },
     result,
     resultForOutput,
     bind,
-    chunk,
-    validate,
     dispatch,
     cancel,
     recover,
-    processCompletedTransfers,
+    processQueuedGeneration,
     recoverExecution,
     reconcileJob,
     resume,
     own,
-    ticketContext,
     fromClaims
   }
 }

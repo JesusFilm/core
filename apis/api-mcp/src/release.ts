@@ -92,16 +92,7 @@ const release = z
         stopSeconds: z.number().int().min(1).max(120)
       })
       .strict(),
-    storage: z
-      .object({
-        bucket: z.string().regex(/^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/),
-        prefix: z.string().regex(/^stage\/[a-z0-9/-]+\/$/),
-        blockPublicAccess: z.literal(true),
-        encryption: z.literal('aws:kms'),
-        cleanupOwner: z.literal('api-media'),
-        automaticObjectExpiry: z.literal(false)
-      })
-      .strict(),
+    uploadTransport: z.literal('direct-provider'),
     retention: z
       .object({
         securityAuditDays: z.literal(90),
@@ -203,7 +194,7 @@ export function validateRelease(value: unknown): Release {
       !secretPattern.test(secret.parameterArn) ||
       parameterArns.has(secret.parameterArn) ||
       variables.has(variable) ||
-      /MIGRATION|AWS_ACCESS_KEY|AWS_SECRET|INTEROP|^PG_DATABASE_URL_AUTH$/.test(
+      /MIGRATION|AWS_ACCESS_KEY|AWS_SECRET|INTEROP|^PG_DATABASE_URL_AUTH$|MCP_MEDIA_STAGING_BUCKET|MCP_MEDIA_UPLOAD_TICKET_SECRET/.test(
         secret.variable
       ) ||
       (secret.participant === 'mcp' &&
@@ -254,8 +245,6 @@ export function rollbackPlan(currentValue: unknown, previousValue: unknown) {
       JSON.stringify(previous.databaseRoles)
   )
     throw new Error('Rollback authority topology mismatch')
-  if (JSON.stringify(current.storage) !== JSON.stringify(previous.storage))
-    throw new Error('Rollback storage mismatch')
   for (const domain of databases)
     if (
       !previous.readableDatabaseRevisions[domain].includes(
