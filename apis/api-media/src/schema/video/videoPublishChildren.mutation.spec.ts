@@ -326,14 +326,22 @@ describe('videoPublishChildren', () => {
               label: 'collection',
               published: false,
               publishedAt: null,
+              availableLanguages: [],
+              variants: [],
               children: [
-                { id: 'c1', published: false },
-                { id: 'c2', published: true },
-                { id: 'c3', published: false }
+                { id: 'c1', published: false, availableLanguages: ['529'] },
+                { id: 'c2', published: true, availableLanguages: ['529'] },
+                { id: 'c3', published: false, availableLanguages: ['529'] }
               ]
             }
           }
-          return { label: 'shortFilm', published: true }
+          return {
+            label: 'shortFilm',
+            published: true,
+            availableLanguages: [],
+            variants: [{ languageId: '529' }],
+            children: []
+          }
         }
       )
       ;(prismaMock.video.findMany as any).mockImplementation(

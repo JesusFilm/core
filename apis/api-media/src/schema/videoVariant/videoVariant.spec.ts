@@ -3427,10 +3427,18 @@ describe('videoVariant', () => {
             ]
           }) as any)
           prismaMock.videoVariant.findMany.mockResolvedValue(variants as any)
+          const parentLabelById: Record<string, string> = {
+            shared: 'series',
+            other: 'collection'
+          }
           prismaMock.video.findUnique.mockImplementation((async (
             args: any
           ) => ({
-            slug: args.where.id
+            slug: args.where.id,
+            label: parentLabelById[args.where.id],
+            availableLanguages: [],
+            variants: [],
+            children: []
           })) as any)
           prismaMock.videoVariant.findFirst.mockImplementation((async (
             args: any
@@ -3472,7 +3480,11 @@ describe('videoVariant', () => {
             ])
           )
           expect(mockedAddLanguageToVideo).toHaveBeenCalledTimes(2)
-          expect(mockedVideoCacheReset).toHaveBeenCalledTimes(2)
+          // 2 from syncParentLanguage's own reset (shared/529, shared/496)
+          // plus one per placeholder create, since createEmptyParentVariant's
+          // withAvailableLanguagesRecompute resets the parent it just wrote
+          // to (shared/529, other/529, shared/496) -- 2 + 3.
+          expect(mockedVideoCacheReset).toHaveBeenCalledTimes(5)
           // Placeholders: shared/529, other/529 (lists it, no Variant yet),
           // shared/496. Nothing for 22658: only the featureFilm child has it.
           expect(
