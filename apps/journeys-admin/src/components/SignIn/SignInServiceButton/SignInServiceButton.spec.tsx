@@ -1,6 +1,12 @@
 import { MockLink } from '@apollo/client/testing'
 import { MockedProvider } from '@apollo/client/testing/react'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within
+} from '@testing-library/react'
 import {
   OAuthProvider,
   UserCredential,
@@ -518,6 +524,71 @@ describe('SignInServiceButton', () => {
         ).toHaveTextContent('auth/credential-already-in-use')
       )
       expect(mockSignInWithCredential).not.toHaveBeenCalled()
+    })
+  })
+
+  describe('loading state', () => {
+    beforeEach(() => {
+      vi.clearAllMocks()
+      mockGetFirebaseAuth.mockReturnValue({
+        currentUser: null
+      } as ReturnType<typeof getFirebaseAuth>)
+      mockUseRouter.mockReturnValue({
+        back: vi.fn(),
+        push: vi.fn(),
+        query: {}
+      } as unknown as NextRouter)
+    })
+
+    function clickGoogle(): HTMLElement {
+      render(
+        <MockedProvider>
+          <SignInServiceButton service="google.com" />
+        </MockedProvider>
+      )
+      const button = screen.getByRole('button', {
+        name: 'Continue with Google'
+      })
+      fireEvent.click(button)
+      return button
+    }
+
+    it('should show a loader while the sign-in popup is open', async () => {
+      mockSignInWithPopup.mockReturnValueOnce(new Promise(() => undefined))
+
+      const button = clickGoogle()
+
+      await waitFor(() =>
+        expect(within(button).getByRole('progressbar')).toBeInTheDocument()
+      )
+      expect(button).toBeDisabled()
+    })
+
+    it('should keep the loader after a successful sign-in until the page navigates away', async () => {
+      mockSignInWithPopup.mockResolvedValueOnce({} as unknown as UserCredential)
+
+      const button = clickGoogle()
+
+      await waitFor(() => expect(mockLoginWithCredential).toHaveBeenCalled())
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      expect(within(button).getByRole('progressbar')).toBeInTheDocument()
+      expect(button).toBeDisabled()
+    })
+
+    it('should stop the loader when sign-in fails', async () => {
+      mockSignInWithPopup.mockRejectedValueOnce({
+        code: 'auth/popup-closed-by-user'
+      })
+
+      const button = clickGoogle()
+
+      await waitFor(() =>
+        expect(
+          screen.getByTestId('SignInServiceButtonError')
+        ).toBeInTheDocument()
+      )
+      expect(within(button).queryByRole('progressbar')).not.toBeInTheDocument()
+      expect(button).toBeEnabled()
     })
   })
 })

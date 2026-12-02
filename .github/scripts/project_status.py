@@ -9,6 +9,7 @@ import re
 import subprocess
 import time
 from dataclasses import dataclass, field
+from datetime import datetime
 from html.parser import HTMLParser
 from pathlib import Path
 
@@ -18,6 +19,7 @@ PROJECT_ID = "PVT_kwDOBNwqhs4BeMYJ"
 MANUAL_LABEL = "status:manual"
 REPOSITORY = "JesusFilm/core"
 TRIAGE_BATCH_SIZE = 25
+NATIVE_OPEN_STATUSES = {"In progress", "In review"}
 PR_TRUST_FIELDS = (
     "repository { nameWithOwner } authorAssociation headRepository { nameWithOwner }"
 )
@@ -240,16 +242,18 @@ class GitHubGraphQLError(RuntimeError):
 class GitHub:
     """Small gh GraphQL adapter; every connection is paginated."""
 
-    def __init__(self, dry_run=False):
+    def __init__(self, dry_run=False, issue_status_token: str | None = None):
         self.dry_run = dry_run
+        self.issue_status_token = issue_status_token
 
-    def graphql(self, query: str, **variables) -> dict:
+    def graphql(self, query: str, *, token: str | None = None, **variables) -> dict:
         result = subprocess.run(
             ["gh", "api", "graphql", "--input", "-"],
             input=json.dumps({"query": query, "variables": variables}),
             text=True,
             capture_output=True,
             check=False,
+            env={**os.environ, "GH_TOKEN": token} if token else None,
         )
         try:
             response = json.loads(result.stdout)
@@ -299,6 +303,48 @@ class GitHub:
             raise RuntimeError(f"Cannot read {node_type} {node_id}")
         return data["node"]
 
+    def set_open_issue_status(self, node_id: str, status: str) -> bool:
+        """Set the native status before updating its synced project card."""
+        if status not in NATIVE_OPEN_STATUSES:
+            raise ValueError(f"Unsupported native issue status: {status}")
+        issue = self.node(
+            node_id, "Issue", "state status { name } repository { id nameWithOwner }"
+        )
+        if issue["state"] != "OPEN" or issue["repository"]["nameWithOwner"] != REPOSITORY:
+            return False
+        if (issue.get("status") or {}).get("name") == status:
+            return True
+        if not self.issue_status_token:
+            raise RuntimeError("ISSUE_STATUS_GH_TOKEN is required to update native status")
+        statuses = self.connection(
+            issue["repository"]["id"],
+            "Repository",
+            "planningStatuses",
+            "id name category { name }",
+        )
+        matches = [
+            option["id"]
+            for option in statuses
+            if option["name"] == status and option["category"]["name"] == "Started"
+        ]
+        if len(matches) != 1:
+            raise RuntimeError(f"Cannot resolve the native issue status {status!r}")
+        result = self.graphql(
+            "mutation($issue: ID!, $status: ID!) { "
+            "updateIssue(input: {id: $issue, statusId: $status}) { "
+            "issue { id state status { name } } } }",
+            token=self.issue_status_token,
+            issue=node_id,
+            status=matches[0],
+        )["updateIssue"]["issue"]
+        if (
+            result["id"] != node_id
+            or result["state"] != "OPEN"
+            or (result.get("status") or {}).get("name") != status
+        ):
+            raise RuntimeError(f"GitHub did not confirm native status {status!r} for {node_id}")
+        return True
+
     def connection(
         self,
         node_id: str,
@@ -341,7 +387,7 @@ def next_steps_item(github: GitHub, issue_id: str) -> dict | None:
         "projectItems",
         "id isArchived project { id } "
         'fieldValueByName(name: "Status") { '
-        "... on ProjectV2ItemFieldSingleSelectValue { name } }",
+        "... on ProjectV2ItemFieldSingleSelectValue { name updatedAt } }",
         ", includeArchived: true",
     )
     return next((item for item in items if item["project"]["id"] == PROJECT_ID), None)
@@ -378,7 +424,9 @@ class ProjectStatuses:
             for label in self.github.connection(node_id, "Issue", "labels", "name")
         }
 
-    def set_issue(self, node_id: str, status: str, only_if_unset=False):
+    def set_issue(
+        self, node_id: str, status: str, only_if_unset=False, *, review_at: str = ""
+    ):
         """Update existing Next Steps issue cards only."""
         if MANUAL_LABEL in self.labels(node_id):
             print(f"Skipping {node_id}: {MANUAL_LABEL}")
@@ -390,11 +438,22 @@ class ProjectStatuses:
         if item["isArchived"] and status != "Done":
             print(f"Skipping archived item {node_id}")
             return
-        previous = ((item or {}).get("fieldValueByName") or {}).get("name")
-        if previous == status or (only_if_unset and previous):
+        value = item.get("fieldValueByName") or {}
+        previous = value.get("name")
+        native_status = status in NATIVE_OPEN_STATUSES
+        if (previous == status and not native_status) or (only_if_unset and previous):
+            return
+        if review_at and not newer_activity(review_at, value.get("updatedAt")):
+            # Recovery must not undo a later pickup, manual move or PR event.
+            print(f"Skipping {node_id}: status is newer than the recovered review")
             return
         if self.github.dry_run:
             print(f"Would set Issue {node_id}: {previous or '(unset)'} -> {status}")
+            return
+        if native_status and not self.github.set_open_issue_status(node_id, status):
+            print(f"Skipping {node_id}: native issue is closed or outside {REPOSITORY}")
+            return
+        if previous == status:
             return
         self.github.graphql(
             "mutation($project: ID!, $item: ID!, $field: ID!, $option: String!) { "
@@ -467,6 +526,90 @@ def initialize_triage(github: GitHub):
             break
 
 
+def newer_activity(activity_at: str, status_at: str | None) -> bool:
+    """Missing status timestamps cannot prove an old event is safe to replay."""
+    return bool(
+        activity_at
+        and status_at
+        and datetime.fromisoformat(activity_at) > datetime.fromisoformat(status_at)
+    )
+
+
+def recover_reviews(github: GitHub):
+    """Recover review events missing a collector on an old or conflicting PR ref.
+
+    The schedule runs trusted main code, independent of the PR's merge ref. Use
+    Status field timestamps, rather than a rolling time window, so delays do not
+    lose events and old reviews cannot repeatedly undo coding pickup/status moves.
+    """
+    items = github.connection(
+        PROJECT_ID,
+        "ProjectV2",
+        "items",
+        'isArchived fieldValueByName(name: "Status") { '
+        "... on ProjectV2ItemFieldSingleSelectValue { name updatedAt } } "
+        "content { ... on Issue { number state repository { nameWithOwner } } }",
+        ", archivedStates: [NOT_ARCHIVED]",
+    )
+    status_times = {}
+    for item in items:
+        issue = item.get("content") or {}
+        if (
+            not item["isArchived"]
+            and issue.get("state") == "OPEN"
+            and issue.get("repository", {}).get("nameWithOwner") == REPOSITORY
+        ):
+            status_at = (item.get("fieldValueByName") or {}).get("updatedAt")
+            if status_at:
+                status_times[issue["number"]] = status_at
+    if not status_times:
+        return
+
+    repository = github.graphql(
+        'query { repository(owner: "JesusFilm", name: "core") { id } }'
+    )["repository"]
+    pulls = github.connection(
+        repository["id"],
+        "Repository",
+        "pullRequests",
+        "id body updatedAt "
+        + PR_TRUST_FIELDS
+        + " closingIssuesReferences(first: 100) { nodes { number "
+        "repository { nameWithOwner } } pageInfo { hasNextPage } }",
+        ", states: [OPEN]",
+    )
+    for pull in pulls:
+        if not trusted_pr(pull):
+            continue
+        links = pull["closingIssuesReferences"]
+        # More than 100 native links is necessarily an ambiguous issue mapping.
+        if links.get("pageInfo", {}).get("hasNextPage"):
+            continue
+        numbers = closing_issue_numbers(pull["body"])
+        numbers.update(
+            issue["number"]
+            for issue in links["nodes"]
+            if issue["repository"]["nameWithOwner"] == REPOSITORY
+        )
+        if not any(
+            number in status_times
+            and newer_activity(pull["updatedAt"], status_times[number])
+            for number in numbers
+        ):
+            continue
+        # Reuse all live mapping, multi-PR, trust and opt-out checks. Discovery
+        # above is only an optimization; it never supplies authority to write.
+        run(
+            github,
+            "review_recovery",
+            {
+                "repository": {"full_name": REPOSITORY},
+                "action": "review_updated",
+                "pull_request": {"node_id": pull["id"]},
+            },
+        )
+
+
 def run(github: GitHub, event_name: str, event: dict):
     repository = (event.get("repository") or {}).get("full_name") or os.environ.get(
         "GITHUB_REPOSITORY"
@@ -475,6 +618,7 @@ def run(github: GitHub, event_name: str, event: dict):
         return
     if event_name == "schedule":
         initialize_triage(github)
+        recover_reviews(github)
         return
     action = event["action"]
     if event_name == "issues":
@@ -487,7 +631,11 @@ def run(github: GitHub, event_name: str, event: dict):
             ProjectStatuses(github).set_issue(issue_id, "Triage", only_if_unset=True)
         return
 
-    if event_name not in {"pull_request_target", "pull_request_review"}:
+    if event_name not in {
+        "pull_request_target",
+        "pull_request_review",
+        "review_recovery",
+    }:
         return
     if event_name == "pull_request_review" and (
         action == "submitted" and event["review"]["state"].lower() == "commented"
@@ -499,6 +647,8 @@ def run(github: GitHub, event_name: str, event: dict):
     )
     if not trusted_pr(current):
         print("Skipping PR: author and head repository are outside the trusted scope")
+        return
+    if event_name == "review_recovery" and current["state"] != "OPEN":
         return
     # Cancellation never updates the issue, even when processing was delayed.
     if action == "closed" and not event["pull_request"].get("merged"):
@@ -613,7 +763,35 @@ def run(github: GitHub, event_name: str, event: dict):
     status = pull_request_status(pr, policy_action)
     if status is None:
         return
-    statuses.set_issue(issue["id"], status)
+    review_at = ""
+    if event_name == "review_recovery":
+        # Recover submitted decisions only. Dismissals/pushes have their own
+        # event semantics and an old review must never undo either one.
+        review_at = max(
+            (
+                review.submitted_at
+                for review in pr.reviews
+                if review.commit_id == pr.head
+                and review.state
+                in ({"APPROVED"} if status == "Approved" else {"CHANGES_REQUESTED"})
+            ),
+            default="",
+        )
+        if (
+            not review_at
+            or (
+                pr.last_approval_dismissed_at
+                and status != "Approved"
+                and not newer_activity(review_at, pr.last_approval_dismissed_at)
+            )
+            or status not in {"Approved", "Changes requested", "In review"}
+        ):
+            return
+        latest = github.node(pr_id, "PullRequest", "state headRefOid")
+        if latest["state"] != "OPEN" or latest["headRefOid"] != pr.head:
+            print(f"Skipping {pr_id}: PR changed during review recovery")
+            return
+    statuses.set_issue(issue["id"], status, review_at=review_at)
 
 
 if __name__ == "__main__":
@@ -623,7 +801,10 @@ if __name__ == "__main__":
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()
     run(
-        GitHub(dry_run=args.dry_run),
+        GitHub(
+            dry_run=args.dry_run,
+            issue_status_token=os.environ.pop("ISSUE_STATUS_GH_TOKEN", None),
+        ),
         args.event_name,
         json.loads(Path(args.event_path).read_text()),
     )
