@@ -3,7 +3,7 @@ CREATE TABLE "VideoSlug" (
     "id" TEXT NOT NULL,
     "value" TEXT NOT NULL,
     "videoId" TEXT NOT NULL,
-    "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "createdAt" TIMESTAMP(3) NOT NULL DEFAULT clock_timestamp(),
 
     CONSTRAINT "VideoSlug_pkey" PRIMARY KEY ("id")
 );

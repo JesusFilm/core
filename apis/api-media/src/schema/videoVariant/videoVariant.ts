@@ -27,6 +27,7 @@ import {
 } from '../video/lib/updateAvailableLanguages'
 import {
   assertSlugNotAliasOfOtherVideo,
+  assertSlugPrefixOwnedByVideo,
   lockVideoSlug
 } from '../video/lib/videoSlug'
 import { VideoSubtitle } from '../video/videoSubtitle'
@@ -761,6 +762,11 @@ builder.mutationFields((t) => ({
       // slug (e.g. a video's previous slug, now a VideoSlug alias) could be
       // claimed here for a different video, silently hijacking that alias.
       await assertSlugNotAliasOfOtherVideo(videoSlugPrefix, input.videoId)
+      // A prefix that isn't aliased to another video could still be that
+      // video's still-live slug - require it to match this variant's own
+      // video instead, so it can never squat on a slug that later becomes
+      // someone else's alias (see PR #9978 review thread).
+      await assertSlugPrefixOwnedByVideo(videoSlugPrefix, input.videoId)
 
       const hadAnyVariantsForLanguage =
         (await prisma.videoVariant.findFirst({
@@ -774,6 +780,11 @@ builder.mutationFields((t) => ({
           if (videoSlugPrefix != null) {
             await lockVideoSlug(tx, videoSlugPrefix)
             await assertSlugNotAliasOfOtherVideo(
+              videoSlugPrefix,
+              input.videoId,
+              tx
+            )
+            await assertSlugPrefixOwnedByVideo(
               videoSlugPrefix,
               input.videoId,
               tx
@@ -937,6 +948,11 @@ builder.mutationFields((t) => ({
       // slug (e.g. a video's previous slug, now a VideoSlug alias) could be
       // claimed here for a different video, silently hijacking that alias.
       await assertSlugNotAliasOfOtherVideo(videoSlugPrefix, targetVideoId)
+      // A prefix that isn't aliased to another video could still be that
+      // video's still-live slug - require it to match this variant's own
+      // video instead, so it can never squat on a slug that later becomes
+      // someone else's alias (see PR #9978 review thread).
+      await assertSlugPrefixOwnedByVideo(videoSlugPrefix, targetVideoId)
 
       let updated: PrismaVideoVariant
       try {
@@ -944,6 +960,11 @@ builder.mutationFields((t) => ({
           if (videoSlugPrefix != null) {
             await lockVideoSlug(tx, videoSlugPrefix)
             await assertSlugNotAliasOfOtherVideo(
+              videoSlugPrefix,
+              targetVideoId,
+              tx
+            )
+            await assertSlugPrefixOwnedByVideo(
               videoSlugPrefix,
               targetVideoId,
               tx

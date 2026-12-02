@@ -210,11 +210,19 @@ model Video {
 }
 
 model VideoSlug {
-  id        String   @id @default(uuid())
-  value     String   @unique
-  videoId   String
-  video     Video    @relation(fields: [videoId], references: [id], onDelete: Cascade)
-  createdAt DateTime @default(now())
+  id      String @id @default(uuid())
+  value   String @unique
+  videoId String
+  video   Video  @relation(fields: [videoId], references: [id], onDelete: Cascade)
+  // clock_timestamp(), not now()/CURRENT_TIMESTAMP: the latter is frozen at
+  // transaction start, not at this INSERT's execution time. Two renames of
+  // the same video are serialized by lockVideo, which only guarantees
+  // INSERT-time order, not transaction-start order - a transaction that
+  // started earlier but lost the lock race would otherwise record an
+  // earlier timestamp than one that started later but renamed first,
+  // inverting `previousSlugs`' newest-first order (see PR #9978 review
+  // thread).
+  createdAt DateTime @default(dbgenerated("clock_timestamp()"))
 
   @@index([videoId])
 }
