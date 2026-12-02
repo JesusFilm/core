@@ -1,8 +1,9 @@
 import sharp from 'sharp'
 
+import { createImageByDirectUpload } from '../schema/cloudflare/image/service'
+
 import { imageHash, validateImageInput } from './mcpImageInput'
 import { cloudflareUploadProvider } from './mcpImageProvider'
-import { createImageByDirectUpload } from '../schema/cloudflare/image/service'
 
 vi.mock('../schema/cloudflare/image/service', () => ({
   createImageByDirectUpload: vi.fn()

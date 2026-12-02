@@ -1,7 +1,6 @@
 import { z } from 'zod'
 
 import { isDynamicPolicy } from '@core/yoga/mcp/accessPolicy'
-
 import { fingerprint, sameSecret } from '@core/yoga/mcp/readContract'
 
 import type { AuthConfig } from './config'

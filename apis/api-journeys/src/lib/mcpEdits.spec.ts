@@ -11,6 +11,7 @@ import {
   issueAuthoringDecision
 } from '@core/yoga/mcp/authoringContract'
 import { type EditInput } from '@core/yoga/mcp/editContract'
+import { mediaSourceKey } from '@core/yoga/mcp/mediaContract'
 import {
   type ReadRequest,
   fingerprint,
@@ -22,15 +23,13 @@ import {
 } from '@core/yoga/mcp/readContract'
 
 import { type JourneyEditHooks, createJourneyEditHandler } from './mcpEdits'
-import { mediaSourceKey } from '@core/yoga/mcp/mediaContract'
 import { resolveEditMedia } from './mcpMediaClient'
+import { emptyBlock } from './mcpStructureState'
 
 vi.mock('./mcpMediaClient', async (original) => ({
   ...(await original<typeof import('./mcpMediaClient')>()),
   resolveEditMedia: vi.fn()
 }))
-
-import { emptyBlock } from './mcpStructureState'
 
 vi.mock('@core/yoga/mcp/readContract', async (original) => ({
   ...(await original<typeof import('@core/yoga/mcp/readContract')>()),

@@ -1,8 +1,11 @@
 import { createHmac, randomUUID } from 'node:crypto'
 
 import { mockDeep } from 'vitest-mock-extended'
+
 import type { PrismaClient } from '@core/prisma/media/client'
+
 import { createVideoByDirectUpload } from '../schema/mux/video/service'
+
 import { muxCallbackJob, muxUploadProvider } from './mcpVideoProvider'
 
 vi.mock('../schema/mux/video/service', () => ({

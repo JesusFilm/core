@@ -8,12 +8,12 @@ import type { AuthConfig } from './config'
 import type { Identity } from './identity'
 import { createMediaJobAuthority } from './mediaJobs'
 import {
+  AuthorizationChanged,
   type Database,
   audit,
   captureGates,
   databaseTime,
-  lockGates,
-  AuthorizationChanged
+  lockGates
 } from './store'
 
 vi.mock('./store', async (original) => ({
@@ -50,7 +50,7 @@ function fixture() {
     (callback) =>
       (typeof callback === 'function'
         ? callback(db)
-        : Promise.all(callback)) as never
+        : Promise.all(callback))
   )
   db.readPermit.create.mockResolvedValue({ id: randomUUID() } as never)
   db.readPermit.updateMany.mockResolvedValue({ count: 1 })

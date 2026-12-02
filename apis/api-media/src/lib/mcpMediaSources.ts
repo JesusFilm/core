@@ -1,8 +1,6 @@
 import { createHmac } from 'node:crypto'
 
 import type { Plugin } from 'graphql-yoga'
-
-import { assertDynamicRequest } from '@core/yoga/mcp/accessPolicy'
 import { z } from 'zod'
 
 import type { PrismaClient as JourneysDatabase } from '@core/prisma/journeys/client'
@@ -11,6 +9,7 @@ import type {
   PrismaClient as MediaDatabase,
   Prisma
 } from '@core/prisma/media/client'
+import { assertDynamicRequest } from '@core/yoga/mcp/accessPolicy'
 import {
   type MediaResolutionSource,
   type ReadyMedia,

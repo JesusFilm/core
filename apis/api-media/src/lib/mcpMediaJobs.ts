@@ -2,14 +2,13 @@ import { randomUUID } from 'node:crypto'
 
 import { z } from 'zod'
 
-import { isDynamicPolicy } from '@core/yoga/mcp/accessPolicy'
-
 import type { PrismaClient as JourneysDatabase } from '@core/prisma/journeys/client'
 import {
   type McpMediaJob,
   Prisma,
   type PrismaClient
 } from '@core/prisma/media/client'
+import { isDynamicPolicy } from '@core/yoga/mcp/accessPolicy'
 import {
   type MediaFile,
   type MediaStart,

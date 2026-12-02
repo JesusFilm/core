@@ -1,4 +1,5 @@
 import { mockDeep } from 'vitest-mock-extended'
+
 import type { PrismaClient } from '@core/prisma/journeys/client'
 
 import { mediaRequest, resolveEditMedia } from './mcpMediaClient'

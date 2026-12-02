@@ -72,6 +72,7 @@ describe('MuxVideoService', () => {
         mockMux.video.uploads.create.mock.calls.at(-1)?.[0]
       ).not.toHaveProperty('timeout')
     })
+
     it('should create direct upload for publisher (non-user generated)', async () => {
       ;(mockMux.video.uploads.create as Mock).mockResolvedValueOnce({
         id: 'upload-id',

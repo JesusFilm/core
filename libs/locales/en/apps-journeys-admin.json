@@ -1902,5 +1902,11 @@
   "View current eligible journeys for connection {{id}}": "View current eligible journeys for connection {{id}}",
   "Membership changed or is unavailable. Retry from the first page.": "Membership changed or is unavailable. Retry from the first page.",
   "Next eligible journeys": "Next eligible journeys",
-  "This changes only the connection mode. Current and future AI-enabled journeys still follow your Admin permissions. Expiry and retained history stay unchanged. View only prevents edits, media creation and undo/redo.": "This changes only the connection mode. Current and future AI-enabled journeys still follow your Admin permissions. Expiry and retained history stay unchanged. View only prevents edits, media creation and undo/redo."
+  "This changes only the connection mode. Current and future AI-enabled journeys still follow your Admin permissions. Expiry and retained history stay unchanged. View only prevents edits, media creation and undo/redo.": "This changes only the connection mode. Current and future AI-enabled journeys still follow your Admin permissions. Expiry and retained history stay unchanged. View only prevents edits, media creation and undo/redo.",
+  "Upload unavailable. Your original job is preserved. Check your connection access before trying again.": "Upload unavailable. Your original job is preserved. Check your connection access before trying again.",
+  "Upload URL expiry estimate: {{deadline}}": "Upload URL expiry estimate: {{deadline}}",
+  "Not allocated": "Not allocated",
+  "Ready in your media library. Return to your chat to attach it with a separate save.": "Ready in your media library. Return to your chat to attach it with a separate save.",
+  "Upload URL allocated. Choose the same file to start or retry the provider transfer.": "Upload URL allocated. Choose the same file to start or retry the provider transfer.",
+  "Provider allocation is pending. No media is attached.": "Provider allocation is pending. No media is attached."
 }
