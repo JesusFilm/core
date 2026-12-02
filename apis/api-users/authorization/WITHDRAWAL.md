@@ -4,7 +4,7 @@ Implements #10575 under PRD #10157, acceptance cases A1, A10, A14, A20 and A21 f
 
 ## Owner management
 
-All management uses the existing Firebase-backed Admin sign-in, exact configured Origin, signed HttpOnly management cookie, CSRF and expected `AgentConnection.version`. Team management confers no ownership of another person's connection. Refresh the list after a stale request or changed browser session. During an owning-API outage, listing repeats the current identity check and returns owner grant metadata with all journey titles hidden. This preserves access to disconnect without allowing a journey-data read or expansion.
+All management uses the existing Firebase-backed Admin sign-in, exact configured Origin, signed HttpOnly management cookie, CSRF and expected `UserAIAgent.version`. Team management confers no ownership of another person's connection. Refresh the list after a stale request or changed browser session. During an owning-API outage, listing repeats the current identity check and returns owner grant metadata with all journey titles hidden. This preserves access to disconnect without allowing a journey-data read or expansion.
 
 - `POST /connections/:id/access-options` returns current eligible journeys. Discovery obtains resource/ownership IDs, then captures gates before the authoritative permission read.
 - `POST /connections/:id/access-review` accepts only `csrf`, `clientId`, `expectedVersion`, `journeyIds` and `mode`. Its one-minute, single-use token binds the server's canonical selection to the owner/client/connection/version/session. Replacing a review invalidates its predecessor. Expansions require current rights at review and approval; forged approval selection/expiry fields fail validation.
@@ -31,17 +31,17 @@ Later write, preview and media capabilities must register their own real partici
 
 ## Local verification and setup
 
-Apply the additive auth and journeys migrations, generate the Prisma clients, and repeat auth runtime [grants.sql](../../libs/prisma/auth/grants.sql). The Journeys runtime needs DML on `McpReadExecution`. Follow the existing local service configuration in [README.md](README.md) and [GRANTED_READS.md](../api-mcp/GRANTED_READS.md). No AWS provisioning is needed. Use isolated `auth_issue_10575`, `auth_issue_10575_reads` and `journeys_issue_10575` databases on the normal local PostgreSQL service. Never use the shared `journeys` database.
+Apply the ordered Users profile/authorization and Journeys migrations, generate surviving Prisma clients and verify [Users authorization grants](../../../libs/prisma/users/authorization-grants.sql). The Journeys runtime needs DML on `McpReadExecution`. Use the [API Users local workflow](../../api-mcp/LOCAL_AUTHORIZATION.md) with issue-specific Users/Journeys databases. Old Auth storage and credentials remain intact.
 
-Set `AUTH_TEST_DATABASE_URL` to a restricted role on the first auth database, `AUTH_TEST_MIGRATION_DATABASE_URL` to its local migration role, `READS_TEST_AUTH_DATABASE_URL` to the second restricted auth database and `READS_TEST_JOURNEYS_DATABASE_URL` to the isolated Journeys database. Then run:
+The owning unit command requires no database fixture:
 
 ```sh
-pnpm exec nx run-many -t test-unit --projects=api-auth,api-mcp,api-journeys,journeys-admin
+pnpm exec nx run-many -t test-unit --projects=api-users,api-mcp,api-journeys,journeys-admin
 ```
 
 ### Unit checks and manual verification
 
-MCP automated checks are unit-only under #10799. See [the unit command contract](../api-mcp/TESTING.md). Required local behavior, authorization, database, startup/image and rollback observations remain manual checks. Record unexecuted checks as pending; unit results do not qualify those behaviors.
+MCP automated checks are unit-only under #10799. See [the unit command contract](../../api-mcp/TESTING.md). Required local behavior, authorization, database, startup/image and rollback observations remain manual checks. Record unexecuted checks as pending; unit results do not qualify those behaviors.
 
 Manually verify withdrawal across accepted readers/senders and owning writes, bounded cleanup and pending/complete refresh using synthetic issue-local state. Observe process replacement and positive executor settlement; a terminated MCP transport cannot establish settlement. Preserve the required account and connection race checks below.
 
@@ -49,4 +49,4 @@ Manually verify withdrawal across accepted readers/senders and owning writes, bo
 
 Normal Admin browser/Firebase cases remain unexecuted: use two approved accounts to verify owner versus team-manager isolation, selection review, View only downgrade/upgrade, lost rights, stale tabs, CSRF/logout and Pending/Complete refresh through real connection/reconnection flows. Verify disable/delete/recreation/revocation through supported account paths when #10550 joins the coordinator. Host container qualification, assembled service configuration, AWS operation and Claude/ChatGPT staging transcripts remain with their designated owners. Browser QA was not requested in this coding run.
 
-The [saved edit participant](../api-mcp/SAVED_EDITS.md) consumes the durable disconnect purge intent, removes every inverse including a final accepted write, and acknowledges `ConnectionHistoryPurge.completedAt` only after the owning transaction commits. Detailed results follow their independent 30-day cutoff; account retirement clears private results and recovery payloads while retaining necessary reconciliation evidence and a permanently closed namespace. Removed-journey history stays inaccessible under the existing grant and retention limits. Account deletion integration belongs to #10550 and introduces no media cleanup. These unexecuted checks remain required before final release. The parent #10574 renewal-deadline review decision is unchanged and remains unresolved.
+The [saved edit participant](../../api-mcp/SAVED_EDITS.md) consumes the durable disconnect purge intent, removes every inverse including a final accepted write, and acknowledges `ConnectionHistoryPurge.completedAt` only after the owning transaction commits. Detailed results follow their independent 30-day cutoff; account retirement clears private results and recovery payloads while retaining necessary reconciliation evidence and a permanently closed namespace. Removed-journey history stays inaccessible under the existing grant and retention limits. Account deletion integration belongs to #10550 and introduces no media cleanup. These unexecuted checks remain required before final release. The parent #10574 renewal-deadline review decision is unchanged and remains unresolved.

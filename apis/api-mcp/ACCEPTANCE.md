@@ -7,7 +7,7 @@ This is the initial local artifact phase of [#10565](https://github.com/JesusFil
 MCP automated verification is limited to the explicit units in [TESTING.md](TESTING.md).
 
 ```sh
-pnpm exec nx run-many -t test-unit --projects=api-auth,api-mcp,api-users,api-journeys,api-gateway,api-media,journeys-admin
+pnpm exec nx run-many -t test-unit --projects=api-mcp,api-users,api-journeys,api-gateway,api-media,journeys-admin
 ```
 
 The former local acceptance collector, suite map, real-database runners and report requirements were removed under #10799. The retained plan and verify-stage commands validate declarations and operator-supplied evidence offline. They do not launch participants or qualify a candidate.

@@ -42,7 +42,9 @@ describe('closed mounted appearance commands', () => {
       ])
         expect(values.length).toBeGreaterThan(0)
       for (const axis of ['positive', 'negative', 'replay', 'race'] as const)
-        expect(row.evidence[axis]).toContain('grantedAppearance.spec.ts:')
+        expect(row.evidence[axis]).toMatch(
+          /^Historical #10556 grantedAppearance suite, removed by #10799: \S/
+        )
     }
   )
 

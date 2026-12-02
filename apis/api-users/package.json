@@ -8,6 +8,11 @@
     "ipaddr.js": "2.5.0",
     "oidc-provider": "9.15.0",
     "prisma": "^7.0.0",
-    "undici": "6.23.0"
+    "undici": "6.23.0",
+    "zod": "4.3.5"
+  },
+  "devDependencies": {
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "@types/oidc-provider": "9.13.1"
   }
 }
