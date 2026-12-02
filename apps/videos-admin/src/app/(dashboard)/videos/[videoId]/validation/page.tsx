@@ -52,8 +52,8 @@ function ValidationLoadError({ error }: { error: Error }): ReactElement {
     <Alert severity="error" variant="outlined">
       <AlertTitle>Unable to load media validation</AlertTitle>
       <Typography variant="body2">
-        The video exists, but its media validation data could not be loaded.
-        Try refreshing, or contact support if this continues.
+        The video exists, but its media validation data could not be loaded. Try
+        refreshing, or contact support if this continues.
       </Typography>
       {process.env.NODE_ENV !== 'production' && error.message !== '' ? (
         <Typography sx={{ mt: 1 }} variant="caption" component="p">
