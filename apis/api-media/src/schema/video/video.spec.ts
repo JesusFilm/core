@@ -1734,6 +1734,7 @@ describe('video', () => {
         ...video,
         slug: 'new-slug'
       })
+      prismaMock.video.findUnique.mockResolvedValueOnce({ slug: 'new-slug' } as any)
       prismaMock.videoVariant.findFirst.mockResolvedValueOnce({
         id: 'variantId'
       } as unknown as VideoVariant)
@@ -1764,11 +1765,15 @@ describe('video', () => {
           availableLanguages: { isEmpty: false }
         }
       })
+      expect(prismaMock.video.findUnique).toHaveBeenCalledWith({
+        where: { id: 'videoId' },
+        select: { slug: true }
+      })
       expect(prismaMock.videoVariant.findFirst).toHaveBeenCalledWith(
         expect.objectContaining({
           where: {
             videoId: 'videoId',
-            slug: { endsWith: '/english' },
+            slug: 'new-slug/english',
             published: true
           }
         })

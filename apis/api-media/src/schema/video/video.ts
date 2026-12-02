@@ -384,11 +384,24 @@ export const Video = builder.prismaObject('Video', {
           !isEmpty(variableValueId) &&
           !isEmpty(requestedLanguage)
         ) {
+          // Match the video's current slug exactly, not just the language
+          // suffix - an unordered `endsWith` can also return a variant left
+          // behind on a different video (e.g. by a videoId move that didn't
+          // touch its slug), since its slug can share the same suffix
+          // without being this video's canonical variant (see PR #9978
+          // review thread). Reading Video.slug directly here, rather than
+          // trusting the parent object, is correct regardless of what this
+          // query's GraphQL selection happens to include elsewhere.
+          const currentVideo = await prisma.video.findUnique({
+            where: { id: video.id },
+            select: { slug: true }
+          })
+          if (currentVideo == null) return null
           return await prisma.videoVariant.findFirst({
             ...query,
             where: {
               videoId: video.id,
-              slug: { endsWith: `/${requestedLanguage}` },
+              slug: `${currentVideo.slug}/${requestedLanguage}`,
               published: input?.onlyPublished === false ? undefined : true
             }
           })
