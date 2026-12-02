@@ -3,7 +3,7 @@ name: MCP unit checks
 on:
   pull_request:
     paths:
-      - 'apis/api-mcp/**'
+      - 'mcps/next-steps/**'
       - 'apis/api-users/**'
       - 'apis/api-journeys/**'
       - 'apis/api-gateway/**'
@@ -15,10 +15,13 @@ on:
       - 'tools/scripts/mcp-acceptance*'
       - 'tools/scripts/mcp-operations*'
       - 'tools/scripts/mcp-release*'
+      - 'tools/scripts/mcp-local*'
+      - 'Procfile*'
       - 'package.json'
       - 'nx.json'
       - 'tsconfig*.json'
       - 'pnpm-lock.yaml'
+      - 'pnpm-workspace.yaml'
       - '.github/workflows/mcp-unit.yml'
 
 permissions:
@@ -43,7 +46,7 @@ jobs:
         env:
           DISABLE_ERD: true
       - name: Run the explicit unit inventory
-        run: pnpm exec nx run-many -t test-unit --projects=api-mcp,api-users,api-journeys,api-gateway,api-media,journeys-admin --parallel=2
+        run: pnpm exec nx run-many -t test-unit --projects=mcp-next-steps,api-users,api-journeys,api-gateway,api-media,journeys-admin --parallel=2
       - uses: actions/upload-artifact@v4
         if: always()
         with:

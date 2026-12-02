@@ -179,7 +179,7 @@ enabling admission. Do not install an age-only S3 lifecycle rule that can delete
 active or unresolved input. AWS provisioning and deployed ingress qualification
 remain with the deployment/operations tickets.
 
-MCP automated checks are unit-only under #10799. See [the unit command contract](../api-mcp/TESTING.md). Required local behavior, authorization, database, startup/image and rollback observations remain manual checks. Record unexecuted checks as pending; unit results do not qualify those behaviors.
+MCP automated checks are unit-only under #10799. See [the unit command contract](../../mcps/next-steps/TESTING.md). Required local behavior, authorization, database, startup/image and rollback observations remain manual checks. Record unexecuted checks as pending; unit results do not qualify those behaviors.
 
 Normal Admin browser identity/refresh/resume qualification, live provider format
 and cancellation evidence, deployed private-bucket/ingress controls, container

@@ -59,7 +59,7 @@ deployment or live provider qualification.
 Follow [TESTING.md](TESTING.md) for unit checks. The former operations, upload and process suites and their CI coverage reports were removed under #10799.
 
 ```sh
-pnpm exec nx run-many -t test-unit --projects=api-users,api-mcp,api-media,api-journeys
+pnpm exec nx run-many -t test-unit --projects=api-users,mcp-next-steps,api-media,api-journeys
 node tools/scripts/mcp-release.mjs tools/scripts/mcp-operations.stage.example.json
 ```
 
@@ -96,12 +96,12 @@ For a complete stop, close effects, close admission, deny the external MCP route
 
 ## Reconciliation and escalation
 
-| Durable owner | Work and evidence                                                                                                                                                                                                                                         |
-| ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| api-users     | `ConnectionChange`, account/permission gates, accepted `ReadPermit` and permanent executor fences. Reconcile only after every accepted participant settles or has positive stop evidence.                                                                 |
-| api-journeys  | `McpReadExecution` and `McpEditExecution` receipts. Acquire the same execution lock to observe a committed receipt or persist a fence before reporting to auth. Exact replay returns an authorized historical receipt without a second save/history step. |
-| api-mcp       | Buffered output sender. Socket closure fences only that guarded sender. A process killed before reporting can leave auth Pending.                                                                                                                         |
-| api-media     | `McpMediaExecution` for staging, dispatch and output; `McpMediaJob` for the shared image/video/generation pipeline. Reconcile through authoritative storage/provider status and executor identity.                                                        |
+| Durable owner  | Work and evidence                                                                                                                                                                                                                                         |
+| -------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| api-users      | `ConnectionChange`, account/permission gates, accepted `ReadPermit` and permanent executor fences. Reconcile only after every accepted participant settles or has positive stop evidence.                                                                 |
+| api-journeys   | `McpReadExecution` and `McpEditExecution` receipts. Acquire the same execution lock to observe a committed receipt or persist a fence before reporting to auth. Exact replay returns an authorized historical receipt without a second save/history step. |
+| mcp-next-steps | Buffered output sender. Socket closure fences only that guarded sender. A process killed before reporting can leave auth Pending.                                                                                                                         |
+| api-media      | `McpMediaExecution` for staging, dispatch and output; `McpMediaJob` for the shared image/video/generation pipeline. Reconcile through authoritative storage/provider status and executor identity.                                                        |
 
 Do not settle by editing a status row, lease expiry, readiness, timeout, disappearance from a load balancer or a missing provider response. For an orphaned MCP sender, correlate `mcp_output_executor_started.executorId` and `processId` with its exact task/process. Positively prove that executor stopped before a matching service identity reports `/internal/reads/fence`. An MCP fence cannot settle a Journeys or media executor. If task identity is unavailable or ambiguous, keep Pending and escalate to the service owner.
 

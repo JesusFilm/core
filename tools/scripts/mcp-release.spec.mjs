@@ -33,7 +33,7 @@ describe('offline stage manifest command', () => {
           await checkReleaseFiles(paths, (line) => output.push(line))
         ).toBe(1)
         expect(output).toEqual([
-          'Release check failed. Use schemaVersion 2 with embedded API Users authority; validate against api-mcp/src/release.ts; no deployment was attempted.'
+          'Release check failed. Use schemaVersion 2 with embedded API Users authority; validate against mcps/next-steps/src/release.ts; no deployment was attempted.'
         ])
       }
       await writeFile(path, '{broken credential-sentinel')

@@ -53,7 +53,7 @@ readable migration requirements remain enforced. See the version 2 example in
 `tools/scripts/mcp-operations.stage.example.json`.
 
 Operator status/recovery uses `AUTH_OPERATIONS_URL`, the explicit private Users
-address from the [local endpoint matrix](../api-mcp/LOCAL_AUTHORIZATION.md).
+address from the [local endpoint matrix](../../mcps/next-steps/LOCAL_AUTHORIZATION.md).
 Keep the operator credential scoped to Users and the protected operator workflow.
 Public ingress must deny introspection, exchange, operations, permissions,
 GraphQL and readiness. Source relocation changes no route, MCP tool, permission,

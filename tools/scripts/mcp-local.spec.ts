@@ -75,7 +75,7 @@ function fixture(): LocalProfiles {
     )
   }
   return {
-    'api-mcp': {
+    'mcp-next-steps': {
       MCP_AUTH_MODE: 'granted-reads',
       MCP_PUBLIC_URL: 'http://127.0.0.1:4010/mcp',
       MCP_ISSUER_URL: issuer,
@@ -160,15 +160,15 @@ describe('local media preflight', () => {
     expect(isolated.filter((line) => line.endsWith('api-users'))).toHaveLength(
       1
     )
-    expect(mcp).toEqual(['mcp: pnpm exec nx serve api-mcp'])
+    expect(mcp).toEqual(['mcp: pnpm exec nx serve mcp-next-steps'])
   })
 
-  it.each(['api-mcp', 'api-journeys', 'api-media'] as const)(
+  it.each(['mcp-next-steps', 'api-journeys', 'api-media'] as const)(
     'rejects public-issuer transport fallback in %s before any probe',
     async (participant) => {
       const profiles = fixture()
       profiles[participant][
-        participant === 'api-mcp'
+        participant === 'mcp-next-steps'
           ? 'MCP_AUTHORITY_URL'
           : 'MCP_READ_AUTHORITY_URL'
       ] = profiles['api-users'].AUTH_ISSUER
@@ -221,9 +221,9 @@ describe('local media preflight', () => {
       ).toBe(true)
     }
     const profiles = fixture()
-    profiles['api-mcp'].AUTH_JWKS = profiles['api-users'].AUTH_JWKS
+    profiles['mcp-next-steps'].AUTH_JWKS = profiles['api-users'].AUTH_JWKS
     expect(validateLocalProfiles(profiles)).toContainEqual({
-      component: 'api-mcp',
+      component: 'mcp-next-steps',
       category: 'local-runtime',
       state: 'failed'
     })
@@ -327,7 +327,7 @@ describe('local media preflight', () => {
 
   it('checks enabled MCP authoring binding, credential and authority routing', () => {
     const profiles = fixture()
-    Object.assign(profiles['api-mcp'], {
+    Object.assign(profiles['mcp-next-steps'], {
       MCP_AUTHORING_ENABLED: 'true',
       MCP_AUTHORING_INTERNAL_URL:
         'http://127.0.0.1:4010/internal/authoring/decision',
@@ -351,11 +351,11 @@ describe('local media preflight', () => {
         'authoring-participant'
       ])
     )
-    profiles['api-mcp'].MCP_READ_ENVIRONMENT = 'local'
-    profiles['api-mcp'].MCP_AUTHORING_INTERNAL_SECRET =
+    profiles['mcp-next-steps'].MCP_READ_ENVIRONMENT = 'local'
+    profiles['mcp-next-steps'].MCP_AUTHORING_INTERNAL_SECRET =
       profiles['api-journeys'].JOURNEYS_MCP_INTERNAL_SECRET
     profiles['api-journeys'].MCP_AUTHORING_AUTHORITY_URL =
-      profiles['api-mcp'].MCP_AUTHORING_INTERNAL_URL
+      profiles['mcp-next-steps'].MCP_AUTHORING_INTERNAL_URL
     expect(
       validateLocalProfiles(profiles).filter(
         (entry) => entry.state === 'failed'
@@ -490,7 +490,7 @@ describe('bounded local process ownership', () => {
   beforeEach(() => vi.useFakeTimers())
   afterEach(() => vi.useRealTimers())
 
-  it.each(['api-users', 'api-mcp', 'gateway-watcher'])(
+  it.each(['api-users', 'mcp-next-steps', 'gateway-watcher'])(
     'kills composed %s within the outer deadline even when its wrapper receives SIGTERM late',
     async (participant) => {
       const worker = serviceProcess()

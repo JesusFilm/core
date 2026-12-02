@@ -111,6 +111,6 @@ MCP automated verification is unit-only under #10799. Participating owners expos
 `test-unit`; use `pnpm exec nx run-many -t test-unit --projects=<affected-owners>`
 for ready-ticket verification. The explicit inventories, strict execution checks,
 removed suites and mandatory manual branch checks are documented in
-[the MCP testing contract](../../apis/api-mcp/TESTING.md). Do not recreate removed
+[the MCP testing contract](../../mcps/next-steps/TESTING.md). Do not recreate removed
 browser, listener, database, process or container suites. Unit success does not
 clear behavior, authorization, database, image/startup or rollback observations.

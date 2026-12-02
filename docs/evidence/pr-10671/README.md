@@ -1,6 +1,6 @@
 # Release acceptance local qualification
 
-Historical evidence only. #10799 removed the MCP end-to-end suites and runners used below. These commands document past observations, are no longer executable, and do not require recreating those suites. Current unit commands and manual verification requirements are in [TESTING.md](../../../apis/api-mcp/TESTING.md).
+Historical evidence only. #10799 removed the MCP end-to-end suites and runners used below. These commands document past observations, are no longer executable, and do not require recreating those suites. Current unit commands and manual verification requirements are in [TESTING.md](../../../mcps/next-steps/TESTING.md).
 
 The video fixture now derives the ticket number from its validated Media database namespace and passes it to the shared Auth/Journeys fixture. Both isolation guards remain active. This fixes the nested setup failure after the outer guard had admitted #10565.
 
@@ -50,7 +50,7 @@ pnpm exec vitest run --config apis/api-mcp/vitest.acceptance.config.mts
 pnpm exec tsx tools/scripts/mcp-acceptance.mjs local /tmp/phoebe-issue-10565/fresh-review-run
 ```
 
-Use a fresh output directory for each invocation. See [the acceptance runbook](../../../apis/api-mcp/ACCEPTANCE.md) for supported focused reruns and the complete release checklist.
+Use a fresh output directory for each invocation. See [the acceptance runbook](../../../mcps/next-steps/ACCEPTANCE.md) for supported focused reruns and the complete release checklist.
 
 ## Coverage service status
 

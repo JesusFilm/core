@@ -1,6 +1,6 @@
 analytics: pnpm exec tsx tools/scripts/mcp-local.ts service "$MCP_LOCAL_ENV_DIR" api-analytics
 gateway-watcher: pnpm exec tsx tools/scripts/mcp-local.ts service "$MCP_LOCAL_ENV_DIR" gateway-watcher
-mcp: pnpm exec tsx tools/scripts/mcp-local.ts service "$MCP_LOCAL_ENV_DIR" api-mcp
+mcp: pnpm exec tsx tools/scripts/mcp-local.ts service "$MCP_LOCAL_ENV_DIR" mcp-next-steps
 gateway: pnpm exec tsx tools/scripts/mcp-local.ts service "$MCP_LOCAL_ENV_DIR" api-gateway
 journeys: pnpm exec tsx tools/scripts/mcp-local.ts service "$MCP_LOCAL_ENV_DIR" api-journeys
 media: pnpm exec tsx tools/scripts/mcp-local.ts service "$MCP_LOCAL_ENV_DIR" api-media

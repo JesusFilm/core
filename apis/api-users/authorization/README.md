@@ -21,7 +21,7 @@ through the same implementation.
 
 Follow [the host contract](../AUTHORIZATION.md),
 [Users storage provisioning](../../../libs/prisma/users/AUTHORIZATION.md) and
-[local startup](../../api-mcp/LOCAL_AUTHORIZATION.md). Public routes expose the
+[local startup](../../../mcps/next-steps/LOCAL_AUTHORIZATION.md). Public routes expose the
 OAuth protocol, consent and owner connection management. Exchange, introspection,
 permissions and operator commands use the explicit private Users address.
 
@@ -31,7 +31,7 @@ fixed-grant scenarios in those records do not override the current dynamic
 eligibility policy. Units and manual observations are separate under #10799.
 
 ```sh
-pnpm exec nx run-many -t test-unit --projects=api-users,api-mcp
+pnpm exec nx run-many -t test-unit --projects=api-users,mcp-next-steps
 pnpm exec nx build api-users --configuration=production
 ```
 

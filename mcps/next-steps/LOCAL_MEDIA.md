@@ -89,7 +89,7 @@ The verified starting revision was `251ac514a5aac6092d0bc85a4ad824de07193552`,
 including prerequisite #10799 through PR #10801. The unit command is:
 
 ```sh
-pnpm exec nx run-many -t test-unit --projects=api-media,api-journeys,api-mcp
+pnpm exec nx run-many -t test-unit --projects=api-media,api-journeys,mcp-next-steps
 ```
 
 The PR records final test counts and checked commit. Isolated configuration,

@@ -69,7 +69,7 @@ its loopback is not this VM. Never substitute a service-only DNS name into conse
 | Users deletion                                        | Host-bound retirement operation                                                                     | Direct embedded call. Omit legacy `MCP_ACCOUNT_AUTHORITY_URL` and `MCP_ACCOUNT_AUTHORITY_SECRET`                  |
 | Operator CLI                                          | `AUTH_OPERATIONS_URL`, authenticated operations transport                                           | Private Users origin. No fallback to `AUTH_ISSUER`                                                                |
 
-Keep the [#10779 route and credential contract](../api-users/AUTHORIZATION.md)
+Keep the [#10779 route and credential contract](../../apis/api-users/AUTHORIZATION.md)
 unchanged. Only protocol/consent/owner-management routes are public. Internal
 exchange/fence/permissions/operations, introspection, GraphQL and readiness are
 private. Configure each distinct service credential to match its counterpart:
@@ -90,7 +90,7 @@ from MCP credentials. The Firebase service-account project in Users must match
 ## Configure, start, check and stop
 
 Create an external private profile directory, mode 700, with mode 600 files:
-`api-users.env`, `api-mcp.env`, `api-gateway.env`, `api-journeys.env`,
+`api-users.env`, `mcp-next-steps.env`, `api-gateway.env`, `api-journeys.env`,
 `api-media.env`, `api-languages.env`, `api-analytics.env`, `journeys-admin.env`.
 Use dotenv syntax and quoted single-line JSON. Each runtime profile contains only
 that participant's settings and approved credentials. No `api-auth.env` is loaded.
@@ -100,7 +100,7 @@ and MCP default to `127.0.0.1`; deployed production APIs retain their container
 bind. The local checker rejects a public bind override.
 
 Configure the issuer allowlist proxy before the check. Render
-[the nginx fixture](../api-users/authorization.nginx.conf.template) into a private
+[the nginx fixture](../../apis/api-users/authorization.nginx.conf.template) into a private
 nginx `http` context with its own PID/log/temp paths. Substitute only
 `AUTH_PUBLIC_HOSTNAME=localhost`, `AUTH_PUBLIC_HOST=localhost:14879` and
 `USERS_PRIVATE_HOST=127.0.0.1:4002`. Use envsubst's explicit variable allowlist,
@@ -228,16 +228,16 @@ for that deliberate topology change. Its retained wrapper uses the Users adapter
 a return to the original Auth database instead needs the recorded older
 Auth-schema binary and its original configuration. Never point the standalone
 Auth adapter at Users, copy grants or keys, or reactivate an old grant implicitly.
-No live rollback is authorized by #10781. See [the retirement inventory](../api-users/AUTHORIZATION-RETIREMENT.md).
+No live rollback is authorized by #10781. See [the retirement inventory](../../apis/api-users/AUTHORIZATION-RETIREMENT.md).
 
 ## Verification and deferred feature checks
 
 Run the owning units, then the repository lint/fix and affected type gates:
 
 ```sh
-pnpm exec nx run-many -t test-unit --projects=api-users,api-mcp,api-journeys,api-gateway,api-media,journeys-admin
+pnpm exec nx run-many -t test-unit --projects=api-users,mcp-next-steps,api-journeys,api-gateway,api-media,journeys-admin
 pnpm exec nx build api-users --configuration=production
-pnpm exec nx build api-mcp
+pnpm exec nx build mcp-next-steps
 ```
 
 #10799 removed the former full-path runners and reports. They are scenario

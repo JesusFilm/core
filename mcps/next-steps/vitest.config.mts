@@ -17,7 +17,7 @@ export default defineConfig({
       include: ['src/**/*.ts'],
       exclude: ['src/index.ts'],
       reporter: ['text', 'cobertura'],
-      reportsDirectory: '../../coverage/apis/api-mcp'
+      reportsDirectory: '../../coverage/mcps/next-steps'
     }
   }
 })
