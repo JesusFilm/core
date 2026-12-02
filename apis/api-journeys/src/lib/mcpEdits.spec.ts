@@ -103,9 +103,12 @@ function fixture(hooks: JourneyEditHooks = {}) {
   const db = mockDeep<PrismaClient>()
   const journey = {
     id: 'journey',
+    slug: 'saved-journey',
+    publishedAt: new Date('2026-11-01T00:00:00Z'),
     menuStepBlockId: null,
     teamId: 'team',
     status: 'draft',
+    website: false,
     aiEditingEnabled: true,
     template: false,
     templateSite: false,
@@ -135,6 +138,7 @@ function fixture(hooks: JourneyEditHooks = {}) {
     block('text', 'TypographyBlock', 'card'),
     block('sibling', 'TypographyBlock', 'card', 1)
   ]
+  let effects: Array<Record<string, unknown>> = []
   let operations: Operation[] = []
   let history: History[] = []
   let revision = 1n
@@ -146,6 +150,7 @@ function fixture(hooks: JourneyEditHooks = {}) {
   })
   db.journey.findUnique.mockImplementation(() => resolved(journey))
   db.journey.findFirst.mockResolvedValue(null)
+  db.journey.findUniqueOrThrow.mockImplementation(() => resolved(journey))
   db.journeyProfile.findUnique.mockResolvedValue({
     acceptedTermsAt: new Date()
   } as never)
@@ -177,6 +182,8 @@ function fixture(hooks: JourneyEditHooks = {}) {
     resolved(
       blocks.filter(
         (row) =>
+          (typeof args?.where?.typename !== 'string' ||
+            row.typename === args.where.typename) &&
           (typeof args?.where?.parentBlockId !== 'string' ||
             row.parentBlockId === args.where.parentBlockId) &&
           (args?.where?.deletedAt !== null || row.deletedAt === null)
@@ -203,6 +210,7 @@ function fixture(hooks: JourneyEditHooks = {}) {
     revision++
     return resolved(row)
   })
+  db.customDomain.findMany.mockResolvedValue([])
   db.action.findMany.mockResolvedValue([])
   db.mcpEditOperation.findFirst.mockImplementation((args) =>
     resolved(
@@ -213,6 +221,11 @@ function fixture(hooks: JourneyEditHooks = {}) {
       )
     )
   )
+  db.mcpEditEffect.create.mockImplementation((args) => {
+    const effect = args.data as unknown as Record<string, unknown>
+    effects.push(effect)
+    return resolved(effect)
+  })
   db.mcpEditOperation.create.mockImplementation((args) => {
     const row = args.data as unknown as Operation
     operations.push(row)
@@ -255,11 +268,13 @@ function fixture(hooks: JourneyEditHooks = {}) {
       operations,
       history,
       revision,
+      effects,
       mcpSaveCount
     })
     try {
       return await (callback as (tx: PrismaClient) => Promise<unknown>)(db)
     } catch (error) {
+      effects = saved.effects
       blocks = saved.blocks
       operations = saved.operations
       history = saved.history
@@ -276,7 +291,8 @@ function fixture(hooks: JourneyEditHooks = {}) {
     request: ReadRequest,
     overrides: Record<string, unknown> = {},
     stage: 'read' | 'output' | 'authoring' = 'read',
-    dataHash?: string
+    dataHash?: string,
+    writerVersion = '2'
   ) => {
     request = readRequest.parse(request)
     const credential = signEnvelope(
@@ -303,7 +319,7 @@ function fixture(hooks: JourneyEditHooks = {}) {
     const body = JSON.stringify({
       request,
       stage,
-      ...(stage === 'read' ? { authoringContractVersion: '1' } : {}),
+      ...(stage === 'read' ? { authoringContractVersion: writerVersion } : {}),
       ...(stage === 'output' ? { dataHash, outputHash: 'a'.repeat(64) } : {})
     })
     return handler(
@@ -341,11 +357,18 @@ function fixture(hooks: JourneyEditHooks = {}) {
     journey,
     invoke,
     edit,
-    state: () => ({ blocks, operations, history, revision, mcpSaveCount })
+    state: () => ({
+      blocks,
+      operations,
+      history,
+      revision,
+      effects,
+      mcpSaveCount
+    })
   }
 }
 
-describe('dynamic draft edit owner', () => {
+describe('dynamic draft and published edit owner', () => {
   beforeEach(() => vi.clearAllMocks())
 
   afterEach(() => vi.unstubAllGlobals())
@@ -883,9 +906,122 @@ describe('dynamic draft edit owner', () => {
     expect(state().mcpSaveCount).toBe(3n)
   })
 
+  it('saves a live published edit and its history with a durable public delivery intent', async () => {
+    const { db, journey, invoke, edit, state } = fixture()
+    journey.status = 'published'
+    const publishedAt = journey.publishedAt
+    const request = edit()
+    const response = await invoke(request)
+    expect(response.status).toBe(200)
+    const { data: receipt } = await response.json()
+    expect(receipt).toMatchObject({
+      status: 'committed',
+      committedRevision: '2',
+      publicDelivery: { state: 'pending', observedAt: 'commit' }
+    })
+    expect(db.mcpEditEffect.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          kind: 'public_revalidation',
+          status: 'pending',
+          completedAt: null,
+          payload: expect.objectContaining({
+            revision: '2',
+            paths: expect.arrayContaining([
+              '/home/saved-journey',
+              '/home/embed/saved-journey'
+            ])
+          })
+        })
+      })
+    )
+    expect((await (await invoke(request)).json()).data).toEqual(receipt)
+    for (const tool of ['journey_undo', 'journey_redo'] as const) {
+      const result = await invoke({
+        tool,
+        input: {
+          journeyId: journey.id,
+          entryId: receipt.historyId,
+          expectedRevision: state().revision.toString(),
+          idempotencyKey: randomUUID()
+        }
+      })
+      expect(result.status).toBe(200)
+      expect((await result.json()).data.publicDelivery.state).toBe('pending')
+    }
+    expect(state().operations).toHaveLength(3)
+    expect(state().history).toHaveLength(1)
+    expect(state().mcpSaveCount).toBe(3n)
+    expect(
+      state().effects.filter((effect) => effect.kind === 'public_revalidation')
+    ).toHaveLength(3)
+    expect(journey.status).toBe('published')
+    expect(journey.publishedAt).toBe(publishedAt)
+  })
+
+  it('retains both old and new website Step routes in the same saved intent', async () => {
+    featureAuthority()
+    const { journey, invoke, edit, state } = fixture()
+    journey.status = 'published'
+    journey.website = true
+    state().blocks.find((block) => block.id === 'step')!.slug = 'before'
+    const response = await invoke(
+      edit([{ type: 'card_slug_set', step: { id: 'step' }, slug: 'after' }])
+    )
+    expect(response.status).toBe(200)
+    const intent = state().effects.find(
+      (effect) => effect.kind === 'public_revalidation'
+    )!
+    expect(intent.payload).toMatchObject({
+      paths: expect.arrayContaining([
+        '/home/saved-journey/before',
+        '/home/saved-journey/after',
+        '/home/saved-journey/step'
+      ])
+    })
+  })
+
+  it('records no public intent for a no-op and rolls back content, revision, receipt, history and intent together', async () => {
+    let fail = false
+    const { journey, invoke, edit, state } = fixture({
+      checkpoint: async (point) => {
+        if (point === 'before_commit' && fail)
+          throw new Error('controlled rollback')
+      }
+    })
+    journey.status = 'published'
+    const noop = await invoke(
+      edit([{ type: 'typography_set', blockId: 'text', content: 'Original' }])
+    )
+    expect(noop.status).toBe(200)
+    expect((await noop.json()).data.publicDelivery).toBeUndefined()
+    expect(
+      state().effects.filter((effect) => effect.kind === 'public_revalidation')
+    ).toHaveLength(0)
+    const before = structuredClone(state())
+    fail = true
+    expect((await invoke(edit())).status).toBe(403)
+    expect(state()).toEqual(before)
+  })
+
+  it('denies legacy writer version before preparing an execution and protected published output after disable', async () => {
+    const { journey, invoke, edit, db } = fixture()
+    journey.status = 'published'
+    const request = edit()
+    expect((await invoke(request, {}, 'read', undefined, '1')).status).toBe(403)
+    expect(db.mcpEditExecution.create).not.toHaveBeenCalled()
+    const { data } = await (await invoke(request)).json()
+    expect(data.publicDelivery).toBeDefined()
+    journey.aiEditingEnabled = false
+    expect((await invoke(request)).status).toBe(403)
+    expect(
+      (await invoke(request, {}, 'output', fingerprint(data))).status
+    ).toBe(403)
+    expect(db.mcpEditOperation.create).toHaveBeenCalledOnce()
+  })
+
   it.each([
     'disabled',
-    'published',
     'template',
     'templateSite',
     'foreign',
@@ -898,7 +1034,6 @@ describe('dynamic draft edit owner', () => {
   ])('denies %s without a saved operation or history', async (condition) => {
     const { journey, invoke, edit, state } = fixture()
     if (condition === 'disabled') journey.aiEditingEnabled = false
-    if (condition === 'published') journey.status = 'published'
     if (condition === 'template') journey.template = true
     if (condition === 'templateSite') journey.templateSite = true
     if (condition === 'foreign') journey.team.userTeams = []

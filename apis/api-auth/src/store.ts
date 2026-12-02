@@ -3,7 +3,10 @@ import { createHash } from 'node:crypto'
 
 import { type Adapter, type AdapterPayload, errors } from 'oidc-provider'
 
-import { type Prisma, type PrismaClient } from '@core/prisma/auth/client'
+import {
+  type Prisma,
+  type PrismaClient
+} from '@core/prisma/users/authorizationClient'
 import { isDynamicPolicy } from '@core/yoga/mcp/accessPolicy'
 
 import { type AuthConfig, environmentBinding } from './config'
@@ -49,18 +52,33 @@ export async function assertEnvironment(
 export async function assertRuntimeRole(db: Database): Promise<void> {
   const [role] = await db.$queryRaw<Array<{ unsafe: boolean }>>`
     SELECT (rolsuper OR rolcreatedb OR rolcreaterole OR rolbypassrls
-      OR has_database_privilege(current_user, current_database(), 'CREATE')
-      OR has_schema_privilege(current_user, 'public', 'CREATE')
-      OR EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND pg_has_role(current_user, tableowner, 'USAGE'))) AS unsafe
+      OR has_any_column_privilege(current_user, 'public."User"', 'INSERT,UPDATE')
+      OR has_table_privilege(current_user, 'public."User"', 'DELETE,TRUNCATE')
+      OR has_database_privilege(current_user, current_database(), 'CREATE,TEMP')
+      OR EXISTS (SELECT 1 FROM pg_database WHERE datname = current_database() AND pg_has_role(current_user, datdba, 'MEMBER'))
+      OR EXISTS (SELECT 1 FROM pg_namespace WHERE nspname !~ '^pg_' AND nspname <> 'information_schema' AND has_schema_privilege(current_user, oid, 'CREATE'))
+      OR EXISTS (SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname !~ '^pg_' AND n.nspname <> 'information_schema' AND pg_has_role(current_user, c.relowner, 'MEMBER'))
+      OR EXISTS (SELECT 1 FROM pg_roles r WHERE pg_has_role(current_user, r.oid, 'MEMBER') AND (r.rolsuper OR r.rolcreatedb OR r.rolcreaterole OR r.rolbypassrls))) AS unsafe
     FROM pg_roles WHERE rolname = current_user`
   if (!role || role.unsafe)
     throw new Error('Restricted runtime database role required')
   const [permissions] = await db.$queryRaw<Array<{ allowed: boolean }>>`
-    SELECT bool_and(has_table_privilege(current_user, quote_ident(name), privilege)) AS allowed
-    FROM unnest(ARRAY['AuthEnvironment', 'OAuthArtifact', 'AgentConnection', 'ConsentReview', 'AgentRenewalReview', 'AuthorizationGate', 'SecurityAudit', 'ReadPermit', 'AgentAccessReview', 'ConnectionChange', 'ConnectionHistoryPurge', 'ReadExecutor', 'PermissionChange', 'RetiredAccount']) AS tables(name)
+    SELECT (bool_and(has_table_privilege(current_user, 'public.' || quote_ident(name), privilege)) AND has_function_privilege(current_user, 'public.agent_approval_profile(text)', 'EXECUTE')) AS allowed
+    FROM unnest(ARRAY['AuthEnvironment', 'OAuthArtifact', 'UserAIAgent', 'ConsentReview', 'AgentRenewalReview', 'AuthorizationGate', 'SecurityAudit', 'ReadPermit', 'AgentAccessReview', 'ConnectionChange', 'ConnectionHistoryPurge', 'ReadExecutor', 'PermissionChange', 'RetiredAccount']) AS tables(name)
     CROSS JOIN unnest(ARRAY['SELECT', 'INSERT', 'UPDATE', 'DELETE']) AS privileges(privilege)`
   if (!permissions?.allowed)
     throw new Error('Auth storage permissions unavailable')
+}
+
+/** A profile is a reference, never the account's authority identity. */
+export async function lockApprovalProfile(
+  transaction: Transaction,
+  userId: string
+): Promise<string> {
+  const [profile] = await transaction.$queryRaw<Array<{ id: string }>>`
+    SELECT id FROM public.agent_approval_profile(${userId})`
+  if (!profile) throw new AuthorizationChanged('User profile unavailable')
+  return profile.id
 }
 
 export type IdentityEvidence = {
@@ -88,7 +106,7 @@ async function credentialGates(
 ): Promise<GateSnapshot> {
   const existing = requestGateSnapshots.getStore()?.get(grantId)
   if (existing) return existing
-  const connection = await db.agentConnection.findUnique({ where: { grantId } })
+  const connection = await db.userAIAgent.findUnique({ where: { grantId } })
   if (!connection) throw new errors.InvalidGrant('Consent unavailable')
   const gates = await captureGates(db, connectionGateIds(connection))
   requestGateSnapshots.getStore()?.set(grantId, gates)
@@ -121,7 +139,7 @@ export function adapterFactory(
           model
         )
       ) {
-        const connection = await db.agentConnection.findUnique({
+        const connection = await db.userAIAgent.findUnique({
           where: { grantId }
         })
         const now = await databaseTime(db)
@@ -143,8 +161,8 @@ export function adapterFactory(
         // afterwards, so that wait cannot admit an expired credential.
         const valid = await root.$transaction(async (transaction) => {
           await lockGates(transaction, gates)
-          await transaction.$queryRaw`SELECT id FROM "AgentConnection" WHERE "grantId" = ${grantId} FOR SHARE`
-          const current = await transaction.agentConnection.findUnique({
+          await transaction.$queryRaw`SELECT id FROM "UserAIAgent" WHERE "grantId" = ${grantId} FOR SHARE`
+          const current = await transaction.userAIAgent.findUnique({
             where: { grantId }
           })
           return (
@@ -193,8 +211,8 @@ export function adapterFactory(
             payload.grantId &&
             ['AccessToken', 'RefreshToken', 'AuthorizationCode'].includes(model)
           ) {
-            await transaction.$queryRaw`SELECT id FROM "AgentConnection" WHERE "grantId" = ${payload.grantId} FOR SHARE`
-            const connection = await transaction.agentConnection.findUnique({
+            await transaction.$queryRaw`SELECT id FROM "UserAIAgent" WHERE "grantId" = ${payload.grantId} FOR SHARE`
+            const connection = await transaction.userAIAgent.findUnique({
               where: { grantId: payload.grantId }
             })
             if (
@@ -282,7 +300,7 @@ export function adapterFactory(
         await db.oAuthArtifact.deleteMany({ where: { model, id } })
       },
       async revokeByGrantId(grantId) {
-        const connection = await root.agentConnection.findUnique({
+        const connection = await root.userAIAgent.findUnique({
           where: { grantId }
         })
         if (!connection || connection.revokedAt) {
@@ -295,8 +313,8 @@ export function adapterFactory(
         ])
         await root.$transaction(async (tx) => {
           await lockGates(tx, gates)
-          await tx.$queryRaw`SELECT id FROM "AgentConnection" WHERE id = ${connection.id} FOR UPDATE`
-          const current = await tx.agentConnection.findUniqueOrThrow({
+          await tx.$queryRaw`SELECT id FROM "UserAIAgent" WHERE id = ${connection.id} FOR UPDATE`
+          const current = await tx.userAIAgent.findUniqueOrThrow({
             where: { id: connection.id }
           })
           if (current.version !== connection.version || current.revokedAt)

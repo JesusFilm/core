@@ -1,4 +1,4 @@
-export type ApiRevalidateJobs = RevalidateJob
+export type ApiRevalidateJobs = RevalidateJob | { intentId: string }
 
 /** Revalidate one journey page by slug (and custom hostname), optionally re-scraping Facebook. */
 export interface RevalidateSlugJob {
@@ -23,7 +23,7 @@ export interface RevalidatePathsJob {
 export type RevalidateJob = RevalidateSlugJob | RevalidatePathsJob
 
 export function isRevalidatePathsJob(
-  job: RevalidateJob
+  job: ApiRevalidateJobs
 ): job is RevalidatePathsJob {
   return Array.isArray((job as RevalidatePathsJob).paths)
 }

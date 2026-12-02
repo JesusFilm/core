@@ -131,7 +131,7 @@ export const formCommandRegistry = Object.fromEntries(
       requiredRole: 'journey:update',
       requiredGrant: 'journeys:edit',
       sourceChecks: [
-        'ordinary-draft',
+        'ordinary-active-journey',
         'actual-parent-chain',
         'current-team-integration-route'
       ],

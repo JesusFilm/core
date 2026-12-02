@@ -41,7 +41,7 @@ const config = readConfig({
   AUTH_INTROSPECTION_CLIENT_ID: 'introspection',
   AUTH_INTROSPECTION_CLIENT_SECRET:
     'controlled-introspection-secret-at-least-32',
-  PG_DATABASE_URL_AUTH:
+  PG_DATABASE_URL_USERS_AUTH:
     'postgresql://controlled:controlled@127.0.0.1:5432/auth_issue_10794'
 })
 const metadata: AllClientMetadata = {

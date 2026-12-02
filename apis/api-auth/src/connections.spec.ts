@@ -3,7 +3,7 @@ import { createHmac } from 'node:crypto'
 import type OidcProvider from 'oidc-provider'
 import { mockDeep } from 'vitest-mock-extended'
 
-import type { Prisma } from '@core/prisma/auth/client'
+import type { Prisma } from '@core/prisma/users/authorizationClient'
 import { dynamicPolicy } from '@core/yoga/mcp/accessPolicy'
 
 import type { AuthConfig } from './config'
@@ -11,7 +11,7 @@ import { createConnectionManagement } from './connections'
 import type { Identity } from './identity'
 import { type Database, databaseTime, digest, lockGates } from './store'
 
-type AgentConnection = Prisma.AgentConnectionGetPayload<Record<string, never>>
+type UserAIAgent = Prisma.UserAIAgentGetPayload<Record<string, never>>
 type AgentRenewalReview = Prisma.AgentRenewalReviewGetPayload<
   Record<string, never>
 >
@@ -70,7 +70,7 @@ function fixture(at = now) {
     firebaseCreatedAt: evidence.createdAt,
     historyGeneration: 0,
     revokedAt: null
-  } as AgentConnection
+  } as UserAIAgent
   const review = {
     id: digest(reviewToken),
     connectionId: connection.id,
@@ -82,8 +82,8 @@ function fixture(at = now) {
     validUntil: new Date(at.getTime() + 60000),
     consumedAt: null
   } as AgentRenewalReview
-  db.agentConnection.findFirst.mockResolvedValue(connection)
-  db.agentConnection.findUniqueOrThrow.mockResolvedValue(connection)
+  db.userAIAgent.findFirst.mockResolvedValue(connection)
+  db.userAIAgent.findUniqueOrThrow.mockResolvedValue(connection)
   db.agentRenewalReview.findUnique.mockResolvedValue(review)
   db.connectionChange.findMany.mockResolvedValue([])
   db.authorizationGate.update.mockResolvedValue({ generation: 1 } as never)
@@ -177,7 +177,7 @@ describe('scope-preserving explicit renewal', () => {
         OR: [{ grantId: 'old-grant' }, { model: 'Grant', id: 'old-grant' }]
       }
     })
-    expect(db.agentConnection.update).toHaveBeenCalledWith(
+    expect(db.userAIAgent.update).toHaveBeenCalledWith(
       expect.objectContaining({
         data: expect.objectContaining({
           grantId: 'replacement-grant',
@@ -196,7 +196,7 @@ describe('scope-preserving explicit renewal', () => {
     expect(grant.save).toHaveBeenCalledTimes(1)
     expect(grant.addOIDCScope).not.toHaveBeenCalled()
     expect(grant.addResourceScope).not.toHaveBeenCalled()
-    expect(db.agentConnection.update).toHaveBeenCalledWith(
+    expect(db.userAIAgent.update).toHaveBeenCalledWith(
       expect.objectContaining({
         data: expect.objectContaining({ credentialsPending: true })
       })
@@ -268,7 +268,7 @@ describe('personal dynamic connection management', () => {
         evidence.userId,
         true
       )
-      const update = db.agentConnection.update.mock.calls.at(-1)?.[0].data
+      const update = db.userAIAgent.update.mock.calls.at(-1)?.[0].data
       expect(update).toMatchObject({ expiresAt: new Date(expiry) })
       expect(update).not.toHaveProperty('policy')
       expect(update).not.toHaveProperty('journeyIds')
@@ -289,7 +289,7 @@ describe('personal dynamic connection management', () => {
       vi.mocked(databaseTime).mockResolvedValue(approvalTime)
       await approve()
       expect(
-        db.agentConnection.update.mock.calls.at(-1)?.[0].data.expiresAt
+        db.userAIAgent.update.mock.calls.at(-1)?.[0].data.expiresAt
       ).toEqual(new Date(expiry))
     }
   )
@@ -304,12 +304,10 @@ describe('personal dynamic connection management', () => {
       .mockResolvedValueOnce(now)
       .mockResolvedValue(approvedAt)
     await approve()
-    expect(db.agentConnection.update.mock.calls.at(-1)?.[0].data).toMatchObject(
-      {
-        approvedAt,
-        expiresAt: new Date('2026-12-02T08:00:30.000Z')
-      }
-    )
+    expect(db.userAIAgent.update.mock.calls.at(-1)?.[0].data).toMatchObject({
+      approvedAt,
+      expiresAt: new Date('2026-12-02T08:00:30.000Z')
+    })
   })
 
   it.each([29, 30, 31])(
@@ -319,7 +317,7 @@ describe('personal dynamic connection management', () => {
       connection.expiresAt = new Date(now.getTime() - days * 86400000)
       await approve()
       expect(
-        db.agentConnection.update.mock.calls.at(-1)?.[0].data.historyGeneration
+        db.userAIAgent.update.mock.calls.at(-1)?.[0].data.historyGeneration
       ).toEqual(days >= 30 ? { increment: 1 } : undefined)
       expect(db.connectionHistoryPurge.upsert).not.toHaveBeenCalled()
     }
@@ -343,7 +341,7 @@ describe('personal dynamic connection management', () => {
         data: expect.objectContaining({ journeyIds: [], mode: 'view' })
       })
     )
-    expect(db.agentConnection.update).not.toHaveBeenCalled()
+    expect(db.userAIAgent.update).not.toHaveBeenCalled()
     await expect(
       request('access-review', { mode: 'edit', journeyIds: ['injected'] })
     ).rejects.toMatchObject({ status: 400 })
@@ -394,7 +392,7 @@ describe('personal dynamic connection management', () => {
       (await request('access-approve', { reviewToken })).body
     ).toMatchObject({ status: 'pending', version: 2 })
     expect(eligibility).not.toHaveBeenCalled()
-    expect(db.agentConnection.update.mock.calls.at(-1)?.[0].data).toEqual({
+    expect(db.userAIAgent.update.mock.calls.at(-1)?.[0].data).toEqual({
       version: { increment: 1 },
       mode: 'view'
     })
@@ -410,7 +408,7 @@ describe('personal dynamic connection management', () => {
     'binds %s to the owner, client and environment before data access',
     async (action) => {
       const { request, db, membership, eligibility } = dynamicFixture()
-      db.agentConnection.findFirst.mockResolvedValue(null)
+      db.userAIAgent.findFirst.mockResolvedValue(null)
       await expect(
         request(
           action,
@@ -421,7 +419,7 @@ describe('personal dynamic connection management', () => {
               : {}
         )
       ).rejects.toMatchObject({ status: 403 })
-      expect(db.agentConnection.findFirst).toHaveBeenCalledWith({
+      expect(db.userAIAgent.findFirst).toHaveBeenCalledWith({
         where: {
           id: 'connection',
           userId: evidence.userId,
@@ -450,13 +448,13 @@ describe('personal dynamic connection management', () => {
                 : {})
         })
       ).rejects.toMatchObject({ status: 409 })
-      expect(db.agentConnection.update).not.toHaveBeenCalled()
+      expect(db.userAIAgent.update).not.toHaveBeenCalled()
     }
   )
 
   it('rechecks version under the renewal lock after a concurrent disconnect', async () => {
     const { approve, db, grant, connection } = dynamicFixture()
-    db.agentConnection.findUniqueOrThrow.mockResolvedValue({
+    db.userAIAgent.findUniqueOrThrow.mockResolvedValue({
       ...connection,
       version: 2,
       revokedAt: now
@@ -467,7 +465,7 @@ describe('personal dynamic connection management', () => {
 
   it('lists policy metadata without treating stored IDs as dynamic membership', async () => {
     const { manage, db, connection } = dynamicFixture()
-    db.agentConnection.findMany.mockResolvedValue([connection])
+    db.userAIAgent.findMany.mockResolvedValue([connection])
     const result = await manage(
       '/connections',
       'Bearer synthetic-owner',
@@ -479,7 +477,7 @@ describe('personal dynamic connection management', () => {
         { ...dynamicPolicy, id: 'connection', journeys: [], status: 'expired' }
       ]
     })
-    expect(db.agentConnection.update).not.toHaveBeenCalled()
+    expect(db.userAIAgent.update).not.toHaveBeenCalled()
   })
 
   it('revalidates current members and returns a bounded page without team identities or changing consent', async () => {
@@ -501,7 +499,7 @@ describe('personal dynamic connection management', () => {
       nextCursor: 'signed-next'
     })
     expect(result.body).not.toHaveProperty('journeys.0.teamId')
-    expect(db.agentConnection.update).not.toHaveBeenCalled()
+    expect(db.userAIAgent.update).not.toHaveBeenCalled()
   })
 
   it('discards member titles after permission loss or a changed generation during output', async () => {
