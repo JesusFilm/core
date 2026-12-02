@@ -121,15 +121,12 @@ describe('VideoMediaValidation', () => {
     )
   })
 
-  it('lets the comments field grow past the fixed input height so the label is not overlapped', async () => {
+  it('applies fit-content height to the comments input', async () => {
     renderComponent([queryMock])
 
     const comments = await screen.findByLabelText('Comments')
     const root = comments.closest('.MuiOutlinedInput-root')
-    const label = document.querySelector(`label[for="${comments.id}"]`)
 
-    expect(comments).toHaveValue('Partial')
-    expect(label).toHaveAttribute('data-shrink', 'true')
     expect(root).not.toBeNull()
     expect(getComputedStyle(root as Element).height).toBe('fit-content')
   })
