@@ -584,24 +584,63 @@ export function superviseLocalProcess(
   kill: typeof process.kill = process.kill
 ): Promise<number> {
   return new Promise((resolve, reject) => {
-    let timer: NodeJS.Timeout | undefined
-    const signalGroup = (signal: NodeJS.Signals) => {
-      if (!child.pid) return
+    const groupId = child.pid ? -child.pid : undefined
+    let deadline: NodeJS.Timeout | undefined
+    let poll: NodeJS.Timeout | undefined
+    let stopping = false
+    let settled = false
+    let exitCode: number | undefined
+    const signalGroup = (signal: NodeJS.Signals | 0): boolean => {
+      if (groupId === undefined) return false
       try {
-        kill(-child.pid, signal)
+        kill(groupId, signal)
+        return true
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error
+        return false
       }
     }
-    const stop = () => {
-      if (timer) return
-      signalGroup('SIGTERM')
-      timer = setTimeout(() => signalGroup('SIGKILL'), 30000)
-    }
     const cleanup = () => {
-      clearTimeout(timer)
+      settled = true
+      clearTimeout(deadline)
+      clearInterval(poll)
       signals.off('SIGINT', stop)
       signals.off('SIGTERM', stop)
+    }
+    const fail = () => {
+      cleanup()
+      reject(new Error('Local process group shutdown failed'))
+    }
+    const checkStopped = (): boolean => {
+      if (settled) return true
+      try {
+        if (exitCode === undefined || signalGroup(0)) return false
+        cleanup()
+        resolve(exitCode)
+      } catch {
+        fail()
+      }
+      return true
+    }
+    const stop = () => {
+      if (stopping || settled) return
+      stopping = true
+      try {
+        signalGroup('SIGTERM')
+      } catch {
+        fail()
+        return
+      }
+      deadline = setTimeout(() => {
+        try {
+          signalGroup('SIGKILL')
+          if (!checkStopped()) fail()
+        } catch {
+          fail()
+        }
+      }, 30000)
+      poll = setInterval(checkStopped, 100)
+      checkStopped()
     }
     signals.once('SIGINT', stop)
     signals.once('SIGTERM', stop)
@@ -611,8 +650,9 @@ export function superviseLocalProcess(
       reject(new Error('Local process unavailable'))
     })
     child.once('close', (code) => {
-      cleanup()
-      resolve(code ?? 1)
+      exitCode = code ?? 1
+      stop()
+      checkStopped()
     })
   })
 }
@@ -652,13 +692,15 @@ export async function localMain(args: string[]) {
       participant === 'gateway-watcher'
         ? 'api-gateway'
         : (participant as ProfileName)
+    // Foreman's wrappers and their workers must stay in the launcher's group.
+    const inheritedGroup = process.env.MCP_LOCAL_ENV_DIR === resolve(directory)
     const child = spawn(
       'pnpm',
       participant === 'gateway-watcher'
         ? ['exec', 'nx', 'generate-graphql', 'api-gateway', '--watch']
         : ['exec', 'nx', 'serve', participant],
       {
-        detached: true,
+        detached: !inheritedGroup,
         stdio: 'inherit',
         env: {
           PATH: process.env.PATH,
@@ -670,7 +712,14 @@ export async function localMain(args: string[]) {
         }
       }
     )
-    process.exitCode = await superviseLocalProcess(child)
+    process.exitCode = inheritedGroup
+      ? await new Promise<number>((resolve, reject) => {
+          child.once('error', () =>
+            reject(new Error('Local process unavailable'))
+          )
+          child.once('close', (code) => resolve(code ?? 1))
+        })
+      : await superviseLocalProcess(child)
     return
   }
   const diagnostics =

@@ -462,7 +462,7 @@ export const structureCommandNames = Object.keys(
   acceptedFixtures
 ) as StructureCommand['type'][]
 
-/** The owning structure executor implements these rows under the draft lock. */
+/** The owning structure executor implements these rows under the journey lock. */
 export const structureCommandRegistry = Object.fromEntries(
   structureCommandNames.map((type) => [
     type,
@@ -473,7 +473,7 @@ export const structureCommandRegistry = Object.fromEntries(
       handler: 'structure' as const,
       requiredRole: 'journey:update' as const,
       requiredGrant: 'journeys:edit' as const,
-      sourceChecks: ['ordinary-draft', ...sourceChecks[type]],
+      sourceChecks: ['ordinary-active-journey', ...sourceChecks[type]],
       dependencies: [
         'journey-revision',
         'actual-parent-chain',

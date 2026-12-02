@@ -1,4 +1,3 @@
-// A custom domain's `/` in the Page Language the proxy rewrote `?lang=` to:
-// the plain route, bound with `language`. A domain with no campaign serves
-// its journeys here on the first response, the tag ignored.
+// A custom domain's root in the Campaign Page Language selected by ?lang=.
+// Ordinary single-journey roots redirect to the canonical journey cache.
 export { default, getStaticPaths, getStaticProps } from '../../index'

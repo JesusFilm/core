@@ -6,7 +6,12 @@ import { z } from 'zod'
 
 import { toAiChatSettings } from '@core/journeys/ui/aiChatSettings'
 import { type Prisma, type PrismaClient } from '@core/prisma/journeys/client'
-import { assertDynamicRead } from '@core/yoga/mcp/accessPolicy'
+import {
+  assertDynamicRead,
+  assertDynamicRequest
+} from '@core/yoga/mcp/accessPolicy'
+import { commandRegistry } from '@core/yoga/mcp/editContract'
+import { formCommandNames } from '@core/yoga/mcp/formContract'
 import {
   type MediaAvailability,
   probeMediaAvailability
@@ -32,8 +37,9 @@ import {
   serviceUrl,
   verifyReadCredential
 } from '@core/yoga/mcp/readContract'
+import { structureCommandNames } from '@core/yoga/mcp/structureContract'
 
-import { Action, journeyAcl } from '../schema/journey/journey.acl'
+import { Action, type Journey, journeyAcl } from '../schema/journey/journey.acl'
 
 import {
   discoverJourneys,
@@ -281,7 +287,7 @@ export function createJourneyReadHandler(
       )
       const body = readTransportRequest.parse(raw)
       assertRequestInputSize(body.request)
-      assertDynamicRead(claims, body.request.tool)
+      assertDynamicRequest(claims, body.request)
       if (
         body.request.tool === 'journey_edit' ||
         body.request.tool === 'journey_operation_get' ||
@@ -488,10 +494,7 @@ export function createJourneyReadHandler(
                             id: journey.id,
                             title: journey.title,
                             status: journey.status,
-                            allowedOperations: [
-                              'journey_read',
-                              'journey_preview'
-                            ],
+                            ...editCapabilities(config, claims, journey),
                             adminLink: new URL(
                               `/journeys/${encodeURIComponent(journey.id)}`,
                               config.adminOrigin
@@ -572,7 +575,19 @@ export function createJourneyReadHandler(
     }
   }
   let reconciling = false
+  let dispatchingPublicDelivery = false
   return Object.assign(handler, {
+    async dispatchPublicDelivery() {
+      if (dispatchingPublicDelivery) return
+      dispatchingPublicDelivery = true
+      try {
+        const failed = await edits.dispatchPublicDelivery()
+        if (failed)
+          logger?.info({ event: 'mcp_public_delivery_pending', failed })
+      } finally {
+        dispatchingPublicDelivery = false
+      }
+    },
     async reconcile() {
       if (reconciling) return
       reconciling = true
@@ -589,7 +604,45 @@ export function createJourneyReadHandler(
   })
 }
 
-type ReadJourney = Prisma.JourneyGetPayload<{ include: { revision: true } }>
+type ReadJourney = Journey &
+  Prisma.JourneyGetPayload<{ include: { revision: true } }>
+function editCapabilities(
+  config: JourneyReadsConfig,
+  claims: ReadCredential,
+  journey: Journey
+) {
+  const editable =
+    config.editsEnabled &&
+    claims.mode === 'edit' &&
+    ['draft', 'published'].includes(journey.status) &&
+    journey.aiEditingEnabled &&
+    journeyAcl(Action.Update, journey, { id: claims.subject } as Parameters<
+      typeof journeyAcl
+    >[2])
+  return {
+    allowedOperations: [
+      'journey_read',
+      'journey_preview',
+      ...(editable
+        ? [
+            'journey_edit',
+            'journey_operation_get',
+            'journey_history',
+            'journey_undo',
+            'journey_redo'
+          ]
+        : [])
+    ],
+    commands: editable
+      ? [
+          ...Object.keys(commandRegistry),
+          ...structureCommandNames,
+          ...formCommandNames
+        ].filter((name) => name !== 'card_starter_apply')
+      : []
+  }
+}
+
 async function snapshot(
   tx: Prisma.TransactionClient,
   request: Extract<
@@ -697,8 +750,7 @@ async function snapshot(
     revision,
     mediaAvailability,
     status: journey.status,
-    allowedOperations: ['journey_read', 'journey_preview'],
-    commands: [],
+    ...editCapabilities(config, claims, journey),
     adminLink: link(journey.id),
     warnings
   }
@@ -963,6 +1015,7 @@ export function useJourneyMcpReads(
       if (!handler) return
       const recover = () => {
         void handler.reconcile().catch(() => undefined)
+        void handler.dispatchPublicDelivery().catch(() => undefined)
       }
       recover()
       timer = setInterval(recover, 60000)

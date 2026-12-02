@@ -16,6 +16,10 @@ import {
 } from '../../__generated__/GetJourney'
 import { IdType } from '../../__generated__/globalTypes'
 import i18nConfig from '../../next-i18next.config'
+import {
+  JourneyCanonicalRedirect,
+  JourneyRedirectProps
+} from '../../src/components/JourneyCanonicalRedirect'
 import { JourneyPageWrapper } from '../../src/components/JourneyPageWrapper'
 import { JourneyRenderer } from '../../src/components/JourneyRenderer'
 import { createApolloClient } from '../../src/libs/apolloClient'
@@ -108,11 +112,15 @@ export function HostedJourney({
   )
 }
 
-type HostSlugPageProps = HostedJourneyProps | CampaignRouteProps
+type HostSlugPageProps =
+  | HostedJourneyProps
+  | CampaignRouteProps
+  | JourneyRedirectProps
 
 // `/<segment>` on a custom domain is a region of its campaign first, then a
 // journey slug (a region outranks a journey with the same spelling).
 function HostSlugPage(props: HostSlugPageProps): ReactElement {
+  if ('journeyRedirect' in props) return <JourneyCanonicalRedirect {...props} />
   if ('kind' in props) return <CampaignRoute {...props} />
   return <HostedJourney {...props} />
 }
@@ -175,13 +183,21 @@ const hostSlugStaticProps: GetStaticProps<HostedJourneyProps> = async (
   }
 }
 
-// Also the route of `_lang/[lang]/[journeySlug]`: a journey ignores the tag.
+// Ordinary journey language aliases redirect to the canonical ISR entry.
 export const getStaticProps: GetStaticProps<HostSlugPageProps> = async (
   context
 ) => {
   const result = await readCampaignPage(context)
-  if (result.kind === 'notACampaign') return await hostSlugStaticProps(context)
-  return await campaignStaticPropsFor(result, context.locale)
+  if (result.kind !== 'notACampaign')
+    return await campaignStaticPropsFor(result, context.locale)
+  if (context.params?.lang != null)
+    return {
+      props: {
+        journeyRedirect: `/${encodeURIComponent(context.params?.journeySlug?.toString() ?? '')}`
+      },
+      revalidate: 60
+    }
+  return await hostSlugStaticProps(context)
 }
 
 export const getStaticPaths = getBlockingStaticPaths

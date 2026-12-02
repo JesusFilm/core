@@ -64,7 +64,7 @@ describe('closed structure and navigation contract', () => {
         requiredGrant: 'journeys:edit',
         inverseType: 'structure_restore'
       })
-      expect(row.sourceChecks).toContain('ordinary-draft')
+      expect(row.sourceChecks).toContain('ordinary-active-journey')
       expect(row.preserved).toContain('Host')
     }
   )

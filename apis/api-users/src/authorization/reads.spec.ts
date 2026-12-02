@@ -251,7 +251,32 @@ describe('versioned dynamic exchange', () => {
     }
   )
 
-  it.each(requests)(
+  it.each([
+    requests[0],
+    requests[2],
+    requests[3],
+    {
+      tool: 'journey_history',
+      input: { journeyId: 'draft' }
+    },
+    {
+      tool: 'journey_operation_get',
+      input: { journeyId: 'draft', idempotencyKey: edit.idempotencyKey }
+    }
+  ])('issues bounded edit-policy authority for $tool', async (request) => {
+    const { exchange } = fixture('edit')
+    const result = (await exchange(request)) as { credential: string }
+    expect(
+      verifyReadCredential(result.credential, {
+        issuer: config.AUTH_ISSUER,
+        audience: config.AUTH_READ_GATEWAY_AUDIENCE!,
+        environment: 'local',
+        publicKey: config.AUTH_JWKS.keys[0]
+      })
+    ).toMatchObject({ ...dynamicPolicy, mode: 'edit', journeyIds: ['draft'] })
+  })
+
+  it.each([requests[1], ...requests.slice(4)])(
     'denies new-policy $tool before effects even with editing scope',
     async (request) => {
       const { exchange, db } = fixture('edit')
@@ -273,4 +298,64 @@ describe('versioned dynamic exchange', () => {
       expect(db.userAIAgent.update).not.toHaveBeenCalled()
     }
   )
+
+  it.each(['mode', 'revoked', 'expired', 'version', 'generation'])(
+    'rejects final acceptance after %s changes during the gate lock wait',
+    async (change) => {
+      const { exchange, authority, connection, db } = fixture('edit')
+      const { credential } = (await exchange(requests[0])) as {
+        credential: string
+      }
+      const claims = verifyReadCredential(credential, {
+        issuer: config.AUTH_ISSUER,
+        audience: config.AUTH_READ_GATEWAY_AUDIENCE!,
+        environment: 'local',
+        publicKey: config.AUTH_JWKS.keys[0]
+      })
+      const permitId = '22222222-2222-4222-8222-222222222222'
+      db.readPermit.findUniqueOrThrow.mockResolvedValue({
+        id: permitId,
+        connectionId: connection.id,
+        requestId: claims.requestId,
+        requestHash: claims.requestHash,
+        grantVersion: claims.grantVersion,
+        executorId: claims.executorId,
+        executor: 'mcp',
+        gates: [{ id: 'operations:admission', generation: 1 }]
+      } as never)
+      vi.mocked(lockGates).mockImplementationOnce(async () => {
+        if (change === 'mode') connection.mode = 'view'
+        if (change === 'revoked') connection.revokedAt = now
+        if (change === 'expired')
+          vi.mocked(databaseTime).mockResolvedValue(
+            new Date(connection.expiresAt.getTime() + 1)
+          )
+        if (change === 'version') connection.version++
+        if (change === 'generation') throw new Error('Generation changed')
+      })
+      await expect(
+        authority(
+          '/internal/reads/accept',
+          `Bearer ${config.AUTH_READ_OWNER_SECRET}`,
+          { credential, permitId }
+        )
+      ).rejects.toThrow()
+      expect(db.readPermit.updateMany).not.toHaveBeenCalled()
+    }
+  )
+
+  it.each([
+    requests[0],
+    requests[2],
+    requests[3],
+    { tool: 'journey_history', input: { journeyId: 'draft' } },
+    {
+      tool: 'journey_operation_get',
+      input: { journeyId: 'draft', idempotencyKey: edit.idempotencyKey }
+    }
+  ])('denies View only $tool before preparing an executor', async (request) => {
+    const { exchange, db } = fixture('view')
+    await expect(exchange(request)).rejects.toThrow('Access denied')
+    expect(db.readExecutor.upsert).not.toHaveBeenCalled()
+  })
 })

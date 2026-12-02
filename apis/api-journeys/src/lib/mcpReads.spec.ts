@@ -14,7 +14,10 @@ import {
 } from '@core/yoga/mcp/readContract'
 
 import { discoveryCursor } from './mcpDiscovery'
-import { createJourneyReadHandler } from './mcpReads'
+import { createJourneyReadHandler, useJourneyMcpReads } from './mcpReads'
+
+const deliveryQueue = vi.hoisted(() => ({ getJob: vi.fn() }))
+vi.mock('../workers/revalidate/queue', () => ({ queue: deliveryQueue }))
 
 vi.mock('@core/yoga/mcp/readContract', async (original) => ({
   ...(await original<typeof import('@core/yoga/mcp/readContract')>()),
@@ -30,7 +33,8 @@ const config = {
   internalSecret: 'synthetic-internal-secret-at-least-32',
   authorityUrl: 'https://auth.example',
   authoritySecret: 'synthetic-authority-secret-at-least-32',
-  adminOrigin: 'https://admin.example'
+  adminOrigin: 'https://admin.example',
+  editsEnabled: true
 }
 const permitId = '11111111-1111-4111-8111-111111111111'
 const input = {
@@ -124,6 +128,75 @@ function fixture() {
 
 describe('dynamic private owner release', () => {
   beforeEach(() => vi.clearAllMocks())
+
+  it('settles and cleans up accepted work while Redis delivery readiness never resolves', async () => {
+    const { db } = fixture()
+    db.mcpEditExecution.findMany.mockResolvedValue([])
+    db.mcpEditNamespace.findMany.mockResolvedValue([])
+    db.mcpEditEffect.findMany
+      .mockResolvedValueOnce([
+        {
+          id: 'intent',
+          payload: { version: '1', revision: '2', paths: ['/home/live'] }
+        }
+      ] as never)
+      .mockResolvedValue([])
+    deliveryQueue.getJob.mockImplementation(() => new Promise(() => undefined))
+    const handler = createJourneyReadHandler(config, db)
+    const plugin = useJourneyMcpReads(handler)
+    try {
+      ;(plugin.onYogaInit as () => void)()
+      await vi.waitFor(
+        () => expect(db.mcpEditNamespace.findMany).toHaveBeenCalled(),
+        { timeout: 200 }
+      )
+      await handler.reconcile()
+      expect(db.mcpEditExecution.findMany).toHaveBeenCalledTimes(2)
+    } finally {
+      await (plugin.onDispose as () => void)()
+    }
+  })
+
+  it('advertises non-media commands for eligible draft and published journeys', async () => {
+    const { invoke, db, journey } = fixture()
+    journey.status = 'draft'
+    db.journey.findMany.mockReset().mockResolvedValue([journey] as never)
+    const request = { tool: 'journeys_list' as const, input: { limit: 50 } }
+    const overrides = {
+      requestHash: fingerprint(request),
+      journeyIds: [],
+      mode: 'edit'
+    }
+    const { data } = await (await invoke(request, overrides)).json()
+    expect(data.journeys[0].allowedOperations).toEqual(
+      expect.arrayContaining([
+        'journey_edit',
+        'journey_history',
+        'journey_undo',
+        'journey_redo',
+        'journey_operation_get'
+      ])
+    )
+    expect(data.journeys[0].commands).toEqual(
+      expect.arrayContaining([
+        'typography_set',
+        'button_set',
+        'step_add',
+        'response_set'
+      ])
+    )
+    expect(data.journeys[0].commands).not.toContain('image_set')
+    expect(
+      (await invoke(request, overrides, 'output', fingerprint(data))).status
+    ).toBe(200)
+    journey.status = 'published'
+    const published = await (await invoke(request, overrides)).json()
+    expect(published.data.journeys[0].allowedOperations).toContain(
+      'journey_edit'
+    )
+    expect(published.data.journeys[0].commands).toContain('step_add')
+    expect(published.data.journeys[0].commands).not.toContain('image_set')
+  })
 
   it('releases an explicit restart result through normal admission after a snapshot change', async () => {
     const { invoke, db, journey } = fixture()

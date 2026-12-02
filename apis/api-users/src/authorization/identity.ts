@@ -271,7 +271,7 @@ export function gatewayEligibility(config: AuthConfig): ReadEligibility {
       throw new Error('Terms not accepted')
     if (profileOnly || !('adminJourneys' in result.data)) return []
     // For ordinary journeys the owning ACL gives the same roles Read and Update.
-    // Publication state still restricts editing to drafts.
+    // Current ordinary lifecycle eligibility is rechecked by the journey owner.
     return responseSchema.shape.data
       .unwrap()
       .shape.adminJourneys.parse(result.data.adminJourneys)
@@ -280,7 +280,7 @@ export function gatewayEligibility(config: AuthConfig): ReadEligibility {
         id: journey.id,
         teamId: journey.team.id,
         title: journey.title,
-        canEdit: journey.status === 'draft'
+        canEdit: ['draft', 'published'].includes(journey.status)
       }))
   }
 }

@@ -24,40 +24,50 @@ vi.mock('next-i18next/pages/serverSideTranslations', () => ({
 }))
 
 describe('public journey page data', () => {
-  it.each([
-    home,
-    homeStep,
-    homeEmbed,
-    hosted,
-    hostedStep,
-    hostedEmbed,
-    hostedLanguage
-  ])(
+  beforeEach(() => {
+    query.mockReset()
+    // Even a stale or misconfigured upstream must not populate the public ISR cache.
+    query.mockResolvedValue({
+      data: {
+        journey: {
+          status: JourneyStatus.draft,
+          title: 'PRIVATE PAGE SENTINEL',
+          slug: 'private',
+          language: { bcp47: 'en' },
+          website: true,
+          blocks: [{ __typename: 'StepBlock', id: 'step', slug: 'step' }]
+        }
+      }
+    })
+  })
+
+  it.each([home, homeStep, homeEmbed, hosted, hostedStep, hostedEmbed])(
     'does not serialize draft content into public HTML or page data',
     async (getProps) => {
-      // Even a stale or misconfigured upstream must not populate the public ISR cache.
-      query.mockResolvedValue({
-        data: {
-          journey: {
-            status: JourneyStatus.draft,
-            title: 'PRIVATE PAGE SENTINEL',
-            slug: 'private',
-            language: { bcp47: 'en' },
-            website: true,
-            blocks: [{ __typename: 'StepBlock', id: 'step', slug: 'step' }]
-          }
-        }
-      })
       const result = await getProps(
         routeContext({
           hostname: 'example.org',
           journeySlug: 'private',
-          stepSlug: 'step',
-          lang: 'en'
+          stepSlug: 'step'
         })
       )
       expect(result).toHaveProperty('notFound', true)
       expect(JSON.stringify(result)).not.toContain('PRIVATE PAGE SENTINEL')
     }
   )
+
+  it('redirects a language alias without private data and denies its canonical draft page', async () => {
+    const params = { hostname: 'example.org', journeySlug: 'private' }
+    const result = await hostedLanguage(routeContext({ ...params, lang: 'es' }))
+    expect(result).toEqual({
+      props: { journeyRedirect: '/private' },
+      revalidate: 60
+    })
+    expect(query).not.toHaveBeenCalled()
+    expect(JSON.stringify(result)).not.toContain('PRIVATE PAGE SENTINEL')
+
+    const canonical = await hosted(routeContext(params))
+    expect(canonical).toHaveProperty('notFound', true)
+    expect(JSON.stringify(canonical)).not.toContain('PRIVATE PAGE SENTINEL')
+  })
 })

@@ -26,7 +26,7 @@ export async function readJourneyRevision(
  * executor must check those gates, current rights/grant and expiry after locks,
  * then save its content, history, receipt and effects in this SAME transaction.
  */
-export async function lockDraftJourneyRevision(
+export async function lockEditableJourneyRevision(
   tx: Prisma.TransactionClient,
   journeyId: string,
   expectedRevision: string
@@ -56,14 +56,14 @@ export async function lockDraftJourneyRevision(
   const journey = journeys[0]
   if (
     journey == null ||
-    journey.status !== 'draft' ||
+    !['draft', 'published'].includes(journey.status) ||
     journey.template === true ||
     journey.templateSite === true ||
     journey.archivedAt != null ||
     journey.trashedAt != null ||
     journey.deletedAt != null
   ) {
-    throw new GraphQLError('journey is not an ordinary draft', {
+    throw new GraphQLError('journey is not an ordinary active journey', {
       extensions: { code: 'NOT_EDITABLE' }
     })
   }

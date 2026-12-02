@@ -56,7 +56,7 @@ export function createReadSession(
   const evaluate = async (credential: string): Promise<AuthoringFeature[]> => {
     if (!config.authoring || !features) return []
     const claims = verifyReadCredential(credential, config.authoring)
-    if (isDynamicPolicy(claims) || claims.mode !== 'edit') return []
+    if (!isDynamicPolicy(claims) || claims.mode !== 'edit') return []
     // Cap optional discovery work and reserve the output recheck's 15s budget.
     // Shorter configured requests reserve three quarters of their total budget.
     const timeoutMs = Math.min(
@@ -101,7 +101,7 @@ export function createReadSession(
       ) {
         // A version probe has no effects. Old gateway/owner parsers reject it
         // before the real write can reach an incompatible participant.
-        z.object({ authoringContractVersion: z.literal('1') })
+        z.object({ authoringContractVersion: z.literal('2') })
           .strict()
           .parse(
             await postJson(
@@ -122,7 +122,7 @@ export function createReadSession(
             ['journey_edit', 'journey_undo', 'journey_redo'].includes(
               request.tool
             )
-              ? { authoringContractVersion: '1' }
+              ? { authoringContractVersion: '2' }
               : {})
           },
           `MCP ${credential}`,
