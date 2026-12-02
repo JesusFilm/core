@@ -43,7 +43,7 @@ function fixture() {
     firebaseAuthTime: 1,
     firebaseCreatedAt: 'original'
   }
-  db.agentConnection.findUniqueOrThrow.mockImplementation(
+  db.userAIAgent.findUniqueOrThrow.mockImplementation(
     () => Promise.resolve(connection) as never
   )
   db.$transaction.mockImplementation((callback) =>
