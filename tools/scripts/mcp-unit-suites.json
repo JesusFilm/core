@@ -16,7 +16,8 @@
       "tools/scripts/mcp-release.spec.mjs",
       "mcps/next-steps/src/mediaCapabilities.spec.ts",
       "tools/scripts/mcp-local.spec.ts",
-      "mcps/next-steps/src/runtimeDecisions.spec.ts"
+      "mcps/next-steps/src/runtimeDecisions.spec.ts",
+      "mcps/next-steps/src/protocolValidation.spec.ts"
     ]
   },
   "api-users": {
