@@ -351,7 +351,7 @@ describe('media job owner with controlled database and authority', () => {
   it.each(['image_upload', 'video_upload'] as const)(
     'denies %s at final acceptance and does not contact the provider',
     async (kind) => {
-      let deny = () => {}
+      let deny: () => void = () => undefined
       const f = fixture({
         beforeAccept: async (action) => {
           if (action === 'dispatch') deny()

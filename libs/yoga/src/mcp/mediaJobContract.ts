@@ -8,8 +8,8 @@ export const mediaFile = z
       .string()
       .min(1)
       .max(255)
-      // eslint-disable-next-line no-control-regex -- Upload filenames must reject ASCII control characters.
       .regex(
+        // eslint-disable-next-line no-control-regex -- Upload filenames must reject ASCII control characters.
         /^[^/\\\u0000-\u001f]+\.(png|jpe?g|webp|gif|svg|heic|heif|mp4|mov)$/i
       ),
     mime: z.enum([
@@ -43,7 +43,9 @@ export const mediaFile = z
     return (
       (file.mime.startsWith('video/')
         ? extensions[file.mime].includes(extension)
-        : extensions[file.mime].includes(extension)) &&
+        : ['png', 'jpg', 'jpeg', 'webp', 'gif', 'svg', 'heic', 'heif'].includes(
+            extension
+          )) &&
       (file.mime.startsWith('video/') || file.size <= imageByteLimit)
     )
   })

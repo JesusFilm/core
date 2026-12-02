@@ -29,57 +29,68 @@ const job = {
 describe('signed-in same-job upload continuation', () => {
   afterEach(() => vi.unstubAllGlobals())
 
-  it('posts multipart bytes only to the provider, then observes the original job', async () => {
-    const calls: Array<{ url: string; init?: RequestInit }> = []
-    vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
-      calls.push({ url, init })
-      if (url === 'https://upload.imagedelivery.net/capability')
-        return Response.json({ success: true })
-      const action = new Headers(init?.headers).get('X-Upload-Action')
-      return Response.json({
-        data:
-          action === 'bind'
-            ? {
-                ...job,
-                state: 'provider_allocated',
-                upload: {
-                  provider: 'cloudflare-images',
-                  url: 'https://upload.imagedelivery.net/capability'
+  it.each([
+    ['one.png', 'image/png', 'image/png'],
+    ['one.heic', '', 'image/heic'],
+    ['one.heif', '', 'image/heif']
+  ])(
+    'posts %s directly to the provider and retains Admin MIME fallback',
+    async (name, type, expectedMime) => {
+      const calls: Array<{ url: string; init?: RequestInit }> = []
+      vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+        calls.push({ url, init })
+        if (url === 'https://upload.imagedelivery.net/capability')
+          return Response.json({ success: true })
+        const action = new Headers(init?.headers).get('X-Upload-Action')
+        if (action === 'bind')
+          expect(JSON.parse(String(init?.body)).mime).toBe(expectedMime)
+        return Response.json({
+          data:
+            action === 'bind'
+              ? {
+                  ...job,
+                  state: 'provider_allocated',
+                  upload: {
+                    provider: 'cloudflare-images',
+                    url: 'https://upload.imagedelivery.net/capability'
+                  }
                 }
-              }
-            : { ...job, ...(action === 'resume' ? { state: 'ready' } : {}) }
+              : { ...job, ...(action === 'resume' ? { state: 'ready' } : {}) }
+        })
       })
-    })
-    const { container } = render(<McpImageUpload endpoint={endpoint} />)
-    await screen.findByText('Waiting for one file')
-    fireEvent.change(container.querySelector('input')!, {
-      target: { files: [new File(['png'], 'one.png', { type: 'image/png' })] }
-    })
-    await screen.findByText(/Ready in your media library/)
-    const provider = calls.find(
-      (call) => call.url === 'https://upload.imagedelivery.net/capability'
-    )!
-    expect(provider.init?.method).toBe('POST')
-    expect(provider.init?.body).toBeInstanceOf(FormData)
-    expect(new Headers(provider.init?.headers).has('Authorization')).toBe(false)
-    expect(
-      calls
-        .filter((call) => call.url === endpoint)
-        .every((call) => call.init?.method !== 'PUT')
-    ).toBe(true)
-    expect(
-      calls
-        .filter((call) => call.url === endpoint)
-        .every(
-          (call) =>
-            new Headers(call.init?.headers).get('Authorization') ===
-            'JWT controlled-firebase-token'
-        )
-    ).toBe(true)
-    expect(container.textContent).not.toContain(
-      'https://upload.imagedelivery.net'
-    )
-  })
+      const { container } = render(<McpImageUpload endpoint={endpoint} />)
+      await screen.findByText('Waiting for one file')
+      fireEvent.change(container.querySelector('input')!, {
+        target: { files: [new File(['png'], name, { type })] }
+      })
+      await screen.findByText(/Ready in your media library/)
+      const provider = calls.find(
+        (call) => call.url === 'https://upload.imagedelivery.net/capability'
+      )!
+      expect(provider.init?.method).toBe('POST')
+      expect(provider.init?.body).toBeInstanceOf(FormData)
+      expect(new Headers(provider.init?.headers).has('Authorization')).toBe(
+        false
+      )
+      expect(
+        calls
+          .filter((call) => call.url === endpoint)
+          .every((call) => call.init?.method !== 'PUT')
+      ).toBe(true)
+      expect(
+        calls
+          .filter((call) => call.url === endpoint)
+          .every(
+            (call) =>
+              new Headers(call.init?.headers).get('Authorization') ===
+              'JWT controlled-firebase-token'
+          )
+      ).toBe(true)
+      expect(container.textContent).not.toContain(
+        'https://upload.imagedelivery.net'
+      )
+    }
+  )
 
   it('aborts the local Mux instance on cancel and uses the same authorized cancellation route', async () => {
     const abort = vi.fn()

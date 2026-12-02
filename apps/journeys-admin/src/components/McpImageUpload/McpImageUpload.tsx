@@ -1,4 +1,3 @@
-import { UpChunk } from '@mux/upchunk'
 import { Sha256 } from '@aws-crypto/sha256-js'
 import Alert from '@mui/material/Alert'
 import Box from '@mui/material/Box'
@@ -6,6 +5,7 @@ import Button from '@mui/material/Button'
 import LinearProgress from '@mui/material/LinearProgress'
 import Stack from '@mui/material/Stack'
 import Typography from '@mui/material/Typography'
+import { UpChunk } from '@mux/upchunk'
 import { useTranslation } from 'next-i18next/pages'
 import {
   type ChangeEvent,
@@ -132,9 +132,18 @@ export function McpImageUpload({
           )
         )
       }
+      // Admin accepts HEIC/HEIF by extension when the OS omits their MIME type.
+      const extensionMime: Record<string, string> = {
+        heic: 'image/heic',
+        heif: 'image/heif'
+      }
+      const mime =
+        file.type ||
+        extensionMime[file.name.split('.').pop()!.toLowerCase()] ||
+        ''
       const manifest = {
         name: file.name,
-        mime: file.type,
+        mime,
         size: file.size,
         sha256: Array.from(await digest.digest(), (value) =>
           value.toString(16).padStart(2, '0')
@@ -249,7 +258,7 @@ export function McpImageUpload({
                 accept={
                   job.mediaKind === 'video_upload'
                     ? 'video/mp4,video/quicktime'
-                    : 'image/png,image/jpeg,image/webp,image/gif,image/svg+xml,image/heic,image/heif'
+                    : 'image/png,image/jpeg,image/webp,image/gif,image/svg+xml,image/heic,image/heif,.heic,.heif'
                 }
                 onChange={(event: ChangeEvent<HTMLInputElement>) => {
                   void handleFile(event)

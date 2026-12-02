@@ -371,13 +371,15 @@ export function createProtocolServer(reads?: ReadSession): McpServer {
           ? 'Returned the currently authorized journeys.'
           : tool.name === 'journey_media_search'
             ? 'Returned currently authorized ready media and source-specific configuration availability. Follow nextCursor with identical filters.'
-            : tool.name === 'journey_history'
-              ? 'Returned retained batches and current undo/redo availability for this connection.'
-              : tool.name === 'journey_read'
-                ? 'Read the authorized journey page. Preserve omitted content and follow nextCursor.'
-                : tool.name === 'journey_preview'
-                  ? 'Returned the authorized private playback handoff. Open it with your Admin identity. Publish from the normal Admin editor.'
-                  : 'Returned the authorized historical operation receipt. Its revision describes the saved operation.',
+            : tool.name.startsWith('journey_media_')
+              ? 'Returned the authorized media job state. Follow the structured upload, recovery and attachment instructions.'
+              : tool.name === 'journey_history'
+                ? 'Returned retained batches and current undo/redo availability for this connection.'
+                : tool.name === 'journey_read'
+                  ? 'Read the authorized journey page. Preserve omitted content and follow nextCursor.'
+                  : tool.name === 'journey_preview'
+                    ? 'Returned the authorized private playback handoff. Open it with your Admin identity. Publish from the normal Admin editor.'
+                    : 'Returned the authorized historical operation receipt. Its revision describes the saved operation.',
         tool.inputSchema
       )
       return server.server.projectCallToolResult(response, undefined)
