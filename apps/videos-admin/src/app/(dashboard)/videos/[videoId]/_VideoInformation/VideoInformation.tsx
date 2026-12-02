@@ -158,12 +158,13 @@ export function VideoInformation({
     }
   })
 
-  // The label the form last accepted as sent, as opposed to `savedLabel`
-  // below (the latest query value). A publish attempt refetches the query,
-  // which can change `savedLabel` without the form's own label value
-  // changing. Comparing the submission against this baseline instead keeps
-  // an unrelated save from resending a label that only looks stale because
-  // of that refetch. It only advances on mount and after a successful save.
+  // The label the form last accepted as sent, as opposed to
+  // `data.adminVideo.label` (the latest query value). A publish attempt
+  // refetches the query, which can change `data.adminVideo.label` without
+  // the form's own label value changing. Comparing the submission against
+  // this baseline instead keeps an unrelated save from resending a label
+  // that only looks stale because of that refetch. It only advances on
+  // mount and after a successful save.
   const [labelBaseline, setLabelBaseline] = useState(data.adminVideo.label)
 
   // If the query data is in sync, clear the local createdTitleId
