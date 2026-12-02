@@ -46,11 +46,8 @@ function fixture() {
   db.agentConnection.findUniqueOrThrow.mockImplementation(
     () => Promise.resolve(connection) as never
   )
-  db.$transaction.mockImplementation(
-    (callback) =>
-      (typeof callback === 'function'
-        ? callback(db)
-        : Promise.all(callback))
+  db.$transaction.mockImplementation((callback) =>
+    typeof callback === 'function' ? callback(db) : Promise.all(callback)
   )
   db.readPermit.create.mockResolvedValue({ id: randomUUID() } as never)
   db.readPermit.updateMany.mockResolvedValue({ count: 1 })
