@@ -327,12 +327,7 @@ export async function planStructureHistory(
     if (owner) {
       const button = state.blocks.get(owner.blockId)
       if (!live(button) || button[owner.slot] !== row.id) conflict()
-      await assertOwnedButtonIcon(
-        tx,
-        button,
-        row,
-        projected
-      )
+      await assertOwnedButtonIcon(tx, button, row, projected)
     }
     if (row.typename === 'ButtonBlock')
       for (const slot of ['startIconId', 'endIconId'] as const) {
@@ -348,12 +343,7 @@ export async function planStructureHistory(
         )
           throw new Error('HISTORY_UNAVAILABLE')
         try {
-          await assertOwnedButtonIcon(
-            tx,
-            row,
-            icon,
-            projected
-          )
+          await assertOwnedButtonIcon(tx, row, icon, projected)
         } catch (error) {
           if (error instanceof Error && error.message === 'HISTORY_CONFLICT')
             throw new Error('HISTORY_UNAVAILABLE', { cause: error })

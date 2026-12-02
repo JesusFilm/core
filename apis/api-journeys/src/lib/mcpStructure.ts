@@ -1129,12 +1129,7 @@ export async function planStructure(
           row[slot] = target.id
           recordPresentation(target, ['name'], { owner })
         } else target = get(requiredString(row[slot]), 'IconBlock')
-        await assertOwnedButtonIcon(
-          tx,
-          row,
-          target,
-          state.blocks
-        )
+        await assertOwnedButtonIcon(tx, row, target, state.blocks)
       }
       if (command.type === 'card_chat_set' && !(await canEditChat())) missing()
       for (const { field } of presentationPatch({}, command).fields)

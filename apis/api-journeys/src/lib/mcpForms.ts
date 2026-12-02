@@ -321,11 +321,6 @@ export async function validateFormIcons(
       JSON.stringify(icon) !== JSON.stringify(state.originalBlocks.get(iconId))
     if (!changed) continue
     if (!live(icon)) throw new Error('HISTORY_CONFLICT')
-    await assertOwnedIcon(
-      tx,
-      row,
-      icon,
-      state.blocks
-    )
+    await assertOwnedIcon(tx, row, icon, state.blocks)
   }
 }
