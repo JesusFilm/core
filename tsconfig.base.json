@@ -17,6 +17,9 @@
     "esModuleInterop": true,
     "baseUrl": ".",
     "paths": {
+      "@core/agent-authorization": ["apis/api-auth/src/authorization.ts"],
+      "@core/agent-authorization/config": ["apis/api-auth/src/config.ts"],
+      "@core/agent-authorization/identity": ["apis/api-auth/src/identity.ts"],
       "@core/locales/*": ["libs/locales/*"],
       "@core/journeys/ui/test/*": ["libs/journeys/ui/src/test/*"],
       "@core/journeys/ui/*": [

@@ -9,6 +9,7 @@ export interface McpConfig {
   port: number
   publicUrl: URL
   issuerUrl?: URL
+  authorityUrl?: URL
   gatewayUrl?: URL
   requestDeadlineMs: number
   drainDeadlineMs: number
@@ -53,6 +54,11 @@ function endpoint(value: string | undefined, name: string): URL {
 }
 
 export function readConfig(env: NodeJS.ProcessEnv): McpConfig {
+  const authorityUrl = env.MCP_AUTHORITY_URL
+    ? endpoint(env.MCP_AUTHORITY_URL, 'MCP_AUTHORITY_URL')
+    : undefined
+  if (authorityUrl && authorityUrl.pathname !== '/')
+    throw new Error('MCP_AUTHORITY_URL requires an origin')
   if (
     env.MCP_AUTHORING_ENABLED !== undefined &&
     !['true', 'false'].includes(env.MCP_AUTHORING_ENABLED)
@@ -115,6 +121,7 @@ export function readConfig(env: NodeJS.ProcessEnv): McpConfig {
     host,
     port: integer(env, 'MCP_PORT', 4010, 65535),
     publicUrl,
+    authorityUrl,
     issuerUrl: env.MCP_ISSUER_URL
       ? endpoint(env.MCP_ISSUER_URL, 'MCP_ISSUER_URL')
       : undefined,

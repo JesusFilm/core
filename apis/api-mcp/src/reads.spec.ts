@@ -44,6 +44,34 @@ describe('versioned owning-service results', () => {
     fetchMock.mockResolvedValueOnce(Response.json({ credential: 'signed' }))
   })
 
+  it('sends exchanges to the private authority while retaining the public issuer', async () => {
+    const issuerUrl = new URL('https://issuer.example')
+    const reads = createReadSession(
+      {
+        ...config(),
+        issuerUrl,
+        authorityUrl: new URL('https://users.internal'),
+        gatewayUrl: new URL('https://gateway.example'),
+        exchangeSecret: 'synthetic-exchange-credential-at-least-32'
+      },
+      'token',
+      randomUUID()
+    )
+    fetchMock.mockResolvedValueOnce(
+      Response.json(
+        { error: 'controlled stop after exchange' },
+        { status: 403 }
+      )
+    )
+    await expect(reads.read(request)).rejects.toThrow()
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      1,
+      'https://users.internal/internal/reads/exchange',
+      expect.any(Object)
+    )
+    expect(issuerUrl.origin).toBe('https://issuer.example')
+  })
+
   afterEach(() => vi.unstubAllGlobals())
 
   function authoringSession(
