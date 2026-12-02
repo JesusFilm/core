@@ -7,7 +7,6 @@ import { ReactElement } from 'react'
 import { object, string } from 'yup'
 
 import { graphql } from '@core/shared/gql'
-import { secondsToTimeFormat } from '@core/shared/ui/timeFormat'
 
 import { CancelButton } from '../../../../../components/CancelButton'
 import { FormSelectField } from '../../../../../components/FormSelectField'
@@ -15,7 +14,7 @@ import { FormTextField } from '../../../../../components/FormTextField'
 import { SaveButton } from '../../../../../components/SaveButton'
 import { Section } from '../../../../../components/Section'
 
-import { parseTimestamp } from './parseTimestamp'
+import { formatTimestamp, parseTimestamp } from './parseTimestamp'
 
 interface VideoMediaValidationProps {
   videoId: string
@@ -85,7 +84,7 @@ function triStateToBoolean(value: TriState): boolean | null {
 }
 
 function secondsToField(seconds: number | null | undefined): string {
-  return seconds == null ? '' : secondsToTimeFormat(seconds)
+  return seconds == null ? '' : formatTimestamp(seconds)
 }
 
 function fieldToSeconds(value: string): number | null {
@@ -194,41 +193,49 @@ export function VideoMediaValidation({
             <Stack sx={{ gap: 2 }}>
               <FormSelectField
                 name="gospelPresentation"
+                disabled={isSubmitting}
                 label="Gospel Presentation"
                 options={TRI_STATE_OPTIONS}
               />
               <FormTextField
                 name="gospelStartSeconds"
+                disabled={isSubmitting}
                 label="Gospel Start"
                 placeholder="HH:MM:SS"
               />
               <FormTextField
                 name="gospelEndSeconds"
+                disabled={isSubmitting}
                 label="Gospel End"
                 placeholder="HH:MM:SS"
               />
               <FormSelectField
                 name="opportunityToRespond"
+                disabled={isSubmitting}
                 label="Includes Opportunity to Respond"
                 options={TRI_STATE_OPTIONS}
               />
               <FormTextField
                 name="opportunityToRespondEndSeconds"
+                disabled={isSubmitting}
                 label="End of Opportunity to Respond"
                 placeholder="HH:MM:SS"
               />
               <FormSelectField
                 name="biblicallyAccuratePortrayal"
+                disabled={isSubmitting}
                 label="Biblically Accurate Portrayal of Jesus"
                 options={TRI_STATE_OPTIONS}
               />
               <FormSelectField
                 name="personOfJesusDisplayed"
+                disabled={isSubmitting}
                 label="Person of Jesus Displayed"
                 options={TRI_STATE_OPTIONS}
               />
               <FormTextField
                 name="validationComments"
+                disabled={isSubmitting}
                 label="Comments"
                 multiline
                 minRows={3}
@@ -239,7 +246,7 @@ export function VideoMediaValidation({
                 sx={{ justifyContent: 'flex-end', gap: 1 }}
               >
                 <CancelButton
-                  show={dirty}
+                  show={dirty && !isSubmitting}
                   handleCancel={() => void resetForm()}
                 />
                 <SaveButton disabled={isSubmitting || !dirty} />

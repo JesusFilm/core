@@ -1,3 +1,4 @@
+import { useSuspenseQuery } from '@apollo/client/react'
 import { type MockLink } from '@apollo/client/testing'
 import { MockedProvider } from '@apollo/client/testing/react'
 import Box from '@mui/material/Box'
@@ -101,6 +102,10 @@ async function selectNotAssessed(
 }
 
 describe('VideoMediaValidation', () => {
+  beforeEach(() => {
+    vi.mocked(useSuspenseQuery).mockReset()
+  })
+
   it('renders existing values', async () => {
     renderComponent([queryMock])
 
@@ -119,6 +124,24 @@ describe('VideoMediaValidation', () => {
     expect(screen.getByLabelText('End of Opportunity to Respond')).toHaveValue(
       ''
     )
+  })
+
+  it('shows durations of 24 hours or more without wrapping', async () => {
+    vi.mocked(useSuspenseQuery).mockReturnValue({
+      data: {
+        adminVideo: {
+          id: 'video1',
+          ...loadedValues(),
+          gospelStartSeconds: 90000,
+          gospelEndSeconds: 90065
+        }
+      }
+    } as unknown as ReturnType<typeof useSuspenseQuery>)
+
+    renderComponent([queryMock])
+
+    expect(await screen.findByLabelText('Gospel Start')).toHaveValue('25:00:00')
+    expect(screen.getByLabelText('Gospel End')).toHaveValue('25:01:05')
   })
 
   it('applies fit-content height to the comments input', async () => {
@@ -152,7 +175,7 @@ describe('VideoMediaValidation', () => {
     ).toBeInTheDocument()
   })
 
-  it.each(['1:75', 'abc'])('blocks malformed timestamp %s', async (value) => {
+  it.each(['1:75', 'abc', '1:2:03'])('blocks malformed timestamp %s', async (value) => {
     const user = userEvent.setup()
     const result = vi.fn()
     renderComponent([queryMock, buildUpdateMock({}, result)])
@@ -183,6 +206,28 @@ describe('VideoMediaValidation', () => {
       await screen.findByText('Gospel end must not be before gospel start')
     ).toBeInTheDocument()
     expect(result).not.toHaveBeenCalled()
+  })
+
+  it('locks the form while a save is pending', async () => {
+    const user = userEvent.setup()
+    renderComponent([queryMock, buildUpdateMock({ delay: 50 })])
+
+    const start = await screen.findByLabelText('Gospel Start')
+    await user.clear(start)
+    await user.type(start, '2:30')
+    await selectNotAssessed(user, 'Gospel Presentation')
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+
+    expect(screen.getByLabelText('Comments')).toBeDisabled()
+    expect(start).toBeDisabled()
+    expect(
+      screen.queryByRole('button', { name: 'Cancel' })
+    ).not.toBeInTheDocument()
+
+    expect(
+      await screen.findByText('Successfully updated media validation')
+    ).toBeInTheDocument()
+    expect(screen.getByLabelText('Comments')).toBeEnabled()
   })
 
   it('reverts on cancel', async () => {
@@ -224,5 +269,7 @@ describe('VideoMediaValidation', () => {
     expect(
       await screen.findByText('Failed to update media validation')
     ).toBeInTheDocument()
+    expect(start).toBeEnabled()
+    expect(start).toHaveValue('2:30')
   })
 })
