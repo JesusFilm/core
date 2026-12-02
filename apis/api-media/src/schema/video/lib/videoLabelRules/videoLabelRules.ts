@@ -17,13 +17,36 @@ const ALLOWED_CHILD_LABELS: Partial<Record<VideoLabel, readonly VideoLabel[]>> =
 // A variant a viewer can actually stream. Neither the empty English variant
 // the create form adds to series and collections (no hls, dash or mux) nor the
 // placeholder parent variants (hls and dash set to '') count.
+//
+// PLAYABLE_STRING_FIELDS is the single source of truth for which string
+// fields make a variant playable - both PLAYABLE_VARIANT_WHERE (the Prisma
+// filter) and isPlayableVariantInput (the plain-JS check) are derived from
+// it so the two can't drift out of sync again.
+const PLAYABLE_STRING_FIELDS = ['hls', 'dash', 'share'] as const
+
+function isNonEmptyString(value?: string | null): boolean {
+  return value != null && value !== ''
+}
+
 const PLAYABLE_VARIANT_WHERE: Prisma.VideoVariantWhereInput = {
   OR: [
-    { AND: [{ hls: { not: null } }, { hls: { not: '' } }] },
-    { AND: [{ dash: { not: null } }, { dash: { not: '' } }] },
-    { AND: [{ share: { not: null } }, { share: { not: '' } }] },
+    ...PLAYABLE_STRING_FIELDS.map((field) => ({
+      AND: [{ [field]: { not: null } }, { [field]: { not: '' } }]
+    })),
     { muxVideoId: { not: null } }
   ]
+}
+
+function isPlayableVariantInput(input: {
+  hls?: string | null
+  dash?: string | null
+  share?: string | null
+  muxVideoId?: string | null
+}): boolean {
+  return (
+    PLAYABLE_STRING_FIELDS.some((field) => isNonEmptyString(input[field])) ||
+    input.muxVideoId != null
+  )
 }
 
 function invalidLabelError(message: string): GraphQLError {
@@ -80,12 +103,7 @@ export async function assertVariantWriteAllowedForContainer({
   muxVideoId?: string | null
   share?: string | null
 }): Promise<void> {
-  const playable =
-    (hls != null && hls !== '') ||
-    (dash != null && dash !== '') ||
-    (share != null && share !== '') ||
-    muxVideoId != null
-  if (!playable) return
+  if (!isPlayableVariantInput({ hls, dash, muxVideoId, share })) return
 
   const video = await prisma.video.findUnique({
     where: { id: videoId },
