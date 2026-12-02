@@ -11,7 +11,7 @@ A single catalogued work — a film, a series, an episode, or a clip. It is lang
 _Avoid_: Film, title, asset (a Video is none of these on its own)
 
 **Media Validation**:
-A publisher's internal, per-Video assessment of gospel content and portrayal, made up of eight nullable data points (gospel presentation and its start/end seconds, opportunity to respond and its end seconds, biblically accurate portrayal, person of Jesus displayed, comments). Stored on the Video, not per Variant; null means not assessed. The term comes from the "Global Media Validation and Data Entry" sheet. Readable and writable by publishers only.
+A publisher's internal assessment of a Video's gospel content and portrayal, made up of eight data points: whether it contains a gospel presentation and where that starts and ends, whether it includes an opportunity to respond and where that ends, whether it is a biblically accurate portrayal of Jesus, whether the person of Jesus is displayed, and free-text comments. It is recorded once per Video and applies to all its Variants. Any data point may be left unassessed. The term comes from the "Global Media Validation and Data Entry" sheet. Only publishers can see or change it.
 _Avoid_: Publishing Validation (a different thing — Media Validation never blocks publishing)
 
 **Label**:
