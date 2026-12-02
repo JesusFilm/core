@@ -49,6 +49,7 @@ import {
   lockEditableJourneyRevision,
   readJourneyRevision
 } from './journeyRevision/journeyRevision'
+import { countJourneySave } from './journeySaveCounts'
 import { type FeatureCheck } from './mcpAppearance'
 import {
   plannedAuthoringRequirements,
@@ -810,6 +811,13 @@ export function createJourneyEditHandler(
                 )
               }
             }
+            await countJourneySave(tx, {
+              journeyId: journey.id,
+              source: 'mcp',
+              contentChanged:
+                plans.some((plan) => plan.create || plan.patch) ||
+                (structuralPlan?.objectCount ?? 0) > 0
+            })
             await hooks.checkpoint?.('after_content', context)
             const revision = await readJourneyRevision(tx, journey.id)
             await hooks.checkpoint?.('after_revision', context)
