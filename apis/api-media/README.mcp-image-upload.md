@@ -1,187 +1,127 @@
-# Image upload jobs
+# Direct provider upload jobs
 
-Issue #10560 implements the image path in #10153 and #10157. Video upload and
-requested generation extend the shared job protocol in their own tickets.
+`journey_media_start` creates one durable image upload, video upload or explicitly
+requested generation job. File bytes for uploads go directly from the client to
+Cloudflare Images or Mux. Media, MCP and Admin metadata routes never receive or
+persist file chunks. Ordinary library, history, Unsplash and generation paths
+keep their existing owning services.
 
-`journey_media_start` admits `kind: image_upload` with an idempotency key and an
-optional file manifest. The first manifest binds one filename, content type,
-actual byte count and SHA-256 for the job. The application accepts at most
-10,000,000 image bytes. PNG, JPEG, WebP and GIF are qualified by local decoder
-fixtures. SVG, AVIF, HEIF and other unqualified input formats are rejected.
-Image dimensions and aggregate animation pixels follow the
-[Cloudflare hosted-image limits](https://developers.cloudflare.com/images/get-started/limits/).
-No remote source URL is accepted or followed.
+## Client flow
 
-The Media database serializes admission through one user row across connections
-and replicas. At most two active image/video upload or processing jobs are allowed.
-Configuration can lower this ceiling to one. Admission sets a fixed one-hour transfer deadline. Polling, refreshing,
-replaying, renewing consent and changing transports preserve the job and deadline.
-Ready assets release capacity independently of attachment. An uncertain input
-write or provider send keeps capacity occupied.
+1. Start an upload with the existing file manifest and an exact idempotency key.
+   Without a manifest the job waits for the signed-in Admin continuation to bind
+   one file. Bind is immutable. Its hash describes client input identity; Media
+   does not verify a hash of bytes that never pass through it.
+2. An authorized start with a manifest or explicit same-job resume allocates
+   through Admin's `createImageByDirectUpload` or `createVideoByDirectUpload`.
+   UGC Mux options, CORS configuration and public delivery match Admin. The only
+   extra provider option is the stable job identity. The existing Admin team
+   resolver preserves personal ownership for direct journey editors without team
+   membership; its library team decision is pinned before dispatch and reused
+   during late reconciliation. Allocation SDK retries are
+   disabled and HTTP observation is bounded to ten seconds to preserve the
+   existing no-duplicate-send protocol. These are allocation controls, not a
+   custom file-transfer deadline.
+3. Protected output includes `upload.provider`, `upload.url`, `upload.method`
+   and `upload.encoding`. Images uses POST multipart field `file`; Mux uses PUT
+   with UpChunk's ordinary 5120 KiB chunks. These are provider transfers. MCP JSON
+   does not forward a binary chat attachment. A capable client needs access to
+   the actual local file and a binary transfer implementation.
+4. Keep the capability URL in the uploader's machine-readable result, out of
+   chat, logs, evidence and public library records. Provider account credentials
+   stay in Media. `adminLink` contains only the job ID and no credential.
+5. Poll `journey_media_status`. Allocation, provider processing, unknown outcome
+   and ready are distinct. Only authenticated provider status establishes ready.
+   Attach through a separate current-revision `journey_edit` using the ready
+   source. Image/Card-background/video edits and history reuse existing planners.
+   Published saves and undo/redo commit the existing public invalidation intent.
 
-## One ingress for both transports
+Two upload/processing jobs per user and one active generation across connections
+remain the defaults. Generation requires an explicit user request, counts ten
+new dispatched jobs per rolling 24 hours, and counts dispatched failures. Exact
+retries retain the job, usage and provider identity. Restoration of permission or
+consent never restarts an upload automatically. Generation retains its existing
+background observation and reconciliation behavior.
 
-The Admin locator is `/mcp/uploads/<job-id>` and contains no credential. Its
-server-rendered page checks the initiating Firebase user and current originating
-connection grant at Media before showing the file picker. Every later request
-repeats those checks. A broader Admin session cannot replace the originating edit
-grant. Responses use private/no-store and no-referrer controls. The browser sends
-an explicit Firebase authorization header, omits ambient cookies, and uses the
-configured exact Admin origin. The route does not accept cookie-only requests.
+## Admin parity and authority
 
-MCP file forwarding uses the separately returned job-bound `ingressTicket` in the
-`Authorization: Upload <ticket>` header against `ingressUrl`. The ticket has a
-separate ingress audience and expires at the original transfer deadline. It never
-replaces current connection/role checks. Do not put it in URLs or display it in
-chat. A forwarding adapter must supply bytes; arbitrary download URLs and
-unqualified client file-reference extensions are not supported.
+Manifest size/type checks describe client input, not server-enforced byte limits.
+Images uses the shared Admin image hook's formats and 10,000,000-byte default;
+ordinary journey video input allows MP4/MOV up to 1,000,000,000 bytes. Actual file
+acceptance and restrictions belong to the providers. No whole-file resume or
+additional one-hour application transfer guarantee is promised.
 
-Both transports call the same Media HTTP route outside GraphQL body parsing:
+The existing helper supplies provider expiry defaults. Images defaults to thirty
+minutes unused and Mux to one hour. `providerExpiresAt` is a conservative estimate
+from the allocation's send boundary, marked `expiryIsEstimate`; it is also the
+cutoff for disclosing that URL again. It is not proof that an in-flight transfer
+stopped. See [Images direct uploads](https://developers.cloudflare.com/images/storage/upload-images/direct-creator-upload/)
+and [Mux direct uploads](https://www.mux.com/docs/api-reference/video/direct-uploads).
 
-- `GET`: current authorized state.
-- `POST`, `X-Upload-Action: bind`: the bounded JSON file manifest.
-- `PUT`: at most 1,048,576 raw bytes, with `X-Upload-Offset` and
-  `X-Upload-Sha256`. Chunks are consecutive, with a shorter final chunk. Exact
-  partial-transfer retries reuse the stored checksum/object identity. After a
-  lost response, read status before resuming from `receivedBytes`. HTTP success
-  alone does not acknowledge a chunk. If `receivedBytes` has not advanced, stop
-  sending and retry the same file or poll for reconciliation.
-- `POST`, `X-Upload-Action: resume`: validate completed input and request fresh
-  dispatch authorization, or reconcile the existing provider identity.
-- `POST`, `X-Upload-Action: cancel`: request safe cancellation of the same job.
+The signed-in `/mcp/uploads/<job-id>` continuation checks the original Firebase
+identity and current originating connection. Every metadata request requires
+explicit Firebase JWT authorization, private/no-store responses and the configured
+Admin origin when an Origin is present. Cookies and retired ingress tickets are
+not authority. GET observes, POST bind binds the manifest, POST resume explicitly
+continues the same job, and POST cancel records cancellation. PUT is rejected.
+The browser transfers directly to the same allocated provider URL, posts image
+multipart data or uses UpChunk, then observes Media's provider-confirmed result.
 
-Private S3 objects use a server-owned prefix and encryption. There are no public
-staging URLs, presigned object writes or provider upload credentials in tool or
-browser results. Each durable input-write receipt records the exact object hash.
-A lost PUT response is reconciled through a strong read of that immutable object.
-The durable pre-write intent is fenced under the receipt lock before any send
-can start. A separate writing marker precedes the external PUT. Qualified S3
-403 authentication/authorization rejections and 400 EntityTooLarge responses
-from one confirmed send, as defined by the [S3 error codes](https://docs.aws.amazon.com/AmazonS3/latest/API/API_Error.html),
-persist rejection, remove only the unstored chunk reservation and settle its
-permit. SDK retries are disabled so a later rejection cannot hide an earlier
-uncertain send. The same file/chunk identity can then retry on the original job
-before its original deadline. Cancellation and expiry can clean up safely.
-Missing objects and expired leases are not positive stop evidence for a writing
-receipt, including legacy staging receipts. Temporary cleanup waits for unresolved
-writes and positively fenced executors.
+Cancellation aborts the local transfer, as Admin does. It does not call a new
+provider cancellation endpoint or revoke an already issued capability. Dispatched
+or uncertain work keeps its job/capacity until authoritative reconciliation.
+Successful assets remain library assets even after cancel, disconnect, account
+retirement, unused attachment or content undo. No asset sweeper is added.
 
-After the final chunk commits, the media worker advances the original job from
-PostgreSQL. A replacement worker can validate and dispatch with fresh rights under
-the same grant version and permission-gate generations even if the uploading
-client disconnects. Admission persists a hash of the account, connection,
-journey, team and user-membership gate generations captured before rights reads
-and checked again at final acceptance. Consent renewal or a permission change
-cannot restart unfinished work, including role removal and restoration while
-the worker is offline. An explicit authorized same-job resume binds progression
-to the current version and generations without changing the file, capacity or
-transfer deadline. Jobs predating either binding also require explicit
-resume. MCP status reads return committed progress
-while storage or the provider is slow. Poll the same job until it reaches a
-terminal state before using its ready asset in a separate edit.
+Auth independently checks current identity, dynamic policy/version, originating
+connection, Edit mode, expiry, revocation and captured permission generations.
+Media independently checks the signed-in account, terms, ordinary eligible draft
+or published journey, current ACLs, owning team and Allow AI editing. Dispatch,
+protected status/output and fallback repeat these checks. Source resolution also
+requires readiness, provenance, owner rights and existing provider/feature rules.
+Attachment checks those sources under the parent's source gate, current journey
+permission/generation and revision. Accepted short actions and physical protected
+output retain their existing settlement receipts. Provider reconciliation can
+finish after withdrawal, but cannot grant private output or attachment access.
 
-Admin offers "Resume image processing" for `validating` and `dispatch_pending`,
-including after refresh or a lost final PUT response. It uses the same authorized
-resume route without rebinding the file or admitting another job.
+A missing allocation response is unknown, never permission to allocate again.
+Authenticated Mux listing or Images details reconcile the existing identity.
+A lost capability may be unavailable even when the allocation exists. Keep that
+job and its capacity; do not use a new key as recovery. The optional Admin path
+cannot bypass this uncertainty or extend the original provider expiry.
 
-## Dispatch, output and attachment
+## Configuration, cutover and rollback
 
-Gate generations are captured before owning rights reads. Final acceptance locks
-the owning user or job before checking current generations, connection state and
-current time at Auth. Each stage validates its locked state before acceptance.
-Admission,
-each chunk, dispatch, cancellation and private output are separate bounded actions.
-Accepted physical output holds a permit until the actual Node response finishes or
-closes. Unknown provider sends and unconfirmed output executors keep withdrawal
-Pending. Recovery locks the same receipt before fencing a delayed executor.
-Dispatch assembles and checks staged chunks before final acceptance, while its
-receipt remains a fenceable unsent intent. A failed staged read settles that
-intent without a provider call. A replacement worker can retry the original job,
-or cancellation can safely clean up its staging and release capacity. The final
-authority check follows input preparation and owning lock waits.
-After permanent connection revocation, recovery cleans up safely stopped,
-undispatched jobs and releases their slots. Expiry, consent renewal and temporary
-role loss retain same-job resume behavior. Unknown writes and sends still require
-positive settlement before cleanup, and successful assets remain in the library.
-Output receipts additionally persist the Linux boot ID, PID namespace, process ID
-and process start ticks. Recovery in that same boot and PID namespace can prove
-the original process exited or its PID was reused, then fence and settle it.
-A task identity from the server-controlled ECS v4 metadata endpoint is also
-persisted when Media runs on ECS. Across host/container replacement, recovery
-uses read-only DescribeTasks and requires the exact task and cluster ARNs with
-lastStatus STOPPED. Desired stop, a missing task, a timeout or a denied lookup
-supply no stop evidence. See the [task metadata contract](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/task-metadata-endpoint-v4-response.html)
-and [DescribeTasks](https://docs.aws.amazon.com/AmazonECS/latest/APIReference/API_DescribeTasks.html).
-Live processes, unverified foreign executors and legacy receipts without an
-identity remain pending. The Media runtime requires readable Linux procfs for
-new output admission. ECS deployments additionally need task metadata and
-read-only ecs:DescribeTasks access for the owning task/cluster. Applying and
-qualifying those deployment permissions stays with the existing operations
-owners. Local tests use real process stop evidence and a controlled ECS adapter;
-they do not establish deployed ECS recovery.
+Keep the existing participant secrets, URLs and provider settings.
+`MCP_MEDIA_INGRESS_URL` now identifies only the Admin metadata continuation origin.
+`MCP_MEDIA_STAGING_BUCKET` and `MCP_MEDIA_UPLOAD_TICKET_SECRET` are retired.
+No MCP bucket, file proxy, IAM write grant or replacement upload service is needed.
+Shared AWS libraries used by other Media paths remain. This branch introduces no
+infrastructure resources, destructive schema change or data migration.
 
-Cloudflare POST uses the persisted custom image identity once. A lost response
-never causes another POST. Authenticated Cloudflare details reconcile readiness;
-allocation/draft status is not ready. This implementation polls authenticated
-status and does not consume unauthenticated webhook payloads. Known handoff can
-settle the short dispatch participant while provider processing retains the job's
-capacity. An unknown handoff stays unresolved. Cloudflare has no qualified
-in-flight cancellation guarantee, so cancellation after dispatch reconciles the
-existing image and retains successful assets.
+Before enabling this code against any existing local fixture, inventory:
 
-Definitive rejection is deliberately narrow. HTTP 401, 403, 413 and 415 with a
-valid Cloudflare failure envelope and no result mean the request was refused,
-as specified by [RFC 9110](https://www.rfc-editor.org/rfc/rfc9110.html#name-client-error-4xx).
-The executor persists `rejected` before cleanup. Recovery retries private staging
-cleanup before releasing capacity and settling the receipt, even if authenticated
-status returns 404. Network failures, timeouts, conflicts, 5xx, other unqualified
-statuses and contradictory or malformed bodies remain unresolved. Provider error
-messages are not stored or returned.
+- Active `McpMediaJob` uploads without metadata transport `direct-provider-v1`.
+- `McpMediaChunk` rows and associated private objects, including stored flags.
+- `McpMediaExecution` staging/writing/cleanup states and unreported dispatches.
 
-A ready result returns an `upload` source reference for a separate `journey_edit`
-image or owned-slot command. This requires current target rights/grant, ordinary
-draft state and the current revision. Upload attachment does not require the
-media-library grid flag. Undo/redo changes content only and keeps the asset.
-Existing public Admin media delivery remains unchanged. Metadata, results and
-source discovery still require current authority.
+`verifyCutover` fails closed for active legacy uploads or staging/cleanup receipts.
+New jobs carry the transport marker. No worker converts, deletes or replays old
+staged work. Keep the old runtime and its private configuration available until
+an owner has reconciled dispatched work and positively settled or cancelled each
+unfinished legacy job. Preserve unresolved objects/receipts and successful assets.
+Archive only redacted counts/states; never copy capabilities or file content into
+evidence. If any legacy work remains unresolved, keep this upload runtime disabled
+for that fixture. Do not run old and new upload writers together.
 
-Detailed job and cancellation results expire 30 days after completion. Payload
-fingerprints, immutable IDs and key markers remain for duplicate prevention.
-Reads and renewals do not extend retention. Account retirement blocks new
-admission/dispatch/attachment and purges safe private job payloads, while unresolved
-provider/input work retains reconciliation state. It never deletes library
-images. The existing Auth audit records typed media actions with 90-day expiry;
-filenames, content, credentials and raw provider errors are excluded.
-Known originating Firebase identity failures, including revoked sessions and
-deleted accounts, record a typed media denial using the verified connection and
-permit identifiers. An unavailable Firebase lookup still fails closed and does
-not supply evidence of identity ineligibility.
+Rollback stops only the isolated new workers and disables job admission. Preserve
+new jobs/receipts/library assets and reconcile known provider identities first.
+The old staged runtime must not process direct-provider jobs. Restore its prior
+code/configuration only against its preserved legacy fixture, or use a separate
+fresh per-issue fixture. Never reset a shared database or replay uncertain work.
 
-## Configuration and local evidence
-
-Enable `MCP_IMAGE_UPLOADS_ENABLED=true` only alongside the existing media source
-participant and its Auth configuration. Media additionally requires:
-
-| Variable                                           | Purpose                                                                |
-| -------------------------------------------------- | ---------------------------------------------------------------------- |
-| `JOURNEYS_ADMIN_URL`                               | Exact authenticated Admin origin                                       |
-| `MCP_MEDIA_INGRESS_URL`                            | Public HTTPS Media ingress origin, localhost permitted for development |
-| `MCP_MEDIA_UPLOAD_TICKET_SECRET`                   | Separate secret, at least 32 characters                                |
-| `MCP_MEDIA_STAGING_BUCKET`                         | Encrypted private staging bucket, Media runtime access only            |
-| `MCP_MEDIA_UPLOAD_LIMIT`                           | Shared per-user image/video active cap, 1 or 2, default 2              |
-| `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_IMAGES_TOKEN` | Existing server-controlled Images configuration                        |
-
-Admin uses `MCP_MEDIA_INGRESS_URL` for its authenticated continuation page. Configure
-HTTPS ingress for the raw chunk route and OPTIONS, allow at least 1 MiB bodies,
-and permit bounded 30-second chunk transfer and 60-second owning work. Block
-public S3 access and grant Media only its staging prefix. Apply migrations before
-enabling admission. Do not install an age-only S3 lifecycle rule that can delete
-active or unresolved input. AWS provisioning and deployed ingress qualification
-remain with the deployment/operations tickets.
-
-MCP automated checks are unit-only under #10799. See [the unit command contract](../api-mcp/TESTING.md). Required local behavior, authorization, database, startup/image and rollback observations remain manual checks. Record unexecuted checks as pending; unit results do not qualify those behaviors.
-
-Normal Admin browser identity/refresh/resume qualification, live provider format
-and cancellation evidence, deployed private-bucket/ingress controls, container
-qualification and real Claude/ChatGPT transcripts remain deferred feature checks.
-Local controlled tests do not establish browser, AWS or live-provider acceptance.
+Automated MCP checks remain units of individual owners with mocked dependencies:
+`pnpm exec nx run-many -t test-unit --projects=api-media,api-journeys,api-auth,api-mcp,journeys-admin`.
+Actual HTTP/process/database/provider transfers, rendered image/background/video,
+normal sign-in/consent and Claude/ChatGPT qualification remain separately recorded
+manual feature checks. Unit success does not establish those observations.

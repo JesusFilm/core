@@ -1,4 +1,4 @@
-import { retireMcpAccount } from './retireMcpAccount'
+import { bindMcpAccountRetirement, retireMcpAccount } from './retireMcpAccount'
 
 describe('account authority retirement', () => {
   beforeEach(() => {
@@ -61,6 +61,33 @@ describe('account authority retirement', () => {
     const send = vi.fn()
     vi.stubGlobal('fetch', send)
     await expect(retireMcpAccount('deleted-user')).resolves.toBeUndefined()
+    expect(send).not.toHaveBeenCalled()
+  })
+
+  it('uses the embedded trusted boundary and preserves pending/retry results without HTTP', async () => {
+    vi.stubEnv('USERS_AUTHORIZATION_ENABLED', 'true')
+    const send = vi.fn()
+    vi.stubGlobal('fetch', send)
+    const retire = vi.fn().mockResolvedValue({ status: 'pending' })
+    const unbind = bindMcpAccountRetirement(retire)
+    try {
+      await expect(retireMcpAccount('original-firebase-uid')).rejects.toThrow(
+        'pending'
+      )
+      retire.mockResolvedValue({ status: 'complete' })
+      await expect(
+        retireMcpAccount('original-firebase-uid')
+      ).resolves.toBeUndefined()
+      expect(retire).toHaveBeenNthCalledWith(1, 'original-firebase-uid')
+      expect(retire).toHaveBeenNthCalledWith(2, 'original-firebase-uid')
+      expect(send).not.toHaveBeenCalled()
+      expect(() => bindMcpAccountRetirement(retire)).toThrow('already bound')
+    } finally {
+      unbind()
+    }
+    await expect(retireMcpAccount('original-firebase-uid')).rejects.toThrow(
+      'unavailable'
+    )
     expect(send).not.toHaveBeenCalled()
   })
 })

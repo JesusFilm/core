@@ -44,6 +44,35 @@ describe('MuxVideoService', () => {
   })
 
   describe('createVideoByDirectUpload', () => {
+    it('preserves ordinary UGC options for an MCP allocation while binding its stable identity', async () => {
+      mockMux.video.uploads.create.mockResolvedValueOnce({
+        id: 'upload',
+        url: 'https://storage.googleapis.com/capability'
+      } as never)
+      await createVideoByDirectUpload(
+        true,
+        undefined,
+        false,
+        undefined,
+        'stable-media-id'
+      )
+      expect(mockMux.video.uploads.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          cors_origin: process.env.CORS_ORIGIN,
+          new_asset_settings: expect.objectContaining({
+            passthrough: 'stable-media-id',
+            encoding_tier: 'smart',
+            playback_policy: ['public'],
+            max_resolution_tier: '1080p'
+          })
+        }),
+        { maxRetries: 0, timeout: 10000 }
+      )
+      expect(
+        mockMux.video.uploads.create.mock.calls.at(-1)?.[0]
+      ).not.toHaveProperty('timeout')
+    })
+
     it('should create direct upload for publisher (non-user generated)', async () => {
       ;(mockMux.video.uploads.create as Mock).mockResolvedValueOnce({
         id: 'upload-id',

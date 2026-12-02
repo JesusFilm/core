@@ -16,6 +16,23 @@ import {
 import { discoveryCursor } from './mcpDiscovery'
 import { createJourneyReadHandler, useJourneyMcpReads } from './mcpReads'
 
+vi.mock('@core/yoga/mcp/mediaAvailability', async (original) => {
+  const actual =
+    await original<typeof import('@core/yoga/mcp/mediaAvailability')>()
+  return {
+    ...actual,
+    probeMediaAvailability: vi.fn(async (config) =>
+      config
+        ? actual.configuredMedia({
+            NODE_ENV: 'test',
+            MCP_MEDIA_ENABLED: 'true',
+            MCP_IMAGE_UPLOADS_ENABLED: 'true'
+          })
+        : actual.unavailableMedia('disabled')
+    )
+  }
+})
+
 const deliveryQueue = vi.hoisted(() => ({ getJob: vi.fn() }))
 vi.mock('../workers/revalidate/queue', () => ({ queue: deliveryQueue }))
 
@@ -42,7 +59,7 @@ const input = {
   input: { journeyId: 'journey', expectedRevision: '1' }
 }
 
-function fixture() {
+function fixture(media = false) {
   const db = mockDeep<PrismaClient>()
   const journey = {
     id: 'journey',
@@ -90,7 +107,20 @@ function fixture() {
     consentHistoryGeneration: 0,
     scope: 'journeys:read'
   }
-  const handler = createJourneyReadHandler(config, db)
+  const handler = createJourneyReadHandler(
+    {
+      ...config,
+      ...(media
+        ? {
+            media: {
+              url: 'https://media.example/mcp/media-sources',
+              internalSecret: config.internalSecret
+            }
+          }
+        : {})
+    },
+    db
+  )
   const invoke = (
     requestInput: ReadRequest = input,
     overrides: Record<string, unknown> = {},
@@ -157,7 +187,7 @@ describe('dynamic private owner release', () => {
     }
   })
 
-  it('advertises non-media commands for eligible draft and published journeys', async () => {
+  it('withholds unconfigured media while advertising content commands for eligible draft and published journeys', async () => {
     const { invoke, db, journey } = fixture()
     journey.status = 'draft'
     db.journey.findMany.mockReset().mockResolvedValue([journey] as never)
@@ -197,6 +227,29 @@ describe('dynamic private owner release', () => {
     expect(published.data.journeys[0].commands).toContain('step_add')
     expect(published.data.journeys[0].commands).not.toContain('image_set')
   })
+
+  it.each(['edit', 'view'])(
+    'discovers configured media only with current %s authority',
+    async (mode) => {
+      const { invoke, db, journey } = fixture(true)
+      db.journey.findMany.mockReset().mockResolvedValue([journey] as never)
+      const request = { tool: 'journeys_list' as const, input: { limit: 50 } }
+      const { data } = await (
+        await invoke(request, {
+          requestHash: fingerprint(request),
+          journeyIds: [],
+          mode
+        })
+      ).json()
+      expect(data.journeys[0].commands.includes('image_set')).toBe(
+        mode === 'edit'
+      )
+      expect(
+        data.journeys[0].allowedOperations.includes('journey_media_start')
+      ).toBe(mode === 'edit')
+      expect(data.mediaAvailability.imageUploads).toBe(mode === 'edit')
+    }
+  )
 
   it('releases an explicit restart result through normal admission after a snapshot change', async () => {
     const { invoke, db, journey } = fixture()

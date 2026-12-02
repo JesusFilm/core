@@ -1,19 +1,4 @@
 {
-  "api-auth": {
-    "root": "apis/api-auth",
-    "files": [
-      "apis/api-auth/src/config.spec.ts",
-      "apis/api-auth/src/consent.spec.ts",
-      "apis/api-auth/src/identity.spec.ts",
-      "apis/api-auth/src/provider.spec.ts",
-      "apis/api-auth/src/connections.spec.ts",
-      "apis/api-auth/src/withdrawal.spec.ts",
-      "apis/api-auth/src/reads.spec.ts",
-      "apis/api-auth/src/runtime.spec.ts",
-      "apis/api-auth/src/permissionSettlement.spec.ts",
-      "apis/api-auth/src/store.spec.ts"
-    ]
-  },
   "api-mcp": {
     "root": "apis/api-mcp",
     "files": [
@@ -38,7 +23,41 @@
     "files": [
       "apis/api-users/src/schema/userDelete/service/retireMcpAccount.spec.ts",
       "apis/api-users/src/schema/user/findOrFetchUser.spec.ts",
-      "apis/api-users/src/schema/user/findUserByEmail.spec.ts"
+      "apis/api-users/src/schema/user/findUserByEmail.spec.ts",
+      "apis/api-users/src/server.spec.ts",
+      "apis/api-users/src/authorizationConfig.spec.ts",
+      "apis/api-users/src/workers/server.spec.ts",
+      "apis/api-users/src/workers/lib/leader.spec.ts",
+      "apis/api-users/src/schema/userDelete/service/deleteUserData.spec.ts",
+      "apis/api-users/src/schema/userDelete/service/resumeUserDeletion.spec.ts",
+      "apis/api-users/src/schema/userDelete/service/deleteFirebaseOnlyAccount.spec.ts",
+      "apis/api-users/src/authorization/config.spec.ts",
+      "apis/api-users/src/authorization/consent.spec.ts",
+      "apis/api-users/src/authorization/identity.spec.ts",
+      "apis/api-users/src/authorization/provider.spec.ts",
+      "apis/api-users/src/authorization/connections.spec.ts",
+      "apis/api-users/src/authorization/withdrawal.spec.ts",
+      "apis/api-users/src/authorization/reads.spec.ts",
+      "apis/api-users/src/authorization/authorization.spec.ts",
+      "apis/api-users/src/authorization/permissionSettlement.spec.ts",
+      "apis/api-users/src/authorization/mediaJobs.spec.ts",
+      "apis/api-users/src/authorization/store.spec.ts"
+    ],
+    "coverageSources": [
+      "apis/api-users/src/authorization/authorization.ts",
+      "apis/api-users/src/authorization/config.ts",
+      "apis/api-users/src/authorization/connections.ts",
+      "apis/api-users/src/authorization/consent.ts",
+      "apis/api-users/src/authorization/eligibility.ts",
+      "apis/api-users/src/authorization/identity.ts",
+      "apis/api-users/src/authorization/mediaJobs.ts",
+      "apis/api-users/src/authorization/metadataFetch.ts",
+      "apis/api-users/src/authorization/operations.ts",
+      "apis/api-users/src/authorization/permissions.ts",
+      "apis/api-users/src/authorization/provider.ts",
+      "apis/api-users/src/authorization/reads.ts",
+      "apis/api-users/src/authorization/store.ts",
+      "apis/api-users/src/authorization/withdrawal.ts"
     ]
   },
   "api-journeys": {
@@ -75,9 +94,13 @@
       "apis/api-media/src/lib/mcpImageUploadAdapters.spec.ts",
       "apis/api-media/src/lib/mcpMediaExecutor.spec.ts",
       "apis/api-media/src/lib/mcpMediaProviders.spec.ts",
-      "apis/api-media/src/lib/mcpUploadStorage.spec.ts",
       "apis/api-media/src/lib/mcpVideoProvider.spec.ts",
-      "apis/api-media/src/lib/mcpMediaAvailability.spec.ts"
+      "apis/api-media/src/lib/mcpMediaAvailability.spec.ts",
+      "apis/api-media/src/lib/mcpMediaJobs.spec.ts",
+      "apis/api-media/src/lib/mcpMediaSources.spec.ts",
+      "apis/api-media/src/lib/mcpMediaJobHttp.spec.ts",
+      "apis/api-media/src/schema/cloudflare/image/service.spec.ts",
+      "apis/api-media/src/schema/mux/video/service.spec.ts"
     ]
   },
   "journeys-admin": {

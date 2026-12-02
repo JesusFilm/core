@@ -143,7 +143,7 @@ export function createProtocolServer(reads?: ReadSession): McpServer {
         [
           'journey_media_start',
           mediaStartInput,
-          'Reuse the exact key and payload after lost responses; failed/uncertain dispatches count, replay does not. Never repeat an ambiguous creation with a new key. Use the authenticated Admin link or bounded ingress for uploads; never expose credentials or fetch arbitrary URLs. No attachment occurs.'
+          'Reuse the exact key and payload after lost responses; failed/uncertain dispatches count, replay does not. Never repeat an ambiguous creation with a new key. Send file bytes directly to the authorized provider upload URL. Keep it out of chat and logs. If binary transfer is unavailable, use the same-job signed-in Admin link. Never fetch arbitrary URLs. No attachment occurs.'
         ],
         [
           'journey_media_status',
@@ -371,13 +371,15 @@ export function createProtocolServer(reads?: ReadSession): McpServer {
           ? 'Returned the currently authorized journeys.'
           : tool.name === 'journey_media_search'
             ? 'Returned currently authorized ready media and source-specific configuration availability. Follow nextCursor with identical filters.'
-            : tool.name === 'journey_history'
-              ? 'Returned retained batches and current undo/redo availability for this connection.'
-              : tool.name === 'journey_read'
-                ? 'Read the authorized journey page. Preserve omitted content and follow nextCursor.'
-                : tool.name === 'journey_preview'
-                  ? 'Returned the authorized private playback handoff. Open it with your Admin identity. Publish from the normal Admin editor.'
-                  : 'Returned the authorized historical operation receipt. Its revision describes the saved operation.',
+            : tool.name.startsWith('journey_media_')
+              ? 'Returned the authorized media job state. Follow the structured upload, recovery and attachment instructions.'
+              : tool.name === 'journey_history'
+                ? 'Returned retained batches and current undo/redo availability for this connection.'
+                : tool.name === 'journey_read'
+                  ? 'Read the authorized journey page. Preserve omitted content and follow nextCursor.'
+                  : tool.name === 'journey_preview'
+                    ? 'Returned the authorized private playback handoff. Open it with your Admin identity. Publish from the normal Admin editor.'
+                    : 'Returned the authorized historical operation receipt. Its revision describes the saved operation.',
         tool.inputSchema
       )
       return server.server.projectCallToolResult(response, undefined)

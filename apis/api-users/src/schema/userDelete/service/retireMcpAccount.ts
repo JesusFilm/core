@@ -8,7 +8,23 @@ export class McpAccountRetirementPending extends Error {
   }
 }
 
+type Retirement = (userId: string) => Promise<{ status: string }>
+let embeddedRetirement: Retirement | undefined
+
+export function bindMcpAccountRetirement(retire: Retirement): () => void {
+  if (embeddedRetirement) throw new Error('Account retirement already bound')
+  embeddedRetirement = retire
+  return () => {
+    if (embeddedRetirement === retire) embeddedRetirement = undefined
+  }
+}
+
 export function mcpAccountRetirementEnvironment(env: NodeJS.ProcessEnv) {
+  const embedded = z
+    .enum(['true', 'false'])
+    .optional()
+    .parse(env.USERS_AUTHORIZATION_ENABLED)
+  if (embedded === 'true') return
   const enabled = z
     .enum(['true', 'false'])
     .optional()
@@ -23,6 +39,15 @@ export function mcpAccountRetirementEnvironment(env: NodeJS.ProcessEnv) {
 
 /** Terminal retirement is durable in auth even if this deletion is retried. */
 export async function retireMcpAccount(userId: string): Promise<void> {
+  if (process.env.USERS_AUTHORIZATION_ENABLED === 'true') {
+    if (!embeddedRetirement) throw new Error('Embedded authority unavailable')
+    const result = z
+      .object({ status: z.enum(['pending', 'complete']) })
+      .strict()
+      .parse(await embeddedRetirement(userId))
+    if (result.status !== 'complete') throw new McpAccountRetirementPending()
+    return
+  }
   const config = mcpAccountRetirementEnvironment(process.env)
   if (!config) return
   const result = z

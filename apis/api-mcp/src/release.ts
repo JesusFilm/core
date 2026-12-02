@@ -16,15 +16,30 @@ const origin = z
       !url.hash
     )
   })
-const names = ['mcp', 'auth', 'gateway', 'journeys', 'media', 'users'] as const
-const databases = ['auth', 'journeys', 'media', 'users'] as const
+const names = ['mcp', 'gateway', 'journeys', 'media', 'users'] as const
+const databases = ['usersAuthorization', 'journeys', 'media', 'users'] as const
 const component = z.object({ revision: sha, digest }).strict()
 const revisions = z
-  .object({ auth: sha, journeys: sha, media: sha, users: sha })
+  .object({ usersAuthorization: sha, journeys: sha, media: sha, users: sha })
   .strict()
 const release = z
   .object({
-    schemaVersion: z.literal(1),
+    schemaVersion: z.literal(2),
+    authority: z
+      .object({
+        host: z.literal('api-users'),
+        storage: z.literal('users-user-ai-agent-v1'),
+        privateOrigin: origin
+      })
+      .strict(),
+    databaseRoles: z
+      .object({
+        usersProfile: z.string().regex(/^[a-z_][a-z0-9_]*$/),
+        usersAuthorization: z.string().regex(/^[a-z_][a-z0-9_]*$/),
+        usersMigration: z.string().regex(/^[a-z_][a-z0-9_]*$/),
+        usersAuthorizationMigration: z.string().regex(/^[a-z_][a-z0-9_]*$/)
+      })
+      .strict(),
     environment: z.literal('stage'),
     integrationBranch: z.literal('feature/11-12-SC-journeys-mcp'),
     sourceCommit: sha,
@@ -44,7 +59,6 @@ const release = z
     components: z
       .object({
         mcp: component,
-        auth: component,
         gateway: component,
         journeys: component,
         media: component,
@@ -56,7 +70,7 @@ const release = z
     databaseRevisions: revisions,
     readableDatabaseRevisions: z
       .object({
-        auth: z.array(sha).min(1),
+        usersAuthorization: z.array(sha).min(1),
         journeys: z.array(sha).min(1),
         media: z.array(sha).min(1),
         users: z.array(sha).min(1)
@@ -78,22 +92,13 @@ const release = z
         stopSeconds: z.number().int().min(1).max(120)
       })
       .strict(),
-    storage: z
-      .object({
-        bucket: z.string().regex(/^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/),
-        prefix: z.string().regex(/^stage\/[a-z0-9/-]+\/$/),
-        blockPublicAccess: z.literal(true),
-        encryption: z.literal('aws:kms'),
-        cleanupOwner: z.literal('api-media'),
-        automaticObjectExpiry: z.literal(false)
-      })
-      .strict(),
+    uploadTransport: z.literal('direct-provider'),
     retention: z
       .object({
         securityAuditDays: z.literal(90),
         telemetryDays: z.literal(90),
         resultDays: z.literal(30),
-        auditOwner: z.literal('api-auth'),
+        auditOwner: z.literal('api-users'),
         journeyResultOwner: z.literal('api-journeys'),
         mediaResultOwner: z.literal('api-media'),
         copies: z
@@ -113,7 +118,7 @@ const release = z
         deployment: z.string(),
         execution: z.string(),
         mcp: z.string(),
-        auth: z.string(),
+        users: z.string(),
         media: z.string()
       })
       .strict(),
@@ -137,12 +142,22 @@ export type Release = z.infer<typeof release>
  * still need recorded observations before this can become release evidence.
  */
 export function validateRelease(value: unknown): Release {
+  if (!z.object({ schemaVersion: z.literal(2) }).safeParse(value).success)
+    throw new Error(
+      'Release schemaVersion 2 with embedded API Users authority required; standalone Auth declarations are obsolete'
+    )
   const result = release.parse(value)
+  const databaseRoles = Object.values(result.databaseRoles)
+  if (new Set(databaseRoles).size !== databaseRoles.length)
+    throw new Error(
+      'Separate Users profile, authorization and migration database roles required'
+    )
   const origins = [
     result.issuer,
     result.mcpOrigin,
     result.adminOrigin,
-    result.gatewayOrigin
+    result.gatewayOrigin,
+    result.authority.privateOrigin
   ]
   const hosts = origins.map((value) => new URL(value).hostname)
   if (
@@ -179,13 +194,15 @@ export function validateRelease(value: unknown): Release {
       !secretPattern.test(secret.parameterArn) ||
       parameterArns.has(secret.parameterArn) ||
       variables.has(variable) ||
-      /MIGRATION|AWS_ACCESS_KEY|AWS_SECRET|INTEROP/.test(secret.variable) ||
+      /MIGRATION|AWS_ACCESS_KEY|AWS_SECRET|INTEROP|^PG_DATABASE_URL_AUTH$|MCP_MEDIA_STAGING_BUCKET|MCP_MEDIA_UPLOAD_TICKET_SECRET/.test(
+        secret.variable
+      ) ||
       (secret.participant === 'mcp' &&
         secret.variable !== 'MCP_EXCHANGE_CLIENT_SECRET') ||
       (secret.participant !== 'media' &&
         /CLOUDFLARE|MUX|STAGING_BUCKET/.test(secret.variable)) ||
-      (secret.participant !== 'auth' &&
-        /OPERATIONS|JWKS|COOKIE|PG_DATABASE_URL_(?:AUTH|USERS_AUTH)/.test(
+      (secret.participant !== 'users' &&
+        /^AUTH_|OPERATIONS|JWKS|COOKIE|PG_DATABASE_URL_(?:AUTH|USERS_AUTH)/.test(
           secret.variable
         ))
     )
@@ -195,7 +212,7 @@ export function validateRelease(value: unknown): Release {
   }
   if (
     !variables.has('mcp:MCP_EXCHANGE_CLIENT_SECRET') ||
-    !variables.has('auth:AUTH_OPERATIONS_SECRET')
+    !variables.has('users:AUTH_OPERATIONS_SECRET')
   )
     throw new Error('Operational credentials required')
   for (const domain of databases)
@@ -222,8 +239,12 @@ export function rollbackPlan(currentValue: unknown, previousValue: unknown) {
   ] as const)
     if (current[key] !== previous[key])
       throw new Error('Rollback environment mismatch')
-  if (JSON.stringify(current.storage) !== JSON.stringify(previous.storage))
-    throw new Error('Rollback storage mismatch')
+  if (
+    JSON.stringify(current.authority) !== JSON.stringify(previous.authority) ||
+    JSON.stringify(current.databaseRoles) !==
+      JSON.stringify(previous.databaseRoles)
+  )
+    throw new Error('Rollback authority topology mismatch')
   for (const domain of databases)
     if (
       !previous.readableDatabaseRevisions[domain].includes(

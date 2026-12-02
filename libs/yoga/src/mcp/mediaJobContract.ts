@@ -2,21 +2,24 @@ import { z } from 'zod'
 
 export const imageByteLimit = 10_000_000
 export const videoByteLimit = 1_000_000_000
-export const uploadChunkBytes = 1_048_576
-export const transferLifetimeMs = 3_600_000
 export const mediaFile = z
   .object({
     name: z
       .string()
       .min(1)
       .max(255)
-      // eslint-disable-next-line no-control-regex -- Upload filenames must reject ASCII control characters.
-      .regex(/^[^/\\\u0000-\u001f]+\.(png|jpe?g|webp|gif|mp4|mov)$/i),
+      .regex(
+        // eslint-disable-next-line no-control-regex -- Upload filenames must reject ASCII control characters.
+        /^[^/\\\u0000-\u001f]+\.(png|jpe?g|webp|gif|svg|heic|heif|mp4|mov)$/i
+      ),
     mime: z.enum([
       'image/png',
       'image/jpeg',
       'image/webp',
       'image/gif',
+      'image/svg+xml',
+      'image/heic',
+      'image/heif',
       'video/mp4',
       'video/quicktime'
     ]),
@@ -31,13 +34,18 @@ export const mediaFile = z
       'image/jpeg': ['jpg', 'jpeg'],
       'image/webp': ['webp'],
       'image/gif': ['gif'],
+      'image/svg+xml': ['svg'],
+      'image/heic': ['heic'],
+      'image/heif': ['heif'],
       'video/mp4': ['mp4'],
       'video/quicktime': ['mov']
     }
     return (
       (file.mime.startsWith('video/')
         ? extensions[file.mime].includes(extension)
-        : ['png', 'jpg', 'jpeg', 'webp', 'gif'].includes(extension)) &&
+        : ['png', 'jpg', 'jpeg', 'webp', 'gif', 'svg', 'heic', 'heif'].includes(
+            extension
+          )) &&
       (file.mime.startsWith('video/') || file.size <= imageByteLimit)
     )
   })

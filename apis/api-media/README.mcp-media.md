@@ -27,14 +27,14 @@ flag. Provider, Firebase or flag failures never create broader authority.
 
 Use [the repository local Media launcher and preflight](../api-mcp/LOCAL_MEDIA.md) to assemble existing participants with separate local profiles. Transport readiness, signed participant configuration, dependency reachability and live-provider verification are separate observations.
 
-Keep the existing api-auth, api-mcp, gateway and Journeys granted-edit configuration.
+Keep the existing api-users, api-mcp, gateway and Journeys granted-edit configuration.
 Enable `MCP_MEDIA_ENABLED=true` in Journeys and media only after applying the media
 migration and configuring both participants. Configure these additional values
 through the normal local secret/configuration route:
 
 | Service      | Configuration                                                                                                                                                                                                                                                          |
 | ------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| api-auth     | `AUTH_READ_MEDIA_SECRET`, `AUTH_PERMISSION_MEDIA_SECRET`, distinct from existing service credentials                                                                                                                                                                   |
+| api-users    | `AUTH_READ_MEDIA_SECRET`, `AUTH_PERMISSION_MEDIA_SECRET`, distinct from existing service credentials                                                                                                                                                                   |
 | api-journeys | `MCP_MEDIA_OWNER_URL`, the media service's `/mcp/media-sources` endpoint; `MEDIA_MCP_INTERNAL_SECRET`                                                                                                                                                                  |
 | api-media    | Existing MCP read issuer, gateway audience, environment and public key; `MCP_READ_AUTHORITY_URL`; `MEDIA_MCP_INTERNAL_SECRET`; `MEDIA_MCP_AUTHORITY_SECRET`, matching auth's read-media secret; `MCP_PERMISSION_MEDIA_SECRET`, matching auth's permission-media secret |
 | api-media    | Normal journeys/media/languages database URLs, Cloudflare image account, Unsplash and YouTube provider settings, Firebase and LaunchDarkly configuration                                                                                                               |

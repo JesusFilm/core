@@ -10,13 +10,15 @@ Follow-ups name their affected owners and useful behavioral unit cases. Run from
 pnpm exec nx run-many -t test-unit --projects=<affected-owners>
 ```
 
-The owners are api-auth, api-mcp, api-users, api-journeys, api-gateway, api-media and journeys-admin. Each project's explicit test-unit target runs `tools/scripts/test-mcp-unit.mjs <owner>`, which uses its `vitest.unit.config.mts`. The configs reuse existing mock setup and select only the exact files in `tools/scripts/mcp-unit-suites.json`. Add a meaningful owning-module unit file there when implementing new behavior. Required files must exist and each must execute tests. Missing/empty files, failed processes, incomplete reports, retries, skips and todos cannot report success. Targets are uncached and discard their prior JSON result before execution.
+The owners are api-mcp, api-users, api-journeys, api-gateway, api-media and journeys-admin. Each project's explicit test-unit target runs `tools/scripts/test-mcp-unit.mjs <owner>`, which uses its `vitest.unit.config.mts`. The configs reuse existing mock setup and select only the exact files in `tools/scripts/mcp-unit-suites.json`. Add a meaningful owning-module unit file there when implementing new behavior. Required files must exist and each must execute tests. Missing/empty files, failed processes, incomplete reports, retries, skips and todos cannot report success. Targets are uncached and discard their prior JSON result before execution.
 
 Reports live in `coverage/unit-results/<owner>/tests.json`. Cobertura remains at the existing owning-workspace locations. Admin coverage includes its production src and pages directories. Unit coverage includes untested source and does not incorporate removed full-path hits or retain their thresholds. The api-mcp unit config also covers the retained offline declaration and mocked operator command units. The new gateway units mock owner fetch and exercise restricted credential denial, bound forwarding and redacted failure handling. Other ordinary workspace test targets and unrelated integration/browser suites retain their existing scope.
 
-The MCP unit workflow runs this inventory without application containers or databases. It generates Prisma clients as build artifacts, then retains unit reports. The portable runtime workflow only compiles/builds an image. The main workflow keeps its existing complete workspace/shard checks and Auth's unsharded unit selection. Deleted integration reports are no longer required.
+The MCP unit workflow runs this inventory without application containers or databases. It generates Prisma clients as build artifacts, then retains unit reports. The portable runtime workflow only compiles/builds an image. The main workflow keeps its existing complete workspace/shard checks with the authority units sharded once under API Users. Deleted integration reports are no longer required.
 
-## Before and after inventory
+## Historical #10799 inventory
+
+This section records #10799 at its original revision. Removed paths and commands are historical, not current test owners. For #10781, all ten authority unit files now belong to `api-users/src/authorization`; see [the retirement inventory](../api-users/AUTHORIZATION-RETIREMENT.md). The standalone wrapper case was retired with its implementation.
 
 Audited feature head `77aeb6444050c98653dd264016593afc132dee7b`. The 34 surviving existing unit files below were present before cleanup. Three mixed files also contained one non-unit case each: authoringFeatures spawned an identity process, authoringAuthority opened a callback listener, and mcpMediaExecutor spawned a process. Those cases were removed while preserving their unit cases. Media executor stop decisions now use mocked procfs and liveness responses, including PID reuse and ESRCH, without a process fixture. The acceptance command file retained its four offline units and lost its database-runner/configuration units and full-path execution case. The obsolete coverage-verifier units were removed with their exclusive full-path report consumer. Gateway adds one useful unit file. No former full-path file is relabeled as a unit.
 
@@ -71,11 +73,22 @@ Selected post-cleanup run on 1 December 2026, Node 24.21.0, pnpm 10.33.4, Vitest
 
 ### api-media
 
+Current #10768 additions cover job and source authority, metadata HTTP mapping,
+direct provider helper/options, same-job retry and late completion. The live
+inventory is `tools/scripts/mcp-unit-suites.json`; the counts above are the
+historical #10799 baseline. Retired staging storage units and the orphaned
+real-process output executor were removed with their exclusive runtime.
+
+- `apis/api-media/src/lib/mcpMediaJobs.spec.ts`
+- `apis/api-media/src/lib/mcpMediaSources.spec.ts`
+- `apis/api-media/src/lib/mcpMediaJobHttp.spec.ts`
+- `apis/api-media/src/schema/cloudflare/image/service.spec.ts`
+- `apis/api-media/src/schema/mux/video/service.spec.ts`
+
 - `apis/api-media/src/lib/mcpImageGenerationProvider.spec.ts`
 - `apis/api-media/src/lib/mcpImageUploadAdapters.spec.ts`
 - `apis/api-media/src/lib/mcpMediaExecutor.spec.ts`
 - `apis/api-media/src/lib/mcpMediaProviders.spec.ts`
-- `apis/api-media/src/lib/mcpUploadStorage.spec.ts`
 - `apis/api-media/src/lib/mcpVideoProvider.spec.ts`
 
 ### journeys-admin

@@ -1,4 +1,8 @@
-import { mediaRequest } from './mcpMediaClient'
+import { mockDeep } from 'vitest-mock-extended'
+
+import type { PrismaClient } from '@core/prisma/journeys/client'
+
+import { mediaRequest, resolveEditMedia } from './mcpMediaClient'
 
 const config = {
   url: 'http://127.0.0.1:4005/mcp/media-sources',
@@ -7,6 +11,43 @@ const config = {
 
 describe('owning Media transport failures', () => {
   afterEach(() => vi.unstubAllGlobals())
+
+  it('duplicates content without a provider dependency when no media source is involved', async () => {
+    const db = mockDeep<PrismaClient>()
+    db.block.findMany.mockResolvedValue([
+      { id: 'text', typename: 'TypographyBlock', parentBlockId: 'card' }
+    ] as never)
+    const fetch = vi.fn().mockRejectedValue(new Error('Media unavailable'))
+    vi.stubGlobal('fetch', fetch)
+    expect(
+      await resolveEditMedia(
+        config,
+        'credential',
+        'permit',
+        {
+          tool: 'journey_edit',
+          input: {
+            journeyId: 'journey',
+            expectedRevision: '1',
+            idempotencyKey: 'copy',
+            commands: [
+              {
+                type: 'block_duplicate',
+                source: { id: 'text' },
+                key: 'copy',
+                placement: { position: 'end' }
+              }
+            ]
+          }
+        },
+        db,
+        'connection',
+        0,
+        { website: false, languageId: 'english' }
+      )
+    ).toMatchObject({ sources: new Map() })
+    expect(fetch).not.toHaveBeenCalled()
+  })
 
   it('reports refused and malformed dependencies as unavailable without raw provider output', async () => {
     for (const fetcher of [

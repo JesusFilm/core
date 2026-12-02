@@ -1023,40 +1023,6 @@ importers:
         specifier: ^7.0.0
         version: 7.4.2(prisma@7.4.2(@types/react@19.2.2)(magicast@0.3.5)(react-dom@19.2.6(react@19.2.6))(react@19.2.6)(typescript@7.0.2))(typescript@7.0.2)
 
-  apis/api-auth:
-    dependencies:
-      '@prisma/adapter-pg':
-        specifier: ^7.0.0
-        version: 7.4.2
-      '@prisma/client':
-        specifier: ^7.0.0
-        version: 7.4.2(prisma@7.4.2(@types/react@19.2.2)(magicast@0.3.5)(react-dom@19.2.6(react@19.2.6))(react@19.2.6)(typescript@7.0.2))(typescript@7.0.2)
-      firebase-admin:
-        specifier: ^14.2.0
-        version: 14.2.0(@firebase/app-compat@0.5.16)(@firebase/app@0.16.0)(encoding@0.1.13)
-      ipaddr.js:
-        specifier: 2.5.0
-        version: 2.5.0
-      oidc-provider:
-        specifier: 9.15.0
-        version: 9.15.0
-      pino:
-        specifier: 9.6.0
-        version: 9.6.0
-      undici:
-        specifier: 6.23.0
-        version: 6.23.0
-      zod:
-        specifier: 4.3.5
-        version: 4.3.5
-    devDependencies:
-      '@modelcontextprotocol/sdk':
-        specifier: 1.32.2
-        version: 1.32.2(zod@4.3.5)
-      '@types/oidc-provider':
-        specifier: 9.13.1
-        version: 9.13.1
-
   apis/api-journeys:
     dependencies:
       '@prisma/adapter-pg':
@@ -1128,11 +1094,28 @@ importers:
       dotenv:
         specifier: ^16.3.1
         version: 16.6.1
+      ipaddr.js:
+        specifier: 2.5.0
+        version: 2.5.0
+      oidc-provider:
+        specifier: 9.15.0
+        version: 9.15.0
       prisma:
         specifier: ^7.0.0
         version: 7.4.2(@types/react@19.2.2)(magicast@0.3.5)(react-dom@19.2.6(react@19.2.6))(react@19.2.6)(typescript@7.0.2)
-
-  libs/prisma/auth: {}
+      undici:
+        specifier: 6.23.0
+        version: 6.23.0
+      zod:
+        specifier: 4.3.5
+        version: 4.3.5
+    devDependencies:
+      '@modelcontextprotocol/sdk':
+        specifier: 1.32.2
+        version: 1.32.2(zod@4.3.5)
+      '@types/oidc-provider':
+        specifier: 9.13.1
+        version: 9.13.1
 
   tools/typescript7:
     dependencies:

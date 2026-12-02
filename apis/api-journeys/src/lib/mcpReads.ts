@@ -14,8 +14,10 @@ import { commandRegistry } from '@core/yoga/mcp/editContract'
 import { formCommandNames } from '@core/yoga/mcp/formContract'
 import {
   type MediaAvailability,
-  probeMediaAvailability
+  probeMediaAvailability,
+  unavailableMedia
 } from '@core/yoga/mcp/mediaAvailability'
+import { mediaCommandNames } from '@core/yoga/mcp/mediaContract'
 import { mediaJobTools } from '@core/yoga/mcp/mediaJobContract'
 import {
   type ReadCredential,
@@ -405,7 +407,9 @@ export function createJourneyReadHandler(
       const mediaAvailability =
         body.stage === 'output' && body.mediaAvailability
           ? body.mediaAvailability
-          : await probeMediaAvailability(config.media, config)
+          : claims.mode === 'edit' && config.editsEnabled
+            ? await probeMediaAvailability(config.media, config)
+            : unavailableMedia('disabled')
       const result = await db.$transaction(
         async (tx) => {
           if (readPermit) {
@@ -494,7 +498,12 @@ export function createJourneyReadHandler(
                             id: journey.id,
                             title: journey.title,
                             status: journey.status,
-                            ...editCapabilities(config, claims, journey),
+                            ...editCapabilities(
+                              config,
+                              claims,
+                              journey,
+                              mediaAvailability
+                            ),
                             adminLink: new URL(
                               `/journeys/${encodeURIComponent(journey.id)}`,
                               config.adminOrigin
@@ -609,7 +618,8 @@ type ReadJourney = Journey &
 function editCapabilities(
   config: JourneyReadsConfig,
   claims: ReadCredential,
-  journey: Journey
+  journey: Journey,
+  media: MediaAvailability
 ) {
   const editable =
     config.editsEnabled &&
@@ -619,6 +629,7 @@ function editCapabilities(
     journeyAcl(Action.Update, journey, { id: claims.subject } as Parameters<
       typeof journeyAcl
     >[2])
+  const mediaEnabled = Boolean(config.media && media.sources)
   return {
     allowedOperations: [
       'journey_read',
@@ -629,7 +640,13 @@ function editCapabilities(
             'journey_operation_get',
             'journey_history',
             'journey_undo',
-            'journey_redo'
+            'journey_redo',
+            ...(mediaEnabled ? ['journey_media_search'] : []),
+            ...(media.imageUploads ||
+            media.videoUploads ||
+            media.imageGeneration
+              ? mediaJobTools
+              : [])
           ]
         : [])
     ],
@@ -637,8 +654,9 @@ function editCapabilities(
       ? [
           ...Object.keys(commandRegistry),
           ...structureCommandNames,
-          ...formCommandNames
-        ].filter((name) => name !== 'card_starter_apply')
+          ...formCommandNames,
+          ...(mediaEnabled ? [...mediaCommandNames, 'card_starter_apply'] : [])
+        ]
       : []
   }
 }
@@ -750,7 +768,7 @@ async function snapshot(
     revision,
     mediaAvailability,
     status: journey.status,
-    ...editCapabilities(config, claims, journey),
+    ...editCapabilities(config, claims, journey, mediaAvailability),
     adminLink: link(journey.id),
     warnings
   }

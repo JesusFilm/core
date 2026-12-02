@@ -110,7 +110,11 @@ export async function createVideoByDirectUpload(
   userGenerated: boolean,
   maxResolution?: Mux.Video.Asset['max_resolution_tier'],
   downloadable = false,
-  generateSubtitlesInput?: { languageCode: string; languageName: string } | null
+  generateSubtitlesInput?: {
+    languageCode: string
+    languageName: string
+  } | null,
+  identity?: string
 ): Promise<{ id: string; uploadUrl: string }> {
   if (process.env.CORS_ORIGIN == null) throw new Error('Missing CORS_ORIGIN')
 
@@ -130,9 +134,10 @@ export async function createVideoByDirectUpload(
     }
   }
 
-  const response = await getClient(userGenerated).video.uploads.create({
+  const input: Parameters<Mux['video']['uploads']['create']>[0] = {
     cors_origin: process.env.CORS_ORIGIN,
     new_asset_settings: {
+      ...(identity ? { passthrough: identity } : {}),
       encoding_tier: generateSubtitles ? 'premium' : 'smart',
       playback_policy: ['public'],
       max_resolution_tier: userGenerated ? '1080p' : maxResolution,
@@ -161,7 +166,11 @@ export async function createVideoByDirectUpload(
           ]
         : []
     }
-  })
+  }
+  const uploads = getClient(userGenerated).video.uploads
+  const response = await (identity
+    ? uploads.create(input, { maxRetries: 0, timeout: 10000 })
+    : uploads.create(input))
 
   const id = response.id
   const uploadUrl = response.url

@@ -1,10 +1,11 @@
 import { File } from 'node:buffer'
-import { webcrypto } from 'node:crypto'
 
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 
 import { McpImageUpload } from './McpImageUpload'
 
+const mux = vi.hoisted(() => ({ createUpload: vi.fn() }))
+vi.mock('@mux/upchunk', () => ({ UpChunk: mux }))
 vi.mock('../../libs/auth', () => ({
   useAuth: () => ({
     user: {
@@ -18,278 +19,309 @@ const endpoint =
   'https://media.synthetic.example/mcp/uploads/12345678-1234-1234-1234-123456789abc'
 const job = {
   jobId: '12345678-1234-1234-1234-123456789abc',
-  journeyId: 'synthetic-draft',
-  clientId: 'synthetic-client',
+  journeyId: 'synthetic',
+  clientId: 'client',
   state: 'waiting_for_file',
-  transferDeadline: '2026-11-21T06:00:00Z',
-  receivedBytes: 0
+  mediaKind: 'image_upload',
+  providerExpiresAt: null
 }
 
-describe('McpImageUpload', () => {
+function createDeferred<T>(): {
+  promise: Promise<T>
+  resolve: (value: T) => void
+} {
+  let resolve!: (value: T) => void
+  const promise = new Promise<T>((settle) => {
+    resolve = settle
+  })
+  return { promise, resolve }
+}
+
+describe('signed-in same-job upload continuation', () => {
   afterEach(() => vi.unstubAllGlobals())
 
-  it.each([3, 1048579])(
-    'stops at an unacknowledged chunk and immediately retries the same %s-byte file',
-    async (size) => {
-      vi.stubGlobal('crypto', webcrypto)
-      const offsets: string[] = []
-      const actions: string[] = []
-      let receivedBytes = 0
-      let pending = true
-      vi.stubGlobal('fetch', async (_url: string, init: RequestInit) => {
-        const headers = init.headers as Record<string, string>
-        const action = headers['X-Upload-Action']
-        if (action) actions.push(action)
-        if (init.method === 'PUT') {
-          offsets.push(headers['X-Upload-Offset'])
-          if (!pending) receivedBytes += (init.body as ArrayBuffer).byteLength
-        }
+  it.each(
+    (['cloudflare-images', 'mux'] as const).flatMap((provider) =>
+      (['preparation', 'bind'] as const).flatMap((pendingStage) =>
+        (['cancel', 'unmount'] as const).map((stop) => ({
+          provider,
+          pendingStage,
+          stop
+        }))
+      )
+    )
+  )(
+    'does not start $provider after $stop during delayed $pendingStage',
+    async ({ provider, pendingStage, stop }) => {
+      const preparation = createDeferred<ArrayBuffer>()
+      const allocation = createDeferred<Response>()
+      const file = new File(
+        ['bytes'],
+        provider === 'mux' ? 'one.mp4' : 'one.png',
+        { type: provider === 'mux' ? 'video/mp4' : 'image/png' }
+      )
+      const chunk = file.slice()
+      const arrayBuffer = vi.spyOn(chunk, 'arrayBuffer')
+      if (pendingStage === 'preparation')
+        arrayBuffer.mockReturnValue(preparation.promise)
+      vi.spyOn(file, 'slice').mockReturnValue(chunk)
+      const fetch = vi.fn(async (url: string, init?: RequestInit) => {
+        if (url !== endpoint) return Response.json({ success: true })
+        const action = new Headers(init?.headers).get('X-Upload-Action')
+        if (action === 'bind') return await allocation.promise
         return Response.json({
           data: {
             ...job,
-            state: action === 'resume' ? 'ready' : 'transferring',
-            receivedBytes
+            mediaKind: provider === 'mux' ? 'video_upload' : 'image_upload',
+            ...(action === 'cancel' ? { state: 'cancel_requested' } : {})
           }
         })
       })
-      const { container } = render(<McpImageUpload endpoint={endpoint} />)
-      await screen.findByText(/synthetic-client/)
-      const bytes = new Uint8Array(size)
-      const file = new File([bytes], 'fixture.png', { type: 'image/png' })
-      Object.defineProperty(file, 'arrayBuffer', {
-        value: async () => bytes.buffer
-      })
-      const input =
-        container.querySelector<HTMLInputElement>('input[type=file]')!
-      Object.defineProperty(input, 'value', {
-        configurable: true,
-        writable: true,
-        value: 'fixture.png'
-      })
-      fireEvent.change(input, { target: { files: [file] } })
-      expect(await screen.findByRole('alert')).toHaveTextContent(
-        'Your original job and deadline are preserved'
+      vi.stubGlobal('fetch', fetch)
+      mux.createUpload.mockReset()
+      mux.createUpload.mockReturnValue({ on: vi.fn(), abort: vi.fn() })
+      const { container, unmount } = render(
+        <McpImageUpload endpoint={endpoint} />
       )
-      expect(offsets).toEqual(['0'])
-      expect(actions).not.toContain('resume')
-      expect(input.value).toBe('')
-      pending = false
-      fireEvent.change(input, { target: { files: [file] } })
-      expect(
-        await screen.findByText(/Ready in your media library/)
-      ).toBeInTheDocument()
-      expect(offsets).toEqual(
-        size > 1048576 ? ['0', '0', '1048576'] : ['0', '0']
-      )
-      expect(actions.filter((action) => action === 'resume')).toHaveLength(1)
-      expect(receivedBytes).toBe(size)
-    }
-  )
-
-  it('shows the originating client and deadline and streams the same image separately from attachment', async () => {
-    vi.stubGlobal('crypto', webcrypto)
-    const calls: Array<{ url: string; init: RequestInit }> = []
-    vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
-      calls.push({ url, init })
-      const action = (init.headers as Record<string, string>)['X-Upload-Action']
-      if (action === 'bind')
-        return Response.json({
-          data: {
-            ...job,
-            file: { name: 'fixture.png', size: 3 },
-            receivedBytes: 0
-          }
-        })
-      if (init.method === 'PUT')
-        return Response.json({
-          data: { ...job, state: 'validating', receivedBytes: 3 }
-        })
-      return Response.json({
-        data: { ...job, ...(action === 'resume' ? { state: 'ready' } : {}) }
+      await screen.findByText('Waiting for one file')
+      fireEvent.change(container.querySelector('input')!, {
+        target: { files: [file] }
       })
-    })
-    const { container } = render(<McpImageUpload endpoint={endpoint} />)
-    expect(await screen.findByText(/synthetic-client/)).toBeInTheDocument()
-    expect(screen.getByText(/2026-11-21T06:00:00Z/)).toBeInTheDocument()
-    const file = new File(['abc'], 'fixture.png', { type: 'image/png' })
-    Object.defineProperty(file, 'arrayBuffer', {
-      value: async () => new TextEncoder().encode('abc').buffer
-    })
-    fireEvent.change(container.querySelector('input[type=file]')!, {
-      target: { files: [file] }
-    })
-    expect(
-      await screen.findByText(/Ready in your media library/)
-    ).toBeInTheDocument()
-    const put = calls.find((call) => call.init.method === 'PUT')!
-    expect(put.url).toBe(endpoint)
-    expect(put.init.headers).toMatchObject({
-      Authorization: 'JWT controlled-firebase-token',
-      'X-Upload-Offset': '0',
-      'X-Upload-Sha256':
-        'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad'
-    })
-    expect(calls.some((call) => call.url.includes('journey_edit'))).toBe(false)
-    expect(calls.every((call) => call.init.credentials === 'omit')).toBe(true)
-  })
-
-  it.each(['validating', 'dispatch_pending'])(
-    'resumes the same completed transfer after refresh in %s',
-    async (state) => {
-      const calls: RequestInit[] = []
-      vi.stubGlobal('fetch', async (_url: string, init: RequestInit) => {
-        calls.push(init)
-        const action = (init.headers as Record<string, string>)[
-          'X-Upload-Action'
-        ]
-        return Response.json({
-          data: {
-            ...job,
-            state: action === 'resume' ? 'ready' : state,
-            receivedBytes: 3
-          }
-        })
+      await waitFor(() => {
+        if (pendingStage === 'preparation')
+          expect(arrayBuffer).toHaveBeenCalled()
+        else
+          expect(fetch.mock.calls).toContainEqual([
+            endpoint,
+            expect.objectContaining({
+              headers: expect.objectContaining({ 'X-Upload-Action': 'bind' })
+            })
+          ])
       })
-      const { container } = render(<McpImageUpload endpoint={endpoint} />)
-      fireEvent.click(
-        await screen.findByRole('button', { name: 'Resume image processing' })
-      )
-      expect(
-        await screen.findByText(/Ready in your media library/)
-      ).toBeInTheDocument()
-      expect(screen.getByText(/2026-11-21T06:00:00Z/)).toBeInTheDocument()
-      expect(container.querySelector('input[type=file]')).toBeNull()
-      expect(calls.filter((call) => call.method === 'POST')).toHaveLength(1)
-      expect(calls[1].headers).toMatchObject({
-        Authorization: 'JWT controlled-firebase-token',
-        'X-Upload-Action': 'resume'
-      })
-    }
-  )
-
-  it('recovers a lost final-chunk response through status and a same-job resume, without sending the file again', async () => {
-    vi.stubGlobal('crypto', webcrypto)
-    let transferred = false
-    const calls: RequestInit[] = []
-    vi.stubGlobal('fetch', async (_url: string, init: RequestInit) => {
-      calls.push(init)
-      const action = (init.headers as Record<string, string>)['X-Upload-Action']
-      if (init.method === 'PUT') {
-        transferred = true
-        throw new Error('Controlled lost final response')
+      if (stop === 'unmount') unmount()
+      else {
+        fireEvent.click(screen.getByText('Cancel upload'))
+        await waitFor(() =>
+          expect(fetch.mock.calls).toContainEqual([
+            endpoint,
+            expect.objectContaining({
+              headers: expect.objectContaining({ 'X-Upload-Action': 'cancel' })
+            })
+          ])
+        )
       }
-      return Response.json({
-        data: {
-          ...job,
-          receivedBytes: transferred ? 3 : 0,
-          state:
-            action === 'resume'
-              ? 'ready'
-              : transferred
-                ? 'validating'
-                : 'waiting_for_file'
+      await act(async () => {
+        preparation.resolve(new ArrayBuffer(5))
+        allocation.resolve(
+          Response.json({
+            data: {
+              ...job,
+              state: 'provider_allocated',
+              upload: { provider, url: 'https://provider.synthetic/upload' }
+            }
+          })
+        )
+      })
+      expect(fetch.mock.calls.every(([url]) => url === endpoint)).toBe(true)
+      expect(mux.createUpload).not.toHaveBeenCalled()
+      expect(
+        fetch.mock.calls.some(
+          ([, init]) =>
+            new Headers(init?.headers).get('X-Upload-Action') === 'resume'
+        )
+      ).toBe(false)
+      if (pendingStage === 'preparation')
+        expect(
+          fetch.mock.calls.some(
+            ([, init]) =>
+              new Headers(init?.headers).get('X-Upload-Action') === 'bind'
+          )
+        ).toBe(false)
+    }
+  )
+
+  it.each(['cancel', 'unmount'] as const)(
+    'ignores a late image transfer response after %s',
+    async (stop) => {
+      const response = createDeferred<Response>()
+      const fetch = vi.fn(async (url: string, init?: RequestInit) => {
+        if (url !== endpoint) return await response.promise
+        const action = new Headers(init?.headers).get('X-Upload-Action')
+        return Response.json({
+          data: {
+            ...job,
+            ...(action === 'bind'
+              ? {
+                  state: 'provider_allocated',
+                  upload: {
+                    provider: 'cloudflare-images',
+                    url: 'https://provider.synthetic/upload'
+                  }
+                }
+              : {})
+          }
+        })
+      })
+      vi.stubGlobal('fetch', fetch)
+      const { container, unmount } = render(
+        <McpImageUpload endpoint={endpoint} />
+      )
+      await screen.findByText('Waiting for one file')
+      fireEvent.change(container.querySelector('input')!, {
+        target: {
+          files: [new File(['png'], 'one.png', { type: 'image/png' })]
         }
       })
-    })
-    const { container, unmount } = render(
-      <McpImageUpload endpoint={endpoint} />
-    )
-    await screen.findByText(/synthetic-client/)
-    const file = new File(['abc'], 'fixture.png', { type: 'image/png' })
-    Object.defineProperty(file, 'arrayBuffer', {
-      value: async () => new TextEncoder().encode('abc').buffer
-    })
-    fireEvent.change(container.querySelector('input[type=file]')!, {
-      target: { files: [file] }
-    })
-    expect(await screen.findByRole('alert')).toHaveTextContent(
-      'Your original job and deadline are preserved'
-    )
-    unmount()
-    render(<McpImageUpload endpoint={endpoint} />)
-    fireEvent.click(
-      await screen.findByRole('button', { name: 'Resume image processing' })
-    )
-    expect(
-      await screen.findByText(/Ready in your media library/)
-    ).toBeInTheDocument()
-    expect(calls.filter((call) => call.method === 'PUT')).toHaveLength(1)
-    expect(
-      calls.filter(
-        (call) =>
-          (call.headers as Record<string, string>)['X-Upload-Action'] === 'bind'
+      await waitFor(() =>
+        expect(fetch.mock.calls.some(([url]) => url !== endpoint)).toBe(true)
       )
-    ).toHaveLength(1)
-  })
-
-  it('keeps a denied resume available on the original job', async () => {
-    vi.stubGlobal('fetch', async (_url: string, init: RequestInit) =>
-      init.method === 'POST'
-        ? new Response('{}', { status: 403 })
-        : Response.json({ data: { ...job, state: 'validating' } })
-    )
-    render(<McpImageUpload endpoint={endpoint} />)
-    fireEvent.click(
-      await screen.findByRole('button', { name: 'Resume image processing' })
-    )
-    expect(await screen.findByRole('alert')).toHaveTextContent(
-      'Your original job and deadline are preserved'
-    )
-    await waitFor(() =>
+      const signal = fetch.mock.calls.find(([url]) => url !== endpoint)?.[1]
+        ?.signal
+      if (stop === 'unmount') unmount()
+      else fireEvent.click(screen.getByText('Cancel upload'))
+      expect(signal?.aborted).toBe(true)
+      await act(async () => response.resolve(Response.json({ success: true })))
       expect(
-        screen.getByRole('button', { name: 'Resume image processing' })
-      ).toBeEnabled()
-    )
-  })
+        fetch.mock.calls.some(
+          ([, init]) =>
+            new Headers(init?.headers).get('X-Upload-Action') === 'resume'
+        )
+      ).toBe(false)
+    }
+  )
 
-  it('shows origin-grant denial without starting another upload', async () => {
-    const fetch = vi.fn(async () => new Response('{}', { status: 403 }))
-    vi.stubGlobal('fetch', fetch)
-    render(<McpImageUpload endpoint={endpoint} />)
-    expect(await screen.findByRole('alert')).toHaveTextContent(
-      'Your original job and deadline are preserved'
-    )
-    await waitFor(() => expect(fetch).toHaveBeenCalledTimes(1))
-    expect(
-      screen.queryByText('Choose the same file to upload or resume')
-    ).not.toBeInTheDocument()
-  })
+  it.each([
+    ['one.png', 'image/png', 'image/png'],
+    ['one.heic', '', 'image/heic'],
+    ['one.heif', '', 'image/heif']
+  ])(
+    'posts %s directly to the provider and retains Admin MIME fallback',
+    async (name, type, expectedMime) => {
+      const calls: Array<{ url: string; init?: RequestInit }> = []
+      vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+        calls.push({ url, init })
+        if (url === 'https://upload.imagedelivery.net/capability')
+          return Response.json({ success: true })
+        const action = new Headers(init?.headers).get('X-Upload-Action')
+        if (action === 'bind') {
+          if (typeof init?.body !== 'string')
+            throw new Error('Expected a JSON manifest')
+          expect(JSON.parse(init.body).mime).toBe(expectedMime)
+        }
+        return Response.json({
+          data:
+            action === 'bind'
+              ? {
+                  ...job,
+                  state: 'provider_allocated',
+                  upload: {
+                    provider: 'cloudflare-images',
+                    url: 'https://upload.imagedelivery.net/capability'
+                  }
+                }
+              : { ...job, ...(action === 'resume' ? { state: 'ready' } : {}) }
+        })
+      })
+      const { container } = render(<McpImageUpload endpoint={endpoint} />)
+      await screen.findByText('Waiting for one file')
+      fireEvent.change(container.querySelector('input')!, {
+        target: { files: [new File(['png'], name, { type })] }
+      })
+      await screen.findByText(/Ready in your media library/)
+      const provider = calls.find(
+        (call) => call.url === 'https://upload.imagedelivery.net/capability'
+      )!
+      expect(provider.init?.method).toBe('POST')
+      expect(provider.init?.body).toBeInstanceOf(FormData)
+      expect(new Headers(provider.init?.headers).has('Authorization')).toBe(
+        false
+      )
+      expect(
+        calls
+          .filter((call) => call.url === endpoint)
+          .every((call) => call.init?.method !== 'PUT')
+      ).toBe(true)
+      expect(
+        calls
+          .filter((call) => call.url === endpoint)
+          .every(
+            (call) =>
+              new Headers(call.init?.headers).get('Authorization') ===
+              'JWT controlled-firebase-token'
+          )
+      ).toBe(true)
+      expect(container.textContent).not.toContain(
+        'https://upload.imagedelivery.net'
+      )
+    }
+  )
 
-  it('streams a video larger than the image limit using bounded file slices and the existing job', async () => {
-    vi.stubGlobal('crypto', webcrypto)
-    let receivedBytes = 0
-    const calls: string[] = []
-    vi.stubGlobal('fetch', async (_url: string, init: RequestInit) => {
-      const action = (init.headers as Record<string, string>)['X-Upload-Action']
-      if (action) calls.push(action)
-      if (init.method === 'PUT')
-        receivedBytes += (init.body as ArrayBuffer).byteLength
+  it('aborts the local Mux instance on cancel and uses the same authorized cancellation route', async () => {
+    const abort = vi.fn()
+    const listeners = new Map<string, () => void>()
+    mux.createUpload.mockImplementation(() => ({
+      abort,
+      on: (name: string, callback: () => void) => listeners.set(name, callback)
+    }))
+    const fetch = vi.fn(async (_url: string, init?: RequestInit) => {
+      const action = new Headers(init?.headers).get('X-Upload-Action')
       return Response.json({
         data: {
           ...job,
           mediaKind: 'video_upload',
-          receivedBytes,
-          state: action === 'resume' ? 'processing' : 'transferring'
+          state:
+            action === 'cancel'
+              ? 'cancel_requested'
+              : action === 'bind'
+                ? 'provider_allocated'
+                : 'waiting_for_file',
+          ...(action === 'bind'
+            ? {
+                upload: {
+                  provider: 'mux',
+                  url: 'https://storage.googleapis.com/capability'
+                }
+              }
+            : {})
         }
       })
     })
+    vi.stubGlobal('fetch', fetch)
     const { container } = render(<McpImageUpload endpoint={endpoint} />)
-    await screen.findByText('Upload a video')
-    const file = new File([Buffer.alloc(10_000_001)], 'synthetic.mp4', {
-      type: 'video/mp4'
+    await screen.findByText('Waiting for one file')
+    fireEvent.change(container.querySelector('input')!, {
+      target: { files: [new File(['video'], 'one.mp4', { type: 'video/mp4' })] }
     })
-    Object.defineProperty(file, 'arrayBuffer', {
-      value: () => {
-        throw new Error('Whole-file buffering is forbidden')
-      }
-    })
-    fireEvent.change(container.querySelector('input[type=file]')!, {
-      target: { files: [file] }
-    })
-    await waitFor(() => expect(calls).toContain('resume'), { timeout: 10000 })
-    expect(receivedBytes).toBe(10_000_001)
-    expect(calls.filter((action) => action === 'bind')).toHaveLength(1)
-    expect(await screen.findByText(/No media is attached/)).toBeInTheDocument()
-    vi.unstubAllGlobals()
+    await waitFor(() => expect(mux.createUpload).toHaveBeenCalled())
+    fireEvent.click(screen.getByText('Cancel upload'))
+    await waitFor(() => expect(abort).toHaveBeenCalledOnce())
+    await act(async () => listeners.get('success')?.())
+    expect(
+      fetch.mock.calls.some(
+        ([, init]) =>
+          new Headers(init?.headers).get('X-Upload-Action') === 'resume'
+      )
+    ).toBe(false)
+    expect(
+      fetch.mock.calls.some(
+        ([, init]) =>
+          new Headers(init?.headers).get('X-Upload-Action') === 'cancel'
+      )
+    ).toBe(true)
+    expect(mux.createUpload).toHaveBeenCalledWith(
+      expect.objectContaining({
+        endpoint: 'https://storage.googleapis.com/capability',
+        chunkSize: 5120
+      })
+    )
+  })
+
+  it('denies an unavailable current job without showing a picker or a capability', async () => {
+    vi.stubGlobal('fetch', async () =>
+      Response.json({ error: 'ACCESS_DENIED_OR_NOT_FOUND' }, { status: 403 })
+    )
+    const { container } = render(<McpImageUpload endpoint={endpoint} />)
+    await screen.findByRole('alert')
+    expect(container.querySelector('input')).toBeNull()
   })
 })

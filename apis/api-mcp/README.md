@@ -4,6 +4,8 @@ See [operations and rollback](OPERATIONS.md) for durable cross-replica admission
 
 This workspace implements the portable runtime and granted journey reads, under [#10157](https://github.com/JesusFilm/core/issues/10157). `disabled` mode has an empty tool catalog. `granted-reads` mode registers `journeys_list`, `journey_read`, `journey_edit`, `journey_operation_get`, `journey_history`, `journey_undo` and `journey_redo`, using the separate issuer, restricted exchange, gateway and owning Journeys API. See [granted-read setup](GRANTED_READS.md) and [saved draft edits](SAVED_EDITS.md). The owning edit switch defaults off. Public URLs and guest access supply no authority. Source discovery, media jobs and private preview are implemented behind their owning configuration and authorization. See [local Media setup](LOCAL_MEDIA.md) for the complete participant launcher, preflight and pending manual checks.
 
+For normal authorized local work, use [the API Users cutover workflow](LOCAL_AUTHORIZATION.md). `pnpm dev:api` owns Users and Media; `pnpm dev:mcp` adds only MCP. Rollback restores the pinned predecessor checkout/image and its configuration; see the retirement runbook.
+
 ## Start locally
 
 Use the repository's Node 24 and pnpm installation, from the repository root:
@@ -52,6 +54,7 @@ All configuration is supplied at runtime. URL settings reject credentials, query
 | `MCP_HOST`                    | `127.0.0.1`                                   | Bind address. Supply `0.0.0.0` for a container.                                                             |
 | `MCP_PORT`                    | `4010`, range 1–65535                         | Bind port, independent of external ingress port.                                                            |
 | `MCP_ISSUER_URL`              | Required for granted reads                    | Separate issuer origin. Unused in disabled mode.                                                            |
+| `MCP_AUTHORITY_URL`           | Required for granted reads                    | Trusted private Users origin for exchange and fences. No discovery fallback.                                |
 | `MCP_GATEWAY_URL`             | Required for granted reads                    | Gateway origin. Granted reads use its closed `/mcp/reads` route.                                            |
 | `MCP_EXCHANGE_CLIENT_SECRET`  | Required for granted reads, at least 32 bytes | Authenticates restricted exchange and output settlement. Distinct from introspection and owner credentials. |
 | `MCP_ADMISSION_ENABLED`       | `true`, or `false`                            | Disabled admission returns 503 even if a proxy ignores readiness.                                           |
@@ -83,7 +86,7 @@ public JWK is verification material only.
 ```sh
 export MCP_AUTHORING_ENABLED=true
 export MCP_AUTHORING_INTERNAL_URL=http://127.0.0.1:4010/internal/authoring/decision
-export MCP_READ_ISSUER=http://127.0.0.1:4011
+export MCP_READ_ISSUER=http://localhost:14879
 export MCP_READ_GATEWAY_AUDIENCE=http://127.0.0.1:4000/mcp/reads
 export MCP_READ_ENVIRONMENT=local
 export MCP_READ_PUBLIC_KEY="$ISSUER_PUBLIC_JWK"
@@ -149,7 +152,7 @@ Follow [TESTING.md](TESTING.md) for the explicit unit inventory and required man
 ```sh
 pnpm exec nx lint api-mcp
 pnpm exec nx type-check api-mcp
-pnpm exec nx run-many -t test-unit --projects=api-auth,api-mcp,api-users,api-journeys,api-gateway,api-media,journeys-admin
+pnpm exec nx run-many -t test-unit --projects=api-mcp,api-users,api-journeys,api-gateway,api-media,journeys-admin
 ```
 
 Listener, provider-stream, replica and cross-service suites were removed under #10799. Runtime health/readiness, Host/Origin checks, deadlines, drain and redaction remain production controls. Manually observe their behavior with synthetic local participants; record unavailable checks as pending. Owning accepted work still needs positive settlement. Unit results do not establish isolation, distributed settlement, OAuth compatibility or deployed ingress.

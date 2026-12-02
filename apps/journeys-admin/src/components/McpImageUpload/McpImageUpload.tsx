@@ -5,19 +5,20 @@ import Button from '@mui/material/Button'
 import LinearProgress from '@mui/material/LinearProgress'
 import Stack from '@mui/material/Stack'
 import Typography from '@mui/material/Typography'
+import { UpChunk } from '@mux/upchunk'
 import { useTranslation } from 'next-i18next/pages'
 import {
   type ChangeEvent,
   type ReactElement,
   useCallback,
   useEffect,
+  useRef,
   useState
 } from 'react'
 
 import {
   type MediaJobState,
   imageByteLimit,
-  uploadChunkBytes,
   videoByteLimit
 } from '@core/yoga/mcp/mediaJobContract'
 
@@ -29,16 +30,21 @@ interface UploadStatus {
   clientId: string
   mediaKind: string
   state: MediaJobState
-  transferDeadline: string
-  receivedBytes: number
+  providerExpiresAt: string | null
+  upload?: {
+    provider: 'cloudflare-images' | 'mux'
+    url: string
+    method: 'POST' | 'PUT'
+    encoding: string
+  }
   code?: string
   file?: { name: string; size: number; sha256: string } | null
 }
-const hash = async (bytes: ArrayBuffer) =>
-  Array.from(
-    new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)),
-    (value) => value.toString(16).padStart(2, '0')
-  ).join('')
+
+interface UploadAttempt {
+  cancelled: boolean
+  abort?: () => void
+}
 
 export function McpImageUpload({
   endpoint
@@ -52,6 +58,17 @@ export function McpImageUpload({
   const [job, setJob] = useState<UploadStatus>()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(false)
+  const transfer = useRef<UploadAttempt | undefined>(undefined)
+  useEffect(
+    () => () => {
+      const attempt = transfer.current
+      if (!attempt) return
+      attempt.cancelled = true
+      attempt.abort?.()
+      transfer.current = undefined
+    },
+    []
+  )
   const request = useCallback(
     async (
       method = 'GET',
@@ -111,6 +128,8 @@ export function McpImageUpload({
     const file = event.target.files?.[0]
     event.target.value = ''
     if (!file || busy) return
+    const attempt: UploadAttempt = { cancelled: false }
+    transfer.current = attempt
     setBusy(true)
     setError(false)
     try {
@@ -123,42 +142,74 @@ export function McpImageUpload({
       )
         throw new Error('Invalid file')
       const digest = new Sha256()
-      for (let offset = 0; offset < file.size; offset += uploadChunkBytes) {
-        digest.update(
-          new Uint8Array(
-            await file.slice(offset, offset + uploadChunkBytes).arrayBuffer()
-          )
-        )
+      for (let offset = 0; offset < file.size; offset += 1_048_576) {
+        const bytes = await file.slice(offset, offset + 1_048_576).arrayBuffer()
+        if (attempt.cancelled) return
+        digest.update(new Uint8Array(bytes))
       }
+      const sha256 = await digest.digest()
+      if (attempt.cancelled) return
+      // Admin accepts HEIC/HEIF by extension when the OS omits their MIME type.
+      const extensionMime: Record<string, string> = {
+        heic: 'image/heic',
+        heif: 'image/heif'
+      }
+      const mime =
+        file.type ||
+        extensionMime[file.name.split('.').pop()!.toLowerCase()] ||
+        ''
       const manifest = {
         name: file.name,
-        mime: file.type,
+        mime,
         size: file.size,
-        sha256: Array.from(await digest.digest(), (value) =>
+        sha256: Array.from(sha256, (value) =>
           value.toString(16).padStart(2, '0')
         ).join('')
       }
-      let status = await request('POST', 'bind', JSON.stringify(manifest), {
+      const status = await request('POST', 'bind', JSON.stringify(manifest), {
         'Content-Type': 'application/json'
       })
-      while (status.receivedBytes < file.size) {
-        const offset = status.receivedBytes
-        const chunk = await file
-          .slice(offset, Math.min(file.size, offset + uploadChunkBytes))
-          .arrayBuffer()
-        status = await request('PUT', undefined, chunk, {
-          'Content-Type': 'application/octet-stream',
-          'X-Upload-Offset': String(offset),
-          'X-Upload-Sha256': await hash(chunk)
+      if (attempt.cancelled) return
+      if (!status.upload || status.state !== 'provider_allocated')
+        throw new Error('Allocation pending')
+      if (status.upload.provider === 'mux') {
+        await new Promise<void>((resolve, reject) => {
+          const upload = UpChunk.createUpload({
+            file,
+            endpoint: status.upload!.url,
+            chunkSize: 5120
+          })
+          attempt.abort = () => {
+            upload.abort()
+            reject(new Error('Transfer stopped'))
+          }
+          upload.on('success', () => resolve())
+          upload.on('error', () => reject(new Error('Transfer failed')))
         })
-        if (status.receivedBytes <= offset)
-          throw new Error('Chunk acknowledgement pending')
+      } else {
+        const controller = new AbortController()
+        attempt.abort = () => controller.abort()
+        const body = new FormData()
+        body.append('file', file)
+        const response = await fetch(status.upload.url, {
+          method: 'POST',
+          body,
+          credentials: 'omit',
+          redirect: 'error',
+          signal: controller.signal
+        })
+        const value = (await response.json()) as { success?: boolean }
+        if (!response.ok || value.success !== true)
+          throw new Error('Transfer failed')
       }
-      await request('POST', 'resume')
+      if (!attempt.cancelled) await request('POST', 'resume')
     } catch {
-      setError(true)
+      if (!attempt.cancelled) setError(true)
     } finally {
-      setBusy(false)
+      if (transfer.current === attempt) {
+        transfer.current = undefined
+        setBusy(false)
+      }
     }
   }
   return (
@@ -171,7 +222,7 @@ export function McpImageUpload({
       {error && (
         <Alert severity="error">
           {t(
-            'Upload unavailable. Your original job and deadline are preserved. Check your connection access before trying again.'
+            'Upload unavailable. Your original job is preserved. Check your connection access before trying again.'
           )}
         </Alert>
       )}
@@ -184,41 +235,40 @@ export function McpImageUpload({
             })}
           </Typography>
           <Typography>
-            {t('Transfer deadline: {{deadline}}', {
-              deadline: job.transferDeadline
+            {t('Upload URL expiry estimate: {{deadline}}', {
+              deadline: job.providerExpiresAt ?? t('Not allocated')
             })}
           </Typography>
           <Typography role="status">
             {job.state === 'ready'
               ? t(
-                  'Ready in your media library. Return to your chat to attach it with a separate draft save.'
+                  'Ready in your media library. Return to your chat to attach it with a separate save.'
                 )
-              : job.state === 'provider_allocated' ||
-                  job.state === 'processing' ||
-                  job.state === 'reconciling' ||
-                  job.state === 'cancel_requested'
+              : job.state === 'provider_allocated'
                 ? t(
-                    'Provider processing or reconciliation is pending. No media is attached.'
+                    'Upload URL allocated. Choose the same file to start or retry the provider transfer.'
                   )
-                : job.state === 'validating' || job.state === 'dispatch_pending'
+                : job.state === 'processing' ||
+                    job.state === 'reconciling' ||
+                    job.state === 'cancel_requested'
                   ? t(
-                      'Transfer complete. Validation and provider dispatch are pending.'
+                      'Provider processing or reconciliation is pending. No media is attached.'
                     )
-                  : job.state === 'transferring'
-                    ? t('Uploading your file')
-                    : job.state === 'waiting_for_file'
-                      ? t('Waiting for one file')
-                      : t('This upload has ended.')}
+                  : job.state === 'validating' ||
+                      job.state === 'dispatch_pending'
+                    ? t('Provider allocation is pending. No media is attached.')
+                    : job.state === 'transferring'
+                      ? t('Uploading your file')
+                      : job.state === 'waiting_for_file'
+                        ? t('Waiting for one file')
+                        : t('This upload has ended.')}
           </Typography>
-          {busy && (
-            <LinearProgress
-              variant={job.file ? 'determinate' : 'indeterminate'}
-              value={
-                job.file ? (job.receivedBytes / job.file.size) * 100 : undefined
-              }
-            />
-          )}
-          {['waiting_for_file', 'transferring'].includes(job.state) && (
+          {busy && <LinearProgress />}
+          {[
+            'waiting_for_file',
+            'dispatch_pending',
+            'provider_allocated'
+          ].includes(job.state) && (
             <Button component="label" disabled={busy} variant="contained">
               {t('Choose the same file to upload or resume')}
               <Box
@@ -228,7 +278,7 @@ export function McpImageUpload({
                 accept={
                   job.mediaKind === 'video_upload'
                     ? 'video/mp4,video/quicktime'
-                    : 'image/png,image/jpeg,image/webp,image/gif'
+                    : 'image/png,image/jpeg,image/webp,image/gif,image/svg+xml,image/heic,image/heif,.heic,.heif'
                 }
                 onChange={(event: ChangeEvent<HTMLInputElement>) => {
                   void handleFile(event)
@@ -253,8 +303,12 @@ export function McpImageUpload({
             job.state
           ) && (
             <Button
-              disabled={busy}
               onClick={() => {
+                const attempt = transfer.current
+                if (attempt) {
+                  attempt.cancelled = true
+                  attempt.abort?.()
+                }
                 void request('POST', 'cancel').catch(() => setError(true))
               }}
             >
