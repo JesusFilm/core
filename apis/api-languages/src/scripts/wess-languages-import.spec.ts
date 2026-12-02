@@ -88,6 +88,7 @@ describe('normalizeWessLanguageRow', () => {
     expect(normalized).toEqual({
       id: '185035',
       name: 'Wekais',
+      nativeName: null,
       bcp47: null,
       iso3: null,
       slug: null,
