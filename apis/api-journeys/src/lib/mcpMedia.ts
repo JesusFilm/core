@@ -446,6 +446,30 @@ export function applyMedia(
  * controls against current owner facts instead of trusting yesterday's duration
  * or resurrecting a revoked private asset.
  */
+export async function classifyMediaPlan(
+  tx: Prisma.TransactionClient,
+  plan: StructurePlan
+): Promise<boolean> {
+  const required = Boolean(
+    Object.prototype.hasOwnProperty.call(
+      plan.journeyPatch,
+      'logoImageBlockId'
+    ) ||
+      (await tx.journey.findFirst({
+        where: {
+          id: plan.journeyId,
+          logoImageBlockId: { in: plan.blockWrites.map((write) => write.id) }
+        },
+        select: { id: true }
+      }))
+  )
+  if (required)
+    plan.requiredFeatures = [
+      ...new Set([...(plan.requiredFeatures ?? []), 'websiteMode' as const])
+    ]
+  return required
+}
+
 export async function validateMediaPlan(
   tx: Prisma.TransactionClient,
   plan: StructurePlan,
@@ -454,19 +478,7 @@ export async function validateMediaPlan(
 ): Promise<void> {
   for (const id of plan.blockWrites.map((write) => write.id).sort())
     await tx.$queryRaw`SELECT id FROM "Block" WHERE id = ${id} FOR UPDATE`
-  if (
-    Object.prototype.hasOwnProperty.call(
-      plan.journeyPatch,
-      'logoImageBlockId'
-    ) ||
-    (await tx.journey.findFirst({
-      where: {
-        id: plan.journeyId,
-        logoImageBlockId: { in: plan.blockWrites.map((write) => write.id) }
-      },
-      select: { id: true }
-    }))
-  )
+  if (await classifyMediaPlan(tx, plan))
     checkLogo(
       projection
         ? {

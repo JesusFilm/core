@@ -208,11 +208,13 @@ with upload/generation/video flags off. Keep the normal Media service for Admin.
 Then enable source selection in both participants and use controlled library and
 Unsplash adapters. Verify accurate disabled/unavailable/configured discovery,
 source attachment and history, denial for foreign/unready sources and continued
-content-only work through participant loss/recovery. The staged upload runtime
-still awaits #10768's direct Admin/provider reuse cutover; the local launcher
-explicitly refuses that staging transport instead of provisioning it. This ticket
-does not implement or claim the future upload transport. Keep existing job,
-provider and public ingress bindings for applicable controlled observations.
+content-only work through participant loss/recovery. For direct-provider uploads,
+follow [the Media setup](LOCAL_MEDIA.md) and
+[the upload contract](../api-media/README.mcp-image-upload.md). The local launcher
+checks direct-upload configuration without provisioning staging storage. Keep
+existing job, provider and public ingress bindings for applicable controlled
+observations. Upload, fallback and generation checks remain pending until their
+results are recorded.
 
 ## Rollback after source retirement
 

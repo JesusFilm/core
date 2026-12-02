@@ -331,18 +331,8 @@ export function validateLocalProfiles(profiles: LocalProfiles): Diagnostic[] {
       if (!media.UNSPLASH_ACCESS_KEY) throw new Error()
     })
     if (media.MCP_IMAGE_UPLOADS_ENABLED === 'true') {
-      diagnostics.push({
-        component: 'api-media',
-        category: 'local-upload-transport-awaiting-10768',
-        state: 'failed'
-      })
-      check('api-media', 'staged-upload-config-awaiting-10768', () => {
-        if (
-          !media.MCP_MEDIA_STAGING_BUCKET ||
-          !media.CLOUDFLARE_ACCOUNT_ID ||
-          !media.CLOUDFLARE_IMAGES_TOKEN ||
-          (media.MCP_MEDIA_UPLOAD_TICKET_SECRET?.length ?? 0) < 32
-        )
+      check('api-media', 'direct-upload-config', () => {
+        if (!media.CLOUDFLARE_ACCOUNT_ID || !media.CLOUDFLARE_IMAGES_TOKEN)
           throw new Error()
         localUrl(media.MCP_MEDIA_INGRESS_URL, 'http:')
         localUrl(media.JOURNEYS_ADMIN_URL, 'http:')

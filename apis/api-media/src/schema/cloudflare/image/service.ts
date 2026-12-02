@@ -17,14 +17,21 @@ export function getClient(): Cloudflare {
   })
 }
 
-export async function createImageByDirectUpload(): Promise<Cloudflare.Images.V2.DirectUploads.DirectUploadCreateResponse> {
+export async function createImageByDirectUpload(
+  identity?: string
+): Promise<Cloudflare.Images.V2.DirectUploads.DirectUploadCreateResponse> {
   if (process.env.CLOUDFLARE_ACCOUNT_ID == null)
     throw new Error('Missing CLOUDFLARE_ACCOUNT_ID')
 
-  return await getClient().images.v2.directUploads.create({
+  const input = {
     account_id: process.env.CLOUDFLARE_ACCOUNT_ID,
-    requireSignedURLs: false
-  })
+    requireSignedURLs: false,
+    ...(identity ? { id: identity } : {})
+  }
+  const uploads = getClient().images.v2.directUploads
+  return identity
+    ? uploads.create(input, { maxRetries: 0, timeout: 10000 })
+    : uploads.create(input)
 }
 
 export async function createImageFromResponse(

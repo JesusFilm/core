@@ -63,7 +63,7 @@ function mediaToolDescription(name: string, media: MediaAvailability): string {
           ? 'Generate ONLY when the user requests generation or accepts a generation suggestion. Ordinary text/layout editing, selecting existing media, and an unaccepted suggestion MUST NOT call image_generation. A model intent flag is not human consent. Generation takes a prompt, allows ten new dispatches per user per rolling 24 hours and one active generation across connections.'
           : '',
         media.imageUploads || media.videoUploads
-          ? 'Uploads share a per-user slot limit and bind one immutable file and an absolute one-hour transfer deadline.'
+          ? 'Uploads share two active upload/processing slots per user and bind one file. Send bytes directly to the returned provider upload URL, using multipart field file for Images or UpChunk/PUT for Mux. Keep the capability URL out of chat and logs. Poll this same job for provider-confirmed readiness, then attach separately. Clients unable to transfer bytes use adminLink after sign-in for the same job. Cancellation stops the client transfer; it does not revoke an issued provider capability. Provider defaults govern expiry and retry. File manifest limits are client input validation, not server byte enforcement.'
           : ''
       ]
         .filter(Boolean)

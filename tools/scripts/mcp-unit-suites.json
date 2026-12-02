@@ -42,6 +42,7 @@
       "apis/api-users/src/authorization/reads.spec.ts",
       "apis/api-users/src/authorization/authorization.spec.ts",
       "apis/api-users/src/authorization/permissionSettlement.spec.ts",
+      "apis/api-users/src/authorization/mediaJobs.spec.ts",
       "apis/api-users/src/authorization/store.spec.ts"
     ],
     "coverageSources": [
@@ -93,9 +94,13 @@
       "apis/api-media/src/lib/mcpImageUploadAdapters.spec.ts",
       "apis/api-media/src/lib/mcpMediaExecutor.spec.ts",
       "apis/api-media/src/lib/mcpMediaProviders.spec.ts",
-      "apis/api-media/src/lib/mcpUploadStorage.spec.ts",
       "apis/api-media/src/lib/mcpVideoProvider.spec.ts",
-      "apis/api-media/src/lib/mcpMediaAvailability.spec.ts"
+      "apis/api-media/src/lib/mcpMediaAvailability.spec.ts",
+      "apis/api-media/src/lib/mcpMediaJobs.spec.ts",
+      "apis/api-media/src/lib/mcpMediaSources.spec.ts",
+      "apis/api-media/src/lib/mcpMediaJobHttp.spec.ts",
+      "apis/api-media/src/schema/cloudflare/image/service.spec.ts",
+      "apis/api-media/src/schema/mux/video/service.spec.ts"
     ]
   },
   "journeys-admin": {

@@ -252,9 +252,7 @@ describe('versioned dynamic exchange', () => {
   )
 
   it.each([
-    requests[0],
-    requests[2],
-    requests[3],
+    ...requests,
     {
       tool: 'journey_history',
       input: { journeyId: 'draft' }
@@ -275,16 +273,6 @@ describe('versioned dynamic exchange', () => {
       })
     ).toMatchObject({ ...dynamicPolicy, mode: 'edit', journeyIds: ['draft'] })
   })
-
-  it.each([requests[1], ...requests.slice(4)])(
-    'denies new-policy $tool before effects even with editing scope',
-    async (request) => {
-      const { exchange, db } = fixture('edit')
-      await expect(exchange(request)).rejects.toThrow('Access denied')
-      expect(db.readExecutor.upsert).not.toHaveBeenCalled()
-      expect(db.$transaction).not.toHaveBeenCalled()
-    }
-  )
 
   it.each(['legacy', 'unknown'])(
     'fails closed on %s policy without upgrading stored authority',

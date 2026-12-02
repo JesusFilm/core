@@ -1,93 +1,57 @@
 # Video upload jobs
 
-Issue #10554 extends the [shared image ingress](./README.mcp-image-upload.md)
-for #10157. Enable `MCP_VIDEO_UPLOADS_ENABLED=true` alongside
-`MCP_IMAGE_UPLOADS_ENABLED=true`. Use the existing UGC Mux account through
-`MUX_UGC_ACCESS_TOKEN_ID` and `MUX_UGC_SECRET_KEY`, plus a separate
-`MCP_MUX_WEBHOOK_SECRET` of at least 32 characters. Configure the webhook endpoint
-as `/mcp/mux-callback`. Credentials and signed Mux upload URLs remain in Media.
+Video uses the [direct provider job contract](./README.mcp-image-upload.md).
+Enable `MCP_VIDEO_UPLOADS_ENABLED=true` alongside `MCP_IMAGE_UPLOADS_ENABLED=true`.
+Reuse `MUX_UGC_ACCESS_TOKEN_ID`, `MUX_UGC_SECRET_KEY` and Admin's `CORS_ORIGIN`.
+The authenticated callback still uses `/mcp/mux-callback` and the separate
+`MCP_MUX_WEBHOOK_SECRET`. Account credentials never leave Media.
 
-`journey_media_start` accepts `kind: video_upload` with the same optional immutable
-manifest, idempotency key, two-active-upload ceiling and one-hour unfinished
-transfer deadline. The exact limit is 1,000,000,000 bytes. Supported inputs are
-MP4 and QuickTime MOV. Filename, MIME, container signature, consecutive chunk sizes,
-full byte count and SHA-256 must agree. Mux must subsequently validate the complete
-container and report a video track, public playback identity and duration of at
-least three seconds before the job becomes ready. Allocation and audio-only
-assets cannot become playable video results.
+`journey_media_start` with `kind: video_upload` admits one immutable manifest and
+operation key. Ordinary Admin input validation accepts MP4/MOV up to
+1,000,000,000 bytes. This is declared client input, not a server byte guarantee.
+The same two active upload/processing slots cover image and video across
+connections. A missing manifest waits for the original user's Admin continuation.
 
-Admin uses the same authenticated continuation page and ingress. It hashes and
-sends bounded file slices rather than buffering a 1 GB file. Forwarding tickets,
-originating consent, current owning permissions, permission generations, draft
-state, final acceptance after locks, private output receipts, audit and retention
-continue through the shared participant. A file-forwarding limitation does not
-create a replacement job. Explicit resume after an authority interruption keeps
-the original job, manifest, slot and transfer deadline.
+Media reuses `createVideoByDirectUpload(true, ...)` with Admin's ordinary UGC
+encoding, public playback, CORS and resolution options. Its stable media identity
+is provider passthrough. The existing `MuxVideo` record keeps the upload ID;
+the signed upload capability stays in protected job metadata, outside public
+library projections. The client sends bytes directly with UpChunk or PUT. The
+Admin continuation uses the same job and the ordinary 5120 KiB UpChunk setting.
+There is no Media stream, S3 staging, forwarding ticket or file proxy.
 
-## Mux dispatch and recovery
+A durable sending marker precedes the only allocation attempt. A missing response
+never permits another allocation. Authenticated status uses the known upload ID
+or the existing bounded passthrough search of twenty pages with one hundred
+uploads per page. Absence, lost responses and malformed status stay unknown and
+retain capacity. Missing capability output cannot be recovered by changing the
+operation key. Explicit resume rechecks authority and preserves the same job.
 
-Staged video validation, hashing and provider transfer use at most one chunk of
-file data at a time. A durable dispatch receipt precedes the only Mux creation
-POST. The opaque server-generated UUID is its `passthrough`, with no user or
-journey metadata sent to Mux. The existing MuxVideo row retains its upload ID
-before the server streams bytes to the signed storage URL. No staging URL is
-publicly exposed and no caller URL is fetched.
+`provider_allocated` means waiting for the file. `processing` means Mux created
+an asset and is preparing it. `ready` additionally requires authenticated ready
+status, public playback, a video track and at least three seconds of duration.
+Processing observed after six hours is reported as `reconciling`, not failure.
+The provider's default upload timeout governs transfer; the job reports a
+conservative expiry estimate and does not add a new application deadline.
 
-A lost creation response is reconciled by authenticated upload listing and the
-exact passthrough. A bounded observation checks up to 20 pages of 100 uploads.
-Absence, an unavailable page, unknown responses and timeouts preserve uncertainty
-and occupied capacity. They never authorize another creation or PUT. Unresolved
-large-account searches require operations reconciliation of the original attempt.
-A replacement worker polls the same provider identity.
+Admin cancellation aborts the local UpChunk instance. It does not call Mux cancel
+or revoke an already-issued URL. Provider processing may finish, and a successful
+asset remains in the library. Confirmed provider error/cancellation/timeout is
+mapped separately from unknown status. Callback HMAC/timestamp verification is
+unchanged; callbacks are hints for authenticated status reconciliation. They
+cannot declare readiness or grant output or attachment authority.
 
-`provider_allocated` means the Mux upload is waiting for provider-side transfer
-completion. `processing` means Mux has allocated an asset and is preparing it.
-`ready` requires authenticated asset readiness and playable metadata. A completed
-ingress transfer retains its original completion timestamp and may process beyond
-its original one-hour deadline. Processing observed after six hours becomes
-`reconciling`; that threshold never declares failure or releases capacity.
+A ready job returns `{ source: 'mux', videoId }` for the existing
+`video_source_set` or cover-slot command. Current dynamic Edit authority, ordinary
+AI-enabled draft/published eligibility, source ownership/readiness and current
+revision are required. Published attachment and undo/redo use the existing public
+invalidation protocol. History changes content and retains the library asset.
 
-The [Mux direct upload API](https://www.mux.com/docs/api-reference/video/direct-uploads)
-only permits cancellation while the upload is waiting. Its confirmed cancellation
-prevents a concurrent late PUT from producing an asset. Lost cancellation
-responses are retried through status reconciliation. Unknown writes and cleanup
-failures retain capacity and unsettled participants. Once asset processing has
-started, cancellation or disconnect can leave it running. Authenticated completion
-settles the dispatch participant, while processing continues to occupy the shared
-upload slot. Successful assets remain in the library through cancellation, undo,
-result expiry and account retirement. Account retirement blocks later attachment
-and purges safely completed private job payloads.
-
-The callback route verifies exact raw bytes, HMAC-SHA256 and a five-minute timestamp
-window under the endpoint-specific secret, following
-[Mux signature verification](https://www.mux.com/docs/core/verify-webhook-signatures).
-It treats callback fields only as a reconciliation hint. Duplicate callbacks use
-the same job/receipt locks; missed callbacks recover through authenticated polling.
-Neither callback readiness claims nor raw file URLs can mark a job ready. Repeated
-callbacks after completion do not extend retention or recreate an asset.
-
-A ready video returns `{ source: 'mux', videoId }` for the existing
-`video_source_set` or cover-slot command. Attachment remains a separate ordinary
-draft save with current authorization and revision. The initiating connection may
-attach its ready upload independently of the library-grid flag. Other library
-selection retains existing flag and owner rules. One save produces one history
-entry and stable references. Undo/redo changes content and retains the asset.
-
-## Operational follow-up
-
-[Journeys MCP operations #10564](https://github.com/JesusFilm/core/issues/10564)
-owns exponential provider polling backoff and 24-hour unknown-state escalation.
-Those code/configuration controls remain to be implemented there. This slice
-retains the existing 10-second worker cadence and supplies durable reconciliation
-and the six-hour delayed state. The operations slice also owns deployed
-qualification of those controls.
-
-## Local verification and deferred checks
-
-MCP automated checks are unit-only under #10799. See [the unit command contract](../../mcps/next-steps/TESTING.md). Required local behavior, authorization, database, startup/image and rollback observations remain manual checks. Record unexecuted checks as pending; unit results do not qualify those behaviors.
-
-Normal Admin browser identity/refresh, supported live video formats, live Mux
-transfer/cancellation/callback behavior, deployed ingress/bucket controls,
-container qualification, operational delayed-job escalation and real
-Claude/ChatGPT transcripts remain deferred feature checks. Controlled local
-results are not AWS, live-provider or real-client qualification.
+See [the unit command contract](../../mcps/next-steps/TESTING.md).
+Units cover provider helper/options, state mapping, current authority, exact
+retry identity and late reconciliation with controlled dependencies. Actual
+provider transfer/expiry/interruption/callback, signed-in fallback, distributed
+recovery, image startup, video rendering/playback and Claude/ChatGPT qualification
+remain the separately recorded deferred feature checks. No live playback or
+trimming result is claimed here. Operations #10564 and release #10565 retain
+their existing owners and timing.

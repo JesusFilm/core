@@ -62,14 +62,6 @@
     "deregistrationSeconds": 30,
     "stopSeconds": 30
   },
-  "storage": {
-    "bucket": "synthetic-mcp-stage",
-    "prefix": "stage/mcp/",
-    "blockPublicAccess": true,
-    "encryption": "aws:kms",
-    "cleanupOwner": "api-media",
-    "automaticObjectExpiry": false
-  },
   "retention": {
     "securityAuditDays": 90,
     "telemetryDays": 90,
@@ -107,6 +99,7 @@
       "parameterArn": "arn:aws:ssm:us-east-2:000000000000:parameter/stage/users/operations"
     }
   ],
+  "uploadTransport": "direct-provider",
   "authority": {
     "host": "api-users",
     "storage": "users-user-ai-agent-v1",

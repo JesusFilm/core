@@ -82,7 +82,7 @@ cancelled connections or retired accounts. No image/video deletion is added.
 
 A ready job uses the shared `{ source: 'upload', jobId }` acquired-media reference.
 Attach with a separate `journey_edit` image/slot command against a fresh ordinary
-draft revision. The save has its own history entry; replay adds none. Undo/redo
+ordinary AI-enabled draft or published revision. The save has its own history entry; replay adds none. Undo/redo
 changes content without deleting or regenerating the library asset. View-only,
 revoked and published writes remain denied. The media-library grid flag does not
 gate requested generation or attachment. Public Admin asset delivery is unchanged.

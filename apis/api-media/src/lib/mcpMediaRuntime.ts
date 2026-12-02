@@ -33,7 +33,6 @@ import {
   createMediaSourceHandler,
   useMcpMediaSources
 } from './mcpMediaSources'
-import { type UploadStorage, s3UploadStorage } from './mcpUploadStorage'
 import { type VideoUploadProvider, muxUploadProvider } from './mcpVideoProvider'
 
 export function mediaRuntime(
@@ -46,12 +45,11 @@ export function mediaRuntime(
     flags?: MediaSourcesConfig['flags']
     scheduleBackgroundWork?: (work: () => void) => void
     uploads?: {
-      storage: UploadStorage
       provider: ImageUploadProvider
       videoProvider?: VideoUploadProvider
       generation?: ImageGenerationProvider
       browserIdentity: (token: string) => Promise<string>
-      hooks?: Parameters<typeof createMediaJobs>[5]
+      hooks?: Parameters<typeof createMediaJobs>[4]
       scheduleProcessing?: (work: () => Promise<void>) => void
     }
   } = {}
@@ -123,8 +121,6 @@ export function mediaRuntime(
       ? z
           .object({
             adminOrigin: serviceUrl,
-            ingressOrigin: serviceUrl,
-            ticketSecret: z.string().min(32),
             uploadLimit: z.coerce.number().int().min(1).max(2).default(2),
             generationPollIntervalMs: z.coerce
               .number()
@@ -141,8 +137,6 @@ export function mediaRuntime(
           })
           .parse({
             adminOrigin: env.JOURNEYS_ADMIN_URL,
-            ingressOrigin: env.MCP_MEDIA_INGRESS_URL,
-            ticketSecret: env.MCP_MEDIA_UPLOAD_TICKET_SECRET,
             uploadLimit: env.MCP_MEDIA_UPLOAD_LIMIT,
             generationPollIntervalMs: env.MCP_GENERATION_POLL_INTERVAL_MS,
             generationObservationMs: env.MCP_GENERATION_OBSERVATION_MS
@@ -157,10 +151,6 @@ export function mediaRuntime(
         },
         dependencies.media ?? mediaRootClient,
         dependencies.journeys ?? journeys,
-        dependencies.uploads?.storage ??
-          s3UploadStorage(
-            z.string().min(1).parse(env.MCP_MEDIA_STAGING_BUCKET)
-          ),
         dependencies.uploads?.provider ?? cloudflareUploadProvider(env),
         dependencies.uploads?.hooks,
         env.MCP_VIDEO_UPLOADS_ENABLED === 'true'
@@ -219,9 +209,12 @@ export function mediaRuntime(
           let processing: Promise<void> | undefined
           const runProcessing = () => {
             if (!jobs) return Promise.resolve()
-            processing ??= jobs.processCompletedTransfers().finally(() => {
-              processing = undefined
-            })
+            processing ??= jobs
+              .verifyCutover()
+              .then(() => jobs.processQueuedGeneration())
+              .finally(() => {
+                processing = undefined
+              })
             return processing
           }
           dependencies.uploads?.scheduleProcessing?.(runProcessing)

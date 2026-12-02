@@ -1,6 +1,39 @@
 import { mediaStartInput } from './mediaJobContract'
 
 describe('immutable upload manifests', () => {
+  it('accepts ordinary Admin image declarations without claiming to validate transferred bytes', () => {
+    const input = {
+      journeyId: 'draft',
+      idempotencyKey: 'image',
+      kind: 'image_upload',
+      file: {
+        name: 'one.HEIC',
+        mime: 'image/heic',
+        size: 10_000_000,
+        sha256: 'a'.repeat(64)
+      }
+    }
+    expect(mediaStartInput.safeParse(input).success).toBe(true)
+    expect(
+      mediaStartInput.safeParse({
+        ...input,
+        file: { ...input.file, name: 'one.heif', mime: 'image/heif' }
+      }).success
+    ).toBe(true)
+    expect(
+      mediaStartInput.safeParse({
+        ...input,
+        file: { ...input.file, name: 'one.svg', mime: 'image/svg+xml' }
+      }).success
+    ).toBe(true)
+    expect(
+      mediaStartInput.safeParse({
+        ...input,
+        file: { ...input.file, size: 10_000_001 }
+      }).success
+    ).toBe(false)
+  })
+
   it('admits exactly one decimal gigabyte of video and rejects overflow or a mismatched kind', () => {
     const input = {
       journeyId: 'draft',

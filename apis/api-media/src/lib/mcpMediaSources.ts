@@ -9,6 +9,7 @@ import type {
   PrismaClient as MediaDatabase,
   Prisma
 } from '@core/prisma/media/client'
+import { assertDynamicRequest } from '@core/yoga/mcp/accessPolicy'
 import {
   type MediaResolutionSource,
   type ReadyMedia,
@@ -102,6 +103,8 @@ export function createMediaSourceHandler(
       )
         denied()
       const claims = verifyReadCredential(body.credential, config)
+      assertDynamicRequest(claims, body.request)
+      if (claims.mode !== 'edit' || claims.scope !== 'journeys:edit') denied()
       if (
         fingerprint(body.request) !== claims.requestHash ||
         !('journeyId' in body.request.input)
@@ -131,6 +134,7 @@ export function createMediaSourceHandler(
         const journey = await journeys.journey.findFirst({
           where: {
             id: journeyId,
+            aiEditingEnabled: true,
             deletedAt: null,
             archivedAt: null,
             trashedAt: null,

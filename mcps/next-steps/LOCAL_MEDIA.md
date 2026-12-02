@@ -2,15 +2,15 @@
 
 Issue #10795 under #10153 and #10157. Use this route for a local authoring stack
 with the existing Media implementation. `pnpm dev:api` retains its normal Admin
-startup. `pnpm dev:mcp` selects `Procfile.mcp` and starts only Auth and MCP, so it
-requires the other services to be running separately. Foreman's Procfile option
+startup. `pnpm dev:mcp` selects `Procfile.mcp` and starts MCP only, with
+authorization hosted by the normal Users process. Foreman's Procfile option
 is `--procfile`, not its `start --forward` option.
 
 `pnpm mcp:local start <profile-directory>` selects `Procfile.mcp-local`, including
-Auth, MCP, Gateway, Journeys, Media, Users and Languages. Every process runs its
-existing Nx serve target with its own supplied environment. Repository dotenv
-loading is disabled. Analytics and frontend processes are separate. No machine
-hostname, private launcher, cloud storage or new provider implementation is needed.
+MCP, Gateway, Journeys, Media, Users, Languages, Analytics and the gateway watcher.
+Each participant uses its supplied environment, with repository dotenv loading
+disabled. Admin runs separately with its own validated profile. No machine hostname,
+private launcher, cloud storage or new provider implementation is needed.
 
 ## Current local topology
 
@@ -28,11 +28,15 @@ credentials and public trust binding. The full normal API topology retains Media
 even in content-only MCP mode. Intentional content-only mode sets both
 `MCP_MEDIA_ENABLED` flags false and leaves upload/generation/video flags off.
 
-The current staged job runtime remains behind #10768's direct provider cutover.
-The local checker refuses staged uploads with
-`local-upload-transport-awaiting-10768`; it does not provision a bucket or claim
-that direct uploads are implemented. Generation and video currently depend on
-that job runtime. Keep their existing authorization and provider restrictions.
+For source-only work, leave the image/video upload and generation flags off.
+For direct uploads, enable `MCP_IMAGE_UPLOADS_ENABLED` and supply `JOURNEYS_ADMIN_URL`,
+the existing Images configuration, and `MCP_MEDIA_INGRESS_URL` for the signed-in
+Admin metadata continuation. There is no file ingress, upload ticket secret or
+staging bucket. Video additionally needs its existing UGC Mux configuration;
+generation additionally needs the Workers AI configuration. Both still depend
+on the image-job runtime. The preflight reports `direct-upload-config`.
+[The upload contract](../api-media/README.mcp-image-upload.md) records cutover,
+provider defaults, same-job recovery and the limits of cancellation.
 
 MCP readiness describes transport admission, not Media or provider success.
 Authorized reads and discovery report disabled, unavailable or configured Media
@@ -60,7 +64,8 @@ unattended run.
    handlers with approved controlled providers. Through authenticated MCP, select
    library/history and Unsplash sources, explicitly request generation when that
    revision supports its local dependencies, and observe background/status paths.
-   Record staged upload/generation limitations as awaiting #10768 where applicable.
+   Record direct upload, fallback and generation observations under #10768,
+   including every unexecuted check.
 3. Attach ready sources to an Image and Card cover. Check replacement, clear,
    sparse crop/focal/alt changes, exact undo/redo and persisted readback. Exercise
    foreign/unready sources, View only, changed rights, expiry and revoked grants.

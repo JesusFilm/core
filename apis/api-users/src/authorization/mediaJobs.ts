@@ -1,5 +1,6 @@
 import { z } from 'zod'
 
+import { isDynamicPolicy } from '@core/yoga/mcp/accessPolicy'
 import { fingerprint, sameSecret } from '@core/yoga/mcp/readContract'
 
 import type { AuthConfig } from './config'
@@ -116,7 +117,7 @@ export function createMediaJobAuthority(
         {
           userId: verified.userId,
           clientId: verified.clientId,
-          journeyIds: verified.journeyIds.filter((id) => id === input.journeyId)
+          journeyIds: [input.journeyId]
         },
         async () => {
           const gates = await captureOperationGates(
@@ -144,7 +145,7 @@ export function createMediaJobAuthority(
               connection.revokedAt ||
               connection.expiresAt <= now ||
               connection.mode !== 'edit' ||
-              !connection.journeyIds.includes(input.journeyId)
+              !isDynamicPolicy(connection)
             )
               throw new AuthorizationChanged('Access denied')
             await tx.readExecutor.create({
@@ -230,11 +231,13 @@ export function createMediaJobAuthority(
           })
           const now = await databaseTime(tx)
           if (
+            current.userId !== connection.userId ||
+            current.environment !== config.AUTH_ENVIRONMENT ||
             current.version !== permit.grantVersion ||
             current.revokedAt ||
             current.expiresAt <= now ||
             current.mode !== 'edit' ||
-            permit.journeyIds.some((id) => !current.journeyIds.includes(id))
+            !isDynamicPolicy(current)
           )
             throw new AuthorizationChanged('Access denied')
           const accepted = await tx.readPermit.updateMany({
