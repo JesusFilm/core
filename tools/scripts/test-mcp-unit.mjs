@@ -20,6 +20,19 @@ const directory = resolve(workspace, 'coverage/unit-results', project)
 mkdirSync(directory, { recursive: true })
 const report = resolve(directory, 'tests.json')
 rmSync(report, { force: true })
+if (
+  suite.coverageSources &&
+  (!suite.coverageSources.length ||
+    new Set(suite.coverageSources).size !== suite.coverageSources.length)
+)
+  throw new Error('Expected a nonempty unique source coverage inventory')
+const coverageReport = resolve(
+  workspace,
+  'coverage',
+  suite.root,
+  'coverage-final.json'
+)
+if (suite.coverageSources) rmSync(coverageReport, { force: true })
 const result = spawnSync(
   'pnpm',
   [
@@ -58,3 +71,16 @@ if (
   )
 )
   throw new Error('MCP unit inventory was not completely executed')
+
+if (suite.coverageSources) {
+  const coverage = JSON.parse(readFileSync(coverageReport, 'utf8'))
+  for (const file of suite.coverageSources) {
+    const source = resolve(workspace, file)
+    if (
+      !statSync(source).isFile() ||
+      !coverage[source] ||
+      !Object.values(coverage[source].s).some((hits) => hits > 0)
+    )
+      throw new Error(`Missing owning-source coverage execution: ${file}`)
+  }
+}

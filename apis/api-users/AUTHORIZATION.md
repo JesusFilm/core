@@ -21,7 +21,7 @@ Enabled startup requires:
 - `USERS_AUTHORIZATION_PRIVATE_ORIGIN`: the private service origin. Its host
   (including any nondefault port) must differ from the public issuer host.
 - The existing validated `AUTH_*` configuration from
-  [the provider config](../api-auth/src/config.ts), including the public issuer,
+  [the provider config](src/authorization/config.ts), including the public issuer,
   Admin origin, resource/audience, Firebase project, signing keys, cookie keys and
   distinct participant credentials. `AUTH_HOST`/`AUTH_PORT` belong only to the
   standalone wrapper; the embedded host uses Users port 4002.
@@ -131,7 +131,7 @@ restricted roles; use isolated Redis. Do not reuse preview accounts or stores.
 ```sh
 pnpm install --frozen-lockfile
 DISABLE_ERD=true pnpm exec nx run-many -t prisma-generate --all
-pnpm exec nx run-many -t test-unit --projects=api-users,api-auth,api-mcp
+pnpm exec nx run-many -t test-unit --projects=api-users,api-mcp
 pnpm exec nx build api-users --configuration=production
 ```
 

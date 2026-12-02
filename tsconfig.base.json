@@ -17,16 +17,21 @@
     "esModuleInterop": true,
     "baseUrl": ".",
     "paths": {
-      "@core/agent-authorization": ["apis/api-auth/src/authorization.ts"],
-      "@core/agent-authorization/config": ["apis/api-auth/src/config.ts"],
-      "@core/agent-authorization/identity": ["apis/api-auth/src/identity.ts"],
+      "@core/agent-authorization": [
+        "apis/api-users/src/authorization/authorization.ts"
+      ],
+      "@core/agent-authorization/config": [
+        "apis/api-users/src/authorization/config.ts"
+      ],
+      "@core/agent-authorization/identity": [
+        "apis/api-users/src/authorization/identity.ts"
+      ],
       "@core/locales/*": ["libs/locales/*"],
       "@core/journeys/ui/test/*": ["libs/journeys/ui/src/test/*"],
       "@core/journeys/ui/*": [
         "libs/journeys/ui/src/components/*",
         "libs/journeys/ui/src/libs/*"
       ],
-      "@core/prisma/auth/*": ["libs/prisma/auth/src/*"],
       "@core/prisma/analytics/*": ["libs/prisma/analytics/src/*"],
       "@core/prisma/journeys/*": ["libs/prisma/journeys/src/*"],
       "@core/prisma/languages/*": ["libs/prisma/languages/src/*"],

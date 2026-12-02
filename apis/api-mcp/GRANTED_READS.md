@@ -19,7 +19,7 @@ Keep each service's environment separate. Supply secrets at runtime. The MCP lau
 
 The shared contract has an explicit Node ES-module scope inside Yoga. Its module-only `package.json` is excluded from pnpm workspace and Nx project inference; its code remains part of the Yoga library and caller checks.
 
-Configure the users retirement participant and distinct permission-change credentials described in [PERMISSIONS.md](../api-auth/PERMISSIONS.md) before enabling reads. These are required in addition to the read credentials.
+Configure the users retirement participant and distinct permission-change credentials described in [PERMISSIONS.md](../api-users/authorization/PERMISSIONS.md) before enabling reads. These are required in addition to the read credentials.
 
 Use three different read service credentials. The exchange secret matches MCP's exchange secret. The owner secret matches `JOURNEYS_MCP_AUTHORITY_SECRET`. The gateway internal secret matches `JOURNEYS_MCP_INTERNAL_SECRET`. None is a Firebase/interop credential. Apply the generated additive Users authorization migration and the [scoped role/grant verification](../../libs/prisma/users/AUTHORIZATION.md) before starting the embedded issuer. The issuer rejects incomplete configurations and database roles missing `ReadPermit` permissions.
 

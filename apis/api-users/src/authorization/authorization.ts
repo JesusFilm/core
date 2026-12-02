@@ -107,7 +107,8 @@ export function createAuthorization(
 ) {
   const { db, identity, eligibility } = dependencies
   const logger =
-    dependencies.logger ?? pino({ name: 'api-auth', base: undefined })
+    dependencies.logger ??
+    pino({ name: 'users-authorization', base: undefined })
   const { provider, close: closeMetadata } = createProvider(
     config,
     db,

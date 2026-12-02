@@ -42,7 +42,7 @@ export function firebaseIdentity(
         privateKey: credentials.private_key
       })
     },
-    'journeys-api-auth'
+    'journeys-users-authorization'
   )
   const auth = getAuth(app)
   async function check(evidence: IdentityEvidence): Promise<void> {
