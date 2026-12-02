@@ -121,6 +121,16 @@ describe('VideoMediaValidation', () => {
     )
   })
 
+  it('shrinks the comments label when a saved comment loads', async () => {
+    renderComponent([queryMock])
+
+    const comments = await screen.findByLabelText('Comments')
+    const label = document.querySelector(`label[for="${comments.id}"]`)
+
+    expect(comments).toHaveValue('Partial')
+    expect(label).toHaveAttribute('data-shrink', 'true')
+  })
+
   it('saves converted values and shows success snackbar', async () => {
     const user = userEvent.setup()
     const result = vi.fn(() => ({

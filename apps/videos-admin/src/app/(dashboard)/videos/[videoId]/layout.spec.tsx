@@ -1,6 +1,6 @@
 import { useSuspenseQuery as apolloClient_useSuspenseQuery } from '@apollo/client/react'
 import Box from '@mui/material/Box'
-import { render, screen, within } from '@testing-library/react'
+import { render, screen } from '@testing-library/react'
 import { type Mock } from 'vitest'
 
 import VideoViewLayout from './layout'
@@ -47,10 +47,6 @@ vi.mock('./_VideoDescription', () => ({
 
 vi.mock('./_VideoBibleCitation', () => ({
   VideoBibleCitation: () => <Box data-testid="video-bible-citation" />
-}))
-
-vi.mock('./_VideoMediaValidation', () => ({
-  VideoMediaValidation: () => <Box data-testid="video-media-validation" />
 }))
 
 vi.mock('./_VideoTabs', () => ({
@@ -107,23 +103,21 @@ describe('VideoViewLayout', () => {
     expect(screen.getByTestId('current-tab')).toHaveTextContent('restrictions')
     expect(screen.getByTestId('restrictions-page')).toBeInTheDocument()
     expect(mockVideoInformation).not.toHaveBeenCalled()
-    expect(
-      screen.queryByTestId('video-media-validation')
-    ).not.toBeInTheDocument()
   })
 
-  it('renders media validation on the metadata tab', () => {
+  it('uses the validation tab for the validation route without rendering metadata', () => {
+    mockSegment.mockReturnValue('validation')
+
     render(
       <VideoViewLayout studyQuestions={<Box>Study questions</Box>}>
-        <Box />
+        <Box data-testid="validation-page">Validation page</Box>
       </VideoViewLayout>
     )
 
-    expect(
-      within(screen.getByTestId('VideoMetadata')).getByTestId(
-        'video-media-validation'
-      )
-    ).toBeInTheDocument()
+    expect(screen.getByTestId('current-tab')).toHaveTextContent('validation')
+    expect(screen.getByTestId('validation-page')).toBeInTheDocument()
+    expect(screen.queryByTestId('VideoMetadata')).not.toBeInTheDocument()
+    expect(mockVideoInformation).not.toHaveBeenCalled()
   })
 
   it('does not render restriction sections on the metadata tab', () => {
