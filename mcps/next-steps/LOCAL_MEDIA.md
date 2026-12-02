@@ -35,7 +35,7 @@ Admin metadata continuation. There is no file ingress, upload ticket secret or
 staging bucket. Video additionally needs its existing UGC Mux configuration;
 generation additionally needs the Workers AI configuration. Both still depend
 on the image-job runtime. The preflight reports `direct-upload-config`.
-[The upload contract](../api-media/README.mcp-image-upload.md) records cutover,
+[The upload contract](../../apis/api-media/README.mcp-image-upload.md) records cutover,
 provider defaults, same-job recovery and the limits of cancellation.
 
 MCP readiness describes transport admission, not Media or provider success.
