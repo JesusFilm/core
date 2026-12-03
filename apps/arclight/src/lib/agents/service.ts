@@ -270,12 +270,19 @@ export interface AgentsService {
   listLanguages(): Promise<Language[]>
 }
 
+// Matches the gateway response cache, so new curated children appear once
+// the gateway would serve them.
+const CATALOG_TTL_MS = 10 * 60 * 1000
+
 export function createAgentsService(
   source: AgentsSource,
   offeredSet: OfferedSet,
   roots: CuratedRoot[] = CURATED_ROOTS
 ): AgentsService {
-  let catalogPromise: Promise<CatalogItem[]> | null = null
+  let cachedCatalog: {
+    promise: Promise<CatalogItem[]>
+    loadedAt: number
+  } | null = null
 
   async function guard<T>(action: () => Promise<T>): Promise<T> {
     try {
@@ -311,11 +318,19 @@ export function createAgentsService(
   }
 
   function catalog(): Promise<CatalogItem[]> {
-    catalogPromise ??= loadCatalog().catch((error: unknown) => {
-      catalogPromise = null
+    const now = Date.now()
+    if (
+      cachedCatalog != null &&
+      now - cachedCatalog.loadedAt < CATALOG_TTL_MS
+    ) {
+      return cachedCatalog.promise
+    }
+    const promise = loadCatalog().catch((error: unknown) => {
+      if (cachedCatalog?.promise === promise) cachedCatalog = null
       throw error
     })
-    return catalogPromise
+    cachedCatalog = { promise, loadedAt: now }
+    return promise
   }
 
   async function offeredListing(

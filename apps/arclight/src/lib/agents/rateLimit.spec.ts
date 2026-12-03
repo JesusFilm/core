@@ -40,6 +40,13 @@ describe('checkRateLimit', () => {
     expect(checkRateLimit(request('10.0.0.5', DEMO_API_KEY)).ok).toBe(true)
   })
 
+  it('keys on the right-most forwarded address, which the proxy appends', () => {
+    for (let i = 0; i < 10; i++) {
+      checkRateLimit(request(`198.51.100.${i}, 10.0.0.7`))
+    }
+    expect(checkRateLimit(request('203.0.113.1, 10.0.0.7')).status).toBe(429)
+  })
+
   it('resets after the window', () => {
     for (let i = 0; i < 11; i++) checkRateLimit(request('10.0.0.6'))
     vi.advanceTimersByTime(60_000)

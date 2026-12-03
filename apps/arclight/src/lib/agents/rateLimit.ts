@@ -7,14 +7,18 @@ const PLANS: Record<string, { limit: number }> = {
   [DEMO_API_KEY]: { limit: 60 }
 }
 
-const SWEEP_THRESHOLD = 10_000
+const MAX_BUCKETS = 10_000
 
+// Counted in process memory, so each ECS task enforces its own limit and the
+// effective limit across the service scales with the task count.
+// Buckets are kept in resetAt order (a reset bucket is re-inserted at the end),
+// so expired ones are always at the front of the map.
 const buckets = new Map<string, { count: number; resetAt: number }>()
 
 function sweepExpired(now: number): void {
-  if (buckets.size < SWEEP_THRESHOLD) return
   for (const [key, bucket] of buckets) {
-    if (bucket.resetAt <= now) buckets.delete(key)
+    if (bucket.resetAt > now && buckets.size < MAX_BUCKETS) return
+    buckets.delete(key)
   }
 }
 
@@ -26,8 +30,10 @@ export interface RateLimitResult {
 }
 
 function clientIp(request: Request): string {
+  // The ALB appends the real peer address; earlier entries are client-supplied.
+  const forwarded = request.headers.get('x-forwarded-for')?.split(',')
   return (
-    request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() ??
+    forwarded?.[forwarded.length - 1]?.trim() ??
     request.headers.get('x-real-ip') ??
     'local'
   )
@@ -58,6 +64,7 @@ export function checkRateLimit(request: Request): RateLimitResult {
   let bucket = buckets.get(bucketKey)
   if (bucket == null || bucket.resetAt <= now) {
     bucket = { count: 0, resetAt: now + WINDOW_MS }
+    buckets.delete(bucketKey)
     buckets.set(bucketKey, bucket)
   }
   bucket.count += 1
@@ -84,23 +91,6 @@ export function checkRateLimit(request: Request): RateLimitResult {
   }
 
   return { ok: true, status: 200, headers }
-}
-
-export function withHeaders(
-  response: Response,
-  headers: Record<string, string>
-): Response {
-  for (const [name, value] of Object.entries(headers)) {
-    response.headers.set(name, value)
-  }
-  return response
-}
-
-export function rejection(result: RateLimitResult): Response {
-  return Response.json(result.body, {
-    status: result.status,
-    headers: result.headers
-  })
 }
 
 export const EXPOSED_HEADERS =

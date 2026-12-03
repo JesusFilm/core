@@ -137,6 +137,25 @@ async function rejection(promise: Promise<unknown>): Promise<AgentsError> {
 }
 
 describe('createAgentsService', () => {
+  describe('catalog', () => {
+    afterEach(() => {
+      vi.useRealTimers()
+    })
+
+    it('reloads curated children once the cache expires', async () => {
+      vi.useFakeTimers()
+      let childIds = ['a']
+      const agents = service(fakeSource({ getChildIds: async () => childIds }))
+      const ids = async (): Promise<string[]> =>
+        (await agents.search({ language: 'en' })).results.map((r) => r.id)
+      expect(await ids()).toEqual(['root', 'a'])
+      childIds = ['a', 'c']
+      expect(await ids()).toEqual(['root', 'a'])
+      vi.advanceTimersByTime(10 * 60 * 1000)
+      expect(await ids()).toEqual(['root', 'a', 'c'])
+    })
+  })
+
   describe('search', () => {
     it('matches every word without regard to accents', async () => {
       const result = await service().search({ language: 'es', query: 'jesus' })
