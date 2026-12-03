@@ -1,6 +1,11 @@
 import { logger } from '../../logger'
 
-import { DEMO_API_KEY, checkRateLimit } from './rateLimit'
+import {
+  checkRateLimit,
+  describeRateLimits,
+  parseApiKeys,
+  parseRateLimitConfig
+} from './rateLimit'
 
 type ExecResult = Array<[Error | null, unknown]>
 
@@ -71,8 +76,71 @@ function request(ip: string, apiKey?: string): Request {
 }
 
 async function hit(ip: string, apiKey?: string) {
-  return await checkRateLimit(request(ip, apiKey))
+  return await checkRateLimit(request(ip, apiKey), parseRateLimitConfig({}))
 }
+
+describe('parseRateLimitConfig', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+  })
+
+  it('defaults to the demo key, 10 anonymous and one proxy hop when unset', () => {
+    expect(parseRateLimitConfig({})).toEqual({
+      apiKeys: new Map([['demo', { label: 'demo', limit: 60 }]]),
+      anonymousLimit: 10,
+      trustedProxyHops: 1
+    })
+    expect(logger.warn).not.toHaveBeenCalled()
+  })
+
+  it('reads keys, the anonymous limit and proxy hops from the env', () => {
+    expect(
+      parseRateLimitConfig({
+        AGENTS_API_KEYS: 'alice:k-alice:120, bob:k-bob:30',
+        AGENTS_ANON_LIMIT: '5',
+        AGENTS_TRUSTED_PROXY_HOPS: '2'
+      })
+    ).toEqual({
+      apiKeys: new Map([
+        ['k-alice', { label: 'alice', limit: 120 }],
+        ['k-bob', { label: 'bob', limit: 30 }]
+      ]),
+      anonymousLimit: 5,
+      trustedProxyHops: 2
+    })
+  })
+
+  it('ignores malformed entries with a warning that omits the key', () => {
+    const apiKeys = parseApiKeys(
+      'good:k-good:60,nolimit:k-secret,bad:k-secret:abc,:k-secret:10,anonymous:k-secret:10'
+    )
+    expect(apiKeys).toEqual(new Map([['k-good', { label: 'good', limit: 60 }]]))
+    expect(logger.warn).toHaveBeenCalledTimes(4)
+    expect(JSON.stringify(vi.mocked(logger.warn).mock.calls)).not.toContain(
+      'k-secret'
+    )
+  })
+
+  it('has no keys when the env var is set but empty', () => {
+    expect(parseApiKeys('').size).toBe(0)
+  })
+
+  it('builds the OpenAPI description from the config', () => {
+    expect(
+      describeRateLimits(
+        parseRateLimitConfig({
+          AGENTS_API_KEYS: 'alice:k-alice:120',
+          AGENTS_ANON_LIMIT: '5'
+        })
+      )
+    ).toBe(
+      'Search, then get. Without a key 5/min per IP. Testers may send an x-api-key header for up to 120/min per IP.'
+    )
+    expect(
+      describeRateLimits(parseRateLimitConfig({ AGENTS_API_KEYS: '' }))
+    ).toBe('Search, then get. Without a key 10/min per IP.')
+  })
+})
 
 describe('checkRateLimit', () => {
   beforeEach(() => {
@@ -91,6 +159,66 @@ describe('checkRateLimit', () => {
     expect(result.status).toBe(401)
     expect(result.body?.error).toBe('invalid_api_key')
     expect(incr).not.toHaveBeenCalled()
+  })
+
+  it('rejects a key sent in the query string and points to the header', async () => {
+    const result = await checkRateLimit(
+      new Request('https://example.com/agents/v1/search?apiKey=demo', {
+        headers: { 'x-forwarded-for': '10.0.0.13' }
+      }),
+      parseRateLimitConfig({})
+    )
+    expect(result.status).toBe(401)
+    expect(result.body?.error).toBe('invalid_api_key')
+    expect(result.body?.message).toContain('x-api-key header')
+    expect(incr).not.toHaveBeenCalled()
+  })
+
+  it('buckets and labels key callers by label, never the raw key', async () => {
+    const config = parseRateLimitConfig({
+      AGENTS_API_KEYS: 'alice:k-alice-secret:2'
+    })
+    const result = await checkRateLimit(
+      request('10.0.0.14', 'k-alice-secret'),
+      config
+    )
+    expect(result.ok).toBe(true)
+    expect(result.keyLabel).toBe('alice')
+    expect(result.headers['RateLimit-Limit']).toBe('2')
+    expect(incr).toHaveBeenCalledWith(
+      expect.stringMatching(/^agents:rl:alice:10\.0\.0\.14:/)
+    )
+    expect(incr.mock.calls[0][0]).not.toContain('k-alice-secret')
+    expect((await hit('10.0.0.14')).keyLabel).toBe('anonymous')
+  })
+
+  it('keys on the entry two hops from the right when two proxies are trusted', async () => {
+    const config = parseRateLimitConfig({ AGENTS_TRUSTED_PROXY_HOPS: '2' })
+    const hitTwoHops = async (forwardedFor: string) =>
+      await checkRateLimit(request(forwardedFor), config)
+    for (let i = 0; i < 10; i++) {
+      await hitTwoHops(`198.51.100.${i}, 203.0.113.30, 10.0.0.15`)
+    }
+    expect(incr).toHaveBeenLastCalledWith(
+      expect.stringMatching(/^agents:rl:anonymous:203\.0\.113\.30:/)
+    )
+    expect(
+      (await hitTwoHops('198.51.100.99, 203.0.113.30, 10.0.0.16')).status
+    ).toBe(429)
+    expect((await hitTwoHops('203.0.113.31, 10.0.0.15')).ok).toBe(true)
+  })
+
+  it('shares one unknown bucket when there is no x-forwarded-for header', async () => {
+    const result = await checkRateLimit(
+      new Request('https://example.com/agents/v1/search', {
+        headers: { 'x-real-ip': '10.0.0.17' }
+      }),
+      parseRateLimitConfig({})
+    )
+    expect(result.ok).toBe(true)
+    expect(incr).toHaveBeenCalledWith(
+      expect.stringMatching(/^agents:rl:anonymous:unknown:/)
+    )
   })
 
   it('rejects a key that only matches an inherited property', async () => {
@@ -156,9 +284,9 @@ describe('checkRateLimit', () => {
   })
 
   it('buckets demo key callers per IP', async () => {
-    for (let i = 0; i < 60; i++) await hit('10.0.0.4', DEMO_API_KEY)
-    expect((await hit('10.0.0.4', DEMO_API_KEY)).status).toBe(429)
-    expect((await hit('10.0.0.5', DEMO_API_KEY)).ok).toBe(true)
+    for (let i = 0; i < 60; i++) await hit('10.0.0.4', 'demo')
+    expect((await hit('10.0.0.4', 'demo')).status).toBe(429)
+    expect((await hit('10.0.0.5', 'demo')).ok).toBe(true)
   })
 
   it('keys on the right-most forwarded address, which the proxy appends', async () => {
