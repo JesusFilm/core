@@ -19,8 +19,7 @@ const nextConfig = {
       'node_modules/esbuild-linux-64/bin'
     ]
   },
-  reactCompiler: true,
-  allowedDevOrigins: ['taffy.tailcac10c.ts.net']
+  reactCompiler: true
 }
 
 const plugins = [
