@@ -220,7 +220,7 @@ export function createMediaJobs(
     await media.mcpMediaExecution.create({
       data: {
         id: prepared.permitId,
-        ...(deferred === 'output'
+        ...(deferred === 'output' || action === 'dispatch'
           ? { executor: await mediaExecutorIdentity() }
           : {})
       }
@@ -385,6 +385,34 @@ export function createMediaJobs(
       const receipt = await tx.mcpMediaExecution.findUniqueOrThrow({
         where: { id }
       })
+      if (receipt.status === 'sending' && receipt.jobId) {
+        const job = await lockJob(tx, receipt.jobId)
+        const metadata = z
+          .object({
+            transport: z.literal('direct-provider-v1'),
+            upload: z.never().optional()
+          })
+          .safeParse(job.metadata)
+        if (
+          job.kind === 'image_upload' &&
+          job.active &&
+          job.dispatchReceiptId === receipt.id &&
+          job.receivedBytes === 0 &&
+          !job.transferCompletedAt &&
+          metadata.success &&
+          job.transferDeadline <= (await clock(tx)) &&
+          (await mediaExecutorStopped(receipt.executor))
+        ) {
+          // The stopped sender can no longer publish the capability. Expire
+          // the local transfer without claiming the provider refused it.
+          await completeJob(tx, job, 'transfer_expired')
+          await tx.mcpMediaExecution.update({
+            where: { id },
+            data: { status: 'fenced', completedAt: await clock(tx) }
+          })
+          return 'fenced'
+        }
+      }
       if (
         ['prepared', 'accepted'].includes(receipt.status) ||
         (receipt.status === 'output' &&

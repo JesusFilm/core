@@ -13,6 +13,7 @@ import { postJson } from '@core/yoga/mcp/readContract'
 import { resolveJourneyUploadTeamId } from './journeysAccess/journeysAccess'
 import type { ImageGenerationProvider } from './mcpImageGenerationProvider'
 import type { ImageUploadProvider } from './mcpImageProvider'
+import { mediaExecutorStopped } from './mcpMediaExecutor'
 import { createMediaJobs } from './mcpMediaJobs'
 import type { VideoUploadProvider } from './mcpVideoProvider'
 
@@ -25,7 +26,7 @@ vi.mock('@core/yoga/mcp/readContract', async (original) => ({
 }))
 vi.mock('./mcpMediaExecutor', () => ({
   mediaExecutorIdentity: async () => ({}),
-  mediaExecutorStopped: async () => false
+  mediaExecutorStopped: vi.fn(async () => false)
 }))
 
 const context = {
@@ -111,6 +112,7 @@ function fixture(hooks: Parameters<typeof createMediaJobs>[4] = {}) {
       dispatchedAt: null,
       dispatchReceiptId: null,
       transferCompletedAt: null,
+      receivedBytes: 0,
       ...args.data
     } as McpMediaJob
     jobs.set(job.id, job)
@@ -327,6 +329,35 @@ describe('media job owner with controlled database and authority', () => {
     ).rejects.toThrow('IDEMPOTENCY_KEY_REUSED')
     expect(f.media.mcpMediaJob.create).toHaveBeenCalledTimes(1)
     expect(f.provider.allocate).not.toHaveBeenCalled()
+  })
+
+  it('expires a fenced image transfer without retrying an unknown allocation', async () => {
+    const f = fixture()
+    f.provider.allocate.mockRejectedValue(new Error('lost response'))
+    f.provider.status.mockResolvedValue('unknown')
+    const jobId = await f.admit()
+    await f.service.start(context, jobId)
+    const receiptId = f.jobs.get(jobId)!.dispatchReceiptId!
+    f.advance()
+
+    await f.service.recoverExecution(receiptId)
+    expect(f.receipts.get(receiptId)?.status).toBe('sending')
+
+    vi.mocked(mediaExecutorStopped).mockResolvedValueOnce(true)
+    await f.service.recoverExecution(receiptId)
+    expect(f.jobs.get(jobId)).toMatchObject({
+      state: 'transfer_expired',
+      active: false,
+      dispatchReceiptId: receiptId
+    })
+    expect(f.receipts.get(receiptId)?.status).toBe('fenced')
+    expect(postJson).toHaveBeenCalledWith(
+      expect.stringMatching(/\/settle$/),
+      { permitId: receiptId },
+      expect.any(String),
+      undefined
+    )
+    expect(f.provider.allocate).toHaveBeenCalledTimes(1)
   })
 
   it('settles definite image allocation refusals without another send', async () => {
