@@ -4,6 +4,7 @@ import { cors } from 'hono/cors'
 import { handle } from 'hono/vercel'
 
 import { AgentsError, agents } from '../../../../lib/agents'
+import { LLMS_TXT_PATH, buildLlmsTxt } from '../../../../lib/agents/llmsTxt'
 import {
   DEMO_API_KEY,
   EXPOSED_HEADERS,
@@ -24,9 +25,21 @@ const app = new OpenAPIHono({
   }
 }).basePath('/agents/v1')
 
-app.use('*', cors({ origin: '*', exposeHeaders: EXPOSED_HEADERS.split(', ') }))
+app.use(
+  '*',
+  cors({ origin: '*', exposeHeaders: [...EXPOSED_HEADERS.split(', '), 'Link'] })
+)
 
-const UNLIMITED_PATHS = new Set(['/agents/v1/docs', '/agents/v1/openapi.json'])
+app.use('*', async (c, next) => {
+  c.header('Link', `<${LLMS_TXT_PATH}>; rel="describedby"`)
+  await next()
+})
+
+const UNLIMITED_PATHS = new Set([
+  '/agents/v1/docs',
+  '/agents/v1/openapi.json',
+  LLMS_TXT_PATH
+])
 
 app.use('*', async (c, next) => {
   if (UNLIMITED_PATHS.has(c.req.path)) {
@@ -381,7 +394,7 @@ app.openapi(languagesRoute, async (c) =>
   c.json({ languages: await agents.listLanguages() }, 200)
 )
 
-app.doc('/openapi.json', {
+const openApiConfig = {
   openapi: '3.0.0',
   info: {
     version: '1.0.0',
@@ -389,6 +402,16 @@ app.doc('/openapi.json', {
     description: `Search, then get. Optional header x-api-key: ${DEMO_API_KEY} (60/min per IP); without a key 10/min per IP.`
   },
   servers: [{ url: '/' }]
+}
+
+app.doc('/openapi.json', openApiConfig)
+
+let llmsTxt: string | undefined
+
+app.get('/llms.txt', (c) => {
+  llmsTxt ??= buildLlmsTxt(app.getOpenAPIDocument(openApiConfig))
+  c.header('Cache-Control', 'public, max-age=300')
+  return c.text(llmsTxt, 200, { 'Content-Type': 'text/plain; charset=utf-8' })
 })
 
 app.get('/docs', swaggerUI({ url: '/agents/v1/openapi.json' }))
