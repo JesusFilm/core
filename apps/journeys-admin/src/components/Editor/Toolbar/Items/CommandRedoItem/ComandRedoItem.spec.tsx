@@ -35,7 +35,10 @@ describe('Hotkeys', () => {
     await waitFor(() => expect(result.current.state.undo).toBeDefined())
     await waitFor(async () => result.current.undo())
     fireEvent.click(screen.getByRole('button', { name: 'Redo' }))
-    expect(command0.redo).toHaveBeenCalledWith({ arg1: 'execute' })
+    expect(command0.redo).toHaveBeenCalledWith(
+      { arg1: 'execute' },
+      expect.objectContaining({ adminActionId: expect.any(String) })
+    )
   })
 
   it('should disable button if no redo', async () => {

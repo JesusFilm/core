@@ -179,7 +179,7 @@ export function useCreateStepFromSocialPreview(): (
         undo: { stepBeforeDelete: oldFirstStep, steps },
         redo: { optimisticSteps }
       },
-      execute({ optimisticSteps }) {
+      execute({ optimisticSteps }, actionContext?: Record<string, unknown>) {
         dispatch({
           type: 'SetSelectedStepByIdAction',
           selectedStepId: step.id
@@ -209,10 +209,14 @@ export function useCreateStepFromSocialPreview(): (
           },
           update(cache, { data }) {
             stepBlockCreateUpdate(cache, data, journey?.id)
-          }
+          },
+          context: actionContext
         })
       },
-      undo({ stepBeforeDelete, steps }) {
+      undo(
+        { stepBeforeDelete, steps },
+        actionContext?: Record<string, unknown>
+      ) {
         if (stepBeforeDelete != null) {
           dispatch({
             type: 'SetEditorFocusAction',
@@ -232,13 +236,17 @@ export function useCreateStepFromSocialPreview(): (
             },
             update(cache, { data }) {
               blockDeleteUpdate(cache, journey.id, step, data?.blockDelete)
-            }
+            },
+            context: actionContext
           })
         } else {
-          void blockDelete(step, { optimisticResponse: { blockDelete: [] } })
+          void blockDelete(step, {
+            optimisticResponse: { blockDelete: [] },
+            context: actionContext
+          })
         }
       },
-      redo({ optimisticSteps }) {
+      redo({ optimisticSteps }, actionContext?: Record<string, unknown>) {
         dispatch({
           type: 'SetEditorFocusAction',
           selectedStepId: step.id,
@@ -261,7 +269,8 @@ export function useCreateStepFromSocialPreview(): (
               cache,
               journey.id
             )
-          }
+          },
+          context: actionContext
         })
       }
     })

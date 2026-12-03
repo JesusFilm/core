@@ -49,7 +49,11 @@ interface TextResponseWithButtonBlocks {
  * Used in the undo function of newTextResponseButton.tsx
  */
 export function useTextResponseWithButtonDelete(): [
-  (blocks: TextResponseWithButtonBlocks, journeyId: string) => void
+  (
+    blocks: TextResponseWithButtonBlocks,
+    journeyId: string,
+    actionContext?: Record<string, unknown>
+  ) => void
 ] {
   const [textResponseWithButtonDelete] = useMutation<
     TextResponseWithButtonDelete,
@@ -58,7 +62,8 @@ export function useTextResponseWithButtonDelete(): [
 
   function deleteTextResponseWithButton(
     { textResponseBlock, buttonBlock }: TextResponseWithButtonBlocks,
-    journeyId: string
+    journeyId: string,
+    actionContext?: Record<string, unknown>
   ): void {
     const createdBlocks = [textResponseBlock, buttonBlock]
     void textResponseWithButtonDelete({
@@ -96,7 +101,8 @@ export function useTextResponseWithButtonDelete(): [
           })
           cache.gc()
         })
-      }
+      },
+      context: actionContext
     })
   }
 

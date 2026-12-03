@@ -102,7 +102,7 @@ export function DuplicateBlock({
 
     addBlockDuplicate({
       block: block as BlockFields,
-      execute() {
+      execute(_parameters?: unknown, actionContext?: Record<string, unknown>) {
         dispatch({
           type: 'SetEditorFocusAction',
           selectedBlockId: block.id
@@ -148,7 +148,8 @@ export function DuplicateBlock({
                 }
               })
             })
-          }
+          },
+          context: actionContext
         })
       }
     })

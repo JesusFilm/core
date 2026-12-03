@@ -7,6 +7,7 @@ import {
   useContext,
   useReducer
 } from 'react'
+import { v4 as uuidv4 } from 'uuid'
 
 export interface Command<
   ExecuteParameters = unknown,
@@ -47,20 +48,31 @@ export interface Command<
    * redo parameters when redone and redo function is not present. Will be
    * called with the undo parameters when undone and undo function is not
    * present.
+   * Pass the second argument to every mutation context, including saves after
+   * an await. Each execute, undo and redo invocation gets a fresh action ID.
    */
-  execute: (parameters: ExecuteParameters) => void
+  execute: (
+    parameters: ExecuteParameters,
+    actionContext?: Record<string, unknown>
+  ) => void
   /**
    * Optional redo function to override execute behavior. When command is
    * initially added it will run execute, but when redone it will use this
    * function if present. Will receive execute parameters if no redo parameters
    * are provided.
    */
-  redo?: (parameters: RedoParameters) => void
+  redo?: (
+    parameters: RedoParameters,
+    actionContext?: Record<string, unknown>
+  ) => void
   /**
    * Optional undo function to override execute behavior. When undone it will
    * use this function if present.
    */
-  undo?: (parameters: UndoParameters) => void
+  undo?: (
+    parameters: UndoParameters,
+    actionContext?: Record<string, unknown>
+  ) => void
 }
 export interface CommandState {
   /**
@@ -169,7 +181,10 @@ interface CommandContextType {
    * Execute a command and add it to the command stack.
    * @param command Command to add
    */
-  add: <E = unknown, R = E, U = E>(command: Command<E, R, U>) => void
+  add: <E = unknown, R = E, U = E>(
+    command: Command<E, R, U>,
+    actionContext?: Record<string, unknown>
+  ) => void
   /**
    * Undo the last command.
    */
@@ -208,30 +223,40 @@ export function CommandProvider({
 
   function undo(): void {
     if (state.undo == null) return
+    const actionContext = { adminActionId: uuidv4() }
     dispatch({ type: 'UndoCallbackAction' })
     if (state.undo.undo != null) {
-      state.undo.undo(state.undo.parameters?.undo)
+      state.undo.undo(state.undo.parameters?.undo, actionContext)
     } else {
-      state.undo.execute(state.undo.parameters?.undo)
+      state.undo.execute(state.undo.parameters?.undo, actionContext)
     }
   }
 
   function redo(): void {
     if (state.redo == null) return
+    const actionContext = { adminActionId: uuidv4() }
     dispatch({ type: 'RedoCallbackAction' })
     if (state.redo.redo != null) {
       state.redo.redo(
-        state.redo.parameters?.redo ?? state.redo.parameters.execute
+        state.redo.parameters?.redo ?? state.redo.parameters.execute,
+        actionContext
       )
     } else {
       state.redo.execute(
-        state.redo.parameters?.redo ?? state.redo.parameters.execute
+        state.redo.parameters?.redo ?? state.redo.parameters.execute,
+        actionContext
       )
     }
   }
 
-  function add<E = unknown, R = E, U = E>(command: Command<E, R, U>): void {
-    command.execute(command.parameters.execute)
+  function add<E = unknown, R = E, U = E>(
+    command: Command<E, R, U>,
+    actionContext?: Record<string, unknown>
+  ): void {
+    command.execute(command.parameters.execute, {
+      ...actionContext,
+      adminActionId: actionContext?.adminActionId ?? uuidv4()
+    })
     dispatch({ type: 'AddCommandAction', command: command as Command })
   }
 

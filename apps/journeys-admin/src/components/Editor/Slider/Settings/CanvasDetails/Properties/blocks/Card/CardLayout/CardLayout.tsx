@@ -67,7 +67,7 @@ export function CardLayout({
           fullscreen: !fullscreen
         }
       },
-      execute({ fullscreen }) {
+      execute({ fullscreen }, actionContext?: Record<string, unknown>) {
         dispatch({
           type: 'SetEditorFocusAction',
           selectedStep
@@ -85,7 +85,8 @@ export function CardLayout({
               __typename: 'CardBlock',
               fullscreen
             }
-          }
+          },
+          context: actionContext
         })
       }
     })

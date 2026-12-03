@@ -151,10 +151,17 @@ function fixture(hooks: JourneyEditHooks = {}, media = false) {
   let history: History[] = []
   let revision = 1n
   let mcpSaveCount = 0n
+  let mcpActionCount = 0n
   db.$executeRaw.mockImplementation((strings) => {
     const sql = 'sql' in strings ? strings.sql : strings.join('')
     if (sql.includes('INSERT INTO "JourneySaveCounts"')) mcpSaveCount++
     return resolved(1)
+  })
+  db.journeySaveCounts.update.mockImplementation(({ data }) => {
+    mcpActionCount += BigInt(
+      (data.mcpActionCount as { increment: number }).increment
+    )
+    return resolved({})
   })
   db.journey.findUnique.mockImplementation(() => resolved(journey))
   db.journey.findMany.mockResolvedValue([])
@@ -186,6 +193,9 @@ function fixture(hooks: JourneyEditHooks = {}, media = false) {
   db.block.count.mockResolvedValue(1)
   db.block.findUnique.mockImplementation((args) =>
     resolved(blocks.find((row) => row.id === args.where.id))
+  )
+  db.block.findUniqueOrThrow.mockImplementation((args) =>
+    resolved(blocks.find((row) => row.id === args.where.id)!)
   )
   db.block.findMany.mockImplementation((args) =>
     resolved(
@@ -278,7 +288,8 @@ function fixture(hooks: JourneyEditHooks = {}, media = false) {
       history,
       revision,
       effects,
-      mcpSaveCount
+      mcpSaveCount,
+      mcpActionCount
     })
     try {
       return await (callback as (tx: PrismaClient) => Promise<unknown>)(db)
@@ -289,6 +300,7 @@ function fixture(hooks: JourneyEditHooks = {}, media = false) {
       history = saved.history
       revision = saved.revision
       mcpSaveCount = saved.mcpSaveCount
+      mcpActionCount = saved.mcpActionCount
       throw error
     }
   })
@@ -389,7 +401,8 @@ function fixture(hooks: JourneyEditHooks = {}, media = false) {
       history,
       revision,
       effects,
-      mcpSaveCount
+      mcpSaveCount,
+      mcpActionCount
     })
   }
 }
@@ -420,6 +433,172 @@ describe('dynamic draft and published edit owner', () => {
     expect(state().revision).toBe(revision)
   })
 
+  it('counts three authored blocks in one MCP save and a later update as another action', async () => {
+    const { invoke, edit, state } = fixture()
+    const result = await invoke(
+      edit(
+        ['one', 'two', 'three'].map((key) => ({
+          type: 'block_add' as const,
+          key,
+          card: { id: 'card' },
+          placement: { position: 'end' as const },
+          content: { kind: 'typography' as const, content: key }
+        }))
+      )
+    )
+    expect(result.status).toBe(200)
+    const { data: receipt } = await result.json()
+    expect(state().mcpSaveCount).toBe(1n)
+    expect(state().mcpActionCount).toBe(3n)
+    const update = edit([
+      { type: 'typography_set', blockId: receipt.idMap.one, content: 'Updated' }
+    ])
+    expect((await invoke(update)).status).toBe(200)
+    expect(state().mcpSaveCount).toBe(2n)
+    expect(state().mcpActionCount).toBe(4n)
+    await invoke(update)
+    expect(state().mcpActionCount).toBe(4n)
+    expect(
+      (
+        await invoke(
+          edit([
+            {
+              type: 'typography_set',
+              blockId: receipt.idMap.one,
+              content: 'Updated'
+            }
+          ])
+        )
+      ).status
+    ).toBe(200)
+    expect(state().mcpActionCount).toBe(4n)
+  })
+
+  it('counts authored nested step content and ignores its generated Card wrapper and default icons', async () => {
+    const { invoke, edit, state } = fixture()
+    const response = await invoke(
+      edit([
+        {
+          type: 'step_add',
+          key: 'new_step',
+          cardKey: 'new_card',
+          placement: { position: 'end' },
+          content: [
+            {
+              key: 'heading',
+              content: { kind: 'typography', content: 'Title' }
+            },
+            { key: 'button', content: { kind: 'button', label: 'Continue' } }
+          ]
+        }
+      ])
+    )
+    expect(response.status).toBe(200)
+    expect(state().mcpSaveCount).toBe(1n)
+    expect(state().mcpActionCount).toBe(3n)
+    const { data } = await response.json()
+    expect(
+      (
+        await invoke({
+          tool: 'journey_undo',
+          input: {
+            journeyId: 'journey',
+            entryId: data.historyId,
+            expectedRevision: state().revision.toString(),
+            idempotencyKey: randomUUID()
+          }
+        })
+      ).status
+    ).toBe(200)
+    expect(state().mcpActionCount).toBe(4n)
+    expect(
+      (
+        await invoke({
+          tool: 'journey_redo',
+          input: {
+            journeyId: 'journey',
+            entryId: data.historyId,
+            expectedRevision: state().revision.toString(),
+            idempotencyKey: randomUUID()
+          }
+        })
+      ).status
+    ).toBe(200)
+    expect(state().mcpActionCount).toBe(5n)
+  })
+
+  it('does not count a no-op command mixed with an authored change', async () => {
+    const { invoke, edit, state } = fixture()
+    expect(
+      (
+        await invoke(
+          edit([
+            { type: 'typography_set', blockId: 'text', content: 'Original' },
+            { type: 'typography_set', blockId: 'sibling', content: 'Changed' }
+          ])
+        )
+      ).status
+    ).toBe(200)
+    expect(state().mcpActionCount).toBe(1n)
+  })
+
+  it('does not count writing an existing default in a compound creation batch', async () => {
+    const { invoke, edit, state } = fixture()
+    const response = await invoke(
+      edit([
+        {
+          type: 'block_add',
+          key: 'new_button',
+          card: { id: 'card' },
+          placement: { position: 'end' },
+          content: { kind: 'button', label: 'Continue' }
+        },
+        { type: 'button_set', blockId: '$new_button', color: 'primary' }
+      ])
+    )
+    expect(response.status).toBe(200)
+    expect(state().mcpSaveCount).toBe(1n)
+    expect(state().mcpActionCount).toBe(1n)
+  })
+
+  it.each([false, true])(
+    'ignores an explicitly blank default icon on the legacy button path, mixed structural batch: %s',
+    async (mixed) => {
+      const { invoke, edit, state } = fixture()
+      const commands: EditInput['commands'] = [
+        {
+          type: 'block_add',
+          key: 'button',
+          cardId: 'card',
+          placement: { position: 'end' },
+          block: {
+            kind: 'button',
+            label: 'Continue',
+            startIcon: { name: null }
+          }
+        }
+      ]
+      if (mixed)
+        commands.push({
+          type: 'step_position_set',
+          step: { id: 'step' },
+          x: 10,
+          y: 20
+        })
+      const response = await invoke(edit(commands))
+      expect(response.status).toBe(200)
+      expect(state().mcpActionCount).toBe(mixed ? 2n : 1n)
+    }
+  )
+
+  it('does not count denied work as actions', async () => {
+    const { invoke, edit, state } = fixture()
+    expect(
+      (await invoke(edit(), { mode: 'view', scope: 'journeys:view' })).status
+    ).toBe(403)
+    expect(state().mcpActionCount).toBe(0n)
+  })
+
   it('rolls a count back with its content and receipt on failure', async () => {
     const { invoke, edit, state } = fixture({
       checkpoint: async (point) => {
@@ -428,6 +607,7 @@ describe('dynamic draft and published edit owner', () => {
     })
     expect((await invoke(edit())).status).toBe(403)
     expect(state().mcpSaveCount).toBe(0n)
+    expect(state().mcpActionCount).toBe(0n)
     expect(state().revision).toBe(1n)
     expect(state().operations).toHaveLength(0)
     expect(state().blocks.find((row) => row.id === 'text')?.content).toBe(

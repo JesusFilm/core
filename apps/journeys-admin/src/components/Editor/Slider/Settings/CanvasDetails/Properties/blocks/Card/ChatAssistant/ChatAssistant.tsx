@@ -66,7 +66,10 @@ export function ChatAssistant(): ReactElement | null {
   // Remove once NES-1735 renames the backend fields.
   const current = toAiChatSettings(cardBlock)
 
-  function applyUpdate(settings: AiChatSettings): void {
+  function applyUpdate(
+    settings: AiChatSettings,
+    actionContext?: Record<string, unknown>
+  ): void {
     if (cardBlock == null) return
     dispatch({
       type: 'SetEditorFocusAction',
@@ -86,7 +89,8 @@ export function ChatAssistant(): ReactElement | null {
           __typename: 'CardBlock',
           ...input
         }
-      }
+      },
+      context: actionContext
     })
   }
 
@@ -100,8 +104,8 @@ export function ChatAssistant(): ReactElement | null {
     }
     add({
       parameters: { execute, undo: current },
-      execute(values: AiChatSettings) {
-        applyUpdate(values)
+      execute(values: AiChatSettings, actionContext?: Record<string, unknown>) {
+        applyUpdate(values, actionContext)
       }
     })
   }
@@ -116,8 +120,8 @@ export function ChatAssistant(): ReactElement | null {
     }
     add({
       parameters: { execute, undo: current },
-      execute(values: AiChatSettings) {
-        applyUpdate(values)
+      execute(values: AiChatSettings, actionContext?: Record<string, unknown>) {
+        applyUpdate(values, actionContext)
       }
     })
   }

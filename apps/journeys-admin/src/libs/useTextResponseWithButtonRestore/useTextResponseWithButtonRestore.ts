@@ -48,7 +48,11 @@ interface TextResponseWithButtonBlocks {
  * Used in the redo function of newTextResponseButton.tsx
  */
 export function useTextResponseWithButtonRestore(): [
-  (blocks: TextResponseWithButtonBlocks, journeyId: string) => void
+  (
+    blocks: TextResponseWithButtonBlocks,
+    journeyId: string,
+    actionContext?: Record<string, unknown>
+  ) => void
 ] {
   const [textResponseWithButtonRestore] = useMutation<
     TextResponseWithButtonRestore,
@@ -57,7 +61,8 @@ export function useTextResponseWithButtonRestore(): [
 
   function restoreTextResponseWithButton(
     { textResponseBlock, buttonBlock }: TextResponseWithButtonBlocks,
-    journeyId: string
+    journeyId: string,
+    actionContext?: Record<string, unknown>
   ): void {
     void textResponseWithButtonRestore({
       variables: {
@@ -125,7 +130,8 @@ export function useTextResponseWithButtonRestore(): [
             })
           })
         })
-      }
+      },
+      context: actionContext
     })
   }
 

@@ -103,7 +103,7 @@ export function NewButtonButton(): ReactElement {
 
     addBlock({
       block: button,
-      execute() {
+      execute(_parameters?: unknown, actionContext?: Record<string, unknown>) {
         void buttonBlockCreate({
           variables: {
             input: {
@@ -164,7 +164,8 @@ export function NewButtonButton(): ReactElement {
             blockCreateUpdate(cache, journey.id, data?.startIcon)
             blockCreateUpdate(cache, journey.id, data?.endIcon)
             blockCreateUpdate(cache, journey.id, data?.buttonBlockUpdate)
-          }
+          },
+          context: actionContext
         })
       }
     })

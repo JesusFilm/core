@@ -1,5 +1,6 @@
 import dynamic from 'next/dynamic'
 import { ReactElement, useState } from 'react'
+import { v4 as uuidv4 } from 'uuid'
 
 import { useJourney } from '@core/journeys/ui/JourneyProvider'
 
@@ -57,10 +58,14 @@ export function ImageEdit({
     setOpen(false)
   }
 
-  async function createImageBlock(input: ImageBlockUpdateInput): Promise<void> {
+  async function createImageBlock(
+    input: ImageBlockUpdateInput,
+    actionContext: Record<string, unknown>
+  ): Promise<void> {
     if (journey == null) return
 
     const { data } = await journeyImageBlockCreate({
+      context: actionContext,
       variables: {
         input: {
           journeyId: journey.id,
@@ -71,6 +76,7 @@ export function ImageEdit({
     })
     if (data?.imageBlockCreate != null) {
       await journeyImageBlockAssociationUpdate({
+        context: actionContext,
         variables: {
           id: journey.id,
           input:
@@ -86,10 +92,14 @@ export function ImageEdit({
     }
   }
 
-  async function updateImageBlock(input: ImageBlockUpdateInput): Promise<void> {
+  async function updateImageBlock(
+    input: ImageBlockUpdateInput,
+    actionContext: Record<string, unknown>
+  ): Promise<void> {
     if (journey == null || targetImageBlock == null) return
 
     await journeyImageBlockUpdate({
+      context: actionContext,
       variables: {
         id: targetImageBlock.id,
         journeyId: journey.id,
@@ -101,7 +111,9 @@ export function ImageEdit({
   async function handleDelete(): Promise<void> {
     if (journey == null || targetImageBlock == null) return
 
+    const actionContext = { adminActionId: uuidv4() }
     const { data } = await journeyImageBlockDelete({
+      context: actionContext,
       variables: {
         id: targetImageBlock.id,
         journeyId: journey.id
@@ -126,6 +138,7 @@ export function ImageEdit({
     })
     if (data?.blockDelete != null) {
       await journeyImageBlockAssociationUpdate({
+        context: actionContext,
         variables: {
           id: journey.id,
           input:
@@ -143,11 +156,12 @@ export function ImageEdit({
 
   async function handleChange(input: ImageBlockUpdateInput): Promise<void> {
     if (input.src === '') return
+    const actionContext = { adminActionId: uuidv4() }
 
     if (targetImageBlock?.id == null) {
-      await createImageBlock(input)
+      await createImageBlock(input, actionContext)
     } else {
-      await updateImageBlock(input)
+      await updateImageBlock(input, actionContext)
     }
 
     handleClose()

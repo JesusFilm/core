@@ -49,7 +49,10 @@ describe('Hotkeys', () => {
     await result.current.add(command0)
     await waitFor(() => expect(result.current.state.undo).toBeDefined())
     fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
-    expect(command0.undo).toHaveBeenCalledWith({ arg1: 'undo' })
+    expect(command0.undo).toHaveBeenCalledWith(
+      { arg1: 'undo' },
+      expect.objectContaining({ adminActionId: expect.any(String) })
+    )
   })
 
   it('should disable button if no undo', async () => {

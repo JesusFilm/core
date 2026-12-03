@@ -77,7 +77,7 @@ export function RadioQuestion({
           gridView: (selectedBlock as TreeBlock<RadioQuestionBlock>)?.gridView
         }
       },
-      execute({ gridView }) {
+      execute({ gridView }, actionContext?: Record<string, unknown>) {
         dispatch({
           type: 'SetEditorFocusAction',
           selectedBlock,
@@ -98,7 +98,8 @@ export function RadioQuestion({
               gridView,
               __typename: 'RadioQuestionBlock'
             }
-          }
+          },
+          context: actionContext
         })
       }
     })

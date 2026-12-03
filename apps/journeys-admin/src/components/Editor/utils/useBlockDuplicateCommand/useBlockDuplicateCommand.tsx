@@ -14,7 +14,10 @@ import { useBlockRestoreMutation } from '../../../../libs/useBlockRestoreMutatio
 
 interface AddBlockDuplicateParams {
   block: BlockFields
-  execute: () => void
+  execute: (
+    parameters?: unknown,
+    actionContext?: Record<string, unknown>
+  ) => void
 }
 
 export function useBlockDuplicateCommand(): {
@@ -50,7 +53,7 @@ export function useBlockDuplicateCommand(): {
     add({
       parameters: { execute: {}, undo: { card, steps } },
       execute,
-      undo({ card, steps }) {
+      undo({ card, steps }, actionContext?: Record<string, unknown>) {
         if (card == null) return
 
         block.__typename === 'StepBlock'
@@ -74,10 +77,11 @@ export function useBlockDuplicateCommand(): {
               block.__typename === 'StepBlock'
                 ? [...steps]
                 : [...flatten(card.children)]
-          }
+          },
+          context: actionContext
         })
       },
-      redo() {
+      redo(_parameters?: unknown, actionContext?: Record<string, unknown>) {
         block.__typename === 'StepBlock'
           ? dispatch({
               type: 'SetEditorFocusAction',
@@ -101,7 +105,8 @@ export function useBlockDuplicateCommand(): {
               block.__typename === 'StepBlock'
                 ? [block as BlockRestore]
                 : [block]
-          }
+          },
+          context: actionContext
         })
       }
     })

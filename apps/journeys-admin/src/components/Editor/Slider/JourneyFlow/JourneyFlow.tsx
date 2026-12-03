@@ -168,7 +168,10 @@ export function JourneyFlow(): ReactElement {
   })
 
   const blockPositionUpdate = useCallback(
-    (input: Array<{ id: string; x: number; y: number }>): void => {
+    (
+      input: Array<{ id: string; x: number; y: number }>,
+      actionContext?: Record<string, unknown>
+    ): void => {
       // check if first element is social preview node
       const socialPreview = input[0]?.id === 'SocialPreview' ? input[0] : null
       // Filter the remaining blocks as step blocks
@@ -190,7 +193,8 @@ export function JourneyFlow(): ReactElement {
               socialNodeX: socialPreview.x,
               socialNodeY: socialPreview.y
             }
-          }
+          },
+          context: actionContext
         })
       }
 
@@ -204,7 +208,8 @@ export function JourneyFlow(): ReactElement {
               ...step,
               __typename: 'StepBlock'
             }))
-          }
+          },
+          context: actionContext
         })
       }
     },
@@ -273,12 +278,12 @@ export function JourneyFlow(): ReactElement {
               ]
             }
           },
-          execute({ input }) {
+          execute({ input }, actionContext?: Record<string, unknown>) {
             dispatch({
               type: 'SetEditorFocusAction',
               activeSlide: ActiveSlide.JourneyFlow
             })
-            blockPositionUpdate(input)
+            blockPositionUpdate(input, actionContext)
           }
         })
       }
@@ -495,12 +500,12 @@ export function JourneyFlow(): ReactElement {
           y
         }
       },
-      execute({ x, y }) {
+      execute({ x, y }, actionContext?: Record<string, unknown>) {
         dispatch({
           type: 'SetEditorFocusAction',
           activeSlide: ActiveSlide.JourneyFlow
         })
-        blockPositionUpdate([{ id: node.id, x, y }])
+        blockPositionUpdate([{ id: node.id, x, y }], actionContext)
       }
     })
   }
@@ -528,8 +533,8 @@ export function JourneyFlow(): ReactElement {
           }))
         }
       },
-      execute({ input }) {
-        blockPositionUpdate(input)
+      execute({ input }, actionContext?: Record<string, unknown>) {
+        blockPositionUpdate(input, actionContext)
       }
     })
   }

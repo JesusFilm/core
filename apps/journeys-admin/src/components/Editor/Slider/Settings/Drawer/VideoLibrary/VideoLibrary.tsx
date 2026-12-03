@@ -51,7 +51,11 @@ interface VideoLibraryProps {
   open: boolean
   onClose?: () => void
   selectedBlock?: TreeBlock<VideoBlock> | null
-  onSelect?: (block: VideoBlockUpdateInput, shouldFocus?: boolean) => void
+  onSelect?: (
+    block: VideoBlockUpdateInput,
+    shouldFocus?: boolean,
+    actionContext?: Record<string, unknown>
+  ) => void
 }
 
 const LIBRARY_TAB = 0
@@ -114,7 +118,8 @@ export function VideoLibrary({
 
   const onSelect = (
     block: VideoBlockUpdateInput,
-    shouldCloseDrawer = true
+    shouldCloseDrawer = true,
+    actionContext?: Record<string, unknown>
   ): void => {
     // Never re-focus the block on a library select: the block whose properties
     // are being edited is already in view, so focusing would slide the canvas
@@ -140,7 +145,8 @@ export function VideoLibrary({
       cancelUploadForBlock(editorSelectedBlock)
     }
 
-    if (handleSelect != null) handleSelect(block, shouldFocus)
+    if (actionContext != null) handleSelect?.(block, shouldFocus, actionContext)
+    else handleSelect?.(block, shouldFocus)
     setOpenVideoDetails(false)
     // close the outer Video Library drawer when the select originated from a
     // user-driven commit (Select / Apply). Background paths such as MUX upload

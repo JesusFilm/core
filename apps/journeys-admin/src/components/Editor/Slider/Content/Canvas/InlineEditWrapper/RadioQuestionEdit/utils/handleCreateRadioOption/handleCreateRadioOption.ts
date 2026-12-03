@@ -64,7 +64,7 @@ export function handleCreateRadioOption({
   }
   addBlock({
     block: radioOptionBlock,
-    execute() {
+    execute(_parameters?: unknown, actionContext?: Record<string, unknown>) {
       dispatch({
         type: 'SetEditorFocusAction',
         selectedBlockId: radioOptionBlock.id
@@ -100,7 +100,8 @@ export function handleCreateRadioOption({
               }
             })
           }
-        }
+        },
+        context: actionContext
       })
     }
   })

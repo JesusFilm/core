@@ -36,7 +36,7 @@ export function Reactions(): ReactElement {
         execute: { input },
         undo: { input: undoInput }
       },
-      execute({ input }) {
+      execute({ input }, actionContext?: Record<string, unknown>) {
         void journeyUpdate({
           variables: {
             id: journey.id,
@@ -50,7 +50,8 @@ export function Reactions(): ReactElement {
               showDislikeButton:
                 input.showDislikeButton ?? journey.showDislikeButton
             }
-          }
+          },
+          context: actionContext
         })
       }
     })

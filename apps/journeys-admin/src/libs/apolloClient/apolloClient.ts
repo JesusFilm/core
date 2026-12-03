@@ -18,6 +18,7 @@ import { isDevHost } from '@core/shared/dev-hosts'
 
 import { getFirebaseAuth, logout } from '../auth/firebase'
 
+import { AdminActionLink } from './AdminActionLink'
 import { cache } from './cache'
 import { DebounceLink } from './DebounceLink'
 import { MutationActivityLink } from './MutationActivityLink/MutationActivityLink'
@@ -166,7 +167,7 @@ export function createApolloClient(token?: string): ApolloClient {
   // Create SSE link for subscriptions using graphql-sse
   const sseLink = new SSELink(gatewayUrl)
 
-  const authLink = new SetContextLink(async ({ headers }) => {
+  const authLink = new SetContextLink(async ({ headers, adminActionId }) => {
     const firebaseToken = ssrMode
       ? token
       : ((await getFirebaseAuth().currentUser?.getIdToken()) ?? token)
@@ -175,6 +176,9 @@ export function createApolloClient(token?: string): ApolloClient {
       headers: {
         ...(!ssrMode ? headers : []),
         'x-graphql-client-name': 'journeys-admin',
+        ...(adminActionId != null
+          ? { 'x-journey-admin-action-id': adminActionId }
+          : {}),
         'x-graphql-client-version':
           process.env.NEXT_PUBLIC_VERCEL_GIT_COMMIT_SHA ?? '',
         Authorization:
@@ -207,6 +211,7 @@ export function createApolloClient(token?: string): ApolloClient {
   const link = ApolloLink.from([
     errorLink,
     mutationActivityLink,
+    new AdminActionLink(),
     debounceLink,
     mutationQueueLink,
     authLink,

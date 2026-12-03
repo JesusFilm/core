@@ -1,5 +1,7 @@
 import type { Prisma } from '@core/prisma/journeys/client'
 
+import { adminActionScope } from './adminActionScope'
+
 type JourneySaveSource = 'admin' | 'mcp'
 
 /**
@@ -14,6 +16,7 @@ export async function countJourneySave(
     journeyId: string
     source: JourneySaveSource
     contentChanged: boolean
+    actionCount?: number
   }
 ): Promise<void> {
   if (!save.contentChanged) return
@@ -31,6 +34,28 @@ export async function countJourneySave(
       "lastTransactionId" = EXCLUDED."lastTransactionId"
     WHERE "JourneySaveCounts"."lastTransactionId" IS DISTINCT FROM EXCLUDED."lastTransactionId"
   `
+  if (save.source === 'admin') {
+    const actionHash = adminActionScope.getStore()
+    if (!actionHash) return
+    const inserted = await tx.journeyAdminAction.createMany({
+      data: { journeyId: save.journeyId, actionHash },
+      skipDuplicates: true
+    })
+    if (inserted.count === 0) return
+    await tx.journeySaveCounts.update({
+      where: { journeyId: save.journeyId },
+      data: { adminActionCount: { increment: 1 } }
+    })
+    return
+  }
+  const actionCount = save.actionCount ?? 0
+  if (!Number.isSafeInteger(actionCount) || actionCount < 0)
+    throw new Error('Invalid editor action count')
+  if (actionCount === 0) return
+  await tx.journeySaveCounts.update({
+    where: { journeyId: save.journeyId },
+    data: { mcpActionCount: { increment: actionCount } }
+  })
 }
 
 export async function readJourneySaveCounts(

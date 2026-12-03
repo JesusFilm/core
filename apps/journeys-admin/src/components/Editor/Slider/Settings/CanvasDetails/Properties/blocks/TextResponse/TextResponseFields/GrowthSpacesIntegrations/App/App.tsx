@@ -98,7 +98,10 @@ export function App(): ReactElement {
           routeId: previousRouteId
         }
       },
-      execute({ integrationId, routeId }) {
+      execute(
+        { integrationId, routeId },
+        actionContext?: Record<string, unknown>
+      ) {
         dispatch({
           type: 'SetEditorFocusAction',
           selectedBlock,
@@ -118,7 +121,8 @@ export function App(): ReactElement {
               integrationId,
               routeId
             }
-          }
+          },
+          context: actionContext
         })
       }
     })

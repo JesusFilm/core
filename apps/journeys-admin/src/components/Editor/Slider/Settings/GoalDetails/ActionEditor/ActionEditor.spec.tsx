@@ -1,3 +1,5 @@
+import { ApolloLink } from '@apollo/client'
+import { MockLink } from '@apollo/client/testing'
 import { MockedProvider } from '@apollo/client/testing/react'
 import { fireEvent, render, waitFor } from '@testing-library/react'
 
@@ -65,8 +67,16 @@ describe('ActionDetails', () => {
   ]
 
   it('should call the mutation for all the affected blocks', async () => {
+    const actionIds: unknown[] = []
+    const link = ApolloLink.from([
+      new ApolloLink((operation, forward) => {
+        actionIds.push(operation.getContext().adminActionId)
+        return forward(operation)
+      }),
+      new MockLink(mocks)
+    ])
     const { getByRole } = render(
-      <MockedProvider mocks={mocks}>
+      <MockedProvider link={link}>
         <JourneyProvider value={{ journey, renderMode: 'admin' }}>
           <ActionEditor url="https://www.google.com/" />
         </JourneyProvider>
@@ -78,6 +88,9 @@ describe('ActionDetails', () => {
     fireEvent.blur(getByRole('textbox'))
     await waitFor(() => expect(result1).toHaveBeenCalled())
     await waitFor(() => expect(result2).toHaveBeenCalled())
+    expect(actionIds).toHaveLength(2)
+    expect(actionIds[0]).toEqual(expect.any(String))
+    expect(actionIds[1]).toBe(actionIds[0])
   })
 
   it('accept links without protocol as a URL', async () => {

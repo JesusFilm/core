@@ -56,7 +56,7 @@ export function NewSpacerButton(): ReactElement {
 
     addBlock({
       block: spacerBlock,
-      execute() {
+      execute(_parameters?: unknown, actionContext?: Record<string, unknown>) {
         void spacerBlockCreate({
           variables: {
             input: {
@@ -71,7 +71,8 @@ export function NewSpacerButton(): ReactElement {
           },
           update(cache, { data }) {
             blockCreateUpdate(cache, journey?.id, data?.spacerBlockCreate)
-          }
+          },
+          context: actionContext
         })
       }
     })

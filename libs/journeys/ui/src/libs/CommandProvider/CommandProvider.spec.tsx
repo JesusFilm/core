@@ -1,5 +1,5 @@
 /* eslint-disable @typescript-eslint/no-empty-function */
-import { renderHook } from '@testing-library/react'
+import { act, renderHook } from '@testing-library/react'
 import { ReactNode } from 'react'
 
 import { Command, reducer, useCommand } from './CommandProvider'
@@ -7,6 +7,50 @@ import { Command, reducer, useCommand } from './CommandProvider'
 import { CommandProvider, CommandState } from '.'
 
 describe('CommandContext', () => {
+  it('keeps an action identity across awaited saves and gives later actions, undo and redo fresh identities', async () => {
+    const saves: Array<string | undefined> = []
+    const pending: Promise<void>[] = []
+    const execute = vi.fn((_parameters, context?: Record<string, unknown>) => {
+      const id = context?.adminActionId as string | undefined
+      saves.push(id)
+      pending.push(
+        Promise.resolve().then(() => {
+          saves.push(id)
+        })
+      )
+    })
+    const command: Command = {
+      id: 'same-block',
+      parameters: { execute: {}, undo: {} },
+      execute
+    }
+    const wrapper = ({ children }: { children: ReactNode }): ReactNode => (
+      <CommandProvider>{children}</CommandProvider>
+    )
+    const { result } = renderHook(() => useCommand(), { wrapper })
+    act(() => {
+      result.current.add(command, {
+        adminActionId: '8d504d34-0d93-408c-b494-ac49f7e42920'
+      })
+    })
+    act(() => {
+      result.current.add(command)
+    })
+    await Promise.all(pending)
+    expect(saves[0]).toBe('8d504d34-0d93-408c-b494-ac49f7e42920')
+    expect(saves[0]).not.toBe(saves[1])
+    expect(saves.slice(2)).toEqual(saves.slice(0, 2))
+    act(() => {
+      result.current.undo()
+    })
+    act(() => {
+      result.current.redo()
+    })
+    const ids = execute.mock.calls.map(([, context]) => context?.adminActionId)
+    expect(new Set(ids).size).toBe(4)
+    await Promise.all(pending)
+  })
+
   describe('reducer', () => {
     describe('AddCommandAction', () => {
       it('should update state when commands are empty', () => {
@@ -483,7 +527,10 @@ describe('CommandContext', () => {
 
         rerender()
 
-        expect(command1.undo).toHaveBeenCalledWith({ arg1: 'undo' })
+        expect(command1.undo).toHaveBeenCalledWith(
+          { arg1: 'undo' },
+          expect.objectContaining({ adminActionId: expect.any(String) })
+        )
 
         expect(result.current.state).toEqual({
           commandIndex: 1,
@@ -521,7 +568,10 @@ describe('CommandContext', () => {
 
         rerender()
 
-        expect(command1.execute).toHaveBeenCalledWith({ arg1: 'undo' })
+        expect(command1.execute).toHaveBeenCalledWith(
+          { arg1: 'undo' },
+          expect.objectContaining({ adminActionId: expect.any(String) })
+        )
 
         expect(result.current.state).toEqual({
           commandIndex: 1,
@@ -591,7 +641,10 @@ describe('CommandContext', () => {
         rerender()
 
         expect(command1.execute).not.toHaveBeenCalled()
-        expect(command1.redo).toHaveBeenCalledWith({ arg1: 'execute' })
+        expect(command1.redo).toHaveBeenCalledWith(
+          { arg1: 'execute' },
+          expect.objectContaining({ adminActionId: expect.any(String) })
+        )
 
         expect(result.current.state).toEqual({
           commandIndex: 2,
@@ -629,7 +682,10 @@ describe('CommandContext', () => {
 
         rerender()
 
-        expect(command1.execute).toHaveBeenCalledWith({ arg1: 'execute' })
+        expect(command1.execute).toHaveBeenCalledWith(
+          { arg1: 'execute' },
+          expect.objectContaining({ adminActionId: expect.any(String) })
+        )
 
         expect(result.current.state).toEqual({
           commandIndex: 2,
@@ -689,7 +745,10 @@ describe('CommandContext', () => {
 
         rerender()
 
-        expect(command.execute).toHaveBeenCalledWith({ arg1: 'execute' })
+        expect(command.execute).toHaveBeenCalledWith(
+          { arg1: 'execute' },
+          expect.objectContaining({ adminActionId: expect.any(String) })
+        )
 
         expect(result.current.state).toEqual({
           commandIndex: 1,

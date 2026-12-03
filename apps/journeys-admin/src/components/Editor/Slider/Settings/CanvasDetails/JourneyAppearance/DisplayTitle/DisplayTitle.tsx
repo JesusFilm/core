@@ -25,7 +25,7 @@ export function DisplayTitle(): ReactElement {
         execute: { displayTitle: newTitle },
         undo: { displayTitle: undoDisplayTitle }
       },
-      execute({ displayTitle }) {
+      execute({ displayTitle }, actionContext?: Record<string, unknown>) {
         void journeyUpdate({
           variables: {
             id: journey.id,
@@ -39,7 +39,8 @@ export function DisplayTitle(): ReactElement {
               tags: [],
               displayTitle
             }
-          }
+          },
+          context: actionContext
         })
       }
     })

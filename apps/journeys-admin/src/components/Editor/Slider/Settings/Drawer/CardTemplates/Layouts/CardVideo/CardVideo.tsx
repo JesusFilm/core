@@ -134,7 +134,7 @@ export function CardVideo(): ReactElement {
 
     add({
       parameters: { execute: {}, undo: {} },
-      execute() {
+      execute(_parameters?: unknown, actionContext?: Record<string, unknown>) {
         void cardVideoCreate({
           variables: {
             videoInput: {
@@ -175,14 +175,15 @@ export function CardVideo(): ReactElement {
                 }
               })
             }
-          }
+          },
+          context: actionContext
         })
         dispatch({
           type: 'SetSelectedBlockByIdAction',
           selectedBlockId: videoBlock.id
         })
       },
-      undo() {
+      undo(_parameters?: unknown, actionContext?: Record<string, unknown>) {
         void cardVideoDelete({
           variables: {
             videoId: videoBlock.id
@@ -209,10 +210,11 @@ export function CardVideo(): ReactElement {
               })
             })
             cache.gc()
-          }
+          },
+          context: actionContext
         })
       },
-      redo() {
+      redo(_parameters?: unknown, actionContext?: Record<string, unknown>) {
         void cardVideoRestore({
           variables: {
             videoId: videoBlock.id
@@ -248,7 +250,8 @@ export function CardVideo(): ReactElement {
                 }
               }
             })
-          }
+          },
+          context: actionContext
         })
       }
     })

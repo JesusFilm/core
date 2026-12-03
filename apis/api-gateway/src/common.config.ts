@@ -25,6 +25,9 @@ export const commonConfig = defineConfig({
           request.headers.get('x-graphql-client-name') ?? '',
         'interop-token': request.headers.get('interop-token') ?? ''
       }
+      if (subgraphName === 'api-journeys-modern')
+        headers['x-journey-admin-action-id'] =
+          request.headers.get('x-journey-admin-action-id') ?? ''
       if (subgraphName === 'api-analytics')
         headers.authorization = request.headers.get('authorization') ?? ''
       // Journeys must reject an external bearer instead of treating it as a

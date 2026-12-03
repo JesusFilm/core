@@ -64,7 +64,10 @@ export function useUpdateEdge(): (
               parentOrder: (step.parentOrder ?? 0) + 1
             }
           },
-          execute({ selectedStepId, parentOrder }) {
+          execute(
+            { selectedStepId, parentOrder },
+            actionContext?: Record<string, unknown>
+          ) {
             dispatch({
               type: 'SetEditorFocusAction',
               selectedStepId,
@@ -81,7 +84,8 @@ export function useUpdateEdge(): (
                   step,
                   parentOrder
                 )
-              }
+              },
+              context: actionContext
             })
           }
         })
@@ -100,7 +104,10 @@ export function useUpdateEdge(): (
               selectedStepId: step.nextBlockId ?? step.id
             }
           },
-          execute({ nextBlockId, selectedStepId }) {
+          execute(
+            { nextBlockId, selectedStepId },
+            actionContext?: Record<string, unknown>
+          ) {
             dispatch({
               type: 'SetEditorFocusAction',
               selectedStepId,
@@ -117,7 +124,8 @@ export function useUpdateEdge(): (
                   __typename: 'StepBlock',
                   nextBlockId
                 }
-              }
+              },
+              context: actionContext
             })
           }
         })

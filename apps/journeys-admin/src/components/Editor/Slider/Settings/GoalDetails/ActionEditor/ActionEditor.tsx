@@ -5,6 +5,7 @@ import Stack from '@mui/material/Stack'
 import Typography from '@mui/material/Typography'
 import { useTranslation } from 'next-i18next/pages'
 import { ReactElement } from 'react'
+import { v4 as uuidv4 } from 'uuid'
 import { object, string } from 'yup'
 
 import { getLinkActionGoal } from '@core/journeys/ui/Button/utils/getLinkActionGoal'
@@ -75,11 +76,13 @@ export function ActionEditor({
 
   async function handleSubmit(src: string): Promise<void> {
     if (journey == null) return
+    const actionContext = { adminActionId: uuidv4() }
     // checks if url has a protocol
     const url = /^\w+:\/\//.test(src) ? src : `https://${src}`
     // eslint-disable-next-line @typescript-eslint/no-floating-promises
     blocks.map(async (block) => {
       await linkActionUpdate({
+        context: actionContext,
         variables: {
           id: block.id,
           journeyId: journey.id,
