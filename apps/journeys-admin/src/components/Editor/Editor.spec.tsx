@@ -1,7 +1,7 @@
 import { type MockLink } from '@apollo/client/testing'
 import { MockedProvider } from '@apollo/client/testing/react'
 import useMediaQuery from '@mui/material/useMediaQuery'
-import { render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { useRouter } from 'next/compat/router'
 import { NextRouter } from 'next/router'
 import { SnackbarProvider } from 'notistack'
@@ -130,6 +130,46 @@ describe('Editor', () => {
       </MockedProvider>
     )
     expect(screen.getByTestId('Toolbar')).toBeInTheDocument()
+  })
+
+  it('protects the open editor and its keyboard shortcuts while refreshing', async () => {
+    let finishRefresh: () => void = () => undefined
+    const onRefresh = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          finishRefresh = resolve
+        })
+    )
+    const { container } = render(
+      <MockedProvider>
+        <SnackbarProvider>
+          <ThemeProvider>
+            <Editor
+              journey={{ ...journey, blocks: [] }}
+              onRefresh={onRefresh}
+            />
+          </ThemeProvider>
+        </SnackbarProvider>
+      </MockedProvider>
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh journey' }))
+    expect(
+      await screen.findAllByRole('progressbar', { name: 'Refreshing journey' })
+    ).not.toHaveLength(0)
+    expect(container.querySelector('[inert]')).toBeInTheDocument()
+    const shortcut = new KeyboardEvent('keydown', {
+      key: 'z',
+      ctrlKey: true,
+      cancelable: true,
+      bubbles: true
+    })
+    document.dispatchEvent(shortcut)
+    expect(shortcut.defaultPrevented).toBe(true)
+    await act(async () => {
+      finishRefresh()
+    })
+    expect(container.querySelector('[inert]')).not.toBeInTheDocument()
+    expect(onRefresh).toHaveBeenCalledOnce()
   })
 
   it('should render the Slider on mobile', async () => {
