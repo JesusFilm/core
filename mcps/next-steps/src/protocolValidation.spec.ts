@@ -170,13 +170,15 @@ describe('media placement guidance in tool discovery', () => {
         return
       }
       for (const guidance of [
-        'Card cover image for atmosphere behind readable copy or buttons',
-        'Expanded uses Card fullscreen: true',
-        'Contained uses fullscreen: false',
+        'Prefer a Contained image cover on a new Card',
+        'fullscreen: false to give the image a smaller area alongside a short heading or call to action',
+        'Use Expanded (fullscreen: true) selectively for more content or when text is the main focus',
+        'text and controls readable at narrow and wide widths',
         'Card layout, not a per-image object-fit switch',
-        'Both layouts can crop the cover',
+        'both can crop the cover',
         'Honor an explicit layout choice',
-        'standalone image when the complete image or its detail matters',
+        'preserve an existing Card’s layout during unrelated edits',
+        'standalone image when viewers need to see the whole image or specific details',
         'useful alt text',
         'social-share image',
         'video poster',
@@ -186,9 +188,10 @@ describe('media placement guidance in tool discovery', () => {
         'without sound or waiting for video completion',
         'standalone video when the viewer is meant to watch the clip',
         'only foreground content block on its own Card',
-        'action_set on the Video',
-        'Do not assume automatic end linking',
-        'Preserve deliberate end destinations'
+        'step_default_set to connect its Step to the intended next Step',
+        'defaults playback-end navigation to that successor when no action is set',
+        'An explicit action_set, including a clear, takes precedence',
+        'Preserve existing explicit end actions'
       ])
         expect(description).toContain(guidance)
 
@@ -203,10 +206,10 @@ describe('media placement guidance in tool discovery', () => {
       )
       expect(examples).toHaveLength(5)
       expect(examples[0]).toEqual([
-        { type: 'card_set', blockId: 'expanded-card-id', fullscreen: true },
+        { type: 'card_set', blockId: 'contained-card-id', fullscreen: false },
         {
           type: 'media_slot_set',
-          target: { slot: 'cover', owner: { id: 'expanded-card-id' } },
+          target: { slot: 'cover', owner: { id: 'contained-card-id' } },
           media: {
             kind: 'image',
             source: { source: 'library', id: 'approved-image-id' }
@@ -214,10 +217,10 @@ describe('media placement guidance in tool discovery', () => {
         }
       ])
       expect(examples[1]).toEqual([
-        { type: 'card_set', blockId: 'contained-card-id', fullscreen: false },
+        { type: 'card_set', blockId: 'expanded-card-id', fullscreen: true },
         {
           ...examples[0][1],
-          target: { slot: 'cover', owner: { id: 'contained-card-id' } }
+          target: { slot: 'cover', owner: { id: 'expanded-card-id' } }
         }
       ])
       expect(examples[2]).toContainEqual({
@@ -240,11 +243,19 @@ describe('media placement guidance in tool discovery', () => {
           }
         }
       })
-      expect(examples[4]).toContainEqual({
-        type: 'action_set',
-        block: { id: 'video-block-id' },
-        action: { kind: 'step', destination: { id: 'next-step-id' } }
-      })
+      expect(examples[4]).toEqual([
+        { type: 'card_set', blockId: 'watch-card-id', fullscreen: true },
+        {
+          type: 'video_source_set',
+          block: { id: 'video-block-id' },
+          source: { source: 'internal', videoId: 'clip-id', languageId: '529' }
+        },
+        {
+          type: 'step_default_set',
+          step: { id: 'watch-step-id' },
+          destination: { id: 'next-step-id' }
+        }
+      ])
     })
   })
 })
