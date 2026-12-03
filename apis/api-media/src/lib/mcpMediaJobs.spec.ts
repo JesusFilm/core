@@ -228,6 +228,9 @@ describe('media job owner with controlled database and authority', () => {
     const id = await f.admit()
     expect(await f.admit()).toBe(id)
     await f.service.resume(context, id)
+    expect(f.provider.allocate).toHaveBeenCalledWith(
+      expect.stringMatching(/^mcp-[0-9a-f-]{36}$/)
+    )
     expect(f.provider.allocate).toHaveBeenCalledTimes(1)
     expect(await f.service.result(context, id)).toMatchObject({
       state: 'provider_allocated',
@@ -325,6 +328,102 @@ describe('media job owner with controlled database and authority', () => {
     expect(f.media.mcpMediaJob.create).toHaveBeenCalledTimes(1)
     expect(f.provider.allocate).not.toHaveBeenCalled()
   })
+
+  it('settles definite image allocation refusals without another send', async () => {
+    const f = fixture()
+    f.provider.allocate.mockResolvedValue('rejected')
+    const id = await f.admit()
+    await f.service.start(context, id)
+    expect(f.jobs.get(id)).toMatchObject({ state: 'failed', active: false })
+    await f.service.resume(context, id)
+    await f.service.reconcileJob(id)
+    expect(await f.admit()).toBe(id)
+    expect(await f.service.result(context, id)).not.toHaveProperty('upload')
+    expect(f.provider.allocate).toHaveBeenCalledTimes(1)
+  })
+
+  it('recovers a waiting Mux capability for the same job without reallocating', async () => {
+    const f = fixture()
+    f.video.allocate.mockRejectedValue(new Error('lost response'))
+    const id = await f.service.admit(context, {
+      kind: 'video_upload',
+      idempotencyKey: 'recover-video',
+      file: { ...file, name: 'one.mp4', mime: 'video/mp4' }
+    })
+    await f.service.start(context, id)
+    expect(await f.service.result(context, id)).toMatchObject({
+      state: 'reconciling'
+    })
+    const recovered = {
+      provider: 'mux',
+      url: 'https://uploads.mux.com/recovered-capability',
+      method: 'PUT',
+      encoding: 'application/octet-stream'
+    } as const
+    f.video.status.mockResolvedValue({ state: 'allocated', upload: recovered })
+    await f.service.reconcileJob(id)
+    expect(await f.service.result(context, id)).toMatchObject({
+      state: 'provider_allocated',
+      upload: recovered
+    })
+    expect(f.video.status).toHaveBeenCalledWith(
+      f.jobs.get(id)?.providerId,
+      false
+    )
+    expect(f.jobs.get(id)?.transferCompletedAt).toBeNull()
+    expect(f.jobs.get(id)?.metadata).toMatchObject({ libraryTeamId: 'team' })
+    await f.service.resume(context, id)
+    expect(
+      await f.service.admit(context, {
+        kind: 'video_upload',
+        idempotencyKey: 'recover-video',
+        file: { ...file, name: 'one.mp4', mime: 'video/mp4' }
+      })
+    ).toBe(id)
+    expect(f.video.allocate).toHaveBeenCalledTimes(1)
+    await expect(
+      f.service.result({ ...context, connectionId: 'other' }, id)
+    ).rejects.toThrow('ACCESS_DENIED')
+    f.deny()
+    await expect(f.service.result(context, id)).rejects.toThrow('ACCESS_DENIED')
+  })
+
+  it.each(['expired', 'cancelled'] as const)(
+    'does not recover an %s Mux capability or repeat allocation',
+    async (condition) => {
+      const f = fixture()
+      f.video.allocate.mockRejectedValue(new Error('lost response'))
+      const id = await f.service.admit(context, {
+        kind: 'video_upload',
+        idempotencyKey: 'unrecoverable-video',
+        file: { ...file, name: 'one.mp4', mime: 'video/mp4' }
+      })
+      await f.service.start(context, id)
+      if (condition === 'expired') f.advance()
+      else await f.service.cancel(context, id, 'cancel-video')
+      f.video.status.mockResolvedValue({
+        state: 'allocated',
+        upload: {
+          provider: 'mux',
+          url: 'https://uploads.mux.com/must-not-recover',
+          method: 'PUT',
+          encoding: 'application/octet-stream'
+        }
+      })
+      await f.service.reconcileJob(id)
+      const result = await f.service.result(context, id)
+      expect(result).not.toHaveProperty('upload')
+      expect(JSON.stringify(f.jobs.get(id)?.metadata)).not.toContain(
+        'must-not-recover'
+      )
+      expect(f.jobs.get(id)).toMatchObject({
+        state: condition === 'expired' ? 'reconciling' : 'cancel_requested',
+        active: true
+      })
+      await f.service.resume(context, id)
+      expect(f.video.allocate).toHaveBeenCalledTimes(1)
+    }
+  )
 
   it('resolves video readiness through its owning provider and retains the library record', async () => {
     const f = fixture()
