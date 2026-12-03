@@ -51,6 +51,26 @@ describe('checkRateLimit', () => {
     expect(checkRateLimit(request('203.0.113.1, 10.0.0.7')).status).toBe(429)
   })
 
+  it('keys on the client Cloudflare saw when the proxy peer is a Cloudflare edge', () => {
+    for (let i = 0; i < 10; i++) {
+      checkRateLimit(request('203.0.113.20, 162.158.1.1'))
+    }
+    expect(checkRateLimit(request('203.0.113.20, 162.158.1.1')).status).toBe(
+      429
+    )
+    expect(checkRateLimit(request('203.0.113.21, 162.158.1.1')).ok).toBe(true)
+    expect(checkRateLimit(request('203.0.113.22, 2606:4700::1')).ok).toBe(true)
+  })
+
+  it('ignores a spoofed client entry when the peer is not a Cloudflare edge', () => {
+    for (let i = 0; i < 10; i++) {
+      checkRateLimit(request(`203.0.113.${100 + i}, 198.51.100.50`))
+    }
+    expect(checkRateLimit(request('203.0.113.200, 198.51.100.50')).status).toBe(
+      429
+    )
+  })
+
   it('resets after the window', () => {
     for (let i = 0; i < 11; i++) checkRateLimit(request('10.0.0.6'))
     vi.advanceTimersByTime(60_000)

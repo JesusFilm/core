@@ -1,3 +1,5 @@
+import { BlockList, isIPv6 } from 'node:net'
+
 export const DEMO_API_KEY = 'demo'
 
 const WINDOW_MS = 60 * 1000
@@ -29,14 +31,62 @@ export interface RateLimitResult {
   body?: { error: string; message: string }
 }
 
+// https://www.cloudflare.com/ips/
+const CLOUDFLARE_RANGES: Array<[string, number, 'ipv4' | 'ipv6']> = [
+  ['173.245.48.0', 20, 'ipv4'],
+  ['103.21.244.0', 22, 'ipv4'],
+  ['103.22.200.0', 22, 'ipv4'],
+  ['103.31.4.0', 22, 'ipv4'],
+  ['141.101.64.0', 18, 'ipv4'],
+  ['108.162.192.0', 18, 'ipv4'],
+  ['190.93.240.0', 20, 'ipv4'],
+  ['188.114.96.0', 20, 'ipv4'],
+  ['197.234.240.0', 22, 'ipv4'],
+  ['198.41.128.0', 17, 'ipv4'],
+  ['162.158.0.0', 15, 'ipv4'],
+  ['104.16.0.0', 13, 'ipv4'],
+  ['104.24.0.0', 14, 'ipv4'],
+  ['172.64.0.0', 13, 'ipv4'],
+  ['131.0.72.0', 22, 'ipv4'],
+  ['2400:cb00::', 32, 'ipv6'],
+  ['2606:4700::', 32, 'ipv6'],
+  ['2803:f800::', 32, 'ipv6'],
+  ['2405:b500::', 32, 'ipv6'],
+  ['2405:8100::', 32, 'ipv6'],
+  ['2a06:98c0::', 29, 'ipv6'],
+  ['2c0f:f248::', 32, 'ipv6']
+]
+
+const cloudflareEdges = new BlockList()
+for (const [network, prefix, type] of CLOUDFLARE_RANGES) {
+  cloudflareEdges.addSubnet(network, prefix, type)
+}
+
+function isCloudflareEdge(ip: string): boolean {
+  try {
+    return cloudflareEdges.check(ip, isIPv6(ip) ? 'ipv6' : 'ipv4')
+  } catch {
+    return false
+  }
+}
+
 function clientIp(request: Request): string {
-  // The ALB appends the real peer address; earlier entries are client-supplied.
-  const forwarded = request.headers.get('x-forwarded-for')?.split(',')
-  return (
-    forwarded?.[forwarded.length - 1]?.trim() ??
-    request.headers.get('x-real-ip') ??
-    'local'
-  )
+  // The ALB appends its peer address; earlier entries are client-supplied.
+  // When that peer is a Cloudflare edge, the entry before it is the client
+  // Cloudflare saw, so key on that instead of sharing one bucket per edge.
+  const forwarded = request.headers
+    .get('x-forwarded-for')
+    ?.split(',')
+    .map((entry) => entry.trim())
+    .filter((entry) => entry !== '')
+  if (forwarded == null || forwarded.length === 0) {
+    return request.headers.get('x-real-ip') ?? 'local'
+  }
+  const peer = forwarded[forwarded.length - 1]
+  if (forwarded.length > 1 && isCloudflareEdge(peer)) {
+    return forwarded[forwarded.length - 2]
+  }
+  return peer
 }
 
 export function checkRateLimit(request: Request): RateLimitResult {
