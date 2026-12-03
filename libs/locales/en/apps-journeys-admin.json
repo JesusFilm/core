@@ -911,7 +911,7 @@
   "DNS Config": "DNS Config",
   "Valid Configuration": "Valid Configuration",
   "Invalid Configuration": "Invalid Configuration",
-  "Pending Verfication": "Pending Verfication",
+  "Pending Verification": "Pending Verification",
   "Domain {{ customDomainName }} was added to a different team. Please complete verification to add it to this team instead.": "Domain {{ customDomainName }} was added to a different team. Please complete verification to add it to this team instead.",
   "Domain name is a required field": "Domain name is a required field",
   "Must be a valid URL": "Must be a valid URL",
@@ -1801,5 +1801,13 @@
   "Leave the editor?": "Leave the editor?",
   "Stay": "Stay",
   "Leave": "Leave",
-  "The translation into {{language}} stops.": "The translation into {{language}} stops."
+  "The translation into {{language}} stops.": "The translation into {{language}} stops.",
+  "Delete content with tracking?": "Delete content with tracking?",
+  "This content has tracking configured. Deleting it will stop those events from being recorded here.": "This content has tracking configured. Deleting it will stop those events from being recorded here.",
+  "Unpublished Video": "Unpublished Video",
+  "Use Anyway": "Use Anyway",
+  "This video has not been published yet. It can still be added to a journey, but visitors will not be able to watch it until it is published.": "This video has not been published yet. It can still be added to a journey, but visitors will not be able to watch it until it is published.",
+  "Unpublished": "Unpublished",
+  "Rotate to portrait": "Rotate to portrait",
+  "Rotate to landscape": "Rotate to landscape"
 }
