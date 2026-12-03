@@ -15,7 +15,7 @@ import {
   enqueueVideoAlgoliaSync,
   videoOnlyScope
 } from '../../workers/videoAlgoliaSync'
-import { builder } from '../builder'
+import { Context, builder } from '../builder'
 import { ImageAspectRatio } from '../cloudflare/image/enums'
 import { deleteR2File } from '../cloudflare/r2/asset'
 import { IdType, IdTypeShape } from '../enums/idType'
@@ -66,6 +66,18 @@ function isValidClientName(clientName?: string): boolean {
     clientName != null &&
     clientName !== '' &&
     Object.values(PrismaPlatform).includes(clientName as PrismaPlatform)
+  )
+}
+
+// `clientName` is read straight off a client-supplied header (see yoga.ts), so it
+// can be spoofed by any caller of the public video/videos query. Require the
+// caller to also be an authenticated publisher before trusting it for the
+// videos-admin unpublished/incomplete override below.
+function isVideosAdminContext(context: Context): boolean {
+  return (
+    context.clientName === 'videos-admin' &&
+    context.type === 'authenticated' &&
+    context.currentRoles.includes('publisher')
   )
 }
 
@@ -417,6 +429,38 @@ export const Video = builder.prismaObject('Video', {
       nullable: false,
       resolve: ({ restrictViewPlatforms }) => restrictViewPlatforms
     }),
+    gospelPresentation: t.withAuth({ isPublisher: true }).boolean({
+      nullable: true,
+      resolve: (video) => video.gospelPresentation
+    }),
+    gospelStartSeconds: t.withAuth({ isPublisher: true }).int({
+      nullable: true,
+      resolve: (video) => video.gospelStartSeconds
+    }),
+    gospelEndSeconds: t.withAuth({ isPublisher: true }).int({
+      nullable: true,
+      resolve: (video) => video.gospelEndSeconds
+    }),
+    opportunityToRespond: t.withAuth({ isPublisher: true }).boolean({
+      nullable: true,
+      resolve: (video) => video.opportunityToRespond
+    }),
+    opportunityToRespondEndSeconds: t.withAuth({ isPublisher: true }).int({
+      nullable: true,
+      resolve: (video) => video.opportunityToRespondEndSeconds
+    }),
+    biblicallyAccuratePortrayal: t.withAuth({ isPublisher: true }).boolean({
+      nullable: true,
+      resolve: (video) => video.biblicallyAccuratePortrayal
+    }),
+    personOfJesusDisplayed: t.withAuth({ isPublisher: true }).boolean({
+      nullable: true,
+      resolve: (video) => video.personOfJesusDisplayed
+    }),
+    validationComments: t.withAuth({ isPublisher: true }).string({
+      nullable: true,
+      resolve: (video) => video.validationComments
+    }),
     publishedAt: t.expose('publishedAt', { type: 'Date', nullable: true }),
     updatedAt: t.expose('updatedAt', { type: 'DateTime', nullable: false })
   })
@@ -433,7 +477,7 @@ builder.prismaObjectField(Video, 'children', (t) =>
         availableLanguages: { isEmpty: false }
       }
       // Display unpublished and incomplete children in videos-admin
-      if (context.clientName != null && context.clientName === 'videos-admin') {
+      if (isVideosAdminContext(context)) {
         whereCondition.published = undefined
         whereCondition.availableLanguages = undefined
       }
@@ -469,6 +513,11 @@ builder.prismaObjectField(Video, 'parents', (t) =>
         // Only show published parents with available languages
         published: true,
         availableLanguages: { isEmpty: false }
+      }
+      // Display unpublished and incomplete parents in videos-admin
+      if (isVideosAdminContext(context)) {
+        whereCondition.published = undefined
+        whereCondition.availableLanguages = undefined
       }
       if (isValidClientName(context.clientName)) {
         whereCondition.NOT = {
@@ -759,7 +808,9 @@ builder.mutationFields((t) => ({
       const currentVideo =
         input.published !== undefined ||
         input.slug !== undefined ||
-        input.restrictTranslations === false
+        input.restrictTranslations === false ||
+        input.gospelStartSeconds !== undefined ||
+        input.gospelEndSeconds !== undefined
           ? await prisma.video.findUnique({
               where: { id: input.id },
               select: {
@@ -767,6 +818,8 @@ builder.mutationFields((t) => ({
                 publishedAt: true,
                 slug: true,
                 restrictTranslations: true,
+                gospelStartSeconds: true,
+                gospelEndSeconds: true,
                 variants: {
                   where: { published: true },
                   select: { languageId: true }
@@ -774,6 +827,41 @@ builder.mutationFields((t) => ({
               }
             })
           : null
+
+      const mediaValidationSeconds = [
+        input.gospelStartSeconds,
+        input.gospelEndSeconds,
+        input.opportunityToRespondEndSeconds
+      ]
+      if (
+        mediaValidationSeconds.some(
+          (seconds) => typeof seconds === 'number' && seconds < 0
+        )
+      ) {
+        throw new GraphQLError(
+          'Media Validation timestamps must be zero or greater',
+          { extensions: { code: 'BAD_USER_INPUT' } }
+        )
+      }
+
+      const effectiveGospelStart =
+        input.gospelStartSeconds !== undefined
+          ? input.gospelStartSeconds
+          : currentVideo?.gospelStartSeconds
+      const effectiveGospelEnd =
+        input.gospelEndSeconds !== undefined
+          ? input.gospelEndSeconds
+          : currentVideo?.gospelEndSeconds
+      if (
+        effectiveGospelStart != null &&
+        effectiveGospelEnd != null &&
+        effectiveGospelStart > effectiveGospelEnd
+      ) {
+        throw new GraphQLError(
+          'Gospel end time must not be before gospel start time',
+          { extensions: { code: 'BAD_USER_INPUT' } }
+        )
+      }
 
       // Prevent changing slug after video has been published
       if (
@@ -894,6 +982,15 @@ builder.mutationFields((t) => ({
             restrictDownloadPlatforms:
               input.restrictDownloadPlatforms ?? undefined,
             restrictViewPlatforms: input.restrictViewPlatforms ?? undefined,
+            gospelPresentation: input.gospelPresentation,
+            gospelStartSeconds: input.gospelStartSeconds,
+            gospelEndSeconds: input.gospelEndSeconds,
+            opportunityToRespond: input.opportunityToRespond,
+            opportunityToRespondEndSeconds:
+              input.opportunityToRespondEndSeconds,
+            biblicallyAccuratePortrayal: input.biblicallyAccuratePortrayal,
+            personOfJesusDisplayed: input.personOfJesusDisplayed,
+            validationComments: input.validationComments,
             ...childRelationUpdate,
             ...(input.keywordIds
               ? { keywords: { set: input.keywordIds.map((id) => ({ id })) } }

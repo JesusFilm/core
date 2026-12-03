@@ -275,6 +275,14 @@ describe('videoVariant', () => {
             originId: null,
             restrictDownloadPlatforms: [],
             restrictViewPlatforms: [],
+            biblicallyAccuratePortrayal: null,
+            gospelEndSeconds: null,
+            gospelPresentation: null,
+            gospelStartSeconds: null,
+            opportunityToRespond: null,
+            opportunityToRespondEndSeconds: null,
+            personOfJesusDisplayed: null,
+            validationComments: null,
             restrictTranslations: false,
             publishedAt: null
           },
@@ -416,6 +424,14 @@ describe('videoVariant', () => {
             originId: null,
             restrictDownloadPlatforms: [],
             restrictViewPlatforms: [],
+            biblicallyAccuratePortrayal: null,
+            gospelEndSeconds: null,
+            gospelPresentation: null,
+            gospelStartSeconds: null,
+            opportunityToRespond: null,
+            opportunityToRespondEndSeconds: null,
+            personOfJesusDisplayed: null,
+            validationComments: null,
             restrictTranslations: false,
             publishedAt: null
           },
@@ -549,6 +565,14 @@ describe('videoVariant', () => {
             originId: null,
             restrictDownloadPlatforms: [],
             restrictViewPlatforms: [],
+            biblicallyAccuratePortrayal: null,
+            gospelEndSeconds: null,
+            gospelPresentation: null,
+            gospelStartSeconds: null,
+            opportunityToRespond: null,
+            opportunityToRespondEndSeconds: null,
+            personOfJesusDisplayed: null,
+            validationComments: null,
             restrictTranslations: false,
             publishedAt: null
           },
@@ -693,6 +717,14 @@ describe('videoVariant', () => {
             originId: null,
             restrictDownloadPlatforms: [],
             restrictViewPlatforms: [],
+            biblicallyAccuratePortrayal: null,
+            gospelEndSeconds: null,
+            gospelPresentation: null,
+            gospelStartSeconds: null,
+            opportunityToRespond: null,
+            opportunityToRespondEndSeconds: null,
+            personOfJesusDisplayed: null,
+            validationComments: null,
             restrictTranslations: false,
             publishedAt: null
           },
@@ -805,6 +837,14 @@ describe('videoVariant', () => {
             originId: null,
             restrictDownloadPlatforms: [],
             restrictViewPlatforms: [],
+            biblicallyAccuratePortrayal: null,
+            gospelEndSeconds: null,
+            gospelPresentation: null,
+            gospelStartSeconds: null,
+            opportunityToRespond: null,
+            opportunityToRespondEndSeconds: null,
+            personOfJesusDisplayed: null,
+            validationComments: null,
             restrictTranslations: false,
             publishedAt: null
           },
@@ -918,6 +958,14 @@ describe('videoVariant', () => {
             originId: null,
             restrictDownloadPlatforms: [],
             restrictViewPlatforms: [],
+            biblicallyAccuratePortrayal: null,
+            gospelEndSeconds: null,
+            gospelPresentation: null,
+            gospelStartSeconds: null,
+            opportunityToRespond: null,
+            opportunityToRespondEndSeconds: null,
+            personOfJesusDisplayed: null,
+            validationComments: null,
             restrictTranslations: false,
             publishedAt: null
           },
@@ -1258,6 +1306,14 @@ describe('videoVariant', () => {
           originId: null,
           restrictDownloadPlatforms: [],
           restrictViewPlatforms: [],
+          biblicallyAccuratePortrayal: null,
+          gospelEndSeconds: null,
+          gospelPresentation: null,
+          gospelStartSeconds: null,
+          opportunityToRespond: null,
+          opportunityToRespondEndSeconds: null,
+          personOfJesusDisplayed: null,
+          validationComments: null,
           restrictTranslations: false,
           publishedAt: null
         })
@@ -1276,6 +1332,14 @@ describe('videoVariant', () => {
           originId: null,
           restrictDownloadPlatforms: [],
           restrictViewPlatforms: [],
+          biblicallyAccuratePortrayal: null,
+          gospelEndSeconds: null,
+          gospelPresentation: null,
+          gospelStartSeconds: null,
+          opportunityToRespond: null,
+          opportunityToRespondEndSeconds: null,
+          personOfJesusDisplayed: null,
+          validationComments: null,
           restrictTranslations: false,
           publishedAt: null
         })
@@ -1438,6 +1502,14 @@ describe('videoVariant', () => {
           originId: null,
           restrictDownloadPlatforms: [],
           restrictViewPlatforms: [],
+          biblicallyAccuratePortrayal: null,
+          gospelEndSeconds: null,
+          gospelPresentation: null,
+          gospelStartSeconds: null,
+          opportunityToRespond: null,
+          opportunityToRespondEndSeconds: null,
+          personOfJesusDisplayed: null,
+          validationComments: null,
           restrictTranslations: false,
           publishedAt: null
         })
@@ -1456,6 +1528,14 @@ describe('videoVariant', () => {
           originId: null,
           restrictDownloadPlatforms: [],
           restrictViewPlatforms: [],
+          biblicallyAccuratePortrayal: null,
+          gospelEndSeconds: null,
+          gospelPresentation: null,
+          gospelStartSeconds: null,
+          opportunityToRespond: null,
+          opportunityToRespondEndSeconds: null,
+          personOfJesusDisplayed: null,
+          validationComments: null,
           restrictTranslations: false,
           publishedAt: null
         })
@@ -3641,6 +3721,193 @@ describe('videoVariant', () => {
         // unchanged, so a failed earlier cascade is always repaired here.
         expect(mockedUpdateParentCollectionLanguages).toHaveBeenCalledTimes(3)
         expect(prismaMock.videoVariant.create).toHaveBeenCalledTimes(2)
+      })
+
+      describe('handleParentVariantCreationForChildren', () => {
+        // Children ep1/ep2/ep3 of series `shared`; ep2 is also a child of
+        // collection `other`; ep3 is a featureFilm (never cascades).
+        function arrangeChildren(
+          variants: Array<{ videoId: string; languageId: string }>
+        ) {
+          prismaMock.video.findMany.mockImplementation((async (args: any) => {
+            if (args.where.children != null) {
+              return [
+                {
+                  id: 'shared',
+                  label: 'series',
+                  availableLanguages: [],
+                  children: [
+                    { id: 'ep1' },
+                    { id: 'ep2' },
+                    { id: 'ep3' },
+                    { id: 'not-requested' }
+                  ]
+                },
+                {
+                  id: 'other',
+                  label: 'collection',
+                  availableLanguages: ['529'],
+                  children: [{ id: 'ep2' }]
+                }
+              ]
+            }
+            return [
+              { id: 'ep1', label: 'episode', published: true },
+              { id: 'ep2', label: 'episode', published: true },
+              { id: 'ep3', label: 'featureFilm', published: true }
+            ]
+          }) as any)
+          prismaMock.videoVariant.findMany.mockResolvedValue(variants as any)
+          const parentLabelById: Record<string, string> = {
+            shared: 'series',
+            other: 'collection'
+          }
+          prismaMock.video.findUnique.mockImplementation((async (
+            args: any
+          ) => ({
+            slug: args.where.id,
+            label: parentLabelById[args.where.id],
+            availableLanguages: [],
+            variants: [],
+            children: []
+          })) as any)
+          prismaMock.videoVariant.findFirst.mockImplementation((async (
+            args: any
+          ) => {
+            if (args.where.videoId != null) return null
+            if (args.where.languageId === 'no-slug') return null
+            return { slug: `ep1/${args.where.languageId}-slug` }
+          }) as any)
+          prismaMock.$transaction.mockImplementation(
+            (async (callback: any) => await callback(prismaMock)) as any
+          )
+          prismaMock.videoVariant.create.mockResolvedValue({ id: 'x' } as any)
+        }
+
+        it('looks up parents via the children relation, not the hand-maintained childIds array', async () => {
+          const { handleParentVariantCreationForChildren } = await import(
+            /* webpackChunkName: "videoVariant" */ './videoVariant'
+          )
+          arrangeChildren([{ videoId: 'ep1', languageId: '529' }])
+
+          await handleParentVariantCreationForChildren(['ep1', 'ep2', 'ep3'])
+
+          const parentLookupArgs = prismaMock.video.findMany.mock.calls
+            .map(([args]: any) => args)
+            .find((args: any) => args.where.children != null)
+          expect(parentLookupArgs.where).toEqual({
+            children: { some: { id: { in: ['ep1', 'ep2', 'ep3'] } } },
+            label: { in: ['collection', 'series', 'featureFilm'] }
+          })
+        })
+
+        it('cascades each (parent, language) pair once across children', async () => {
+          const { handleParentVariantCreationForChildren } = await import(
+            /* webpackChunkName: "videoVariant" */ './videoVariant'
+          )
+          arrangeChildren([
+            { videoId: 'ep1', languageId: '529' },
+            { videoId: 'ep2', languageId: '529' },
+            { videoId: 'ep3', languageId: '529' },
+            { videoId: 'ep1', languageId: '496' },
+            { videoId: 'ep3', languageId: '22658' }
+          ])
+
+          const failures = await handleParentVariantCreationForChildren([
+            'ep1',
+            'ep2',
+            'ep3'
+          ])
+
+          expect(failures).toEqual([])
+          // `other` already lists 529, so only `shared` is synced for it.
+          expect(mockedAddLanguageToVideo.mock.calls).toEqual(
+            expect.arrayContaining([
+              ['shared', '529'],
+              ['shared', '496']
+            ])
+          )
+          expect(mockedAddLanguageToVideo).toHaveBeenCalledTimes(2)
+          // 2 from syncParentLanguage's own reset (shared/529, shared/496)
+          // plus one per placeholder create, since createEmptyParentVariant's
+          // withAvailableLanguagesRecompute resets the parent it just wrote
+          // to (shared/529, other/529, shared/496) -- 2 + 3.
+          expect(mockedVideoCacheReset).toHaveBeenCalledTimes(5)
+          // Placeholders: shared/529, other/529 (lists it, no Variant yet),
+          // shared/496. Nothing for 22658: only the featureFilm child has it.
+          expect(
+            prismaMock.videoVariant.create.mock.calls.map(
+              ([args]: any) => args.data.id
+            )
+          ).toEqual(
+            expect.arrayContaining(['529_shared', '529_other', '496_shared'])
+          )
+          expect(prismaMock.videoVariant.create).toHaveBeenCalledTimes(3)
+        })
+
+        it('returns a failing language without stopping the others', async () => {
+          const { handleParentVariantCreationForChildren } = await import(
+            /* webpackChunkName: "videoVariant" */ './videoVariant'
+          )
+          arrangeChildren([
+            { videoId: 'ep1', languageId: 'no-slug' },
+            { videoId: 'ep2', languageId: 'no-slug' },
+            { videoId: 'ep1', languageId: '529' }
+          ])
+
+          const failures = await handleParentVariantCreationForChildren([
+            'ep1',
+            'ep2'
+          ])
+
+          expect(failures).toEqual([
+            {
+              childVideoId: 'ep1',
+              languageId: 'no-slug',
+              error: expect.objectContaining({
+                message: expect.stringContaining(
+                  'Cannot determine language slug for languageId: no-slug'
+                )
+              })
+            }
+          ])
+          expect(prismaMock.videoVariant.create).toHaveBeenCalledWith({
+            data: expect.objectContaining({ id: '529_shared' })
+          })
+        })
+
+        it('runs at most 5 parent steps at once across languages', async () => {
+          const { handleParentVariantCreationForChildren } = await import(
+            /* webpackChunkName: "videoVariant" */ './videoVariant'
+          )
+          const languageIds = Array.from({ length: 12 }, (_, i) => `lang-${i}`)
+          arrangeChildren(
+            languageIds.map((languageId) => ({ videoId: 'ep1', languageId }))
+          )
+          let active = 0
+          let maxActive = 0
+          mockedAddLanguageToVideo.mockImplementation(async () => {
+            active++
+            maxActive = Math.max(maxActive, active)
+            await new Promise((resolve) => setTimeout(resolve, 2))
+            active--
+          })
+
+          const failures = await handleParentVariantCreationForChildren(['ep1'])
+
+          expect(failures).toEqual([])
+          expect(mockedAddLanguageToVideo).toHaveBeenCalledTimes(12)
+          expect(maxActive).toBe(5)
+        })
+
+        it('skips the reads entirely for no children', async () => {
+          const { handleParentVariantCreationForChildren } = await import(
+            /* webpackChunkName: "videoVariant" */ './videoVariant'
+          )
+
+          expect(await handleParentVariantCreationForChildren([])).toEqual([])
+          expect(prismaMock.video.findMany).not.toHaveBeenCalled()
+        })
       })
 
       describe('handleParentVariantCleanup', () => {
