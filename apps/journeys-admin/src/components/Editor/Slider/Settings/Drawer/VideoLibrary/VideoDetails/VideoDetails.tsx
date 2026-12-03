@@ -7,6 +7,8 @@ import Stack from '@mui/material/Stack'
 import { useTranslation } from 'next-i18next/pages'
 import { ReactElement } from 'react'
 
+import { v4 as uuidv4 } from 'uuid'
+
 import { TreeBlock } from '@core/journeys/ui/block'
 import { useJourney } from '@core/journeys/ui/JourneyProvider'
 import Grid1Icon from '@core/shared/ui/icons/Grid1'
@@ -27,7 +29,11 @@ export interface VideoDetailsProps {
   open: boolean
   id: string
   onClose: (closeParent?: boolean) => void
-  onSelect: (block: VideoBlockUpdateInput, shouldCloseDrawer?: boolean) => void
+  onSelect: (
+    block: VideoBlockUpdateInput,
+    shouldCloseDrawer?: boolean,
+    actionContext?: Record<string, unknown>
+  ) => void
   source: VideoBlockSource
   activeVideoBlock?: TreeBlock<VideoBlock>
   /** Mux playbackId for the previewed video. Avoids a redundant fetch when the caller already has it. */
@@ -74,11 +80,13 @@ export function VideoDetails({
   }
 
   const handleClearVideo = async (): Promise<void> => {
+    const actionContext = { adminActionId: uuidv4() }
     if (
       activeVideoBlock?.id != null &&
       activeVideoBlock?.posterBlockId != null
     ) {
       await blockDeleteForCoverImage({
+        context: actionContext,
         variables: {
           blockDeleteId: activeVideoBlock.posterBlockId,
           journeyId: journey?.id,
@@ -95,7 +103,8 @@ export function VideoDetails({
         startAt: null,
         endAt: null
       },
-      false
+      false,
+      actionContext
     )
   }
 

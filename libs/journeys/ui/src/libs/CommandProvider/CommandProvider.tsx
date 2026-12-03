@@ -175,7 +175,10 @@ interface CommandContextType {
    * Execute a command and add it to the command stack.
    * @param command Command to add
    */
-  add: <E = unknown, R = E, U = E>(command: Command<E, R, U>) => void
+  add: <E = unknown, R = E, U = E>(
+    command: Command<E, R, U>,
+    actionContext?: Record<string, unknown>
+  ) => void
   /**
    * Undo the last command.
    */
@@ -240,8 +243,14 @@ export function CommandProvider({
     }
   }
 
-  function add<E = unknown, R = E, U = E>(command: Command<E, R, U>): void {
-    command.execute(command.parameters.execute, { adminActionId: uuidv4() })
+  function add<E = unknown, R = E, U = E>(
+    command: Command<E, R, U>,
+    actionContext?: Record<string, unknown>
+  ): void {
+    command.execute(command.parameters.execute, {
+      ...actionContext,
+      adminActionId: actionContext?.adminActionId ?? uuidv4()
+    })
     dispatch({ type: 'AddCommandAction', command: command as Command })
   }
 

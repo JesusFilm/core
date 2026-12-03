@@ -35,6 +35,16 @@ export interface ContentPlan {
   actionCount?: number
 }
 
+/** Explicit blank icons have the same state as the generated defaults. */
+export function authoredButtonIconCount(block: {
+  startIcon?: { name: string | null; color?: string }
+  endIcon?: { name: string | null; color?: string }
+}): number {
+  return [block.startIcon, block.endIcon].filter(
+    (icon) => icon != null && (icon.name !== null || icon.color !== undefined)
+  ).length
+}
+
 /** Forward edits and history must reject aliases introduced by later work. */
 export async function assertOwnedButtonIcon(
   tx: Prisma.TransactionClient,
@@ -492,8 +502,7 @@ export async function planContent(
     if (!authoredPlans.some((plan) => plan.create || plan.patch)) continue
     const nestedIcons =
       command.type === 'block_add' && command.block.kind === 'button'
-        ? Number(command.block.startIcon !== undefined) +
-          Number(command.block.endIcon !== undefined)
+        ? authoredButtonIconCount(command.block)
         : 0
     authoredPlans[0].actionCount = 1 + nestedIcons
   }

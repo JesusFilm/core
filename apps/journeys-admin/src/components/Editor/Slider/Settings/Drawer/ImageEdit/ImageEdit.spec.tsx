@@ -1,7 +1,8 @@
-import { InMemoryCache } from '@apollo/client'
+import { ApolloLink, InMemoryCache } from '@apollo/client'
 import { MockLink } from '@apollo/client/testing'
 import { MockedProvider } from '@apollo/client/testing/react'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { getOperationAST } from 'graphql'
 import { SnackbarProvider } from 'notistack'
 
 import { JourneyProvider } from '@core/journeys/ui/JourneyProvider'
@@ -34,6 +35,36 @@ vi.mock('@mui/material/useMediaQuery', () => ({
 }))
 
 describe('ImageEdit', () => {
+  let actionIds: unknown[]
+  beforeEach(() => {
+    actionIds = []
+  })
+  function observeActions(mocks: MockLink.MockedResponse[]): ApolloLink {
+    return ApolloLink.from([
+      new ApolloLink((operation, forward) => {
+        if (
+          [
+            JOURNEY_IMAGE_BLOCK_CREATE,
+            JOURNEY_IMAGE_BLOCK_ASSOCIATION_UPDATE,
+            JOURNEY_IMAGE_BLOCK_DELETE,
+            JOURNEY_IMAGE_BLOCK_UPDATE
+          ].some(
+            (query) =>
+              getOperationAST(query)?.name?.value === operation.operationName
+          )
+        )
+          actionIds.push(operation.getContext().adminActionId)
+        return forward(operation)
+      }),
+      new MockLink(mocks)
+    ])
+  }
+  function expectOneAction(): void {
+    expect(actionIds).toHaveLength(2)
+    expect(actionIds[0]).toEqual(expect.any(String))
+    expect(actionIds[1]).toBe(actionIds[0])
+  }
+
   const image: ImageBlock = {
     id: 'image1.id',
     __typename: 'ImageBlock',
@@ -137,7 +168,7 @@ describe('ImageEdit', () => {
 
       render(
         <MockedProvider
-          mocks={[
+          link={observeActions([
             listUnsplashCollectionPhotosMock,
             triggerUnsplashDownloadMock,
             imageBlockCreateMock,
@@ -153,7 +184,7 @@ describe('ImageEdit', () => {
               },
               result: journeyUpdateResult
             }
-          ]}
+          ])}
         >
           <SnackbarProvider>
             <JourneyProvider
@@ -186,6 +217,7 @@ describe('ImageEdit', () => {
         expect(imageBlockCreateMock.result).toHaveBeenCalled()
       )
       await waitFor(() => expect(journeyUpdateResult).toHaveBeenCalled())
+      expectOneAction()
     }
   )
 
@@ -220,11 +252,11 @@ describe('ImageEdit', () => {
 
       render(
         <MockedProvider
-          mocks={[
+          link={observeActions([
             listUnsplashCollectionPhotosMock,
             triggerUnsplashDownloadMock,
             imageBlockUpdateMock
-          ]}
+          ])}
         >
           <SnackbarProvider>
             <JourneyProvider
@@ -295,7 +327,7 @@ describe('ImageEdit', () => {
     render(
       <MockedProvider
         cache={cache}
-        mocks={[
+        link={observeActions([
           listUnsplashCollectionPhotosMock,
           {
             request: {
@@ -319,7 +351,7 @@ describe('ImageEdit', () => {
             },
             result: journeyUpdateResult
           }
-        ]}
+        ])}
       >
         <SnackbarProvider>
           <JourneyProvider
@@ -344,6 +376,7 @@ describe('ImageEdit', () => {
     )
     await waitFor(() => expect(imageDeleteResult).toHaveBeenCalled())
     await waitFor(() => expect(journeyUpdateResult).toHaveBeenCalled())
+    expectOneAction()
     expect(cache.extract()['Journey:journey.id']?.blocks).toEqual([])
   })
 
@@ -386,7 +419,7 @@ describe('ImageEdit', () => {
     render(
       <MockedProvider
         cache={cache}
-        mocks={[
+        link={observeActions([
           listUnsplashCollectionPhotosMock,
           {
             request: {
@@ -410,7 +443,7 @@ describe('ImageEdit', () => {
             },
             result: journeyUpdateResult
           }
-        ]}
+        ])}
       >
         <SnackbarProvider>
           <JourneyProvider
@@ -435,6 +468,7 @@ describe('ImageEdit', () => {
     )
     await waitFor(() => expect(imageDeleteResult).toHaveBeenCalled())
     await waitFor(() => expect(journeyUpdateResult).toHaveBeenCalled())
+    expectOneAction()
     expect(cache.extract()['Journey:journey.id']?.blocks).toEqual([])
   })
 })

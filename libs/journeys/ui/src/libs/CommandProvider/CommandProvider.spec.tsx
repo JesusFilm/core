@@ -29,13 +29,15 @@ describe('CommandContext', () => {
     )
     const { result } = renderHook(() => useCommand(), { wrapper })
     act(() => {
-      result.current.add(command)
+      result.current.add(command, {
+        adminActionId: '8d504d34-0d93-408c-b494-ac49f7e42920'
+      })
     })
     act(() => {
       result.current.add(command)
     })
     await Promise.all(pending)
-    expect(saves[0]).toEqual(expect.any(String))
+    expect(saves[0]).toBe('8d504d34-0d93-408c-b494-ac49f7e42920')
     expect(saves[0]).not.toBe(saves[1])
     expect(saves.slice(2)).toEqual(saves.slice(0, 2))
     act(() => {

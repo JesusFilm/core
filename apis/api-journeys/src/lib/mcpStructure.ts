@@ -43,7 +43,11 @@ import {
   requireEditorFeature
 } from './mcpAppearance'
 import { appearanceEntities } from './mcpAppearanceEntities'
-import { type ContentBlock, assertOwnedButtonIcon } from './mcpContent'
+import {
+  type ContentBlock,
+  assertOwnedButtonIcon,
+  authoredButtonIconCount
+} from './mcpContent'
 import { validateFormDestinations } from './mcpFormDestinations'
 import { formLabel } from './mcpFormLabels'
 import {
@@ -1374,8 +1378,9 @@ export async function planStructure(
           total +
           1 +
           ('options' in content ? content.options.length : 0) +
-          ('startIcon' in content && content.startIcon !== undefined ? 1 : 0) +
-          ('endIcon' in content && content.endIcon !== undefined ? 1 : 0)
+          ('block' in command && command.block.kind === 'button'
+            ? authoredButtonIconCount(command.block)
+            : 0)
         )
       }
       return total + 1

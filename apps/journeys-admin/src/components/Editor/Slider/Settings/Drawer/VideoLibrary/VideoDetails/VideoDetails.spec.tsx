@@ -1,3 +1,5 @@
+import { ApolloLink } from '@apollo/client'
+import { MockLink } from '@apollo/client/testing'
 import { MockedProvider } from '@apollo/client/testing/react'
 import useMediaQuery from '@mui/material/useMediaQuery'
 import { fireEvent, render, waitFor } from '@testing-library/react'
@@ -243,6 +245,7 @@ describe('VideoDetails', () => {
   it('should clear the video on delete icon click', async () => {
     const onSelect = vi.fn()
     const onClose = vi.fn()
+    let deleteActionContext: Record<string, unknown> | undefined
     const result = vi.fn(() => ({
       data: {
         coverBlockImageDelete: {
@@ -252,19 +255,25 @@ describe('VideoDetails', () => {
     }))
     const { getByRole } = render(
       <MockedProvider
-        mocks={[
-          {
-            request: {
-              query: BLOCK_DELETE_FOR_COVER_IMAGE,
-              variables: {
-                blockDeleteId: imageBlock.id,
-                journeyId: 'journeyId',
-                parentBlockId: imageBlock.parentBlockId
-              }
-            },
-            result
-          }
-        ]}
+        link={ApolloLink.from([
+          new ApolloLink((operation, forward) => {
+            deleteActionContext = operation.getContext()
+            return forward(operation)
+          }),
+          new MockLink([
+            {
+              request: {
+                query: BLOCK_DELETE_FOR_COVER_IMAGE,
+                variables: {
+                  blockDeleteId: imageBlock.id,
+                  journeyId: 'journeyId',
+                  parentBlockId: imageBlock.parentBlockId
+                }
+              },
+              result
+            }
+          ])
+        ])}
       >
         <JourneyProvider
           value={{
@@ -326,7 +335,11 @@ describe('VideoDetails', () => {
         startAt: null,
         endAt: null
       },
-      false
+      false,
+      expect.objectContaining({ adminActionId: expect.any(String) })
+    )
+    expect(onSelect.mock.calls[0][2].adminActionId).toBe(
+      deleteActionContext?.adminActionId
     )
   })
 })

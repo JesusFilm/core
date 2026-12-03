@@ -174,7 +174,9 @@ export function createApolloClient(token?: string): ApolloClient {
       headers: {
         ...(!ssrMode ? headers : []),
         'x-graphql-client-name': 'journeys-admin',
-        'x-journey-admin-action-id': adminActionId,
+        ...(adminActionId != null
+          ? { 'x-journey-admin-action-id': adminActionId }
+          : {}),
         'x-graphql-client-version':
           process.env.NEXT_PUBLIC_VERCEL_GIT_COMMIT_SHA ?? '',
         Authorization:

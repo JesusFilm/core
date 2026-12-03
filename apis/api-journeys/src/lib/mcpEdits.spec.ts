@@ -194,6 +194,9 @@ function fixture(hooks: JourneyEditHooks = {}, media = false) {
   db.block.findUnique.mockImplementation((args) =>
     resolved(blocks.find((row) => row.id === args.where.id))
   )
+  db.block.findUniqueOrThrow.mockImplementation((args) =>
+    resolved(blocks.find((row) => row.id === args.where.id)!)
+  )
   db.block.findMany.mockImplementation((args) =>
     resolved(
       blocks.filter(
@@ -557,6 +560,36 @@ describe('dynamic draft and published edit owner', () => {
     expect(state().mcpSaveCount).toBe(1n)
     expect(state().mcpActionCount).toBe(1n)
   })
+
+  it.each([false, true])(
+    'ignores an explicitly blank default icon on the legacy button path, mixed structural batch: %s',
+    async (mixed) => {
+      const { invoke, edit, state } = fixture()
+      const commands: EditInput['commands'] = [
+        {
+          type: 'block_add',
+          key: 'button',
+          cardId: 'card',
+          placement: { position: 'end' },
+          block: {
+            kind: 'button',
+            label: 'Continue',
+            startIcon: { name: null }
+          }
+        }
+      ]
+      if (mixed)
+        commands.push({
+          type: 'step_position_set',
+          step: { id: 'step' },
+          x: 10,
+          y: 20
+        })
+      const response = await invoke(edit(commands))
+      expect(response.status).toBe(200)
+      expect(state().mcpActionCount).toBe(mixed ? 2n : 1n)
+    }
+  )
 
   it('does not count denied work as actions', async () => {
     const { invoke, edit, state } = fixture()

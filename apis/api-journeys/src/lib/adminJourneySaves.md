@@ -21,6 +21,9 @@ which cannot choose the source or authorize a write.
 including successive commands with the same undo-stack ID. Callbacks pass their
 second argument, `actionContext`, to every mutation's Apollo `context`, including
 calls after an await. The creation and duplication adapters forward that argument.
+Standalone image selection/deletion and bulk goal URL updates explicitly share
+one context across their saves. Clearing a video forwards its initiating context
+from poster deletion into the video command; undo and redo still use fresh IDs.
 A standalone mutation gets a fresh UUID in `AdminActionLink` before debouncing,
 queuing or authentication. A GraphQL operation with several mutation fields shares
 that identity. The gateway forwards `x-journey-admin-action-id` to Journeys only.
