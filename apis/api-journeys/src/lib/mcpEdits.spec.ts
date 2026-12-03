@@ -161,7 +161,7 @@ function fixture(hooks: JourneyEditHooks = {}, media = false) {
     mcpActionCount += BigInt(
       (data.mcpActionCount as { increment: number }).increment
     )
-    return resolved({} as never)
+    return resolved({})
   })
   db.journey.findUnique.mockImplementation(() => resolved(journey))
   db.journey.findMany.mockResolvedValue([])

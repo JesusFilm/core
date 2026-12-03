@@ -1,6 +1,6 @@
-import { adminActionScope } from './adminActionScope'
-
 import type { Prisma } from '@core/prisma/journeys/client'
+
+import { adminActionScope } from './adminActionScope'
 
 type JourneySaveSource = 'admin' | 'mcp'
 
