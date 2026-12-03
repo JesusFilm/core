@@ -1,4 +1,40 @@
+import { logger } from '../../logger'
+
 import { DEMO_API_KEY, checkRateLimit } from './rateLimit'
+
+const { store, incr, expire } = vi.hoisted(() => {
+  const store = new Map<string, number>()
+  return {
+    store,
+    incr: vi.fn(async (key: string) => {
+      const count = (store.get(key) ?? 0) + 1
+      store.set(key, count)
+      return count
+    }),
+    expire: vi.fn(async () => 1)
+  }
+})
+
+vi.mock('ioredis', () => ({
+  Redis: class {
+    status = 'ready'
+    incr = incr
+    expire = expire
+    on(): this {
+      return this
+    }
+  }
+}))
+
+vi.mock('../../logger', () => {
+  const mockLogger = {
+    warn: vi.fn(),
+    error: vi.fn(),
+    debug: vi.fn(),
+    child: () => mockLogger
+  }
+  return { logger: mockLogger }
+})
 
 function request(ip: string, apiKey?: string): Request {
   const headers: Record<string, string> = { 'x-forwarded-for': ip }
@@ -6,74 +42,118 @@ function request(ip: string, apiKey?: string): Request {
   return new Request('https://example.com/agents/v1/search', { headers })
 }
 
+async function hit(ip: string, apiKey?: string) {
+  return await checkRateLimit(request(ip, apiKey))
+}
+
 describe('checkRateLimit', () => {
   beforeEach(() => {
     vi.useFakeTimers()
     vi.setSystemTime(new Date('2026-01-01T00:00:00Z'))
+    store.clear()
+    vi.clearAllMocks()
   })
 
   afterEach(() => {
     vi.useRealTimers()
   })
 
-  it('rejects an unknown api key', () => {
-    const result = checkRateLimit(request('10.0.0.1', 'nope'))
+  it('rejects an unknown api key', async () => {
+    const result = await hit('10.0.0.1', 'nope')
     expect(result.status).toBe(401)
     expect(result.body?.error).toBe('invalid_api_key')
+    expect(incr).not.toHaveBeenCalled()
   })
 
-  it('rejects a key that only matches an inherited property', () => {
-    expect(checkRateLimit(request('10.0.0.8', 'constructor')).status).toBe(401)
+  it('rejects a key that only matches an inherited property', async () => {
+    expect((await hit('10.0.0.8', 'constructor')).status).toBe(401)
   })
 
-  it('limits anonymous callers to 10 a minute per IP', () => {
-    for (let i = 0; i < 10; i++) {
-      expect(checkRateLimit(request('10.0.0.2')).ok).toBe(true)
-    }
-    const limited = checkRateLimit(request('10.0.0.2'))
+  it('counts in Redis and sets the window expiry on the first hit', async () => {
+    const result = await hit('10.0.0.2')
+    expect(result.ok).toBe(true)
+    expect(result.headers).toEqual({
+      'RateLimit-Limit': '10',
+      'RateLimit-Remaining': '9',
+      'RateLimit-Reset': '60',
+      'RateLimit-Policy': '10;w=60'
+    })
+    expect(incr).toHaveBeenCalledWith(
+      expect.stringMatching(/^agents:rl:anonymous:10\.0\.0\.2:/)
+    )
+    expect(expire).toHaveBeenCalledTimes(1)
+    expect(expire).toHaveBeenCalledWith(incr.mock.calls[0][0], 60)
+
+    await hit('10.0.0.2')
+    expect(expire).toHaveBeenCalledTimes(1)
+  })
+
+  it('allows the request that reaches the limit', async () => {
+    for (let i = 0; i < 9; i++) await hit('10.0.0.2')
+    const atLimit = await hit('10.0.0.2')
+    expect(atLimit.ok).toBe(true)
+    expect(atLimit.headers['RateLimit-Remaining']).toBe('0')
+  })
+
+  it('rejects requests over the limit with Retry-After', async () => {
+    for (let i = 0; i < 10; i++) await hit('10.0.0.2')
+    vi.advanceTimersByTime(15_000)
+    const limited = await hit('10.0.0.2')
+    expect(limited.ok).toBe(false)
     expect(limited.status).toBe(429)
-    expect(limited.headers['Retry-After']).toBe('60')
-    expect(checkRateLimit(request('10.0.0.3')).ok).toBe(true)
+    expect(limited.body?.error).toBe('rate_limited')
+    expect(limited.headers['Retry-After']).toBe('45')
+    expect(limited.headers['RateLimit-Reset']).toBe('45')
+    expect((await hit('10.0.0.3')).ok).toBe(true)
   })
 
-  it('buckets demo key callers per IP', () => {
-    for (let i = 0; i < 60; i++) {
-      checkRateLimit(request('10.0.0.4', DEMO_API_KEY))
-    }
-    expect(checkRateLimit(request('10.0.0.4', DEMO_API_KEY)).status).toBe(429)
-    expect(checkRateLimit(request('10.0.0.5', DEMO_API_KEY)).ok).toBe(true)
+  it('buckets demo key callers per IP', async () => {
+    for (let i = 0; i < 60; i++) await hit('10.0.0.4', DEMO_API_KEY)
+    expect((await hit('10.0.0.4', DEMO_API_KEY)).status).toBe(429)
+    expect((await hit('10.0.0.5', DEMO_API_KEY)).ok).toBe(true)
   })
 
-  it('keys on the right-most forwarded address, which the proxy appends', () => {
+  it('keys on the right-most forwarded address, which the proxy appends', async () => {
+    for (let i = 0; i < 10; i++) await hit(`198.51.100.${i}, 10.0.0.7`)
+    expect((await hit('203.0.113.1, 10.0.0.7')).status).toBe(429)
+  })
+
+  it('keys on the client Cloudflare saw when the proxy peer is a Cloudflare edge', async () => {
+    for (let i = 0; i < 10; i++) await hit('203.0.113.20, 162.158.1.1')
+    expect((await hit('203.0.113.20, 162.158.1.1')).status).toBe(429)
+    expect((await hit('203.0.113.21, 162.158.1.1')).ok).toBe(true)
+    expect((await hit('203.0.113.22, 2606:4700::1')).ok).toBe(true)
+  })
+
+  it('ignores a spoofed client entry when the peer is not a Cloudflare edge', async () => {
     for (let i = 0; i < 10; i++) {
-      checkRateLimit(request(`198.51.100.${i}, 10.0.0.7`))
+      await hit(`203.0.113.${100 + i}, 198.51.100.50`)
     }
-    expect(checkRateLimit(request('203.0.113.1, 10.0.0.7')).status).toBe(429)
+    expect((await hit('203.0.113.200, 198.51.100.50')).status).toBe(429)
   })
 
-  it('keys on the client Cloudflare saw when the proxy peer is a Cloudflare edge', () => {
-    for (let i = 0; i < 10; i++) {
-      checkRateLimit(request('203.0.113.20, 162.158.1.1'))
-    }
-    expect(checkRateLimit(request('203.0.113.20, 162.158.1.1')).status).toBe(
-      429
-    )
-    expect(checkRateLimit(request('203.0.113.21, 162.158.1.1')).ok).toBe(true)
-    expect(checkRateLimit(request('203.0.113.22, 2606:4700::1')).ok).toBe(true)
-  })
-
-  it('ignores a spoofed client entry when the peer is not a Cloudflare edge', () => {
-    for (let i = 0; i < 10; i++) {
-      checkRateLimit(request(`203.0.113.${100 + i}, 198.51.100.50`))
-    }
-    expect(checkRateLimit(request('203.0.113.200, 198.51.100.50')).status).toBe(
-      429
-    )
-  })
-
-  it('resets after the window', () => {
-    for (let i = 0; i < 11; i++) checkRateLimit(request('10.0.0.6'))
+  it('starts a new count in the next window', async () => {
+    for (let i = 0; i < 11; i++) await hit('10.0.0.6')
     vi.advanceTimersByTime(60_000)
-    expect(checkRateLimit(request('10.0.0.6')).ok).toBe(true)
+    const result = await hit('10.0.0.6')
+    expect(result.ok).toBe(true)
+    expect(result.headers['RateLimit-Remaining']).toBe('9')
+  })
+
+  it('allows the request and warns once when Redis fails', async () => {
+    incr.mockRejectedValueOnce(new Error('connection refused'))
+    const result = await hit('10.0.0.9')
+    expect(result.ok).toBe(true)
+    expect(result.status).toBe(200)
+    expect(logger.warn).toHaveBeenCalledTimes(1)
+  })
+
+  it('allows the request and warns once when Redis takes over 250ms', async () => {
+    incr.mockReturnValueOnce(new Promise<number>(() => undefined))
+    const pending = hit('10.0.0.10')
+    await vi.advanceTimersByTimeAsync(250)
+    const result = await pending
+    expect(result.ok).toBe(true)
+    expect(logger.warn).toHaveBeenCalledTimes(1)
   })
 })
