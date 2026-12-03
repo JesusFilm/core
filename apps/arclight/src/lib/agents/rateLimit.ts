@@ -43,9 +43,21 @@ async function withTimeout<T>(promise: Promise<T>): Promise<T> {
 }
 
 async function incrementWindow(key: string): Promise<number> {
-  const client = getRedis()
-  const count = await client.incr(key)
-  if (count === 1) await client.expire(key, WINDOW_SECONDS)
+  // One MULTI so the TTL lands with the count; a lost EXPIRE would leave
+  // the key in the shared cache Redis forever.
+  const results = await getRedis()
+    .multi()
+    .incr(key)
+    .expire(key, WINDOW_SECONDS)
+    .exec()
+  if (results == null) throw new Error('Redis rate limit transaction aborted')
+  for (const [error] of results) {
+    if (error != null) throw error
+  }
+  const [, count] = results[0]
+  if (typeof count !== 'number') {
+    throw new Error('Redis rate limit returned a non-numeric count')
+  }
   return count
 }
 

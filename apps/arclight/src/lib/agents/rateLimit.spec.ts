@@ -2,24 +2,50 @@ import { logger } from '../../logger'
 
 import { DEMO_API_KEY, checkRateLimit } from './rateLimit'
 
-const { store, incr, expire } = vi.hoisted(() => {
+type ExecResult = Array<[Error | null, unknown]>
+
+const { store, incr, expire, exec } = vi.hoisted(() => {
   const store = new Map<string, number>()
   return {
     store,
-    incr: vi.fn(async (key: string) => {
+    incr: vi.fn((key: string) => {
       const count = (store.get(key) ?? 0) + 1
       store.set(key, count)
       return count
     }),
-    expire: vi.fn(async () => 1)
+    expire: vi.fn((_key: string, _seconds: number): number => 1),
+    exec: vi.fn(async (results: ExecResult): Promise<ExecResult | null> => results)
   }
 })
 
 vi.mock('ioredis', () => ({
   Redis: class {
     status = 'ready'
-    incr = incr
-    expire = expire
+    multi() {
+      const queued: Array<() => unknown> = []
+      const chain = {
+        incr(key: string) {
+          queued.push(() => incr(key))
+          return chain
+        },
+        expire(key: string, seconds: number) {
+          queued.push(() => expire(key, seconds))
+          return chain
+        },
+        exec: async () =>
+          await exec(
+            queued.map((run): [Error | null, unknown] => {
+              try {
+                return [null, run()]
+              } catch (error) {
+                return [error as Error, null]
+              }
+            })
+          )
+      }
+      return chain
+    }
+
     on(): this {
       return this
     }
@@ -69,7 +95,7 @@ describe('checkRateLimit', () => {
     expect((await hit('10.0.0.8', 'constructor')).status).toBe(401)
   })
 
-  it('counts in Redis and sets the window expiry on the first hit', async () => {
+  it('counts in Redis and sets the window expiry with every hit', async () => {
     const result = await hit('10.0.0.2')
     expect(result.ok).toBe(true)
     expect(result.headers).toEqual({
@@ -85,7 +111,27 @@ describe('checkRateLimit', () => {
     expect(expire).toHaveBeenCalledWith(incr.mock.calls[0][0], 60)
 
     await hit('10.0.0.2')
-    expect(expire).toHaveBeenCalledTimes(1)
+    expect(expire).toHaveBeenCalledTimes(2)
+    expect(expire).toHaveBeenLastCalledWith(incr.mock.calls[0][0], 60)
+  })
+
+  it('sets the expiry again after a failed EXPIRE', async () => {
+    expire.mockImplementationOnce(() => {
+      throw new Error('EXPIRE failed')
+    })
+    expect((await hit('10.0.0.11')).ok).toBe(true)
+    expect(logger.warn).toHaveBeenCalledTimes(1)
+
+    const result = await hit('10.0.0.11')
+    expect(result.headers['RateLimit-Remaining']).toBe('8')
+    expect(expire).toHaveBeenCalledTimes(2)
+    expect(expire).toHaveBeenLastCalledWith(incr.mock.calls[1][0], 60)
+  })
+
+  it('allows the request and warns once when the transaction is aborted', async () => {
+    exec.mockResolvedValueOnce(null)
+    expect((await hit('10.0.0.12')).ok).toBe(true)
+    expect(logger.warn).toHaveBeenCalledTimes(1)
   })
 
   it('allows the request that reaches the limit', async () => {
@@ -141,7 +187,7 @@ describe('checkRateLimit', () => {
   })
 
   it('allows the request and warns once when Redis fails', async () => {
-    incr.mockRejectedValueOnce(new Error('connection refused'))
+    exec.mockRejectedValueOnce(new Error('connection refused'))
     const result = await hit('10.0.0.9')
     expect(result.ok).toBe(true)
     expect(result.status).toBe(200)
@@ -149,7 +195,7 @@ describe('checkRateLimit', () => {
   })
 
   it('allows the request and warns once when Redis takes over 250ms', async () => {
-    incr.mockReturnValueOnce(new Promise<number>(() => undefined))
+    exec.mockReturnValueOnce(new Promise<ExecResult>(() => undefined))
     const pending = hit('10.0.0.10')
     await vi.advanceTimersByTimeAsync(250)
     const result = await pending
