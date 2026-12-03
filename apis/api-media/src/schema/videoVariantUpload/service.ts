@@ -19,6 +19,7 @@ import {
 import { jobName as processVideoUploadsJobName } from '../../workers/processVideoUploads/config'
 import { queue as processVideoUploadsQueue } from '../../workers/processVideoUploads/queue'
 import { enqueueVideoAlgoliaSync } from '../../workers/videoAlgoliaSync'
+import { lockVideoAndReadSlug } from '../video/lib/videoSlug'
 import {
   createVideoFromUrl,
   getMaxResolutionValue,
@@ -275,15 +276,23 @@ export async function createOrUpdateVideoVariant({
             where: { id: existingVariant.id },
             data: variantData
           })
-        : await prisma.videoVariant.create({
-            data: {
-              id: variantId,
-              videoId,
-              edition,
-              languageId,
-              slug,
-              ...variantData
-            }
+        : await prisma.$transaction(async (tx) => {
+            const videoSlug = await lockVideoAndReadSlug(tx, videoId)
+            if (videoSlug == null)
+              throw new Error(`Video slug not found: ${videoId}`)
+            // `slug` was built before the lock; a rename may have landed since.
+            const currentSlug = `${videoSlug}/${slug.split('/').at(-1)}`
+            return await tx.videoVariant.create({
+              data: {
+                id: variantId,
+                videoId,
+                edition,
+                languageId,
+                ...variantData,
+                slug: currentSlug,
+                share: `${watchPageBaseUrl}${currentSlug}`
+              }
+            })
           })
 
     await syncPublishedVariantState({

@@ -854,7 +854,11 @@ builder.mutationFields((t) => ({
         ) {
           // Handle unique constraint violation
           const target = e.meta?.target as string[] | undefined
-          if (target?.includes('slug')) {
+          // The pg driver adapter omits `target`; its cause names the slug.
+          if (
+            target?.includes('slug') ||
+            (target == null && /slug/i.test(JSON.stringify(e.meta)))
+          ) {
             throw new NotUniqueError('Video slug already exists', [
               { path: ['input', 'slug'], value: input.slug ?? '' }
             ])

@@ -7,6 +7,7 @@ import {
   findContainerParentIds,
   updateParentCollectionLanguages
 } from '../video/lib/updateAvailableLanguages'
+import { lockVideoAndReadSlug } from '../video/lib/videoSlug'
 import { canHavePlaceholderVariant } from '../videoVariant/canHavePlaceholderVariant'
 
 import { reconcileGeneratedParentVariant } from './reconcileReasonSpecificVariant'
@@ -292,13 +293,14 @@ async function createGeneratedParentVariant({
   const languageSlug =
     variant.slug?.split('/').filter(Boolean).at(-1) ?? variant.languageId
   await prisma.$transaction(async (transaction) => {
+    const parentSlug = await lockVideoAndReadSlug(transaction, parentVideo.id)
     await transaction.videoVariant.create({
       data: {
         id: parentVariantId,
         videoId: parentVideo.id,
         languageId: variant.languageId,
         edition: 'base',
-        slug: `${parentVideo.slug ?? parentVideo.id}/${languageSlug}`,
+        slug: `${parentSlug ?? parentVideo.id}/${languageSlug}`,
         hls: '',
         dash: '',
         share: '',

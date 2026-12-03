@@ -2511,6 +2511,10 @@ describe('videoVariant', () => {
             async (transaction: any) => await transaction(prismaMock)
           )
 
+          prismaMock.video.findUnique.mockResolvedValue({
+            slug: 'collection-slug'
+          } as any)
+
           await authClient({
             document: VIDEO_VARIANT_UPDATE_MUTATION,
             variables: { input: { id: 'id', published: true } }
@@ -4409,6 +4413,10 @@ describe('videoVariant', () => {
         prismaMock.video.findUnique.mockResolvedValueOnce(
           seriesParent as unknown as Video
         )
+        // The lock-held slug read, renamed since the lookup above.
+        prismaMock.video.findUnique.mockResolvedValueOnce({
+          slug: 'jesus-series'
+        } as any)
         prismaMock.videoVariant.create.mockResolvedValueOnce({
           id: '529_parent-1',
           videoId: 'parent-1',

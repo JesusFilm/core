@@ -85,3 +85,18 @@ export async function lockVideo(
 ): Promise<void> {
   await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${'video-rename:' + videoId}))`
 }
+
+// For writers that build a new variant slug from the video's current one.
+// Holding the rename lock until the insert commits means a concurrent rename
+// either happens first (and is read here) or waits and rewrites the new row.
+export async function lockVideoAndReadSlug(
+  tx: Prisma.TransactionClient,
+  videoId: string
+): Promise<string | null> {
+  await lockVideo(tx, videoId)
+  const video = await tx.video.findUnique({
+    where: { id: videoId },
+    select: { slug: true }
+  })
+  return video?.slug ?? null
+}

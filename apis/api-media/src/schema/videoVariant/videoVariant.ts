@@ -28,6 +28,7 @@ import {
 import {
   assertSlugNotAliasOfOtherVideo,
   assertSlugPrefixOwnedByVideo,
+  lockVideoAndReadSlug,
   lockVideoSlug
 } from '../video/lib/videoSlug'
 import { VideoSubtitle } from '../video/videoSubtitle'
@@ -151,14 +152,15 @@ export async function createEmptyParentVariant(
   // committed with the parent's availableLanguages stale and no retry.
   const { value: newVariant } = await withAvailableLanguagesRecompute(
     parentVideoId,
-    async (tx) =>
-      await tx.videoVariant.create({
+    async (tx) => {
+      const parentSlug = await lockVideoAndReadSlug(tx, parentVideoId)
+      return await tx.videoVariant.create({
         data: {
           id: `${languageId}_${parentVideoId}`,
           videoId: parentVideoId,
           edition: 'base',
           languageId: languageId,
-          slug: `${parentVideo.slug}/${resolvedLanguageSlug}`,
+          slug: `${parentSlug}/${resolvedLanguageSlug}`,
           hls: '',
           dash: '',
           share: '',
@@ -168,6 +170,7 @@ export async function createEmptyParentVariant(
           lengthInMilliseconds: 0
         }
       })
+    }
   )
 
   // Not every caller of handleParentVariantCreation cascades further up the
