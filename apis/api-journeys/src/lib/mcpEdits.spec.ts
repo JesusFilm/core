@@ -1479,6 +1479,39 @@ describe('dynamic draft and published edit owner', () => {
     ).toBe(403)
   })
 
+  it('rejects mixed video Cards without changing content, revision or history', async () => {
+    const { invoke, edit, state } = fixture()
+    const before = structuredClone(state())
+    const response = await invoke(
+      edit([
+        {
+          type: 'typography_set',
+          blockId: 'text',
+          content: 'Must not persist'
+        },
+        {
+          type: 'step_add',
+          key: 'new',
+          cardKey: 'new_card',
+          placement: { position: 'end' },
+          content: [
+            { key: 'video', content: { kind: 'video' } },
+            { key: 'text', content: { kind: 'typography' } },
+            { key: 'continue', content: { kind: 'button' } }
+          ]
+        },
+        {
+          type: 'step_default_set',
+          step: { local: 'new' },
+          destination: { id: 'step' }
+        }
+      ])
+    )
+    expect(response.status).toBe(403)
+    expect(await response.json()).toMatchObject({ error: 'VALIDATION_FAILED' })
+    expect(state()).toEqual(before)
+  })
+
   it('rejects stale revisions, mixed invalid batches and reused keys without partial saves', async () => {
     const { invoke, edit, state } = fixture()
     const response = await invoke(edit(undefined, '0'))

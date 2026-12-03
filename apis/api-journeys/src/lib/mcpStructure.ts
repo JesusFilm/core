@@ -1252,6 +1252,58 @@ export async function planStructure(
     if (secondaryText)
       resolve({ local: secondaryText }, 'TypographyBlock').color = 'secondary'
   }
+  // Legacy mixed Cards remain editable, but a save cannot introduce another
+  // foreground child into a mixed composition. Covers are owned media slots.
+  for (const card of state.blocks.values()) {
+    if (!live(card) || card.typename !== 'CardBlock') continue
+    const cardId = idOf(card)
+    const content = siblingsFrom(state.blocks, cardId).filter(
+      (id) => id !== card.coverBlockId
+    )
+    if (
+      content.length < 2 ||
+      !content.some((id) => state.blocks.get(id)?.typename === 'VideoBlock')
+    )
+      continue
+    const originalCard = state.originalBlocks.get(cardId)
+    const originalContent = new Set(
+      siblingsFrom(state.originalBlocks, cardId).filter(
+        (id) => id !== originalCard?.coverBlockId
+      )
+    )
+    if (content.some((id) => !originalContent.has(id))) fail()
+  }
+  // Derive end navigation only for created foreground videos or Steps whose
+  // default was authored in this save. Explicit actions, including clears, win.
+  for (const video of state.blocks.values()) {
+    const id = idOf(video)
+    if (
+      !live(video) ||
+      video.typename !== 'VideoBlock' ||
+      video.parentOrder === null ||
+      state.actions.has(id) ||
+      explicitWrites.has(`${id}\0action`)
+    )
+      continue
+    const card = state.blocks.get(parentOf(video) ?? '')
+    if (
+      !live(card) ||
+      card.typename !== 'CardBlock' ||
+      card.coverBlockId === id
+    )
+      continue
+    const step = stepFor(card)
+    if (
+      step.nextBlockId === null ||
+      (!state.created.has(id) &&
+        !explicitWrites.has(`${idOf(step)}\0nextBlockId`))
+    )
+      continue
+    setAction(video, {
+      kind: 'step',
+      destination: { id: requiredString(step.nextBlockId) }
+    })
+  }
   // Recheck assigned routes against final projected state. Legacy unresolved
   // references elsewhere remain untouched and do not prevent unrelated edits.
   for (const route of assignedRoutes) {

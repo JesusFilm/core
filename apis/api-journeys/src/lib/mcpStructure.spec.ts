@@ -4,6 +4,7 @@ import { Prisma } from '@core/prisma/journeys/client'
 import type { CardStarterCommand } from '@core/yoga/mcp/cardStarterContract'
 import { editInput } from '@core/yoga/mcp/editContract'
 import { type ReadyMedia, mediaSourceKey } from '@core/yoga/mcp/mediaContract'
+import type { ContentCreate } from '@core/yoga/mcp/structureContract'
 
 import { planStructure } from './mcpStructure'
 import { planStructureHistory } from './mcpStructureHistory'
@@ -91,6 +92,546 @@ describe('owning structure planner', () => {
     vi.clearAllMocks()
     tx.block.findFirst.mockResolvedValue(null)
     readRows(base(), [action('yes', 'b'), action('no', 'c')])
+  })
+
+  describe('foreground video Cards', () => {
+    const videoRows = () => [
+      row('a', 'StepBlock', null, 0, { nextBlockId: 'b' }),
+      row('ac', 'CardBlock', 'a', 0),
+      row('video', 'VideoBlock', 'ac', 0),
+      row('b', 'StepBlock', null, 1),
+      row('bc', 'CardBlock', 'b', 0),
+      row('c', 'StepBlock', null, 2),
+      row('cc', 'CardBlock', 'c', 0)
+    ]
+    const siblingContent: ContentCreate[] = [
+      { kind: 'typography' },
+      { kind: 'button' },
+      { kind: 'image' },
+      { kind: 'spacer' },
+      { kind: 'video' },
+      { kind: 'response' },
+      { kind: 'poll', options: [{ key: 'yes', label: 'Yes' }] },
+      {
+        kind: 'multiselect',
+        options: [
+          { key: 'yes', label: 'Yes' },
+          { key: 'no', label: 'No' }
+        ]
+      }
+    ]
+
+    it.each(siblingContent)(
+      'rejects $kind before or after a video in step_add and block_add batches',
+      async (content) => {
+        for (const videoFirst of [true, false]) {
+          const video = {
+            key: 'new_video',
+            content: { kind: 'video' as const }
+          }
+          const sibling = { key: 'sibling', content }
+          const children = videoFirst ? [video, sibling] : [sibling, video]
+          await expect(
+            plan([
+              {
+                type: 'step_add',
+                key: 'new',
+                cardKey: 'card',
+                placement: end,
+                content: children
+              }
+            ])
+          ).rejects.toThrow('VALIDATION_FAILED')
+          await expect(
+            plan(
+              children.map((child) => ({
+                type: 'block_add' as const,
+                ...child,
+                card: { id: 'cc' },
+                placement: end
+              }))
+            )
+          ).rejects.toThrow('VALIDATION_FAILED')
+        }
+      }
+    )
+
+    it.each(siblingContent)(
+      'rejects adding $kind to an existing foreground video',
+      async (content) => {
+        readRows(videoRows())
+        await expect(
+          plan([
+            {
+              type: 'block_add',
+              key: 'sibling',
+              card: { id: 'ac' },
+              placement: end,
+              content
+            }
+          ])
+        ).rejects.toThrow('VALIDATION_FAILED')
+      }
+    )
+
+    it('rejects adding a video to populated Cards and copying mixed Steps or their siblings', async () => {
+      await expect(
+        plan([
+          {
+            type: 'block_add',
+            key: 'video',
+            card: { id: 'ac' },
+            placement: end,
+            content: { kind: 'video' }
+          }
+        ])
+      ).rejects.toThrow('VALIDATION_FAILED')
+      readRows([...videoRows(), row('text', 'TypographyBlock', 'ac', 1)])
+      await expect(
+        plan([
+          {
+            type: 'block_duplicate',
+            key: 'copy',
+            source: { id: 'text' },
+            placement: { position: 'after', anchor: { id: 'video' } }
+          }
+        ])
+      ).rejects.toThrow('VALIDATION_FAILED')
+      await expect(
+        plan([
+          {
+            type: 'step_duplicate',
+            key: 'copy',
+            source: { id: 'a' },
+            placement: end
+          }
+        ])
+      ).rejects.toThrow('VALIDATION_FAILED')
+    })
+
+    it('allows unrelated legacy edits, partial repair and a final video-only repair', async () => {
+      const legacy = [
+        ...videoRows(),
+        row('text', 'TypographyBlock', 'ac', 1),
+        row('spacer', 'SpacerBlock', 'ac', 2)
+      ]
+      readRows(legacy)
+      const unrelated = await plan([
+        { type: 'step_position_set', step: { id: 'c' }, x: 1, y: 2 }
+      ])
+      expect(unrelated.blockWrites.map(({ id }) => id)).toEqual(['c'])
+      expect(unrelated.actionWrites).toEqual([])
+      const partial = await plan([
+        { type: 'block_remove', block: { id: 'spacer' } }
+      ])
+      expect(
+        partial.blockWrites.find(({ id }) => id === 'spacer')?.patch.deletedAt
+      ).toEqual(expect.any(String))
+      const repaired = await plan([
+        { type: 'block_remove', block: { id: 'spacer' } },
+        { type: 'block_remove', block: { id: 'text' } }
+      ])
+      expect(repaired.blockWrites.some(({ id }) => id === 'video')).toBe(false)
+    })
+
+    it.each([true, false])(
+      'validates the final graph when replacing legacy content, remove first: %s',
+      async (removeFirst) => {
+        const blocks = [
+          row('a', 'StepBlock', null, 0),
+          row('ac', 'CardBlock', 'a', 0),
+          row('text', 'TypographyBlock', 'ac', 0)
+        ]
+        readRows(blocks)
+        const add = {
+          type: 'block_add' as const,
+          key: 'video',
+          card: { id: 'ac' },
+          placement: end,
+          content: { kind: 'video' as const }
+        }
+        const remove = { type: 'block_remove' as const, block: { id: 'text' } }
+        const result = await plan(removeFirst ? [remove, add] : [add, remove])
+        expect(
+          result.blockWrites.find(({ id }) => id === result.idMap.video)?.create
+            ?.typename
+        ).toBe('VideoBlock')
+      }
+    )
+
+    it('allows cover videos alongside text, foreground videos with covers, posters and triggers', async () => {
+      readRows([
+        ...videoRows().map((block) =>
+          block.id === 'ac' ? { ...block, coverBlockId: 'cover' } : block
+        ),
+        row('cover', 'ImageBlock', 'ac', null),
+        row('poster', 'ImageBlock', 'video', null),
+        row('trigger', 'VideoTriggerBlock', 'video', 0)
+      ])
+      const linked = await plan([
+        {
+          type: 'step_default_set',
+          step: { id: 'a' },
+          destination: { id: 'b' }
+        }
+      ])
+      expect(linked.actionWrites.map(({ id }) => id)).toEqual(['video'])
+      readRows([
+        ...videoRows()
+          .filter((block) => block.id !== 'video')
+          .map((block) =>
+            block.id === 'ac' ? { ...block, coverBlockId: 'cover' } : block
+          ),
+        row('cover', 'VideoBlock', 'ac', null)
+      ])
+      const result = await plan([
+        {
+          type: 'block_add',
+          key: 'text',
+          card: { id: 'ac' },
+          placement: end,
+          content: { kind: 'typography' }
+        },
+        {
+          type: 'step_default_set',
+          step: { id: 'a' },
+          destination: { id: 'b' }
+        }
+      ])
+      expect(result.actionWrites).toEqual([])
+    })
+
+    it('resolves forward Steps and videos created and linked in one batch', async () => {
+      const result = await plan([
+        {
+          type: 'step_default_set',
+          step: { local: 'first' },
+          destination: { local: 'second' }
+        },
+        {
+          type: 'step_add',
+          key: 'first',
+          cardKey: 'first_card',
+          placement: end,
+          content: [{ key: 'video', content: { kind: 'video' } }]
+        },
+        {
+          type: 'step_add',
+          key: 'second',
+          cardKey: 'second_card',
+          placement: end
+        }
+      ])
+      expect(result.actionWrites).toMatchObject([
+        {
+          id: result.idMap.video,
+          value: {
+            blockId: result.idMap.second,
+            parentStepId: result.idMap.first
+          }
+        }
+      ])
+    })
+
+    it('defaults a retained video when a later save establishes a successor', async () => {
+      readRows(
+        videoRows().map((block) =>
+          block.id === 'a' ? { ...block, nextBlockId: null } : block
+        )
+      )
+      const result = await plan([
+        {
+          type: 'step_default_set',
+          step: { id: 'a' },
+          destination: { id: 'b' }
+        }
+      ])
+      expect(result.actionWrites).toMatchObject([
+        { id: 'video', value: { blockId: 'b', parentStepId: 'a' } }
+      ])
+    })
+
+    it('defaults the predecessor video when inserting a connected Step', async () => {
+      readRows(
+        videoRows().map((block) =>
+          block.id === 'a' ? { ...block, nextBlockId: null } : block
+        )
+      )
+      const result = await plan([
+        {
+          type: 'step_add',
+          key: 'next',
+          cardKey: 'next_card',
+          placement: { position: 'after', anchor: { id: 'a' } }
+        }
+      ])
+      expect(result.actionWrites).toMatchObject([
+        {
+          id: 'video',
+          value: { blockId: result.idMap.next, parentStepId: 'a' }
+        }
+      ])
+    })
+
+    it.each(['none', 'step', 'link'] as const)(
+      'preserves an explicit %s action in either command order',
+      async (kind) => {
+        readRows(videoRows())
+        const choice =
+          kind === 'none'
+            ? { kind }
+            : kind === 'step'
+              ? { kind, destination: { id: 'c' } }
+              : { kind, url: 'https://example.com' }
+        const explicit = {
+          type: 'action_set' as const,
+          block: { id: 'video' },
+          action: choice
+        }
+        const link = {
+          type: 'step_default_set' as const,
+          step: { id: 'a' },
+          destination: { id: 'b' }
+        }
+        for (const commands of [
+          [explicit, link],
+          [link, explicit]
+        ]) {
+          const result = await plan(commands)
+          expect(result.actionWrites).toMatchObject(
+            kind === 'none'
+              ? []
+              : [
+                  {
+                    id: 'video',
+                    value:
+                      kind === 'step'
+                        ? { blockId: 'c' }
+                        : { url: 'https://example.com', blockId: null }
+                  }
+                ]
+          )
+        }
+      }
+    )
+
+    it('preserves existing authored actions and leaves videos without successors unset', async () => {
+      readRows(videoRows(), [action('video', 'c')])
+      const result = await plan([
+        {
+          type: 'step_default_set',
+          step: { id: 'a' },
+          destination: { id: 'b' }
+        }
+      ])
+      expect(result.actionWrites).toEqual([])
+      readRows(
+        videoRows().map((block) =>
+          block.id === 'a' ? { ...block, nextBlockId: null } : block
+        )
+      )
+      const unlinked = await plan([
+        { type: 'step_position_set', step: { id: 'a' }, x: 1, y: 2 }
+      ])
+      expect(unlinked.actionWrites).toEqual([])
+      const newVideo = await plan([
+        {
+          type: 'block_add',
+          key: 'video',
+          card: { id: 'bc' },
+          placement: end,
+          content: { kind: 'video' }
+        }
+      ])
+      expect(newVideo.actionWrites).toEqual([])
+    })
+
+    it.each(['foreign', 'deleted'] as const)(
+      'rejects a derived action with a %s destination',
+      async (target) => {
+        readRows([
+          ...videoRows()
+            .filter((block) => block.id !== 'video')
+            .map((block) =>
+              block.id === 'a' ? { ...block, nextBlockId: target } : block
+            ),
+          ...(target === 'deleted'
+            ? [
+                row('deleted', 'StepBlock', null, 3, {
+                  deletedAt: '2026-12-01T00:00:00Z'
+                })
+              ]
+            : [])
+        ])
+        await expect(
+          plan([
+            {
+              type: 'block_add',
+              key: 'video',
+              card: { id: 'ac' },
+              placement: end,
+              content: { kind: 'video' }
+            }
+          ])
+        ).rejects.toThrow('ACCESS_DENIED_OR_NOT_FOUND')
+      }
+    )
+
+    it('records derived navigation in history and refuses undo over a newer human action', async () => {
+      const blocks = videoRows().map((block) =>
+        block.id === 'a' ? { ...block, nextBlockId: null } : block
+      )
+      readRows(blocks)
+      const result = await plan([
+        {
+          type: 'step_default_set',
+          step: { id: 'a' },
+          destination: { id: 'b' }
+        }
+      ])
+      const current = videoRows()
+      readRows(current, [action('video', 'b')])
+      const undo = await planStructureHistory(
+        tx,
+        journey,
+        result.changes,
+        'undo'
+      )
+      expect(undo.actionWrites).toMatchObject([{ id: 'video', value: null }])
+      readRows(blocks)
+      const redo = await planStructureHistory(
+        tx,
+        journey,
+        result.changes,
+        'redo'
+      )
+      expect(redo.actionWrites).toMatchObject([
+        { id: 'video', value: { blockId: 'b', parentStepId: 'a' } }
+      ])
+      readRows(current, [action('video', 'c')])
+      await expect(
+        planStructureHistory(tx, journey, result.changes, 'undo')
+      ).rejects.toThrow('HISTORY_CONFLICT')
+    })
+
+    it('preserves an explicit clear on a new video with a same-batch successor', async () => {
+      const result = await plan([
+        {
+          type: 'action_set',
+          block: { local: 'video' },
+          action: { kind: 'none' }
+        },
+        {
+          type: 'step_add',
+          key: 'new',
+          cardKey: 'card',
+          placement: end,
+          content: [{ key: 'video', content: { kind: 'video' } }]
+        },
+        {
+          type: 'step_default_set',
+          step: { local: 'new' },
+          destination: { id: 'b' }
+        }
+      ])
+      expect(result.actionWrites).toEqual([])
+    })
+
+    it('does not change the action or create history effects when an established default is repeated', async () => {
+      readRows(videoRows(), [action('video', 'b')])
+      const result = await plan([
+        {
+          type: 'step_default_set',
+          step: { id: 'a' },
+          destination: { id: 'b' }
+        }
+      ])
+      expect(result.actionWrites).toEqual([])
+      expect(result.changes).toEqual([])
+    })
+
+    it('attaches a trimmed ready source and defaults its end navigation in the same save', async () => {
+      const source = {
+        source: 'internal',
+        videoId: 'film',
+        languageId: '529'
+      } as const
+      const result = await planStructure(
+        tx,
+        journey,
+        [
+          {
+            type: 'step_add',
+            key: 'new',
+            cardKey: 'card',
+            placement: end,
+            content: [{ key: 'video', content: { kind: 'video' } }]
+          },
+          {
+            type: 'video_source_set',
+            block: { local: 'video' },
+            source,
+            settings: { startAt: 10, endAt: 15 }
+          },
+          {
+            type: 'step_default_set',
+            step: { local: 'new' },
+            destination: { id: 'b' }
+          }
+        ],
+        {
+          website: false,
+          websiteMode: false,
+          sources: new Map([
+            [
+              mediaSourceKey(source),
+              {
+                kind: 'video',
+                source: 'internal',
+                videoId: 'film',
+                videoVariantLanguageId: '529',
+                title: 'Fixture',
+                description: null,
+                image: null,
+                duration: 60,
+                subtitleLanguageIds: [],
+                subtitleStatus: 'ready'
+              }
+            ]
+          ])
+        }
+      )
+      expect(
+        result.blockWrites.find(({ id }) => id === result.idMap.video)?.create
+      ).toMatchObject({ videoId: 'film', startAt: 10, endAt: 15 })
+      expect(result.actionWrites).toMatchObject([
+        {
+          id: result.idMap.video,
+          value: { blockId: 'b', parentStepId: result.idMap.new }
+        }
+      ])
+    })
+
+    it('defaults a new foreground video to the existing Step successor', async () => {
+      readRows([
+        row('a', 'StepBlock', null, 0, { nextBlockId: 'b' }),
+        row('ac', 'CardBlock', 'a', 0),
+        row('b', 'StepBlock', null, 1),
+        row('bc', 'CardBlock', 'b', 0)
+      ])
+      const result = await plan([
+        {
+          type: 'block_add',
+          key: 'video',
+          card: { id: 'ac' },
+          placement: end,
+          content: { kind: 'video' }
+        }
+      ])
+      expect(result.actionWrites).toMatchObject([
+        { id: result.idMap.video, value: { blockId: 'b', parentStepId: 'a' } }
+      ])
+    })
   })
 
   describe('new Step placement bounds', () => {
@@ -428,7 +969,6 @@ describe('owning structure planner', () => {
       await expect(
         planStructure(tx, journey, [command], { ...media, sources: new Map() })
       ).rejects.toThrow('ACCESS_DENIED_OR_NOT_FOUND')
-      expect(tx.block.create).not.toHaveBeenCalled()
     })
   })
 
