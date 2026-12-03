@@ -86,6 +86,28 @@ export async function assertChildIdsAllowedUnderLabel(
 }
 
 /**
+ * Throws if `videoId` is a childless collection or series, which cannot have
+ * a playable variant. The upload pipeline calls this before it accepts an
+ * upload and again before it writes the resulting variant.
+ */
+export async function assertVideoCanHavePlayableVariant(
+  videoId: string
+): Promise<void> {
+  const video = await prisma.video.findUnique({
+    where: { id: videoId },
+    select: { label: true, childIds: true }
+  })
+  if (video == null) return
+  if (!canHavePlaceholderVariant(video.label) || video.childIds.length > 0)
+    return
+
+  throw invalidLabelError(
+    `Video "${videoId}" cannot have a playable variant: a ${video.label} with no children cannot have playable variants. ` +
+      `Add children to the video, or use a label such as episode or featureFilm.`
+  )
+}
+
+/**
  * Throws if a Variant write would give a childless collection or series a
  * playable variant - the same state assertVideoUpdateLabelsValid rejects
  * when relabelling an equivalent video.
@@ -105,18 +127,7 @@ export async function assertVariantWriteAllowedForContainer({
 }): Promise<void> {
   if (!isPlayableVariantInput({ hls, dash, muxVideoId, share })) return
 
-  const video = await prisma.video.findUnique({
-    where: { id: videoId },
-    select: { label: true, childIds: true }
-  })
-  if (video == null) return
-  if (!canHavePlaceholderVariant(video.label) || video.childIds.length > 0)
-    return
-
-  throw invalidLabelError(
-    `Video "${videoId}" cannot have a playable variant: a ${video.label} with no children cannot have playable variants. ` +
-      `Add children to the video, or use a label such as episode or featureFilm.`
-  )
+  await assertVideoCanHavePlayableVariant(videoId)
 }
 
 /**
