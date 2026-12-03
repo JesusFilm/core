@@ -1,4 +1,3 @@
-import { gql } from '@apollo/client'
 import { useQuery } from '@apollo/client/react'
 import Box from '@mui/material/Box'
 import Fade from '@mui/material/Fade'
@@ -45,6 +44,7 @@ import type {
   GetStepBlocksWithPositionVariables,
   GetStepBlocksWithPosition_blocks_StepBlock
 } from '../../../../../__generated__/GetStepBlocksWithPosition'
+import { GET_STEP_BLOCKS_WITH_POSITION } from '../../../../libs/useAdminJourneyQuery/useAdminJourneyQuery'
 import { useJourneyUpdateMutation } from '../../../../libs/useJourneyUpdateMutation'
 import { useStepBlockPositionUpdateMutation } from '../../../../libs/useStepBlockPositionUpdateMutation'
 import { useEditorLayout } from '../../EditorLayoutContext'
@@ -95,17 +95,7 @@ const analyticEdgeStyles = {
   }
 }
 
-export const GET_STEP_BLOCKS_WITH_POSITION = gql`
-  query GetStepBlocksWithPosition($journeyIds: [ID!]) {
-    blocks(where: { journeyIds: $journeyIds, typenames: ["StepBlock"] }) {
-      ... on StepBlock {
-        id
-        x
-        y
-      }
-    }
-  }
-`
+export { GET_STEP_BLOCKS_WITH_POSITION } from '../../../../libs/useAdminJourneyQuery/useAdminJourneyQuery'
 
 export function JourneyFlow(): ReactElement {
   const router = useRouter()

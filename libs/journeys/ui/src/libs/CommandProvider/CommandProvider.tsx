@@ -102,7 +102,11 @@ interface UndoCallbackAction {
 interface RedoCallbackAction {
   type: 'RedoCallbackAction'
 }
-type CommandAction = AddCommandAction | UndoCallbackAction | RedoCallbackAction
+type CommandAction =
+  | AddCommandAction
+  | UndoCallbackAction
+  | RedoCallbackAction
+  | { type: 'ClearCommandsAction' }
 
 const MAX_UNDO_COMMANDS = 20
 
@@ -111,6 +115,8 @@ export const reducer = (
   action: CommandAction
 ): CommandState => {
   switch (action.type) {
+    case 'ClearCommandsAction':
+      return { commands: [], commandIndex: 0 }
     case 'AddCommandAction': {
       let commands
       if (

@@ -1,5 +1,4 @@
 import { NormalizedCacheObject, gql } from '@apollo/client'
-import { useQuery } from '@apollo/client/react'
 import { GetServerSidePropsContext } from 'next'
 import { useRouter } from 'next/router'
 import { useTranslation } from 'next-i18next/pages'
@@ -9,12 +8,7 @@ import { Configure, InstantSearch } from 'react-instantsearch'
 
 import { useInstantSearchClient } from '@core/journeys/ui/algolia/InstantSearchProvider'
 import { ActiveContent } from '@core/journeys/ui/EditorProvider'
-import { JOURNEY_FIELDS } from '@core/journeys/ui/JourneyProvider/journeyFields'
 
-import {
-  GetAdminJourney,
-  GetAdminJourneyVariables
-} from '../../__generated__/GetAdminJourney'
 import {
   GetCustomDomains,
   GetCustomDomainsVariables
@@ -36,16 +30,10 @@ import {
   toUser
 } from '../../src/libs/auth/getAuthTokens'
 import { initAndAuthApp } from '../../src/libs/initAndAuthApp'
+import { useAdminJourneyQuery } from '../../src/libs/useAdminJourneyQuery/useAdminJourneyQuery'
 import { GET_CUSTOM_DOMAINS } from '../../src/libs/useCustomDomainsQuery/useCustomDomainsQuery'
 
-export const GET_ADMIN_JOURNEY = gql`
-  ${JOURNEY_FIELDS}
-  query GetAdminJourney($id: ID!) {
-    journey: adminJourney(id: $id, idType: databaseId) {
-      ...JourneyFields
-    }
-  }
-`
+export { GET_ADMIN_JOURNEY } from '../../src/libs/useAdminJourneyQuery/useAdminJourneyQuery'
 
 export const GET_SSR_ADMIN_JOURNEY = gql`
   query GetSSRAdminJourney($id: ID!) {
@@ -75,12 +63,10 @@ function JourneyEditPage({ status }): ReactElement {
   const { t } = useTranslation('apps-journeys-admin')
   const router = useRouter()
   const { user } = useAuth()
-  const { data } = useQuery<GetAdminJourney, GetAdminJourneyVariables>(
-    GET_ADMIN_JOURNEY,
-    {
-      variables: { id: router.query.journeyId as string }
-    }
+  const { data, refresh, accessDenied } = useAdminJourneyQuery(
+    router.query.journeyId as string
   )
+  const noAccess = status === 'noAccess' || accessDenied
 
   const searchClient = useInstantSearchClient()
 
@@ -97,7 +83,7 @@ function JourneyEditPage({ status }): ReactElement {
       />
       <NextSeo
         title={
-          status === 'noAccess'
+          noAccess
             ? t('Request Access')
             : data?.journey?.title != null
               ? t('Edit {{title}}', { title: data.journey.title })
@@ -105,10 +91,11 @@ function JourneyEditPage({ status }): ReactElement {
         }
         description={data?.journey?.description ?? undefined}
       />
-      {status === 'noAccess' ? (
+      {noAccess ? (
         <AccessDenied />
       ) : (
         <Editor
+          onRefresh={data?.journey != null ? refresh : undefined}
           journey={data?.journey ?? undefined}
           selectedStepId={router.query.stepId as string | undefined}
           initialState={{

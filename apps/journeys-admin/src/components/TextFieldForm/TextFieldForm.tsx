@@ -112,7 +112,7 @@ export function TextFieldForm({
         formikRef.current = { handleSubmit, ...formikProps }
 
         return (
-          <Form style={{ width: '100%' }}>
+          <Form style={{ width: '100%' }} data-editor-dirty={formikProps.dirty}>
             <TextField
               {...muiFieldProps}
               id={id}

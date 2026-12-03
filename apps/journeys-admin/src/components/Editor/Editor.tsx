@@ -1,6 +1,10 @@
+import Backdrop from '@mui/material/Backdrop'
+import Box from '@mui/material/Box'
+import CircularProgress from '@mui/material/CircularProgress'
 import type { Theme } from '@mui/material/styles'
 import useMediaQuery from '@mui/material/useMediaQuery'
-import { ReactElement } from 'react'
+import { useTranslation } from 'next-i18next/pages'
+import { ReactElement, useEffect, useState } from 'react'
 import { HotkeysProvider } from 'react-hotkeys-hook'
 
 import { TreeBlock } from '@core/journeys/ui/block'
@@ -20,12 +24,14 @@ import { Hotkeys } from './Hotkeys'
 import { LayeredView } from './LayeredView'
 import { Slider } from './Slider'
 import { Toolbar } from './Toolbar'
+import { getEditorDocuments } from './utils/getEditorDocuments'
 
 interface EditorProps {
   journey?: Journey
   selectedStepId?: string
   initialState?: Partial<EditorState>
   user?: User | null
+  onRefresh?: () => Promise<void>
 }
 
 /**
@@ -37,8 +43,26 @@ export function Editor({
   journey,
   selectedStepId,
   initialState,
-  user
+  user,
+  onRefresh
 }: EditorProps): ReactElement {
+  const { t } = useTranslation('apps-journeys-admin')
+  const [refreshing, setRefreshing] = useState(false)
+  useEffect(() => {
+    if (!refreshing) return
+    const handleKeyDown = (event: KeyboardEvent): void => {
+      event.preventDefault()
+      event.stopImmediatePropagation()
+    }
+    const editorDocuments = getEditorDocuments()
+    editorDocuments.forEach((editorDocument) =>
+      editorDocument.addEventListener('keydown', handleKeyDown, true)
+    )
+    return () =>
+      editorDocuments.forEach((editorDocument) =>
+        editorDocument.removeEventListener('keydown', handleKeyDown, true)
+      )
+  }, [refreshing])
   // noSsr defers the match to the client so the editor renders the correct
   // surface on first paint instead of mounting <Slider /> then remounting
   // <LayeredView /> (which would flash and remount React Flow) on desktop
@@ -73,10 +97,22 @@ export function Editor({
                   journey?.journeyTheme?.labelFont ?? ''
                 ]}
               />
-              <Hotkeys />
-              <Toolbar user={user} />
-              {mdUp ? <LayeredView /> : <Slider />}
-              <Fab variant="mobile" />
+              <Box inert={refreshing} sx={{ display: 'contents' }}>
+                <Hotkeys />
+                <Toolbar
+                  user={user}
+                  onRefresh={onRefresh}
+                  onRefreshingChange={setRefreshing}
+                />
+                {mdUp ? <LayeredView /> : <Slider />}
+                <Fab variant="mobile" />
+              </Box>
+              <Backdrop
+                open={refreshing}
+                sx={{ zIndex: (theme) => theme.zIndex.modal + 1 }}
+              >
+                <CircularProgress aria-label={t('Refreshing journey')} />
+              </Backdrop>
             </EditorLayoutProvider>
           </HotkeysProvider>
         </MuxVideoUploadProvider>
