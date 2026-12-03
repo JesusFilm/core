@@ -1,9 +1,7 @@
-import { createHmac } from 'node:crypto'
-
 import { z } from 'zod'
 
 import type { PrismaClient } from '@core/prisma/media/client'
-import { boundedJson, sameSecret } from '@core/yoga/mcp/readContract'
+import { boundedJson } from '@core/yoga/mcp/readContract'
 
 import { createVideoByDirectUpload } from '../schema/mux/video/service'
 
@@ -169,50 +167,4 @@ export function muxUploadProvider(
       }
     }
   }
-}
-
-/** Authenticate exact raw bytes and freshness. Callback fields are only hints;
- * authenticated provider status remains the readiness authority.
- */
-export function muxCallbackJob(
-  raw: string,
-  signature: string,
-  secret: string,
-  now = Date.now()
-): string | undefined {
-  const parts = signature.split(',').map((value) => value.trim())
-  const timestamps = parts.filter((value) => value.startsWith('t='))
-  if (timestamps.length !== 1) throw new Error('ACCESS_DENIED_OR_NOT_FOUND')
-  const timestamp = timestamps[0].slice(2)
-  if (
-    !/^\d+$/.test(timestamp) ||
-    Math.abs(now / 1000 - Number(timestamp)) > 300
-  )
-    throw new Error('ACCESS_DENIED_OR_NOT_FOUND')
-  const expected = createHmac('sha256', secret)
-    .update(`${timestamp}.${raw}`)
-    .digest('hex')
-  if (
-    !parts.some(
-      (value) => value.startsWith('v1=') && sameSecret(value.slice(3), expected)
-    )
-  )
-    throw new Error('ACCESS_DENIED_OR_NOT_FOUND')
-  const event = z
-    .object({
-      type: z.string(),
-      data: z.object({
-        passthrough: z.string().uuid().optional(),
-        new_asset_settings: z
-          .object({ passthrough: z.string().uuid().optional() })
-          .optional()
-      })
-    })
-    .parse(JSON.parse(raw))
-  if (
-    !event.type.startsWith('video.asset.') &&
-    !event.type.startsWith('video.upload.')
-  )
-    return
-  return event.data.passthrough ?? event.data.new_asset_settings?.passthrough
 }

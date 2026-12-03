@@ -22,13 +22,20 @@ part of normal local startup; API Users owns the authority and its restricted
 Users-backed persistence. Admin uses the public issuer while server callbacks
 use the private Users origin.
 
+The local launcher defaults MCP edits, authoring, media sources, and image and
+video uploads to enabled. Validation requires the matching wiring and provider
+configuration before starting any service. Set `MCP_EDITS_ENABLED=false` in
+Journeys for a read-only check. This also defaults MCP authoring to off.
+These defaults apply to local launcher profiles.
+
 For source selection, enable Media in both Journeys and Media, retain normal
 Admin provider settings, and configure the matching read/permission/transport
 credentials and public trust binding. The full normal API topology retains Media
 even in content-only MCP mode. Intentional content-only mode sets both
 `MCP_MEDIA_ENABLED` flags false and leaves upload/generation/video flags off.
 
-For source-only work, leave the image/video upload and generation flags off.
+For source-only work, explicitly set the image and video upload flags to false.
+Leave image generation off.
 For direct uploads, enable `MCP_IMAGE_UPLOADS_ENABLED` and supply `JOURNEYS_ADMIN_URL`,
 the existing Images configuration, and `MCP_MEDIA_INGRESS_URL` for the signed-in
 Admin metadata continuation. There is no file ingress, upload ticket secret or

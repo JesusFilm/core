@@ -58,6 +58,20 @@ function localUrl(value: string | undefined, protocol: string, path?: RegExp) {
   return url
 }
 
+/** Apply preview defaults before validation and passing profiles to services. */
+export function applyLocalFeatureDefaults(profiles: LocalProfiles): void {
+  const owner = profiles['api-journeys']
+  const media = profiles['api-media']
+  const mcp = profiles['mcp-next-steps']
+
+  owner.MCP_EDITS_ENABLED ??= 'true'
+  mcp.MCP_AUTHORING_ENABLED ??= owner.MCP_EDITS_ENABLED
+  owner.MCP_MEDIA_ENABLED ??= media.MCP_MEDIA_ENABLED ?? 'true'
+  media.MCP_MEDIA_ENABLED ??= owner.MCP_MEDIA_ENABLED
+  media.MCP_IMAGE_UPLOADS_ENABLED ??= media.MCP_MEDIA_ENABLED
+  media.MCP_VIDEO_UPLOADS_ENABLED ??= media.MCP_IMAGE_UPLOADS_ENABLED
+}
+
 /** Inspect only the supplied profiles. No dotenv lookup or network activity. */
 export function validateLocalProfiles(profiles: LocalProfiles): Diagnostic[] {
   const diagnostics: Diagnostic[] = []
@@ -89,6 +103,13 @@ export function validateLocalProfiles(profiles: LocalProfiles): Diagnostic[] {
   })
   check('mcp-next-steps', 'runtime', () => {
     mcpConfig(mcp)
+    if (
+      (owner.MCP_EDITS_ENABLED !== undefined &&
+        !['true', 'false'].includes(owner.MCP_EDITS_ENABLED)) ||
+      (owner.MCP_EDITS_ENABLED === 'true') !==
+        (mcp.MCP_AUTHORING_ENABLED === 'true')
+    )
+      throw new Error()
     if (mcp.MCP_AUTH_MODE !== 'granted-reads') throw new Error()
   })
   const enabled = owner.MCP_MEDIA_ENABLED === 'true'
@@ -344,11 +365,7 @@ export function validateLocalProfiles(profiles: LocalProfiles): Diagnostic[] {
       })
     if (media.MCP_VIDEO_UPLOADS_ENABLED === 'true')
       check('api-media', 'video-provider-config', () => {
-        if (
-          !media.MUX_UGC_ACCESS_TOKEN_ID ||
-          !media.MUX_UGC_SECRET_KEY ||
-          (media.MCP_MUX_WEBHOOK_SECRET?.length ?? 0) < 32
-        )
+        if (!media.MUX_UGC_ACCESS_TOKEN_ID || !media.MUX_UGC_SECRET_KEY)
           throw new Error()
       })
     diagnostics.push({
@@ -668,6 +685,7 @@ export async function localMain(args: string[]) {
       })
     )
   ) as LocalProfiles
+  applyLocalFeatureDefaults(profiles)
   if (command === 'service') {
     if (
       validateLocalProfiles(profiles).some((entry) => entry.state === 'failed')

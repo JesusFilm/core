@@ -1,4 +1,4 @@
-import { createHmac, randomUUID } from 'node:crypto'
+import { randomUUID } from 'node:crypto'
 
 import { mockDeep } from 'vitest-mock-extended'
 
@@ -6,37 +6,13 @@ import type { PrismaClient } from '@core/prisma/media/client'
 
 import { createVideoByDirectUpload } from '../schema/mux/video/service'
 
-import { muxCallbackJob, muxUploadProvider } from './mcpVideoProvider'
+import { muxUploadProvider } from './mcpVideoProvider'
 
 vi.mock('../schema/mux/video/service', () => ({
   createVideoByDirectUpload: vi.fn()
 }))
 
 describe('video provider authentication and input', () => {
-  it('authenticates the exact callback bytes and tolerates signature rotation without trusting raw URLs', () => {
-    const id = randomUUID()
-    const secret = 'server-only-secret'
-    const raw = JSON.stringify({
-      type: 'video.asset.ready',
-      data: { passthrough: id }
-    })
-    const signature = createHmac('sha256', secret)
-      .update(`1000.${raw}`)
-      .digest('hex')
-    expect(
-      muxCallbackJob(raw, `t=1000,v1=bad,v1=${signature}`, secret, 1000000)
-    ).toBe(id)
-    expect(() =>
-      muxCallbackJob(raw + ' ', `t=1000,v1=${signature}`, secret, 1000000)
-    ).toThrow()
-    expect(() =>
-      muxCallbackJob(raw, `t=1000,v1=${signature}`, secret, 1301000)
-    ).toThrow()
-    expect(() =>
-      muxCallbackJob(raw, `t=1000,t=1000,v1=${signature}`, secret, 1000000)
-    ).toThrow()
-  })
-
   afterEach(() => vi.unstubAllGlobals())
 
   it('reuses Admin Mux options and records one direct upload without forwarding bytes', async () => {

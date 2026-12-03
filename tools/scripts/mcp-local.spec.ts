@@ -6,6 +6,7 @@ import { readFile } from 'node:fs/promises'
 
 import {
   type LocalProfiles,
+  applyLocalFeatureDefaults,
   checkAuthorityTopology,
   checkStartPorts,
   preflight,
@@ -77,6 +78,7 @@ function fixture(): LocalProfiles {
   return {
     'mcp-next-steps': {
       MCP_AUTH_MODE: 'granted-reads',
+      MCP_AUTHORING_ENABLED: 'false',
       MCP_PUBLIC_URL: 'http://127.0.0.1:4010/mcp',
       MCP_ISSUER_URL: issuer,
       MCP_AUTHORITY_URL: privateOrigin,
@@ -98,6 +100,7 @@ function fixture(): LocalProfiles {
       JOURNEYS_ADMIN_URL: 'http://127.0.0.1:4201',
       MCP_READS_ENABLED: 'true',
       MCP_READ_AUTHORITY_URL: privateOrigin,
+      MCP_EDITS_ENABLED: 'false',
       MCP_MEDIA_ENABLED: 'true',
       MCP_MEDIA_OWNER_URL: 'http://127.0.0.1:4005/mcp/media-sources',
       MEDIA_MCP_INTERNAL_SECRET: secret('media-internal'),
@@ -116,6 +119,7 @@ function fixture(): LocalProfiles {
       MEDIA_MCP_INTERNAL_SECRET: secret('media-internal'),
       MEDIA_MCP_AUTHORITY_SECRET: secret('media-read'),
       MCP_PERMISSION_MEDIA_SECRET: secret('media-permission'),
+      MCP_IMAGE_UPLOADS_ENABLED: 'false',
       CLOUDFLARE_IMAGE_ACCOUNT: 'synthetic',
       CLOUDFLARE_ACCOUNT_ID: 'synthetic',
       CLOUDFLARE_IMAGES_TOKEN: secret('cloudflare'),
@@ -147,6 +151,98 @@ function fixture(): LocalProfiles {
 }
 
 describe('local media preflight', () => {
+  it('defaults editing, authoring, media and uploads on, and validates their wiring', () => {
+    const profiles = fixture()
+    const journeys = profiles['api-journeys']
+    const media = profiles['api-media']
+    const mcp = profiles['mcp-next-steps']
+    delete journeys.MCP_EDITS_ENABLED
+    delete journeys.MCP_MEDIA_ENABLED
+    delete media.MCP_MEDIA_ENABLED
+    delete media.MCP_IMAGE_UPLOADS_ENABLED
+    delete mcp.MCP_AUTHORING_ENABLED
+
+    applyLocalFeatureDefaults(profiles)
+
+    expect(journeys).toMatchObject({
+      MCP_EDITS_ENABLED: 'true',
+      MCP_MEDIA_ENABLED: 'true'
+    })
+    expect(mcp.MCP_AUTHORING_ENABLED).toBe('true')
+    expect(media).toMatchObject({
+      MCP_MEDIA_ENABLED: 'true',
+      MCP_IMAGE_UPLOADS_ENABLED: 'true',
+      MCP_VIDEO_UPLOADS_ENABLED: 'true'
+    })
+    expect(validateLocalProfiles(profiles)).toEqual(
+      expect.arrayContaining([
+        {
+          component: 'mcp-next-steps',
+          category: 'authoring-participant',
+          state: 'failed'
+        },
+        {
+          component: 'api-media',
+          category: 'direct-upload-config',
+          state: 'failed'
+        },
+        {
+          component: 'api-media',
+          category: 'video-provider-config',
+          state: 'failed'
+        }
+      ])
+    )
+  })
+
+  it('accepts video uploads with the existing Admin Mux credentials', () => {
+    const profiles = fixture()
+    const media = profiles['api-media']
+    Object.assign(media, {
+      MCP_IMAGE_UPLOADS_ENABLED: 'true',
+      MCP_VIDEO_UPLOADS_ENABLED: 'true',
+      MCP_MEDIA_INGRESS_URL: media.JOURNEYS_ADMIN_URL,
+      MUX_UGC_ACCESS_TOKEN_ID: 'synthetic-token-id',
+      MUX_UGC_SECRET_KEY: secret('mux')
+    })
+    profiles['journeys-admin'].MCP_MEDIA_INGRESS_URL =
+      media.MCP_MEDIA_INGRESS_URL
+
+    expect(
+      validateLocalProfiles(profiles).filter(
+        (entry) => entry.state === 'failed'
+      )
+    ).toEqual([])
+
+    delete media.MUX_UGC_SECRET_KEY
+    expect(validateLocalProfiles(profiles)).toContainEqual({
+      component: 'api-media',
+      category: 'video-provider-config',
+      state: 'failed'
+    })
+  })
+
+  it('propagates explicit editing and media opt-outs to dependent capabilities', () => {
+    const profiles = fixture()
+    const journeys = profiles['api-journeys']
+    const media = profiles['api-media']
+    const mcp = profiles['mcp-next-steps']
+    journeys.MCP_EDITS_ENABLED = 'false'
+    journeys.MCP_MEDIA_ENABLED = 'false'
+    delete media.MCP_MEDIA_ENABLED
+    delete media.MCP_IMAGE_UPLOADS_ENABLED
+    delete mcp.MCP_AUTHORING_ENABLED
+
+    applyLocalFeatureDefaults(profiles)
+
+    expect(mcp.MCP_AUTHORING_ENABLED).toBe('false')
+    expect(media).toMatchObject({
+      MCP_MEDIA_ENABLED: 'false',
+      MCP_IMAGE_UPLOADS_ENABLED: 'false',
+      MCP_VIDEO_UPLOADS_ENABLED: 'false'
+    })
+  })
+
   it('composes all normal APIs and the watcher with one Users host and no standalone wrapper', () => {
     const normal = readFileSync('Procfile', 'utf8').trim().split('\n')
     const mcp = readFileSync('Procfile.mcp', 'utf8').trim().split('\n')
@@ -327,6 +423,7 @@ describe('local media preflight', () => {
 
   it('checks enabled MCP authoring binding, credential and authority routing', () => {
     const profiles = fixture()
+    profiles['api-journeys'].MCP_EDITS_ENABLED = 'true'
     Object.assign(profiles['mcp-next-steps'], {
       MCP_AUTHORING_ENABLED: 'true',
       MCP_AUTHORING_INTERNAL_URL:

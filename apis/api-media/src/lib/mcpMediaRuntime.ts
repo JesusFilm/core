@@ -187,10 +187,6 @@ export function mediaRuntime(
               {
                 ...config,
                 ...uploads,
-                muxWebhookSecret:
-                  env.MCP_VIDEO_UPLOADS_ENABLED === 'true'
-                    ? z.string().min(32).parse(env.MCP_MUX_WEBHOOK_SECRET)
-                    : undefined,
                 flags:
                   dependencies.flags ??
                   (async () => ({ mediaLibrary: true, websiteMode: false }))

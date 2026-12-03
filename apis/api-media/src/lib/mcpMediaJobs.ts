@@ -824,7 +824,7 @@ export function createMediaJobs(
         !job.active
       )
         return false
-      // A callback or cancellation can advance the job during the send.
+      // Polling or cancellation can advance the job during the send.
       if (
         (outcome === 'unknown' || outcome === 'rejected') &&
         job.state === 'processing'
@@ -1401,11 +1401,6 @@ export function createMediaJobs(
   }
   return {
     verifyCutover,
-    async callback(providerId: string) {
-      const job = await media.mcpMediaJob.findUnique({ where: { providerId } })
-      if (job?.kind === 'video_upload' && job.dispatchReceiptId)
-        await reconcileJob(job.id)
-    },
     holdOutput,
     closeOutput,
     admit,
