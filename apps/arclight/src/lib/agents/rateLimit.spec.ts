@@ -14,7 +14,9 @@ const { store, incr, expire, exec } = vi.hoisted(() => {
       return count
     }),
     expire: vi.fn((_key: string, _seconds: number): number => 1),
-    exec: vi.fn(async (results: ExecResult): Promise<ExecResult | null> => results)
+    exec: vi.fn(
+      async (results: ExecResult): Promise<ExecResult | null> => results
+    )
   }
 })
 
