@@ -1764,6 +1764,14 @@ describe('videoVariant', () => {
           originId: null,
           restrictDownloadPlatforms: [],
           restrictViewPlatforms: [],
+          biblicallyAccuratePortrayal: null,
+          gospelEndSeconds: null,
+          gospelPresentation: null,
+          gospelStartSeconds: null,
+          opportunityToRespond: null,
+          opportunityToRespondEndSeconds: null,
+          personOfJesusDisplayed: null,
+          validationComments: null,
           restrictTranslations: false,
           publishedAt: null
         })
@@ -1815,6 +1823,14 @@ describe('videoVariant', () => {
           originId: null,
           restrictDownloadPlatforms: [],
           restrictViewPlatforms: [],
+          biblicallyAccuratePortrayal: null,
+          gospelEndSeconds: null,
+          gospelPresentation: null,
+          gospelStartSeconds: null,
+          opportunityToRespond: null,
+          opportunityToRespondEndSeconds: null,
+          personOfJesusDisplayed: null,
+          validationComments: null,
           restrictTranslations: false,
           publishedAt: null
         })
@@ -2640,6 +2656,14 @@ describe('videoVariant', () => {
           originId: null,
           restrictDownloadPlatforms: [],
           restrictViewPlatforms: [],
+          biblicallyAccuratePortrayal: null,
+          gospelEndSeconds: null,
+          gospelPresentation: null,
+          gospelStartSeconds: null,
+          opportunityToRespond: null,
+          opportunityToRespondEndSeconds: null,
+          personOfJesusDisplayed: null,
+          validationComments: null,
           restrictTranslations: false,
           publishedAt: null
         })
@@ -2689,6 +2713,14 @@ describe('videoVariant', () => {
           originId: null,
           restrictDownloadPlatforms: [],
           restrictViewPlatforms: [],
+          biblicallyAccuratePortrayal: null,
+          gospelEndSeconds: null,
+          gospelPresentation: null,
+          gospelStartSeconds: null,
+          opportunityToRespond: null,
+          opportunityToRespondEndSeconds: null,
+          personOfJesusDisplayed: null,
+          validationComments: null,
           restrictTranslations: false,
           publishedAt: null
         })
