@@ -63,12 +63,9 @@ const LanguageQuery = z.string().optional().openapi({
 const ParentSchema = z
   .object({
     id: z.string().openapi({ example: '1_jf-0-0' }),
-    title: z
-      .string()
-      .nullable()
-      .openapi({
-        description: 'null if the parent is not offered in this language'
-      })
+    title: z.string().nullable().openapi({
+      description: 'null if the parent is not offered in this language'
+    })
   })
   .nullable()
   .openapi('Parent')
