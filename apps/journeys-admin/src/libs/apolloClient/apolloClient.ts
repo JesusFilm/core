@@ -21,10 +21,12 @@ import { getFirebaseAuth, logout } from '../auth/firebase'
 import { cache } from './cache'
 import { DebounceLink } from './DebounceLink'
 import { MutationQueueLink } from './MutationQueueLink'
+import { MutationActivityLink } from './MutationActivityLink/MutationActivityLink'
 
 const ssrMode = typeof window === 'undefined'
 let apolloClient: ApolloClient
 let browserDebounceLink: DebounceLink | undefined
+let browserMutationActivityLink: MutationActivityLink | undefined
 
 const DEFAULT_DEBOUNCE_TIMEOUT = 500
 
@@ -184,8 +186,10 @@ export function createApolloClient(token?: string): ApolloClient {
   const errorLink = createErrorLink()
 
   const mutationQueueLink = new MutationQueueLink()
+  const mutationActivityLink = new MutationActivityLink()
   const debounceLink = new DebounceLink(DEFAULT_DEBOUNCE_TIMEOUT)
   if (!ssrMode) browserDebounceLink = debounceLink
+  if (!ssrMode) browserMutationActivityLink = mutationActivityLink
 
   // Split link: use SSE for subscriptions, HTTP for queries/mutations
   const splitLink = ApolloLink.split(
@@ -202,6 +206,7 @@ export function createApolloClient(token?: string): ApolloClient {
 
   const link = ApolloLink.from([
     errorLink,
+    mutationActivityLink,
     debounceLink,
     mutationQueueLink,
     authLink,
@@ -225,6 +230,10 @@ export function createApolloClient(token?: string): ApolloClient {
  */
 export function hasPendingDebouncedWrites(): boolean {
   return browserDebounceLink?.hasPending() ?? false
+}
+
+export function getMutationActivity(): { pending: number; revision: number } {
+  return browserMutationActivityLink?.snapshot() ?? { pending: 0, revision: 0 }
 }
 
 interface InitializeApolloOptions {
