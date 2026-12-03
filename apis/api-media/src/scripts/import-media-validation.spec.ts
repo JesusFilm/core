@@ -2,7 +2,10 @@ import { readFile, writeFile } from 'fs/promises'
 
 import { prismaMock } from '../../test/prismaMock'
 
-import { applyImportPlan, importMediaValidation } from './import-media-validation'
+import {
+  applyImportPlan,
+  importMediaValidation
+} from './import-media-validation'
 import { type VideoImportPlan } from './import-media-validation/plan'
 
 vi.mock('fs/promises', () => ({

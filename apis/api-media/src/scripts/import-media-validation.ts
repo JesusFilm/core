@@ -170,16 +170,19 @@ export async function importMediaValidation(
   diffPath = DEFAULT_DIFF_PATH
 ): Promise<{ summary: ImportSummary; applyResult?: ApplyResult }> {
   logger.info(
-    { csvPath, database: describeDatabase(), mode: apply ? 'apply' : 'dry-run' },
+    {
+      csvPath,
+      database: describeDatabase(),
+      mode: apply ? 'apply' : 'dry-run'
+    },
     'Media Validation import starting'
   )
 
   const sheet = parseMediaValidationSheet(await readFile(csvPath, 'utf8'))
-  const currentVideos: CurrentMediaValidation[] =
-    await prisma.video.findMany({
-      where: { id: { in: sheet.videos.map((video) => video.videoId) } },
-      select: MEDIA_VALIDATION_SELECT
-    })
+  const currentVideos: CurrentMediaValidation[] = await prisma.video.findMany({
+    where: { id: { in: sheet.videos.map((video) => video.videoId) } },
+    select: MEDIA_VALIDATION_SELECT
+  })
   const plan = planImport(
     sheet.videos,
     new Map(currentVideos.map((video) => [video.id, video]))
@@ -225,9 +228,7 @@ export async function importMediaValidation(
 export async function main(argv: string[] = process.argv): Promise<void> {
   const csvPath = argv.slice(2).find((arg) => !arg.startsWith('--'))
   if (csvPath == null) {
-    logger.error(
-      'Usage: import-media-validation <path/to/sheet.csv> [--apply]'
-    )
+    logger.error('Usage: import-media-validation <path/to/sheet.csv> [--apply]')
     process.exitCode = 1
     return
   }

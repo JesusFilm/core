@@ -229,18 +229,18 @@ Relative CSV paths resolve from the workspace root.
 
 ### Column mapping
 
-| Sheet column                                           | Video field                      |
-| ------------------------------------------------------ | -------------------------------- |
-| Gospel Presentation (Y/N)                              | `gospelPresentation`             |
-| Timestamp at START of Gospel Presentation              | `gospelStartSeconds`             |
-| Timestamp at END of Gospel Presentation                | `gospelEndSeconds`               |
-| Cru Gospel Presentation INCLUDES Opportunity to Respond | `opportunityToRespond`          |
-| Timestamp of END of Opportunity to Respond             | `opportunityToRespondEndSeconds` |
-| Biblically Accurate Portrayal of Jesus (Y/N)           | `biblicallyAccuratePortrayal`    |
-| Person of Jesus Displayed (Y/N)                        | `personOfJesusDisplayed`         |
-| Comments                                               | `validationComments`             |
-| Cru Gospel (previously identified) (Y/N)               | appended to `validationComments` as `Cru Gospel (previously identified): Yes\|No` |
-| MCID                                                   | `Video.id`                       |
+| Sheet column                                            | Video field                                                                       |
+| ------------------------------------------------------- | --------------------------------------------------------------------------------- |
+| Gospel Presentation (Y/N)                               | `gospelPresentation`                                                              |
+| Timestamp at START of Gospel Presentation               | `gospelStartSeconds`                                                              |
+| Timestamp at END of Gospel Presentation                 | `gospelEndSeconds`                                                                |
+| Cru Gospel Presentation INCLUDES Opportunity to Respond | `opportunityToRespond`                                                            |
+| Timestamp of END of Opportunity to Respond              | `opportunityToRespondEndSeconds`                                                  |
+| Biblically Accurate Portrayal of Jesus (Y/N)            | `biblicallyAccuratePortrayal`                                                     |
+| Person of Jesus Displayed (Y/N)                         | `personOfJesusDisplayed`                                                          |
+| Comments                                                | `validationComments`                                                              |
+| Cru Gospel (previously identified) (Y/N)                | appended to `validationComments` as `Cru Gospel (previously identified): Yes\|No` |
+| MCID                                                    | `Video.id`                                                                        |
 
 Other columns are ignored. Timestamps accept `H:MM:SS` or `MM:SS`, exactly as
 the Nexus form does. Blank cells leave the field as it is.

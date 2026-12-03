@@ -1,8 +1,4 @@
-import {
-  parseMediaValidationSheet,
-  parseTimestamp,
-  parseYesNo
-} from './sheet'
+import { parseMediaValidationSheet, parseTimestamp, parseYesNo } from './sheet'
 
 // Mirrors the real export's quirks: trailing spaces and an in-cell line
 // break in headers, plus columns the import ignores. All rows are made up.
