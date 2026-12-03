@@ -111,7 +111,7 @@ async function request<T>(
     method: 'POST',
     headers: {
       'content-type': 'application/json',
-      'x-graphql-client-name': 'arclight-agents'
+      'x-graphql-client-name': 'arclight'
     },
     body: JSON.stringify({ query, variables })
   })
