@@ -46,7 +46,11 @@ export async function assertSlugPrefixOwnedByVideo(
     select: { slug: true }
   })
   if (video?.slug === slugPrefix) return
-  throw new NotUniqueError('Video slug already exists', [
+  const message =
+    video?.slug == null
+      ? 'Variant slug prefix must match the slug of its video'
+      : `Variant slug must start with the video's current slug "${video.slug}"`
+  throw new NotUniqueError(message, [
     { path: ['input', 'slug'], value: slugPrefix }
   ])
 }
