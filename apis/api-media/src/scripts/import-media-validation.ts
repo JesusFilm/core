@@ -52,6 +52,20 @@ export interface ApplyResult {
   changedSinceReadVideoIds: string[]
 }
 
+/** A batch failed; `partialResult` holds the batches already committed. */
+export class ApplyImportPlanError extends Error {
+  constructor(
+    readonly partialResult: ApplyResult,
+    cause: unknown
+  ) {
+    super(
+      `Media Validation apply failed after ${partialResult.updatedVideoIds.length} updates`,
+      { cause }
+    )
+    this.name = 'ApplyImportPlanError'
+  }
+}
+
 /**
  * Each update repeats `field: null` for every field it writes, so a value
  * entered in Nexus between the dry read and this write is never overwritten:
@@ -69,19 +83,24 @@ export async function applyImportPlan(
 
   for (let start = 0; start < writable.length; start += batchSize) {
     const batch = writable.slice(start, start + batchSize)
-    const counts = await prisma.$transaction(
-      batch.map((plan) =>
-        prisma.video.updateMany({
-          where: {
-            id: plan.videoId,
-            ...Object.fromEntries(
-              Object.keys(plan.fills).map((field) => [field, null])
-            )
-          },
-          data: plan.fills
-        })
+    let counts: Prisma.BatchPayload[]
+    try {
+      counts = await prisma.$transaction(
+        batch.map((plan) =>
+          prisma.video.updateMany({
+            where: {
+              id: plan.videoId,
+              ...Object.fromEntries(
+                Object.keys(plan.fills).map((field) => [field, null])
+              )
+            },
+            data: plan.fills
+          })
+        )
       )
-    )
+    } catch (error) {
+      throw new ApplyImportPlanError(result, error)
+    }
     batch.forEach((plan, index) => {
       if (counts[index].count > 0) result.updatedVideoIds.push(plan.videoId)
       else result.changedSinceReadVideoIds.push(plan.videoId)
@@ -110,7 +129,8 @@ function buildDiff(
   sheet: SheetParseResult,
   plan: ImportPlan,
   summary: ImportSummary,
-  applyResult?: ApplyResult
+  applyResult?: ApplyResult,
+  applyError?: string
 ): unknown {
   return {
     generatedAt: new Date().toISOString(),
@@ -118,6 +138,7 @@ function buildDiff(
     mode,
     summary,
     applyResult,
+    applyError,
     videos: plan.videos
       .filter(
         (video) =>
@@ -189,24 +210,36 @@ export async function importMediaValidation(
   )
   const summary = summarizeImport(sheet, plan)
 
-  const applyResult = apply ? await applyImportPlan(plan.videos) : undefined
+  const mode = apply ? 'apply' : 'dry-run'
+  async function writeDiff(
+    applyResult?: ApplyResult,
+    applyError?: string
+  ): Promise<void> {
+    await mkdir(path.dirname(diffPath), { recursive: true })
+    await writeFile(
+      diffPath,
+      `${JSON.stringify(
+        buildDiff(csvPath, mode, sheet, plan, summary, applyResult, applyError),
+        null,
+        2
+      )}\n`
+    )
+  }
 
-  await mkdir(path.dirname(diffPath), { recursive: true })
-  await writeFile(
-    diffPath,
-    `${JSON.stringify(
-      buildDiff(
-        csvPath,
-        apply ? 'apply' : 'dry-run',
-        sheet,
-        plan,
-        summary,
-        applyResult
-      ),
-      null,
-      2
-    )}\n`
-  )
+  // Written before applying, so the plan survives a run that dies mid-apply.
+  await writeDiff()
+
+  let applyResult: ApplyResult | undefined
+  if (apply) {
+    try {
+      applyResult = await applyImportPlan(plan.videos)
+    } catch (error) {
+      if (error instanceof ApplyImportPlanError)
+        await writeDiff(error.partialResult, String(error.cause))
+      throw error
+    }
+    await writeDiff(applyResult)
+  }
 
   logger.info({ summary }, 'Media Validation import summary')
   if (applyResult != null) {

@@ -3,6 +3,7 @@ import { readFile, writeFile } from 'fs/promises'
 import { prismaMock } from '../../test/prismaMock'
 
 import {
+  ApplyImportPlanError,
   applyImportPlan,
   importMediaValidation
 } from './import-media-validation'
@@ -33,6 +34,7 @@ const NULL_FIELDS = {
 
 describe('import-media-validation', () => {
   beforeEach(() => {
+    vi.mocked(writeFile).mockClear()
     vi.mocked(readFile).mockResolvedValue(CSV)
     prismaMock.video.findMany.mockResolvedValue([
       { id: 'vid_known', ...NULL_FIELDS }
@@ -121,6 +123,24 @@ describe('import-media-validation', () => {
       changedSinceReadVideoIds: ['vid_known']
     })
   })
+
+  it('writes the plan before applying and records a failed apply', async () => {
+    prismaMock.$transaction.mockRejectedValue(new Error('connection lost'))
+
+    await expect(
+      importMediaValidation('sheet.csv', true, '/tmp/diff.json')
+    ).rejects.toBeInstanceOf(ApplyImportPlanError)
+
+    expect(writeFile).toHaveBeenCalledTimes(2)
+    const planned = JSON.parse(vi.mocked(writeFile).mock.calls[0][1] as string)
+    expect(planned.applyResult).toBeUndefined()
+    expect(planned.videos[0].videoId).toBe('vid_known')
+    const failed = JSON.parse(vi.mocked(writeFile).mock.calls[1][1] as string)
+    expect(failed).toMatchObject({
+      applyResult: { updatedVideoIds: [], changedSinceReadVideoIds: [] },
+      applyError: 'Error: connection lost'
+    })
+  })
 })
 
 describe('applyImportPlan', () => {
@@ -144,5 +164,30 @@ describe('applyImportPlan', () => {
     expect(prismaMock.$transaction).toHaveBeenCalledTimes(2)
     expect(prismaMock.video.updateMany).toHaveBeenCalledTimes(3)
     expect(result.updatedVideoIds).toEqual(['a', 'b', 'c'])
+  })
+
+  it('keeps the committed batches when a later batch fails', async () => {
+    prismaMock.$transaction
+      .mockImplementationOnce(((updates: unknown[]) =>
+        Promise.all(updates)) as never)
+      .mockRejectedValueOnce(new Error('connection lost'))
+    prismaMock.video.updateMany.mockResolvedValue({ count: 1 })
+
+    const plans: VideoImportPlan[] = ['a', 'b', 'c'].map((videoId) => ({
+      videoId,
+      rows: [2],
+      fills: { gospelPresentation: false },
+      conflicts: []
+    }))
+
+    const error: unknown = await applyImportPlan(plans, 2).catch(
+      (rejection: unknown) => rejection
+    )
+
+    expect(error).toBeInstanceOf(ApplyImportPlanError)
+    expect((error as ApplyImportPlanError).partialResult).toEqual({
+      updatedVideoIds: ['a', 'b'],
+      changedSinceReadVideoIds: []
+    })
   })
 })

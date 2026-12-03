@@ -267,6 +267,9 @@ the Nexus form does. Blank cells leave the field as it is.
   rows, conflicts, unknown ids, malformed values).
 - A per-video diff at `.cache/api-media/media-validation-import-diff.json`
   (gitignored) listing every fill, conflict, unknown id and malformed value.
+  With `--apply` it is written before any update, then rewritten with
+  `applyResult` afterwards. If a batch fails, the rewrite keeps the batches
+  already committed under `applyResult`, plus the `applyError`.
 
 ### Search and caches
 
