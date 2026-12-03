@@ -98,38 +98,59 @@ const LISTING_QUERY = `
 
 const cache = new Map<string, { expires: number; value: unknown }>()
 
-async function request<T>(
+async function post<T>(
   name: string,
   query: string,
   variables: Record<string, unknown>
+): Promise<{ data?: T; errors?: Array<{ message: string }> }> {
+  let response: Response
+  try {
+    response = await fetch(GATEWAY_URL, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'x-graphql-client-name': 'arclight'
+      },
+      body: JSON.stringify({ query, variables })
+    })
+  } catch {
+    throw new SourceError(`Gateway unreachable for ${name}`)
+  }
+  if (!response.ok) {
+    throw new SourceError(`Gateway returned ${response.status} for ${name}`)
+  }
+  try {
+    return (await response.json()) as {
+      data?: T
+      errors?: Array<{ message: string }>
+    }
+  } catch {
+    throw new SourceError(`Gateway returned invalid JSON for ${name}`)
+  }
+}
+
+async function request<T>(
+  name: string,
+  query: string,
+  variables: Record<string, unknown>,
+  notFoundValue?: T
 ): Promise<T> {
   const key = JSON.stringify([name, variables])
   const hit = cache.get(key)
   if (hit != null && hit.expires > Date.now()) return hit.value as T
 
-  const response = await fetch(GATEWAY_URL, {
-    method: 'POST',
-    headers: {
-      'content-type': 'application/json',
-      'x-graphql-client-name': 'arclight'
-    },
-    body: JSON.stringify({ query, variables })
-  })
-  const body = (await response.json()) as {
-    data?: T
-    errors?: Array<{ message: string }>
-  }
-  const notFound =
-    body.errors?.some((e) => /not found/i.test(e.message)) ?? false
-  if (!notFound && (body.errors?.length ?? 0) > 0) {
+  const body = await post<T>(name, query, variables)
+  if ((body.errors?.length ?? 0) > 0) {
+    const notFound =
+      body.errors?.some((e) => /not found/i.test(e.message)) ?? false
+    if (notFound && notFoundValue !== undefined) return notFoundValue
     throw new SourceError(`Gateway error in ${name}`)
   }
-  if (!notFound && body.data == null) {
+  if (body.data == null) {
     throw new SourceError(`Gateway returned no data for ${name}`)
   }
-  const value = (notFound ? { video: null } : body.data) as T
-  cache.set(key, { expires: Date.now() + CACHE_TTL_MS, value })
-  return value
+  cache.set(key, { expires: Date.now() + CACHE_TTL_MS, value: body.data })
+  return body.data
 }
 
 function localized(texts: GatewayText[]): LocalizedText[] {
@@ -172,7 +193,7 @@ export const gatewaySource: AgentsSource = {
         images: Array<{ videoStill: string | null }>
         variants: Array<{ language: GatewayLanguage }>
       } | null
-    }>('media', MEDIA_QUERY, { id: mediaId })
+    }>('media', MEDIA_QUERY, { id: mediaId }, { video: null })
     const video = data.video
     if (video == null) return null
 
@@ -224,7 +245,7 @@ export const gatewaySource: AgentsSource = {
           }>
         }>
       } | null
-    }>('variant', VARIANT_QUERY, { id: mediaId, languageId })
+    }>('variant', VARIANT_QUERY, { id: mediaId, languageId }, { video: null })
     const variant = data.video?.variants[0]
     if (variant == null) return null
     const record: VariantRecord = {
@@ -247,7 +268,7 @@ export const gatewaySource: AgentsSource = {
   async getChildIds(mediaId) {
     const data = await request<{
       video: { children: Array<{ id: string }> } | null
-    }>('children', CHILDREN_QUERY, { id: mediaId })
+    }>('children', CHILDREN_QUERY, { id: mediaId }, { video: null })
     return data.video?.children.map((c) => c.id) ?? []
   },
 

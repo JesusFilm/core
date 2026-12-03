@@ -7,7 +7,16 @@ const PLANS: Record<string, { limit: number }> = {
   [DEMO_API_KEY]: { limit: 60 }
 }
 
+const SWEEP_THRESHOLD = 10_000
+
 const buckets = new Map<string, { count: number; resetAt: number }>()
+
+function sweepExpired(now: number): void {
+  if (buckets.size < SWEEP_THRESHOLD) return
+  for (const [key, bucket] of buckets) {
+    if (bucket.resetAt <= now) buckets.delete(key)
+  }
+}
 
 export interface RateLimitResult {
   ok: boolean
@@ -43,8 +52,9 @@ export function checkRateLimit(request: Request): RateLimitResult {
 
   const plan = apiKey != null && apiKey !== '' ? apiKey : 'anonymous'
   const { limit } = PLANS[plan]
-  const bucketKey = plan === 'anonymous' ? `ip:${clientIp(request)}` : plan
+  const bucketKey = `${plan}:${clientIp(request)}`
   const now = Date.now()
+  sweepExpired(now)
   let bucket = buckets.get(bucketKey)
   if (bucket == null || bucket.resetAt <= now) {
     bucket = { count: 0, resetAt: now + WINDOW_MS }

@@ -2,8 +2,7 @@
 
 import { ReactNode, useEffect, useState } from 'react'
 
-type Protocol = 'rest' | 'mcp'
-type Operation = 'search' | 'get' | 'children' | 'languages' | 'tools'
+type Operation = 'search' | 'get' | 'children' | 'languages'
 
 interface Inputs {
   language: string
@@ -15,10 +14,8 @@ interface Inputs {
 }
 
 interface PreparedRequest {
-  method: 'GET' | 'POST'
   path: string
   headers: Record<string, string>
-  body?: string
 }
 
 interface Result {
@@ -99,130 +96,51 @@ const EXAMPLES: Array<
   }
 ]
 
-function prepare(
-  protocol: Protocol,
-  operation: Operation,
-  inputs: Inputs
-): PreparedRequest {
-  const keyHeader: Record<string, string> =
+function prepare(operation: Operation, inputs: Inputs): PreparedRequest {
+  const headers: Record<string, string> =
     inputs.apiKey === '' ? {} : { 'x-api-key': inputs.apiKey }
-  const languageParam =
-    inputs.language === ''
-      ? ''
-      : `?language=${encodeURIComponent(inputs.language)}`
-  if (protocol === 'rest') {
-    if (operation === 'languages') {
-      return { method: 'GET', path: '/agents/v1/languages', headers: keyHeader }
+  if (operation === 'languages') {
+    return { path: '/agents/v1/languages', headers }
+  }
+  if (operation === 'get') {
+    const languageParam =
+      inputs.language === ''
+        ? ''
+        : `?language=${encodeURIComponent(inputs.language)}`
+    return {
+      path: `/agents/v1/videos/${encodeURIComponent(inputs.videoId)}${languageParam}`,
+      headers
     }
-    if (operation === 'get') {
-      return {
-        method: 'GET',
-        path: `/agents/v1/videos/${encodeURIComponent(inputs.videoId)}${languageParam}`,
-        headers: keyHeader
-      }
-    }
-    if (operation === 'children') {
-      const params = new URLSearchParams()
-      if (inputs.language !== '') params.set('language', inputs.language)
-      if (inputs.cursor !== '') params.set('cursor', inputs.cursor)
-      const query = params.toString()
-      return {
-        method: 'GET',
-        path: `/agents/v1/videos/${encodeURIComponent(inputs.videoId)}/children${query === '' ? '' : `?${query}`}`,
-        headers: keyHeader
-      }
-    }
+  }
+  if (operation === 'children') {
     const params = new URLSearchParams()
     if (inputs.language !== '') params.set('language', inputs.language)
-    if (inputs.query !== '') params.set('q', inputs.query)
-    if (inputs.collection !== '') params.set('collection', inputs.collection)
+    if (inputs.cursor !== '') params.set('cursor', inputs.cursor)
+    const query = params.toString()
     return {
-      method: 'GET',
-      path: `/agents/v1/search?${params.toString()}`,
-      headers: keyHeader
+      path: `/agents/v1/videos/${encodeURIComponent(inputs.videoId)}/children${query === '' ? '' : `?${query}`}`,
+      headers
     }
   }
-  const languageArgument: Record<string, string> =
-    inputs.language === '' ? {} : { language: inputs.language }
-  const searchArguments: Record<string, string> = { ...languageArgument }
-  if (inputs.query !== '') searchArguments.query = inputs.query
-  if (inputs.collection !== '') searchArguments.collection = inputs.collection
-  const message =
-    operation === 'tools'
-      ? { jsonrpc: '2.0', id: 1, method: 'tools/list' }
-      : {
-          jsonrpc: '2.0',
-          id: 1,
-          method: 'tools/call',
-          params:
-            operation === 'get'
-              ? {
-                  name: 'get',
-                  arguments: { id: inputs.videoId, ...languageArgument }
-                }
-              : operation === 'children'
-                ? {
-                    name: 'children',
-                    arguments: {
-                      id: inputs.videoId,
-                      ...languageArgument,
-                      ...(inputs.cursor === '' ? {} : { cursor: inputs.cursor })
-                    }
-                  }
-                : { name: 'search', arguments: searchArguments }
-        }
-  return {
-    method: 'POST',
-    path: '/agents/mcp',
-    headers: {
-      'content-type': 'application/json',
-      accept: 'application/json, text/event-stream',
-      ...keyHeader
-    },
-    body: JSON.stringify(message, null, 2)
-  }
+  const params = new URLSearchParams()
+  if (inputs.language !== '') params.set('language', inputs.language)
+  if (inputs.query !== '') params.set('q', inputs.query)
+  if (inputs.collection !== '') params.set('collection', inputs.collection)
+  return { path: `/agents/v1/search?${params.toString()}`, headers }
 }
 
 function toCurl(request: PreparedRequest, origin: string): string {
-  const parts = [`curl -i${request.method === 'POST' ? ' -X POST' : ''}`]
-  parts.push(`'${origin}${request.path}'`)
+  const parts = ['curl -i', `'${origin}${request.path}'`]
   for (const [name, value] of Object.entries(request.headers)) {
     parts.push(`-H '${name}: ${value}'`)
-  }
-  if (request.body != null) {
-    parts.push(`-d '${JSON.stringify(JSON.parse(request.body))}'`)
   }
   return parts.join(' \\\n  ')
 }
 
-function parseBody(
-  protocol: Protocol,
-  text: string
-): { pretty: string; embedUrl: string | null } {
+function parseBody(text: string): { pretty: string; embedUrl: string | null } {
   try {
     const json = JSON.parse(text) as {
       media?: { embed?: { url?: string } } | null
-      result?: { content?: Array<{ type: string; text?: string }> }
-    }
-    const inner = json.result?.content?.[0]?.text
-    if (protocol === 'mcp' && inner != null) {
-      const payload = JSON.parse(inner) as {
-        media?: { embed?: { url?: string } } | null
-      }
-      return {
-        pretty: JSON.stringify(
-          {
-            ...json,
-            result: {
-              ...json.result,
-              content: [{ type: 'text', text: payload }]
-            }
-          },
-          null,
-          2
-        ),
-        embedUrl: payload.media?.embed?.url ?? null
-      }
     }
     return {
       pretty: JSON.stringify(json, null, 2),
@@ -303,7 +221,6 @@ function Panel({
 
 export function Playground(): ReactNode {
   const [origin, setOrigin] = useState('')
-  const [protocol, setProtocol] = useState<Protocol>('rest')
   const [operation, setOperation] = useState<Operation>('search')
   const [inputs, setInputs] = useState<Inputs>({
     language: 'es',
@@ -320,12 +237,7 @@ export function Playground(): ReactNode {
     setOrigin(window.location.origin)
   }, [])
 
-  const activeOperation =
-    (operation === 'tools' && protocol !== 'mcp') ||
-    (operation === 'languages' && protocol !== 'rest')
-      ? 'search'
-      : operation
-  const request = prepare(protocol, activeOperation, inputs)
+  const request = prepare(operation, inputs)
 
   function update(field: keyof Inputs): (value: string) => void {
     return (value) => setInputs((current) => ({ ...current, [field]: value }))
@@ -335,13 +247,9 @@ export function Playground(): ReactNode {
     setLoading(true)
     const started = performance.now()
     try {
-      const response = await fetch(request.path, {
-        method: request.method,
-        headers: request.headers,
-        body: request.body
-      })
+      const response = await fetch(request.path, { headers: request.headers })
       const text = await response.text()
-      const { pretty, embedUrl } = parseBody(protocol, text)
+      const { pretty, embedUrl } = parseBody(text)
       setResult({
         status: response.status,
         ms: Math.round(performance.now() - started),
@@ -385,7 +293,7 @@ export function Playground(): ReactNode {
             MP4, and translated text. Language defaults to en. If a video is not
             offered in a language you get an error listing the ones it is, never
             English instead. Demo key <code className="font-mono">demo</code>{' '}
-            allows 60 requests a minute; no key allows 10.
+            allows 60 requests a minute per IP; no key allows 10.
           </p>
           <p className="flex flex-wrap gap-x-4 gap-y-1 text-sm">
             <a className="text-blue-700 underline" href="/agents/v1/docs">
@@ -404,47 +312,29 @@ export function Playground(): ReactNode {
           <div className="flex flex-wrap items-center gap-2">
             <div className="flex gap-1 rounded-lg bg-stone-100 p-1">
               <Tab
-                active={protocol === 'rest'}
-                onClick={() => setProtocol('rest')}
-              >
-                REST
-              </Tab>
-            </div>
-            <div className="flex gap-1 rounded-lg bg-stone-100 p-1">
-              <Tab
-                active={activeOperation === 'search'}
+                active={operation === 'search'}
                 onClick={() => setOperation('search')}
               >
                 Search
               </Tab>
               <Tab
-                active={activeOperation === 'get'}
+                active={operation === 'get'}
                 onClick={() => setOperation('get')}
               >
                 Get
               </Tab>
               <Tab
-                active={activeOperation === 'children'}
+                active={operation === 'children'}
                 onClick={() => setOperation('children')}
               >
                 Children
               </Tab>
-              {protocol === 'rest' && (
-                <Tab
-                  active={activeOperation === 'languages'}
-                  onClick={() => setOperation('languages')}
-                >
-                  Languages
-                </Tab>
-              )}
-              {protocol === 'mcp' && (
-                <Tab
-                  active={activeOperation === 'tools'}
-                  onClick={() => setOperation('tools')}
-                >
-                  List tools
-                </Tab>
-              )}
+              <Tab
+                active={operation === 'languages'}
+                onClick={() => setOperation('languages')}
+              >
+                Languages
+              </Tab>
             </div>
           </div>
 
@@ -455,7 +345,7 @@ export function Playground(): ReactNode {
               onChange={update('language')}
               placeholder="en"
             />
-            {activeOperation === 'get' || activeOperation === 'children' ? (
+            {operation === 'get' || operation === 'children' ? (
               <Field
                 label="Video id"
                 value={inputs.videoId}
@@ -469,14 +359,14 @@ export function Playground(): ReactNode {
                 placeholder="all"
               />
             )}
-            {activeOperation === 'children' ? (
+            {operation === 'children' ? (
               <Field
                 label="Cursor"
                 value={inputs.cursor}
                 onChange={update('cursor')}
                 placeholder="first page"
               />
-            ) : activeOperation !== 'search' ? (
+            ) : operation !== 'search' ? (
               <div />
             ) : (
               <Field

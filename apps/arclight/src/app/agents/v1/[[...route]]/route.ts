@@ -185,7 +185,9 @@ const ErrorSchema = z
       'video_not_found',
       'bad_request',
       'invalid_api_key',
-      'rate_limited'
+      'rate_limited',
+      'upstream_error',
+      'internal_error'
     ]),
     message: z.string(),
     videoId: z.string().optional(),
@@ -200,6 +202,13 @@ const errorResponse = (description: string) => ({
   description,
   content: { 'application/json': { schema: ErrorSchema } }
 })
+
+const commonErrors = {
+  401: errorResponse('Unknown x-api-key'),
+  429: errorResponse('Rate limited'),
+  500: errorResponse('Unexpected server error'),
+  502: errorResponse('The video catalog upstream failed')
+}
 
 const VideoIdParam = z.object({
   id: z.string().openapi({
@@ -251,7 +260,7 @@ const searchRoute = createRoute({
     },
     400: errorResponse('Bad collection or limit'),
     404: errorResponse('Language not offered (retry with languages)'),
-    429: errorResponse('Rate limited')
+    ...commonErrors
   }
 })
 
@@ -272,7 +281,7 @@ const videoRoute = createRoute({
       content: { 'application/json': { schema: VideoSchema } }
     },
     404: errorResponse('Video not found, or not offered in that language'),
-    429: errorResponse('Rate limited')
+    ...commonErrors
   }
 })
 
@@ -311,7 +320,7 @@ const childrenRoute = createRoute({
     },
     400: errorResponse('Bad cursor or limit'),
     404: errorResponse('Video not found, or not offered in that language'),
-    429: errorResponse('Rate limited')
+    ...commonErrors
   }
 })
 
@@ -323,7 +332,8 @@ const videoLanguagesRoute = createRoute({
   request: { params: VideoIdParam },
   responses: {
     200: languagesResponse,
-    404: errorResponse('Video not found')
+    404: errorResponse('Video not found'),
+    ...commonErrors
   }
 })
 
@@ -332,7 +342,7 @@ const languagesRoute = createRoute({
   path: '/languages',
   operationId: 'listLanguages',
   summary: 'List every offered language',
-  responses: { 200: languagesResponse }
+  responses: { 200: languagesResponse, ...commonErrors }
 })
 
 app.openapi(searchRoute, async (c) => {
@@ -368,7 +378,7 @@ app.doc('/openapi.json', {
   info: {
     version: '1.0.0',
     title: 'Arclight for agents',
-    description: `Search, then get. Optional header x-api-key: ${DEMO_API_KEY} (60/min); without a key 10/min per IP.`
+    description: `Search, then get. Optional header x-api-key: ${DEMO_API_KEY} (60/min per IP); without a key 10/min per IP.`
   },
   servers: [{ url: '/' }]
 })
