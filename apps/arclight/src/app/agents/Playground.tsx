@@ -397,9 +397,6 @@ export function Playground(): ReactNode {
             >
               openapi.json
             </a>
-            <span className="font-mono break-all text-stone-600">
-              MCP: {origin}/agents/mcp
-            </span>
           </p>
         </header>
 
@@ -411,12 +408,6 @@ export function Playground(): ReactNode {
                 onClick={() => setProtocol('rest')}
               >
                 REST
-              </Tab>
-              <Tab
-                active={protocol === 'mcp'}
-                onClick={() => setProtocol('mcp')}
-              >
-                MCP
               </Tab>
             </div>
             <div className="flex gap-1 rounded-lg bg-stone-100 p-1">

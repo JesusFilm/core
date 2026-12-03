@@ -94,4 +94,4 @@ export function rejection(result: RateLimitResult): Response {
 }
 
 export const EXPOSED_HEADERS =
-  'RateLimit-Limit, RateLimit-Remaining, RateLimit-Reset, RateLimit-Policy, Retry-After, Mcp-Session-Id'
+  'RateLimit-Limit, RateLimit-Remaining, RateLimit-Reset, RateLimit-Policy, Retry-After'
