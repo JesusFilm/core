@@ -36,9 +36,11 @@ vi.mock('@mui/material/useMediaQuery', () => ({
 
 describe('ImageEdit', () => {
   let actionIds: unknown[]
+
   beforeEach(() => {
     actionIds = []
   })
+
   function observeActions(mocks: MockLink.MockedResponse[]): ApolloLink {
     return ApolloLink.from([
       new ApolloLink((operation, forward) => {
