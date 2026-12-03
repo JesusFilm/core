@@ -2,10 +2,10 @@ export const DEMO_API_KEY = 'demo'
 
 const WINDOW_MS = 60 * 1000
 
-const PLANS: Record<string, { limit: number }> = {
-  anonymous: { limit: 10 },
-  [DEMO_API_KEY]: { limit: 60 }
-}
+const PLANS = new Map<string, { limit: number }>([
+  ['anonymous', { limit: 10 }],
+  [DEMO_API_KEY, { limit: 60 }]
+])
 
 const MAX_BUCKETS = 10_000
 
@@ -44,7 +44,7 @@ export function checkRateLimit(request: Request): RateLimitResult {
   const apiKey =
     request.headers.get('x-api-key') ?? url.searchParams.get('apiKey')
 
-  if (apiKey != null && apiKey !== '' && !Object.hasOwn(PLANS, apiKey)) {
+  if (apiKey != null && apiKey !== '' && !PLANS.has(apiKey)) {
     return {
       ok: false,
       status: 401,
@@ -57,7 +57,7 @@ export function checkRateLimit(request: Request): RateLimitResult {
   }
 
   const plan = apiKey != null && apiKey !== '' ? apiKey : 'anonymous'
-  const { limit } = PLANS[plan]
+  const limit = PLANS.get(plan)?.limit ?? 0
   const bucketKey = `${plan}:${clientIp(request)}`
   const now = Date.now()
   sweepExpired(now)
