@@ -26,8 +26,10 @@ const app = new OpenAPIHono({
 
 app.use('*', cors({ origin: '*', exposeHeaders: EXPOSED_HEADERS.split(', ') }))
 
+const UNLIMITED_PATHS = new Set(['/agents/v1/docs', '/agents/v1/openapi.json'])
+
 app.use('*', async (c, next) => {
-  if (c.req.path.endsWith('/docs') || c.req.path.endsWith('/openapi.json')) {
+  if (UNLIMITED_PATHS.has(c.req.path)) {
     return next()
   }
   const result = checkRateLimit(c.req.raw)
@@ -136,7 +138,8 @@ const MediaSchema = z
   })
   .nullable()
   .openapi('Media', {
-    description: 'null for collections, which have no video of their own'
+    description:
+      'null for collections, which have no video of their own, and for videos with no playable stream in this language'
   })
 
 const VideoSchema = z
@@ -232,7 +235,7 @@ const searchRoute = createRoute({
   operationId: 'searchVideos',
   summary: 'Search JESUS, Magdalena and the LUMO gospels in one language',
   description:
-    'Films, collections and their clips. Matches every word of q against titles in the requested language. Omit q to list everything offered in that language.',
+    'Films, collections and their clips. Matches every word of q against titles in the requested language. Omit q to list everything offered in that language. Page with cursor.',
   request: {
     query: z.object({
       language: LanguageQuery,
@@ -241,7 +244,11 @@ const searchRoute = createRoute({
         description: 'Limit to one collection: JESUS, Magdalena or LUMO',
         example: 'LUMO'
       }),
-      limit: PageLimit
+      limit: PageLimit,
+      cursor: z
+        .string()
+        .optional()
+        .openapi({ description: 'nextCursor from the previous page' })
     })
   },
   responses: {
@@ -253,12 +260,13 @@ const searchRoute = createRoute({
             language: LanguageSchema,
             query: z.string(),
             total: z.number(),
-            results: z.array(SearchResultSchema)
+            results: z.array(SearchResultSchema),
+            nextCursor: z.string().nullable()
           })
         }
       }
     },
-    400: errorResponse('Bad collection or limit'),
+    400: errorResponse('Bad collection, cursor or limit'),
     404: errorResponse('Language not offered (retry with languages)'),
     ...commonErrors
   }
@@ -346,9 +354,9 @@ const languagesRoute = createRoute({
 })
 
 app.openapi(searchRoute, async (c) => {
-  const { language, q, collection, limit } = c.req.valid('query')
+  const { language, q, collection, limit, cursor } = c.req.valid('query')
   return c.json(
-    await agents.search({ language, query: q, collection, limit }),
+    await agents.search({ language, query: q, collection, limit, cursor }),
     200
   )
 })

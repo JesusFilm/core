@@ -180,6 +180,21 @@ describe('createAgentsService', () => {
       })
     })
 
+    it('pages results by cursor', async () => {
+      const first = await service().search({ language: 'en', limit: 3 })
+      expect(first.total).toBe(4)
+      expect(first.results.map((r) => r.id)).toEqual(['root', 'a', 'b'])
+      expect(first.nextCursor).toBe('3')
+
+      const second = await service().search({
+        language: 'en',
+        limit: 3,
+        cursor: first.nextCursor ?? undefined
+      })
+      expect(second.results.map((r) => r.id)).toEqual(['c'])
+      expect(second.nextCursor).toBeNull()
+    })
+
     it('rejects an unknown collection', async () => {
       const error = await rejection(
         service().search({ language: 'en', collection: 'Nope' })
@@ -217,6 +232,22 @@ describe('createAgentsService', () => {
       ])
       expect(video.title).toBe('El nacimiento de Jesús')
       expect(video.media?.embed.url).toContain('refId=a-v')
+    })
+
+    it('points only collections at their children when media is null', async () => {
+      const noStream = fakeSource({ getVariant: async () => null })
+      const video = await service(noStream).getVideo('a', 'es')
+      expect(video.media).toBeNull()
+      expect(video.hint).toBeUndefined()
+
+      const collection = await service(
+        fakeSource({
+          getMedia: async (id) =>
+            id === 'root' ? media({ id: 'root', label: 'collection' }) : null
+        })
+      ).getVideo('root', 'es')
+      expect(collection.media).toBeNull()
+      expect(collection.hint).toContain('/agents/v1/videos/root/children')
     })
   })
 

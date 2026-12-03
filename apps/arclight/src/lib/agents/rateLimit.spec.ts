@@ -22,6 +22,10 @@ describe('checkRateLimit', () => {
     expect(result.body?.error).toBe('invalid_api_key')
   })
 
+  it('rejects a key that only matches an inherited property', () => {
+    expect(checkRateLimit(request('10.0.0.8', 'constructor')).status).toBe(401)
+  })
+
   it('limits anonymous callers to 10 a minute per IP', () => {
     for (let i = 0; i < 10; i++) {
       expect(checkRateLimit(request('10.0.0.2')).ok).toBe(true)

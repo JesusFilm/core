@@ -73,6 +73,7 @@ export interface SearchResponse {
   query: string
   total: number
   results: SearchResult[]
+  nextCursor: string | null
 }
 
 export interface VideoMedia {
@@ -254,6 +255,7 @@ export interface SearchInput {
   query?: string
   collection?: string
   limit?: number
+  cursor?: string
 }
 
 export interface ChildrenInput {
@@ -434,9 +436,11 @@ export function createAgentsService(
     language,
     query = '',
     collection,
-    limit
+    limit,
+    cursor
   }: SearchInput): Promise<SearchResponse> {
     const code = languageCode(language)
+    const offset = parseCursor(cursor)
     const entry = await offeredEntry(code)
 
     const wanted = COLLECTIONS.find(
@@ -481,11 +485,13 @@ export function createAgentsService(
       ]
     })
 
+    const end = offset + pageSize(limit)
     return {
       language: entry,
       query,
       total: matches.length,
-      results: matches.slice(0, pageSize(limit))
+      results: matches.slice(offset, end),
+      nextCursor: end < matches.length ? String(end) : null
     }
   }
 
@@ -557,7 +563,7 @@ export function createAgentsService(
       })),
       imageUrl: media.imageUrl,
       media: videoMedia,
-      ...(videoMedia == null
+      ...(media.label === COLLECTION_TYPE
         ? {
             hint: `No video of its own. Pick one of children, or page through GET /agents/v1/videos/${id}/children?language=${code}.`
           }

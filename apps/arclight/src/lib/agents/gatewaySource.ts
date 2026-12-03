@@ -12,6 +12,7 @@ const GATEWAY_URL =
   process.env.AGENTS_GATEWAY_URL ?? 'https://api-gateway.central.jesusfilm.org/'
 
 const CACHE_TTL_MS = 10 * 60 * 1000
+const GATEWAY_TIMEOUT_MS = 10_000
 
 interface GatewayText {
   value: string
@@ -111,7 +112,8 @@ async function post<T>(
         'content-type': 'application/json',
         'x-graphql-client-name': 'arclight'
       },
-      body: JSON.stringify({ query, variables })
+      body: JSON.stringify({ query, variables }),
+      signal: AbortSignal.timeout(GATEWAY_TIMEOUT_MS)
     })
   } catch {
     throw new SourceError(`Gateway unreachable for ${name}`)

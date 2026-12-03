@@ -44,7 +44,7 @@ export function checkRateLimit(request: Request): RateLimitResult {
   const apiKey =
     request.headers.get('x-api-key') ?? url.searchParams.get('apiKey')
 
-  if (apiKey != null && apiKey !== '' && PLANS[apiKey] == null) {
+  if (apiKey != null && apiKey !== '' && !Object.hasOwn(PLANS, apiKey)) {
     return {
       ok: false,
       status: 401,
