@@ -208,6 +208,92 @@ DOWNLOAD_SIZE_BACKFILL_RESUME=true nx run api-media:backfill-download-sizes -- -
 - A final summary grouped by provider and outcome (total candidates,
   repairable, applied, already-corrected, skipped, failed) printed to stdout.
 
+## Media Validation Import Script
+
+One-off import of the "Global Media Validation and Data Entry" sheet into the
+Media Validation fields on Video (the Nexus "Media Validation" tab). Takes a
+CSV export of the sheet as its only argument. The sheet holds real data and
+this repo is public: keep the CSV, and the diff file it produces, out of git.
+
+### Usage
+
+```bash
+# Dry run (default): summary + per-video diff, no writes
+nx run api-media:import-media-validation -- /path/to/global-media-validation.csv
+
+# Apply writes
+nx run api-media:import-media-validation -- /path/to/global-media-validation.csv --apply
+```
+
+Relative CSV paths resolve from the workspace root.
+
+### Column mapping
+
+| Sheet column                                           | Video field                      |
+| ------------------------------------------------------ | -------------------------------- |
+| Gospel Presentation (Y/N)                              | `gospelPresentation`             |
+| Timestamp at START of Gospel Presentation              | `gospelStartSeconds`             |
+| Timestamp at END of Gospel Presentation                | `gospelEndSeconds`               |
+| Cru Gospel Presentation INCLUDES Opportunity to Respond | `opportunityToRespond`          |
+| Timestamp of END of Opportunity to Respond             | `opportunityToRespondEndSeconds` |
+| Biblically Accurate Portrayal of Jesus (Y/N)           | `biblicallyAccuratePortrayal`    |
+| Person of Jesus Displayed (Y/N)                        | `personOfJesusDisplayed`         |
+| Comments                                               | `validationComments`             |
+| Cru Gospel (previously identified) (Y/N)               | appended to `validationComments` as `Cru Gospel (previously identified): Yes\|No` |
+| MCID                                                   | `Video.id`                       |
+
+Other columns are ignored. Timestamps accept `H:MM:SS` or `MM:SS`, exactly as
+the Nexus form does. Blank cells leave the field as it is.
+
+### Rules
+
+- **Fill-only.** A field is written only while it is `NULL` in the DB. A DB
+  value that differs from the sheet is reported as a conflict and never
+  overwritten. Each update also re-checks `NULL` at write time, so a value
+  entered in Nexus mid-run is reported under `changedSinceRead` rather than
+  clobbered.
+- Rows without an MCID or without any validation data are skipped. Duplicate
+  MCIDs collapse to one video when their rows agree; if they disagree the
+  video is skipped and listed under `duplicateConflicts`.
+- MCIDs that are not Videos are listed under `unknownVideoIds` and skipped.
+- Malformed Y/N or timestamp cells are reported and that field is skipped.
+  Gospel timestamps that would put start after end are withheld.
+- Writes go in transactions of 50 videos. Reruns are idempotent: once applied,
+  every field matches and nothing is planned.
+
+### Output
+
+- A summary on stdout (videos to update per field with Y/N splits, skipped
+  rows, conflicts, unknown ids, malformed values).
+- A per-video diff at `.cache/api-media/media-validation-import-diff.json`
+  (gitignored) listing every fill, conflict, unknown id and malformed value.
+
+### Search and caches
+
+Nothing needs re-syncing after the import. None of these fields is in the
+Algolia video or variant records, so the script does not touch Algolia (and
+so cannot disturb a shared dev index from a local run). They are
+publisher-only GraphQL fields, and the API's response cache is skipped for
+authenticated requests, so Nexus reads them fresh; the watch site never shows
+them.
+
+### Running against production
+
+Run the dry run first and review the diff before applying. With WARP
+connected, inject the production env without writing it to `.env`:
+
+```bash
+DOPPLER_TOKEN=$DOPPLER_API_MEDIA_TOKEN doppler run --project api-media --config prd -- \
+  pnpm nx run api-media:import-media-validation -- /path/to/global-media-validation.csv
+
+# After reviewing the summary, conflicts and .cache/api-media/media-validation-import-diff.json
+DOPPLER_TOKEN=$DOPPLER_API_MEDIA_TOKEN doppler run --project api-media --config prd -- \
+  pnpm nx run api-media:import-media-validation -- /path/to/global-media-validation.csv --apply
+```
+
+The first log line prints the target `database` (host and name, no
+credentials): check it says the production host before applying.
+
 ## Mux Videos Script
 
 The mux videos script processes video variants to create and manage Mux video assets, update HLS URLs, and process downloads. This script performs the same functions as the mux-videos worker but can be run on-demand.
