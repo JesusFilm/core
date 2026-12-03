@@ -33,7 +33,7 @@ function fixture() {
     userId: 'alice',
     connectionId: 'connection',
     journeyId: 'journey'
-  })
+  } as never)
   jobs.resultForOutput.mockResolvedValue({
     data: { state: 'provider_allocated', jobId } as never,
     permitId: jobId

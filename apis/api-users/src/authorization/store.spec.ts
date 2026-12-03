@@ -68,7 +68,7 @@ function fixture() {
   db.oAuthArtifact.findFirst.mockResolvedValue({
     payload: { grantId: 'grant-a', sub: connection.userId },
     consumedAt: null
-  }) // eslint-disable-line @typescript-eslint/no-unnecessary-type-assertion -- Required by TypeScript 7.
+  } as never) // eslint-disable-line @typescript-eslint/no-unnecessary-type-assertion -- Required by TypeScript 7.
   return {
     db,
     connection,

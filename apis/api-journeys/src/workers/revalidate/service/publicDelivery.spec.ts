@@ -20,7 +20,7 @@ function fixture() {
       paths: ['/home/live', '/home/embed/live']
     }
   }
-  db.mcpEditEffect.findUnique.mockResolvedValue(intent)
+  db.mcpEditEffect.findUnique.mockResolvedValue(intent as never)
   const job = {
     data: { intentId: 'intent', paths: ['https://untrusted.example'] },
     attemptsMade: 0,

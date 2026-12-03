@@ -54,7 +54,7 @@ function fixture(kind = 'access') {
   db.authorizationGate.findUniqueOrThrow.mockResolvedValue({
     open: false,
     generation: 5
-  }) // eslint-disable-line @typescript-eslint/no-unnecessary-type-assertion -- Required by TypeScript 7.
+  } as never) // eslint-disable-line @typescript-eslint/no-unnecessary-type-assertion -- Required by TypeScript 7.
   db.readPermit.count.mockResolvedValue(1)
   db.$transaction.mockImplementation(async (callback) =>
     (callback as (tx: Database) => Promise<unknown>)(db)
@@ -133,7 +133,7 @@ describe('durable dynamic withdrawal settlement', () => {
         db.authorizationGate.findUniqueOrThrow.mockResolvedValue({
           open: false,
           generation: 6
-        }) // eslint-disable-line @typescript-eslint/no-unnecessary-type-assertion -- Required by TypeScript 7.
+        } as never) // eslint-disable-line @typescript-eslint/no-unnecessary-type-assertion -- Required by TypeScript 7.
       expect(await reconcileConnectionChanges(db)).toBe(1)
       expect(db.authorizationGate.update).not.toHaveBeenCalled()
       expect(db.userAIAgent.update).not.toHaveBeenCalled()

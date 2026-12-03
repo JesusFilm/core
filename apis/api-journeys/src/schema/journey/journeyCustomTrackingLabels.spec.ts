@@ -89,27 +89,27 @@ describe('template custom tracking display labels', () => {
       ],
       ['child', journeyWithAcl({ id: 'child', fromTemplateId: 'parent' })]
     ])
-    prismaMock.journey.findUnique.mockImplementation(async ({
+    prismaMock.journey.findUnique.mockImplementation((async ({
       where
     }: Prisma.JourneyFindUniqueArgs) => {
       const journey = journeys.get(String(where.id))
       return journey == null
         ? null
         : { ...journey, _count: { journeyCustomizationFields: 0 } }
-    })
-    prismaMock.journey.findUniqueOrThrow.mockImplementation(async ({
+    }) as unknown as typeof prismaMock.journey.findUnique)
+    prismaMock.journey.findUniqueOrThrow.mockImplementation((async ({
       where
     }: Prisma.JourneyFindUniqueOrThrowArgs) => {
       const journey = journeys.get(String(where.id))
       if (journey == null) throw new Error('missing test journey')
       return journey
-    })
+    }) as unknown as typeof prismaMock.journey.findUniqueOrThrow)
     prismaMock.$transaction.mockImplementation(async (callback) => {
       if (typeof callback !== 'function')
         throw new Error('expected interactive transaction')
       return await callback(prismaMock)
     })
-    prismaMock.journey.update.mockImplementation(async ({
+    prismaMock.journey.update.mockImplementation((async ({
       where,
       data
     }: Prisma.JourneyUpdateArgs) => {
@@ -124,7 +124,7 @@ describe('template custom tracking display labels', () => {
       if (typeof data.template === 'boolean') updated.template = data.template
       journeys.set(journey.id, updated)
       return updated
-    })
+    }) as unknown as typeof prismaMock.journey.update)
     prismaMock.block.findMany.mockResolvedValue([])
     prismaMock.chatButton.findMany.mockResolvedValue([])
   })

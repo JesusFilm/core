@@ -12,5 +12,5 @@ export function mockJourneyRead(): void {
     firstPublishedAt: new Date('2026-01-01'),
     userJourneys: [{ userId: 'testUserId', role: 'owner' }],
     team: { userTeams: [{ userId: 'testUserId', role: 'manager' }] }
-  })
+  } as unknown as Journey)
 }

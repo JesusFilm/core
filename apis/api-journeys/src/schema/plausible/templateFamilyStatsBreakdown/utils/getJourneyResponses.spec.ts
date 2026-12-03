@@ -26,19 +26,19 @@ describe('getJourneysResponses', () => {
         slug: 'journey-slug-1',
         userJourneys: [],
         team: { userTeams: [] }
-      },
+      } as unknown as JourneyWithAcl,
       {
         id: 'journey-2',
         slug: 'journey-slug-2',
         userJourneys: [],
         team: { userTeams: [] }
-      },
+      } as unknown as JourneyWithAcl,
       {
         id: 'journey-3',
         slug: 'journey-slug-3',
         userJourneys: [],
         team: { userTeams: [] }
-      }
+      } as unknown as JourneyWithAcl
     ]
 
     ;(prismaMock.journeyVisitor.groupBy as any).mockResolvedValue([
@@ -88,13 +88,13 @@ describe('getJourneysResponses', () => {
         slug: 'journey-slug-1',
         userJourneys: [],
         team: { userTeams: [] }
-      },
+      } as unknown as JourneyWithAcl,
       {
         id: 'journey-2',
         slug: 'journey-slug-2',
         userJourneys: [],
         team: { userTeams: [] }
-      }
+      } as unknown as JourneyWithAcl
     ]
 
     ;(prismaMock.journeyVisitor.groupBy as any).mockResolvedValue([])
@@ -111,19 +111,19 @@ describe('getJourneysResponses', () => {
         slug: 'journey-slug-1',
         userJourneys: [],
         team: { userTeams: [] }
-      },
+      } as unknown as JourneyWithAcl,
       {
         id: 'journey-2',
         slug: 'journey-slug-2',
         userJourneys: [],
         team: { userTeams: [] }
-      },
+      } as unknown as JourneyWithAcl,
       {
         id: 'journey-3',
         slug: 'journey-slug-3',
         userJourneys: [],
         team: { userTeams: [] }
-      }
+      } as unknown as JourneyWithAcl
     ]
 
     ;(prismaMock.journeyVisitor.groupBy as any).mockResolvedValue([

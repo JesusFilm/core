@@ -45,13 +45,13 @@ function fixture() {
   vi.mocked(postJson).mockResolvedValue({ generation: 4 })
   journeys.journeyProfile.findUnique.mockResolvedValue({
     acceptedTermsAt: new Date()
-  })
+  } as never)
   journeys.journey.findFirst.mockResolvedValue({
     teamId: 'team',
     status: 'published',
     revision: { revision: 1n },
     team: { userTeams: [] }
-  })
+  } as never)
   const config: MediaSourcesConfig = {
     issuer: 'https://auth.example',
     audience: 'https://gateway.example/mcp/reads',
@@ -108,7 +108,7 @@ describe('media source owner', () => {
     const f = fixture()
     f.media.cloudflareImage.findFirst.mockResolvedValue({
       id: 'asset'
-    })
+    } as never)
     const response = await f.invoke({ source: 'library', id: 'asset' })
     expect(response.status).toBe(200)
     expect(f.media.cloudflareImage.findFirst).toHaveBeenCalledWith({
@@ -133,7 +133,7 @@ describe('media source owner', () => {
       const f = fixture()
       f.media.cloudflareImage.findFirst.mockResolvedValue({
         id: 'asset'
-      })
+      } as never)
       if (kind === 'view') f.claims.mode = 'view'
       if (kind === 'disabled')
         f.journeys.journey.findFirst.mockResolvedValue(null)

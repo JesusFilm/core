@@ -95,7 +95,7 @@ function fixture(at = now) {
       openid: { scope: 'journeys:read' },
       resources: { [config.AUTH_AUDIENCE]: 'journeys:read' }
     }
-  }) // eslint-disable-line @typescript-eslint/no-unnecessary-type-assertion -- Required by TypeScript 7.
+  } as never) // eslint-disable-line @typescript-eslint/no-unnecessary-type-assertion -- Required by TypeScript 7.
   db.$transaction.mockImplementation(async (callback) =>
     (callback as (tx: Database) => Promise<unknown>)(db)
   )
@@ -362,7 +362,7 @@ describe('personal dynamic connection management', () => {
       mode: 'edit',
       journeyIds: [],
       consumedAt: null
-    }) // eslint-disable-line @typescript-eslint/no-unnecessary-type-assertion -- Required by TypeScript 7.
+    } as never) // eslint-disable-line @typescript-eslint/no-unnecessary-type-assertion -- Required by TypeScript 7.
     eligibility.mockRejectedValue(new Error('Profile no longer eligible'))
     await expect(request('access-approve', { reviewToken })).rejects.toThrow(
       'Profile no longer eligible'

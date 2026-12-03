@@ -11,8 +11,8 @@ describe('ordinary Admin save capture', () => {
       .mockResolvedValueOnce({
         journeyId: 'direct',
         content: 'before'
-      })
-      .mockResolvedValueOnce({ journeyId: 'direct', content: 'after' })
+      } as never)
+      .mockResolvedValueOnce({ journeyId: 'direct', content: 'after' } as never)
     const write = vi.fn().mockResolvedValue('saved')
     await expect(
       saveAdminContent(tx, { entity: 'block', id: 'text' }, write)
@@ -36,14 +36,14 @@ describe('ordinary Admin save capture', () => {
         updatedAt: new Date(0),
         exportOrder: 1,
         action: { url: 'same', updatedAt: new Date(0) }
-      })
+      } as never)
       .mockResolvedValueOnce({
         journeyId: 'direct',
         settings: { nested: { x: 1 }, color: 'red' },
         updatedAt: new Date(1),
         exportOrder: 2,
         action: { url: 'same', updatedAt: new Date(1) }
-      })
+      } as never)
     await saveAdminContent(
       tx,
       { entity: 'block', id: 'text' },
@@ -64,8 +64,8 @@ describe('ordinary Admin save capture', () => {
   ])('excludes journey management field %s', async (field) => {
     const tx = mockDeep<PrismaClient>()
     tx.journey.findUnique
-      .mockResolvedValueOnce({ title: 'same', [field]: 'before' })
-      .mockResolvedValueOnce({ title: 'same', [field]: 'after' })
+      .mockResolvedValueOnce({ title: 'same', [field]: 'before' } as never)
+      .mockResolvedValueOnce({ title: 'same', [field]: 'after' } as never)
     await saveAdminContent(
       tx,
       { journeyId: 'direct', entity: 'journey', id: 'direct' },
@@ -83,8 +83,8 @@ describe('ordinary Admin save capture', () => {
   ])('includes journey content field %s', async (field) => {
     const tx = mockDeep<PrismaClient>()
     tx.journey.findUnique
-      .mockResolvedValueOnce({ [field]: 'before' })
-      .mockResolvedValueOnce({ [field]: 'after' })
+      .mockResolvedValueOnce({ [field]: 'before' } as never)
+      .mockResolvedValueOnce({ [field]: 'after' } as never)
     await saveAdminContent(
       tx,
       { journeyId: 'direct', entity: 'journey', id: 'direct' },
@@ -102,12 +102,12 @@ describe('ordinary Admin save capture', () => {
           journeyId: 'direct',
           link: 'before',
           headerFont: 'before'
-        })
+        } as never)
         .mockResolvedValueOnce({
           journeyId: 'direct',
           link: 'after',
           headerFont: 'after'
-        })
+        } as never)
       await saveAdminContent(
         tx,
         { entity, id: 'presentation' },
@@ -160,11 +160,11 @@ describe('ordinary Admin save capture', () => {
       .mockResolvedValueOnce({
         journeyId: 'old-destination',
         url: 'before'
-      })
+      } as never)
       .mockResolvedValueOnce({
         journeyId: 'new-destination',
         url: 'after'
-      })
+      } as never)
 
     await saveAdminContent(
       tx,
@@ -182,7 +182,7 @@ describe('ordinary Admin save capture', () => {
     tx.block.findUnique.mockResolvedValue({
       journeyId: 'direct',
       content: 'before'
-    })
+    } as never)
     await expect(
       saveAdminContent(tx, { entity: 'block', id: 'text' }, async () => {
         throw new Error('rollback')
@@ -208,7 +208,7 @@ describe('ordinary Admin save capture', () => {
       parentBlockId: 'button',
       journeyId: 'destination',
       url: 'new'
-    })
+    } as never)
     await upsertAdminAction(tx, 'direct', args)
     expect(tx.$executeRaw.mock.calls[0].slice(1)).toEqual(['direct', 1n, 0n])
     expect(tx.action.upsert).not.toHaveBeenCalled()
@@ -220,7 +220,7 @@ describe('ordinary Admin save capture', () => {
     tx.action.findUnique.mockResolvedValue({
       parentBlockId: 'button',
       url: 'new'
-    })
+    } as never)
     await upsertAdminAction(tx, 'direct', args)
     expect(tx.action.upsert).toHaveBeenCalledWith(args)
     expect(tx.$executeRaw).not.toHaveBeenCalled()
@@ -234,12 +234,12 @@ describe('ordinary Admin save capture', () => {
         parentBlockId: 'button',
         url: 'new',
         contactAction: 'call'
-      })
+      } as never)
       .mockResolvedValueOnce({
         parentBlockId: 'button',
         url: 'new',
         contactAction: null
-      })
+      } as never)
     await upsertAdminAction(tx, 'direct', args)
     expect(tx.$executeRaw).not.toHaveBeenCalled()
   })
@@ -251,12 +251,12 @@ describe('ordinary Admin save capture', () => {
         parentBlockId: 'button',
         url: 'new',
         parentStepId: 'before'
-      })
+      } as never)
       .mockResolvedValueOnce({
         parentBlockId: 'button',
         url: 'new',
         parentStepId: 'after'
-      })
+      } as never)
     await saveAdminContent(
       tx,
       { journeyId: 'direct', entity: 'action', id: 'button' },
@@ -272,12 +272,12 @@ describe('ordinary Admin save capture', () => {
         parentBlockId: 'button',
         phone: '+1234567890',
         contactAction: 'call'
-      })
+      } as never)
       .mockResolvedValueOnce({
         parentBlockId: 'button',
         phone: '+1234567890',
         contactAction: null
-      })
+      } as never)
     await saveAdminContent(
       tx,
       { journeyId: 'direct', entity: 'action', id: 'button' },

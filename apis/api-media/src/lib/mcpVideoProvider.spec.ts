@@ -52,7 +52,7 @@ describe('video provider authentication and input', () => {
     const db = mockDeep<PrismaClient>()
     db.muxVideo.findUniqueOrThrow.mockResolvedValue({
       uploadId: 'provider-upload'
-    })
+    } as never)
     const provider = muxUploadProvider(
       {
         MUX_UGC_ACCESS_TOKEN_ID: 'server-token',

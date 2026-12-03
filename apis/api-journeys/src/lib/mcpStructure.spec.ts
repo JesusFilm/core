@@ -49,7 +49,7 @@ function readRows(blocks: BlockState[], actions: ActionState[] = []) {
             updatedAt: new Date('2026-11-17T00:00:00Z')
           }
         : null
-    }))
+    })) as unknown as Prisma.BlockGetPayload<{ include: { action: true } }>[]
   )
 }
 const end = { position: 'end' } as const
