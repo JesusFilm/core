@@ -12,6 +12,41 @@ variable "ecs_config" {
   })
 }
 
+variable "additional_target_group_arns" {
+  description = "Additional ingress target groups for the same application listener."
+  type        = list(string)
+  default     = []
+}
+
+variable "additional_security_group_ids" {
+  description = "Additional ingress security groups for the application task."
+  type        = list(string)
+  default     = []
+}
+
+variable "ingress_proxy" {
+  description = "Optional task-local proxy for services that require canonical public and private Host headers."
+  type = object({
+    name         = string
+    image        = string
+    command      = string
+    public_port  = number
+    private_port = number
+  })
+  default = null
+}
+
+variable "application_memory" {
+  description = "Optional application hard memory limit within the task budget, leaving room for sidecars."
+  type        = number
+  default     = null
+
+  validation {
+    condition     = var.application_memory == null ? true : var.application_memory > 0 && var.application_memory < var.service_config.memory
+    error_message = "Application memory must fit within the task memory budget."
+  }
+}
+
 variable "service_config" {
   type = object({
     name                 = string

@@ -59,7 +59,7 @@ resource "aws_ecs_task_definition" "ecs_task_definition" {
     }
   }
 
-  container_definitions = jsonencode([
+  container_definitions = jsonencode(concat([
     # app container. `command` is merged in only when set, so the definition
     # has no "command" key (and the image's CMD applies) by default.
     merge({
@@ -67,7 +67,7 @@ resource "aws_ecs_task_definition" "ecs_task_definition" {
       image     = coalesce(var.image, "${aws_ecr_repository.ecr_repository.repository_url}:latest")
       essential = true
       cpu       = var.service_config.cpu
-      memory    = var.service_config.memory
+      memory    = coalesce(var.application_memory, var.service_config.memory)
       portMappings = [
         {
           containerPort = var.service_config.container_port
@@ -267,7 +267,26 @@ resource "aws_ecs_task_definition" "ecs_task_definition" {
         }
       }
     }
-  ])
+    ], var.ingress_proxy == null ? [] : [{
+      name              = var.ingress_proxy.name
+      image             = var.ingress_proxy.image
+      essential         = true
+      cpu               = 0
+      memoryReservation = 64
+      entryPoint        = ["/bin/sh", "-ec"]
+      command           = [var.ingress_proxy.command]
+      portMappings = [for port in [var.ingress_proxy.public_port, var.ingress_proxy.private_port] : {
+        containerPort = port, hostPort = port, protocol = "tcp"
+      }]
+      logConfiguration = {
+        logDriver = "awslogs"
+        options = {
+          awslogs-group         = aws_cloudwatch_log_group.ecs_cw_log_group.name
+          awslogs-region        = data.aws_region.current.id
+          awslogs-stream-prefix = "ingress"
+        }
+      }
+  }]))
   tags = {}
 }
 
@@ -340,13 +359,22 @@ resource "aws_ecs_service" "ecs_service" {
   network_configuration {
     subnets          = var.ecs_config.subnets
     assign_public_ip = var.service_config.is_public
-    security_groups  = [var.ecs_config.security_group_id]
+    security_groups  = concat([var.ecs_config.security_group_id], var.additional_security_group_ids)
   }
 
   load_balancer {
     target_group_arn = aws_alb_target_group.alb_target_group.arn
-    container_name   = "${local.ecs_task_definition_family}-app"
-    container_port   = var.service_config.container_port
+    container_name   = var.ingress_proxy == null ? "${local.ecs_task_definition_family}-app" : var.ingress_proxy.name
+    container_port   = var.ingress_proxy == null ? var.service_config.container_port : var.ingress_proxy.private_port
+  }
+
+  dynamic "load_balancer" {
+    for_each = var.additional_target_group_arns
+    content {
+      target_group_arn = load_balancer.value
+      container_name   = var.ingress_proxy == null ? "${local.ecs_task_definition_family}-app" : var.ingress_proxy.name
+      container_port   = var.ingress_proxy == null ? var.service_config.container_port : var.ingress_proxy.public_port
+    }
   }
 
   lifecycle {

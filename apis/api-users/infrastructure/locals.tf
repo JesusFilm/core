@@ -21,7 +21,7 @@ locals {
     container_port                    = local.port
     host_port                         = local.port
     cpu                               = 512
-    memory                            = 1024
+    memory                            = var.mcp_ingress == null ? 1024 : 2048
     desired_count                     = var.env == "stage" ? 1 : 1
     zone_id                           = var.ecs_config.zone_id
     health_check_grace_period_seconds = 60

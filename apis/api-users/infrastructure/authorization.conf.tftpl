@@ -1,0 +1,73 @@
+# Task-local adaptation of authorization.nginx.conf.template. Only ALBs may
+# reach these ports; the public ALB has its own host/path/method allowlist.
+upstream users_authorization_backend {
+  server 127.0.0.1:4002;
+}
+server {
+  listen 8080 default_server;
+  server_name _;
+  access_log off;
+  error_log stderr crit;
+  client_max_body_size 16k;
+  client_body_timeout 10s;
+  proxy_connect_timeout 5s;
+  proxy_send_timeout 10s;
+  proxy_read_timeout 10s;
+  proxy_buffering off;
+  proxy_set_header Host ${public_host};
+  proxy_set_header X-Forwarded-Host "";
+  proxy_set_header Forwarded "";
+  proxy_set_header X-Forwarded-Proto https;
+  # ALB health checks carry a target IP Host. They have no public listener rule.
+  location = /.well-known/apollo/server-health {
+    if ($request_method != GET) { return 405; }
+    proxy_set_header Host ${private_host};
+    proxy_set_header X-Forwarded-Host "";
+    proxy_set_header Forwarded "";
+    proxy_set_header X-Forwarded-Proto https;
+    proxy_pass http://users_authorization_backend;
+  }
+  location ~ ^/(\.well-known/(openid-configuration|oauth-authorization-server)|jwks|interaction/[A-Za-z0-9_-]+)$ {
+    if ($request_method != GET) { return 405; }
+    proxy_pass http://users_authorization_backend;
+  }
+  location ~ ^/auth(/[A-Za-z0-9_-]+)?$ {
+    if ($request_method !~ ^(GET|POST)$) { return 405; }
+    proxy_pass http://users_authorization_backend;
+  }
+  location ~ ^/(reg|token)$ {
+    if ($request_method != POST) { return 405; }
+    proxy_pass http://users_authorization_backend;
+  }
+  location ~ "^/(interaction/[A-Za-z0-9_-]+/(details|review|decision)|connections|connections/[A-Za-z0-9-]{1,128}/(review|approve|access-options|access-review|access-approve|disconnect|members))$" {
+    if ($request_method !~ ^(POST|OPTIONS)$) { return 405; }
+    proxy_pass http://users_authorization_backend;
+  }
+  location / { return 404; }
+}
+server {
+  listen 8081 default_server;
+  server_name _;
+  access_log off;
+  error_log stderr crit;
+  client_max_body_size 2m;
+  client_body_timeout 10s;
+  proxy_connect_timeout 5s;
+  proxy_send_timeout 10s;
+  proxy_read_timeout 10s;
+  proxy_buffering off;
+  proxy_set_header Host ${private_host};
+  proxy_set_header X-Forwarded-Host "";
+  proxy_set_header Forwarded "";
+  proxy_set_header X-Forwarded-Proto https;
+  location = /graphql { proxy_pass http://users_authorization_backend; }
+  location ~ ^/(health|\.well-known/apollo/server-health)$ {
+    if ($request_method != GET) { return 405; }
+    proxy_pass http://users_authorization_backend;
+  }
+  location ~ ^/(token/introspection|internal/operations|internal/permissions/(begin|status|complete|retire-account)|internal/reads/(media-check|purge-complete|connections|exchange|fence|prepare|accept|settle|deny)|internal/reads/media-jobs/(lifecycle|prepare|settle|accept|deny))$ {
+    if ($request_method != POST) { return 405; }
+    proxy_pass http://users_authorization_backend;
+  }
+  location / { return 404; }
+}

@@ -30,6 +30,7 @@ module "prod" {
 
 module "stage" {
   source                       = "./environments/stage"
+  mcp_stage                    = var.mcp_stage
   allow_aurora_major_upgrade   = var.allow_stage_aurora_major_upgrade
   datadog_forwarder_lambda_arn = module.datadog.log_forwarder_lambda_arn
   versions = {
