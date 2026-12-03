@@ -10,6 +10,7 @@ import { logger } from '../../logger'
 import {
   addLanguageToVideo,
   calculateAvailableLanguages,
+  calculateAvailableLanguagesForVideos,
   findContainerParentIds,
   removeLanguageFromVideoIfUnused,
   sameLanguageSet,
@@ -76,6 +77,21 @@ function mockCalculateAvailableLanguagesQuery(
 
 function mockContainerParentQuery(parents: ContainerParentPayload[]): void {
   prismaMock.video.findMany.mockResolvedValueOnce(parents as unknown as Video[])
+}
+
+type BatchedAvailableLanguagesVideoPayload = Prisma.VideoGetPayload<{
+  select: {
+    id: true
+    label: true
+    variants: { select: { languageId: true } }
+    children: { select: { availableLanguages: true } }
+  }
+}>
+
+function mockBatchedAvailableLanguagesQuery(
+  videos: BatchedAvailableLanguagesVideoPayload[]
+): void {
+  prismaMock.video.findMany.mockResolvedValueOnce(videos as unknown as Video[])
 }
 
 const containerParents: ContainerParentPayload[] = [
@@ -998,5 +1014,67 @@ describe('withAvailableLanguagesRecompute', () => {
     // index for a change that never landed.
     expect(mockedEnqueueVideoAlgoliaSync).not.toHaveBeenCalled()
     expect(mockedVideoCacheReset).not.toHaveBeenCalled()
+  })
+})
+
+describe('calculateAvailableLanguagesForVideos', () => {
+  // Rows the single-video and batched entry points must both reduce the
+  // same way: a container deriving from a child, and a leaf deriving from
+  // its own published variants.
+  const rows: BatchedAvailableLanguagesVideoPayload[] = [
+    {
+      id: 'container',
+      label: 'series',
+      variants: [],
+      children: [{ availableLanguages: ['529', '496'] }]
+    },
+    {
+      id: 'leaf',
+      label: 'episode',
+      variants: [{ languageId: '496' }, { languageId: '21754' }],
+      children: []
+    }
+  ]
+
+  it('resolves the whole set with a single query', async () => {
+    mockBatchedAvailableLanguagesQuery(rows)
+
+    const result = await calculateAvailableLanguagesForVideos([
+      'container',
+      'leaf'
+    ])
+
+    expect(prismaMock.video.findMany).toHaveBeenCalledTimes(1)
+    expect(prismaMock.video.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: { in: ['container', 'leaf'] } }
+      })
+    )
+    expect(result.get('container')).toEqual(['496', '529'])
+    expect(result.get('leaf')).toEqual(['496', '21754'])
+  })
+
+  it('agrees with calculateAvailableLanguages for the same row', async () => {
+    // Guards the one-code-path goal: if the two entry points ever diverge,
+    // the batched seed and the per-video write paths would disagree.
+    mockBatchedAvailableLanguagesQuery([rows[0]])
+    mockCalculateAvailableLanguagesQuery({
+      label: rows[0].label,
+      availableLanguages: [],
+      variants: rows[0].variants,
+      children: rows[0].children
+    })
+
+    const batched = await calculateAvailableLanguagesForVideos(['container'])
+    const single = await calculateAvailableLanguages('container')
+
+    expect(batched.get('container')).toEqual(single.languages)
+  })
+
+  it('queries nothing for an empty id set', async () => {
+    const result = await calculateAvailableLanguagesForVideos([])
+
+    expect(result.size).toBe(0)
+    expect(prismaMock.video.findMany).not.toHaveBeenCalled()
   })
 })

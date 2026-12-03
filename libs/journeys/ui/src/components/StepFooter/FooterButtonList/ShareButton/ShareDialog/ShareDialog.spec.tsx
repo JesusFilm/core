@@ -14,7 +14,7 @@ describe('ShareDialog', () => {
       }
     })
 
-    const { getByTestId } = render(
+    const { getByTestId, findByText } = render(
       <SnackbarProvider>
         <ShareDialog url="test-slug" open closeDialog={noop} />
       </SnackbarProvider>
@@ -22,6 +22,30 @@ describe('ShareDialog', () => {
 
     fireEvent.click(getByTestId('LinkAngledIcon'))
     await waitFor(() => expect(writeTextMock).toHaveBeenCalledWith('test-slug'))
+    expect(await findByText('Copied to clipboard')).toBeInTheDocument()
+  })
+
+  it('should show an error snackbar when copying the link fails', async () => {
+    const writeTextMock = vi
+      .fn()
+      .mockRejectedValue(new DOMException('blocked', 'NotAllowedError'))
+
+    Object.assign(navigator, {
+      clipboard: {
+        writeText: writeTextMock
+      }
+    })
+
+    const { getByTestId, findByText, queryByText } = render(
+      <SnackbarProvider>
+        <ShareDialog url="test-slug" open closeDialog={noop} />
+      </SnackbarProvider>
+    )
+
+    fireEvent.click(getByTestId('LinkAngledIcon'))
+    await waitFor(() => expect(writeTextMock).toHaveBeenCalledWith('test-slug'))
+    expect(await findByText('Could not copy the link')).toBeInTheDocument()
+    expect(queryByText('Copied to clipboard')).not.toBeInTheDocument()
   })
 
   it('should share to facebook', () => {

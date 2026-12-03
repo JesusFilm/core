@@ -75,6 +75,7 @@ nx run api-languages:wess-languages-import
 
 - **Slug:** derived from WESS `slug` if set, otherwise display name, otherwise `id` — lowercased, spaces/commas/underscores and other non-alphanumeric runs become `-`, collisions get `-2`, `-3`, … . Set on **create**, and on **update** only when `slug` is currently null or empty (existing non-empty slugs are not overwritten).
 - **Primary name guard:** after writing a language's English name, every other primary `LanguageName` for that language (e.g. an autonym) is demoted to `primary=false`, so a language never ends up with more than one primary name.
+- `NATIVE_LAN_NAME` is imported as the language's autonym `LanguageName` (`languageId` = its own id) with `primary: false`; English stays the only primary name.
 - `ImportTimes.modelName`: `wessLanguageImport`.
 
 ### WESS Countries Import (QueryId 156)
