@@ -108,6 +108,35 @@ run "enabled_stage" {
     error_message = "MCP needs separate execution and permissionless task roles."
   }
   assert {
+    condition = alltrue([for request in concat([
+      ["/.well-known/openid-configuration", "GET"],
+      ["/.well-known/oauth-authorization-server", "GET"],
+      ["/jwks", "GET"],
+      ["/auth", "GET"],
+      ["/auth/abc-123", "POST"],
+      ["/reg", "POST"],
+      ["/token", "POST"],
+      ["/interaction/abc-123", "GET"],
+      ["/connections", "POST"]
+      ], [for operation in ["details", "review", "decision"] : ["/interaction/abc-123/${operation}", "POST"]],
+      [for operation in ["review", "approve", "access-options", "access-review", "access-approve", "disconnect", "members"] : ["/connections/abc-123/${operation}", "OPTIONS"]]) :
+      anytrue([for rule in aws_lb_listener_rule.users_issuer :
+        anytrue(flatten([for condition in rule.condition : [for pattern in condition.path_pattern : can(regex(one(pattern.regex_values), request[0]))]])) &&
+        anytrue(flatten([for condition in rule.condition : [for method in condition.http_request_method : contains(method.values, request[1])]]))
+      ])
+    ])
+    error_message = "Every public issuer route family must permit its contracted method."
+  }
+  assert {
+    condition = alltrue([for request in [["/token", "GET"], ["/jwks", "POST"], ["/auth", "DELETE"], ["/interaction/abc-123", "POST"], ["/connections/abc-123/approve", "GET"]] :
+      !anytrue([for rule in aws_lb_listener_rule.users_issuer :
+        anytrue(flatten([for condition in rule.condition : [for pattern in condition.path_pattern : can(regex(one(pattern.regex_values), request[0]))]])) &&
+        anytrue(flatten([for condition in rule.condition : [for method in condition.http_request_method : contains(method.values, request[1])]]))
+      ])
+    ])
+    error_message = "A matching public path must not bypass its HTTP method restriction."
+  }
+  assert {
     condition = alltrue(flatten([for path in ["/graphql", "/health", "/token/introspection", "/internal/reads/exchange", "/internal/permissions/begin", "/internal/operations", "/connections/id/unrecognized", "/auth/id/extra"] :
       [for rule in aws_lb_listener_rule.users_issuer : [for condition in rule.condition : [for pattern in condition.path_pattern : !can(regex(one(pattern.regex_values), path))]]]
     ]))

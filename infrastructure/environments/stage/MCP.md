@@ -215,19 +215,53 @@ tofu -chdir=infrastructure test -filter=tests/mcp.tftest.hcl
 ```
 
 Also format the scoped MCP/API module folders. The five mocked, plan-only checks
-cover bootstrap isolation, enabled ingress and replicas, missing image, production
-rejection and replica limits. They do not evaluate live state or prove a deployed
-service works. The proxy contract check uses a local nginx binary and synthetic
-loopback backend with the current Users route matcher:
+cover bootstrap isolation, enabled ingress and replicas, public path/method
+allowlists, missing image, production rejection and replica limits. They do not
+evaluate live state or prove a deployed
+service works. MCP automated verification remains unit-only under #10799 and
+[the testing contract](../../../mcps/next-steps/TESTING.md). The mocked plans
+check configuration without listeners or service processes.
 
-```sh
-NGINX_BINARY=/path/to/nginx MCP_INFRA_TEST_ROOT=/task/scratch \
-  node --test infrastructure/tests/users-ingress.check.mjs
-```
+### Manual Users ingress qualification
 
-The worker's local proxy check used Debian nginx 1.22.1, not the unselected stage
-image. Docker image qualification remains pending. Validation passes with existing
-Datadog resource and AWS region-attribute deprecation warnings. No AWS plan was
+Under #10583, the operator must qualify the selected digest-pinned nginx image
+with the compatible Users image and rendered proxy configuration. Use the
+[Users public route/method contract](../../../apis/api-users/AUTHORIZATION.md)
+and record each request's method, path, status and expected result. Perform these
+checks manually, without adding a listener/process integration suite:
+
+1. Exercise public discovery, JWKS, auth, registration, token, interaction and
+   connection-management paths with their allowed methods and synthetic state.
+   Confirm allowed requests reach Users, including its expected authentication
+   or validation response. Reject unknown paths and disallowed methods, including
+   GET /token returning 405 at the proxy.
+2. Through public ingress, deny /graphql, /health, /token/introspection and
+   /internal/\*, unknown connection operations, extra auth path segments and
+   encoded traversal such as /auth/%2f../internal/operations. Confirm the ALB's
+   public fallback returns 404 and private paths never reach an authority handler.
+3. On both task-local proxy ports, send conflicting Host, Forwarded and
+   X-Forwarded-Host headers. Inspect controlled backend observations to confirm
+   Users receives the canonical public host on 8080 and private host on 8081,
+   no Forwarded or X-Forwarded-Host, and X-Forwarded-Proto set to https. Do not
+   add a public header-echo endpoint or retain credentials in evidence.
+4. Send a 16,385-byte public request body and confirm 413. With the ALB's
+   target-IP Host header, GET /.well-known/apollo/server-health on each proxy
+   port must reach Users with the canonical private host; POST must return 405.
+   Confirm public ALB routing does not expose this task-local probe.
+5. Through private ingress, exercise GraphQL, probes, introspection, exchange,
+   permissions and operations with controlled credentials. Confirm public issuer
+   routes such as POST /token are denied there. Also verify private DNS and
+   network reachability, including denial from unauthorized networks.
+
+Retain source revisions, exact image digests, rendered-config identity, expected
+and observed results, header observations and redacted logs. The earlier local
+check used Debian nginx 1.22.1 with a synthetic loopback backend and the Users
+route matcher. It is historical evidence only; the committed harness has been
+removed. It did not qualify the unselected stage container image or deployed
+ALB. Image and assembled ingress qualification remain pending with #10583.
+
+Validation passes with existing Datadog resource and AWS region-attribute
+deprecation warnings. No AWS plan was
 run: the operator needs approved AWS/backend access, live state, existing service
 Doppler tokens and provider credentials. An enabled plan also needs the new
 stage token/config and both qualified image digests. Confirm actual DNS, certificate
