@@ -1,8 +1,8 @@
 // Shared logic for calculating and updating video availableLanguages
 // Single source of truth for managing availableLanguages on videos
 // Handles both regular videos and collections
-// Used by video.ts, videoVariant.ts, videoPublishChildren.mutation.ts and the
-// variant reconciliation / upload workers
+// Used by video.ts, videoVariant.ts, videoPublishChildren.mutation.ts, the
+// variant reconciliation / upload workers, and the seedVideoLanguages worker
 
 import { Prisma, type VideoLabel, prisma } from '@core/prisma/media/client'
 
@@ -34,6 +34,44 @@ const REAL_VARIANT_FILTER = {
   OR: [{ hls: null }, { hls: { not: '' } }, { muxVideoId: { not: null } }]
 }
 
+// The rows every availableLanguages calculation reads, single or batched.
+const availableLanguagesSelect = {
+  label: true,
+  variants: {
+    where: { published: true, ...REAL_VARIANT_FILTER },
+    select: { languageId: true }
+  },
+  children: {
+    where: { published: true },
+    select: { availableLanguages: true }
+  }
+} as const
+
+interface AvailableLanguagesSource {
+  variants: Array<{ languageId: string }>
+  children: Array<{ availableLanguages: string[] }>
+}
+
+// The calculation itself, over rows already loaded. Every entry point below
+// reduces through here, so there is exactly one definition of what a video's
+// availableLanguages means.
+function reduceAvailableLanguages(video: AvailableLanguagesSource): string[] {
+  const languageSet = new Set<string>()
+  // Always include published variants on the video itself
+  for (const variant of video.variants) {
+    languageSet.add(variant.languageId)
+  }
+
+  // If there are children, include their availableLanguages
+  for (const child of video.children) {
+    for (const lang of child.availableLanguages) {
+      languageSet.add(lang)
+    }
+  }
+
+  return Array.from(languageSet).sort((a, b) => Number(a) - Number(b))
+}
+
 // Calculates what availableLanguages should be for a given video, and
 // returns it alongside the value currently stored on the row. Both come off
 // a single `findUnique` - the caller (e.g. the cascade walker) needs the
@@ -50,43 +88,39 @@ export async function calculateAvailableLanguages(
 }> {
   const video = await client.video.findUnique({
     where: { id: videoId },
-    select: {
-      label: true,
-      availableLanguages: true,
-      variants: {
-        where: { published: true, ...REAL_VARIANT_FILTER },
-        select: { languageId: true }
-      },
-      children: {
-        where: { published: true },
-        select: { availableLanguages: true }
-      }
-    }
+    select: { ...availableLanguagesSelect, availableLanguages: true }
   })
 
   if (video == null) {
     return { languages: [], previousLanguages: [] }
   }
 
-  const languageSet = new Set<string>()
-  // Always include published variants on the video itself
-  for (const variant of video.variants) {
-    languageSet.add(variant.languageId)
-  }
-
-  // If there are children, include their availableLanguages
-  if (video.children.length > 0) {
-    for (const child of video.children) {
-      for (const lang of child.availableLanguages) {
-        languageSet.add(lang)
-      }
-    }
-  }
-
   return {
-    languages: Array.from(languageSet).sort((a, b) => Number(a) - Number(b)),
+    languages: reduceAvailableLanguages(video),
     previousLanguages: video.availableLanguages
   }
+}
+
+// Batched form of calculateAvailableLanguages: one findMany for the whole set
+// rather than a lookup per id. Callers that recompute many videos at once (the
+// seed job walks the entire Video table) must use this - a per-id loop makes
+// their read cost grow with the catalog. Ids with no matching video are absent
+// from the returned map, mirroring calculateAvailableLanguages' empty result.
+export async function calculateAvailableLanguagesForVideos(
+  videoIds: string[]
+): Promise<Map<string, string[]>> {
+  if (videoIds.length === 0) {
+    return new Map()
+  }
+
+  const videos = await prisma.video.findMany({
+    where: { id: { in: videoIds } },
+    select: { id: true, ...availableLanguagesSelect }
+  })
+
+  return new Map(
+    videos.map((video) => [video.id, reduceAvailableLanguages(video)])
+  )
 }
 
 interface AvailableLanguagesSyncOptions {
