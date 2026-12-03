@@ -281,9 +281,6 @@ export function VideoInformation({
       return null
     }
 
-    const isContainerVideo =
-      values.label === 'collection' || values.label === 'series'
-
     // Create field descriptions with explanations
     const fieldDescriptions: Record<string, string> = {
       Title: 'Video title is required',
@@ -292,9 +289,12 @@ export function VideoInformation({
       'Image Alt Text': 'Alt text for accessibility is required',
       'Banner Image':
         'Banner image (1280x600) is required for video thumbnails',
-      'Published Video Content': isContainerVideo
-        ? 'Not required for collections/series'
-        : 'At least one published video variant with streaming content is required'
+      // The validator only adds this error when the checked label is not a
+      // collection/series, so its presence already means content is
+      // required — no need to re-derive that from the form's (possibly
+      // stale, unchanged) label here.
+      'Published Video Content':
+        'At least one published video variant with streaming content is required'
     }
 
     const handleTryAgain = async () => {
@@ -420,12 +420,17 @@ export function VideoInformation({
           value: values.title
         }
       },
-      onCompleted: () => {
+      onCompleted: (res) => {
         enqueueSnackbar('Successfully updated video information', {
           variant: 'success'
         })
-        setLabelBaseline(values.label)
-        resetForm({ values })
+        // Use the label the server actually retained rather than the
+        // submitted form value: when the label was unchanged it was never
+        // sent, so the server's value may reflect a concurrent edit that
+        // happened since this form last read the label.
+        const savedLabel = res.videoUpdate?.label ?? values.label
+        setLabelBaseline(savedLabel)
+        resetForm({ values: { ...values, label: savedLabel } })
         router.push('?', { scroll: false })
       },
       onError: () => {

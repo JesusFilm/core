@@ -648,6 +648,60 @@ describe('VideoInformation', () => {
       await waitFor(() => expect(result).toHaveBeenCalled())
     })
 
+    it('adopts the label retained by a concurrent edit after an unrelated save', async () => {
+      // The form's label is untouched, so it was omitted from the mutation
+      // and the server never saw it. Another editor's concurrent label
+      // change is therefore still whatever the mutation response reports,
+      // not the form's own (now stale) submitted value.
+      mockVideo({ label: 'episode' })
+      const result = vi.fn(() => ({
+        data: {
+          videoTitleUpdate: {
+            __typename: 'VideoTitle',
+            id: 'title-id',
+            value: 'Renamed Title'
+          },
+          videoUpdate: {
+            __typename: 'Video',
+            id: mockVideoId,
+            label: 'featureFilm',
+            slug: 'test-video',
+            published: false
+          }
+        }
+      }))
+      render(
+        <MockedProvider
+          mocks={[
+            keywordsMock,
+            updateMock(
+              {
+                id: mockVideoId,
+                slug: 'test-video',
+                published: false,
+                keywordIds: []
+              },
+              result
+            )
+          ]}
+        >
+          <VideoInformation videoId={mockVideoId} />
+        </MockedProvider>
+      )
+
+      fireEvent.change(await screen.findByLabelText('Title'), {
+        target: { value: 'Renamed Title' }
+      })
+      fireEvent.click(screen.getByRole('button', { name: /save/i }))
+
+      await waitFor(() => expect(result).toHaveBeenCalled())
+      await waitFor(() => {
+        expect(
+          screen.getByRole('combobox', { name: 'Label' })
+        ).toHaveTextContent('Feature Film')
+      })
+    })
+
     it('keeps the untouched label selected after a publish-triggered refetch changes it', async () => {
       // Same scenario as above, but the video's own label ("featureFilm")
       // isn't itself valid under its parent, so it only appears in the
@@ -806,6 +860,18 @@ describe('VideoInformation', () => {
         expect(screen.getByText('Published Video Content')).toBeInTheDocument()
         expect(screen.getByDisplayValue('unpublished')).toBeInTheDocument()
       })
+
+      // The explanation must match the error that actually fired (the
+      // fresh "episode" label needs content), not the form's stale
+      // "series" label, which would wrongly claim content isn't required.
+      expect(
+        screen.getByText(
+          'At least one published video variant with streaming content is required'
+        )
+      ).toBeInTheDocument()
+      expect(
+        screen.queryByText('Not required for collections/series')
+      ).not.toBeInTheDocument()
     })
 
     it('sends the label when the user changes it', async () => {
