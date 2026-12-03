@@ -3,8 +3,8 @@
 Video uses the [direct provider job contract](./README.mcp-image-upload.md).
 Enable `MCP_VIDEO_UPLOADS_ENABLED=true` alongside `MCP_IMAGE_UPLOADS_ENABLED=true`.
 Reuse `MUX_UGC_ACCESS_TOKEN_ID`, `MUX_UGC_SECRET_KEY` and Admin's `CORS_ORIGIN`.
-The authenticated callback still uses `/mcp/mux-callback` and the separate
-`MCP_MUX_WEBHOOK_SECRET`. Account credentials never leave Media.
+Media reconciles processing through authenticated Mux status checks. Account
+credentials never leave Media.
 
 `journey_media_start` with `kind: video_upload` admits one immutable manifest and
 operation key. Ordinary Admin input validation accepts MP4/MOV up to
@@ -37,9 +37,7 @@ conservative expiry estimate and does not add a new application deadline.
 Admin cancellation aborts the local UpChunk instance. It does not call Mux cancel
 or revoke an already-issued URL. Provider processing may finish, and a successful
 asset remains in the library. Confirmed provider error/cancellation/timeout is
-mapped separately from unknown status. Callback HMAC/timestamp verification is
-unchanged; callbacks are hints for authenticated status reconciliation. They
-cannot declare readiness or grant output or attachment authority.
+mapped separately from unknown status.
 
 A ready job returns `{ source: 'mux', videoId }` for the existing
 `video_source_set` or cover-slot command. Current dynamic Edit authority, ordinary
@@ -50,7 +48,7 @@ invalidation protocol. History changes content and retains the library asset.
 See [the unit command contract](../../mcps/next-steps/TESTING.md).
 Units cover provider helper/options, state mapping, current authority, exact
 retry identity and late reconciliation with controlled dependencies. Actual
-provider transfer/expiry/interruption/callback, signed-in fallback, distributed
+provider transfer/expiry/interruption, signed-in fallback, distributed
 recovery, image startup, video rendering/playback and Claude/ChatGPT qualification
 remain the separately recorded deferred feature checks. No live playback or
 trimming result is claimed here. Operations #10564 and release #10565 retain
