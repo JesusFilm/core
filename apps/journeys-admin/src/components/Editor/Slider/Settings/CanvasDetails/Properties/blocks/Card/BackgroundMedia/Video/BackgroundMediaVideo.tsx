@@ -156,7 +156,7 @@ export function BackgroundMediaVideo({
         execute: {},
         undo: {}
       },
-      execute() {
+      execute(_parameters?: unknown, actionContext?: Record<string, unknown>) {
         // Skip the canvas refocus when the change originates from the secondary
         // video drawer, so the card does not shift behind the drawer.
         if (shouldFocus)
@@ -205,10 +205,11 @@ export function BackgroundMediaVideo({
                 }
               })
             }
-          }
+          },
+          context: actionContext
         })
       },
-      undo() {
+      undo(_parameters?: unknown, actionContext?: Record<string, unknown>) {
         dispatch({
           type: 'SetEditorFocusAction',
           activeSlide: ActiveSlide.Content,
@@ -230,10 +231,11 @@ export function BackgroundMediaVideo({
           },
           update(cache, { data }) {
             blockDeleteUpdate(cache, journey.id, block, data?.blockDelete)
-          }
+          },
+          context: actionContext
         })
       },
-      redo() {
+      redo(_parameters?: unknown, actionContext?: Record<string, unknown>) {
         dispatch({
           type: 'SetEditorFocusAction',
           activeSlide: ActiveSlide.Content,
@@ -255,7 +257,8 @@ export function BackgroundMediaVideo({
           },
           update(cache, { data }) {
             blockRestoreUpdate(block, data?.blockRestore, cache, journey.id)
-          }
+          },
+          context: actionContext
         })
       }
     })
@@ -281,7 +284,11 @@ export function BackgroundMediaVideo({
     // A live select from the secondary video drawer skips the canvas refocus so
     // the card does not shift behind the drawer; undo/redo always refocus to
     // show the change, matching the rest of the editor.
-    function update(block: VideoBlock, focus: boolean): void {
+    function update(
+      block: VideoBlock,
+      focus: boolean,
+      actionContext?: Record<string, unknown>
+    ): void {
       if (focus)
         dispatch({
           type: 'SetEditorFocusAction',
@@ -296,7 +303,8 @@ export function BackgroundMediaVideo({
         },
         optimisticResponse: {
           videoBlockUpdate: block
-        }
+        },
+        context: actionContext
       })
     }
 
@@ -305,9 +313,12 @@ export function BackgroundMediaVideo({
         execute: block,
         undo: coverBlock
       },
-      execute: (block) => update(block, shouldFocus),
-      undo: (block) => update(block, true),
-      redo: (block) => update(block, true)
+      execute: (block, actionContext?: Record<string, unknown>) =>
+        update(block, shouldFocus, actionContext),
+      undo: (block, actionContext?: Record<string, unknown>) =>
+        update(block, true, actionContext),
+      redo: (block, actionContext?: Record<string, unknown>) =>
+        update(block, true, actionContext)
     })
   }
 
@@ -325,7 +336,7 @@ export function BackgroundMediaVideo({
         execute: {},
         undo: {}
       },
-      execute() {
+      execute(_parameters?: unknown, actionContext?: Record<string, unknown>) {
         dispatch({
           type: 'SetEditorFocusAction',
           activeSlide: ActiveSlide.Content,
@@ -347,10 +358,11 @@ export function BackgroundMediaVideo({
           },
           update(cache, { data }) {
             blockDeleteUpdate(cache, journey.id, coverBlock, data?.blockDelete)
-          }
+          },
+          context: actionContext
         })
       },
-      undo() {
+      undo(_parameters?: unknown, actionContext?: Record<string, unknown>) {
         dispatch({
           type: 'SetEditorFocusAction',
           activeSlide: ActiveSlide.Content,
@@ -377,7 +389,8 @@ export function BackgroundMediaVideo({
               cache,
               journey.id
             )
-          }
+          },
+          context: actionContext
         })
       }
     })

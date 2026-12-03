@@ -486,7 +486,7 @@ export function CardCta(): ReactElement {
 
     add({
       parameters: { execute: {}, undo: {} },
-      execute() {
+      execute(_parameters?: unknown, actionContext?: Record<string, unknown>) {
         void cardCtaCreate({
           variables: {
             journeyId: journey.id,
@@ -657,10 +657,11 @@ export function CardCta(): ReactElement {
                 }
               })
             }
-          }
+          },
+          context: actionContext
         })
       },
-      undo() {
+      undo(_parameters?: unknown, actionContext?: Record<string, unknown>) {
         void cardCtaDelete({
           variables: {
             imageId: imageBlock.id,
@@ -716,10 +717,11 @@ export function CardCta(): ReactElement {
               })
               cache.gc()
             })
-          }
+          },
+          context: actionContext
         })
       },
-      redo() {
+      redo(_parameters?: unknown, actionContext?: Record<string, unknown>) {
         void cardCtaRestore({
           variables: {
             imageId: imageBlock.id,
@@ -807,7 +809,8 @@ export function CardCta(): ReactElement {
                 })
               })
             })
-          }
+          },
+          context: actionContext
         })
       }
     })

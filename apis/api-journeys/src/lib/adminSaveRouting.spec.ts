@@ -47,17 +47,79 @@ describe('ordinary save routing', () => {
   const linkDocument = parse(`mutation {
     blockUpdateLinkAction(id: "button", input: { url: "https://example.com" }) { url }
   }`)
-  function client(clientName: string) {
+  function client(clientName: string, actionId?: string) {
     return getClient({
-      headers: { authorization: 'token', 'x-graphql-client-name': clientName },
+      headers: {
+        authorization: 'token',
+        'x-graphql-client-name': clientName,
+        ...(actionId ? { 'x-journey-admin-action-id': actionId } : {})
+      },
       context: { currentUser: { id: 'testUserId' } }
     })
   }
+
+  it('deduplicates two separately committed mutations for one authorized action and counts a later update', async () => {
+    const keys = new Set<string>()
+    const tx = mockDeep<PrismaClient>()
+    tx.journeyAdminAction.createMany.mockImplementation((args) => {
+      const { actionHash } = args?.data as { actionHash: string }
+      if (keys.has(actionHash)) return Promise.resolve({ count: 0 }) as never
+      keys.add(actionHash)
+      return Promise.resolve({ count: 1 }) as never
+    })
+    prismaMock.$transaction.mockImplementation(async (callback) => callback(tx))
+    prismaMock.block.findFirst.mockResolvedValue(block as never)
+    for (const _ of [1, 2, 3]) {
+      tx.block.findUnique
+        .mockResolvedValueOnce(block as never)
+        .mockResolvedValueOnce({ ...block, content: 'after' } as never)
+    }
+    tx.block.update.mockResolvedValue({ ...block, content: 'after' } as never)
+    const actionId = '8d504d34-0d93-408c-b494-ac49f7e42920'
+    await client('journeys-admin', actionId)({ document: textDocument })
+    await client('journeys-admin', actionId)({ document: textDocument })
+    expect(tx.journeySaveCounts.update).toHaveBeenCalledTimes(1)
+    await client(
+      'journeys-admin',
+      '36346347-2daf-40e5-8ca7-9b65c4b08769'
+    )({ document: textDocument })
+    expect(tx.journeySaveCounts.update).toHaveBeenCalledTimes(2)
+    expect(prismaMock.$transaction).toHaveBeenCalledTimes(3)
+    expect([...keys]).toEqual([
+      expect.stringMatching(/^[a-f0-9]{64}$/),
+      expect.stringMatching(/^[a-f0-9]{64}$/)
+    ])
+  })
+
+  it('counts standalone saves with fresh identities while retaining other client attribution', async () => {
+    const tx = mockDeep<PrismaClient>()
+    tx.journeyAdminAction.createMany.mockResolvedValue({ count: 1 })
+    prismaMock.$transaction.mockImplementation(async (callback) => callback(tx))
+    prismaMock.block.findFirst.mockResolvedValue(block as never)
+    tx.block.update.mockResolvedValue({ ...block, content: 'after' } as never)
+    for (const name of ['mcp', 'journeys-admin']) {
+      tx.block.findUnique
+        .mockResolvedValueOnce(block as never)
+        .mockResolvedValueOnce({ ...block, content: 'after' } as never)
+      await client(name)({ document: textDocument })
+    }
+    expect(
+      tx.journeySaveCounts.update.mock.calls.map(([args]) => args.data)
+    ).toEqual([
+      { adminActionCount: { increment: 1 } },
+      { adminActionCount: { increment: 1 } }
+    ])
+    const hashes = tx.journeyAdminAction.createMany.mock.calls.map(
+      ([args]) => (args?.data as { actionHash: string }).actionHash
+    )
+    expect(new Set(hashes).size).toBe(2)
+  })
 
   it.each(['journeys-admin', 'automated-caller', 'mcp'])(
     'routes a shared text save from client header %s to Admin only',
     async (name) => {
       const tx = mockDeep<PrismaClient>()
+      tx.journeyAdminAction.createMany.mockResolvedValue({ count: 0 })
       prismaMock.$transaction.mockImplementation(async (callback) =>
         callback(tx)
       )
@@ -81,6 +143,7 @@ describe('ordinary save routing', () => {
     'captures a direct link mutation only when changed=%s',
     async (changed) => {
       const tx = mockDeep<PrismaClient>()
+      tx.journeyAdminAction.createMany.mockResolvedValue({ count: 0 })
       prismaMock.$transaction.mockImplementation(async (callback) =>
         callback(tx)
       )
@@ -138,6 +201,7 @@ describe('ordinary save routing', () => {
     }
     prismaMock.block.findFirst.mockResolvedValue({ ...storedBlock } as never)
     const tx = mockDeep<PrismaClient>()
+    tx.journeyAdminAction.createMany.mockResolvedValue({ count: 0 })
     tx.block.findUnique.mockImplementation(
       () => Promise.resolve({ ...storedBlock }) as never
     )
@@ -196,6 +260,7 @@ describe('ordinary save routing', () => {
 
   it('keeps recursive duplication reads and writes inside the resolver transaction', async () => {
     const tx = mockDeep<PrismaClient>()
+    tx.journeyAdminAction.createMany.mockResolvedValue({ count: 0 })
     const original = {
       ...block,
       id: 'step',

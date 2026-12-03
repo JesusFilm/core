@@ -32,6 +32,7 @@ export interface ContentPlan {
   captureCreated?: { parent: { cardId: string; stepId: string }; ids: string[] }
   fields: Array<PresentationField | 'created' | 'deleted'>
   gate?: 'aiChatEditor'
+  actionCount?: number
 }
 
 /** Forward edits and history must reject aliases introduced by later work. */
@@ -224,7 +225,12 @@ export async function planContent(
     })
     project(block, patch)
   }
+  const commandStarts: Array<{
+    command: (typeof commands)[number]
+    firstPlan: number
+  }> = []
   for (const command of commands) {
+    commandStarts.push({ command, firstPlan: plans.length })
     const targetId =
       command.type === 'block_add' ? command.cardId : command.blockId
     const block = await get(targetId)
@@ -478,6 +484,19 @@ export async function planContent(
   }
   if (new Set(plans.map(({ blockId }) => blockId)).size > 200)
     throw new Error('LIMIT_EXCEEDED')
+  for (const [index, { command, firstPlan }] of commandStarts.entries()) {
+    const authoredPlans = plans.slice(
+      firstPlan,
+      commandStarts[index + 1]?.firstPlan ?? plans.length
+    )
+    if (!authoredPlans.some((plan) => plan.create || plan.patch)) continue
+    const nestedIcons =
+      command.type === 'block_add' && command.block.kind === 'button'
+        ? Number(command.block.startIcon !== undefined) +
+          Number(command.block.endIcon !== undefined)
+        : 0
+    authoredPlans[0].actionCount = 1 + nestedIcons
+  }
   return { plans, idMap }
 }
 

@@ -4,10 +4,39 @@ Capture begins when the instrumented API rolls out. Both counters are lifetime
 totals. A qualifying transaction adds one save for each journey it directly
 changes. Separate mutations in one editor gesture can add several saves.
 
+Action totals start at the action-counter rollout, independently of existing
+save totals. Admin counts one initiating editor action across all its committed
+mutations. MCP counts the meaningful authored operations in its executable plan.
+Neither total infers history or adds a reporting interface.
+
 The source is chosen by the server save path. An authorized script using an
 ordinary mutation counts as Admin, regardless of its descriptive client header.
 The verified MCP transaction continues to count only as MCP. Nothing is stored
-on a connection or supplied by the frontend.
+on a database connection. The frontend supplies only an action correlation ID,
+which cannot choose the source or authorize a write.
+
+## Admin action identity
+
+`CommandProvider` creates a fresh UUID for each execute, undo and redo invocation,
+including successive commands with the same undo-stack ID. Callbacks pass their
+second argument, `actionContext`, to every mutation's Apollo `context`, including
+calls after an await. The creation and duplication adapters forward that argument.
+A standalone mutation gets a fresh UUID in `AdminActionLink` before debouncing,
+queuing or authentication. A GraphQL operation with several mutation fields shares
+that identity. The gateway forwards `x-journey-admin-action-id` to Journeys only.
+
+The backend scopes that UUID to the authenticated actor and hashes the pair. A
+missing or invalid UUID gets a fresh server ID per mutation resolver, preserving
+older clients' standalone saves. Existing resolvers still perform authorization.
+Only a qualifying persisted change inserts the opaque key for its owning journey.
+A unique journey/key constraint deduplicates concurrent commits and exact replays.
+Later actions use fresh keys, even when updating the same block. No-op, denied and
+rolled-back writes retain no key or action increment.
+
+`JourneyAdminAction` stores only journey IDs and opaque deduplication hashes. It has
+no account, content, event-type or timestamp fields. Retain keys with the lifetime
+action total so an old replay cannot count again. Journey deletion cascades both
+counts and keys. There is no event log or public query.
 
 ## Coverage
 
@@ -63,5 +92,4 @@ with capture. The existing write sequence and revision triggers remain in place.
 The foundation's fixture setup and observation queries are documented in
 [PR #10837](https://github.com/JesusFilm/core/pull/10837). Use an issue-specific
 local database for manual verification and record exact deltas in the child PR.
-The counter table and migration come from that prerequisite; this slice adds no
-schema, API or frontend contract.
+The action-counter migration is additive. The public GraphQL schema is unchanged.

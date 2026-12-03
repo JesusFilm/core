@@ -502,11 +502,23 @@ model JourneyRevision {
 // Lifetime committed saves since rollout. Missing rows read as zero.
 // Kept outside Journey so aggregate updates never advance content revisions.
 model JourneySaveCounts {
-  journeyId         String  @id
-  adminSaveCount    BigInt  @default(0)
-  mcpSaveCount      BigInt  @default(0)
+  journeyId         String               @id
+  adminSaveCount    BigInt               @default(0)
+  mcpSaveCount      BigInt               @default(0)
   lastTransactionId BigInt
-  journey           Journey @relation(fields: [journeyId], references: [id], onDelete: Cascade)
+  adminActionCount  BigInt               @default(0)
+  mcpActionCount    BigInt               @default(0)
+  adminActions      JourneyAdminAction[]
+  journey           Journey              @relation(fields: [journeyId], references: [id], onDelete: Cascade)
+}
+
+// Only opaque deduplication keys, with no actor, content or event metadata.
+model JourneyAdminAction {
+  journeyId  String
+  actionHash String
+  counts     JourneySaveCounts @relation(fields: [journeyId], references: [journeyId], onDelete: Cascade)
+
+  @@id([journeyId, actionHash])
 }
 
 enum Role {

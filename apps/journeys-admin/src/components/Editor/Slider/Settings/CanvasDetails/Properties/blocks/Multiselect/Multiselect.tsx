@@ -68,7 +68,7 @@ export function Multiselect({
           execute: next,
           undo: { min, max }
         },
-        execute(variables) {
+        execute(variables, actionContext?: Record<string, unknown>) {
           dispatch({
             type: 'SetEditorFocusAction',
             selectedBlock,
@@ -97,7 +97,8 @@ export function Multiselect({
                 min: variables.min ?? min ?? null,
                 max: variables.max ?? max ?? null
               }
-            }
+            },
+            context: actionContext
           })
         }
       })

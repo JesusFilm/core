@@ -180,7 +180,10 @@ export function MenuActionButton(): ReactElement {
     if (journey.menuStepBlock == null) {
       add({
         parameters: { execute: {}, undo: {} },
-        execute() {
+        execute(
+          _parameters?: unknown,
+          actionContext?: Record<string, unknown>
+        ) {
           void menuBlockCreate({
             variables: {
               journeyId: journey.id,
@@ -253,10 +256,11 @@ export function MenuActionButton(): ReactElement {
                 ...journey,
                 menuStepBlock: step
               }
-            }
+            },
+            context: actionContext
           })
         },
-        undo() {
+        undo(_parameters?: unknown, actionContext?: Record<string, unknown>) {
           if (steps != null && steps.length > 0) {
             dispatch({
               type: 'SetEditorFocusAction',
@@ -285,10 +289,11 @@ export function MenuActionButton(): ReactElement {
             update(cache, { data }) {
               if (data == null) return
               removeCachedBlocks(cache, createdBlocks, journey?.id)
-            }
+            },
+            context: actionContext
           })
         },
-        redo() {
+        redo(_parameters?: unknown, actionContext?: Record<string, unknown>) {
           if (selectedStep != null)
             setBlockRestoreEditorState(step, selectedStep, dispatch)
 
@@ -306,7 +311,8 @@ export function MenuActionButton(): ReactElement {
                 ...journey,
                 menuStepBlock: step
               }
-            }
+            },
+            context: actionContext
           })
         }
       })

@@ -83,7 +83,7 @@ export function VideoOptions(): ReactElement {
           input: inverseInput
         }
       },
-      execute({ input }) {
+      execute({ input }, actionContext?: Record<string, unknown>) {
         // Only dispatch SetEditorFocusAction for user-initiated actions
         // Skip for background upload completions to avoid unwanted navigation
         if (shouldFocus) {
@@ -104,7 +104,8 @@ export function VideoOptions(): ReactElement {
               ...input,
               source: input.source ?? selectedBlock.source
             }
-          }
+          },
+          context: actionContext
         })
       }
     })

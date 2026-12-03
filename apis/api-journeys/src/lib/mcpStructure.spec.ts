@@ -296,11 +296,14 @@ describe('owning structure planner', () => {
       examples.map(([starter, types]) => ({
         kind: starter.kind,
         starter,
-        types
+        types,
+        actionCount: { video: 2, intro: 2, poll: 6, form: 3, quote: 3, cta: 2 }[
+          starter.kind
+        ]
       }))
     )(
       'plans the $kind recipe on a Card created in the same batch',
-      async ({ starter, types }) => {
+      async ({ starter, types, actionCount }) => {
         const commands = editInput.parse({
           journeyId: journey.id,
           expectedRevision: '0',
@@ -316,6 +319,7 @@ describe('owning structure planner', () => {
           ]
         }).commands
         const plan = await planStructure(tx, journey, commands, media)
+        expect(plan.actionCount).toBe(actionCount)
         const created = plan.blockWrites.flatMap((write) =>
           write.create ? [write.create] : []
         )

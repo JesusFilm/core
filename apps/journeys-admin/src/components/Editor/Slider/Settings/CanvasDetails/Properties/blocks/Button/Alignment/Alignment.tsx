@@ -66,7 +66,7 @@ export function Alignment(): ReactElement {
         execute: { alignment },
         undo: { alignment: selectedBlock.settings?.alignment }
       },
-      execute({ alignment }) {
+      execute({ alignment }, actionContext?: Record<string, unknown>) {
         dispatch({
           type: 'SetEditorFocusAction',
           selectedBlock,
@@ -88,7 +88,8 @@ export function Alignment(): ReactElement {
               },
               __typename: 'ButtonBlock'
             }
-          }
+          },
+          context: actionContext
         })
       }
     })

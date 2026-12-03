@@ -18,6 +18,7 @@ import { getUserFromPayload } from '@core/yoga/firebaseClient'
 import { getInteropContext } from '@core/yoga/interop'
 
 import { env } from './env'
+import { adminActionId, captureAdminActions } from './lib/adminActionScope'
 import {
   coordinateJourneyPermissionMutations,
   createJourneyPermissionCoordinator,
@@ -37,6 +38,8 @@ import { logger } from './logger'
 import { schema } from './schema'
 import { Context } from './schema/authScopes'
 import { connectionMembershipCachePolicy } from './schema/journey/agentEligibleJourneys.query'
+
+captureAdminActions(schema)
 
 export const cache = createInMemoryCache()
 
@@ -70,6 +73,7 @@ export const yoga = createYoga<
       return {
         ...initContextCache(),
         type: 'authenticated',
+        adminActionId: adminActionId(request.headers),
         user: { ...user, roles: currentRoles },
         currentRoles
       }

@@ -185,7 +185,7 @@ export function useCreateStepFromStep(): (
         execute: {},
         undo: { stepBeforeDelete: selectedStep }
       },
-      execute() {
+      execute(_parameters?: unknown, actionContext?: Record<string, unknown>) {
         dispatch({
           type: 'SetSelectedStepByIdAction',
           selectedStepId: step.id
@@ -222,10 +222,11 @@ export function useCreateStepFromStep(): (
           },
           update(cache, { data }) {
             stepBlockCreateUpdate(cache, data, journey?.id)
-          }
+          },
+          context: actionContext
         })
       },
-      undo({ stepBeforeDelete }) {
+      undo({ stepBeforeDelete }, actionContext?: Record<string, unknown>) {
         dispatch({
           type: 'SetSelectedStepByIdAction',
           selectedStepId: stepBeforeDelete.id
@@ -249,10 +250,11 @@ export function useCreateStepFromStep(): (
           },
           update(cache, { data }) {
             blockDeleteUpdate(cache, journey.id, step, data?.blockDelete)
-          }
+          },
+          context: actionContext
         })
       },
-      redo() {
+      redo(_parameters?: unknown, actionContext?: Record<string, unknown>) {
         dispatch({
           type: 'SetSelectedStepByIdAction',
           selectedStepId: step.id
@@ -281,7 +283,8 @@ export function useCreateStepFromStep(): (
               cache,
               journey.id
             )
-          }
+          },
+          context: actionContext
         })
       }
     })

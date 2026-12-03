@@ -7,7 +7,10 @@ import { useBlockRestoreMutation } from '../../../../libs/useBlockRestoreMutatio
 import { useEditorLayout } from '../../EditorLayoutContext'
 
 interface AddBlockParameters {
-  execute: () => void
+  execute: (
+    parameters?: unknown,
+    actionContext?: Record<string, unknown>
+  ) => void
   block: BlockFields
 }
 
@@ -35,15 +38,18 @@ export function useBlockCreateCommand(): {
         },
         redo: { selectedStep, block }
       },
-      execute() {
+      execute(_parameters, actionContext) {
         dispatch({
           type: 'SetEditorFocusAction',
           selectedBlockId: block?.id,
           activeSlide: focusSlide
         })
-        void execute()
+        void execute(undefined, actionContext)
       },
-      undo({ selectedStep, previousBlock, block }) {
+      undo(
+        { selectedStep, previousBlock, block },
+        actionContext?: Record<string, unknown>
+      ) {
         dispatch({
           type: 'SetEditorFocusAction',
           selectedStep,
@@ -51,10 +57,11 @@ export function useBlockCreateCommand(): {
           activeSlide: focusSlide
         })
         void blockDelete(block, {
-          optimisticResponse: { blockDelete: [] }
+          optimisticResponse: { blockDelete: [] },
+          context: actionContext
         })
       },
-      redo({ selectedStep, block }) {
+      redo({ selectedStep, block }, actionContext?: Record<string, unknown>) {
         dispatch({
           type: 'SetEditorFocusAction',
           selectedStep,
@@ -68,7 +75,8 @@ export function useBlockCreateCommand(): {
           optimisticResponse: {
             blockRestore:
               block?.__typename !== 'StepBlock' ? [{ ...block }] : []
-          }
+          },
+          context: actionContext
         })
       }
     })

@@ -60,7 +60,7 @@ export function CardStyling(): ReactElement {
           themeMode: cardBlock.themeMode
         }
       },
-      execute({ themeMode }) {
+      execute({ themeMode }, actionContext?: Record<string, unknown>) {
         dispatch({
           type: 'SetEditorFocusAction',
           selectedStep
@@ -80,7 +80,8 @@ export function CardStyling(): ReactElement {
               themeMode,
               themeName: ThemeName.base
             }
-          }
+          },
+          context: actionContext
         })
       }
     })

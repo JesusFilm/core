@@ -494,6 +494,7 @@ describe('JourneyFlow', () => {
     )
 
     const mockUpdateExecute = {
+      context: { adminActionId: expect.any(String) },
       optimisticResponse: {
         stepBlockPositionUpdate: [
           { __typename: 'StepBlock', id: 'step0.id', x: 0, y: -8 },
@@ -519,6 +520,7 @@ describe('JourneyFlow', () => {
     }
 
     const mockUpdateUndo = {
+      context: { adminActionId: expect.any(String) },
       optimisticResponse: {
         stepBlockPositionUpdate: [
           { __typename: 'StepBlock', id: 'step0.id', x: 0, y: 1 },
@@ -566,6 +568,20 @@ describe('JourneyFlow', () => {
         .fn()
         .mockReturnValue(mockGetStepBlocksWithPosition.result)
 
+      const mockStepUpdate = vi.fn()
+      mockUseStepBlockPositionUpdateMutation.mockReturnValue([
+        mockStepUpdate,
+        vi.fn() as unknown as useMutation.Result<StepBlockPositionUpdate>
+      ])
+      const actionIds: string[] = []
+      function expectSharedAction(): void {
+        const id =
+          mockJourneyUpdate.mock.calls.at(-1)?.[0].context.adminActionId
+        expect(
+          mockStepUpdate.mock.calls.at(-1)?.[0].context.adminActionId
+        ).toBe(id)
+        actionIds.push(id)
+      }
       // Mock for journey update
       const mockJourneyUpdate = vi.fn()
       const mockJourneyResult =
@@ -604,6 +620,7 @@ describe('JourneyFlow', () => {
       )
 
       const mockJourneyUpdateExecute = {
+        context: { adminActionId: expect.any(String) },
         variables: {
           id: defaultJourney.id,
           input: {
@@ -621,6 +638,7 @@ describe('JourneyFlow', () => {
       }
 
       const mockJourneyUpdateUndo = {
+        context: { adminActionId: expect.any(String) },
         variables: {
           id: defaultJourney.id,
           input: {
@@ -641,14 +659,18 @@ describe('JourneyFlow', () => {
 
       fireEvent.click(screen.getByTestId('ArrowRefresh6Icon'))
       expect(mockJourneyUpdate).toHaveBeenCalledWith(mockJourneyUpdateExecute)
+      expectSharedAction()
       mockJourneyUpdate.mockClear()
 
       fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
       expect(mockJourneyUpdate).toHaveBeenCalledWith(mockJourneyUpdateUndo)
+      expectSharedAction()
       mockJourneyUpdate.mockClear()
 
       fireEvent.click(screen.getByRole('button', { name: 'Redo' }))
       expect(mockJourneyUpdate).toHaveBeenCalledWith(mockJourneyUpdateExecute)
+      expectSharedAction()
+      expect(new Set(actionIds).size).toBe(3)
     }
   )
 

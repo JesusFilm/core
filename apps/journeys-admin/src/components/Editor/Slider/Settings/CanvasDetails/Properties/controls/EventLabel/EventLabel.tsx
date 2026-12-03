@@ -179,7 +179,7 @@ export function EventLabel({
         execute: { eventLabelType: nextEventLabel.type },
         undo: { eventLabelType: previousEventLabel.type }
       },
-      execute({ eventLabelType }) {
+      execute({ eventLabelType }, actionContext?: Record<string, unknown>) {
         const eventLabel: BlockEventLabel | null =
           eventLabelType === 'none' ? null : eventLabelType
 
@@ -199,7 +199,8 @@ export function EventLabel({
                   id: currentBlock.id,
                   eventLabel
                 }
-              }
+              },
+              context: actionContext
             })
             return
           case 'ButtonBlock':
@@ -211,7 +212,8 @@ export function EventLabel({
                   id: blockId,
                   eventLabel
                 }
-              }
+              },
+              context: actionContext
             })
             return
           case 'RadioOptionBlock':
@@ -223,7 +225,8 @@ export function EventLabel({
                   id: blockId,
                   eventLabel
                 }
-              }
+              },
+              context: actionContext
             })
             return
           case 'VideoBlock': {
@@ -237,7 +240,8 @@ export function EventLabel({
                     eventLabel: currentBlock.eventLabel ?? null,
                     endEventLabel: eventLabel
                   }
-                }
+                },
+                context: actionContext
               })
               return
             }
@@ -250,7 +254,8 @@ export function EventLabel({
                   eventLabel,
                   endEventLabel: currentBlock.endEventLabel ?? null
                 }
-              }
+              },
+              context: actionContext
             })
             return
           }

@@ -67,7 +67,11 @@ interface TextResponseWithButtonBlocks {
  * Hook that provides a function to create a text response block with its associated submit button.
  */
 export function useTextResponseWithButtonCreate(): [
-  (blocks: TextResponseWithButtonBlocks, journeyId: string) => void,
+  (
+    blocks: TextResponseWithButtonBlocks,
+    journeyId: string,
+    actionContext?: Record<string, unknown>
+  ) => void,
   useMutation.Result<TextResponseWithButtonCreate>
 ] {
   const [textResponseWithButtonCreate, createResult] = useMutation<
@@ -77,7 +81,8 @@ export function useTextResponseWithButtonCreate(): [
 
   function createTextResponseWithButton(
     { textResponseBlock, buttonBlock }: TextResponseWithButtonBlocks,
-    journeyId: string
+    journeyId: string,
+    actionContext?: Record<string, unknown>
   ): void {
     void textResponseWithButtonCreate({
       variables: {
@@ -164,7 +169,8 @@ export function useTextResponseWithButtonCreate(): [
             }
           }
         })
-      }
+      },
+      context: actionContext
     })
   }
 

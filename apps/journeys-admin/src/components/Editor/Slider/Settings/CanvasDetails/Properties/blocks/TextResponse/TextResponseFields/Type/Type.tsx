@@ -84,7 +84,7 @@ export function Type(): ReactElement {
           }
         }
       },
-      execute({ input }) {
+      execute({ input }, actionContext?: Record<string, unknown>) {
         dispatch({
           type: 'SetEditorFocusAction',
           selectedBlock,
@@ -112,7 +112,8 @@ export function Type(): ReactElement {
                   ? input.routeId
                   : selectedBlock.routeId
             }
-          }
+          },
+          context: actionContext
         })
       }
     })

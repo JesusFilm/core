@@ -96,7 +96,7 @@ export function Variant(): ReactElement {
           variant: selectedBlock.variant
         }
       },
-      execute({ variant }) {
+      execute({ variant }, actionContext?: Record<string, unknown>) {
         dispatch({
           type: 'SetEditorFocusAction',
           selectedStep,
@@ -113,7 +113,8 @@ export function Variant(): ReactElement {
               variant,
               __typename: 'TypographyBlock'
             }
-          }
+          },
+          context: actionContext
         })
       }
     })

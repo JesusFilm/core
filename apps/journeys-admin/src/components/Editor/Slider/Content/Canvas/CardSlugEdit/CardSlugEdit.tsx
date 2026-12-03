@@ -53,7 +53,7 @@ export function CardSlugEdit({
           slug
         }
       },
-      execute({ slug }) {
+      execute({ slug }, actionContext?: Record<string, unknown>) {
         void stepBlockUpdate({
           variables: {
             id: selectedStep.id,
@@ -79,7 +79,8 @@ export function CardSlugEdit({
                 preventDuplicate: true
               }
             )
-          }
+          },
+          context: actionContext
         })
       }
     })

@@ -258,6 +258,7 @@ export const structureInverseSchema = z
   .strict()
 export type StructureInverse = z.infer<typeof structureInverseSchema>
 export interface StructurePlan {
+  actionCount?: number
   requiredFeatures?: import('./mcpAppearance').EditorFeature[]
   entityWrites?: EntityWrite[]
   requiresChat?: boolean

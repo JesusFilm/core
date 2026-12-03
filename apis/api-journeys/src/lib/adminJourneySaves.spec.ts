@@ -2,9 +2,38 @@ import { mockDeep } from 'vitest-mock-extended'
 
 import type { PrismaClient } from '@core/prisma/journeys/client'
 
+import { adminActionScope } from './adminActionScope'
 import { saveAdminContent, upsertAdminAction } from './adminJourneySaves'
 
 describe('ordinary Admin save capture', () => {
+  it('captures adding a block and later updating that same block as two actions', async () => {
+    const tx = mockDeep<PrismaClient>()
+    tx.journeyAdminAction.createMany.mockResolvedValue({ count: 1 })
+    tx.block.findUnique
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({ journeyId: 'direct', content: 'new' } as never)
+      .mockResolvedValueOnce({ journeyId: 'direct', content: 'new' } as never)
+      .mockResolvedValueOnce({
+        journeyId: 'direct',
+        content: 'updated'
+      } as never)
+    for (const key of ['add', 'update'])
+      await adminActionScope.run(key, () =>
+        saveAdminContent(
+          tx,
+          { entity: 'block', id: 'same-block' },
+          async () => undefined
+        )
+      )
+    expect(tx.journeySaveCounts.update).toHaveBeenCalledTimes(2)
+    expect(
+      tx.journeyAdminAction.createMany.mock.calls.map(([args]) => args?.data)
+    ).toEqual([
+      { journeyId: 'direct', actionHash: 'add' },
+      { journeyId: 'direct', actionHash: 'update' }
+    ])
+  })
+
   it('counts persisted content on its direct owner and transaction', async () => {
     const tx = mockDeep<PrismaClient>()
     tx.block.findUnique

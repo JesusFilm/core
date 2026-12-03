@@ -91,7 +91,7 @@ export function Details({
           execute: { link: newLink },
           undo: { link: oldLink }
         },
-        execute({ link }) {
+        execute({ link }, actionContext?: Record<string, unknown>) {
           setCurrentLink(link)
           void journeyChatButtonUpdate({
             variables: {
@@ -107,7 +107,8 @@ export function Details({
                 platform: currentPlatform,
                 customizable: currentCustomizable ?? null
               }
-            }
+            },
+            context: actionContext
           })
         }
       })
@@ -120,7 +121,7 @@ export function Details({
           execute: { platform: newPlatform },
           undo: { platform: oldPlatform }
         },
-        execute({ platform }) {
+        execute({ platform }, actionContext?: Record<string, unknown>) {
           setCurrentPlatform(platform)
           void journeyChatButtonUpdate({
             variables: {
@@ -136,7 +137,8 @@ export function Details({
                 platform,
                 customizable: currentCustomizable ?? null
               }
-            }
+            },
+            context: actionContext
           })
         }
       })
@@ -159,7 +161,10 @@ export function Details({
         execute: { customizable: newValue },
         undo: { customizable: oldValue }
       },
-      execute({ customizable: value }) {
+      execute(
+        { customizable: value },
+        actionContext?: Record<string, unknown>
+      ) {
         void journeyChatButtonUpdate({
           variables: {
             chatButtonUpdateId: chatButtonId,
@@ -167,7 +172,8 @@ export function Details({
             input: {
               customizable: value
             }
-          }
+          },
+          context: actionContext
         })
       }
     })

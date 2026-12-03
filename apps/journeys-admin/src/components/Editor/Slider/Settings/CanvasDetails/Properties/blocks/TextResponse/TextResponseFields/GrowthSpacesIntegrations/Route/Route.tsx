@@ -113,7 +113,7 @@ export function Route(): ReactElement {
             : null
         }
       },
-      execute({ routeId }) {
+      execute({ routeId }, actionContext?: Record<string, unknown>) {
         dispatch({
           type: 'SetEditorFocusAction',
           selectedBlock,
@@ -133,7 +133,8 @@ export function Route(): ReactElement {
               __typename: 'TextResponseBlock',
               routeId
             }
-          }
+          },
+          context: actionContext
         })
       }
     })

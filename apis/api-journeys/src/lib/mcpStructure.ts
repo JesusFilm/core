@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { isDeepStrictEqual } from 'node:util'
 
 import slugify from 'slugify'
 
@@ -141,6 +142,9 @@ export async function planStructure(
   const starterPlans = new Map(
     starters.map((command) => [command, expandCardStarter(command)])
   )
+  const generatedStarterCommands = new Set<EditInput['commands'][number]>(
+    [...starterPlans.values()].flatMap((plan) => plan.commands)
+  )
   const commands = requestedCommands.flatMap((command) =>
     command.type === 'card_starter_apply'
       ? starterPlans.get(command)!.commands
@@ -157,6 +161,27 @@ export async function planStructure(
   const duplicateMaps: StructurePlan['duplicateMaps'] = Object.create(null)
   const copiedImageSources = new Map<string, ReadyImage>()
   const explicitWrites = new Set<string>()
+  let activeCommand: (typeof commands)[number] | undefined
+  const actionClaims = new Map<
+    (typeof commands)[number],
+    Array<{ id: string; field: string; before: unknown }>
+  >()
+  const actionValue = (id: string, field: string): unknown => {
+    if (field === 'action') return serialize(state.actions.get(id) ?? null)
+    const row: Record<string, unknown> | undefined =
+      id === journey.id ? state.journey : state.blocks.get(id)
+    if (field.startsWith('settings.')) {
+      const settings = row?.settings as Record<string, unknown> | undefined
+      return serialize(settings?.[field.slice('settings.'.length)] ?? null)
+    }
+    return serialize(row?.[field] ?? null)
+  }
+  const recordActionField = (id: string, field: string) => {
+    if (!activeCommand) return
+    const fields = actionClaims.get(activeCommand) ?? []
+    fields.push({ id, field, before: actionValue(id, field) })
+    actionClaims.set(activeCommand, fields)
+  }
   const destroyed = new Set<string>()
   const afterAnchors = new Map<string, string>()
   const pendingPlacements = new Map<string, Placement>()
@@ -215,6 +240,7 @@ export async function planStructure(
     const key = `${id}\0${field}`
     if (explicitWrites.has(key)) fail()
     explicitWrites.add(key)
+    recordActionField(id, field)
   }
   const resolveContentId = (id: string) =>
     id.startsWith('$') ? (locals.get(id.slice(1)) ?? missing()) : id
@@ -473,6 +499,7 @@ export async function planStructure(
   })
   // Allocate the complete local namespace before resolving any reference.
   for (const command of commands) {
+    activeCommand = command
     if (command.type === 'menu_create') {
       appearancePlan.declareMenu(command.key)
     } else if (command.type === 'step_add') {
@@ -500,6 +527,7 @@ export async function planStructure(
       command.type === 'menu_create'
   ).length
   for (const command of commands) {
+    activeCommand = command
     if ('key' in command && 'placement' in command)
       pendingPlacements.set(
         locals.get(command.key)!,
@@ -509,6 +537,7 @@ export async function planStructure(
   if (newSteps > 20) throw new Error('LIMIT_EXCEEDED')
   // Materialize required descendants before route resolution, including forward locals.
   for (const command of commands) {
+    activeCommand = command
     if (command.type !== 'step_add') continue
     const step = create('StepBlock', locals.get(command.key)!, null)
     step.x = command.x ?? null
@@ -545,6 +574,7 @@ export async function planStructure(
     starterCardIds.add(targetId)
   }
   for (const command of commands) {
+    activeCommand = command
     if (command.type !== 'block_add') continue
     const row = addContent(
       locals.get(command.key)!,
@@ -586,6 +616,7 @@ export async function planStructure(
     }
   }
   for (const command of commands) {
+    activeCommand = command
     if (
       command.type !== 'poll_option_add' &&
       command.type !== 'multiselect_option_add'
@@ -613,6 +644,7 @@ export async function planStructure(
     let progress = false
     const next: typeof remaining = []
     for (const command of remaining) {
+      activeCommand = command
       const sourceId = resolveId(command.source),
         source = state.blocks.get(sourceId)
       if (!live(source)) {
@@ -730,6 +762,7 @@ export async function planStructure(
   }
   // Place the complete newly materialized content before deriving shared submits.
   for (const command of commands) {
+    activeCommand = command
     if (
       command.type === 'block_add' ||
       command.type === 'step_add' ||
@@ -741,6 +774,7 @@ export async function planStructure(
         command.type === 'block_add' ? placementFor(command) : command.placement
       )
   }
+  activeCommand = undefined
   for (const [id, locale] of formLocales) {
     const row = get(id)
     if (
@@ -852,6 +886,7 @@ export async function planStructure(
     connecting.delete(id)
     connected.add(id)
   }
+  activeCommand = undefined
   for (const id of stepAdds.keys()) connectAddedStep(id)
 
   const setAction = (row: BlockState, action: ActionValue): void => {
@@ -905,6 +940,7 @@ export async function planStructure(
     state.actions.set(id, next)
   }
   const removeContent = (row: BlockState) => {
+    recordActionField(idOf(row), 'deletedAt')
     const removed = subtree(row)
     for (const child of removed) {
       const id = idOf(child)
@@ -944,6 +980,7 @@ export async function planStructure(
     }
   }
   for (const command of commands) {
+    activeCommand = command
     if (isAppearanceCommand(command)) {
       await appearancePlan.apply(command)
       await entities.apply(command, allocate)
@@ -1153,6 +1190,7 @@ export async function planStructure(
       )
     }
   }
+  activeCommand = undefined
   // Resolve missing existing positions with Admin collision rules before the
   // new nodes participate. Persist only anchors so opening Admin cannot move
   // an unset predecessor away from its newly connected Step.
@@ -1306,6 +1344,87 @@ export async function planStructure(
   plan.idMap = Object.fromEntries(locals)
   plan.duplicateIdMap = duplicateIdMap
   plan.duplicateMaps = duplicateMaps
+  const changed = new Map<string, Set<string>>()
+  for (const change of plan.changedFields) {
+    const fields = changed.get(change.blockId) ?? new Set<string>()
+    change.fields.forEach((field) => fields.add(field))
+    changed.set(change.blockId, fields)
+  }
+  const contentActions = (content: ContentCreate): number =>
+    1 + ('options' in content ? content.options.length : 0)
+  plan.actionCount = commands.reduce((total, command) => {
+    if (generatedStarterCommands.has(command)) return total
+    const createdId = 'key' in command ? locals.get(command.key) : undefined
+    if (
+      createdId &&
+      plan.blockWrites.some((write) => write.id === createdId && write.create)
+    ) {
+      if (command.type === 'step_add')
+        return (
+          total +
+          1 +
+          (command.content ?? []).reduce(
+            (sum, child) => sum + contentActions(child.content),
+            0
+          )
+        )
+      if (command.type === 'block_add') {
+        const content = 'card' in command ? command.content : command.block
+        return (
+          total +
+          1 +
+          ('options' in content ? content.options.length : 0) +
+          ('startIcon' in content && content.startIcon !== undefined ? 1 : 0) +
+          ('endIcon' in content && content.endIcon !== undefined ? 1 : 0)
+        )
+      }
+      return total + 1
+    }
+    const authoredChange = actionClaims
+      .get(command)
+      ?.some(({ id, field, before }) => {
+        if (isDeepStrictEqual(before, actionValue(id, field))) return false
+        if (field === 'action')
+          return plan.actionWrites.some((write) => write.id === id)
+        const fields = changed.get(id)
+        return (
+          fields?.has(field) ||
+          (fields?.has('created') && state.created.has(id))
+        )
+      })
+    const entityChange = plan.entityWrites?.some((write) => {
+      if (command.type === 'journey_fonts_set')
+        return (
+          write.kind === 'theme' &&
+          (write.before === null ||
+            write.fields.some((field) => command[field] !== undefined))
+        )
+      if (command.type === 'chat_button_add')
+        return write.id === locals.get(command.key) && write.before === null
+      if (command.type === 'chat_button_remove')
+        return write.id === command.chatButtonId && write.after === null
+      if (command.type === 'chat_button_set')
+        return (
+          write.id === command.chatButtonId &&
+          write.fields.some((field) => field in command)
+        )
+      return false
+    })
+    return total + Number(Boolean(authoredChange || entityChange))
+  }, 0)
+  // A preset is one action. Only caller-authored overrides add nested actions;
+  // recipe defaults, wrappers and default icons do not represent more gestures.
+  for (const { starter } of starters) {
+    const authoredOverrides = Object.entries(starter).reduce(
+      (count, [field, value]) => {
+        if (field === 'kind' || field === 'source' || value === undefined)
+          return count
+        return count + (Array.isArray(value) ? value.length : 1)
+      },
+      0
+    )
+    plan.actionCount += 1 + authoredOverrides
+  }
   return plan
 }
 

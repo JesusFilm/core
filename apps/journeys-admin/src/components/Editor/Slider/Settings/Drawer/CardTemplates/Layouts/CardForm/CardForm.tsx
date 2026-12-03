@@ -371,7 +371,7 @@ export function CardForm(): ReactElement {
 
     add({
       parameters: { execute: {}, undo: {} },
-      execute() {
+      execute(_parameters?: unknown, actionContext?: Record<string, unknown>) {
         void cardFormCreate({
           variables: {
             imageInput: {
@@ -515,10 +515,11 @@ export function CardForm(): ReactElement {
                 }
               })
             }
-          }
+          },
+          context: actionContext
         })
       },
-      undo() {
+      undo(_parameters?: unknown, actionContext?: Record<string, unknown>) {
         void cardFormDelete({
           variables: {
             imageId: imageBlock.id,
@@ -565,10 +566,11 @@ export function CardForm(): ReactElement {
               })
               cache.gc()
             })
-          }
+          },
+          context: actionContext
         })
       },
-      redo() {
+      redo(_parameters?: unknown, actionContext?: Record<string, unknown>) {
         void cardFormRestore({
           variables: {
             imageId: imageBlock.id,
@@ -649,7 +651,8 @@ export function CardForm(): ReactElement {
                 })
               })
             })
-          }
+          },
+          context: actionContext
         })
       }
     })

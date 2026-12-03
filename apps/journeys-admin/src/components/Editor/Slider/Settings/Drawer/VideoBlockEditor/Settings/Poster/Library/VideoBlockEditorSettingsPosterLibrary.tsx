@@ -168,7 +168,7 @@ export function VideoBlockEditorSettingsPosterLibrary({
           block
         }
       },
-      execute({ block }) {
+      execute({ block }, actionContext?: Record<string, unknown>) {
         void createBlock({
           variables: {
             id: block.id,
@@ -204,10 +204,11 @@ export function VideoBlockEditorSettingsPosterLibrary({
                 }
               }
             })
-          }
+          },
+          context: actionContext
         })
       },
-      undo({ block }) {
+      undo({ block }, actionContext?: Record<string, unknown>) {
         void deleteBlock({
           variables: {
             id: block.id,
@@ -223,10 +224,11 @@ export function VideoBlockEditorSettingsPosterLibrary({
           },
           update(cache, { data }) {
             blockDeleteUpdate(cache, journey.id, block, data?.blockDelete)
-          }
+          },
+          context: actionContext
         })
       },
-      redo({ block }) {
+      redo({ block }, actionContext?: Record<string, unknown>) {
         void restoreBlock({
           variables: {
             id: block.id,
@@ -242,7 +244,8 @@ export function VideoBlockEditorSettingsPosterLibrary({
           },
           update(cache, { data }) {
             blockRestoreUpdate(block, data?.blockRestore, cache, journey.id)
-          }
+          },
+          context: actionContext
         })
       }
     })
@@ -265,7 +268,7 @@ export function VideoBlockEditorSettingsPosterLibrary({
         execute: block,
         undo: selectedBlock
       },
-      execute(block) {
+      execute(block, actionContext?: Record<string, unknown>) {
         void updateBlock({
           variables: {
             id: selectedBlock.id,
@@ -273,7 +276,8 @@ export function VideoBlockEditorSettingsPosterLibrary({
           },
           optimisticResponse: {
             imageBlockUpdate: block
-          }
+          },
+          context: actionContext
         })
       }
     })
@@ -288,7 +292,10 @@ export function VideoBlockEditorSettingsPosterLibrary({
         execute: { selectedBlock, parentBlockId, journeyId: journey.id },
         undo: { selectedBlock, parentBlockId }
       },
-      execute({ selectedBlock, parentBlockId, journeyId }) {
+      execute(
+        { selectedBlock, parentBlockId, journeyId },
+        actionContext?: Record<string, unknown>
+      ) {
         void deleteBlock({
           variables: {
             id: selectedBlock.id,
@@ -309,10 +316,14 @@ export function VideoBlockEditorSettingsPosterLibrary({
               selectedBlock,
               data?.blockDelete
             )
-          }
+          },
+          context: actionContext
         })
       },
-      undo({ selectedBlock, parentBlockId }) {
+      undo(
+        { selectedBlock, parentBlockId },
+        actionContext?: Record<string, unknown>
+      ) {
         void restoreBlock({
           variables: {
             id: selectedBlock.id,
@@ -333,7 +344,8 @@ export function VideoBlockEditorSettingsPosterLibrary({
               cache,
               journey.id
             )
-          }
+          },
+          context: actionContext
         })
       }
     })

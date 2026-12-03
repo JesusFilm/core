@@ -15,6 +15,7 @@ beforeEach(() => {
     callback(prismaMock)
   )
   prismaMock.action.createMany.mockResolvedValue({ count: 0 })
+  prismaMock.journeyAdminAction.createMany.mockResolvedValue({ count: 0 })
 })
 
 export const prismaMock = prisma as DeepMockProxy<PrismaClient>

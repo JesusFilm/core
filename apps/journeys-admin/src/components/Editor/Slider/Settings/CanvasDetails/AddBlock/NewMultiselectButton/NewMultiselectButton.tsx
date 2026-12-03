@@ -300,7 +300,10 @@ export function NewMultiselectButton(): ReactElement {
           undo: { previousBlockId, blocks },
           redo: { multiselectId: multiselectBlock.id, blocks }
         },
-        execute() {
+        execute(
+          _parameters?: unknown,
+          actionContext?: Record<string, unknown>
+        ) {
           dispatch({
             type: 'SetEditorFocusAction',
             selectedBlockId: multiselectBlock.id,
@@ -387,10 +390,14 @@ export function NewMultiselectButton(): ReactElement {
               blockCreateUpdate(cache, journey.id, data?.button)
               blockCreateUpdate(cache, journey.id, data?.startIcon)
               blockCreateUpdate(cache, journey.id, data?.endIcon)
-            }
+            },
+            context: actionContext
           })
         },
-        undo({ previousBlockId, blocks }) {
+        undo(
+          { previousBlockId, blocks },
+          actionContext?: Record<string, unknown>
+        ) {
           dispatch({
             type: 'SetEditorFocusAction',
             selectedBlockId: previousBlockId,
@@ -450,10 +457,14 @@ export function NewMultiselectButton(): ReactElement {
                 })
               })
               cache.gc()
-            }
+            },
+            context: actionContext
           })
         },
-        redo({ multiselectId, blocks }) {
+        redo(
+          { multiselectId, blocks },
+          actionContext?: Record<string, unknown>
+        ) {
           dispatch({
             type: 'SetEditorFocusAction',
             selectedBlockId: multiselectId,
@@ -524,14 +535,18 @@ export function NewMultiselectButton(): ReactElement {
                 })
               })
               // })
-            }
+            },
+            context: actionContext
           })
         }
       })
     } else {
       addBlock({
         block: multiselectBlock,
-        execute() {
+        execute(
+          _parameters?: unknown,
+          actionContext?: Record<string, unknown>
+        ) {
           void multiselectBlockCreate({
             variables: {
               input: {
@@ -561,7 +576,8 @@ export function NewMultiselectButton(): ReactElement {
               blockCreateUpdate(cache, journey.id, data?.multiselectBlockCreate)
               blockCreateUpdate(cache, journey.id, data?.multiselectOption1)
               blockCreateUpdate(cache, journey.id, data?.multiselectOption2)
-            }
+            },
+            context: actionContext
           })
         }
       })
