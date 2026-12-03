@@ -35,6 +35,7 @@ import { canHavePlaceholderVariant } from './canHavePlaceholderVariant'
 import { VideoVariantCreateInput } from './inputs/videoVariantCreate'
 import { VideoVariantFilter } from './inputs/videoVariantFilter'
 import { VideoVariantUpdateInput } from './inputs/videoVariantUpdate'
+import { createVideoVariant, updateVideoVariant } from './lib/writeVideoVariant'
 import { VideoVariantDownload } from './videoVariantDownload'
 
 // Helper function to validate and extract language slug from a variant slug
@@ -746,7 +747,7 @@ builder.mutationFields((t) => ({
 
       let newVariant: PrismaVideoVariant
       try {
-        newVariant = await prisma.videoVariant.create({
+        newVariant = await createVideoVariant({
           ...query,
           data: {
             ...input,
@@ -893,7 +894,7 @@ builder.mutationFields((t) => ({
 
       let updated: PrismaVideoVariant
       try {
-        updated = await prisma.videoVariant.update({
+        updated = await updateVideoVariant({
           ...query,
           where: { id: input.id },
           data: {

@@ -28,6 +28,10 @@ import {
   addLanguageToVideo,
   updateParentCollectionLanguages
 } from '../video/lib/updateAvailableLanguages'
+import {
+  createVideoVariant,
+  updateVideoVariant
+} from '../videoVariant/lib/writeVideoVariant'
 import { requestVideoVariantReconciliation } from '../videoVariantReconciliation/requestVideoVariantReconciliation'
 
 const FIVE_DAYS = 5 * 24 * 60 * 60
@@ -271,11 +275,11 @@ export async function createOrUpdateVideoVariant({
 
     const variant =
       existingVariant != null
-        ? await prisma.videoVariant.update({
+        ? await updateVideoVariant({
             where: { id: existingVariant.id },
             data: variantData
           })
-        : await prisma.videoVariant.create({
+        : await createVideoVariant({
             data: {
               id: variantId,
               videoId,
