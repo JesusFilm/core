@@ -520,7 +520,10 @@ export function createMediaJobs(
                   transferCompletedAt: now
                 }
               : {}),
-            providerId: randomUUID(),
+            providerId:
+              input.kind === 'image_upload'
+                ? `mcp-${randomUUID()}`
+                : randomUUID(),
             admittedAt: now,
             transferDeadline: new Date(
               now.getTime() +
@@ -802,11 +805,15 @@ export function createMediaJobs(
       if (kind === 'image_generation')
         outcome = await generation!.dispatch(providerId, prompt!) // eslint-disable-line @typescript-eslint/no-unnecessary-type-assertion -- Required by TypeScript 7.
       else {
-        allocation =
+        const result =
           kind === 'video_upload'
             ? await videoProvider!.allocate(providerId)
             : await provider.allocate(providerId)
-        outcome = 'processing'
+        if (result === 'rejected') outcome = 'rejected'
+        else {
+          allocation = result
+          outcome = 'processing'
+        }
       }
       await hooks.afterSend?.()
     } catch {
@@ -1028,15 +1035,31 @@ export function createMediaJobs(
           return true
         }
         if (status === 'allocated') {
-          if (job.state !== 'cancel_requested')
+          if (job.state !== 'cancel_requested') {
+            const existing = directUpload(job.metadata)
+            const recovered =
+              !existing &&
+              videoStatus?.state === 'allocated' &&
+              job.transferDeadline > (await clock(tx))
+                ? videoStatus.upload
+                : undefined
             await tx.mcpMediaJob.update({
               where: { id: jobId },
               data: {
-                state: directUpload(job.metadata)
-                  ? 'provider_allocated'
-                  : 'reconciling'
+                state:
+                  existing || recovered ? 'provider_allocated' : 'reconciling',
+                ...(recovered
+                  ? {
+                      metadata: {
+                        transport: 'direct-provider-v1',
+                        libraryTeamId: uploadLibraryTeamId(job),
+                        upload: { ...recovered }
+                      }
+                    }
+                  : {})
               }
             })
+          }
           await tx.mcpMediaExecution.update({
             where: { id: receipt.id },
             data: { status: 'settled', completedAt: await clock(tx) }

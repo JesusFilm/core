@@ -1,5 +1,9 @@
+import 'cloudflare/shims/web'
+
+import { APIError } from 'cloudflare'
 import sharp from 'sharp'
 
+import { logger } from '../logger'
 import { createImageByDirectUpload } from '../schema/cloudflare/image/service'
 
 import { imageHash, validateImageInput } from './mcpImageInput'
@@ -8,6 +12,7 @@ import { cloudflareUploadProvider } from './mcpImageProvider'
 vi.mock('../schema/cloudflare/image/service', () => ({
   createImageByDirectUpload: vi.fn()
 }))
+vi.mock('../logger', () => ({ logger: { warn: vi.fn() } }))
 
 const file = (bytes: Buffer, mime = 'image/png', name = 'fixture.png') => ({
   name,
@@ -76,6 +81,57 @@ describe('credential-owning Cloudflare upload adapter', () => {
       CLOUDFLARE_ACCOUNT_ID: 'controlled-account',
       CLOUDFLARE_IMAGES_TOKEN: 'credential-sentinel'
     })
+
+  it.each([400, 401, 403, 422])(
+    'settles structured HTTP %s allocation refusals with redacted numeric diagnostics',
+    async (status) => {
+      const body = {
+        success: false,
+        errors: [{ code: 5400, message: 'private' }]
+      }
+      vi.mocked(createImageByDirectUpload).mockRejectedValueOnce(
+        new APIError(status, body, undefined, {})
+      )
+      await expect(provider().allocate('mcp-test-id')).resolves.toBe('rejected')
+      expect(logger.warn).toHaveBeenLastCalledWith({
+        event: 'mcp_image_allocation_failed',
+        status,
+        codes: [5400],
+        outcome: 'rejected'
+      })
+    }
+  )
+
+  it.each([
+    [408, { success: false, errors: [{ code: 5400 }] }],
+    [409, { success: false, errors: [{ code: 5400 }] }],
+    [429, { success: false, errors: [{ code: 5400 }] }],
+    [500, { success: false, errors: [{ code: 5400 }] }],
+    [504, { success: false, errors: [{ code: 5400 }] }],
+    [400, { success: true, errors: [{ code: 5400 }] }],
+    [403, { success: false, errors: [] }],
+    [
+      422,
+      { success: false, result: { id: 'private-id' }, errors: [{ code: 5400 }] }
+    ]
+  ])(
+    'retains uncertainty for ambiguous HTTP %s allocation responses',
+    async (status, body) => {
+      vi.mocked(createImageByDirectUpload).mockRejectedValueOnce(
+        new APIError(status, body, undefined, {})
+      )
+      await expect(provider().allocate('mcp-test-id')).rejects.toThrow()
+      expect(logger.warn).toHaveBeenLastCalledWith({
+        event: 'mcp_image_allocation_failed',
+        status,
+        codes: expect.any(Array),
+        outcome: 'unknown'
+      })
+      const diagnostic = JSON.stringify(vi.mocked(logger.warn).mock.lastCall)
+      expect(diagnostic).not.toContain('private')
+      expect(diagnostic).not.toContain('credential-sentinel')
+    }
+  )
 
   it('allocates through the ordinary Admin helper with a stable identity and returns only bounded upload instructions', async () => {
     vi.mocked(createImageByDirectUpload).mockResolvedValue({
