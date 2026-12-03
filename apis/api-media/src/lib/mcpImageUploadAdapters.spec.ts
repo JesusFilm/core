@@ -1,3 +1,6 @@
+import 'cloudflare/shims/web'
+
+import { APIError } from 'cloudflare'
 import sharp from 'sharp'
 
 import { createImageByDirectUpload } from '../schema/cloudflare/image/service'
@@ -76,6 +79,22 @@ describe('credential-owning Cloudflare upload adapter', () => {
       CLOUDFLARE_ACCOUNT_ID: 'controlled-account',
       CLOUDFLARE_IMAGES_TOKEN: 'credential-sentinel'
     })
+
+  it('classifies a structured allocation refusal without treating a timeout as rejection', async () => {
+    const body = {
+      success: false,
+      errors: [{ code: 5400, message: 'private' }]
+    }
+    vi.mocked(createImageByDirectUpload).mockRejectedValueOnce(
+      new APIError(400, body, undefined, {})
+    )
+    await expect(provider().allocate('mcp-test-id')).resolves.toBe('rejected')
+
+    vi.mocked(createImageByDirectUpload).mockRejectedValueOnce(
+      new APIError(504, body, undefined, {})
+    )
+    await expect(provider().allocate('mcp-test-id')).rejects.toThrow()
+  })
 
   it('allocates through the ordinary Admin helper with a stable identity and returns only bounded upload instructions', async () => {
     vi.mocked(createImageByDirectUpload).mockResolvedValue({

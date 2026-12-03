@@ -22,11 +22,32 @@ const upload = z.object({
   new_asset_settings: z.object({ passthrough: z.string().optional() })
 })
 export type VideoUploadStatus =
-  | { state: 'unknown' | 'allocated' | 'processing' | 'failed' | 'cancelled' }
+  | { state: 'unknown' | 'processing' | 'failed' | 'cancelled' }
+  | { state: 'allocated'; upload?: ProviderUpload }
   | { state: 'ready'; assetId: string; playbackId: string; duration: number }
 export interface VideoUploadProvider {
   allocate(id: string): Promise<ProviderUpload>
   status(id: string, cancel: boolean): Promise<VideoUploadStatus>
+}
+
+function muxUploadCapability(value: string): ProviderUpload {
+  const url = new URL(value)
+  if (
+    url.protocol !== 'https:' ||
+    (url.hostname !== 'storage.googleapis.com' &&
+      !url.hostname.endsWith('.mux.com')) ||
+    url.username ||
+    url.password ||
+    url.port ||
+    url.hash
+  )
+    throw new Error('DEPENDENCY_UNAVAILABLE')
+  return {
+    provider: 'mux',
+    url: value,
+    method: 'PUT',
+    encoding: 'application/octet-stream'
+  }
 }
 
 /** The UUID passthrough binds a single creation attempt to its durable job.
@@ -101,27 +122,16 @@ export function muxUploadProvider(
         where: { id },
         data: { uploadId: value.id }
       })
-      const url = new URL(value.uploadUrl)
-      if (
-        url.protocol !== 'https:' ||
-        url.hostname !== 'storage.googleapis.com' ||
-        url.username ||
-        url.password ||
-        url.port ||
-        url.hash
-      )
-        throw new Error('DEPENDENCY_UNAVAILABLE')
-      return {
-        provider: 'mux',
-        url: value.uploadUrl,
-        method: 'PUT',
-        encoding: 'application/octet-stream'
-      }
+      return muxUploadCapability(value.uploadUrl)
     },
-    async status(id, _cancel) {
+    async status(id, cancel) {
       const value = await findUpload(id)
       if (!value) return { state: 'unknown' }
-      if (value.status === 'waiting') return { state: 'allocated' }
+      if (value.status === 'waiting') {
+        return value.url && !cancel
+          ? { state: 'allocated', upload: muxUploadCapability(value.url) }
+          : { state: 'allocated' }
+      }
       if (value.status === 'cancelled' || value.status === 'timed_out')
         return { state: 'cancelled' }
       if (value.status === 'errored') return { state: 'failed' }

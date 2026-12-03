@@ -19,7 +19,7 @@ describe('video provider authentication and input', () => {
     const db = mockDeep<PrismaClient>()
     vi.mocked(createVideoByDirectUpload).mockResolvedValue({
       id: 'provider-upload',
-      uploadUrl: 'https://storage.googleapis.com/capability'
+      uploadUrl: 'https://uploads.mux.com/capability'
     })
     const provider = muxUploadProvider(
       {
@@ -48,6 +48,21 @@ describe('video provider authentication and input', () => {
     expect(JSON.stringify(result)).not.toContain('server-secret')
   })
 
+  it('rejects a lookalike upload domain', async () => {
+    const db = mockDeep<PrismaClient>()
+    vi.mocked(createVideoByDirectUpload).mockResolvedValueOnce({
+      id: 'provider-upload',
+      uploadUrl: 'https://uploads.mux.com.invalid/capability'
+    })
+    const provider = muxUploadProvider(
+      { MUX_UGC_ACCESS_TOKEN_ID: 'token', MUX_UGC_SECRET_KEY: 'secret' },
+      db
+    )
+    await expect(provider.allocate('stable-media-id')).rejects.toThrow(
+      'DEPENDENCY_UNAVAILABLE'
+    )
+  })
+
   it('distinguishes provider allocation, processing and ready and does not claim client cancellation revokes Mux', async () => {
     const db = mockDeep<PrismaClient>()
     db.muxVideo.findUniqueOrThrow.mockResolvedValue({
@@ -69,6 +84,7 @@ describe('video provider authentication and input', () => {
             data: {
               id: 'provider-upload',
               status,
+              url: 'https://uploads.mux.com/capability',
               asset_id: status === 'asset_created' ? 'asset' : undefined,
               new_asset_settings: { passthrough: 'stable' }
             }
@@ -88,6 +104,13 @@ describe('video provider authentication and input', () => {
     expect(await provider.status('stable', true)).toEqual({
       state: 'allocated'
     })
+    expect(await provider.status('stable', false)).toMatchObject({
+      state: 'allocated',
+      upload: { provider: 'mux', url: 'https://uploads.mux.com/capability' }
+    })
+    await expect(provider.status('different-job', false)).rejects.toThrow(
+      'VALIDATION_FAILED'
+    )
     status = 'asset_created'
     expect(await provider.status('stable', false)).toEqual({
       state: 'processing'
