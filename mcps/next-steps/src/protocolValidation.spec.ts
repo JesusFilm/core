@@ -1,6 +1,11 @@
 import { InMemoryTransport } from '@modelcontextprotocol/server'
 import { z } from 'zod'
 
+import { editInput } from '@core/yoga/mcp/editContract'
+import {
+  configuredMedia,
+  unavailableMedia
+} from '@core/yoga/mcp/mediaAvailability'
 import { maxToolInputBytes } from '@core/yoga/mcp/readContract'
 
 import { createProtocolServer } from './protocol'
@@ -9,7 +14,8 @@ import type { ReadSession } from './reads'
 async function withProtocol(
   read: ReadSession['read'],
   inspect: (
-    call: (name: string, input: Record<string, unknown>) => Promise<unknown>
+    call: (name: string, input: Record<string, unknown>) => Promise<unknown>,
+    listTools: () => Promise<unknown>
   ) => Promise<void>
 ) {
   const server = createProtocolServer({
@@ -39,8 +45,9 @@ async function withProtocol(
       clientInfo: { name: 'controlled-validation', version: '1' }
     })
     await client.send({ jsonrpc: '2.0', method: 'notifications/initialized' })
-    await inspect((name, input) =>
-      request('tools/call', { name, arguments: input })
+    await inspect(
+      (name, input) => request('tools/call', { name, arguments: input }),
+      () => request('tools/list', {})
     )
   } finally {
     await client.close()
@@ -54,6 +61,190 @@ const toolFailure = z.object({
     structuredContent: z.object({
       contractVersion: z.literal('1'),
       code: z.string()
+    })
+  })
+})
+
+describe('social preview authoring discovery', () => {
+  it.each([
+    configuredMedia({ MCP_MEDIA_ENABLED: 'true' }),
+    unavailableMedia('disabled')
+  ])(
+    'advertises fill-only-missing guidance with media $state',
+    async (media) => {
+      const read = vi.fn<ReadSession['read']>().mockResolvedValue({
+        contractVersion: '1',
+        journeys: [],
+        mediaAvailability: media
+      })
+      await withProtocol(read, async (_call, listTools) => {
+        const { tools } = z
+          .object({
+            result: z.object({
+              tools: z.array(
+                z.object({ name: z.string(), description: z.string() })
+              )
+            })
+          })
+          .parse(await listTools()).result
+        const description = tools.find(
+          (tool) => tool.name === 'journey_edit'
+        )!.description
+
+        for (const instruction of [
+          'When authoring or making a substantive content update',
+          'journey_read with view: "settings" before saving',
+          'settings.seoTitle, settings.seoDescription and settings.primaryImageBlockId',
+          'not effectiveDisplayTitle or other derived display values',
+          'Null or whitespace-only text is missing',
+          'a null primaryImageBlockId means the social image is missing',
+          'Derive concise, accurate copy from the current journey',
+          '49 characters for seoTitle and 179 for seoDescription',
+          'journey_social_set with only missing text fields',
+          'Omit every existing value, including a partially completed preview',
+          'A complete preview receives no social-preview writes',
+          'same authoring batch when practical',
+          'current permission and expectedRevision checks',
+          'After a revision conflict, re-read current settings and recompute missing fields',
+          'preserve concurrent human updates',
+          'Leave a missing image empty if no suitable authorized image or advertised media command is available',
+          'Never generate an image implicitly'
+        ]) {
+          expect(description).toContain(instruction)
+        }
+        if (media.sources) {
+          expect(description).toContain('journey_media_search')
+          expect(description).toContain('suitable already available image')
+          expect(description).toContain('permitted by this connection')
+          expect(description).toContain(
+            'media_slot_set with target: {slot: "social"}'
+          )
+          expect(description).toContain(
+            'only when settings.primaryImageBlockId is null'
+          )
+        } else {
+          expect(description).not.toContain('media_slot_set')
+          expect(description).not.toContain('journey_media_search')
+        }
+        expect(read).toHaveBeenCalledOnce()
+        expect(read).toHaveBeenCalledWith({
+          tool: 'journeys_list',
+          input: { limit: 1 }
+        })
+      })
+    }
+  )
+})
+
+describe('media placement guidance in tool discovery', () => {
+  it.each([
+    configuredMedia({ MCP_MEDIA_ENABLED: 'true' }),
+    unavailableMedia('disabled'),
+    unavailableMedia('unavailable')
+  ])('advertises supported placements when media is $state', async (media) => {
+    const read = vi.fn<ReadSession['read']>().mockResolvedValue({
+      contractVersion: '1',
+      journeys: [],
+      mediaAvailability: media
+    })
+    await withProtocol(read, async (_call, listTools) => {
+      const tools = z
+        .object({
+          result: z.object({
+            tools: z.array(
+              z.object({ name: z.string(), description: z.string() })
+            )
+          })
+        })
+        .parse(await listTools()).result.tools
+      expect(read).toHaveBeenCalledWith({
+        tool: 'journeys_list',
+        input: { limit: 1 }
+      })
+      const description = tools.find(
+        (tool) => tool.name === 'journey_edit'
+      )!.description
+      if (!media.sources) {
+        expect(description).not.toContain('Media placement:')
+        expect(description).not.toContain('approved-image-id')
+        return
+      }
+      for (const guidance of [
+        'Card cover image for atmosphere behind readable copy or buttons',
+        'Expanded uses Card fullscreen: true',
+        'Contained uses fullscreen: false',
+        'Card layout, not a per-image object-fit switch',
+        'Both layouts can crop the cover',
+        'Honor an explicit layout choice',
+        'standalone image when the complete image or its detail matters',
+        'useful alt text',
+        'social-share image',
+        'video poster',
+        'Card cover video for short ambient motion',
+        'autoplay: true and muted: true',
+        'subtitleLanguageId: null and showGeneratedSubtitles: false',
+        'without sound or waiting for video completion',
+        'standalone video when the viewer is meant to watch the clip',
+        'only foreground content block on its own Card',
+        'action_set on the Video',
+        'Do not assume automatic end linking',
+        'Preserve deliberate end destinations'
+      ])
+        expect(description).toContain(guidance)
+
+      const examples = [...description.matchAll(/```json\n(.*?)\n```/gs)].map(
+        (match) =>
+          editInput.parse({
+            journeyId: 'controlled-journey',
+            expectedRevision: '1',
+            idempotencyKey: 'controlled-example-key',
+            commands: JSON.parse(match[1])
+          }).commands
+      )
+      expect(examples).toHaveLength(5)
+      expect(examples[0]).toEqual([
+        { type: 'card_set', blockId: 'expanded-card-id', fullscreen: true },
+        {
+          type: 'media_slot_set',
+          target: { slot: 'cover', owner: { id: 'expanded-card-id' } },
+          media: {
+            kind: 'image',
+            source: { source: 'library', id: 'approved-image-id' }
+          }
+        }
+      ])
+      expect(examples[1]).toEqual([
+        { type: 'card_set', blockId: 'contained-card-id', fullscreen: false },
+        {
+          ...examples[0][1],
+          target: { slot: 'cover', owner: { id: 'contained-card-id' } }
+        }
+      ])
+      expect(examples[2]).toContainEqual({
+        type: 'image_set',
+        block: { id: 'image-block-id' },
+        source: { source: 'library', id: 'approved-image-id' },
+        alt: 'Diagram of the four laws, numbered in reading order'
+      })
+      expect(examples[3]).toContainEqual({
+        type: 'media_slot_set',
+        target: { slot: 'cover', owner: { id: 'ambient-card-id' } },
+        media: {
+          kind: 'video',
+          source: { source: 'internal', videoId: 'clip-id', languageId: '529' },
+          settings: {
+            autoplay: true,
+            muted: true,
+            subtitleLanguageId: null,
+            showGeneratedSubtitles: false
+          }
+        }
+      })
+      expect(examples[4]).toContainEqual({
+        type: 'action_set',
+        block: { id: 'video-block-id' },
+        action: { kind: 'step', destination: { id: 'next-step-id' } }
+      })
     })
   })
 })
