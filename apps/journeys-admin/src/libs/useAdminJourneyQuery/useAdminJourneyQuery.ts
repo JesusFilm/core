@@ -54,6 +54,14 @@ export function useAdminJourneyQuery(id: string) {
   async function refresh(): Promise<void> {
     const activity = getMutationActivity()
     if (activity.pending > 0 || query.loading) throw new Error('pending edits')
+    // An older cache-writing read must finish before staging a replacement.
+    const pendingRead = Array.from(
+      client.getObservableQueries([
+        GET_ADMIN_JOURNEY,
+        GET_STEP_BLOCKS_WITH_POSITION
+      ])
+    ).some((observableQuery) => observableQuery.getCurrentResult().loading)
+    if (pendingRead) throw new Error('editor still loading')
     try {
       // Keep both responses outside the cache until the complete authorized read succeeds.
       const [journeyRead, positionsRead] = await Promise.allSettled([

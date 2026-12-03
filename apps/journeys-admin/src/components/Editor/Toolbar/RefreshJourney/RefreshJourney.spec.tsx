@@ -1,4 +1,5 @@
 import { InMemoryCache } from '@apollo/client'
+import { useQuery } from '@apollo/client/react'
 import { MockLink } from '@apollo/client/testing'
 import { MockedProvider } from '@apollo/client/testing/react'
 import Box from '@mui/material/Box'
@@ -27,6 +28,7 @@ import {
   GET_ADMIN_JOURNEY,
   useAdminJourneyQuery
 } from '../../../../libs/useAdminJourneyQuery/useAdminJourneyQuery'
+import { ThemeProvider } from '../../../ThemeProvider'
 import { TextFieldForm } from '../../../TextFieldForm'
 import { GET_STEP_BLOCKS_WITH_POSITION } from '../../Slider/JourneyFlow/JourneyFlow'
 
@@ -125,7 +127,15 @@ function EditorView(): ReactElement {
   )
 }
 
-function ConnectedEditor(): ReactElement {
+function ConnectedEditor({
+  watchPositions = false
+}: {
+  watchPositions?: boolean
+}): ReactElement {
+  const { loading: positionsLoading } = useQuery(
+    GET_STEP_BLOCKS_WITH_POSITION,
+    { variables: { journeyIds: [defaultJourney.id] }, skip: !watchPositions }
+  )
   const { data, refresh, accessDenied } = useAdminJourneyQuery(
     defaultJourney.id
   )
@@ -149,6 +159,9 @@ function ConnectedEditor(): ReactElement {
       }}
     >
       <Box aria-busy={refreshing}>
+        <Typography data-testid="positions-status">
+          {positionsLoading ? 'loading' : 'ready'}
+        </Typography>
         <RefreshJourney
           onRefresh={refresh}
           onRefreshingChange={setRefreshing}
@@ -187,7 +200,8 @@ function positionsMock(): MockLink.MockedResponse {
 }
 function setup(
   mocks: MockLink.MockedResponse[] = [journeyMock(), positionsMock()],
-  cache: InMemoryCache = createCache()
+  cache: InMemoryCache = createCache(),
+  watchPositions = false
 ): InMemoryCache {
   cache.writeQuery({
     query: GET_ADMIN_JOURNEY,
@@ -197,194 +211,232 @@ function setup(
   render(
     <MockedProvider cache={cache} mocks={mocks}>
       <SnackbarProvider>
-        <ConnectedEditor />
+        <ThemeProvider>
+          <ConnectedEditor watchPositions={watchPositions} />
+        </ThemeProvider>
       </SnackbarProvider>
     </MockedProvider>
   )
   return cache
 }
 
-beforeEach(() => {
-  vi.mocked(getMutationActivity).mockReturnValue({ pending: 0, revision: 0 })
-})
-
-it('replaces cached content and links after a fresh read, retaining the selected Card and editor view', async () => {
-  const cache = setup()
-  fireEvent.click(screen.getByRole('button', { name: 'Local command' }))
-  expect(screen.getByRole('button', { name: 'Undo' })).toBeEnabled()
-  fireEvent.click(screen.getByRole('button', { name: 'Refresh journey' }))
-  expect(
-    screen.getByRole('progressbar', { name: 'Refreshing journey' })
-  ).toBeInTheDocument()
-  expect(screen.getByTestId('graph')).toHaveTextContent('Original heading')
-  await waitFor(() =>
-    expect(screen.getByTestId('graph')).toHaveTextContent('MCP heading')
-  )
-  expect(screen.getByTestId('graph')).toHaveTextContent('step-b')
-  expect(screen.getByTestId('graph')).toHaveTextContent(
-    '"nextBlockId":"step-b"'
-  )
-  expect(screen.getByTestId('selection')).toHaveTextContent(
-    'step-a step-a 1 canvas'
-  )
-  expect(
-    cache.readQuery({
-      query: GET_STEP_BLOCKS_WITH_POSITION,
-      variables: { journeyIds: [defaultJourney.id] }
-    })
-  ).toMatchObject({
-    blocks: [
-      { id: 'step-a', x: 30 },
-      { id: 'step-b', x: 80 }
-    ]
+describe('RefreshJourney', () => {
+  beforeEach(() => {
+    vi.mocked(getMutationActivity).mockReturnValue({ pending: 0, revision: 0 })
   })
-  expect(screen.getByRole('button', { name: 'Undo' })).toBeDisabled()
-})
 
-it('selects an existing Card when the selected Card was removed, preserving the editor view', async () => {
-  setup([
-    journeyMock({
-      ...freshJourney,
-      blocks: freshJourney.blocks!.filter(({ id }) =>
-        ['step-b', 'card-b'].includes(id)
-      )
-    }),
-    positionsMock()
-  ])
-  fireEvent.click(screen.getByRole('button', { name: 'Refresh journey' }))
-  await waitFor(() =>
+  it('replaces cached content and links after a fresh read, retaining the selected Card and editor view', async () => {
+    const cache = setup()
+    fireEvent.click(screen.getByRole('button', { name: 'Local command' }))
+    expect(screen.getByRole('button', { name: 'Undo' })).toBeEnabled()
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh journey' }))
+    expect(
+      screen.getByRole('progressbar', { name: 'Refreshing journey' })
+    ).toBeInTheDocument()
+    expect(screen.getByTestId('graph')).toHaveTextContent('Original heading')
+    await waitFor(() =>
+      expect(screen.getByTestId('graph')).toHaveTextContent('MCP heading')
+    )
+    expect(screen.getByTestId('graph')).toHaveTextContent('step-b')
+    expect(screen.getByTestId('graph')).toHaveTextContent(
+      '"nextBlockId":"step-b"'
+    )
     expect(screen.getByTestId('selection')).toHaveTextContent(
-      'step-b step-b 1 canvas'
+      'step-a step-a 1 canvas'
     )
-  )
-})
-
-it('blocks an in-flight save before sending a fresh read', async () => {
-  setup([])
-  vi.mocked(getMutationActivity).mockReturnValue({ pending: 1, revision: 1 })
-  fireEvent.click(screen.getByRole('button', { name: 'Refresh journey' }))
-  expect(
-    await screen.findByText(
-      'Finish editing and wait for your changes to save before refreshing.'
-    )
-  ).toBeInTheDocument()
-  expect(screen.queryByRole('progressbar')).not.toBeInTheDocument()
-  expect(screen.getByTestId('graph')).toHaveTextContent('Original heading')
-})
-
-it('protects unsaved input even after it loses focus', async () => {
-  setup([])
-  fireEvent.change(screen.getByRole('textbox', { name: 'Local input' }), {
-    target: { value: 'Unsubmitted' }
+    expect(
+      cache.readQuery({
+        query: GET_STEP_BLOCKS_WITH_POSITION,
+        variables: { journeyIds: [defaultJourney.id] }
+      })
+    ).toMatchObject({
+      blocks: [
+        { id: 'step-a', x: 30 },
+        { id: 'step-b', x: 80 }
+      ]
+    })
+    expect(screen.getByRole('button', { name: 'Undo' })).toBeDisabled()
   })
-  fireEvent.click(screen.getByRole('button', { name: 'Refresh journey' }))
-  expect(
-    await screen.findByText(
-      'Finish editing and wait for your changes to save before refreshing.'
-    )
-  ).toBeInTheDocument()
-  expect(screen.getByRole('textbox')).toHaveValue('Unsubmitted')
-})
 
-it('keeps the last view and undo history when a read fails, and supports retry', async () => {
-  const failed = journeyMock()
-  failed.error = new Error('offline')
-  delete failed.result
-  setup([failed, positionsMock(), journeyMock(), positionsMock()])
-  fireEvent.click(screen.getByRole('button', { name: 'Local command' }))
-  fireEvent.click(screen.getByRole('button', { name: 'Refresh journey' }))
-  const retry = await screen.findByRole('button', { name: 'Retry' })
-  expect(screen.getByTestId('graph')).toHaveTextContent('Original heading')
-  expect(screen.getByRole('button', { name: 'Undo' })).toBeEnabled()
-  await act(async () => {
-    await new Promise((resolve) => setTimeout(resolve, 30))
+  it('selects an existing Card when the selected Card was removed, preserving the editor view', async () => {
+    setup([
+      journeyMock({
+        ...freshJourney,
+        blocks: freshJourney.blocks!.filter(({ id }) =>
+          ['step-b', 'card-b'].includes(id)
+        )
+      }),
+      positionsMock()
+    ])
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh journey' }))
+    await waitFor(() =>
+      expect(screen.getByTestId('selection')).toHaveTextContent(
+        'step-b step-b 1 canvas'
+      )
+    )
   })
-  fireEvent.click(retry)
-  await waitFor(() =>
-    expect(screen.getByTestId('graph')).toHaveTextContent('MCP heading')
-  )
-})
 
-it('does not apply an older response if a local write started and finished during refresh', async () => {
-  setup()
-  fireEvent.click(screen.getByRole('button', { name: 'Refresh journey' }))
-  vi.mocked(getMutationActivity).mockReturnValue({ pending: 0, revision: 1 })
-  await screen.findByRole('button', { name: 'Retry' })
-  expect(screen.getByTestId('graph')).toHaveTextContent('Original heading')
-})
+  it('blocks an in-flight save before sending a fresh read', async () => {
+    setup([])
+    vi.mocked(getMutationActivity).mockReturnValue({ pending: 1, revision: 1 })
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh journey' }))
+    expect(
+      await screen.findByText(
+        'Finish editing and wait for your changes to save before refreshing.'
+      )
+    ).toBeInTheDocument()
+    expect(screen.queryByRole('progressbar')).not.toBeInTheDocument()
+    expect(screen.getByTestId('graph')).toHaveTextContent('Original heading')
+  })
 
-it('preserves content if the position read fails after the journey read succeeds', async () => {
-  const failedPositions = positionsMock()
-  failedPositions.error = new Error('offline')
-  delete failedPositions.result
-  setup([journeyMock(), failedPositions])
-  fireEvent.click(screen.getByRole('button', { name: 'Refresh journey' }))
-  await screen.findByRole('button', { name: 'Retry' })
-  expect(screen.getByTestId('graph')).toHaveTextContent('Original heading')
-})
+  it('protects unsaved input even after it loses focus', async () => {
+    setup([])
+    fireEvent.change(screen.getByRole('textbox', { name: 'Local input' }), {
+      target: { value: 'Unsubmitted' }
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh journey' }))
+    expect(
+      await screen.findByText(
+        'Finish editing and wait for your changes to save before refreshing.'
+      )
+    ).toBeInTheDocument()
+    expect(screen.getByRole('textbox')).toHaveValue('Unsubmitted')
+  })
 
-it('uses access-denied handling when fresh authorization is refused', async () => {
-  const denied = journeyMock()
-  denied.result = {
-    errors: [new GraphQLError('user is not allowed to view journey')]
-  }
-  setup([denied, positionsMock()])
-  fireEvent.click(screen.getByRole('button', { name: 'Refresh journey' }))
-  expect(await screen.findByText('Request access')).toBeInTheDocument()
-  expect(screen.queryByTestId('graph')).not.toBeInTheDocument()
-})
-
-it('still removes the protected view if authorization fails after the position request fails', async () => {
-  const denied = journeyMock()
-  denied.delay = 30
-  denied.result = {
-    errors: [new GraphQLError('user is not allowed to view journey')]
-  }
-  const positions = positionsMock()
-  positions.delay = 1
-  positions.error = new Error('offline')
-  delete positions.result
-  setup([denied, positions])
-  fireEvent.click(screen.getByRole('button', { name: 'Refresh journey' }))
-  expect(await screen.findByText('Request access')).toBeInTheDocument()
-})
-
-it('handles an empty authorized journey without retaining deleted Cards', async () => {
-  setup([journeyMock({ ...freshJourney, blocks: [] }), positionsMock()])
-  fireEvent.click(screen.getByRole('button', { name: 'Refresh journey' }))
-  await waitFor(() =>
-    expect(screen.getByTestId('graph')).toHaveTextContent(/^\[\]$/)
-  )
-  expect(screen.getByTestId('selection')).toHaveTextContent('1 canvas')
-  expect(screen.getByTestId('selection')).not.toHaveTextContent('step-a')
-})
-
-it('asks the creator to finish a focused field before refreshing', async () => {
-  setup([])
-  screen.getByRole('textbox').focus()
-  fireEvent.mouseDown(screen.getByRole('button', { name: 'Refresh journey' }))
-  fireEvent.click(screen.getByRole('button', { name: 'Refresh journey' }))
-  expect(
-    await screen.findByText(
-      'Finish editing and wait for your changes to save before refreshing.'
+  it('keeps the last view and undo history when a read fails, and supports retry', async () => {
+    const failed = journeyMock()
+    failed.error = new Error('offline')
+    delete failed.result
+    setup([failed, positionsMock(), journeyMock(), positionsMock()])
+    fireEvent.click(screen.getByRole('button', { name: 'Local command' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh journey' }))
+    const retry = await screen.findByRole('button', { name: 'Retry' })
+    expect(screen.getByTestId('graph')).toHaveTextContent('Original heading')
+    expect(screen.getByRole('button', { name: 'Undo' })).toBeEnabled()
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 30))
+    })
+    fireEvent.click(retry)
+    await waitFor(() =>
+      expect(screen.getByTestId('graph')).toHaveTextContent('MCP heading')
     )
-  ).toBeInTheDocument()
-  expect(screen.getByRole('textbox')).toHaveFocus()
-})
+  })
 
-it('protects focused Canvas input inside a frame portal', async () => {
-  setup([])
-  render(<Box component="iframe" title="Canvas" />)
-  const frame = screen.getByTitle('Canvas') as HTMLIFrameElement
-  const input = frame.contentDocument!.createElement('input')
-  frame.contentDocument!.body.append(input)
-  input.focus()
-  fireEvent.mouseDown(screen.getByRole('button', { name: 'Refresh journey' }))
-  fireEvent.click(screen.getByRole('button', { name: 'Refresh journey' }))
-  expect(
-    await screen.findByText(
-      'Finish editing and wait for your changes to save before refreshing.'
+  it('does not apply an older response if a local write started and finished during refresh', async () => {
+    setup()
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh journey' }))
+    vi.mocked(getMutationActivity).mockReturnValue({ pending: 0, revision: 1 })
+    await screen.findByRole('button', { name: 'Retry' })
+    expect(screen.getByTestId('graph')).toHaveTextContent('Original heading')
+  })
+
+  it('preserves content if the position read fails after the journey read succeeds', async () => {
+    const failedPositions = positionsMock()
+    failedPositions.error = new Error('offline')
+    delete failedPositions.result
+    setup([journeyMock(), failedPositions])
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh journey' }))
+    await screen.findByRole('button', { name: 'Retry' })
+    expect(screen.getByTestId('graph')).toHaveTextContent('Original heading')
+  })
+
+  it('uses access-denied handling when fresh authorization is refused', async () => {
+    const denied = journeyMock()
+    denied.result = {
+      errors: [new GraphQLError('user is not allowed to view journey')]
+    }
+    setup([denied, positionsMock()])
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh journey' }))
+    expect(await screen.findByText('Request access')).toBeInTheDocument()
+    expect(screen.queryByTestId('graph')).not.toBeInTheDocument()
+  })
+
+  it('still removes the protected view if authorization fails after the position request fails', async () => {
+    const denied = journeyMock()
+    denied.delay = 30
+    denied.result = {
+      errors: [new GraphQLError('user is not allowed to view journey')]
+    }
+    const positions = positionsMock()
+    positions.delay = 1
+    positions.error = new Error('offline')
+    delete positions.result
+    setup([denied, positions])
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh journey' }))
+    expect(await screen.findByText('Request access')).toBeInTheDocument()
+  })
+
+  it('handles an empty authorized journey without retaining deleted Cards', async () => {
+    setup([journeyMock({ ...freshJourney, blocks: [] }), positionsMock()])
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh journey' }))
+    await waitFor(() =>
+      expect(screen.getByTestId('graph')).toHaveTextContent(/^\[\]$/)
     )
-  ).toBeInTheDocument()
-  expect(frame.contentDocument!.activeElement).toBe(input)
+    expect(screen.getByTestId('selection')).toHaveTextContent('1 canvas')
+    expect(screen.getByTestId('selection')).not.toHaveTextContent('step-a')
+  })
+
+  it('asks the creator to finish a focused field before refreshing', async () => {
+    setup([])
+    screen.getByRole('textbox').focus()
+    fireEvent.mouseDown(screen.getByRole('button', { name: 'Refresh journey' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh journey' }))
+    expect(
+      await screen.findByText(
+        'Finish editing and wait for your changes to save before refreshing.'
+      )
+    ).toBeInTheDocument()
+    expect(screen.getByRole('textbox')).toHaveFocus()
+  })
+
+  it('protects focused Canvas input inside a frame portal', async () => {
+    setup([])
+    render(<Box component="iframe" title="Canvas" />)
+    const frame = screen.getByTitle<HTMLIFrameElement>('Canvas')
+    const input = frame.contentDocument!.createElement('input')
+    frame.contentDocument!.body.append(input)
+    input.focus()
+    fireEvent.mouseDown(screen.getByRole('button', { name: 'Refresh journey' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh journey' }))
+    expect(
+      await screen.findByText(
+        'Finish editing and wait for your changes to save before refreshing.'
+      )
+    ).toBeInTheDocument()
+    expect(frame.contentDocument!.activeElement).toBe(input)
+  })
+
+  it('waits for an older flow-position read before replacing its cache entry', async () => {
+    const olderPositions = positionsMock()
+    olderPositions.delay = 100
+    olderPositions.result = {
+      data: { blocks: [{ __typename: 'StepBlock', id: 'step-a', x: 1, y: 2 }] }
+    }
+    const cache = setup(
+      [olderPositions, journeyMock(), positionsMock()],
+      createCache(),
+      true
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh journey' }))
+    const retry = await screen.findByRole('button', { name: 'Retry' })
+    expect(screen.getByTestId('graph')).toHaveTextContent('Original heading')
+    await waitFor(() =>
+      expect(screen.getByTestId('positions-status')).toHaveTextContent('ready')
+    )
+    fireEvent.click(retry)
+    await waitFor(() =>
+      expect(screen.getByTestId('graph')).toHaveTextContent('MCP heading')
+    )
+    expect(
+      cache.readQuery({
+        query: GET_STEP_BLOCKS_WITH_POSITION,
+        variables: { journeyIds: [defaultJourney.id] }
+      })
+    ).toMatchObject({
+      blocks: [
+        { id: 'step-a', x: 30 },
+        { id: 'step-b', x: 80 }
+      ]
+    })
+  })
 })
