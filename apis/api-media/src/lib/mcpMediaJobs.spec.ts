@@ -97,7 +97,7 @@ function fixture(hooks: Parameters<typeof createMediaJobs>[4] = {}) {
     )
   )
   media.mcpMediaJob.findUniqueOrThrow.mockImplementation((args) =>
-    resolved(jobs.get(args.where.id!))
+    resolved(jobs.get(args.where.id))
   )
   media.mcpMediaJob.create.mockImplementation((args) => {
     const job = {
@@ -117,7 +117,7 @@ function fixture(hooks: Parameters<typeof createMediaJobs>[4] = {}) {
     return resolved(job)
   })
   media.mcpMediaJob.update.mockImplementation((args) => {
-    const job = jobs.get(args.where.id!)!
+    const job = jobs.get(args.where.id)!
     Object.assign(job, args.data)
     return resolved(job)
   })
@@ -131,24 +131,24 @@ function fixture(hooks: Parameters<typeof createMediaJobs>[4] = {}) {
     return resolved(receipt)
   })
   media.mcpMediaExecution.findUniqueOrThrow.mockImplementation((args) =>
-    resolved(receipts.get(args.where.id!))
+    resolved(receipts.get(args.where.id))
   )
   media.mcpMediaExecution.update.mockImplementation((args) => {
-    const receipt = receipts.get(args.where.id!)!
+    const receipt = receipts.get(args.where.id)!
     Object.assign(receipt, args.data)
     return resolved(receipt)
   })
-  journeys.journey.findUnique.mockResolvedValue({ teamId: 'team' } as never)
+  journeys.journey.findUnique.mockResolvedValue({ teamId: 'team' })
   journeys.journey.findUniqueOrThrow.mockResolvedValue({
     teamId: 'team'
-  } as never)
+  })
   journeys.journey.findFirst.mockResolvedValue({
     teamId: 'team',
     status: 'published'
-  } as never)
+  })
   journeys.journeyProfile.findUnique.mockResolvedValue({
     acceptedTermsAt: now
-  } as never)
+  })
   vi.mocked(postJson).mockImplementation(async (url) => {
     if (url.endsWith('/prepare') || url.endsWith('/accept')) {
       if (!allow) throw new Error('ACCESS_DENIED_OR_NOT_FOUND')
@@ -366,11 +366,11 @@ describe('media job owner with controlled database and authority', () => {
     const id = await f.admit()
     f.journeys.journey.findUnique.mockResolvedValue({
       teamId: 'other-team'
-    } as never)
+    })
     f.journeys.journey.findFirst.mockResolvedValue({
       teamId: 'other-team',
       status: 'draft'
-    } as never)
+    })
     await expect(f.service.result(context, id)).rejects.toThrow('ACCESS_DENIED')
     await expect(f.service.start(context, id)).rejects.toThrow('ACCESS_DENIED')
     expect(f.provider.allocate).not.toHaveBeenCalled()

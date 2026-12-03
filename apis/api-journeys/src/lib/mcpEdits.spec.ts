@@ -162,7 +162,7 @@ function fixture(hooks: JourneyEditHooks = {}, media = false) {
   db.journey.findUniqueOrThrow.mockImplementation(() => resolved(journey))
   db.journeyProfile.findUnique.mockResolvedValue({
     acceptedTermsAt: new Date()
-  } as never)
+  })
   db.journeyRevision.findUnique.mockImplementation(() => resolved({ revision }))
   db.$queryRaw.mockImplementation((strings) =>
     resolved(
@@ -175,14 +175,14 @@ function fixture(hooks: JourneyEditHooks = {}, media = false) {
   )
   db.mcpEditExecution.findUniqueOrThrow.mockResolvedValue({
     status: 'prepared'
-  } as never)
+  })
   db.mcpEditExecution.findMany.mockResolvedValue([])
   db.mcpEditNamespace.findUniqueOrThrow.mockResolvedValue({
     id: 'connection',
     actorId: 'alice',
     clientId: 'client',
     retiredAt: null
-  } as never)
+  })
   db.block.count.mockResolvedValue(1)
   db.block.findUnique.mockImplementation((args) =>
     resolved(blocks.find((row) => row.id === args.where.id))
@@ -458,7 +458,7 @@ describe('dynamic draft and published edit owner', () => {
       parentOrder: 2,
       src: 'https://example.com/legacy.jpg',
       action: null
-    } as unknown as Block)
+    })
     const response = await invoke(
       edit([
         {
@@ -992,8 +992,8 @@ describe('dynamic draft and published edit owner', () => {
       parentOrder: null,
       src: 'https://imagedelivery.net/account/old/public',
       action: null
-    } as unknown as Block)
-    db.journey.findFirst.mockResolvedValue(journey as never)
+    })
+    db.journey.findFirst.mockResolvedValue(journey)
     const source = { source: 'library' as const, id: 'ready-image' }
     const ready = {
       kind: 'image' as const,

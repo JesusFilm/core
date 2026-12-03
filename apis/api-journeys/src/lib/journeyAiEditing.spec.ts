@@ -50,7 +50,7 @@ function fixture() {
     lastTransactionId: null
   })
   db.mcpPermissionExecution.findFirst.mockResolvedValue(null)
-  db.journey.update.mockImplementation((({
+  db.journey.update.mockImplementation(({
     data
   }: Prisma.JourneyUpdateArgs) => {
     journey.aiEditingEnabled = data.aiEditingEnabled as boolean
@@ -61,7 +61,7 @@ function fixture() {
       lastTransactionId: null
     })
     return prismaResult(journey)
-  }) as unknown as typeof db.journey.update)
+  })
   return { db, journey }
 }
 

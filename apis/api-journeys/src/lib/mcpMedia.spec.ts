@@ -16,7 +16,7 @@ describe('media edits', () => {
         src: 'https://images.unsplash.com/original-logo',
         action: null
       }
-    ] as unknown as Prisma.BlockGetPayload<{ include: { action: true } }>[])
+    ])
     const source = { source: 'unsplash' as const, id: 'replacement-logo' }
     await expect(
       planStructure(
@@ -74,9 +74,7 @@ describe('media edits', () => {
         ].map((block) => ({
           ...block,
           action: null
-        })) as unknown as Prisma.BlockGetPayload<{
-          include: { action: true }
-        }>[]
+        }))
       )
       const readyImage = {
         kind: 'image' as const,
@@ -164,7 +162,7 @@ describe('media edits', () => {
       blocks.map((block) => ({
         ...block,
         action: null
-      })) as unknown as Prisma.BlockGetPayload<{ include: { action: true } }>[]
+      }))
     )
     const plan = await planStructure(
       tx,

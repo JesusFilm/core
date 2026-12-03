@@ -113,7 +113,7 @@ export async function sourceTransaction<T>(
   if (guard)
     return guard(
       { transaction: randomUUID() },
-      async () => operation(mediaTransactionScope.getStore()!),
+      async () => operation(mediaTransactionScope.getStore()),
       options
     )
   if (process.env.MCP_MEDIA_ENABLED === 'true')

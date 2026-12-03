@@ -108,7 +108,7 @@ describe('personal dynamic membership GraphQL boundary', () => {
     )
     prismaMock.journeyProfile.findUnique.mockResolvedValue({
       acceptedTermsAt: new Date()
-    } as never)
+    })
   })
 
   afterEach(() => vi.unstubAllEnvs())
@@ -142,7 +142,7 @@ describe('personal dynamic membership GraphQL boundary', () => {
       status: 'published',
       revision: { revision: 1n }
     }))
-    prismaMock.journey.findMany.mockResolvedValue(journeys as never)
+    prismaMock.journey.findMany.mockResolvedValue(journeys)
     const read = (cursor?: unknown, contextValue = editor) =>
       graphql({ schema, source, contextValue, variableValues: { cursor } })
     const first = await read()

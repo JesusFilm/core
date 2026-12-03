@@ -77,11 +77,11 @@ function fixture(media = false) {
     .mockResolvedValueOnce([{ id: 'journey', teamId: 'team' }] as never)
   db.journeyProfile.findUnique.mockResolvedValue({
     acceptedTermsAt: new Date()
-  } as never)
+  })
   db.block.findMany.mockResolvedValue([])
   db.mcpReadExecution.findUniqueOrThrow.mockResolvedValue({
     status: 'prepared'
-  } as never)
+  })
   db.mcpReadExecution.findMany.mockResolvedValue([])
   db.$transaction.mockImplementation(async (callback) =>
     (callback as (tx: PrismaClient) => Promise<unknown>)(db)

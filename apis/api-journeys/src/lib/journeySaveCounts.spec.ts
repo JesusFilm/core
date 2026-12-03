@@ -19,7 +19,7 @@ describe('journey save counts', () => {
     tx.journeySaveCounts.findUnique.mockResolvedValue({
       adminSaveCount: 2n,
       mcpSaveCount: 3n
-    } as never)
+    })
     await expect(readJourneySaveCounts(tx, 'journey')).resolves.toEqual({
       adminSaveCount: 2n,
       mcpSaveCount: 3n

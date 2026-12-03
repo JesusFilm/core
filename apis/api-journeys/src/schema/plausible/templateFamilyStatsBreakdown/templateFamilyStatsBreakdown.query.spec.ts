@@ -101,7 +101,7 @@ describe('templateFamilyStatsBreakdown', () => {
     prismaMock.userRole.findUnique.mockResolvedValue({
       userId: mockUser.id,
       roles: []
-    } as unknown as UserRole)
+    })
     mockAbility.mockReturnValue(true)
     mockAxios.get.mockResolvedValue({
       data: {
@@ -140,7 +140,7 @@ describe('templateFamilyStatsBreakdown', () => {
     process.env.JOURNEYS_URL = 'https://test-journeys-url.com'
 
     prismaMock.journey.findUnique.mockResolvedValue(
-      templateJourney as unknown as JourneyWithAcl
+      templateJourney
     )
     prismaMock.journey.findMany.mockResolvedValue([
       {
@@ -152,7 +152,7 @@ describe('templateFamilyStatsBreakdown', () => {
         team: { title: 'Team One', userTeams: [] },
         userJourneys: []
       }
-    ] as unknown as JourneyWithAcl[])
+    ])
     ;(prismaMock.journeyVisitor.groupBy as any).mockResolvedValue([])
 
     mockAxios.get
@@ -243,7 +243,7 @@ describe('templateFamilyStatsBreakdown', () => {
     }
 
     prismaMock.journey.findUnique.mockResolvedValue(
-      templateJourney as unknown as JourneyWithAcl
+      templateJourney
     )
     prismaMock.journey.findMany.mockResolvedValue([
       {
@@ -253,7 +253,7 @@ describe('templateFamilyStatsBreakdown', () => {
         team: { title: 'Team', userTeams: [] },
         userJourneys: []
       }
-    ] as unknown as JourneyWithAcl[])
+    ])
     ;(prismaMock.journeyVisitor.groupBy as any).mockResolvedValue([])
 
     // Both breakdown calls return a short first page, so each makes one request.
@@ -320,7 +320,7 @@ describe('templateFamilyStatsBreakdown', () => {
       id: 'template-journey-id',
       userJourneys: [],
       team: { userTeams: [] }
-    } as unknown as JourneyWithAcl)
+    })
     mockAbility.mockReturnValueOnce(false)
 
     const result = await authClient({
@@ -351,7 +351,7 @@ describe('templateFamilyStatsBreakdown', () => {
     }
 
     prismaMock.journey.findUnique.mockResolvedValue(
-      templateJourney as unknown as JourneyWithAcl
+      templateJourney
     )
     prismaMock.journey.findMany.mockResolvedValue([
       {
@@ -363,7 +363,7 @@ describe('templateFamilyStatsBreakdown', () => {
         team: { title: 'Team One', userTeams: [] },
         userJourneys: []
       }
-    ] as unknown as JourneyWithAcl[])
+    ])
     ;(prismaMock.journeyVisitor.groupBy as any).mockResolvedValue([
       {
         journeyId: 'journey-1',
@@ -439,7 +439,7 @@ describe('templateFamilyStatsBreakdown', () => {
     }
 
     prismaMock.journey.findUnique.mockResolvedValue(
-      templateJourney as unknown as JourneyWithAcl
+      templateJourney
     )
 
     prismaMock.journey.findMany.mockResolvedValue([
@@ -461,7 +461,7 @@ describe('templateFamilyStatsBreakdown', () => {
         team: { title: 'Team One', userTeams: [] },
         userJourneys: []
       }
-    ] as unknown as JourneyWithAcl[])
+    ])
     ;(prismaMock.journeyVisitor.groupBy as any).mockResolvedValue([
       {
         journeyId: 'journey-1',
@@ -568,7 +568,7 @@ describe('templateFamilyStatsBreakdown', () => {
     }
 
     prismaMock.journey.findUnique.mockResolvedValue(
-      templateJourney as unknown as JourneyWithAcl
+      templateJourney
     )
     prismaMock.journey.findMany.mockResolvedValue([
       {
@@ -580,7 +580,7 @@ describe('templateFamilyStatsBreakdown', () => {
         team: { title: 'Team One', userTeams: [] },
         userJourneys: []
       }
-    ] as unknown as JourneyWithAcl[])
+    ])
 
     mockAxios.get.mockResolvedValueOnce({
       data: {
@@ -635,10 +635,10 @@ describe('templateFamilyStatsBreakdown', () => {
       id: 'template-journey-id',
       userJourneys: [],
       team: { userTeams: [] }
-    } as unknown as JourneyWithAcl)
+    })
     prismaMock.journey.findMany.mockResolvedValue([
       { id: 'journey-1', team: { userTeams: [] }, userJourneys: [] }
-    ] as unknown as JourneyWithAcl[])
+    ])
     vi.mocked(prismaMock.journeyVisitor.groupBy).mockResolvedValue([])
     mockIsAxiosError.mockReturnValueOnce(true)
     mockAxios.get.mockRejectedValueOnce({
@@ -673,7 +673,7 @@ describe('templateFamilyStatsBreakdown', () => {
     }
 
     prismaMock.journey.findUnique.mockResolvedValue(
-      templateJourney as unknown as JourneyWithAcl
+      templateJourney
     )
     prismaMock.journey.findMany.mockResolvedValue([
       {
@@ -694,7 +694,7 @@ describe('templateFamilyStatsBreakdown', () => {
         team: { title: 'Team One', userTeams: [] },
         userJourneys: []
       }
-    ] as unknown as JourneyWithAcl[])
+    ])
     ;(prismaMock.journeyVisitor.groupBy as any).mockResolvedValue([])
 
     mockAxios.get
@@ -792,7 +792,7 @@ describe('templateFamilyStatsBreakdown', () => {
     }
 
     prismaMock.journey.findUnique.mockResolvedValue(
-      templateJourney as unknown as JourneyWithAcl
+      templateJourney
     )
 
     // First `findMany`: child journeys from template (id-only)
@@ -808,7 +808,7 @@ describe('templateFamilyStatsBreakdown', () => {
           team: { title: 'Team One', userTeams: [] },
           userJourneys: []
         }
-      ] as unknown as JourneyWithAcl[])
+      ])
 
     vi.mocked(prismaMock.journeyVisitor.groupBy).mockResolvedValue([
       { journeyId: 'journey-1', _count: { journeyId: 7 } }
@@ -864,7 +864,7 @@ describe('templateFamilyStatsBreakdown', () => {
       title: 'Template',
       userJourneys: [],
       team: { userTeams: [] }
-    } as unknown as JourneyWithAcl)
+    })
     const journeys = ['journey-1', 'journey-2'].map((id) => ({
       id,
       slug: id,
