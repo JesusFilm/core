@@ -2,6 +2,7 @@ import { z } from 'zod'
 
 import { AgentsError, agents } from '../../../../lib/agents'
 import {
+  AgentsErrorCode,
   COLLECTIONS,
   SearchResponse,
   Video
@@ -49,15 +50,21 @@ interface OpenApiDocument {
   components: { schemas: Record<string, Record<string, unknown>> }
 }
 
-const ERROR_CODES = [
-  'video_not_found',
-  'not_offered',
-  'bad_request',
-  'upstream_error',
-  'invalid_api_key',
-  'rate_limited',
-  'internal_error'
-]
+// Keyed by AgentsErrorCode so a new service code fails type-check here. The
+// rate limiter types its codes as plain strings, so those stay hand-listed.
+const EMITTED_ERROR_CODES: Record<
+  AgentsErrorCode | 'invalid_api_key' | 'rate_limited' | 'internal_error',
+  true
+> = {
+  video_not_found: true,
+  not_offered: true,
+  bad_request: true,
+  upstream_error: true,
+  invalid_api_key: true,
+  rate_limited: true,
+  internal_error: true
+}
+const ERROR_CODES = Object.keys(EMITTED_ERROR_CODES)
 
 const SPANISH = { bcp47: 'es', name: 'Spanish', nativeName: 'Español' }
 
