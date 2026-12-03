@@ -1092,13 +1092,19 @@ builder.mutationFields((t) => ({
               // committed between an earlier read and this lock would
               // otherwise be missed here and left pointing at the
               // now-retired prefix (see PR #9978 review thread).
-              const variants = await tx.videoVariant.findMany({
-                where: { videoId: input.id },
-                select: { id: true, slug: true }
-              })
-              const renamedVariants = (variants ?? []).filter((variant) =>
-                variant.slug.startsWith(`${previousSlug}/`)
-              )
+              // One statement, not one per variant: a video can have thousands
+              // of variants, and per-row round trips overrun the interactive
+              // transaction's timeout. Raw SQL skips @updatedAt, so set it
+              // here for consumers that sync incrementally.
+              const variantPrefix = `${previousSlug}/`
+              const renamedVariants = await tx.$queryRaw<Array<{ id: string }>>`
+                UPDATE "VideoVariant"
+                SET "slug" = ${newSlug}::text || substr("slug", char_length(${previousSlug}::text) + 1),
+                    "updatedAt" = ${new Date()}
+                WHERE "videoId" = ${input.id}
+                  AND starts_with("slug", ${variantPrefix}::text)
+                RETURNING "id"
+              `
               renamedVariantIds = renamedVariants.map((variant) => variant.id)
               renamedFromSlug = previousSlug
               await tx.videoSlug.create({
@@ -1107,14 +1113,6 @@ builder.mutationFields((t) => ({
               await tx.videoSlug.deleteMany({
                 where: { value: newSlug, videoId: input.id }
               })
-              for (const variant of renamedVariants) {
-                await tx.videoVariant.update({
-                  where: { id: variant.id },
-                  data: {
-                    slug: `${newSlug}${variant.slug.slice(previousSlug.length)}`
-                  }
-                })
-              }
             }
             return await tx.video.update(videoUpdateArgs)
           })
@@ -1132,6 +1130,18 @@ builder.mutationFields((t) => ({
             'Translation restriction cannot be disabled once enabled',
             { cause: e }
           )
+        }
+        // The bulk variant rename is raw SQL, which reports a unique violation
+        // as P2010 wrapping Postgres 23505 instead of P2002.
+        if (
+          e instanceof Prisma.PrismaClientKnownRequestError &&
+          e.code === 'P2010' &&
+          (e.meta?.driverAdapterError as { cause?: { originalCode?: string } })
+            ?.cause?.originalCode === '23505'
+        ) {
+          throw new NotUniqueError('Video slug already exists', [
+            { path: ['input', 'slug'], value: input.slug ?? '' }
+          ])
         }
         if (
           e instanceof Prisma.PrismaClientKnownRequestError &&

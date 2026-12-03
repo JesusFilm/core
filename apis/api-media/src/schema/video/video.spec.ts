@@ -3262,9 +3262,7 @@ describe('video', () => {
             }
           ]
         } as any)
-        prismaMock.videoVariant.findMany.mockResolvedValue([
-          { id: 'variantId', slug: 'old-slug/en' }
-        ] as any)
+        prismaMock.$queryRaw.mockResolvedValue([{ id: 'variantId' }])
         prismaMock.video.findMany.mockResolvedValue([{ id: 'id' }] as any)
         prismaMock.video.update.mockResolvedValue({
           id: 'id',
@@ -3306,10 +3304,14 @@ describe('video', () => {
         // VideoVariant.slug (`<video-slug>/<language-slug>`) must be resynced
         // to the new video slug, otherwise the variant keeps resolving under
         // the stale prefix instead of the renamed one.
-        expect(prismaMock.videoVariant.update).toHaveBeenCalledWith({
-          where: { id: 'variantId' },
-          data: { slug: 'slug/en' }
-        })
+        expect(prismaMock.$queryRaw).toHaveBeenCalledWith(
+          expect.anything(),
+          'slug',
+          'old-slug',
+          expect.any(Date),
+          'id',
+          'old-slug/'
+        )
         expect(prismaMock.video.update).toHaveBeenCalledWith({
           where: { id: 'id' },
           include: { children: true },
@@ -4130,6 +4132,7 @@ describe('video', () => {
           slug: 'new-slug'
         } as unknown as Video)
 
+        prismaMock.$queryRaw.mockResolvedValue([])
         const result = await authClient({
           document: VIDEO_UPDATE_MUTATION,
           variables: {
@@ -4184,6 +4187,7 @@ describe('video', () => {
           slug: 'new-slug'
         } as unknown as Video)
 
+        prismaMock.$queryRaw.mockResolvedValue([])
         const result = await authClient({
           document: VIDEO_UPDATE_MUTATION,
           variables: {
@@ -4233,9 +4237,7 @@ describe('video', () => {
             }
           ]
         } as any)
-        prismaMock.videoVariant.findMany.mockResolvedValue([
-          { id: 'variantId', slug: 'old-slug/en' }
-        ] as any)
+        prismaMock.$queryRaw.mockResolvedValue([{ id: 'variantId' }])
         prismaMock.video.update.mockResolvedValue({
           id: 'id',
           slug: 'new-slug'
@@ -4288,6 +4290,7 @@ describe('video', () => {
           slug: 'new-slug'
         } as unknown as Video)
 
+        prismaMock.$queryRaw.mockResolvedValue([])
         await authClient({
           document: VIDEO_UPDATE_MUTATION,
           variables: {
@@ -4373,9 +4376,7 @@ describe('video', () => {
           } as any)
         // The lock-held variants read is now its own query, after the slug
         // locks, rather than part of the second `video.findUnique` call.
-        prismaMock.videoVariant.findMany.mockResolvedValue([
-          { id: 'variantId', slug: 'already-renamed/en' }
-        ] as any)
+        prismaMock.$queryRaw.mockResolvedValue([{ id: 'variantId' }])
         prismaMock.video.update.mockResolvedValue({
           id: 'id',
           slug: 'new-slug'
@@ -4394,10 +4395,14 @@ describe('video', () => {
         expect(prismaMock.videoSlug.create).toHaveBeenCalledWith({
           data: { value: 'already-renamed', videoId: 'id' }
         })
-        expect(prismaMock.videoVariant.update).toHaveBeenCalledWith({
-          where: { id: 'variantId' },
-          data: { slug: 'new-slug/en' }
-        })
+        expect(prismaMock.$queryRaw).toHaveBeenCalledWith(
+          expect.anything(),
+          'new-slug',
+          'already-renamed',
+          expect.any(Date),
+          'id',
+          'already-renamed/'
+        )
       })
 
       it('should take the lock-protected rename path even when the pre-lock snapshot matches the requested slug', async () => {
@@ -4429,9 +4434,7 @@ describe('video', () => {
           .mockResolvedValueOnce({
             slug: 'newer-slug'
           } as any)
-        prismaMock.videoVariant.findMany.mockResolvedValue([
-          { id: 'variantId', slug: 'newer-slug/en' }
-        ] as any)
+        prismaMock.$queryRaw.mockResolvedValue([{ id: 'variantId' }])
         prismaMock.video.update.mockResolvedValue({
           id: 'id',
           slug: 'old-slug'
@@ -4454,10 +4457,14 @@ describe('video', () => {
         expect(prismaMock.videoSlug.deleteMany).toHaveBeenCalledWith({
           where: { value: 'old-slug', videoId: 'id' }
         })
-        expect(prismaMock.videoVariant.update).toHaveBeenCalledWith({
-          where: { id: 'variantId' },
-          data: { slug: 'old-slug/en' }
-        })
+        expect(prismaMock.$queryRaw).toHaveBeenCalledWith(
+          expect.anything(),
+          'old-slug',
+          'newer-slug',
+          expect.any(Date),
+          'id',
+          'newer-slug/'
+        )
       })
 
       it('should map a concurrent slug collision to NotUniqueError instead of a raw 500', async () => {
@@ -4482,6 +4489,53 @@ describe('video', () => {
             code: 'P2002',
             clientVersion: 'test',
             meta: { target: ['value'] }
+          })
+        )
+
+        const result = await authClient({
+          document: VIDEO_UPDATE_MUTATION,
+          variables: {
+            input: {
+              id: 'id',
+              slug: 'new-slug'
+            }
+          }
+        })
+
+        expect(result).toHaveProperty('data', null)
+        expect(result).toHaveProperty('errors', [
+          expect.objectContaining({
+            message: 'Video slug already exists',
+            extensions: expect.objectContaining({
+              code: 'NOT_UNIQUE_ERROR',
+              location: [expect.objectContaining({ path: ['input', 'slug'] })]
+            })
+          })
+        ])
+      })
+
+      it('should map a variant slug collision from the bulk rename to NotUniqueError', async () => {
+        prismaMock.userMediaRole.findUnique.mockResolvedValue({
+          id: 'userId',
+          userId: 'userId',
+          roles: ['publisher'],
+          createdAt: new Date(),
+          updatedAt: new Date()
+        })
+        prismaMock.video.findUnique.mockResolvedValue({
+          published: false,
+          publishedAt: new Date('2023-01-01'),
+          slug: 'old-slug',
+          variants: []
+        } as any)
+        // Simulates another request winning the race between the
+        // assertSlugNotAliasOfOtherVideo pre-check and this transaction's
+        // VideoSlug insert, so the unique constraint fires inside $transaction.
+        prismaMock.$transaction.mockRejectedValueOnce(
+          new Prisma.PrismaClientKnownRequestError('Raw query failed', {
+            code: 'P2010',
+            clientVersion: 'test',
+            meta: { driverAdapterError: { cause: { originalCode: '23505' } } }
           })
         )
 
@@ -4629,6 +4683,7 @@ describe('video', () => {
           slug: 'old-slug'
         } as unknown as Video)
 
+        prismaMock.$queryRaw.mockResolvedValue([])
         const result = await authClient({
           document: VIDEO_UPDATE_MUTATION,
           variables: {
