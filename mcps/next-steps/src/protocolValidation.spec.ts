@@ -1,6 +1,7 @@
 import { InMemoryTransport } from '@modelcontextprotocol/server'
 import { z } from 'zod'
 
+import { editInput } from '@core/yoga/mcp/editContract'
 import {
   configuredMedia,
   unavailableMedia
@@ -133,6 +134,119 @@ describe('social preview authoring discovery', () => {
       })
     }
   )
+})
+
+describe('media placement guidance in tool discovery', () => {
+  it.each([
+    configuredMedia({ MCP_MEDIA_ENABLED: 'true' }),
+    unavailableMedia('disabled'),
+    unavailableMedia('unavailable')
+  ])('advertises supported placements when media is $state', async (media) => {
+    const read = vi.fn<ReadSession['read']>().mockResolvedValue({
+      contractVersion: '1',
+      journeys: [],
+      mediaAvailability: media
+    })
+    await withProtocol(read, async (_call, listTools) => {
+      const tools = z
+        .object({
+          result: z.object({
+            tools: z.array(
+              z.object({ name: z.string(), description: z.string() })
+            )
+          })
+        })
+        .parse(await listTools()).result.tools
+      expect(read).toHaveBeenCalledWith({
+        tool: 'journeys_list',
+        input: { limit: 1 }
+      })
+      const description = tools.find(
+        (tool) => tool.name === 'journey_edit'
+      )!.description
+      if (!media.sources) {
+        expect(description).not.toContain('Media placement:')
+        expect(description).not.toContain('approved-image-id')
+        return
+      }
+      for (const guidance of [
+        'Card cover image for atmosphere behind readable copy or buttons',
+        'Expanded uses Card fullscreen: true',
+        'Contained uses fullscreen: false',
+        'Card layout, not a per-image object-fit switch',
+        'Both layouts can crop the cover',
+        'Honor an explicit layout choice',
+        'standalone image when the complete image or its detail matters',
+        'useful alt text',
+        'social-share image',
+        'video poster',
+        'Card cover video for short ambient motion',
+        'autoplay: true and muted: true',
+        'subtitleLanguageId: null and showGeneratedSubtitles: false',
+        'without sound or waiting for video completion',
+        'standalone video when the viewer is meant to watch the clip',
+        'only foreground content block on its own Card',
+        'action_set on the Video',
+        'Do not assume automatic end linking',
+        'Preserve deliberate end destinations'
+      ])
+        expect(description).toContain(guidance)
+
+      const examples = [...description.matchAll(/```json\n(.*?)\n```/gs)].map(
+        (match) =>
+          editInput.parse({
+            journeyId: 'controlled-journey',
+            expectedRevision: '1',
+            idempotencyKey: 'controlled-example-key',
+            commands: JSON.parse(match[1])
+          }).commands
+      )
+      expect(examples).toHaveLength(5)
+      expect(examples[0]).toEqual([
+        { type: 'card_set', blockId: 'expanded-card-id', fullscreen: true },
+        {
+          type: 'media_slot_set',
+          target: { slot: 'cover', owner: { id: 'expanded-card-id' } },
+          media: {
+            kind: 'image',
+            source: { source: 'library', id: 'approved-image-id' }
+          }
+        }
+      ])
+      expect(examples[1]).toEqual([
+        { type: 'card_set', blockId: 'contained-card-id', fullscreen: false },
+        {
+          ...examples[0][1],
+          target: { slot: 'cover', owner: { id: 'contained-card-id' } }
+        }
+      ])
+      expect(examples[2]).toContainEqual({
+        type: 'image_set',
+        block: { id: 'image-block-id' },
+        source: { source: 'library', id: 'approved-image-id' },
+        alt: 'Diagram of the four laws, numbered in reading order'
+      })
+      expect(examples[3]).toContainEqual({
+        type: 'media_slot_set',
+        target: { slot: 'cover', owner: { id: 'ambient-card-id' } },
+        media: {
+          kind: 'video',
+          source: { source: 'internal', videoId: 'clip-id', languageId: '529' },
+          settings: {
+            autoplay: true,
+            muted: true,
+            subtitleLanguageId: null,
+            showGeneratedSubtitles: false
+          }
+        }
+      })
+      expect(examples[4]).toContainEqual({
+        type: 'action_set',
+        block: { id: 'video-block-id' },
+        action: { kind: 'step', destination: { id: 'next-step-id' } }
+      })
+    })
+  })
 })
 
 describe('protocol input validation and denial projection', () => {
