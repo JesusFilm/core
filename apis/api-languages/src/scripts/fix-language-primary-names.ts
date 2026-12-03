@@ -1,6 +1,9 @@
 import { prisma } from '@core/prisma/languages/client'
 
-import { planPrimaryNameFixes } from '../lib/primaryLanguageName'
+import {
+  applyPrimaryNameFixes,
+  planPrimaryNameFixes
+} from '../lib/primaryLanguageName'
 import { logger as baseLogger } from '../logger'
 
 const log = baseLogger.child({ module: 'fix-language-primary-names' })
@@ -30,20 +33,8 @@ async function main(): Promise<void> {
     log.info(`Unresolved language ids: ${plan.unresolvedParentIds.join(', ')}`)
   if (!apply) return
 
-  // Condition each write on the state the plan was built from, so a row
-  // changed by a concurrent WESS import or admin mutation between the read
-  // above and this transaction is left alone instead of clobbered.
-  await prisma.$transaction([
-    prisma.languageName.updateMany({
-      where: { id: { in: plan.demoteIds }, primary: true },
-      data: { primary: false }
-    }),
-    prisma.languageName.updateMany({
-      where: { id: { in: plan.promoteIds }, primary: false },
-      data: { primary: true }
-    })
-  ])
-  log.info('Done.')
+  const { demoted, promoted } = await applyPrimaryNameFixes(plan)
+  log.info(`Done: demoted ${demoted}, promoted ${promoted}.`)
 }
 
 main()

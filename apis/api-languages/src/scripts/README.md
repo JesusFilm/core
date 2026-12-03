@@ -125,6 +125,7 @@ nx run api-languages:fix-language-primary-names
   nx run api-languages:fix-language-primary-names --apply
   ```
 
+- `--apply` writes in chunks inside one interactive transaction (10 minute timeout) and aborts, writing nothing, unless the demoted and promoted counts match the plan.
 - For each language with an English `LanguageName` row: that row is promoted to `primary=true` if it wasn't already, and every other primary row for the language is demoted to `primary=false`.
 - **`unresolvedParentIds`** in the dry-run/apply output lists languages with 2+ primary names but **no** English name — these are left untouched for a human to resolve, since there's no English row to promote as the single primary.
 - Not run against prod as of this writing.

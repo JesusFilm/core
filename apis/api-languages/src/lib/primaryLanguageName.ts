@@ -56,6 +56,60 @@ export function planPrimaryNameFixes(
   return plan
 }
 
+/** Ids per `updateMany`, kept well below Prisma's own query batching limit. */
+const APPLY_CHUNK_SIZE = 5_000
+
+export interface ApplyPrimaryNameOptions {
+  /** Longest the whole transaction may run, in ms. Prisma defaults to 5000. */
+  timeout?: number
+  /** Longest to wait for a connection to start the transaction, in ms. */
+  maxWait?: number
+}
+
+/**
+ * Applies a plan in one interactive transaction: either every planned row
+ * changes or none does. Each write is conditioned on the state the plan was
+ * built from, so a row changed since then makes the counts fall short, which
+ * throws and rolls the whole transaction back.
+ */
+export async function applyPrimaryNameFixes(
+  { demoteIds, promoteIds }: PrimaryNamePlan,
+  { timeout = 600_000, maxWait = 30_000 }: ApplyPrimaryNameOptions = {}
+): Promise<{ demoted: number; promoted: number }> {
+  return await prisma.$transaction(
+    async (tx) => {
+      async function setPrimary(
+        ids: string[],
+        primary: boolean
+      ): Promise<number> {
+        let total = 0
+        for (let start = 0; start < ids.length; start += APPLY_CHUNK_SIZE) {
+          const { count } = await tx.languageName.updateMany({
+            where: {
+              id: { in: ids.slice(start, start + APPLY_CHUNK_SIZE) },
+              primary: !primary
+            },
+            data: { primary }
+          })
+          total += count
+        }
+        return total
+      }
+
+      const demoted = await setPrimary(demoteIds, false)
+      const promoted = await setPrimary(promoteIds, true)
+      if (demoted !== demoteIds.length || promoted !== promoteIds.length) {
+        throw new Error(
+          `Aborted, nothing written: demoted ${demoted} of ${demoteIds.length}, ` +
+            `promoted ${promoted} of ${promoteIds.length}`
+        )
+      }
+      return { demoted, promoted }
+    },
+    { timeout, maxWait }
+  )
+}
+
 /**
  * Import guard: after an English name is written for a language, demote every
  * other name so no sync can leave two primaries.

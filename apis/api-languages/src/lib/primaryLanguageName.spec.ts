@@ -3,6 +3,7 @@ import { prismaMock } from '../../test/prismaMock'
 import {
   ENGLISH_LANGUAGE_ID,
   LanguageNameRow,
+  applyPrimaryNameFixes,
   demoteNonEnglishPrimaryNames,
   planPrimaryNameFixes
 } from './primaryLanguageName'
@@ -92,5 +93,44 @@ describe('demoteNonEnglishPrimaryNames', () => {
       },
       data: { primary: false }
     })
+  })
+})
+
+describe('applyPrimaryNameFixes', () => {
+  const plan = {
+    demoteIds: ['auto'],
+    promoteIds: Array.from({ length: 5_001 }, (_, index) => `en-${index}`),
+    unresolvedParentIds: []
+  }
+
+  beforeEach(() => {
+    prismaMock.$transaction.mockImplementation(
+      async (callback) => await callback(prismaMock)
+    )
+  })
+
+  it('writes in chunks inside one transaction with a long timeout', async () => {
+    prismaMock.languageName.updateMany
+      .mockResolvedValueOnce({ count: 1 })
+      .mockResolvedValueOnce({ count: 5_000 })
+      .mockResolvedValueOnce({ count: 1 })
+
+    await expect(applyPrimaryNameFixes(plan)).resolves.toEqual({
+      demoted: 1,
+      promoted: 5_001
+    })
+    expect(prismaMock.languageName.updateMany).toHaveBeenCalledTimes(3)
+    expect(prismaMock.$transaction).toHaveBeenCalledWith(expect.any(Function), {
+      timeout: 600_000,
+      maxWait: 30_000
+    })
+  })
+
+  it('throws inside the transaction when a count falls short', async () => {
+    prismaMock.languageName.updateMany.mockResolvedValue({ count: 0 })
+
+    await expect(applyPrimaryNameFixes(plan)).rejects.toThrow(
+      'Aborted, nothing written'
+    )
   })
 })
