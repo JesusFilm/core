@@ -73,7 +73,12 @@ export const contentCreate = z.discriminatedUnion('kind', [
     })
     .strict(),
   z.object({ kind: z.literal('image') }).strict(),
-  z.object({ kind: z.literal('video') }).strict()
+  z
+    .object({ kind: z.literal('video') })
+    .strict()
+    .describe(
+      'A foreground video must be the only live content block on its Card. Move text, buttons, images, spacers and forms to another Step, or remove them in the same save. Card covers and video-owned posters/triggers are separate. Creating a foreground video or setting its Step successor defaults its end action to that successor when no action is set; action_set, including kind none, takes precedence in the same batch.'
+    )
 ])
 export type ContentCreate = z.infer<typeof contentCreate>
 
@@ -442,15 +447,15 @@ const sourceChecks: Record<StructureCommand['type'], readonly string[]> = {
   card_slug_set: ['owned-live-step', 'unique-normalized-slug']
 }
 const writeSets: Record<StructureCommand['type'], readonly ChangedField[]> = {
-  step_add: ['created', 'parentOrder', 'x', 'y', 'nextBlockId'],
-  block_add: ['created', 'parentOrder', 'startIconId', 'endIconId'],
+  step_add: ['created', 'parentOrder', 'x', 'y', 'nextBlockId', 'action'],
+  block_add: ['created', 'parentOrder', 'startIconId', 'endIconId', 'action'],
   step_duplicate: ['created', 'parentOrder'],
   block_duplicate: ['created', 'parentOrder', 'submitEnabled'],
   step_remove: ['deletedAt', 'parentOrder', 'menuStepBlockId'],
   block_remove: ['deletedAt', 'parentOrder', 'min', 'max'],
   steps_reorder: ['parentOrder'],
   content_reorder: ['parentOrder'],
-  step_default_set: ['nextBlockId'],
+  step_default_set: ['nextBlockId', 'action'],
   action_set: ['action'],
   step_position_set: ['x', 'y'],
   social_position_set: ['socialNodeX', 'socialNodeY'],
