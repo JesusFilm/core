@@ -137,8 +137,11 @@ async function upsertLanguageNameEntry(params: {
   languageId: string
   value: string
   primary: boolean
+  /** Leave an existing row's `primary` untouched on update. */
+  keepPrimaryOnUpdate?: boolean
 }): Promise<void> {
-  const { parentLanguageId, languageId, value, primary } = params
+  const { parentLanguageId, languageId, value, primary, keepPrimaryOnUpdate } =
+    params
   await prisma.languageName.upsert({
     where: {
       parentLanguageId_languageId: {
@@ -152,10 +155,7 @@ async function upsertLanguageNameEntry(params: {
       value,
       primary
     },
-    update: {
-      value,
-      primary
-    }
+    update: keepPrimaryOnUpdate ? { value } : { value, primary }
   })
 }
 
@@ -193,25 +193,32 @@ async function upsertLanguage(row: WessLanguageRow): Promise<void> {
     }
   })
 
-  if (row.name == null) {
-    return
-  }
-
-  const englishLanguageId = ENGLISH_LANGUAGE_ID
-
-  if (row.id === englishLanguageId) {
+  if (row.id === ENGLISH_LANGUAGE_ID) {
     return
   }
 
   // WESS only gives one label per row; store it as the English `LanguageName` (GraphQL default uses `languageId` 529).
-  await upsertLanguageNameEntry({
-    parentLanguageId: row.id,
-    languageId: englishLanguageId,
-    value: row.name,
-    primary: true
-  })
-  // Guard: the English name is the only primary; never leave a second one.
-  await demoteNonEnglishPrimaryNames(row.id)
+  if (row.name != null) {
+    await upsertLanguageNameEntry({
+      parentLanguageId: row.id,
+      languageId: ENGLISH_LANGUAGE_ID,
+      value: row.name,
+      primary: true
+    })
+    // Guard: the English name is the only primary; never leave a second one.
+    await demoteNonEnglishPrimaryNames(row.id)
+  }
+
+  // The autonym is never primary: English stays the sole primary name.
+  if (row.nativeName != null) {
+    await upsertLanguageNameEntry({
+      parentLanguageId: row.id,
+      languageId: row.id,
+      value: row.nativeName,
+      primary: false,
+      keepPrimaryOnUpdate: true
+    })
+  }
 }
 
 /**

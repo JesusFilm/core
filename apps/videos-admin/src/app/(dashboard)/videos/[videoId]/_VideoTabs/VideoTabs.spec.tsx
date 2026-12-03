@@ -196,8 +196,26 @@ describe('VideoTabView', () => {
 
     // Check hrefs on tabs in their actual order
     expect(tabs[0]).toHaveAttribute('href', '/videos/video-123')
-    expect(tabs[1]).toHaveAttribute('href', '/videos/video-123/children')
-    expect(tabs[2]).toHaveAttribute('href', '/videos/video-123/audio')
-    expect(tabs[3]).toHaveAttribute('href', '/videos/video-123/editions')
+    expect(tabs[1]).toHaveAttribute('href', '/videos/video-123/validation')
+    expect(tabs[2]).toHaveAttribute('href', '/videos/video-123/children')
+    expect(tabs[3]).toHaveAttribute('href', '/videos/video-123/audio')
+    expect(tabs[4]).toHaveAttribute('href', '/videos/video-123/editions')
+  })
+
+  it('places the validation tab right after metadata', () => {
+    setupMock(mockOtherTypeData)
+
+    render(
+      <MockedProvider>
+        <VideoTabView currentTab="validation" videoId="video-123" />
+      </MockedProvider>
+    )
+
+    const tabs = screen.getAllByRole('tab')
+
+    expect(tabs[0]).toHaveTextContent('Metadata')
+    expect(tabs[1]).toHaveTextContent('Validation')
+    expect(tabs[1]).toHaveAttribute('href', '/videos/video-123/validation')
+    expect(tabs[1]).toHaveAttribute('aria-selected', 'true')
   })
 })
