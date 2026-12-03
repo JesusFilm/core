@@ -18,6 +18,7 @@ const app = new OpenAPIHono<{ Variables: { errorCode?: string } }>({
   defaultHook: (result, c) => {
     if (result.success) return
     const issue = result.error.issues[0]
+    c.set('errorCode', 'bad_request')
     return c.json(
       {
         error: 'bad_request',
@@ -77,6 +78,7 @@ app.use('*', async (c, next) => {
 app.onError((err, c) => {
   if (err instanceof AgentsError) return c.json(err.toJSON(), err.status)
   logger.error({ err }, 'Unhandled agents error')
+  c.set('errorCode', 'internal_error')
   return c.json(
     { error: 'internal_error', message: 'Something went wrong' },
     500
