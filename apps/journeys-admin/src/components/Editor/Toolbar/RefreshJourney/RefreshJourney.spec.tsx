@@ -28,8 +28,8 @@ import {
   GET_ADMIN_JOURNEY,
   useAdminJourneyQuery
 } from '../../../../libs/useAdminJourneyQuery/useAdminJourneyQuery'
-import { ThemeProvider } from '../../../ThemeProvider'
 import { TextFieldForm } from '../../../TextFieldForm'
+import { ThemeProvider } from '../../../ThemeProvider'
 import { GET_STEP_BLOCKS_WITH_POSITION } from '../../Slider/JourneyFlow/JourneyFlow'
 
 import { RefreshJourney } from './RefreshJourney'

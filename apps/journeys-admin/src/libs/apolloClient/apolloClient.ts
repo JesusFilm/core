@@ -20,8 +20,8 @@ import { getFirebaseAuth, logout } from '../auth/firebase'
 
 import { cache } from './cache'
 import { DebounceLink } from './DebounceLink'
-import { MutationQueueLink } from './MutationQueueLink'
 import { MutationActivityLink } from './MutationActivityLink/MutationActivityLink'
+import { MutationQueueLink } from './MutationQueueLink'
 
 const ssrMode = typeof window === 'undefined'
 let apolloClient: ApolloClient

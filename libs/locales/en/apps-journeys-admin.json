@@ -1908,5 +1908,9 @@
   "Not allocated": "Not allocated",
   "Ready in your media library. Return to your chat to attach it with a separate save.": "Ready in your media library. Return to your chat to attach it with a separate save.",
   "Upload URL allocated. Choose the same file to start or retry the provider transfer.": "Upload URL allocated. Choose the same file to start or retry the provider transfer.",
-  "Provider allocation is pending. No media is attached.": "Provider allocation is pending. No media is attached."
+  "Provider allocation is pending. No media is attached.": "Provider allocation is pending. No media is attached.",
+  "Refreshing journey": "Refreshing journey",
+  "Finish editing and wait for your changes to save before refreshing.": "Finish editing and wait for your changes to save before refreshing.",
+  "Refresh journey": "Refresh journey",
+  "Could not refresh journey. Your current view has been kept. Try again after your changes have saved.": "Could not refresh journey. Your current view has been kept. Try again after your changes have saved."
 }
