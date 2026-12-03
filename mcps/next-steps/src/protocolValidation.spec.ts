@@ -65,6 +65,77 @@ const toolFailure = z.object({
   })
 })
 
+describe('social preview authoring discovery', () => {
+  it.each([
+    configuredMedia({ MCP_MEDIA_ENABLED: 'true' }),
+    unavailableMedia('disabled')
+  ])(
+    'advertises fill-only-missing guidance with media $state',
+    async (media) => {
+      const read = vi.fn<ReadSession['read']>().mockResolvedValue({
+        contractVersion: '1',
+        journeys: [],
+        mediaAvailability: media
+      })
+      await withProtocol(read, async (_call, listTools) => {
+        const { tools } = z
+          .object({
+            result: z.object({
+              tools: z.array(
+                z.object({ name: z.string(), description: z.string() })
+              )
+            })
+          })
+          .parse(await listTools()).result
+        const description = tools.find(
+          (tool) => tool.name === 'journey_edit'
+        )!.description
+
+        for (const instruction of [
+          'When authoring or making a substantive content update',
+          'journey_read with view: "settings" before saving',
+          'settings.seoTitle, settings.seoDescription and settings.primaryImageBlockId',
+          'not effectiveDisplayTitle or other derived display values',
+          'Null or whitespace-only text is missing',
+          'a null primaryImageBlockId means the social image is missing',
+          'Derive concise, accurate copy from the current journey',
+          '49 characters for seoTitle and 179 for seoDescription',
+          'journey_social_set with only missing text fields',
+          'Omit every existing value, including a partially completed preview',
+          'A complete preview receives no social-preview writes',
+          'same authoring batch when practical',
+          'current permission and expectedRevision checks',
+          'After a revision conflict, re-read current settings and recompute missing fields',
+          'preserve concurrent human updates',
+          'Leave a missing image empty if no suitable authorized image or advertised media command is available',
+          'Never generate an image implicitly'
+        ]) {
+          expect(description).toContain(instruction)
+        }
+        if (media.sources) {
+          expect(description).toContain('journey_media_search')
+          expect(description).toContain('suitable already available image')
+          expect(description).toContain('permitted by this connection')
+          expect(description).toContain(
+            'media_slot_set with target: {slot: "social"}'
+          )
+          expect(description).toContain(
+            'only when settings.primaryImageBlockId is null'
+          )
+        } else {
+          expect(description).not.toContain('media_slot_set')
+          expect(description).not.toContain('journey_media_search')
+        }
+        expect(read).toHaveBeenCalledOnce()
+        expect(read).toHaveBeenCalledWith({
+          tool: 'journeys_list',
+          input: { limit: 1 }
+        })
+      })
+    }
+  )
+})
+
 describe('media placement guidance in tool discovery', () => {
   it.each([
     configuredMedia({ MCP_MEDIA_ENABLED: 'true' }),
