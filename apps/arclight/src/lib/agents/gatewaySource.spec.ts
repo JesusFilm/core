@@ -1,6 +1,12 @@
 import { gatewaySource } from './gatewaySource'
 import { SourceError } from './source'
 
+const { warn } = vi.hoisted(() => ({ warn: vi.fn() }))
+
+vi.mock('../../logger', () => ({
+  logger: { child: () => ({ warn, info: vi.fn(), error: vi.fn() }) }
+}))
+
 const fetchMock = vi.fn<typeof fetch>()
 
 describe('gatewaySource', () => {
@@ -11,6 +17,29 @@ describe('gatewaySource', () => {
 
   afterEach(() => {
     vi.unstubAllGlobals()
+    vi.restoreAllMocks()
+    warn.mockReset()
+  })
+
+  it('warns when one gateway request takes longer than 1000 ms', async () => {
+    vi.spyOn(performance, 'now').mockReturnValueOnce(0).mockReturnValue(1500)
+    fetchMock.mockResolvedValue(
+      Response.json({ data: { video: { children: [] } } })
+    )
+    await gatewaySource.getChildIds('slow')
+    expect(warn).toHaveBeenCalledWith(
+      { query: 'children', durationMs: 1500 },
+      'Slow gateway request'
+    )
+  })
+
+  it('does not warn when a gateway request is fast', async () => {
+    vi.spyOn(performance, 'now').mockReturnValueOnce(0).mockReturnValue(1000)
+    fetchMock.mockResolvedValue(
+      Response.json({ data: { video: { children: [] } } })
+    )
+    await gatewaySource.getChildIds('fast')
+    expect(warn).not.toHaveBeenCalled()
   })
 
   it('treats a non-ok response as a SourceError', async () => {

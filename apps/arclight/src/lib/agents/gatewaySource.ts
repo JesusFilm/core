@@ -1,3 +1,5 @@
+import { logger as parentLogger } from '../../logger'
+
 import {
   AgentsSource,
   LanguageRef,
@@ -13,6 +15,9 @@ const GATEWAY_URL =
 
 const CACHE_TTL_MS = 10 * 60 * 1000
 const GATEWAY_TIMEOUT_MS = 10_000
+const SLOW_GATEWAY_MS = 1000
+
+const logger = parentLogger.child({ module: 'agents' })
 
 interface GatewayText {
   value: string
@@ -97,13 +102,18 @@ const LISTING_QUERY = `
   }
 `
 
+interface GatewayBody<T> {
+  data?: T
+  errors?: Array<{ message: string }>
+}
+
 const cache = new Map<string, { expires: number; value: unknown }>()
 
 async function post<T>(
   name: string,
   query: string,
   variables: Record<string, unknown>
-): Promise<{ data?: T; errors?: Array<{ message: string }> }> {
+): Promise<GatewayBody<T>> {
   let response: Response
   try {
     response = await fetch(GATEWAY_URL, {
@@ -122,10 +132,7 @@ async function post<T>(
     throw new SourceError(`Gateway returned ${response.status} for ${name}`)
   }
   try {
-    return (await response.json()) as {
-      data?: T
-      errors?: Array<{ message: string }>
-    }
+    return (await response.json()) as GatewayBody<T>
   } catch {
     throw new SourceError(`Gateway returned invalid JSON for ${name}`)
   }
@@ -141,7 +148,16 @@ async function request<T>(
   const hit = cache.get(key)
   if (hit != null && hit.expires > Date.now()) return hit.value as T
 
-  const body = await post<T>(name, query, variables)
+  const startedAt = performance.now()
+  let body: GatewayBody<T>
+  try {
+    body = await post<T>(name, query, variables)
+  } finally {
+    const durationMs = Math.round(performance.now() - startedAt)
+    if (durationMs > SLOW_GATEWAY_MS) {
+      logger.warn({ query: name, durationMs }, 'Slow gateway request')
+    }
+  }
   if ((body.errors?.length ?? 0) > 0) {
     const notFound =
       body.errors?.some((e) => /not found/i.test(e.message)) ?? false
