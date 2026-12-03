@@ -14,7 +14,32 @@ const mediaEditDescription =
   'Media commands: ' +
   mediaCommandNames.join(', ') +
   '. image_set preserves omitted metadata and focal fields. image_source_clear retains an ordinary Image. video_source_clear retains an ordinary Video and its playback preferences and layout while clearing the source and owned poster. media_slot_set and media_slot_clear own cover/poster/poll/logo/social references and their children, retaining shared provider assets. video_source_set accepts catalog video plus language, canonical YouTube IDs or ready authorized Mux IDs and optional nested settings for atomic source and playback configuration. video_settings_set enforces fit, timing, captions and background restrictions. ' +
-  'card_starter_apply fills an empty existing Card or a Card created by step_add in the same batch. Supply a unique key prefix and one of video, intro, poll, form, quote or cta with an authorized ready source. Use the recipe’s named text fields to replace sample text. Button and poll routes start empty. The entire starter is one saved edit. '
+  'card_starter_apply fills an empty existing Card or a Card created by step_add in the same batch. Supply a unique key prefix and one of video, intro, poll, form, quote or cta with an authorized ready source. Use the recipe’s named text fields to replace sample text. Button and poll routes start empty. The entire starter is one saved edit. ' +
+  'For social-preview fill-in, use journey_media_search to choose a suitable already available image permitted by this connection. Set it through media_slot_set with target: {slot: "social"} only when settings.primaryImageBlockId is null. Preserve any existing social image. ' +
+  'Media placement: Use a Card cover image for atmosphere behind readable copy or buttons. Expanded uses Card fullscreen: true for an edge-to-edge image with readable overlay copy. Contained uses fullscreen: false when image and content need distinct visual areas. Both put the image in the Card cover slot through media_slot_set. This is Card layout, not a per-image object-fit switch. Both layouts can crop the cover. Honor an explicit layout choice and preserve it for edits unrelated to layout. Use a standalone image when the complete image or its detail matters, and provide useful alt text describing what viewers need to understand. Create an Image placeholder with structural block_add or step_add, then use image_set. Keep the Card cover, journey social-share image and Video-owned video poster separate: target.slot is cover with a Card owner, social with no owner, or poster with a Video owner. ' +
+  'Use a Card cover video for short ambient motion behind readable foreground content and navigation. Supported cover playback requires Card fullscreen: true with autoplay: true and muted: true, subtitleLanguageId: null and showGeneratedSubtitles: false. Readers must understand the Card and be able to continue without sound or waiting for video completion. Use a standalone video when the viewer is meant to watch the clip. Make it the only foreground content block on its own Card, with fullscreen: true. Put supporting copy and buttons on another Card. Attach the clip with video_source_set. When there is a next Step, explicitly configure playback-end navigation with action_set on the Video, using action kind step and the intended Step destination. Do not assume automatic end linking. Preserve deliberate end destinations, including an existing link or terminal action, unless the user requests a change. ' +
+  `Placement examples use existing Cards and Image/Video placeholders. Replace illustrative IDs with IDs from journey_read and permitted ready sources from journey_media_search. Each JSON array is the commands field of one current-revision journey_edit batch. The cover image pair uses the same approved library image.
+Expanded cover image behind readable copy and a Continue button:
+\`\`\`json
+[{"type":"card_set","blockId":"expanded-card-id","fullscreen":true},{"type":"media_slot_set","target":{"slot":"cover","owner":{"id":"expanded-card-id"}},"media":{"kind":"image","source":{"source":"library","id":"approved-image-id"}}}]
+\`\`\`
+Contained cover image with distinct image and content areas:
+\`\`\`json
+[{"type":"card_set","blockId":"contained-card-id","fullscreen":false},{"type":"media_slot_set","target":{"slot":"cover","owner":{"id":"contained-card-id"}},"media":{"kind":"image","source":{"source":"library","id":"approved-image-id"}}}]
+\`\`\`
+Standalone image for understanding a diagram, with alt text tailored to the actual image:
+\`\`\`json
+[{"type":"image_set","block":{"id":"image-block-id"},"source":{"source":"library","id":"approved-image-id"},"alt":"Diagram of the four laws, numbered in reading order"}]
+\`\`\`
+Ambient cover video behind copy and a Continue button that works immediately:
+\`\`\`json
+[{"type":"card_set","blockId":"ambient-card-id","fullscreen":true},{"type":"media_slot_set","target":{"slot":"cover","owner":{"id":"ambient-card-id"}},"media":{"kind":"video","source":{"source":"internal","videoId":"clip-id","languageId":"529"},"settings":{"autoplay":true,"muted":true,"subtitleLanguageId":null,"showGeneratedSubtitles":false}}}]
+\`\`\`
+Standalone video, the only foreground content on its Card, with an explicit next Step at playback end:
+\`\`\`json
+[{"type":"card_set","blockId":"watch-card-id","fullscreen":true},{"type":"video_source_set","block":{"id":"video-block-id"},"source":{"source":"internal","videoId":"clip-id","languageId":"529"}},{"type":"action_set","block":{"id":"video-block-id"},"action":{"kind":"step","destination":{"id":"next-step-id"}}}]
+\`\`\`
+`
 
 function mediaToolDescription(name: string, media: MediaAvailability): string {
   const allocationGuidance = [

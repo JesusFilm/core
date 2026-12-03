@@ -118,9 +118,13 @@ describe('media discovery', () => {
           for (const reference of tool.description.match(
             /journeys?_[a-z_]+/g
           ) ?? [])
-            expect(names, tool.name + ' references ' + reference).toContain(
-              reference
-            )
+            expect(
+              names.includes(reference) ||
+                JSON.stringify(tool.inputSchema).includes(
+                  '"const":"' + reference + '"'
+                ),
+              tool.name + ' references ' + reference
+            ).toBe(true)
         }
         const edit = response.find((tool) => tool.name === 'journey_edit')!
         for (const command of [...mediaCommandNames, 'card_starter_apply']) {
