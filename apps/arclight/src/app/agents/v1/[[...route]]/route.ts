@@ -5,9 +5,9 @@ import { handle } from 'hono/vercel'
 
 import { AgentsError, agents } from '../../../../lib/agents'
 import {
-  DEMO_API_KEY,
   EXPOSED_HEADERS,
-  checkRateLimit
+  checkRateLimit,
+  describeRateLimits
 } from '../../../../lib/agents/rateLimit'
 
 const app = new OpenAPIHono({
@@ -32,7 +32,7 @@ app.use('*', async (c, next) => {
   if (UNLIMITED_PATHS.has(c.req.path)) {
     return next()
   }
-  const result = checkRateLimit(c.req.raw)
+  const result = await checkRateLimit(c.req.raw)
   for (const [name, value] of Object.entries(result.headers)) {
     c.header(name, value)
   }
@@ -386,7 +386,7 @@ app.doc('/openapi.json', {
   info: {
     version: '1.0.0',
     title: 'Arclight for agents',
-    description: `Search, then get. Optional header x-api-key: ${DEMO_API_KEY} (60/min per IP); without a key 10/min per IP.`
+    description: describeRateLimits()
   },
   servers: [{ url: '/' }]
 })

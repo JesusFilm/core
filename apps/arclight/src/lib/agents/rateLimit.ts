@@ -1,32 +1,141 @@
 import { BlockList, isIPv6 } from 'node:net'
 
-export const DEMO_API_KEY = 'demo'
+import { Redis } from 'ioredis'
+
+import { logger } from '../../logger'
+import { connection } from '../cache'
 
 const WINDOW_MS = 60 * 1000
+const WINDOW_SECONDS = WINDOW_MS / 1000
+const REDIS_TIMEOUT_MS = 250
+const KEY_PREFIX = 'agents:rl:'
+const ANONYMOUS_LABEL = 'anonymous'
+const DEFAULT_API_KEYS = 'demo:demo:60'
+const DEFAULT_ANON_LIMIT = 10
+const DEFAULT_TRUSTED_PROXY_HOPS = 1
 
-const PLANS = new Map<string, { limit: number }>([
-  ['anonymous', { limit: 10 }],
-  [DEMO_API_KEY, { limit: 60 }]
-])
+export interface ApiKeyPlan {
+  label: string
+  limit: number
+}
 
-const MAX_BUCKETS = 10_000
+export interface RateLimitConfig {
+  apiKeys: Map<string, ApiKeyPlan>
+  anonymousLimit: number
+  trustedProxyHops: number
+}
 
-// Counted in process memory, so each ECS task enforces its own limit and the
-// effective limit across the service scales with the task count.
-// Buckets are kept in resetAt order (a reset bucket is re-inserted at the end),
-// so expired ones are always at the front of the map.
-const buckets = new Map<string, { count: number; resetAt: number }>()
+function parsePositiveInteger(value: string | undefined): number | undefined {
+  if (value == null || !/^\d+$/.test(value.trim())) return undefined
+  const parsed = Number(value.trim())
+  return parsed > 0 ? parsed : undefined
+}
 
-function sweepExpired(now: number): void {
-  for (const [key, bucket] of buckets) {
-    if (bucket.resetAt > now && buckets.size < MAX_BUCKETS) return
-    buckets.delete(key)
+export function parseApiKeys(raw: string | undefined): Map<string, ApiKeyPlan> {
+  const apiKeys = new Map<string, ApiKeyPlan>()
+  const entries = (raw ?? DEFAULT_API_KEYS)
+    .split(',')
+    .map((entry) => entry.trim())
+    .filter((entry) => entry !== '')
+  entries.forEach((entry, index) => {
+    const parts = entry.split(':').map((part) => part.trim())
+    const [label, key, limitText] = parts
+    const limit = parsePositiveInteger(limitText)
+    if (
+      parts.length !== 3 ||
+      label === '' ||
+      label === ANONYMOUS_LABEL ||
+      key === '' ||
+      limit == null
+    ) {
+      logger.warn(
+        { entry: index + 1 },
+        'Ignoring malformed AGENTS_API_KEYS entry, expected label:key:limitPerMinute'
+      )
+      return
+    }
+    apiKeys.set(key, { label, limit })
+  })
+  return apiKeys
+}
+
+export function parseRateLimitConfig(
+  env: Record<string, string | undefined>
+): RateLimitConfig {
+  return {
+    apiKeys: parseApiKeys(env.AGENTS_API_KEYS),
+    anonymousLimit:
+      parsePositiveInteger(env.AGENTS_ANON_LIMIT) ?? DEFAULT_ANON_LIMIT,
+    trustedProxyHops:
+      parsePositiveInteger(env.AGENTS_TRUSTED_PROXY_HOPS) ??
+      DEFAULT_TRUSTED_PROXY_HOPS
   }
+}
+
+let cachedConfig: RateLimitConfig | undefined
+
+export function getRateLimitConfig(): RateLimitConfig {
+  cachedConfig ??= parseRateLimitConfig(process.env)
+  return cachedConfig
+}
+
+export function describeRateLimits(
+  config: RateLimitConfig = getRateLimitConfig()
+): string {
+  const anonymous = `Search, then get. Without a key ${config.anonymousLimit}/min per IP.`
+  const keyLimits = [...config.apiKeys.values()].map(({ limit }) => limit)
+  if (keyLimits.length === 0) return anonymous
+  return `${anonymous} Testers may send an x-api-key header for up to ${Math.max(...keyLimits)}/min per IP.`
+}
+
+let redis: Redis | undefined
+
+function getRedis(): Redis {
+  if (redis == null || redis.status === 'end') {
+    redis = new Redis(connection)
+    redis.on('error', () => undefined)
+  }
+  return redis
+}
+
+async function withTimeout<T>(promise: Promise<T>): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(
+      () => reject(new Error('Redis rate limit timeout')),
+      REDIS_TIMEOUT_MS
+    )
+  })
+  try {
+    return await Promise.race([promise, timeout])
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+async function incrementWindow(key: string): Promise<number> {
+  // One MULTI so the TTL lands with the count; a lost EXPIRE would leave
+  // the key in the shared cache Redis forever.
+  const results = await getRedis()
+    .multi()
+    .incr(key)
+    .expire(key, WINDOW_SECONDS)
+    .exec()
+  if (results == null) throw new Error('Redis rate limit transaction aborted')
+  for (const [error] of results) {
+    if (error != null) throw error
+  }
+  const [, count] = results[0]
+  if (typeof count !== 'number') {
+    throw new Error('Redis rate limit returned a non-numeric count')
+  }
+  return count
 }
 
 export interface RateLimitResult {
   ok: boolean
   status: 200 | 401 | 429
+  keyLabel: string
   headers: Record<string, string>
   body?: { error: string; message: string }
 }
@@ -70,7 +179,7 @@ function isCloudflareEdge(ip: string): boolean {
   }
 }
 
-function clientIp(request: Request): string {
+function clientIp(request: Request, trustedProxyHops: number): string {
   // The ALB appends its peer address; earlier entries are client-supplied.
   // When that peer is a Cloudflare edge, the entry before it is the client
   // Cloudflare saw, so key on that instead of sharing one bucket per edge.
@@ -79,48 +188,61 @@ function clientIp(request: Request): string {
     ?.split(',')
     .map((entry) => entry.trim())
     .filter((entry) => entry !== '')
-  if (forwarded == null || forwarded.length === 0) {
-    return request.headers.get('x-real-ip') ?? 'local'
-  }
-  const peer = forwarded[forwarded.length - 1]
-  if (forwarded.length > 1 && isCloudflareEdge(peer)) {
-    return forwarded[forwarded.length - 2]
-  }
+  if (forwarded == null || forwarded.length === 0) return 'unknown'
+  const index = Math.max(0, forwarded.length - trustedProxyHops)
+  const peer = forwarded[index]
+  if (index > 0 && isCloudflareEdge(peer)) return forwarded[index - 1]
   return peer
 }
 
-export function checkRateLimit(request: Request): RateLimitResult {
-  const url = new URL(request.url)
-  const apiKey =
-    request.headers.get('x-api-key') ?? url.searchParams.get('apiKey')
+function invalidApiKey(message: string): RateLimitResult {
+  return {
+    ok: false,
+    status: 401,
+    keyLabel: ANONYMOUS_LABEL,
+    headers: {},
+    body: { error: 'invalid_api_key', message }
+  }
+}
 
-  if (apiKey != null && apiKey !== '' && !PLANS.has(apiKey)) {
-    return {
-      ok: false,
-      status: 401,
-      headers: {},
-      body: {
-        error: 'invalid_api_key',
-        message: `Unknown API key. Send "x-api-key: ${DEMO_API_KEY}" or no key at all.`
-      }
-    }
+export async function checkRateLimit(
+  request: Request,
+  config: RateLimitConfig = getRateLimitConfig()
+): Promise<RateLimitResult> {
+  if (new URL(request.url).searchParams.has('apiKey')) {
+    return invalidApiKey(
+      'API keys are not accepted in the query string. Send the key in the x-api-key header instead.'
+    )
   }
 
-  const plan = apiKey != null && apiKey !== '' ? apiKey : 'anonymous'
-  const limit = PLANS.get(plan)?.limit ?? 0
-  const bucketKey = `${plan}:${clientIp(request)}`
+  const apiKey = request.headers.get('x-api-key')
+  const plan =
+    apiKey == null || apiKey === '' ? undefined : config.apiKeys.get(apiKey)
+  if (apiKey != null && apiKey !== '' && plan == null) {
+    return invalidApiKey(
+      'Unknown API key. Send a valid x-api-key header or no key at all.'
+    )
+  }
+
+  const keyLabel = plan?.label ?? ANONYMOUS_LABEL
+  const limit = plan?.limit ?? config.anonymousLimit
   const now = Date.now()
-  sweepExpired(now)
-  let bucket = buckets.get(bucketKey)
-  if (bucket == null || bucket.resetAt <= now) {
-    bucket = { count: 0, resetAt: now + WINDOW_MS }
-    buckets.delete(bucketKey)
-    buckets.set(bucketKey, bucket)
+  const windowIndex = Math.floor(now / WINDOW_MS)
+  const resetAt = (windowIndex + 1) * WINDOW_MS
+  const key = `${KEY_PREFIX}${keyLabel}:${clientIp(request, config.trustedProxyHops)}:${windowIndex}`
+  let count: number
+  try {
+    count = await withTimeout(incrementWindow(key))
+  } catch (error) {
+    logger.warn(
+      { error, keyLabel },
+      'Agents rate limit unavailable, allowing request'
+    )
+    count = 0
   }
-  bucket.count += 1
 
-  const remaining = Math.max(0, limit - bucket.count)
-  const resetSeconds = Math.ceil((bucket.resetAt - now) / 1000)
+  const remaining = Math.max(0, limit - count)
+  const resetSeconds = Math.ceil((resetAt - now) / 1000)
   const headers: Record<string, string> = {
     'RateLimit-Limit': String(limit),
     'RateLimit-Remaining': String(remaining),
@@ -128,10 +250,11 @@ export function checkRateLimit(request: Request): RateLimitResult {
     'RateLimit-Policy': `${limit};w=60`
   }
 
-  if (bucket.count > limit) {
+  if (count > limit) {
     return {
       ok: false,
       status: 429,
+      keyLabel,
       headers: { ...headers, 'Retry-After': String(resetSeconds) },
       body: {
         error: 'rate_limited',
@@ -140,7 +263,7 @@ export function checkRateLimit(request: Request): RateLimitResult {
     }
   }
 
-  return { ok: true, status: 200, headers }
+  return { ok: true, status: 200, keyLabel, headers }
 }
 
 export const EXPOSED_HEADERS =
