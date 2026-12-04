@@ -6,13 +6,13 @@ import {
 } from '@modelcontextprotocol/server'
 import { z } from 'zod'
 
+import type { RateLimitResult } from './rateLimit'
 import {
   LanguagesSchema,
   SearchResponseSchema,
   VideoChildrenSchema,
   VideoSchema
 } from './schemas'
-import type { RateLimitResult } from './rateLimit'
 import type { AgentsService } from './service'
 
 import { AgentsError, agents } from '.'
