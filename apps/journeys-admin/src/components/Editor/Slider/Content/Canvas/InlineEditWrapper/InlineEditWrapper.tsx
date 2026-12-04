@@ -1,5 +1,6 @@
+import Box from '@mui/material/Box'
 import { useTranslation } from 'next-i18next/pages'
-import { ReactElement } from 'react'
+import { ReactElement, useState } from 'react'
 
 import { WrapperProps } from '@core/journeys/ui/BlockRenderer'
 import { useEditor } from '@core/journeys/ui/EditorProvider'
@@ -13,6 +14,7 @@ import { RadioQuestionFields } from '../../../../../../../__generated__/RadioQue
 import { SignUpFields } from '../../../../../../../__generated__/SignUpFields'
 import { TextResponseFields } from '../../../../../../../__generated__/TextResponseFields'
 import { TypographyFields } from '../../../../../../../__generated__/TypographyFields'
+import { useEditorSnapshotGeneration } from '../../../../../../libs/useAdminJourneyQuery/editorSnapshot'
 
 import { ButtonEdit } from './ButtonEdit'
 import { MultiselectEdit } from './MultiselectEdit'
@@ -39,15 +41,19 @@ export function InlineEditWrapper({
   children
 }: InlineEditWrapperProps): ReactElement {
   const { t } = useTranslation('apps-journeys-admin')
+  const generation = useEditorSnapshotGeneration()
+  const [editingGeneration, setEditingGeneration] = useState(generation)
   const {
     state: { selectedBlock }
   } = useEditor()
 
-  const showEditable =
+  const isSelected =
     selectedBlock?.id === block.id ||
     ((block.__typename === 'RadioQuestionBlock' ||
       block.__typename === 'MultiselectBlock') &&
       selectedBlock?.parentBlockId === block.id)
+  const showEditable = editingGeneration === generation && isSelected
+  const canResume = isSelected && !showEditable
 
   let component = children
 
@@ -91,5 +97,23 @@ export function InlineEditWrapper({
       break
   }
 
-  return component
+  return (
+    <Box
+      sx={{ display: canResume ? 'block' : 'contents' }}
+      role={canResume ? 'button' : undefined}
+      tabIndex={canResume ? 0 : undefined}
+      aria-label={canResume ? t('Edit text') : undefined}
+      onPointerDownCapture={() => setEditingGeneration(generation)}
+      onClick={() => {
+        if (canResume) setEditingGeneration(generation)
+      }}
+      onKeyDown={(event) => {
+        if (!canResume || !['Enter', ' '].includes(event.key)) return
+        event.preventDefault()
+        setEditingGeneration(generation)
+      }}
+    >
+      {component}
+    </Box>
+  )
 }

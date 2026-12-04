@@ -1,4 +1,5 @@
 import './adminJourney.query'
+import './adminJourneyUpdate'
 import './adminJourneys.query'
 import './adminJourneysReport.query'
 import './agentEligibleJourneys.query'

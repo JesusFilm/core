@@ -48,8 +48,10 @@ import { GET_STEP_BLOCKS_WITH_POSITION } from '../../../../libs/useAdminJourneyQ
 import { useJourneyUpdateMutation } from '../../../../libs/useJourneyUpdateMutation'
 import { useStepBlockPositionUpdateMutation } from '../../../../libs/useStepBlockPositionUpdateMutation'
 import { useEditorLayout } from '../../EditorLayoutContext'
+import { useJourneyUpdate } from '../../JourneyUpdateContext'
 
 import { AnalyticsOverlaySwitch } from './AnalyticsOverlaySwitch'
+import { CommittedJourneyFocus } from './CommittedJourneyFocus'
 import { Controls } from './Controls'
 import { CustomEdge } from './edges/CustomEdge'
 import { ReferrerEdge } from './edges/ReferrerEdge'
@@ -98,6 +100,7 @@ const analyticEdgeStyles = {
 export { GET_STEP_BLOCKS_WITH_POSITION } from '../../../../libs/useAdminJourneyQuery/useAdminJourneyQuery'
 
 export function JourneyFlow(): ReactElement {
+  const committedUpdate = useJourneyUpdate()
   const router = useRouter()
   const { editorAnalytics, teamTemplateCollection } = useFlags()
   const theme = useTheme()
@@ -696,6 +699,10 @@ export function JourneyFlow(): ReactElement {
             <Controls handleReset={allBlockPositionUpdate} />
           </>
         )}
+        <CommittedJourneyFocus
+          update={committedUpdate}
+          positions={data?.blocks}
+        />
         <Background
           color="#aaa"
           gap={16}

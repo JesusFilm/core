@@ -63,9 +63,11 @@ function JourneyEditPage({ status }): ReactElement {
   const { t } = useTranslation('apps-journeys-admin')
   const router = useRouter()
   const { user } = useAuth()
-  const { data, refresh, accessDenied } = useAdminJourneyQuery(
-    router.query.journeyId as string
-  )
+  const { data, appliedUpdate, refreshFailed, retry, accessDenied } =
+    useAdminJourneyQuery(
+      router.query.journeyId as string,
+      status !== 'noAccess' ? user?.id : undefined
+    )
   const noAccess = status === 'noAccess' || accessDenied
 
   const searchClient = useInstantSearchClient()
@@ -95,7 +97,9 @@ function JourneyEditPage({ status }): ReactElement {
         <AccessDenied />
       ) : (
         <Editor
-          onRefresh={data?.journey != null ? refresh : undefined}
+          appliedUpdate={appliedUpdate}
+          refreshFailed={refreshFailed}
+          onRetry={retry}
           journey={data?.journey ?? undefined}
           selectedStepId={router.query.stepId as string | undefined}
           initialState={{

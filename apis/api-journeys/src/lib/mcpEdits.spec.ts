@@ -26,6 +26,143 @@ import { type JourneyEditHooks, createJourneyEditHandler } from './mcpEdits'
 import { resolveEditMedia } from './mcpMediaClient'
 import { emptyBlock } from './mcpStructureState'
 
+describe('committed Admin notices', () => {
+  it('rolls back the notice with a failed save', async () => {
+    const { invoke, edit, state } = fixture({
+      checkpoint: async (point) => {
+        if (point === 'before_commit') throw new Error('controlled rollback')
+      }
+    })
+    expect((await invoke(edit())).status).not.toBe(200)
+    expect(state().notice).toBeNull()
+    expect(state().revision).toBe(1n)
+  })
+
+  it('records the committed revision and directly edited Card in the save transaction', async () => {
+    const { db, invoke, edit } = fixture()
+    expect((await invoke(edit())).status).toBe(200)
+    expect(db.journeyRevision.update).toHaveBeenCalledWith({
+      where: { journeyId: 'journey' },
+      data: { lastMcpRevision: 2n, lastMcpFocusStepId: 'step' }
+    })
+  })
+
+  it('does not notify again for a no-op or an exact idempotent replay', async () => {
+    const { db, invoke, edit } = fixture()
+    await invoke(
+      edit([{ type: 'typography_set', blockId: 'text', content: 'Original' }])
+    )
+    expect(db.journeyRevision.update).not.toHaveBeenCalled()
+    const request = edit()
+    await invoke(request)
+    await invoke(request)
+    expect(db.journeyRevision.update).toHaveBeenCalledTimes(1)
+  })
+
+  it('chooses the last authored surviving Card, excluding reorders and deleted targets', async () => {
+    const { db, invoke, edit } = fixture()
+    const response = await invoke(
+      edit([
+        {
+          type: 'step_add',
+          key: 'second',
+          cardKey: 'second_card',
+          placement: { position: 'end' }
+        },
+        { type: 'typography_set', blockId: 'text', content: 'Last authored' },
+        { type: 'steps_reorder', steps: [{ local: 'second' }, { id: 'step' }] }
+      ])
+    )
+    expect(response.status).toBe(200)
+    expect(db.journeyRevision.update).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ lastMcpFocusStepId: 'step' })
+      })
+    )
+  })
+
+  it('does not focus a Card for a deletion-only save', async () => {
+    const { db, invoke, edit } = fixture()
+    expect(
+      (await invoke(edit([{ type: 'step_remove', step: { id: 'step' } }])))
+        .status
+    ).toBe(200)
+    expect(db.journeyRevision.update).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ lastMcpFocusStepId: null })
+      })
+    )
+  })
+
+  it('focuses the last newly authored Card and skips its incidental predecessor changes', async () => {
+    const { invoke, edit, state } = fixture()
+    const result = await invoke(
+      edit([
+        { type: 'typography_set', blockId: 'text', content: 'First edit' },
+        {
+          type: 'step_add',
+          key: 'last',
+          cardKey: 'last_card',
+          placement: { position: 'end' },
+          connection: { predecessor: { id: 'step' }, successor: null }
+        }
+      ])
+    )
+    expect(result.status).toBe(200)
+    const { data } = await result.json()
+    expect(state().notice?.lastMcpFocusStepId).toBe(data.idMap.last)
+  })
+
+  it('focuses the Card of the last local block edit after an intervening edit on another Card', async () => {
+    const { invoke, edit, state } = fixture()
+    const setup = await invoke(
+      edit([
+        {
+          type: 'step_add',
+          key: 'second',
+          cardKey: 'second_card',
+          placement: { position: 'end' },
+          content: [
+            {
+              key: 'second_text',
+              content: { kind: 'typography', content: 'Second Card' }
+            }
+          ]
+        }
+      ])
+    )
+    expect(setup.status).toBe(200)
+    const { data } = await setup.json()
+    const response = await invoke(
+      edit([
+        {
+          type: 'block_add',
+          key: 'new',
+          card: { id: 'card' },
+          placement: { position: 'end' },
+          content: { kind: 'button', label: 'Continue' }
+        },
+        {
+          type: 'typography_set',
+          blockId: data.idMap.second_text,
+          content: 'Changed second Card'
+        },
+        { type: 'button_set', blockId: '$new', variant: 'outlined' }
+      ])
+    )
+    expect(response.status).toBe(200)
+    expect(state().notice?.lastMcpFocusStepId).toBe('step')
+  })
+
+  it('rejects a stale compare-and-save without recording an update', async () => {
+    const { invoke, edit, state } = fixture()
+    expect((await (await invoke(edit(undefined, '99'))).json()).data.code).toBe(
+      'REVISION_CONFLICT'
+    )
+    expect(state().notice).toBeNull()
+  })
+})
+
 vi.mock('./mcpMediaClient', async (original) => ({
   ...(await original<typeof import('./mcpMediaClient')>()),
   resolveEditMedia: vi.fn()
@@ -150,6 +287,10 @@ function fixture(hooks: JourneyEditHooks = {}, media = false) {
   let operations: Operation[] = []
   let history: History[] = []
   let revision = 1n
+  let notice: {
+    lastMcpRevision: bigint
+    lastMcpFocusStepId: string | null
+  } | null = null
   let mcpSaveCount = 0n
   let mcpActionCount = 0n
   db.$executeRaw.mockImplementation((strings) => {
@@ -170,7 +311,16 @@ function fixture(hooks: JourneyEditHooks = {}, media = false) {
   db.journeyProfile.findUnique.mockResolvedValue({
     acceptedTermsAt: new Date()
   } as never)
-  db.journeyRevision.findUnique.mockImplementation(() => resolved({ revision }))
+  db.journeyRevision.findUnique.mockImplementation(() =>
+    resolved({ revision, ...notice })
+  )
+  db.journeyRevision.update.mockImplementation(({ data }) => {
+    notice = {
+      lastMcpRevision: data.lastMcpRevision as bigint,
+      lastMcpFocusStepId: data.lastMcpFocusStepId as string | null
+    }
+    return resolved({ revision, ...notice })
+  })
   db.$queryRaw.mockImplementation((strings) =>
     resolved(
       ('sql' in strings ? strings.sql : strings.join('')).includes(
@@ -245,6 +395,20 @@ function fixture(hooks: JourneyEditHooks = {}, media = false) {
     effects.push(effect)
     return resolved(effect)
   })
+  db.mcpEditEffect.findFirst.mockImplementation((args) =>
+    resolved(
+      effects.find(
+        (effect) =>
+          effect.operationId === args?.where?.operationId &&
+          effect.kind === args?.where?.kind
+      )
+    )
+  )
+  db.block.findFirst.mockImplementation((args) =>
+    resolved(
+      blocks.find((row) => row.id === args?.where?.id && row.deletedAt === null)
+    )
+  )
   db.mcpEditOperation.create.mockImplementation((args) => {
     const row = args.data as unknown as Operation
     operations.push(row)
@@ -289,7 +453,8 @@ function fixture(hooks: JourneyEditHooks = {}, media = false) {
       revision,
       effects,
       mcpSaveCount,
-      mcpActionCount
+      mcpActionCount,
+      notice
     })
     try {
       return await (callback as (tx: PrismaClient) => Promise<unknown>)(db)
@@ -301,6 +466,7 @@ function fixture(hooks: JourneyEditHooks = {}, media = false) {
       revision = saved.revision
       mcpSaveCount = saved.mcpSaveCount
       mcpActionCount = saved.mcpActionCount
+      notice = saved.notice
       throw error
     }
   })
@@ -402,7 +568,8 @@ function fixture(hooks: JourneyEditHooks = {}, media = false) {
       revision,
       effects,
       mcpSaveCount,
-      mcpActionCount
+      mcpActionCount,
+      notice
     })
   }
 }
@@ -1258,10 +1425,18 @@ describe('dynamic draft and published edit owner', () => {
       }
     })
     expect((await invoke(action('journey_undo'))).status).toBe(200)
+    expect(state().notice).toMatchObject({
+      lastMcpRevision: 3n,
+      lastMcpFocusStepId: 'step'
+    })
     expect(state().blocks.find((row) => row.id === 'text')?.content).toBe(
       'Original'
     )
     expect((await invoke(action('journey_redo'))).status).toBe(200)
+    expect(state().notice).toMatchObject({
+      lastMcpRevision: 4n,
+      lastMcpFocusStepId: 'step'
+    })
     expect(state().blocks.find((row) => row.id === 'text')?.content).toBe(
       'Changed'
     )

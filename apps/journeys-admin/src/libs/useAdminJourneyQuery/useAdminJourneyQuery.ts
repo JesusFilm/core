@@ -1,6 +1,6 @@
 import { CombinedGraphQLErrors, gql } from '@apollo/client'
 import { useApolloClient, useQuery } from '@apollo/client/react'
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 
 import { JOURNEY_FIELDS } from '@core/journeys/ui/JourneyProvider/journeyFields'
 
@@ -13,6 +13,9 @@ import {
   GetStepBlocksWithPositionVariables
 } from '../../../__generated__/GetStepBlocksWithPosition'
 import { getMutationActivity } from '../apolloClient'
+import { getEditorSnapshotLink } from '../apolloClient/apolloClient'
+
+import { cancelEditorDrafts } from './editorSnapshot'
 
 export const GET_ADMIN_JOURNEY = gql`
   ${JOURNEY_FIELDS}
@@ -35,100 +38,235 @@ export const GET_STEP_BLOCKS_WITH_POSITION = gql`
   }
 `
 
-export function useAdminJourneyQuery(id: string) {
+export const ADMIN_JOURNEY_UPDATE = gql`
+  query AdminJourneyUpdate($journeyId: ID!) {
+    adminJourneyUpdate(journeyId: $journeyId) {
+      revision
+      currentRevision
+      focusStepId
+    }
+  }
+`
+export const ADMIN_JOURNEY_UPDATE_SUBSCRIPTION = gql`
+  subscription AdminJourneyUpdateSubscription($journeyId: ID!) {
+    adminJourneyUpdate(journeyId: $journeyId) {
+      revision
+      currentRevision
+      focusStepId
+    }
+  }
+`
+export interface JourneyUpdateNotice {
+  revision: string
+  currentRevision: string
+  focusStepId: string | null
+}
+
+export function useAdminJourneyQuery(id: string, signedInUserId?: string) {
   const client = useApolloClient()
   const query = useQuery<GetAdminJourney, GetAdminJourneyVariables>(
     GET_ADMIN_JOURNEY,
-    { variables: { id }, skip: id == null }
+    {
+      variables: { id },
+      skip: id == null
+    }
   )
   const [accessDeniedId, setAccessDeniedId] = useState<string>()
-  const currentId = useRef<string | undefined>(id)
-  currentId.current = id
-  useEffect(() => {
-    currentId.current = id
-    return () => {
-      currentId.current = undefined
-    }
-  }, [id])
+  const [appliedUpdate, setAppliedUpdate] = useState<JourneyUpdateNotice>()
+  const [refreshFailed, setRefreshFailed] = useState(false)
+  const retryRef = useRef<() => void>(() => undefined)
+  const ready = query.data?.journey != null
 
-  async function refresh(): Promise<void> {
-    const activity = getMutationActivity()
-    if (activity.pending > 0 || query.loading) throw new Error('pending edits')
-    // An older cache-writing read must finish before staging a replacement.
-    const pendingRead = Array.from(
-      client.getObservableQueries([
-        GET_ADMIN_JOURNEY,
-        GET_STEP_BLOCKS_WITH_POSITION
-      ])
-    ).some((observableQuery) => observableQuery.getCurrentResult().loading)
-    if (pendingRead) throw new Error('editor still loading')
-    try {
-      // Keep both responses outside the cache until the complete authorized read succeeds.
-      const [journeyRead, positionsRead] = await Promise.allSettled([
-        client.query<GetAdminJourney, GetAdminJourneyVariables>({
-          query: GET_ADMIN_JOURNEY,
-          variables: { id },
-          fetchPolicy: 'no-cache',
-          context: { queryDeduplication: false }
-        }),
-        client.query<
-          GetStepBlocksWithPosition,
-          GetStepBlocksWithPositionVariables
-        >({
-          query: GET_STEP_BLOCKS_WITH_POSITION,
-          variables: { journeyIds: [id] },
-          fetchPolicy: 'no-cache',
-          context: { queryDeduplication: false }
-        })
-      ])
-      if (currentId.current !== id) throw new Error('journey changed')
-      if (journeyRead.status === 'rejected') throw journeyRead.reason
-      const journeyResult = journeyRead.value
-      if (journeyResult.data?.journey == null) {
-        setAccessDeniedId(id)
-        throw new Error('access denied')
-      }
-      if (positionsRead.status === 'rejected') throw positionsRead.reason
-      const positionsResult = positionsRead.value
-      const latestActivity = getMutationActivity()
-      if (
-        latestActivity.pending > 0 ||
-        latestActivity.revision !== activity.revision
+  useEffect(() => {
+    if (!signedInUserId || !ready || !id) return
+    let stopped = false
+    let running = false
+    let target = 0n
+    let applied = 0n
+    let failures = 0
+    let catchUp = false
+    let timer: ReturnType<typeof setTimeout> | undefined
+    let reconnectTimer: ReturnType<typeof setTimeout> | undefined
+    let subscription: { unsubscribe: () => void } | undefined
+    setRefreshFailed(false)
+    setAppliedUpdate(undefined)
+    const snapshotLink = getEditorSnapshotLink()
+    const denied = (error: unknown): boolean =>
+      CombinedGraphQLErrors.is(error) &&
+      error.errors.some(
+        ({ message, extensions }) =>
+          message === 'user is not allowed to view journey' ||
+          extensions?.code === 'FORBIDDEN'
       )
-        throw new Error('pending edits')
-      if (positionsResult.data == null) throw new Error('positions unavailable')
-      client.cache.batch({
-        update(cache) {
-          cache.writeQuery({
+    const readNotice = async (): Promise<JourneyUpdateNotice> => {
+      const result = await client.query<{
+        adminJourneyUpdate: JourneyUpdateNotice
+      }>({
+        query: ADMIN_JOURNEY_UPDATE,
+        variables: { journeyId: id },
+        fetchPolicy: 'no-cache',
+        context: { queryDeduplication: false, editorSnapshotRead: true }
+      })
+      if (!result.data) throw new Error('revision unavailable')
+      return result.data.adminJourneyUpdate
+    }
+    async function reload(): Promise<void> {
+      if (stopped || running || (target <= applied && !catchUp)) return
+      running = true
+      catchUp = false
+      if (timer) clearTimeout(timer)
+      try {
+        const before = await readNotice()
+        target =
+          BigInt(before.revision) > target ? BigInt(before.revision) : target
+        const activity = getMutationActivity()
+        const [content, positions] = await Promise.all([
+          client.query<GetAdminJourney, GetAdminJourneyVariables>({
             query: GET_ADMIN_JOURNEY,
             variables: { id },
-            data: journeyResult.data
-          })
-          cache.writeQuery({
+            fetchPolicy: 'no-cache',
+            context: { queryDeduplication: false, editorSnapshotRead: true }
+          }),
+          client.query<
+            GetStepBlocksWithPosition,
+            GetStepBlocksWithPositionVariables
+          >({
             query: GET_STEP_BLOCKS_WITH_POSITION,
             variables: { journeyIds: [id] },
-            data: positionsResult.data
+            fetchPolicy: 'no-cache',
+            context: { queryDeduplication: false, editorSnapshotRead: true }
+          })
+        ])
+        const after = await readNotice()
+        if (stopped) return
+        target =
+          BigInt(after.revision) > target ? BigInt(after.revision) : target
+        // Bracket both payloads with the shared revision. Never combine reads
+        // across a commit, or overwrite a save settled during these reads.
+        if (
+          before.currentRevision !== after.currentRevision ||
+          BigInt(after.revision) < target ||
+          activity.settled !== getMutationActivity().settled
+        ) {
+          catchUp = true
+          return
+        }
+        if (!content.data?.journey || !positions.data)
+          throw new Error('snapshot unavailable')
+        const ids = new Set([
+          id,
+          ...(content.data.journey.blocks ?? []).map((block) => block.id),
+          ...(
+            client.readQuery<GetAdminJourney>({
+              query: GET_ADMIN_JOURNEY,
+              variables: { id }
+            })?.journey?.blocks ?? []
+          ).map((block) => block.id)
+        ])
+        cancelEditorDrafts()
+        const apply = (): void => {
+          client.cache.batch({
+            update(cache) {
+              cache.writeQuery({
+                query: GET_ADMIN_JOURNEY,
+                variables: { id },
+                data: content.data
+              })
+              cache.writeQuery({
+                query: GET_STEP_BLOCKS_WITH_POSITION,
+                variables: { journeyIds: [id] },
+                data: positions.data
+              })
+            }
           })
         }
-      })
-    } catch (error) {
-      if (
-        currentId.current === id &&
-        CombinedGraphQLErrors.is(error) &&
-        error.errors.some(
-          ({ message, extensions }) =>
-            message === 'user is not allowed to view journey' ||
-            extensions?.code === 'FORBIDDEN'
-        )
-      )
-        setAccessDeniedId(id)
-      throw error
+        if (snapshotLink) snapshotLink.replace(id, ids, apply, client.cache)
+        else apply()
+        if (BigInt(after.revision) > applied) {
+          applied = BigInt(after.revision)
+          setAppliedUpdate(after)
+        }
+        failures = 0
+        setRefreshFailed(false)
+      } catch (error) {
+        if (stopped) return
+        if (denied(error)) {
+          stopped = true
+          setAccessDeniedId(id)
+          subscription?.unsubscribe()
+          return
+        }
+        failures++
+        if (failures >= 2) setRefreshFailed(true)
+        catchUp = true
+      } finally {
+        running = false
+        if (!stopped && (target > applied || catchUp))
+          timer = setTimeout(
+            () => {
+              void reload()
+            },
+            failures ? Math.min(1000 * 2 ** failures, 10000) : 0
+          )
+      }
     }
-  }
+    retryRef.current = () => {
+      catchUp = true
+      void reload()
+    }
+    const removeSettled = snapshotLink?.onSettled(id, () => {
+      catchUp = true
+      void reload()
+    })
+    function connect(): void {
+      if (stopped) return
+      subscription = client
+        .subscribe<{ adminJourneyUpdate: JourneyUpdateNotice }>({
+          query: ADMIN_JOURNEY_UPDATE_SUBSCRIPTION,
+          variables: { journeyId: id },
+          fetchPolicy: 'no-cache'
+        })
+        .subscribe({
+          next: ({ data }) => {
+            if (!data) return
+            const revision = BigInt(data.adminJourneyUpdate.revision)
+            if (revision > target) target = revision
+            void reload()
+          },
+          error: (error) => {
+            if (stopped) return
+            if (denied(error)) {
+              stopped = true
+              setAccessDeniedId(id)
+              return
+            }
+            // Recreate the operation to renew auth as well as the SSE connection.
+            reconnectTimer = setTimeout(connect, 2000)
+          },
+          complete: () => {
+            if (!stopped) reconnectTimer = setTimeout(connect, 2000)
+          }
+        })
+    }
+    connect()
+    return () => {
+      stopped = true
+      clearTimeout(timer)
+      clearTimeout(reconnectTimer)
+      subscription?.unsubscribe()
+      removeSettled?.()
+      retryRef.current = () => undefined
+    }
+    // Payload changes must not restart the subscription or its applied revision.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [client, id, signedInUserId, ready])
 
+  const retry = useCallback(() => retryRef.current(), [])
   return {
     ...query,
-    refresh,
+    appliedUpdate,
+    refreshFailed,
+    retry,
     accessDenied: accessDeniedId != null && accessDeniedId === id
   }
 }

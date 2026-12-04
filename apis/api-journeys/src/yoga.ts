@@ -129,6 +129,7 @@ export const yoga = createYoga<
             'Query.journeySimpleGet': 0,
             'Journey.blockTypenames': 0,
             'Query.adminJourney': 0,
+            'Query.adminJourneyUpdate': 0,
             'Query.journeyAiEditing': 0,
             ...connectionMembershipCachePolicy,
             ...privatePreviewCachePolicy,

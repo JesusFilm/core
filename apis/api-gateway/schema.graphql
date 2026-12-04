@@ -1715,6 +1715,7 @@ type Query @join__type(graph: API_ANALYTICS)  @join__type(graph: API_JOURNEYS_MO
   integrations(teamId: ID!) : [Integration!]! @join__field(graph: API_JOURNEYS_MODERN) 
   integrationGooglePickerToken(integrationId: ID!) : String! @join__field(graph: API_JOURNEYS_MODERN) 
   adminJourney(id: ID!, idType: IdType = slug) : Journey! @join__field(graph: API_JOURNEYS_MODERN) 
+  adminJourneyUpdate(journeyId: ID!) : AdminJourneyUpdate! @join__field(graph: API_JOURNEYS_MODERN) 
   adminJourneys(
     status: [JourneyStatus!]
     template: Boolean
@@ -2070,6 +2071,12 @@ type SiteMembership @join__type(graph: API_ANALYTICS)  {
 type SiteSharedLink @join__type(graph: API_ANALYTICS)  {
   id: String!
   slug: String!
+}
+
+type AdminJourneyUpdate @join__type(graph: API_JOURNEYS_MODERN)  {
+  revision: String!
+  currentRevision: String!
+  focusStepId: ID
 }
 
 type AgentEligibleJourney @join__type(graph: API_JOURNEYS_MODERN)  {
@@ -4538,6 +4545,7 @@ type Subscription @join__type(graph: API_JOURNEYS_MODERN)  @join__type(graph: AP
   - `Translation is temporarily unavailable. Please try again.` (no code): the one-run check could not reach Redis; nothing is translated.
   """
   campaignAiTranslateSubscription(input: CampaignAiTranslateInput!) : CampaignAiTranslateProgress! @join__field(graph: API_JOURNEYS_MODERN) 
+  adminJourneyUpdate(journeyId: ID!) : AdminJourneyUpdate! @join__field(graph: API_JOURNEYS_MODERN) 
   journeyAiTranslateCreateSubscription(input: JourneyAiTranslateInput!) : JourneyAiTranslateProgress! @join__field(graph: API_JOURNEYS_MODERN) 
   userDeleteConfirm(
     idType: UserDeleteIdType!
