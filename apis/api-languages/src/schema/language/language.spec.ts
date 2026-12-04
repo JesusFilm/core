@@ -255,7 +255,7 @@ describe('languageNameUpdate', () => {
     }
   })
 
-  it('should upsert the English name as the only primary name', async () => {
+  it('should rename a name without changing which is primary', async () => {
     prismaMock.userLanguageRole.findUnique.mockResolvedValue({
       id: 'roleId',
       userId: 'id',
@@ -284,22 +284,15 @@ describe('languageNameUpdate', () => {
           languageId: '529'
         }
       },
-      update: { value: 'Mandarin Chinese', primary: true },
+      update: { value: 'Mandarin Chinese' },
       create: {
         parentLanguageId: language.id,
         languageId: '529',
-        primary: true,
+        primary: false,
         value: 'Mandarin Chinese'
       }
     })
-    expect(prismaMock.languageName.updateMany).toHaveBeenCalledWith({
-      where: {
-        parentLanguageId: language.id,
-        languageId: { not: '529' },
-        primary: true
-      },
-      data: { primary: false }
-    })
+    expect(prismaMock.languageName.updateMany).not.toHaveBeenCalled()
     expect(prismaMock.language.findUniqueOrThrow).toHaveBeenCalledWith({
       where: { id: language.id },
       include: {
@@ -320,7 +313,7 @@ describe('languageNameUpdate', () => {
     })
   })
 
-  it('should never make an autonym primary', async () => {
+  it('should create a missing name as not primary', async () => {
     prismaMock.userLanguageRole.findUnique.mockResolvedValue({
       id: 'roleId',
       userId: 'id',

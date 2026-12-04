@@ -1,10 +1,6 @@
 import { Prisma, prisma } from '@core/prisma/languages/client'
 
 import { parseFullTextSearch } from '../../lib/parseFullTextSearch'
-import {
-  ENGLISH_LANGUAGE_ID,
-  demoteNonEnglishPrimaryNames
-} from '../../lib/primaryLanguageName'
 import { DateTimeFilter, builder, toPrismaDateTimeFilter } from '../builder'
 
 enum LanguageIdType {
@@ -299,10 +295,9 @@ builder.mutationFields((t) => ({
     },
     resolve: async (query, _parent, { input }) => {
       const languageId = input.nameLanguageId ?? input.languageId
-      // The English name is a language's only primary name.
-      const isEnglish = languageId === ENGLISH_LANGUAGE_ID
       const value = input.value.trim()
 
+      // Renaming never changes which name is primary.
       await prisma.languageName.upsert({
         where: {
           parentLanguageId_languageId: {
@@ -310,15 +305,14 @@ builder.mutationFields((t) => ({
             languageId
           }
         },
-        update: { value, ...(isEnglish && { primary: true }) },
+        update: { value },
         create: {
           parentLanguageId: input.languageId,
           languageId,
-          primary: isEnglish,
+          primary: false,
           value
         }
       })
-      if (isEnglish) await demoteNonEnglishPrimaryNames(input.languageId)
 
       return await prisma.language.findUniqueOrThrow({
         ...query,
