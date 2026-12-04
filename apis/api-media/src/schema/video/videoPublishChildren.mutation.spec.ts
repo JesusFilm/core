@@ -14,13 +14,13 @@ import { syncParentLanguage } from '../videoVariantReconciliation/reconcileParen
 
 import { executeVideoPublishChildren } from './videoPublishChildren.mutation'
 
-// Spread the real module: updateAvailableLanguages, which the parent-variant
-// recovery path now calls, also imports `videoOnlyScope` from here. A factory
-// that returns only enqueueVideoAlgoliaSync leaves that export undefined.
 vi.mock('../../lib/bumpVideoUpdatedAt', () => ({
   bumpVideoAndAncestorsUpdatedAt: vi.fn().mockResolvedValue([])
 }))
 
+// Spread the real module: updateAvailableLanguages, which the parent-variant
+// recovery path now calls, also imports `videoOnlyScope` from here. A factory
+// that returns only enqueueVideoAlgoliaSync leaves that export undefined.
 vi.mock('../../workers/videoAlgoliaSync', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../workers/videoAlgoliaSync')>()),
   enqueueVideoAlgoliaSync: vi.fn()
