@@ -133,6 +133,7 @@ module "api-users" {
   additional_target_group_arns     = var.mcp_stage.enabled ? [module.mcp_next_steps.users_issuer_target_group_arn] : []
   additional_security_group_ids    = var.mcp_stage.enabled ? [module.mcp_next_steps.users_issuer_security_group_id] : []
   additional_environment_variables = var.mcp_stage.enabled ? local.mcp_participant_variables.users : []
+  optional_environment_variables   = var.mcp_stage.enabled ? ["AUTH_CIMD_ORIGINS"] : []
   source                           = "../../../apis/api-users/infrastructure"
   ecs_config                       = local.internal_ecs_config
   env                              = "stage"
@@ -145,6 +146,7 @@ module "api-users" {
 
 module "api-media" {
   additional_environment_variables = var.mcp_stage.enabled ? concat(local.mcp_participant_variables.media, tolist(var.mcp_stage.media_provider_variables)) : []
+  optional_environment_variables   = var.mcp_stage.enabled ? ["MCP_MEDIA_INGRESS_URL"] : []
   source                           = "../../../apis/api-media/infrastructure"
   ecs_config                       = local.internal_ecs_config
   env                              = "stage"

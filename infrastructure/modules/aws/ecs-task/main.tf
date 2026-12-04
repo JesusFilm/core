@@ -27,8 +27,15 @@ resource "aws_ecr_lifecycle_policy" "ecr_policy" {
     ]
   })
 }
+locals {
+  environment_variables = concat(var.environment_variables, [
+    for name in var.optional_environment_variables : name
+    if !contains(var.environment_variables, name) && try(nonsensitive(trimspace(data.doppler_secrets.app.map[name]) != ""), false)
+  ])
+}
+
 resource "aws_ssm_parameter" "parameters" {
-  for_each = toset(var.environment_variables)
+  for_each = toset(local.environment_variables)
 
   name      = "/ecs/${coalesce(var.service_config.doppler_project_name, var.service_config.name)}/${var.env}/${each.key}"
   type      = "SecureString"
@@ -78,7 +85,7 @@ resource "aws_ecs_task_definition" "ecs_task_definition" {
       secrets = concat(
         concat(
           [
-            for name in var.environment_variables : {
+            for name in local.environment_variables : {
               name      = name
               valueFrom = aws_ssm_parameter.parameters[name].arn
             }

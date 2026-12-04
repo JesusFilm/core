@@ -60,7 +60,7 @@ variables {
     owner_target_group_arn = "arn:aws:elasticloadbalancing:us-east-2:123456789012:targetgroup/owner/1234567890123456"
     media_target_group_arn = "arn:aws:elasticloadbalancing:us-east-2:123456789012:targetgroup/media/1234567890123456"
   }
-  runtime_config = { for match in regexall("\"(MCP_[A-Z_]+)\"", file("../mcps/next-steps/infrastructure/main.tf")) : match[0] => "synthetic-test-value" }
+  runtime_config = { for name in toset(flatten(regexall("\"(MCP_[A-Z_]+)\"", file("../mcps/next-steps/infrastructure/main.tf")))) : name => "synthetic-test-value" }
 }
 
 run "disabled_bootstrap" {
@@ -141,6 +141,32 @@ run "enabled_stage" {
       [for rule in aws_lb_listener_rule.users_issuer : [for condition in rule.condition : [for pattern in condition.path_pattern : !can(regex(one(pattern.regex_values), path))]]]
     ]))
     error_message = "No private or unknown Users path may match a public issuer rule."
+  }
+}
+
+run "stage_authoring_identity" {
+  command = plan
+  module {
+    source = "../mcps/next-steps/infrastructure"
+  }
+  variables {
+    enabled      = true
+    image_digest = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    runtime_config = merge(
+      { for name in toset(flatten(regexall("\"(MCP_[A-Z_]+)\"", file("../mcps/next-steps/infrastructure/main.tf")))) : name => "synthetic-test-value" },
+      {
+        MCP_AUTHORING_ENABLED   = "true"
+        GOOGLE_APPLICATION_JSON = "synthetic-firebase-identity"
+      }
+    )
+  }
+  assert {
+    condition = (
+      contains(keys(aws_ssm_parameter.runtime), "GOOGLE_APPLICATION_JSON") &&
+      aws_ssm_parameter.runtime["GOOGLE_APPLICATION_JSON"].type == "SecureString" &&
+      contains([for secret in jsondecode(aws_ecs_task_definition.mcp[0].container_definitions)[0].secrets : secret.name], "GOOGLE_APPLICATION_JSON")
+    )
+    error_message = "Feature-gated authoring must receive its Firebase identity through the ECS secret reference."
   }
 }
 

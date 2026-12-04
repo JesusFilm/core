@@ -144,6 +144,12 @@ variable "environment_variables" {
   type = list(string)
 }
 
+variable "optional_environment_variables" {
+  description = "Explicit Doppler names to publish and inject only when set to a nonblank value."
+  type        = set(string)
+  default     = []
+}
+
 variable "alb_listener_arn" {
   type = string
 }

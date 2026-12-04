@@ -42,14 +42,22 @@ The operator must approve these names and the sequence before executing it:
    Populate the stage-only configuration below, check exact bindings and distinct
    participant credentials, and qualify compatible Users, Gateway, Journeys and
    Media images. Runtime tasks must not receive migration credentials.
-6. Under #10583 authorization, supply `mcp_stage.enabled = true`, `image_digest`
+6. Under #10583 authorization, set the staging MCP task’s
+   `MCP_ADMISSION_ENABLED` to `true` for the ALB readiness check and supply
+   `mcp_stage.enabled = true`, `image_digest`
    and `users_proxy_image`. Missing or malformed digests fail validation. Approve
    a fresh redacted plan, including the Users task definition change, its proxy,
    2 GiB task budget and additional target group. Stage tasks and ALB routes are
    configured together; ECS waits for target group listener associations.
-7. The operator deploys the qualified participants and enables admission only
-   after their prerequisites pass. Execute smoke, two-replica replacement, drain,
+7. The operator deploys the qualified participants after their prerequisites pass.
+   Use the live API Users controls and ingress to control test admission.
+   Execute smoke, two-replica replacement, drain,
    denial and rollback qualification. Retain evidence under #10583/#10565.
+
+If the release includes the live editor update feature (#10901), apply its
+Journeys database migration and deploy the matching Journeys and Gateway schema
+before updating Admin. Verify the existing GraphQL SSE route through staging
+ingress and check reconnect across replicas.
 
 ## DNS, TLS and routing proposal
 
@@ -108,7 +116,10 @@ injects references, not literal secrets. Counterpart names in
 and `api-media` stage service allowlists and SSM paths. Use their existing stage
 Doppler configs and existing SSM token references; do not introduce replacement
 service configs. Check the live stage config selected by each existing token.
-Every selected key must exist and be nonempty before enabling the gate.
+Every required key must exist and be nonempty before enabling the gate. Optional
+`AUTH_CIMD_ORIGINS` in API Users and `MCP_MEDIA_INGRESS_URL` in API Media are
+published to SSM and injected only when configured. Dynamic client registration
+can use an empty origins list.
 
 | Setting                                                                                                                          | Proposed value or binding                                                                   |
 | -------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
@@ -124,7 +135,7 @@ Every selected key must exist and be nonempty before enabling the gate.
 | MCP `MCP_AUTHORING_INTERNAL_URL`, Journeys `MCP_AUTHORING_AUTHORITY_URL`                                                         | `https://mcp-private.stage.central.jesusfilm.org/internal/authoring/decision`               |
 | All `MCP_READ_ENVIRONMENT`, Users `AUTH_ENVIRONMENT`                                                                             | `stage`                                                                                     |
 | `MCP_AUTH_MODE`                                                                                                                  | `granted-reads` for qualification; never use disabled auth as an enabled rollout shortcut   |
-| `MCP_ADMISSION_ENABLED`                                                                                                          | `false` until the operator admits traffic; `/ready` returns 503 while false                 |
+| `MCP_ADMISSION_ENABLED`                                                                                                          | `true` for an enabled ECS task. The ALB expects 200 from `/ready`, which returns 503 while false.                 |
 | `MCP_AUTHORING_ENABLED`, Users `USERS_AUTHORIZATION_ENABLED`, Gateway/Journeys `MCP_READS_ENABLED`, Journeys `MCP_EDITS_ENABLED` | Operator-controlled booleans, consistent with qualified participant configuration           |
 | `MCP_REQUEST_DEADLINE_MS`, `MCP_DRAIN_DEADLINE_MS`                                                                               | `20000`, `10000`                                                                            |
 | `MCP_MAX_REQUEST_BYTES`, `MCP_MAX_RESPONSE_BYTES`, `MCP_MAX_CONCURRENT_REQUESTS`                                                 | `278528`, `1048576`, `64` per replica                                                       |
@@ -152,7 +163,11 @@ Users alone retains `AUTH_JWKS`, `AUTH_COOKIE_KEYS`,
 `sslmode=verify-full` requirements. Operations credentials stay with the operator
 and Users. No authority private key, database URL, media credential or AWS access
 key is selected for the MCP task. Its LaunchDarkly key is
-`MCP_LAUNCH_DARKLY_SDK_KEY`; provider evaluation stays in MCP.
+`MCP_LAUNCH_DARKLY_SDK_KEY`. When `MCP_AUTHORING_ENABLED=true`, provision
+the approved least-privilege staging Firebase identity as the String
+`GOOGLE_APPLICATION_JSON` in `mcp-nextsteps/stg`. The MCP task receives it via a
+SecureString reference only in authoring mode. Use the same Firebase project
+as API Users.
 
 Media retains all existing Cloudflare, Mux, Unsplash and Firebase credentials.
 Its `JOURNEYS_ADMIN_URL` is now explicitly selected for the upload-origin check.
@@ -163,10 +178,16 @@ ingress qualification is complete. Optional unprovisioned Media references are
 approved populated names with `mcp_stage.media_provider_variables`; this input
 rejects other names. Do not add them to MCP. `MCP_MEDIA_UPLOAD_LIMIT`,
 `MCP_GENERATION_POLL_INTERVAL_MS` and `MCP_GENERATION_OBSERVATION_MS` belong to
-Media, with initial bounds `2`, `10000` and `900000` respectively. Browser upload
-and provider callback exposure is outside these public MCP/OAuth routes and needs
-operator qualification before those capabilities are enabled. No media bucket
-is created.
+Media, with initial bounds `2`, `10000` and `900000` respectively.
+
+For Admin consent, sync `MCP_ISSUER_URL` from `journeys-admin/stg` to the existing
+staging Vercel deployment. Once approved, set
+the same browser-reachable HTTPS `MCP_MEDIA_INGRESS_URL` in `api-media/stg`
+and `journeys-admin/stg`, and sync it to the Admin deployment. The browser
+fallback needs the authenticated `/mcp/uploads/{jobId}` metadata route and
+provider callbacks still need operator qualification. The stage routing above
+keeps the existing internal Media listener private. File bytes go directly
+to Cloudflare Images or Mux.
 
 SecureString values and Doppler data still enter sensitive OpenTofu state. The
 existing encrypted, locked remote backend and access controls remain required.

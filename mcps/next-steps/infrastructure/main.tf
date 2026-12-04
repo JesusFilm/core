@@ -5,9 +5,10 @@ locals {
     Environment = var.env
     ManagedBy   = "OpenTofu"
   }
-  # This allowlist intentionally excludes database credentials, issuer private
-  # keys, cookie keys, provider credentials and AWS access keys.
-  environment_variables = toset([
+  # Keep database credentials, issuer private keys, cookie keys, Media provider
+  # credentials and AWS access keys outside the MCP task.
+  authoring_enabled = var.enabled && nonsensitive(try(var.runtime_config["MCP_AUTHORING_ENABLED"] == "true", false))
+  environment_variables = toset(concat([
     "MCP_HOST", "MCP_PORT", "MCP_PUBLIC_URL", "MCP_ISSUER_URL",
     "MCP_AUTHORITY_URL", "MCP_GATEWAY_URL", "MCP_AUTH_MODE",
     "MCP_ADMISSION_ENABLED", "MCP_EXCHANGE_CLIENT_SECRET",
@@ -16,7 +17,7 @@ locals {
     "MCP_AUTHORING_ENABLED", "MCP_AUTHORING_INTERNAL_URL",
     "MCP_AUTHORING_INTERNAL_SECRET", "MCP_LAUNCH_DARKLY_SDK_KEY",
     "MCP_READ_ISSUER", "MCP_READ_GATEWAY_AUDIENCE", "MCP_READ_ENVIRONMENT", "MCP_READ_PUBLIC_KEY"
-  ])
+  ], local.authoring_enabled ? ["GOOGLE_APPLICATION_JSON"] : []))
   assume_task_role = jsonencode({
     Version = "2012-10-17"
     Statement = [{
