@@ -410,7 +410,6 @@ export function VideoInformation({
       variables: {
         infoInput: {
           id: videoId,
-          slug: values.url,
           published: values.published === 'published',
           ...(values.label !== labelBaseline ? { label: values.label } : {}),
           keywordIds: values.keywords.map((k) => k.id)
