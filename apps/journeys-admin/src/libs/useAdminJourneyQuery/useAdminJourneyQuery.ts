@@ -267,6 +267,6 @@ export function useAdminJourneyQuery(id: string, signedInUserId?: string) {
     appliedUpdate,
     refreshFailed,
     retry,
-    accessDenied: accessDeniedId === id
+    accessDenied: accessDeniedId != null && accessDeniedId === id
   }
 }

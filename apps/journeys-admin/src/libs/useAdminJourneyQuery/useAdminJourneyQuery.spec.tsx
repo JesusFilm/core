@@ -3,7 +3,14 @@ import { MockLink } from '@apollo/client/testing'
 import { MockedProvider } from '@apollo/client/testing/react'
 import Button from '@mui/material/Button'
 import Typography from '@mui/material/Typography'
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import {
+  act,
+  fireEvent,
+  render,
+  renderHook,
+  screen,
+  waitFor
+} from '@testing-library/react'
 import { GraphQLError } from 'graphql'
 import { ReactElement } from 'react'
 import { Observable, Observer } from 'rxjs'
@@ -279,6 +286,13 @@ function setup(
 }
 
 describe('automatic Admin snapshot application', () => {
+  it('keeps initial route loading distinct from confirmed access denial', () => {
+    const { result } = renderHook(
+      () => useAdminJourneyQuery(undefined as unknown as string, 'alice'),
+      { wrapper: MockedProvider }
+    )
+    expect(result.current.accessDenied).toBe(false)
+  })
   beforeEach(() => {
     vi.mocked(getMutationActivity).mockReturnValue({
       pending: 0,
