@@ -80,11 +80,21 @@ function guarded(
   }
 }
 
-// Only tools/call spends a token, so the protocol overhead of initialize,
-// notifications and tools/list leaves an MCP agent the same budget as REST.
+// Only tool calls (and anything unrecognised) spend a token, so the protocol
+// handshake of initialize, notifications and tools/list leaves an MCP agent the
+// same budget as REST without leaving arbitrary methods unmetered.
+const FREE_METHODS = new Set([
+  'initialize',
+  'notifications/initialized',
+  'ping',
+  'tools/list'
+])
+
 export const POST = guarded((request) =>
   handleMcp(request, (method) =>
-    checkRateLimit(request, { charge: method === 'tools/call' })
+    checkRateLimit(request, {
+      charge: method == null || !FREE_METHODS.has(method)
+    })
   )
 )
 

@@ -129,6 +129,19 @@ describe('/agents/mcp', () => {
     expect(called.headers.get('RateLimit-Remaining')).toBe('9')
   })
 
+  it('spends a token on unknown methods and bodies with no method', async () => {
+    const unknown = await POST(post('10.1.0.9', {}, 'resources/list'))
+    expect(unknown.headers.get('RateLimit-Remaining')).toBe('9')
+    const malformed = await POST(
+      new Request(URL, {
+        method: 'POST',
+        headers: headersFor({ 'x-forwarded-for': '10.1.0.9' }),
+        body: 'not json'
+      })
+    )
+    expect(malformed.headers.get('RateLimit-Remaining')).toBe('8')
+  })
+
   it('answers an over-limit tool call with the same 429 REST returns, but still lists tools', async () => {
     for (let i = 0; i < 10; i++) await POST(toolCall('10.1.0.6'))
     const response = await POST(toolCall('10.1.0.6'))
