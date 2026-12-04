@@ -16,15 +16,11 @@ import {
   GetAllTeamHosts,
   GetAllTeamHostsVariables
 } from '../../../../../../../../../__generated__/GetAllTeamHosts'
-import {
-  HostFormValues,
-  useHostCreate
-} from '../../../../../../../../libs/useHostCreate'
+import { useHostCreate } from '../../../../../../../../libs/useHostCreate'
 import { useHostUpdateMutation } from '../../../../../../../../libs/useHostUpdateMutation'
 import { useUpdateJourneyHostMutation } from '../../../../../../../../libs/useUpdateJourneyHostMutation'
 
 import { HostAvatarsButton } from './HostAvatarsButton'
-import { HostLocationFieldForm } from './HostLocationFieldForm'
 import { HostTitleFieldForm } from './HostTitleFieldForm'
 
 export const DELETE_HOST = gql`
@@ -34,6 +30,12 @@ export const DELETE_HOST = gql`
     }
   }
 `
+
+// Matches how StepFooter joins a host's title and location, so the prefilled
+// name reads the same as what viewers already see.
+function getHostDisplayName(title: string, location: string): string {
+  return [title.trim(), location].filter((part) => part !== '').join(' · ')
+}
 
 interface HostFormTabProps {
   handleSelection: (value: 'selection' | 'list') => void
@@ -55,13 +57,10 @@ export function HostForm({
   const createHost = useHostCreate()
   const host = journey?.host
 
-  const initialValues: Required<HostFormValues> = {
-    title: journey?.host == null ? '' : journey.host.title,
-    location: journey?.host == null ? '' : (journey.host.location ?? '')
-  }
-
-  const [name, setName] = useState(initialValues.title)
-  const [location, setLocation] = useState(initialValues.location)
+  const hostLocation = host?.location?.trim() ?? ''
+  const [name, setName] = useState(
+    host == null ? '' : getHostDisplayName(host.title, hostLocation)
+  )
 
   const handleClear = async (): Promise<void> => {
     if (journey?.id == null) return
@@ -91,28 +90,18 @@ export function HostForm({
 
   async function handleTitleChange(value: string): Promise<void> {
     setName(value)
-    if (journey?.host != null) {
-      const { id, teamId } = journey.host
-      await updateHost({ id, teamId, input: { title: value } })
-    } else {
-      await createHost({
-        title: value,
-        location
-      })
+    if (host == null) {
+      await createHost({ title: value })
+      return
     }
-  }
-
-  async function handleLocationChange(value: string): Promise<void> {
-    setLocation(value)
-    if (journey?.host != null) {
-      const { id, teamId } = journey.host
-      await updateHost({ id, teamId, input: { location: value } })
-    } else {
-      await createHost({
-        title: name,
-        location: value
-      })
-    }
+    // Location is no longer edited separately: it was folded into the name
+    // field above, so clear it on save or the footer would show it twice.
+    await updateHost({
+      id: host.id,
+      teamId: host.teamId,
+      input:
+        hostLocation === '' ? { title: value } : { title: value, location: '' }
+    })
   }
 
   return (
@@ -147,10 +136,6 @@ export function HostForm({
         }}
       >
         <HostTitleFieldForm value={name} onChange={handleTitleChange} />
-        <HostLocationFieldForm
-          value={location}
-          onChange={handleLocationChange}
-        />
         <HostAvatarsButton />
       </Stack>
       <Divider />
