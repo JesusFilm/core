@@ -3,6 +3,7 @@ import { GraphQLError } from 'graphql'
 import type { PrismaClient } from '@core/prisma/journeys/client'
 
 import { Action, journeyAcl } from '../schema/journey/journey.acl'
+
 import { type ActivityAuthority, readJourneyActivity } from './mcpActivity'
 
 export interface AdminJourneyUpdate {

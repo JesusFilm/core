@@ -123,6 +123,7 @@ describe('social preview authoring discovery', () => {
       }
     })
   })
+
   it.each([
     configuredMedia({ MCP_MEDIA_ENABLED: 'true' }),
     unavailableMedia('disabled')

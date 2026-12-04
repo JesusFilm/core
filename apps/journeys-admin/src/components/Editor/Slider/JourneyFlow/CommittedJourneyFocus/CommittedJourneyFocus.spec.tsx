@@ -11,7 +11,12 @@ vi.mock('@xyflow/react', () => ({
 
 describe('committed Card centering', () => {
   const setCenter = vi.fn()
-  const update = { revision: '4', currentRevision: '4', focusStepId: 'step', agentActive: false }
+  const update = {
+    revision: '4',
+    currentRevision: '4',
+    focusStepId: 'step',
+    agentActive: false
+  }
   const positions = [
     { __typename: 'StepBlock' as const, id: 'step', x: 400, y: 200 }
   ]

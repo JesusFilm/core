@@ -1914,5 +1914,6 @@
   "Refresh journey": "Refresh journey",
   "Could not refresh journey. Your current view has been kept. Try again after your changes have saved.": "Could not refresh journey. Your current view has been kept. Try again after your changes have saved.",
   "This journey changed. Could not load the latest changes. Your current view has been kept.": "This journey changed. Could not load the latest changes. Your current view has been kept.",
-  "Edit text": "Edit text"
+  "Edit text": "Edit text",
+  "AI agent active": "AI agent active"
 }

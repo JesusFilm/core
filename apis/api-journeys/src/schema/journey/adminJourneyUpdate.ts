@@ -5,8 +5,8 @@ import {
   readAdminJourneyUpdate,
   subscribeAdminJourneyUpdates
 } from '../../lib/adminJourneyUpdates'
-import { builder } from '../builder'
 import { activityAuthorityEnvironment } from '../../lib/mcpActivity'
+import { builder } from '../builder'
 
 const AdminJourneyUpdateRef = builder
   .objectRef<AdminJourneyUpdate>('AdminJourneyUpdate')
@@ -25,7 +25,12 @@ builder.queryField('adminJourneyUpdate', (t) =>
     nullable: false,
     args: { journeyId: t.arg.id({ required: true }) },
     resolve: (_root, { journeyId }, context) =>
-      readAdminJourneyUpdate(prisma, journeyId, context.user.id, activityAuthorityEnvironment())
+      readAdminJourneyUpdate(
+        prisma,
+        journeyId,
+        context.user.id,
+        activityAuthorityEnvironment()
+      )
   })
 )
 
@@ -35,7 +40,12 @@ builder.subscriptionField('adminJourneyUpdate', (t) =>
     nullable: false,
     args: { journeyId: t.arg.id({ required: true }) },
     subscribe: (_root, { journeyId }, context) =>
-      subscribeAdminJourneyUpdates(prisma, journeyId, context.user.id, activityAuthorityEnvironment()),
+      subscribeAdminJourneyUpdates(
+        prisma,
+        journeyId,
+        context.user.id,
+        activityAuthorityEnvironment()
+      ),
     resolve: (notice) => notice
   })
 )

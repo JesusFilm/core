@@ -5,7 +5,6 @@ import { z } from 'zod'
 
 import { Prisma, type PrismaClient } from '@core/prisma/journeys/client'
 import { assertDynamicRequest } from '@core/yoga/mcp/accessPolicy'
-import { renewJourneyActivityAfterSave } from './mcpActivity'
 import {
   type AuthoringDecision,
   type AuthoringFeature,
@@ -51,6 +50,7 @@ import {
   readJourneyRevision
 } from './journeyRevision/journeyRevision'
 import { countJourneySave } from './journeySaveCounts'
+import { renewJourneyActivityAfterSave } from './mcpActivity'
 import { type FeatureCheck } from './mcpAppearance'
 import {
   plannedAuthoringRequirements,

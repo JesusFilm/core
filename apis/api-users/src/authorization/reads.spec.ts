@@ -10,7 +10,7 @@ import {
 } from '@core/yoga/mcp/readContract'
 
 import type { AuthConfig } from './config'
-import { IdentityIneligible, type Identity } from './identity'
+import { type Identity, IdentityIneligible } from './identity'
 import { createReadAuthority } from './reads'
 import { type Database, captureGates, databaseTime, lockGates } from './store'
 

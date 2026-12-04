@@ -19,7 +19,7 @@ import {
 } from '@core/yoga/mcp/readContract'
 
 import type { AuthConfig } from './config'
-import { IdentityIneligible, type Identity } from './identity'
+import { type Identity, IdentityIneligible } from './identity'
 import { createMediaJobAuthority } from './mediaJobs'
 import { assertOperationGates, captureOperationGates } from './operations'
 import {

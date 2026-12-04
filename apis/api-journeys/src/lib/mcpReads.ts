@@ -43,6 +43,7 @@ import { structureCommandNames } from '@core/yoga/mcp/structureContract'
 
 import { Action, type Journey, journeyAcl } from '../schema/journey/journey.acl'
 
+import { signalJourneyActivity } from './mcpActivity'
 import {
   discoverJourneys,
   discoveryCursor,
@@ -57,7 +58,6 @@ import {
 import { type MediaClientConfig, mediaRequest } from './mcpMediaClient'
 import { boundedReadPage } from './mcpReadPage'
 import { reconcileJourneyReads } from './mcpReadSettlement'
-import { signalJourneyActivity } from './mcpActivity'
 
 export interface JourneyReadsConfig extends ReadTrust {
   internalSecret: string

@@ -63,11 +63,17 @@ function JourneyEditPage({ status }): ReactElement {
   const { t } = useTranslation('apps-journeys-admin')
   const router = useRouter()
   const { user } = useAuth()
-  const { data, appliedUpdate, refreshFailed, retry, accessDenied, agentActive } =
-    useAdminJourneyQuery(
-      router.query.journeyId as string,
-      status !== 'noAccess' ? user?.id : undefined
-    )
+  const {
+    data,
+    appliedUpdate,
+    refreshFailed,
+    retry,
+    accessDenied,
+    agentActive
+  } = useAdminJourneyQuery(
+    router.query.journeyId as string,
+    status !== 'noAccess' ? user?.id : undefined
+  )
   const noAccess = status === 'noAccess' || accessDenied
 
   const searchClient = useInstantSearchClient()

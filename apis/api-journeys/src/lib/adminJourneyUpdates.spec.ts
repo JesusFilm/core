@@ -33,6 +33,7 @@ function fixture() {
 
 describe('authorized Admin revision delivery', () => {
   beforeEach(() => vi.mocked(readJourneyActivity).mockResolvedValue(false))
+
   afterEach(() => vi.useRealTimers())
 
   it('delivers presence changes independently of the committed revision and recovers current state on reconnect', async () => {

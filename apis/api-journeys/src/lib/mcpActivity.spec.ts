@@ -129,6 +129,7 @@ describe('explicit journey activity', () => {
     vi.useFakeTimers()
     vi.setSystemTime(new Date('2026-12-04T00:00:00Z'))
   })
+
   afterEach(() => vi.useRealTimers())
 
   it('erases activity and signal receipts through existing connection-retirement cleanup', async () => {
