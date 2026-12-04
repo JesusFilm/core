@@ -25,6 +25,7 @@ const editor = {
 describe('private Admin update query', () => {
   const source =
     '{ adminJourneyUpdate(journeyId: "journeyId") { revision currentRevision focusStepId } }'
+
   it.each([
     { type: 'public' },
     { type: 'interop' },
@@ -34,6 +35,7 @@ describe('private Admin update query', () => {
     expect(result.errors?.[0].message).toContain('Not authorized')
     expect(prismaMock.journeyRevision.findUnique).not.toHaveBeenCalled()
   })
+
   it('reads the latest marker through the normal authenticated schema', async () => {
     prismaMock.journey.findUnique.mockResolvedValue(journeyWithAcl())
     prismaMock.userRole.findUnique.mockResolvedValue(null)

@@ -45,13 +45,13 @@ import type {
   GetStepBlocksWithPosition_blocks_StepBlock
 } from '../../../../../__generated__/GetStepBlocksWithPosition'
 import { GET_STEP_BLOCKS_WITH_POSITION } from '../../../../libs/useAdminJourneyQuery/useAdminJourneyQuery'
-import { useJourneyUpdate } from '../../JourneyUpdateContext'
-import { CommittedJourneyFocus } from './CommittedJourneyFocus'
 import { useJourneyUpdateMutation } from '../../../../libs/useJourneyUpdateMutation'
 import { useStepBlockPositionUpdateMutation } from '../../../../libs/useStepBlockPositionUpdateMutation'
 import { useEditorLayout } from '../../EditorLayoutContext'
+import { useJourneyUpdate } from '../../JourneyUpdateContext'
 
 import { AnalyticsOverlaySwitch } from './AnalyticsOverlaySwitch'
+import { CommittedJourneyFocus } from './CommittedJourneyFocus'
 import { Controls } from './Controls'
 import { CustomEdge } from './edges/CustomEdge'
 import { ReferrerEdge } from './edges/ReferrerEdge'

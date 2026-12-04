@@ -1,6 +1,6 @@
 import Alert from '@mui/material/Alert'
-import Button from '@mui/material/Button'
 import Box from '@mui/material/Box'
+import Button from '@mui/material/Button'
 import type { Theme } from '@mui/material/styles'
 import useMediaQuery from '@mui/material/useMediaQuery'
 import { useTranslation } from 'next-i18next/pages'
@@ -19,13 +19,13 @@ import type { JourneyUpdateNotice } from '../../libs/useAdminJourneyQuery/useAdm
 import { MuxVideoUploadProvider } from '../MuxVideoUploadProvider'
 
 import { EditorLayoutProvider } from './EditorLayoutContext'
+import { Fab } from './Fab'
+import { FontLoader } from './FontLoader/FontLoader'
+import { Hotkeys } from './Hotkeys'
 import {
   AppliedJourneyUpdate,
   JourneyUpdateContext
 } from './JourneyUpdateContext'
-import { Fab } from './Fab'
-import { FontLoader } from './FontLoader/FontLoader'
-import { Hotkeys } from './Hotkeys'
 import { LayeredView } from './LayeredView'
 import { Slider } from './Slider'
 import { Toolbar } from './Toolbar'

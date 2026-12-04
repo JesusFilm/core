@@ -15,7 +15,7 @@ export async function mcpFocusStep(
   for (const command of commands) {
     if (
       command.type.endsWith('_remove') ||
-      command.type.endsWith('_reorder') ||
+      command.type === 'steps_reorder' ||
       command.type === 'menu_create' ||
       command.type === 'graph_auto_arrange'
     )
@@ -27,14 +27,15 @@ export async function mcpFocusStep(
     else if ('block' in command) target = resolve(command.block)
     else if ('step' in command) target = resolve(command.step)
     else if ('card' in command) target = resolve(command.card)
+    else if ('question' in command) target = resolve(command.question)
     else if ('target' in command && 'owner' in command.target)
       target = resolve(command.target.owner)
     if (target) targets.push(target)
   }
   if (!targets.length) return null
   const blocks = await tx.block.findMany({
-    where: { journeyId },
-    select: { id: true, typename: true, parentBlockId: true, deletedAt: true }
+    where: { journeyId, deletedAt: null },
+    select: { id: true, typename: true, parentBlockId: true }
   })
   const byId = new Map(blocks.map((block) => [block.id, block]))
   for (const target of targets.reverse()) {
@@ -42,15 +43,12 @@ export async function mcpFocusStep(
     const visited = new Set<string>()
     while (block && !visited.has(block.id)) {
       visited.add(block.id)
-      if (block.typename === 'CardBlock' && block.deletedAt !== null) break
       if (block.typename === 'StepBlock') {
+        const stepId = block.id
         if (
-          block.deletedAt === null &&
           blocks.some(
             (child) =>
-              child.parentBlockId === block?.id &&
-              child.typename === 'CardBlock' &&
-              child.deletedAt === null
+              child.parentBlockId === stepId && child.typename === 'CardBlock'
           )
         )
           return block.id

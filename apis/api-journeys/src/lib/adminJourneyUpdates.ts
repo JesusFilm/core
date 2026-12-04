@@ -49,6 +49,14 @@ export function subscribeAdminJourneyUpdates(
 ): AsyncIterableIterator<AdminJourneyUpdate> {
   let stopped = false
   let wake: (() => void) | undefined
+  const waitForNextRead = (): Promise<void> =>
+    new Promise<void>((resolve) => {
+      const timer = setTimeout(resolve, 1000)
+      wake = () => {
+        clearTimeout(timer)
+        resolve()
+      }
+    })
   const iterator = (async function* () {
     let delivered: string | undefined
     while (!stopped) {
@@ -59,13 +67,7 @@ export function subscribeAdminJourneyUpdates(
         yield notice
       }
       if (stopped) return
-      await new Promise<void>((resolve) => {
-        const timer = setTimeout(resolve, 1000)
-        wake = () => {
-          clearTimeout(timer)
-          resolve()
-        }
-      })
+      await waitForNextRead()
     }
   })()
   return {

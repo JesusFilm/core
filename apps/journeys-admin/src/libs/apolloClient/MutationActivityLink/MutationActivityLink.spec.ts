@@ -35,7 +35,7 @@ describe('MutationActivityLink', () => {
     expect(activity.snapshot()).toEqual({
       pending: 3,
       revision: 3,
-      confirmed: 0
+      settled: 0
     })
     await new Promise((resolve) => setTimeout(resolve, 10))
 
@@ -45,7 +45,7 @@ describe('MutationActivityLink', () => {
     expect(activity.snapshot()).toEqual({
       pending: 2,
       revision: 3,
-      confirmed: 1
+      settled: 1
     })
     observers[1].error(new Error('failed'))
     await failed
@@ -55,7 +55,7 @@ describe('MutationActivityLink', () => {
     expect(activity.snapshot()).toEqual({
       pending: 0,
       revision: 3,
-      confirmed: 3
+      settled: 3
     })
   })
 })

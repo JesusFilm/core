@@ -80,6 +80,7 @@ function setup(debounce = false) {
 
 describe('editor snapshot response ordering', () => {
   afterEach(() => vi.useRealTimers())
+
   it('removes an in-flight optimistic draft and prevents its late response overwriting the applied snapshot', async () => {
     const view = setup()
     const settled = vi.fn()

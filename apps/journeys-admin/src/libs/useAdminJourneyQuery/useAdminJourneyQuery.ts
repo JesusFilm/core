@@ -14,6 +14,7 @@ import {
 } from '../../../__generated__/GetStepBlocksWithPosition'
 import { getMutationActivity } from '../apolloClient'
 import { getEditorSnapshotLink } from '../apolloClient/apolloClient'
+
 import { cancelEditorDrafts } from './editorSnapshot'
 
 export const GET_ADMIN_JOURNEY = gql`
@@ -73,7 +74,7 @@ export function useAdminJourneyQuery(id: string, signedInUserId?: string) {
   const [accessDeniedId, setAccessDeniedId] = useState<string>()
   const [appliedUpdate, setAppliedUpdate] = useState<JourneyUpdateNotice>()
   const [refreshFailed, setRefreshFailed] = useState(false)
-  const retryRef = useRef<() => void>(() => {})
+  const retryRef = useRef<() => void>(() => undefined)
   const ready = query.data?.journey != null
 
   useEffect(() => {
@@ -141,11 +142,11 @@ export function useAdminJourneyQuery(id: string, signedInUserId?: string) {
         target =
           BigInt(after.revision) > target ? BigInt(after.revision) : target
         // Bracket both payloads with the shared revision. Never combine reads
-        // across a commit, or overwrite a save confirmed during these reads.
+        // across a commit, or overwrite a save settled during these reads.
         if (
           before.currentRevision !== after.currentRevision ||
           BigInt(after.revision) < target ||
-          activity.confirmed !== getMutationActivity().confirmed
+          activity.settled !== getMutationActivity().settled
         ) {
           catchUp = true
           return
@@ -254,7 +255,7 @@ export function useAdminJourneyQuery(id: string, signedInUserId?: string) {
       clearTimeout(reconnectTimer)
       subscription?.unsubscribe()
       removeSettled?.()
-      retryRef.current = () => {}
+      retryRef.current = () => undefined
     }
     // Payload changes must not restart the subscription or its applied revision.
     // eslint-disable-next-line react-hooks/exhaustive-deps

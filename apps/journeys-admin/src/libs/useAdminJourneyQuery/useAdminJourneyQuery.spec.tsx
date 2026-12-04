@@ -39,7 +39,6 @@ import {
 
 import {
   ADMIN_JOURNEY_UPDATE,
-  ADMIN_JOURNEY_UPDATE_SUBSCRIPTION,
   GET_ADMIN_JOURNEY,
   GET_STEP_BLOCKS_WITH_POSITION,
   JourneyUpdateNotice,
@@ -47,7 +46,7 @@ import {
 } from './useAdminJourneyQuery'
 
 vi.mock('../apolloClient', () => ({
-  getMutationActivity: vi.fn(() => ({ pending: 0, revision: 0, confirmed: 0 }))
+  getMutationActivity: vi.fn(() => ({ pending: 0, revision: 0, settled: 0 }))
 }))
 vi.mock('../apolloClient/apolloClient', () => ({
   getEditorSnapshotLink: vi.fn()
@@ -284,7 +283,7 @@ describe('automatic Admin snapshot application', () => {
     vi.mocked(getMutationActivity).mockReturnValue({
       pending: 0,
       revision: 0,
-      confirmed: 0
+      settled: 0
     })
     submit.mockClear()
   })
@@ -295,7 +294,7 @@ describe('automatic Admin snapshot application', () => {
     vi.mocked(getMutationActivity).mockReturnValue({
       pending: 1,
       revision: 1,
-      confirmed: 0
+      settled: 0
     })
     await view.notify()
     await waitFor(() =>
@@ -341,6 +340,11 @@ describe('automatic Admin snapshot application', () => {
     expect(view.operations).not.toContain('TypographyBlockUpdateContent')
     expect(screen.getByTestId('graph')).not.toHaveTextContent(
       'Abandoned heading'
+    )
+    const editText = screen.getByRole('button', { name: 'Edit text' })
+    fireEvent.keyDown(editText, { key: 'Enter' })
+    expect(await screen.findByRole('textbox', { name: '' })).toHaveValue(
+      'MCP heading'
     )
   })
 
@@ -413,7 +417,7 @@ describe('automatic Admin snapshot application', () => {
     expect(submit).not.toHaveBeenCalled()
   })
 
-  it('uses the permission-denied path and ends delivery after confirmed access loss', async () => {
+  it('uses the permission-denied path and ends delivery after settled access loss', async () => {
     const view = setup([
       {
         request: {
@@ -463,7 +467,7 @@ describe('automatic Admin snapshot application', () => {
     ).toHaveLength(2)
   })
 
-  it('refetches when an Admin save is confirmed during the snapshot read', async () => {
+  it('refetches when an Admin save is settled during the snapshot read', async () => {
     const view = setup([
       revisionMock(),
       journeyMock(freshJourney, 80),
@@ -475,7 +479,7 @@ describe('automatic Admin snapshot application', () => {
     vi.mocked(getMutationActivity).mockReturnValue({
       pending: 0,
       revision: 2,
-      confirmed: 1
+      settled: 1
     })
     await waitFor(() =>
       expect(

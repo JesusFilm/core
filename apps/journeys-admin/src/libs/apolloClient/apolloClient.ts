@@ -250,13 +250,13 @@ export function hasPendingDebouncedWrites(): boolean {
 export function getMutationActivity(): {
   pending: number
   revision: number
-  confirmed: number
+  settled: number
 } {
   return (
     browserMutationActivityLink?.snapshot() ?? {
       pending: 0,
       revision: 0,
-      confirmed: 0
+      settled: 0
     }
   )
 }

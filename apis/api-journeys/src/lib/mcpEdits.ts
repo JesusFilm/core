@@ -66,8 +66,8 @@ import {
   editDatabaseTime,
   reconcileJourneyEdits
 } from './mcpEditsStore'
-import type { DestinationRoutes } from './mcpFormDestinations'
 import { mcpFocusStep } from './mcpFocus'
+import type { DestinationRoutes } from './mcpFormDestinations'
 import {
   describeHistory,
   hasStructureHistory,
@@ -886,7 +886,10 @@ export function createJourneyEditHandler(
                       id: originalFocus.data.focusStepId,
                       journeyId: journey.id,
                       typename: 'StepBlock',
-                      deletedAt: null
+                      deletedAt: null,
+                      childBlocks: {
+                        some: { typename: 'CardBlock', deletedAt: null }
+                      }
                     }
                   })
                   focusStepId = survivingStep?.id ?? null

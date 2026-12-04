@@ -1,5 +1,5 @@
-import { useTranslation } from 'next-i18next/pages'
 import Box from '@mui/material/Box'
+import { useTranslation } from 'next-i18next/pages'
 import { ReactElement, useState } from 'react'
 
 import { WrapperProps } from '@core/journeys/ui/BlockRenderer'
@@ -47,12 +47,13 @@ export function InlineEditWrapper({
     state: { selectedBlock }
   } = useEditor()
 
-  const showEditable =
-    editingGeneration === generation &&
-    (selectedBlock?.id === block.id ||
-      ((block.__typename === 'RadioQuestionBlock' ||
-        block.__typename === 'MultiselectBlock') &&
-        selectedBlock?.parentBlockId === block.id))
+  const isSelected =
+    selectedBlock?.id === block.id ||
+    ((block.__typename === 'RadioQuestionBlock' ||
+      block.__typename === 'MultiselectBlock') &&
+      selectedBlock?.parentBlockId === block.id)
+  const showEditable = editingGeneration === generation && isSelected
+  const canResume = isSelected && !showEditable
 
   let component = children
 
@@ -98,8 +99,19 @@ export function InlineEditWrapper({
 
   return (
     <Box
-      sx={{ display: 'contents' }}
+      sx={{ display: canResume ? 'block' : 'contents' }}
+      role={canResume ? 'button' : undefined}
+      tabIndex={canResume ? 0 : undefined}
+      aria-label={canResume ? t('Edit text') : undefined}
       onPointerDownCapture={() => setEditingGeneration(generation)}
+      onClick={() => {
+        if (canResume) setEditingGeneration(generation)
+      }}
+      onKeyDown={(event) => {
+        if (!canResume || !['Enter', ' '].includes(event.key)) return
+        event.preventDefault()
+        setEditingGeneration(generation)
+      }}
     >
       {component}
     </Box>
