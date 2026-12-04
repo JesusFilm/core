@@ -75,6 +75,19 @@ describe('handleMcp', () => {
     expect(JSON.parse(result.content[0].text)).toEqual({ id: 'a' })
   })
 
+  it('points a collection at the children tool, not the REST path', async () => {
+    const service = fakeService({
+      getVideo: vi.fn().mockResolvedValue({
+        id: 'root',
+        hint: 'page through GET /agents/v1/videos/root/children'
+      })
+    })
+    const result = await callTool(service, 'get', { id: 'root' })
+    const { hint } = JSON.parse(result.content[0].text)
+    expect(hint).toContain('children tool')
+    expect(hint).not.toContain('/agents/v1')
+  })
+
   it('pages through children', async () => {
     const service = fakeService()
     await callTool(service, 'children', {

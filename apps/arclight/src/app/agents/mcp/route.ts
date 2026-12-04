@@ -10,13 +10,13 @@ const CORS_HEADERS = {
 }
 
 export async function POST(request: Request): Promise<Response> {
-  const limit = checkRateLimit(request)
-  const response = limit.ok
+  const rateLimit = checkRateLimit(request)
+  const response = rateLimit.ok
     ? await handleMcp(request)
-    : Response.json(limit.body, { status: limit.status })
+    : Response.json(rateLimit.body, { status: rateLimit.status })
   const headers = new Headers(response.headers)
   for (const [name, value] of Object.entries({
-    ...limit.headers,
+    ...rateLimit.headers,
     ...CORS_HEADERS
   })) {
     headers.set(name, value)
