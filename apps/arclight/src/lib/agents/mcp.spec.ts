@@ -17,23 +17,32 @@ interface ServiceModule {
 vi.mock('.', async () => {
   const { AgentsError, createAgentsService } =
     await vi.importActual<ServiceModule>('./service')
-  const language = { id: '529', code: 'en', name: 'English' }
-  const text = (value: string) => [{ value, languageId: language.id }]
+  const languages = [
+    { id: '529', code: 'en', name: 'English' },
+    { id: '21028', code: 'es', name: 'Spanish' }
+  ]
+  const text = (value: string) =>
+    languages.map(({ id, code }) => ({
+      value: `${value} ${code}`,
+      languageId: id
+    }))
+  const labelOf = (id: string) =>
+    id === 'root' || id === 'luke' ? 'collection' : 'segment'
   const agents = createAgentsService(
     {
       getMedia: async (id) => ({
         id,
-        label: id === 'root' ? 'collection' : 'segment',
+        label: labelOf(id),
         title: text(`Jesus ${id}`),
         description: text('Description'),
         snippet: [],
         studyQuestions: text('Why?'),
         bibleCitations: [],
         imageUrl: null,
-        variantLanguages: [language]
+        variantLanguages: languages
       }),
-      getVariant: async (id) => ({
-        id: `${id}-v`,
+      getVariant: async (id, languageId) => ({
+        id: `${id}-${languageId}`,
         hls: 'https://example.com/a.m3u8',
         shareUrl: null,
         durationMs: 61_400,
@@ -49,19 +58,25 @@ vi.mock('.', async () => {
         ]
       }),
       getChildIds: async (id) => (id === 'root' ? ['a', 'b'] : []),
-      findLanguages: async () => [language],
-      listInLanguage: async (ids) =>
+      findLanguages: async (code) => languages.filter((l) => l.code === code),
+      listInLanguage: async (ids, languageId) =>
         ids.map((id) => ({
           id,
-          label: id === 'root' ? 'collection' : 'segment',
-          title: `Jesus ${id}`,
+          label: labelOf(id),
+          title: `Jesus ${id} ${languageId}`,
           hasDescription: true,
           imageUrl: null,
           variant: { id: `${id}-v`, durationMs: 61_400 }
         }))
     },
-    async () => [{ bcp47: 'en', name: 'English', nativeName: 'English' }],
-    [{ id: 'root', collection: 'JESUS' }]
+    async () => [
+      { bcp47: 'en', name: 'English', nativeName: 'English' },
+      { bcp47: 'es', name: 'Spanish', nativeName: 'Español' }
+    ],
+    [
+      { id: 'root', collection: 'JESUS' },
+      { id: 'luke', collection: 'LUMO' }
+    ]
   )
   return { agents, AgentsError }
 })
@@ -175,7 +190,14 @@ describe('agents MCP', () => {
 
     it.each([
       ['videos_search', { query: 'jesus', limit: 2, cursor: '1' }, 'search'],
+      ['videos_search', { language: 'es', collection: 'LUMO' }, 'search'],
       ['video_get', { videoId: 'a' }, 'videos/a'],
+      ['video_get', { videoId: 'a', language: 'es' }, 'videos/a'],
+      [
+        'video_children_list',
+        { videoId: 'root', language: 'es' },
+        'videos/root/children'
+      ],
       ['video_get', { videoId: 'root', language: 'en' }, 'videos/root'],
       [
         'video_children_list',

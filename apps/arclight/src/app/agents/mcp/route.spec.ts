@@ -1,4 +1,15 @@
+import { handleMcp } from '../../../lib/agents/mcp'
+
 import { DELETE, GET, OPTIONS, POST } from './route'
+
+interface McpModule {
+  handleMcp: typeof handleMcp
+}
+
+vi.mock('../../../lib/agents/mcp', async () => {
+  const actual = await vi.importActual<McpModule>('../../../lib/agents/mcp')
+  return { handleMcp: vi.fn(actual.handleMcp) }
+})
 
 const URL = 'https://api.arclight.org/agents/mcp'
 
@@ -109,12 +120,14 @@ describe('/agents/mcp', () => {
     expect(response.status).toBe(204)
   })
 
-  it('answers an over-limit request with the same 429 REST returns', async () => {
+  it('answers an over-limit request with the same 429 REST returns, without running it', async () => {
     for (let i = 0; i < 10; i++) await POST(post('10.1.0.6'))
+    vi.mocked(handleMcp).mockClear()
     const response = await POST(post('10.1.0.6'))
     expect(response.status).toBe(429)
     expect(response.headers.get('Retry-After')).not.toBeNull()
     expect((await response.json()).error).toBe('rate_limited')
+    expect(handleMcp).not.toHaveBeenCalled()
   })
 
   it('rejects an unknown api key', async () => {
@@ -131,6 +144,22 @@ describe('/agents/mcp', () => {
     expect(response.status).toBe(405)
     expect(response.headers.get('Allow')).toBe('POST')
   })
+
+  it.each([
+    ['https://api.arclight.org', 204],
+    ['http://api.arclight.org', 403]
+  ])(
+    'compares %s with the scheme the load balancer saw, not the internal one',
+    async (origin, status) => {
+      const response = await OPTIONS(
+        new Request('http://api.arclight.org/agents/mcp', {
+          method: 'OPTIONS',
+          headers: headersFor({ origin, 'x-forwarded-proto': 'https' })
+        })
+      )
+      expect(response.status).toBe(status)
+    }
+  )
 
   it('answers a CORS preflight', async () => {
     const response = await OPTIONS(
