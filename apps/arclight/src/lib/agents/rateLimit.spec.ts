@@ -71,6 +71,17 @@ describe('checkRateLimit', () => {
     )
   })
 
+  it('neither spends nor refuses when not charging, but still checks the key', () => {
+    for (let i = 0; i < 10; i++) checkRateLimit(request('10.0.0.9'))
+    const free = checkRateLimit(request('10.0.0.9'), { charge: false })
+    expect(free.ok).toBe(true)
+    expect(free.headers['RateLimit-Remaining']).toBe('0')
+    expect(checkRateLimit(request('10.0.0.9')).status).toBe(429)
+    expect(
+      checkRateLimit(request('10.0.0.10', 'nope'), { charge: false }).status
+    ).toBe(401)
+  })
+
   it('resets after the window', () => {
     for (let i = 0; i < 11; i++) checkRateLimit(request('10.0.0.6'))
     vi.advanceTimersByTime(60_000)

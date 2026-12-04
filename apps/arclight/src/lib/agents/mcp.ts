@@ -12,6 +12,7 @@ import {
   VideoChildrenSchema,
   VideoSchema
 } from './schemas'
+import type { RateLimitResult } from './rateLimit'
 import type { AgentsService } from './service'
 
 import { AgentsError, agents } from '.'
@@ -173,9 +174,32 @@ function protocolError(status: number, message: string): Response {
   )
 }
 
+function messageMethod(text: string): string | undefined {
+  try {
+    const message: unknown = JSON.parse(text)
+    if (typeof message !== 'object' || message == null) return undefined
+    const { method } = message as { method?: unknown }
+    return typeof method === 'string' ? method : undefined
+  } catch {
+    return undefined
+  }
+}
+
+function withHeaders(
+  response: Response,
+  extra: Record<string, string>
+): Response {
+  const headers = new Headers(response.headers)
+  for (const [name, value] of Object.entries(extra)) headers.set(name, value)
+  return new Response(response.body, { status: response.status, headers })
+}
+
+// Decides, from the JSON-RPC method of a single message, whether it may run.
+export type McpRateLimit = (method: string | undefined) => RateLimitResult
+
 export function createMcpEndpoint(
   service: AgentsService = agents
-): (request: Request) => Promise<Response> {
+): (request: Request, rateLimit?: McpRateLimit) => Promise<Response> {
   const handler = createMcpHandler(() => createServer(service), {
     legacy: 'stateless',
     responseMode: 'json',
@@ -184,19 +208,27 @@ export function createMcpEndpoint(
     onerror: (error) => console.warn('agents mcp:', error.message)
   })
 
-  return async (request) => {
+  return async (request, rateLimit) => {
     const body = await readRequestBody(request, MAX_BODY_BYTES)
     if (body.tooLarge) return protocolError(413, 'Request body too large')
     if (body.text.trimStart().startsWith('[')) {
       return protocolError(400, 'Batch requests are not supported')
     }
-    return handler.fetch(
+    const limit = rateLimit?.(messageMethod(body.text))
+    if (limit != null && !limit.ok) {
+      return withHeaders(
+        Response.json(limit.body, { status: limit.status }),
+        limit.headers
+      )
+    }
+    const response = await handler.fetch(
       new Request(request.url, {
         method: request.method,
         headers: request.headers,
         body: body.text
       })
     )
+    return limit == null ? response : withHeaders(response, limit.headers)
   }
 }
 

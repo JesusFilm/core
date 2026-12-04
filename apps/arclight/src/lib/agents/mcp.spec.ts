@@ -293,6 +293,25 @@ describe('agents MCP', () => {
       expect(service.search).not.toHaveBeenCalled()
     })
 
+    it('passes the message method to the rate limit and runs nothing it refuses', async () => {
+      const service = fakeService()
+      const rateLimit = vi.fn(() => ({
+        ok: false,
+        status: 429 as const,
+        headers: { 'Retry-After': '30' },
+        body: { error: 'rate_limited', message: 'Slow down' }
+      }))
+      const response = await createMcpEndpoint(service)(
+        post(rpc('tools/call', { name: 'videos_search', arguments: {} })),
+        rateLimit
+      )
+      expect(rateLimit).toHaveBeenCalledWith('tools/call')
+      expect(response.status).toBe(429)
+      expect(response.headers.get('Retry-After')).toBe('30')
+      expect((await response.json()).error).toBe('rate_limited')
+      expect(service.search).not.toHaveBeenCalled()
+    })
+
     it('rejects an oversized body', async () => {
       const response = await handleMcp(
         post(rpc('tools/list', { padding: 'x'.repeat(70_000) }))
