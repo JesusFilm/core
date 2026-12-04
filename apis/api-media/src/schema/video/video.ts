@@ -43,6 +43,10 @@ import {
   updateParentCollectionLanguages,
   updateVideoAvailableLanguages
 } from './lib/updateAvailableLanguages'
+import {
+  assertChildIdsAllowedUnderLabel,
+  assertVideoUpdateLabelsValid
+} from './lib/videoLabelRules/videoLabelRules'
 import { videosFilter } from './lib/videosFilter'
 import {
   assertSlugNotAliasOfOtherVideo,
@@ -816,8 +820,13 @@ builder.mutationFields((t) => ({
           existingVideoIds.has(id)
         )
 
-        // Update the children relation
+        await assertChildIdsAllowedUnderLabel(input.label, validChildIds)
+
+        // Update the children relation, and store only the IDs that actually
+        // resolved so the childIds scalar (sort order) never diverges from
+        // the children relation it orders.
         childRelationData = {
+          childIds: validChildIds,
           children: {
             connect: validChildIds.map((id) => ({ id }))
           }
@@ -984,6 +993,8 @@ builder.mutationFields((t) => ({
       // Handle child relation synchronization if childIds is being updated
       let childRelationUpdate = {}
       let affectedChildIds: string[] = []
+      let addedChildIds: string[] = []
+      let nextValidChildIds: string[] | undefined
       if (input.childIds !== undefined) {
         const existingParent = await prisma.video.findUnique({
           where: { id: input.id },
@@ -1011,13 +1022,32 @@ builder.mutationFields((t) => ({
           ...validChildIds.filter((id) => !previousChildIds.has(id))
         ]
 
-        // Update the children relation
+        addedChildIds = validChildIds.filter((id) => !previousChildIds.has(id))
+        nextValidChildIds = validChildIds
+
+        // Update the children relation, and store only the IDs that
+        // actually resolved so the childIds scalar (sort order) never
+        // diverges from the children relation it orders.
         childRelationUpdate = {
+          childIds: validChildIds,
           children: {
             set: validChildIds.map((id) => ({ id }))
           }
         }
       }
+
+      await assertVideoUpdateLabelsValid({
+        videoId: input.id,
+        label: input.label,
+        childIds:
+          nextValidChildIds == null
+            ? undefined
+            : {
+                next: nextValidChildIds,
+                added: addedChildIds,
+                changed: affectedChildIds.length > 0
+              }
+      })
 
       const videoWhere: Prisma.VideoWhereUniqueInput =
         input.restrictTranslations === false

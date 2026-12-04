@@ -29,6 +29,7 @@ import {
   addLanguageToVideo,
   updateParentCollectionLanguages
 } from '../video/lib/updateAvailableLanguages'
+import { assertVideoCanHavePlayableVariant } from '../video/lib/videoLabelRules/videoLabelRules'
 import { requestVideoVariantReconciliation } from '../videoVariantReconciliation/requestVideoVariantReconciliation'
 
 const FIVE_DAYS = 5 * 24 * 60 * 60
@@ -254,6 +255,7 @@ export async function createOrUpdateVideoVariant({
     if (videoInfo == null) throw new Error(`Video not found: ${videoId}`)
     if (videoInfo.slug == null)
       throw new Error(`Video slug not found: ${videoId}`)
+    await assertVideoCanHavePlayableVariant(videoId)
 
     const slug =
       existingVariant?.slug ??

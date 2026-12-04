@@ -32,6 +32,8 @@ describe('createOrUpdateVideoVariant', () => {
     )
     prismaMock.video.findUnique
       .mockResolvedValueOnce({ slug: 'old-slug' } as any)
+      // the playable-variant label check
+      .mockResolvedValueOnce({ label: 'episode', childIds: [] } as any)
       // a concurrent rename committed before the lock was granted
       .mockResolvedValueOnce({ slug: 'new-slug' } as any)
     prismaMock.videoVariant.findFirst.mockResolvedValue(null)
