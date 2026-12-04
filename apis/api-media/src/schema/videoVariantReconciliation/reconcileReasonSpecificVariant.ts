@@ -4,7 +4,7 @@ import {
   updateParentCollectionLanguages
 } from '../video/lib/updateAvailableLanguages'
 import {
-  setVideoVariantPublished,
+  publishVideoVariantOrRevert,
   unpublishVideoVariantIfRequested
 } from '../videoVariant/service/systemWrites'
 
@@ -252,10 +252,10 @@ async function reconcileUnpublishVariant({
   try {
     // A republish won: leave its languages alone. Its own request is already
     // due and will reconcile them.
-    if (await unpublishVideoVariantIfRequested(variant)) {
+    await unpublishVideoVariantIfRequested(variant, async () => {
       await removeLanguageFromVideoIfUnused(variant.videoId, variant.languageId)
       await updateParentCollectionLanguages(variant.videoId)
-    }
+    })
   } catch (error) {
     // generatedParentStages() seeds parentSync's attempts assuming success
     // (previousAttempts + 1), so the failure here reuses that count rather
@@ -377,19 +377,16 @@ export async function reconcileGeneratedParentVariant({
   )
 
   try {
-    if (!variant.published) {
-      await setVideoVariantPublished(variant, true)
+    const index = async (): Promise<void> => {
+      await updateVideoVariantInAlgolia(variant.id)
     }
-    await updateVideoVariantInAlgolia(variant.id)
+    if (variant.published) {
+      await index()
+    } else {
+      await publishVideoVariantOrRevert(variant, index)
+    }
     stages.algoliaVariant = completedStage(stages.algoliaVariant.attempts + 1)
   } catch (error) {
-    if (!variant.published) {
-      try {
-        await setVideoVariantPublished(variant, false)
-      } catch {
-        // fall through; the persisted degraded status below records the failure
-      }
-    }
     stages.algoliaVariant = failedStage(
       error,
       stages.algoliaVariant.attempts + 1

@@ -96,6 +96,20 @@ describe('announceVideoVariantChanges', () => {
     )
   })
 
+  it("carries a video's published change in the same sync as its variants", async () => {
+    mockedBump.mockResolvedValue(['video', 'parent'])
+
+    await announceVideoVariantChanges([
+      { videoId: 'video', videoPublished: true },
+      { videoId: 'video', variantId: 'variant' }
+    ])
+
+    expect(mockedEnqueue.mock.calls.map(([id, value]) => [id, value])).toEqual([
+      ['video', { ...scope(['variant']), syncPublishedFlag: true }],
+      ['parent', scope()]
+    ])
+  })
+
   it('still reindexes and revalidates the video when the bump fails', async () => {
     mockedBump.mockRejectedValue(new Error('database unavailable'))
 

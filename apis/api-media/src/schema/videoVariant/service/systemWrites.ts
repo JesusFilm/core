@@ -25,7 +25,7 @@ type VariantRef = {
 function placeholderData(
   { videoId, languageId, slug }: Placeholder,
   published: boolean
-): Prisma.VideoVariantUncheckedCreateInput {
+): Prisma.VideoVariantUncheckedCreateInput & { id: string } {
   return {
     id: `${languageId}_${videoId}`,
     videoId,
@@ -42,8 +42,21 @@ function placeholderData(
   }
 }
 
-async function announce({ id, videoId }: VariantRef): Promise<void> {
-  await announceVideoVariantChanges([{ videoId, variantId: id }])
+// Data derived from a write, e.g. availableLanguages up the hierarchy. It runs
+// before the change is announced, so search and caches see its result.
+type DeriveFromWrite = () => Promise<void>
+
+async function announce(
+  { id, videoId }: VariantRef,
+  derive?: DeriveFromWrite,
+  deleted?: boolean
+): Promise<void> {
+  try {
+    await derive?.()
+  } finally {
+    // The write is committed whether or not deriving from it worked.
+    await announceVideoVariantChanges([{ videoId, variantId: id, deleted }])
+  }
 }
 
 /**
@@ -51,7 +64,8 @@ async function announce({ id, videoId }: VariantRef): Promise<void> {
  * availableLanguages in the same transaction.
  */
 export async function createPublishedPlaceholderVariant(
-  placeholder: Placeholder
+  placeholder: Placeholder,
+  derive?: DeriveFromWrite
 ): Promise<VideoVariant> {
   const { value: variant } = await withAvailableLanguagesRecompute(
     placeholder.videoId,
@@ -60,7 +74,7 @@ export async function createPublishedPlaceholderVariant(
         data: placeholderData(placeholder, true)
       })
   )
-  await announce({ id: variant.id, videoId: placeholder.videoId })
+  await announce({ id: variant.id, videoId: placeholder.videoId }, derive)
   return variant
 }
 
@@ -71,25 +85,27 @@ export async function createPublishedPlaceholderVariant(
 export async function createPlaceholderVariantWith(
   placeholder: Placeholder,
   published: boolean,
-  alsoWrite: (tx: Prisma.TransactionClient, variantId: string) => Promise<void>
+  alsoWrite: (tx: Prisma.TransactionClient, variantId: string) => Promise<void>,
+  derive?: DeriveFromWrite
 ): Promise<void> {
   const data = placeholderData(placeholder, published)
-  const variantId = data.id as string
+  const variantId = data.id
   await prisma.$transaction(async (tx) => {
     await tx.videoVariant.create({ data })
     await alsoWrite(tx, variantId)
   })
-  await announce({ id: variantId, videoId: placeholder.videoId })
+  await announce({ id: variantId, videoId: placeholder.videoId }, derive)
 }
 
 /**
  * Deletes a container's placeholder, if it has one, and recomputes its
- * availableLanguages either way. `changed` reports whether they differ.
+ * availableLanguages either way. `derive` is told whether they differ.
  */
 export async function removePlaceholderVariant(
   videoId: string,
-  variantId: string | null
-): Promise<{ changed: boolean }> {
+  variantId: string | null,
+  derive: (changed: boolean) => Promise<void>
+): Promise<void> {
   const { changed } = await withAvailableLanguagesRecompute(
     videoId,
     async (tx) => {
@@ -98,10 +114,11 @@ export async function removePlaceholderVariant(
       }
     }
   )
-  if (variantId != null) {
-    await announceVideoVariantChanges([{ videoId, variantId, deleted: true }])
+  if (variantId == null) {
+    await derive(changed)
+    return
   }
-  return { changed }
+  await announce({ id: variantId, videoId }, () => derive(changed), true)
 }
 
 /**
@@ -118,14 +135,34 @@ export async function publishVideoVariantsInTransaction(
   })
 }
 
-export async function setVideoVariantPublished(
+/**
+ * Publishes a Variant only if `index` then succeeds; otherwise reverts it and
+ * rethrows, announcing nothing because nothing changed.
+ */
+export async function publishVideoVariantOrRevert(
   variant: VariantRef,
-  published: boolean
+  index: () => Promise<void>
 ): Promise<void> {
-  await prisma.videoVariant.update({
-    where: { id: variant.id },
-    data: { published }
-  })
+  const setPublished = async (published: boolean): Promise<void> => {
+    await prisma.videoVariant.update({
+      where: { id: variant.id },
+      data: { published }
+    })
+  }
+
+  await setPublished(true)
+  try {
+    await index()
+  } catch (error) {
+    try {
+      await setPublished(false)
+    } catch {
+      // It stayed published after all, so that change must be announced. The
+      // caller records the failure from the original error.
+      await announce(variant)
+    }
+    throw error
+  }
   await announce(variant)
 }
 
@@ -150,12 +187,13 @@ export async function publishVideoVariantIfRequested(
 }
 
 /**
- * Returns false when a republish won. Matches rows rather than changing them,
- * so a retry after a partial failure still returns true and finishes the job.
+ * Does nothing when a republish won. Matches rows rather than changing them,
+ * so a retry after a partial failure still runs `derive` and finishes the job.
  */
 export async function unpublishVideoVariantIfRequested(
-  variant: VariantRef
-): Promise<boolean> {
+  variant: VariantRef,
+  derive: DeriveFromWrite
+): Promise<void> {
   const unpublished = await prisma.$executeRaw`
     UPDATE "VideoVariant"
     SET published = false
@@ -165,8 +203,5 @@ export async function unpublishVideoVariantIfRequested(
         WHERE "videoVariantId" = ${variant.id} AND published = false
       )
   `
-  if (!(unpublished > 0)) return false
-
-  await announce(variant)
-  return true
+  if (unpublished > 0) await announce(variant, derive)
 }

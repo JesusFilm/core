@@ -13,6 +13,8 @@ export interface VideoVariantChange {
   // Omitted when only the Video itself changed, e.g. a Variant moved off it.
   variantId?: string
   deleted?: boolean
+  // Set when the Video's own published flag changed along with its Variants.
+  videoPublished?: boolean
 }
 
 /**
@@ -55,7 +57,10 @@ export async function announceVideoVariantChanges(
           {
             syncVideoRecord: true,
             syncAllVariants: false,
-            syncPublishedFlag: false,
+            syncPublishedFlag: changes.some(
+              (change) =>
+                change.videoId === videoId && (change.videoPublished ?? false)
+            ),
             dirtyVariantIds: variantIds(videoId, false),
             deletedVariantIds: variantIds(videoId, true)
           },

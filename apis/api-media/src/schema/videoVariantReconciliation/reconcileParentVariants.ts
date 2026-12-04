@@ -143,16 +143,21 @@ async function reconcileParentVariant({
   // guard its own status writes on it (see persistReconciliationStatus).
   const parentCreatedAt = new Date()
   try {
+    const syncLanguage = async (): Promise<void> => {
+      await syncParentLanguage(parentVideo.id, variant.languageId)
+    }
     if (createPlaceholder) {
       await createGeneratedParentVariant({
         parentVideo,
         variant,
         published: false,
         createdAt: parentCreatedAt,
-        processingStages: generatedParentStages()
+        processingStages: generatedParentStages(),
+        derive: syncLanguage
       })
+    } else {
+      await syncLanguage()
     }
-    await syncParentLanguage(parentVideo.id, variant.languageId)
     if (stages.parentSync.state !== 'failed') {
       stages.parentSync = completedStage(stages.parentSync.attempts + 1)
     }
@@ -263,16 +268,21 @@ export async function publishParentVariants(
       where: { videoId: parentVideo.id, languageId: variant.languageId },
       select: { id: true }
     })
+    const syncLanguage = async (): Promise<void> => {
+      await syncParentLanguage(parentVideo.id, variant.languageId)
+    }
     if (parentVariant == null && canHavePlaceholderVariant(parentVideo.label)) {
       await createGeneratedParentVariant({
         parentVideo,
         variant,
         published: true,
         createdAt: new Date(),
-        processingStages: unsyncedGeneratedParentStages()
+        processingStages: unsyncedGeneratedParentStages(),
+        derive: syncLanguage
       })
+    } else {
+      await syncLanguage()
     }
-    await syncParentLanguage(parentVideo.id, variant.languageId)
   }
 }
 
@@ -281,13 +291,15 @@ async function createGeneratedParentVariant({
   variant,
   published,
   createdAt,
-  processingStages
+  processingStages,
+  derive
 }: {
   parentVideo: { id: string; slug: string | null }
   variant: ChildVariant
   published: boolean
   createdAt: Date
   processingStages: ProcessingStages
+  derive: () => Promise<void>
 }): Promise<void> {
   const languageSlug =
     variant.slug?.split('/').filter(Boolean).at(-1) ?? variant.languageId
@@ -312,7 +324,8 @@ async function createGeneratedParentVariant({
           createdAt
         }
       })
-    }
+    },
+    derive
   )
 }
 

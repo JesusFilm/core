@@ -124,29 +124,35 @@ export async function createEmptyParentVariant(
   // shared recompute engine derive availableLanguages from current source
   // data (the parent's own published variants union its children's current
   // values) rather than hand-rolling the union here.
-  const newVariant = await createPublishedPlaceholderVariant({
-    videoId: parentVideoId,
-    languageId,
-    slug: `${parentVideo.slug}/${resolvedLanguageSlug}`
-  })
   // Not every caller of handleParentVariantCreation cascades further up the
   // container hierarchy itself (e.g. a video's own publish-status toggle in
   // video.ts does not), so cascade from here to keep grandparents in sync
   // regardless of caller. The variant and the parent's own recompute already
-  // committed above, so a cascade failure here must not make this function -
+  // committed by then, so a cascade failure here must not make this function -
   // and by extension variant creation - appear to have failed.
   // Always cascade here, even when the recompute left the parent's own value
   // unchanged: handleParentVariantCreation may already have written the
   // language onto the parent (syncParentLanguage), and if that call's own
   // cascade failed, this is the only place left that repairs the ancestors.
-  try {
-    await updateParentCollectionLanguages(parentVideoId)
-  } catch (error) {
-    logger.error(
-      { error, parentVideoId, languageId },
-      'availableLanguages cascade failed after parent variant create'
-    )
+  const cascade = async (): Promise<void> => {
+    try {
+      await updateParentCollectionLanguages(parentVideoId)
+    } catch (error) {
+      logger.error(
+        { error, parentVideoId, languageId },
+        'availableLanguages cascade failed after parent variant create'
+      )
+    }
   }
+
+  const newVariant = await createPublishedPlaceholderVariant(
+    {
+      videoId: parentVideoId,
+      languageId,
+      slug: `${parentVideo.slug}/${resolvedLanguageSlug}`
+    },
+    cascade
+  )
 
   return newVariant
 }
@@ -515,24 +521,25 @@ async function checkAndRemoveEmptyParentVariant(
   // availableLanguages in one transaction, so the two commit or roll back
   // together. The recompute reads current source data, so it keeps the
   // language when the parent has a published Variant of its own in it.
-  const { changed } = await removePlaceholderVariant(
-    parentVideoId,
-    parentVariant?.id ?? null
-  )
-
   // Not every caller cascades further up the container hierarchy itself, so
   // cascade from here to keep grandparents in sync. The delete and the
-  // parent's own recompute already committed above, so a cascade failure
+  // parent's own recompute already committed by then, so a cascade failure
   // must not make the cleanup - which already succeeded - appear to have
   // failed.
-  try {
-    if (changed) await updateParentCollectionLanguages(parentVideoId)
-  } catch (error) {
-    logger.error(
-      { error, parentVideoId, languageId },
-      'availableLanguages cascade failed after parent variant cleanup'
-    )
-  }
+  await removePlaceholderVariant(
+    parentVideoId,
+    parentVariant?.id ?? null,
+    async (changed) => {
+      try {
+        if (changed) await updateParentCollectionLanguages(parentVideoId)
+      } catch (error) {
+        logger.error(
+          { error, parentVideoId, languageId },
+          'availableLanguages cascade failed after parent variant cleanup'
+        )
+      }
+    }
+  )
 }
 
 export const VideoVariant = builder.prismaObject('VideoVariant', {

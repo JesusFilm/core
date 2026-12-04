@@ -334,7 +334,7 @@ export async function updateVideoVariant(
   return updated
 }
 
-export interface UploadedVideoVariant {
+export interface SaveUploadedVideoVariantInput {
   // Set when the upload replaces an existing Variant's media.
   existingVariantId?: string
   identity: {
@@ -373,7 +373,7 @@ export async function saveUploadedVideoVariant({
   uploadId,
   onSaved,
   logger
-}: UploadedVideoVariant): Promise<VideoVariant> {
+}: SaveUploadedVideoVariantInput): Promise<VideoVariant> {
   const { videoId, languageId, edition } = identity
   await assertVariantWriteAllowedForContainer({
     videoId,
@@ -539,8 +539,6 @@ export async function deleteVideoVariant(
     throw error
   }
 
-  await announceVideoVariantChanges([
-    { videoId, variantId: id, deleted: true }
-  ])
+  await announceVideoVariantChanges([{ videoId, variantId: id, deleted: true }])
   return deleted
 }
