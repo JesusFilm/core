@@ -515,7 +515,11 @@ describe('languageNameUpdate', () => {
         }
       `),
       variables: {
-        first: { languageId: language.id, nameLanguageId: '529', value: 'First' },
+        first: {
+          languageId: language.id,
+          nameLanguageId: '529',
+          value: 'First'
+        },
         second: {
           languageId: language.id,
           nameLanguageId: '529',
