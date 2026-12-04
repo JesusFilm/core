@@ -121,12 +121,6 @@ function rpc(method: string, params: Record<string, unknown> = {}): string {
   return JSON.stringify({ jsonrpc: '2.0', id: 1, method, params })
 }
 
-async function message(response: Response) {
-  const text = await response.text()
-  const data = text.split('\n').find((line) => line.startsWith('data: '))
-  return JSON.parse(data == null ? text : data.slice('data: '.length))
-}
-
 async function callTool(
   name: string,
   args: Record<string, unknown>,
@@ -135,7 +129,7 @@ async function callTool(
   const response = await endpoint(
     post(rpc('tools/call', { name, arguments: args }))
   )
-  return (await message(response)).result
+  return (await response.json()).result
 }
 
 async function restBody(path: string): Promise<unknown> {
@@ -152,7 +146,7 @@ describe('agents MCP', () => {
     it('lists four domain-prefixed read-only tools in a stable order', async () => {
       const response = await handleMcp(post(rpc('tools/list')))
       expect(response.headers.get('mcp-session-id')).toBeNull()
-      const { tools } = (await message(response)).result
+      const { tools } = (await response.json()).result
       expect(tools.map((tool: { name: string }) => tool.name)).toEqual(TOOLS)
       for (const tool of tools) {
         expect(tool.title).toBeTruthy()
@@ -169,15 +163,35 @@ describe('agents MCP', () => {
       }
     })
 
-    it('answers a 2025-era client with a single event, as the SDK does', async () => {
-      const response = await handleMcp(post(rpc('tools/list')))
-      expect(response.headers.get('content-type')).toContain(
-        'text/event-stream'
+    it.each([
+      [
+        'initialize',
+        {
+          protocolVersion: '2025-11-25',
+          capabilities: {},
+          clientInfo: { name: 'spec', version: '1' }
+        }
+      ],
+      ['tools/list', {}],
+      ['tools/call', { name: 'languages_list', arguments: {} }]
+    ])(
+      'answers %s from a 2025-era client with plain JSON and no session',
+      async (method, params) => {
+        const response = await handleMcp(post(rpc(method, params)))
+        expect(response.status).toBe(200)
+        expect(response.headers.get('content-type')).toContain(
+          'application/json'
+        )
+        expect(response.headers.get('mcp-session-id')).toBeNull()
+        expect((await response.json()).result).toBeDefined()
+      }
+    )
+
+    it('acknowledges a 2025-era notification', async () => {
+      const response = await handleMcp(
+        post('{"jsonrpc":"2.0","method":"notifications/initialized"}')
       )
-      const events = (await response.text())
-        .split('\n')
-        .filter((line) => line.startsWith('data: '))
-      expect(events).toHaveLength(1)
+      expect(response.status).toBe(202)
     })
 
     it('answers a current-protocol client with plain JSON', async () => {

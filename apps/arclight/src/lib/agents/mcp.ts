@@ -1,7 +1,9 @@
 import {
   CallToolResult,
   McpServer,
+  WebStandardStreamableHTTPServerTransport,
   createMcpHandler,
+  isLegacyRequest,
   readRequestBody
 } from '@modelcontextprotocol/server'
 import { z } from 'zod'
@@ -173,15 +175,37 @@ function protocolError(status: number, message: string): Response {
   )
 }
 
+function reportError(error: Error): void {
+  console.warn('agents mcp:', error.message)
+}
+
+async function serveLegacy(
+  service: AgentsService,
+  request: Request
+): Promise<Response> {
+  const server = createServer(service)
+  const transport = new WebStandardStreamableHTTPServerTransport({
+    sessionIdGenerator: undefined,
+    enableJsonResponse: true
+  })
+  transport.onerror = reportError
+  try {
+    await server.connect(transport)
+    return await transport.handleRequest(request)
+  } finally {
+    await server.close()
+  }
+}
+
 export function createMcpEndpoint(
   service: AgentsService = agents
 ): (request: Request) => Promise<Response> {
-  const handler = createMcpHandler(() => createServer(service), {
-    legacy: 'stateless',
+  const modern = createMcpHandler(() => createServer(service), {
+    legacy: 'reject',
     responseMode: 'json',
     maxSubscriptions: 0,
     maxRequestBodySize: MAX_BODY_BYTES,
-    onerror: (error) => console.warn('agents mcp:', error.message)
+    onerror: reportError
   })
 
   return async (request) => {
@@ -190,13 +214,14 @@ export function createMcpEndpoint(
     if (body.text.trimStart().startsWith('[')) {
       return protocolError(400, 'Batch requests are not supported')
     }
-    return handler.fetch(
-      new Request(request.url, {
-        method: request.method,
-        headers: request.headers,
-        body: body.text
-      })
-    )
+    const forwarded = new Request(request.url, {
+      method: request.method,
+      headers: request.headers,
+      body: body.text
+    })
+    return (await isLegacyRequest(forwarded))
+      ? serveLegacy(service, forwarded)
+      : modern.fetch(forwarded)
   }
 }
 

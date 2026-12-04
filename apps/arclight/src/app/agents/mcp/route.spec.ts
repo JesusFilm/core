@@ -168,21 +168,25 @@ describe('/agents/mcp', () => {
     expect(response.headers.get('Allow')).toBe('POST')
   })
 
-  it.each([
-    ['https://api.arclight.org', 204],
-    ['http://api.arclight.org', 403]
-  ])(
-    'compares %s with the scheme the load balancer saw, not the internal one',
-    async (origin, status) => {
-      const response = await OPTIONS(
-        new Request('http://api.arclight.org/agents/mcp', {
-          method: 'OPTIONS',
-          headers: headersFor({ origin, 'x-forwarded-proto': 'https' })
-        })
-      )
-      expect(response.status).toBe(status)
+  it.each(['http', 'https'])(
+    'takes no scheme from a client that sends x-forwarded-proto: %s',
+    async (proto) => {
+      const preflight = (origin: string): Promise<Response> =>
+        OPTIONS(bare('OPTIONS', { origin, 'x-forwarded-proto': proto }))
+      expect((await preflight('https://api.arclight.org')).status).toBe(204)
+      expect((await preflight('http://api.arclight.org')).status).toBe(403)
     }
   )
+
+  it('accepts a plain http same origin on a local host only', async () => {
+    const response = await OPTIONS(
+      bare('OPTIONS', {
+        host: 'localhost:4600',
+        origin: 'http://localhost:4600'
+      })
+    )
+    expect(response.status).toBe(204)
+  })
 
   it('answers a CORS preflight', async () => {
     const response = await OPTIONS(

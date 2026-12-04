@@ -11,13 +11,17 @@ function fromEnv(value: string | undefined): string[] {
     .filter((entry) => entry !== '')
 }
 
-function isAllowedHost(host: string): boolean {
-  let hostname: string
+function hostnameOf(host: string): string | null {
   try {
-    hostname = new URL(`http://${host}`).hostname
+    return new URL(`http://${host}`).hostname
   } catch {
-    return false
+    return null
   }
+}
+
+function isAllowedHost(host: string): boolean {
+  const hostname = hostnameOf(host)
+  if (hostname == null) return false
   return (
     LOCAL_HOSTS.includes(hostname) ||
     PUBLIC_DOMAINS.some(
@@ -27,17 +31,13 @@ function isAllowedHost(host: string): boolean {
   )
 }
 
-function isAllowedOrigin(
-  request: Request,
-  host: string,
-  origin: string
-): boolean {
-  const forwarded = request.headers.get('x-forwarded-proto')?.split(',')[0]
-  const protocol = forwarded?.trim() ?? new URL(request.url).protocol
-  const scheme = protocol.startsWith('https') ? 'https' : 'http'
+function isAllowedOrigin(host: string, origin: string): boolean {
+  const isLocal = LOCAL_HOSTS.includes(hostnameOf(host) ?? '')
+  const schemes = isLocal ? ['https', 'http'] : ['https']
   return (
-    origin === new URL(`${scheme}://${host}`).origin ||
-    fromEnv(process.env.AGENTS_MCP_ALLOWED_ORIGINS).includes(origin)
+    schemes.some(
+      (scheme) => origin === new URL(`${scheme}://${host}`).origin
+    ) || fromEnv(process.env.AGENTS_MCP_ALLOWED_ORIGINS).includes(origin)
   )
 }
 
@@ -68,7 +68,7 @@ function guarded(
       return forbidden('forbidden_host', 'Host is not allowed')
     }
     const origin = request.headers.get('origin')
-    if (origin != null && !isAllowedOrigin(request, host, origin)) {
+    if (origin != null && !isAllowedOrigin(host, origin)) {
       return forbidden('forbidden_origin', 'Origin is not allowed')
     }
     const response = await respond(request)
