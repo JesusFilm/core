@@ -391,7 +391,9 @@
     }
   },
   "pnpm": {
-    "overrides": {},
+    "overrides": {
+      "websocket-driver": "^0.8.2"
+    },
     "packageExtensions": {
       "i18next-cli": {
         "dependencies": {
