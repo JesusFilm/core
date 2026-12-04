@@ -1,6 +1,7 @@
 import { Prisma, prisma } from '@core/prisma/languages/client'
 
 import { parseFullTextSearch } from '../../lib/parseFullTextSearch'
+import { ENGLISH_LANGUAGE_ID } from '../../lib/primaryLanguageName'
 import { DateTimeFilter, builder, toPrismaDateTimeFilter } from '../builder'
 
 enum LanguageIdType {
@@ -295,12 +296,10 @@ builder.mutationFields((t) => ({
     },
     resolve: async (query, _parent, { input }) => {
       const languageId = input.nameLanguageId ?? input.languageId
-      const primary = input.nameLanguageId == null
       const existingName = await prisma.languageName.findFirst({
         where: {
           parentLanguageId: input.languageId,
-          languageId,
-          primary
+          languageId
         },
         select: { id: true }
       })
@@ -315,7 +314,7 @@ builder.mutationFields((t) => ({
           data: {
             parentLanguageId: input.languageId,
             languageId,
-            primary,
+            primary: languageId === ENGLISH_LANGUAGE_ID,
             value: input.value.trim()
           }
         })

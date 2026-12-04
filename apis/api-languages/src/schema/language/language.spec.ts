@@ -285,8 +285,7 @@ describe('languageNameUpdate', () => {
     expect(prismaMock.languageName.findFirst).toHaveBeenCalledWith({
       where: {
         parentLanguageId: language.id,
-        languageId: '529',
-        primary: false
+        languageId: '529'
       },
       select: { id: true }
     })
@@ -345,7 +344,7 @@ describe('languageNameUpdate', () => {
       data: {
         parentLanguageId: language.id,
         languageId: '529',
-        primary: false,
+        primary: true,
         value: 'Mandarin Chinese'
       }
     })
@@ -381,7 +380,7 @@ describe('languageNameUpdate', () => {
       data: {
         parentLanguageId: language.id,
         languageId: language.id,
-        primary: true,
+        primary: false,
         value: '普通話'
       }
     })
