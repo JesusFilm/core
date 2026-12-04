@@ -10,7 +10,7 @@ import {
 } from '@core/yoga/mcp/readContract'
 
 import type { AuthConfig } from './config'
-import type { Identity } from './identity'
+import { type Identity, IdentityIneligible } from './identity'
 import { createReadAuthority } from './reads'
 import { type Database, captureGates, databaseTime, lockGates } from './store'
 
@@ -43,6 +43,15 @@ const edit = {
   idempotencyKey: 'synthetic-write-key-10794'
 }
 const requests: ReadRequest[] = [
+  {
+    tool: 'journey_activity',
+    input: {
+      journeyId: 'draft',
+      action: 'start',
+      activityId: '11111111-1111-4111-8111-111111111111',
+      idempotencyKey: '22222222-2222-4222-8222-222222222222'
+    }
+  },
   {
     tool: 'journey_edit',
     input: {
@@ -91,6 +100,95 @@ const requests: ReadRequest[] = [
     }
   }
 ]
+
+describe('current connection activity eligibility', () => {
+  const now = new Date('2026-12-04T00:00:00Z')
+  function fixture() {
+    const db = mockDeep<Database>()
+    const connection = {
+      id: 'connection',
+      userId: 'alice',
+      clientId: 'client',
+      version: 1,
+      ...dynamicPolicy,
+      mode: 'edit',
+      environment: 'local',
+      revokedAt: null,
+      firebaseAuthTime: 123,
+      firebaseCreatedAt: 'created',
+      expiresAt: new Date(now.getTime() + 60000)
+    }
+    db.userAIAgent.findUnique.mockResolvedValue(connection as never)
+    db.userAIAgent.findUniqueOrThrow.mockResolvedValue(connection as never)
+    db.$transaction.mockImplementation(async (callback) =>
+      (callback as (tx: Database) => Promise<unknown>)(db)
+    )
+    vi.mocked(databaseTime).mockResolvedValue(now)
+    vi.mocked(captureGates).mockResolvedValue([])
+    vi.mocked(lockGates).mockResolvedValue(undefined)
+    const identity = {
+      check: vi.fn().mockResolvedValue(undefined)
+    } as unknown as Identity
+    const authority = createReadAuthority(
+      config,
+      db,
+      identity,
+      {} as OidcProvider
+    )
+    const check = (secret = config.AUTH_READ_OWNER_SECRET) =>
+      authority('/internal/reads/activity', `Bearer ${secret}`, {
+        journeyId: 'journey',
+        teamId: 'team',
+        connections: [
+          {
+            connectionId: 'connection',
+            actorId: 'alice',
+            clientId: 'client',
+            grantVersion: 1
+          }
+        ]
+      })
+    return { check, connection, identity }
+  }
+
+  it('uses owner authentication and current identity and grant checks, returning no actor details', async () => {
+    const { check, identity } = fixture()
+    await expect(check('wrong-secret')).rejects.toThrow('Access denied')
+    expect(await check()).toEqual({ connectionIds: ['connection'] })
+    expect(identity.check).toHaveBeenCalledWith({
+      userId: 'alice',
+      authTime: 123,
+      createdAt: 'created'
+    })
+  })
+
+  it.each([
+    { mode: 'view' },
+    { revokedAt: now },
+    { expiresAt: now },
+    { version: 2 },
+    { userId: 'bob' },
+    { clientId: 'other' },
+    { policy: 'fixed-journeys' },
+    { environment: 'stage' }
+  ])('excludes an ineligible connection: %j', async (patch) => {
+    const { check, connection } = fixture()
+    Object.assign(connection, patch)
+    expect(await check()).toEqual({ connectionIds: [] })
+  })
+
+  it('excludes disabled or revoked identities and connections whose gates closed', async () => {
+    const { check, identity } = fixture()
+    vi.mocked(identity.check).mockRejectedValueOnce(
+      new IdentityIneligible('disabled')
+    )
+    expect(await check()).toEqual({ connectionIds: [] })
+    vi.mocked(lockGates).mockRejectedValueOnce(
+      new Error('dependency unavailable')
+    )
+    await expect(check()).rejects.toThrow('dependency unavailable')
+  })
+})
 
 describe('approved scope at restricted exchange', () => {
   it.each(requests)(

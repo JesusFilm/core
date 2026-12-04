@@ -2077,6 +2077,7 @@ type AdminJourneyUpdate @join__type(graph: API_JOURNEYS_MODERN)  {
   revision: String!
   currentRevision: String!
   focusStepId: ID
+  agentActive: Boolean!
 }
 
 type AgentEligibleJourney @join__type(graph: API_JOURNEYS_MODERN)  {

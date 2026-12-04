@@ -535,6 +535,32 @@ model UserRole {
   @@index(userId)
 }
 
+// Presence is independent of content, revisions and undo history.
+model McpJourneyActivity {
+  connectionId String
+  journeyId String
+  activityId String
+  actorId String
+  clientId String
+  grantVersion Int
+  aiEditingGeneration BigInt
+  expiresAt DateTime
+  finishedAt DateTime?
+
+  @@id([connectionId, journeyId])
+  @@index([journeyId, expiresAt])
+}
+
+// Retain accepted signal keys so delayed retries cannot restart finished work.
+model McpJourneyActivitySignal {
+  connectionId String
+  idempotencyKey String
+  payloadHash String
+  result Json
+
+  @@id([connectionId, idempotencyKey])
+}
+
 model McpReadExecution {
   id          String   @id
   executorId  String

@@ -45,6 +45,7 @@ describe('committed Admin notices', () => {
       where: { journeyId: 'journey' },
       data: { lastMcpRevision: 2n, lastMcpFocusStepId: 'step' }
     })
+    expect(db.mcpJourneyActivity.updateMany).toHaveBeenCalledOnce()
   })
 
   it('does not notify again for a no-op or an exact idempotent replay', async () => {
@@ -53,10 +54,12 @@ describe('committed Admin notices', () => {
       edit([{ type: 'typography_set', blockId: 'text', content: 'Original' }])
     )
     expect(db.journeyRevision.update).not.toHaveBeenCalled()
+    expect(db.mcpJourneyActivity.updateMany).not.toHaveBeenCalled()
     const request = edit()
     await invoke(request)
     await invoke(request)
     expect(db.journeyRevision.update).toHaveBeenCalledTimes(1)
+    expect(db.mcpJourneyActivity.updateMany).toHaveBeenCalledTimes(1)
   })
 
   it('chooses the last authored surviving Card, excluding reorders and deleted targets', async () => {

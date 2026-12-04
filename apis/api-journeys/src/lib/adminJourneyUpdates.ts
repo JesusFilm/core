@@ -4,17 +4,20 @@ import type { PrismaClient } from '@core/prisma/journeys/client'
 
 import { Action, journeyAcl } from '../schema/journey/journey.acl'
 
+import { type ActivityAuthority, readJourneyActivity } from './mcpActivity'
+
 export interface AdminJourneyUpdate {
   revision: string
   currentRevision: string
   focusStepId: string | null
+  agentActive: boolean
 }
 
-export async function readAdminJourneyUpdate(
+async function assertAdminJourneyAccess(
   db: PrismaClient,
   journeyId: string,
   userId: string
-): Promise<AdminJourneyUpdate> {
+): Promise<void> {
   const [journey, role] = await Promise.all([
     db.journey.findUnique({
       where: { id: journeyId, deletedAt: null },
@@ -32,12 +35,29 @@ export async function readAdminJourneyUpdate(
     throw new GraphQLError('user is not allowed to view journey', {
       extensions: { code: 'FORBIDDEN' }
     })
+}
+
+export async function readAdminJourneyUpdate(
+  db: PrismaClient,
+  journeyId: string,
+  userId: string,
+  activityAuthority?: ActivityAuthority
+): Promise<AdminJourneyUpdate> {
+  await assertAdminJourneyAccess(db, journeyId, userId)
   const marker = await db.journeyRevision.findUnique({ where: { journeyId } })
   if (!marker) throw new Error('journey revision unavailable')
+  const agentActive = await readJourneyActivity(
+    db,
+    journeyId,
+    activityAuthority
+  )
+  // Presence can await another service. Recheck the subscriber after that wait.
+  if (activityAuthority) await assertAdminJourneyAccess(db, journeyId, userId)
   return {
     revision: marker.lastMcpRevision?.toString() ?? '0',
     currentRevision: marker.revision.toString(),
-    focusStepId: marker.lastMcpFocusStepId ?? null
+    focusStepId: marker.lastMcpFocusStepId ?? null,
+    agentActive
   }
 }
 
@@ -45,7 +65,8 @@ export async function readAdminJourneyUpdate(
 export function subscribeAdminJourneyUpdates(
   db: PrismaClient,
   journeyId: string,
-  userId: string
+  userId: string,
+  activityAuthority?: ActivityAuthority
 ): AsyncIterableIterator<AdminJourneyUpdate> {
   let stopped = false
   let wake: (() => void) | undefined
@@ -60,10 +81,16 @@ export function subscribeAdminJourneyUpdates(
   const iterator = (async function* () {
     let delivered: string | undefined
     while (!stopped) {
-      const notice = await readAdminJourneyUpdate(db, journeyId, userId)
+      const notice = await readAdminJourneyUpdate(
+        db,
+        journeyId,
+        userId,
+        activityAuthority
+      )
       if (stopped) return
-      if (notice.revision !== delivered) {
-        delivered = notice.revision
+      const displayState = `${notice.revision}:${notice.agentActive}`
+      if (displayState !== delivered) {
+        delivered = displayState
         yield notice
       }
       if (stopped) return

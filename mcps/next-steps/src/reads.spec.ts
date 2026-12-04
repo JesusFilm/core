@@ -45,6 +45,43 @@ describe('versioned owning-service results', () => {
     fetchMock.mockResolvedValueOnce(Response.json({ credential: 'signed' }))
   })
 
+  it('sends activity through granted exchange, owning execution and fresh output authorization', async () => {
+    const reads = session()
+    const request = {
+      tool: 'journey_activity' as const,
+      input: {
+        journeyId: 'journey',
+        action: 'renew' as const,
+        activityId: randomUUID(),
+        idempotencyKey: randomUUID()
+      }
+    }
+    const data = {
+      contractVersion: '1',
+      kind: 'journey_activity',
+      journeyId: 'journey',
+      activityId: request.input.activityId,
+      active: true,
+      expiresAt: '2026-12-04T00:30:00.000Z'
+    }
+    fetchMock.mockResolvedValueOnce(Response.json({ data }))
+    expect(await reads.read(request)).toEqual(data)
+    const exchange = JSON.parse(fetchMock.mock.calls[0][1]?.body as string)
+    expect(exchange.request).toEqual(request)
+    expect(
+      JSON.parse(fetchMock.mock.calls[1][1]?.body as string)
+    ).toMatchObject({ stage: 'read', request })
+    fetchMock.mockResolvedValueOnce(Response.json({ permitId: randomUUID() }))
+    await reads.authorizeOutput(Buffer.from('wire response'))
+    expect(
+      JSON.parse(fetchMock.mock.calls[2][1]?.body as string)
+    ).toMatchObject({
+      stage: 'output',
+      request,
+      dataHash: fingerprint(data)
+    })
+  })
+
   it('sends exchanges to the private authority while retaining the public issuer', async () => {
     const issuerUrl = new URL('https://issuer.example')
     const reads = createReadSession(

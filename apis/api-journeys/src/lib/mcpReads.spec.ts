@@ -83,6 +83,12 @@ function fixture(media = false) {
     status: 'prepared'
   } as never)
   db.mcpReadExecution.findMany.mockResolvedValue([])
+  db.mcpEditNamespace.findUniqueOrThrow.mockResolvedValue({
+    id: 'connection',
+    actorId: 'alice',
+    clientId: 'client',
+    retiredAt: null
+  } as never)
   db.$transaction.mockImplementation(async (callback) =>
     (callback as (tx: PrismaClient) => Promise<unknown>)(db)
   )
@@ -119,7 +125,9 @@ function fixture(media = false) {
           }
         : {})
     },
-    db
+    db,
+    undefined,
+    { now: () => new Date() }
   )
   const invoke = (
     requestInput: ReadRequest = input,
@@ -158,6 +166,93 @@ function fixture(media = false) {
 
 describe('dynamic private owner release', () => {
   beforeEach(() => vi.clearAllMocks())
+
+  it('starts explicitly authorized planning activity without changing journey content', async () => {
+    const { db, invoke } = fixture()
+    const request = {
+      tool: 'journey_activity',
+      input: {
+        journeyId: 'journey',
+        action: 'start',
+        activityId: randomUUID(),
+        idempotencyKey: randomUUID()
+      }
+    } satisfies ReadRequest
+    const response = await invoke(request, {
+      mode: 'edit',
+      scope: 'journeys:edit',
+      requestHash: fingerprint(request)
+    })
+    expect(response.status).toBe(200)
+    expect(await response.json()).toMatchObject({
+      data: {
+        kind: 'journey_activity',
+        active: true,
+        activityId: request.input.activityId
+      }
+    })
+    expect(db.mcpJourneyActivity.upsert).toHaveBeenCalledOnce()
+    expect(db.block.update).not.toHaveBeenCalled()
+    expect(db.journeyRevision.update).not.toHaveBeenCalled()
+  })
+
+  it('releases the stored activity receipt under fresh rights without renewing during output', async () => {
+    const { db, invoke } = fixture()
+    const request = {
+      tool: 'journey_activity',
+      input: {
+        journeyId: 'journey',
+        action: 'start',
+        activityId: randomUUID(),
+        idempotencyKey: randomUUID()
+      }
+    } satisfies ReadRequest
+    const identity = {
+      mode: 'edit',
+      scope: 'journeys:edit',
+      requestHash: fingerprint(request)
+    }
+    const first = await invoke(request, identity)
+    expect(first.status).toBe(200)
+    const { data } = await first.json()
+    const stored = db.mcpJourneyActivitySignal.create.mock.calls[0][0].data
+    db.mcpJourneyActivitySignal.findUnique.mockResolvedValue(stored as never)
+    const output = await invoke(request, identity, 'output', fingerprint(data))
+    expect(output.status).toBe(200)
+    expect(db.mcpJourneyActivity.upsert).toHaveBeenCalledTimes(1)
+    vi.mocked(postJson).mockRejectedValue(new Error('revoked'))
+    expect(
+      (await invoke(request, identity, 'output', fingerprint(data))).status
+    ).toBe(403)
+  })
+
+  it.each(['view', 'wrong-journey', 'no-edit-rights', 'disabled', 'revoked'])(
+    'denies activity for %s before storing presence',
+    async (reason) => {
+      const { db, journey, invoke } = fixture()
+      const request = {
+        tool: 'journey_activity',
+        input: {
+          journeyId: 'journey',
+          action: 'start',
+          activityId: randomUUID(),
+          idempotencyKey: randomUUID()
+        }
+      } satisfies ReadRequest
+      if (reason === 'no-edit-rights') journey.team.userTeams = []
+      if (reason === 'disabled') journey.aiEditingEnabled = false
+      if (reason === 'revoked')
+        vi.mocked(postJson).mockRejectedValue(new Error('Access denied'))
+      const response = await invoke(request, {
+        mode: reason === 'view' ? 'view' : 'edit',
+        scope: 'journeys:edit',
+        journeyIds: reason === 'wrong-journey' ? ['other'] : ['journey'],
+        requestHash: fingerprint(request)
+      })
+      expect(response.status).toBe(403)
+      expect(db.mcpJourneyActivity.upsert).not.toHaveBeenCalled()
+    }
+  )
 
   it('settles and cleans up accepted work while Redis delivery readiness never resolves', async () => {
     const { db } = fixture()

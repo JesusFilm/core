@@ -66,6 +66,64 @@ const toolFailure = z.object({
 })
 
 describe('social preview authoring discovery', () => {
+  it('discovers and dispatches explicit activity actions for planning and completion', async () => {
+    const activityId = '11111111-1111-4111-8111-111111111111'
+    const read = vi
+      .fn<ReadSession['read']>()
+      .mockImplementation(async (request) =>
+        request.tool === 'journey_activity'
+          ? {
+              contractVersion: '1',
+              kind: 'journey_activity',
+              journeyId: 'journey',
+              activityId,
+              active: request.input.action !== 'finish',
+              expiresAt:
+                request.input.action === 'finish'
+                  ? null
+                  : '2026-12-04T00:30:00.000Z'
+            }
+          : { contractVersion: '1', journeys: [] }
+      )
+    await withProtocol(read, async (call, listTools) => {
+      const listing = z
+        .object({
+          result: z.object({
+            tools: z.array(
+              z.object({ name: z.string(), description: z.string() })
+            )
+          })
+        })
+        .parse(await listTools())
+      const activity = listing.result.tools.find(
+        ({ name }) => name === 'journey_activity'
+      )
+      expect(activity?.description).toContain('planning without saving')
+      expect(activity?.description).toContain('idle heartbeats')
+      for (const action of ['start', 'renew', 'finish']) {
+        const input = {
+          journeyId: 'journey',
+          activityId,
+          action,
+          idempotencyKey: '22222222-2222-4222-8222-222222222222'
+        }
+        const response = await call('journey_activity', input)
+        expect(response).toMatchObject({
+          result: {
+            structuredContent: {
+              kind: 'journey_activity',
+              active: action !== 'finish'
+            }
+          }
+        })
+        expect(read).toHaveBeenLastCalledWith({
+          tool: 'journey_activity',
+          input
+        })
+      }
+    })
+  })
+
   it.each([
     configuredMedia({ MCP_MEDIA_ENABLED: 'true' }),
     unavailableMedia('disabled')

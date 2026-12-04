@@ -50,6 +50,10 @@ import {
   readJourneyRevision
 } from './journeyRevision/journeyRevision'
 import { countJourneySave } from './journeySaveCounts'
+import {
+  canSignalJourneyActivity,
+  renewJourneyActivityAfterSave
+} from './mcpActivity'
 import { type FeatureCheck } from './mcpAppearance'
 import {
   plannedAuthoringRequirements,
@@ -305,13 +309,7 @@ export function createJourneyEditHandler(
           !profile?.acceptedTermsAt ||
           !journey ||
           journey.teamId !== resource.teamId ||
-          journey.template === true ||
-          journey.templateSite === true ||
-          journey.aiEditingEnabled !== true ||
-          !['draft', 'published'].includes(journey.status) ||
-          !journeyAcl(Action.Update, journey, {
-            id: claims.subject
-          } as Parameters<typeof journeyAcl>[2])
+          !canSignalJourneyActivity(journey, claims.subject)
         )
           throw new Error('ACCESS_DENIED_OR_NOT_FOUND')
         return journey
@@ -861,6 +859,13 @@ export function createJourneyEditHandler(
             const revision = await readJourneyRevision(tx, journey.id)
             let focusStepId: string | null = null
             if (contentChanged) {
+              await renewJourneyActivityAfterSave(
+                tx,
+                journey.id,
+                claims,
+                journey.aiEditingGeneration,
+                hooks.now
+              )
               focusStepId =
                 operation.tool === 'journey_edit'
                   ? await mcpFocusStep(

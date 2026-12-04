@@ -43,6 +43,7 @@ import { structureCommandNames } from '@core/yoga/mcp/structureContract'
 
 import { Action, type Journey, journeyAcl } from '../schema/journey/journey.acl'
 
+import { canSignalJourneyActivity, signalJourneyActivity } from './mcpActivity'
 import {
   discoverJourneys,
   discoveryCursor,
@@ -371,6 +372,17 @@ export function createJourneyReadHandler(
         })
       )
       pendingPermit = permitId
+      if (dataRequest.tool === 'journey_activity') {
+        await db.mcpEditNamespace.upsert({
+          where: { id: claims.connectionId },
+          create: {
+            id: claims.connectionId,
+            actorId: claims.subject,
+            clientId: claims.clientId
+          },
+          update: {}
+        })
+      }
       if (body.stage === 'read') {
         await db.mcpReadExecution.create({
           data: {
@@ -420,11 +432,27 @@ export function createJourneyReadHandler(
             if (execution.status !== 'prepared')
               throw new Error('Access denied')
           }
+          if (dataRequest.tool === 'journey_activity') {
+            await tx.$queryRaw`SELECT id FROM "McpEditNamespace" WHERE id = ${claims.connectionId} FOR UPDATE`
+            const namespace = await tx.mcpEditNamespace.findUniqueOrThrow({
+              where: { id: claims.connectionId }
+            })
+            if (
+              namespace.retiredAt ||
+              namespace.actorId !== claims.subject ||
+              namespace.clientId !== claims.clientId
+            )
+              throw new Error('Access denied')
+          }
           const ordered = [...resources].sort((a, b) =>
             a.id < b.id ? -1 : a.id > b.id ? 1 : 0
           )
-          for (const resource of ordered)
-            await tx.$queryRaw`SELECT id FROM "Journey" WHERE id = ${resource.id} FOR SHARE`
+          for (const resource of ordered) {
+            if (dataRequest.tool === 'journey_activity')
+              await tx.$queryRaw`SELECT id FROM "Journey" WHERE id = ${resource.id} FOR NO KEY UPDATE`
+            else
+              await tx.$queryRaw`SELECT id FROM "Journey" WHERE id = ${resource.id} FOR SHARE`
+          }
           const profile = await tx.journeyProfile.findUnique({
             where: { userId: claims.subject }
           })
@@ -462,6 +490,15 @@ export function createJourneyReadHandler(
             throw new Error('Access denied')
           if (body.request.tool !== 'journeys_list' && allowed.length !== 1)
             throw new Error('Access denied')
+          if (
+            dataRequest.tool === 'journey_activity' &&
+            (!config.editsEnabled ||
+              claims.mode !== 'edit' ||
+              claims.scope !== 'journeys:edit' ||
+              !allowed[0] ||
+              !canSignalJourneyActivity(allowed[0], claims.subject))
+          )
+            throw new Error('Access denied')
           const witness =
             body.stage === 'output'
               ? await tx.mcpReadExecution.findUnique({
@@ -469,7 +506,17 @@ export function createJourneyReadHandler(
                 })
               : undefined
           let data: ReadResult
-          if (witness?.status === 'settled' && witness.failureCode) {
+          if (dataRequest.tool === 'journey_activity') {
+            await authority('accept', { credential, permitId })
+            data = await signalJourneyActivity(
+              tx,
+              dataRequest.input,
+              claims,
+              allowed[0].aiEditingGeneration,
+              body.stage === 'read',
+              editHooks?.now
+            )
+          } else if (witness?.status === 'settled' && witness.failureCode) {
             data = readFailure.parse({
               contractVersion: resultContractVersion,
               kind: 'read_failure',
@@ -540,7 +587,8 @@ export function createJourneyReadHandler(
           }
           if (body.stage === 'output' && fingerprint(data) !== body.dataHash)
             throw new Error('Access denied')
-          await authority('accept', { credential, permitId })
+          if (dataRequest.tool !== 'journey_activity')
+            await authority('accept', { credential, permitId })
           if (readPermit)
             await tx.mcpReadExecution.update({
               where: { id: readPermit },
@@ -624,11 +672,7 @@ function editCapabilities(
   const editable =
     config.editsEnabled &&
     claims.mode === 'edit' &&
-    ['draft', 'published'].includes(journey.status) &&
-    journey.aiEditingEnabled &&
-    journeyAcl(Action.Update, journey, { id: claims.subject } as Parameters<
-      typeof journeyAcl
-    >[2])
+    canSignalJourneyActivity(journey, claims.subject)
   const mediaEnabled = Boolean(config.media && media.sources)
   return {
     allowedOperations: [
@@ -636,6 +680,7 @@ function editCapabilities(
       'journey_preview',
       ...(editable
         ? [
+            'journey_activity',
             'journey_edit',
             'journey_operation_get',
             'journey_history',

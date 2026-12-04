@@ -1,0 +1,343 @@
+import { randomUUID } from 'node:crypto'
+
+import { mockDeep } from 'vitest-mock-extended'
+
+import type {
+  McpJourneyActivity,
+  McpJourneyActivitySignal,
+  PrismaClient
+} from '@core/prisma/journeys/client'
+import { type ReadCredential, postJson } from '@core/yoga/mcp/readContract'
+
+import {
+  readJourneyActivity,
+  renewJourneyActivityAfterSave,
+  signalJourneyActivity
+} from './mcpActivity'
+import { cleanupJourneyEdits } from './mcpEditsStore'
+
+vi.mock('@core/yoga/mcp/readContract', async (original) => ({
+  ...(await original<typeof import('@core/yoga/mcp/readContract')>()),
+  postJson: vi.fn()
+}))
+
+const config = {
+  authorityUrl: 'https://auth.example',
+  authoritySecret: 'controlled-secret-at-least-32-characters'
+}
+const claims = {
+  connectionId: 'connection',
+  subject: 'alice',
+  clientId: 'client',
+  grantVersion: 1
+} as ReadCredential
+function resolved(value: unknown): never {
+  return Promise.resolve(value) as never
+}
+function fixture() {
+  const db = mockDeep<PrismaClient>()
+  const activities = new Map<string, McpJourneyActivity>()
+  const signals = new Map<string, McpJourneyActivitySignal>()
+  const clock = () => new Date()
+  db.mcpJourneyActivity.findUnique.mockImplementation(({ where }) =>
+    resolved(activities.get(where.connectionId_journeyId!.connectionId) ?? null)
+  )
+  db.mcpJourneyActivity.upsert.mockImplementation(({ create }) => {
+    const row = create as McpJourneyActivity
+    activities.set(row.connectionId, { ...row })
+    return resolved(row)
+  })
+  db.mcpJourneyActivity.update.mockImplementation(({ where, data }) => {
+    const row = activities.get(where.connectionId_journeyId!.connectionId)!
+    Object.assign(row, data)
+    return resolved(row)
+  })
+  db.mcpJourneyActivity.updateMany.mockImplementation(({ where, data }) => {
+    const row = activities.get(where!.connectionId as string)
+    if (
+      !row ||
+      row.finishedAt ||
+      row.expiresAt <= clock() ||
+      row.grantVersion !== where!.grantVersion
+    )
+      return resolved({ count: 0 })
+    Object.assign(row, data)
+    return resolved({ count: 1 })
+  })
+  db.mcpJourneyActivitySignal.findUnique.mockImplementation(({ where }) => {
+    const key = where.connectionId_idempotencyKey!
+    return resolved(
+      signals.get(`${key.connectionId}:${key.idempotencyKey}`) ?? null
+    )
+  })
+  db.mcpJourneyActivitySignal.create.mockImplementation(({ data }) => {
+    const row = data as McpJourneyActivitySignal
+    signals.set(`${row.connectionId}:${row.idempotencyKey}`, row)
+    return resolved(row)
+  })
+  db.mcpJourneyActivity.findMany.mockImplementation(({ where } = {}) =>
+    resolved(
+      [...activities.values()].filter(
+        (row) =>
+          !row.finishedAt &&
+          row.expiresAt > clock() &&
+          (!where?.connectionId ||
+            row.connectionId > (where.connectionId as { gt: string }).gt)
+      )
+    )
+  )
+  db.mcpJourneyActivity.findFirst.mockImplementation(() =>
+    resolved(
+      [...activities.values()].find(
+        (row) => !row.finishedAt && row.expiresAt > clock()
+      ) ?? null
+    )
+  )
+  db.journey.findUnique.mockResolvedValue({
+    id: 'journey',
+    teamId: 'team',
+    status: 'draft',
+    aiEditingEnabled: true,
+    aiEditingGeneration: 1n,
+    userJourneys: [],
+    team: { userTeams: [{ userId: 'alice', role: 'member' }] }
+  } as never)
+  db.journeyProfile.findMany.mockResolvedValue([{ userId: 'alice' }] as never)
+  vi.mocked(postJson).mockResolvedValue({
+    connectionIds: ['connection', 'second']
+  })
+  const signal = (
+    action: 'start' | 'renew' | 'finish',
+    activityId: string,
+    key = randomUUID(),
+    identity = claims
+  ) =>
+    signalJourneyActivity(
+      db,
+      { action, activityId, idempotencyKey: key, journeyId: 'journey' },
+      identity,
+      1n,
+      true,
+      clock
+    )
+  const active = () => readJourneyActivity(db, 'journey', config, clock)
+  return { db, signal, active, activities, clock }
+}
+
+describe('explicit journey activity', () => {
+  beforeEach(() => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-12-04T00:00:00Z'))
+  })
+
+  afterEach(() => vi.useRealTimers())
+
+  it('erases activity and signal receipts through existing connection-retirement cleanup', async () => {
+    const { db, clock } = fixture()
+    const namespace = {
+      id: 'connection',
+      actorId: 'alice',
+      clientId: 'client',
+      retiredAt: null
+    }
+    db.mcpEditNamespace.findMany
+      .mockResolvedValue([])
+      .mockResolvedValueOnce([namespace] as never)
+    db.$transaction.mockImplementation(async (callback) =>
+      (callback as (tx: PrismaClient) => Promise<unknown>)(db)
+    )
+    vi.mocked(postJson).mockResolvedValue({
+      observedAt: clock().toISOString(),
+      connections: [
+        {
+          id: 'connection',
+          userId: 'alice',
+          clientId: 'client',
+          expiresAt: clock().toISOString(),
+          revokedAt: clock().toISOString(),
+          accountRetired: false,
+          historyGeneration: 0,
+          historyPurgeRequestedAt: null
+        }
+      ]
+    })
+    expect(await cleanupJourneyEdits(db, config, clock)).toBe(0)
+    expect(db.mcpJourneyActivity.deleteMany).toHaveBeenCalledWith({
+      where: { connectionId: 'connection' }
+    })
+    expect(db.mcpJourneyActivitySignal.deleteMany).toHaveBeenCalledWith({
+      where: { connectionId: 'connection' }
+    })
+    expect(db.mcpEditNamespace.update).toHaveBeenCalledWith({
+      where: { id: 'connection' },
+      data: { retiredAt: clock() }
+    })
+  })
+
+  it('shows planning work, renews on a substantive turn and finishes without touching content or revisions', async () => {
+    const { db, signal, active } = fixture()
+    const activity = randomUUID()
+    expect(await signal('start', activity)).toMatchObject({
+      active: true,
+      expiresAt: '2026-12-04T00:30:00.000Z'
+    })
+    expect(await active()).toBe(true)
+    vi.advanceTimersByTime(20 * 60 * 1000)
+    expect(await signal('renew', activity)).toMatchObject({
+      active: true,
+      expiresAt: '2026-12-04T00:50:00.000Z'
+    })
+    vi.advanceTimersByTime(15 * 60 * 1000)
+    expect(await active()).toBe(true)
+    await signal('finish', activity)
+    expect(await active()).toBe(false)
+    expect(db.journey.update).not.toHaveBeenCalled()
+    expect(db.journeyRevision.update).not.toHaveBeenCalled()
+    expect(db.mcpEditHistory.create).not.toHaveBeenCalled()
+  })
+
+  it('expires at exactly 30 minutes and requires an explicit new session after timeout', async () => {
+    const { signal, active } = fixture()
+    const activity = randomUUID()
+    await signal('start', activity)
+    vi.advanceTimersByTime(30 * 60 * 1000)
+    expect(await active()).toBe(false)
+    expect((await signal('renew', activity)).active).toBe(false)
+    expect((await signal('start', activity)).active).toBe(false)
+    expect((await signal('start', randomUUID())).active).toBe(true)
+  })
+
+  it('replays duplicate signals without extending inactivity or restarting finished work', async () => {
+    const { signal, active, activities } = fixture()
+    const activity = randomUUID(),
+      key = randomUUID()
+    const first = await signal('start', activity, key)
+    vi.advanceTimersByTime(10 * 60 * 1000)
+    expect(await signal('start', activity, key)).toEqual(first)
+    expect(activities.get('connection')?.expiresAt.toISOString()).toBe(
+      '2026-12-04T00:30:00.000Z'
+    )
+    await signal('finish', activity)
+    await signal('start', activity, key)
+    expect(await active()).toBe(false)
+    await expect(signal('renew', activity, key)).rejects.toThrow(
+      'VALIDATION_FAILED'
+    )
+  })
+
+  it('a delayed finish or renewal cannot end or replace newer work', async () => {
+    const { signal, active, activities } = fixture()
+    const old = randomUUID(),
+      current = randomUUID()
+    await signal('start', old)
+    await signal('finish', old)
+    await signal('start', current)
+    await signal('finish', old)
+    expect((await signal('renew', old)).active).toBe(false)
+    expect(await active()).toBe(true)
+    expect(activities.get('connection')?.activityId).toBe(current)
+  })
+
+  it('keeps one aggregate display state until both edit connections finish, including a fresh reader', async () => {
+    const { db, signal, active, clock } = fixture()
+    const first = randomUUID(),
+      second = randomUUID()
+    await signal('start', first)
+    await signal('start', second, randomUUID(), {
+      ...claims,
+      connectionId: 'second'
+    })
+    await signal('finish', first)
+    expect(await readJourneyActivity(db, 'journey', config, clock)).toBe(true)
+    await signal('finish', second, randomUUID(), {
+      ...claims,
+      connectionId: 'second'
+    })
+    expect(await active()).toBe(false)
+  })
+
+  it('renews only currently active explicit work after a successful save', async () => {
+    const { db, signal, activities, clock } = fixture()
+    await renewJourneyActivityAfterSave(db, 'journey', claims, 1n, clock)
+    expect(activities.size).toBe(0)
+    await signal('start', randomUUID())
+    vi.advanceTimersByTime(20 * 60 * 1000)
+    await renewJourneyActivityAfterSave(db, 'journey', claims, 1n, clock)
+    expect(activities.get('connection')?.expiresAt.toISOString()).toBe(
+      '2026-12-04T00:50:00.000Z'
+    )
+    vi.advanceTimersByTime(30 * 60 * 1000)
+    await renewJourneyActivityAfterSave(db, 'journey', claims, 1n, clock)
+    expect(activities.get('connection')?.expiresAt.toISOString()).toBe(
+      '2026-12-04T00:50:00.000Z'
+    )
+  })
+
+  it('excludes revoked/expired connections and fails closed when current authority is unavailable', async () => {
+    const { signal, active } = fixture()
+    await signal('start', randomUUID())
+    vi.mocked(postJson).mockResolvedValue({ connectionIds: [] })
+    expect(await active()).toBe(false)
+    vi.mocked(postJson).mockRejectedValue(new Error('offline'))
+    expect(await active()).toBe(false)
+  })
+
+  it('does not deliver activity that expires during the current-connection check', async () => {
+    const { signal, active } = fixture()
+    await signal('start', randomUUID())
+    vi.mocked(postJson).mockImplementation(async () => {
+      vi.advanceTimersByTime(30 * 60 * 1000)
+      return { connectionIds: ['connection'] }
+    })
+    expect(await active()).toBe(false)
+  })
+
+  it.each([
+    'actor-access',
+    'ai-disabled',
+    'ai-generation',
+    'profile-removed',
+    'journey-removed'
+  ])(
+    'rechecks %s after waiting for the connection authority',
+    async (change) => {
+      const { db, signal, active } = fixture()
+      await signal('start', randomUUID())
+      const journey = await db.journey.findUnique({ where: { id: 'journey' } })
+      vi.mocked(postJson).mockImplementation(async () => {
+        if (change === 'profile-removed')
+          db.journeyProfile.findMany.mockResolvedValue([])
+        else if (change === 'journey-removed')
+          db.journey.findUnique.mockResolvedValue(null)
+        else
+          db.journey.findUnique.mockResolvedValue({
+            ...journey,
+            ...(change === 'actor-access' ? { team: { userTeams: [] } } : {}),
+            ...(change === 'ai-disabled' ? { aiEditingEnabled: false } : {}),
+            ...(change === 'ai-generation' ? { aiEditingGeneration: 2n } : {})
+          } as never)
+        return { connectionIds: ['connection'] }
+      })
+      expect(await active()).toBe(false)
+    }
+  )
+
+  it('rechecks journey eligibility, AI-setting generation, terms and current authoring rights', async () => {
+    const { db, signal, active } = fixture()
+    await signal('start', randomUUID())
+    const journey = await db.journey.findUnique({ where: { id: 'journey' } })
+    for (const patch of [
+      { aiEditingEnabled: false },
+      { aiEditingGeneration: 2n },
+      { template: true },
+      { status: 'archived' },
+      { team: { userTeams: [] } }
+    ]) {
+      db.journey.findUnique.mockResolvedValue({ ...journey, ...patch } as never)
+      expect(await active()).toBe(false)
+    }
+    db.journey.findUnique.mockResolvedValue(journey)
+    db.journeyProfile.findMany.mockResolvedValue([])
+    expect(await active()).toBe(false)
+  })
+})

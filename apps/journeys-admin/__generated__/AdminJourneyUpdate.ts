@@ -12,6 +12,7 @@ export interface AdminJourneyUpdate_adminJourneyUpdate {
   revision: string;
   currentRevision: string;
   focusStepId: string | null;
+  agentActive: boolean;
 }
 
 export interface AdminJourneyUpdate {
