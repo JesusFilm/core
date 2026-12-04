@@ -391,7 +391,9 @@
     }
   },
   "pnpm": {
-    "overrides": {},
+    "overrides": {
+      "cross-spawn": "7.1.1"
+    },
     "packageExtensions": {
       "i18next-cli": {
         "dependencies": {
