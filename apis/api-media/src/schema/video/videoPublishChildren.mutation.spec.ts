@@ -3,6 +3,7 @@ import { vi } from 'vitest'
 
 import { getClient } from '../../../test/client'
 import { prismaMock } from '../../../test/prismaMock'
+import { bumpVideoAndAncestorsUpdatedAt } from '../../lib/bumpVideoUpdatedAt'
 import { enqueueVideoAlgoliaSync } from '../../workers/videoAlgoliaSync'
 import { logger } from '../logger'
 import {
@@ -12,6 +13,10 @@ import {
 import { syncParentLanguage } from '../videoVariantReconciliation/reconcileParentVariants'
 
 import { executeVideoPublishChildren } from './videoPublishChildren.mutation'
+
+vi.mock('../../lib/bumpVideoUpdatedAt', () => ({
+  bumpVideoAndAncestorsUpdatedAt: vi.fn().mockResolvedValue([])
+}))
 
 // Spread the real module: updateAvailableLanguages, which the parent-variant
 // recovery path now calls, also imports `videoOnlyScope` from here. A factory
@@ -54,6 +59,10 @@ const authClient = getClient({
 })
 
 describe('videoPublishChildren', () => {
+  beforeEach(() => {
+    vi.mocked(bumpVideoAndAncestorsUpdatedAt).mockClear()
+  })
+
   type AuthClientDocument = Parameters<typeof authClient>[0]['document']
 
   const VIDEO_PUBLISH_CHILDREN: AuthClientDocument = parse(/* GraphQL */ `
@@ -199,6 +208,10 @@ describe('videoPublishChildren', () => {
         (res as any).data.videoPublishChildren.videosFailedValidation
       ).toEqual([])
       expect(prismaMock.videoVariant.updateMany).not.toHaveBeenCalled()
+
+      expect(bumpVideoAndAncestorsUpdatedAt).toHaveBeenCalledWith(
+        expect.arrayContaining(['parent', 'c1', 'c3'])
+      )
     })
 
     it('returns dry run summary without writing', async () => {
@@ -225,6 +238,8 @@ describe('videoPublishChildren', () => {
       ).toEqual([])
       expect((res as any).data.videoPublishChildren.publishedVideoCount).toBe(3)
       expect(prismaMock.$transaction).not.toHaveBeenCalled()
+
+      expect(bumpVideoAndAncestorsUpdatedAt).not.toHaveBeenCalled()
     })
 
     it('skips already published parent and only publishes unpublished children', async () => {

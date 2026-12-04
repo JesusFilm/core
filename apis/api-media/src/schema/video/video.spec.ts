@@ -22,6 +22,7 @@ import { ResultOf, graphql } from '@core/shared/gql'
 
 import { getClient } from '../../../test/client'
 import { prismaMock } from '../../../test/prismaMock'
+import { bumpVideoAndAncestorsUpdatedAt } from '../../lib/bumpVideoUpdatedAt'
 import { enqueueVideoAlgoliaSync } from '../../workers/videoAlgoliaSync'
 import { requestVideoVariantReconciliation } from '../videoVariantReconciliation/requestVideoVariantReconciliation'
 
@@ -31,6 +32,10 @@ import {
   updateVideoAvailableLanguages
 } from './lib/updateAvailableLanguages'
 import { getLanguageIdFromInfo } from './video'
+
+vi.mock('../../lib/bumpVideoUpdatedAt', () => ({
+  bumpVideoAndAncestorsUpdatedAt: vi.fn().mockResolvedValue([])
+}))
 
 vi.mock('./lib/updateAvailableLanguages', async (importOriginal) => {
   const actual =
@@ -76,6 +81,10 @@ const mockedUpdateVideoAvailableLanguages = vi.mocked(
 )
 
 describe('video', () => {
+  beforeEach(() => {
+    vi.mocked(bumpVideoAndAncestorsUpdatedAt).mockClear()
+  })
+
   const client = getClient()
 
   const authClient = getClient({
@@ -3525,6 +3534,10 @@ describe('video', () => {
         expect(result).toHaveProperty('data.videoUpdate', {
           id: 'parent-id'
         })
+
+        expect(bumpVideoAndAncestorsUpdatedAt).toHaveBeenCalledWith([
+          'parent-id'
+        ])
       })
 
       it('stores only child IDs that resolve to an existing video', async () => {
@@ -3869,6 +3882,8 @@ describe('video', () => {
 
         expect(prismaMock.videoVariant.findMany).not.toHaveBeenCalled()
         expect(mockedRequestVideoVariantReconciliation).not.toHaveBeenCalled()
+
+        expect(bumpVideoAndAncestorsUpdatedAt).not.toHaveBeenCalled()
       })
 
       it('should set publishedAt when updating from unpublished to published', async () => {
@@ -4255,6 +4270,10 @@ describe('video', () => {
           },
           expect.anything()
         )
+
+        expect(bumpVideoAndAncestorsUpdatedAt).toHaveBeenCalledWith([
+          'child-id'
+        ])
       })
     })
 
@@ -4714,6 +4733,50 @@ describe('video', () => {
           }),
           expect.anything()
         )
+      })
+
+      it("should bump the deleted video's parents", async () => {
+        prismaMock.userMediaRole.findUnique.mockResolvedValue({
+          id: 'userId',
+          userId: 'userId',
+          roles: ['publisher'],
+          createdAt: new Date(),
+          updatedAt: new Date()
+        })
+        prismaMock.video.findUnique.mockResolvedValue({
+          id: 'videoId',
+          published: false,
+          publishedAt: null,
+          parents: [{ id: 'parent-id' }],
+          variants: [],
+          cloudflareAssets: [],
+          bibleCitation: []
+        } as any)
+        prismaMock.video.delete.mockResolvedValue({
+          id: 'videoId'
+        } as any)
+
+        await authClient({
+          document: VIDEO_DELETE_MUTATION,
+          variables: {
+            id: 'videoId'
+          }
+        })
+
+        expect(prismaMock.video.findUnique).toHaveBeenCalledWith(
+          expect.objectContaining({
+            select: expect.objectContaining({
+              parents: { select: { id: true } }
+            })
+          })
+        )
+        // parents must be read before the delete severs the relation
+        expect(
+          prismaMock.video.findUnique.mock.invocationCallOrder[0]
+        ).toBeLessThan(prismaMock.video.delete.mock.invocationCallOrder[0])
+        expect(bumpVideoAndAncestorsUpdatedAt).toHaveBeenCalledWith([
+          'parent-id'
+        ])
       })
 
       it('should fail to delete video that has been published', async () => {

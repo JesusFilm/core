@@ -2,6 +2,7 @@ import { GraphQLError } from 'graphql'
 
 import { prisma } from '@core/prisma/media/client'
 
+import { bumpVideoAndAncestorsUpdatedAt } from '../../lib/bumpVideoUpdatedAt'
 import {
   videoCacheReset,
   videoVariantCacheReset
@@ -584,6 +585,12 @@ export async function executeVideoPublishChildren(
       videoIdsToPublish.includes(parent.id),
       publishedChildIds
     )
+  }
+
+  try {
+    await bumpVideoAndAncestorsUpdatedAt(affectedVideoIds)
+  } catch (error) {
+    logger.error({ error, videoIds: affectedVideoIds }, 'updatedAt bump failed')
   }
 
   await Promise.allSettled(
