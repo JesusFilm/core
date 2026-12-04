@@ -536,15 +536,25 @@ describe('videoPublishChildren', () => {
       })
 
       // parent and c1 are both newly published this run (videoIdsToPublish),
-      // so both get the published-flag batch update plus their own newly
-      // published variant
+      // so both get the published-flag batch update, and the variant write
+      // follow-up names their own newly published variant
+      for (const [videoId, variantId] of [
+        ['parent', 'pv1'],
+        ['c1', 'cv1']
+      ]) {
+        expect(mockedEnqueueVideoAlgoliaSync).toHaveBeenCalledWith(
+          videoId,
+          expect.objectContaining({ dirtyVariantIds: [variantId] }),
+          expect.anything()
+        )
+      }
       expect(mockedEnqueueVideoAlgoliaSync).toHaveBeenCalledWith(
         'parent',
         {
           syncVideoRecord: true,
           syncAllVariants: false,
           syncPublishedFlag: true,
-          dirtyVariantIds: ['pv1'],
+          dirtyVariantIds: [],
           deletedVariantIds: []
         },
         expect.anything()
@@ -555,7 +565,7 @@ describe('videoPublishChildren', () => {
           syncVideoRecord: true,
           syncAllVariants: false,
           syncPublishedFlag: true,
-          dirtyVariantIds: ['cv1'],
+          dirtyVariantIds: [],
           deletedVariantIds: []
         },
         expect.anything()

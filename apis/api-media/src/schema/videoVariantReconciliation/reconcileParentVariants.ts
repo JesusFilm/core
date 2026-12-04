@@ -8,6 +8,7 @@ import {
   updateParentCollectionLanguages
 } from '../video/lib/updateAvailableLanguages'
 import { canHavePlaceholderVariant } from '../videoVariant/canHavePlaceholderVariant'
+import { createPlaceholderVariantWith } from '../videoVariant/service/systemWrites'
 
 import { reconcileGeneratedParentVariant } from './reconcileReasonSpecificVariant'
 import {
@@ -288,40 +289,31 @@ async function createGeneratedParentVariant({
   createdAt: Date
   processingStages: ProcessingStages
 }): Promise<void> {
-  const parentVariantId = `${variant.languageId}_${parentVideo.id}`
   const languageSlug =
     variant.slug?.split('/').filter(Boolean).at(-1) ?? variant.languageId
-  await prisma.$transaction(async (transaction) => {
-    await transaction.videoVariant.create({
-      data: {
-        id: parentVariantId,
-        videoId: parentVideo.id,
-        languageId: variant.languageId,
-        edition: 'base',
-        slug: `${parentVideo.slug ?? parentVideo.id}/${languageSlug}`,
-        hls: '',
-        dash: '',
-        share: '',
-        published,
-        downloadable: false,
-        duration: 0,
-        lengthInMilliseconds: 0
-      }
-    })
-    await transaction.videoVariantReconciliation.create({
-      data: {
-        id: `status_${parentVariantId}`,
-        reason: 'generated-parent',
-        status: 'processing',
-        videoId: parentVideo.id,
-        languageId: variant.languageId,
-        published: true,
-        videoVariantId: parentVariantId,
-        processingStages,
-        createdAt
-      }
-    })
-  })
+  await createPlaceholderVariantWith(
+    {
+      videoId: parentVideo.id,
+      languageId: variant.languageId,
+      slug: `${parentVideo.slug ?? parentVideo.id}/${languageSlug}`
+    },
+    published,
+    async (transaction, parentVariantId) => {
+      await transaction.videoVariantReconciliation.create({
+        data: {
+          id: `status_${parentVariantId}`,
+          reason: 'generated-parent',
+          status: 'processing',
+          videoId: parentVideo.id,
+          languageId: variant.languageId,
+          published: true,
+          videoVariantId: parentVariantId,
+          processingStages,
+          createdAt
+        }
+      })
+    }
+  )
 }
 
 // Route the parent-language write through the canonical, cache-revalidating

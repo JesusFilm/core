@@ -3,10 +3,7 @@ import { GraphQLError } from 'graphql'
 import { prisma } from '@core/prisma/media/client'
 
 import { bumpVideoAndAncestorsUpdatedAt } from '../../lib/bumpVideoUpdatedAt'
-import {
-  videoCacheReset,
-  videoVariantCacheReset
-} from '../../lib/videoCacheReset'
+import { videoCacheReset } from '../../lib/videoCacheReset'
 import { enqueueVideoAlgoliaSync } from '../../workers/videoAlgoliaSync'
 import { builder } from '../builder'
 import { logger } from '../logger'
@@ -16,6 +13,8 @@ import {
   createEmptyParentVariant,
   handleParentVariantCreationForChildren
 } from '../videoVariant/videoVariant'
+import { announceVideoVariantChanges } from '../videoVariant/service/announceVideoVariantChanges'
+import { publishVideoVariantsInTransaction } from '../videoVariant/service/systemWrites'
 
 import {
   updateParentCollectionLanguages,
@@ -504,10 +503,7 @@ export async function executeVideoPublishChildren(
     }
 
     if (variantIdsToPublish.length > 0) {
-      await tx.videoVariant.updateMany({
-        where: { id: { in: variantIdsToPublish } },
-        data: { published: true }
-      })
+      await publishVideoVariantsInTransaction(tx, variantIdsToPublish)
     }
   })
 
@@ -593,11 +589,9 @@ export async function executeVideoPublishChildren(
     logger.error({ error, videoIds: affectedVideoIds }, 'updatedAt bump failed')
   }
 
-  await Promise.allSettled(
-    variantIdsToPublish.map((variantId) =>
-      videoVariantCacheReset(variantId).catch((error) => {
-        logger.error({ error, variantId }, 'Variant cache reset failed')
-      })
+  await announceVideoVariantChanges(
+    Array.from(variantIdsToPublishByVideoId).flatMap(([videoId, variantIds]) =>
+      variantIds.map((variantId) => ({ videoId, variantId }))
     )
   )
   await Promise.allSettled(
@@ -608,7 +602,7 @@ export async function executeVideoPublishChildren(
           syncVideoRecord: true,
           syncAllVariants: false,
           syncPublishedFlag: videoIdsToPublish.includes(videoId),
-          dirtyVariantIds: variantIdsToPublishByVideoId.get(videoId) ?? [],
+          dirtyVariantIds: [],
           deletedVariantIds: []
         },
         logger

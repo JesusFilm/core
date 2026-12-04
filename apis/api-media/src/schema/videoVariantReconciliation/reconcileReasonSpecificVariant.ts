@@ -1,10 +1,12 @@
-import { prisma } from '@core/prisma/media/client'
-
 import { updateVideoVariantInAlgolia } from '../../lib/algolia/algoliaVideoVariantUpdate'
 import {
   removeLanguageFromVideoIfUnused,
   updateParentCollectionLanguages
 } from '../video/lib/updateAvailableLanguages'
+import {
+  setVideoVariantPublished,
+  unpublishVideoVariantIfRequested
+} from '../videoVariant/service/systemWrites'
 
 import {
   ProcessingStages,
@@ -248,24 +250,9 @@ async function reconcileUnpublishVariant({
       : notApplicableStage()
 
   try {
-    // Gate the write on the reconciliation row's state at write time, in the
-    // same statement, like the publish side in reconcileVideoVariantReconciliation:
-    // this run read `published = false` earlier, and an editor may have
-    // republished since. It matches rows rather than changing them, so a retry
-    // after a partial failure (Variant already unpublished, language removal
-    // not yet done) still goes on to finish the job.
-    const unpublished = await prisma.$executeRaw`
-      UPDATE "VideoVariant"
-      SET published = false
-      WHERE id = ${variant.id}
-        AND EXISTS (
-          SELECT 1 FROM "VideoVariantReconciliation"
-          WHERE "videoVariantId" = ${variant.id} AND published = false
-        )
-    `
     // A republish won: leave its languages alone. Its own request is already
     // due and will reconcile them.
-    if (unpublished > 0) {
+    if (await unpublishVideoVariantIfRequested(variant)) {
       await removeLanguageFromVideoIfUnused(variant.videoId, variant.languageId)
       await updateParentCollectionLanguages(variant.videoId)
     }
@@ -391,20 +378,14 @@ export async function reconcileGeneratedParentVariant({
 
   try {
     if (!variant.published) {
-      await prisma.videoVariant.update({
-        where: { id: variant.id },
-        data: { published: true }
-      })
+      await setVideoVariantPublished(variant, true)
     }
     await updateVideoVariantInAlgolia(variant.id)
     stages.algoliaVariant = completedStage(stages.algoliaVariant.attempts + 1)
   } catch (error) {
     if (!variant.published) {
       try {
-        await prisma.videoVariant.update({
-          where: { id: variant.id },
-          data: { published: false }
-        })
+        await setVideoVariantPublished(variant, false)
       } catch {
         // fall through; the persisted degraded status below records the failure
       }
