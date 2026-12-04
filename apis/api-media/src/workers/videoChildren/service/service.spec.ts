@@ -80,7 +80,11 @@ describe('videoChildren/service', () => {
         ])
       await service()
       expect(prismaMock.video.findMany).toHaveBeenNthCalledWith(2, {
-        select: { id: true, childIds: true, children: { select: { id: true } } },
+        select: {
+          id: true,
+          childIds: true,
+          children: { select: { id: true } }
+        },
         where: {
           OR: [{ childIds: { isEmpty: false } }, { children: { some: {} } }]
         }

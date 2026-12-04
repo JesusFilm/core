@@ -20,9 +20,9 @@ import {
 } from '@core/prisma/media/client'
 import { ResultOf, graphql } from '@core/shared/gql'
 
-import { bumpVideoAndAncestorsUpdatedAt } from '../../lib/bumpVideoUpdatedAt'
 import { getClient } from '../../../test/client'
 import { prismaMock } from '../../../test/prismaMock'
+import { bumpVideoAndAncestorsUpdatedAt } from '../../lib/bumpVideoUpdatedAt'
 import { enqueueVideoAlgoliaSync } from '../../workers/videoAlgoliaSync'
 import { requestVideoVariantReconciliation } from '../videoVariantReconciliation/requestVideoVariantReconciliation'
 

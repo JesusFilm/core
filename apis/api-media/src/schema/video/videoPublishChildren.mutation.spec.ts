@@ -1,9 +1,9 @@
 import { parse } from 'graphql'
 import { vi } from 'vitest'
 
-import { bumpVideoAndAncestorsUpdatedAt } from '../../lib/bumpVideoUpdatedAt'
 import { getClient } from '../../../test/client'
 import { prismaMock } from '../../../test/prismaMock'
+import { bumpVideoAndAncestorsUpdatedAt } from '../../lib/bumpVideoUpdatedAt'
 import { enqueueVideoAlgoliaSync } from '../../workers/videoAlgoliaSync'
 import { logger } from '../logger'
 import {
