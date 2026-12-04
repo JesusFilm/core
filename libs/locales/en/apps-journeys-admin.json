@@ -1912,5 +1912,7 @@
   "Refreshing journey": "Refreshing journey",
   "Finish editing and wait for your changes to save before refreshing.": "Finish editing and wait for your changes to save before refreshing.",
   "Refresh journey": "Refresh journey",
-  "Could not refresh journey. Your current view has been kept. Try again after your changes have saved.": "Could not refresh journey. Your current view has been kept. Try again after your changes have saved."
+  "Could not refresh journey. Your current view has been kept. Try again after your changes have saved.": "Could not refresh journey. Your current view has been kept. Try again after your changes have saved.",
+  "This journey changed. Could not load the latest changes. Your current view has been kept.": "This journey changed. Could not load the latest changes. Your current view has been kept.",
+  "Edit text": "Edit text"
 }

@@ -44,6 +44,7 @@ import {
   editorDispatchLink
 } from '../apolloClient/EditorSnapshotLink'
 
+import { cancelEditorDrafts } from './editorSnapshot'
 import {
   ADMIN_JOURNEY_UPDATE,
   GET_ADMIN_JOURNEY,
@@ -51,7 +52,6 @@ import {
   JourneyUpdateNotice,
   useAdminJourneyQuery
 } from './useAdminJourneyQuery'
-import { cancelEditorDrafts } from './editorSnapshot'
 
 vi.mock('../apolloClient', () => ({
   getMutationActivity: vi.fn(() => ({ pending: 0, revision: 0, settled: 0 }))
@@ -306,6 +306,7 @@ describe('automatic Admin snapshot application', () => {
       frame.remove()
     }
   })
+
   it('keeps initial route loading distinct from confirmed access denial', () => {
     const { result } = renderHook(
       () => useAdminJourneyQuery(undefined as unknown as string, 'alice'),
