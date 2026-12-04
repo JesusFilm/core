@@ -85,7 +85,7 @@ services:
     restart: unless-stopped
     network_mode: service:db
   clickhouse:
-    image: clickhouse/clickhouse-server:23.3.7.5-alpine
+    image: clickhouse/clickhouse-server:26.11.10.7-alpine
     profiles: ['analytics']
     restart: always
     network_mode: service:db
