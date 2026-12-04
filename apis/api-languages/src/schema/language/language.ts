@@ -317,11 +317,16 @@ builder.mutationFields((t) => ({
             data: isEnglishName ? { value, primary: true } : { value }
           })
         } else {
+          const primary =
+            isEnglishName ||
+            (await tx.languageName.count({
+              where: { parentLanguageId: input.languageId, primary: true }
+            })) === 0
           await tx.languageName.create({
             data: {
               parentLanguageId: input.languageId,
               languageId,
-              primary: isEnglishName,
+              primary,
               value
             }
           })
