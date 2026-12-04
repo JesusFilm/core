@@ -4,6 +4,7 @@ import { Observable } from 'rxjs'
 
 interface PendingOperation {
   operation: ApolloLink.Operation
+  abandonedJourneyId?: string
   cancel: () => void
 }
 
@@ -22,16 +23,20 @@ function references(value: unknown, ids: Set<string>): boolean {
  */
 export class EditorSnapshotLink extends ApolloLink {
   private pending = new Set<PendingOperation>()
-  private listeners = new Set<() => void>()
+  private listeners = new Map<string, Set<() => void>>()
 
-  public onSettled(listener: () => void): () => void {
-    this.listeners.add(listener)
+  public onSettled(journeyId: string, listener: () => void): () => void {
+    const listeners = this.listeners.get(journeyId) ?? new Set<() => void>()
+    this.listeners.set(journeyId, listeners)
+    listeners.add(listener)
     return () => {
-      this.listeners.delete(listener)
+      listeners.delete(listener)
+      if (!listeners.size) this.listeners.delete(journeyId)
     }
   }
 
   public replace(
+    journeyId: string,
     ids: Set<string>,
     apply: () => void,
     cache: ApolloCache
@@ -41,7 +46,10 @@ export class EditorSnapshotLink extends ApolloLink {
     )
     matching
       .filter(({ operation }) => operation.operationType === 'mutation')
-      .forEach(({ cancel }) => cancel())
+      .forEach((entry) => {
+        entry.abandonedJourneyId = journeyId
+        entry.cancel()
+      })
     apply()
     matching
       .filter(({ operation }) => operation.operationType === 'query')
@@ -98,20 +106,30 @@ export class EditorSnapshotLink extends ApolloLink {
         error: (error) => {
           finished = true
           if (!abandoned) observer.error(error)
-          else this.listeners.forEach((listener) => listener())
+          else if (entry.abandonedJourneyId)
+            this.listeners
+              .get(entry.abandonedJourneyId)
+              ?.forEach((listener) => listener())
           this.pending.delete(entry)
         },
         complete: () => {
           finished = true
           if (!abandoned) observer.complete()
-          else if (operation.operationType === 'mutation')
-            this.listeners.forEach((listener) => listener())
+          else if (entry.abandonedJourneyId)
+            this.listeners
+              .get(entry.abandonedJourneyId)
+              ?.forEach((listener) => listener())
           this.pending.delete(entry)
         }
       })
       return () => {
         this.pending.delete(entry)
-        if (!abandoned || !operation.getContext().editorDispatched || finished)
+        if (
+          !abandoned ||
+          operation.operationType !== 'mutation' ||
+          !operation.getContext().editorDispatched ||
+          finished
+        )
           subscription.unsubscribe()
       }
     })

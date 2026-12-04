@@ -180,7 +180,7 @@ export function useAdminJourneyQuery(id: string, signedInUserId?: string) {
             }
           })
         }
-        if (snapshotLink) snapshotLink.replace(ids, apply, client.cache)
+        if (snapshotLink) snapshotLink.replace(id, ids, apply, client.cache)
         else apply()
         if (BigInt(after.revision) > applied) {
           applied = BigInt(after.revision)
@@ -214,7 +214,7 @@ export function useAdminJourneyQuery(id: string, signedInUserId?: string) {
       catchUp = true
       void reload()
     }
-    const removeSettled = snapshotLink?.onSettled(() => {
+    const removeSettled = snapshotLink?.onSettled(id, () => {
       catchUp = true
       void reload()
     })

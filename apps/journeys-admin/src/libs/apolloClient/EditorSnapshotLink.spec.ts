@@ -60,6 +60,7 @@ function setup(debounce = false) {
     },
     replace: () =>
       snapshots.replace(
+        'journey',
         new Set(['heading']),
         () =>
           client.cache.writeQuery({
@@ -84,7 +85,9 @@ describe('editor snapshot response ordering', () => {
   it('removes an in-flight optimistic draft and prevents its late response overwriting the applied snapshot', async () => {
     const view = setup()
     const settled = vi.fn()
-    view.snapshots.onSettled(settled)
+    view.snapshots.onSettled('journey', settled)
+    const otherJourneySettled = vi.fn()
+    view.snapshots.onSettled('other-journey', otherJourneySettled)
     const save = view.client.mutate({
       mutation: MUTATION,
       variables: { id: 'heading' },
@@ -97,6 +100,7 @@ describe('editor snapshot response ordering', () => {
     view.respond({ data: { blockUpdate: block('Stale') } })
     expect(view.read()).toMatchObject({ block: { content: 'Agent' } })
     expect(settled).toHaveBeenCalledOnce()
+    expect(otherJourneySettled).not.toHaveBeenCalled()
   })
 
   it('discards a queued draft without dispatching it', async () => {
