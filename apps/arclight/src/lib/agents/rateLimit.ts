@@ -89,12 +89,7 @@ function clientIp(request: Request): string {
   return peer
 }
 
-// With charge: false the key is still checked and the headers still report the
-// bucket, but no token is spent and the call is never refused as over limit.
-export function checkRateLimit(
-  request: Request,
-  { charge = true }: { charge?: boolean } = {}
-): RateLimitResult {
+export function checkRateLimit(request: Request): RateLimitResult {
   const url = new URL(request.url)
   const apiKey =
     request.headers.get('x-api-key') ?? url.searchParams.get('apiKey')
@@ -122,7 +117,7 @@ export function checkRateLimit(
     buckets.delete(bucketKey)
     buckets.set(bucketKey, bucket)
   }
-  if (charge) bucket.count += 1
+  bucket.count += 1
 
   const remaining = Math.max(0, limit - bucket.count)
   const resetSeconds = Math.ceil((bucket.resetAt - now) / 1000)
@@ -133,7 +128,7 @@ export function checkRateLimit(
     'RateLimit-Policy': `${limit};w=60`
   }
 
-  if (charge && bucket.count > limit) {
+  if (bucket.count > limit) {
     return {
       ok: false,
       status: 429,

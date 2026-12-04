@@ -1,4 +1,15 @@
+import { handleMcp } from '../../../lib/agents/mcp'
+
 import { DELETE, GET, OPTIONS, POST } from './route'
+
+interface McpModule {
+  handleMcp: typeof handleMcp
+}
+
+vi.mock('../../../lib/agents/mcp', async () => {
+  const actual = await vi.importActual<McpModule>('../../../lib/agents/mcp')
+  return { handleMcp: vi.fn(actual.handleMcp) }
+})
 
 const URL = 'https://api.arclight.org/agents/mcp'
 
@@ -11,21 +22,12 @@ function headersFor(overrides: Record<string, string> = {}): Headers {
   })
 }
 
-function post(
-  ip: string,
-  headers: Record<string, string> = {},
-  method = 'tools/list',
-  params: Record<string, unknown> = {}
-): Request {
+function post(ip: string, headers: Record<string, string> = {}): Request {
   return new Request(URL, {
     method: 'POST',
     headers: headersFor({ 'x-forwarded-for': ip, ...headers }),
-    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params })
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' })
   })
-}
-
-function toolCall(ip: string): Request {
-  return post(ip, {}, 'tools/call', { name: 'unknown_tool', arguments: {} })
 }
 
 function bare(method: string, headers: Record<string, string> = {}): Request {
@@ -41,7 +43,7 @@ describe('/agents/mcp', () => {
     const response = await POST(post('10.1.0.1'))
     expect(response.status).toBe(200)
     expect(response.headers.get('RateLimit-Limit')).toBe('10')
-    expect(response.headers.get('RateLimit-Remaining')).toBe('10')
+    expect(response.headers.get('RateLimit-Remaining')).toBe('9')
     expect(response.headers.get('mcp-session-id')).toBeNull()
     expect(response.headers.get('Access-Control-Allow-Origin')).toBeNull()
     expect(await response.text()).toContain('videos_search')
@@ -118,26 +120,37 @@ describe('/agents/mcp', () => {
     expect(response.status).toBe(204)
   })
 
-  it('spends a token on tools/call but not on protocol messages', async () => {
-    for (const method of ['initialize', 'notifications/initialized', 'ping']) {
-      await POST(post('10.1.0.8', {}, method))
-    }
-    const listed = await POST(post('10.1.0.8'))
-    expect(listed.headers.get('RateLimit-Remaining')).toBe('10')
-    const called = await POST(toolCall('10.1.0.8'))
-    expect(called.status).toBe(200)
-    expect(called.headers.get('RateLimit-Remaining')).toBe('9')
-  })
-
-  it('answers an over-limit tool call with the same 429 REST returns, but still lists tools', async () => {
-    for (let i = 0; i < 10; i++) await POST(toolCall('10.1.0.6'))
-    const response = await POST(toolCall('10.1.0.6'))
+  it('answers an over-limit request with the same 429 REST returns, without running it', async () => {
+    for (let i = 0; i < 10; i++) await POST(post('10.1.0.6'))
+    vi.mocked(handleMcp).mockClear()
+    const response = await POST(post('10.1.0.6'))
     expect(response.status).toBe(429)
     expect(response.headers.get('Retry-After')).not.toBeNull()
     expect((await response.json()).error).toBe('rate_limited')
-    const listed = await POST(post('10.1.0.6'))
-    expect(listed.status).toBe(200)
-    expect(listed.headers.get('RateLimit-Remaining')).toBe('0')
+    expect(handleMcp).not.toHaveBeenCalled()
+  })
+
+  const call = JSON.stringify({
+    jsonrpc: '2.0',
+    id: 1,
+    method: 'tools/call',
+    params: { name: 'languages_list', arguments: {} }
+  })
+
+  it.each([
+    ['initialize', '{"jsonrpc":"2.0","id":1,"method":"initialize"}'],
+    ['ping', '{"jsonrpc":"2.0","id":1,"method":"ping"}'],
+    ['a body that is not JSON', 'not json'],
+    ['a tool call behind two byte order marks', `\uFEFF\uFEFF${call}`]
+  ])('spends a rate limit token on %s', async (name, body) => {
+    const response = await POST(
+      new Request(URL, {
+        method: 'POST',
+        headers: headersFor({ 'x-forwarded-for': `10.2.0.${name.length}` }),
+        body
+      })
+    )
+    expect(response.headers.get('RateLimit-Remaining')).toBe('9')
   })
 
   it('rejects an unknown api key', async () => {

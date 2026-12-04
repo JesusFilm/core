@@ -169,6 +169,17 @@ describe('agents MCP', () => {
       }
     })
 
+    it('answers a 2025-era client with a single event, as the SDK does', async () => {
+      const response = await handleMcp(post(rpc('tools/list')))
+      expect(response.headers.get('content-type')).toContain(
+        'text/event-stream'
+      )
+      const events = (await response.text())
+        .split('\n')
+        .filter((line) => line.startsWith('data: '))
+      expect(events).toHaveLength(1)
+    })
+
     it('answers a current-protocol client with plain JSON', async () => {
       const version = '2026-07-28'
       const response = await handleMcp(
@@ -290,25 +301,6 @@ describe('agents MCP', () => {
       )
       expect(response.status).toBe(400)
       expect((await response.json()).error.code).toBe(-32600)
-      expect(service.search).not.toHaveBeenCalled()
-    })
-
-    it('passes the message method to the rate limit and runs nothing it refuses', async () => {
-      const service = fakeService()
-      const rateLimit = vi.fn(() => ({
-        ok: false,
-        status: 429 as const,
-        headers: { 'Retry-After': '30' },
-        body: { error: 'rate_limited', message: 'Slow down' }
-      }))
-      const response = await createMcpEndpoint(service)(
-        post(rpc('tools/call', { name: 'videos_search', arguments: {} })),
-        rateLimit
-      )
-      expect(rateLimit).toHaveBeenCalledWith('tools/call')
-      expect(response.status).toBe(429)
-      expect(response.headers.get('Retry-After')).toBe('30')
-      expect((await response.json()).error).toBe('rate_limited')
       expect(service.search).not.toHaveBeenCalled()
     })
 
