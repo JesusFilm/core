@@ -5,6 +5,7 @@ import { z } from 'zod'
 
 import { Prisma, type PrismaClient } from '@core/prisma/journeys/client'
 import { assertDynamicRequest } from '@core/yoga/mcp/accessPolicy'
+import { renewJourneyActivityAfterSave } from './mcpActivity'
 import {
   type AuthoringDecision,
   type AuthoringFeature,
@@ -861,6 +862,13 @@ export function createJourneyEditHandler(
             const revision = await readJourneyRevision(tx, journey.id)
             let focusStepId: string | null = null
             if (contentChanged) {
+              await renewJourneyActivityAfterSave(
+                tx,
+                journey.id,
+                claims,
+                journey.aiEditingGeneration,
+                hooks.now
+              )
               focusStepId =
                 operation.tool === 'journey_edit'
                   ? await mcpFocusStep(

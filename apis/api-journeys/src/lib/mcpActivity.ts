@@ -1,0 +1,247 @@
+import { z } from 'zod'
+
+import type { Prisma, PrismaClient } from '@core/prisma/journeys/client'
+import {
+  type ReadCredential,
+  activityInput,
+  activityResult,
+  fingerprint,
+  postJson,
+  serviceUrl
+} from '@core/yoga/mcp/readContract'
+
+import { Action, journeyAcl } from '../schema/journey/journey.acl'
+
+import { editDatabaseTime } from './mcpEditsStore'
+
+const inactivityMs = 30 * 60 * 1000
+export interface ActivityAuthority {
+  authorityUrl: string
+  authoritySecret: string
+}
+
+export function activityAuthorityEnvironment(): ActivityAuthority | undefined {
+  if (
+    process.env.MCP_READS_ENABLED !== 'true' ||
+    process.env.MCP_EDITS_ENABLED !== 'true'
+  )
+    return
+  return {
+    authorityUrl: serviceUrl.parse(process.env.MCP_READ_AUTHORITY_URL),
+    authoritySecret: z
+      .string()
+      .min(32)
+      .parse(process.env.JOURNEYS_MCP_AUTHORITY_SECRET)
+  }
+}
+
+/** Caller holds namespace then journey locks and an accepted current permit. */
+export async function signalJourneyActivity(
+  tx: Prisma.TransactionClient,
+  input: z.infer<typeof activityInput>,
+  claims: ReadCredential,
+  generation: bigint,
+  write: boolean,
+  clock?: () => Date
+): Promise<z.infer<typeof activityResult>> {
+  const key = {
+    connectionId: claims.connectionId,
+    idempotencyKey: input.idempotencyKey
+  }
+  const previous = await tx.mcpJourneyActivitySignal.findUnique({
+    where: { connectionId_idempotencyKey: key }
+  })
+  const payloadHash = fingerprint(input)
+  if (previous) {
+    if (previous.payloadHash !== payloadHash)
+      throw new Error('VALIDATION_FAILED')
+    return activityResult.parse(previous.result)
+  }
+  if (!write) throw new Error('Access denied')
+  const now = await editDatabaseTime(tx, clock)
+  const where = {
+    connectionId_journeyId: {
+      connectionId: claims.connectionId,
+      journeyId: input.journeyId
+    }
+  }
+  const current = await tx.mcpJourneyActivity.findUnique({ where })
+  const sameSession = current?.activityId === input.activityId
+  const eligible = Boolean(
+    current &&
+      !current.finishedAt &&
+      current.expiresAt > now &&
+      current.actorId === claims.subject &&
+      current.clientId === claims.clientId &&
+      current.grantVersion === claims.grantVersion &&
+      current.aiEditingGeneration === generation
+  )
+  let active = false
+  let expiresAt: Date | null = null
+  if (
+    (input.action === 'start' && (!sameSession || eligible)) ||
+    (input.action === 'renew' && sameSession && eligible)
+  ) {
+    active = true
+    expiresAt = new Date(now.getTime() + inactivityMs)
+    const data = {
+      connectionId: claims.connectionId,
+      journeyId: input.journeyId,
+      activityId: input.activityId,
+      actorId: claims.subject,
+      clientId: claims.clientId,
+      grantVersion: claims.grantVersion,
+      aiEditingGeneration: generation,
+      expiresAt,
+      finishedAt: null
+    }
+    await tx.mcpJourneyActivity.upsert({ where, create: data, update: data })
+  } else if (input.action === 'finish' && sameSession) {
+    await tx.mcpJourneyActivity.update({ where, data: { finishedAt: now } })
+  }
+  const result = activityResult.parse({
+    contractVersion: '1',
+    kind: 'journey_activity',
+    journeyId: input.journeyId,
+    activityId: input.activityId,
+    active,
+    expiresAt: expiresAt?.toISOString() ?? null
+  })
+  await tx.mcpJourneyActivitySignal.create({
+    data: { ...key, payloadHash, result }
+  })
+  return result
+}
+
+/** A save extends only explicitly started, still-active work. */
+export async function renewJourneyActivityAfterSave(
+  tx: Prisma.TransactionClient,
+  journeyId: string,
+  claims: ReadCredential,
+  generation: bigint,
+  clock?: () => Date
+): Promise<void> {
+  const now = await editDatabaseTime(tx, clock)
+  await tx.mcpJourneyActivity.updateMany({
+    where: {
+      connectionId: claims.connectionId,
+      journeyId,
+      actorId: claims.subject,
+      clientId: claims.clientId,
+      grantVersion: claims.grantVersion,
+      aiEditingGeneration: generation,
+      finishedAt: null,
+      expiresAt: { gt: now }
+    },
+    data: { expiresAt: new Date(now.getTime() + inactivityMs) }
+  })
+}
+
+export async function readJourneyActivity(
+  db: PrismaClient,
+  journeyId: string,
+  config?: ActivityAuthority,
+  clock?: () => Date
+): Promise<boolean> {
+  if (!config) return false
+  const now = await editDatabaseTime(db, clock)
+  let after: string | undefined
+  while (true) {
+    const activities = await db.mcpJourneyActivity.findMany({
+      where: {
+        journeyId,
+        finishedAt: null,
+        expiresAt: { gt: now },
+        ...(after ? { connectionId: { gt: after } } : {})
+      },
+      orderBy: { connectionId: 'asc' },
+      take: 100
+    })
+    if (!activities.length) return false
+    after = activities[activities.length - 1].connectionId
+    const journey = await db.journey.findUnique({
+      where: {
+        id: journeyId,
+        deletedAt: null,
+        archivedAt: null,
+        trashedAt: null
+      },
+      include: { userJourneys: true, team: { include: { userTeams: true } } }
+    })
+    if (
+      !journey ||
+      !journey.aiEditingEnabled ||
+      journey.template ||
+      journey.templateSite ||
+      !['draft', 'published'].includes(journey.status)
+    )
+      return false
+    const profiles = await db.journeyProfile.findMany({
+      where: {
+        userId: { in: activities.map(({ actorId }) => actorId) }
+      },
+      select: { userId: true }
+    })
+    const eligible = activities.filter(
+      (activity) =>
+        activity.aiEditingGeneration === journey.aiEditingGeneration &&
+        profiles.some(({ userId }) => userId === activity.actorId) &&
+        journeyAcl(Action.Update, journey, {
+          id: activity.actorId
+        } as Parameters<typeof journeyAcl>[2])
+    )
+    if (!eligible.length) continue
+    try {
+      const result = z.object({ connectionIds: z.array(z.string()) }).parse(
+        await postJson(
+          new URL('/internal/reads/activity', config.authorityUrl).href,
+          {
+            journeyId,
+            teamId: journey.teamId,
+            connections: eligible.map(
+              ({ connectionId, actorId, clientId, grantVersion }) => ({
+                connectionId,
+                actorId,
+                clientId,
+                grantVersion
+              })
+            )
+          },
+          `Bearer ${config.authoritySecret}`
+        )
+      )
+      const authorized = eligible.filter(({ connectionId }) =>
+        result.connectionIds.includes(connectionId)
+      )
+      if (!authorized.length) continue
+      // Do not revive work that finished or expired while current authority
+      // was being checked in the other service.
+      const deliveryTime = await editDatabaseTime(db, clock)
+      const current = await db.mcpJourneyActivity.findFirst({
+        where: {
+          journeyId,
+          finishedAt: null,
+          expiresAt: { gt: deliveryTime },
+          OR: authorized.map(
+            ({
+              connectionId,
+              activityId,
+              grantVersion,
+              aiEditingGeneration
+            }) => ({
+              connectionId,
+              activityId,
+              grantVersion,
+              aiEditingGeneration
+            })
+          )
+        },
+        select: { connectionId: true }
+      })
+      if (current) return true
+    } catch {
+      // Unavailable current authorization cannot display active work.
+      return false
+    }
+  }
+}

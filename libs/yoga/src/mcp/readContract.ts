@@ -42,6 +42,24 @@ export const readFailure = z
 export type ReadFailure = z.infer<typeof readFailure>
 
 const id = z.string().min(1).max(200)
+export const activityInput = z
+  .object({
+    journeyId: id,
+    action: z.enum(['start', 'renew', 'finish']),
+    activityId: z.string().uuid(),
+    idempotencyKey: z.string().uuid()
+  })
+  .strict()
+export const activityResult = z
+  .object({
+    contractVersion: z.literal('1'),
+    kind: z.literal('journey_activity'),
+    journeyId: id,
+    activityId: z.string().uuid(),
+    active: z.boolean(),
+    expiresAt: z.string().datetime().nullable()
+  })
+  .strict()
 export const listInput = z
   .object({
     query: z.string().max(200).optional(),
@@ -71,6 +89,9 @@ export const previewInput = z
   })
   .strict()
 export const readRequest = z.discriminatedUnion('tool', [
+  z
+    .object({ tool: z.literal('journey_activity'), input: activityInput })
+    .strict(),
   z
     .object({ tool: z.literal('journey_media_start'), input: mediaStartInput })
     .strict(),

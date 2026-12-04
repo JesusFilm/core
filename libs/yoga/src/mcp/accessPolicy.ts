@@ -37,6 +37,7 @@ export function assertDynamicRead(
 
 export function isDraftEditTool(tool: string): boolean {
   return [
+    'journey_activity',
     'journey_edit',
     'journey_operation_get',
     'journey_history',

@@ -150,6 +150,12 @@ export async function cleanupJourneyEdits(
                 where: { id: namespace.id },
                 data: { retiredAt: namespace.retiredAt ?? now }
               })
+              await tx.mcpJourneyActivity.deleteMany({
+                where: { connectionId: namespace.id }
+              })
+              await tx.mcpJourneyActivitySignal.deleteMany({
+                where: { connectionId: namespace.id }
+              })
             }
             await tx.mcpEditOperation.updateMany({
               where: {

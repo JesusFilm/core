@@ -3,17 +3,20 @@ import { GraphQLError } from 'graphql'
 import type { PrismaClient } from '@core/prisma/journeys/client'
 
 import { Action, journeyAcl } from '../schema/journey/journey.acl'
+import { type ActivityAuthority, readJourneyActivity } from './mcpActivity'
 
 export interface AdminJourneyUpdate {
   revision: string
   currentRevision: string
   focusStepId: string | null
+  agentActive: boolean
 }
 
 export async function readAdminJourneyUpdate(
   db: PrismaClient,
   journeyId: string,
-  userId: string
+  userId: string,
+  activityAuthority?: ActivityAuthority
 ): Promise<AdminJourneyUpdate> {
   const [journey, role] = await Promise.all([
     db.journey.findUnique({
@@ -37,7 +40,8 @@ export async function readAdminJourneyUpdate(
   return {
     revision: marker.lastMcpRevision?.toString() ?? '0',
     currentRevision: marker.revision.toString(),
-    focusStepId: marker.lastMcpFocusStepId ?? null
+    focusStepId: marker.lastMcpFocusStepId ?? null,
+    agentActive: await readJourneyActivity(db, journeyId, activityAuthority)
   }
 }
 
@@ -45,7 +49,8 @@ export async function readAdminJourneyUpdate(
 export function subscribeAdminJourneyUpdates(
   db: PrismaClient,
   journeyId: string,
-  userId: string
+  userId: string,
+  activityAuthority?: ActivityAuthority
 ): AsyncIterableIterator<AdminJourneyUpdate> {
   let stopped = false
   let wake: (() => void) | undefined
@@ -60,10 +65,16 @@ export function subscribeAdminJourneyUpdates(
   const iterator = (async function* () {
     let delivered: string | undefined
     while (!stopped) {
-      const notice = await readAdminJourneyUpdate(db, journeyId, userId)
+      const notice = await readAdminJourneyUpdate(
+        db,
+        journeyId,
+        userId,
+        activityAuthority
+      )
       if (stopped) return
-      if (notice.revision !== delivered) {
-        delivered = notice.revision
+      const displayState = `${notice.revision}:${notice.agentActive}`
+      if (displayState !== delivered) {
+        delivered = displayState
         yield notice
       }
       if (stopped) return

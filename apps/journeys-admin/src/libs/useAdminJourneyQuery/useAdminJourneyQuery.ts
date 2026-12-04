@@ -44,6 +44,7 @@ export const ADMIN_JOURNEY_UPDATE = gql`
       revision
       currentRevision
       focusStepId
+      agentActive
     }
   }
 `
@@ -53,6 +54,7 @@ export const ADMIN_JOURNEY_UPDATE_SUBSCRIPTION = gql`
       revision
       currentRevision
       focusStepId
+      agentActive
     }
   }
 `
@@ -60,6 +62,7 @@ export interface JourneyUpdateNotice {
   revision: string
   currentRevision: string
   focusStepId: string | null
+  agentActive: boolean
 }
 
 export function useAdminJourneyQuery(id: string, signedInUserId?: string) {
@@ -74,11 +77,17 @@ export function useAdminJourneyQuery(id: string, signedInUserId?: string) {
   const [accessDeniedId, setAccessDeniedId] = useState<string>()
   const [appliedUpdate, setAppliedUpdate] = useState<JourneyUpdateNotice>()
   const [refreshFailed, setRefreshFailed] = useState(false)
+  const [agentActivity, setAgentActivity] = useState<{
+    id: string
+    userId: string
+    active: boolean
+  }>()
   const retryRef = useRef<() => void>(() => undefined)
   const ready = query.data?.journey != null
 
   useEffect(() => {
     if (!signedInUserId || !ready || !id) return
+    const activityUserId = signedInUserId
     let stopped = false
     let running = false
     let target = 0n
@@ -90,6 +99,7 @@ export function useAdminJourneyQuery(id: string, signedInUserId?: string) {
     let subscription: { unsubscribe: () => void } | undefined
     setRefreshFailed(false)
     setAppliedUpdate(undefined)
+    setAgentActivity(undefined)
     const snapshotLink = getEditorSnapshotLink()
     const denied = (error: unknown): boolean =>
       CombinedGraphQLErrors.is(error) &&
@@ -228,13 +238,25 @@ export function useAdminJourneyQuery(id: string, signedInUserId?: string) {
         })
         .subscribe({
           next: ({ data }) => {
-            if (!data) return
+            if (stopped || !data) return
+            const active = data.adminJourneyUpdate.agentActive
+            setAgentActivity((previous) => {
+              if (!previous && !active) return previous
+              if (
+                previous?.id === id &&
+                previous.userId === signedInUserId &&
+                previous.active === active
+              )
+                return previous
+              return { id, userId: activityUserId, active }
+            })
             const revision = BigInt(data.adminJourneyUpdate.revision)
             if (revision > target) target = revision
             void reload()
           },
           error: (error) => {
             if (stopped) return
+            setAgentActivity(undefined)
             if (denied(error)) {
               stopped = true
               setAccessDeniedId(id)
@@ -244,7 +266,9 @@ export function useAdminJourneyQuery(id: string, signedInUserId?: string) {
             reconnectTimer = setTimeout(connect, 2000)
           },
           complete: () => {
-            if (!stopped) reconnectTimer = setTimeout(connect, 2000)
+            if (stopped) return
+            setAgentActivity(undefined)
+            reconnectTimer = setTimeout(connect, 2000)
           }
         })
     }
@@ -265,6 +289,13 @@ export function useAdminJourneyQuery(id: string, signedInUserId?: string) {
   return {
     ...query,
     appliedUpdate,
+    agentActive: Boolean(
+      ready &&
+        accessDeniedId !== id &&
+        agentActivity?.id === id &&
+        agentActivity.userId === signedInUserId &&
+        agentActivity.active
+    ),
     refreshFailed,
     retry,
     accessDenied: accessDeniedId != null && accessDeniedId === id

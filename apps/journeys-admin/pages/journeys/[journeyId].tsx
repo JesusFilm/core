@@ -63,7 +63,7 @@ function JourneyEditPage({ status }): ReactElement {
   const { t } = useTranslation('apps-journeys-admin')
   const router = useRouter()
   const { user } = useAuth()
-  const { data, appliedUpdate, refreshFailed, retry, accessDenied } =
+  const { data, appliedUpdate, refreshFailed, retry, accessDenied, agentActive } =
     useAdminJourneyQuery(
       router.query.journeyId as string,
       status !== 'noAccess' ? user?.id : undefined
@@ -99,6 +99,7 @@ function JourneyEditPage({ status }): ReactElement {
         <Editor
           appliedUpdate={appliedUpdate}
           refreshFailed={refreshFailed}
+          agentActive={agentActive}
           onRetry={retry}
           journey={data?.journey ?? undefined}
           selectedStepId={router.query.stepId as string | undefined}

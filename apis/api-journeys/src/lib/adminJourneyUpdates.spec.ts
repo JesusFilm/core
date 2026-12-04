@@ -6,6 +6,11 @@ import {
   readAdminJourneyUpdate,
   subscribeAdminJourneyUpdates
 } from './adminJourneyUpdates'
+import { readJourneyActivity } from './mcpActivity'
+
+vi.mock('./mcpActivity', () => ({
+  readJourneyActivity: vi.fn(async () => false)
+}))
 
 function fixture() {
   const db = mockDeep<PrismaClient>()
@@ -27,7 +32,42 @@ function fixture() {
 }
 
 describe('authorized Admin revision delivery', () => {
+  beforeEach(() => vi.mocked(readJourneyActivity).mockResolvedValue(false))
   afterEach(() => vi.useRealTimers())
+
+  it('delivers presence changes independently of the committed revision and recovers current state on reconnect', async () => {
+    vi.useFakeTimers()
+    const db = fixture()
+    const stream = subscribeAdminJourneyUpdates(db, 'journey', 'alice')
+    expect((await stream.next()).value).toMatchObject({
+      revision: '6',
+      agentActive: false
+    })
+    vi.mocked(readJourneyActivity).mockResolvedValue(true)
+    const next = stream.next()
+    await vi.advanceTimersByTimeAsync(1000)
+    expect((await next).value).toEqual({
+      revision: '6',
+      currentRevision: '7',
+      focusStepId: 'step',
+      agentActive: true
+    })
+    await stream.return?.()
+    const reconnect = subscribeAdminJourneyUpdates(db, 'journey', 'alice')
+    expect((await reconnect.next()).value).toMatchObject({
+      revision: '6',
+      agentActive: true
+    })
+    vi.mocked(readJourneyActivity).mockResolvedValue(false)
+    const expired = reconnect.next()
+    await vi.advanceTimersByTimeAsync(1000)
+    expect((await expired).value).toMatchObject({
+      revision: '6',
+      agentActive: false
+    })
+    await reconnect.return?.()
+    expect(db.block.findMany).not.toHaveBeenCalled()
+  })
 
   it('recovers the latest committed notice on initial subscribe and reconnect without reading content', async () => {
     const db = fixture()
@@ -35,7 +75,8 @@ describe('authorized Admin revision delivery', () => {
     expect((await first.next()).value).toEqual({
       revision: '6',
       currentRevision: '7',
-      focusStepId: 'step'
+      focusStepId: 'step',
+      agentActive: false
     })
     await first.return?.()
     const reconnect = subscribeAdminJourneyUpdates(db, 'journey', 'alice')
@@ -62,7 +103,8 @@ describe('authorized Admin revision delivery', () => {
     expect((await next).value).toEqual({
       revision: '8',
       currentRevision: '8',
-      focusStepId: null
+      focusStepId: null,
+      agentActive: false
     })
     await stream.return?.()
   })

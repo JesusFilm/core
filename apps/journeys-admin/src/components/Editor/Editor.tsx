@@ -1,10 +1,11 @@
 import Alert from '@mui/material/Alert'
 import Box from '@mui/material/Box'
 import Button from '@mui/material/Button'
+import Chip from '@mui/material/Chip'
 import type { Theme } from '@mui/material/styles'
 import useMediaQuery from '@mui/material/useMediaQuery'
 import { useTranslation } from 'next-i18next/pages'
-import { ReactElement } from 'react'
+import { ReactElement, memo, useMemo } from 'react'
 import { HotkeysProvider } from 'react-hotkeys-hook'
 
 import { TreeBlock } from '@core/journeys/ui/block'
@@ -29,6 +30,7 @@ import {
 import { LayeredView } from './LayeredView'
 import { Slider } from './Slider'
 import { Toolbar } from './Toolbar'
+import { EDIT_TOOLBAR_HEIGHT } from './constants'
 
 interface EditorProps {
   journey?: Journey
@@ -37,6 +39,7 @@ interface EditorProps {
   user?: User | null
   appliedUpdate?: JourneyUpdateNotice
   refreshFailed?: boolean
+  agentActive?: boolean
   onRetry?: () => void
 }
 
@@ -46,6 +49,34 @@ interface EditorProps {
  * respectively.
  */
 export function Editor({
+  agentActive = false,
+  ...props
+}: EditorProps): ReactElement {
+  const { t } = useTranslation('apps-journeys-admin')
+  return (
+    <>
+      {agentActive && (
+        <Box
+          sx={{
+            position: 'fixed',
+            top: EDIT_TOOLBAR_HEIGHT + 8,
+            left: 16,
+            zIndex: (theme) => theme.zIndex.appBar - 1,
+            pointerEvents: 'none'
+          }}
+          role="status"
+          aria-live="polite"
+        >
+          <Chip size="small" label={t('AI agent active')} />
+        </Box>
+      )}
+      <EditorContent {...props} />
+    </>
+  )
+}
+
+// Presence changes must not rerender inline editors whose refs focus inputs.
+const EditorContent = memo(function EditorContent({
   journey,
   selectedStepId,
   initialState,
@@ -53,7 +84,7 @@ export function Editor({
   appliedUpdate,
   refreshFailed = false,
   onRetry
-}: EditorProps): ReactElement {
+}: Omit<EditorProps, 'agentActive'>): ReactElement {
   const { t } = useTranslation('apps-journeys-admin')
   // noSsr defers the match to the client so the editor renders the correct
   // surface on first paint instead of mounting <Slider /> then remounting
@@ -61,10 +92,13 @@ export function Editor({
   const mdUp = useMediaQuery((theme: Theme) => theme.breakpoints.up('md'), {
     noSsr: true
   })
-  const steps =
-    journey != null
-      ? (transformer(journey.blocks ?? []) as Array<TreeBlock<StepBlock>>)
-      : undefined
+  const steps = useMemo(
+    () =>
+      journey != null
+        ? (transformer(journey.blocks ?? []) as Array<TreeBlock<StepBlock>>)
+        : undefined,
+    [journey]
+  )
   const selectedStep =
     selectedStepId != null && steps != null
       ? steps.find(({ id }) => id === selectedStepId)
@@ -118,4 +152,4 @@ export function Editor({
       </EditorProvider>
     </JourneyProvider>
   )
-}
+})

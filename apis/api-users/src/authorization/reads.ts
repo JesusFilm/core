@@ -19,10 +19,17 @@ import {
 } from '@core/yoga/mcp/readContract'
 
 import type { AuthConfig } from './config'
-import type { Identity } from './identity'
+import { IdentityIneligible, type Identity } from './identity'
 import { createMediaJobAuthority } from './mediaJobs'
 import { assertOperationGates, captureOperationGates } from './operations'
-import { type Database, audit, databaseTime, lockGates } from './store'
+import {
+  AuthorizationChanged,
+  type Database,
+  audit,
+  captureGates,
+  databaseTime,
+  lockGates
+} from './store'
 import { reconcileConnectionChanges } from './withdrawal'
 
 const prepareInput = z
@@ -199,6 +206,78 @@ export function createReadAuthority(
         }
         return { completed: true }
       })
+    }
+    if (path === '/internal/reads/activity') {
+      if (!isOwner) throw new Error('Access denied')
+      const input = z
+        .object({
+          journeyId: z.string().min(1).max(200),
+          teamId: z.string().min(1).max(200),
+          connections: z
+            .array(
+              z
+                .object({
+                  connectionId: z.string().min(1).max(200),
+                  actorId: z.string().min(1).max(200),
+                  clientId: z.string().min(1).max(200),
+                  grantVersion: z.number().int().positive()
+                })
+                .strict()
+            )
+            .max(100)
+        })
+        .strict()
+        .parse(body)
+      const connectionIds: string[] = []
+      for (const expected of input.connections) {
+        try {
+          const connection = await db.userAIAgent.findUnique({
+            where: { id: expected.connectionId }
+          })
+          if (!connection) continue
+          const gates = await captureGates(db, [
+            `account:${expected.actorId}`,
+            `connection:${expected.connectionId}`,
+            `journey:${input.journeyId}`,
+            `team:${input.teamId}`,
+            `user-journey:${expected.actorId}:${input.journeyId}`,
+            `user-team:${expected.actorId}:${input.teamId}`
+          ])
+          await identity.check({
+            userId: connection.userId,
+            authTime: connection.firebaseAuthTime,
+            createdAt: connection.firebaseCreatedAt
+          })
+          const eligible = await db.$transaction(async (tx) => {
+            await lockGates(tx, gates)
+            await tx.$queryRaw`SELECT id FROM "UserAIAgent" WHERE id = ${expected.connectionId} FOR SHARE`
+            const current = await tx.userAIAgent.findUniqueOrThrow({
+              where: { id: expected.connectionId }
+            })
+            const now = await databaseTime(tx)
+            return (
+              current.userId === expected.actorId &&
+              current.clientId === expected.clientId &&
+              current.version === expected.grantVersion &&
+              current.environment === config.AUTH_ENVIRONMENT &&
+              current.firebaseAuthTime === connection.firebaseAuthTime &&
+              current.firebaseCreatedAt === connection.firebaseCreatedAt &&
+              current.mode === 'edit' &&
+              isDynamicPolicy(current) &&
+              !current.revokedAt &&
+              current.expiresAt > now
+            )
+          })
+          if (eligible) connectionIds.push(expected.connectionId)
+        } catch (error) {
+          if (
+            !(error instanceof IdentityIneligible) &&
+            !(error instanceof AuthorizationChanged)
+          )
+            throw error
+        }
+      }
+      return { connectionIds }
     }
     if (path === '/internal/reads/connections') {
       if (!isOwner) throw new Error('Access denied')

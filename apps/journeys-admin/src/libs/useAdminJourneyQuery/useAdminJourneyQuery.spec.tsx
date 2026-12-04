@@ -12,7 +12,7 @@ import {
   waitFor
 } from '@testing-library/react'
 import { GraphQLError } from 'graphql'
-import { ReactElement } from 'react'
+import { ReactElement, memo, useMemo } from 'react'
 import { Observable, Observer } from 'rxjs'
 
 import { TreeBlock } from '@core/journeys/ui/block'
@@ -152,19 +152,44 @@ function View(): ReactElement {
   )
 }
 function Connected(): ReactElement {
-  const { data, appliedUpdate, refreshFailed, retry, accessDenied } =
-    useAdminJourneyQuery(defaultJourney.id, 'alice')
+  const {
+    data,
+    appliedUpdate,
+    refreshFailed,
+    retry,
+    accessDenied,
+    agentActive
+  } = useAdminJourneyQuery(defaultJourney.id, 'alice')
   if (accessDenied) return <Typography>Request access</Typography>
-  const steps = transformer(data?.journey?.blocks ?? []) as Array<
-    TreeBlock<
-      Extract<
-        NonNullable<GetAdminJourney['journey']['blocks']>[number],
-        { __typename: 'StepBlock' }
-      >
-    >
-  >
   return (
-    <JourneyProvider value={{ journey: data?.journey, renderMode: 'admin' }}>
+    <>
+      <SnapshotEditor journey={data?.journey} appliedUpdate={appliedUpdate} />
+      {agentActive && <Typography role="status">AI agent active</Typography>}
+      {refreshFailed && <Button onClick={retry}>Try again</Button>}
+    </>
+  )
+}
+const SnapshotEditor = memo(function SnapshotEditor({
+  journey,
+  appliedUpdate
+}: {
+  journey?: GetAdminJourney['journey']
+  appliedUpdate?: JourneyUpdateNotice
+}): ReactElement {
+  const steps = useMemo(
+    () =>
+      transformer(journey?.blocks ?? []) as Array<
+        TreeBlock<
+          Extract<
+            NonNullable<GetAdminJourney['journey']['blocks']>[number],
+            { __typename: 'StepBlock' }
+          >
+        >
+      >,
+    [journey?.blocks]
+  )
+  return (
+    <JourneyProvider value={{ journey, renderMode: 'admin' }}>
       <EditorProvider
         initialState={{
           steps,
@@ -177,16 +202,16 @@ function Connected(): ReactElement {
         <JourneyUpdateContext.Provider value={appliedUpdate}>
           <AppliedJourneyUpdate />
           <View />
-          {refreshFailed && <Button onClick={retry}>Try again</Button>}
         </JourneyUpdateContext.Provider>
       </EditorProvider>
     </JourneyProvider>
   )
-}
+})
 const notice: JourneyUpdateNotice = {
   revision: '2',
   currentRevision: '2',
-  focusStepId: 'step-b'
+  focusStepId: 'step-b',
+  agentActive: false
 }
 function revisionMock(value = notice): MockLink.MockedResponse {
   return {
@@ -287,6 +312,44 @@ function setup(
 }
 
 describe('automatic Admin snapshot application', () => {
+  it('updates presence without content reload, history reset or draft cancellation and recovers on reconnect', async () => {
+    const view = setup([])
+    const presence = {
+      revision: '0',
+      currentRevision: '1',
+      focusStepId: null,
+      agentActive: true
+    }
+    const input = screen.getByLabelText('Local input')
+    fireEvent.change(input, { target: { value: 'Unsaved draft' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Local command' }))
+    input.focus()
+    await view.notify(presence)
+    expect(screen.getAllByText('AI agent active')).toHaveLength(1)
+    expect(input).toHaveValue('Unsaved draft')
+    expect(input).toHaveFocus()
+    expect(screen.getByRole('button', { name: 'Undo' })).toBeEnabled()
+    expect(view.operations).toEqual(['AdminJourneyUpdateSubscription'])
+    await view.disconnect()
+    expect(screen.queryByRole('status')).not.toBeInTheDocument()
+    await waitFor(
+      () =>
+        expect(
+          view.operations.filter(
+            (name) => name === 'AdminJourneyUpdateSubscription'
+          )
+        ).toHaveLength(2),
+      { timeout: 4000 }
+    )
+    await view.notify(presence)
+    expect(screen.getAllByText('AI agent active')).toHaveLength(1)
+    await view.notify({ ...presence, agentActive: false })
+    expect(screen.queryByRole('status')).not.toBeInTheDocument()
+    expect(view.operations).toEqual([
+      'AdminJourneyUpdateSubscription',
+      'AdminJourneyUpdateSubscription'
+    ])
+  })
   it('suppresses blur-save throughout parent and canvas frame focus changes', () => {
     const frame = document.createElement('iframe')
     document.body.appendChild(frame)

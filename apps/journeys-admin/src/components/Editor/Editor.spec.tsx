@@ -132,6 +132,24 @@ describe('Editor', () => {
     expect(screen.getByTestId('Toolbar')).toBeInTheDocument()
   })
 
+  it('shows one generic activity indicator and removes it when work finishes', () => {
+    const view = (active: boolean) => (
+      <MockedProvider>
+        <SnackbarProvider>
+          <ThemeProvider>
+            <Editor journey={journey} agentActive={active} />
+          </ThemeProvider>
+        </SnackbarProvider>
+      </MockedProvider>
+    )
+    const { rerender } = render(view(true))
+    expect(screen.getAllByText('AI agent active')).toHaveLength(1)
+    expect(screen.getByRole('status')).toHaveTextContent('AI agent active')
+    expect(screen.getByTestId('Toolbar')).toBeInTheDocument()
+    rerender(view(false))
+    expect(screen.queryByText('AI agent active')).not.toBeInTheDocument()
+  })
+
   it('shows an in-place retry action only after persistent update failures', () => {
     const onRetry = vi.fn()
     render(

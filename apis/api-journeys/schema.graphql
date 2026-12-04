@@ -11,6 +11,7 @@ type AdminJourneyUpdate {
   revision: String!
   currentRevision: String!
   focusStepId: ID
+  agentActive: Boolean!
 }
 
 type AgentEligibleJourney {

@@ -10,6 +10,7 @@ import {
 import {
   type ReadRequest,
   type ReadResult,
+  activityResult,
   assertStructuredResultSize,
   fingerprint,
   postJson,
@@ -139,6 +140,8 @@ export function createReadSession(
         request.tool === 'journey_redo'
       )
         operationResult.parse(response.data)
+      else if (request.tool === 'journey_activity')
+        activityResult.parse(response.data)
       else if (request.tool === 'journey_history')
         historyResult.or(operationResult).parse(response.data)
       else if (response.data.kind === 'read_failure')
