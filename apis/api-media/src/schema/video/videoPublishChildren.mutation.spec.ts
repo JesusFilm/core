@@ -1,6 +1,7 @@
 import { parse } from 'graphql'
 import { vi } from 'vitest'
 
+import { bumpVideoAndAncestorsUpdatedAt } from '../../lib/bumpVideoUpdatedAt'
 import { getClient } from '../../../test/client'
 import { prismaMock } from '../../../test/prismaMock'
 import { enqueueVideoAlgoliaSync } from '../../workers/videoAlgoliaSync'
@@ -16,6 +17,10 @@ import { executeVideoPublishChildren } from './videoPublishChildren.mutation'
 // Spread the real module: updateAvailableLanguages, which the parent-variant
 // recovery path now calls, also imports `videoOnlyScope` from here. A factory
 // that returns only enqueueVideoAlgoliaSync leaves that export undefined.
+vi.mock('../../lib/bumpVideoUpdatedAt', () => ({
+  bumpVideoAndAncestorsUpdatedAt: vi.fn().mockResolvedValue([])
+}))
+
 vi.mock('../../workers/videoAlgoliaSync', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../workers/videoAlgoliaSync')>()),
   enqueueVideoAlgoliaSync: vi.fn()
@@ -54,6 +59,10 @@ const authClient = getClient({
 })
 
 describe('videoPublishChildren', () => {
+  beforeEach(() => {
+    vi.mocked(bumpVideoAndAncestorsUpdatedAt).mockClear()
+  })
+
   type AuthClientDocument = Parameters<typeof authClient>[0]['document']
 
   const VIDEO_PUBLISH_CHILDREN: AuthClientDocument = parse(/* GraphQL */ `
@@ -199,6 +208,8 @@ describe('videoPublishChildren', () => {
         (res as any).data.videoPublishChildren.videosFailedValidation
       ).toEqual([])
       expect(prismaMock.videoVariant.updateMany).not.toHaveBeenCalled()
+
+      expect(bumpVideoAndAncestorsUpdatedAt).toHaveBeenCalled()
     })
 
     it('returns dry run summary without writing', async () => {
@@ -225,6 +236,8 @@ describe('videoPublishChildren', () => {
       ).toEqual([])
       expect((res as any).data.videoPublishChildren.publishedVideoCount).toBe(3)
       expect(prismaMock.$transaction).not.toHaveBeenCalled()
+
+      expect(bumpVideoAndAncestorsUpdatedAt).not.toHaveBeenCalled()
     })
 
     it('skips already published parent and only publishes unpublished children', async () => {

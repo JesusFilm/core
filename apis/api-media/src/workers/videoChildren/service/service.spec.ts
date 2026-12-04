@@ -1,8 +1,15 @@
+import { vi } from 'vitest'
+
 import { Video } from '@core/prisma/media/client'
 
 import { prismaMock } from '../../../../test/prismaMock'
+import { bumpVideoAndAncestorsUpdatedAt } from '../../../lib/bumpVideoUpdatedAt'
 
 import { service } from './service'
+
+vi.mock('../../../lib/bumpVideoUpdatedAt', () => ({
+  bumpVideoAndAncestorsUpdatedAt: vi.fn()
+}))
 
 describe('videoChildren/service', () => {
   describe('service', () => {
@@ -73,7 +80,7 @@ describe('videoChildren/service', () => {
         ])
       await service()
       expect(prismaMock.video.findMany).toHaveBeenNthCalledWith(2, {
-        select: { id: true, childIds: true },
+        select: { id: true, childIds: true, children: { select: { id: true } } },
         where: {
           OR: [{ childIds: { isEmpty: false } }, { children: { some: {} } }]
         }
@@ -86,6 +93,23 @@ describe('videoChildren/service', () => {
           }
         }
       })
+    })
+
+    it('should bump only videos whose children actually changed', async () => {
+      prismaMock.video.findMany
+        .mockResolvedValueOnce([
+          { id: 'video1' },
+          { id: 'video2' },
+          { id: 'video3' }
+        ] as unknown as Video[])
+        .mockResolvedValueOnce([
+          { id: 'video1', childIds: ['video3'], children: [{ id: 'video3' }] },
+          { id: 'video2', childIds: ['video3'], children: [] }
+        ] as unknown as Video[])
+
+      await service()
+
+      expect(bumpVideoAndAncestorsUpdatedAt).toHaveBeenCalledWith(['video2'])
     })
 
     it('should be idempotent when run twice against unchanged data', async () => {

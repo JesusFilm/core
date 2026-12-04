@@ -6,6 +6,7 @@ import {
   videoCacheReset,
   videoVariantCacheReset
 } from '../../lib/videoCacheReset'
+import { bumpVideoAndAncestorsUpdatedAt } from '../../lib/bumpVideoUpdatedAt'
 import { enqueueVideoAlgoliaSync } from '../../workers/videoAlgoliaSync'
 import { builder } from '../builder'
 import { logger } from '../logger'
@@ -584,6 +585,12 @@ export async function executeVideoPublishChildren(
       videoIdsToPublish.includes(parent.id),
       publishedChildIds
     )
+  }
+
+  try {
+    await bumpVideoAndAncestorsUpdatedAt(affectedVideoIds)
+  } catch (error) {
+    logger.error({ error, videoIds: affectedVideoIds }, 'updatedAt bump failed')
   }
 
   await Promise.allSettled(
