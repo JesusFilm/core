@@ -255,6 +255,12 @@ describe('languageNameUpdate', () => {
     }
   })
 
+  beforeEach(() => {
+    prismaMock.$transaction.mockImplementation(
+      async (callback) => await callback(prismaMock)
+    )
+  })
+
   it('should update the selected language name', async () => {
     prismaMock.userLanguageRole.findUnique.mockResolvedValue({
       id: 'roleId',
@@ -291,7 +297,15 @@ describe('languageNameUpdate', () => {
     })
     expect(prismaMock.languageName.update).toHaveBeenCalledWith({
       where: { id: languageName[1].id },
-      data: { value: 'Mandarin Chinese' }
+      data: { value: 'Mandarin Chinese', primary: true }
+    })
+    expect(prismaMock.languageName.updateMany).toHaveBeenCalledWith({
+      where: {
+        parentLanguageId: language.id,
+        languageId: { not: '529' },
+        primary: true
+      },
+      data: { primary: false }
     })
     expect(prismaMock.language.findUniqueOrThrow).toHaveBeenCalledWith({
       where: { id: language.id },
@@ -350,6 +364,44 @@ describe('languageNameUpdate', () => {
     })
   })
 
+  it('should demote a primary autonym when creating the English name', async () => {
+    prismaMock.userLanguageRole.findUnique.mockResolvedValue({
+      id: 'roleId',
+      userId: 'id',
+      roles: [LanguageRole.publisher]
+    })
+    prismaMock.languageName.findFirst.mockResolvedValue(null)
+    prismaMock.languageName.create.mockResolvedValue({
+      ...languageName[1],
+      value: 'Mandarin Chinese'
+    })
+    prismaMock.language.findUniqueOrThrow.mockResolvedValue({
+      ...language,
+      name: [languageName[0], { ...languageName[1], value: 'Mandarin Chinese' }]
+    } as unknown as Language)
+
+    await authClient({
+      document: LANGUAGE_NAME_UPDATE_MUTATION,
+      variables: {
+        input: {
+          languageId: language.id,
+          nameLanguageId: '529',
+          value: 'Mandarin Chinese'
+        }
+      }
+    })
+
+    expect(prismaMock.$transaction).toHaveBeenCalledTimes(1)
+    expect(prismaMock.languageName.updateMany).toHaveBeenCalledWith({
+      where: {
+        parentLanguageId: language.id,
+        languageId: { not: '529' },
+        primary: true
+      },
+      data: { primary: false }
+    })
+  })
+
   it('should create a missing native language name', async () => {
     prismaMock.userLanguageRole.findUnique.mockResolvedValue({
       id: 'roleId',
@@ -384,6 +436,7 @@ describe('languageNameUpdate', () => {
         value: '普通話'
       }
     })
+    expect(prismaMock.languageName.updateMany).not.toHaveBeenCalled()
   })
 })
 

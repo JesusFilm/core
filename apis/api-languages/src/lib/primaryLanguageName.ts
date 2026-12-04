@@ -1,4 +1,4 @@
-import { prisma } from '@core/prisma/languages/client'
+import { Prisma, prisma } from '@core/prisma/languages/client'
 
 /** The English `Language` id. A language's English name is its Primary Name. */
 export const ENGLISH_LANGUAGE_ID = '529'
@@ -8,9 +8,10 @@ export const ENGLISH_LANGUAGE_ID = '529'
  * other name so no sync can leave two primaries.
  */
 export async function demoteNonEnglishPrimaryNames(
-  parentLanguageId: string
+  parentLanguageId: string,
+  client: Prisma.TransactionClient = prisma
 ): Promise<void> {
-  await prisma.languageName.updateMany({
+  await client.languageName.updateMany({
     where: {
       parentLanguageId,
       languageId: { not: ENGLISH_LANGUAGE_ID },
