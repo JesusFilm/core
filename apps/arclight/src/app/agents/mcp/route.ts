@@ -1,38 +1,101 @@
 import { handleMcp } from '../../../lib/agents/mcp'
 import { EXPOSED_HEADERS, checkRateLimit } from '../../../lib/agents/rateLimit'
 
-const CORS_HEADERS = {
-  'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Headers':
-    'content-type, accept, x-api-key, mcp-session-id, mcp-protocol-version',
-  'Access-Control-Allow-Methods': 'GET, POST, DELETE, OPTIONS',
-  'Access-Control-Expose-Headers': EXPOSED_HEADERS
+const LOCAL_HOSTS = ['localhost', '127.0.0.1', '[::1]']
+const PUBLIC_DOMAINS = ['arclight.org', 'arc.gt']
+
+function fromEnv(value: string | undefined): string[] {
+  return (value ?? '')
+    .split(',')
+    .map((entry) => entry.trim().toLowerCase())
+    .filter((entry) => entry !== '')
 }
 
-export async function POST(request: Request): Promise<Response> {
+function isAllowedHost(host: string): boolean {
+  let hostname: string
+  try {
+    hostname = new URL(`http://${host}`).hostname
+  } catch {
+    return false
+  }
+  return (
+    LOCAL_HOSTS.includes(hostname) ||
+    PUBLIC_DOMAINS.some(
+      (domain) => hostname === domain || hostname.endsWith(`.${domain}`)
+    ) ||
+    fromEnv(process.env.AGENTS_MCP_ALLOWED_HOSTS).includes(hostname)
+  )
+}
+
+function isAllowedOrigin(
+  request: Request,
+  host: string,
+  origin: string
+): boolean {
+  const forwarded = request.headers.get('x-forwarded-proto')?.split(',')[0]
+  const protocol = forwarded?.trim() ?? new URL(request.url).protocol
+  const scheme = protocol.startsWith('https') ? 'https' : 'http'
+  return (
+    origin === new URL(`${scheme}://${host}`).origin ||
+    fromEnv(process.env.AGENTS_MCP_ALLOWED_ORIGINS).includes(origin)
+  )
+}
+
+function corsHeaders(origin: string | null): Record<string, string> {
+  return {
+    ...(origin == null ? {} : { 'Access-Control-Allow-Origin': origin }),
+    'Access-Control-Allow-Headers':
+      'content-type, accept, x-api-key, mcp-protocol-version, mcp-method, mcp-name',
+    'Access-Control-Allow-Methods': 'GET, POST, DELETE, OPTIONS',
+    'Access-Control-Expose-Headers': EXPOSED_HEADERS,
+    Vary: 'Origin'
+  }
+}
+
+function forbidden(error: string, message: string): Response {
+  return Response.json(
+    { error, message },
+    { status: 403, headers: { Vary: 'Origin' } }
+  )
+}
+
+function guarded(
+  respond: (request: Request) => Response | Promise<Response>
+): (request: Request) => Promise<Response> {
+  return async (request) => {
+    const host = request.headers.get('host')
+    if (host == null || !isAllowedHost(host)) {
+      return forbidden('forbidden_host', 'Host is not allowed')
+    }
+    const origin = request.headers.get('origin')
+    if (origin != null && !isAllowedOrigin(request, host, origin)) {
+      return forbidden('forbidden_origin', 'Origin is not allowed')
+    }
+    const response = await respond(request)
+    const headers = new Headers(response.headers)
+    for (const [name, value] of Object.entries(corsHeaders(origin))) {
+      headers.set(name, value)
+    }
+    return new Response(response.body, { status: response.status, headers })
+  }
+}
+
+export const POST = guarded(async (request) => {
   const rateLimit = checkRateLimit(request)
   const response = rateLimit.ok
     ? await handleMcp(request)
     : Response.json(rateLimit.body, { status: rateLimit.status })
   const headers = new Headers(response.headers)
-  for (const [name, value] of Object.entries({
-    ...rateLimit.headers,
-    ...CORS_HEADERS
-  })) {
+  for (const [name, value] of Object.entries(rateLimit.headers)) {
     headers.set(name, value)
   }
   return new Response(response.body, { status: response.status, headers })
-}
+})
 
-function methodNotAllowed(): Response {
-  return new Response(null, {
-    status: 405,
-    headers: { ...CORS_HEADERS, Allow: 'POST' }
-  })
-}
+export const OPTIONS = guarded(() => new Response(null, { status: 204 }))
 
-export function OPTIONS(): Response {
-  return new Response(null, { status: 204, headers: CORS_HEADERS })
-}
+const methodNotAllowed = guarded(
+  () => new Response(null, { status: 405, headers: { Allow: 'POST' } })
+)
 
 export { methodNotAllowed as DELETE, methodNotAllowed as GET }

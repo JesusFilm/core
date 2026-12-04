@@ -565,7 +565,7 @@ export function createAgentsService(
       media: videoMedia,
       ...(media.label === COLLECTION_TYPE
         ? {
-            hint: `No video of its own. Pick one of children, or page through GET /agents/v1/videos/${id}/children?language=${code}.`
+            hint: `No video of its own. Pick one of children, or page through GET /agents/v1/videos/${id}/children?language=${code} (MCP tool: video_children_list).`
           }
         : {}),
       childrenCount: page.childrenCount,

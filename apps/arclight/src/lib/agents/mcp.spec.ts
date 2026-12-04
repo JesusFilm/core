@@ -1,23 +1,102 @@
-import { handleMcp } from './mcp'
-import { AgentsError, AgentsService } from './service'
+import {
+  CLIENT_CAPABILITIES_META_KEY,
+  CLIENT_INFO_META_KEY,
+  PROTOCOL_VERSION_META_KEY
+} from '@modelcontextprotocol/server'
+
+import { GET as rest } from '../../app/agents/v1/[[...route]]/route'
+
+import { createMcpEndpoint, handleMcp } from './mcp'
+import { AgentsError, AgentsService, createAgentsService } from './service'
+
+interface ServiceModule {
+  AgentsError: typeof AgentsError
+  createAgentsService: typeof createAgentsService
+}
+
+vi.mock('.', async () => {
+  const { AgentsError, createAgentsService } =
+    await vi.importActual<ServiceModule>('./service')
+  const language = { id: '529', code: 'en', name: 'English' }
+  const text = (value: string) => [{ value, languageId: language.id }]
+  const agents = createAgentsService(
+    {
+      getMedia: async (id) => ({
+        id,
+        label: id === 'root' ? 'collection' : 'segment',
+        title: text(`Jesus ${id}`),
+        description: text('Description'),
+        snippet: [],
+        studyQuestions: text('Why?'),
+        bibleCitations: [],
+        imageUrl: null,
+        variantLanguages: [language]
+      }),
+      getVariant: async (id) => ({
+        id: `${id}-v`,
+        hls: 'https://example.com/a.m3u8',
+        shareUrl: null,
+        durationMs: 61_400,
+        downloadable: true,
+        downloads: [
+          {
+            quality: 'low',
+            width: 320,
+            height: 180,
+            sizeInBytes: 1,
+            url: 'https://example.com/a.mp4'
+          }
+        ]
+      }),
+      getChildIds: async (id) => (id === 'root' ? ['a', 'b'] : []),
+      findLanguages: async () => [language],
+      listInLanguage: async (ids) =>
+        ids.map((id) => ({
+          id,
+          label: id === 'root' ? 'collection' : 'segment',
+          title: `Jesus ${id}`,
+          hasDescription: true,
+          imageUrl: null,
+          variant: { id: `${id}-v`, durationMs: 61_400 }
+        }))
+    },
+    async () => [{ bcp47: 'en', name: 'English', nativeName: 'English' }],
+    [{ id: 'root', collection: 'JESUS' }]
+  )
+  return { agents, AgentsError }
+})
+
+const TOOLS = [
+  'videos_search',
+  'video_get',
+  'video_children_list',
+  'languages_list'
+]
+
+interface ToolResult {
+  isError?: boolean
+  content: Array<{ text: string }>
+  structuredContent?: unknown
+}
 
 function fakeService(overrides: Partial<AgentsService> = {}): AgentsService {
   return {
-    search: vi.fn().mockResolvedValue({ results: [] }),
-    getVideo: vi.fn().mockResolvedValue({ id: 'a' }),
-    listChildren: vi.fn().mockResolvedValue({ children: [] }),
-    listVideoLanguages: vi.fn().mockResolvedValue([]),
-    listLanguages: vi.fn().mockResolvedValue([]),
+    search: vi.fn(),
+    getVideo: vi.fn(),
+    listChildren: vi.fn(),
+    listVideoLanguages: vi.fn(),
+    listLanguages: vi.fn(),
     ...overrides
   }
 }
 
-function post(body: string): Request {
+function post(body: string, headers: Record<string, string> = {}): Request {
   return new Request('https://example.com/agents/mcp', {
     method: 'POST',
     headers: {
       'content-type': 'application/json',
-      accept: 'application/json, text/event-stream'
+      accept: 'application/json, text/event-stream',
+      ...headers
     },
     body
   })
@@ -27,142 +106,200 @@ function rpc(method: string, params: Record<string, unknown> = {}): string {
   return JSON.stringify({ jsonrpc: '2.0', id: 1, method, params })
 }
 
-async function callTool(
-  service: AgentsService,
-  name: string,
-  args: Record<string, unknown>
-): Promise<{ isError?: boolean; content: Array<{ text: string }> }> {
-  const response = await handleMcp(
-    post(rpc('tools/call', { name, arguments: args })),
-    service
-  )
-  const { result } = await response.json()
-  return result
+async function message(response: Response) {
+  const text = await response.text()
+  const data = text.split('\n').find((line) => line.startsWith('data: '))
+  return JSON.parse(data == null ? text : data.slice('data: '.length))
 }
 
-describe('handleMcp', () => {
-  it('lists the tools as JSON without issuing a session', async () => {
-    const response = await handleMcp(post(rpc('tools/list')), fakeService())
-    expect(response.status).toBe(200)
-    expect(response.headers.get('content-type')).toContain('application/json')
-    expect(response.headers.get('mcp-session-id')).toBeNull()
-    const { result } = await response.json()
-    expect(result.tools.map((tool: { name: string }) => tool.name)).toEqual([
-      'search',
-      'get',
-      'children'
-    ])
-  })
+async function callTool(
+  name: string,
+  args: Record<string, unknown>,
+  endpoint = handleMcp
+): Promise<ToolResult> {
+  const response = await endpoint(
+    post(rpc('tools/call', { name, arguments: args }))
+  )
+  return (await message(response)).result
+}
 
-  it('searches with every argument, including the cursor', async () => {
-    const service = fakeService()
-    const input = {
-      language: 'es',
-      query: 'jesus',
-      collection: 'LUMO',
-      limit: 5,
-      cursor: '5'
-    }
-    const result = await callTool(service, 'search', input)
-    expect(service.search).toHaveBeenCalledWith(input)
-    expect(JSON.parse(result.content[0].text)).toEqual({ results: [] })
-  })
+async function restBody(path: string): Promise<unknown> {
+  const response = await rest(
+    new Request(`https://example.com/agents/v1${path}`, {
+      headers: { 'x-api-key': 'demo' }
+    })
+  )
+  return response.json()
+}
 
-  it('gets a video in a language', async () => {
-    const service = fakeService()
-    const result = await callTool(service, 'get', { id: 'a', language: 'es' })
-    expect(service.getVideo).toHaveBeenCalledWith('a', 'es')
-    expect(JSON.parse(result.content[0].text)).toEqual({ id: 'a' })
-  })
+describe('agents MCP', () => {
+  describe('tools', () => {
+    it('lists four domain-prefixed read-only tools in a stable order', async () => {
+      const response = await handleMcp(post(rpc('tools/list')))
+      expect(response.headers.get('mcp-session-id')).toBeNull()
+      const { tools } = (await message(response)).result
+      expect(tools.map((tool: { name: string }) => tool.name)).toEqual(TOOLS)
+      for (const tool of tools) {
+        expect(tool.title).toBeTruthy()
+        expect(tool.outputSchema.type).toBe('object')
+        expect(tool.annotations).toEqual({
+          readOnlyHint: true,
+          destructiveHint: false,
+          idempotentHint: true,
+          openWorldHint: false
+        })
+        for (const field of Object.values(tool.inputSchema.properties)) {
+          expect(field).toHaveProperty('description')
+        }
+      }
+    })
 
-  it('points a collection at the children tool, not the REST path', async () => {
-    const service = fakeService({
-      getVideo: vi.fn().mockResolvedValue({
-        id: 'root',
-        hint: 'page through GET /agents/v1/videos/root/children'
+    it('answers a current-protocol client with plain JSON', async () => {
+      const version = '2026-07-28'
+      const response = await handleMcp(
+        post(
+          rpc('tools/list', {
+            _meta: {
+              [PROTOCOL_VERSION_META_KEY]: version,
+              [CLIENT_INFO_META_KEY]: { name: 'spec', version: '1' },
+              [CLIENT_CAPABILITIES_META_KEY]: {}
+            }
+          }),
+          { 'mcp-protocol-version': version, 'mcp-method': 'tools/list' }
+        )
+      )
+      expect(response.status).toBe(200)
+      expect(response.headers.get('content-type')).toContain('application/json')
+      expect((await response.json()).result.tools).toHaveLength(4)
+    })
+
+    it.each([
+      ['videos_search', { query: 'jesus', limit: 2, cursor: '1' }, 'search'],
+      ['video_get', { videoId: 'a' }, 'videos/a'],
+      ['video_get', { videoId: 'root', language: 'en' }, 'videos/root'],
+      [
+        'video_children_list',
+        { videoId: 'root', limit: 1, cursor: '1' },
+        'videos/root/children'
+      ],
+      ['languages_list', {}, 'languages'],
+      ['languages_list', { videoId: 'a' }, 'videos/a/languages']
+    ])('%s %j returns what REST returns', async (name, args, path) => {
+      const { videoId, query, ...params } = args as Record<
+        string,
+        string | number
+      >
+      const search = new URLSearchParams(
+        Object.entries({ ...params, ...(query ? { q: query } : {}) }).map(
+          ([key, value]): [string, string] => [key, String(value)]
+        )
+      )
+      const expected = await restBody(`/${path}?${search.toString()}`)
+      const result = await callTool(name, args)
+      expect(result.isError).toBeUndefined()
+      expect(result.structuredContent).toEqual(expected)
+      expect(JSON.parse(result.content[0].text)).toEqual(expected)
+    })
+
+    it.each([
+      ['video_get', { videoId: 'a', language: 'zh' }, '/videos/a?language=zh'],
+      ['videos_search', { cursor: 'x' }, '/search?cursor=x']
+    ])('%s %j reports errors with the REST body', async (name, args, path) => {
+      const result = await callTool(name, args)
+      expect(result.isError).toBe(true)
+      expect(JSON.parse(result.content[0].text)).toEqual(await restBody(path))
+    })
+
+    it('does not expose the message of an unexpected error', async () => {
+      const log = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+      const failure = new Error('connect ECONNREFUSED 10.0.0.1:4000')
+      const endpoint = createMcpEndpoint(
+        fakeService({ listLanguages: vi.fn().mockRejectedValue(failure) })
+      )
+      const result = await callTool('languages_list', {}, endpoint)
+      expect(result.isError).toBe(true)
+      expect(JSON.parse(result.content[0].text)).toEqual({
+        error: 'internal_error',
+        message: 'Something went wrong'
       })
+      expect(log).toHaveBeenCalledWith(failure)
+      log.mockRestore()
     })
-    const result = await callTool(service, 'get', { id: 'root' })
-    const { hint } = JSON.parse(result.content[0].text)
-    expect(hint).toContain('children tool')
-    expect(hint).not.toContain('/agents/v1')
-  })
 
-  it('pages through children', async () => {
-    const service = fakeService()
-    await callTool(service, 'children', {
-      id: 'root',
-      language: 'es',
-      cursor: '20',
-      limit: 10
-    })
-    expect(service.listChildren).toHaveBeenCalledWith('root', {
-      language: 'es',
-      cursor: '20',
-      limit: 10
-    })
-  })
-
-  it('returns a service error as the same body REST returns', async () => {
-    const service = fakeService({
-      getVideo: vi.fn().mockRejectedValue(
-        new AgentsError('not_offered', 404, 'Not offered.', {
-          languages: ['en']
+    it('reports a service error from any tool', async () => {
+      const endpoint = createMcpEndpoint(
+        fakeService({
+          listChildren: vi
+            .fn()
+            .mockRejectedValue(
+              new AgentsError('upstream_error', 502, 'Gateway down')
+            )
         })
       )
+      const result = await callTool(
+        'video_children_list',
+        { videoId: 'a' },
+        endpoint
+      )
+      expect(JSON.parse(result.content[0].text)).toEqual({
+        error: 'upstream_error',
+        message: 'Gateway down'
+      })
     })
-    const result = await callTool(service, 'get', { id: 'a', language: 'zh' })
-    expect(result.isError).toBe(true)
-    expect(JSON.parse(result.content[0].text)).toEqual({
-      error: 'not_offered',
-      message: 'Not offered.',
-      languages: ['en']
+
+    it('refuses a limit above the REST cap', async () => {
+      const service = fakeService()
+      const result = await callTool(
+        'videos_search',
+        { limit: 51 },
+        createMcpEndpoint(service)
+      )
+      expect(result.isError).toBe(true)
+      expect(service.search).not.toHaveBeenCalled()
     })
   })
 
-  it('does not expose the message of an unexpected error', async () => {
-    const log = vi.spyOn(console, 'error').mockImplementation(() => undefined)
-    const failure = new Error('connect ECONNREFUSED 10.0.0.1:4000')
-    const service = fakeService({
-      search: vi.fn().mockRejectedValue(failure)
+  describe('transport', () => {
+    it('rejects a batch, which would run many calls on one rate limit token', async () => {
+      const service = fakeService()
+      const call = rpc('tools/call', { name: 'videos_search', arguments: {} })
+      const response = await createMcpEndpoint(service)(
+        post(` [${call},${call}]`)
+      )
+      expect(response.status).toBe(400)
+      expect((await response.json()).error.code).toBe(-32600)
+      expect(service.search).not.toHaveBeenCalled()
     })
-    const result = await callTool(service, 'search', {})
-    expect(result.isError).toBe(true)
-    expect(JSON.parse(result.content[0].text)).toEqual({
-      error: 'internal_error',
-      message: 'Something went wrong'
+
+    it('rejects an oversized body', async () => {
+      const response = await handleMcp(
+        post(rpc('tools/list', { padding: 'x'.repeat(70_000) }))
+      )
+      expect(response.status).toBe(413)
     })
-    expect(log).toHaveBeenCalledWith(failure)
-    log.mockRestore()
-  })
 
-  it('refuses a limit above the REST cap', async () => {
-    const service = fakeService()
-    const result = await callTool(service, 'search', { limit: 51 })
-    expect(result.isError).toBe(true)
-    expect(service.search).not.toHaveBeenCalled()
-  })
-
-  it('rejects a batch, which would run many calls on one rate limit token', async () => {
-    const service = fakeService()
-    const call = rpc('tools/call', { name: 'search', arguments: {} })
-    const response = await handleMcp(post(` [${call},${call}]`), service)
-    expect(response.status).toBe(400)
-    expect((await response.json()).error.code).toBe(-32600)
-    expect(service.search).not.toHaveBeenCalled()
-  })
-
-  it('rejects an oversized body', async () => {
-    const response = await handleMcp(
-      post(rpc('tools/list', { padding: 'x'.repeat(70_000) })),
-      fakeService()
-    )
-    expect(response.status).toBe(413)
-  })
-
-  it('answers invalid JSON with a parse error', async () => {
-    const response = await handleMcp(post('not json'), fakeService())
-    expect(response.status).toBe(400)
-    expect((await response.json()).error.code).toBe(-32700)
+    it('opens no subscription stream', async () => {
+      const version = '2026-07-28'
+      const response = await handleMcp(
+        post(
+          rpc('subscriptions/listen', {
+            notifications: { toolsListChanged: true },
+            _meta: {
+              [PROTOCOL_VERSION_META_KEY]: version,
+              [CLIENT_INFO_META_KEY]: { name: 'spec', version: '1' },
+              [CLIENT_CAPABILITIES_META_KEY]: {}
+            }
+          }),
+          {
+            'mcp-protocol-version': version,
+            'mcp-method': 'subscriptions/listen'
+          }
+        )
+      )
+      expect(response.headers.get('content-type')).toContain('application/json')
+      expect((await response.json()).error.message).toContain(
+        'Subscription limit'
+      )
+    })
   })
 })

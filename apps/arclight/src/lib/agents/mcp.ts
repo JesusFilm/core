@@ -1,43 +1,55 @@
-import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
-import { readRequestBody } from '@modelcontextprotocol/sdk/server/requestBody.js'
-import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js'
-import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js'
+import {
+  CallToolResult,
+  McpServer,
+  createMcpHandler,
+  readRequestBody
+} from '@modelcontextprotocol/server'
 import { z } from 'zod'
 
+import {
+  LanguagesSchema,
+  SearchResponseSchema,
+  VideoChildrenSchema,
+  VideoSchema
+} from './schemas'
 import type { AgentsService } from './service'
 
 import { AgentsError, agents } from '.'
 
 const MAX_BODY_BYTES = 64 * 1024
-const COLLECTION_HINT =
-  'No video of its own. Pick one of children, or call the children tool for the rest.'
 
-function textResult(value: unknown, isError = false): CallToolResult {
-  return {
-    ...(isError ? { isError } : {}),
-    content: [{ type: 'text', text: JSON.stringify(value, null, 2) }]
-  }
+function textContent(value: unknown): CallToolResult['content'] {
+  return [{ type: 'text', text: JSON.stringify(value, null, 2) }]
 }
 
 async function toToolResult(
-  action: () => Promise<unknown>
+  action: () => Promise<object>
 ): Promise<CallToolResult> {
   try {
-    return textResult(await action())
+    const value = await action()
+    return {
+      content: textContent(value),
+      structuredContent: { ...value }
+    }
   } catch (error) {
-    if (error instanceof AgentsError) return textResult(error.toJSON(), true)
+    if (error instanceof AgentsError) {
+      return { isError: true, content: textContent(error.toJSON()) }
+    }
     console.error(error)
-    return textResult(
-      { error: 'internal_error', message: 'Something went wrong' },
-      true
-    )
+    return {
+      isError: true,
+      content: textContent({
+        error: 'internal_error',
+        message: 'Something went wrong'
+      })
+    }
   }
 }
 
 const languageSchema = z
   .string()
   .optional()
-  .describe('BCP-47 code, e.g. es. Defaults to en')
+  .describe('BCP-47 code, e.g. es. Defaults to en. Never falls back')
 
 const limitSchema = z
   .number()
@@ -45,20 +57,32 @@ const limitSchema = z
   .min(1)
   .max(50)
   .optional()
-  .describe('Page size, 20 by default')
+  .describe('Page size, 1 to 50. Defaults to 20')
 
-const annotations = { readOnlyHint: true, openWorldHint: false }
+const videoIdSchema = z
+  .string()
+  .describe('Video id from videos_search, e.g. 1_jf6102-0-0')
+
+const annotations = {
+  readOnlyHint: true,
+  destructiveHint: false,
+  idempotentHint: true,
+  openWorldHint: false
+}
 
 function createServer(service: AgentsService): McpServer {
-  const server = new McpServer({ name: 'arclight', version: '1.0.0' })
+  const server = new McpServer(
+    { name: 'arclight', version: '1.0.0' },
+    { capabilities: { tools: { listChanged: false } } }
+  )
 
   server.registerTool(
-    'search',
+    'videos_search',
     {
       title: 'Search Jesus films',
       description:
-        'Search JESUS, Magdalena and the LUMO gospels (films, collections and their clips) in one language. Every word of query must appear in the title in that language. Omit query to list everything offered in that language. Returns video ids for get.',
-      inputSchema: {
+        'Search JESUS, Magdalena and the LUMO gospels (films, collections and their clips) in one language. Every word of query must appear in the title in that language. Omit query to list everything offered in that language. Never falls back to another language; an unoffered language returns not_offered with the codes to retry with. Next, call video_get with a result id.',
+      inputSchema: z.object({
         language: languageSchema,
         query: z.string().optional().describe('Words to find in titles'),
         collection: z
@@ -70,51 +94,73 @@ function createServer(service: AgentsService): McpServer {
           .string()
           .optional()
           .describe('nextCursor from the previous page')
-      },
+      }),
+      outputSchema: SearchResponseSchema,
       annotations
     },
     async (input) => toToolResult(() => service.search(input))
   )
 
   server.registerTool(
-    'get',
+    'video_get',
     {
       title: 'Get a film in a language',
       description:
-        'One video in exactly one language: media (iframe embed for the Jesus Film player, HLS and MP4 URLs, share link), translated title, description, snippet, study questions and Bible citations, and its first 20 children. media is null for collections (pick a child) and for videos with no playable stream in that language. Never falls back to another language; an unoffered language returns a not_offered error whose languages lists the codes to retry with. The result also lists every language the video is offered in.',
-      inputSchema: {
-        id: z.string().describe('Video id from search, e.g. 1_jf6102-0-0'),
+        'One video in exactly one language: media (iframe embed for the Jesus Film player, HLS and MP4 URLs, share link), translated title, description, snippet, study questions and Bible citations, and its first 20 children. media is null for collections (pick a child) and for videos with no playable stream in that language. Never falls back to another language; an unoffered language returns not_offered with the codes to retry with, and languages_list with this videoId lists them too. If childrenNextCursor is set, call video_children_list.',
+      inputSchema: z.object({
+        videoId: videoIdSchema,
         language: languageSchema
-      },
+      }),
+      outputSchema: VideoSchema,
       annotations
     },
-    async ({ id, language }) =>
-      toToolResult(async () => {
-        const video = await service.getVideo(id, language)
-        if (video.hint == null) return video
-        return { ...video, hint: COLLECTION_HINT }
-      })
+    async ({ videoId, language }) =>
+      toToolResult(() => service.getVideo(videoId, language))
   )
 
   server.registerTool(
-    'children',
+    'video_children_list',
     {
-      title: 'List more children of a video',
+      title: 'List the children of a video',
       description:
-        'Pages through the children of a film or collection in one language, after the first 20 that get returns. Children not offered in the language are omitted and counted in omittedChildren.',
-      inputSchema: {
-        id: z.string().describe('Video id, e.g. 1_jf-0-0'),
+        'Pages through the children of a film or collection in one language, after the first 20 that video_get returns. Never falls back to another language: children not offered in it are omitted and counted in omittedChildren. Next, call video_get with a child id.',
+      inputSchema: z.object({
+        videoId: videoIdSchema,
         language: languageSchema,
         cursor: z
           .string()
           .optional()
-          .describe('childrenNextCursor from get, or nextCursor from here'),
+          .describe(
+            'childrenNextCursor from video_get, or nextCursor from the previous page'
+          ),
         limit: limitSchema
-      },
+      }),
+      outputSchema: VideoChildrenSchema,
       annotations
     },
-    async ({ id, ...input }) =>
-      toToolResult(() => service.listChildren(id, input))
+    async ({ videoId, ...input }) =>
+      toToolResult(() => service.listChildren(videoId, input))
+  )
+
+  server.registerTool(
+    'languages_list',
+    {
+      title: 'List offered languages',
+      description:
+        'With videoId, the languages that video is offered in; without it, every offered language. Content is never shown in another language than the one asked for, so pick a code here first. Next, call videos_search or video_get with a bcp47 code.',
+      inputSchema: z.object({
+        videoId: videoIdSchema.optional()
+      }),
+      outputSchema: LanguagesSchema,
+      annotations
+    },
+    async ({ videoId }) =>
+      toToolResult(async () => ({
+        languages:
+          videoId == null
+            ? await service.listLanguages()
+            : await service.listVideoLanguages(videoId)
+      }))
   )
 
   return server
@@ -127,27 +173,31 @@ function protocolError(status: number, message: string): Response {
   )
 }
 
-export async function handleMcp(
-  request: Request,
+export function createMcpEndpoint(
   service: AgentsService = agents
-): Promise<Response> {
-  const body = await readRequestBody(request, MAX_BODY_BYTES)
-  if (body.tooLarge) return protocolError(413, 'Request body too large')
-  if (body.text.trimStart().startsWith('[')) {
-    return protocolError(400, 'Batch requests are not supported')
-  }
-
-  const server = createServer(service)
-  const transport = new WebStandardStreamableHTTPServerTransport({
-    sessionIdGenerator: undefined,
-    enableJsonResponse: true
+): (request: Request) => Promise<Response> {
+  const handler = createMcpHandler(() => createServer(service), {
+    legacy: 'stateless',
+    responseMode: 'json',
+    maxSubscriptions: 0,
+    maxRequestBodySize: MAX_BODY_BYTES,
+    onerror: (error) => console.warn('agents mcp:', error.message)
   })
-  await server.connect(transport)
-  return transport.handleRequest(
-    new Request(request.url, {
-      method: request.method,
-      headers: request.headers,
-      body: body.text
-    })
-  )
+
+  return async (request) => {
+    const body = await readRequestBody(request, MAX_BODY_BYTES)
+    if (body.tooLarge) return protocolError(413, 'Request body too large')
+    if (body.text.trimStart().startsWith('[')) {
+      return protocolError(400, 'Batch requests are not supported')
+    }
+    return handler.fetch(
+      new Request(request.url, {
+        method: request.method,
+        headers: request.headers,
+        body: body.text
+      })
+    )
+  }
 }
+
+export const handleMcp = createMcpEndpoint()
