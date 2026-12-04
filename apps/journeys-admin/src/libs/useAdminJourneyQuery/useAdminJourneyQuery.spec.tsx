@@ -350,6 +350,7 @@ describe('automatic Admin snapshot application', () => {
       'AdminJourneyUpdateSubscription'
     ])
   })
+
   it('suppresses blur-save throughout parent and canvas frame focus changes', () => {
     const frame = document.createElement('iframe')
     document.body.appendChild(frame)

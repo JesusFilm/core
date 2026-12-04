@@ -3,8 +3,8 @@ import Chip from '@mui/material/Chip'
 import { useTranslation } from 'next-i18next/pages'
 import { ReactElement } from 'react'
 
-import { EditorContent, type EditorContentProps } from './EditorContent'
 import { EDIT_TOOLBAR_HEIGHT } from './constants'
+import { EditorContent, type EditorContentProps } from './EditorContent'
 
 interface EditorProps extends EditorContentProps {
   agentActive?: boolean

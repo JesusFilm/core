@@ -17,7 +17,6 @@ import { GetJourney_journey as Journey } from '../../../../__generated__/GetJour
 import { User } from '../../../libs/auth'
 import type { JourneyUpdateNotice } from '../../../libs/useAdminJourneyQuery/useAdminJourneyQuery'
 import { MuxVideoUploadProvider } from '../../MuxVideoUploadProvider'
-
 import { EditorLayoutProvider } from '../EditorLayoutContext'
 import { Fab } from '../Fab'
 import { FontLoader } from '../FontLoader/FontLoader'
