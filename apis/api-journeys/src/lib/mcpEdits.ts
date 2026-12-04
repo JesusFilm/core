@@ -67,6 +67,7 @@ import {
   reconcileJourneyEdits
 } from './mcpEditsStore'
 import type { DestinationRoutes } from './mcpFormDestinations'
+import { mcpFocusStep } from './mcpFocus'
 import {
   describeHistory,
   hasStructureHistory,
@@ -840,6 +841,9 @@ export function createJourneyEditHandler(
                 )
               }
             }
+            const contentChanged =
+              plans.some((plan) => plan.create || plan.patch) ||
+              (structuralPlan?.objectCount ?? 0) > 0
             await countJourneySave(tx, {
               journeyId: journey.id,
               source: 'mcp',
@@ -851,12 +855,51 @@ export function createJourneyEditHandler(
                       0
                     ))
                   : 1,
-              contentChanged:
-                plans.some((plan) => plan.create || plan.patch) ||
-                (structuralPlan?.objectCount ?? 0) > 0
+              contentChanged
             })
             await hooks.checkpoint?.('after_content', context)
             const revision = await readJourneyRevision(tx, journey.id)
+            let focusStepId: string | null = null
+            if (contentChanged) {
+              focusStepId =
+                operation.tool === 'journey_edit'
+                  ? await mcpFocusStep(
+                      tx,
+                      journey.id,
+                      operation.input.commands,
+                      structuralPlan?.idMap ?? idMap
+                    )
+                  : null
+              if (restoredEntry) {
+                const originalEffect = await tx.mcpEditEffect.findFirst({
+                  where: {
+                    operationId: restoredEntry.operationId,
+                    kind: 'journey_content_changed'
+                  }
+                })
+                const originalFocus = z
+                  .object({ focusStepId: z.string().nullable() })
+                  .safeParse(originalEffect?.payload)
+                if (originalFocus.success && originalFocus.data.focusStepId) {
+                  const survivingStep = await tx.block.findFirst({
+                    where: {
+                      id: originalFocus.data.focusStepId,
+                      journeyId: journey.id,
+                      typename: 'StepBlock',
+                      deletedAt: null
+                    }
+                  })
+                  focusStepId = survivingStep?.id ?? null
+                }
+              }
+              await tx.journeyRevision.update({
+                where: { journeyId: journey.id },
+                data: {
+                  lastMcpRevision: BigInt(revision),
+                  lastMcpFocusStepId: focusStepId
+                }
+              })
+            }
             await hooks.checkpoint?.('after_revision', context)
             const completedAt = await editDatabaseTime(tx, hooks.now)
             const historyId =
@@ -1010,6 +1053,7 @@ export function createJourneyEditHandler(
                   namespaceId: namespace.id,
                   journeyId: journey.id,
                   kind: 'journey_content_changed',
+                  payload: { focusStepId },
                   status: 'recorded',
                   createdAt: completedAt,
                   completedAt

@@ -1,0 +1,546 @@
+import { ApolloLink } from '@apollo/client'
+import { MockLink } from '@apollo/client/testing'
+import { MockedProvider } from '@apollo/client/testing/react'
+import Button from '@mui/material/Button'
+import Typography from '@mui/material/Typography'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { GraphQLError } from 'graphql'
+import { ReactElement } from 'react'
+import { Observable, Observer } from 'rxjs'
+
+import { TreeBlock } from '@core/journeys/ui/block'
+import { useCommand } from '@core/journeys/ui/CommandProvider'
+import {
+  ActiveContent,
+  ActiveSlide,
+  EditorProvider,
+  useEditor
+} from '@core/journeys/ui/EditorProvider'
+import { JourneyProvider } from '@core/journeys/ui/JourneyProvider'
+import { defaultJourney } from '@core/journeys/ui/TemplateView/data'
+import { transformer } from '@core/journeys/ui/transformer'
+
+import { GetAdminJourney } from '../../../__generated__/GetAdminJourney'
+import {
+  AppliedJourneyUpdate,
+  JourneyUpdateContext
+} from '../../components/Editor/JourneyUpdateContext'
+import { InlineEditWrapper } from '../../components/Editor/Slider/Content/Canvas/InlineEditWrapper/InlineEditWrapper'
+import { TextFieldForm } from '../../components/TextFieldForm'
+import { ThemeProvider } from '../../components/ThemeProvider'
+import { getMutationActivity } from '../apolloClient'
+import { getEditorSnapshotLink } from '../apolloClient/apolloClient'
+import { cache as createCache } from '../apolloClient/cache'
+import { DebounceLink } from '../apolloClient/DebounceLink'
+import {
+  EditorSnapshotLink,
+  editorDispatchLink
+} from '../apolloClient/EditorSnapshotLink'
+
+import {
+  ADMIN_JOURNEY_UPDATE,
+  ADMIN_JOURNEY_UPDATE_SUBSCRIPTION,
+  GET_ADMIN_JOURNEY,
+  GET_STEP_BLOCKS_WITH_POSITION,
+  JourneyUpdateNotice,
+  useAdminJourneyQuery
+} from './useAdminJourneyQuery'
+
+vi.mock('../apolloClient', () => ({
+  getMutationActivity: vi.fn(() => ({ pending: 0, revision: 0, confirmed: 0 }))
+}))
+vi.mock('../apolloClient/apolloClient', () => ({
+  getEditorSnapshotLink: vi.fn()
+}))
+const initialJourney: GetAdminJourney['journey'] = {
+  ...defaultJourney,
+  template: false,
+  blocks: [
+    {
+      __typename: 'StepBlock',
+      id: 'step-a',
+      parentBlockId: null,
+      parentOrder: 0,
+      locked: false,
+      nextBlockId: null,
+      slug: null
+    },
+    {
+      __typename: 'CardBlock',
+      id: 'card-a',
+      parentBlockId: 'step-a',
+      parentOrder: 0,
+      backgroundColor: null,
+      coverBlockId: null,
+      themeMode: null,
+      themeName: null,
+      fullscreen: false,
+      backdropBlur: null,
+      eventLabel: null,
+      showAssistant: null,
+      expandChatByDefault: null
+    },
+    {
+      __typename: 'TypographyBlock',
+      id: 'heading-a',
+      parentBlockId: 'card-a',
+      parentOrder: 0,
+      content: 'Original heading',
+      variant: null,
+      color: null,
+      align: null,
+      settings: { __typename: 'TypographyBlockSettings', color: null }
+    }
+  ]
+}
+const freshJourney: GetAdminJourney['journey'] = {
+  ...initialJourney,
+  blocks: [
+    ...initialJourney.blocks!.map((block) => {
+      if (block.__typename === 'TypographyBlock')
+        return { ...block, content: 'MCP heading' }
+      if (block.__typename === 'StepBlock')
+        return { ...block, nextBlockId: 'step-b' }
+      return block
+    }),
+    { ...initialJourney.blocks![0], id: 'step-b', parentOrder: 1 },
+    { ...initialJourney.blocks![1], id: 'card-b', parentBlockId: 'step-b' }
+  ]
+}
+
+const submit = vi.fn()
+function View(): ReactElement {
+  const { state } = useEditor()
+  const { state: commands, add } = useCommand()
+  const heading = state.steps?.[0]?.children[0]?.children.find(
+    (block) => block.__typename === 'TypographyBlock'
+  )
+  return (
+    <>
+      <Typography data-testid="selection">{`${state.selectedStep?.id} ${state.selectedBlock?.id} ${state.activeSlide} ${state.activeContent}`}</Typography>
+      <Typography data-testid="graph">{JSON.stringify(state.steps)}</Typography>
+      <Button
+        onClick={() =>
+          add({
+            parameters: { execute: undefined, undo: undefined },
+            execute: vi.fn()
+          })
+        }
+      >
+        Local command
+      </Button>
+      <Button disabled={commands.undo == null}>Undo</Button>
+      <TextFieldForm
+        id="draft"
+        label="Local input"
+        initialValue="Saved"
+        onSubmit={submit}
+      />
+      {heading?.__typename === 'TypographyBlock' && (
+        <InlineEditWrapper block={heading}>
+          <Typography>{heading.content}</Typography>
+        </InlineEditWrapper>
+      )}
+    </>
+  )
+}
+function Connected(): ReactElement {
+  const { data, appliedUpdate, refreshFailed, retry, accessDenied } =
+    useAdminJourneyQuery(defaultJourney.id, 'alice')
+  if (accessDenied) return <Typography>Request access</Typography>
+  const steps = transformer(data?.journey?.blocks ?? []) as Array<
+    TreeBlock<
+      Extract<
+        NonNullable<GetAdminJourney['journey']['blocks']>[number],
+        { __typename: 'StepBlock' }
+      >
+    >
+  >
+  return (
+    <JourneyProvider value={{ journey: data?.journey, renderMode: 'admin' }}>
+      <EditorProvider
+        initialState={{
+          steps,
+          selectedStep: steps[0],
+          selectedBlock: steps[0]?.children[0]?.children[0],
+          activeSlide: ActiveSlide.Content,
+          activeContent: ActiveContent.Canvas
+        }}
+      >
+        <JourneyUpdateContext.Provider value={appliedUpdate}>
+          <AppliedJourneyUpdate />
+          <View />
+          {refreshFailed && <Button onClick={retry}>Try again</Button>}
+        </JourneyUpdateContext.Provider>
+      </EditorProvider>
+    </JourneyProvider>
+  )
+}
+const notice: JourneyUpdateNotice = {
+  revision: '2',
+  currentRevision: '2',
+  focusStepId: 'step-b'
+}
+function revisionMock(value = notice): MockLink.MockedResponse {
+  return {
+    request: {
+      query: ADMIN_JOURNEY_UPDATE,
+      variables: { journeyId: defaultJourney.id }
+    },
+    result: { data: { adminJourneyUpdate: value } },
+    maxUsageCount: 20
+  }
+}
+function journeyMock(
+  journey = freshJourney,
+  delay = 10
+): MockLink.MockedResponse {
+  return {
+    request: { query: GET_ADMIN_JOURNEY, variables: { id: defaultJourney.id } },
+    result: { data: { journey } },
+    delay
+  }
+}
+function positionsMock(): MockLink.MockedResponse {
+  return {
+    request: {
+      query: GET_STEP_BLOCKS_WITH_POSITION,
+      variables: { journeyIds: [defaultJourney.id] }
+    },
+    result: {
+      data: {
+        blocks: [
+          { __typename: 'StepBlock', id: 'step-a', x: 30, y: 40 },
+          { __typename: 'StepBlock', id: 'step-b', x: 80, y: 90 }
+        ]
+      }
+    },
+    maxUsageCount: 20
+  }
+}
+function setup(
+  mocks: MockLink.MockedResponse[] = [
+    revisionMock(),
+    journeyMock(),
+    positionsMock()
+  ]
+) {
+  const cache = createCache()
+  cache.writeQuery({
+    query: GET_ADMIN_JOURNEY,
+    variables: { id: defaultJourney.id },
+    data: { journey: initialJourney }
+  })
+  const snapshots = new EditorSnapshotLink()
+  vi.mocked(getEditorSnapshotLink).mockReturnValue(snapshots)
+  let observer: Observer<ApolloLink.Result> | undefined
+  const disposed = vi.fn()
+  const operations: string[] = []
+  const link = ApolloLink.from([
+    snapshots,
+    new DebounceLink(500),
+    editorDispatchLink,
+    new ApolloLink((operation, forward) => {
+      operations.push(operation.operationName ?? '')
+      return forward(operation)
+    }),
+    ApolloLink.split(
+      (operation) => operation.operationType === 'subscription',
+      new ApolloLink(
+        () =>
+          new Observable((sink) => {
+            observer = sink
+            return disposed
+          })
+      ),
+      new MockLink(mocks)
+    )
+  ])
+  const view = render(
+    <MockedProvider cache={cache} link={link}>
+      <ThemeProvider>
+        <Connected />
+      </ThemeProvider>
+    </MockedProvider>
+  )
+  return {
+    cache,
+    disposed,
+    operations,
+    ...view,
+    notify: async (value = notice) => {
+      await waitFor(() => expect(observer).toBeDefined())
+      act(() => observer?.next({ data: { adminJourneyUpdate: value } }))
+    },
+    disconnect: async () => {
+      await waitFor(() => expect(observer).toBeDefined())
+      act(() => observer?.error(new Error('offline')))
+    }
+  }
+}
+
+describe('automatic Admin snapshot application', () => {
+  beforeEach(() => {
+    vi.mocked(getMutationActivity).mockReturnValue({
+      pending: 0,
+      revision: 0,
+      confirmed: 0
+    })
+    submit.mockClear()
+  })
+
+  it('applies content and positions with pending saves, retains selection and pane, and clears history once', async () => {
+    const view = setup()
+    fireEvent.click(screen.getByRole('button', { name: 'Local command' }))
+    vi.mocked(getMutationActivity).mockReturnValue({
+      pending: 1,
+      revision: 1,
+      confirmed: 0
+    })
+    await view.notify()
+    await waitFor(() =>
+      expect(screen.getByTestId('graph')).toHaveTextContent('MCP heading')
+    )
+    expect(screen.getByTestId('selection')).toHaveTextContent(
+      'step-a heading-a 1 canvas'
+    )
+    expect(screen.getByRole('button', { name: 'Undo' })).toBeDisabled()
+    expect(
+      view.cache.readQuery({
+        query: GET_STEP_BLOCKS_WITH_POSITION,
+        variables: { journeyIds: [defaultJourney.id] }
+      })
+    ).toMatchObject({
+      blocks: [
+        { id: 'step-a', x: 30 },
+        { id: 'step-b', x: 80 }
+      ]
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Local command' }))
+    await view.notify()
+    expect(screen.getByRole('button', { name: 'Undo' })).toBeEnabled()
+    expect(
+      view.operations.filter((name) => name === 'GetAdminJourney')
+    ).toHaveLength(1)
+  })
+
+  it('abandons the same-field inline draft without dispatching its queued mutation and keeps the block selected', async () => {
+    const view = setup()
+    const inline = await screen.findByRole('textbox', { name: '' })
+    fireEvent.change(inline, { target: { value: 'Abandoned heading' } })
+    await view.notify()
+    await waitFor(() =>
+      expect(screen.getByTestId('graph')).toHaveTextContent('MCP heading')
+    )
+    expect(screen.queryByRole('textbox', { name: '' })).not.toBeInTheDocument()
+    expect(inline).not.toHaveFocus()
+    expect(screen.getByTestId('selection')).toHaveTextContent('heading-a')
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 550))
+    })
+    expect(view.operations).not.toContain('TypographyBlockUpdateContent')
+    expect(screen.getByTestId('graph')).not.toHaveTextContent(
+      'Abandoned heading'
+    )
+  })
+
+  it('discards a focused blur-save form without submitting its draft', async () => {
+    const view = setup()
+    const input = screen.getByRole('textbox', { name: 'Local input' })
+    input.focus()
+    fireEvent.change(input, { target: { value: 'Unsaved form' } })
+    await view.notify()
+    await waitFor(() =>
+      expect(screen.getByTestId('graph')).toHaveTextContent('MCP heading')
+    )
+    expect(submit).not.toHaveBeenCalled()
+    expect(screen.getByRole('textbox', { name: 'Local input' })).toHaveValue(
+      'Saved'
+    )
+    expect(input).not.toHaveFocus()
+  })
+
+  it('falls back when the selected block and Card are removed', async () => {
+    const view = setup([
+      revisionMock(),
+      journeyMock({
+        ...freshJourney,
+        blocks: freshJourney.blocks!.filter(({ id }) =>
+          ['step-b', 'card-b'].includes(id)
+        )
+      }),
+      positionsMock()
+    ])
+    await view.notify()
+    await waitFor(() =>
+      expect(screen.getByTestId('selection')).toHaveTextContent(
+        'step-b step-b 1 canvas'
+      )
+    )
+  })
+
+  it('retains the active draft and history after a failed read, then retries automatically', async () => {
+    const view = setup([
+      revisionMock(),
+      {
+        request: {
+          query: GET_ADMIN_JOURNEY,
+          variables: { id: defaultJourney.id }
+        },
+        error: new Error('offline')
+      },
+      positionsMock(),
+      journeyMock()
+    ])
+    fireEvent.click(screen.getByRole('button', { name: 'Local command' }))
+    const input = screen.getByRole('textbox', { name: 'Local input' })
+    input.focus()
+    fireEvent.change(input, { target: { value: 'Keep this draft' } })
+    await view.notify()
+    await waitFor(() =>
+      expect(
+        view.operations.filter((name) => name === 'AdminJourneyUpdate')
+      ).toHaveLength(1)
+    )
+    expect(input).toHaveFocus()
+    expect(input).toHaveValue('Keep this draft')
+    expect(screen.getByRole('button', { name: 'Undo' })).toBeEnabled()
+    await waitFor(
+      () =>
+        expect(screen.getByTestId('graph')).toHaveTextContent('MCP heading'),
+      { timeout: 5000 }
+    )
+    expect(submit).not.toHaveBeenCalled()
+  })
+
+  it('uses the permission-denied path and ends delivery after confirmed access loss', async () => {
+    const view = setup([
+      {
+        request: {
+          query: ADMIN_JOURNEY_UPDATE,
+          variables: { journeyId: defaultJourney.id }
+        },
+        result: {
+          errors: [
+            new GraphQLError('user is not allowed to view journey', {
+              extensions: { code: 'FORBIDDEN' }
+            })
+          ]
+        }
+      }
+    ])
+    await view.notify()
+    expect(await screen.findByText('Request access')).toBeInTheDocument()
+    expect(view.disposed).toHaveBeenCalledOnce()
+  })
+
+  it('coalesces a newer notice during an older read and never applies the older snapshot', async () => {
+    const latest = { ...notice, revision: '3', currentRevision: '3' }
+    const view = setup([
+      { ...revisionMock(), maxUsageCount: 1 },
+      journeyMock(freshJourney, 60),
+      positionsMock(),
+      revisionMock(latest),
+      journeyMock({
+        ...freshJourney,
+        blocks: freshJourney.blocks!.map((block) =>
+          block.__typename === 'TypographyBlock'
+            ? { ...block, content: 'Newest agent heading' }
+            : block
+        )
+      })
+    ])
+    await view.notify()
+    await view.notify(latest)
+    await waitFor(() =>
+      expect(screen.getByTestId('graph')).toHaveTextContent(
+        'Newest agent heading'
+      )
+    )
+    expect(screen.getByTestId('graph')).not.toHaveTextContent('MCP heading')
+    expect(
+      view.operations.filter((name) => name === 'GetAdminJourney')
+    ).toHaveLength(2)
+  })
+
+  it('refetches when an Admin save is confirmed during the snapshot read', async () => {
+    const view = setup([
+      revisionMock(),
+      journeyMock(freshJourney, 80),
+      positionsMock(),
+      journeyMock({ ...freshJourney, title: 'Later Admin save' })
+    ])
+    await view.notify()
+    await waitFor(() => expect(view.operations).toContain('GetAdminJourney'))
+    vi.mocked(getMutationActivity).mockReturnValue({
+      pending: 0,
+      revision: 2,
+      confirmed: 1
+    })
+    await waitFor(() =>
+      expect(
+        view.operations.filter((name) => name === 'GetAdminJourney')
+      ).toHaveLength(2)
+    )
+    await waitFor(() =>
+      expect(screen.getByTestId('graph')).toHaveTextContent('MCP heading')
+    )
+    expect(
+      view.cache.readQuery({
+        query: GET_ADMIN_JOURNEY,
+        variables: { id: defaultJourney.id }
+      })
+    ).toMatchObject({ journey: { title: 'Later Admin save' } })
+  })
+
+  it('reconnects and catches up from the latest recovered notice', async () => {
+    const view = setup()
+    await view.disconnect()
+    await waitFor(
+      () =>
+        expect(
+          view.operations.filter(
+            (name) => name === 'AdminJourneyUpdateSubscription'
+          )
+        ).toHaveLength(2),
+      { timeout: 4000 }
+    )
+    await view.notify()
+    await waitFor(() =>
+      expect(screen.getByTestId('graph')).toHaveTextContent('MCP heading')
+    )
+    view.unmount()
+    expect(view.disposed).toHaveBeenCalledTimes(2)
+  })
+
+  it('shows a failure banner after persistent failures and Try again reloads in place', async () => {
+    const failure: MockLink.MockedResponse = {
+      request: {
+        query: GET_ADMIN_JOURNEY,
+        variables: { id: defaultJourney.id }
+      },
+      error: new Error('offline'),
+      maxUsageCount: 2
+    }
+    const view = setup([
+      revisionMock(),
+      failure,
+      positionsMock(),
+      journeyMock()
+    ])
+    await view.notify()
+    const retry = await screen.findByRole(
+      'button',
+      { name: 'Try again' },
+      { timeout: 5000 }
+    )
+    expect(screen.getByTestId('graph')).toHaveTextContent('Original heading')
+    fireEvent.click(retry)
+    await waitFor(() =>
+      expect(screen.getByTestId('graph')).toHaveTextContent('MCP heading')
+    )
+    expect(
+      screen.queryByRole('button', { name: 'Try again' })
+    ).not.toBeInTheDocument()
+  })
+})

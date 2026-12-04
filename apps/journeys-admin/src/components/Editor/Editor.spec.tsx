@@ -132,44 +132,23 @@ describe('Editor', () => {
     expect(screen.getByTestId('Toolbar')).toBeInTheDocument()
   })
 
-  it('protects the open editor and its keyboard shortcuts while refreshing', async () => {
-    let finishRefresh: () => void = () => undefined
-    const onRefresh = vi.fn(
-      () =>
-        new Promise<void>((resolve) => {
-          finishRefresh = resolve
-        })
-    )
-    const { container } = render(
+  it('shows an in-place retry action only after persistent update failures', () => {
+    const onRetry = vi.fn()
+    render(
       <MockedProvider>
         <SnackbarProvider>
           <ThemeProvider>
-            <Editor
-              journey={{ ...journey, blocks: [] }}
-              onRefresh={onRefresh}
-            />
+            <Editor journey={journey} refreshFailed onRetry={onRetry} />
           </ThemeProvider>
         </SnackbarProvider>
       </MockedProvider>
     )
-    fireEvent.click(screen.getByRole('button', { name: 'Refresh journey' }))
+    expect(screen.getByRole('alert')).toHaveTextContent('This journey changed.')
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    expect(onRetry).toHaveBeenCalledOnce()
     expect(
-      await screen.findAllByRole('progressbar', { name: 'Refreshing journey' })
-    ).not.toHaveLength(0)
-    expect(container.querySelector('[inert]')).toBeInTheDocument()
-    const shortcut = new KeyboardEvent('keydown', {
-      key: 'z',
-      ctrlKey: true,
-      cancelable: true,
-      bubbles: true
-    })
-    document.dispatchEvent(shortcut)
-    expect(shortcut.defaultPrevented).toBe(true)
-    await act(async () => {
-      finishRefresh()
-    })
-    expect(container.querySelector('[inert]')).not.toBeInTheDocument()
-    expect(onRefresh).toHaveBeenCalledOnce()
+      screen.queryByRole('button', { name: 'Refresh journey' })
+    ).not.toBeInTheDocument()
   })
 
   it('should render the Slider on mobile', async () => {

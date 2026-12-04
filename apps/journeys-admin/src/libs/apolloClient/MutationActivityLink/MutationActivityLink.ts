@@ -5,9 +5,14 @@ import { defer, finalize } from 'rxjs'
 export class MutationActivityLink extends ApolloLink {
   private pending = 0
   private revision = 0
+  private confirmed = 0
 
-  public snapshot(): { pending: number; revision: number } {
-    return { pending: this.pending, revision: this.revision }
+  public snapshot(): { pending: number; revision: number; confirmed: number } {
+    return {
+      pending: this.pending,
+      revision: this.revision,
+      confirmed: this.confirmed
+    }
   }
 
   public request(
@@ -22,6 +27,7 @@ export class MutationActivityLink extends ApolloLink {
       return defer(() => forward(operation)).pipe(
         finalize(() => {
           this.pending--
+          this.confirmed++
         })
       )
     })

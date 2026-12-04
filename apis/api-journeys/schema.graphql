@@ -7,6 +7,12 @@ interface Action {
   parentBlock: Block!
 }
 
+type AdminJourneyUpdate {
+  revision: String!
+  currentRevision: String!
+  focusStepId: ID
+}
+
 type AgentEligibleJourney {
   id: ID!
   teamId: ID!
@@ -6326,6 +6332,7 @@ type Query {
   integrations(teamId: ID!): [Integration!]!
   integrationGooglePickerToken(integrationId: ID!): String!
   adminJourney(id: ID!, idType: IdType = slug): Journey!
+  adminJourneyUpdate(journeyId: ID!): AdminJourneyUpdate!
   adminJourneys(
     status: [JourneyStatus!]
     template: Boolean
@@ -6876,6 +6883,7 @@ type Subscription {
   - `Translation is temporarily unavailable. Please try again.` (no code): the one-run check could not reach Redis; nothing is translated.
   """
   campaignAiTranslateSubscription(input: CampaignAiTranslateInput!): CampaignAiTranslateProgress!
+  adminJourneyUpdate(journeyId: ID!): AdminJourneyUpdate!
   journeyAiTranslateCreateSubscription(input: JourneyAiTranslateInput!): JourneyAiTranslateProgress!
 }
 

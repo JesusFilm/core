@@ -10,6 +10,8 @@ import {
   useRef
 } from 'react'
 
+import { useEditorSnapshotGeneration } from '../../libs/useAdminJourneyQuery/editorSnapshot'
+
 type FieldProps = Pick<
   TextFieldProps,
   | 'label'
@@ -59,6 +61,7 @@ export function TextFieldForm({
   slotProps,
   ...muiFieldProps
 }: TextFieldFormProps): ReactElement {
+  const snapshotGeneration = useEditorSnapshotGeneration()
   // Only take over the `input` slot when there is an adornment to inject —
   // otherwise the caller's `slotProps.input` (which may be a callback, and so
   // cannot be spread) is passed through untouched.
@@ -89,7 +92,7 @@ export function TextFieldForm({
   return (
     <Formik
       // Fix issue 3: https://github.com/jaredpalmer/formik/issues/811#issuecomment-1378298565
-      key={`field-${id}-${initialValue ?? ''}`}
+      key={`field-${id}-${initialValue ?? ''}-${snapshotGeneration}`}
       initialValues={{
         [id]: initialValue
       }}

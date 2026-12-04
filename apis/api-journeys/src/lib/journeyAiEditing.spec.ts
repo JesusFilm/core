@@ -47,7 +47,9 @@ function fixture() {
   db.journeyRevision.findUnique.mockResolvedValue({
     journeyId: 'journeyId',
     revision: 7n,
-    lastTransactionId: null
+    lastTransactionId: null,
+    lastMcpRevision: null,
+    lastMcpFocusStepId: null
   })
   db.mcpPermissionExecution.findFirst.mockResolvedValue(null)
   db.journey.update.mockImplementation((({
@@ -58,7 +60,9 @@ function fixture() {
     db.journeyRevision.findUnique.mockResolvedValue({
       journeyId: journey.id,
       revision: 8n,
-      lastTransactionId: null
+      lastTransactionId: null,
+      lastMcpRevision: null,
+      lastMcpFocusStepId: null
     })
     return prismaResult(journey)
   }) as unknown as typeof db.journey.update)

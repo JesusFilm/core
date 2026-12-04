@@ -22,6 +22,38 @@ const editor = {
   currentRoles: []
 }
 
+describe('private Admin update query', () => {
+  const source =
+    '{ adminJourneyUpdate(journeyId: "journeyId") { revision currentRevision focusStepId } }'
+  it.each([
+    { type: 'public' },
+    { type: 'interop' },
+    { ...editor, user: { ...editor.user, email: null } }
+  ])('denies non-Admin identities', async (contextValue) => {
+    const result = await graphql({ schema, source, contextValue })
+    expect(result.errors?.[0].message).toContain('Not authorized')
+    expect(prismaMock.journeyRevision.findUnique).not.toHaveBeenCalled()
+  })
+  it('reads the latest marker through the normal authenticated schema', async () => {
+    prismaMock.journey.findUnique.mockResolvedValue(journeyWithAcl())
+    prismaMock.userRole.findUnique.mockResolvedValue(null)
+    prismaMock.journeyRevision.findUnique.mockResolvedValue({
+      journeyId: 'journeyId',
+      revision: 9n,
+      lastTransactionId: null,
+      lastMcpRevision: 8n,
+      lastMcpFocusStepId: 'step'
+    })
+    const result = await graphql({ schema, source, contextValue: editor })
+    expect(result.errors).toBeUndefined()
+    expect(result.data?.adminJourneyUpdate).toEqual({
+      revision: '8',
+      currentRevision: '9',
+      focusStepId: 'step'
+    })
+  })
+})
+
 describe('human-only AI editing GraphQL boundary', () => {
   it.each([
     { type: 'public' },
@@ -60,7 +92,9 @@ describe('human-only AI editing GraphQL boundary', () => {
     prismaMock.journeyRevision.findUnique.mockResolvedValue({
       journeyId: 'journeyId',
       revision: 0n,
-      lastTransactionId: null
+      lastTransactionId: null,
+      lastMcpRevision: null,
+      lastMcpFocusStepId: null
     })
     prismaMock.mcpPermissionExecution.findFirst.mockResolvedValue(null)
     const result = await graphql({

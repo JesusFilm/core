@@ -496,6 +496,8 @@ model JourneyRevision {
   journeyId         String  @id
   revision          BigInt  @default(0)
   lastTransactionId BigInt?
+  lastMcpRevision BigInt?
+  lastMcpFocusStepId String?
   journey           Journey @relation(fields: [journeyId], references: [id], onDelete: Cascade)
 }
 

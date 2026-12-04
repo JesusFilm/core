@@ -51,7 +51,6 @@ import { PreviewItem } from './Items/PreviewItem'
 import { JourneyDetails } from './JourneyDetails'
 import { Menu } from './Menu'
 import { PublishButton } from './PublishButton'
-import { RefreshJourney } from './RefreshJourney'
 
 const JourneyDetailsDialog = dynamic(
   async () =>
@@ -71,8 +70,6 @@ const LocalTemplateDetailsDialog = dynamic(
 
 interface ToolbarProps {
   user?: User | null
-  onRefresh?: () => Promise<void>
-  onRefreshingChange?: (refreshing: boolean) => void
 }
 
 export const GET_PLAUSIBLE_JOURNEY_FLOW_VIEWED = gql`
@@ -95,11 +92,7 @@ export const UPDATE_PLAUSIBLE_JOURNEY_FLOW_VIEWED = gql`
   }
 `
 
-export function Toolbar({
-  user,
-  onRefresh,
-  onRefreshingChange
-}: ToolbarProps): ReactElement {
+export function Toolbar({ user }: ToolbarProps): ReactElement {
   const router = useRouter()
   const { t } = useTranslation('apps-journeys-admin')
   const { journey } = useJourney()
@@ -393,12 +386,6 @@ export function Toolbar({
         }}
       >
         <Items />
-        {onRefresh != null && onRefreshingChange != null && (
-          <RefreshJourney
-            onRefresh={onRefresh}
-            onRefreshingChange={onRefreshingChange}
-          />
-        )}
         <PreviewItem variant="icon-button" />
         <PublishButton />
         <Box ref={menuRef}>

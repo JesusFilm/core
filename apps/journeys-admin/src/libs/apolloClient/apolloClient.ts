@@ -21,6 +21,7 @@ import { getFirebaseAuth, logout } from '../auth/firebase'
 import { AdminActionLink } from './AdminActionLink'
 import { cache } from './cache'
 import { DebounceLink } from './DebounceLink'
+import { EditorSnapshotLink, editorDispatchLink } from './EditorSnapshotLink'
 import { MutationActivityLink } from './MutationActivityLink/MutationActivityLink'
 import { MutationQueueLink } from './MutationQueueLink'
 
@@ -28,6 +29,11 @@ const ssrMode = typeof window === 'undefined'
 let apolloClient: ApolloClient
 let browserDebounceLink: DebounceLink | undefined
 let browserMutationActivityLink: MutationActivityLink | undefined
+let browserEditorSnapshotLink: EditorSnapshotLink | undefined
+
+export function getEditorSnapshotLink(): EditorSnapshotLink | undefined {
+  return browserEditorSnapshotLink
+}
 
 const DEFAULT_DEBOUNCE_TIMEOUT = 500
 
@@ -192,6 +198,8 @@ export function createApolloClient(token?: string): ApolloClient {
   const mutationQueueLink = new MutationQueueLink()
   const mutationActivityLink = new MutationActivityLink()
   const debounceLink = new DebounceLink(DEFAULT_DEBOUNCE_TIMEOUT)
+  const editorSnapshotLink = new EditorSnapshotLink()
+  if (!ssrMode) browserEditorSnapshotLink = editorSnapshotLink
   if (!ssrMode) browserDebounceLink = debounceLink
   if (!ssrMode) browserMutationActivityLink = mutationActivityLink
 
@@ -210,10 +218,12 @@ export function createApolloClient(token?: string): ApolloClient {
 
   const link = ApolloLink.from([
     errorLink,
+    editorSnapshotLink,
     mutationActivityLink,
     new AdminActionLink(),
     debounceLink,
     mutationQueueLink,
+    editorDispatchLink,
     authLink,
     splitLink
   ])
@@ -237,8 +247,18 @@ export function hasPendingDebouncedWrites(): boolean {
   return browserDebounceLink?.hasPending() ?? false
 }
 
-export function getMutationActivity(): { pending: number; revision: number } {
-  return browserMutationActivityLink?.snapshot() ?? { pending: 0, revision: 0 }
+export function getMutationActivity(): {
+  pending: number
+  revision: number
+  confirmed: number
+} {
+  return (
+    browserMutationActivityLink?.snapshot() ?? {
+      pending: 0,
+      revision: 0,
+      confirmed: 0
+    }
+  )
 }
 
 interface InitializeApolloOptions {

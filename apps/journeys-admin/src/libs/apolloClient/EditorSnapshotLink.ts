@@ -1,0 +1,124 @@
+import { ApolloCache, ApolloLink } from '@apollo/client'
+import { getMainDefinition } from '@apollo/client/utilities'
+import { Observable } from 'rxjs'
+
+interface PendingOperation {
+  operation: ApolloLink.Operation
+  cancel: () => void
+}
+
+function references(value: unknown, ids: Set<string>): boolean {
+  if (typeof value === 'string') return ids.has(value)
+  if (Array.isArray(value)) return value.some((item) => references(item, ids))
+  return (
+    value != null &&
+    typeof value === 'object' &&
+    Object.values(value).some((item) => references(item, ids))
+  )
+}
+
+/** Ends abandoned observers before replacing the cache. Already dispatched
+ * writes still settle on the server, then request another authoritative read.
+ */
+export class EditorSnapshotLink extends ApolloLink {
+  private pending = new Set<PendingOperation>()
+  private listeners = new Set<() => void>()
+
+  public onSettled(listener: () => void): () => void {
+    this.listeners.add(listener)
+    return () => {
+      this.listeners.delete(listener)
+    }
+  }
+
+  public replace(
+    ids: Set<string>,
+    apply: () => void,
+    cache: ApolloCache
+  ): void {
+    const matching = [...this.pending].filter(({ operation }) =>
+      references(operation.variables, ids)
+    )
+    matching
+      .filter(({ operation }) => operation.operationType === 'mutation')
+      .forEach(({ cancel }) => cancel())
+    apply()
+    matching
+      .filter(({ operation }) => operation.operationType === 'query')
+      .forEach(({ operation, cancel }) => {
+        operation.setContext({
+          editorReplacementData: cache.readQuery({
+            query: operation.query,
+            variables: operation.variables
+          })
+        })
+        cancel()
+      })
+  }
+
+  public request(
+    operation: ApolloLink.Operation,
+    forward: ApolloLink.ForwardFunction
+  ): Observable<ApolloLink.Result> {
+    if (
+      operation.operationType === 'subscription' ||
+      operation.getContext().editorSnapshotRead
+    )
+      return forward(operation)
+    return new Observable((observer) => {
+      let abandoned = false
+      let finished = false
+      const entry: PendingOperation = {
+        operation,
+        cancel: () => {
+          abandoned = true
+          const definition = getMainDefinition(operation.query)
+          const emptyResult =
+            definition.kind === 'OperationDefinition'
+              ? Object.fromEntries(
+                  definition.selectionSet.selections
+                    .filter((selection) => selection.kind === 'Field')
+                    .map((field) => [
+                      field.alias?.value ?? field.name.value,
+                      null
+                    ])
+                )
+              : null
+          observer.next({
+            data: operation.getContext().editorReplacementData ?? emptyResult
+          })
+          observer.complete()
+        }
+      }
+      this.pending.add(entry)
+      const subscription = forward(operation).subscribe({
+        next: (result) => {
+          if (!abandoned) observer.next(result)
+        },
+        error: (error) => {
+          finished = true
+          if (!abandoned) observer.error(error)
+          else this.listeners.forEach((listener) => listener())
+          this.pending.delete(entry)
+        },
+        complete: () => {
+          finished = true
+          if (!abandoned) observer.complete()
+          else if (operation.operationType === 'mutation')
+            this.listeners.forEach((listener) => listener())
+          this.pending.delete(entry)
+        }
+      })
+      return () => {
+        this.pending.delete(entry)
+        if (!abandoned || !operation.getContext().editorDispatched || finished)
+          subscription.unsubscribe()
+      }
+    })
+  }
+}
+
+export const editorDispatchLink = new ApolloLink((operation, forward) => {
+  operation.setContext({ editorDispatched: true })
+  return forward(operation)
+})
