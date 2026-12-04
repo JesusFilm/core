@@ -9,12 +9,13 @@ import {
   prisma
 } from '@core/prisma/media/client'
 
+import { isPublicSlug } from '../../lib/slugify'
 import { videoCacheReset } from '../../lib/videoCacheReset'
 import {
   enqueueVideoAlgoliaSync,
   videoOnlyScope
 } from '../../workers/videoAlgoliaSync'
-import { builder } from '../builder'
+import { Context, builder } from '../builder'
 import { ImageAspectRatio } from '../cloudflare/image/enums'
 import { deleteR2File } from '../cloudflare/r2/asset'
 import { IdType, IdTypeShape } from '../enums/idType'
@@ -38,6 +39,8 @@ import { VideosFilter } from './inputs/videosFilter'
 import { VideoUpdateInput } from './inputs/videoUpdate'
 import {
   findContainerParentIds,
+  sameLanguageSet,
+  updateParentCollectionLanguages,
   updateVideoAvailableLanguages
 } from './lib/updateAvailableLanguages'
 import { videosFilter } from './lib/videosFilter'
@@ -59,6 +62,18 @@ function isValidClientName(clientName?: string): boolean {
     clientName != null &&
     clientName !== '' &&
     Object.values(PrismaPlatform).includes(clientName as PrismaPlatform)
+  )
+}
+
+// `clientName` is read straight off a client-supplied header (see yoga.ts), so it
+// can be spoofed by any caller of the public video/videos query. Require the
+// caller to also be an authenticated publisher before trusting it for the
+// videos-admin unpublished/incomplete override below.
+function isVideosAdminContext(context: Context): boolean {
+  return (
+    context.clientName === 'videos-admin' &&
+    context.type === 'authenticated' &&
+    context.currentRoles.includes('publisher')
   )
 }
 
@@ -410,6 +425,38 @@ export const Video = builder.prismaObject('Video', {
       nullable: false,
       resolve: ({ restrictViewPlatforms }) => restrictViewPlatforms
     }),
+    gospelPresentation: t.withAuth({ isPublisher: true }).boolean({
+      nullable: true,
+      resolve: (video) => video.gospelPresentation
+    }),
+    gospelStartSeconds: t.withAuth({ isPublisher: true }).int({
+      nullable: true,
+      resolve: (video) => video.gospelStartSeconds
+    }),
+    gospelEndSeconds: t.withAuth({ isPublisher: true }).int({
+      nullable: true,
+      resolve: (video) => video.gospelEndSeconds
+    }),
+    opportunityToRespond: t.withAuth({ isPublisher: true }).boolean({
+      nullable: true,
+      resolve: (video) => video.opportunityToRespond
+    }),
+    opportunityToRespondEndSeconds: t.withAuth({ isPublisher: true }).int({
+      nullable: true,
+      resolve: (video) => video.opportunityToRespondEndSeconds
+    }),
+    biblicallyAccuratePortrayal: t.withAuth({ isPublisher: true }).boolean({
+      nullable: true,
+      resolve: (video) => video.biblicallyAccuratePortrayal
+    }),
+    personOfJesusDisplayed: t.withAuth({ isPublisher: true }).boolean({
+      nullable: true,
+      resolve: (video) => video.personOfJesusDisplayed
+    }),
+    validationComments: t.withAuth({ isPublisher: true }).string({
+      nullable: true,
+      resolve: (video) => video.validationComments
+    }),
     publishedAt: t.expose('publishedAt', { type: 'Date', nullable: true }),
     updatedAt: t.expose('updatedAt', { type: 'DateTime', nullable: false })
   })
@@ -426,7 +473,7 @@ builder.prismaObjectField(Video, 'children', (t) =>
         availableLanguages: { isEmpty: false }
       }
       // Display unpublished and incomplete children in videos-admin
-      if (context.clientName != null && context.clientName === 'videos-admin') {
+      if (isVideosAdminContext(context)) {
         whereCondition.published = undefined
         whereCondition.availableLanguages = undefined
       }
@@ -462,6 +509,11 @@ builder.prismaObjectField(Video, 'parents', (t) =>
         // Only show published parents with available languages
         published: true,
         availableLanguages: { isEmpty: false }
+      }
+      // Display unpublished and incomplete parents in videos-admin
+      if (isVideosAdminContext(context)) {
+        whereCondition.published = undefined
+        whereCondition.availableLanguages = undefined
       }
       if (isValidClientName(context.clientName)) {
         whereCondition.NOT = {
@@ -662,6 +714,12 @@ builder.mutationFields((t) => ({
       input: t.arg({ type: VideoCreateInput, required: true })
     },
     resolve: async (query, _parent, { input }) => {
+      if (!isPublicSlug(input.slug)) {
+        throw new Error(
+          'Slug must be lowercase, with words separated by hyphens (e.g. "jesus-walks-on-water")'
+        )
+      }
+
       // Handle child relation synchronization if childIds is provided
       let childRelationData = {}
       if (input.childIds && input.childIds.length > 0) {
@@ -741,7 +799,9 @@ builder.mutationFields((t) => ({
       const currentVideo =
         input.published !== undefined ||
         input.slug !== undefined ||
-        input.restrictTranslations === false
+        input.restrictTranslations === false ||
+        input.gospelStartSeconds !== undefined ||
+        input.gospelEndSeconds !== undefined
           ? await prisma.video.findUnique({
               where: { id: input.id },
               select: {
@@ -749,6 +809,8 @@ builder.mutationFields((t) => ({
                 publishedAt: true,
                 slug: true,
                 restrictTranslations: true,
+                gospelStartSeconds: true,
+                gospelEndSeconds: true,
                 variants: {
                   where: { published: true },
                   select: { languageId: true }
@@ -757,6 +819,41 @@ builder.mutationFields((t) => ({
             })
           : null
 
+      const mediaValidationSeconds = [
+        input.gospelStartSeconds,
+        input.gospelEndSeconds,
+        input.opportunityToRespondEndSeconds
+      ]
+      if (
+        mediaValidationSeconds.some(
+          (seconds) => typeof seconds === 'number' && seconds < 0
+        )
+      ) {
+        throw new GraphQLError(
+          'Media Validation timestamps must be zero or greater',
+          { extensions: { code: 'BAD_USER_INPUT' } }
+        )
+      }
+
+      const effectiveGospelStart =
+        input.gospelStartSeconds !== undefined
+          ? input.gospelStartSeconds
+          : currentVideo?.gospelStartSeconds
+      const effectiveGospelEnd =
+        input.gospelEndSeconds !== undefined
+          ? input.gospelEndSeconds
+          : currentVideo?.gospelEndSeconds
+      if (
+        effectiveGospelStart != null &&
+        effectiveGospelEnd != null &&
+        effectiveGospelStart > effectiveGospelEnd
+      ) {
+        throw new GraphQLError(
+          'Gospel end time must not be before gospel start time',
+          { extensions: { code: 'BAD_USER_INPUT' } }
+        )
+      }
+
       // Prevent changing slug after video has been published
       if (
         input.slug != null &&
@@ -764,6 +861,16 @@ builder.mutationFields((t) => ({
         currentVideo?.publishedAt != null
       ) {
         throw new Error('Cannot change slug after video has been published')
+      }
+
+      if (
+        input.slug != null &&
+        input.slug !== currentVideo?.slug &&
+        !isPublicSlug(input.slug)
+      ) {
+        throw new Error(
+          'Slug must be lowercase, with words separated by hyphens (e.g. "jesus-walks-on-water")'
+        )
       }
 
       if (
@@ -845,6 +952,15 @@ builder.mutationFields((t) => ({
             restrictDownloadPlatforms:
               input.restrictDownloadPlatforms ?? undefined,
             restrictViewPlatforms: input.restrictViewPlatforms ?? undefined,
+            gospelPresentation: input.gospelPresentation,
+            gospelStartSeconds: input.gospelStartSeconds,
+            gospelEndSeconds: input.gospelEndSeconds,
+            opportunityToRespond: input.opportunityToRespond,
+            opportunityToRespondEndSeconds:
+              input.opportunityToRespondEndSeconds,
+            biblicallyAccuratePortrayal: input.biblicallyAccuratePortrayal,
+            personOfJesusDisplayed: input.personOfJesusDisplayed,
+            validationComments: input.validationComments,
             ...childRelationUpdate,
             ...(input.keywordIds
               ? { keywords: { set: input.keywordIds.map((id) => ({ id })) } }
@@ -870,12 +986,12 @@ builder.mutationFields((t) => ({
         throw e
       }
 
-      // Known gap (not fixed here, needs a product/design decision): this
-      // fires reconciliation for every child added to OR removed from
-      // childIds, but reconcileParentVariants only ever ADDS a language to
-      // the parent's availableLanguages — it never removes one. So removing
-      // the last child providing a given language leaves that language
-      // stale on the parent indefinitely. See PR #9386 discussion.
+      // This fires reconciliation for every child added to OR removed from
+      // childIds. reconcileParentVariants only ever ADDS a language to the
+      // parent's availableLanguages (never removes one) — but availableLanguages
+      // correctness after removal doesn't depend on that: the explicit
+      // recompute + cascade below fully recalculates this container from its
+      // current source data regardless of what reconciliation does.
       if (input.childIds !== undefined && affectedChildIds.length > 0) {
         const affectedVariants =
           (await prisma.videoVariant.findMany({
@@ -903,6 +1019,45 @@ builder.mutationFields((t) => ({
           } catch (error) {
             console.error('Video variant reconciliation request error:', error)
           }
+        }
+      }
+
+      // The children relation was just severed/extended above. Recompute
+      // this container's own availableLanguages from its current source
+      // data (own published variants ∪ live children's current values)
+      // rather than incrementally patching the old value — this is what
+      // makes removal symmetric with addition: a language uniquely provided
+      // by a just-removed child is dropped here, not left stale because the
+      // old parent is no longer reachable through the severed relation. If
+      // that recompute actually changed this container's value, cascade the
+      // change upward through its own parents to the root of the container
+      // hierarchy.
+      let languageSyncFailed = false
+      // `video` was loaded before this recompute, so a client selecting
+      // `availableLanguages` would otherwise get the pre-change list.
+      let recomputedLanguages: string[] | undefined
+      if (input.childIds !== undefined) {
+        try {
+          const { before, after } = await updateVideoAvailableLanguages(
+            video.id,
+            { skipCache: true, skipAlgolia: true }
+          )
+          recomputedLanguages = after
+          if (!sameLanguageSet(before, after)) {
+            await updateParentCollectionLanguages(video.id)
+          }
+        } catch (error) {
+          logger.error(
+            { error, videoId: video.id },
+            'availableLanguages recompute error'
+          )
+          // The children relation is already updated, so the stored value is
+          // stale until this recompute succeeds. Remember the failure and
+          // report it once the rest of the mutation has run: throwing here
+          // would skip the parent-variant, Algolia and cache work below for
+          // an update that has already committed, and a retry would not
+          // redo it (the published flag no longer differs).
+          languageSyncFailed = true
         }
       }
 
@@ -969,7 +1124,15 @@ builder.mutationFields((t) => ({
         await videoCacheReset(video.id)
       } catch {}
 
-      return video
+      if (languageSyncFailed) {
+        throw new GraphQLError(
+          `Video ${video.id} was updated but its availableLanguages could not be recomputed; retry the update`
+        )
+      }
+
+      return recomputedLanguages != null
+        ? { ...video, availableLanguages: recomputedLanguages }
+        : video
     }
   }),
   videoDelete: t.withAuth({ isPublisher: true }).prismaField({
@@ -1109,11 +1272,20 @@ builder.mutationFields((t) => ({
         throw new GraphQLError(`Video with id ${videoId} not found`)
       }
 
-      // Use shared helper to recalculate and update availableLanguages
+      // Use shared helper to recalculate and update availableLanguages, then
+      // cascade the recomputed value all the way to the root of the
+      // container hierarchy - a single-hop update here would leave a
+      // grandparent (or higher) stuck on a stale value.
       try {
         await updateVideoAvailableLanguages(videoId)
+        await updateParentCollectionLanguages(videoId)
       } catch (error) {
-        console.error('Language management update error:', error)
+        logger.error({ error, videoId }, 'availableLanguages recompute error')
+        // This mutation exists to repair availableLanguages, so a failed
+        // repair must not report success.
+        throw new GraphQLError(
+          `Could not recompute availableLanguages for video ${videoId}`
+        )
       }
 
       return true

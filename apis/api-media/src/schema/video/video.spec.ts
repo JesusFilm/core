@@ -27,14 +27,23 @@ import { requestVideoVariantReconciliation } from '../videoVariantReconciliation
 
 import {
   findContainerParentIds,
+  updateParentCollectionLanguages,
   updateVideoAvailableLanguages
 } from './lib/updateAvailableLanguages'
 import { getLanguageIdFromInfo } from './video'
 
-vi.mock('./lib/updateAvailableLanguages', () => ({
-  updateVideoAvailableLanguages: vi.fn(),
-  findContainerParentIds: vi.fn().mockResolvedValue([])
-}))
+vi.mock('./lib/updateAvailableLanguages', async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import('./lib/updateAvailableLanguages')>()
+  return {
+    ...actual,
+    updateVideoAvailableLanguages: vi
+      .fn()
+      .mockResolvedValue({ before: [], after: [] }),
+    updateParentCollectionLanguages: vi.fn(),
+    findContainerParentIds: vi.fn().mockResolvedValue([])
+  }
+})
 
 vi.mock('../../workers/videoAlgoliaSync', () => ({
   enqueueVideoAlgoliaSync: vi.fn(),
@@ -55,9 +64,15 @@ vi.mock(
 )
 
 const mockedFindContainerParentIds = vi.mocked(findContainerParentIds)
+const mockedUpdateParentCollectionLanguages = vi.mocked(
+  updateParentCollectionLanguages
+)
 const mockedEnqueueVideoAlgoliaSync = vi.mocked(enqueueVideoAlgoliaSync)
 const mockedRequestVideoVariantReconciliation = vi.mocked(
   requestVideoVariantReconciliation
+)
+const mockedUpdateVideoAvailableLanguages = vi.mocked(
+  updateVideoAvailableLanguages
 )
 
 describe('video', () => {
@@ -109,6 +124,14 @@ describe('video', () => {
       originId: null,
       restrictDownloadPlatforms: [],
       restrictViewPlatforms: [],
+      biblicallyAccuratePortrayal: null,
+      gospelEndSeconds: null,
+      gospelPresentation: null,
+      gospelStartSeconds: null,
+      opportunityToRespond: null,
+      opportunityToRespondEndSeconds: null,
+      personOfJesusDisplayed: null,
+      validationComments: null,
       restrictTranslations: false,
       publishedAt: null,
       createdAt: new Date(),
@@ -127,6 +150,14 @@ describe('video', () => {
       originId: null,
       restrictDownloadPlatforms: [],
       restrictViewPlatforms: [],
+      biblicallyAccuratePortrayal: null,
+      gospelEndSeconds: null,
+      gospelPresentation: null,
+      gospelStartSeconds: null,
+      opportunityToRespond: null,
+      opportunityToRespondEndSeconds: null,
+      personOfJesusDisplayed: null,
+      validationComments: null,
       restrictTranslations: false,
       publishedAt: null,
       createdAt: new Date(),
@@ -148,6 +179,14 @@ describe('video', () => {
       originId: null,
       restrictDownloadPlatforms: [],
       restrictViewPlatforms: [],
+      biblicallyAccuratePortrayal: null,
+      gospelEndSeconds: null,
+      gospelPresentation: null,
+      gospelStartSeconds: null,
+      opportunityToRespond: null,
+      opportunityToRespondEndSeconds: null,
+      personOfJesusDisplayed: null,
+      validationComments: null,
       restrictTranslations: false,
       publishedAt: null,
       createdAt: new Date(),
@@ -166,6 +205,14 @@ describe('video', () => {
       originId: null,
       restrictDownloadPlatforms: [],
       restrictViewPlatforms: [],
+      biblicallyAccuratePortrayal: null,
+      gospelEndSeconds: null,
+      gospelPresentation: null,
+      gospelStartSeconds: null,
+      opportunityToRespond: null,
+      opportunityToRespondEndSeconds: null,
+      personOfJesusDisplayed: null,
+      validationComments: null,
       restrictTranslations: false,
       publishedAt: null,
       createdAt: new Date(),
@@ -187,6 +234,14 @@ describe('video', () => {
       locked: false,
       restrictDownloadPlatforms: [],
       restrictViewPlatforms: [],
+      biblicallyAccuratePortrayal: null,
+      gospelEndSeconds: null,
+      gospelPresentation: null,
+      gospelStartSeconds: null,
+      opportunityToRespond: null,
+      opportunityToRespondEndSeconds: null,
+      personOfJesusDisplayed: null,
+      validationComments: null,
       restrictTranslations: false,
       publishedAt: null,
       createdAt: new Date(),
@@ -433,6 +488,14 @@ describe('video', () => {
     locked: false,
     restrictDownloadPlatforms: [],
     restrictViewPlatforms: [],
+    biblicallyAccuratePortrayal: null,
+    gospelEndSeconds: null,
+    gospelPresentation: null,
+    gospelStartSeconds: null,
+    opportunityToRespond: null,
+    opportunityToRespondEndSeconds: null,
+    personOfJesusDisplayed: null,
+    validationComments: null,
     restrictTranslations: false,
     publishedAt: null
   }
@@ -1582,15 +1645,24 @@ describe('video', () => {
       ])
     })
 
-    it('should include unpublished/incomplete children for videos-admin client', async () => {
+    it('should include unpublished/incomplete children for an authenticated publisher on videos-admin', async () => {
       prismaMock.video.findMany.mockResolvedValueOnce(videos)
       prismaMock.video.findUniqueOrThrow.mockResolvedValue(videos[0])
+      // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-assertion -- tsc7 (TS2740) requires the full VideoVariant shape here even though editor tsc does not
       prismaMock.videoVariant.findUnique.mockResolvedValueOnce({
         id: 'variantId'
       } as unknown as VideoVariant)
+      prismaMock.userMediaRole.findUnique.mockResolvedValueOnce({
+        id: 'userMediaRoleId',
+        userId: 'testUserId',
+        roles: ['publisher'],
+        createdAt: new Date(),
+        updatedAt: new Date()
+      })
 
       const videosAdminClient = getClient({
         headers: {
+          authorization: 'token',
           'x-graphql-client-name': 'videos-admin'
         }
       })
@@ -1607,6 +1679,130 @@ describe('video', () => {
                 published: true,
                 availableLanguages: { isEmpty: false }
               })
+            }
+          })
+        })
+      )
+    })
+
+    it('should include unpublished/incomplete parents for an authenticated publisher on videos-admin', async () => {
+      prismaMock.video.findMany.mockResolvedValueOnce(videos)
+      prismaMock.video.findUniqueOrThrow.mockResolvedValue(videos[0])
+      // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-assertion -- tsc7 (TS2740) requires the full VideoVariant shape here even though editor tsc does not
+      prismaMock.videoVariant.findUnique.mockResolvedValueOnce({
+        id: 'variantId'
+      } as unknown as VideoVariant)
+      prismaMock.userMediaRole.findUnique.mockResolvedValueOnce({
+        id: 'userMediaRoleId',
+        userId: 'testUserId',
+        roles: ['publisher'],
+        createdAt: new Date(),
+        updatedAt: new Date()
+      })
+
+      const videosAdminClient = getClient({
+        headers: {
+          authorization: 'token',
+          'x-graphql-client-name': 'videos-admin'
+        }
+      })
+
+      await videosAdminClient({
+        document: VIDEOS_QUERY
+      })
+
+      expect(prismaMock.video.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          include: expect.objectContaining({
+            parents: {
+              where: expect.not.objectContaining({
+                published: true,
+                availableLanguages: { isEmpty: false }
+              })
+            }
+          })
+        })
+      )
+    })
+
+    it('should not spoof videos-admin access via the client-name header alone, without publisher auth', async () => {
+      prismaMock.video.findMany.mockResolvedValueOnce(videos)
+      prismaMock.video.findUniqueOrThrow.mockResolvedValue(videos[0])
+      // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-assertion -- tsc7 (TS2740) requires the full VideoVariant shape here even though editor tsc does not
+      prismaMock.videoVariant.findUnique.mockResolvedValueOnce({
+        id: 'variantId'
+      } as unknown as VideoVariant)
+
+      const spoofedClient = getClient({
+        headers: {
+          'x-graphql-client-name': 'videos-admin'
+        }
+      })
+
+      await spoofedClient({
+        document: VIDEOS_QUERY
+      })
+
+      expect(prismaMock.video.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          include: expect.objectContaining({
+            children: {
+              where: {
+                published: true,
+                availableLanguages: { isEmpty: false }
+              }
+            },
+            parents: {
+              where: {
+                published: true,
+                availableLanguages: { isEmpty: false }
+              }
+            }
+          })
+        })
+      )
+    })
+
+    it('should not grant videos-admin access to an authenticated caller without the publisher role', async () => {
+      prismaMock.video.findMany.mockResolvedValueOnce(videos)
+      prismaMock.video.findUniqueOrThrow.mockResolvedValue(videos[0])
+      // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-assertion -- tsc7 (TS2740) requires the full VideoVariant shape here even though editor tsc does not
+      prismaMock.videoVariant.findUnique.mockResolvedValueOnce({
+        id: 'variantId'
+      } as unknown as VideoVariant)
+      prismaMock.userMediaRole.findUnique.mockResolvedValueOnce({
+        id: 'userMediaRoleId',
+        userId: 'testUserId',
+        roles: ['shortLinkEditor'],
+        createdAt: new Date(),
+        updatedAt: new Date()
+      })
+
+      const nonPublisherClient = getClient({
+        headers: {
+          authorization: 'token',
+          'x-graphql-client-name': 'videos-admin'
+        }
+      })
+
+      await nonPublisherClient({
+        document: VIDEOS_QUERY
+      })
+
+      expect(prismaMock.video.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          include: expect.objectContaining({
+            children: {
+              where: {
+                published: true,
+                availableLanguages: { isEmpty: false }
+              }
+            },
+            parents: {
+              where: {
+                published: true,
+                availableLanguages: { isEmpty: false }
+              }
             }
           })
         })
@@ -2462,6 +2658,14 @@ describe('video', () => {
       locked: false,
       restrictDownloadPlatforms: [],
       restrictViewPlatforms: [],
+      biblicallyAccuratePortrayal: null,
+      gospelEndSeconds: null,
+      gospelPresentation: null,
+      gospelStartSeconds: null,
+      opportunityToRespond: null,
+      opportunityToRespondEndSeconds: null,
+      personOfJesusDisplayed: null,
+      validationComments: null,
       restrictTranslations: false,
       publishedAt: null,
       createdAt: new Date(),
@@ -2724,6 +2928,41 @@ describe('video', () => {
         expect(result).toHaveProperty('data', null)
       })
 
+      it('should reject a non-public-style slug', async () => {
+        prismaMock.userMediaRole.findUnique.mockResolvedValue({
+          id: 'userId',
+          userId: 'userId',
+          roles: ['publisher'],
+          createdAt: new Date(),
+          updatedAt: new Date()
+        })
+
+        const result = await authClient({
+          document: CREATE_VIDEO_MUTATION,
+          variables: {
+            input: {
+              id: 'id',
+              label: VideoLabel.featureFilm,
+              primaryLanguageId: 'primaryLanguageId',
+              published: true,
+              slug: 'Nua_Know_God',
+              noIndex: true,
+              childIds: [],
+              originId: 'originId'
+            }
+          }
+        })
+
+        expect(prismaMock.video.create).not.toHaveBeenCalled()
+        expect(result).toHaveProperty('data', null)
+        expect(result).toHaveProperty('errors')
+        expect(
+          'errors' in result ? result.errors?.[0]?.message : undefined
+        ).toBe(
+          'Slug must be lowercase, with words separated by hyphens (e.g. "jesus-walks-on-water")'
+        )
+      })
+
       it('should create video with publishedAt when published is true', async () => {
         prismaMock.userMediaRole.findUnique.mockResolvedValue({
           id: 'userId',
@@ -2838,6 +3077,11 @@ describe('video', () => {
         }
       `)
 
+      beforeEach(() => {
+        mockedUpdateVideoAvailableLanguages.mockClear()
+        mockedUpdateParentCollectionLanguages.mockClear()
+      })
+
       it('should update video', async () => {
         prismaMock.userMediaRole.findUnique.mockResolvedValue({
           id: 'userId',
@@ -2923,6 +3167,82 @@ describe('video', () => {
         expect(mockedFindContainerParentIds).toHaveBeenCalledWith('id')
       })
 
+      it('should reject a non-public-style slug', async () => {
+        prismaMock.userMediaRole.findUnique.mockResolvedValue({
+          id: 'userId',
+          userId: 'userId',
+          roles: ['publisher'],
+          createdAt: new Date(),
+          updatedAt: new Date()
+        })
+        prismaMock.video.findUnique.mockResolvedValue({
+          published: false,
+          publishedAt: null,
+          slug: 'old-slug',
+          variants: []
+        } as any)
+
+        const result = await authClient({
+          document: VIDEO_UPDATE_MUTATION,
+          variables: {
+            input: {
+              id: 'id',
+              slug: 'Nua_Know_God'
+            }
+          }
+        })
+
+        expect(prismaMock.video.update).not.toHaveBeenCalled()
+        expect(result).toHaveProperty('data', null)
+        expect(result).toHaveProperty('errors')
+        expect(
+          'errors' in result ? result.errors?.[0]?.message : undefined
+        ).toBe(
+          'Slug must be lowercase, with words separated by hyphens (e.g. "jesus-walks-on-water")'
+        )
+      })
+
+      it('should allow updating other fields when the existing slug is non-public-style but unchanged', async () => {
+        prismaMock.userMediaRole.findUnique.mockResolvedValue({
+          id: 'userId',
+          userId: 'userId',
+          roles: ['publisher'],
+          createdAt: new Date(),
+          updatedAt: new Date()
+        })
+        prismaMock.video.findUnique.mockResolvedValue({
+          published: false,
+          publishedAt: null,
+          slug: 'Nua_Know_God',
+          variants: []
+        } as any)
+        prismaMock.video.update.mockResolvedValue({
+          id: 'id'
+        } as unknown as Video)
+
+        const result = await authClient({
+          document: VIDEO_UPDATE_MUTATION,
+          variables: {
+            input: {
+              id: 'id',
+              slug: 'Nua_Know_God'
+            }
+          }
+        })
+
+        expect(prismaMock.video.update).toHaveBeenCalledWith(
+          expect.objectContaining({
+            where: { id: 'id' },
+            data: expect.objectContaining({
+              slug: 'Nua_Know_God'
+            })
+          })
+        )
+        expect(result).toHaveProperty('data.videoUpdate', {
+          id: 'id'
+        })
+      })
+
       it('should enable restrictTranslations', async () => {
         prismaMock.userMediaRole.findUnique.mockResolvedValue({
           id: 'userId',
@@ -2992,6 +3312,8 @@ describe('video', () => {
             publishedAt: true,
             slug: true,
             restrictTranslations: true,
+            gospelStartSeconds: true,
+            gospelEndSeconds: true,
             variants: {
               where: { published: true },
               select: { languageId: true }
@@ -3209,6 +3531,161 @@ describe('video', () => {
             reason: 'video-relationship-change'
           })
         )
+      })
+
+      it('recomputes and cascades availableLanguages when childIds changes and the value actually changes', async () => {
+        prismaMock.userMediaRole.findUnique.mockResolvedValue({
+          id: 'userId',
+          userId: 'userId',
+          roles: ['publisher'],
+          createdAt: new Date(),
+          updatedAt: new Date()
+        })
+        prismaMock.video.findMany.mockResolvedValue([
+          { id: 'child1' },
+          { id: 'parent-id' }
+        ] as any)
+        prismaMock.video.update.mockResolvedValue({
+          id: 'parent-id',
+          label: VideoLabel.series,
+          childIds: ['child1'],
+          children: [{ id: 'child1' }]
+        } as unknown as Video)
+        // The removed child ('child2') uniquely provided 'lang-1' — the
+        // recomputed value no longer includes it.
+        mockedUpdateVideoAvailableLanguages.mockResolvedValueOnce({
+          before: ['lang-1'],
+          after: []
+        })
+
+        const result = await authClient({
+          document: VIDEO_UPDATE_MUTATION,
+          variables: {
+            input: {
+              id: 'parent-id',
+              childIds: ['child1']
+            }
+          }
+        })
+
+        expect(result).toHaveProperty('data.videoUpdate', {
+          id: 'parent-id'
+        })
+        expect(mockedUpdateVideoAvailableLanguages).toHaveBeenCalledWith(
+          'parent-id',
+          { skipCache: true, skipAlgolia: true }
+        )
+        // The recompute changed this container's value, so the cascade
+        // continues upward to this container's own parents/root.
+        expect(mockedUpdateParentCollectionLanguages).toHaveBeenCalledWith(
+          'parent-id'
+        )
+      })
+
+      it('reports failure when the recompute after a childIds change fails, since the stored value is then stale', async () => {
+        prismaMock.userMediaRole.findUnique.mockResolvedValue({
+          id: 'userId',
+          userId: 'userId',
+          roles: ['publisher'],
+          createdAt: new Date(),
+          updatedAt: new Date()
+        })
+        prismaMock.video.findMany.mockResolvedValue([
+          { id: 'child1' },
+          { id: 'parent-id' }
+        ] as any)
+        prismaMock.video.update.mockResolvedValue({
+          id: 'parent-id',
+          label: VideoLabel.series,
+          childIds: ['child1'],
+          children: [{ id: 'child1' }]
+        } as unknown as Video)
+        mockedUpdateVideoAvailableLanguages.mockRejectedValueOnce(
+          new Error('recompute failed')
+        )
+
+        const result = await authClient({
+          document: VIDEO_UPDATE_MUTATION,
+          variables: { input: { id: 'parent-id', childIds: ['child1'] } }
+        })
+
+        expect(result).toHaveProperty('errors')
+        expect(mockedUpdateParentCollectionLanguages).not.toHaveBeenCalled()
+        // The update itself committed, so the rest of the mutation (Algolia
+        // sync) still ran instead of being skipped by the language failure.
+        expect(mockedEnqueueVideoAlgoliaSync).toHaveBeenCalled()
+      })
+
+      it('does not cascade when childIds changes but the recomputed value is unchanged', async () => {
+        prismaMock.userMediaRole.findUnique.mockResolvedValue({
+          id: 'userId',
+          userId: 'userId',
+          roles: ['publisher'],
+          createdAt: new Date(),
+          updatedAt: new Date()
+        })
+        prismaMock.video.findMany.mockResolvedValue([
+          { id: 'child1' },
+          { id: 'parent-id' }
+        ] as any)
+        prismaMock.video.update.mockResolvedValue({
+          id: 'parent-id',
+          label: VideoLabel.series,
+          childIds: ['child1'],
+          children: [{ id: 'child1' }]
+        } as unknown as Video)
+        // The removed child was redundant — the remaining child still
+        // provides the same language, so the recompute doesn't change
+        // anything.
+        mockedUpdateVideoAvailableLanguages.mockResolvedValueOnce({
+          before: ['lang-1'],
+          after: ['lang-1']
+        })
+
+        const result = await authClient({
+          document: VIDEO_UPDATE_MUTATION,
+          variables: {
+            input: {
+              id: 'parent-id',
+              childIds: ['child1']
+            }
+          }
+        })
+
+        expect(result).toHaveProperty('data.videoUpdate', {
+          id: 'parent-id'
+        })
+        expect(mockedUpdateParentCollectionLanguages).not.toHaveBeenCalled()
+      })
+
+      it('does not recompute availableLanguages when childIds is not part of the update', async () => {
+        prismaMock.userMediaRole.findUnique.mockResolvedValue({
+          id: 'userId',
+          userId: 'userId',
+          roles: ['publisher'],
+          createdAt: new Date(),
+          updatedAt: new Date()
+        })
+        prismaMock.video.update.mockResolvedValue({
+          id: 'parent-id',
+          label: VideoLabel.series
+        } as unknown as Video)
+
+        const result = await authClient({
+          document: VIDEO_UPDATE_MUTATION,
+          variables: {
+            input: {
+              id: 'parent-id',
+              label: VideoLabel.series
+            }
+          }
+        })
+
+        expect(result).toHaveProperty('data.videoUpdate', {
+          id: 'parent-id'
+        })
+        expect(mockedUpdateVideoAvailableLanguages).not.toHaveBeenCalled()
+        expect(mockedUpdateParentCollectionLanguages).not.toHaveBeenCalled()
       })
 
       it('should only reconcile children that were added or removed', async () => {
@@ -3887,9 +4364,11 @@ describe('video', () => {
 
       beforeEach(() => {
         mockUpdateVideoAvailableLanguages.mockClear()
+        mockedUpdateParentCollectionLanguages.mockClear()
+        mockedUpdateParentCollectionLanguages.mockResolvedValue(undefined)
       })
 
-      it('should fix video languages successfully', async () => {
+      it('should fix video languages successfully and cascade to ancestors', async () => {
         prismaMock.userMediaRole.findUnique.mockResolvedValue({
           id: 'userId',
           userId: 'userId',
@@ -3900,7 +4379,10 @@ describe('video', () => {
         prismaMock.video.findUnique.mockResolvedValue({
           id: 'videoId'
         } as any)
-        mockUpdateVideoAvailableLanguages.mockResolvedValue([])
+        mockUpdateVideoAvailableLanguages.mockResolvedValue({
+          before: [],
+          after: []
+        })
 
         const result = await authClient({
           document: FIX_VIDEO_LANGUAGES_MUTATION,
@@ -3916,7 +4398,46 @@ describe('video', () => {
         expect(mockUpdateVideoAvailableLanguages).toHaveBeenCalledWith(
           'videoId'
         )
+        // The recompute must cascade past the immediate parent, so a leaf's
+        // language change reaches its grandparent too, not just the fixed
+        // video's own value.
+        expect(mockedUpdateParentCollectionLanguages).toHaveBeenCalledWith(
+          'videoId'
+        )
+        expect(
+          mockUpdateVideoAvailableLanguages.mock.invocationCallOrder[0]
+        ).toBeLessThan(
+          mockedUpdateParentCollectionLanguages.mock.invocationCallOrder[0]
+        )
         expect(result).toHaveProperty('data.fixVideoLanguages', true)
+      })
+
+      it('reports failure instead of success when the cascade to ancestors fails', async () => {
+        prismaMock.userMediaRole.findUnique.mockResolvedValue({
+          id: 'userId',
+          userId: 'userId',
+          roles: ['publisher'],
+          createdAt: new Date(),
+          updatedAt: new Date()
+        })
+        prismaMock.video.findUnique.mockResolvedValue({
+          id: 'videoId'
+        } as any)
+        mockUpdateVideoAvailableLanguages.mockResolvedValue({
+          before: [],
+          after: []
+        })
+        mockedUpdateParentCollectionLanguages.mockRejectedValueOnce(
+          new AggregateError([new Error('write failed')], 'cascade failed')
+        )
+
+        const result = await authClient({
+          document: FIX_VIDEO_LANGUAGES_MUTATION,
+          variables: { videoId: 'videoId' }
+        })
+
+        expect(result).toHaveProperty('data', null)
+        expect(result).toHaveProperty('errors')
       })
 
       it('should fail if video not found', async () => {
@@ -3941,6 +4462,7 @@ describe('video', () => {
           select: { id: true }
         })
         expect(mockUpdateVideoAvailableLanguages).not.toHaveBeenCalled()
+        expect(mockedUpdateParentCollectionLanguages).not.toHaveBeenCalled()
         expect(result).toHaveProperty('data', null)
         expect(result).toHaveProperty('errors')
       })
@@ -3955,6 +4477,7 @@ describe('video', () => {
 
         expect(result).toHaveProperty('data', null)
         expect(mockUpdateVideoAvailableLanguages).not.toHaveBeenCalled()
+        expect(mockedUpdateParentCollectionLanguages).not.toHaveBeenCalled()
       })
     })
 
@@ -3988,6 +4511,264 @@ describe('video', () => {
     })
   })
 
+  describe('media validation', () => {
+    const publisherRole = {
+      id: 'userId',
+      userId: 'userId',
+      roles: ['publisher'] as ['publisher'],
+      createdAt: new Date(),
+      updatedAt: new Date()
+    }
+
+    const ADMIN_VIDEO_VALIDATION_QUERY = graphql(`
+      query AdminVideoMediaValidation($id: ID!) {
+        adminVideo(id: $id) {
+          gospelPresentation
+          gospelStartSeconds
+          gospelEndSeconds
+          opportunityToRespond
+          opportunityToRespondEndSeconds
+          biblicallyAccuratePortrayal
+          personOfJesusDisplayed
+          validationComments
+        }
+      }
+    `)
+
+    const VIDEO_VALIDATION_QUERY = graphql(`
+      query VideoMediaValidation($id: ID!) {
+        video(id: $id) {
+          gospelPresentation
+          gospelStartSeconds
+          gospelEndSeconds
+          opportunityToRespond
+          opportunityToRespondEndSeconds
+          biblicallyAccuratePortrayal
+          personOfJesusDisplayed
+          validationComments
+        }
+      }
+    `)
+
+    const VIDEO_VALIDATION_UPDATE_MUTATION = graphql(`
+      mutation VideoMediaValidationUpdate($input: VideoUpdateInput!) {
+        videoUpdate(input: $input) {
+          id
+          gospelPresentation
+          gospelStartSeconds
+          gospelEndSeconds
+          opportunityToRespond
+          opportunityToRespondEndSeconds
+          biblicallyAccuratePortrayal
+          personOfJesusDisplayed
+          validationComments
+        }
+      }
+    `)
+
+    const validationValues = {
+      gospelPresentation: true,
+      gospelStartSeconds: 10,
+      gospelEndSeconds: 90,
+      opportunityToRespond: false,
+      opportunityToRespondEndSeconds: 120,
+      biblicallyAccuratePortrayal: true,
+      personOfJesusDisplayed: false,
+      validationComments: 'Reviewed'
+    }
+
+    const nullValidationFields = [
+      'gospelPresentation',
+      'gospelStartSeconds',
+      'gospelEndSeconds',
+      'opportunityToRespond',
+      'opportunityToRespondEndSeconds',
+      'biblicallyAccuratePortrayal',
+      'personOfJesusDisplayed',
+      'validationComments'
+    ] as const
+
+    function errorMessage(result: unknown): string | undefined {
+      return (result as { errors?: { message?: string }[] }).errors?.[0].message
+    }
+
+    it('should return stored values to a publisher', async () => {
+      prismaMock.userMediaRole.findUnique.mockResolvedValue(publisherRole)
+      prismaMock.video.findUniqueOrThrow.mockResolvedValueOnce({
+        ...video,
+        ...validationValues
+      })
+
+      const result = await authClient({
+        document: ADMIN_VIDEO_VALIDATION_QUERY,
+        variables: { id: 'videoId' }
+      })
+
+      expect(result).toHaveProperty('data.adminVideo', validationValues)
+    })
+
+    it('should write all fields', async () => {
+      prismaMock.userMediaRole.findUnique.mockResolvedValue(publisherRole)
+      prismaMock.video.update.mockResolvedValue({
+        id: 'id',
+        ...validationValues
+      } as unknown as Video)
+
+      const result = await authClient({
+        document: VIDEO_VALIDATION_UPDATE_MUTATION,
+        variables: { input: { id: 'id', ...validationValues } }
+      })
+
+      expect(prismaMock.video.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining(validationValues)
+        })
+      )
+      expect(result).toHaveProperty('data.videoUpdate', {
+        id: 'id',
+        ...validationValues
+      })
+    })
+
+    it('should clear fields when null is sent', async () => {
+      prismaMock.userMediaRole.findUnique.mockResolvedValue(publisherRole)
+      prismaMock.video.update.mockResolvedValue({
+        id: 'id'
+      } as unknown as Video)
+
+      await authClient({
+        document: VIDEO_VALIDATION_UPDATE_MUTATION,
+        variables: {
+          input: {
+            id: 'id',
+            gospelPresentation: null,
+            validationComments: null
+          }
+        }
+      })
+
+      const data = prismaMock.video.update.mock.calls[0][0].data
+      expect(data.gospelPresentation).toBeNull()
+      expect(data.validationComments).toBeNull()
+      expect(data.gospelStartSeconds).toBeUndefined()
+    })
+
+    it('should leave fields unchanged when omitted', async () => {
+      prismaMock.userMediaRole.findUnique.mockResolvedValue(publisherRole)
+      prismaMock.video.update.mockResolvedValue({
+        id: 'id'
+      } as unknown as Video)
+
+      await authClient({
+        document: VIDEO_VALIDATION_UPDATE_MUTATION,
+        variables: { input: { id: 'id', label: VideoLabel.episode } }
+      })
+
+      const data = prismaMock.video.update.mock.calls[0][0].data as Record<
+        string,
+        unknown
+      >
+      for (const field of nullValidationFields) {
+        expect(data[field]).toBeUndefined()
+      }
+    })
+
+    it('should deny reading to a non-publisher', async () => {
+      prismaMock.video.findUniqueOrThrow.mockResolvedValueOnce({
+        ...video,
+        ...validationValues
+      })
+
+      const result = await client({
+        document: VIDEO_VALIDATION_QUERY,
+        variables: { id: 'videoId' }
+      })
+
+      expect(errorMessage(result)).toContain('Not authorized')
+    })
+
+    it('should deny writing to a non-publisher', async () => {
+      const result = await client({
+        document: VIDEO_VALIDATION_UPDATE_MUTATION,
+        variables: { input: { id: 'id', gospelPresentation: true } }
+      })
+
+      expect(errorMessage(result)).toContain('Not authorized')
+      expect(prismaMock.video.update).not.toHaveBeenCalled()
+    })
+
+    it.each([['gospelStartSeconds'], ['opportunityToRespondEndSeconds']])(
+      'should reject negative %s',
+      async (field) => {
+        prismaMock.userMediaRole.findUnique.mockResolvedValue(publisherRole)
+
+        const result = await authClient({
+          document: VIDEO_VALIDATION_UPDATE_MUTATION,
+          variables: { input: { id: 'id', [field]: -1 } }
+        })
+
+        expect(errorMessage(result)).toBe(
+          'Media Validation timestamps must be zero or greater'
+        )
+        expect(prismaMock.video.update).not.toHaveBeenCalled()
+      }
+    )
+
+    it('should reject an inverted gospel span sent together', async () => {
+      prismaMock.userMediaRole.findUnique.mockResolvedValue(publisherRole)
+
+      const result = await authClient({
+        document: VIDEO_VALIDATION_UPDATE_MUTATION,
+        variables: {
+          input: { id: 'id', gospelStartSeconds: 120, gospelEndSeconds: 60 }
+        }
+      })
+
+      expect(errorMessage(result)).toBe(
+        'Gospel end time must not be before gospel start time'
+      )
+      expect(prismaMock.video.update).not.toHaveBeenCalled()
+    })
+
+    it('should reject an end before the stored start', async () => {
+      prismaMock.userMediaRole.findUnique.mockResolvedValue(publisherRole)
+      prismaMock.video.findUnique.mockResolvedValue({
+        gospelStartSeconds: 120,
+        gospelEndSeconds: null,
+        variants: []
+      } as unknown as Video)
+
+      const result = await authClient({
+        document: VIDEO_VALIDATION_UPDATE_MUTATION,
+        variables: { input: { id: 'id', gospelEndSeconds: 60 } }
+      })
+
+      expect(errorMessage(result)).toBe(
+        'Gospel end time must not be before gospel start time'
+      )
+      expect(prismaMock.video.update).not.toHaveBeenCalled()
+    })
+
+    it('should allow equal start and end', async () => {
+      prismaMock.userMediaRole.findUnique.mockResolvedValue(publisherRole)
+      prismaMock.video.update.mockResolvedValue({
+        id: 'id',
+        gospelStartSeconds: 60,
+        gospelEndSeconds: 60
+      } as unknown as Video)
+
+      const result = await authClient({
+        document: VIDEO_VALIDATION_UPDATE_MUTATION,
+        variables: {
+          input: { id: 'id', gospelStartSeconds: 60, gospelEndSeconds: 60 }
+        }
+      })
+
+      expect(result).toHaveProperty('data.videoUpdate.gospelEndSeconds', 60)
+      expect(prismaMock.video.update).toHaveBeenCalled()
+    })
+  })
+
   describe('entity', () => {
     const VIDEO = graphql(`
       query CoreVideo {
@@ -4017,6 +4798,14 @@ describe('video', () => {
         originId: null,
         restrictDownloadPlatforms: [],
         restrictViewPlatforms: [],
+        biblicallyAccuratePortrayal: null,
+        gospelEndSeconds: null,
+        gospelPresentation: null,
+        gospelStartSeconds: null,
+        opportunityToRespond: null,
+        opportunityToRespondEndSeconds: null,
+        personOfJesusDisplayed: null,
+        validationComments: null,
         restrictTranslations: false,
         publishedAt: null,
         createdAt: new Date(),
@@ -4068,6 +4857,14 @@ describe('video', () => {
         originId: null,
         restrictDownloadPlatforms: [],
         restrictViewPlatforms: [],
+        biblicallyAccuratePortrayal: null,
+        gospelEndSeconds: null,
+        gospelPresentation: null,
+        gospelStartSeconds: null,
+        opportunityToRespond: null,
+        opportunityToRespondEndSeconds: null,
+        personOfJesusDisplayed: null,
+        validationComments: null,
         restrictTranslations: false,
         publishedAt: null,
         createdAt: new Date(),
