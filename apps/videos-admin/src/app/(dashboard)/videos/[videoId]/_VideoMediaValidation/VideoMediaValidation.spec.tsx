@@ -215,7 +215,7 @@ describe('VideoMediaValidation', () => {
 
   it('locks the form while a save is pending', async () => {
     const user = userEvent.setup()
-    renderComponent([queryMock, buildUpdateMock({ delay: 50 })])
+    renderComponent([queryMock, buildUpdateMock({ delay: 500 })])
 
     const start = await screen.findByLabelText('Gospel Start')
     await user.clear(start)
