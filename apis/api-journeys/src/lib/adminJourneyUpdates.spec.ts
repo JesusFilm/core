@@ -36,6 +36,20 @@ describe('authorized Admin revision delivery', () => {
 
   afterEach(() => vi.useRealTimers())
 
+  it('denies a subscriber whose access is removed during the remote activity lookup', async () => {
+    const db = fixture()
+    vi.mocked(readJourneyActivity).mockImplementationOnce(async () => {
+      db.journey.findUnique.mockResolvedValue(null)
+      return true
+    })
+    await expect(
+      readAdminJourneyUpdate(db, 'journey', 'alice', {
+        authorityUrl: 'https://auth.example',
+        authoritySecret: 'controlled-secret'
+      })
+    ).rejects.toMatchObject({ extensions: { code: 'FORBIDDEN' } })
+  })
+
   it('delivers presence changes independently of the committed revision and recovers current state on reconnect', async () => {
     vi.useFakeTimers()
     const db = fixture()

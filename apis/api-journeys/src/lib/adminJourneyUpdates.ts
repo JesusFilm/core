@@ -13,12 +13,11 @@ export interface AdminJourneyUpdate {
   agentActive: boolean
 }
 
-export async function readAdminJourneyUpdate(
+async function assertAdminJourneyAccess(
   db: PrismaClient,
   journeyId: string,
-  userId: string,
-  activityAuthority?: ActivityAuthority
-): Promise<AdminJourneyUpdate> {
+  userId: string
+): Promise<void> {
   const [journey, role] = await Promise.all([
     db.journey.findUnique({
       where: { id: journeyId, deletedAt: null },
@@ -36,13 +35,29 @@ export async function readAdminJourneyUpdate(
     throw new GraphQLError('user is not allowed to view journey', {
       extensions: { code: 'FORBIDDEN' }
     })
+}
+
+export async function readAdminJourneyUpdate(
+  db: PrismaClient,
+  journeyId: string,
+  userId: string,
+  activityAuthority?: ActivityAuthority
+): Promise<AdminJourneyUpdate> {
+  await assertAdminJourneyAccess(db, journeyId, userId)
   const marker = await db.journeyRevision.findUnique({ where: { journeyId } })
   if (!marker) throw new Error('journey revision unavailable')
+  const agentActive = await readJourneyActivity(
+    db,
+    journeyId,
+    activityAuthority
+  )
+  // Presence can await another service. Recheck the subscriber after that wait.
+  if (activityAuthority) await assertAdminJourneyAccess(db, journeyId, userId)
   return {
     revision: marker.lastMcpRevision?.toString() ?? '0',
     currentRevision: marker.revision.toString(),
     focusStepId: marker.lastMcpFocusStepId ?? null,
-    agentActive: await readJourneyActivity(db, journeyId, activityAuthority)
+    agentActive
   }
 }
 

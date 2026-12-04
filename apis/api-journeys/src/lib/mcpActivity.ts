@@ -1,6 +1,10 @@
 import { z } from 'zod'
 
-import type { Prisma, PrismaClient } from '@core/prisma/journeys/client'
+import type {
+  McpJourneyActivity,
+  Prisma,
+  PrismaClient
+} from '@core/prisma/journeys/client'
 import {
   type ReadCredential,
   activityInput,
@@ -10,7 +14,7 @@ import {
   serviceUrl
 } from '@core/yoga/mcp/readContract'
 
-import { Action, journeyAcl } from '../schema/journey/journey.acl'
+import { Action, type Journey, journeyAcl } from '../schema/journey/journey.acl'
 
 import { editDatabaseTime } from './mcpEditsStore'
 
@@ -18,6 +22,54 @@ const inactivityMs = 30 * 60 * 1000
 export interface ActivityAuthority {
   authorityUrl: string
   authoritySecret: string
+}
+
+export function canSignalJourneyActivity(
+  journey: Journey,
+  userId: string
+): boolean {
+  return (
+    journey.aiEditingEnabled === true &&
+    !journey.template &&
+    !journey.templateSite &&
+    !journey.deletedAt &&
+    !journey.archivedAt &&
+    !journey.trashedAt &&
+    ['draft', 'published'].includes(journey.status) &&
+    journeyAcl(Action.Update, journey, { id: userId } as Parameters<
+      typeof journeyAcl
+    >[2])
+  )
+}
+
+async function readActivityEligibility(
+  db: PrismaClient,
+  journeyId: string,
+  activities: McpJourneyActivity[]
+) {
+  const [journey, profiles] = await Promise.all([
+    db.journey.findUnique({
+      where: {
+        id: journeyId,
+        deletedAt: null,
+        archivedAt: null,
+        trashedAt: null
+      },
+      include: { userJourneys: true, team: { include: { userTeams: true } } }
+    }),
+    db.journeyProfile.findMany({
+      where: { userId: { in: activities.map(({ actorId }) => actorId) } },
+      select: { userId: true }
+    })
+  ])
+  const eligible = activities.filter(
+    (activity) =>
+      journey &&
+      activity.aiEditingGeneration === journey.aiEditingGeneration &&
+      profiles.some(({ userId }) => userId === activity.actorId) &&
+      canSignalJourneyActivity(journey, activity.actorId)
+  )
+  return { journey, eligible }
 }
 
 export function activityAuthorityEnvironment(): ActivityAuthority | undefined {
@@ -159,37 +211,12 @@ export async function readJourneyActivity(
     })
     if (!activities.length) return false
     after = activities[activities.length - 1].connectionId
-    const journey = await db.journey.findUnique({
-      where: {
-        id: journeyId,
-        deletedAt: null,
-        archivedAt: null,
-        trashedAt: null
-      },
-      include: { userJourneys: true, team: { include: { userTeams: true } } }
-    })
-    if (
-      !journey ||
-      !journey.aiEditingEnabled ||
-      journey.template ||
-      journey.templateSite ||
-      !['draft', 'published'].includes(journey.status)
+    const { journey, eligible } = await readActivityEligibility(
+      db,
+      journeyId,
+      activities
     )
-      return false
-    const profiles = await db.journeyProfile.findMany({
-      where: {
-        userId: { in: activities.map(({ actorId }) => actorId) }
-      },
-      select: { userId: true }
-    })
-    const eligible = activities.filter(
-      (activity) =>
-        activity.aiEditingGeneration === journey.aiEditingGeneration &&
-        profiles.some(({ userId }) => userId === activity.actorId) &&
-        journeyAcl(Action.Update, journey, {
-          id: activity.actorId
-        } as Parameters<typeof journeyAcl>[2])
-    )
+    if (!journey) return false
     if (!eligible.length) continue
     try {
       const result = z.object({ connectionIds: z.array(z.string()) }).parse(
@@ -214,6 +241,14 @@ export async function readJourneyActivity(
         result.connectionIds.includes(connectionId)
       )
       if (!authorized.length) continue
+      // Membership and AI eligibility may change while Users checks the grant.
+      const currentEligibility = await readActivityEligibility(
+        db,
+        journeyId,
+        authorized
+      )
+      if (currentEligibility.journey?.teamId !== journey.teamId) return false
+      if (!currentEligibility.eligible.length) continue
       // Do not revive work that finished or expired while current authority
       // was being checked in the other service.
       const deliveryTime = await editDatabaseTime(db, clock)
@@ -222,7 +257,7 @@ export async function readJourneyActivity(
           journeyId,
           finishedAt: null,
           expiresAt: { gt: deliveryTime },
-          OR: authorized.map(
+          OR: currentEligibility.eligible.map(
             ({
               connectionId,
               activityId,

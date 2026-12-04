@@ -292,6 +292,36 @@ describe('explicit journey activity', () => {
     expect(await active()).toBe(false)
   })
 
+  it.each([
+    'actor-access',
+    'ai-disabled',
+    'ai-generation',
+    'profile-removed',
+    'journey-removed'
+  ])(
+    'rechecks %s after waiting for the connection authority',
+    async (change) => {
+      const { db, signal, active } = fixture()
+      await signal('start', randomUUID())
+      const journey = await db.journey.findUnique({ where: { id: 'journey' } })
+      vi.mocked(postJson).mockImplementation(async () => {
+        if (change === 'profile-removed')
+          db.journeyProfile.findMany.mockResolvedValue([])
+        else if (change === 'journey-removed')
+          db.journey.findUnique.mockResolvedValue(null)
+        else
+          db.journey.findUnique.mockResolvedValue({
+            ...journey,
+            ...(change === 'actor-access' ? { team: { userTeams: [] } } : {}),
+            ...(change === 'ai-disabled' ? { aiEditingEnabled: false } : {}),
+            ...(change === 'ai-generation' ? { aiEditingGeneration: 2n } : {})
+          } as never)
+        return { connectionIds: ['connection'] }
+      })
+      expect(await active()).toBe(false)
+    }
+  )
+
   it('rechecks journey eligibility, AI-setting generation, terms and current authoring rights', async () => {
     const { db, signal, active } = fixture()
     await signal('start', randomUUID())

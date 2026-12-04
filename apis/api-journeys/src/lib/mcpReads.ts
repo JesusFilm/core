@@ -43,7 +43,7 @@ import { structureCommandNames } from '@core/yoga/mcp/structureContract'
 
 import { Action, type Journey, journeyAcl } from '../schema/journey/journey.acl'
 
-import { signalJourneyActivity } from './mcpActivity'
+import { canSignalJourneyActivity, signalJourneyActivity } from './mcpActivity'
 import {
   discoverJourneys,
   discoveryCursor,
@@ -495,13 +495,8 @@ export function createJourneyReadHandler(
             (!config.editsEnabled ||
               claims.mode !== 'edit' ||
               claims.scope !== 'journeys:edit' ||
-              allowed[0]?.template === true ||
-              allowed[0]?.templateSite === true ||
-              !allowed[0]?.aiEditingEnabled ||
-              !['draft', 'published'].includes(allowed[0].status) ||
-              !journeyAcl(Action.Update, allowed[0], {
-                id: claims.subject
-              } as Parameters<typeof journeyAcl>[2]))
+              !allowed[0] ||
+              !canSignalJourneyActivity(allowed[0], claims.subject))
           )
             throw new Error('Access denied')
           const witness =
@@ -677,11 +672,7 @@ function editCapabilities(
   const editable =
     config.editsEnabled &&
     claims.mode === 'edit' &&
-    ['draft', 'published'].includes(journey.status) &&
-    journey.aiEditingEnabled &&
-    journeyAcl(Action.Update, journey, { id: claims.subject } as Parameters<
-      typeof journeyAcl
-    >[2])
+    canSignalJourneyActivity(journey, claims.subject)
   const mediaEnabled = Boolean(config.media && media.sources)
   return {
     allowedOperations: [
