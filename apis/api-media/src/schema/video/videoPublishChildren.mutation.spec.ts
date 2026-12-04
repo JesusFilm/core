@@ -209,7 +209,9 @@ describe('videoPublishChildren', () => {
       ).toEqual([])
       expect(prismaMock.videoVariant.updateMany).not.toHaveBeenCalled()
 
-      expect(bumpVideoAndAncestorsUpdatedAt).toHaveBeenCalled()
+      expect(bumpVideoAndAncestorsUpdatedAt).toHaveBeenCalledWith(
+        expect.arrayContaining(['parent', 'c1', 'c3'])
+      )
     })
 
     it('returns dry run summary without writing', async () => {
