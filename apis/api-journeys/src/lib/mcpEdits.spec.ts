@@ -113,6 +113,47 @@ describe('committed Admin notices', () => {
     expect(state().notice?.lastMcpFocusStepId).toBe(data.idMap.last)
   })
 
+  it('focuses the Card of the last local block edit after an intervening edit on another Card', async () => {
+    const { invoke, edit, state } = fixture()
+    const setup = await invoke(
+      edit([
+        {
+          type: 'step_add',
+          key: 'second',
+          cardKey: 'second_card',
+          placement: { position: 'end' },
+          content: [
+            {
+              key: 'second_text',
+              content: { kind: 'typography', content: 'Second Card' }
+            }
+          ]
+        }
+      ])
+    )
+    expect(setup.status).toBe(200)
+    const { data } = await setup.json()
+    const response = await invoke(
+      edit([
+        {
+          type: 'block_add',
+          key: 'new',
+          card: { id: 'card' },
+          placement: { position: 'end' },
+          content: { kind: 'button', label: 'Continue' }
+        },
+        {
+          type: 'typography_set',
+          blockId: data.idMap.second_text,
+          content: 'Changed second Card'
+        },
+        { type: 'button_set', blockId: '$new', variant: 'outlined' }
+      ])
+    )
+    expect(response.status).toBe(200)
+    expect(state().notice?.lastMcpFocusStepId).toBe('step')
+  })
+
   it('rejects a stale compare-and-save without recording an update', async () => {
     const { invoke, edit, state } = fixture()
     expect((await (await invoke(edit(undefined, '99'))).json()).data.code).toBe(

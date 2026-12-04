@@ -23,7 +23,10 @@ export async function mcpFocusStep(
     let target: string | undefined
     if (command.type === 'card_starter_apply') target = resolve(command.card)
     else if ('key' in command) target = idMap[command.key]
-    else if ('blockId' in command) target = command.blockId
+    else if ('blockId' in command)
+      target = command.blockId.startsWith('$')
+        ? idMap[command.blockId.slice(1)]
+        : command.blockId
     else if ('block' in command) target = resolve(command.block)
     else if ('step' in command) target = resolve(command.step)
     else if ('card' in command) target = resolve(command.card)
