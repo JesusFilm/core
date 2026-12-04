@@ -51,6 +51,7 @@ import {
   JourneyUpdateNotice,
   useAdminJourneyQuery
 } from './useAdminJourneyQuery'
+import { cancelEditorDrafts } from './editorSnapshot'
 
 vi.mock('../apolloClient', () => ({
   getMutationActivity: vi.fn(() => ({ pending: 0, revision: 0, settled: 0 }))
@@ -286,6 +287,25 @@ function setup(
 }
 
 describe('automatic Admin snapshot application', () => {
+  it('suppresses blur-save throughout parent and canvas frame focus changes', () => {
+    const frame = document.createElement('iframe')
+    document.body.appendChild(frame)
+    const frameDocument = frame.contentDocument!
+    const input = frameDocument.createElement('input')
+    frameDocument.body.appendChild(input)
+    const save = vi.fn()
+    input.addEventListener('focusout', save)
+    input.focus()
+    expect(document.activeElement).toBe(frame)
+    vi.spyOn(frame, 'blur').mockImplementation(() => input.blur())
+    try {
+      cancelEditorDrafts()
+      expect(save).not.toHaveBeenCalled()
+      expect(frameDocument.activeElement).not.toBe(input)
+    } finally {
+      frame.remove()
+    }
+  })
   it('keeps initial route loading distinct from confirmed access denial', () => {
     const { result } = renderHook(
       () => useAdminJourneyQuery(undefined as unknown as string, 'alice'),
@@ -293,6 +313,7 @@ describe('automatic Admin snapshot application', () => {
     )
     expect(result.current.accessDenied).toBe(false)
   })
+
   beforeEach(() => {
     vi.mocked(getMutationActivity).mockReturnValue({
       pending: 0,

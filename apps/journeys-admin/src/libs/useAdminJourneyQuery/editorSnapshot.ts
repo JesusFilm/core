@@ -7,15 +7,24 @@ const listeners = new Set<() => void>()
 
 /** Blur under capture suppression, so abandoning a draft never invokes blur-save. */
 export function cancelEditorDrafts(): void {
-  for (const editorDocument of getEditorDocuments()) {
-    const suppress = (event: Event): void => event.stopImmediatePropagation()
+  const editorDocuments = getEditorDocuments()
+  const suppress = (event: Event): void => event.stopImmediatePropagation()
+  for (const editorDocument of editorDocuments) {
     editorDocument.addEventListener('blur', suppress, true)
     editorDocument.addEventListener('focusout', suppress, true)
-    const input = editorDocument.activeElement
-    if (input && 'blur' in input && typeof input.blur === 'function')
-      input.blur()
-    editorDocument.removeEventListener('blur', suppress, true)
-    editorDocument.removeEventListener('focusout', suppress, true)
+  }
+  try {
+    // A frame losing focus can blur its input, so protect every document first.
+    for (const editorDocument of [...editorDocuments].reverse()) {
+      const input = editorDocument.activeElement
+      if (input && 'blur' in input && typeof input.blur === 'function')
+        input.blur()
+    }
+  } finally {
+    for (const editorDocument of editorDocuments) {
+      editorDocument.removeEventListener('blur', suppress, true)
+      editorDocument.removeEventListener('focusout', suppress, true)
+    }
   }
   generation++
   listeners.forEach((listener) => listener())
