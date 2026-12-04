@@ -483,6 +483,53 @@ describe('languageNameUpdate', () => {
     })
     expect(prismaMock.languageName.updateMany).not.toHaveBeenCalled()
   })
+
+  it('should return the names written by each aliased update in one mutation', async () => {
+    prismaMock.userLanguageRole.findUnique.mockResolvedValue({
+      id: 'roleId',
+      userId: 'id',
+      roles: [LanguageRole.publisher]
+    })
+    prismaMock.languageName.findFirst.mockResolvedValue(languageName[1])
+    prismaMock.language.findUniqueOrThrow.mockResolvedValue(language)
+    prismaMock.languageName.findMany
+      .mockResolvedValueOnce([{ ...languageName[1], value: 'First' }])
+      .mockResolvedValueOnce([{ ...languageName[1], value: 'Second' }])
+
+    const data = await authClient({
+      document: parse(`
+        mutation LanguageNameUpdateTwice(
+          $first: LanguageNameUpdateInput!
+          $second: LanguageNameUpdateInput!
+        ) {
+          first: languageNameUpdate(input: $first) {
+            name {
+              value
+            }
+          }
+          second: languageNameUpdate(input: $second) {
+            name {
+              value
+            }
+          }
+        }
+      `),
+      variables: {
+        first: { languageId: language.id, nameLanguageId: '529', value: 'First' },
+        second: {
+          languageId: language.id,
+          nameLanguageId: '529',
+          value: 'Second'
+        }
+      }
+    })
+
+    expect(data).toHaveProperty('data', {
+      first: { name: [{ value: 'First' }] },
+      second: { name: [{ value: 'Second' }] }
+    })
+    expect(prismaMock.languageName.findMany).toHaveBeenCalledTimes(2)
+  })
 })
 
 describe('languages', () => {

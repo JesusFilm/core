@@ -88,6 +88,19 @@ export async function loadLanguageNames(
   return await loader.load(parentLanguageId)
 }
 
+/**
+ * Forget a language's cached names, for every argument combination. Call
+ * after writing its names, so a later selection in the same request (such as
+ * a second aliased mutation) reads the new values instead of the cached ones.
+ */
+export function clearLanguageNames(
+  context: object,
+  parentLanguageId: string
+): void {
+  for (const loader of languageNameLoaders(context).values())
+    loader.clear(parentLanguageId)
+}
+
 const languageLoaders = createContextCache(
   () =>
     new DataLoader<string, Language | null>(async (ids) => {

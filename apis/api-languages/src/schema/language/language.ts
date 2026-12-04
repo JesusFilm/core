@@ -7,7 +7,11 @@ import {
 } from '../../lib/primaryLanguageName'
 import { DateTimeFilter, builder, toPrismaDateTimeFilter } from '../builder'
 
-import { loadLanguage, loadLanguageNames } from './languageLoaders'
+import {
+  clearLanguageNames,
+  loadLanguage,
+  loadLanguageNames
+} from './languageLoaders'
 
 enum LanguageIdType {
   databaseId = 'databaseId',
@@ -291,7 +295,7 @@ builder.mutationFields((t) => ({
     args: {
       input: t.arg({ type: LanguageNameUpdateInput, required: true })
     },
-    resolve: async (query, _parent, { input }) => {
+    resolve: async (query, _parent, { input }, context) => {
       const languageId = input.nameLanguageId ?? input.languageId
       const isEnglishName = languageId === ENGLISH_LANGUAGE_ID
       const value = input.value.trim()
@@ -329,6 +333,7 @@ builder.mutationFields((t) => ({
         if (isEnglishName)
           await demoteNonEnglishPrimaryNames(input.languageId, tx)
       })
+      clearLanguageNames(context, input.languageId)
 
       return await prisma.language.findUniqueOrThrow({
         ...query,
