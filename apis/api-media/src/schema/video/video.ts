@@ -407,19 +407,14 @@ export const Video = builder.prismaObject('Video', {
           // behind on a different video (e.g. by a videoId move that didn't
           // touch its slug), since its slug can share the same suffix
           // without being this video's canonical variant (see PR #9978
-          // review thread). Reading Video.slug directly here, rather than
-          // trusting the parent object, is correct regardless of what this
-          // query's GraphQL selection happens to include elsewhere.
-          const currentVideo = await prisma.video.findUnique({
-            where: { id: video.id },
-            select: { slug: true }
-          })
-          if (currentVideo == null) return null
+          // review thread). The Video prismaObject uses include mode, so the
+          // parent row already carries every scalar, including `slug`.
+          if (video.slug == null) return null
           return await prisma.videoVariant.findFirst({
             ...query,
             where: {
               videoId: video.id,
-              slug: `${currentVideo.slug}/${requestedLanguage}`,
+              slug: `${video.slug}/${requestedLanguage}`,
               published: input?.onlyPublished === false ? undefined : true
             }
           })
@@ -1146,10 +1141,25 @@ builder.mutationFields((t) => ({
               // of variants, and per-row round trips overrun the interactive
               // transaction's timeout. Raw SQL skips @updatedAt, so set it
               // here for consumers that sync incrementally.
+              //
+              // `share` is `${WATCH_PAGE_BASE_URL}${variant.slug}` (see
+              // videoVariantUpload/service.ts) and is served to clients as
+              // the canonical share URL, so it is rewritten alongside `slug`.
+              // Only the trailing `/<old variant slug>` path segment is
+              // replaced (the SET expressions read the pre-update "slug"), so
+              // a share URL that was customised away from that shape is left
+              // untouched.
               const variantPrefix = `${previousSlug}/`
               const renamedVariants = await tx.$queryRaw<Array<{ id: string }>>`
                 UPDATE "VideoVariant"
                 SET "slug" = ${newSlug}::text || substr("slug", char_length(${previousSlug}::text) + 1),
+                    "share" = CASE
+                      WHEN right("share", char_length("slug") + 1) = '/' || "slug"
+                      THEN left("share", char_length("share") - char_length("slug"))
+                        || ${newSlug}::text
+                        || substr("slug", char_length(${previousSlug}::text) + 1)
+                      ELSE "share"
+                    END,
                     "updatedAt" = ${new Date()}
                 WHERE "videoId" = ${input.id}
                   AND starts_with("slug", ${variantPrefix}::text)

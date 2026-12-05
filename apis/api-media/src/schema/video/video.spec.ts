@@ -1936,9 +1936,6 @@ describe('video', () => {
         ...video,
         slug: 'new-slug'
       })
-      prismaMock.video.findUnique.mockResolvedValueOnce({
-        slug: 'new-slug'
-      } as any)
       prismaMock.videoVariant.findFirst.mockResolvedValueOnce({
         id: 'variantId'
       } as unknown as VideoVariant)
@@ -1969,10 +1966,7 @@ describe('video', () => {
           availableLanguages: { isEmpty: false }
         }
       })
-      expect(prismaMock.video.findUnique).toHaveBeenCalledWith({
-        where: { id: 'videoId' },
-        select: { slug: true }
-      })
+      expect(prismaMock.video.findUnique).not.toHaveBeenCalled()
       expect(prismaMock.videoVariant.findFirst).toHaveBeenCalledWith(
         expect.objectContaining({
           where: {
@@ -3498,9 +3492,21 @@ describe('video', () => {
           expect.anything(),
           'slug',
           'old-slug',
+          'slug',
+          'old-slug',
           expect.any(Date),
           'id',
           'old-slug/'
+        )
+        // VideoVariant.share is `<watch base URL><variant slug>`; it must be
+        // rewritten in the same statement or variants keep handing out the
+        // old-slug URL as their canonical share link.
+        const renameSql = (
+          prismaMock.$queryRaw.mock.calls[0][0] as TemplateStringsArray
+        ).join('?')
+        expect(renameSql).toContain('"share" = CASE')
+        expect(renameSql).toContain(
+          `WHEN right("share", char_length("slug") + 1) = '/' || "slug"`
         )
         expect(prismaMock.video.update).toHaveBeenCalledWith({
           where: { id: 'id' },
@@ -4636,6 +4642,8 @@ describe('video', () => {
           expect.anything(),
           'new-slug',
           'already-renamed',
+          'new-slug',
+          'already-renamed',
           expect.any(Date),
           'id',
           'already-renamed/'
@@ -4696,6 +4704,8 @@ describe('video', () => {
         })
         expect(prismaMock.$queryRaw).toHaveBeenCalledWith(
           expect.anything(),
+          'old-slug',
+          'newer-slug',
           'old-slug',
           'newer-slug',
           expect.any(Date),
