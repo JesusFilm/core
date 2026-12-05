@@ -19,7 +19,6 @@ import {
 import { jobName as processVideoUploadsJobName } from '../../workers/processVideoUploads/config'
 import { queue as processVideoUploadsQueue } from '../../workers/processVideoUploads/queue'
 import { enqueueVideoAlgoliaSync } from '../../workers/videoAlgoliaSync'
-import { lockVideoAndReadSlug } from '../video/lib/videoSlug'
 import {
   createVideoFromUrl,
   getMaxResolutionValue,
@@ -30,6 +29,7 @@ import {
   updateParentCollectionLanguages
 } from '../video/lib/updateAvailableLanguages'
 import { assertVideoCanHavePlayableVariant } from '../video/lib/videoLabelRules/videoLabelRules'
+import { lockVideoAndReadSlug } from '../video/lib/videoSlug'
 import { requestVideoVariantReconciliation } from '../videoVariantReconciliation/requestVideoVariantReconciliation'
 
 const FIVE_DAYS = 5 * 24 * 60 * 60
