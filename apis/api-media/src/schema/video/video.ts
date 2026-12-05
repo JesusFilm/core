@@ -612,25 +612,26 @@ builder.queryFields((t) => ({
     },
     resolve: async (query, _parent, { id, idType }, context) => {
       try {
-        const withLanguages = [{ id: { in: await videoIdsWithLanguages() } }]
         const video =
           idType === IdTypeShape.slug
             ? await prisma.video.findFirstOrThrow({
                 ...query,
                 where: {
                   variants: { some: { slug: id } },
-                  published: true,
-                  AND: withLanguages
+                  published: true
                 }
               })
             : await prisma.video.findUniqueOrThrow({
                 ...query,
                 where: {
                   id,
-                  published: true,
-                  AND: withLanguages
+                  published: true
                 }
               })
+
+        if ((await languagesLoader.load(video.id)).length === 0) {
+          throw new GraphQLError(`Video not found with id ${idType}:${id}`)
+        }
 
         // Check if video viewing is restricted for the current platform
         if (

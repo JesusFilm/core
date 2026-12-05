@@ -1893,8 +1893,7 @@ describe('video', () => {
       expect(prismaMock.video.findUniqueOrThrow).toHaveBeenCalledWith({
         where: {
           id: 'videoId',
-          published: true,
-          AND: [{ id: { in: expect.any(Array) } }]
+          published: true
         }
       })
       expect(data).toHaveProperty('data.video', { id: 'videoId' })
@@ -1912,11 +1911,29 @@ describe('video', () => {
       expect(prismaMock.video.findFirstOrThrow).toHaveBeenCalledWith({
         where: {
           published: true,
-          AND: [{ id: { in: expect.any(Array) } }],
           variants: { some: { slug: 'slug' } }
         }
       })
       expect(data).toHaveProperty('data.video', { id: 'videoId' })
+    })
+
+    it('should throw error when video has no languages', async () => {
+      prismaMock.video.findUniqueOrThrow.mockResolvedValueOnce({
+        ...video,
+        id: 'child-without-languages'
+      })
+      const data = await client({
+        document: VIDEO_QUERY,
+        variables: {
+          id: 'child-without-languages'
+        }
+      })
+
+      expect(data).toHaveProperty('errors', [
+        expect.objectContaining({
+          message: 'Video not found with id databaseId:child-without-languages'
+        })
+      ])
     })
 
     it('should throw error when not found', async () => {
