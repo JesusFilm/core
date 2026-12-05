@@ -76,6 +76,22 @@ const mockedUpdateVideoAvailableLanguages = vi.mocked(
 )
 
 describe('video', () => {
+  // Every requested video offers English unless its id says otherwise.
+  beforeEach(() => {
+    prismaMock.$queryRaw.mockImplementation(((
+      strings: TemplateStringsArray,
+      ids?: unknown
+    ) => {
+      if (!Array.isArray(ids)) return Promise.resolve([{ id: 'videoId' }])
+      const known = ids.filter((id) => id !== 'child-without-languages')
+      return Promise.resolve(
+        strings[0].includes('RECURSIVE')
+          ? known.map((id) => ({ root: id, id }))
+          : known.map((videoId) => ({ videoId, languageIds: ['529'] }))
+      )
+    }) as never)
+  })
+
   const client = getClient()
 
   const authClient = getClient({
@@ -799,7 +815,7 @@ describe('video', () => {
         take: 100,
         where: {
           published: true,
-          availableLanguages: { isEmpty: false }
+          AND: [{ id: { in: expect.any(Array) } }]
         },
         include: {
           _count: {
@@ -863,14 +879,12 @@ describe('video', () => {
           },
           parents: {
             where: {
-              published: true,
-              availableLanguages: { isEmpty: false }
+              published: true
             }
           },
           children: {
             where: {
-              published: true,
-              availableLanguages: { isEmpty: false }
+              published: true
             }
           },
           snippet: {
@@ -991,7 +1005,7 @@ describe('video', () => {
         take: 20,
         where: {
           published: true,
-          availableLanguages: { isEmpty: false },
+          AND: [{ id: { in: expect.any(Array) } }],
           title: {
             some: {
               value: {
@@ -1068,14 +1082,12 @@ describe('video', () => {
           },
           parents: {
             where: {
-              published: true,
-              availableLanguages: { isEmpty: false }
+              published: true
             }
           },
           children: {
             where: {
-              published: true,
-              availableLanguages: { isEmpty: false }
+              published: true
             }
           },
           snippet: {
@@ -1560,7 +1572,7 @@ describe('video', () => {
         expect.objectContaining({
           where: expect.objectContaining({
             published: true,
-            availableLanguages: { isEmpty: false }
+            AND: [{ id: { in: expect.any(Array) } }]
           })
         })
       )
@@ -1569,7 +1581,7 @@ describe('video', () => {
       expect(data).toHaveProperty('data.videos', [
         {
           id: 'video-with-languages',
-          availableLanguages: ['en', 'es']
+          availableLanguages: ['529']
         }
       ])
     })
@@ -1622,14 +1634,12 @@ describe('video', () => {
           include: expect.objectContaining({
             children: {
               where: {
-                published: true,
-                availableLanguages: { isEmpty: false }
+                published: true
               }
             },
             parents: {
               where: {
-                published: true,
-                availableLanguages: { isEmpty: false }
+                published: true
               }
             }
           })
@@ -1677,7 +1687,7 @@ describe('video', () => {
             children: {
               where: expect.not.objectContaining({
                 published: true,
-                availableLanguages: { isEmpty: false }
+                AND: [{ id: { in: expect.any(Array) } }]
               })
             }
           })
@@ -1717,7 +1727,7 @@ describe('video', () => {
             parents: {
               where: expect.not.objectContaining({
                 published: true,
-                availableLanguages: { isEmpty: false }
+                AND: [{ id: { in: expect.any(Array) } }]
               })
             }
           })
@@ -1748,14 +1758,12 @@ describe('video', () => {
           include: expect.objectContaining({
             children: {
               where: {
-                published: true,
-                availableLanguages: { isEmpty: false }
+                published: true
               }
             },
             parents: {
               where: {
-                published: true,
-                availableLanguages: { isEmpty: false }
+                published: true
               }
             }
           })
@@ -1794,14 +1802,12 @@ describe('video', () => {
           include: expect.objectContaining({
             children: {
               where: {
-                published: true,
-                availableLanguages: { isEmpty: false }
+                published: true
               }
             },
             parents: {
               where: {
-                published: true,
-                availableLanguages: { isEmpty: false }
+                published: true
               }
             }
           })
@@ -1831,8 +1837,7 @@ describe('video', () => {
           include: expect.objectContaining({
             children: {
               where: {
-                published: true,
-                availableLanguages: { isEmpty: false }
+                published: true
               }
             }
           })
@@ -1860,7 +1865,7 @@ describe('video', () => {
         expect.objectContaining({
           where: expect.objectContaining({
             published: true,
-            availableLanguages: { isEmpty: false },
+            AND: [{ id: { in: expect.any(Array) } }],
             updatedAt: { gte: new Date('2025-01-01T00:00:00.000Z') }
           })
         })
@@ -1889,7 +1894,7 @@ describe('video', () => {
         where: {
           id: 'videoId',
           published: true,
-          availableLanguages: { isEmpty: false }
+          AND: [{ id: { in: expect.any(Array) } }]
         }
       })
       expect(data).toHaveProperty('data.video', { id: 'videoId' })
@@ -1907,7 +1912,7 @@ describe('video', () => {
       expect(prismaMock.video.findFirstOrThrow).toHaveBeenCalledWith({
         where: {
           published: true,
-          availableLanguages: { isEmpty: false },
+          AND: [{ id: { in: expect.any(Array) } }],
           variants: { some: { slug: 'slug' } }
         }
       })
@@ -1955,7 +1960,7 @@ describe('video', () => {
       expect(prismaMock.video.count).toHaveBeenCalledWith({
         where: {
           published: true,
-          availableLanguages: { isEmpty: false },
+          AND: [{ id: { in: expect.any(Array) } }],
           id: undefined,
           label: undefined,
           locked: undefined,
@@ -1983,7 +1988,7 @@ describe('video', () => {
           label: undefined,
           locked: undefined,
           published: true,
-          availableLanguages: { isEmpty: false },
+          AND: [{ id: { in: expect.any(Array) } }],
           subtitles: undefined,
           title: { some: { value: { search: 'Jesus' } } },
           variants: undefined
@@ -2008,7 +2013,7 @@ describe('video', () => {
           label: undefined,
           locked: undefined,
           published: true,
-          availableLanguages: { isEmpty: false },
+          AND: [{ id: { in: expect.any(Array) } }],
           title: undefined,
           variants: undefined,
           updatedAt: { gte: new Date('2025-01-01T00:00:00.000Z') }
@@ -2342,14 +2347,12 @@ describe('video', () => {
           },
           parents: {
             where: {
-              published: true,
-              availableLanguages: { isEmpty: false }
+              published: true
             }
           },
           children: {
             where: {
-              published: true,
-              availableLanguages: { isEmpty: false }
+              published: true
             }
           },
           snippet: {
@@ -2494,14 +2497,12 @@ describe('video', () => {
           },
           children: {
             where: {
-              published: true,
-              availableLanguages: { isEmpty: false }
+              published: true
             }
           },
           parents: {
             where: {
-              published: true,
-              availableLanguages: { isEmpty: false }
+              published: true
             }
           },
           description: {

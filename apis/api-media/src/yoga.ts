@@ -11,6 +11,7 @@ import { createYoga, useReadinessCheck } from 'graphql-yoga'
 import get from 'lodash/get'
 
 import { prisma } from '@core/prisma/media/client'
+import { VIDEO_IDS_TTL_MS } from '@core/prisma/media/derivedLanguages'
 import { getUserFromPayload } from '@core/yoga/firebaseClient'
 import { getInteropContext } from '@core/yoga/interop'
 
@@ -90,12 +91,19 @@ export const yoga = createYoga<
             get(request, '_json.extensions.jwt.payload.user_id') == null &&
             request.headers.get('interop-token') == null,
           cache,
+          // Languages are derived on read, behind a per-process cache that
+          // writes cannot invalidate, so cached video responses must expire.
+          // The query entries cover results that contain no Video.
           ttlPerSchemaCoordinate: {
+            'Query.video': VIDEO_IDS_TTL_MS,
+            'Query.videos': VIDEO_IDS_TTL_MS,
+            'Query.videosCount': VIDEO_IDS_TTL_MS,
             'Query.getMyMuxVideo': 0,
             'Query.getMuxVideo': 0
           },
           ttlPerType: {
-            User: 1000
+            User: 1000,
+            Video: VIDEO_IDS_TTL_MS
           }
         })
       : {}

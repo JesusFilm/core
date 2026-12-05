@@ -5,6 +5,7 @@
  */
 
 import { prisma } from '@core/prisma/media/client'
+import { languagesFor } from '@core/prisma/media/derivedLanguages'
 
 import {
   getAlgoliaClient,
@@ -20,12 +21,8 @@ async function main(): Promise<void> {
   const { videosIndex } = getAlgoliaConfig()
   console.log(`📋 Using Algolia index: ${videosIndex}`)
 
-  // Get all videos with their hasAvailableLanguages
   const videos = await prisma.video.findMany({
-    select: {
-      id: true,
-      availableLanguages: true
-    },
+    select: { id: true },
     orderBy: { id: 'asc' }
   })
 
@@ -41,13 +38,15 @@ async function main(): Promise<void> {
   for (let i = 0; i < videos.length; i += batchSize) {
     const batch = videos.slice(i, i + batchSize)
 
+    const languages = await languagesFor(batch.map(({ id }) => id))
     const updates = batch.map((video) => {
-      if (video.availableLanguages.length === 0) {
+      const hasAvailableLanguages = (languages.get(video.id)?.length ?? 0) > 0
+      if (!hasAvailableLanguages) {
         console.log(`❌ Video ${video.id} has no available languages`)
       }
       return {
         objectID: video.id,
-        hasAvailableLanguages: video.availableLanguages.length > 0
+        hasAvailableLanguages
       }
     })
 

@@ -9,6 +9,11 @@ import {
 
 import { mediaComponents } from './index'
 
+vi.mock('@core/prisma/media/derivedLanguages', () => ({
+  languagesFor: vi.fn().mockResolvedValue(new Map()),
+  videoIdsWithLanguages: vi.fn().mockResolvedValue([])
+}))
+
 vi.mock('@core/prisma/media/client', async () => ({
   __esModule: true,
   ...(await vi.importActual('@core/prisma/media/client')),
