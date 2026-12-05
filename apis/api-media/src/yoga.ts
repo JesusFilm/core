@@ -91,19 +91,16 @@ export const yoga = createYoga<
             get(request, '_json.extensions.jwt.payload.user_id') == null &&
             request.headers.get('interop-token') == null,
           cache,
-          // Languages are derived on read, behind a per-process cache that
-          // writes cannot invalidate, so cached video responses must expire.
-          // The query entries cover results that contain no Video.
+          // Video lists filter on a per-process cache of derived languages
+          // that writes cannot invalidate, so their responses must expire.
           ttlPerSchemaCoordinate: {
-            'Query.video': VIDEO_IDS_TTL_MS,
             'Query.videos': VIDEO_IDS_TTL_MS,
             'Query.videosCount': VIDEO_IDS_TTL_MS,
             'Query.getMyMuxVideo': 0,
             'Query.getMuxVideo': 0
           },
           ttlPerType: {
-            User: 1000,
-            Video: VIDEO_IDS_TTL_MS
+            User: 1000
           }
         })
       : {}
