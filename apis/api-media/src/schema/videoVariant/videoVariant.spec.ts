@@ -1260,6 +1260,17 @@ describe('videoVariant', () => {
         }
       `)
 
+      beforeEach(() => {
+        // videoVariantCreate locks the claimed video-slug prefix and rechecks
+        // it inside an interactive transaction - hand the callback
+        // prismaMock so its tx.* calls land on the same spies the tests
+        // assert against.
+        prismaMock.$transaction.mockImplementation(
+          async (transaction: (tx: typeof prismaMock) => Promise<unknown>) =>
+            await transaction(prismaMock)
+        )
+      })
+
       it('should create a new video variant and reset caches', async () => {
         prismaMock.userMediaRole.findUnique.mockResolvedValue({
           id: 'userId',
@@ -1857,6 +1868,165 @@ describe('videoVariant', () => {
         )
         expect(prismaMock.videoVariant.create).not.toHaveBeenCalled()
       })
+
+      it('should reject a slug whose video prefix is an alias of a different video', async () => {
+        // The variant slug's `<videoSlug>/<languageSlug>` prefix frees up
+        // once the owning video renames away from it, so without this check
+        // another video's variant could claim it and hijack the redirect.
+        prismaMock.userMediaRole.findUnique.mockResolvedValue({
+          id: 'userId',
+          userId: 'userId',
+          roles: ['publisher'],
+          createdAt: new Date(),
+          updatedAt: new Date()
+        })
+        prismaMock.videoSlug.findUnique.mockResolvedValue({
+          id: 'aliasId',
+          value: 'old-slug',
+          videoId: 'other-video',
+          createdAt: new Date()
+        })
+
+        const result = await authClient({
+          document: VIDEO_VARIANT_CREATE_MUTATION,
+          variables: {
+            input: {
+              id: 'id',
+              hls: 'hls',
+              dash: 'dash',
+              duration: 1024,
+              lengthInMilliseconds: 123456,
+              languageId: 'languageId',
+              edition: 'base',
+              slug: 'old-slug/en',
+              videoId: 'videoId',
+              share: 'share',
+              downloadable: true
+            }
+          }
+        })
+
+        expect(prismaMock.videoVariant.create).not.toHaveBeenCalled()
+        expect(result).toHaveProperty('data', null)
+        expect(result).toHaveProperty('errors', [
+          expect.objectContaining({
+            message: 'Video slug already exists',
+            extensions: expect.objectContaining({
+              code: 'NOT_UNIQUE_ERROR',
+              location: [expect.objectContaining({ path: ['input', 'slug'] })]
+            })
+          })
+        ])
+      })
+
+      it('should reject a slash-less slug that is itself an alias of a different video', async () => {
+        // A slug with no '/' has no prefix for assertSlugPrefixOwnedByVideo
+        // to check, so without this the alias protection above could be
+        // bypassed entirely by omitting the '/<language>' suffix.
+        prismaMock.userMediaRole.findUnique.mockResolvedValue({
+          id: 'userId',
+          userId: 'userId',
+          roles: ['publisher'],
+          createdAt: new Date(),
+          updatedAt: new Date()
+        })
+        prismaMock.videoSlug.findUnique.mockResolvedValue({
+          id: 'aliasId',
+          value: 'old-slug',
+          videoId: 'other-video',
+          createdAt: new Date()
+        })
+
+        const result = await authClient({
+          document: VIDEO_VARIANT_CREATE_MUTATION,
+          variables: {
+            input: {
+              id: 'id',
+              hls: 'hls',
+              dash: 'dash',
+              duration: 1024,
+              lengthInMilliseconds: 123456,
+              languageId: 'languageId',
+              edition: 'base',
+              slug: 'old-slug',
+              videoId: 'videoId',
+              share: 'share',
+              downloadable: true
+            }
+          }
+        })
+
+        expect(prismaMock.videoVariant.create).not.toHaveBeenCalled()
+        expect(result).toHaveProperty('data', null)
+        expect(result).toHaveProperty('errors', [
+          expect.objectContaining({
+            message: 'Video slug already exists',
+            extensions: expect.objectContaining({
+              code: 'NOT_UNIQUE_ERROR',
+              location: [expect.objectContaining({ path: ['input', 'slug'] })]
+            })
+          })
+        ])
+      })
+
+      it('should catch a slug claimed by another video between the pre-check and the write', async () => {
+        // Same TOCTOU as videoCreate/videoUpdate: the unlocked pre-check
+        // sees no alias, but another video's create/rename for the same
+        // slug lands before this one acquires the slug's advisory lock. The
+        // locked recheck, run just before the write, must still catch it.
+        prismaMock.userMediaRole.findUnique.mockResolvedValue({
+          id: 'userId',
+          userId: 'userId',
+          roles: ['publisher'],
+          createdAt: new Date(),
+          updatedAt: new Date()
+        })
+        prismaMock.videoSlug.findUnique
+          .mockResolvedValueOnce(null)
+          .mockResolvedValueOnce({
+            id: 'aliasId',
+            value: 'old-slug',
+            videoId: 'other-video',
+            createdAt: new Date()
+          })
+        // Owned by this variant's own video, so assertSlugPrefixOwnedByVideo
+        // passes and the alias race above is what actually catches it.
+        prismaMock.video.findUnique.mockResolvedValue({
+          slug: 'old-slug'
+        } as any)
+
+        const result = await authClient({
+          document: VIDEO_VARIANT_CREATE_MUTATION,
+          variables: {
+            input: {
+              id: 'id',
+              hls: 'hls',
+              dash: 'dash',
+              duration: 1024,
+              lengthInMilliseconds: 123456,
+              languageId: 'languageId',
+              edition: 'base',
+              slug: 'old-slug/en',
+              videoId: 'videoId',
+              share: 'share',
+              downloadable: true
+            }
+          }
+        })
+
+        expect(prismaMock.videoSlug.findUnique).toHaveBeenCalledTimes(2)
+        expect(prismaMock.videoVariant.create).not.toHaveBeenCalled()
+        expect(result).toHaveProperty('data', null)
+        expect(result).toHaveProperty('errors', [
+          expect.objectContaining({
+            message: 'Video slug already exists',
+            extensions: expect.objectContaining({
+              code: 'NOT_UNIQUE_ERROR',
+              location: [expect.objectContaining({ path: ['input', 'slug'] })]
+            })
+          })
+        ])
+      })
     })
 
     describe('videoVariantUpdate', () => {
@@ -1874,6 +2044,14 @@ describe('videoVariant', () => {
           (async () =>
             await prismaMock.videoVariant.update.mock.results.at(-1)
               ?.value) as never
+        )
+        // videoVariantUpdate locks the claimed video-slug prefix and
+        // rechecks it inside an interactive transaction - hand the callback
+        // prismaMock so its tx.* calls land on the same spies the tests
+        // assert against.
+        prismaMock.$transaction.mockImplementation(
+          async (transaction: (tx: typeof prismaMock) => Promise<unknown>) =>
+            await transaction(prismaMock)
         )
       })
 
@@ -2450,6 +2628,10 @@ describe('videoVariant', () => {
             async (transaction: any) => await transaction(prismaMock)
           )
 
+          prismaMock.video.findUnique.mockResolvedValue({
+            slug: 'collection-slug'
+          } as any)
+
           await authClient({
             document: VIDEO_VARIANT_UPDATE_MUTATION,
             variables: { input: { id: 'id', published: true } }
@@ -2623,6 +2805,141 @@ describe('videoVariant', () => {
 
         // Verify cache reset function was not called
         expect(mockedVideoVariantCacheReset).not.toHaveBeenCalled()
+      })
+
+      it('should reject a slug whose video prefix is an alias of a different video', async () => {
+        prismaMock.userMediaRole.findUnique.mockResolvedValue({
+          id: 'userId',
+          userId: 'userId',
+          roles: ['publisher'],
+          createdAt: new Date(),
+          updatedAt: new Date()
+        })
+        prismaMock.videoVariant.findUnique.mockResolvedValue({
+          published: true,
+          videoId: 'videoId',
+          languageId: 'languageId'
+        } as any)
+        prismaMock.videoSlug.findUnique.mockResolvedValue({
+          id: 'aliasId',
+          value: 'old-slug',
+          videoId: 'other-video',
+          createdAt: new Date()
+        })
+
+        const result = await authClient({
+          document: VIDEO_VARIANT_UPDATE_MUTATION,
+          variables: {
+            input: { id: 'id', slug: 'old-slug/en' }
+          }
+        })
+
+        expect(prismaMock.videoVariant.update).not.toHaveBeenCalled()
+        expect(result).toHaveProperty('data', null)
+        expect(result).toHaveProperty('errors', [
+          expect.objectContaining({
+            message: 'Video slug already exists',
+            extensions: expect.objectContaining({
+              code: 'NOT_UNIQUE_ERROR',
+              location: [expect.objectContaining({ path: ['input', 'slug'] })]
+            })
+          })
+        ])
+      })
+
+      it('should reject a slash-less slug that is itself an alias of a different video', async () => {
+        // A slug with no '/' has no prefix for assertSlugPrefixOwnedByVideo
+        // to check, so without this the alias protection above could be
+        // bypassed entirely by omitting the '/<language>' suffix.
+        prismaMock.userMediaRole.findUnique.mockResolvedValue({
+          id: 'userId',
+          userId: 'userId',
+          roles: ['publisher'],
+          createdAt: new Date(),
+          updatedAt: new Date()
+        })
+        prismaMock.videoVariant.findUnique.mockResolvedValue({
+          published: true,
+          videoId: 'videoId',
+          languageId: 'languageId'
+        } as any)
+        prismaMock.videoSlug.findUnique.mockResolvedValue({
+          id: 'aliasId',
+          value: 'old-slug',
+          videoId: 'other-video',
+          createdAt: new Date()
+        })
+
+        const result = await authClient({
+          document: VIDEO_VARIANT_UPDATE_MUTATION,
+          variables: {
+            input: { id: 'id', slug: 'old-slug' }
+          }
+        })
+
+        expect(prismaMock.videoVariant.update).not.toHaveBeenCalled()
+        expect(result).toHaveProperty('data', null)
+        expect(result).toHaveProperty('errors', [
+          expect.objectContaining({
+            message: 'Video slug already exists',
+            extensions: expect.objectContaining({
+              code: 'NOT_UNIQUE_ERROR',
+              location: [expect.objectContaining({ path: ['input', 'slug'] })]
+            })
+          })
+        ])
+      })
+
+      it('should catch a slug claimed by another video between the pre-check and the write', async () => {
+        // Same TOCTOU as videoVariantCreate: the unlocked pre-check sees no
+        // alias, but another video's create/rename for the same slug lands
+        // before this one acquires the slug's advisory lock. The locked
+        // recheck, run just before the write, must still catch it.
+        prismaMock.userMediaRole.findUnique.mockResolvedValue({
+          id: 'userId',
+          userId: 'userId',
+          roles: ['publisher'],
+          createdAt: new Date(),
+          updatedAt: new Date()
+        })
+        prismaMock.videoVariant.findUnique.mockResolvedValue({
+          published: true,
+          videoId: 'videoId',
+          languageId: 'languageId'
+        } as any)
+        prismaMock.videoSlug.findUnique
+          .mockResolvedValueOnce(null)
+          .mockResolvedValueOnce({
+            id: 'aliasId',
+            value: 'old-slug',
+            videoId: 'other-video',
+            createdAt: new Date()
+          })
+        // Owned by this variant's own video, so assertSlugPrefixOwnedByVideo
+        // passes and the alias race above is what actually catches it.
+        prismaMock.video.findUnique.mockResolvedValue({
+          slug: 'old-slug'
+        } as any)
+
+        const result = await authClient({
+          document: VIDEO_VARIANT_UPDATE_MUTATION,
+          variables: {
+            input: { id: 'id', slug: 'old-slug/en' }
+          }
+        })
+
+        expect(prismaMock.videoSlug.findUnique).toHaveBeenCalledTimes(2)
+        expect(prismaMock.videoVariant.update).not.toHaveBeenCalled()
+        expect(result).toHaveProperty('data', null)
+        expect(result).toHaveProperty('errors', [
+          expect.objectContaining({
+            message: 'Video slug already exists',
+            extensions: expect.objectContaining({
+              code: 'NOT_UNIQUE_ERROR',
+              location: [expect.objectContaining({ path: ['input', 'slug'] })]
+            })
+          })
+        ])
       })
 
       it('rejects making a variant playable on a childless series or collection', async () => {
@@ -4374,6 +4691,10 @@ describe('videoVariant', () => {
         prismaMock.video.findUnique.mockResolvedValueOnce(
           seriesParent as unknown as Video
         )
+        // The lock-held slug read, renamed since the lookup above.
+        prismaMock.video.findUnique.mockResolvedValueOnce({
+          slug: 'jesus-series'
+        } as any)
         prismaMock.videoVariant.create.mockResolvedValueOnce({
           id: '529_parent-1',
           videoId: 'parent-1',

@@ -29,6 +29,7 @@ import {
   updateParentCollectionLanguages
 } from '../video/lib/updateAvailableLanguages'
 import { assertVideoCanHavePlayableVariant } from '../video/lib/videoLabelRules/videoLabelRules'
+import { lockVideoAndReadSlug } from '../video/lib/videoSlug'
 import { requestVideoVariantReconciliation } from '../videoVariantReconciliation/requestVideoVariantReconciliation'
 
 const FIVE_DAYS = 5 * 24 * 60 * 60
@@ -277,15 +278,23 @@ export async function createOrUpdateVideoVariant({
             where: { id: existingVariant.id },
             data: variantData
           })
-        : await prisma.videoVariant.create({
-            data: {
-              id: variantId,
-              videoId,
-              edition,
-              languageId,
-              slug,
-              ...variantData
-            }
+        : await prisma.$transaction(async (tx) => {
+            const videoSlug = await lockVideoAndReadSlug(tx, videoId)
+            if (videoSlug == null)
+              throw new Error(`Video slug not found: ${videoId}`)
+            // `slug` was built before the lock; a rename may have landed since.
+            const currentSlug = `${videoSlug}/${slug.split('/').at(-1)}`
+            return await tx.videoVariant.create({
+              data: {
+                id: variantId,
+                videoId,
+                edition,
+                languageId,
+                ...variantData,
+                slug: currentSlug,
+                share: `${watchPageBaseUrl}${currentSlug}`
+              }
+            })
           })
 
     await syncPublishedVariantState({

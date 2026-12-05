@@ -26,6 +26,12 @@ import {
   withAvailableLanguagesRecompute
 } from '../video/lib/updateAvailableLanguages'
 import { assertVariantWriteAllowedForContainer } from '../video/lib/videoLabelRules/videoLabelRules'
+import {
+  assertSlugNotAliasOfOtherVideo,
+  assertSlugPrefixOwnedByVideo,
+  lockVideoAndReadSlug,
+  lockVideoSlug
+} from '../video/lib/videoSlug'
 import { VideoSubtitle } from '../video/videoSubtitle'
 import { applyVariantPublication } from '../videoVariantReconciliation/applyVariantPublication'
 import { syncParentLanguage } from '../videoVariantReconciliation/reconcileParentVariants'
@@ -60,6 +66,17 @@ function extractLanguageSlugFromVariantSlug(
   }
 
   return extractedSlug
+}
+
+// A VideoVariant slug is `<videoSlug>/<languageSlug>`. The video-slug prefix
+// is what the VideoSlug alias table reserves on rename, so create/update must
+// check this prefix - not the full variant slug - against that table.
+function extractVideoSlugPrefixFromVariantSlug(
+  variantSlug: string
+): string | null {
+  const lastSlashIndex = variantSlug.lastIndexOf('/')
+  if (lastSlashIndex <= 0) return null
+  return variantSlug.slice(0, lastSlashIndex)
 }
 
 // Helper function to create empty video variant for parent video
@@ -136,14 +153,15 @@ export async function createEmptyParentVariant(
   // committed with the parent's availableLanguages stale and no retry.
   const { value: newVariant } = await withAvailableLanguagesRecompute(
     parentVideoId,
-    async (tx) =>
-      await tx.videoVariant.create({
+    async (tx) => {
+      const parentSlug = await lockVideoAndReadSlug(tx, parentVideoId)
+      return await tx.videoVariant.create({
         data: {
           id: `${languageId}_${parentVideoId}`,
           videoId: parentVideoId,
           edition: 'base',
           languageId: languageId,
-          slug: `${parentVideo.slug}/${resolvedLanguageSlug}`,
+          slug: `${parentSlug}/${resolvedLanguageSlug}`,
           hls: '',
           dash: '',
           share: '',
@@ -153,6 +171,7 @@ export async function createEmptyParentVariant(
           lengthInMilliseconds: 0
         }
       })
+    }
   )
 
   // Not every caller of handleParentVariantCreation cascades further up the
@@ -747,6 +766,27 @@ builder.mutationFields((t) => ({
       })
 
       const publicationIntent = input.published ?? true
+      const videoSlugPrefix = extractVideoSlugPrefixFromVariantSlug(input.slug)
+      // A slug with no '/' has no prefix for assertSlugPrefixOwnedByVideo to
+      // check, but its full value can still equal another video's alias -
+      // the same hijack the prefix check exists to close, just reachable
+      // via a slash-less slug instead of a mismatched prefix (see PR #9978
+      // review thread). Fall back to the full slug so that case is still
+      // locked and rechecked below.
+      const slugAliasCheckValue = videoSlugPrefix ?? input.slug
+
+      // Fast-fail pre-check outside any lock, so an obviously-taken slug
+      // doesn't pay for opening a transaction. The authoritative recheck
+      // happens under lock just before the write, below - otherwise a freed
+      // slug (e.g. a video's previous slug, now a VideoSlug alias) could be
+      // claimed here for a different video, silently hijacking that alias.
+      await assertSlugNotAliasOfOtherVideo(slugAliasCheckValue, input.videoId)
+      // A prefix that isn't aliased to another video could still be that
+      // video's still-live slug - require it to match this variant's own
+      // video instead, so it can never squat on a slug that later becomes
+      // someone else's alias (see PR #9978 review thread).
+      await assertSlugPrefixOwnedByVideo(videoSlugPrefix, input.videoId)
+
       const hadAnyVariantsForLanguage =
         (await prisma.videoVariant.findFirst({
           where: { languageId: input.languageId },
@@ -755,14 +795,31 @@ builder.mutationFields((t) => ({
 
       let newVariant: PrismaVideoVariant
       try {
-        newVariant = await prisma.videoVariant.create({
-          ...query,
-          data: {
-            ...input,
-            muxVideoId: input.muxVideoId ?? undefined,
-            published: false,
-            version: input.version ?? undefined
+        newVariant = await prisma.$transaction(async (tx) => {
+          if (slugAliasCheckValue != null) {
+            await lockVideoSlug(tx, slugAliasCheckValue)
+            await assertSlugNotAliasOfOtherVideo(
+              slugAliasCheckValue,
+              input.videoId,
+              tx
+            )
           }
+          if (videoSlugPrefix != null) {
+            await assertSlugPrefixOwnedByVideo(
+              videoSlugPrefix,
+              input.videoId,
+              tx
+            )
+          }
+          return await tx.videoVariant.create({
+            ...query,
+            data: {
+              ...input,
+              muxVideoId: input.muxVideoId ?? undefined,
+              published: false,
+              version: input.version ?? undefined
+            }
+          })
         })
       } catch (error) {
         notifyMediaSlackOfOperationFailure({
@@ -922,28 +979,71 @@ builder.mutationFields((t) => ({
             ? false
             : undefined
 
+      const targetVideoId = input.videoId ?? currentVariant.videoId
+      const videoSlugPrefix =
+        input.slug != null
+          ? extractVideoSlugPrefixFromVariantSlug(input.slug)
+          : null
+      // A slug with no '/' has no prefix for assertSlugPrefixOwnedByVideo to
+      // check, but its full value can still equal another video's alias -
+      // the same hijack the prefix check exists to close, just reachable
+      // via a slash-less slug instead of a mismatched prefix (see PR #9978
+      // review thread). Fall back to the full slug so that case is still
+      // locked and rechecked below.
+      const slugAliasCheckValue =
+        videoSlugPrefix ?? (input.slug != null ? input.slug : null)
+
+      // Fast-fail pre-check outside any lock, so an obviously-taken slug
+      // doesn't pay for opening a transaction. The authoritative recheck
+      // happens under lock just before the write, below - otherwise a freed
+      // slug (e.g. a video's previous slug, now a VideoSlug alias) could be
+      // claimed here for a different video, silently hijacking that alias.
+      await assertSlugNotAliasOfOtherVideo(slugAliasCheckValue, targetVideoId)
+      // A prefix that isn't aliased to another video could still be that
+      // video's still-live slug - require it to match this variant's own
+      // video instead, so it can never squat on a slug that later becomes
+      // someone else's alias (see PR #9978 review thread).
+      await assertSlugPrefixOwnedByVideo(videoSlugPrefix, targetVideoId)
+
       let updated: PrismaVideoVariant
       try {
-        updated = await prisma.videoVariant.update({
-          ...query,
-          where: { id: input.id },
-          data: {
-            hls: input.hls ?? undefined,
-            dash: input.dash ?? undefined,
-            share: input.share ?? undefined,
-            duration: input.duration ?? undefined,
-            lengthInMilliseconds: input.lengthInMilliseconds ?? undefined,
-            languageId: input.languageId ?? undefined,
-            slug: input.slug ?? undefined,
-            videoId: input.videoId ?? undefined,
-            edition: input.edition ?? undefined,
-            downloadable: input.downloadable ?? undefined,
-            published: nextPublished,
-            muxVideoId: input.muxVideoId ?? undefined,
-            assetId: input.assetId ?? undefined,
-            version: input.version ?? undefined,
-            brightcoveId: input.brightcoveId ?? undefined
+        updated = await prisma.$transaction(async (tx) => {
+          if (slugAliasCheckValue != null) {
+            await lockVideoSlug(tx, slugAliasCheckValue)
+            await assertSlugNotAliasOfOtherVideo(
+              slugAliasCheckValue,
+              targetVideoId,
+              tx
+            )
           }
+          if (videoSlugPrefix != null) {
+            await assertSlugPrefixOwnedByVideo(
+              videoSlugPrefix,
+              targetVideoId,
+              tx
+            )
+          }
+          return await tx.videoVariant.update({
+            ...query,
+            where: { id: input.id },
+            data: {
+              hls: input.hls ?? undefined,
+              dash: input.dash ?? undefined,
+              share: input.share ?? undefined,
+              duration: input.duration ?? undefined,
+              lengthInMilliseconds: input.lengthInMilliseconds ?? undefined,
+              languageId: input.languageId ?? undefined,
+              slug: input.slug ?? undefined,
+              videoId: input.videoId ?? undefined,
+              edition: input.edition ?? undefined,
+              downloadable: input.downloadable ?? undefined,
+              published: nextPublished,
+              muxVideoId: input.muxVideoId ?? undefined,
+              assetId: input.assetId ?? undefined,
+              version: input.version ?? undefined,
+              brightcoveId: input.brightcoveId ?? undefined
+            }
+          })
         })
       } catch (error) {
         notifyMediaSlackOfOperationFailure({

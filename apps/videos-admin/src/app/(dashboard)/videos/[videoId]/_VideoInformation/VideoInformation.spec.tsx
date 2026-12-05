@@ -552,7 +552,6 @@ describe('VideoInformation', () => {
             updateMock(
               {
                 id: mockVideoId,
-                slug: 'test-video',
                 published: false,
                 keywordIds: []
               },
@@ -618,7 +617,6 @@ describe('VideoInformation', () => {
             updateMock(
               {
                 id: mockVideoId,
-                slug: 'test-video',
                 published: true,
                 keywordIds: []
               },
@@ -677,7 +675,6 @@ describe('VideoInformation', () => {
             updateMock(
               {
                 id: mockVideoId,
-                slug: 'test-video',
                 published: false,
                 keywordIds: []
               },
@@ -899,7 +896,6 @@ describe('VideoInformation', () => {
             updateMock(
               {
                 id: mockVideoId,
-                slug: 'test-video',
                 published: false,
                 label: 'episode',
                 keywordIds: []
