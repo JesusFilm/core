@@ -21,10 +21,11 @@ import {
 
 // Only 'test-video-id' offers any language.
 vi.mock('@core/prisma/media/derivedLanguages', () => ({
-  languagesFor: vi.fn(async (ids: string[]) =>
-    new Map(
-      ids.map((id) => [id, id === 'test-video-id' ? ['529', '3934'] : []])
-    )
+  languagesFor: vi.fn(
+    async (ids: string[]) =>
+      new Map(
+        ids.map((id) => [id, id === 'test-video-id' ? ['529', '3934'] : []])
+      )
   )
 }))
 
