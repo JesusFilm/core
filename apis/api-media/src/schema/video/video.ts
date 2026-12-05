@@ -8,7 +8,9 @@ import {
   Platform as PrismaPlatform,
   prisma
 } from '@core/prisma/media/client'
+import { publishedVideoIdsWithoutLanguages } from '@core/prisma/media/derivedLanguages'
 
+import { languagesLoader, withLanguagesOnly } from '../../lib/derivedLanguages'
 import { isPublicSlug } from '../../lib/slugify'
 import { videoCacheReset } from '../../lib/videoCacheReset'
 import {
@@ -154,7 +156,7 @@ export const Video = builder.prismaObject('Video', {
     videoEditions: t.relation('videoEditions', { nullable: false }),
     availableLanguages: t.stringList({
       nullable: false,
-      resolve: ({ availableLanguages }) => availableLanguages
+      resolve: async ({ id }) => await languagesLoader.load(id)
     }),
     title: t.relation('title', {
       nullable: false,
@@ -473,13 +475,11 @@ builder.prismaObjectField(Video, 'children', (t) =>
     select: (_args, context) => {
       const whereCondition: Prisma.VideoWhereInput = {
         // Only show published children with available languages
-        published: true,
-        availableLanguages: { isEmpty: false }
+        published: true
       }
       // Display unpublished and incomplete children in videos-admin
       if (isVideosAdminContext(context)) {
         whereCondition.published = undefined
-        whereCondition.availableLanguages = undefined
       }
       if (isValidClientName(context.clientName)) {
         whereCondition.NOT = {
@@ -494,12 +494,11 @@ builder.prismaObjectField(Video, 'children', (t) =>
         }
       }
     },
-    resolve: (video) => {
-      return orderBy(
-        video.children,
-        ({ id }) => video.childIds.indexOf(id),
-        'asc'
-      )
+    resolve: async (video, _args, context) => {
+      const children = isVideosAdminContext(context)
+        ? video.children
+        : await withLanguagesOnly(video.children)
+      return orderBy(children, ({ id }) => video.childIds.indexOf(id), 'asc')
     }
   })
 )
@@ -511,13 +510,11 @@ builder.prismaObjectField(Video, 'parents', (t) =>
     select: (_args, context) => {
       const whereCondition: Prisma.VideoWhereInput = {
         // Only show published parents with available languages
-        published: true,
-        availableLanguages: { isEmpty: false }
+        published: true
       }
       // Display unpublished and incomplete parents in videos-admin
       if (isVideosAdminContext(context)) {
         whereCondition.published = undefined
-        whereCondition.availableLanguages = undefined
       }
       if (isValidClientName(context.clientName)) {
         whereCondition.NOT = {
@@ -532,7 +529,10 @@ builder.prismaObjectField(Video, 'parents', (t) =>
         }
       }
     },
-    resolve: (video) => video.parents
+    resolve: async (video, _args, context) =>
+      isVideosAdminContext(context)
+        ? video.parents
+        : await withLanguagesOnly(video.parents)
   })
 )
 
@@ -618,18 +618,20 @@ builder.queryFields((t) => ({
                 ...query,
                 where: {
                   variants: { some: { slug: id } },
-                  published: true,
-                  availableLanguages: { isEmpty: false }
+                  published: true
                 }
               })
             : await prisma.video.findUniqueOrThrow({
                 ...query,
                 where: {
                   id,
-                  published: true,
-                  availableLanguages: { isEmpty: false }
+                  published: true
                 }
               })
+
+        if ((await languagesLoader.load(video.id)).length === 0) {
+          throw new GraphQLError(`Video not found with id ${idType}:${id}`)
+        }
 
         // Check if video viewing is restricted for the current platform
         if (
@@ -663,7 +665,10 @@ builder.queryFields((t) => ({
 
       // Public query: only show published videos with available languages
       filter.published = true
-      filter.availableLanguages = { isEmpty: false }
+      filter.AND = [
+        ...[filter.AND ?? []].flat(),
+        { id: { notIn: await publishedVideoIdsWithoutLanguages() } }
+      ]
 
       // Add platform restriction filter if clientName is provided
       if (isValidClientName(context.clientName)) {
@@ -691,7 +696,10 @@ builder.queryFields((t) => ({
 
       // Public query: only show published videos with available languages
       filter.published = true
-      filter.availableLanguages = { isEmpty: false }
+      filter.AND = [
+        ...[filter.AND ?? []].flat(),
+        { id: { notIn: await publishedVideoIdsWithoutLanguages() } }
+      ]
 
       // Add platform restriction filter if clientName is provided
       if (isValidClientName(context.clientName)) {
