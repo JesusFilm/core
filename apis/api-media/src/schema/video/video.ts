@@ -8,7 +8,7 @@ import {
   Platform as PrismaPlatform,
   prisma
 } from '@core/prisma/media/client'
-import { videoIdsWithLanguages } from '@core/prisma/media/derivedLanguages'
+import { publishedVideoIdsWithoutLanguages } from '@core/prisma/media/derivedLanguages'
 
 import { languagesLoader, withLanguagesOnly } from '../../lib/derivedLanguages'
 import { isPublicSlug } from '../../lib/slugify'
@@ -667,7 +667,7 @@ builder.queryFields((t) => ({
       filter.published = true
       filter.AND = [
         ...[filter.AND ?? []].flat(),
-        { id: { in: await videoIdsWithLanguages() } }
+        { id: { notIn: await publishedVideoIdsWithoutLanguages() } }
       ]
 
       // Add platform restriction filter if clientName is provided
@@ -698,7 +698,7 @@ builder.queryFields((t) => ({
       filter.published = true
       filter.AND = [
         ...[filter.AND ?? []].flat(),
-        { id: { in: await videoIdsWithLanguages() } }
+        { id: { notIn: await publishedVideoIdsWithoutLanguages() } }
       ]
 
       // Add platform restriction filter if clientName is provided

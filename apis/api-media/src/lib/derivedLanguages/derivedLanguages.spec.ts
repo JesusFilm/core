@@ -1,6 +1,7 @@
 import {
   clearVideoIdsCache,
   languagesFor,
+  publishedVideoIdsWithoutLanguages,
   videoIdsWithLanguages
 } from '@core/prisma/media/derivedLanguages'
 
@@ -50,7 +51,22 @@ describe('derivedLanguages', () => {
       .mockRejectedValueOnce(new Error('down'))
       .mockResolvedValueOnce([{ id: 'a' }])
 
-    await expect(videoIdsWithLanguages(undefined, 1000)).rejects.toThrow('down')
-    await expect(videoIdsWithLanguages(undefined, 1000)).resolves.toEqual(['a'])
+    await expect(publishedVideoIdsWithoutLanguages(1000)).rejects.toThrow(
+      'down'
+    )
+    await expect(publishedVideoIdsWithoutLanguages(1000)).resolves.toEqual([
+      'a'
+    ])
+  })
+
+  it('caches videos with and without languages separately', async () => {
+    prismaMock.$queryRaw
+      .mockResolvedValueOnce([{ id: 'with' }])
+      .mockResolvedValueOnce([{ id: 'without' }])
+
+    await expect(videoIdsWithLanguages([], 1000)).resolves.toEqual(['with'])
+    await expect(publishedVideoIdsWithoutLanguages(1000)).resolves.toEqual([
+      'without'
+    ])
   })
 })

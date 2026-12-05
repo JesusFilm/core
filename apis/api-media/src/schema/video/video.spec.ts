@@ -815,7 +815,7 @@ describe('video', () => {
         take: 100,
         where: {
           published: true,
-          AND: [{ id: { in: expect.any(Array) } }]
+          AND: [{ id: { notIn: expect.any(Array) } }]
         },
         include: {
           _count: {
@@ -1005,7 +1005,7 @@ describe('video', () => {
         take: 20,
         where: {
           published: true,
-          AND: [{ id: { in: expect.any(Array) } }],
+          AND: [{ id: { notIn: expect.any(Array) } }],
           title: {
             some: {
               value: {
@@ -1552,6 +1552,9 @@ describe('video', () => {
         }
       ]
 
+      prismaMock.$queryRaw.mockResolvedValueOnce([
+        { id: 'video-without-languages' }
+      ])
       prismaMock.video.findMany.mockResolvedValueOnce([
         videosWithAndWithoutLanguages[0]
       ])
@@ -1572,7 +1575,7 @@ describe('video', () => {
         expect.objectContaining({
           where: expect.objectContaining({
             published: true,
-            AND: [{ id: { in: expect.any(Array) } }]
+            AND: [{ id: { notIn: ['video-without-languages'] } }]
           })
         })
       )
@@ -1687,7 +1690,7 @@ describe('video', () => {
             children: {
               where: expect.not.objectContaining({
                 published: true,
-                AND: [{ id: { in: expect.any(Array) } }]
+                AND: [{ id: { notIn: expect.any(Array) } }]
               })
             }
           })
@@ -1727,7 +1730,7 @@ describe('video', () => {
             parents: {
               where: expect.not.objectContaining({
                 published: true,
-                AND: [{ id: { in: expect.any(Array) } }]
+                AND: [{ id: { notIn: expect.any(Array) } }]
               })
             }
           })
@@ -1865,7 +1868,7 @@ describe('video', () => {
         expect.objectContaining({
           where: expect.objectContaining({
             published: true,
-            AND: [{ id: { in: expect.any(Array) } }],
+            AND: [{ id: { notIn: expect.any(Array) } }],
             updatedAt: { gte: new Date('2025-01-01T00:00:00.000Z') }
           })
         })
@@ -1977,7 +1980,7 @@ describe('video', () => {
       expect(prismaMock.video.count).toHaveBeenCalledWith({
         where: {
           published: true,
-          AND: [{ id: { in: expect.any(Array) } }],
+          AND: [{ id: { notIn: expect.any(Array) } }],
           id: undefined,
           label: undefined,
           locked: undefined,
@@ -2005,7 +2008,7 @@ describe('video', () => {
           label: undefined,
           locked: undefined,
           published: true,
-          AND: [{ id: { in: expect.any(Array) } }],
+          AND: [{ id: { notIn: expect.any(Array) } }],
           subtitles: undefined,
           title: { some: { value: { search: 'Jesus' } } },
           variants: undefined
@@ -2030,7 +2033,7 @@ describe('video', () => {
           label: undefined,
           locked: undefined,
           published: true,
-          AND: [{ id: { in: expect.any(Array) } }],
+          AND: [{ id: { notIn: expect.any(Array) } }],
           title: undefined,
           variants: undefined,
           updatedAt: { gte: new Date('2025-01-01T00:00:00.000Z') }

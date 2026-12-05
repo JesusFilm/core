@@ -57,12 +57,14 @@ export async function languagesFor(
   return result
 }
 
-async function queryVideoIds(languageIds?: string[]): Promise<string[]> {
+// Ids of every Video offering a language (any of `languageIds` when given):
+// walks up from each Video with a counting Variant through published children.
+function offeringLanguages(languageIds?: string[]): Prisma.Sql {
   const inLanguages =
     languageIds == null
       ? Prisma.empty
       : Prisma.sql`AND v."languageId" = ANY(${languageIds})`
-  const rows = await prisma.$queryRaw<Array<{ id: string }>>`
+  return Prisma.sql`
     WITH RECURSIVE up(id) AS (
       SELECT v."videoId" FROM "VideoVariant" v
       WHERE ${countsAsVariant} ${inLanguages}
@@ -70,8 +72,22 @@ async function queryVideoIds(languageIds?: string[]): Promise<string[]> {
       SELECT p."A" FROM up
       JOIN "Video" c ON c.id = up.id AND c.published
       JOIN "_ParentChild" p ON p."B" = c.id
-    )
+    )`
+}
+
+async function queryVideoIds(languageIds: string[]): Promise<string[]> {
+  const rows = await prisma.$queryRaw<Array<{ id: string }>>`
+    ${offeringLanguages(languageIds)}
     SELECT id FROM up`
+  return rows.map(({ id }) => id)
+}
+
+async function queryPublishedIdsWithoutLanguages(): Promise<string[]> {
+  const rows = await prisma.$queryRaw<Array<{ id: string }>>`
+    ${offeringLanguages()}
+    SELECT id FROM "Video" WHERE published AND NOT EXISTS (
+      SELECT 1 FROM up WHERE up.id = "Video".id
+    )`
   return rows.map(({ id }) => id)
 }
 
@@ -85,25 +101,50 @@ export function clearVideoIdsCache(): void {
   cache.clear()
 }
 
-/**
- * Ids of Videos offering any of `languageIds`, or any language at all when
- * omitted. For list filters. Cached per process for `ttlMs`, and concurrent
- * callers share one query. A new or removed language can take that long to show.
- */
-export async function videoIdsWithLanguages(
-  languageIds?: string[],
-  ttlMs: number = process.env.NODE_ENV === 'test' ? 0 : VIDEO_IDS_TTL_MS
-): Promise<string[]> {
-  if (ttlMs <= 0) return await queryVideoIds(languageIds)
+function defaultTtlMs(): number {
+  return process.env.NODE_ENV === 'test' ? 0 : VIDEO_IDS_TTL_MS
+}
 
-  const key = languageIds == null ? '*' : [...languageIds].sort().join(',')
-  const cached = cache.get(key)
-  if (cached != null && cached.expiresAt > Date.now()) return await cached.ids
+// Cached per process for `ttlMs`, and concurrent callers share one query.
+async function cached(
+  key: string,
+  ttlMs: number,
+  query: () => Promise<string[]>
+): Promise<string[]> {
+  if (ttlMs <= 0) return await query()
+
+  const hit = cache.get(key)
+  if (hit != null && hit.expiresAt > Date.now()) return await hit.ids
 
   if (cache.size >= MAX_ENTRIES) cache.clear()
-  const ids = queryVideoIds(languageIds)
+  const ids = query()
   cache.set(key, { expiresAt: Date.now() + ttlMs, ids })
   // A failed query must not be served again.
   ids.catch(() => cache.delete(key))
   return await ids
+}
+
+/**
+ * Ids of Videos offering any of `languageIds`. For list filters. Cached per
+ * process for `ttlMs`, so a new or removed language can take that long to show.
+ */
+export async function videoIdsWithLanguages(
+  languageIds: string[],
+  ttlMs: number = defaultTtlMs()
+): Promise<string[]> {
+  return await cached(`in:${[...languageIds].sort().join(',')}`, ttlMs, () =>
+    queryVideoIds(languageIds)
+  )
+}
+
+/**
+ * Ids of published Videos offering no language. For excluding them from a list
+ * of published Videos: the set is small, where the Videos that do offer a
+ * language are nearly the whole catalogue and too many to bind. Cached like
+ * `videoIdsWithLanguages`.
+ */
+export async function publishedVideoIdsWithoutLanguages(
+  ttlMs: number = defaultTtlMs()
+): Promise<string[]> {
+  return await cached('none', ttlMs, queryPublishedIdsWithoutLanguages)
 }
