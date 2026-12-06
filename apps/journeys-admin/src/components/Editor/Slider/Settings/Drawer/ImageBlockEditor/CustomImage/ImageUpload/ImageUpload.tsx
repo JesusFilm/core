@@ -73,8 +73,11 @@ export function ImageUpload({
   )
   const dropInFlightRef = useRef(false)
 
+  // A failure belongs to the block it happened on. Only a failure is cleared:
+  // a successful upload changes the block too, and keeps its success message.
   useEffect(() => {
     setErrorCode(undefined)
+    setSuccess((previous) => (previous === false ? undefined : previous))
   }, [selectedBlock])
 
   useEffect(() => {
@@ -104,6 +107,11 @@ export function ImageUpload({
     acceptedFiles: File[],
     rejectedFiles: FileRejection[]
   ): Promise<void> {
+    // A new attempt clears the last one's error at once, not after the file is
+    // prepared and the upload URL is fetched
+    setSuccess(undefined)
+    setErrorCode(undefined)
+
     if (rejectedFiles.length > 0) {
       const rejection = rejectedFiles[0]
       const rejectionCode = rejection.errors[0].code as ErrorCode

@@ -929,6 +929,108 @@ describe('ImageUpload', () => {
     })
   })
 
+  it('should clear a failed upload when another block is selected', async () => {
+    const { rerender } = render(
+      <MockedProvider mocks={[]}>
+        <ImageUpload
+          onChange={vi.fn()}
+          loading={false}
+          selectedBlock={imageBlock}
+        />
+      </MockedProvider>
+    )
+    const inputEl = screen.getByTestId('drop zone')
+    Object.defineProperty(inputEl, 'files', {
+      value: [
+        new File([new ArrayBuffer(11000000)], 'large-image.png', {
+          type: 'image/png'
+        })
+      ]
+    })
+    fireEvent.drop(inputEl)
+    await waitFor(() =>
+      expect(screen.getByText('Upload Failed!')).toBeInTheDocument()
+    )
+
+    rerender(
+      <MockedProvider mocks={[]}>
+        <ImageUpload
+          onChange={vi.fn()}
+          loading={false}
+          selectedBlock={{ ...imageBlock, id: 'otherImageBlockId' }}
+        />
+      </MockedProvider>
+    )
+
+    await waitFor(() =>
+      expect(screen.queryByText('Upload Failed!')).not.toBeInTheDocument()
+    )
+    expect(
+      screen.queryByText('Something went wrong, try again')
+    ).not.toBeInTheDocument()
+  })
+
+  it('should clear the last error as soon as another upload starts', async () => {
+    mockFetch.mockRejectedValueOnce(new Error('network'))
+    const uploadUrlResult = {
+      data: {
+        createCloudflareUploadByFile: {
+          id: 'uploadId',
+          uploadUrl: 'https://upload.imagedelivery.net/uploadId',
+          userId: 'userId',
+          __typename: 'CloudflareImage'
+        }
+      }
+    }
+
+    render(
+      <MockedProvider
+        mocks={[
+          {
+            request: { query: CREATE_CLOUDFLARE_UPLOAD_BY_FILE },
+            result: uploadUrlResult
+          },
+          {
+            // The retry's upload URL never arrives within the test
+            request: { query: CREATE_CLOUDFLARE_UPLOAD_BY_FILE },
+            result: uploadUrlResult,
+            delay: 60000
+          }
+        ]}
+      >
+        <ImageUpload
+          onChange={vi.fn()}
+          loading={false}
+          selectedBlock={imageBlock}
+        />
+      </MockedProvider>
+    )
+    const inputEl = screen.getByTestId('drop zone')
+    Object.defineProperty(inputEl, 'files', {
+      value: [new File([PNG_FILE_BYTES], 'first.png', { type: 'image/png' })],
+      configurable: true
+    })
+    fireEvent.drop(inputEl)
+    await waitFor(() =>
+      expect(
+        screen.getByText('Something went wrong, try again')
+      ).toBeInTheDocument()
+    )
+
+    Object.defineProperty(inputEl, 'files', {
+      value: [new File([PNG_FILE_BYTES], 'second.png', { type: 'image/png' })],
+      configurable: true
+    })
+    fireEvent.drop(inputEl)
+
+    await waitFor(() =>
+      expect(
+        screen.queryByText('Something went wrong, try again')
+      ).not.toBeInTheDocument()
+    )
+    expect(screen.queryByText('Upload Failed!')).not.toBeInTheDocument()
+  })
+
   it('should ignore a drop while the previous one is still uploading', async () => {
     mockFetch.mockClear()
     let finishUpload: (() => void) | undefined
