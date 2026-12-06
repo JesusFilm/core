@@ -36,24 +36,58 @@ vi.mock('../../libs/useAdminJourneysQuery', () => ({
   useAdminJourneysQuery: vi.fn()
 }))
 
-// TemplateGalleryPageList is exercised by its own spec. Here we stub it to
-// surface only the inline mobile info trigger (NES-1686) when the parent
-// passes `onOpenInfo`, so JourneyList tests can verify the trigger wiring
-// without standing up the gallery's Apollo queries.
-vi.mock('../TemplateGalleryPageList', () => ({
-  __esModule: true,
-  TemplateGalleryPageList: ({ onOpenInfo }: { onOpenInfo?: () => void }) =>
-    onOpenInfo != null ? (
-      <button
-        type="button"
-        data-testid="TemplateInfoPanelMobileTrigger"
-        aria-label="Open template info"
-        onClick={onOpenInfo}
-      >
-        Open template info
-      </button>
-    ) : null
+// Records each time the stubbed TemplateGalleryPageList's `event` effect
+// fires with a defined event, so the repeat-dispatch test (NES-1891) can
+// assert against the real JourneyList dispatcher.
+const { templateGalleryEventFirings } = vi.hoisted(() => ({
+  templateGalleryEventFirings: [] as string[]
 }))
+
+// TemplateGalleryPageList is exercised by its own spec. Here we stub it to
+// surface the inline mobile info trigger (NES-1686) when the parent passes
+// `onOpenInfo`, plus a button that emits a bulk-action event through
+// `onEvent` and an effect keyed on `event` — the same shape as the real
+// component's bulk-action effect — without standing up its Apollo queries.
+vi.mock('../TemplateGalleryPageList', async () => {
+  const { useEffect } = await import('react')
+  return {
+    __esModule: true,
+    TemplateGalleryPageList: ({
+      onOpenInfo,
+      event,
+      onEvent
+    }: {
+      onOpenInfo?: () => void
+      event?: string
+      onEvent?: (event: 'archiveAllActive') => void
+    }) => {
+      useEffect(() => {
+        if (event != null) templateGalleryEventFirings.push(event)
+      }, [event])
+      return (
+        <>
+          {onOpenInfo != null && (
+            <button
+              type="button"
+              data-testid="TemplateInfoPanelMobileTrigger"
+              aria-label="Open template info"
+              onClick={onOpenInfo}
+            >
+              Open template info
+            </button>
+          )}
+          <button
+            type="button"
+            data-testid="TemplateGalleryArchiveAll"
+            onClick={() => onEvent?.('archiveAllActive')}
+          >
+            Archive All
+          </button>
+        </>
+      )
+    }
+  }
+})
 
 const mockedUseRouter = useRouter as MockedFunction<typeof useRouter>
 const mockedUseAdminJourneysQuery = useAdminJourneysQuery as MockedFunction<
@@ -463,6 +497,40 @@ describe('JourneyList', () => {
       await waitFor(() =>
         expect(screen.queryByRole('presentation')).not.toBeInTheDocument()
       )
+    })
+  })
+
+  describe('bulk-action events (NES-1891)', () => {
+    beforeEach(() => {
+      templateGalleryEventFirings.length = 0
+    })
+
+    it('delivers the same bulk action again when it is repeated straight away', () => {
+      mockedUseRouter.mockReturnValue({
+        query: { status: 'active', type: 'templates' },
+        events: { on: vi.fn(), off: vi.fn() }
+      } as unknown as NextRouter)
+
+      render(
+        <SnackbarProvider>
+          <MockedProvider>
+            <ThemeProvider>
+              <FlagsProvider flags={{ teamTemplateCollection: true }}>
+                <JourneyList />
+              </FlagsProvider>
+            </ThemeProvider>
+          </MockedProvider>
+        </SnackbarProvider>
+      )
+
+      // e.g. ⋮ → Archive All, Cancel, then ⋮ → Archive All again within 1s
+      fireEvent.click(screen.getByTestId('TemplateGalleryArchiveAll'))
+      fireEvent.click(screen.getByTestId('TemplateGalleryArchiveAll'))
+
+      expect(templateGalleryEventFirings).toEqual([
+        'archiveAllActive',
+        'archiveAllActive'
+      ])
     })
   })
 })
