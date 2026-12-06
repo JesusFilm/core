@@ -77,10 +77,14 @@ describe('useJourneyListEvent', () => {
       const { dispatch, getEvent } = renderHarness()
 
       act(() => dispatch('refetchActive'))
-      act(() => vi.advanceTimersByTime(JOURNEY_LIST_EVENT_LIFETIME_MS - 1))
+      act(() => {
+        vi.advanceTimersByTime(JOURNEY_LIST_EVENT_LIFETIME_MS - 1)
+      })
       expect(getEvent()).toBe('refetchActive')
 
-      act(() => vi.advanceTimersByTime(1))
+      act(() => {
+        vi.advanceTimersByTime(1)
+      })
       expect(getEvent()).toBeUndefined()
     })
 
@@ -88,9 +92,13 @@ describe('useJourneyListEvent', () => {
       const { dispatch, getEvent } = renderHarness()
 
       act(() => dispatch('archiveAllActive'))
-      act(() => vi.advanceTimersByTime(JOURNEY_LIST_EVENT_LIFETIME_MS - 100))
+      act(() => {
+        vi.advanceTimersByTime(JOURNEY_LIST_EVENT_LIFETIME_MS - 100)
+      })
       act(() => dispatch('trashAllActive'))
-      act(() => vi.advanceTimersByTime(100))
+      act(() => {
+        vi.advanceTimersByTime(100)
+      })
 
       expect(getEvent()).toBe('trashAllActive')
     })
@@ -99,7 +107,9 @@ describe('useJourneyListEvent', () => {
       const { dispatch, fired } = renderHarness()
 
       act(() => dispatch('archiveAllActive'))
-      act(() => vi.advanceTimersByTime(JOURNEY_LIST_EVENT_LIFETIME_MS))
+      act(() => {
+        vi.advanceTimersByTime(JOURNEY_LIST_EVENT_LIFETIME_MS)
+      })
       act(() => dispatch('archiveAllActive'))
 
       expect(fired).toEqual(['archiveAllActive', 'archiveAllActive'])

@@ -49,7 +49,7 @@ const { templateGalleryEventFirings } = vi.hoisted(() => ({
 // `onEvent` and an effect keyed on `event` — the same shape as the real
 // component's bulk-action effect — without standing up its Apollo queries.
 vi.mock('../TemplateGalleryPageList', async () => {
-  const { useEffect } = await import('react')
+  const { useEffect } = await vi.importActual<typeof import('react')>('react')
   return {
     __esModule: true,
     TemplateGalleryPageList: ({
