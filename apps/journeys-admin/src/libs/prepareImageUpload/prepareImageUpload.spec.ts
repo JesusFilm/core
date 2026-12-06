@@ -25,6 +25,24 @@ function asciiBytes(text: string): number[] {
   return Array.from(text, (char) => char.charCodeAt(0))
 }
 
+// An ISO-BMFF ftyp box with its size filled in
+function ftypBox(
+  majorBrand: string,
+  compatibleBrands: string[] = []
+): number[] {
+  const body = asciiBytes(
+    `ftyp${majorBrand}\0\0\0\0${compatibleBrands.join('')}`
+  )
+  const size = body.length + 4
+  return [
+    size >>> 24,
+    (size >>> 16) & 0xff,
+    (size >>> 8) & 0xff,
+    size & 0xff,
+    ...body
+  ]
+}
+
 describe('prepareImageUpload', () => {
   describe('detectImageType', () => {
     it('should detect raster images by their signature', async () => {
@@ -43,29 +61,17 @@ describe('prepareImageUpload', () => {
       ).toBe('gif')
       expect(
         await detectImageType(
-          binaryFile(
-            [0, 0, 0, 0x18, ...asciiBytes('ftypheic')],
-            'a.heic',
-            'image/heic'
-          )
+          binaryFile(ftypBox('heic'), 'a.heic', 'image/heic')
         )
       ).toBe('heif')
       expect(
         await detectImageType(
-          binaryFile(
-            [0, 0, 0, 0x1c, ...asciiBytes('ftypmif1')],
-            'a.heif',
-            'image/heif'
-          )
+          binaryFile(ftypBox('mif1'), 'a.heif', 'image/heif')
         )
       ).toBe('heif')
       expect(
         await detectImageType(
-          binaryFile(
-            [0, 0, 0, 0x18, ...asciiBytes('ftypheic\0\0\0\0mif1heic')],
-            'a.heic',
-            'image/heic'
-          )
+          binaryFile(ftypBox('heic', ['mif1', 'heic']), 'a.heic', 'image/heic')
         )
       ).toBe('heif')
       expect(
@@ -111,11 +117,7 @@ describe('prepareImageUpload', () => {
       ).toBeUndefined()
       expect(
         await detectImageType(
-          binaryFile(
-            [0, 0, 0, 0x1c, ...asciiBytes('ftypisom')],
-            'a.heic',
-            'image/heic'
-          )
+          binaryFile(ftypBox('isom'), 'a.heic', 'image/heic')
         )
       ).toBeUndefined()
     })
@@ -124,10 +126,43 @@ describe('prepareImageUpload', () => {
       expect(
         await detectImageType(
           binaryFile(
-            [0, 0, 0, 0x1c, ...asciiBytes('ftypmif1\0\0\0\0mif1avifmiaf')],
+            ftypBox('mif1', ['mif1', 'avif', 'miaf']),
             'a.heic',
             'image/heic'
           )
+        )
+      ).toBeUndefined()
+    })
+
+    it('should not detect an AVIF listed after many compatible brands', async () => {
+      // Puts the 'avif' brand at byte 64, past what a 64-byte read would see
+      const brands = [
+        'mif1',
+        'miaf',
+        'MA1B',
+        'MA1A',
+        'heic',
+        'heix',
+        'hevc',
+        'hevx',
+        'heim',
+        'heis',
+        'msf1',
+        'mif2',
+        'avif'
+      ]
+      expect(
+        await detectImageType(
+          binaryFile(ftypBox('mif1', brands), 'a.heif', 'image/heif')
+        )
+      ).toBeUndefined()
+    })
+
+    it('should not detect a HEIF whose ftyp box is cut off', async () => {
+      const box = ftypBox('mif1', ['mif1', 'heic'])
+      expect(
+        await detectImageType(
+          binaryFile(box.slice(0, box.length - 4), 'a.heif', 'image/heif')
         )
       ).toBeUndefined()
     })
@@ -146,13 +181,13 @@ describe('prepareImageUpload', () => {
       ['an accepted image', PNG_FILE_BYTES, 'png'],
       ['a PDF', asciiBytes('%PDF-1.7\n'), 'pdf'],
       ['a ZIP or Office document', [0x50, 0x4b, 0x03, 0x04, 0x14], 'zip'],
-      ['an AVIF', [0, 0, 0, 0x1c, ...asciiBytes('ftypavif')], 'avif'],
+      ['an AVIF', ftypBox('avif'), 'avif'],
       [
         'an AVIF under a HEIF major brand',
-        [0, 0, 0, 0x1c, ...asciiBytes('ftypmif1\0\0\0\0mif1avifmiaf')],
+        ftypBox('mif1', ['mif1', 'avif', 'miaf']),
         'avif'
       ],
-      ['an MP4', [0, 0, 0, 0x20, ...asciiBytes('ftypisom')], 'mp4'],
+      ['an MP4', ftypBox('isom'), 'mp4'],
       [
         'a WAV',
         [...asciiBytes('RIFF'), 0, 0, 0, 0, ...asciiBytes('WAVE')],
@@ -352,6 +387,18 @@ describe('prepareImageUpload', () => {
         // The browser letterboxes the content within the viewport
         expect(svg.getAttribute('viewBox')).toBe('0 0 100 100')
         expect(svg.getAttribute('preserveAspectRatio')).toBe('xMinYMid meet')
+      })
+
+      it('should size by width and height written with an exponent', async () => {
+        const { width, height, svg } = await rasterize(
+          'width="2e2" height="1E+2" viewBox="0 0 100 100"'
+        )
+
+        expect([width, height]).toEqual([
+          SVG_RASTER_LONGEST_EDGE,
+          SVG_RASTER_LONGEST_EDGE / 2
+        ])
+        expect(svg.getAttribute('viewBox')).toBe('0 0 100 100')
       })
 
       it('should size by physical-unit width and height over the viewBox', async () => {

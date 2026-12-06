@@ -12,9 +12,10 @@ export const SVG_RASTER_LONGEST_EDGE = 2048
 const DEFAULT_SVG_WIDTH = 300
 const DEFAULT_SVG_HEIGHT = 150
 
-// Bytes read to identify a file: enough for the ftyp box of a HEIF/AVIF file,
-// whose compatible brands follow its major brand.
-const HEADER_BYTES = 64
+// Bytes read to identify a file. An ftyp box lists any number of compatible
+// brands after its major brand, so this bounds how long a HEIF/AVIF ftyp box
+// can be and still be inspected; a longer one is not accepted as HEIF.
+const HEADER_BYTES = 4096
 
 // ISO-BMFF major brands of HEIC/HEIF images.
 const HEIF_BRANDS = new Set([
@@ -56,15 +57,18 @@ function readAscii(bytes: Uint8Array, start: number, end: number): string {
 }
 
 // The major brand then the compatible brands of a file that starts with an
-// ISO-BMFF ftyp box, else none.
+// ISO-BMFF ftyp box, else none. A box that is malformed or runs past the bytes
+// read gives none too: an unread compatible brand could be AVIF.
 function readFtypBrands(bytes: Uint8Array): string[] {
   if (readAscii(bytes, 4, 8) !== 'ftyp') return []
   const boxSize =
     ((bytes[0] << 24) | (bytes[1] << 16) | (bytes[2] << 8) | bytes[3]) >>> 0
-  const end = boxSize >= 16 ? Math.min(boxSize, bytes.length) : bytes.length
+  // 0 (to end of file) and 1 (64-bit size) are valid sizes but never seen on
+  // an image's ftyp box; treat them as malformed like any other short size
+  if (boxSize < 16 || boxSize > bytes.length || boxSize % 4 !== 0) return []
   const brands = [readAscii(bytes, 8, 12)]
   // Bytes 12-16 hold the minor version, not a brand
-  for (let offset = 16; offset + 4 <= end; offset += 4)
+  for (let offset = 16; offset < boxSize; offset += 4)
     brands.push(readAscii(bytes, offset, offset + 4))
   return brands
 }
@@ -176,7 +180,7 @@ export async function describeFileContents(file: Blob): Promise<string> {
   const imageType = await detectImageType(file)
   if (imageType != null) return imageType
 
-  const bytes = new Uint8Array(await file.slice(0, 512).arrayBuffer())
+  const bytes = new Uint8Array(await file.slice(0, HEADER_BYTES).arrayBuffer())
   if (bytes.length === 0) return 'empty'
   const signature = OTHER_FILE_SIGNATURES.find(({ matches }) => matches(bytes))
   if (signature != null) return signature.type
@@ -200,7 +204,11 @@ const CSS_PX_PER_UNIT: Record<string, number> = {
 // the SVG falls back to the browser's default size as it would on a page.
 function parseLength(value: string | null): number | undefined {
   if (value == null) return
-  const match = /^\s*(\d*\.?\d+)\s*(px|in|cm|mm|pt|pc)?\s*$/.exec(value)
+  // SVG numbers may carry an exponent, as in width="2e2"
+  const match =
+    /^\s*\+?((?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)\s*(px|in|cm|mm|pt|pc)?\s*$/.exec(
+      value
+    )
   if (match == null) return
   const length = Number(match[1]) * CSS_PX_PER_UNIT[match[2] ?? 'px']
   return length > 0 ? length : undefined
