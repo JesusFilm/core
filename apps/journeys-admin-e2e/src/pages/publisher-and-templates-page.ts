@@ -749,11 +749,11 @@ export class Publisher {
 
   async verifyCreatedTemplatInEnteredFilterOption(filter: string) {
     await this.clickDropDownOpenIconForFilters(
-      'Topics, holidays, felt needs, collections'
+      'Topics, Holidays, Felt Needs, Collections'
     )
     await this.selectCheckBoxesForTopicDropDown(filter)
     await this.clickDropDownCloseIconForFilters(
-      'Topics, holidays, felt needs, collections'
+      'Topics, Holidays, Felt Needs, Collections'
     )
     await this.verifyCreatedTemplateOfSelectedFilterOption(filter)
     await this.filterClearIcon()
