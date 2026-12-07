@@ -82,7 +82,7 @@ export function getRateLimitConfig(): RateLimitConfig {
 export function describeRateLimits(
   config: RateLimitConfig = getRateLimitConfig()
 ): string {
-  const anonymous = `Search, then get. Without a key ${config.anonymousLimit}/min per IP.`
+  const anonymous = `Without a key ${config.anonymousLimit}/min per IP.`
   const keyLimits = [...config.apiKeys.values()].map(({ limit }) => limit)
   if (keyLimits.length === 0) return anonymous
   return `${anonymous} Testers may send an x-api-key header for up to ${Math.max(...keyLimits)}/min per IP.`
@@ -233,6 +233,40 @@ function invalidApiKey(message: string): RateLimitResult {
   }
 }
 
+async function countHit(key: string, keyLabel: string): Promise<number> {
+  try {
+    return await incrementWindow(key)
+  } catch (error) {
+    logger.warn(
+      { error, keyLabel },
+      'Agents rate limit unavailable, allowing request'
+    )
+    return 0
+  }
+}
+
+function secondsUntil(resetAt: number): number {
+  return Math.max(0, Math.ceil((resetAt - Date.now()) / 1000))
+}
+
+function rateLimited(
+  limit: number,
+  keyLabel: string,
+  headers: Record<string, string>,
+  resetSeconds: number
+): RateLimitResult {
+  return {
+    ok: false,
+    status: 429,
+    keyLabel,
+    headers: { ...headers, 'Retry-After': String(resetSeconds) },
+    body: {
+      error: 'rate_limited',
+      message: `Limit is ${limit} requests per minute. Retry in ${resetSeconds}s.`
+    }
+  }
+}
+
 export async function checkRateLimit(
   request: Request,
   config: RateLimitConfig = getRateLimitConfig()
@@ -243,10 +277,27 @@ export async function checkRateLimit(
     )
   }
 
+  const ip = clientIp(request, config.trustedProxyHops)
+  const windowIndex = Math.floor(Date.now() / WINDOW_MS)
+  const resetAt = (windowIndex + 1) * WINDOW_MS
+  const bucketKey = (keyLabel: string): string =>
+    `${KEY_PREFIX}${keyLabel}:${ip}:${windowIndex}`
+
   const apiKey = request.headers.get('x-api-key')
   const plan =
     apiKey == null || apiKey === '' ? undefined : config.apiKeys.get(apiKey)
   if (apiKey != null && apiKey !== '' && plan == null) {
+    // Unknown keys spend the anonymous allowance, so tester keys cannot be
+    // guessed faster than an anonymous caller may query.
+    const count = await countHit(bucketKey(ANONYMOUS_LABEL), ANONYMOUS_LABEL)
+    if (count > config.anonymousLimit) {
+      return rateLimited(
+        config.anonymousLimit,
+        ANONYMOUS_LABEL,
+        {},
+        secondsUntil(resetAt)
+      )
+    }
     return invalidApiKey(
       'Unknown API key. Send a valid x-api-key header or no key at all.'
     )
@@ -254,23 +305,11 @@ export async function checkRateLimit(
 
   const keyLabel = plan?.label ?? ANONYMOUS_LABEL
   const limit = plan?.limit ?? config.anonymousLimit
-  const windowIndex = Math.floor(Date.now() / WINDOW_MS)
-  const resetAt = (windowIndex + 1) * WINDOW_MS
-  const key = `${KEY_PREFIX}${keyLabel}:${clientIp(request, config.trustedProxyHops)}:${windowIndex}`
-  let count: number
-  try {
-    count = await incrementWindow(key)
-  } catch (error) {
-    logger.warn(
-      { error, keyLabel },
-      'Agents rate limit unavailable, allowing request'
-    )
-    count = 0
-  }
+  const count = await countHit(bucketKey(keyLabel), keyLabel)
 
   const remaining = Math.max(0, limit - count)
   // Measured after the Redis wait, so a slow reply does not overstate it.
-  const resetSeconds = Math.max(0, Math.ceil((resetAt - Date.now()) / 1000))
+  const resetSeconds = secondsUntil(resetAt)
   const headers: Record<string, string> = {
     'RateLimit-Limit': String(limit),
     'RateLimit-Remaining': String(remaining),
@@ -278,18 +317,7 @@ export async function checkRateLimit(
     'RateLimit-Policy': `${limit};w=60`
   }
 
-  if (count > limit) {
-    return {
-      ok: false,
-      status: 429,
-      keyLabel,
-      headers: { ...headers, 'Retry-After': String(resetSeconds) },
-      body: {
-        error: 'rate_limited',
-        message: `Limit is ${limit} requests per minute. Retry in ${resetSeconds}s.`
-      }
-    }
-  }
+  if (count > limit) return rateLimited(limit, keyLabel, headers, resetSeconds)
 
   return { ok: true, status: 200, keyLabel, headers }
 }

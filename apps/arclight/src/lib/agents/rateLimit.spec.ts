@@ -159,11 +159,11 @@ describe('parseRateLimitConfig', () => {
         })
       )
     ).toBe(
-      'Search, then get. Without a key 5/min per IP. Testers may send an x-api-key header for up to 120/min per IP.'
+      'Without a key 5/min per IP. Testers may send an x-api-key header for up to 120/min per IP.'
     )
     expect(
       describeRateLimits(parseRateLimitConfig({ AGENTS_API_KEYS: '' }))
-    ).toBe('Search, then get. Without a key 10/min per IP.')
+    ).toBe('Without a key 10/min per IP.')
   })
 })
 
@@ -184,7 +184,21 @@ describe('checkRateLimit', () => {
     const result = await hit('10.0.0.1', 'nope')
     expect(result.status).toBe(401)
     expect(result.body?.error).toBe('invalid_api_key')
-    expect(incr).not.toHaveBeenCalled()
+  })
+
+  it('counts unknown keys against the anonymous bucket so keys cannot be guessed unthrottled', async () => {
+    for (let i = 0; i < 10; i++) {
+      expect((await hit('10.0.0.18', `guess-${i}`)).status).toBe(401)
+    }
+    expect(incr).toHaveBeenLastCalledWith(
+      expect.stringMatching(/^agents:rl:anonymous:10\.0\.0\.18:/)
+    )
+    const limited = await hit('10.0.0.18', 'guess-10')
+    expect(limited.status).toBe(429)
+    expect(limited.body?.error).toBe('rate_limited')
+    expect(limited.headers['Retry-After']).toBe('60')
+    expect((await hit('10.0.0.18')).status).toBe(429)
+    expect((await hit('10.0.0.18', 'demo')).ok).toBe(true)
   })
 
   it('rejects a key sent in the query string and points to the header', async () => {

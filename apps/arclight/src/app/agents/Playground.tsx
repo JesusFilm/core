@@ -219,7 +219,11 @@ function Panel({
   )
 }
 
-export function Playground(): ReactNode {
+export function Playground({
+  rateLimits
+}: {
+  rateLimits: string
+}): ReactNode {
   const [origin, setOrigin] = useState('')
   const [operation, setOperation] = useState<Operation>('search')
   const [inputs, setInputs] = useState<Inputs>({
@@ -228,7 +232,7 @@ export function Playground(): ReactNode {
     collection: '',
     videoId: '1_jf6102-0-0',
     cursor: '',
-    apiKey: 'demo'
+    apiKey: ''
   })
   const [result, setResult] = useState<Result | null>(null)
   const [loading, setLoading] = useState(false)
@@ -292,8 +296,7 @@ export function Playground(): ReactNode {
             get one video in that language: an embed you can paste, raw HLS and
             MP4, and translated text. Language defaults to en. If a video is not
             offered in a language you get an error listing the ones it is, never
-            English instead. Demo key <code className="font-mono">demo</code>{' '}
-            allows 60 requests a minute per IP; no key allows 10.
+            English instead. {rateLimits}
           </p>
           <p className="flex flex-wrap gap-x-4 gap-y-1 text-sm">
             <a className="text-blue-700 underline" href="/agents/v1/docs">

@@ -398,7 +398,7 @@ app.doc('/openapi.json', {
   info: {
     version: '1.0.0',
     title: 'Arclight for agents',
-    description: describeRateLimits()
+    description: `Search, then get. ${describeRateLimits()}`
   },
   servers: [{ url: '/' }]
 })
