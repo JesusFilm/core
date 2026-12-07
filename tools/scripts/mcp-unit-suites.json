@@ -106,7 +106,9 @@
       "apis/api-media/src/lib/mcpMediaSources.spec.ts",
       "apis/api-media/src/lib/mcpMediaJobHttp.spec.ts",
       "apis/api-media/src/schema/cloudflare/image/service.spec.ts",
-      "apis/api-media/src/schema/mux/video/service.spec.ts"
+      "apis/api-media/src/schema/mux/video/service.spec.ts",
+      "apis/api-media/src/schema/cloudflare/image/generation.spec.ts",
+      "apis/api-media/src/schema/cloudflare/image/image.spec.ts"
     ]
   },
   "journeys-admin": {

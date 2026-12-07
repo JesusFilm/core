@@ -917,10 +917,27 @@ describe('cloudflareImage', () => {
             teamId: null
           }
         })
+        expect(mockCreateImageFromText).toHaveBeenCalledWith('test prompt')
         expect(mockedQueue.add).toHaveBeenCalledWith(
           'api-media-process-image-blurhash-job',
           { imageId: 'id' }
         )
+      })
+
+      it('does not create a library record or queue work when generation fails', async () => {
+        mockCreateImageFromText.mockRejectedValueOnce(
+          new Error('Generation handoff unresolved')
+        )
+        const result = await authClient({
+          document: CREATE_CLOUDFLARE_IMAGE_FROM_PROMPT_MUTATION,
+          variables: {
+            prompt: 'test prompt',
+            input: { aspectRatio: ImageAspectRatio.hd }
+          }
+        })
+        expect(result).toHaveProperty('errors')
+        expect(prismaMock.cloudflareImage.create).not.toHaveBeenCalled()
+        expect(mockedQueue.add).not.toHaveBeenCalled()
       })
 
       const CREATE_FROM_PROMPT_WITH_JOURNEY_MUTATION = graphql(`
