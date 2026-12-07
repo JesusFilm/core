@@ -141,6 +141,19 @@ function operation(document: OpenApiDocument, operationId: string): Operation {
   return found[1]
 }
 
+// @hono/zod-openapi leaves objects open, so without this a field the service
+// returns but the document never declares would still parse.
+function closeObjects(node: unknown): unknown {
+  if (Array.isArray(node)) return node.map(closeObjects)
+  if (node == null || typeof node !== 'object') return node
+  const closed = Object.fromEntries(
+    Object.entries(node).map(([key, value]) => [key, closeObjects(value)])
+  )
+  if (closed.type === 'object' && closed.additionalProperties === undefined)
+    closed.additionalProperties = false
+  return closed
+}
+
 function responseSchema(
   document: OpenApiDocument,
   operationId: string,
@@ -154,7 +167,10 @@ function responseSchema(
       .split('#/components/schemas/')
       .join('#/definitions/')
   )
-  return z.fromJSONSchema(withDefinitions, { defaultTarget: 'openapi-3.0' })
+  return z.fromJSONSchema(
+    closeObjects(withDefinitions) as Parameters<typeof z.fromJSONSchema>[0],
+    { defaultTarget: 'openapi-3.0' }
+  )
 }
 
 function request(path: string): Request {
