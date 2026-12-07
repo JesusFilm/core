@@ -6,7 +6,7 @@ import Stack from '@mui/material/Stack'
 import Switch from '@mui/material/Switch'
 import Typography from '@mui/material/Typography'
 import { useTranslation } from 'next-i18next/pages'
-import { type ReactElement, useRef, useState } from 'react'
+import { type ReactElement, useEffect, useRef, useState } from 'react'
 import { v4 as uuidv4 } from 'uuid'
 
 import { graphql } from '@core/shared/gql'
@@ -74,6 +74,16 @@ export function JourneyAiEditing({
   } | null>(null)
   const state = data?.journeyAiEditing
   const pending = state?.status === 'PENDING'
+  const savedEnabled = state?.enabled
+
+  useEffect(() => {
+    if (savedEnabled == null) return
+    // Polling can observe a save after a Pending response or a lost response.
+    client.cache.modify({
+      id: client.cache.identify({ __typename: 'Journey', id: journeyId }),
+      fields: { aiEditingEnabled: () => savedEnabled }
+    })
+  }, [client, journeyId, savedEnabled])
 
   async function handleChange(): Promise<void> {
     if (!state || saving || pending || error) return

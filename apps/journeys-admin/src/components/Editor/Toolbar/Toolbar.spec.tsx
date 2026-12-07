@@ -1,7 +1,14 @@
 import { MockLink } from '@apollo/client/testing'
 import { MockedProvider } from '@apollo/client/testing/react'
 import Slider from '@mui/material/Slider'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import useMediaQuery from '@mui/material/useMediaQuery'
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within
+} from '@testing-library/react'
 import { SnackbarProvider } from 'notistack'
 import { ReactElement } from 'react'
 
@@ -38,7 +45,7 @@ import { Toolbar } from '.'
 
 vi.mock('@mui/material/useMediaQuery', () => ({
   __esModule: true,
-  default: () => true
+  default: vi.fn(() => true)
 }))
 
 function badgeQuery(enabled: boolean | null): MockLink.MockedResponse {
@@ -171,6 +178,7 @@ describe('Toolbar', () => {
 
   beforeEach(() => {
     window.Beacon = vi.fn()
+    vi.mocked(useMediaQuery).mockReturnValue(true)
   })
 
   afterEach(() => {
@@ -215,6 +223,69 @@ describe('Toolbar', () => {
       ).not.toBeInTheDocument()
     }
   )
+
+  it('shows the AI badge in the mobile title button and opens the same Journey Details', async () => {
+    vi.mocked(useMediaQuery).mockReturnValue(false)
+    render(toolbar(defaultJourney, [badgeQuery(true)]))
+    fireEvent.click(screen.getByTestId('ToolbarMenuButton'))
+    const menu = within(screen.getByRole('menu'))
+    const badge = await menu.findByLabelText('AI editing enabled')
+    expect(badge.closest('button')).toBe(
+      menu.getByRole('button', { name: 'Click to edit' })
+    )
+    fireEvent.click(badge)
+    await screen.findByTestId('JourneyDetailsDialog')
+  })
+
+  it('updates badges when polling observes a delayed save after a Pending response', async () => {
+    const state = {
+      __typename: 'JourneyAiEditingState',
+      journeyId: 'journeyId',
+      enabled: false,
+      generation: '0',
+      revision: '7',
+      status: 'OFF',
+      changeId: null
+    }
+    const settingQuery = (
+      enabled: boolean,
+      status: string
+    ): MockLink.MockedResponse => ({
+      request: { query: JOURNEY_AI_EDITING, variables: { id: 'journeyId' } },
+      result: { data: { journeyAiEditing: { ...state, enabled, status } } }
+    })
+    render(
+      toolbar(defaultJourney, [
+        badgeQuery(false),
+        settingQuery(false, 'OFF'),
+        {
+          request: { query: JOURNEY_AI_EDITING_SET, variables: () => true },
+          error: new Error('PERMISSION_CHANGE_PENDING')
+        },
+        settingQuery(false, 'PENDING'),
+        badgeQuery(false),
+        settingQuery(true, 'ON')
+      ])
+    )
+    fireEvent.click(screen.getByText(defaultJourney.journey.title))
+    const toggle = await screen.findByRole('switch', {
+      name: 'Allow AI editing'
+    })
+    await waitFor(() => expect(toggle).toBeEnabled())
+    fireEvent.click(toggle)
+    await waitFor(() =>
+      expect(screen.getByRole('status')).toHaveTextContent('Pending')
+    )
+    expect(
+      screen.queryByLabelText('AI editing enabled')
+    ).not.toBeInTheDocument()
+    await waitFor(
+      () =>
+        expect(screen.getByLabelText('AI editing enabled')).toBeInTheDocument(),
+      { timeout: 5000 }
+    )
+    expect(toggle).toBeChecked()
+  }, 10000)
 
   it('hides the AI label on templates', () => {
     render(

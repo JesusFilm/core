@@ -11,9 +11,8 @@ export const ADMIN_JOURNEY_AI_EDITING = graphql(`
   }
 `)
 
-export function useAdminJourneyAiEditingQuery(id?: string) {
+export function useAdminJourneyAiEditingQuery(id: string) {
   return useQuery(ADMIN_JOURNEY_AI_EDITING, {
-    variables: { id: id ?? '' },
-    skip: id == null
+    variables: { id }
   })
 }

@@ -16,16 +16,26 @@ interface JourneyDetailsProps {
   showAiEditingBadge?: boolean
 }
 
+function JourneyTitleAiEditingBadge({
+  journeyId
+}: {
+  journeyId: string
+}): ReactElement {
+  const { data } = useAdminJourneyAiEditingQuery(journeyId)
+  return (
+    <>
+      {data?.adminJourney.aiEditingEnabled === true && (
+        <JourneyAiEditingBadge />
+      )}
+    </>
+  )
+}
+
 export function JourneyDetails({
   showAiEditingBadge = false
 }: JourneyDetailsProps): ReactElement {
   const { t } = useTranslation('apps-journeys-admin')
   const { journey, renderMode } = useJourney()
-  const { data } = useAdminJourneyAiEditingQuery(
-    showAiEditingBadge && renderMode === 'admin' && journey?.template !== true
-      ? journey?.id
-      : undefined
-  )
   const nativeName = journey?.language?.name.find(
     ({ primary }) => !primary
   )?.value
@@ -80,9 +90,10 @@ export function JourneyDetails({
               />
             )}
             {showAiEditingBadge &&
+              renderMode === 'admin' &&
               journey.template !== true &&
-              data?.adminJourney.aiEditingEnabled === true && (
-                <JourneyAiEditingBadge />
+              journey.id != null && (
+                <JourneyTitleAiEditingBadge journeyId={journey.id} />
               )}
           </Stack>
           <Box

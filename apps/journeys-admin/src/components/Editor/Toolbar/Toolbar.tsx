@@ -389,7 +389,7 @@ export function Toolbar({ user }: ToolbarProps): ReactElement {
         <PreviewItem variant="icon-button" />
         <PublishButton />
         <Box ref={menuRef}>
-          <Menu user={user} />
+          <Menu user={user} onJourneyDetailsClick={handleDialogOpen} />
         </Box>
         <Box
           ref={helpScoutRef}
