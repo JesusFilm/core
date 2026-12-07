@@ -219,11 +219,7 @@ function Panel({
   )
 }
 
-export function Playground({
-  rateLimits
-}: {
-  rateLimits: string
-}): ReactNode {
+export function Playground({ rateLimits }: { rateLimits: string }): ReactNode {
   const [origin, setOrigin] = useState('')
   const [operation, setOperation] = useState<Operation>('search')
   const [inputs, setInputs] = useState<Inputs>({
