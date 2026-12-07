@@ -3130,6 +3130,13 @@ describe('video', () => {
         }
       `)
 
+      // Every video id for the existing-child filter; no video has parents,
+      // so the ancestor check on added children finds nothing.
+      function mockExistingVideoIds(videos: Array<{ id: string }>): void {
+        prismaMock.video.findMany.mockImplementation(((args: any) =>
+          Promise.resolve(args?.where?.childIds != null ? [] : videos)) as any)
+      }
+
       beforeEach(() => {
         mockedUpdateVideoAvailableLanguages.mockClear()
         mockedUpdateParentCollectionLanguages.mockClear()
@@ -3490,11 +3497,11 @@ describe('video', () => {
           createdAt: new Date(),
           updatedAt: new Date()
         })
-        prismaMock.video.findMany.mockResolvedValue([
+        mockExistingVideoIds([
           { id: 'child1' },
           { id: 'child2' },
           { id: 'parent-id' }
-        ] as any)
+        ])
         prismaMock.video.update.mockResolvedValue({
           id: 'parent-id',
           label: VideoLabel.series,
@@ -3535,10 +3542,10 @@ describe('video', () => {
           createdAt: new Date(),
           updatedAt: new Date()
         })
-        prismaMock.video.findMany.mockResolvedValue([
+        mockExistingVideoIds([
           { id: 'child1' },
           { id: 'parent-id' }
-        ] as any)
+        ])
         prismaMock.video.update.mockResolvedValue({
           id: 'parent-id',
           label: VideoLabel.series,
@@ -3587,11 +3594,11 @@ describe('video', () => {
         prismaMock.video.findUnique.mockResolvedValue({
           childIds: ['child1', 'child2']
         } as any)
-        prismaMock.video.findMany.mockResolvedValue([
+        mockExistingVideoIds([
           { id: 'child1' },
           { id: 'child2' },
           { id: 'parent-id' }
-        ] as any)
+        ])
         prismaMock.video.update.mockResolvedValue({
           id: 'parent-id',
           label: VideoLabel.series,
@@ -3641,10 +3648,10 @@ describe('video', () => {
           createdAt: new Date(),
           updatedAt: new Date()
         })
-        prismaMock.video.findMany.mockResolvedValue([
+        mockExistingVideoIds([
           { id: 'child1' },
           { id: 'parent-id' }
-        ] as any)
+        ])
         prismaMock.video.update.mockResolvedValue({
           id: 'parent-id',
           label: VideoLabel.series,
@@ -3690,10 +3697,10 @@ describe('video', () => {
           createdAt: new Date(),
           updatedAt: new Date()
         })
-        prismaMock.video.findMany.mockResolvedValue([
+        mockExistingVideoIds([
           { id: 'child1' },
           { id: 'parent-id' }
-        ] as any)
+        ])
         prismaMock.video.update.mockResolvedValue({
           id: 'parent-id',
           label: VideoLabel.series,
@@ -3724,10 +3731,10 @@ describe('video', () => {
           createdAt: new Date(),
           updatedAt: new Date()
         })
-        prismaMock.video.findMany.mockResolvedValue([
+        mockExistingVideoIds([
           { id: 'child1' },
           { id: 'parent-id' }
-        ] as any)
+        ])
         prismaMock.video.update.mockResolvedValue({
           id: 'parent-id',
           label: VideoLabel.series,
@@ -3799,12 +3806,12 @@ describe('video', () => {
         prismaMock.video.findUnique.mockResolvedValue({
           childIds: ['kept', 'removed']
         } as any)
-        prismaMock.video.findMany.mockResolvedValue([
+        mockExistingVideoIds([
           { id: 'kept' },
           { id: 'removed' },
           { id: 'added' },
           { id: 'parent-id' }
-        ] as any)
+        ])
         prismaMock.video.update.mockResolvedValue({
           id: 'parent-id',
           label: VideoLabel.collection,
@@ -3845,11 +3852,11 @@ describe('video', () => {
         prismaMock.video.findUnique.mockResolvedValue({
           childIds: ['child1', 'child2']
         } as any)
-        prismaMock.video.findMany.mockResolvedValue([
+        mockExistingVideoIds([
           { id: 'child1' },
           { id: 'child2' },
           { id: 'parent-id' }
-        ] as any)
+        ])
         prismaMock.video.update.mockResolvedValue({
           id: 'parent-id',
           label: VideoLabel.collection,
@@ -4559,6 +4566,73 @@ describe('video', () => {
           )
           expect((result as any).errors[0].extensions.code).toBe(
             'BAD_USER_INPUT'
+          )
+          expect(prismaMock.video.update).not.toHaveBeenCalled()
+        })
+
+        it('rejects adding a parent of the video as its child', async () => {
+          mockStoredVideo({
+            label: VideoLabel.collection,
+            childIds: [],
+            playable: false
+          })
+          mockRelatedVideos({
+            labelsById: { child: VideoLabel.collection },
+            parents: [{ id: 'child', label: VideoLabel.collection }]
+          })
+
+          const result = await authClient({
+            document: UPDATE_MUTATION,
+            variables: { input: { id: 'id', childIds: ['child'] } }
+          })
+
+          expect((result as any).errors[0].message).toContain(
+            'it already contains "id"'
+          )
+          expect((result as any).errors[0].extensions.code).toBe(
+            'BAD_USER_INPUT'
+          )
+          expect(prismaMock.video.update).not.toHaveBeenCalled()
+        })
+
+        it('rejects adding a grandparent of the video as its child', async () => {
+          mockStoredVideo({
+            label: VideoLabel.collection,
+            childIds: [],
+            playable: false
+          })
+          const parentsById: Record<string, Array<{ id: string }>> = {
+            id: [{ id: 'middle' }],
+            middle: [{ id: 'child' }]
+          }
+          prismaMock.video.findMany.mockImplementation(((args: any) => {
+            const hasSome: string[] | undefined =
+              args?.where?.childIds?.hasSome
+            if (hasSome != null)
+              return Promise.resolve(
+                hasSome.flatMap((id) => parentsById[id] ?? [])
+              )
+            if (args?.where?.id?.in != null)
+              return Promise.resolve(
+                (args.where.id.in as string[]).map((id) => ({
+                  id,
+                  label: VideoLabel.collection
+                }))
+              )
+            return Promise.resolve([
+              { id: 'id' },
+              { id: 'middle' },
+              { id: 'child' }
+            ])
+          }) as any)
+
+          const result = await authClient({
+            document: UPDATE_MUTATION,
+            variables: { input: { id: 'id', childIds: ['child'] } }
+          })
+
+          expect((result as any).errors[0].message).toContain(
+            'it already contains "id"'
           )
           expect(prismaMock.video.update).not.toHaveBeenCalled()
         })

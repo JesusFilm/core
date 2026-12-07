@@ -81,6 +81,48 @@ function isVideosAdminContext(context: Context): boolean {
   )
 }
 
+// Upper bound on the ancestor walk. Real hierarchies are 3-4 levels deep.
+const MAX_ANCESTOR_LEVELS = 25
+
+// Collections may contain collections, so adding a child that already sits
+// above the video (A under B, then B under A) would close a cycle in the
+// children/parents relation. Walks up from the video one level at a time,
+// skipping ancestors already seen, and rejects the first added child found.
+async function assertAddedChildrenAreNotAncestors(
+  videoId: string,
+  addedChildIds: string[]
+): Promise<void> {
+  if (addedChildIds.length === 0) return
+
+  const addedChildIdSet = new Set(addedChildIds)
+  const visited = new Set<string>([videoId])
+  let currentLevel = [videoId]
+
+  for (
+    let level = 0;
+    level < MAX_ANCESTOR_LEVELS && currentLevel.length > 0;
+    level++
+  ) {
+    const parents = await prisma.video.findMany({
+      where: { childIds: { hasSome: currentLevel } },
+      select: { id: true }
+    })
+    const nextLevel: string[] = []
+    for (const { id } of parents) {
+      if (addedChildIdSet.has(id)) {
+        throw new GraphQLError(
+          `Video "${id}" cannot be a child of "${videoId}": it already contains "${videoId}".`,
+          { extensions: { code: 'BAD_USER_INPUT' } }
+        )
+      }
+      if (visited.has(id)) continue
+      visited.add(id)
+      nextLevel.push(id)
+    }
+    currentLevel = nextLevel
+  }
+}
+
 interface Info {
   variableValues:
     | Record<
@@ -939,6 +981,7 @@ builder.mutationFields((t) => ({
         ]
 
         addedChildIds = validChildIds.filter((id) => !previousChildIds.has(id))
+        await assertAddedChildrenAreNotAncestors(input.id, addedChildIds)
         nextValidChildIds = validChildIds
 
         // Update the children relation, and store only the IDs that
