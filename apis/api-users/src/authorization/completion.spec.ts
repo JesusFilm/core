@@ -146,6 +146,32 @@ describe('verified connection completion', () => {
     expect(f.db.oAuthArtifact.upsert).not.toHaveBeenCalled()
   })
 
+  it('keeps a receipt pending until the loaded connection is explicitly acknowledged', async () => {
+    const f = fixture()
+    f.db.oAuthArtifact.findMany.mockResolvedValue([
+      {
+        id: 'receipt',
+        grantId: 'grant',
+        payload: {
+          userId: 'alice',
+          createdAt: 'created',
+          connectionId: 'connection',
+          clientId: 'client',
+          version: 1,
+          verifiedAt: now.getTime()
+        }
+      }
+    ] as never)
+    expect(
+      await f.service.receipts({
+        userId: 'alice',
+        authTime: 1,
+        createdAt: 'created'
+      })
+    ).toEqual(['connection'])
+    expect(f.db.oAuthArtifact.updateMany).not.toHaveBeenCalled()
+  })
+
   it('atomically consumes a fresh receipt for the matching account, grant and connection once', async () => {
     const f = fixture()
     const record = {
@@ -165,8 +191,10 @@ describe('verified connection completion', () => {
       .mockResolvedValueOnce({ count: 1 })
       .mockResolvedValue({ count: 0 })
     const evidence = { userId: 'alice', authTime: 1, createdAt: 'created' }
-    expect(await f.service.consume(evidence)).toEqual(['connection'])
-    expect(await f.service.consume(evidence)).toEqual([])
+    expect(await f.service.receipts(evidence, ['connection'])).toEqual([
+      'connection'
+    ])
+    expect(await f.service.receipts(evidence, ['connection'])).toEqual([])
   })
 
   it.each([
@@ -194,7 +222,7 @@ describe('verified connection completion', () => {
       { id: 'receipt', grantId: 'grant', payload }
     ] as never)
     expect(
-      await f.service.consume({
+      await f.service.receipts({
         userId: 'alice',
         authTime: 1,
         createdAt: 'created'

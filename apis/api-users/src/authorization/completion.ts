@@ -156,7 +156,12 @@ export function createConnectionCompletion(
       })
       return { destination: new URL('/agents', config.AUTH_ADMIN_ORIGIN).href }
     },
-    async consume(evidence: IdentityEvidence): Promise<string[]> {
+    // A read leaves receipts pending. Only the loaded connection IDs supplied by
+    // Admin are acknowledged; concurrent tabs receive one winning acknowledgement.
+    async receipts(
+      evidence: IdentityEvidence,
+      acknowledgeIds?: string[]
+    ): Promise<string[]> {
       await identity.check(evidence)
       const gates = await captureGates(db, [`account:${evidence.userId}`])
       return db.$transaction(async (tx) => {
@@ -208,6 +213,11 @@ export function createConnectionCompletion(
             connection.expiresAt <= now
           )
             continue
+          if (!acknowledgeIds) {
+            completed.push(connection.id)
+            continue
+          }
+          if (!acknowledgeIds.includes(connection.id)) continue
           const consumed = await tx.oAuthArtifact.updateMany({
             where: { model, id: record.id, consumedAt: null },
             data: { consumedAt: now }

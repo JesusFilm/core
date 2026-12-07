@@ -28,19 +28,21 @@ class AgentSessionChanged extends Error {}
 
 export async function loadAgentConnections(
   send: AgentRequest,
-  after?: string
+  after?: string,
+  isCurrent: () => boolean = () => true
 ): Promise<{ page: AgentConnectionPage; completed: string[] }> {
   let page = await send<AgentConnectionPage>('', after ? { after } : {})
-  if (after) return { page, completed: [] }
+  if (after || !isCurrent()) return { page, completed: [] }
   // Completion is optional. A failed verification must not hide management.
   const completion = await send<{ connectionIds?: string[] }>('/completion', {
     csrf: page.csrf
-  }).catch((error: unknown) => {
+  }).catch((error: unknown): { connectionIds?: string[] } => {
     if (error instanceof AgentSessionChanged) throw error
     return {}
   })
   const completed = completion.connectionIds ?? []
-  if (completed.length) page = await send<AgentConnectionPage>('', {})
+  if (!completed.length || !isCurrent()) return { page, completed: [] }
+  page = await send<AgentConnectionPage>('', {})
   const cursors = new Set<string>()
   while (
     completed.some(
@@ -56,12 +58,20 @@ export async function loadAgentConnections(
     page.csrf = next.csrf
     page.titlesUnavailable = page.titlesUnavailable || next.titlesUnavailable
   }
+  const visibleIds = completed.filter((id) =>
+    page.connections.some(
+      (connection) => connection.id === id && connection.status === 'active'
+    )
+  )
+  if (!visibleIds.length || !isCurrent()) return { page, completed: [] }
+  const acknowledged = await send<{ connectionIds: string[] }>('/completion', {
+    csrf: page.csrf,
+    connectionIds: visibleIds
+  })
   return {
     page,
-    completed: completed.filter((id) =>
-      page.connections.some(
-        (connection) => connection.id === id && connection.status === 'active'
-      )
+    completed: acknowledged.connectionIds.filter((id) =>
+      visibleIds.includes(id)
     )
   }
 }

@@ -46,6 +46,7 @@ export function ConnectedAgents({ issuer }: { issuer: string }): ReactElement {
   const { enqueueSnackbar } = useSnackbar()
   const announced = useRef(new Set<string>())
   const currentOwner = useRef(userId)
+  const lifecycle = useRef(0)
   currentOwner.current = userId
   const [page, setPage] = useState<ConnectionPage>()
   const [owner, setOwner] = useState<string>()
@@ -77,6 +78,7 @@ export function ConnectedAgents({ issuer }: { issuer: string }): ReactElement {
   )
 
   useEffect(() => {
+    lifecycle.current++
     let cancelled = false
     setPage(undefined)
     setSelected(undefined)
@@ -85,7 +87,7 @@ export function ConnectedAgents({ issuer }: { issuer: string }): ReactElement {
     setError(false)
     if (!userId) return
     setBusy(true)
-    void loadAgentConnections(send)
+    void loadAgentConnections(send, undefined, () => !cancelled)
       .then(({ page: result, completed }) => {
         if (!cancelled) {
           setPage(result)
@@ -101,10 +103,12 @@ export function ConnectedAgents({ issuer }: { issuer: string }): ReactElement {
       })
     return () => {
       cancelled = true
+      lifecycle.current++
     }
   }, [send, userId, announceCompletion])
 
   async function handleRefresh(after?: string): Promise<void> {
+    const generation = lifecycle.current
     setBusy(true)
     setError(false)
     setSelected(undefined)
@@ -112,9 +116,12 @@ export function ConnectedAgents({ issuer }: { issuer: string }): ReactElement {
     try {
       const { page: result, completed } = await loadAgentConnections(
         send,
-        after
+        after,
+        () =>
+          currentOwner.current === userId && lifecycle.current === generation
       )
-      if (currentOwner.current !== userId) return
+      if (currentOwner.current !== userId || lifecycle.current !== generation)
+        return
       setPage((current) => ({
         ...result,
         connections: after
@@ -124,11 +131,13 @@ export function ConnectedAgents({ issuer }: { issuer: string }): ReactElement {
       setOwner(userId)
       announceCompletion(completed)
     } catch {
-      if (currentOwner.current !== userId) return
+      if (currentOwner.current !== userId || lifecycle.current !== generation)
+        return
       setError(true)
       setPage(undefined)
     } finally {
-      if (currentOwner.current === userId) setBusy(false)
+      if (currentOwner.current === userId && lifecycle.current === generation)
+        setBusy(false)
     }
   }
   async function handleReview(): Promise<void> {

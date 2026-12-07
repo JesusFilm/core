@@ -70,12 +70,14 @@ including the normal gateway, owner and output checks. Only a successful read
 records a completion receipt. The callback then returns HTTP 303 to the configured
 Admin `/agents`, with no code, state, token or redirect parameter in that URL.
 
-Admin consumes the receipt using the signed-in account, management cookie and
+Admin reads pending receipts using the signed-in account, management cookie and
 CSRF. Receipts bind the account creation, connection, client, grant and version;
 they are eligible for display for ten minutes and are consumed atomically once.
 Consumed records remain until grant expiry to reject repeated completion calls.
-Admin refreshes the list, loads later pages if necessary, and announces
-`Agent connected` only for a matching Active connection. A normal refresh, an
+Admin refreshes the list, loads later pages if necessary, then atomically
+acknowledges matching Active connections and announces `Agent connected`. A
+failed list refresh leaves the receipt available for retry; an abandoned page
+effect does not acknowledge it. A normal refresh, an
 Active row written at consent, or a caller-supplied URL flag cannot create success.
 
 Denial returns 403, expired setup 410, invalid state 400, and failed exchange or

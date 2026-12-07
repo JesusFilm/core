@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import router from 'next-router-mock'
+import { StrictMode } from 'react'
 import { SnackbarProvider } from 'notistack'
 
 import { FlagsProvider } from '@core/shared/ui/FlagsProvider'
@@ -955,10 +956,14 @@ describe('verified agent completion', () => {
     await router.push('/agents?connected=true')
     let verified = false
     let consumed = false
-    const fetchMock = vi.fn(async (url: string) => {
+    const fetchMock = vi.fn(async (url: string, init: RequestInit) => {
       if (url.endsWith('/completion')) {
         const connectionIds = verified && !consumed ? [connection.id] : []
-        if (connectionIds.length) consumed = true
+        if (
+          connectionIds.length &&
+          JSON.parse(init.body as string).connectionIds
+        )
+          consumed = true
         return Response.json({ connectionIds })
       }
       return Response.json({
@@ -986,11 +991,12 @@ describe('verified agent completion', () => {
       'Agent connected'
     )
     expect(screen.getAllByText('Agent connected')).toHaveLength(1)
+    expect(consumed).toBe(true)
     fireEvent.click(screen.getByRole('button', { name: 'Refresh connections' }))
     await waitFor(() =>
       expect(
         fetchMock.mock.calls.filter(([url]) => url.endsWith('/completion'))
-      ).toHaveLength(3)
+      ).toHaveLength(4)
     )
     expect(screen.getAllByText('Agent connected')).toHaveLength(1)
     view.unmount()
@@ -1111,5 +1117,83 @@ describe('completion account isolation', () => {
       vi.unstubAllGlobals()
       session.firebaseId = 'alice'
     }
+  })
+})
+
+describe('completion refresh retry', () => {
+  afterEach(() => vi.unstubAllGlobals())
+  it('leaves acknowledgement to the current page effect under StrictMode', async () => {
+    session.ownerId = 'alice'
+    session.firebaseId = 'alice'
+    authStateReady.mockResolvedValue(undefined)
+    let acknowledgements = 0
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init: RequestInit) => {
+        if (url.endsWith('/completion')) {
+          const ids = acknowledgements ? [] : [connection.id]
+          if (JSON.parse(init.body as string).connectionIds) acknowledgements++
+          return Response.json({ connectionIds: ids })
+        }
+        return Response.json({
+          csrf: 'csrf',
+          connections: [connection],
+          nextCursor: null
+        })
+      })
+    )
+    render(
+      <StrictMode>
+        <SnackbarProvider>
+          <ConnectedAgents issuer="https://auth.example" />
+        </SnackbarProvider>
+      </StrictMode>
+    )
+    expect(await screen.findByRole('status')).toHaveTextContent(
+      'Agent connected'
+    )
+    expect(acknowledgements).toBe(1)
+  })
+  it('keeps verified completion available when the fresh list fails, then acknowledges it on retry', async () => {
+    session.ownerId = 'alice'
+    session.firebaseId = 'alice'
+    authStateReady.mockResolvedValue(undefined)
+    let listReads = 0
+    let consumed = false
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init: RequestInit) => {
+        if (url.endsWith('/completion')) {
+          const ids = consumed ? [] : [connection.id]
+          if (JSON.parse(init.body as string).connectionIds) consumed = true
+          return Response.json({ connectionIds: ids })
+        }
+        listReads++
+        if (listReads === 2) return new Response('{}', { status: 503 })
+        return Response.json({
+          csrf: 'csrf',
+          connections: [connection],
+          nextCursor: null
+        })
+      })
+    )
+    render(
+      <SnackbarProvider>
+        <ConnectedAgents issuer="https://auth.example" />
+      </SnackbarProvider>
+    )
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Connection details changed or are unavailable'
+    )
+    expect(consumed).toBe(false)
+    expect(screen.queryByText('Agent connected')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh connections' }))
+    expect(await screen.findByRole('status')).toHaveTextContent(
+      'Agent connected'
+    )
+    expect(consumed).toBe(true)
+    expect(
+      screen.getByRole('heading', { name: 'Agent connection connection-a' })
+    ).toBeVisible()
   })
 })

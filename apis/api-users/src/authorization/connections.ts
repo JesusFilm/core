@@ -124,7 +124,10 @@ export function createConnectionManagement(
     const evidence = await identity.authenticate(token)
     if (path === '/connections/completion') {
       const input = z
-        .object({ csrf: z.string().min(32).max(128) })
+        .object({
+          csrf: z.string().min(32).max(128),
+          connectionIds: z.array(z.string().min(1).max(128)).max(100).optional()
+        })
         .strict()
         .parse(body)
       const session = readSession(cookie, evidence, await databaseTime(db))
@@ -136,7 +139,7 @@ export function createConnectionManagement(
             db,
             identity,
             provider
-          ).consume(evidence)
+          ).receipts(evidence, input.connectionIds)
         }
       }
     }
