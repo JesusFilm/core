@@ -20,6 +20,7 @@ import {
   nodes
 } from '@core/journeys/ui/TemplateView/data'
 import { transformer } from '@core/journeys/ui/transformer'
+import { getJourneyAnalytics } from '@core/journeys/ui/useJourneyAnalyticsQuery/useJourneyAnalyticsQuery.mock'
 import { FlagsProvider } from '@core/shared/ui/FlagsProvider'
 
 import {
@@ -29,10 +30,13 @@ import {
 import { JourneySettingsUpdate } from '../../../../../__generated__/JourneySettingsUpdate'
 import { StepBlockPositionUpdate } from '../../../../../__generated__/StepBlockPositionUpdate'
 import { StepFields as StepBlock } from '../../../../../__generated__/StepFields'
+import createMatchMedia from '../../../../../test/createMatchMedia'
 import { mockReactFlow } from '../../../../../test/mockReactFlow'
 import { useJourneyUpdateMutation } from '../../../../libs/useJourneyUpdateMutation'
 import { useStepBlockPositionUpdateMutation } from '../../../../libs/useStepBlockPositionUpdateMutation'
 import { MuxVideoUploadProvider } from '../../../MuxVideoUploadProvider'
+import { ThemeProvider } from '../../../ThemeProvider'
+import { AgentActivityContext } from '../../AgentActivityContext'
 import { EditorLayoutProvider } from '../../EditorLayoutContext'
 import { CommandRedoItem } from '../../Toolbar/Items/CommandRedoItem'
 import { CommandUndoItem } from '../../Toolbar/Items/CommandUndoItem'
@@ -93,6 +97,7 @@ const mockTransformSteps = transformSteps as MockedFunction<
 describe('JourneyFlow', () => {
   beforeEach(() => {
     mockReactFlow()
+    window.matchMedia = createMatchMedia(1200)
 
     mockedUseRouter.mockReturnValue({
       query: { journeyId: defaultJourney.id }
@@ -118,6 +123,164 @@ describe('JourneyFlow', () => {
 
   const steps = transformer(blocks) as Array<TreeBlock<StepBlock>>
   mockTransformSteps.mockReturnValue({ nodes, edges })
+
+  describe('agent activity controls', () => {
+    function renderActiveMap(width: number) {
+      window.matchMedia = createMatchMedia(width)
+      return render(
+        <MockedProvider
+          mocks={[
+            mockGetStepBlocksWithPosition,
+            {
+              ...getJourneyAnalytics,
+              request: {
+                query: getJourneyAnalytics.request.query,
+                variables: () => true
+              },
+              maxUsageCount: Infinity
+            }
+          ]}
+        >
+          <SnackbarProvider>
+            <ThemeProvider>
+              <FlagsProvider flags={{ editorAnalytics: true }}>
+                <JourneyProvider
+                  value={{
+                    journey: { ...defaultJourney, template: false, team: null }
+                  }}
+                >
+                  <AgentActivityContext.Provider value>
+                    <EditorProvider
+                      initialState={{
+                        steps,
+                        activeSlide: ActiveSlide.JourneyFlow
+                      }}
+                    >
+                      {({ dispatch }) => (
+                        <>
+                          <Box
+                            component="button"
+                            onClick={() =>
+                              dispatch({
+                                type: 'SetActiveSlideAction',
+                                activeSlide: ActiveSlide.Content
+                              })
+                            }
+                          >
+                            Open card
+                          </Box>
+                          <Box
+                            component="button"
+                            onClick={() =>
+                              dispatch({
+                                type: 'SetActiveSlideAction',
+                                activeSlide: ActiveSlide.Drawer
+                              })
+                            }
+                          >
+                            Open settings
+                          </Box>
+                          <Box
+                            component="button"
+                            onClick={() =>
+                              dispatch({
+                                type: 'SetActiveSlideAction',
+                                activeSlide: ActiveSlide.JourneyFlow
+                              })
+                            }
+                          >
+                            Return to map
+                          </Box>
+                          <MuxVideoUploadProvider>
+                            <JourneyFlow />
+                          </MuxVideoUploadProvider>
+                        </>
+                      )}
+                    </EditorProvider>
+                  </AgentActivityContext.Provider>
+                </JourneyProvider>
+              </FlagsProvider>
+            </ThemeProvider>
+          </SnackbarProvider>
+        </MockedProvider>
+      )
+    }
+
+    it.each([1200, 390])(
+      'places one live indicator in the map controls at %ipx',
+      async (width) => {
+        renderActiveMap(width)
+        const controls = screen.getByTestId('JourneyFlowTopControls')
+        const status = screen.getByRole('status')
+        expect(screen.getAllByText('AI agent active')).toHaveLength(1)
+        expect(controls).toContainElement(status)
+        expect(status).toHaveAttribute('aria-live', 'polite')
+        expect(status).toHaveStyle({
+          color: '#166534',
+          backgroundColor: '#F0FDF4',
+          border: '1px solid #4ADE80',
+          gridArea: 'activity'
+        })
+        expect(controls).toHaveStyle({
+          gridTemplateAreas:
+            width >= 900
+              ? '"analytics activity add"'
+              : '"activity activity" "analytics add"',
+          pointerEvents: 'none'
+        })
+        const addStep = screen.getByRole('button', { name: 'Add Step' })
+        if (width < 900) {
+          expect(addStep).toHaveAttribute('aria-label', 'Add Step')
+          expect(addStep).not.toHaveTextContent('Add Step')
+        } else {
+          expect(addStep).toHaveTextContent('Add Step')
+        }
+        await waitFor(() => expect(addStep).not.toBeDisabled())
+
+        fireEvent.click(
+          screen.getByRole('switch', { name: 'Analytics Overlay' })
+        )
+        expect(
+          screen.queryByRole('button', { name: 'Add Step' })
+        ).not.toBeInTheDocument()
+        expect(screen.getByRole('status')).toBeInTheDocument()
+        const preset = screen.getByRole('combobox', {
+          name: 'Date range preset'
+        })
+        expect(preset).toHaveTextContent('All time')
+        fireEvent.mouseDown(preset)
+        fireEvent.click(screen.getByRole('option', { name: 'Custom Range' }))
+        expect(
+          screen.getAllByRole('group', { name: 'From' })[0]
+        ).toBeInTheDocument()
+        expect(
+          screen.getAllByRole('group', { name: 'To' })[0]
+        ).toBeInTheDocument()
+        expect(screen.getAllByRole('status')).toHaveLength(1)
+
+        fireEvent.click(
+          screen.getByRole('switch', { name: 'Analytics Overlay' })
+        )
+        expect(
+          screen.queryByRole('combobox', { name: 'Date range preset' })
+        ).not.toBeInTheDocument()
+        expect(
+          screen.getByRole('button', { name: 'Add Step' })
+        ).toBeInTheDocument()
+      }
+    )
+
+    it.each(['Open card', 'Open settings'])(
+      'restores the indicator when returning from %s on mobile',
+      (destination) => {
+        renderActiveMap(390)
+        fireEvent.click(screen.getByRole('button', { name: destination }))
+        expect(screen.queryByRole('status')).not.toBeInTheDocument()
+        fireEvent.click(screen.getByRole('button', { name: 'Return to map' }))
+        expect(screen.getByRole('status')).toHaveTextContent('AI agent active')
+      }
+    )
+  })
 
   it('should render graph', async () => {
     const result = vi.fn().mockReturnValue(mockGetStepBlocksWithPosition.result)

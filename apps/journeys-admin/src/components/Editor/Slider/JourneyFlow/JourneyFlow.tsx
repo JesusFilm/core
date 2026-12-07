@@ -1,7 +1,9 @@
 import { useQuery } from '@apollo/client/react'
 import Box from '@mui/material/Box'
+import Chip from '@mui/material/Chip'
 import Fade from '@mui/material/Fade'
 import { useTheme } from '@mui/material/styles'
+import useMediaQuery from '@mui/material/useMediaQuery'
 import {
   Background,
   type Edge,
@@ -22,6 +24,7 @@ import {
   useNodesState
 } from '@xyflow/react'
 import { useRouter } from 'next/compat/router'
+import { useTranslation } from 'next-i18next/pages'
 import {
   type MouseEvent,
   type ReactElement,
@@ -47,6 +50,7 @@ import type {
 import { GET_STEP_BLOCKS_WITH_POSITION } from '../../../../libs/useAdminJourneyQuery/useAdminJourneyQuery'
 import { useJourneyUpdateMutation } from '../../../../libs/useJourneyUpdateMutation'
 import { useStepBlockPositionUpdateMutation } from '../../../../libs/useStepBlockPositionUpdateMutation'
+import { useAgentActivity } from '../../AgentActivityContext'
 import { useEditorLayout } from '../../EditorLayoutContext'
 import { useJourneyUpdate } from '../../JourneyUpdateContext'
 
@@ -100,10 +104,13 @@ const analyticEdgeStyles = {
 export { GET_STEP_BLOCKS_WITH_POSITION } from '../../../../libs/useAdminJourneyQuery/useAdminJourneyQuery'
 
 export function JourneyFlow(): ReactElement {
+  const agentActive = useAgentActivity()
+  const { t } = useTranslation('apps-journeys-admin')
   const committedUpdate = useJourneyUpdate()
   const router = useRouter()
   const { editorAnalytics, teamTemplateCollection } = useFlags()
   const theme = useTheme()
+  const mdUp = useMediaQuery(theme.breakpoints.up('md'), { noSsr: true })
   const {
     state: { steps, activeSlide, showAnalytics, analytics },
     dispatch
@@ -661,41 +668,87 @@ export function JourneyFlow(): ReactElement {
       >
         {(isLayered || activeSlide === ActiveSlide.JourneyFlow) && (
           <>
-            <Panel position="top-right">
+            <Panel
+              position="top-left"
+              data-testid="JourneyFlowTopControls"
+              style={{
+                right: 0,
+                display: 'grid',
+                gridTemplateColumns: mdUp
+                  ? 'minmax(0, 1fr) auto minmax(0, 1fr)'
+                  : 'minmax(0, 1fr) auto',
+                gridTemplateAreas: mdUp
+                  ? '"analytics activity add"'
+                  : agentActive
+                    ? '"activity activity" "analytics add"'
+                    : '"analytics add"',
+                gap: 12,
+                alignItems: 'start',
+                pointerEvents: 'none'
+              }}
+            >
+              {agentActive && (
+                <Chip
+                  role="status"
+                  aria-live="polite"
+                  size="small"
+                  label={t('AI agent active')}
+                  sx={{
+                    gridArea: 'activity',
+                    justifySelf: 'center',
+                    mt: mdUp ? 1 : 0,
+                    color: '#166534',
+                    border: '1px solid #4ADE80',
+                    bgcolor: '#F0FDF4',
+                    height: 'auto',
+                    minHeight: 24,
+                    maxWidth: '100%',
+                    '& .MuiChip-label': {
+                      whiteSpace: 'normal',
+                      textAlign: 'center'
+                    }
+                  }}
+                />
+              )}
               {showAnalytics !== true && (
-                <NewStepButton disabled={steps == null || loading} />
+                <Box
+                  sx={{
+                    gridArea: 'add',
+                    justifySelf: 'end',
+                    pointerEvents: 'auto'
+                  }}
+                >
+                  <NewStepButton
+                    disabled={steps == null || loading}
+                    iconOnly={!mdUp}
+                  />
+                </Box>
               )}
+              {journey != null &&
+                ((isTemplate && teamTemplateCollection === true) ||
+                  (!isTemplate && editorAnalytics === true)) && (
+                  <Box
+                    sx={{
+                      gridArea: 'analytics',
+                      minWidth: 0,
+                      pointerEvents: 'auto'
+                    }}
+                  >
+                    {isTemplate ? (
+                      <TemplateInfoHelper />
+                    ) : (
+                      <>
+                        <AnalyticsOverlaySwitch />
+                        <Fade in={showAnalytics} unmountOnExit>
+                          <Box>
+                            <JourneyAnalyticsCard />
+                          </Box>
+                        </Fade>
+                      </>
+                    )}
+                  </Box>
+                )}
             </Panel>
-            {/*
-             * Top-left Panel slot is shared between two affordances, gated by
-             * the journey type:
-             *   - Templates → floating tutorial-info helper (NES-1642), gated
-             *     by `teamTemplateCollection` (same flag the templates-tab
-             *     side panel ships behind, NES-1538).
-             *   - Regular journeys → analytics-overlay switch + card, gated
-             *     by `editorAnalytics`.
-             * Only one branch can match at a time; the Panel itself only
-             * mounts when the active branch's flag is on, preserving the
-             * existing "no Panel when off" behaviour callers rely on.
-             */}
-            {journey != null &&
-              ((isTemplate && teamTemplateCollection === true) ||
-                (!isTemplate && editorAnalytics === true)) && (
-                <Panel position="top-left">
-                  {isTemplate ? (
-                    <TemplateInfoHelper />
-                  ) : (
-                    <>
-                      <AnalyticsOverlaySwitch />
-                      <Fade in={showAnalytics} unmountOnExit>
-                        <Box>
-                          <JourneyAnalyticsCard />
-                        </Box>
-                      </Fade>
-                    </>
-                  )}
-                </Panel>
-              )}
             <Controls handleReset={allBlockPositionUpdate} />
           </>
         )}
