@@ -97,12 +97,6 @@
         "command": "pnpm exec tsx apis/api-languages/src/scripts/data-import.ts"
       }
     },
-    "fix-language-primary-names": {
-      "executor": "nx:run-commands",
-      "options": {
-        "command": "pnpm exec tsx apis/api-languages/src/scripts/fix-language-primary-names.ts"
-      }
-    },
     "wess-languages-import": {
       "executor": "nx:run-commands",
       "options": {
