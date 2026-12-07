@@ -1,7 +1,12 @@
+import Accordion from '@mui/material/Accordion'
+import AccordionDetails from '@mui/material/AccordionDetails'
+import AccordionSummary from '@mui/material/AccordionSummary'
 import Alert from '@mui/material/Alert'
 import Button from '@mui/material/Button'
 import Card from '@mui/material/Card'
 import CardContent from '@mui/material/CardContent'
+import Chip from '@mui/material/Chip'
+import CircularProgress from '@mui/material/CircularProgress'
 import FormControl from '@mui/material/FormControl'
 import InputLabel from '@mui/material/InputLabel'
 import MenuItem from '@mui/material/MenuItem'
@@ -9,18 +14,20 @@ import Select from '@mui/material/Select'
 import Stack from '@mui/material/Stack'
 import Typography from '@mui/material/Typography'
 import { useTranslation } from 'next-i18next/pages'
-import { ReactElement, useEffect, useState } from 'react'
+import { useSnackbar } from 'notistack'
+import { ReactElement, useCallback, useEffect, useRef, useState } from 'react'
 
+import ChevronDownIcon from '@core/shared/ui/icons/ChevronDown'
 import { isDynamicPolicy } from '@core/yoga/mcp/accessPolicy'
 
 import {
   type AgentConnection as Connection,
   type AgentConnectionPage as ConnectionPage,
+  loadAgentConnections,
   useAgentRequest
 } from '../../libs/agentConnections'
 import { useAuth } from '../../libs/auth'
 
-import { AgentSetup } from './AgentSetup/AgentSetup'
 import { ConnectionAccess } from './ConnectionAccess'
 import { ConnectionMembership } from './ConnectionMembership'
 
@@ -36,6 +43,10 @@ export function ConnectedAgents({ issuer }: { issuer: string }): ReactElement {
   const { user } = useAuth()
   const userId = user?.id
   const { t } = useTranslation('apps-journeys-admin')
+  const { enqueueSnackbar } = useSnackbar()
+  const announced = useRef(new Set<string>())
+  const currentOwner = useRef(userId)
+  currentOwner.current = userId
   const [page, setPage] = useState<ConnectionPage>()
   const [owner, setOwner] = useState<string>()
   const [selected, setSelected] = useState<Connection>()
@@ -49,6 +60,22 @@ export function ConnectedAgents({ issuer }: { issuer: string }): ReactElement {
   const [renewedExpiry, setRenewedExpiry] = useState<string>()
   const send = useAgentRequest(issuer)
 
+  const announceCompletion = useCallback(
+    (completed: string[]) => {
+      const fresh = completed.filter(
+        (id) => !announced.current.has(`${userId}:${id}`)
+      )
+      for (const id of fresh) announced.current.add(`${userId}:${id}`)
+      if (fresh.length)
+        enqueueSnackbar(t('Agent connected'), {
+          variant: 'success',
+          preventDuplicate: true,
+          SnackbarProps: { role: 'status', 'aria-live': 'polite' }
+        })
+    },
+    [enqueueSnackbar, t, userId]
+  )
+
   useEffect(() => {
     let cancelled = false
     setPage(undefined)
@@ -58,11 +85,12 @@ export function ConnectedAgents({ issuer }: { issuer: string }): ReactElement {
     setError(false)
     if (!userId) return
     setBusy(true)
-    void send<ConnectionPage>('', {})
-      .then((result) => {
+    void loadAgentConnections(send)
+      .then(({ page: result, completed }) => {
         if (!cancelled) {
           setPage(result)
           setOwner(userId)
+          announceCompletion(completed)
         }
       })
       .catch(() => {
@@ -74,7 +102,7 @@ export function ConnectedAgents({ issuer }: { issuer: string }): ReactElement {
     return () => {
       cancelled = true
     }
-  }, [send, userId])
+  }, [send, userId, announceCompletion])
 
   async function handleRefresh(after?: string): Promise<void> {
     setBusy(true)
@@ -82,7 +110,11 @@ export function ConnectedAgents({ issuer }: { issuer: string }): ReactElement {
     setSelected(undefined)
     setReview(undefined)
     try {
-      const result = await send<ConnectionPage>('', after ? { after } : {})
+      const { page: result, completed } = await loadAgentConnections(
+        send,
+        after
+      )
+      if (currentOwner.current !== userId) return
       setPage((current) => ({
         ...result,
         connections: after
@@ -90,11 +122,13 @@ export function ConnectedAgents({ issuer }: { issuer: string }): ReactElement {
           : result.connections
       }))
       setOwner(userId)
+      announceCompletion(completed)
     } catch {
+      if (currentOwner.current !== userId) return
       setError(true)
       setPage(undefined)
     } finally {
-      setBusy(false)
+      if (currentOwner.current === userId) setBusy(false)
     }
   }
   async function handleReview(): Promise<void> {
@@ -152,8 +186,6 @@ export function ConnectedAgents({ issuer }: { issuer: string }): ReactElement {
   }
   return (
     <Stack spacing={3} sx={{ maxWidth: 800 }}>
-      <Typography variant="h4">{t('Connected agents')}</Typography>
-      <AgentSetup />
       <Typography>
         {t(
           'These connections belong to your account. Existing Admin permissions always apply.'
@@ -174,9 +206,21 @@ export function ConnectedAgents({ issuer }: { issuer: string }): ReactElement {
           )}
         </Alert>
       )}
-      <Button disabled={busy} onClick={() => handleRefresh()}>
-        {t('Refresh connections')}
-      </Button>
+      <Stack
+        direction="row"
+        spacing={1}
+        sx={{ alignItems: 'center', justifyContent: 'space-between' }}
+      >
+        <Typography variant="h5" component="h2">
+          {t('Your connections')}
+        </Typography>
+        <Button disabled={busy} onClick={() => handleRefresh()}>
+          {t('Refresh connections')}
+        </Button>
+      </Stack>
+      {busy && (
+        <CircularProgress size={24} aria-label={t('Loading connections')} />
+      )}
       {page && owner === userId && (
         <>
           {page.titlesUnavailable && (
@@ -193,14 +237,29 @@ export function ConnectedAgents({ issuer }: { issuer: string }): ReactElement {
             <Card key={connection.id} variant="outlined">
               <CardContent>
                 <Stack spacing={1}>
-                  <Typography sx={{ overflowWrap: 'anywhere' }}>
-                    {t('Client: {{clientId}}', {
-                      clientId: connection.clientId
-                    })}
-                  </Typography>
-                  <Typography>
-                    {t('Connection: {{id}}', { id: connection.id })}
-                  </Typography>
+                  <Stack
+                    direction="row"
+                    spacing={2}
+                    sx={{
+                      alignItems: 'center',
+                      justifyContent: 'space-between'
+                    }}
+                  >
+                    <Typography
+                      variant="h6"
+                      component="h3"
+                      sx={{ overflowWrap: 'anywhere', minWidth: 0 }}
+                    >
+                      {t('Agent connection {{id}}', { id: connection.id })}
+                    </Typography>
+                    <Chip
+                      label={statuses[connection.status]}
+                      size="small"
+                      color={
+                        connection.status === 'active' ? 'success' : 'default'
+                      }
+                    />
+                  </Stack>
                   <Typography>
                     {connection.mode === 'view'
                       ? t('View only')
@@ -208,36 +267,54 @@ export function ConnectedAgents({ issuer }: { issuer: string }): ReactElement {
                         ? t('View and edit')
                         : t('View and edit drafts')}
                   </Typography>
-                  {isDynamicPolicy(connection) && (
-                    <>
-                      <Typography>
-                        {t(
-                          'All current and future AI-enabled journeys within your Admin permissions. Membership updates do not change consent or expiry.'
+                  <Typography>
+                    {t('Expires at {{expiry}}', {
+                      expiry: connection.expiresAt
+                    })}
+                  </Typography>
+                  <Accordion disableGutters elevation={0}>
+                    <AccordionSummary
+                      expandIcon={<ChevronDownIcon />}
+                      aria-controls={connection.id + '-details'}
+                      id={connection.id + '-summary'}
+                    >
+                      <Typography>{t('Connection details')}</Typography>
+                    </AccordionSummary>
+                    <AccordionDetails id={connection.id + '-details'}>
+                      <Stack spacing={1} sx={{ overflowWrap: 'anywhere' }}>
+                        <Typography>
+                          {t('Client: {{clientId}}', {
+                            clientId: connection.clientId
+                          })}
+                        </Typography>
+                        <Typography>
+                          {t('Connection: {{id}}', { id: connection.id })}
+                        </Typography>
+                        {isDynamicPolicy(connection) && (
+                          <>
+                            <Typography>
+                              {t(
+                                'All current and future AI-enabled journeys within your Admin permissions. Membership updates do not change consent or expiry.'
+                              )}
+                            </Typography>
+                            <Typography>
+                              {t(
+                                'This version supports reads and private previews; content and media changes are unavailable.'
+                              )}
+                            </Typography>
+                          </>
                         )}
-                      </Typography>
-                      <Typography>
-                        {t(
-                          'This version supports reads and private previews; content and media changes are unavailable.'
-                        )}
-                      </Typography>
-                      {connection.status !== 'disconnected' &&
-                        connection.status !== 'pending' && (
-                          <ConnectionMembership
-                            key={
-                              connection.id +
-                              ':' +
-                              connection.version +
-                              ':' +
-                              page.csrf
-                            }
-                            connection={connection}
-                            csrf={page.csrf}
-                            send={send}
-                          />
-                        )}
-                    </>
-                  )}
-                  <Typography>{statuses[connection.status]}</Typography>
+                        {connection.journeys.map((journey) => (
+                          <Typography key={journey.id}>
+                            {journey.title ??
+                              t('Journey {{id}} is not currently accessible.', {
+                                id: journey.id
+                              })}
+                          </Typography>
+                        ))}
+                      </Stack>
+                    </AccordionDetails>
+                  </Accordion>
                   {connection.change && (
                     <Typography>
                       {connection.change.status === 'pending'
@@ -247,29 +324,6 @@ export function ConnectedAgents({ issuer }: { issuer: string }): ReactElement {
                         : t('Change complete')}
                     </Typography>
                   )}
-                  {(['access', 'disconnect'] as const).map((nextAction) => (
-                    <Button
-                      key={nextAction}
-                      disabled={
-                        busy ||
-                        connection.status === 'pending' ||
-                        connection.status === 'disconnected'
-                      }
-                      onClick={() => {
-                        setSelected(connection)
-                        setAction(nextAction)
-                        setReview(undefined)
-                      }}
-                    >
-                      {nextAction === 'access'
-                        ? t('Change access for connection {{id}}', {
-                            id: connection.id
-                          })
-                        : t('Disconnect connection {{id}}', {
-                            id: connection.id
-                          })}
-                    </Button>
-                  ))}
                   {connection.credentialsPending && (
                     <Typography>
                       {t(
@@ -277,35 +331,73 @@ export function ConnectedAgents({ issuer }: { issuer: string }): ReactElement {
                       )}
                     </Typography>
                   )}
-                  <Typography>
-                    {t('Expires at {{expiry}}', {
-                      expiry: connection.expiresAt
-                    })}
-                  </Typography>
-                  {connection.journeys.map((journey) => (
-                    <Typography key={journey.id}>
-                      {journey.title ??
-                        t('Journey {{id}} is not currently accessible.', {
-                          id: journey.id
-                        })}
-                    </Typography>
-                  ))}
-                  <Button
-                    disabled={
-                      busy ||
-                      connection.status === 'pending' ||
-                      connection.status === 'disconnected'
-                    }
-                    onClick={() => {
-                      setSelected(connection)
-                      setAction('renew')
-                      setReview(undefined)
-                      setDuration('week')
-                      setRenewedExpiry(undefined)
-                    }}
+                  <Stack
+                    direction="row"
+                    useFlexGap
+                    spacing={1}
+                    sx={{ flexWrap: 'wrap', alignItems: 'flex-start' }}
                   >
-                    {t('Renew connection {{id}}', { id: connection.id })}
-                  </Button>
+                    {isDynamicPolicy(connection) &&
+                      connection.status !== 'disconnected' &&
+                      connection.status !== 'pending' && (
+                        <ConnectionMembership
+                          key={
+                            connection.id +
+                            ':' +
+                            connection.version +
+                            ':' +
+                            page.csrf
+                          }
+                          connection={connection}
+                          csrf={page.csrf}
+                          send={send}
+                        />
+                      )}
+
+                    {(['access', 'renew', 'disconnect'] as const).map(
+                      (nextAction) => (
+                        <Button
+                          key={nextAction}
+                          color={
+                            nextAction === 'disconnect' ? 'error' : 'primary'
+                          }
+                          disabled={
+                            busy ||
+                            connection.status === 'pending' ||
+                            connection.status === 'disconnected'
+                          }
+                          aria-label={
+                            nextAction === 'access'
+                              ? t('Change access for connection {{id}}', {
+                                  id: connection.id
+                                })
+                              : nextAction === 'renew'
+                                ? t('Renew connection {{id}}', {
+                                    id: connection.id
+                                  })
+                                : t('Disconnect connection {{id}}', {
+                                    id: connection.id
+                                  })
+                          }
+                          onClick={() => {
+                            setSelected(connection)
+                            setAction(nextAction)
+                            setReview(undefined)
+                            if (nextAction === 'renew') {
+                              setDuration('week')
+                              setRenewedExpiry(undefined)
+                            }
+                          }}
+                        >
+                          {nextAction === 'access'
+                            ? t('Change access')
+                            : nextAction === 'renew'
+                              ? t('Renew')
+                              : t('Disconnect')}
+                        </Button>
+                      )
+                    )}
+                  </Stack>
                 </Stack>
               </CardContent>
             </Card>

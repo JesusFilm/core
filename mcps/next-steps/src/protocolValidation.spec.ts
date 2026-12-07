@@ -1,4 +1,7 @@
-import { InMemoryTransport } from '@modelcontextprotocol/server'
+import {
+  InMemoryTransport,
+  createMcpHandler
+} from '@modelcontextprotocol/server'
 import { z } from 'zod'
 
 import { editInput } from '@core/yoga/mcp/editContract'
@@ -10,6 +13,68 @@ import { maxToolInputBytes } from '@core/yoga/mcp/readContract'
 
 import { createProtocolServer } from './protocol'
 import type { ReadSession } from './reads'
+
+describe('completion verifier transport', () => {
+  it('serves the completion verifier request as modern JSON without a legacy session', async () => {
+    const read = vi
+      .fn<ReadSession['read']>()
+      .mockResolvedValue({
+        contractVersion: '1',
+        journeys: [],
+        nextCursor: null
+      })
+    const handler = createMcpHandler(
+      () =>
+        createProtocolServer({
+          read,
+          authorizeOutput: vi.fn(),
+          settleOutput: vi.fn()
+        }),
+      { responseMode: 'json' }
+    )
+    const response = await handler.fetch(
+      new Request('https://mcp.example/mcp', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json, text/event-stream',
+          'MCP-Protocol-Version': '2026-07-28',
+          'Mcp-Method': 'tools/call',
+          'Mcp-Name': 'journeys_list'
+        },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'tools/call',
+          params: {
+            name: 'journeys_list',
+            arguments: { limit: 1 },
+            _meta: {
+              'io.modelcontextprotocol/protocolVersion': '2026-07-28',
+              'io.modelcontextprotocol/clientCapabilities': {},
+              'io.modelcontextprotocol/clientInfo': {
+                name: 'nextsteps-connection-verifier',
+                version: '1'
+              }
+            }
+          }
+        })
+      })
+    )
+    expect(await response.clone().json()).not.toHaveProperty('error')
+    expect(response.status).toBe(200)
+    expect(response.headers.get('content-type')).toContain('application/json')
+    expect(await response.json()).toMatchObject({
+      id: 1,
+      result: { structuredContent: { journeys: [], nextCursor: null } }
+    })
+    expect(read).toHaveBeenCalledWith({
+      tool: 'journeys_list',
+      input: { limit: 1 }
+    })
+    await handler.close()
+  })
+})
 
 async function withProtocol(
   read: ReadSession['read'],

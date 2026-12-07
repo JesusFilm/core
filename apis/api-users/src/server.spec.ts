@@ -72,6 +72,8 @@ describe('composed Users host', () => {
     ['/interaction/interaction_id/details', 'POST'],
     ['/interaction/interaction_id/decision', 'OPTIONS'],
     ['/connections', 'POST'],
+    ['/connections/completion', 'POST'],
+    ['/connection-completion', 'POST'],
     ['/connections/abc/disconnect', 'POST']
   ])('mounts public %s %s on the existing authority', async (url, method) => {
     const { dependencies, authorization } = fixture()

@@ -47,6 +47,56 @@ Set `MCP_PUBLIC_URL=http://127.0.0.1:4010/mcp` in the Admin server environment f
 
 The server evaluates the signed-in user's `nextstepsMcp` flag. Missing or unavailable values disable onboarding and first-connect consent; existing connection management remains available. Branch unit tests use controlled flag values and `https://mcp.example/mcp` as a fixture endpoint. Siyang owns the real development/staging flag, production off default and empty allowlist checks in #10928 and the environment handoff in #10583.
 
+## Controlled callback and Connected agents
+
+For #10934, use the checked-in local client after starting the normal local
+participants above. Open Connected agents in Admin first. Configure only the
+three public endpoints matching those participants, then run:
+
+```sh
+MCP_ISSUER_URL=http://localhost:14879 \
+MCP_PUBLIC_URL=http://127.0.0.1:4010/mcp \
+JOURNEYS_ADMIN_URL=http://localhost:4201 \
+node tools/scripts/mcp-connect.mjs
+```
+
+This client registers an ephemeral loopback callback with the ordinary issuer.
+Open its authorization link locally, sign in and explicitly approve View only.
+The callback checks state and the ten-minute setup lifetime, then exchanges the
+code using its saved PKCE verifier and registered redirect URI. It submits the
+exchanged credential directly to the issuer's completion endpoint. Users verifies
+the credential and performs `journeys_list` against the configured MCP resource,
+including the normal gateway, owner and output checks. Only a successful read
+records a completion receipt. The callback then returns HTTP 303 to the configured
+Admin `/agents`, with no code, state, token or redirect parameter in that URL.
+
+Admin consumes the receipt using the signed-in account, management cookie and
+CSRF. Receipts bind the account creation, connection, client, grant and version;
+they are eligible for display for ten minutes and are consumed atomically once.
+Consumed records remain until grant expiry to reject repeated completion calls.
+Admin refreshes the list, loads later pages if necessary, and announces
+`Agent connected` only for a matching Active connection. A normal refresh, an
+Active row written at consent, or a caller-supplied URL flag cannot create success.
+
+Denial returns 403, expired setup 410, invalid state 400, and failed exchange or
+read verification 502, all without a success redirect. The helper registers only
+loopback callbacks and is intended for the local environment. Do not retain its
+authorization link, callback URL, code, state or exchanged credential in evidence.
+Record only commit, participant versions, synthetic account alias, outcome and
+the clean Admin destination. Registration and connections remain ordinary account
+data; disconnect the disposable test connection using its normal confirmation.
+
+For a client-owned callback, finish in that client, return to the original
+Connected agents tab, close the guide and use Refresh connections. That flow
+retains the client's completion page. Without a verified receipt it lists the
+connection without a success toast. No issuer consent continuation or registered
+callback is overridden.
+
+The coded checks use controlled token/identity/database/HTTP responses and the
+in-memory MCP handler. Actual Admin/Firebase/issuer/gateway/owner OAuth handoff,
+client-owned return, desktop/mobile keyboard and focus behavior, denial/expiry,
+and real ChatGPT/Claude checks remain unexecuted feature acceptance checks.
+
 ## Endpoint and credential matrix
 
 This example uses an allowlisted public issuer proxy on loopback port 14879 and

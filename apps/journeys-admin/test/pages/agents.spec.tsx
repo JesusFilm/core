@@ -1,9 +1,13 @@
+import Typography from '@mui/material/Typography'
 import { render, screen } from '@testing-library/react'
 import type { GetServerSidePropsContext } from 'next'
 import type { ReactNode } from 'react'
 
+import { FlagsProvider } from '@core/shared/ui/FlagsProvider'
+
 import ConnectedAgentsPage, { getServerSideProps } from '../../pages/agents'
 import { getServerSideProps as consentProps } from '../../pages/agents/connect'
+import { McpOnboardingProvider } from '../../src/components/McpOnboarding/McpOnboarding'
 import { getAuthTokens, redirectToLogin, toUser } from '../../src/libs/auth'
 import { initAndAuthApp } from '../../src/libs/initAndAuthApp'
 
@@ -15,7 +19,21 @@ vi.mock('../../src/libs/auth', () => ({
 }))
 vi.mock('../../src/libs/initAndAuthApp', () => ({ initAndAuthApp: vi.fn() }))
 vi.mock('../../src/components/PageWrapper', () => ({
-  PageWrapper: ({ children }: { children: ReactNode }) => children
+  PageWrapper: ({
+    children,
+    title,
+    mainHeaderChildren
+  }: {
+    children: ReactNode
+    title: string
+    mainHeaderChildren: ReactNode
+  }) => (
+    <>
+      <Typography>{title}</Typography>
+      {mainHeaderChildren}
+      {children}
+    </>
+  )
 }))
 vi.mock('../../src/components/ConnectedAgents', () => ({
   ConnectedAgents: ({ issuer }: { issuer: string }) => issuer
@@ -48,6 +66,24 @@ describe('ConnectedAgentsPage', () => {
   it('renders the personal connection view with the configured issuer', () => {
     render(<ConnectedAgentsPage issuer="https://auth.example" />)
     expect(screen.getByText('https://auth.example')).toBeVisible()
+  })
+
+  it('places setup in the existing app header independently of connection data', () => {
+    render(
+      <FlagsProvider flags={{ nextstepsMcp: true }}>
+        <McpOnboardingProvider
+          value={{
+            issuer: 'https://auth.example',
+            publicUrl: 'https://mcp.example/mcp'
+          }}
+        >
+          <ConnectedAgentsPage issuer="https://auth.example" />
+        </McpOnboardingProvider>
+      </FlagsProvider>
+    )
+    expect(screen.getByText('Connected agents')).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Add an agent' })).toBeVisible()
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   })
 
   it('disables the route when the issuer is not configured and prohibits caching', async () => {
