@@ -81,6 +81,10 @@ function guarded(
 }
 
 export const POST = guarded(async (request) => {
+  // Every POST is metered on purpose, handshake (initialize, tools/list) and
+  // ping included, and before the body is read. Charging only tools/call
+  // would mean parsing the body apart from the SDK, which a tool call behind
+  // byte order marks slipped past, and would leave every other message free.
   const rateLimit = await checkRateLimit(request)
   const response = rateLimit.ok
     ? await handleMcp(request)
