@@ -10,7 +10,6 @@ const WINDOW_SECONDS = WINDOW_MS / 1000
 const REDIS_TIMEOUT_MS = 250
 const KEY_PREFIX = 'agents:rl:'
 const ANONYMOUS_LABEL = 'anonymous'
-const DEFAULT_API_KEYS = 'demo:demo:60'
 const DEFAULT_ANON_LIMIT = 10
 const DEFAULT_TRUSTED_PROXY_HOPS = 1
 
@@ -34,7 +33,7 @@ function parsePositiveInteger(value: string | undefined): number | undefined {
 export function parseApiKeys(raw: string | undefined): Map<string, ApiKeyPlan> {
   const apiKeys = new Map<string, ApiKeyPlan>()
   const labels = new Set<string>()
-  const entries = (raw ?? DEFAULT_API_KEYS)
+  const entries = (raw ?? '')
     .split(',')
     .map((entry) => entry.trim())
     .filter((entry) => entry !== '')
@@ -73,6 +72,10 @@ export function parseApiKeys(raw: string | undefined): Map<string, ApiKeyPlan> {
 export function parseRateLimitConfig(
   env: Record<string, string | undefined>
 ): RateLimitConfig {
+  // Fail closed: a missing Doppler entry must not ship a guessable key.
+  if (env.AGENTS_API_KEYS == null && env.NODE_ENV === 'production') {
+    logger.warn('AGENTS_API_KEYS is unset, no tester keys are accepted')
+  }
   return {
     apiKeys: parseApiKeys(env.AGENTS_API_KEYS),
     anonymousLimit:

@@ -101,7 +101,10 @@ function request(ip: string, apiKey?: string): Request {
 }
 
 async function hit(ip: string, apiKey?: string) {
-  return await checkRateLimit(request(ip, apiKey), parseRateLimitConfig({}))
+  return await checkRateLimit(
+    request(ip, apiKey),
+    parseRateLimitConfig({ AGENTS_API_KEYS: 'demo:demo:60' })
+  )
 }
 
 describe('parseRateLimitConfig', () => {
@@ -109,13 +112,20 @@ describe('parseRateLimitConfig', () => {
     vi.clearAllMocks()
   })
 
-  it('defaults to the demo key, 10 anonymous and one proxy hop when unset', () => {
+  it('defaults to no keys, 10 anonymous and one proxy hop when unset', () => {
     expect(parseRateLimitConfig({})).toEqual({
-      apiKeys: new Map([['demo', { label: 'demo', limit: 60 }]]),
+      apiKeys: new Map(),
       anonymousLimit: 10,
       trustedProxyHops: 1
     })
     expect(logger.warn).not.toHaveBeenCalled()
+  })
+
+  it('warns when the keys env var is unset in production', () => {
+    expect(parseRateLimitConfig({ NODE_ENV: 'production' }).apiKeys.size).toBe(
+      0
+    )
+    expect(logger.warn).toHaveBeenCalledTimes(1)
   })
 
   it('reads keys, the anonymous limit and proxy hops from the env', () => {
