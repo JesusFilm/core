@@ -11,7 +11,13 @@ import { LAYERED_DRAWER_HEIGHT } from '../Slider/Content/Canvas/utils/calculateD
 import { JourneyFlow } from '../Slider/JourneyFlow'
 import { Settings } from '../Slider/Settings'
 
-export function LayeredView(): ReactElement {
+interface LayeredViewProps {
+  height?: string
+}
+
+export function LayeredView({
+  height = `calc(100svh - ${EDIT_TOOLBAR_HEIGHT}px)`
+}: LayeredViewProps): ReactElement {
   const {
     state: { activeSlide },
     dispatch
@@ -42,7 +48,7 @@ export function LayeredView(): ReactElement {
       data-testid="LayeredView"
       sx={{
         width: '100%',
-        height: `calc(100svh - ${EDIT_TOOLBAR_HEIGHT}px)`,
+        height,
         position: 'relative',
         overflow: 'hidden'
       }}

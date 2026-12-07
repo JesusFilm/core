@@ -682,6 +682,7 @@ model JourneyProfile {
   journeyFlowBackButtonClicked Boolean?
   plausibleJourneyFlowViewed   Boolean?
   plausibleDashboardViewed     Boolean?
+  aiSetupBannerDismissed       Boolean?
 
   @@index(userId)
 }
