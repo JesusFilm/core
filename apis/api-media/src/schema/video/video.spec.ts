@@ -4624,6 +4624,51 @@ describe('video', () => {
           expect(prismaMock.video.update).not.toHaveBeenCalled()
         })
 
+        it('rejects adding an ancestor more than 25 levels above the video', async () => {
+          mockStoredVideo({
+            label: VideoLabel.collection,
+            childIds: [],
+            playable: false
+          })
+          const chainIds = Array.from({ length: 30 }, (_, i) => `level${i}`)
+          const parentsById: Record<string, Array<{ id: string }>> = {
+            id: [{ id: chainIds[0] }],
+            ...Object.fromEntries(
+              chainIds
+                .slice(0, -1)
+                .map((id, i) => [id, [{ id: chainIds[i + 1] }]])
+            ),
+            [chainIds[chainIds.length - 1]]: [{ id: 'child' }]
+          }
+          prismaMock.video.findMany.mockImplementation(((args: any) => {
+            const hasSome: string[] | undefined = args?.where?.childIds?.hasSome
+            if (hasSome != null)
+              return Promise.resolve(
+                hasSome.flatMap((id) => parentsById[id] ?? [])
+              )
+            if (args?.where?.id?.in != null)
+              return Promise.resolve(
+                (args.where.id.in as string[]).map((id) => ({
+                  id,
+                  label: VideoLabel.collection
+                }))
+              )
+            return Promise.resolve(
+              ['id', ...chainIds, 'child'].map((id) => ({ id }))
+            )
+          }) as any)
+
+          const result = await authClient({
+            document: UPDATE_MUTATION,
+            variables: { input: { id: 'id', childIds: ['child'] } }
+          })
+
+          expect((result as any).errors[0].message).toContain(
+            'it already contains "id"'
+          )
+          expect(prismaMock.video.update).not.toHaveBeenCalled()
+        })
+
         it('does not re-check children that were already attached', async () => {
           mockStoredVideo({
             label: VideoLabel.series,

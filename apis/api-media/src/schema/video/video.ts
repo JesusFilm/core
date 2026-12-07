@@ -81,13 +81,12 @@ function isVideosAdminContext(context: Context): boolean {
   )
 }
 
-// Upper bound on the ancestor walk. Real hierarchies are 3-4 levels deep.
-const MAX_ANCESTOR_LEVELS = 25
-
 // Collections may contain collections, so adding a child that already sits
 // above the video (A under B, then B under A) would close a cycle in the
 // children/parents relation. Walks up from the video one level at a time,
 // skipping ancestors already seen, and rejects the first added child found.
+// The walk has no depth limit: stopping early would let a cycle through, and
+// the visited set already bounds it by the number of ancestors.
 async function assertAddedChildrenAreNotAncestors(
   videoId: string,
   addedChildIds: string[]
@@ -98,11 +97,7 @@ async function assertAddedChildrenAreNotAncestors(
   const visited = new Set<string>([videoId])
   let currentLevel = [videoId]
 
-  for (
-    let level = 0;
-    level < MAX_ANCESTOR_LEVELS && currentLevel.length > 0;
-    level++
-  ) {
+  while (currentLevel.length > 0) {
     const parents = await prisma.video.findMany({
       where: { childIds: { hasSome: currentLevel } },
       select: { id: true }
