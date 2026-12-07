@@ -145,6 +145,10 @@ describe('Editor', () => {
     const { rerender } = render(view(true))
     expect(screen.getAllByText('AI agent active')).toHaveLength(1)
     expect(screen.getByRole('status')).toHaveTextContent('AI agent active')
+    expect(screen.getByRole('status')).toHaveAttribute('aria-live', 'polite')
+    expect(screen.getByTestId('JourneyFlow')).toContainElement(
+      screen.getByRole('status')
+    )
     expect(screen.getByTestId('Toolbar')).toBeInTheDocument()
     rerender(view(false))
     expect(screen.queryByText('AI agent active')).not.toBeInTheDocument()
