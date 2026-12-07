@@ -228,9 +228,11 @@ describe('media placement guidance in tool discovery', () => {
         return
       }
       for (const guidance of [
-        'Prefer a Contained image cover on a new Card',
-        'fullscreen: false to give the image a smaller area alongside a short heading or call to action',
-        'Use Expanded (fullscreen: true) selectively for more content or when text is the main focus',
+        'estimate the total content height on a typical narrow mobile viewport, including copy, spacing, buttons and other controls',
+        'Use approximate content height as the single default for new Cards',
+        'Up to about one mobile screen, including short and half-screen Cards, use a Contained cover (fullscreen: false)',
+        'More than about one mobile screen and up to about two, use an Expanded cover (fullscreen: true)',
+        'More than about two mobile screens, use a plain background without a background image',
         'text and controls readable at narrow and wide widths',
         'Card layout, not a per-image object-fit switch',
         'both can crop the cover',
@@ -252,6 +254,17 @@ describe('media placement guidance in tool discovery', () => {
         'Preserve existing explicit end actions'
       ])
         expect(description).toContain(guidance)
+      expect(description).not.toContain(
+        'Prefer a Contained image cover on a new Card'
+      )
+      expect(description).not.toContain('text is the main focus')
+      for (const example of [
+        'Contained cover for a short or screen-height Card',
+        'Expanded cover for content between one and two mobile screens',
+        'Plain background for content over two mobile screens',
+        'no cover write is needed'
+      ])
+        expect(description).toContain(example)
 
       const examples = [...description.matchAll(/```json\n(.*?)\n```/gs)].map(
         (match) =>
@@ -262,7 +275,7 @@ describe('media placement guidance in tool discovery', () => {
             commands: JSON.parse(match[1])
           }).commands
       )
-      expect(examples).toHaveLength(5)
+      expect(examples).toHaveLength(6)
       expect(examples[0]).toEqual([
         { type: 'card_set', blockId: 'contained-card-id', fullscreen: false },
         {
@@ -281,13 +294,20 @@ describe('media placement guidance in tool discovery', () => {
           target: { slot: 'cover', owner: { id: 'expanded-card-id' } }
         }
       ])
-      expect(examples[2]).toContainEqual({
+      expect(examples[2]).toEqual([
+        {
+          type: 'card_set',
+          blockId: 'plain-card-id',
+          backgroundColor: '#FFFFFF'
+        }
+      ])
+      expect(examples[3]).toContainEqual({
         type: 'image_set',
         block: { id: 'image-block-id' },
         source: { source: 'library', id: 'approved-image-id' },
         alt: 'Diagram of the four laws, numbered in reading order'
       })
-      expect(examples[3]).toContainEqual({
+      expect(examples[4]).toContainEqual({
         type: 'media_slot_set',
         target: { slot: 'cover', owner: { id: 'ambient-card-id' } },
         media: {
@@ -301,7 +321,7 @@ describe('media placement guidance in tool discovery', () => {
           }
         }
       })
-      expect(examples[4]).toEqual([
+      expect(examples[5]).toEqual([
         { type: 'card_set', blockId: 'watch-card-id', fullscreen: true },
         {
           type: 'video_source_set',
