@@ -1,5 +1,5 @@
 import { OfferedLanguage } from './offered'
-import { AgentsError, createAgentsService } from './service'
+import { AgentsError, TERMS, createAgentsService } from './service'
 import {
   AgentsSource,
   LanguageRef,
@@ -10,6 +10,7 @@ import {
 
 const SPANISH: LanguageRef = { id: '21028', code: 'es', name: 'Spanish' }
 const ENGLISH: LanguageRef = { id: '529', code: 'en', name: 'English' }
+const FRENCH: LanguageRef = { id: '496', code: 'fr', name: 'French' }
 
 const OFFERED: OfferedLanguage[] = [
   { bcp47: 'en', name: 'English', nativeName: 'English' },
@@ -127,6 +128,17 @@ function service(source: AgentsSource = fakeSource()) {
   ])
 }
 
+function numberedSource(count: number): AgentsSource {
+  const childIds = Array.from({ length: count }, (_, i) => `k${i + 1}`)
+  return fakeSource({
+    getChildIds: async (id) => (id === 'root' ? childIds : []),
+    listInLanguage: async (ids, languageId) =>
+      languageId === ENGLISH.id
+        ? ids.map((id) => listing(id, `Clip ${id}`))
+        : []
+  })
+}
+
 async function rejection(promise: Promise<unknown>): Promise<AgentsError> {
   const error = await promise.then(
     () => null,
@@ -200,6 +212,38 @@ describe('createAgentsService', () => {
         service().search({ language: 'en', collection: 'Nope' })
       )
       expect(error.code).toBe('bad_request')
+      expect(error.status).toBe(400)
+    })
+
+    it('requires every word of the query to match the title', async () => {
+      const ids = async (query: string): Promise<string[]> =>
+        (await service().search({ language: 'en', query })).results.map(
+          (r) => r.id
+        )
+      expect(await ids('jesus heals')).toEqual(['c'])
+      expect(await ids('birth jesus')).toEqual(['a'])
+      expect(await ids('jesus nowhere')).toEqual([])
+    })
+
+    it('filters by collection', async () => {
+      const source = fakeSource({
+        listInLanguage: async (ids, languageId) =>
+          ids.flatMap((id) => {
+            if (id === 'luke') return [listing('luke', 'Luke', 'collection')]
+            const record = LISTINGS[languageId]?.[id]
+            return record == null ? [] : [record]
+          })
+      })
+      const agents = createAgentsService(source, async () => OFFERED, [
+        { id: 'root', collection: 'JESUS' },
+        { id: 'luke', collection: 'LUMO' }
+      ])
+      const lumo = await agents.search({ language: 'en', collection: 'lumo' })
+      expect(lumo.results.map((r) => [r.id, r.collection])).toEqual([
+        ['luke', 'LUMO']
+      ])
+      const jesus = await agents.search({ language: 'en', collection: 'JESUS' })
+      expect(jesus.results.map((r) => r.id)).toEqual(['root', 'a', 'b', 'c'])
     })
   })
 
@@ -249,6 +293,159 @@ describe('createAgentsService', () => {
       expect(collection.media).toBeNull()
       expect(collection.hint).toContain('/agents/v1/videos/root/children')
     })
+
+    it('defaults to English when the language is omitted', async () => {
+      const video = await service().getVideo('a')
+      expect(video.language.bcp47).toBe('en')
+      expect(video.title).toBe('Birth of Jesus')
+      expect(video.description).toBe('Description')
+    })
+
+    it("lists the video's languages when the language is not offered", async () => {
+      const error = await rejection(service().getVideo('a', 'zh'))
+      expect(error.status).toBe(404)
+      expect(error.toJSON()).toMatchObject({
+        error: 'not_offered',
+        videoId: 'a',
+        language: 'zh',
+        languages: ['en', 'es']
+      })
+    })
+
+    it('rejects an offered language with a variant but no translated title', async () => {
+      const source = fakeSource({
+        getMedia: async (id) =>
+          id === 'a'
+            ? media({
+                variantLanguages: [SPANISH, ENGLISH, FRENCH],
+                description: [
+                  { value: 'Descripción', languageId: SPANISH.id },
+                  { value: 'Description', languageId: ENGLISH.id },
+                  { value: 'Description FR', languageId: FRENCH.id }
+                ]
+              })
+            : null
+      })
+      const error = await rejection(service(source).getVideo('a', 'fr'))
+      expect(error.status).toBe(404)
+      expect(error.toJSON()).toMatchObject({
+        error: 'not_offered',
+        languages: ['en', 'es']
+      })
+    })
+
+    it('shows no text or media from another language', async () => {
+      const getVariant = vi.fn(fakeSource().getVariant)
+      const source = fakeSource({
+        getVariant,
+        listInLanguage: async (ids, languageId) =>
+          ids.flatMap((id) => {
+            const record =
+              languageId === SPANISH.id && id === 'root'
+                ? undefined
+                : LISTINGS[languageId]?.[id]
+            return record == null ? [] : [record]
+          })
+      })
+      const video = await service(source).getVideo('a', 'es')
+      expect(video.parent).toEqual({ id: 'root', title: null })
+      expect(video.snippet).toBeNull()
+      expect(getVariant).toHaveBeenCalledWith('a', SPANISH.id)
+      expect(getVariant).not.toHaveBeenCalledWith('a', ENGLISH.id)
+      const text = JSON.stringify(video)
+      for (const english of [
+        'Birth of Jesus',
+        'Jesus Teaches',
+        'Jesus Heals',
+        '"Description"',
+        '"Snippet"'
+      ]) {
+        expect(text).not.toContain(english)
+      }
+
+      const root = await service().getVideo('root', 'es')
+      expect(root.children.map((c) => [c.id, c.title])).toEqual([
+        ['a', 'El nacimiento de Jesús'],
+        ['c', 'Jesús sana']
+      ])
+      expect(root.omittedChildren).toBe(1)
+      expect(JSON.stringify(root)).not.toContain('Jesus Teaches')
+    })
+
+    it('rejects an id outside the curated set even when the source has it', async () => {
+      const source = fakeSource({
+        getMedia: async (id) => media({ id })
+      })
+      const error = await rejection(service(source).getVideo('elsewhere'))
+      expect(error.status).toBe(404)
+      expect(error.toJSON()).toMatchObject({
+        error: 'video_not_found',
+        videoId: 'elsewhere'
+      })
+      const children = await rejection(
+        service(source).listChildren('elsewhere', {})
+      )
+      expect(children.code).toBe('video_not_found')
+    })
+
+    it('returns a collection with null media and its children', async () => {
+      const video = await service(
+        fakeSource({
+          getMedia: async (id) =>
+            id === 'root' ? media({ id: 'root', label: 'collection' }) : null
+        })
+      ).getVideo('root', 'es')
+      expect(video.type).toBe('collection')
+      expect(video.media).toBeNull()
+      expect(video.children.map((c) => c.id)).toEqual(['a', 'c'])
+      expect(video.childrenCount).toBe(2)
+    })
+
+    it('inlines the first 20 children with a cursor to the rest', async () => {
+      const video = await service(numberedSource(25)).getVideo('root', 'en')
+      expect(video.childrenCount).toBe(25)
+      expect(video.children).toHaveLength(20)
+      expect(video.children[19].id).toBe('k20')
+      expect(video.childrenNextCursor).toBe('20')
+    })
+
+    it('leaves untranslated optional fields null or empty and names them', async () => {
+      const video = await service().getVideo('a', 'es')
+      expect(video.snippet).toBeNull()
+      expect(video.studyQuestions).toEqual([])
+      expect(video.untranslated).toEqual(
+        expect.arrayContaining(['snippet', 'studyQuestions'])
+      )
+
+      const english = await service().getVideo('a', 'en')
+      expect(english.snippet).toBe('Snippet')
+      expect(english.untranslated).not.toContain('snippet')
+    })
+
+    it('carries the terms block on every video', async () => {
+      const agents = service()
+      for (const [id, language] of [
+        ['a', 'en'],
+        ['a', 'es'],
+        ['root', 'en']
+      ]) {
+        expect((await agents.getVideo(id, language)).terms).toEqual(TERMS)
+      }
+    })
+
+    it('maps source failures to upstream_error', async () => {
+      const error = await rejection(
+        service(
+          fakeSource({
+            getMedia: async () => {
+              throw new SourceError('Gateway returned 500 for media')
+            }
+          })
+        ).getVideo('a', 'en')
+      )
+      expect(error.status).toBe(502)
+      expect(error.code).toBe('upstream_error')
+    })
   })
 
   describe('listChildren', () => {
@@ -273,12 +470,40 @@ describe('createAgentsService', () => {
       expect(second.nextCursor).toBeNull()
     })
 
-    it('rejects an invalid cursor', async () => {
-      const error = await rejection(
-        service().listChildren('root', { language: 'es', cursor: '-1' })
-      )
-      expect(error.code).toBe('bad_request')
+    it('pages to the end', async () => {
+      const agents = service(numberedSource(45))
+      const ids: string[] = []
+      let cursor: string | undefined
+      do {
+        const page = await agents.listChildren('root', {
+          language: 'en',
+          cursor
+        })
+        ids.push(...page.children.map((c) => c.id))
+        cursor = page.nextCursor ?? undefined
+      } while (cursor != null)
+      expect(ids).toEqual(Array.from({ length: 45 }, (_, i) => `k${i + 1}`))
     })
+
+    it('caps limit at 50', async () => {
+      const page = await service(numberedSource(60)).listChildren('root', {
+        language: 'en',
+        limit: 500
+      })
+      expect(page.children).toHaveLength(50)
+      expect(page.nextCursor).toBe('50')
+    })
+
+    it.each(['-1', 'abc', '1.5', '1e1', '0x14', ' 2', '+3'])(
+      'rejects the invalid cursor %j',
+      async (cursor) => {
+        const error = await rejection(
+          service().listChildren('root', { language: 'es', cursor })
+        )
+        expect(error.code).toBe('bad_request')
+        expect(error.status).toBe(400)
+      }
+    )
   })
 
   it('maps source failures to upstream_error', async () => {
