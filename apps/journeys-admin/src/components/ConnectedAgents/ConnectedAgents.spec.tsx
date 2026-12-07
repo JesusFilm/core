@@ -1,8 +1,8 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import router from 'next-router-mock'
-import { StrictMode } from 'react'
 import { SnackbarProvider } from 'notistack'
+import { StrictMode } from 'react'
 
 import { FlagsProvider } from '@core/shared/ui/FlagsProvider'
 
@@ -1122,6 +1122,7 @@ describe('completion account isolation', () => {
 
 describe('completion refresh retry', () => {
   afterEach(() => vi.unstubAllGlobals())
+
   it('leaves acknowledgement to the current page effect under StrictMode', async () => {
     session.ownerId = 'alice'
     session.firebaseId = 'alice'
@@ -1154,6 +1155,7 @@ describe('completion refresh retry', () => {
     )
     expect(acknowledgements).toBe(1)
   })
+
   it('keeps verified completion available when the fresh list fails, then acknowledges it on retry', async () => {
     session.ownerId = 'alice'
     session.firebaseId = 'alice'
