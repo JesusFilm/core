@@ -237,55 +237,63 @@ describe('Toolbar', () => {
     await screen.findByTestId('JourneyDetailsDialog')
   })
 
-  it('updates badges when polling observes a delayed save after a Pending response', async () => {
-    const state = {
-      __typename: 'JourneyAiEditingState',
-      journeyId: 'journeyId',
-      enabled: false,
-      generation: '0',
-      revision: '7',
-      status: 'OFF',
-      changeId: null
-    }
-    const settingQuery = (
-      enabled: boolean,
-      status: string
-    ): MockLink.MockedResponse => ({
-      request: { query: JOURNEY_AI_EDITING, variables: { id: 'journeyId' } },
-      result: { data: { journeyAiEditing: { ...state, enabled, status } } }
-    })
-    render(
-      toolbar(defaultJourney, [
-        badgeQuery(false),
-        settingQuery(false, 'OFF'),
-        {
-          request: { query: JOURNEY_AI_EDITING_SET, variables: () => true },
-          error: new Error('PERMISSION_CHANGE_PENDING')
-        },
-        settingQuery(false, 'PENDING'),
-        badgeQuery(false),
-        settingQuery(true, 'ON')
-      ])
-    )
-    fireEvent.click(screen.getByText(defaultJourney.journey.title))
-    const toggle = await screen.findByRole('switch', {
-      name: 'Allow AI editing'
-    })
-    await waitFor(() => expect(toggle).toBeEnabled())
-    fireEvent.click(toggle)
-    await waitFor(() =>
-      expect(screen.getByRole('status')).toHaveTextContent('Pending')
-    )
-    expect(
-      screen.queryByLabelText('AI editing enabled')
-    ).not.toBeInTheDocument()
-    await waitFor(
-      () =>
-        expect(screen.getByLabelText('AI editing enabled')).toBeInTheDocument(),
-      { timeout: 5000 }
-    )
-    expect(toggle).toBeChecked()
-  }, 10000)
+  it.each([false, true])(
+    'updates badges after a Pending response with the dialog closed: %s',
+    async (closeDialog) => {
+      const state = {
+        __typename: 'JourneyAiEditingState',
+        journeyId: 'journeyId',
+        enabled: false,
+        generation: '0',
+        revision: '7',
+        status: 'OFF',
+        changeId: null
+      }
+      const settingQuery = (
+        enabled: boolean,
+        status: string
+      ): MockLink.MockedResponse => ({
+        request: { query: JOURNEY_AI_EDITING, variables: { id: 'journeyId' } },
+        result: { data: { journeyAiEditing: { ...state, enabled, status } } }
+      })
+      render(
+        toolbar(defaultJourney, [
+          badgeQuery(false),
+          settingQuery(false, 'OFF'),
+          {
+            request: { query: JOURNEY_AI_EDITING_SET, variables: () => true },
+            error: new Error('PERMISSION_CHANGE_PENDING')
+          },
+          settingQuery(false, 'PENDING'),
+          badgeQuery(false),
+          settingQuery(true, 'ON')
+        ])
+      )
+      fireEvent.click(screen.getByText(defaultJourney.journey.title))
+      const toggle = await screen.findByRole('switch', {
+        name: 'Allow AI editing'
+      })
+      await waitFor(() => expect(toggle).toBeEnabled())
+      fireEvent.click(toggle)
+      await waitFor(() =>
+        expect(screen.getByRole('status')).toHaveTextContent('Pending')
+      )
+      expect(
+        screen.queryByLabelText('AI editing enabled')
+      ).not.toBeInTheDocument()
+      if (closeDialog)
+        fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+      await waitFor(
+        () =>
+          expect(
+            screen.getByLabelText('AI editing enabled')
+          ).toBeInTheDocument(),
+        { timeout: 5000 }
+      )
+      if (!closeDialog) expect(toggle).toBeChecked()
+    },
+    10000
+  )
 
   it('hides the AI label on templates', () => {
     render(

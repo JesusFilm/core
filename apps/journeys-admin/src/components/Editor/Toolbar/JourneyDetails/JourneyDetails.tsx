@@ -8,27 +8,12 @@ import { ReactElement } from 'react'
 import { useJourney } from '@core/journeys/ui/JourneyProvider'
 import Globe1Icon from '@core/shared/ui/icons/Globe1'
 
-import { useAdminJourneyAiEditingQuery } from '../../../../libs/useAdminJourneyAiEditingQuery'
-import { JourneyAiEditingBadge } from '../../../JourneyAiEditingBadge'
 import { LabelChip } from '../../../LabelChip'
+
+import { JourneyTitleAiEditingBadge } from './JourneyTitleAiEditingBadge'
 
 interface JourneyDetailsProps {
   showAiEditingBadge?: boolean
-}
-
-function JourneyTitleAiEditingBadge({
-  journeyId
-}: {
-  journeyId: string
-}): ReactElement {
-  const { data } = useAdminJourneyAiEditingQuery(journeyId)
-  return (
-    <>
-      {data?.adminJourney.aiEditingEnabled === true && (
-        <JourneyAiEditingBadge />
-      )}
-    </>
-  )
 }
 
 export function JourneyDetails({

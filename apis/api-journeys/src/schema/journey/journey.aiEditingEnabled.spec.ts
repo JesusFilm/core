@@ -6,7 +6,9 @@ import { Action } from '../../lib/auth/ability'
 import { AuthenticatedContext, Context } from '../authScopes'
 import { schema } from '../schema'
 
-const journeyAuthorization = await import('./journey.acl')
+const journeyAuthorization = await import(
+  /* webpackChunkName: "journey.acl" */ './journey.acl'
+)
 
 const { graphql } = createRequire(import.meta.url)(
   'graphql'

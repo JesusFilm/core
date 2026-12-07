@@ -16,6 +16,7 @@ import { LanguageAutocomplete } from '@core/shared/ui/LanguageAutocomplete'
 
 import { GetAdminJourneys_journeys as Journey } from '../../../../../../__generated__/GetAdminJourneys'
 import { useTitleDescLanguageUpdateMutation } from '../../../../../libs/useTitleDescLanguageUpdateMutation'
+import { useJourneyAiEditingBadgeSync } from '../../../../../libs/useJourneyAiEditingBadgeSync'
 import { JourneyAiEditing } from '../../../../JourneyAiEditing'
 
 interface JourneyDetailsDialogProps {
@@ -50,6 +51,10 @@ export function JourneyDetailsDialog({
   const [titleDescLanguageUpdate] = useTitleDescLanguageUpdateMutation()
   const { journey: journeyFromContext } = useJourney()
   const journeyData = journey ?? journeyFromContext
+  useJourneyAiEditingBadgeSync(
+    journeyData?.template !== true ? journeyData?.id : undefined,
+    open
+  )
   const { enqueueSnackbar } = useSnackbar()
   const { data, loading } = useLanguagesQuery({ languageId: '529' })
   const titleSchema = object().shape({
