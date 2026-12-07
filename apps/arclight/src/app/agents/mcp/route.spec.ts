@@ -71,6 +71,7 @@ function bare(method: string, headers: Record<string, string> = {}): Request {
 describe('/agents/mcp', () => {
   afterEach(() => {
     vi.unstubAllEnvs()
+    vi.useRealTimers()
   })
 
   it('serves a request with no Origin, with rate limit headers and no session', async () => {
@@ -155,6 +156,8 @@ describe('/agents/mcp', () => {
   })
 
   it('answers an over-limit request with the same 429 REST returns, without running it', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-01-01T00:00:00Z'))
     for (let i = 0; i < 10; i++) await POST(post('10.1.0.6'))
     vi.mocked(handleMcp).mockClear()
     const response = await POST(post('10.1.0.6'))
