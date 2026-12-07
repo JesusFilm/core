@@ -380,6 +380,17 @@ describe('agents v1 request log', () => {
     })
   })
 
+  it('omits a language that is not shaped like a BCP-47 tag', async () => {
+    getVideo.mockResolvedValue({ id: '1_jf6102-0-0' })
+    await loggedRequest(
+      '/videos/1_jf6102-0-0?language=free%20text%20search',
+      '10.0.0.7'
+    )
+    expect(info).toHaveBeenCalledTimes(1)
+    expect(info.mock.calls[0][0]).not.toHaveProperty('language')
+    expect(JSON.stringify(info.mock.calls)).not.toContain('free text')
+  })
+
   it('logs a 400 validation failure with its error code', async () => {
     const response = await loggedRequest(
       '/videos/1_jf6102-0-0/children?limit=abc',

@@ -34,6 +34,8 @@ app.use('*', cors({ origin: '*', exposeHeaders: EXPOSED_HEADERS.split(', ') }))
 
 const operationIds = new Map<string, string>()
 
+const LOGGABLE_LANGUAGE = /^[A-Za-z0-9-]{1,35}$/
+
 function keyLabel(request: Request): 'anonymous' | 'keyed' {
   const apiKey =
     request.headers.get('x-api-key') ??
@@ -45,7 +47,11 @@ app.use('*', async (c, next) => {
   const startedAt = performance.now()
   await next()
   const path = routePath(c, -1)
-  const language = c.req.query('language')
+  const rawLanguage = c.req.query('language')
+  const language =
+    rawLanguage != null && LOGGABLE_LANGUAGE.test(rawLanguage)
+      ? rawLanguage
+      : undefined
   const errorCode =
     c.error instanceof AgentsError ? c.error.code : c.get('errorCode')
   logger.info({
@@ -54,7 +60,7 @@ app.use('*', async (c, next) => {
     status: c.res.status,
     durationMs: Math.round(performance.now() - startedAt),
     keyLabel: keyLabel(c.req.raw),
-    ...(language != null && language !== '' ? { language } : {}),
+    ...(language != null ? { language } : {}),
     ...(errorCode != null ? { errorCode } : {})
   })
 })
