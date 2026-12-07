@@ -522,7 +522,9 @@ describe('VideoInformation', () => {
         </MockedProvider>
       )
 
-      expect(screen.queryByText(/Nested collections are not recommended/)).not.toBeInTheDocument()
+      expect(
+        screen.queryByText(/Nested collections are not recommended/)
+      ).not.toBeInTheDocument()
       const user = userEvent.setup()
       await user.click(await screen.findByLabelText('Label'))
       await user.click(screen.getByRole('option', { name: 'Collection' }))
