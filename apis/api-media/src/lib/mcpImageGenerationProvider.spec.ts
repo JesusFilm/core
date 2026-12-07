@@ -8,12 +8,11 @@ describe('credential-owning generation adapter', () => {
   const provider = () =>
     cloudflareGenerationProvider({
       CLOUDFLARE_ACCOUNT_ID: 'controlled-account',
-      CLOUDFLARE_IMAGES_TOKEN: 'images-credential-sentinel',
-      CLOUDFLARE_WORKERS_AI_TOKEN: 'ai-credential-sentinel'
+      CLOUDFLARE_IMAGES_TOKEN: 'images-credential-sentinel'
     })
-  const image = () =>
+  const image = (format: 'jpeg' | 'png' = 'jpeg') =>
     sharp({ create: { width: 4, height: 3, channels: 3, background: 'red' } })
-      .jpeg()
+      .toFormat(format)
       .toBuffer()
   const details = () =>
     Response.json({
@@ -21,39 +20,51 @@ describe('credential-owning generation adapter', () => {
       result: { id: 'persisted-id', uploaded: '2026-11-25T00:00:00Z' }
     })
 
-  it('generates once, validates bytes and uploads the persisted identity, then recovers authenticated original-image metadata', async () => {
-    const bytes = await image()
-    const calls: Array<{ url: string; init?: RequestInit }> = []
-    vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
-      calls.push({ url, init })
-      if (url.includes('/ai/run/'))
-        return Response.json({
-          success: true,
-          result: { image: bytes.toString('base64') }
-        })
-      if (url.endsWith('/blob')) return new Response(new Uint8Array(bytes))
-      return details()
-    })
-    const adapter = provider()
-    expect(
-      await adapter.dispatch('persisted-id', 'private-prompt-sentinel')
-    ).toBe('ready')
-    expect(typeof calls[0].init?.body).toBe('string')
-    expect(JSON.parse(calls[0].init?.body as string)).toEqual({
-      prompt: 'private-prompt-sentinel'
-    })
-    expect(calls[1].init?.body).toBeInstanceOf(FormData)
-    expect((calls[1].init?.body as FormData).get('id')).toBe('persisted-id')
-    expect(await adapter.status('persisted-id')).toMatchObject({
-      state: 'ready',
-      metadata: { width: 4, height: 3, blurhash: expect.any(String) }
-    })
-    expect(calls.filter((c) => c.url.includes('/ai/run/'))).toHaveLength(1)
-    expect(calls.slice(2).every((c) => c.init?.method !== 'POST')).toBe(true)
-    expect(
-      calls.every((c) => c.init?.redirect === 'error' && c.init?.signal)
-    ).toBe(true)
-  })
+  it.each(['jpeg', 'png'] as const)(
+    'generates %s once, validates bytes and uploads the persisted identity, then recovers authenticated original-image metadata',
+    async (format) => {
+      const bytes = await image(format)
+      const calls: Array<{ url: string; init?: RequestInit }> = []
+      vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+        calls.push({ url, init })
+        if (url.includes('/ai/run/'))
+          return Response.json({
+            success: true,
+            result: { image: bytes.toString('base64') }
+          })
+        if (url.endsWith('/blob')) return new Response(new Uint8Array(bytes))
+        return details()
+      })
+      const adapter = provider()
+      expect(
+        await adapter.dispatch('persisted-id', 'private-prompt-sentinel')
+      ).toBe('ready')
+      expect(calls[0].url).toBe(
+        'https://api.cloudflare.com/client/v4/accounts/controlled-account/ai/run/@cf/black-forest-labs/flux-2-klein-9b'
+      )
+      expect(calls[0].init?.body).toBeInstanceOf(FormData)
+      expect((calls[0].init?.body as FormData).get('prompt')).toBe(
+        'private-prompt-sentinel'
+      )
+      expect(calls[0].init?.headers).toEqual({
+        Authorization: 'Bearer images-credential-sentinel'
+      })
+      expect(calls[1].init?.body).toBeInstanceOf(FormData)
+      expect((calls[1].init?.body as FormData).get('id')).toBe('persisted-id')
+      expect(((calls[1].init?.body as FormData).get('file') as File).type).toBe(
+        `image/${format}`
+      )
+      expect(await adapter.status('persisted-id')).toMatchObject({
+        state: 'ready',
+        metadata: { width: 4, height: 3, blurhash: expect.any(String) }
+      })
+      expect(calls.filter((c) => c.url.includes('/ai/run/'))).toHaveLength(1)
+      expect(calls.slice(2).every((c) => c.init?.method !== 'POST')).toBe(true)
+      expect(
+        calls.every((c) => c.init?.redirect === 'error' && c.init?.signal)
+      ).toBe(true)
+    }
+  )
 
   it.each([401, 403, 413, 415])(
     'records qualified refusal %i and never uploads',

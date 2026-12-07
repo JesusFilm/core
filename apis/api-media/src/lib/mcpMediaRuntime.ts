@@ -10,10 +10,7 @@ import {
 } from '@core/prisma/media/client'
 import { getLaunchDarklyClient } from '@core/shared/ui/getLaunchDarklyClient'
 import { auth } from '@core/yoga/firebaseClient'
-import {
-  configuredMedia,
-  createMediaAvailabilityHandler
-} from '@core/yoga/mcp/mediaAvailability'
+import { createMediaAvailabilityHandler } from '@core/yoga/mcp/mediaAvailability'
 import { readTrustSchema, serviceUrl } from '@core/yoga/mcp/readContract'
 
 import {
@@ -25,6 +22,7 @@ import {
   cloudflareUploadProvider
 } from './mcpImageProvider'
 import { mediaJobHttp } from './mcpMediaJobHttp'
+import { configuredApiMedia } from './mcpMediaAvailability'
 import { createMediaJobs } from './mcpMediaJobs'
 import { createMediaMutationGuard } from './mcpMediaMutations'
 import { mediaProviders } from './mcpMediaProviders'
@@ -54,7 +52,7 @@ export function mediaRuntime(
     }
   } = {}
 ) {
-  const availability = configuredMedia(env)
+  const availability = configuredApiMedia(env)
   if (!env.MCP_MEDIA_ENABLED || env.MCP_MEDIA_ENABLED === 'false')
     return { plugins: [useMcpMediaSources()], mutations: undefined }
   if (env.MCP_MEDIA_ENABLED !== 'true')
@@ -157,7 +155,7 @@ export function mediaRuntime(
           ? (dependencies.uploads?.videoProvider ??
               muxUploadProvider(env, dependencies.media ?? mediaRootClient))
           : undefined,
-        env.MCP_IMAGE_GENERATION_ENABLED === 'true'
+        availability.imageGeneration
           ? (dependencies.uploads?.generation ??
               cloudflareGenerationProvider(env))
           : undefined

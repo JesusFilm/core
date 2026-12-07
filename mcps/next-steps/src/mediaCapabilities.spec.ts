@@ -43,6 +43,15 @@ describe('media discovery', () => {
       })
     ],
     [
+      'uploads with generation disabled',
+      configuredMedia({
+        MCP_MEDIA_ENABLED: 'true',
+        MCP_IMAGE_UPLOADS_ENABLED: 'true',
+        MCP_VIDEO_UPLOADS_ENABLED: 'true',
+        MCP_IMAGE_GENERATION_ENABLED: 'false'
+      })
+    ],
+    [
       'all media',
       configuredMedia({
         MCP_MEDIA_ENABLED: 'true',
