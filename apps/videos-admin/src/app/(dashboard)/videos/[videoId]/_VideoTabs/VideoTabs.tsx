@@ -60,6 +60,12 @@ export function VideoTabView({
       href: `/videos/${videoId}`
     },
     {
+      label: 'Validation',
+      value: 'validation',
+      count: null,
+      href: `/videos/${videoId}/validation`
+    },
+    {
       label: 'Audio Languages',
       value: 'audio',
       count: data?.adminVideo.variantLanguagesCount,
@@ -85,7 +91,7 @@ export function VideoTabView({
     }
   ]
   if (showVideoChildren && videoLabel != null) {
-    tabs.splice(1, 0, {
+    tabs.splice(2, 0, {
       label: 'Children',
       value: 'children',
       count: data?.adminVideo.children.length ?? 0,

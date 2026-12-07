@@ -408,22 +408,23 @@ export interface GetPublisherTemplate_publisherTemplate_blocks_VideoBlock_mediaV
   mobileCinematicHigh: string | null;
 }
 
-export interface GetPublisherTemplate_publisherTemplate_blocks_VideoBlock_mediaVideo_Video_variant {
-  __typename: "VideoVariant";
-  id: string;
-  hls: string | null;
-}
-
-export interface GetPublisherTemplate_publisherTemplate_blocks_VideoBlock_mediaVideo_Video_variantLanguages_name {
+export interface GetPublisherTemplate_publisherTemplate_blocks_VideoBlock_mediaVideo_Video_variant_language_name {
   __typename: "LanguageName";
   value: string;
   primary: boolean;
 }
 
-export interface GetPublisherTemplate_publisherTemplate_blocks_VideoBlock_mediaVideo_Video_variantLanguages {
+export interface GetPublisherTemplate_publisherTemplate_blocks_VideoBlock_mediaVideo_Video_variant_language {
   __typename: "Language";
   id: string;
-  name: GetPublisherTemplate_publisherTemplate_blocks_VideoBlock_mediaVideo_Video_variantLanguages_name[];
+  name: GetPublisherTemplate_publisherTemplate_blocks_VideoBlock_mediaVideo_Video_variant_language_name[];
+}
+
+export interface GetPublisherTemplate_publisherTemplate_blocks_VideoBlock_mediaVideo_Video_variant {
+  __typename: "VideoVariant";
+  id: string;
+  hls: string | null;
+  language: GetPublisherTemplate_publisherTemplate_blocks_VideoBlock_mediaVideo_Video_variant_language;
 }
 
 export interface GetPublisherTemplate_publisherTemplate_blocks_VideoBlock_mediaVideo_Video {
@@ -432,7 +433,6 @@ export interface GetPublisherTemplate_publisherTemplate_blocks_VideoBlock_mediaV
   title: GetPublisherTemplate_publisherTemplate_blocks_VideoBlock_mediaVideo_Video_title[];
   images: GetPublisherTemplate_publisherTemplate_blocks_VideoBlock_mediaVideo_Video_images[];
   variant: GetPublisherTemplate_publisherTemplate_blocks_VideoBlock_mediaVideo_Video_variant | null;
-  variantLanguages: GetPublisherTemplate_publisherTemplate_blocks_VideoBlock_mediaVideo_Video_variantLanguages[];
 }
 
 export interface GetPublisherTemplate_publisherTemplate_blocks_VideoBlock_mediaVideo_MuxVideo {

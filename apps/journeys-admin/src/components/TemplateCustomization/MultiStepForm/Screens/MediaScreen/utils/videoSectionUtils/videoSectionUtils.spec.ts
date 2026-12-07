@@ -290,8 +290,7 @@ describe('videoSectionUtils', () => {
               mobileCinematicHigh: posterUrl
             }
           ],
-          variant: null,
-          variantLanguages: []
+          variant: null
         }
       })
 
@@ -313,8 +312,7 @@ describe('videoSectionUtils', () => {
               mobileCinematicHigh: posterUrl
             }
           ],
-          variant: null,
-          variantLanguages: []
+          variant: null
         }
       })
 
@@ -329,8 +327,7 @@ describe('videoSectionUtils', () => {
           id: 'video-id',
           title: [],
           images: [],
-          variant: null,
-          variantLanguages: []
+          variant: null
         }
       })
 
@@ -350,8 +347,7 @@ describe('videoSectionUtils', () => {
               mobileCinematicHigh: null
             }
           ],
-          variant: null,
-          variantLanguages: []
+          variant: null
         }
       })
 

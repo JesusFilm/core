@@ -36,15 +36,20 @@ export const VIDEO_FIELDS = gql`
         images(aspectRatio: banner) {
           mobileCinematicHigh
         }
+        # The variant in the block's language (api-journeys passes
+        # videoVariantLanguageId on the entity reference). Select its language
+        # here rather than Video.variantLanguages: that lists every language the
+        # video is in (~2,000 for some films), and api-languages had to resolve
+        # each one on every journey load.
         variant {
           id
           hls
-        }
-        variantLanguages {
-          id
-          name {
-            value
-            primary
+          language {
+            id
+            name {
+              value
+              primary
+            }
           }
         }
       }

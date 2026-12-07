@@ -28,6 +28,10 @@ export function PasswordPage({
   const auth = getFirebaseAuth()
   const router = useRouter()
   const [showPassword, setShowPassword] = useState(false)
+  // Formik's isSubmitting turns false as soon as the submit handler resolves,
+  // which is before a triggered reload or redirect has unloaded the page.
+  // This keeps the Sign In button loading until the browser navigates away.
+  const [isRedirecting, setIsRedirecting] = useState(false)
   const handleClickShowPassword = (): void => setShowPassword((show) => !show)
   const handleMouseDownPassword = (
     event: React.MouseEvent<HTMLButtonElement>
@@ -66,10 +70,12 @@ export function PasswordPage({
         const redirectUrl =
           existingRedirect ?? `/templates/${pending.journeyId}/customize`
         window.location.href = `/users/sign-in?redirect=${encodeURIComponent(redirectUrl)}`
+        setIsRedirecting(true)
         return
       }
 
       await loginWithCredential(credential)
+      setIsRedirecting(true)
     } catch (error) {
       if (error.code === 'auth/wrong-password') {
         setFieldError(
@@ -95,7 +101,14 @@ export function PasswordPage({
         validationSchema={validationSchema}
         onSubmit={handleLogin}
       >
-        {({ values, handleChange, handleBlur, errors, touched }) => (
+        {({
+          values,
+          handleChange,
+          handleBlur,
+          errors,
+          touched,
+          isSubmitting
+        }) => (
           <Form>
             <Stack
               data-testid="PasswordPage"
@@ -184,6 +197,7 @@ export function PasswordPage({
                   type="submit"
                   color="solid"
                   fullWidth
+                  loading={isSubmitting || isRedirecting}
                 >
                   {t('Sign In')}
                 </Button>

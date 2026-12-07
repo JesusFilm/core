@@ -249,22 +249,23 @@ export interface CardIntroCreate_video_mediaVideo_Video_images {
   mobileCinematicHigh: string | null;
 }
 
-export interface CardIntroCreate_video_mediaVideo_Video_variant {
-  __typename: "VideoVariant";
-  id: string;
-  hls: string | null;
-}
-
-export interface CardIntroCreate_video_mediaVideo_Video_variantLanguages_name {
+export interface CardIntroCreate_video_mediaVideo_Video_variant_language_name {
   __typename: "LanguageName";
   value: string;
   primary: boolean;
 }
 
-export interface CardIntroCreate_video_mediaVideo_Video_variantLanguages {
+export interface CardIntroCreate_video_mediaVideo_Video_variant_language {
   __typename: "Language";
   id: string;
-  name: CardIntroCreate_video_mediaVideo_Video_variantLanguages_name[];
+  name: CardIntroCreate_video_mediaVideo_Video_variant_language_name[];
+}
+
+export interface CardIntroCreate_video_mediaVideo_Video_variant {
+  __typename: "VideoVariant";
+  id: string;
+  hls: string | null;
+  language: CardIntroCreate_video_mediaVideo_Video_variant_language;
 }
 
 export interface CardIntroCreate_video_mediaVideo_Video {
@@ -273,7 +274,6 @@ export interface CardIntroCreate_video_mediaVideo_Video {
   title: CardIntroCreate_video_mediaVideo_Video_title[];
   images: CardIntroCreate_video_mediaVideo_Video_images[];
   variant: CardIntroCreate_video_mediaVideo_Video_variant | null;
-  variantLanguages: CardIntroCreate_video_mediaVideo_Video_variantLanguages[];
 }
 
 export interface CardIntroCreate_video_mediaVideo_MuxVideo {

@@ -37,6 +37,10 @@ export function SignInServiceButton({
   const router = useRouter()
   const [journeyPublish] = useMutation(JOURNEY_PUBLISH)
   const [isSubmitting, setIsSubmitting] = useState(false)
+  // isSubmitting is reset once handleSignIn settles, which is before a
+  // triggered reload or redirect has unloaded the page. This keeps the button
+  // loading until the browser navigates away.
+  const [isRedirecting, setIsRedirecting] = useState(false)
   const [errorCode, setErrorCode] = useState<string | null>(null)
 
   async function linkAnonymousUserWithProvider(
@@ -89,10 +93,12 @@ export function SignInServiceButton({
       const redirectUrl =
         existingRedirect ?? `/templates/${pending.journeyId}/customize`
       window.location.href = `/users/sign-in?redirect=${encodeURIComponent(redirectUrl)}`
+      setIsRedirecting(true)
       return
     }
 
     await loginWithCredential(userCredential)
+    setIsRedirecting(true)
   }
 
   // Surfaced next to the button so a failed sign-in is visible to the user and
@@ -121,10 +127,12 @@ export function SignInServiceButton({
       const redirectUrl =
         existingRedirect ?? `/templates/${pending.journeyId}/customize`
       window.location.href = `/users/sign-in?redirect=${encodeURIComponent(redirectUrl)}`
+      setIsRedirecting(true)
       return
     }
 
     window.location.reload()
+    setIsRedirecting(true)
   }
 
   // Recovery is attempted here rather than in handleSignIn's catch: a throw
@@ -143,6 +151,7 @@ export function SignInServiceButton({
       }
       const credential = await signInWithPopup(auth, authProvider)
       await loginWithCredential(credential)
+      setIsRedirecting(true)
     } catch (err: unknown) {
       const firebaseErr = err as { code?: string }
       if (firebaseErr.code !== 'auth/credential-already-in-use') throw err
@@ -157,7 +166,7 @@ export function SignInServiceButton({
   }
 
   async function handleSignIn(): Promise<void> {
-    if (isSubmitting) return
+    if (isSubmitting || isRedirecting) return
     setIsSubmitting(true)
     setErrorCode(null)
     const auth = getFirebaseAuth()
@@ -195,7 +204,7 @@ export function SignInServiceButton({
           )
         }
         onClick={handleSignIn}
-        disabled={isSubmitting}
+        loading={isSubmitting || isRedirecting}
         fullWidth
       >
         {t('Continue with {{service}}', {

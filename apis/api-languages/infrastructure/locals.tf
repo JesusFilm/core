@@ -31,6 +31,13 @@ locals {
     health_check_grace_period_seconds = 60
     alb_target_group = merge(var.ecs_config.alb_target_group, {
       port = local.port
+      # Liveness only: Yoga's built-in /health answers without touching the
+      # database. The environment default, /.well-known/apollo/server-health,
+      # runs SELECT 1 through the same Prisma pool as every request, so when a
+      # burst of heavy queries fills the pool the check times out, ECS replaces
+      # the only task, and the gateway gets 502/503s until the new task is up.
+      # That happened about daily in prod in late November 2026.
+      health_check_path = "/health"
       # Stage fails fast, like api-gateway: these were set by hand on the
       # stage target groups while ecs-task ignored health_check drift.
       # null = the module defaults, which is what prod has.

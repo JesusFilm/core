@@ -1707,8 +1707,7 @@ export const videoBlocksNoVideo: TreeBlock[] = [
                 }
               ],
               images: [],
-              variant: null,
-              variantLanguages: []
+              variant: null
             },
             endAt: null,
             startAt: 5,

@@ -39,11 +39,19 @@ export function ShareDialog({
 
   async function handleCopyLink(): Promise<void> {
     if (url == null) return
-    await navigator.clipboard.writeText(url).then(() => {
-      enqueueSnackbar(t('Copied to clipboard'), {
-        variant: 'success',
+    try {
+      await navigator.clipboard.writeText(url)
+    } catch {
+      // e.g. NotAllowedError in a cross-origin iframe without allow="clipboard-write"
+      enqueueSnackbar(t('Could not copy the link'), {
+        variant: 'error',
         preventDuplicate: true
       })
+      return
+    }
+    enqueueSnackbar(t('Copied to clipboard'), {
+      variant: 'success',
+      preventDuplicate: true
     })
   }
 

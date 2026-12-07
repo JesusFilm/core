@@ -1,3 +1,5 @@
+import type { ParsedUrlQuery } from 'querystring'
+
 import { GetStaticPropsContext } from 'next'
 
 import { campaignPublic } from '@core/journeys/ui/Campaign/testData'
@@ -18,9 +20,9 @@ export const french: CampaignPublic = {
 }
 
 /** The static props context of a route with these params. */
-export function routeContext(
-  params: Record<string, string>
-): GetStaticPropsContext {
+export function routeContext<Params extends ParsedUrlQuery>(
+  params: Params
+): GetStaticPropsContext<Params> {
   return { locale: 'en', params }
 }
 
