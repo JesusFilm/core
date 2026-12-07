@@ -11,10 +11,13 @@ import { ReactElement, useEffect, useRef, useState } from 'react'
 
 import { graphql } from '@core/shared/gql'
 
+import { NestedCollectionWarning } from '../../../../../../../components/NestedCollectionWarning'
+
 const SEARCH_VIDEOS = graphql(`
   query SearchVideos($title: String!) {
     adminVideos(where: { title: $title }, limit: 20) {
       id
+      label
       title {
         primary
         value
@@ -24,6 +27,7 @@ const SEARCH_VIDEOS = graphql(`
 `)
 
 export interface ExistingVideoSelectorProps {
+  parentLabel?: string
   onSelect: (videoId: string) => Promise<void>
   onCancel?: () => void
 }
@@ -31,6 +35,7 @@ export interface ExistingVideoSelectorProps {
 interface VideoOption {
   id: string
   title: string
+  label: string
 }
 
 /**
@@ -68,6 +73,7 @@ function prepareSearchTerm(term: string): string {
 const filter = createFilterOptions<VideoOption>()
 
 export function ExistingVideoSelector({
+  parentLabel,
   onSelect,
   onCancel
 }: ExistingVideoSelectorProps): ReactElement {
@@ -142,6 +148,7 @@ export function ExistingVideoSelector({
   const options: VideoOption[] =
     data?.adminVideos.map((video) => ({
       id: video.id,
+      label: video.label,
       title: video.title.find((t) => t.primary)?.value || 'Untitled'
     })) || []
 
@@ -205,6 +212,10 @@ export function ExistingVideoSelector({
           return filtered
         }}
         value={selectedVideo}
+      />
+      <NestedCollectionWarning
+        parentLabel={parentLabel}
+        childLabel={selectedVideo?.label}
       />
       <Stack direction="row" sx={{ gap: 1, mt: 2 }}>
         <Button

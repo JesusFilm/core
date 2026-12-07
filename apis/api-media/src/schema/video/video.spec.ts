@@ -4358,7 +4358,7 @@ describe('video', () => {
 
           expect(result).toHaveProperty('errors.0.message')
           expect((result as any).errors[0].message).toContain(
-            'series with no children cannot have playable variants'
+            'cannot be labelled Series with no children'
           )
           expect((result as any).errors[0].extensions.code).toBe(
             'BAD_USER_INPUT'
@@ -4410,7 +4410,7 @@ describe('video', () => {
           })
 
           expect((result as any).errors[0].message).toContain(
-            'collection with no children cannot have playable variants'
+            'cannot be labelled Collection with no children'
           )
           expect(prismaMock.video.update).not.toHaveBeenCalled()
         })
@@ -4462,7 +4462,7 @@ describe('video', () => {
           })
 
           expect((result as any).errors[0].message).toContain(
-            'series with no children cannot have playable variants'
+            'cannot be labelled Series with no children'
           )
           expect(prismaMock.video.update).not.toHaveBeenCalled()
         })
@@ -4499,7 +4499,7 @@ describe('video', () => {
           })
 
           expect((result as any).errors[0].message).toContain(
-            'featureFilm video "child" cannot be a child of a series'
+            '"child" is labelled Feature Film and cannot be a child of a video labelled Series'
           )
           expect(prismaMock.video.update).not.toHaveBeenCalled()
         })
@@ -4659,7 +4659,7 @@ describe('video', () => {
           })
 
           expect((result as any).errors[0].message).toContain(
-            'featureFilm video "legacy" cannot be a child of a series'
+            '"legacy" is labelled Feature Film and cannot be a child of a video labelled Series'
           )
           expect(prismaMock.video.update).not.toHaveBeenCalled()
         })
@@ -4680,7 +4680,7 @@ describe('video', () => {
           })
 
           expect((result as any).errors[0].message).toContain(
-            'segment video "id" cannot be a child of a collection'
+            '"id" is labelled Clip and cannot be a child of a video labelled Collection'
           )
           expect(prismaMock.video.update).not.toHaveBeenCalled()
         })
@@ -4730,7 +4730,7 @@ describe('video', () => {
           })
 
           expect((result as any).errors[0].message).toContain(
-            'featureFilm video "child" cannot be a child of a series'
+            '"child" is labelled Feature Film and cannot be a child of a video labelled Series'
           )
           expect((result as any).errors[0].extensions.code).toBe(
             'BAD_USER_INPUT'
