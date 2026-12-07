@@ -14,6 +14,11 @@ receive no additional environment names or proxy when the gate is off. Productio
 does not consume the gate. The shared ECS module's new inputs default to their
 previous behavior.
 
+The unused MCP Doppler provider receives the non-secret `mcp-stage-disabled`
+sentinel while the gate is off, because the locked provider requires a non-null
+token even with zero selected data sources. This does not authenticate or read
+Doppler. Enabling the gate replaces it with the declared SSM token.
+
 The operator must approve these names and the sequence before executing it:
 
 1. Review a redacted plan against the existing root state. Isolate the ECR

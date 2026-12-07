@@ -111,7 +111,7 @@ data "aws_ssm_parameter" "doppler_mcp_stage_token" {
 
 provider "doppler" {
   alias         = "mcp_stage"
-  doppler_token = var.mcp_stage.enabled ? data.aws_ssm_parameter.doppler_mcp_stage_token[0].value : null
+  doppler_token = var.mcp_stage.enabled ? data.aws_ssm_parameter.doppler_mcp_stage_token[0].value : "mcp-stage-disabled"
 }
 
 data "doppler_secrets" "mcp" {
