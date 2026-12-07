@@ -257,17 +257,19 @@ describe('Toolbar', () => {
         result: { data: { journeyAiEditing: { ...state, enabled, status } } }
       })
       render(
-        toolbar(defaultJourney, [
-          badgeQuery(false),
-          settingQuery(false, 'OFF'),
-          {
-            request: { query: JOURNEY_AI_EDITING_SET, variables: () => true },
-            error: new Error('PERMISSION_CHANGE_PENDING')
-          },
-          settingQuery(false, 'PENDING'),
-          badgeQuery(false),
-          settingQuery(true, 'ON')
-        ])
+        <FlagsProvider flags={{ nextstepsMcp: true }}>
+          {toolbar(defaultJourney, [
+            badgeQuery(false),
+            settingQuery(false, 'OFF'),
+            {
+              request: { query: JOURNEY_AI_EDITING_SET, variables: () => true },
+              error: new Error('PERMISSION_CHANGE_PENDING')
+            },
+            settingQuery(false, 'PENDING'),
+            badgeQuery(false),
+            settingQuery(true, 'ON')
+          ])}
+        </FlagsProvider>
       )
       fireEvent.click(screen.getByText(defaultJourney.journey.title))
       const toggle = await screen.findByRole('switch', {
@@ -359,23 +361,25 @@ describe('Toolbar', () => {
     })
 
     render(
-      toolbar(
-        defaultJourney,
-        [
-          badgeQuery(false),
-          listQuery(false),
-          settingQuery(false),
-          settingMutation(true),
-          settingQuery(true),
-          badgeQuery(true),
-          listQuery(true),
-          settingMutation(false),
-          settingQuery(false),
-          badgeQuery(false),
-          listQuery(false)
-        ],
-        <JourneyListBadge />
-      )
+      <FlagsProvider flags={{ nextstepsMcp: true }}>
+        {toolbar(
+          defaultJourney,
+          [
+            badgeQuery(false),
+            listQuery(false),
+            settingQuery(false),
+            settingMutation(true),
+            settingQuery(true),
+            badgeQuery(true),
+            listQuery(true),
+            settingMutation(false),
+            settingQuery(false),
+            badgeQuery(false),
+            listQuery(false)
+          ],
+          <JourneyListBadge />
+        )}
+      </FlagsProvider>
     )
 
     await screen.findByTestId('JourneyCard-journeyId')
