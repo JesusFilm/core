@@ -46,6 +46,7 @@ describe('journeyProfileUpdate', () => {
   const profile = {
     id: 'profileId',
     userId: 'userId',
+    aiSetupBannerDismissed: null,
     acceptedTermsAt: new Date('2021-02-18T00:00:00.000Z'),
     lastActiveTeamId: null,
     journeyFlowBackButtonClicked: null,
@@ -62,6 +63,94 @@ describe('journeyProfileUpdate', () => {
       roles: []
     })
     prismaMock.journeyProfile.findUnique.mockResolvedValue(profile)
+  })
+
+  it('dismisses the banner only for the current session account', async () => {
+    prismaMock.journeyProfile.update.mockResolvedValue({
+      ...profile,
+      aiSetupBannerDismissed: true
+    })
+    const result = await authClient({
+      document: graphql(`
+        mutation DismissAiSetupBanner {
+          journeyProfileUpdate(input: { aiSetupBannerDismissed: true }) {
+            id
+            aiSetupBannerDismissed
+          }
+        }
+      `)
+    })
+    expect(result).toEqual({
+      data: {
+        journeyProfileUpdate: {
+          id: 'profileId',
+          aiSetupBannerDismissed: true
+        }
+      }
+    })
+    expect(prismaMock.journeyProfile.findUnique).toHaveBeenCalledWith({
+      where: { userId: 'userId' }
+    })
+    expect(prismaMock.journeyProfile.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: 'profileId' },
+        data: { aiSetupBannerDismissed: true }
+      })
+    )
+  })
+
+  it('leaves another account undismissed after the session account dismisses', async () => {
+    prismaMock.journeyProfile.findUnique.mockResolvedValueOnce(profile)
+    prismaMock.journeyProfile.update.mockResolvedValueOnce({
+      ...profile,
+      aiSetupBannerDismissed: true
+    })
+    expect(
+      await authClient({
+        document: graphql(`
+          mutation DismissOwnedBanner {
+            journeyProfileUpdate(input: { aiSetupBannerDismissed: true }) {
+              userId
+              aiSetupBannerDismissed
+            }
+          }
+        `)
+      })
+    ).toEqual({
+      data: {
+        journeyProfileUpdate: { userId: 'userId', aiSetupBannerDismissed: true }
+      }
+    })
+    prismaMock.journeyProfile.findUnique.mockResolvedValueOnce({
+      ...profile,
+      id: 'other-profile',
+      userId: 'other-user'
+    })
+    const otherUser = { ...mockUser, id: 'other-user' }
+    mockGetUserFromPayload.mockReturnValue(otherUser)
+    const otherClient = getClient({
+      headers: { authorization: 'other-token' },
+      context: { currentUser: otherUser }
+    })
+    expect(
+      await otherClient({
+        document: graphql(`
+          query OtherBanner {
+            getJourneyProfile {
+              userId
+              aiSetupBannerDismissed
+            }
+          }
+        `)
+      })
+    ).toEqual({
+      data: {
+        getJourneyProfile: {
+          userId: 'other-user',
+          aiSetupBannerDismissed: null
+        }
+      }
+    })
   })
 
   it('should update lastActiveTeamId', async () => {

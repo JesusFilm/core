@@ -23,6 +23,7 @@ import {
 } from '../../__generated__/UserJourneyOpen'
 import { AccessDenied } from '../../src/components/AccessDenied'
 import { Editor } from '../../src/components/Editor'
+import { agentIssuer } from '../../src/libs/agentIssuer'
 import { useAuth } from '../../src/libs/auth'
 import {
   getAuthTokens,
@@ -30,6 +31,7 @@ import {
   toUser
 } from '../../src/libs/auth/getAuthTokens'
 import { initAndAuthApp } from '../../src/libs/initAndAuthApp'
+import { mcpPublicUrl } from '../../src/libs/mcpPublicUrl'
 import { useAdminJourneyQuery } from '../../src/libs/useAdminJourneyQuery/useAdminJourneyQuery'
 import { GET_CUSTOM_DOMAINS } from '../../src/libs/useCustomDomainsQuery/useCustomDomainsQuery'
 
@@ -178,6 +180,10 @@ export const getServerSideProps = async (ctx: GetServerSidePropsContext) => {
     if ((error as Error).message === 'user is not allowed to view journey') {
       return {
         props: {
+          mcpOnboarding: {
+            issuer: agentIssuer(process.env) ?? null,
+            publicUrl: mcpPublicUrl(process.env)
+          },
           status: 'noAccess',
           userSerialized: JSON.stringify(user),
           ...translations,
@@ -193,6 +199,10 @@ export const getServerSideProps = async (ctx: GetServerSidePropsContext) => {
   return {
     props: {
       status: 'success',
+      mcpOnboarding: {
+        issuer: agentIssuer(process.env) ?? null,
+        publicUrl: mcpPublicUrl(process.env)
+      },
       userSerialized: JSON.stringify(user),
       ...translations,
       flags,

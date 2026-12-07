@@ -1398,6 +1398,7 @@ export interface JourneyNotificationUpdateInput {
 }
 
 export interface JourneyProfileUpdateInput {
+  aiSetupBannerDismissed?: boolean | null;
   lastActiveTeamId?: string | null;
   journeyFlowBackButtonClicked?: boolean | null;
   plausibleJourneyFlowViewed?: boolean | null;

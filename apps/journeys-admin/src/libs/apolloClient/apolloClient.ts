@@ -173,25 +173,40 @@ export function createApolloClient(token?: string): ApolloClient {
   // Create SSE link for subscriptions using graphql-sse
   const sseLink = new SSELink(gatewayUrl)
 
-  const authLink = new SetContextLink(async ({ headers, adminActionId }) => {
-    const firebaseToken = ssrMode
-      ? token
-      : ((await getFirebaseAuth().currentUser?.getIdToken()) ?? token)
+  const authLink = new SetContextLink(
+    async ({ headers, adminActionId, expectedUserId }) => {
+      const firebaseUser = ssrMode ? undefined : getFirebaseAuth().currentUser
+      if (
+        !ssrMode &&
+        expectedUserId != null &&
+        firebaseUser?.uid !== expectedUserId
+      )
+        throw new Error('Session changed')
+      const firebaseToken = ssrMode
+        ? token
+        : ((await firebaseUser?.getIdToken()) ?? token)
+      if (
+        !ssrMode &&
+        expectedUserId != null &&
+        getFirebaseAuth().currentUser?.uid !== expectedUserId
+      )
+        throw new Error('Session changed')
 
-    return {
-      headers: {
-        ...(!ssrMode ? headers : []),
-        'x-graphql-client-name': 'journeys-admin',
-        ...(adminActionId != null
-          ? { 'x-journey-admin-action-id': adminActionId }
-          : {}),
-        'x-graphql-client-version':
-          process.env.NEXT_PUBLIC_VERCEL_GIT_COMMIT_SHA ?? '',
-        Authorization:
-          firebaseToken != null ? `JWT ${firebaseToken}` : undefined
+      return {
+        headers: {
+          ...(!ssrMode ? headers : []),
+          'x-graphql-client-name': 'journeys-admin',
+          ...(adminActionId != null
+            ? { 'x-journey-admin-action-id': adminActionId }
+            : {}),
+          'x-graphql-client-version':
+            process.env.NEXT_PUBLIC_VERCEL_GIT_COMMIT_SHA ?? '',
+          Authorization:
+            firebaseToken != null ? `JWT ${firebaseToken}` : undefined
+        }
       }
     }
-  })
+  )
 
   const errorLink = createErrorLink()
 

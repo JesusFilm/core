@@ -9,6 +9,7 @@ import { type Mock, type MockedFunction } from 'vitest'
 
 import type { TreeBlock } from '@core/journeys/ui/block'
 import { ActiveSlide } from '@core/journeys/ui/EditorProvider'
+import { FlagsProvider } from '@core/shared/ui/FlagsProvider'
 
 import type { GetJourney_journey as Journey } from '../../../__generated__/GetJourney'
 import type { GetStepBlocksWithPosition } from '../../../__generated__/GetStepBlocksWithPosition'
@@ -18,6 +19,9 @@ import {
   ThemeName
 } from '../../../__generated__/globalTypes'
 import { mockReactFlow } from '../../../test/mockReactFlow'
+import { AuthContext, type User } from '../../libs/auth/authContext'
+import { AI_SETUP_PROFILE } from '../AiSetupBanner/AiSetupBanner'
+import { McpOnboardingProvider } from '../McpOnboarding/McpOnboarding'
 import { ThemeProvider } from '../ThemeProvider'
 
 import { GET_STEP_BLOCKS_WITH_POSITION } from './Slider/JourneyFlow/JourneyFlow'
@@ -117,6 +121,59 @@ describe('Editor', () => {
     mockedUseRouter.mockReturnValue({
       query: { journeyId: journey.id }
     } as unknown as NextRouter)
+  })
+
+  it('places the invitation between the toolbar and JourneyFlow while keeping editing available', async () => {
+    ;(useMediaQuery as Mock).mockImplementation(() => true)
+    render(
+      <FlagsProvider flags={{ nextstepsMcp: true }}>
+        <McpOnboardingProvider
+          value={{
+            issuer: 'https://auth.example',
+            publicUrl: 'https://mcp.example/mcp'
+          }}
+        >
+          <AuthContext.Provider value={{ user: { id: 'alice' } as User }}>
+            <MockedProvider
+              mocks={[
+                {
+                  request: { query: AI_SETUP_PROFILE },
+                  result: {
+                    data: {
+                      getJourneyProfile: {
+                        __typename: 'JourneyProfile',
+                        id: 'profile',
+                        userId: 'alice',
+                        aiSetupBannerDismissed: null
+                      }
+                    }
+                  }
+                }
+              ]}
+            >
+              <SnackbarProvider>
+                <ThemeProvider>
+                  <Editor journey={journey} />
+                </ThemeProvider>
+              </SnackbarProvider>
+            </MockedProvider>
+          </AuthContext.Provider>
+        </McpOnboardingProvider>
+      </FlagsProvider>
+    )
+    const invitation = await screen.findByText(
+      'Use your AI agent to edit journeys.'
+    )
+    expect(
+      screen.getByTestId('Toolbar').compareDocumentPosition(invitation) &
+        Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy()
+    expect(
+      invitation.compareDocumentPosition(screen.getByTestId('LayeredView')) &
+        Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy()
+    expect(screen.getByTestId('LayeredView')).toBeVisible()
+    expect(screen.getByRole('button', { name: 'See how' })).toBeEnabled()
   })
 
   it('should render the Toolbar', () => {
