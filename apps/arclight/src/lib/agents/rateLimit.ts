@@ -17,16 +17,24 @@ const PLANS = new Map<string, { limit: number }>([
   [DEMO_API_KEY, { limit: 60 }]
 ])
 
-let redis: Redis | undefined
+let client: { redis: Redis; firstConnect: Promise<void> } | undefined
 
-function getRedis(): Redis {
-  if (redis == null || redis.status === 'end') {
+function getRedis(): { redis: Redis; firstConnect: Promise<void> } {
+  if (client == null || client.redis.status === 'end') {
     // Without the offline queue, commands fail at once while Redis is down
     // instead of each request waiting out the timeout.
-    redis = new Redis({ ...connection, enableOfflineQueue: false })
+    const redis = new Redis({ ...connection, enableOfflineQueue: false })
     redis.on('error', () => undefined)
+    // A new client starts out connecting, so requests wait for its first
+    // connect (bounded by the timeout) rather than failing open.
+    const firstConnect = new Promise<void>((resolve, reject) => {
+      redis.once('ready', resolve)
+      redis.once('error', reject)
+    })
+    firstConnect.catch(() => undefined)
+    client = { redis, firstConnect }
   }
-  return redis
+  return client
 }
 
 async function withTimeout<T>(promise: Promise<T>): Promise<T> {
@@ -47,7 +55,9 @@ async function withTimeout<T>(promise: Promise<T>): Promise<T> {
 async function incrementWindow(key: string): Promise<number> {
   // One MULTI so the TTL lands with the count; a lost EXPIRE would leave
   // the key in the shared cache Redis forever.
-  const results = await getRedis()
+  const { redis, firstConnect } = getRedis()
+  if (redis.status !== 'ready') await firstConnect
+  const results = await redis
     .multi()
     .incr(key)
     .expire(key, WINDOW_SECONDS)
