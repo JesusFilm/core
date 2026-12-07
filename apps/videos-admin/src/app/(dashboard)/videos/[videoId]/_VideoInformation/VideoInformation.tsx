@@ -26,6 +26,7 @@ import { object, string } from 'yup'
 import { graphql } from '@core/shared/gql'
 
 import { CancelButton } from '../../../../../components/CancelButton'
+import { NestedCollectionWarning } from '../../../../../components/NestedCollectionWarning'
 import { SaveButton } from '../../../../../components/SaveButton'
 import { videoLabels, videoStatuses } from '../../../../../constants'
 import { getErrorMessage } from '../../../../../libs/getErrorMessage'
@@ -513,6 +514,11 @@ export function VideoInformation({
               )
             )
         )
+        // Relabelling a collection's child to Collection nests it, so warn
+        // the same way adding a collection under a collection does.
+        const hasCollectionParent = data.adminVideo.parents.some(
+          ({ label }) => label === 'collection'
+        )
 
         return (
           <Form>
@@ -623,6 +629,12 @@ export function VideoInformation({
                   </Button>
                 </Box>
               </Stack>
+              {hasCollectionParent && values.label !== labelBaseline && (
+                <NestedCollectionWarning
+                  parentLabel="collection"
+                  childLabel={values.label}
+                />
+              )}
               <VideoKeywords
                 primaryLanguageId={data.adminVideo.primaryLanguageId}
                 initialKeywords={values.keywords}

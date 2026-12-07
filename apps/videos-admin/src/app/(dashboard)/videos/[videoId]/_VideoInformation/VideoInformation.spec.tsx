@@ -511,6 +511,44 @@ describe('VideoInformation', () => {
       ])
     })
 
+    it('warns when relabelling a collection child to collection', async () => {
+      mockVideo({
+        label: 'episode',
+        parents: [{ id: 'parent-id', label: 'collection' }]
+      })
+      render(
+        <MockedProvider mocks={[keywordsMock]}>
+          <VideoInformation videoId={mockVideoId} />
+        </MockedProvider>
+      )
+
+      expect(screen.queryByText(/Nested collections are not recommended/)).not.toBeInTheDocument()
+      const user = userEvent.setup()
+      await user.click(await screen.findByLabelText('Label'))
+      await user.click(screen.getByRole('option', { name: 'Collection' }))
+
+      expect(
+        screen.getByText(/Nested collections are not recommended/)
+      ).toBeInTheDocument()
+    })
+
+    it('does not warn for a saved collection under a collection', async () => {
+      mockVideo({
+        label: 'collection',
+        parents: [{ id: 'parent-id', label: 'collection' }]
+      })
+      render(
+        <MockedProvider mocks={[keywordsMock]}>
+          <VideoInformation videoId={mockVideoId} />
+        </MockedProvider>
+      )
+
+      await screen.findByLabelText('Label')
+      expect(
+        screen.queryByText(/Nested collections are not recommended/)
+      ).not.toBeInTheDocument()
+    })
+
     function updateMock(
       infoInput: Record<string, unknown>,
       result: () => FormattedExecutionResult
