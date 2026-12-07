@@ -404,22 +404,23 @@ export interface StepDuplicate_blockDuplicate_VideoBlock_mediaVideo_Video_images
   mobileCinematicHigh: string | null;
 }
 
-export interface StepDuplicate_blockDuplicate_VideoBlock_mediaVideo_Video_variant {
-  __typename: "VideoVariant";
-  id: string;
-  hls: string | null;
-}
-
-export interface StepDuplicate_blockDuplicate_VideoBlock_mediaVideo_Video_variantLanguages_name {
+export interface StepDuplicate_blockDuplicate_VideoBlock_mediaVideo_Video_variant_language_name {
   __typename: "LanguageName";
   value: string;
   primary: boolean;
 }
 
-export interface StepDuplicate_blockDuplicate_VideoBlock_mediaVideo_Video_variantLanguages {
+export interface StepDuplicate_blockDuplicate_VideoBlock_mediaVideo_Video_variant_language {
   __typename: "Language";
   id: string;
-  name: StepDuplicate_blockDuplicate_VideoBlock_mediaVideo_Video_variantLanguages_name[];
+  name: StepDuplicate_blockDuplicate_VideoBlock_mediaVideo_Video_variant_language_name[];
+}
+
+export interface StepDuplicate_blockDuplicate_VideoBlock_mediaVideo_Video_variant {
+  __typename: "VideoVariant";
+  id: string;
+  hls: string | null;
+  language: StepDuplicate_blockDuplicate_VideoBlock_mediaVideo_Video_variant_language;
 }
 
 export interface StepDuplicate_blockDuplicate_VideoBlock_mediaVideo_Video {
@@ -428,7 +429,6 @@ export interface StepDuplicate_blockDuplicate_VideoBlock_mediaVideo_Video {
   title: StepDuplicate_blockDuplicate_VideoBlock_mediaVideo_Video_title[];
   images: StepDuplicate_blockDuplicate_VideoBlock_mediaVideo_Video_images[];
   variant: StepDuplicate_blockDuplicate_VideoBlock_mediaVideo_Video_variant | null;
-  variantLanguages: StepDuplicate_blockDuplicate_VideoBlock_mediaVideo_Video_variantLanguages[];
 }
 
 export interface StepDuplicate_blockDuplicate_VideoBlock_mediaVideo_MuxVideo {
