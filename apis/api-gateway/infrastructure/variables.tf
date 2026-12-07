@@ -49,3 +49,9 @@ variable "additional_environment_variables" {
   type        = list(string)
   default     = []
 }
+
+variable "plain_environment" {
+  description = "Non-secret environment supplied by the environment stack."
+  type        = map(string)
+  default     = {}
+}

@@ -7,17 +7,12 @@ locals {
   }
   # Keep database credentials, issuer private keys, cookie keys, Media provider
   # credentials and AWS access keys outside the MCP task.
-  authoring_enabled = var.enabled && nonsensitive(try(var.runtime_config["MCP_AUTHORING_ENABLED"] == "true", false))
+  authoring_enabled = var.enabled && lookup(var.plain_environment, "MCP_AUTHORING_ENABLED", "false") == "true"
   environment_variables = toset(concat([
-    "MCP_HOST", "MCP_PORT", "MCP_PUBLIC_URL", "MCP_ISSUER_URL",
-    "MCP_AUTHORITY_URL", "MCP_GATEWAY_URL", "MCP_AUTH_MODE",
-    "MCP_ADMISSION_ENABLED", "MCP_EXCHANGE_CLIENT_SECRET",
-    "MCP_REQUEST_DEADLINE_MS", "MCP_DRAIN_DEADLINE_MS",
-    "MCP_MAX_REQUEST_BYTES", "MCP_MAX_RESPONSE_BYTES", "MCP_MAX_CONCURRENT_REQUESTS",
-    "MCP_AUTHORING_ENABLED", "MCP_AUTHORING_INTERNAL_URL",
-    "MCP_AUTHORING_INTERNAL_SECRET", "MCP_LAUNCH_DARKLY_SDK_KEY",
-    "MCP_READ_ISSUER", "MCP_READ_GATEWAY_AUDIENCE", "MCP_READ_ENVIRONMENT", "MCP_READ_PUBLIC_KEY"
-  ], local.authoring_enabled ? ["GOOGLE_APPLICATION_JSON"] : []))
+    "MCP_EXCHANGE_CLIENT_SECRET"
+    ], local.authoring_enabled ? [
+    "MCP_AUTHORING_INTERNAL_SECRET", "MCP_LAUNCH_DARKLY_SDK_KEY", "MCP_READ_PUBLIC_KEY", "GOOGLE_APPLICATION_JSON"
+  ] : []))
   assume_task_role = jsonencode({
     Version = "2012-10-17"
     Statement = [{
@@ -49,8 +44,14 @@ resource "aws_ssm_parameter" "runtime" {
   for_each = var.enabled ? local.environment_variables : toset([])
   name     = "/ecs/mcp-nextsteps/${var.env}/${each.key}"
   type     = "SecureString"
-  value    = var.runtime_config[each.key]
-  tags     = local.tags
+  value    = lookup(var.runtime_config, each.key, "")
+  lifecycle {
+    precondition {
+      condition     = try(nonsensitive(trimspace(var.runtime_config[each.key]) != ""), false)
+      error_message = "Populate the required MCP Doppler setting ${each.key} before enabling stage runtime."
+    }
+  }
+  tags = local.tags
 }
 
 resource "aws_cloudwatch_log_group" "mcp" {
@@ -163,7 +164,11 @@ resource "aws_ecs_task_definition" "mcp" {
     readonlyRootFilesystem = true
     stopTimeout            = 60
     portMappings           = [{ containerPort = var.port, hostPort = var.port, protocol = "tcp" }]
-    environment            = [{ name = "NODE_ENV", value = "production" }]
+    environment = concat(
+      [{ name = "NODE_ENV", value = "production" }],
+      var.port == 4010 ? [] : [{ name = "MCP_PORT", value = tostring(var.port) }],
+      [for name, value in var.plain_environment : { name = name, value = value }]
+    )
     secrets = [for name, parameter in aws_ssm_parameter.runtime : {
       name = name, valueFrom = parameter.arn
     }]

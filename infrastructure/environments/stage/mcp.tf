@@ -7,35 +7,71 @@ locals {
     owner  = "journeys-mcp-private.stage.central.jesusfilm.org"
     media  = "media-mcp-private.stage.central.jesusfilm.org"
   }
-  mcp_trust_variables = [
-    "MCP_READ_ISSUER", "MCP_READ_GATEWAY_AUDIENCE", "MCP_READ_ENVIRONMENT", "MCP_READ_PUBLIC_KEY"
-  ]
+  mcp_gateway_origin = "https://api-gateway.stage.central.jesusfilm.org"
+  mcp_trust_environment = {
+    MCP_READ_ISSUER           = "https://${local.mcp_hosts.issuer}"
+    MCP_READ_GATEWAY_AUDIENCE = "${local.mcp_gateway_origin}/mcp/reads"
+    MCP_READ_ENVIRONMENT      = "stage"
+  }
+  mcp_media_features = {
+    MCP_MEDIA_ENABLED            = tostring(var.mcp_stage.features.media)
+    MCP_IMAGE_UPLOADS_ENABLED    = tostring(var.mcp_stage.features.image_uploads)
+    MCP_VIDEO_UPLOADS_ENABLED    = tostring(var.mcp_stage.features.video_uploads)
+    MCP_IMAGE_GENERATION_ENABLED = tostring(var.mcp_stage.features.image_generation)
+  }
+  mcp_plain_environment = merge(local.mcp_trust_environment, {
+    MCP_HOST                   = "0.0.0.0"
+    MCP_PUBLIC_URL             = "https://${local.mcp_hosts.public}/mcp"
+    MCP_ISSUER_URL             = "https://${local.mcp_hosts.issuer}"
+    MCP_AUTHORITY_URL          = "https://${local.mcp_hosts.users}"
+    MCP_GATEWAY_URL            = local.mcp_gateway_origin
+    MCP_AUTH_MODE              = "granted-reads"
+    MCP_AUTHORING_ENABLED      = tostring(var.mcp_stage.features.authoring)
+    MCP_AUTHORING_INTERNAL_URL = "https://${local.mcp_hosts.mcp}/internal/authoring/decision"
+  })
+  mcp_participant_environment = {
+    users = {
+      USERS_AUTHORIZATION_ENABLED        = "true"
+      USERS_AUTHORIZATION_PRIVATE_ORIGIN = "https://${local.mcp_hosts.users}"
+      AUTH_ENVIRONMENT                   = "stage"
+      AUTH_ISSUER                        = "https://${local.mcp_hosts.issuer}"
+      AUTH_AUDIENCE                      = "https://${local.mcp_hosts.public}/mcp"
+      AUTH_GATEWAY_URL                   = "${local.mcp_gateway_origin}/graphql"
+      AUTH_READ_GATEWAY_AUDIENCE         = "${local.mcp_gateway_origin}/mcp/reads"
+      AUTH_CLIENTS                       = jsonencode(var.mcp_stage.auth_clients)
+      AUTH_INTROSPECTION_CLIENT_ID       = var.mcp_stage.introspection_client_id
+    }
+    gateway = merge(local.mcp_trust_environment, {
+      MCP_READS_ENABLED  = "true"
+      MCP_READ_OWNER_URL = "https://${local.mcp_hosts.owner}/mcp/reads"
+    })
+    journeys = merge(local.mcp_trust_environment, local.mcp_media_features, {
+      MCP_READS_ENABLED           = "true"
+      MCP_EDITS_ENABLED           = tostring(var.mcp_stage.features.edits)
+      MCP_READ_AUTHORITY_URL      = "https://${local.mcp_hosts.users}"
+      MCP_AUTHORING_AUTHORITY_URL = "https://${local.mcp_hosts.mcp}/internal/authoring/decision"
+      MCP_MEDIA_OWNER_URL         = "https://${local.mcp_hosts.media}/mcp/media-sources"
+    })
+    media = merge(local.mcp_trust_environment, local.mcp_media_features, {
+      MCP_READ_AUTHORITY_URL = "https://${local.mcp_hosts.users}"
+    })
+  }
   mcp_participant_variables = {
     users = [
-      "USERS_AUTHORIZATION_ENABLED", "USERS_AUTHORIZATION_PRIVATE_ORIGIN", "PG_DATABASE_URL_USERS_AUTH",
-      "AUTH_ENVIRONMENT", "AUTH_ISSUER", "AUTH_ADMIN_ORIGIN", "AUTH_AUDIENCE", "AUTH_GATEWAY_URL",
-      "AUTH_FIREBASE_PROJECT_ID", "AUTH_COOKIE_KEYS", "AUTH_JWKS", "AUTH_CLIENTS",
-      "AUTH_INTROSPECTION_CLIENT_ID", "AUTH_INTROSPECTION_CLIENT_SECRET", "AUTH_OPERATIONS_SECRET",
+      "PG_DATABASE_URL_USERS_AUTH", "AUTH_ADMIN_ORIGIN", "AUTH_FIREBASE_PROJECT_ID",
+      "AUTH_COOKIE_KEYS", "AUTH_JWKS", "AUTH_INTROSPECTION_CLIENT_SECRET", "AUTH_OPERATIONS_SECRET",
       "AUTH_EXCHANGE_CLIENT_SECRET", "AUTH_READ_OWNER_SECRET", "AUTH_READ_MEDIA_SECRET",
-      "AUTH_READ_GATEWAY_AUDIENCE", "AUTH_PERMISSION_JOURNEYS_SECRET", "AUTH_PERMISSION_USERS_SECRET",
-      "AUTH_PERMISSION_MEDIA_SECRET"
+      "AUTH_PERMISSION_JOURNEYS_SECRET", "AUTH_PERMISSION_MEDIA_SECRET"
     ]
-    gateway = concat(local.mcp_trust_variables, [
-      "MCP_READS_ENABLED", "MCP_READ_OWNER_URL", "GATEWAY_MCP_INTERNAL_SECRET"
-    ])
-    journeys = concat(local.mcp_trust_variables, [
-      "MCP_READS_ENABLED", "MCP_EDITS_ENABLED", "MCP_READ_AUTHORITY_URL", "MCP_PERMISSION_AUTHORITY_SECRET",
-      "JOURNEYS_MCP_INTERNAL_SECRET", "JOURNEYS_MCP_AUTHORITY_SECRET", "MCP_AUTHORING_AUTHORITY_URL",
-      "MCP_MEDIA_ENABLED", "MCP_MEDIA_OWNER_URL", "MEDIA_MCP_INTERNAL_SECRET",
-      "MCP_IMAGE_UPLOADS_ENABLED", "MCP_VIDEO_UPLOADS_ENABLED", "MCP_IMAGE_GENERATION_ENABLED"
-    ])
-    media = concat(local.mcp_trust_variables, [
-      "MCP_MEDIA_ENABLED", "MCP_READ_AUTHORITY_URL", "MEDIA_MCP_INTERNAL_SECRET",
-      "JOURNEYS_ADMIN_URL",
-      "MEDIA_MCP_AUTHORITY_SECRET", "MCP_PERMISSION_MEDIA_SECRET",
-      "MCP_IMAGE_UPLOADS_ENABLED", "MCP_VIDEO_UPLOADS_ENABLED", "MCP_IMAGE_GENERATION_ENABLED",
-      "MCP_MEDIA_UPLOAD_LIMIT", "MCP_GENERATION_POLL_INTERVAL_MS", "MCP_GENERATION_OBSERVATION_MS"
-    ])
+    gateway = ["MCP_READ_PUBLIC_KEY", "GATEWAY_MCP_INTERNAL_SECRET"]
+    journeys = [
+      "MCP_READ_PUBLIC_KEY", "MCP_PERMISSION_AUTHORITY_SECRET", "JOURNEYS_MCP_INTERNAL_SECRET",
+      "JOURNEYS_MCP_AUTHORITY_SECRET", "MEDIA_MCP_INTERNAL_SECRET"
+    ]
+    media = [
+      "MCP_READ_PUBLIC_KEY", "MEDIA_MCP_INTERNAL_SECRET", "JOURNEYS_ADMIN_URL",
+      "MEDIA_MCP_AUTHORITY_SECRET", "MCP_PERMISSION_MEDIA_SECRET"
+    ]
   }
 }
 
@@ -51,7 +87,8 @@ module "mcp_next_steps" {
     public_alb_sg   = module.stage.public_alb_security_group_id
     internal_alb_sg = module.stage.internal_alb_security_group_id
   }
-  runtime_config = var.mcp_stage.enabled ? data.doppler_secrets.mcp[0].map : {}
+  plain_environment = local.mcp_plain_environment
+  runtime_config    = var.mcp_stage.enabled ? data.doppler_secrets.mcp[0].map : {}
   ingress = {
     hosts                  = local.mcp_hosts
     zone_id                = module.route53_stage_central_jesusfilm_org.zone_id

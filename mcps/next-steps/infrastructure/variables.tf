@@ -83,3 +83,16 @@ variable "ingress" {
     media_target_group_arn = string
   })
 }
+
+variable "plain_environment" {
+  description = "Stage URLs and feature flags derived by the environment stack. Never put credentials here."
+  type        = map(string)
+  default     = {}
+
+  validation {
+    condition = alltrue([for name in keys(var.plain_environment) :
+      !contains(["NODE_ENV", "MCP_PORT", "MCP_EXCHANGE_CLIENT_SECRET", "MCP_AUTHORING_INTERNAL_SECRET", "MCP_LAUNCH_DARKLY_SDK_KEY", "MCP_READ_PUBLIC_KEY", "GOOGLE_APPLICATION_JSON"], name)
+    ])
+    error_message = "Plain environment must not override the MCP port, built-in settings or task secrets."
+  }
+}

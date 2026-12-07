@@ -39,8 +39,14 @@ resource "aws_ssm_parameter" "parameters" {
 
   name      = "/ecs/${coalesce(var.service_config.doppler_project_name, var.service_config.name)}/${var.env}/${each.key}"
   type      = "SecureString"
-  value     = data.doppler_secrets.app.map[each.key]
+  value     = lookup(data.doppler_secrets.app.map, each.key, "")
   overwrite = true
+  lifecycle {
+    precondition {
+      condition     = try(nonsensitive(trimspace(data.doppler_secrets.app.map[each.key]) != ""), false)
+      error_message = "Populate the required Doppler setting ${each.key} before planning this service; SSM SecureStrings cannot be empty."
+    }
+  }
   tags = {
     name = each.key
   }
@@ -150,7 +156,7 @@ resource "aws_ecs_task_definition" "ecs_task_definition" {
             name  = "ECS_CLUSTER",
             value = var.ecs_config.cluster.name
           }
-      ] : [])
+      ] : [], [for name, value in var.plain_environment : { name = name, value = value }])
       mountPoints = []
       volumesFrom = []
     }, var.command == null ? {} : { command = var.command }),

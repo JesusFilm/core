@@ -60,7 +60,16 @@ variables {
     owner_target_group_arn = "arn:aws:elasticloadbalancing:us-east-2:123456789012:targetgroup/owner/1234567890123456"
     media_target_group_arn = "arn:aws:elasticloadbalancing:us-east-2:123456789012:targetgroup/media/1234567890123456"
   }
-  runtime_config = { for name in toset(flatten(regexall("\"(MCP_[A-Z_]+)\"", file("../mcps/next-steps/infrastructure/main.tf")))) : name => "synthetic-test-value" }
+  runtime_config = {
+    MCP_EXCHANGE_CLIENT_SECRET    = "synthetic-exchange-secret"
+    MCP_AUTHORING_INTERNAL_SECRET = "synthetic-authoring-secret"
+    MCP_LAUNCH_DARKLY_SDK_KEY     = "synthetic-sdk-key"
+    MCP_READ_PUBLIC_KEY           = "synthetic-public-key"
+    GOOGLE_APPLICATION_JSON       = "synthetic-firebase-identity"
+    AUTH_JWKS                     = "must-not-enter-mcp"
+    PG_DATABASE_URL_USERS_AUTH    = "must-not-enter-mcp"
+    CLOUDFLARE_IMAGES_TOKEN       = "must-not-enter-mcp"
+  }
 }
 
 run "disabled_bootstrap" {
@@ -86,6 +95,18 @@ run "enabled_stage" {
   variables {
     enabled      = true
     image_digest = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    plain_environment = {
+      MCP_HOST       = "0.0.0.0"
+      MCP_PUBLIC_URL = "https://mcp-nextsteps.stage.central.jesusfilm.org/mcp"
+      MCP_AUTH_MODE  = "granted-reads"
+    }
+  }
+  assert {
+    condition = (
+      toset(keys(aws_ssm_parameter.runtime)) == toset(["MCP_EXCHANGE_CLIENT_SECRET"]) &&
+      { for setting in jsondecode(aws_ecs_task_definition.mcp[0].container_definitions)[0].environment : setting.name => setting.value } == merge({ NODE_ENV = "production" }, var.plain_environment)
+    )
+    error_message = "Reads-only MCP must inject endpoints as plain environment and publish only its exchange credential. Runtime limits use code defaults."
   }
   assert {
     condition     = length(aws_lb_target_group.mcp) == 2 && length(aws_lb_listener_rule.mcp_public) == 2 && length(aws_lb_listener_rule.users_issuer) == 8 && length(aws_lb_listener_rule.mcp_private) == 4
@@ -150,15 +171,9 @@ run "stage_authoring_identity" {
     source = "../mcps/next-steps/infrastructure"
   }
   variables {
-    enabled      = true
-    image_digest = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-    runtime_config = merge(
-      { for name in toset(flatten(regexall("\"(MCP_[A-Z_]+)\"", file("../mcps/next-steps/infrastructure/main.tf")))) : name => "synthetic-test-value" },
-      {
-        MCP_AUTHORING_ENABLED   = "true"
-        GOOGLE_APPLICATION_JSON = "synthetic-firebase-identity"
-      }
-    )
+    enabled           = true
+    image_digest      = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    plain_environment = { MCP_AUTHORING_ENABLED = "true" }
   }
   assert {
     condition = (
@@ -201,4 +216,28 @@ run "reject_single_replica" {
     replicas = 1
   }
   expect_failures = [var.replicas]
+}
+
+run "missing_required_secret" {
+  command = plan
+  module {
+    source = "../mcps/next-steps/infrastructure"
+  }
+  variables {
+    enabled        = true
+    image_digest   = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    runtime_config = {}
+  }
+  expect_failures = [aws_ssm_parameter.runtime]
+}
+
+run "reject_plaintext_credentials" {
+  command = plan
+  module {
+    source = "../mcps/next-steps/infrastructure"
+  }
+  variables {
+    plain_environment = { MCP_EXCHANGE_CLIENT_SECRET = "must-use-ssm" }
+  }
+  expect_failures = [var.plain_environment]
 }

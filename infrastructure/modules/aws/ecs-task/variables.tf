@@ -229,3 +229,16 @@ variable "capacity_provider" {
     error_message = "capacity_provider must be FARGATE, FARGATE_SPOT or null."
   }
 }
+
+variable "plain_environment" {
+  description = "Non-secret application settings, separate from Doppler/SSM credentials."
+  type        = map(string)
+  default     = {}
+
+  validation {
+    condition = alltrue([for name in keys(var.plain_environment) :
+      !contains(concat(var.environment_variables, tolist(var.optional_environment_variables), ["NODE_ENV", "SERVICE_NAME", "SERVICE_ENV", "AWS_REGION", "ECS_CLUSTER"]), name)
+    ])
+    error_message = "Plain environment names must not override built-in settings or Doppler secret names."
+  }
+}

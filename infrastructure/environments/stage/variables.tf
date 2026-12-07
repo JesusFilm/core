@@ -5,6 +5,20 @@ variable "datadog_forwarder_lambda_arn" {
 variable "mcp_stage" {
   description = "Review-only defaults. Enable only through the separately authorized #10583 rollout after approving DNS, configuration and image."
   type = object({
+    features = optional(object({
+      authoring        = optional(bool, false)
+      edits            = optional(bool, false)
+      media            = optional(bool, false)
+      image_uploads    = optional(bool, false)
+      video_uploads    = optional(bool, false)
+      image_generation = optional(bool, false)
+    }), {})
+    auth_clients = optional(list(object({
+      client_id     = string
+      client_name   = string
+      redirect_uris = list(string)
+    })), [])
+    introspection_client_id  = optional(string, "mcp-nextsteps-stage")
     users_proxy_image        = optional(string)
     media_provider_variables = optional(set(string), [])
     enabled                  = optional(bool, false)

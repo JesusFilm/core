@@ -75,6 +75,7 @@ locals {
 
 module "api-gateway-stage" {
   additional_environment_variables = var.mcp_stage.enabled ? local.mcp_participant_variables.gateway : []
+  plain_environment                = var.mcp_stage.enabled ? local.mcp_participant_environment.gateway : {}
   source                           = "../../../apis/api-gateway/infrastructure"
   ecs_config = merge(local.public_ecs_config, {
     alb_target_group = merge(local.alb_target_group, {
@@ -103,6 +104,7 @@ module "api-analytics" {
 
 module "api-journeys-modern" {
   additional_environment_variables = var.mcp_stage.enabled ? local.mcp_participant_variables.journeys : []
+  plain_environment                = var.mcp_stage.enabled ? local.mcp_participant_environment.journeys : {}
   source                           = "../../../apis/api-journeys/infrastructure"
   ecs_config                       = local.internal_ecs_config
   env                              = "stage"
@@ -133,6 +135,7 @@ module "api-users" {
   additional_target_group_arns     = var.mcp_stage.enabled ? [module.mcp_next_steps.users_issuer_target_group_arn] : []
   additional_security_group_ids    = var.mcp_stage.enabled ? [module.mcp_next_steps.users_issuer_security_group_id] : []
   additional_environment_variables = var.mcp_stage.enabled ? local.mcp_participant_variables.users : []
+  plain_environment                = var.mcp_stage.enabled ? local.mcp_participant_environment.users : {}
   optional_environment_variables   = var.mcp_stage.enabled ? ["AUTH_CIMD_ORIGINS"] : []
   source                           = "../../../apis/api-users/infrastructure"
   ecs_config                       = local.internal_ecs_config
@@ -146,6 +149,7 @@ module "api-users" {
 
 module "api-media" {
   additional_environment_variables = var.mcp_stage.enabled ? concat(local.mcp_participant_variables.media, tolist(var.mcp_stage.media_provider_variables)) : []
+  plain_environment                = var.mcp_stage.enabled ? local.mcp_participant_environment.media : {}
   optional_environment_variables   = var.mcp_stage.enabled ? ["MCP_MEDIA_INGRESS_URL"] : []
   source                           = "../../../apis/api-media/infrastructure"
   ecs_config                       = local.internal_ecs_config

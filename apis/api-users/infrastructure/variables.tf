@@ -79,3 +79,9 @@ variable "mcp_ingress" {
     error_message = "Authorization ingress requires stage and a digest-pinned nginx image."
   }
 }
+
+variable "plain_environment" {
+  description = "Non-secret environment supplied by the environment stack."
+  type        = map(string)
+  default     = {}
+}

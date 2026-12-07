@@ -42,8 +42,8 @@ The operator must approve these names and the sequence before executing it:
    Populate the stage-only configuration below, check exact bindings and distinct
    participant credentials, and qualify compatible Users, Gateway, Journeys and
    Media images. Runtime tasks must not receive migration credentials.
-6. Under #10583 authorization, set the staging MCP task’s
-   `MCP_ADMISSION_ENABLED` to `true` for the ALB readiness check and supply
+6. Under #10583 authorization, keep the default admission enabled for the ALB
+   readiness check and supply
    `mcp_stage.enabled = true`, `image_digest`
    and `users_proxy_image`. Missing or malformed digests fail validation. Approve
    a fresh redacted plan, including the Users task definition change, its proxy,
@@ -108,40 +108,49 @@ repository's existing token naming convention. The `prd` path segment is the
 central infrastructure namespace, not permission to use production credentials.
 The token must be scoped to this stage config. OpenTofu reads it; ECS does not.
 
-The explicit allowlist in
+Terraform supplies the known endpoints, audiences, environments and flags as
+plain ECS environment values. They are derived in [`mcp.tf`](mcp.tf), with the
+proposed hostnames defined once in `local.mcp_hosts`. Gateway keeps its existing
+public origin. Do not provision those values as new Doppler/SSM entries.
+
+The explicit credential allowlist in
 [`mcps/next-steps/infrastructure/main.tf`](../../../mcps/next-steps/infrastructure/main.tf)
-publishes runtime values to `/ecs/mcp-nextsteps/stage/NAME` as SecureStrings. ECS
+publishes credentials to `/ecs/mcp-nextsteps/stage/NAME` as SecureStrings. ECS
 injects references, not literal secrets. Counterpart names in
 [`mcp.tf`](mcp.tf) extend the existing `api-users`, `api-gateway`, `api-journeys`
 and `api-media` stage service allowlists and SSM paths. Use their existing stage
 Doppler configs and existing SSM token references; do not introduce replacement
 service configs. Check the live stage config selected by each existing token.
-Every required key must exist and be nonempty before enabling the gate. Optional
+Every required key must exist and be nonempty before enabling the gate. Missing
+or blank required values, including `PG_DATABASE_URL_USERS_AUTH`, fail a plan
+precondition naming the setting before SSM publication. Provision the restricted
+Users role and populate that URL first; an empty placeholder cannot enable Users.
+Optional
 `AUTH_CIMD_ORIGINS` in API Users and `MCP_MEDIA_INGRESS_URL` in API Media are
 published to SSM and injected only when configured. Dynamic client registration
 can use an empty origins list.
 
-| Setting                                                                                                                          | Proposed value or binding                                                                         |
-| -------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
-| MCP `MCP_HOST`, `MCP_PORT`                                                                                                       | `0.0.0.0`, `4010`                                                                                 |
-| `MCP_PUBLIC_URL`, Users `AUTH_AUDIENCE`                                                                                          | `https://mcp-nextsteps.stage.central.jesusfilm.org/mcp`                                           |
-| `MCP_ISSUER_URL`, all `MCP_READ_ISSUER`, Users `AUTH_ISSUER`                                                                     | `https://auth-nextsteps.stage.central.jesusfilm.org`                                              |
-| `MCP_AUTHORITY_URL`, owning APIs' `MCP_READ_AUTHORITY_URL`, Users `USERS_AUTHORIZATION_PRIVATE_ORIGIN`                           | `https://users-mcp-private.stage.central.jesusfilm.org`                                           |
-| `MCP_GATEWAY_URL`                                                                                                                | `https://api-gateway.stage.central.jesusfilm.org`                                                 |
-| All `MCP_READ_GATEWAY_AUDIENCE`, Users `AUTH_READ_GATEWAY_AUDIENCE`                                                              | `https://api-gateway.stage.central.jesusfilm.org/mcp/reads`                                       |
-| Users `AUTH_GATEWAY_URL`                                                                                                         | `https://api-gateway.stage.central.jesusfilm.org/graphql`                                         |
-| Gateway `MCP_READ_OWNER_URL`                                                                                                     | `https://journeys-mcp-private.stage.central.jesusfilm.org/mcp/reads`                              |
-| Journeys `MCP_MEDIA_OWNER_URL`                                                                                                   | `https://media-mcp-private.stage.central.jesusfilm.org/mcp/media-sources`                         |
-| MCP `MCP_AUTHORING_INTERNAL_URL`, Journeys `MCP_AUTHORING_AUTHORITY_URL`                                                         | `https://mcp-private.stage.central.jesusfilm.org/internal/authoring/decision`                     |
-| All `MCP_READ_ENVIRONMENT`, Users `AUTH_ENVIRONMENT`                                                                             | `stage`                                                                                           |
-| `MCP_AUTH_MODE`                                                                                                                  | `granted-reads` for qualification; never use disabled auth as an enabled rollout shortcut         |
-| `MCP_ADMISSION_ENABLED`                                                                                                          | `true` for an enabled ECS task. The ALB expects 200 from `/ready`, which returns 503 while false. |
-| `MCP_AUTHORING_ENABLED`, Users `USERS_AUTHORIZATION_ENABLED`, Gateway/Journeys `MCP_READS_ENABLED`, Journeys `MCP_EDITS_ENABLED` | Operator-controlled booleans, consistent with qualified participant configuration                 |
-| `MCP_REQUEST_DEADLINE_MS`, `MCP_DRAIN_DEADLINE_MS`                                                                               | `20000`, `10000`                                                                                  |
-| `MCP_MAX_REQUEST_BYTES`, `MCP_MAX_RESPONSE_BYTES`, `MCP_MAX_CONCURRENT_REQUESTS`                                                 | `278528`, `1048576`, `64` per replica                                                             |
-| All `MCP_READ_PUBLIC_KEY`                                                                                                        | Only the public verification JWK from Users' signing key set                                      |
-| Users `AUTH_ADMIN_ORIGIN`, existing `JOURNEYS_ADMIN_URL`, `AUTH_FIREBASE_PROJECT_ID`, `GOOGLE_APPLICATION_JSON`                  | Exact approved stage Admin origin and matching stage Firebase project                             |
-| Users `AUTH_CLIENTS`, `AUTH_CIMD_ORIGINS`                                                                                        | Approved real-client redirect and metadata-origin allowlists; do not infer wildcard origins       |
+| Setting                                                                                                                          | Proposed value or binding                                                                                                        |
+| -------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| MCP `MCP_HOST`, `MCP_PORT`                                                                                                       | `0.0.0.0`, `4010`                                                                                                                |
+| `MCP_PUBLIC_URL`, Users `AUTH_AUDIENCE`                                                                                          | `https://mcp-nextsteps.stage.central.jesusfilm.org/mcp`                                                                          |
+| `MCP_ISSUER_URL`, all `MCP_READ_ISSUER`, Users `AUTH_ISSUER`                                                                     | `https://auth-nextsteps.stage.central.jesusfilm.org`                                                                             |
+| `MCP_AUTHORITY_URL`, owning APIs' `MCP_READ_AUTHORITY_URL`, Users `USERS_AUTHORIZATION_PRIVATE_ORIGIN`                           | `https://users-mcp-private.stage.central.jesusfilm.org`                                                                          |
+| `MCP_GATEWAY_URL`                                                                                                                | `https://api-gateway.stage.central.jesusfilm.org`                                                                                |
+| All `MCP_READ_GATEWAY_AUDIENCE`, Users `AUTH_READ_GATEWAY_AUDIENCE`                                                              | `https://api-gateway.stage.central.jesusfilm.org/mcp/reads`                                                                      |
+| Users `AUTH_GATEWAY_URL`                                                                                                         | `https://api-gateway.stage.central.jesusfilm.org/graphql`                                                                        |
+| Gateway `MCP_READ_OWNER_URL`                                                                                                     | `https://journeys-mcp-private.stage.central.jesusfilm.org/mcp/reads`                                                             |
+| Journeys `MCP_MEDIA_OWNER_URL`                                                                                                   | `https://media-mcp-private.stage.central.jesusfilm.org/mcp/media-sources`                                                        |
+| MCP `MCP_AUTHORING_INTERNAL_URL`, Journeys `MCP_AUTHORING_AUTHORITY_URL`                                                         | `https://mcp-private.stage.central.jesusfilm.org/internal/authoring/decision`                                                    |
+| All `MCP_READ_ENVIRONMENT`, Users `AUTH_ENVIRONMENT`                                                                             | `stage`                                                                                                                          |
+| `MCP_AUTH_MODE`                                                                                                                  | `granted-reads` for qualification; never use disabled auth as an enabled rollout shortcut                                        |
+| `MCP_ADMISSION_ENABLED`                                                                                                          | `true` for an enabled ECS task. The ALB expects 200 from `/ready`, which returns 503 while false.                                |
+| `MCP_AUTHORING_ENABLED`, Users `USERS_AUTHORIZATION_ENABLED`, Gateway/Journeys `MCP_READS_ENABLED`, Journeys `MCP_EDITS_ENABLED` | `mcp_stage.features` controls authoring and edits; Users authorization and reads are on when the runtime gate is enabled         |
+| `MCP_REQUEST_DEADLINE_MS`, `MCP_DRAIN_DEADLINE_MS`                                                                               | `20000`, `10000`                                                                                                                 |
+| `MCP_MAX_REQUEST_BYTES`, `MCP_MAX_RESPONSE_BYTES`, `MCP_MAX_CONCURRENT_REQUESTS`                                                 | `278528`, `1048576`, `64` per replica                                                                                            |
+| All `MCP_READ_PUBLIC_KEY`                                                                                                        | Only the public verification JWK from Users' signing key set                                                                     |
+| Users `AUTH_ADMIN_ORIGIN`, existing `JOURNEYS_ADMIN_URL`, `AUTH_FIREBASE_PROJECT_ID`, `GOOGLE_APPLICATION_JSON`                  | Exact approved stage Admin origin and matching stage Firebase project                                                            |
+| Users `AUTH_CLIENTS`, `AUTH_CIMD_ORIGINS`                                                                                        | `AUTH_CLIENTS` comes from `mcp_stage.auth_clients`; `AUTH_CIMD_ORIGINS` stays an optional Doppler allowlist. No wildcard origins |
 
 Provision independent random participant credentials of at least 32 bytes. Preserve
 these counterpart bindings, and keep the separate groups distinct:
@@ -157,37 +166,93 @@ these counterpart bindings, and keep the separate groups distinct:
 | Media `MEDIA_MCP_INTERNAL_SECRET`       | Journeys `MEDIA_MCP_INTERNAL_SECRET`                                          |
 
 Users alone retains `AUTH_JWKS`, `AUTH_COOKIE_KEYS`,
-`AUTH_INTROSPECTION_CLIENT_ID`, `AUTH_INTROSPECTION_CLIENT_SECRET`,
-`AUTH_OPERATIONS_SECRET`, `AUTH_PERMISSION_USERS_SECRET` and
-`PG_DATABASE_URL_USERS_AUTH`. Follow its same-database, different-role and
+`AUTH_INTROSPECTION_CLIENT_SECRET`, `AUTH_OPERATIONS_SECRET` and
+`PG_DATABASE_URL_USERS_AUTH`. `AUTH_INTROSPECTION_CLIENT_ID` is plain environment
+from `mcp_stage.introspection_client_id`, default `mcp-nextsteps-stage`. Embedded
+Users retires accounts in-process, so it does not select or require
+`AUTH_PERMISSION_USERS_SECRET`. Non-embedded authorization still requires that
+credential, and any supplied credentials must remain distinct. Follow its
+same-database, different-role and
 `sslmode=verify-full` requirements. Operations credentials stay with the operator
 and Users. No authority private key, database URL, media credential or AWS access
 key is selected for the MCP task. Its LaunchDarkly key is
 `MCP_LAUNCH_DARKLY_SDK_KEY`. When `MCP_AUTHORING_ENABLED=true`, provision
-the approved least-privilege staging Firebase identity as the String
-`GOOGLE_APPLICATION_JSON` in `mcp-nextsteps/stg`. The MCP task receives it via a
+the String `GOOGLE_APPLICATION_JSON` in `mcp-nextsteps/stg` as the Doppler
+cross-project reference `${api-users.stg.GOOGLE_APPLICATION_JSON}`. Reuse the
+existing API Users Firebase identity rather than copying its JSON. The MCP task
+receives it via a
 SecureString reference only in authoring mode. Use the same Firebase project
 as API Users.
 
 Media retains all existing Cloudflare, Mux, Unsplash and Firebase credentials.
-Its `JOURNEYS_ADMIN_URL` is now explicitly selected for the upload-origin check.
+Its `JOURNEYS_ADMIN_URL` is explicitly selected for the upload-origin check.
+For #10926 staging generation, retain the existing Editor generator settings
+`CLOUDFLARE_IMAGES_TOKEN`, `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_IMAGE_ACCOUNT`.
+`MCP_IMAGE_GENERATION_ENABLED` is supplied to both Media and Journeys from the
+same feature input. Leave `CLOUDFLARE_WORKERS_AI_TOKEN` unselected for this rollout.
 Keep the media/upload/video/generation booleans false until their provider and
 ingress qualification is complete. Optional unprovisioned Media references are
 `CLOUDFLARE_WORKERS_AI_TOKEN`, `YOUTUBE_CAPTIONS_CLIENT_ID`,
 `YOUTUBE_CAPTIONS_CLIENT_SECRET`, and `YOUTUBE_CAPTIONS_REFRESH_TOKEN`. Select only
 approved populated names with `mcp_stage.media_provider_variables`; this input
-rejects other names. Do not add them to MCP. `MCP_MEDIA_UPLOAD_LIMIT`,
-`MCP_GENERATION_POLL_INTERVAL_MS` and `MCP_GENERATION_OBSERVATION_MS` belong to
-Media, with initial bounds `2`, `10000` and `900000` respectively.
+rejects other names, with validation owned only by the stage module. Do not add
+them to MCP. Media uses its code defaults for `MCP_MEDIA_UPLOAD_LIMIT`,
+`MCP_GENERATION_POLL_INTERVAL_MS` and `MCP_GENERATION_OBSERVATION_MS`, respectively
+`2`, `10000` and `900000`; these no longer require Doppler/SSM entries.
+
+All optional capabilities default off in the single `mcp_stage.features` object:
+`authoring`, `edits`, `media`, `image_uploads`, `video_uploads` and
+`image_generation`. Terraform fans the media flags out to Journeys and Media.
+Authoring also selects MCP's Firebase identity and authority credentials.
+Changing a feature requires a qualified participant image and the corresponding
+manual checks before the operator enables it. The runtime gate remains off by
+default. For example, the reviewed generation mapping for #10583 is
+`features.image_generation` to `MCP_IMAGE_GENERATION_ENABLED` in both owners,
+using their existing credentials and no dedicated Workers AI token.
+
+MCP uses code defaults for port 4010, admission enabled, request deadline 20000 ms,
+drain 10000 ms, request limit 278528 bytes, response limit 1048576 bytes and
+concurrency 64. No matching Doppler/SSM keys are needed. A non-default module port
+is injected as plain environment to keep its listener and target group aligned.
+The host remains explicitly `0.0.0.0` because the code default is loopback.
+
+Real-client registrations are operator data in `mcp_stage.auth_clients`, a list
+of `client_id`, `client_name` and `redirect_uris`, default empty. Populate exact
+approved client redirects rather than deriving them from the infrastructure
+hostnames. Stage identity values `AUTH_ADMIN_ORIGIN`, `AUTH_FIREBASE_PROJECT_ID`
+and `JOURNEYS_ADMIN_URL` retain their existing Doppler ownership; they are not
+inferred from an MCP hostname. Keep the Firebase project matched to the referenced
+API Users identity. Other derived endpoints and flags need no Doppler copy.
 
 For Admin consent, sync `MCP_ISSUER_URL` from `journeys-admin/stg` to the existing
 staging Vercel deployment. Once approved, set
 the same browser-reachable HTTPS `MCP_MEDIA_INGRESS_URL` in `api-media/stg`
-and `journeys-admin/stg`, and sync it to the Admin deployment. The browser
+and `journeys-admin/stg`, and sync it to the Admin deployment. The current browser
 fallback needs the authenticated `/mcp/uploads/{jobId}` metadata route and
 provider callbacks still need operator qualification. The stage routing above
 keeps the existing internal Media listener private. File bytes go directly
 to Cloudflare Images or Mux.
+
+A GraphQL upload-job migration through Gateway would remove the browser-facing
+Media metadata origin, its CORS policy and `MCP_MEDIA_INGRESS_URL`. This PR keeps
+that optional setting for the current REST contract and does not open new public
+Media ingress. Migrating the four operations also requires Media schema,
+Gateway composition, Admin Apollo/JWT calls and job-output cleanup verification.
+Complete that application change before removing the compatibility setting.
+
+Replacing the Users proxy with a separate public OAuth listener is also an
+application change. The current Users host has a single listener on 4002, rejects
+unknown Host headers and handles readiness after that check. A second port alone
+would leave target-IP health probes and existing Gateway requests failing. An
+owning-runtime change must implement and unit-test listener isolation, forwarded
+headers, issuer URL construction, private readiness and Gateway compatibility,
+then qualify the matching image and security-group/target-group changes before
+dropping the proxy. Keep the existing proxy and its qualification requirements
+until that contract is available.
+
+The reviewer confirmed operator ownership of the restricted Users database role
+and SSM Doppler token. This records ownership only; verify their provisioning
+under #10583 without copying Slack credentials into this repository.
 
 SecureString values and Doppler data still enter sensitive OpenTofu state. The
 existing encrypted, locked remote backend and access controls remain required.
@@ -237,11 +302,11 @@ tofu -chdir=infrastructure test \
   -filter=tests/ecs-optional-doppler.tftest.hcl
 ```
 
-Also format the scoped MCP/API module folders. The seven mocked, plan-only checks
+Also format the scoped MCP/API module folders. The thirteen mocked, plan-only checks
 cover bootstrap isolation, enabled ingress and replicas, public route allowlists,
 Firebase-backed authoring, optional Doppler settings, missing images, production
-rejection and replica limits. Stage service qualification requires separate
-operator evidence. MCP automated verification remains unit-only under #10799 and
+rejection, replica limits, required-secret rejection and plain-environment/secret
+separation. Stage service qualification requires separate operator evidence. MCP automated verification remains unit-only under #10799 and
 [the testing contract](../../../mcps/next-steps/TESTING.md). The mocked plans
 check configuration without listeners or service processes.
 
