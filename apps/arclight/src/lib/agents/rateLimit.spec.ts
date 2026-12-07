@@ -1,3 +1,5 @@
+import { EventEmitter } from 'node:events'
+
 import { logger } from '../../logger'
 
 import {
@@ -9,55 +11,78 @@ import {
 
 type ExecResult = Array<[Error | null, unknown]>
 
-const { store, incr, expire, exec } = vi.hoisted(() => {
-  const store = new Map<string, number>()
+interface MockRedis extends EventEmitter {
+  status: string
+}
+
+const { store, redisOptions, redisClients, initialStatus, incr, expire, exec } =
+  vi.hoisted(() => {
+    const store = new Map<string, number>()
+    return {
+      store,
+      redisOptions: [] as unknown[],
+      redisClients: [] as MockRedis[],
+      initialStatus: { value: 'ready' },
+      incr: vi.fn((key: string) => {
+        const count = (store.get(key) ?? 0) + 1
+        store.set(key, count)
+        return count
+      }),
+      expire: vi.fn((_key: string, _seconds: number): number => 1),
+      exec: vi.fn(
+        async (results: ExecResult): Promise<ExecResult | null> => results
+      )
+    }
+  })
+
+vi.mock('ioredis', async () => {
+  const { EventEmitter } =
+    await vi.importActual<typeof import('node:events')>('node:events')
   return {
-    store,
-    incr: vi.fn((key: string) => {
-      const count = (store.get(key) ?? 0) + 1
-      store.set(key, count)
-      return count
-    }),
-    expire: vi.fn((_key: string, _seconds: number): number => 1),
-    exec: vi.fn(
-      async (results: ExecResult): Promise<ExecResult | null> => results
-    )
+    Redis: class extends EventEmitter {
+      status = initialStatus.value
+      constructor(options: unknown) {
+        super()
+        redisOptions.push(options)
+        redisClients.push(this)
+      }
+
+      disconnect() {
+        this.status = 'end'
+      }
+
+      multi() {
+        const queued: Array<() => unknown> = []
+        const chain = {
+          incr(key: string) {
+            queued.push(() => incr(key))
+            return chain
+          },
+          expire(key: string, seconds: number) {
+            queued.push(() => expire(key, seconds))
+            return chain
+          },
+          exec: async () => {
+            // ioredis rejects at once when not ready and the offline queue is off
+            if (this.status !== 'ready') {
+              throw new Error("Stream isn't writeable")
+            }
+            return await exec(
+              queued.map((run): [Error | null, unknown] => {
+                try {
+                  return [null, run()]
+                } catch (error) {
+                  return [error as Error, null]
+                }
+              })
+            )
+          }
+        }
+        return chain
+      }
+    }
   }
 })
-
-vi.mock('ioredis', () => ({
-  Redis: class {
-    status = 'ready'
-    multi() {
-      const queued: Array<() => unknown> = []
-      const chain = {
-        incr(key: string) {
-          queued.push(() => incr(key))
-          return chain
-        },
-        expire(key: string, seconds: number) {
-          queued.push(() => expire(key, seconds))
-          return chain
-        },
-        exec: async () =>
-          await exec(
-            queued.map((run): [Error | null, unknown] => {
-              try {
-                return [null, run()]
-              } catch (error) {
-                return [error as Error, null]
-              }
-            })
-          )
-      }
-      return chain
-    }
-
-    on(): this {
-      return this
-    }
-  }
-}))
 
 vi.mock('../../logger', () => {
   const mockLogger = {
@@ -152,6 +177,7 @@ describe('checkRateLimit', () => {
 
   afterEach(() => {
     vi.useRealTimers()
+    initialStatus.value = 'ready'
   })
 
   it('rejects an unknown api key', async () => {
@@ -316,6 +342,45 @@ describe('checkRateLimit', () => {
     expect(result.headers['RateLimit-Remaining']).toBe('9')
   })
 
+  it('fails commands fast instead of queueing them while Redis is offline', async () => {
+    await hit('10.0.0.30')
+    expect(redisOptions.at(-1)).toMatchObject({ enableOfflineQueue: false })
+  })
+
+  it('counts requests that arrive while a new client is connecting', async () => {
+    await hit('10.0.0.40')
+    redisClients.at(-1)!.status = 'end'
+    initialStatus.value = 'connecting'
+
+    const pending = hit('10.0.0.40')
+    await vi.advanceTimersByTimeAsync(10)
+    const connecting = redisClients.at(-1)!
+    expect(connecting.status).toBe('connecting')
+    connecting.status = 'ready'
+    connecting.emit('ready')
+
+    const result = await pending
+    expect(result.headers['RateLimit-Remaining']).toBe('8')
+    expect(logger.warn).not.toHaveBeenCalled()
+  })
+
+  it('fails open at once when a new client cannot connect', async () => {
+    await hit('10.0.0.41')
+    redisClients.at(-1)!.status = 'end'
+    initialStatus.value = 'connecting'
+
+    const pending = hit('10.0.0.41')
+    const connecting = redisClients.at(-1)!
+    connecting.status = 'reconnecting'
+    connecting.emit('error', new Error('connection refused'))
+
+    const result = await pending
+    expect(result.ok).toBe(true)
+    expect(logger.warn).toHaveBeenCalledTimes(1)
+    expect(incr).toHaveBeenCalledTimes(1)
+    connecting.status = 'ready'
+  })
+
   it('allows the request and warns once when Redis fails', async () => {
     exec.mockRejectedValueOnce(new Error('connection refused'))
     const result = await hit('10.0.0.9')
@@ -331,5 +396,34 @@ describe('checkRateLimit', () => {
     const result = await pending
     expect(result.ok).toBe(true)
     expect(logger.warn).toHaveBeenCalledTimes(1)
+  })
+
+  it('drops the stalled client after a timeout so its queue is released', async () => {
+    exec.mockReturnValueOnce(new Promise<ExecResult>(() => undefined))
+    const pending = hit('10.0.0.50')
+    const stalled = redisClients.at(-1)!
+    await vi.advanceTimersByTimeAsync(250)
+    await pending
+    expect(stalled.status).toBe('end')
+
+    const result = await hit('10.0.0.50')
+    expect(redisClients.at(-1)).not.toBe(stalled)
+    expect(result.ok).toBe(true)
+    expect(logger.warn).toHaveBeenCalledTimes(1)
+  })
+
+  it('measures the countdown after the Redis reply', async () => {
+    for (let i = 0; i < 10; i++) await hit('10.0.0.51')
+    vi.setSystemTime(new Date('2026-01-01T00:00:14.990Z'))
+    exec.mockImplementationOnce(async (results: ExecResult) => {
+      await new Promise((resolve) => setTimeout(resolve, 20))
+      return results
+    })
+    const pending = hit('10.0.0.51')
+    await vi.advanceTimersByTimeAsync(20)
+    const limited = await pending
+    expect(limited.status).toBe(429)
+    expect(limited.headers['Retry-After']).toBe('45')
+    expect(limited.headers['RateLimit-Reset']).toBe('45')
   })
 })
