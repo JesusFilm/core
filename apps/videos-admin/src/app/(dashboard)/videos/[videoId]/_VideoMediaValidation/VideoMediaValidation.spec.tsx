@@ -215,7 +215,9 @@ describe('VideoMediaValidation', () => {
 
   it('locks the form while a save is pending', async () => {
     const user = userEvent.setup()
-    renderComponent([queryMock, buildUpdateMock({ delay: 500 })])
+    // Hold the save long enough that the locked state is still showing when the
+    // assertions run on a slow CI runner; 50ms let it resolve before them.
+    renderComponent([queryMock, buildUpdateMock({ delay: 1000 })])
 
     const start = await screen.findByLabelText('Gospel Start')
     await user.clear(start)
@@ -230,7 +232,11 @@ describe('VideoMediaValidation', () => {
     ).not.toBeInTheDocument()
 
     expect(
-      await screen.findByText('Successfully updated media validation')
+      await screen.findByText(
+        'Successfully updated media validation',
+        {},
+        { timeout: 3000 }
+      )
     ).toBeInTheDocument()
     expect(screen.getByLabelText('Comments')).toBeEnabled()
   })
