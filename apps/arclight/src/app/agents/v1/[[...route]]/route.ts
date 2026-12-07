@@ -71,7 +71,7 @@ app.use('*', async (c, next) => {
   if (UNLIMITED_PATHS.has(c.req.path)) {
     return next()
   }
-  const result = checkRateLimit(c.req.raw)
+  const result = await checkRateLimit(c.req.raw)
   for (const [name, value] of Object.entries(result.headers)) {
     c.header(name, value)
   }
