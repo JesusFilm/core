@@ -161,6 +161,39 @@ describe('videoVariantUpload lifecycle API', () => {
     )
   })
 
+  it('rejects an upload for a collection with no children', async () => {
+    const START_UPLOAD = graphql(`
+      mutation StartVideoVariantUploadForChildlessCollection(
+        $input: VideoVariantUploadStartInput!
+      ) {
+        videoVariantUploadStart(input: $input) {
+          id
+        }
+      }
+    `)
+
+    prismaMock.video.findUnique.mockResolvedValue({
+      label: 'collection',
+      childIds: []
+    } as any)
+
+    const result = await publisherClient({
+      document: START_UPLOAD,
+      variables: {
+        input: {
+          source: 'videos-admin',
+          videoId: 'video-id',
+          edition: 'base',
+          languageId: '529',
+          version: 1
+        }
+      } as any
+    })
+
+    expect(result).toHaveProperty('errors.0.extensions.code', 'BAD_USER_INPUT')
+    expect(prismaMock.videoVariantUpload.create).not.toHaveBeenCalled()
+  })
+
   it('marks an upload as R2 uploaded only when a linked R2 public URL exists', async () => {
     const MARK_R2_COMPLETE = graphql(`
       mutation MarkVideoVariantUploadR2Complete($id: ID!) {

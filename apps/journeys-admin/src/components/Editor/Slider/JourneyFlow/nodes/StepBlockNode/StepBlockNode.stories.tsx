@@ -185,11 +185,22 @@ const videoNode = {
                 }
               ],
               image:
-                'https://d1wl257kev7hsz.cloudfront.net/cinematics/lrg_cine_install.jpg',
+                'https://imagedelivery.net/testAccount/cinematics/lrg_cine_install.jpg',
               variant: {
                 __typename: 'VideoVariant',
                 id: '1_529-0-TrainV_1Install',
-                hls: 'https://arc.gt/zxqrt'
+                hls: 'https://arc.gt/zxqrt',
+                language: {
+                  __typename: 'Language',
+                  id: '529',
+                  name: [
+                    {
+                      __typename: 'LanguageName',
+                      value: 'English',
+                      primary: true
+                    }
+                  ]
+                }
               }
             },
             action: null,
@@ -271,11 +282,22 @@ const videoNode = {
                     }
                   ],
                   image:
-                    'https://d1wl257kev7hsz.cloudfront.net/cinematics/lrg_cine_install.jpg',
+                    'https://imagedelivery.net/testAccount/cinematics/lrg_cine_install.jpg',
                   variant: {
                     __typename: 'VideoVariant',
                     id: '1_529-0-TrainV_1Install',
-                    hls: 'https://arc.gt/zxqrt'
+                    hls: 'https://arc.gt/zxqrt',
+                    language: {
+                      __typename: 'Language',
+                      id: '529',
+                      name: [
+                        {
+                          __typename: 'LanguageName',
+                          value: 'English',
+                          primary: true
+                        }
+                      ]
+                    }
                   }
                 },
                 action: null,
