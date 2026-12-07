@@ -3542,10 +3542,7 @@ describe('video', () => {
           createdAt: new Date(),
           updatedAt: new Date()
         })
-        mockExistingVideoIds([
-          { id: 'child1' },
-          { id: 'parent-id' }
-        ])
+        mockExistingVideoIds([{ id: 'child1' }, { id: 'parent-id' }])
         prismaMock.video.update.mockResolvedValue({
           id: 'parent-id',
           label: VideoLabel.series,
@@ -3648,10 +3645,7 @@ describe('video', () => {
           createdAt: new Date(),
           updatedAt: new Date()
         })
-        mockExistingVideoIds([
-          { id: 'child1' },
-          { id: 'parent-id' }
-        ])
+        mockExistingVideoIds([{ id: 'child1' }, { id: 'parent-id' }])
         prismaMock.video.update.mockResolvedValue({
           id: 'parent-id',
           label: VideoLabel.series,
@@ -3697,10 +3691,7 @@ describe('video', () => {
           createdAt: new Date(),
           updatedAt: new Date()
         })
-        mockExistingVideoIds([
-          { id: 'child1' },
-          { id: 'parent-id' }
-        ])
+        mockExistingVideoIds([{ id: 'child1' }, { id: 'parent-id' }])
         prismaMock.video.update.mockResolvedValue({
           id: 'parent-id',
           label: VideoLabel.series,
@@ -3731,10 +3722,7 @@ describe('video', () => {
           createdAt: new Date(),
           updatedAt: new Date()
         })
-        mockExistingVideoIds([
-          { id: 'child1' },
-          { id: 'parent-id' }
-        ])
+        mockExistingVideoIds([{ id: 'child1' }, { id: 'parent-id' }])
         prismaMock.video.update.mockResolvedValue({
           id: 'parent-id',
           label: VideoLabel.series,
@@ -4606,8 +4594,7 @@ describe('video', () => {
             middle: [{ id: 'child' }]
           }
           prismaMock.video.findMany.mockImplementation(((args: any) => {
-            const hasSome: string[] | undefined =
-              args?.where?.childIds?.hasSome
+            const hasSome: string[] | undefined = args?.where?.childIds?.hasSome
             if (hasSome != null)
               return Promise.resolve(
                 hasSome.flatMap((id) => parentsById[id] ?? [])
