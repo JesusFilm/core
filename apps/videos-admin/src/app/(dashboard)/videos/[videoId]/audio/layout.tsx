@@ -91,6 +91,40 @@ const GET_VIDEO_VARIANT_UPLOADS = graphql(`
   }
 `)
 
+const supersessionEvidenceStatuses: Array<VideoVariantUploadRow['status']> = [
+  'variantCreated'
+]
+
+function partitionVideoVariantUploads(uploads: VideoVariantUploadRow[]): {
+  outstandingUploads: VideoVariantUploadRow[]
+  supersededUploads: VideoVariantUploadRow[]
+} {
+  const successfulAttempts = uploads.filter(
+    (upload) => upload.status === 'variantCreated'
+  )
+  const incompleteAttempts = uploads.filter(
+    (upload) => upload.status !== 'variantCreated'
+  )
+
+  const isSuperseded = (upload: VideoVariantUploadRow): boolean =>
+    upload.createdAt != null &&
+    successfulAttempts.some(
+      (success) =>
+        success.videoId === upload.videoId &&
+        success.languageId === upload.languageId &&
+        success.edition === upload.edition &&
+        success.createdAt != null &&
+        Date.parse(success.createdAt) > Date.parse(upload.createdAt as string)
+    )
+
+  return {
+    outstandingUploads: incompleteAttempts.filter(
+      (upload) => !isSuperseded(upload)
+    ),
+    supersededUploads: incompleteAttempts.filter(isSuperseded)
+  }
+}
+
 const RESUME_VIDEO_VARIANT_UPLOAD = graphql(`
   mutation ResumeVideoVariantUpload(
     $id: ID!
@@ -155,11 +189,34 @@ export default function ClientLayout({
     fetchPolicy: 'cache-and-network'
   })
 
+  // Successful attempts are only supersession evidence. They are fetched
+  // separately so they cannot evict incomplete attempts from the 100-row
+  // budget above (rows are ordered by updatedAt desc across all languages).
+  const {
+    data: successfulUploadsData,
+    startPolling: startSuccessfulUploadPolling,
+    stopPolling: stopSuccessfulUploadPolling
+  } = useQuery(GET_VIDEO_VARIANT_UPLOADS, {
+    variables: {
+      input: { videoId, statuses: supersessionEvidenceStatuses },
+      limit: 500,
+      languageId: DEFAULT_VIDEO_LANGUAGE_ID
+    },
+    fetchPolicy: 'cache-and-network'
+  })
+
   const [resumeVideoVariantUpload] = useMutation(RESUME_VIDEO_VARIANT_UPLOAD)
 
-  const incompleteUploads = useMemo(
-    () => (uploadsData?.videoVariantUploads ?? []) as VideoVariantUploadRow[],
-    [uploadsData?.videoVariantUploads]
+  const { outstandingUploads, supersededUploads } = useMemo(
+    () =>
+      partitionVideoVariantUploads([
+        ...(uploadsData?.videoVariantUploads ?? []),
+        ...(successfulUploadsData?.videoVariantUploads ?? [])
+      ] as VideoVariantUploadRow[]),
+    [
+      uploadsData?.videoVariantUploads,
+      successfulUploadsData?.videoVariantUploads
+    ]
   )
 
   useEffect(() => {
@@ -176,17 +233,24 @@ export default function ClientLayout({
   }, [pathname])
 
   useEffect(() => {
-    if (incompleteUploads.length > 0 || resumingUploadId != null) {
+    if (outstandingUploads.length > 0 || resumingUploadId != null) {
       startUploadPolling(3000)
-      return () => stopUploadPolling()
+      startSuccessfulUploadPolling(3000)
+      return () => {
+        stopUploadPolling()
+        stopSuccessfulUploadPolling()
+      }
     }
 
     stopUploadPolling()
+    stopSuccessfulUploadPolling()
   }, [
-    incompleteUploads.length,
+    outstandingUploads.length,
     resumingUploadId,
     startUploadPolling,
-    stopUploadPolling
+    stopUploadPolling,
+    startSuccessfulUploadPolling,
+    stopSuccessfulUploadPolling
   ])
 
   const hasPendingPublish = useMemo(
@@ -213,7 +277,7 @@ export default function ClientLayout({
   useEffect(() => {
     if (resumingUploadId == null || isResumeRequestInFlight) return
 
-    const upload = incompleteUploads.find((row) => row.id === resumingUploadId)
+    const upload = outstandingUploads.find((row) => row.id === resumingUploadId)
     if (upload == null) {
       completeResumedUpload()
       return
@@ -230,7 +294,7 @@ export default function ClientLayout({
     enqueueSnackbar,
     resumingUploadId,
     isResumeRequestInFlight,
-    incompleteUploads
+    outstandingUploads
   ])
 
   const handleAddAudioLanguage = useCallback((): void => {
@@ -360,7 +424,8 @@ export default function ClientLayout({
 
     if (
       (!data?.adminVideo.variants || data.adminVideo.variants.length === 0) &&
-      incompleteUploads.length === 0
+      outstandingUploads.length === 0 &&
+      supersededUploads.length === 0
     ) {
       return (
         <Box
@@ -396,7 +461,8 @@ export default function ClientLayout({
       >
         <List disablePadding>
           <IncompleteVideoVariantUploadItems
-            uploads={incompleteUploads}
+            outstandingUploads={outstandingUploads}
+            supersededUploads={supersededUploads}
             resumingUploadId={resumingUploadId}
             isResumeRequestInFlight={isResumeRequestInFlight}
             onAddAudioLanguage={handleAddAudioLanguage}

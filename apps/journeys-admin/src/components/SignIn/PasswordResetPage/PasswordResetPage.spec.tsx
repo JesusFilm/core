@@ -1,4 +1,4 @@
-import { fireEvent, render, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, waitFor, within } from '@testing-library/react'
 import { sendPasswordResetEmail } from 'firebase/auth'
 import { type MockedFunction } from 'vitest'
 
@@ -59,5 +59,40 @@ describe('PasswordResetPage', () => {
     await waitFor(() => {
       expect(mockSendPasswordResetEmail).toHaveBeenCalled()
     })
+  })
+
+  it('should show a loader on send while the reset email is sending', async () => {
+    const mockSendPasswordResetEmail = sendPasswordResetEmail as MockedFunction<
+      typeof sendPasswordResetEmail
+    >
+    let resolveSend: () => void = () => undefined
+    mockSendPasswordResetEmail.mockReturnValueOnce(
+      new Promise((resolve) => {
+        resolveSend = resolve
+      })
+    )
+    const setActivePage = vi.fn()
+
+    const { getByRole } = render(
+      <PasswordResetPage
+        userEmail="test@example.com"
+        setUserEmail={vi.fn()}
+        setActivePage={setActivePage}
+      />
+    )
+    const button = getByRole('button', { name: 'Send' })
+    fireEvent.click(button)
+
+    await waitFor(() =>
+      expect(within(button).getByRole('progressbar')).toBeInTheDocument()
+    )
+    expect(button).toBeDisabled()
+
+    await act(async () => resolveSend())
+
+    await waitFor(() =>
+      expect(within(button).queryByRole('progressbar')).not.toBeInTheDocument()
+    )
+    expect(setActivePage).toHaveBeenCalledWith('reset')
   })
 })

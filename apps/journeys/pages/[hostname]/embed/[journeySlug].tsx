@@ -26,14 +26,18 @@ import { isJourneyNotFoundError } from '../../../src/libs/isJourneyNotFoundError
 import { JOURNEY_STATUS_EXCLUDE_DRAFT } from '../../../src/libs/journeyQueryOptions'
 
 interface HostJourneyEmbedPageProps {
-  host: string
+  hostname: string
   journey: Journey
   locale: string
   rtl: boolean
 }
 
+// The route's dynamic segments. Typing them makes a misspelt key (such as
+// `params.host`) fail type-check instead of reading `undefined`.
+type HostJourneyEmbedParams = { hostname: string; journeySlug: string }
+
 function HostJourneyEmbedPage({
-  host,
+  hostname,
   journey,
   locale,
   rtl
@@ -58,7 +62,7 @@ function HostJourneyEmbedPage({
         openGraph={{
           type: 'website',
           title: journey.seoTitle ?? undefined,
-          url: `https://${host}/${journey.slug}`,
+          url: `https://${hostname}/${journey.slug}`,
           description: journey.seoDescription ?? undefined,
           images:
             journey.primaryImageBlock?.src != null
@@ -92,18 +96,20 @@ function HostJourneyEmbedPage({
   )
 }
 
-export const getStaticProps: GetStaticProps<HostJourneyEmbedPageProps> = async (
-  context
-) => {
+export const getStaticProps: GetStaticProps<
+  HostJourneyEmbedPageProps,
+  HostJourneyEmbedParams
+> = async (context) => {
+  const hostname = context.params?.hostname ?? ''
   const apolloClient = createApolloClient()
   try {
     const { data } = await apolloClient.query<GetJourney, GetJourneyVariables>({
       query: GET_JOURNEY,
       variables: {
-        id: context.params?.journeySlug?.toString() ?? '',
+        id: context.params?.journeySlug ?? '',
         idType: IdType.slug,
         options: {
-          hostname: context.params?.hostname?.toString() ?? '',
+          hostname,
           status: JOURNEY_STATUS_EXCLUDE_DRAFT
         }
       }
@@ -117,7 +123,7 @@ export const getStaticProps: GetStaticProps<HostJourneyEmbedPageProps> = async (
     return {
       props: {
         flags: await getFlags(),
-        host: context.params?.host?.toString() ?? '',
+        hostname,
         ...(await serverSideTranslations(
           locale ?? 'en',
           ['apps-journeys', 'libs-journeys-ui'],

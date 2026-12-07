@@ -408,22 +408,23 @@ export interface GetAdminJourneyWithPlausibleToken_journey_blocks_VideoBlock_med
   mobileCinematicHigh: string | null;
 }
 
-export interface GetAdminJourneyWithPlausibleToken_journey_blocks_VideoBlock_mediaVideo_Video_variant {
-  __typename: "VideoVariant";
-  id: string;
-  hls: string | null;
-}
-
-export interface GetAdminJourneyWithPlausibleToken_journey_blocks_VideoBlock_mediaVideo_Video_variantLanguages_name {
+export interface GetAdminJourneyWithPlausibleToken_journey_blocks_VideoBlock_mediaVideo_Video_variant_language_name {
   __typename: "LanguageName";
   value: string;
   primary: boolean;
 }
 
-export interface GetAdminJourneyWithPlausibleToken_journey_blocks_VideoBlock_mediaVideo_Video_variantLanguages {
+export interface GetAdminJourneyWithPlausibleToken_journey_blocks_VideoBlock_mediaVideo_Video_variant_language {
   __typename: "Language";
   id: string;
-  name: GetAdminJourneyWithPlausibleToken_journey_blocks_VideoBlock_mediaVideo_Video_variantLanguages_name[];
+  name: GetAdminJourneyWithPlausibleToken_journey_blocks_VideoBlock_mediaVideo_Video_variant_language_name[];
+}
+
+export interface GetAdminJourneyWithPlausibleToken_journey_blocks_VideoBlock_mediaVideo_Video_variant {
+  __typename: "VideoVariant";
+  id: string;
+  hls: string | null;
+  language: GetAdminJourneyWithPlausibleToken_journey_blocks_VideoBlock_mediaVideo_Video_variant_language;
 }
 
 export interface GetAdminJourneyWithPlausibleToken_journey_blocks_VideoBlock_mediaVideo_Video {
@@ -432,7 +433,6 @@ export interface GetAdminJourneyWithPlausibleToken_journey_blocks_VideoBlock_med
   title: GetAdminJourneyWithPlausibleToken_journey_blocks_VideoBlock_mediaVideo_Video_title[];
   images: GetAdminJourneyWithPlausibleToken_journey_blocks_VideoBlock_mediaVideo_Video_images[];
   variant: GetAdminJourneyWithPlausibleToken_journey_blocks_VideoBlock_mediaVideo_Video_variant | null;
-  variantLanguages: GetAdminJourneyWithPlausibleToken_journey_blocks_VideoBlock_mediaVideo_Video_variantLanguages[];
 }
 
 export interface GetAdminJourneyWithPlausibleToken_journey_blocks_VideoBlock_mediaVideo_MuxVideo {

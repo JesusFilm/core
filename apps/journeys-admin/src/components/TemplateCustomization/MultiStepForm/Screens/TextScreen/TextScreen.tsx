@@ -24,11 +24,32 @@ export const JOURNEY_CUSTOMIZATION_FIELD_UPDATE = gql`
   }
 `
 
+// Commits a chip's text to state. A cleared (empty or whitespace-only) chip is
+// reverted in state by onValueChange, but when that reverted value equals what
+// React last rendered, React skips the DOM update and the chip stays blank. So
+// repaint the fallback into the chip here. Run it once per edit, from onBlur
+// only: after the repaint the chip reads as the fallback, so a second commit
+// would save that fallback as a new value.
+function commitEditableValue(
+  element: HTMLElement,
+  key: string,
+  onValueChange: (key: string, value: string) => void,
+  resolveFallback: (key: string) => string | null
+): void {
+  const newValue = element.textContent ?? ''
+  if (newValue.trim() === '') {
+    const fallback = resolveFallback(key)
+    if (fallback != null) element.textContent = fallback
+  }
+  onValueChange(key, newValue)
+}
+
 // Function to render text with editable spans for replaceable parts
 const renderEditableText = (
   text: string | null | undefined,
   replacementItems: JourneyCustomizationField[],
-  onValueChange: (key: string, value: string) => void
+  onValueChange: (key: string, value: string) => void,
+  resolveFallback: (key: string) => string | null
 ): ReactElement[] => {
   const parts: ReactElement[] = []
   let lastIndex = 0
@@ -80,15 +101,18 @@ const renderEditableText = (
           lineHeight: 1.6
         }}
         onBlur={(e) => {
-          const newValue = e.currentTarget.textContent || ''
-          onValueChange(key, newValue)
+          commitEditableValue(
+            e.currentTarget,
+            key,
+            onValueChange,
+            resolveFallback
+          )
         }}
         onKeyDown={(e) => {
           if (e.key === 'Tab' || e.key === 'Enter') {
+            // Blurring commits the edit through onBlur.
             e.currentTarget.blur()
 
-            const newValue = e.currentTarget.textContent || ''
-            onValueChange(key, newValue)
             const parent = e.currentTarget.parentElement
             const editables =
               parent != null
@@ -166,6 +190,18 @@ export function TextScreen({ handleNext }: TextScreenProps): ReactElement {
     [journey?.journeyCustomizationFields]
   )
 
+  // What a cleared chip shows: the same as after a reload.
+  const resolveFallback = useCallback(
+    (key: string): string | null => {
+      const originalItem = journey?.journeyCustomizationFields?.find(
+        (o) => o.key === key
+      )
+      if (originalItem == null) return null
+      return originalItem.value || originalItem.defaultValue
+    },
+    [journey?.journeyCustomizationFields]
+  )
+
   async function handleSubmit(): Promise<void> {
     if (!journey) return
     const originalItems = journey.journeyCustomizationFields ?? []
@@ -236,7 +272,8 @@ export function TextScreen({ handleNext }: TextScreenProps): ReactElement {
           {renderEditableText(
             journey?.journeyCustomizationDescription ?? '',
             replacementItems,
-            handleValueChange
+            handleValueChange,
+            resolveFallback
           )}
         </Box>
         <Box
