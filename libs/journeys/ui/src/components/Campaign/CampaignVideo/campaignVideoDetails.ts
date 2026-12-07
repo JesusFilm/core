@@ -97,9 +97,15 @@ function playerMediaVideo(
             : {
                 __typename: 'VideoVariant',
                 id: mediaVideo.variant.id,
-                hls: mediaVideo.variant.hls
-              },
-        variantLanguages: []
+                hls: mediaVideo.variant.hls,
+                // The Campaign fragment doesn't select the variant's language
+                // names, and the player never reads them.
+                language: {
+                  __typename: 'Language',
+                  id: block.videoVariantLanguageId ?? '',
+                  name: []
+                }
+              }
       }
     case 'MuxVideo':
       return {
