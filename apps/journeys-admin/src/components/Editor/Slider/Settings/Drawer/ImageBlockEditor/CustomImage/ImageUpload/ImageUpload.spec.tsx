@@ -1031,6 +1031,74 @@ describe('ImageUpload', () => {
     expect(screen.queryByText('Upload Failed!')).not.toBeInTheDocument()
   })
 
+  it('should keep a failed upload visible after an earlier success times out', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      mockFetch.mockResolvedValueOnce({
+        ok: true,
+        json: async () => await Promise.resolve(cfResponse)
+      } as unknown as Response)
+      mockFetch.mockRejectedValueOnce(new Error('network'))
+      const uploadMock = {
+        request: { query: CREATE_CLOUDFLARE_UPLOAD_BY_FILE },
+        result: {
+          data: {
+            createCloudflareUploadByFile: {
+              id: 'uploadId',
+              uploadUrl: 'https://upload.imagedelivery.net/uploadId',
+              userId: 'userId',
+              __typename: 'CloudflareImage'
+            }
+          }
+        }
+      }
+      const onChange = vi.fn()
+
+      render(
+        <MockedProvider mocks={[uploadMock, uploadMock]}>
+          <ImageUpload
+            onChange={onChange}
+            loading={false}
+            selectedBlock={imageBlock}
+          />
+        </MockedProvider>
+      )
+      const inputEl = screen.getByTestId('drop zone')
+      Object.defineProperty(inputEl, 'files', {
+        value: [new File([PNG_FILE_BYTES], 'first.png', { type: 'image/png' })],
+        configurable: true
+      })
+      fireEvent.drop(inputEl)
+      await waitFor(() => expect(onChange).toHaveBeenCalledTimes(1))
+
+      // The second upload fails with no error code, before the first
+      // success's four-second reset fires
+      Object.defineProperty(inputEl, 'files', {
+        value: [
+          new File([PNG_FILE_BYTES], 'second.png', { type: 'image/png' })
+        ],
+        configurable: true
+      })
+      fireEvent.drop(inputEl)
+      await waitFor(() =>
+        expect(
+          screen.getByText('Something went wrong, try again')
+        ).toBeInTheDocument()
+      )
+
+      vi.advanceTimersByTime(5000)
+
+      await waitFor(() =>
+        expect(
+          screen.getByText('Something went wrong, try again')
+        ).toBeInTheDocument()
+      )
+      expect(screen.getByText('Upload Failed!')).toBeInTheDocument()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('should ignore a drop while the previous one is still uploading', async () => {
     mockFetch.mockClear()
     let finishUpload: (() => void) | undefined

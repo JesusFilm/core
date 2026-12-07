@@ -108,7 +108,12 @@ export function ImageUpload({
     rejectedFiles: FileRejection[]
   ): Promise<void> {
     // A new attempt clears the last one's error at once, not after the file is
-    // prepared and the upload URL is fetched
+    // prepared and the upload URL is fetched. It also cancels the last
+    // success's reset, which would otherwise hide this attempt's failure.
+    if (successResetTimerRef.current != null) {
+      clearTimeout(successResetTimerRef.current)
+      successResetTimerRef.current = null
+    }
     setSuccess(undefined)
     setErrorCode(undefined)
 
@@ -223,9 +228,6 @@ export function ImageUpload({
           focalLeft: 50,
           focalTop: 50
         })
-        if (successResetTimerRef.current != null) {
-          clearTimeout(successResetTimerRef.current)
-        }
         successResetTimerRef.current = setTimeout(
           () => setSuccess(undefined),
           4000
