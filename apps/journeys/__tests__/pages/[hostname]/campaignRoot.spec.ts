@@ -1,7 +1,6 @@
 import { render } from '@testing-library/react'
-import { createElement } from 'react'
-
 import { GetStaticPropsContext } from 'next'
+import { createElement } from 'react'
 
 import { campaignPublic, eurRegion } from '@core/journeys/ui/Campaign/testData'
 
@@ -275,35 +274,41 @@ describe('ordinary canonical redirects preserve each visitor address', () => {
 
   it.each<{
     renderPage: (journeyRedirect: string) => ReturnType<typeof createElement>
-    getProps: typeof getHostRootStaticProps | typeof getLangHostSlugStaticProps
-    params: Record<string, string>
+    getProps: () =>
+      | ReturnType<typeof getHostRootStaticProps>
+      | ReturnType<typeof getLangHostSlugStaticProps>
+    route: string
     path: string
   }>([
     {
       renderPage: (journeyRedirect: string) =>
         createElement(HostRootPage, { journeyRedirect }),
-      getProps: getHostRootStaticProps,
-      params: {},
+      getProps: async () => await getHostRootStaticProps(context({})),
+      route: '/',
       path: '/'
     },
     {
       renderPage: (journeyRedirect: string) =>
         createElement(HostRootPage, { journeyRedirect }),
-      getProps: getLangHostRootStaticProps,
-      params: { lang: 'es' },
+      getProps: async () =>
+        await getLangHostRootStaticProps(context({ lang: 'es' })),
+      route: '/?lang=es',
       path: '/'
     },
     {
       renderPage: (journeyRedirect: string) =>
         createElement(LangHostSlugPage, { journeyRedirect }),
-      getProps: getLangHostSlugStaticProps,
-      params: { lang: 'es', journeySlug: 'only' },
+      getProps: async () =>
+        await getLangHostSlugStaticProps(
+          context({ lang: 'es', journeySlug: 'only' })
+        ),
+      route: '/only?lang=es',
       path: '/only'
     }
   ])(
-    'keeps attribution on $path with params $params without caching visitor data',
-    async ({ renderPage, getProps, params, path }) => {
-      const result = await getProps(context(params))
+    'keeps attribution on $route without caching visitor data',
+    async ({ renderPage, getProps, path }) => {
+      const result = await getProps()
       expect(result).toHaveProperty('props.journeyRedirect', '/only')
       if (!('props' in result)) throw new Error('Expected redirect page props')
       const props = await result.props

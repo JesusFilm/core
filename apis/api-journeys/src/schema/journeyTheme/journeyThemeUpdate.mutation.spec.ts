@@ -49,6 +49,7 @@ describe('journeyThemeUpdate', () => {
   })
 
   function mockThemeOn(journey: ReturnType<typeof journeyWithAccess>): void {
+    prismaMock.journey.findUnique.mockResolvedValue(journey)
     prismaMock.journeyTheme.findUnique.mockResolvedValue({
       ...journeyTheme(),
       journey

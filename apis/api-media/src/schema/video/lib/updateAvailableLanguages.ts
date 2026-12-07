@@ -4,7 +4,12 @@
 // Used by video.ts, videoVariant.ts, videoPublishChildren.mutation.ts, the
 // variant reconciliation / upload workers, and the seedVideoLanguages worker
 
-import { Prisma, type VideoLabel, prisma, sourceTransaction } from '@core/prisma/media/client'
+import {
+  Prisma,
+  type VideoLabel,
+  prisma,
+  sourceTransaction
+} from '@core/prisma/media/client'
 
 import { videoCacheReset } from '../../../lib/videoCacheReset'
 import {

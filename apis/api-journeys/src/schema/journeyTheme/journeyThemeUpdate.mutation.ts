@@ -55,7 +55,11 @@ builder.mutationField('journeyThemeUpdate', (t) =>
           async (tx) =>
             await saveAdminContent(
               tx,
-              { journeyId: journeyTheme.journey.id, entity: 'journeyTheme', id: String(id) },
+              {
+                journeyId: journeyTheme.journey.id,
+                entity: 'journeyTheme',
+                id: String(id)
+              },
               async () =>
                 await tx.journeyTheme.update({
                   ...query,

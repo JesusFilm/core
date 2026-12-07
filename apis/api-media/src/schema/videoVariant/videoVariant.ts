@@ -3,8 +3,7 @@ import compact from 'lodash/compact'
 import {
   Platform,
   prisma,
-  rethrowCoordinatedMediaFailure,
-  sourceTransaction
+  rethrowCoordinatedMediaFailure
 } from '@core/prisma/media/client'
 import type {
   VideoVariant as PrismaVideoVariant,

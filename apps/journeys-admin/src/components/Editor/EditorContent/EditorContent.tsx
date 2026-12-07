@@ -82,36 +82,36 @@ export const EditorContent = memo(function EditorContent({
           <HotkeysProvider>
             <EditorLayoutProvider value={mdUp ? 'layered' : 'slider'}>
               <BlockDeleteProvider>
-              <FontLoader
-                fonts={[
-                  journey?.journeyTheme?.headerFont ?? '',
-                  journey?.journeyTheme?.bodyFont ?? '',
-                  journey?.journeyTheme?.labelFont ?? ''
-                ]}
-              />
-              <JourneyUpdateContext.Provider value={appliedUpdate}>
-                <AppliedJourneyUpdate key={journey?.id} />
-                <Box sx={{ display: 'contents' }}>
-                  <Hotkeys />
-                  <Toolbar user={user} />
-                  {refreshFailed && (
-                    <Alert
-                      severity="warning"
-                      action={
-                        <Button color="inherit" onClick={onRetry}>
-                          {t('Try again')}
-                        </Button>
-                      }
-                    >
-                      {t(
-                        'This journey changed. Could not load the latest changes. Your current view has been kept.'
-                      )}
-                    </Alert>
-                  )}
-                  {mdUp ? <LayeredView /> : <Slider />}
-                  <Fab variant="mobile" />
-                </Box>
-              </JourneyUpdateContext.Provider>
+                <FontLoader
+                  fonts={[
+                    journey?.journeyTheme?.headerFont ?? '',
+                    journey?.journeyTheme?.bodyFont ?? '',
+                    journey?.journeyTheme?.labelFont ?? ''
+                  ]}
+                />
+                <JourneyUpdateContext.Provider value={appliedUpdate}>
+                  <AppliedJourneyUpdate key={journey?.id} />
+                  <Box sx={{ display: 'contents' }}>
+                    <Hotkeys />
+                    <Toolbar user={user} />
+                    {refreshFailed && (
+                      <Alert
+                        severity="warning"
+                        action={
+                          <Button color="inherit" onClick={onRetry}>
+                            {t('Try again')}
+                          </Button>
+                        }
+                      >
+                        {t(
+                          'This journey changed. Could not load the latest changes. Your current view has been kept.'
+                        )}
+                      </Alert>
+                    )}
+                    {mdUp ? <LayeredView /> : <Slider />}
+                    <Fab variant="mobile" />
+                  </Box>
+                </JourneyUpdateContext.Provider>
               </BlockDeleteProvider>
             </EditorLayoutProvider>
           </HotkeysProvider>
