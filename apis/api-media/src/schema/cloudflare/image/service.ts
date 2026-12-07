@@ -7,6 +7,7 @@
 import 'cloudflare/shims/web'
 
 import Cloudflare from 'cloudflare'
+
 import { generateImage } from './generation'
 
 export function getClient(): Cloudflare {

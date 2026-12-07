@@ -21,8 +21,8 @@ import {
   type ImageUploadProvider,
   cloudflareUploadProvider
 } from './mcpImageProvider'
-import { mediaJobHttp } from './mcpMediaJobHttp'
 import { configuredApiMedia } from './mcpMediaAvailability'
+import { mediaJobHttp } from './mcpMediaJobHttp'
 import { createMediaJobs } from './mcpMediaJobs'
 import { createMediaMutationGuard } from './mcpMediaMutations'
 import { mediaProviders } from './mcpMediaProviders'
