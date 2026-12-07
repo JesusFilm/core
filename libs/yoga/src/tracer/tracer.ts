@@ -3,7 +3,7 @@ import { OTLPTraceExporter } from '@opentelemetry/exporter-trace-otlp-grpc'
 import { registerInstrumentations } from '@opentelemetry/instrumentation'
 import { HttpInstrumentation } from '@opentelemetry/instrumentation-http'
 import { resourceFromAttributes } from '@opentelemetry/resources'
-import { SimpleSpanProcessor } from '@opentelemetry/sdk-trace-base'
+import { BatchSpanProcessor } from '@opentelemetry/sdk-trace-base'
 import { NodeTracerProvider } from '@opentelemetry/sdk-trace-node'
 import {
   ATTR_SERVICE_NAME,
@@ -36,10 +36,18 @@ const resource = resourceFromAttributes({
 export const provider = new NodeTracerProvider({
   resource,
   spanProcessors: [
-    new SimpleSpanProcessor(
+    // Batch, not Simple: SimpleSpanProcessor serializes and sends one gRPC
+    // export per finished span on the request thread, and the OTLP exporter
+    // drops any export once 30 are in flight ('Concurrent export limit
+    // reached'). A heavy operation ends dozens of Prisma spans at once, so
+    // spans went missing from prod traces. Batching sends one export per
+    // second (or per 512 spans) and queues up to 2048 between exports.
+    // Up to a second of spans can be lost when a task stops.
+    new BatchSpanProcessor(
       new OTLPTraceExporter({
         url: 'http://0.0.0.0:4317'
-      })
+      }),
+      { scheduledDelayMillis: 1000 }
     )
   ]
 })
@@ -49,8 +57,12 @@ provider.register()
 registerInstrumentations({
   instrumentations: [
     new HttpInstrumentation({
+      // Health checks: the readiness endpoint, and Yoga's /health liveness
+      // endpoint that load balancers may poll every few seconds.
       ignoreIncomingRequestHook: (req) =>
-        req.url?.includes('/.well-known/apollo/server-health') ?? false
+        (req.url?.includes('/.well-known/apollo/server-health') ?? false) ||
+        req.url === '/health' ||
+        (req.url?.startsWith('/health?') ?? false)
     }),
     new PrismaInstrumentation()
   ]
