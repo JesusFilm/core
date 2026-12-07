@@ -10,6 +10,7 @@ import {
   EXPOSED_HEADERS,
   checkRateLimit
 } from '../../../../lib/agents/rateLimit'
+import { COLLECTIONS } from '../../../../lib/agents/service'
 import { logger as parentLogger } from '../../../../logger'
 
 const logger = parentLogger.child({ module: 'agents' })
@@ -114,7 +115,12 @@ const PageLimit = z.coerce
   .min(1)
   .max(50)
   .optional()
-  .openapi({ example: 20 })
+  .openapi({ description: 'Page size, 1 to 50. Defaults to 20.', example: 20 })
+
+const PageCursor = z.string().optional().openapi({
+  description: 'nextCursor from the previous page',
+  example: '20'
+})
 
 const SearchResultSchema = z
   .object({
@@ -252,6 +258,7 @@ const commonErrors = {
 const VideoIdParam = z.object({
   id: z.string().openapi({
     param: { name: 'id', in: 'path' },
+    description: 'Video id from search results or children',
     example: '1_jf6102-0-0'
   })
 })
@@ -275,16 +282,20 @@ const searchRoute = createRoute({
   request: {
     query: z.object({
       language: LanguageQuery,
-      q: z.string().optional().openapi({ example: 'jesús' }),
-      collection: z.string().optional().openapi({
-        description: 'Limit to one collection: JESUS, Magdalena or LUMO',
-        example: 'LUMO'
+      q: z.string().optional().openapi({
+        description: 'Words to match against titles in the language',
+        example: 'jesús'
       }),
-      limit: PageLimit,
-      cursor: z
+      collection: z
         .string()
         .optional()
-        .openapi({ description: 'nextCursor from the previous page' })
+        .openapi({
+          description: 'Limit to one collection',
+          enum: [...COLLECTIONS],
+          example: 'LUMO'
+        }),
+      limit: PageLimit,
+      cursor: PageCursor
     })
   },
   responses: {
@@ -341,10 +352,7 @@ const childrenRoute = createRoute({
     query: z.object({
       language: LanguageQuery,
       limit: PageLimit,
-      cursor: z
-        .string()
-        .optional()
-        .openapi({ description: 'nextCursor from the previous page' })
+      cursor: PageCursor
     })
   },
   responses: {
@@ -373,6 +381,8 @@ const videoLanguagesRoute = createRoute({
   path: '/videos/{id}/languages',
   operationId: 'listVideoLanguages',
   summary: 'List the languages one video is offered in',
+  description:
+    'Every language you can pass to getVideo or listChildren for this video without a not_offered error.',
   request: { params: VideoIdParam },
   responses: {
     200: languagesResponse,
@@ -386,6 +396,8 @@ const languagesRoute = createRoute({
   path: '/languages',
   operationId: 'listLanguages',
   summary: 'List every offered language',
+  description:
+    'Every language search accepts. A single video may be offered in fewer; check listVideoLanguages.',
   responses: { 200: languagesResponse, ...commonErrors }
 })
 
