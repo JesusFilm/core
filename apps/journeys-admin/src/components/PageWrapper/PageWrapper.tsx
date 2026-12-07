@@ -25,6 +25,7 @@ interface PageWrapperProps {
   fadeInNavBar?: boolean
   backHref?: string
   backHrefHistory?: boolean
+  mainHeaderBanner?: ReactNode
   mainHeaderChildren?: ReactNode
   mainBodyPadding?: boolean
   children?: ReactNode
@@ -51,6 +52,7 @@ export function PageWrapper({
   fadeInNavBar = false,
   backHref,
   backHrefHistory,
+  mainHeaderBanner,
   mainHeaderChildren,
   mainBodyPadding = true,
   children,
@@ -63,6 +65,7 @@ export function PageWrapper({
   background,
   backgroundColor
 }: PageWrapperProps): ReactElement {
+  const [bannerHeight, setBannerHeight] = useState(0)
   const [open, setOpen] = useState<boolean>(false)
   const theme = useTheme()
   const viewportHeight = use100vh()
@@ -153,6 +156,8 @@ export function PageWrapper({
             >
               {showMainHeader && (
                 <MainPanelHeader
+                  banner={mainHeaderBanner}
+                  onBannerHeightChange={setBannerHeight}
                   title={title}
                   backHref={backHref}
                   backHrefHistory={backHrefHistory}
@@ -174,7 +179,7 @@ export function PageWrapper({
                           : '100vw'
                   },
                   height: showMainHeader
-                    ? `calc(100% - ${toolbar.height})`
+                    ? `calc(100% - ${toolbar.height} - ${bannerHeight}px)`
                     : '100%'
                 }}
               >

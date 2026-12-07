@@ -25,9 +25,16 @@ vi.mock('graphql-sse', () => ({
 }))
 
 vi.mock('../auth/firebase', () => ({
-  logout: vi.fn().mockResolvedValue(undefined)
+  logout: vi.fn().mockResolvedValue(undefined),
+  getFirebaseAuth: () => ({
+    currentUser: {
+      uid: accountSession.uid,
+      getIdToken: async () => 'account-token'
+    }
+  })
 }))
 
+const accountSession = vi.hoisted(() => ({ uid: 'alice' }))
 const mockCreateClient = createClient as MockedFunction<typeof createClient>
 const mockLogout = logout as MockedFunction<typeof logout>
 
@@ -54,6 +61,50 @@ function mockOperation(
 }
 
 describe('createApolloClient', () => {
+  afterEach(() => vi.unstubAllGlobals())
+  it('rejects a queued account-scoped dismissal after Firebase switches accounts', async () => {
+    accountSession.uid = 'alice'
+    let release!: (response: Response) => void
+    const fetchMock = vi.fn().mockImplementationOnce(
+      () =>
+        new Promise<Response>((resolve) => {
+          release = resolve
+        })
+    )
+    vi.stubGlobal('fetch', fetchMock)
+    const client = createApolloClient()
+    const first = client.mutate({
+      mutation: gql`
+        mutation First {
+          first
+        }
+      `
+    })
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledOnce())
+    const dismissal = client
+      .mutate({
+        mutation: gql`
+          mutation Dismiss {
+            dismissed
+          }
+        `,
+        context: { expectedUserId: 'alice' }
+      })
+      .then(
+        () => undefined,
+        (error: Error) => error
+      )
+    accountSession.uid = 'bob'
+    release(
+      new Response(JSON.stringify({ data: { first: true } }), {
+        headers: { 'Content-Type': 'application/json' }
+      })
+    )
+    await first
+    expect(await dismissal).toEqual(new Error('Session changed'))
+    expect(fetchMock).toHaveBeenCalledOnce()
+    client.stop()
+  })
   beforeEach(() => {
     mockCreateClient.mockReturnValue({
       subscribe: vi.fn()

@@ -151,6 +151,45 @@ function fixture(): LocalProfiles {
 }
 
 describe('local media preflight', () => {
+  it('accepts generation with the inherited Editor settings and no additional credential', () => {
+    const profiles = fixture()
+    const media = profiles['api-media']
+    Object.assign(media, {
+      MCP_IMAGE_UPLOADS_ENABLED: 'true',
+      MCP_IMAGE_GENERATION_ENABLED: 'true',
+      MCP_MEDIA_INGRESS_URL: media.JOURNEYS_ADMIN_URL
+    })
+    profiles['journeys-admin'].MCP_MEDIA_INGRESS_URL =
+      media.MCP_MEDIA_INGRESS_URL
+    expect(
+      validateLocalProfiles(profiles).filter(
+        (entry) => entry.state === 'failed'
+      )
+    ).toEqual([])
+    expect(validateLocalProfiles(profiles)).toContainEqual({
+      component: 'api-media',
+      category: 'generation-provider-config',
+      state: 'configured'
+    })
+  })
+
+  it.each(['CLOUDFLARE_ACCOUNT_ID', 'CLOUDFLARE_IMAGES_TOKEN'] as const)(
+    'rejects enabled generation with missing Editor setting %s',
+    (key) => {
+      const profiles = fixture()
+      Object.assign(profiles['api-media'], {
+        MCP_IMAGE_UPLOADS_ENABLED: 'true',
+        MCP_IMAGE_GENERATION_ENABLED: 'true',
+        [key]: undefined
+      })
+      expect(validateLocalProfiles(profiles)).toContainEqual({
+        component: 'api-media',
+        category: 'generation-provider-config',
+        state: 'failed'
+      })
+    }
+  )
+
   it('defaults editing, authoring, media and uploads on, and validates their wiring', () => {
     const profiles = fixture()
     const journeys = profiles['api-journeys']

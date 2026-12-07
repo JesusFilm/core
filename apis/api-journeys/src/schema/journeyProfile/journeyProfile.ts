@@ -5,6 +5,9 @@ import { builder } from '../builder'
 export const JourneyProfileRef = builder.prismaObject('JourneyProfile', {
   shareable: true,
   fields: (t) => ({
+    aiSetupBannerDismissed: t.exposeBoolean('aiSetupBannerDismissed', {
+      nullable: true
+    }),
     id: t.exposeID('id', { nullable: false }),
     userId: t.exposeID('userId', { nullable: false }),
     acceptedTermsAt: t.expose('acceptedTermsAt', {

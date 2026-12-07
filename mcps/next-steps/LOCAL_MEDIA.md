@@ -35,12 +35,15 @@ even in content-only MCP mode. Intentional content-only mode sets both
 `MCP_MEDIA_ENABLED` flags false and leaves upload/generation/video flags off.
 
 For source-only work, explicitly set the image and video upload flags to false.
-Leave image generation off.
+Leave image generation off for source-only work. For generation qualification,
+follow [the shared Editor/MCP generation checks](../../apis/api-media/README.mcp-image-generation.md#local-operator-verification-for-10926).
 For direct uploads, enable `MCP_IMAGE_UPLOADS_ENABLED` and supply `JOURNEYS_ADMIN_URL`,
 the existing Images configuration, and `MCP_MEDIA_INGRESS_URL` for the signed-in
 Admin metadata continuation. There is no file ingress, upload ticket secret or
 staging bucket. Video additionally needs its existing UGC Mux configuration;
-generation additionally needs the Workers AI configuration. Both still depend
+generation uses the same existing `CLOUDFLARE_ACCOUNT_ID` and
+`CLOUDFLARE_IMAGES_TOKEN` as Editor, with `MCP_IMAGE_GENERATION_ENABLED=true`.
+No additional Workers AI key is required. Both still depend
 on the image-job runtime. The preflight reports `direct-upload-config`.
 [The upload contract](../../apis/api-media/README.mcp-image-upload.md) records cutover,
 provider defaults, same-job recovery and the limits of cancellation.

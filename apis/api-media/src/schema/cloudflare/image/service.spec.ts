@@ -1,5 +1,6 @@
 import Cloudflare from 'cloudflare'
 import clone from 'lodash/clone'
+import sharp from 'sharp'
 import { vi } from 'vitest'
 import { mockDeep } from 'vitest-mock-extended'
 
@@ -23,7 +24,7 @@ describe('ImageService', () => {
   const originalEnv = clone(process.env)
 
   beforeEach(() => {
-    process.env = originalEnv
+    process.env = { ...originalEnv }
     process.env.CLOUDFLARE_ACCOUNT_ID = 'cf_account_id'
     process.env.CLOUDFLARE_IMAGES_TOKEN = 'cf_images_token'
   })
@@ -31,6 +32,7 @@ describe('ImageService', () => {
   afterEach(() => {
     process.env = originalEnv
     vi.clearAllMocks()
+    vi.unstubAllGlobals()
   })
 
   describe('createImageByDirectUpload', () => {
@@ -86,24 +88,34 @@ describe('ImageService', () => {
 
   describe('createImageFromText', () => {
     it('sends a multipart prompt to FLUX and uploads the decoded image', async () => {
-      const imageBytes = Buffer.from([255, 216, 255, 217])
-      mockCloudflare.post.mockResolvedValueOnce({
-        result: { image: imageBytes.toString('base64') }
+      const imageBytes = await sharp({
+        create: { width: 4, height: 3, channels: 3, background: 'red' }
       })
+        .jpeg()
+        .toBuffer()
+      const fetcher = vi.fn().mockResolvedValue(
+        Response.json({
+          success: true,
+          result: { image: imageBytes.toString('base64') }
+        })
+      )
+      vi.stubGlobal('fetch', fetcher)
       mockCloudflare.images.v1.create.mockResolvedValueOnce({ id: '1' })
 
       expect(await createImageFromText('test prompt')).toEqual({ id: '1' })
 
-      const [path, options] = mockCloudflare.post.mock.calls[0]
-      expect(path).toBe(
-        '/accounts/cf_account_id/ai/run/@cf/black-forest-labs/flux-2-klein-9b'
+      const [url, options] = fetcher.mock.calls[0]
+      expect(url).toBe(
+        'https://api.cloudflare.com/client/v4/accounts/cf_account_id/ai/run/@cf/black-forest-labs/flux-2-klein-9b'
       )
-      const { body: multipart } = (await options) ?? {}
-      expect(multipart).toEqual(
-        expect.objectContaining({ body: expect.any(FormData) })
-      )
-      const { body: form } = multipart as { body: FormData }
-      expect(form.get('prompt')).toBe('test prompt')
+      expect(options.headers).toEqual({
+        Authorization: 'Bearer cf_images_token'
+      })
+      expect(options.body).toBeInstanceOf(FormData)
+      expect(options.body.get('prompt')).toBe('test prompt')
+      expect(options.redirect).toBe('error')
+      expect(options.signal).toBeInstanceOf(AbortSignal)
+      expect(fetcher).toHaveBeenCalledTimes(1)
 
       const [upload] = mockCloudflare.images.v1.create.mock.calls[0]
       expect(upload).toEqual({
@@ -116,10 +128,32 @@ describe('ImageService', () => {
     })
 
     it('does not upload when Workers AI returns no image', async () => {
-      mockCloudflare.post.mockResolvedValueOnce({ result: {} })
+      vi.stubGlobal(
+        'fetch',
+        vi.fn().mockResolvedValue(Response.json({ success: true, result: {} }))
+      )
 
       await expect(createImageFromText('prompt')).rejects.toThrow(
-        'Workers AI did not return generated image data'
+        'Generation handoff unresolved'
+      )
+      expect(mockCloudflare.images.v1.create).not.toHaveBeenCalled()
+    })
+
+    it('does not upload a qualified provider refusal', async () => {
+      vi.stubGlobal(
+        'fetch',
+        vi.fn().mockResolvedValue(
+          Response.json(
+            {
+              success: false,
+              errors: [{ code: 10000 }]
+            },
+            { status: 403 }
+          )
+        )
+      )
+      await expect(createImageFromText('prompt')).rejects.toThrow(
+        'Image generation rejected'
       )
       expect(mockCloudflare.images.v1.create).not.toHaveBeenCalled()
     })

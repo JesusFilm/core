@@ -224,6 +224,7 @@ export function JourneyDetailsDialog({
                     <JourneyAiEditing
                       key={journeyData.id}
                       journeyId={journeyData.id}
+                      journeyTitle={journeyData.title ?? undefined}
                     />
                   )}
                 </Stack>

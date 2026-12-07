@@ -4151,6 +4151,7 @@ type JourneyProfile
   @key(fields: "id")
   @shareable
 {
+  aiSetupBannerDismissed: Boolean
   id: ID!
   userId: ID!
   acceptedTermsAt: DateTime
@@ -4161,6 +4162,7 @@ type JourneyProfile
 }
 
 input JourneyProfileUpdateInput {
+  aiSetupBannerDismissed: Boolean
   lastActiveTeamId: String
   journeyFlowBackButtonClicked: Boolean
   plausibleJourneyFlowViewed: Boolean

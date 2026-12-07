@@ -7,11 +7,8 @@
 import 'cloudflare/shims/web'
 
 import Cloudflare from 'cloudflare'
-import { multipartFormRequestOptions } from 'cloudflare/core'
 
-interface ImageGenerationResponse {
-  result?: { image?: string }
-}
+import { generateImage } from './generation'
 
 export function getClient(): Cloudflare {
   if (process.env.CLOUDFLARE_IMAGES_TOKEN == null)
@@ -47,18 +44,15 @@ export async function createImageFromText(
 
   const accountId = process.env.CLOUDFLARE_ACCOUNT_ID
   const client = getClient()
-  const response: ImageGenerationResponse = await client.post(
-    `/accounts/${accountId}/ai/run/@cf/black-forest-labs/flux-2-klein-9b`,
-    multipartFormRequestOptions({ body: { prompt } })
-  )
-  const image = response.result?.image
-  if (typeof image !== 'string' || image === '')
-    throw new Error('Workers AI did not return generated image data')
+  const image = await generateImage(prompt)
+  if (image === 'rejected') throw new Error('Image generation rejected')
 
   return await client.images.v1.create({
     account_id: accountId,
     requireSignedURLs: false,
-    file: new File([Buffer.from(image, 'base64')], 'generated-image')
+    file: new File([new Uint8Array(image.bytes)], 'generated-image', {
+      type: image.mime
+    })
   })
 }
 

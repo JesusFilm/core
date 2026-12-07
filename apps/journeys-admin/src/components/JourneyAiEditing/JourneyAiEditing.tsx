@@ -10,6 +10,7 @@ import { type ReactElement, useRef, useState } from 'react'
 import { v4 as uuidv4 } from 'uuid'
 
 import { graphql } from '@core/shared/gql'
+import { useFlags } from '@core/shared/ui/FlagsProvider'
 
 export const JOURNEY_AI_EDITING = graphql(`
   query JourneyAiEditing($id: ID!) {
@@ -48,11 +49,23 @@ export const JOURNEY_AI_EDITING_SET = graphql(`
   }
 `)
 
-export function JourneyAiEditing({
-  journeyId
-}: {
+interface JourneyAiEditingProps {
   journeyId: string
-}): ReactElement {
+  journeyTitle?: string
+}
+
+export function JourneyAiEditing(
+  props: JourneyAiEditingProps
+): ReactElement | null {
+  const { nextstepsMcp } = useFlags()
+  if (nextstepsMcp !== true) return null
+  return <JourneyAiEditingControl {...props} />
+}
+
+function JourneyAiEditingControl({
+  journeyId,
+  journeyTitle
+}: JourneyAiEditingProps): ReactElement {
   const { t } = useTranslation('apps-journeys-admin')
   const client = useApolloClient()
   const { data, error, loading, refetch } = useQuery(JOURNEY_AI_EDITING, {
@@ -152,6 +165,14 @@ export function JourneyAiEditing({
           'An authorized agent can edit enabled journeys when AI editing is available. Published changes are live. Turning this off does not unpublish your journey.'
         )}
       </Typography>
+      {state?.enabled && !pending && !error && (
+        <Typography variant="body2">
+          {t(
+            'Use NextSteps MCP to open `{{journey}}`. Summarize its current flow and suggest one concrete change based on my goal. Wait for me to choose a change before saving it.',
+            { journey: journeyTitle || journeyId }
+          )}
+        </Typography>
+      )}
       {(message || error) && (
         <Alert severity="warning">
           {message ?? t('The setting is unavailable. Refresh to try again.')}
