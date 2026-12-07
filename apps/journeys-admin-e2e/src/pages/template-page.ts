@@ -21,11 +21,11 @@ export class TemplatePage {
     filterOption: string
   ) {
     await this.clickDropDownOpenIconForFilters(
-      'Topics, holidays, felt needs, collections'
+      'Topics, Holidays, Felt Needs, Collections'
     )
     await this.selectCheckBoxesForTopicDropDown(filterOption)
     await this.clickDropDownCloseIconForFilters(
-      'Topics, holidays, felt needs, collections'
+      'Topics, Holidays, Felt Needs, Collections'
     )
     await this.verifyTheTemplateOfSelectedFilterOption()
     await this.filterClearIcon()
@@ -352,7 +352,7 @@ export class TemplatePage {
   async hoverTheTopicFilterField() {
     await this.page
       .locator('div[class*="MuiAutocomplete-root"]', {
-        hasText: 'Topics, holidays, felt needs, collections'
+        hasText: 'Topics, Holidays, Felt Needs, Collections'
       })
       .hover()
   }
