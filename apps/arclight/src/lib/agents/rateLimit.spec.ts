@@ -146,6 +146,19 @@ describe('parseRateLimitConfig', () => {
     )
   })
 
+  it('keeps the first entry for a repeated label or key and warns without the key', () => {
+    const apiKeys = parseApiKeys(
+      'alice:k-alice:30,alice:k-secret:120,bob:k-alice:60'
+    )
+    expect(apiKeys).toEqual(
+      new Map([['k-alice', { label: 'alice', limit: 30 }]])
+    )
+    expect(logger.warn).toHaveBeenCalledTimes(2)
+    expect(JSON.stringify(vi.mocked(logger.warn).mock.calls)).not.toContain(
+      'k-secret'
+    )
+  })
+
   it('has no keys when the env var is set but empty', () => {
     expect(parseApiKeys('').size).toBe(0)
   })

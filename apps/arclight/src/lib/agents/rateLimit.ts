@@ -33,6 +33,7 @@ function parsePositiveInteger(value: string | undefined): number | undefined {
 
 export function parseApiKeys(raw: string | undefined): Map<string, ApiKeyPlan> {
   const apiKeys = new Map<string, ApiKeyPlan>()
+  const labels = new Set<string>()
   const entries = (raw ?? DEFAULT_API_KEYS)
     .split(',')
     .map((entry) => entry.trim())
@@ -54,6 +55,16 @@ export function parseApiKeys(raw: string | undefined): Map<string, ApiKeyPlan> {
       )
       return
     }
+    // Redis buckets are keyed by label, so a repeated label would share one
+    // counter across keys with different limits.
+    if (labels.has(label) || apiKeys.has(key)) {
+      logger.warn(
+        { entry: index + 1 },
+        'Ignoring duplicate AGENTS_API_KEYS label or key'
+      )
+      return
+    }
+    labels.add(label)
     apiKeys.set(key, { label, limit })
   })
   return apiKeys
