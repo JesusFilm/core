@@ -16,13 +16,11 @@ import type { ReadSession } from './reads'
 
 describe('completion verifier transport', () => {
   it('serves the completion verifier request as modern JSON without a legacy session', async () => {
-    const read = vi
-      .fn<ReadSession['read']>()
-      .mockResolvedValue({
-        contractVersion: '1',
-        journeys: [],
-        nextCursor: null
-      })
+    const read = vi.fn<ReadSession['read']>().mockResolvedValue({
+      contractVersion: '1',
+      journeys: [],
+      nextCursor: null
+    })
     const handler = createMcpHandler(
       () =>
         createProtocolServer({

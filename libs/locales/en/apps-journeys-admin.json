@@ -1946,5 +1946,16 @@
   "Add a custom connector in your client, follow its sign-in link, sign in to NextSteps, and review and approve the requested connection. Return to your client to finish connecting.": "Add a custom connector in your client, follow its sign-in link, sign in to NextSteps, and review and approve the requested connection. Return to your client to finish connecting.",
   "ChatGPT setup guide": "ChatGPT setup guide",
   "Claude setup guide": "Claude setup guide",
-  "AI editing enabled": "AI editing enabled"
+  "AI editing enabled": "AI editing enabled",
+  "Agent connected": "Agent connected",
+  "Your connections": "Your connections",
+  "Loading connections": "Loading connections",
+  "Agent connection {{id}}": "Agent connection {{id}}",
+  "Connection details": "Connection details",
+  "Change access": "Change access",
+  "Renew": "Renew",
+  "View eligible journeys": "View eligible journeys",
+  "Add an agent": "Add an agent",
+  "Your agent has View only access. Close this guide and use Change access to request View and edit access, then reconnect from your client and approve the connection.": "Your agent has View only access. Close this guide and use Change access to request View and edit access, then reconnect from your client and approve the connection.",
+  "After your client finishes connecting and lists your journeys, return to your original Connected agents tab. Use Refresh connections if needed. Some clients keep their own completion page.": "After your client finishes connecting and lists your journeys, return to your original Connected agents tab. Use Refresh connections if needed. Some clients keep their own completion page."
 }
