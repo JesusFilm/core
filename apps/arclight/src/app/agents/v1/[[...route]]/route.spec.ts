@@ -1,6 +1,7 @@
 import { z } from 'zod'
 
 import { AgentsError, agents } from '../../../../lib/agents'
+import type { RateLimitResult } from '../../../../lib/agents/rateLimit'
 import {
   AgentsErrorCode,
   COLLECTIONS,
@@ -17,6 +18,24 @@ vi.mock('../../../../logger', () => ({
 }))
 
 const { getVideo } = vi.hoisted(() => ({ getVideo: vi.fn() }))
+
+// The limiter's Redis behaviour is covered in rateLimit.spec.ts; here every
+// request is allowed unless a test queues a rejection.
+const { checkRateLimit } = vi.hoisted(() => ({
+  checkRateLimit: vi.fn(
+    async (): Promise<RateLimitResult> => ({
+      ok: true,
+      status: 200,
+      headers: {}
+    })
+  )
+}))
+
+vi.mock('../../../../lib/agents/rateLimit', async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import('../../../../lib/agents/rateLimit')>()
+  return { ...actual, checkRateLimit }
+})
 
 vi.mock('../../../../lib/agents', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../../../lib/agents')>()
@@ -408,10 +427,12 @@ describe('agents v1 request log', () => {
   })
 
   it('logs a 429 rate-limit rejection without the search text', async () => {
-    for (let i = 0; i < 10; i++) {
-      await loggedRequest('/search?q=secret-words', '10.0.0.3')
-    }
-    info.mockReset()
+    checkRateLimit.mockResolvedValueOnce({
+      ok: false,
+      status: 429,
+      headers: { 'Retry-After': '30' },
+      body: { error: 'rate_limited', message: 'Retry in 30s.' }
+    })
     const response = await loggedRequest('/search?q=secret-words', '10.0.0.3')
     expect(response.status).toBe(429)
     expect(info).toHaveBeenCalledWith({
@@ -427,6 +448,12 @@ describe('agents v1 request log', () => {
   })
 
   it('never logs the value of an unknown key', async () => {
+    checkRateLimit.mockResolvedValueOnce({
+      ok: false,
+      status: 401,
+      headers: {},
+      body: { error: 'invalid_api_key', message: 'Unknown API key.' }
+    })
     const response = await loggedRequest('/languages', '10.0.0.4', {
       'x-api-key': 'not-a-real-key-123'
     })
