@@ -17,6 +17,7 @@ import CloseIcon from '@core/shared/ui/icons/X2'
 
 import { activeAgentGrant, useAgentRequest } from '../../libs/agentConnections'
 import { useAuth } from '../../libs/auth'
+import { getFirebaseAuth } from '../../libs/auth/firebase'
 import { useMcpOnboarding } from '../McpOnboarding/McpOnboarding'
 
 export const AI_SETUP_PROFILE = graphql(`
@@ -78,7 +79,8 @@ function AccountBanner({
   const { t } = useTranslation('apps-journeys-admin')
   const router = useRouter()
   const { data, error: profileError } = useQuery(AI_SETUP_PROFILE, {
-    fetchPolicy: 'network-only'
+    fetchPolicy: 'network-only',
+    context: { expectedUserId: accountId }
   })
   const [dismiss, { loading: dismissing }] = useMutation(DISMISS_AI_SETUP)
   const send = useAgentRequest(issuer)
@@ -97,7 +99,9 @@ function AccountBanner({
   async function handleDismiss(): Promise<void> {
     setError(undefined)
     try {
-      await dismiss()
+      if (getFirebaseAuth().currentUser?.uid !== accountId)
+        throw new Error('Session changed')
+      await dismiss({ context: { expectedUserId: accountId } })
     } catch {
       setError(t('Could not dismiss the banner. Try again.'))
     }

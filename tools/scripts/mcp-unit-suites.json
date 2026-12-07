@@ -91,7 +91,9 @@
   },
   "api-gateway": {
     "root": "apis/api-gateway",
-    "files": ["apis/api-gateway/src/mcpReads.spec.ts"]
+    "files": [
+      "apis/api-gateway/src/mcpReads.spec.ts"
+    ]
   },
   "api-media": {
     "root": "apis/api-media",
@@ -124,7 +126,9 @@
       "apps/journeys-admin/src/libs/mcpPublicUrl.spec.ts",
       "apps/journeys-admin/src/components/Editor/Editor.spec.tsx",
       "apps/journeys-admin/src/components/PageWrapper/MainPanelHeader/MainPanelHeader.spec.tsx",
-      "apps/journeys-admin/test/pages/aiSetupList.spec.tsx"
+      "apps/journeys-admin/test/pages/aiSetupList.spec.tsx",
+      "apps/journeys-admin/src/libs/apolloClient/apolloClient.test.ts",
+      "apps/journeys-admin/src/components/Editor/Slider/Settings/Drawer/Drawer.spec.tsx"
     ]
   }
 }

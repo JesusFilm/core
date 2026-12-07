@@ -22,6 +22,7 @@ import { MuxVideoUploadProvider } from '../../MuxVideoUploadProvider'
 import { BlockDeleteProvider } from '../BlockDeleteProvider'
 import { EDIT_TOOLBAR_HEIGHT } from '../constants'
 import { EditorLayoutProvider } from '../EditorLayoutContext'
+import { EditorViewport } from '../EditorViewport'
 import { Fab } from '../Fab'
 import { FontLoader } from '../FontLoader/FontLoader'
 import { Hotkeys } from '../Hotkeys'
@@ -139,13 +140,13 @@ export const EditorContent = memo(function EditorContent({
                           )}
                         </Alert>
                       )}
-                      <Box sx={{ flex: 1, minHeight: 0, width: '100%' }}>
+                      <EditorViewport>
                         {mdUp ? (
                           <LayeredView height="100%" />
                         ) : (
                           <Slider height="100%" />
                         )}
-                      </Box>
+                      </EditorViewport>
                     </Box>
                     <Fab variant="mobile" />
                   </Box>

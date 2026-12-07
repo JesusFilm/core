@@ -14,7 +14,7 @@ import {
   DISMISS_AI_SETUP
 } from './AiSetupBanner'
 
-const session = vi.hoisted(() => ({ accountId: 'alice' }))
+const session = vi.hoisted(() => ({ accountId: 'alice', firebaseId: 'alice' }))
 const push = vi.hoisted(() => vi.fn(async () => true))
 vi.mock('next/router', () => ({ useRouter: () => ({ push, query: {} }) }))
 vi.mock('../../libs/auth', () => ({
@@ -25,7 +25,7 @@ vi.mock('../../libs/auth/firebase', () => ({
     authStateReady: async () => undefined,
     currentUser: {
       get uid() {
-        return session.accountId
+        return session.firebaseId
       },
       getIdToken: async () => 'token'
     }
@@ -114,6 +114,7 @@ function connections(
 describe('AiSetupBanner', () => {
   beforeEach(() => {
     session.accountId = 'alice'
+    session.firebaseId = 'alice'
     push.mockClear()
   })
 
@@ -139,6 +140,20 @@ describe('AiSetupBanner', () => {
     ).not.toBeInTheDocument()
   })
 
+  it('rejects dismissal from a stale account view after Firebase changes accounts', async () => {
+    renderBanner()
+    const dismiss = await screen.findByRole('button', {
+      name: 'Dismiss AI setup banner'
+    })
+    session.firebaseId = 'bob'
+    fireEvent.click(dismiss)
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Could not dismiss the banner.'
+    )
+    expect(
+      screen.getByText('Use your AI agent to edit journeys.')
+    ).toBeVisible()
+  })
   it('keeps a previously dismissed invitation hidden on a fresh load', async () => {
     const { cache } = renderBanner({ dismissed: true })
     await waitFor(() =>
