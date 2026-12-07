@@ -11,6 +11,40 @@ vi.mock('../../../lib/agents/mcp', async () => {
   return { handleMcp: vi.fn(actual.handleMcp) }
 })
 
+vi.mock('ioredis', async () => {
+  const { EventEmitter } =
+    await vi.importActual<typeof import('node:events')>('node:events')
+  const store = new Map<string, number>()
+  return {
+    Redis: class extends EventEmitter {
+      status = 'ready'
+
+      disconnect() {
+        this.status = 'end'
+      }
+
+      multi() {
+        let count = 0
+        const chain = {
+          incr(key: string) {
+            count = (store.get(key) ?? 0) + 1
+            store.set(key, count)
+            return chain
+          },
+          expire() {
+            return chain
+          },
+          exec: async () => [
+            [null, count],
+            [null, 1]
+          ]
+        }
+        return chain
+      }
+    }
+  }
+})
+
 const URL = 'https://api.arclight.org/agents/mcp'
 
 function headersFor(overrides: Record<string, string> = {}): Headers {

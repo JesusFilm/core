@@ -394,22 +394,23 @@ export interface CardFormRestore_image_VideoBlock_mediaVideo_Video_images {
   mobileCinematicHigh: string | null;
 }
 
-export interface CardFormRestore_image_VideoBlock_mediaVideo_Video_variant {
-  __typename: "VideoVariant";
-  id: string;
-  hls: string | null;
-}
-
-export interface CardFormRestore_image_VideoBlock_mediaVideo_Video_variantLanguages_name {
+export interface CardFormRestore_image_VideoBlock_mediaVideo_Video_variant_language_name {
   __typename: "LanguageName";
   value: string;
   primary: boolean;
 }
 
-export interface CardFormRestore_image_VideoBlock_mediaVideo_Video_variantLanguages {
+export interface CardFormRestore_image_VideoBlock_mediaVideo_Video_variant_language {
   __typename: "Language";
   id: string;
-  name: CardFormRestore_image_VideoBlock_mediaVideo_Video_variantLanguages_name[];
+  name: CardFormRestore_image_VideoBlock_mediaVideo_Video_variant_language_name[];
+}
+
+export interface CardFormRestore_image_VideoBlock_mediaVideo_Video_variant {
+  __typename: "VideoVariant";
+  id: string;
+  hls: string | null;
+  language: CardFormRestore_image_VideoBlock_mediaVideo_Video_variant_language;
 }
 
 export interface CardFormRestore_image_VideoBlock_mediaVideo_Video {
@@ -418,7 +419,6 @@ export interface CardFormRestore_image_VideoBlock_mediaVideo_Video {
   title: CardFormRestore_image_VideoBlock_mediaVideo_Video_title[];
   images: CardFormRestore_image_VideoBlock_mediaVideo_Video_images[];
   variant: CardFormRestore_image_VideoBlock_mediaVideo_Video_variant | null;
-  variantLanguages: CardFormRestore_image_VideoBlock_mediaVideo_Video_variantLanguages[];
 }
 
 export interface CardFormRestore_image_VideoBlock_mediaVideo_MuxVideo {
@@ -965,22 +965,23 @@ export interface CardFormRestore_subtitle_VideoBlock_mediaVideo_Video_images {
   mobileCinematicHigh: string | null;
 }
 
-export interface CardFormRestore_subtitle_VideoBlock_mediaVideo_Video_variant {
-  __typename: "VideoVariant";
-  id: string;
-  hls: string | null;
-}
-
-export interface CardFormRestore_subtitle_VideoBlock_mediaVideo_Video_variantLanguages_name {
+export interface CardFormRestore_subtitle_VideoBlock_mediaVideo_Video_variant_language_name {
   __typename: "LanguageName";
   value: string;
   primary: boolean;
 }
 
-export interface CardFormRestore_subtitle_VideoBlock_mediaVideo_Video_variantLanguages {
+export interface CardFormRestore_subtitle_VideoBlock_mediaVideo_Video_variant_language {
   __typename: "Language";
   id: string;
-  name: CardFormRestore_subtitle_VideoBlock_mediaVideo_Video_variantLanguages_name[];
+  name: CardFormRestore_subtitle_VideoBlock_mediaVideo_Video_variant_language_name[];
+}
+
+export interface CardFormRestore_subtitle_VideoBlock_mediaVideo_Video_variant {
+  __typename: "VideoVariant";
+  id: string;
+  hls: string | null;
+  language: CardFormRestore_subtitle_VideoBlock_mediaVideo_Video_variant_language;
 }
 
 export interface CardFormRestore_subtitle_VideoBlock_mediaVideo_Video {
@@ -989,7 +990,6 @@ export interface CardFormRestore_subtitle_VideoBlock_mediaVideo_Video {
   title: CardFormRestore_subtitle_VideoBlock_mediaVideo_Video_title[];
   images: CardFormRestore_subtitle_VideoBlock_mediaVideo_Video_images[];
   variant: CardFormRestore_subtitle_VideoBlock_mediaVideo_Video_variant | null;
-  variantLanguages: CardFormRestore_subtitle_VideoBlock_mediaVideo_Video_variantLanguages[];
 }
 
 export interface CardFormRestore_subtitle_VideoBlock_mediaVideo_MuxVideo {
@@ -1536,22 +1536,23 @@ export interface CardFormRestore_title_VideoBlock_mediaVideo_Video_images {
   mobileCinematicHigh: string | null;
 }
 
-export interface CardFormRestore_title_VideoBlock_mediaVideo_Video_variant {
-  __typename: "VideoVariant";
-  id: string;
-  hls: string | null;
-}
-
-export interface CardFormRestore_title_VideoBlock_mediaVideo_Video_variantLanguages_name {
+export interface CardFormRestore_title_VideoBlock_mediaVideo_Video_variant_language_name {
   __typename: "LanguageName";
   value: string;
   primary: boolean;
 }
 
-export interface CardFormRestore_title_VideoBlock_mediaVideo_Video_variantLanguages {
+export interface CardFormRestore_title_VideoBlock_mediaVideo_Video_variant_language {
   __typename: "Language";
   id: string;
-  name: CardFormRestore_title_VideoBlock_mediaVideo_Video_variantLanguages_name[];
+  name: CardFormRestore_title_VideoBlock_mediaVideo_Video_variant_language_name[];
+}
+
+export interface CardFormRestore_title_VideoBlock_mediaVideo_Video_variant {
+  __typename: "VideoVariant";
+  id: string;
+  hls: string | null;
+  language: CardFormRestore_title_VideoBlock_mediaVideo_Video_variant_language;
 }
 
 export interface CardFormRestore_title_VideoBlock_mediaVideo_Video {
@@ -1560,7 +1561,6 @@ export interface CardFormRestore_title_VideoBlock_mediaVideo_Video {
   title: CardFormRestore_title_VideoBlock_mediaVideo_Video_title[];
   images: CardFormRestore_title_VideoBlock_mediaVideo_Video_images[];
   variant: CardFormRestore_title_VideoBlock_mediaVideo_Video_variant | null;
-  variantLanguages: CardFormRestore_title_VideoBlock_mediaVideo_Video_variantLanguages[];
 }
 
 export interface CardFormRestore_title_VideoBlock_mediaVideo_MuxVideo {
@@ -2107,22 +2107,23 @@ export interface CardFormRestore_textResponse_VideoBlock_mediaVideo_Video_images
   mobileCinematicHigh: string | null;
 }
 
-export interface CardFormRestore_textResponse_VideoBlock_mediaVideo_Video_variant {
-  __typename: "VideoVariant";
-  id: string;
-  hls: string | null;
-}
-
-export interface CardFormRestore_textResponse_VideoBlock_mediaVideo_Video_variantLanguages_name {
+export interface CardFormRestore_textResponse_VideoBlock_mediaVideo_Video_variant_language_name {
   __typename: "LanguageName";
   value: string;
   primary: boolean;
 }
 
-export interface CardFormRestore_textResponse_VideoBlock_mediaVideo_Video_variantLanguages {
+export interface CardFormRestore_textResponse_VideoBlock_mediaVideo_Video_variant_language {
   __typename: "Language";
   id: string;
-  name: CardFormRestore_textResponse_VideoBlock_mediaVideo_Video_variantLanguages_name[];
+  name: CardFormRestore_textResponse_VideoBlock_mediaVideo_Video_variant_language_name[];
+}
+
+export interface CardFormRestore_textResponse_VideoBlock_mediaVideo_Video_variant {
+  __typename: "VideoVariant";
+  id: string;
+  hls: string | null;
+  language: CardFormRestore_textResponse_VideoBlock_mediaVideo_Video_variant_language;
 }
 
 export interface CardFormRestore_textResponse_VideoBlock_mediaVideo_Video {
@@ -2131,7 +2132,6 @@ export interface CardFormRestore_textResponse_VideoBlock_mediaVideo_Video {
   title: CardFormRestore_textResponse_VideoBlock_mediaVideo_Video_title[];
   images: CardFormRestore_textResponse_VideoBlock_mediaVideo_Video_images[];
   variant: CardFormRestore_textResponse_VideoBlock_mediaVideo_Video_variant | null;
-  variantLanguages: CardFormRestore_textResponse_VideoBlock_mediaVideo_Video_variantLanguages[];
 }
 
 export interface CardFormRestore_textResponse_VideoBlock_mediaVideo_MuxVideo {
@@ -2678,22 +2678,23 @@ export interface CardFormRestore_button_VideoBlock_mediaVideo_Video_images {
   mobileCinematicHigh: string | null;
 }
 
-export interface CardFormRestore_button_VideoBlock_mediaVideo_Video_variant {
-  __typename: "VideoVariant";
-  id: string;
-  hls: string | null;
-}
-
-export interface CardFormRestore_button_VideoBlock_mediaVideo_Video_variantLanguages_name {
+export interface CardFormRestore_button_VideoBlock_mediaVideo_Video_variant_language_name {
   __typename: "LanguageName";
   value: string;
   primary: boolean;
 }
 
-export interface CardFormRestore_button_VideoBlock_mediaVideo_Video_variantLanguages {
+export interface CardFormRestore_button_VideoBlock_mediaVideo_Video_variant_language {
   __typename: "Language";
   id: string;
-  name: CardFormRestore_button_VideoBlock_mediaVideo_Video_variantLanguages_name[];
+  name: CardFormRestore_button_VideoBlock_mediaVideo_Video_variant_language_name[];
+}
+
+export interface CardFormRestore_button_VideoBlock_mediaVideo_Video_variant {
+  __typename: "VideoVariant";
+  id: string;
+  hls: string | null;
+  language: CardFormRestore_button_VideoBlock_mediaVideo_Video_variant_language;
 }
 
 export interface CardFormRestore_button_VideoBlock_mediaVideo_Video {
@@ -2702,7 +2703,6 @@ export interface CardFormRestore_button_VideoBlock_mediaVideo_Video {
   title: CardFormRestore_button_VideoBlock_mediaVideo_Video_title[];
   images: CardFormRestore_button_VideoBlock_mediaVideo_Video_images[];
   variant: CardFormRestore_button_VideoBlock_mediaVideo_Video_variant | null;
-  variantLanguages: CardFormRestore_button_VideoBlock_mediaVideo_Video_variantLanguages[];
 }
 
 export interface CardFormRestore_button_VideoBlock_mediaVideo_MuxVideo {
@@ -3249,22 +3249,23 @@ export interface CardFormRestore_startIcon_VideoBlock_mediaVideo_Video_images {
   mobileCinematicHigh: string | null;
 }
 
-export interface CardFormRestore_startIcon_VideoBlock_mediaVideo_Video_variant {
-  __typename: "VideoVariant";
-  id: string;
-  hls: string | null;
-}
-
-export interface CardFormRestore_startIcon_VideoBlock_mediaVideo_Video_variantLanguages_name {
+export interface CardFormRestore_startIcon_VideoBlock_mediaVideo_Video_variant_language_name {
   __typename: "LanguageName";
   value: string;
   primary: boolean;
 }
 
-export interface CardFormRestore_startIcon_VideoBlock_mediaVideo_Video_variantLanguages {
+export interface CardFormRestore_startIcon_VideoBlock_mediaVideo_Video_variant_language {
   __typename: "Language";
   id: string;
-  name: CardFormRestore_startIcon_VideoBlock_mediaVideo_Video_variantLanguages_name[];
+  name: CardFormRestore_startIcon_VideoBlock_mediaVideo_Video_variant_language_name[];
+}
+
+export interface CardFormRestore_startIcon_VideoBlock_mediaVideo_Video_variant {
+  __typename: "VideoVariant";
+  id: string;
+  hls: string | null;
+  language: CardFormRestore_startIcon_VideoBlock_mediaVideo_Video_variant_language;
 }
 
 export interface CardFormRestore_startIcon_VideoBlock_mediaVideo_Video {
@@ -3273,7 +3274,6 @@ export interface CardFormRestore_startIcon_VideoBlock_mediaVideo_Video {
   title: CardFormRestore_startIcon_VideoBlock_mediaVideo_Video_title[];
   images: CardFormRestore_startIcon_VideoBlock_mediaVideo_Video_images[];
   variant: CardFormRestore_startIcon_VideoBlock_mediaVideo_Video_variant | null;
-  variantLanguages: CardFormRestore_startIcon_VideoBlock_mediaVideo_Video_variantLanguages[];
 }
 
 export interface CardFormRestore_startIcon_VideoBlock_mediaVideo_MuxVideo {
@@ -3820,22 +3820,23 @@ export interface CardFormRestore_endIcon_VideoBlock_mediaVideo_Video_images {
   mobileCinematicHigh: string | null;
 }
 
-export interface CardFormRestore_endIcon_VideoBlock_mediaVideo_Video_variant {
-  __typename: "VideoVariant";
-  id: string;
-  hls: string | null;
-}
-
-export interface CardFormRestore_endIcon_VideoBlock_mediaVideo_Video_variantLanguages_name {
+export interface CardFormRestore_endIcon_VideoBlock_mediaVideo_Video_variant_language_name {
   __typename: "LanguageName";
   value: string;
   primary: boolean;
 }
 
-export interface CardFormRestore_endIcon_VideoBlock_mediaVideo_Video_variantLanguages {
+export interface CardFormRestore_endIcon_VideoBlock_mediaVideo_Video_variant_language {
   __typename: "Language";
   id: string;
-  name: CardFormRestore_endIcon_VideoBlock_mediaVideo_Video_variantLanguages_name[];
+  name: CardFormRestore_endIcon_VideoBlock_mediaVideo_Video_variant_language_name[];
+}
+
+export interface CardFormRestore_endIcon_VideoBlock_mediaVideo_Video_variant {
+  __typename: "VideoVariant";
+  id: string;
+  hls: string | null;
+  language: CardFormRestore_endIcon_VideoBlock_mediaVideo_Video_variant_language;
 }
 
 export interface CardFormRestore_endIcon_VideoBlock_mediaVideo_Video {
@@ -3844,7 +3845,6 @@ export interface CardFormRestore_endIcon_VideoBlock_mediaVideo_Video {
   title: CardFormRestore_endIcon_VideoBlock_mediaVideo_Video_title[];
   images: CardFormRestore_endIcon_VideoBlock_mediaVideo_Video_images[];
   variant: CardFormRestore_endIcon_VideoBlock_mediaVideo_Video_variant | null;
-  variantLanguages: CardFormRestore_endIcon_VideoBlock_mediaVideo_Video_variantLanguages[];
 }
 
 export interface CardFormRestore_endIcon_VideoBlock_mediaVideo_MuxVideo {
@@ -4391,22 +4391,23 @@ export interface CardFormRestore_body_VideoBlock_mediaVideo_Video_images {
   mobileCinematicHigh: string | null;
 }
 
-export interface CardFormRestore_body_VideoBlock_mediaVideo_Video_variant {
-  __typename: "VideoVariant";
-  id: string;
-  hls: string | null;
-}
-
-export interface CardFormRestore_body_VideoBlock_mediaVideo_Video_variantLanguages_name {
+export interface CardFormRestore_body_VideoBlock_mediaVideo_Video_variant_language_name {
   __typename: "LanguageName";
   value: string;
   primary: boolean;
 }
 
-export interface CardFormRestore_body_VideoBlock_mediaVideo_Video_variantLanguages {
+export interface CardFormRestore_body_VideoBlock_mediaVideo_Video_variant_language {
   __typename: "Language";
   id: string;
-  name: CardFormRestore_body_VideoBlock_mediaVideo_Video_variantLanguages_name[];
+  name: CardFormRestore_body_VideoBlock_mediaVideo_Video_variant_language_name[];
+}
+
+export interface CardFormRestore_body_VideoBlock_mediaVideo_Video_variant {
+  __typename: "VideoVariant";
+  id: string;
+  hls: string | null;
+  language: CardFormRestore_body_VideoBlock_mediaVideo_Video_variant_language;
 }
 
 export interface CardFormRestore_body_VideoBlock_mediaVideo_Video {
@@ -4415,7 +4416,6 @@ export interface CardFormRestore_body_VideoBlock_mediaVideo_Video {
   title: CardFormRestore_body_VideoBlock_mediaVideo_Video_title[];
   images: CardFormRestore_body_VideoBlock_mediaVideo_Video_images[];
   variant: CardFormRestore_body_VideoBlock_mediaVideo_Video_variant | null;
-  variantLanguages: CardFormRestore_body_VideoBlock_mediaVideo_Video_variantLanguages[];
 }
 
 export interface CardFormRestore_body_VideoBlock_mediaVideo_MuxVideo {

@@ -57,9 +57,15 @@ export const journeyVideoBlocks: Blocks[] = [
       variant: {
         __typename: 'VideoVariant',
         id: '1_529-0-TrainV_1Install',
-        hls: 'https://arc.gt/zxqrt'
-      },
-      variantLanguages: []
+        hls: 'https://arc.gt/zxqrt',
+        language: {
+          __typename: 'Language',
+          id: '529',
+          name: [
+            { __typename: 'LanguageName', value: 'English', primary: true }
+          ]
+        }
+      }
     },
     action: null,
     eventLabel: null,
@@ -107,9 +113,15 @@ export const journeyVideoBlocks: Blocks[] = [
       variant: {
         __typename: 'VideoVariant',
         id: '1_529-0-TrainV_5Ministry',
-        hls: 'https://arc.gt/rnfsp'
-      },
-      variantLanguages: []
+        hls: 'https://arc.gt/rnfsp',
+        language: {
+          __typename: 'Language',
+          id: '529',
+          name: [
+            { __typename: 'LanguageName', value: 'English', primary: true }
+          ]
+        }
+      }
     },
     action: null,
     eventLabel: null,
@@ -157,9 +169,15 @@ export const journeyVideoBlocks: Blocks[] = [
       variant: {
         __typename: 'VideoVariant',
         id: '1_529-cl1302-0-0',
-        hls: 'https://arc.gt/7unjy'
-      },
-      variantLanguages: []
+        hls: 'https://arc.gt/7unjy',
+        language: {
+          __typename: 'Language',
+          id: '529',
+          name: [
+            { __typename: 'LanguageName', value: 'English', primary: true }
+          ]
+        }
+      }
     },
     action: null,
     eventLabel: null,
@@ -261,9 +279,15 @@ export const journeyVideoBlocks: Blocks[] = [
       variant: {
         __typename: 'VideoVariant',
         id: '1_529-cl1305-0-0',
-        hls: 'https://arc.gt/hmkwc'
-      },
-      variantLanguages: []
+        hls: 'https://arc.gt/hmkwc',
+        language: {
+          __typename: 'Language',
+          id: '529',
+          name: [
+            { __typename: 'LanguageName', value: 'English', primary: true }
+          ]
+        }
+      }
     },
     eventLabel: null,
     endEventLabel: null,
@@ -428,7 +452,14 @@ export const videoBlocksFiltered = [
       variant: {
         __typename: 'VideoVariant',
         id: '1_529-cl1301-0-0',
-        hls: 'https://arc.gt/c8bne'
+        hls: 'https://arc.gt/c8bne',
+        language: {
+          __typename: 'Language',
+          id: '529',
+          name: [
+            { __typename: 'LanguageName', value: 'English', primary: true }
+          ]
+        }
       }
     },
     action: {
@@ -517,7 +548,14 @@ export const videoBlocksFiltered = [
       variant: {
         __typename: 'VideoVariant',
         id: '1_529-jf-0-0',
-        hls: 'https://arc.gt/j67rz'
+        hls: 'https://arc.gt/j67rz',
+        language: {
+          __typename: 'Language',
+          id: '529',
+          name: [
+            { __typename: 'LanguageName', value: 'English', primary: true }
+          ]
+        }
       }
     },
     action: {
@@ -570,7 +608,14 @@ export const videoBlocksFiltered = [
       variant: {
         __typename: 'VideoVariant',
         id: '1_529-cl1303-0-0',
-        hls: 'https://arc.gt/lq6z2'
+        hls: 'https://arc.gt/lq6z2',
+        language: {
+          __typename: 'Language',
+          id: '529',
+          name: [
+            { __typename: 'LanguageName', value: 'English', primary: true }
+          ]
+        }
       }
     },
     action: {
@@ -622,7 +667,14 @@ export const videoBlocksFiltered = [
       variant: {
         __typename: 'VideoVariant',
         id: '1_529-jf6125-0-0',
-        hls: 'https://arc.gt/wdq42'
+        hls: 'https://arc.gt/wdq42',
+        language: {
+          __typename: 'Language',
+          id: '529',
+          name: [
+            { __typename: 'LanguageName', value: 'English', primary: true }
+          ]
+        }
       }
     },
     action: {

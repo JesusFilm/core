@@ -81,7 +81,7 @@ function guarded(
 }
 
 export const POST = guarded(async (request) => {
-  const rateLimit = checkRateLimit(request)
+  const rateLimit = await checkRateLimit(request)
   const response = rateLimit.ok
     ? await handleMcp(request)
     : Response.json(rateLimit.body, { status: rateLimit.status })

@@ -408,22 +408,23 @@ export interface GetAdminJourney_journey_blocks_VideoBlock_mediaVideo_Video_imag
   mobileCinematicHigh: string | null;
 }
 
-export interface GetAdminJourney_journey_blocks_VideoBlock_mediaVideo_Video_variant {
-  __typename: "VideoVariant";
-  id: string;
-  hls: string | null;
-}
-
-export interface GetAdminJourney_journey_blocks_VideoBlock_mediaVideo_Video_variantLanguages_name {
+export interface GetAdminJourney_journey_blocks_VideoBlock_mediaVideo_Video_variant_language_name {
   __typename: "LanguageName";
   value: string;
   primary: boolean;
 }
 
-export interface GetAdminJourney_journey_blocks_VideoBlock_mediaVideo_Video_variantLanguages {
+export interface GetAdminJourney_journey_blocks_VideoBlock_mediaVideo_Video_variant_language {
   __typename: "Language";
   id: string;
-  name: GetAdminJourney_journey_blocks_VideoBlock_mediaVideo_Video_variantLanguages_name[];
+  name: GetAdminJourney_journey_blocks_VideoBlock_mediaVideo_Video_variant_language_name[];
+}
+
+export interface GetAdminJourney_journey_blocks_VideoBlock_mediaVideo_Video_variant {
+  __typename: "VideoVariant";
+  id: string;
+  hls: string | null;
+  language: GetAdminJourney_journey_blocks_VideoBlock_mediaVideo_Video_variant_language;
 }
 
 export interface GetAdminJourney_journey_blocks_VideoBlock_mediaVideo_Video {
@@ -432,7 +433,6 @@ export interface GetAdminJourney_journey_blocks_VideoBlock_mediaVideo_Video {
   title: GetAdminJourney_journey_blocks_VideoBlock_mediaVideo_Video_title[];
   images: GetAdminJourney_journey_blocks_VideoBlock_mediaVideo_Video_images[];
   variant: GetAdminJourney_journey_blocks_VideoBlock_mediaVideo_Video_variant | null;
-  variantLanguages: GetAdminJourney_journey_blocks_VideoBlock_mediaVideo_Video_variantLanguages[];
 }
 
 export interface GetAdminJourney_journey_blocks_VideoBlock_mediaVideo_MuxVideo {

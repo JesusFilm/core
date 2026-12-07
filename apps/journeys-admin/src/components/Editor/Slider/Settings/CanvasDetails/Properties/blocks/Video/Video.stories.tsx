@@ -90,7 +90,14 @@ export const Filled = {
       variant: {
         __typename: 'VideoVariant',
         id: '2_0-FallingPlates-529',
-        hls: 'https://arc.gt/hls/2_0-FallingPlates/529'
+        hls: 'https://arc.gt/hls/2_0-FallingPlates/529',
+        language: {
+          __typename: 'Language',
+          id: '529',
+          name: [
+            { __typename: 'LanguageName', value: 'English', primary: true }
+          ]
+        }
       }
     }
   }
