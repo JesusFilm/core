@@ -15,7 +15,7 @@ import {
   enqueueVideoAlgoliaSync,
   videoOnlyScope
 } from '../../workers/videoAlgoliaSync'
-import { builder } from '../builder'
+import { Context, builder } from '../builder'
 import { ImageAspectRatio } from '../cloudflare/image/enums'
 import { deleteR2File } from '../cloudflare/r2/asset'
 import { IdType, IdTypeShape } from '../enums/idType'
@@ -43,6 +43,10 @@ import {
   updateParentCollectionLanguages,
   updateVideoAvailableLanguages
 } from './lib/updateAvailableLanguages'
+import {
+  assertChildIdsAllowedUnderLabel,
+  assertVideoUpdateLabelsValid
+} from './lib/videoLabelRules/videoLabelRules'
 import { videosFilter } from './lib/videosFilter'
 
 // Helper function to check if video viewing is restricted for the current platform
@@ -62,6 +66,18 @@ function isValidClientName(clientName?: string): boolean {
     clientName != null &&
     clientName !== '' &&
     Object.values(PrismaPlatform).includes(clientName as PrismaPlatform)
+  )
+}
+
+// `clientName` is read straight off a client-supplied header (see yoga.ts), so it
+// can be spoofed by any caller of the public video/videos query. Require the
+// caller to also be an authenticated publisher before trusting it for the
+// videos-admin unpublished/incomplete override below.
+function isVideosAdminContext(context: Context): boolean {
+  return (
+    context.clientName === 'videos-admin' &&
+    context.type === 'authenticated' &&
+    context.currentRoles.includes('publisher')
   )
 }
 
@@ -461,7 +477,7 @@ builder.prismaObjectField(Video, 'children', (t) =>
         availableLanguages: { isEmpty: false }
       }
       // Display unpublished and incomplete children in videos-admin
-      if (context.clientName != null && context.clientName === 'videos-admin') {
+      if (isVideosAdminContext(context)) {
         whereCondition.published = undefined
         whereCondition.availableLanguages = undefined
       }
@@ -497,6 +513,11 @@ builder.prismaObjectField(Video, 'parents', (t) =>
         // Only show published parents with available languages
         published: true,
         availableLanguages: { isEmpty: false }
+      }
+      // Display unpublished and incomplete parents in videos-admin
+      if (isVideosAdminContext(context)) {
+        whereCondition.published = undefined
+        whereCondition.availableLanguages = undefined
       }
       if (isValidClientName(context.clientName)) {
         whereCondition.NOT = {
@@ -717,8 +738,13 @@ builder.mutationFields((t) => ({
           existingVideoIds.has(id)
         )
 
-        // Update the children relation
+        await assertChildIdsAllowedUnderLabel(input.label, validChildIds)
+
+        // Update the children relation, and store only the IDs that actually
+        // resolved so the childIds scalar (sort order) never diverges from
+        // the children relation it orders.
         childRelationData = {
+          childIds: validChildIds,
           children: {
             connect: validChildIds.map((id) => ({ id }))
           }
@@ -877,6 +903,8 @@ builder.mutationFields((t) => ({
       // Handle child relation synchronization if childIds is being updated
       let childRelationUpdate = {}
       let affectedChildIds: string[] = []
+      let addedChildIds: string[] = []
+      let nextValidChildIds: string[] | undefined
       if (input.childIds !== undefined) {
         const existingParent = await prisma.video.findUnique({
           where: { id: input.id },
@@ -904,13 +932,32 @@ builder.mutationFields((t) => ({
           ...validChildIds.filter((id) => !previousChildIds.has(id))
         ]
 
-        // Update the children relation
+        addedChildIds = validChildIds.filter((id) => !previousChildIds.has(id))
+        nextValidChildIds = validChildIds
+
+        // Update the children relation, and store only the IDs that
+        // actually resolved so the childIds scalar (sort order) never
+        // diverges from the children relation it orders.
         childRelationUpdate = {
+          childIds: validChildIds,
           children: {
             set: validChildIds.map((id) => ({ id }))
           }
         }
       }
+
+      await assertVideoUpdateLabelsValid({
+        videoId: input.id,
+        label: input.label,
+        childIds:
+          nextValidChildIds == null
+            ? undefined
+            : {
+                next: nextValidChildIds,
+                added: addedChildIds,
+                changed: affectedChildIds.length > 0
+              }
+      })
 
       const videoWhere: Prisma.VideoWhereUniqueInput =
         input.restrictTranslations === false
