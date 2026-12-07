@@ -1,7 +1,14 @@
 import { MockLink } from '@apollo/client/testing'
 import { MockedProvider } from '@apollo/client/testing/react'
 import Slider from '@mui/material/Slider'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import useMediaQuery from '@mui/material/useMediaQuery'
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within
+} from '@testing-library/react'
 import { SnackbarProvider } from 'notistack'
 import { ReactElement } from 'react'
 
@@ -17,6 +24,17 @@ import {
   UpdatePlausibleJourneyFlowViewedVariables
 } from '../../../../__generated__/UpdatePlausibleJourneyFlowViewed'
 import { TestEditorState } from '../../../libs/TestEditorState'
+import { ADMIN_JOURNEY_AI_EDITING } from '../../../libs/useAdminJourneyAiEditingQuery'
+import {
+  GET_ADMIN_JOURNEYS,
+  useAdminJourneysQuery
+} from '../../../libs/useAdminJourneysQuery/useAdminJourneysQuery'
+import {
+  JOURNEY_AI_EDITING,
+  JOURNEY_AI_EDITING_SET
+} from '../../JourneyAiEditing/JourneyAiEditing'
+import { JourneyCard } from '../../JourneyList/JourneyCard'
+import { defaultJourney as listJourney } from '../../JourneyList/journeyListData'
 
 import {
   GET_PLAUSIBLE_JOURNEY_FLOW_VIEWED,
@@ -27,8 +45,37 @@ import { Toolbar } from '.'
 
 vi.mock('@mui/material/useMediaQuery', () => ({
   __esModule: true,
-  default: () => true
+  default: vi.fn(() => true)
 }))
+
+function badgeQuery(enabled: boolean | null): MockLink.MockedResponse {
+  return {
+    request: {
+      query: ADMIN_JOURNEY_AI_EDITING,
+      variables: { id: 'journeyId' }
+    },
+    result: {
+      data: {
+        adminJourney: {
+          __typename: 'Journey',
+          id: 'journeyId',
+          aiEditingEnabled: enabled
+        }
+      }
+    }
+  }
+}
+
+function JourneyListBadge(): ReactElement {
+  const { data } = useAdminJourneysQuery()
+  return (
+    <>
+      {data?.journeys.map((journey) => (
+        <JourneyCard key={journey.id} journey={journey} />
+      ))}
+    </>
+  )
+}
 
 describe('Toolbar', () => {
   const mockGetPlausibleJourneyFlowViewed: MockLink.MockedResponse<GetPlausibleJourneyFlowViewed> =
@@ -131,10 +178,232 @@ describe('Toolbar', () => {
 
   beforeEach(() => {
     window.Beacon = vi.fn()
+    vi.mocked(useMediaQuery).mockReturnValue(true)
   })
 
   afterEach(() => {
     vi.resetAllMocks()
+  })
+
+  it.each([JourneyStatus.draft, JourneyStatus.published])(
+    'opens Journey Details from the AI label on a %s title',
+    async (status) => {
+      render(
+        toolbar(
+          {
+            ...defaultJourney,
+            journey: {
+              ...defaultJourney.journey,
+              status,
+              title: 'A long journey title '.repeat(15)
+            }
+          },
+          [badgeQuery(true)]
+        )
+      )
+
+      const badge = await screen.findByLabelText('AI editing enabled')
+      expect(badge.closest('button')).toBe(
+        screen.getByRole('button', { name: 'Click to edit' })
+      )
+      expect(badge).toHaveTextContent('AI')
+      fireEvent.click(badge)
+      await screen.findByTestId('JourneyDetailsDialog')
+    }
+  )
+
+  it.each([false, null])(
+    'hides the editor badge for a disabled or read-only journey: %s',
+    async (enabled) => {
+      const result = vi.fn(() => badgeQuery(enabled).result as { data: object })
+      render(toolbar(defaultJourney, [{ ...badgeQuery(enabled), result }]))
+      await waitFor(() => expect(result).toHaveBeenCalledOnce())
+      expect(
+        screen.queryByLabelText('AI editing enabled')
+      ).not.toBeInTheDocument()
+    }
+  )
+
+  it('shows the AI badge in the mobile title button and opens the same Journey Details', async () => {
+    vi.mocked(useMediaQuery).mockReturnValue(false)
+    render(toolbar(defaultJourney, [badgeQuery(true)]))
+    fireEvent.click(screen.getByTestId('ToolbarMenuButton'))
+    const menu = within(screen.getByRole('menu'))
+    const badge = await menu.findByLabelText('AI editing enabled')
+    expect(badge.closest('button')).toBe(
+      menu.getByRole('button', { name: 'Click to edit' })
+    )
+    fireEvent.click(badge)
+    await screen.findByTestId('JourneyDetailsDialog')
+  })
+
+  it.each([false, true])(
+    'updates badges after a Pending response with the dialog closed: %s',
+    async (closeDialog) => {
+      const state = {
+        __typename: 'JourneyAiEditingState',
+        journeyId: 'journeyId',
+        enabled: false,
+        generation: '0',
+        revision: '7',
+        status: 'OFF',
+        changeId: null
+      }
+      const settingQuery = (
+        enabled: boolean,
+        status: string
+      ): MockLink.MockedResponse => ({
+        request: { query: JOURNEY_AI_EDITING, variables: { id: 'journeyId' } },
+        result: { data: { journeyAiEditing: { ...state, enabled, status } } }
+      })
+      render(
+        <FlagsProvider flags={{ nextstepsMcp: true }}>
+          {toolbar(defaultJourney, [
+            badgeQuery(false),
+            settingQuery(false, 'OFF'),
+            {
+              request: { query: JOURNEY_AI_EDITING_SET, variables: () => true },
+              error: new Error('PERMISSION_CHANGE_PENDING')
+            },
+            settingQuery(false, 'PENDING'),
+            badgeQuery(false),
+            settingQuery(true, 'ON')
+          ])}
+        </FlagsProvider>
+      )
+      fireEvent.click(screen.getByText(defaultJourney.journey.title))
+      const toggle = await screen.findByRole('switch', {
+        name: 'Allow AI editing'
+      })
+      await waitFor(() => expect(toggle).toBeEnabled())
+      fireEvent.click(toggle)
+      await waitFor(() =>
+        expect(screen.getByRole('status')).toHaveTextContent('Pending')
+      )
+      expect(
+        screen.queryByLabelText('AI editing enabled')
+      ).not.toBeInTheDocument()
+      if (closeDialog)
+        fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+      await waitFor(
+        () =>
+          expect(
+            screen.getByLabelText('AI editing enabled')
+          ).toBeInTheDocument(),
+        { timeout: 5000 }
+      )
+      if (!closeDialog) expect(toggle).toBeChecked()
+    },
+    10000
+  )
+
+  it('hides the AI label on templates', () => {
+    render(
+      toolbar(
+        {
+          ...defaultJourney,
+          journey: { ...defaultJourney.journey, template: true }
+        },
+        [badgeQuery(true)]
+      )
+    )
+    expect(
+      screen.queryByLabelText('AI editing enabled')
+    ).not.toBeInTheDocument()
+  })
+
+  it('refreshes both saved badges after enabling and disabling in Journey Details', async () => {
+    const state = {
+      __typename: 'JourneyAiEditingState',
+      journeyId: 'journeyId',
+      enabled: false,
+      generation: '0',
+      revision: '7',
+      status: 'OFF',
+      changeId: null
+    }
+    const settingQuery = (enabled: boolean): MockLink.MockedResponse => ({
+      request: { query: JOURNEY_AI_EDITING, variables: { id: 'journeyId' } },
+      result: {
+        data: {
+          journeyAiEditing: {
+            ...state,
+            enabled,
+            status: enabled ? 'ON' : 'OFF'
+          }
+        }
+      }
+    })
+    const settingMutation = (enabled: boolean): MockLink.MockedResponse => ({
+      request: {
+        query: JOURNEY_AI_EDITING_SET,
+        variables: (variables) => variables.enabled === enabled
+      },
+      result: {
+        data: {
+          journeyAiEditingSet: {
+            ...state,
+            enabled,
+            status: enabled ? 'ON' : 'OFF'
+          }
+        }
+      }
+    })
+    const listQuery = (enabled: boolean): MockLink.MockedResponse => ({
+      request: { query: GET_ADMIN_JOURNEYS },
+      result: {
+        data: {
+          journeys: [
+            { ...listJourney, id: 'journeyId', aiEditingEnabled: enabled }
+          ]
+        }
+      }
+    })
+
+    render(
+      <FlagsProvider flags={{ nextstepsMcp: true }}>
+        {toolbar(
+          defaultJourney,
+          [
+            badgeQuery(false),
+            listQuery(false),
+            settingQuery(false),
+            settingMutation(true),
+            settingQuery(true),
+            badgeQuery(true),
+            listQuery(true),
+            settingMutation(false),
+            settingQuery(false),
+            badgeQuery(false),
+            listQuery(false)
+          ],
+          <JourneyListBadge />
+        )}
+      </FlagsProvider>
+    )
+
+    await screen.findByTestId('JourneyCard-journeyId')
+    fireEvent.click(screen.getByText(defaultJourney.journey.title))
+    const toggle = await screen.findByRole('switch', {
+      name: 'Allow AI editing'
+    })
+    await waitFor(() => expect(toggle).toBeEnabled())
+    expect(
+      screen.queryByLabelText('AI editing enabled')
+    ).not.toBeInTheDocument()
+
+    fireEvent.click(toggle)
+    await waitFor(() =>
+      expect(screen.getAllByLabelText('AI editing enabled')).toHaveLength(2)
+    )
+    await waitFor(() => expect(toggle).toBeEnabled())
+    fireEvent.click(toggle)
+    await waitFor(() =>
+      expect(
+        screen.queryByLabelText('AI editing enabled')
+      ).not.toBeInTheDocument()
+    )
+    expect(toggle).not.toBeChecked()
   })
 
   it('should render NextSteps logo on Toolbar', () => {
@@ -350,15 +619,20 @@ describe('Toolbar', () => {
     expect(screen.queryByText('New Feature Feedback')).not.toBeInTheDocument()
   })
 
-  function toolbar(journey): ReactElement {
+  function toolbar(
+    journey,
+    mocks: MockLink.MockedResponse[] = [badgeQuery(false)],
+    additionalContent?: ReactElement
+  ): ReactElement {
     return (
-      <MockedProvider>
+      <MockedProvider mocks={mocks}>
         <SnackbarProvider>
           <JourneyProvider value={journey}>
             <EditorProvider>
               <TestEditorState />
               <Toolbar />
               <Slider />
+              {additionalContent}
             </EditorProvider>
           </JourneyProvider>
         </SnackbarProvider>

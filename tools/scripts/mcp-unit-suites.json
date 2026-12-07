@@ -74,6 +74,7 @@
       "apis/api-journeys/src/lib/journeyAiEditing.spec.ts",
       "apis/api-journeys/src/schema/journey/journeyDuplicate.mutation.spec.ts",
       "apis/api-journeys/src/lib/journeyAiEditingSchema.spec.ts",
+      "apis/api-journeys/src/schema/journey/journey.aiEditingEnabled.spec.ts",
       "apis/api-journeys/src/lib/mcpDiscovery.spec.ts",
       "apis/api-journeys/src/lib/mcpReads.spec.ts",
       "apis/api-journeys/src/lib/mcpActivity.spec.ts",
@@ -128,7 +129,9 @@
       "apps/journeys-admin/src/components/PageWrapper/MainPanelHeader/MainPanelHeader.spec.tsx",
       "apps/journeys-admin/test/pages/aiSetupList.spec.tsx",
       "apps/journeys-admin/src/libs/apolloClient/apolloClient.test.ts",
-      "apps/journeys-admin/src/components/Editor/Slider/Settings/Drawer/Drawer.spec.tsx"
+      "apps/journeys-admin/src/components/Editor/Slider/Settings/Drawer/Drawer.spec.tsx",
+      "apps/journeys-admin/src/components/JourneyList/JourneyCard/JourneyCard.spec.tsx",
+      "apps/journeys-admin/src/components/Editor/Toolbar/Toolbar.spec.tsx"
     ]
   }
 }

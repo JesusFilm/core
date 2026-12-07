@@ -11,7 +11,7 @@ import {
   GetTemplateFamilyStatsAggregate,
   GetTemplateFamilyStatsAggregateVariables
 } from '../../../../__generated__/GetTemplateFamilyStatsAggregate'
-import { IdType } from '../../../../__generated__/globalTypes'
+import { IdType, JourneyStatus } from '../../../../__generated__/globalTypes'
 import { GET_TEMPLATE_FAMILY_STATS_AGGREGATE } from '../../../libs/useTemplateFamilyStatsAggregateLazyQuery'
 import { ThemeProvider } from '../../ThemeProvider'
 import {
@@ -36,6 +36,61 @@ const mockUseRouteChangeState = useRouteChangeState as MockedFunction<
 >
 
 describe('JourneyCard', () => {
+  it.each([JourneyStatus.draft, JourneyStatus.published])(
+    'shows AI first and expands its accessible label on a %s card with all badges',
+    (status) => {
+      render(
+        <SnackbarProvider>
+          <MockedProvider>
+            <ThemeProvider>
+              <JourneyCard
+                journey={{
+                  ...defaultJourney,
+                  status,
+                  aiEditingEnabled: true,
+                  customizable: true,
+                  website: true
+                }}
+              />
+            </ThemeProvider>
+          </MockedProvider>
+        </SnackbarProvider>
+      )
+
+      const badge = screen.getByLabelText('AI editing enabled')
+      expect(badge).toHaveTextContent('AI')
+      expect(Array.from(badge.parentElement!.children)).toEqual([
+        badge,
+        screen.getByTestId('JourneyCardQuickStartBadge'),
+        screen.getByTestId('JourneyCardWebsiteBadge')
+      ])
+      expect(screen.getByText('AI editing enabled')).toHaveStyle({ opacity: 0 })
+      fireEvent.mouseEnter(
+        screen.getByTestId(`JourneyCard-${defaultJourney.id}`)
+      )
+      expect(screen.getByText('AI editing enabled')).toHaveStyle({ opacity: 1 })
+    }
+  )
+
+  it.each([
+    { aiEditingEnabled: false, template: false },
+    { aiEditingEnabled: null, template: false },
+    { aiEditingEnabled: true, template: true }
+  ])('hides AI for disabled, read-only and template cards: %j', (overrides) => {
+    render(
+      <SnackbarProvider>
+        <MockedProvider>
+          <ThemeProvider>
+            <JourneyCard journey={{ ...defaultJourney, ...overrides }} />
+          </ThemeProvider>
+        </MockedProvider>
+      </SnackbarProvider>
+    )
+    expect(
+      screen.queryByLabelText('AI editing enabled')
+    ).not.toBeInTheDocument()
+  })
+
   beforeAll(() => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
     vi.setSystemTime(new Date(fakeDate))

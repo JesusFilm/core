@@ -26,6 +26,7 @@ import {
   GetAdminJourneys_journeys as Journey
 } from '../../../../__generated__/GetAdminJourneys'
 import logoGray from '../../../../public/logo-grayscale.svg'
+import { JourneyAiEditingBadge } from '../../JourneyAiEditingBadge'
 import { useGalleryDialogLock } from '../../TemplateGalleryPageList/GalleryDialogLockContext'
 
 import { JourneyCardInfo } from './JourneyCardInfo'
@@ -144,6 +145,8 @@ export function JourneyCard({
 
   const isTemplateCard =
     journey.template === true && journey.team?.id !== 'jfp-team'
+  const showAiEditingBadge =
+    journey.template !== true && journey.aiEditingEnabled === true
 
   useEffect(() => {
     if (duplicatedJourneyId != null && duplicatedJourneyRef.current != null) {
@@ -262,20 +265,27 @@ export function JourneyCard({
             }}
           >
             <Stack
-              direction="column"
-              spacing={1.5}
+              direction={
+                showAiEditingBadge ? { xs: 'row', sm: 'column' } : 'column'
+              }
+              spacing={showAiEditingBadge ? { xs: 0.5, sm: 1.5 } : 1.5}
               sx={{
                 alignItems: 'flex-start',
                 position: 'absolute',
                 top: 8,
                 left: 8,
+                maxWidth: 'calc(100% - 16px)',
                 zIndex: 2
               }}
             >
+              {showAiEditingBadge && (
+                <JourneyAiEditingBadge variant="card" hovered={isCardHovered} />
+              )}
               {journey.customizable === true && (
                 <Box
                   data-testid="JourneyCardQuickStartBadge"
                   sx={{
+                    minWidth: 0,
                     display: 'flex',
                     alignItems: 'center',
                     backgroundColor: '#000000cc',
@@ -320,6 +330,7 @@ export function JourneyCard({
                 <Box
                   data-testid="JourneyCardWebsiteBadge"
                   sx={{
+                    minWidth: 0,
                     display: 'flex',
                     alignItems: 'center',
                     backgroundColor: '#000000cc',

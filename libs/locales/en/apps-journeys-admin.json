@@ -1945,5 +1945,6 @@
   "Help me add NextSteps MCP to this client using `{{url}}`. Show me where to add the connector and where to sign in. After I approve the connection, list the journeys I can access.": "Help me add NextSteps MCP to this client using `{{url}}`. Show me where to add the connector and where to sign in. After I approve the connection, list the journeys I can access.",
   "Add a custom connector in your client, follow its sign-in link, sign in to NextSteps, and review and approve the requested connection. Return to your client to finish connecting.": "Add a custom connector in your client, follow its sign-in link, sign in to NextSteps, and review and approve the requested connection. Return to your client to finish connecting.",
   "ChatGPT setup guide": "ChatGPT setup guide",
-  "Claude setup guide": "Claude setup guide"
+  "Claude setup guide": "Claude setup guide",
+  "AI editing enabled": "AI editing enabled"
 }

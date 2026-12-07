@@ -20,6 +20,7 @@ export const GET_ADMIN_JOURNEYS = gql`
       useLastActiveTeamId: $useLastActiveTeamId
     ) {
       id
+      aiEditingEnabled
       title
       createdAt
       publishedAt

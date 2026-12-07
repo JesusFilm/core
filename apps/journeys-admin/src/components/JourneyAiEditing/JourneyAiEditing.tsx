@@ -1,4 +1,4 @@
-import { useMutation, useQuery } from '@apollo/client/react'
+import { useApolloClient, useMutation, useQuery } from '@apollo/client/react'
 import Alert from '@mui/material/Alert'
 import Button from '@mui/material/Button'
 import FormControlLabel from '@mui/material/FormControlLabel'
@@ -67,6 +67,7 @@ function JourneyAiEditingControl({
   journeyTitle
 }: JourneyAiEditingProps): ReactElement {
   const { t } = useTranslation('apps-journeys-admin')
+  const client = useApolloClient()
   const { data, error, loading, refetch } = useQuery(JOURNEY_AI_EDITING, {
     variables: { id: journeyId },
     fetchPolicy: 'network-only',
@@ -116,6 +117,18 @@ function JourneyAiEditingControl({
         t('The setting could not be confirmed. Refresh or retry the request.')
       )
       await refetch().catch(() => undefined)
+    } finally {
+      // Evict inactive list data as well as refetching mounted badge queries.
+      await client
+        .refetchQueries({
+          updateCache(cache) {
+            cache.evict({
+              id: cache.identify({ __typename: 'Journey', id: journeyId }),
+              fieldName: 'aiEditingEnabled'
+            })
+          }
+        })
+        .catch(() => undefined)
     }
   }
 

@@ -338,7 +338,7 @@ export function Toolbar({ user }: ToolbarProps): ReactElement {
                     width: '100%'
                   }}
                 >
-                  <JourneyDetails />
+                  <JourneyDetails showAiEditingBadge />
                 </Button>
               </Tooltip>
             </Box>
@@ -389,7 +389,7 @@ export function Toolbar({ user }: ToolbarProps): ReactElement {
         <PreviewItem variant="icon-button" />
         <PublishButton />
         <Box ref={menuRef}>
-          <Menu user={user} />
+          <Menu user={user} onJourneyDetailsClick={handleDialogOpen} />
         </Box>
         <Box
           ref={helpScoutRef}

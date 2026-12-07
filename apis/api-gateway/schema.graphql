@@ -3832,6 +3832,10 @@ type Journey @join__type(graph: API_JOURNEYS_MODERN, key: "id")  {
   seoDescription: String
   template: Boolean
   """
+  Saved Allow AI editing setting. Available only through authenticated Admin queries with Journey Update permission.
+  """
+  aiEditingEnabled: Boolean
+  """
   Own template display label for custom1. Requires Journey Read permission or a successful Journey update response; never inherited from fromTemplateId.
   """
   custom1Label: String

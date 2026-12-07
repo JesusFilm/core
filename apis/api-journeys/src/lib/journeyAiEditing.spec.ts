@@ -131,9 +131,10 @@ describe('human journey AI editing setting', () => {
   it.each([
     { type: 'public' },
     { type: 'interop', user: context.user },
+    { ...context, user: { ...context.user, emailVerified: false } },
     { ...context, user: { ...context.user, email: null } }
   ] as Context[])(
-    'denies anonymous and forged service identities',
+    'denies anonymous, unverified and forged service identities',
     async (caller) => {
       const { db } = fixture()
       await expect(
