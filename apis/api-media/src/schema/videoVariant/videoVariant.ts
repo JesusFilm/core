@@ -915,6 +915,7 @@ builder.mutationFields((t) => ({
           dash: true,
           muxVideoId: true,
           share: true,
+          slug: true,
           muxVideo: { select: { readyToStream: true } }
         }
       })
@@ -980,9 +981,15 @@ builder.mutationFields((t) => ({
             : undefined
 
       const targetVideoId = input.videoId ?? currentVariant.videoId
+      // Moving a variant to another video without a new slug would keep the
+      // old video's prefix, which that video's later renames never rewrite
+      // (see PR #9978 review thread) - check the slug it will keep instead.
+      const movesToOtherVideo = targetVideoId !== currentVariant.videoId
+      const effectiveSlug =
+        input.slug ?? (movesToOtherVideo ? currentVariant.slug : null)
       const videoSlugPrefix =
-        input.slug != null
-          ? extractVideoSlugPrefixFromVariantSlug(input.slug)
+        effectiveSlug != null
+          ? extractVideoSlugPrefixFromVariantSlug(effectiveSlug)
           : null
       // A slug with no '/' has no prefix for assertSlugPrefixOwnedByVideo to
       // check, but its full value can still equal another video's alias -
@@ -990,8 +997,7 @@ builder.mutationFields((t) => ({
       // via a slash-less slug instead of a mismatched prefix (see PR #9978
       // review thread). Fall back to the full slug so that case is still
       // locked and rechecked below.
-      const slugAliasCheckValue =
-        videoSlugPrefix ?? (input.slug != null ? input.slug : null)
+      const slugAliasCheckValue = videoSlugPrefix ?? effectiveSlug
 
       // Fast-fail pre-check outside any lock, so an obviously-taken slug
       // doesn't pay for opening a transaction. The authoritative recheck

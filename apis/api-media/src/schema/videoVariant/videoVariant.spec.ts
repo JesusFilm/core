@@ -2847,6 +2847,45 @@ describe('videoVariant', () => {
         ])
       })
 
+      it("should reject moving a variant to another video while it keeps the old video's slug prefix", async () => {
+        prismaMock.userMediaRole.findUnique.mockResolvedValue({
+          id: 'userId',
+          userId: 'userId',
+          roles: ['publisher'],
+          createdAt: new Date(),
+          updatedAt: new Date()
+        })
+        prismaMock.videoVariant.findUnique.mockResolvedValue({
+          published: true,
+          videoId: 'videoId',
+          languageId: 'languageId',
+          slug: 'old-video/en'
+        } as any)
+        prismaMock.videoSlug.findUnique.mockResolvedValue(null)
+        prismaMock.video.findUnique.mockResolvedValue({
+          slug: 'other-video'
+        } as any)
+
+        const result = await authClient({
+          document: VIDEO_VARIANT_UPDATE_MUTATION,
+          variables: {
+            input: { id: 'id', videoId: 'otherVideoId' }
+          }
+        })
+
+        expect(prismaMock.videoVariant.update).not.toHaveBeenCalled()
+        expect(prismaMock.video.findUnique).toHaveBeenCalledWith({
+          where: { id: 'otherVideoId' },
+          select: { slug: true }
+        })
+        expect(result).toHaveProperty('errors', [
+          expect.objectContaining({
+            message: `Variant slug must start with the video's current slug "other-video"`,
+            extensions: expect.objectContaining({ code: 'NOT_UNIQUE_ERROR' })
+          })
+        ])
+      })
+
       it('should reject a slash-less slug that is itself an alias of a different video', async () => {
         // A slug with no '/' has no prefix for assertSlugPrefixOwnedByVideo
         // to check, so without this the alias protection above could be

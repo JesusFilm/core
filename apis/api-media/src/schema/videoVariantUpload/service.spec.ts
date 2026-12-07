@@ -57,4 +57,41 @@ describe('createOrUpdateVideoVariant', () => {
       })
     })
   })
+
+  it('builds share from the variant slug held under the rename lock on re-upload', async () => {
+    prismaMock.$transaction.mockImplementation(
+      async (callback: any) => await callback(prismaMock)
+    )
+    prismaMock.video.findUnique
+      .mockResolvedValueOnce({ slug: 'old-slug' } as any)
+      // the playable-variant label check
+      .mockResolvedValueOnce({ label: 'episode', childIds: [] } as any)
+    prismaMock.videoVariant.findFirst.mockResolvedValue({
+      id: 'v',
+      slug: 'old-slug/english'
+    } as any)
+    // a concurrent rename rewrote the variant before the lock was granted
+    prismaMock.videoVariant.findUnique.mockResolvedValue({
+      slug: 'new-slug/english'
+    } as any)
+    prismaMock.videoVariant.update.mockResolvedValue({ id: 'v' } as any)
+
+    await createOrUpdateVideoVariant({
+      videoId: 'videoId',
+      edition: 'base',
+      languageId: '529',
+      version: 1,
+      muxVideoId: 'mux',
+      playbackId: 'playback',
+      metadata: { durationMs: 1000, duration: 1, width: 1, height: 1 },
+      published: false
+    })
+
+    expect(prismaMock.videoVariant.update).toHaveBeenCalledWith({
+      where: { id: 'v' },
+      data: expect.objectContaining({
+        share: expect.stringMatching(/\/new-slug\/english$/)
+      })
+    })
+  })
 })
