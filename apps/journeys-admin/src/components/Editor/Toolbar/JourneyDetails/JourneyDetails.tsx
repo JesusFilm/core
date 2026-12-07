@@ -8,11 +8,24 @@ import { ReactElement } from 'react'
 import { useJourney } from '@core/journeys/ui/JourneyProvider'
 import Globe1Icon from '@core/shared/ui/icons/Globe1'
 
+import { useAdminJourneyAiEditingQuery } from '../../../../libs/useAdminJourneyAiEditingQuery'
+import { JourneyAiEditingBadge } from '../../../JourneyAiEditingBadge'
 import { LabelChip } from '../../../LabelChip'
 
-export function JourneyDetails(): ReactElement {
+interface JourneyDetailsProps {
+  showAiEditingBadge?: boolean
+}
+
+export function JourneyDetails({
+  showAiEditingBadge = false
+}: JourneyDetailsProps): ReactElement {
   const { t } = useTranslation('apps-journeys-admin')
-  const { journey } = useJourney()
+  const { journey, renderMode } = useJourney()
+  const { data } = useAdminJourneyAiEditingQuery(
+    showAiEditingBadge && renderMode === 'admin' && journey?.template !== true
+      ? journey?.id
+      : undefined
+  )
   const nativeName = journey?.language?.name.find(
     ({ primary }) => !primary
   )?.value
@@ -66,6 +79,11 @@ export function JourneyDetails(): ReactElement {
                 sx={{ flexShrink: 0 }}
               />
             )}
+            {showAiEditingBadge &&
+              journey.template !== true &&
+              data?.adminJourney.aiEditingEnabled === true && (
+                <JourneyAiEditingBadge />
+              )}
           </Stack>
           <Box
             sx={{

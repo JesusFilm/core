@@ -5,6 +5,7 @@ import {
 } from '@core/prisma/journeys/client'
 import { journeySimpleSchema } from '@core/shared/ai/journeySimpleTypes'
 
+import { canReadJourneyAiEditing } from '../../lib/journeyAiEditing'
 import { Context } from '../authScopes'
 import { Block } from '../block/block'
 import { ThemeMode } from '../block/card/enums/themeMode'
@@ -165,6 +166,23 @@ export const JourneyRef = builder.prismaObject('Journey', {
     }),
     template: t.exposeBoolean('template', {
       nullable: true
+    }),
+
+    aiEditingEnabled: t.boolean({
+      nullable: true,
+      description:
+        'Saved Allow AI editing setting. Available only through authenticated Admin queries with Journey Update permission.',
+      authScopes: { $granted: 'journey:admin' },
+      unauthorizedResolver: () => null,
+      select: {
+        aiEditingEnabled: true,
+        userJourneys: true,
+        team: { include: { userTeams: true } }
+      },
+      resolve: (journey, _args, context) =>
+        canReadJourneyAiEditing(journey, context)
+          ? journey.aiEditingEnabled
+          : null
     }),
 
     custom1Label: t.string({

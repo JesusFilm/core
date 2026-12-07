@@ -33,16 +33,24 @@ export const journeyAiEditingState = z.object({
 })
 export type JourneyAiEditingState = z.infer<typeof journeyAiEditingState>
 
+export function canReadJourneyAiEditing(
+  journey: Journey | null,
+  context: Context
+): context is AuthenticatedContext {
+  return (
+    context.type === 'authenticated' &&
+    Boolean(context.user.email) &&
+    context.user.emailVerified &&
+    journey != null &&
+    journeyAcl(Action.Update, journey, context.user)
+  )
+}
+
 export function assertJourneyAiEditingAccess(
   journey: Journey | null,
   context: Context
 ): asserts context is AuthenticatedContext {
-  if (
-    context.type !== 'authenticated' ||
-    !context.user.email ||
-    !journey ||
-    !journeyAcl(Action.Update, journey, context.user)
-  )
+  if (!canReadJourneyAiEditing(journey, context))
     throw new GraphQLError('AI editing setting is not authorized', {
       extensions: { code: 'FORBIDDEN' }
     })

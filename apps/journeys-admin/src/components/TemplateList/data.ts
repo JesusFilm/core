@@ -28,6 +28,7 @@ const imageBlock: ImageFields = {
 
 export const defaultTemplate: Journey = {
   __typename: 'Journey',
+  aiEditingEnabled: null,
   id: 'template-id',
   title: 'Default Template Heading',
   description: null,

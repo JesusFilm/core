@@ -338,7 +338,7 @@ export function Toolbar({ user }: ToolbarProps): ReactElement {
                     width: '100%'
                   }}
                 >
-                  <JourneyDetails />
+                  <JourneyDetails showAiEditingBadge />
                 </Button>
               </Tooltip>
             </Box>

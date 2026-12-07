@@ -78,6 +78,10 @@ export interface GetAdminJourneys_journeys {
   __typename: "Journey";
   id: string;
   /**
+   * Saved Allow AI editing setting. Available only through authenticated Admin queries with Journey Update permission.
+   */
+  aiEditingEnabled: boolean | null;
+  /**
    * private title for creators
    */
   title: string;
