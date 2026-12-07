@@ -29,7 +29,7 @@ import {
   updateParentCollectionLanguages
 } from '../video/lib/updateAvailableLanguages'
 import { assertVideoCanHavePlayableVariant } from '../video/lib/videoLabelRules/videoLabelRules'
-import { lockVideoAndReadSlug } from '../video/lib/videoSlug'
+import { lockVideo, lockVideoAndReadSlug } from '../video/lib/videoSlug'
 import { requestVideoVariantReconciliation } from '../videoVariantReconciliation/requestVideoVariantReconciliation'
 
 const FIVE_DAYS = 5 * 24 * 60 * 60
@@ -274,9 +274,21 @@ export async function createOrUpdateVideoVariant({
 
     const variant =
       existingVariant != null
-        ? await prisma.videoVariant.update({
-            where: { id: existingVariant.id },
-            data: variantData
+        ? await prisma.$transaction(async (tx) => {
+            await lockVideo(tx, videoId)
+            // A rename may have rewritten this variant's slug since it was read.
+            const lockedVariant = await tx.videoVariant.findUnique({
+              where: { id: existingVariant.id },
+              select: { slug: true }
+            })
+            const currentSlug = lockedVariant?.slug ?? existingVariant.slug
+            return await tx.videoVariant.update({
+              where: { id: existingVariant.id },
+              data: {
+                ...variantData,
+                share: `${watchPageBaseUrl}${currentSlug}`
+              }
+            })
           })
         : await prisma.$transaction(async (tx) => {
             const videoSlug = await lockVideoAndReadSlug(tx, videoId)
