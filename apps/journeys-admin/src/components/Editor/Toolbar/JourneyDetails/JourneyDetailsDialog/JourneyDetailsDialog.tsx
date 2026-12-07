@@ -15,8 +15,8 @@ import { Dialog } from '@core/shared/ui/Dialog'
 import { LanguageAutocomplete } from '@core/shared/ui/LanguageAutocomplete'
 
 import { GetAdminJourneys_journeys as Journey } from '../../../../../../__generated__/GetAdminJourneys'
-import { useTitleDescLanguageUpdateMutation } from '../../../../../libs/useTitleDescLanguageUpdateMutation'
 import { useJourneyAiEditingBadgeSync } from '../../../../../libs/useJourneyAiEditingBadgeSync'
+import { useTitleDescLanguageUpdateMutation } from '../../../../../libs/useTitleDescLanguageUpdateMutation'
 import { JourneyAiEditing } from '../../../../JourneyAiEditing'
 
 interface JourneyDetailsDialogProps {
