@@ -525,3 +525,33 @@ describe('personal dynamic connection management', () => {
     })
   })
 })
+
+describe('completion management', () => {
+  it('requires the account management cookie and CSRF before consuming completion', async () => {
+    vi.mocked(databaseTime).mockResolvedValue(now)
+    vi.mocked(lockGates).mockReset().mockResolvedValue(undefined)
+    const { manage, db } = fixture()
+    await expect(
+      manage('/connections/completion', 'Bearer synthetic-owner', undefined, {
+        csrf
+      })
+    ).rejects.toMatchObject({ status: 403 })
+    await expect(
+      manage('/connections/completion', 'Bearer synthetic-owner', cookie, {
+        csrf: 'incorrect-csrf-value-longer-than-32'
+      })
+    ).rejects.toMatchObject({ status: 403 })
+    expect(db.oAuthArtifact.findMany).not.toHaveBeenCalled()
+    db.oAuthArtifact.findMany.mockResolvedValue([])
+    expect(
+      await manage(
+        '/connections/completion',
+        'Bearer synthetic-owner',
+        cookie,
+        {
+          csrf
+        }
+      )
+    ).toEqual({ body: { connectionIds: [] } })
+  })
+})

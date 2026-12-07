@@ -17,7 +17,8 @@
       "mcps/next-steps/src/mediaCapabilities.spec.ts",
       "tools/scripts/mcp-local.spec.ts",
       "mcps/next-steps/src/runtimeDecisions.spec.ts",
-      "mcps/next-steps/src/protocolValidation.spec.ts"
+      "mcps/next-steps/src/protocolValidation.spec.ts",
+      "tools/scripts/mcp-connect.spec.mjs"
     ]
   },
   "api-users": {
@@ -43,7 +44,8 @@
       "apis/api-users/src/authorization/authorization.spec.ts",
       "apis/api-users/src/authorization/permissionSettlement.spec.ts",
       "apis/api-users/src/authorization/mediaJobs.spec.ts",
-      "apis/api-users/src/authorization/store.spec.ts"
+      "apis/api-users/src/authorization/store.spec.ts",
+      "apis/api-users/src/authorization/completion.spec.ts"
     ],
     "coverageSources": [
       "apis/api-users/src/authorization/authorization.ts",
@@ -59,7 +61,8 @@
       "apis/api-users/src/authorization/provider.ts",
       "apis/api-users/src/authorization/reads.ts",
       "apis/api-users/src/authorization/store.ts",
-      "apis/api-users/src/authorization/withdrawal.ts"
+      "apis/api-users/src/authorization/withdrawal.ts",
+      "apis/api-users/src/authorization/completion.ts"
     ]
   },
   "api-journeys": {

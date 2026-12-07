@@ -7,6 +7,7 @@ import { z } from 'zod'
 import { dynamicPolicy, isDynamicPolicy } from '@core/yoga/mcp/accessPolicy'
 import { maxTransportBytes } from '@core/yoga/mcp/readContract'
 
+import { createConnectionCompletion } from './completion'
 import type { AuthConfig } from './config'
 import { ConnectionFailure, createConnectionManagement } from './connections'
 import {
@@ -49,6 +50,8 @@ function securityAction(path: string): AuditAction | undefined {
   if (path === '/internal/reads/exchange') return 'read_exchange'
   if (path.startsWith('/internal/reads/')) return 'read_accept'
   if (path === '/connections') return 'connection_view'
+  if (path === '/connection-completion' || path === '/connections/completion')
+    return 'connection_view'
   if (/^\/connections\/[^/]+\/members$/.test(path)) return 'connection_view'
   if (path.endsWith('/disconnect')) return 'disconnect'
   if (/\/connections\/[^/]+\/access-/.test(path)) return 'access_change'
@@ -118,6 +121,7 @@ export function createAuthorization(
   const readAuthority = createReadAuthority(config, db, identity, provider)
   const permissionAuthority = createPermissionAuthority(config, db)
   const operations = createOperations(config, db)
+  const completion = createConnectionCompletion(config, db, identity, provider)
   const manageConnections = createConnectionManagement(
     config,
     db,
@@ -252,6 +256,20 @@ export function createAuthorization(
           ).catch(() => undefined)
         ctx.status = 403
         ctx.body = { error: 'ACCESS_DENIED_OR_NOT_FOUND' }
+      }
+      return
+    }
+    if (ctx.path === '/connection-completion') {
+      try {
+        if (ctx.method !== 'POST' || origin) throw new HttpFailure(403)
+        z.object({})
+          .strict()
+          .parse(await jsonBody(ctx.req, 1024))
+        ctx.body = await completion.verify(ctx.get('Authorization'))
+      } catch {
+        await audit(db, 'connection_view', 'denied').catch(() => undefined)
+        ctx.status = 403
+        ctx.body = { error: 'completion_unavailable' }
       }
       return
     }

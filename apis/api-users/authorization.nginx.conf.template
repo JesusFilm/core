@@ -27,11 +27,16 @@ server {
     if ($request_method !~ ^(GET|POST)$) { return 405; }
     proxy_pass http://users_authorization_backend;
   }
+  location = /connection-completion {
+    if ($request_method != POST) { return 405; }
+    proxy_read_timeout 35s;
+    proxy_pass http://users_authorization_backend;
+  }
   location ~ ^/(reg|token)$ {
     if ($request_method != POST) { return 405; }
     proxy_pass http://users_authorization_backend;
   }
-  location ~ "^/(interaction/[A-Za-z0-9_-]+/(details|review|decision)|connections|connections/[A-Za-z0-9-]{1,128}/(review|approve|access-options|access-review|access-approve|disconnect|members))$" {
+  location ~ "^/(interaction/[A-Za-z0-9_-]+/(details|review|decision)|connections|connections/completion|connections/[A-Za-z0-9-]{1,128}/(review|approve|access-options|access-review|access-approve|disconnect|members))$" {
     if ($request_method !~ ^(POST|OPTIONS)$) { return 405; }
     proxy_pass http://users_authorization_backend;
   }

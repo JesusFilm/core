@@ -24,6 +24,57 @@ export interface AgentConnectionPage {
 }
 
 type AgentRequest = <T>(path: string, body: unknown) => Promise<T>
+class AgentSessionChanged extends Error {}
+
+export async function loadAgentConnections(
+  send: AgentRequest,
+  after?: string,
+  isCurrent: () => boolean = () => true
+): Promise<{ page: AgentConnectionPage; completed: string[] }> {
+  let page = await send<AgentConnectionPage>('', after ? { after } : {})
+  if (after || !isCurrent()) return { page, completed: [] }
+  // Completion is optional. A failed verification must not hide management.
+  const completion = await send<{ connectionIds?: string[] }>('/completion', {
+    csrf: page.csrf
+  }).catch((error: unknown): { connectionIds?: string[] } => {
+    if (error instanceof AgentSessionChanged) throw error
+    return {}
+  })
+  const completed = completion.connectionIds ?? []
+  if (!completed.length || !isCurrent()) return { page, completed: [] }
+  page = await send<AgentConnectionPage>('', {})
+  const cursors = new Set<string>()
+  while (
+    completed.some(
+      (id) => !page.connections.some((connection) => connection.id === id)
+    ) &&
+    page.nextCursor
+  ) {
+    if (cursors.has(page.nextCursor)) break
+    cursors.add(page.nextCursor)
+    const next = await send<AgentConnectionPage>('', { after: page.nextCursor })
+    page.connections.push(...next.connections)
+    page.nextCursor = next.nextCursor
+    page.csrf = next.csrf
+    page.titlesUnavailable = page.titlesUnavailable || next.titlesUnavailable
+  }
+  const visibleIds = completed.filter((id) =>
+    page.connections.some(
+      (connection) => connection.id === id && connection.status === 'active'
+    )
+  )
+  if (!visibleIds.length || !isCurrent()) return { page, completed: [] }
+  const acknowledged = await send<{ connectionIds: string[] }>('/completion', {
+    csrf: page.csrf,
+    connectionIds: visibleIds
+  })
+  return {
+    page,
+    completed: acknowledged.connectionIds.filter((id) =>
+      visibleIds.includes(id)
+    )
+  }
+}
 
 export function useAgentRequest(issuer: string): AgentRequest {
   const { user } = useAuth()
@@ -33,7 +84,7 @@ export function useAgentRequest(issuer: string): AgentRequest {
       const auth = getFirebaseAuth()
       await auth.authStateReady()
       if (!userId || auth.currentUser?.uid !== userId)
-        throw new Error('Sign in required')
+        throw new AgentSessionChanged('Sign in required')
       const token = await auth.currentUser.getIdToken()
       const response = await fetch(`${issuer}/connections${path}`, {
         method: 'POST',
@@ -47,7 +98,8 @@ export function useAgentRequest(issuer: string): AgentRequest {
       })
       if (!response.ok) throw new Error('Review current connection')
       const result = (await response.json()) as T
-      if (auth.currentUser?.uid !== userId) throw new Error('Session changed')
+      if (auth.currentUser?.uid !== userId)
+        throw new AgentSessionChanged('Session changed')
       return result
     },
     [issuer, userId]

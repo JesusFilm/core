@@ -18,6 +18,7 @@ export default defineConfig({
       include: [
         'mcps/next-steps/src/**/*.ts',
         'tools/scripts/mcp-local.ts',
+        'tools/scripts/mcp-connect.mjs',
         'tools/scripts/mcp-{acceptance,operations,release}.mjs'
       ],
       exclude: [

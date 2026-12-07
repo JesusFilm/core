@@ -1,9 +1,14 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import router from 'next-router-mock'
+import { SnackbarProvider } from 'notistack'
+import { StrictMode } from 'react'
 
 import { FlagsProvider } from '@core/shared/ui/FlagsProvider'
 
 import { McpOnboardingProvider } from '../McpOnboarding/McpOnboarding'
 
+import { AgentSetup } from './AgentSetup/AgentSetup'
 import { ConnectedAgents } from './ConnectedAgents'
 
 const authStateReady = vi.hoisted(() =>
@@ -49,7 +54,10 @@ describe('ConnectedAgents', () => {
     session.firebaseId = 'alice'
   })
 
-  afterEach(() => vi.unstubAllGlobals())
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    void router.push('/agents')
+  })
 
   it('waits for the browser session and shows current grant metadata and disables changes while pending or disconnected', async () => {
     let ready!: () => void
@@ -78,7 +86,14 @@ describe('ConnectedAgents', () => {
     await act(async () => {
       ready()
     })
-    expect((await screen.findAllByText('Client: client-a'))[0]).toBeVisible()
+    await screen.findByRole('heading', {
+      name: 'Agent connection connection-a'
+    })
+    for (const details of screen.getAllByRole('button', {
+      name: 'Connection details'
+    }))
+      fireEvent.click(details)
+    expect(screen.getAllByText('Client: client-a')[0]).toBeVisible()
     expect(screen.getAllByText('Selected A')).toHaveLength(3)
     expect(
       screen.getAllByText('Journey b is not currently accessible.')
@@ -299,13 +314,23 @@ describe('connection management boundaries', () => {
         )
       )
       .mockResolvedValueOnce(new Response('{}', { status: 403 }))
-    vi.stubGlobal('fetch', fetchPage)
+    vi.stubGlobal('fetch', (url: string, init: RequestInit) =>
+      url.endsWith('/completion')
+        ? Response.json({ connectionIds: [] })
+        : fetchPage(url, init)
+    )
     render(<ConnectedAgents issuer="https://auth.example" />)
     fireEvent.click(
       await screen.findByRole('button', { name: 'Load more connections' })
     )
-    expect(await screen.findByText('Connection: connection-b')).toBeVisible()
-    expect(screen.getByText('Connection: connection-a')).toBeVisible()
+    expect(
+      await screen.findByRole('heading', {
+        name: 'Agent connection connection-b'
+      })
+    ).toBeVisible()
+    expect(
+      screen.getByRole('heading', { name: 'Agent connection connection-a' })
+    ).toBeVisible()
     expect(screen.getByText('View and edit drafts')).toBeVisible()
     expect(screen.getByText('Expired')).toBeVisible()
     expect(
@@ -623,6 +648,7 @@ describe('connection management boundaries', () => {
     const load = await screen.findByRole('button', {
       name: 'View current eligible journeys for connection connection-a'
     })
+    fireEvent.click(screen.getByRole('button', { name: 'Connection details' }))
     expect(
       screen.getByText(/All current and future AI-enabled journeys/)
     ).toBeVisible()
@@ -820,7 +846,11 @@ describe('ConnectedAgents onboarding', () => {
           <ConnectedAgents issuer="https://auth.example" />
         </FlagsProvider>
       )
-      expect(await screen.findByText('Client: client-a')).toBeVisible()
+      expect(
+        await screen.findByRole('heading', {
+          name: 'Agent connection connection-a'
+        })
+      ).toBeVisible()
       expect(
         screen.getByRole('button', {
           name: 'Disconnect connection connection-a'
@@ -830,7 +860,8 @@ describe('ConnectedAgents onboarding', () => {
     }
   )
 
-  it('shows setup with the full public endpoint, prompt and client guides above management', async () => {
+  it('opens focused setup over the connections and restores focus when closed', async () => {
+    const user = userEvent.setup()
     const writeText = vi.fn(async () => undefined)
     Object.defineProperty(navigator, 'clipboard', {
       configurable: true,
@@ -844,11 +875,22 @@ describe('ConnectedAgents onboarding', () => {
             publicUrl: 'https://mcp.example/mcp'
           }}
         >
+          <AgentSetup />
           <ConnectedAgents issuer="https://auth.example" />
         </McpOnboardingProvider>
       </FlagsProvider>
     )
-    expect(await screen.findByText('Client: client-a')).toBeVisible()
+    expect(
+      await screen.findByRole('heading', {
+        name: 'Agent connection connection-a'
+      })
+    ).toBeVisible()
+    const add = screen.getByRole('button', { name: 'Add an agent' })
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    await user.click(add)
+    expect(
+      screen.getByRole('dialog', { name: 'Set up your AI agent' })
+    ).toBeVisible()
     fireEvent.click(screen.getByRole('button', { name: 'Copy MCP URL' }))
     await waitFor(() =>
       expect(writeText).toHaveBeenCalledWith('https://mcp.example/mcp')
@@ -870,12 +912,12 @@ describe('ConnectedAgents onboarding', () => {
       'href',
       'https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp'
     )
-    expect(
-      screen
-        .getByText('Set up your AI agent')
-        .compareDocumentPosition(screen.getByText('Client: client-a')) &
-        Node.DOCUMENT_POSITION_FOLLOWING
-    ).toBeTruthy()
+    expect(screen.getByText(/original Connected agents tab/)).toBeVisible()
+    await user.keyboard('{Escape}')
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    )
+    expect(add).toHaveFocus()
   })
 
   it('withholds copying and the setup invitation without a configured public endpoint', async () => {
@@ -884,12 +926,276 @@ describe('ConnectedAgents onboarding', () => {
         <ConnectedAgents issuer="https://auth.example" />
       </FlagsProvider>
     )
-    expect(await screen.findByText('Client: client-a')).toBeVisible()
+    expect(
+      await screen.findByRole('heading', {
+        name: 'Agent connection connection-a'
+      })
+    ).toBeVisible()
     expect(
       screen.queryByRole('button', { name: 'Copy MCP URL' })
     ).not.toBeInTheDocument()
     expect(
       screen.queryByText(/Help me add NextSteps MCP/)
     ).not.toBeInTheDocument()
+  })
+})
+
+describe('verified agent completion', () => {
+  beforeEach(() => {
+    session.ownerId = 'alice'
+    session.firebaseId = 'alice'
+    authStateReady.mockResolvedValue(undefined)
+  })
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    void router.push('/agents')
+  })
+
+  it('shows an Active row before callback completion without success, then announces verified completion once across refresh and reload', async () => {
+    await router.push('/agents?connected=true')
+    let verified = false
+    let consumed = false
+    const fetchMock = vi.fn(async (url: string, init: RequestInit) => {
+      if (url.endsWith('/completion')) {
+        const connectionIds = verified && !consumed ? [connection.id] : []
+        if (
+          connectionIds.length &&
+          JSON.parse(init.body as string).connectionIds
+        )
+          consumed = true
+        return Response.json({ connectionIds })
+      }
+      return Response.json({
+        csrf: 'csrf',
+        connections: [connection],
+        nextCursor: null
+      })
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    const view = render(
+      <SnackbarProvider>
+        <ConnectedAgents issuer="https://auth.example" />
+      </SnackbarProvider>
+    )
+    expect(
+      await screen.findByRole('heading', {
+        name: 'Agent connection connection-a'
+      })
+    ).toBeVisible()
+    expect(screen.queryByText('Agent connected')).not.toBeInTheDocument()
+    expect(router.asPath).toBe('/agents?connected=true')
+    verified = true
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh connections' }))
+    expect(await screen.findByRole('status')).toHaveTextContent(
+      'Agent connected'
+    )
+    expect(screen.getAllByText('Agent connected')).toHaveLength(1)
+    expect(consumed).toBe(true)
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh connections' }))
+    await waitFor(() =>
+      expect(
+        fetchMock.mock.calls.filter(([url]) => url.endsWith('/completion'))
+      ).toHaveLength(4)
+    )
+    expect(screen.getAllByText('Agent connected')).toHaveLength(1)
+    view.unmount()
+    render(
+      <SnackbarProvider>
+        <ConnectedAgents issuer="https://auth.example" />
+      </SnackbarProvider>
+    )
+    await screen.findByRole('heading', {
+      name: 'Agent connection connection-a'
+    })
+    expect(screen.queryByText('Agent connected')).not.toBeInTheDocument()
+  })
+
+  it('loads the completed connection from later pages before announcing it', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init: RequestInit) => {
+        if (url.endsWith('/completion'))
+          return Response.json({ connectionIds: ['new-connection'] })
+        const body = JSON.parse(init.body as string)
+        return Response.json(
+          body.after
+            ? {
+                csrf: 'new-csrf',
+                connections: [{ ...connection, id: 'new-connection' }],
+                nextCursor: null
+              }
+            : { csrf: 'csrf', connections: [connection], nextCursor: 'next' }
+        )
+      })
+    )
+    render(
+      <SnackbarProvider>
+        <ConnectedAgents issuer="https://auth.example" />
+      </SnackbarProvider>
+    )
+    expect(await screen.findByRole('status')).toHaveTextContent(
+      'Agent connected'
+    )
+    expect(
+      screen.getByRole('heading', { name: 'Agent connection new-connection' })
+    ).toBeVisible()
+  })
+
+  it('opens setup from the banner destination in the empty state and keeps refresh available', async () => {
+    await router.push('/agents#setup')
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        Response.json({ csrf: 'csrf', connections: [], nextCursor: null })
+      )
+    )
+    render(
+      <FlagsProvider flags={{ nextstepsMcp: true }}>
+        <McpOnboardingProvider
+          value={{
+            issuer: 'https://auth.example',
+            publicUrl: 'https://mcp.example/mcp'
+          }}
+        >
+          <AgentSetup />
+          <ConnectedAgents issuer="https://auth.example" />
+        </McpOnboardingProvider>
+      </FlagsProvider>
+    )
+    expect(await screen.findByRole('dialog')).toHaveAccessibleName(
+      'Set up your AI agent'
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Done' }))
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    )
+    expect(
+      await screen.findByText('You have no connected agents.')
+    ).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Add an agent' })).toHaveFocus()
+    expect(
+      screen.getByRole('button', { name: 'Refresh connections' })
+    ).toBeEnabled()
+    expect(router.asPath).toBe('/agents')
+  })
+})
+
+describe('completion account isolation', () => {
+  it('discards the list when the browser account changes during completion verification', async () => {
+    session.ownerId = 'alice'
+    session.firebaseId = 'alice'
+    authStateReady.mockResolvedValue(undefined)
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        if (url.endsWith('/completion')) {
+          session.firebaseId = 'bob'
+          return Response.json({ connectionIds: [connection.id] })
+        }
+        return Response.json({
+          csrf: 'csrf',
+          connections: [connection],
+          nextCursor: null
+        })
+      })
+    )
+    try {
+      render(
+        <SnackbarProvider>
+          <ConnectedAgents issuer="https://auth.example" />
+        </SnackbarProvider>
+      )
+      expect(await screen.findByRole('alert')).toHaveTextContent(
+        'Connection details changed or are unavailable'
+      )
+      expect(
+        screen.queryByRole('heading', { name: 'Agent connection connection-a' })
+      ).not.toBeInTheDocument()
+      expect(screen.queryByText('Agent connected')).not.toBeInTheDocument()
+    } finally {
+      vi.unstubAllGlobals()
+      session.firebaseId = 'alice'
+    }
+  })
+})
+
+describe('completion refresh retry', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('leaves acknowledgement to the current page effect under StrictMode', async () => {
+    session.ownerId = 'alice'
+    session.firebaseId = 'alice'
+    authStateReady.mockResolvedValue(undefined)
+    let acknowledgements = 0
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init: RequestInit) => {
+        if (url.endsWith('/completion')) {
+          const ids = acknowledgements ? [] : [connection.id]
+          if (JSON.parse(init.body as string).connectionIds) acknowledgements++
+          return Response.json({ connectionIds: ids })
+        }
+        return Response.json({
+          csrf: 'csrf',
+          connections: [connection],
+          nextCursor: null
+        })
+      })
+    )
+    render(
+      <StrictMode>
+        <SnackbarProvider>
+          <ConnectedAgents issuer="https://auth.example" />
+        </SnackbarProvider>
+      </StrictMode>
+    )
+    expect(await screen.findByRole('status')).toHaveTextContent(
+      'Agent connected'
+    )
+    expect(acknowledgements).toBe(1)
+  })
+
+  it('keeps verified completion available when the fresh list fails, then acknowledges it on retry', async () => {
+    session.ownerId = 'alice'
+    session.firebaseId = 'alice'
+    authStateReady.mockResolvedValue(undefined)
+    let listReads = 0
+    let consumed = false
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init: RequestInit) => {
+        if (url.endsWith('/completion')) {
+          const ids = consumed ? [] : [connection.id]
+          if (JSON.parse(init.body as string).connectionIds) consumed = true
+          return Response.json({ connectionIds: ids })
+        }
+        listReads++
+        if (listReads === 2) return new Response('{}', { status: 503 })
+        return Response.json({
+          csrf: 'csrf',
+          connections: [connection],
+          nextCursor: null
+        })
+      })
+    )
+    render(
+      <SnackbarProvider>
+        <ConnectedAgents issuer="https://auth.example" />
+      </SnackbarProvider>
+    )
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Connection details changed or are unavailable'
+    )
+    expect(consumed).toBe(false)
+    expect(screen.queryByText('Agent connected')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh connections' }))
+    expect(await screen.findByRole('status')).toHaveTextContent(
+      'Agent connected'
+    )
+    expect(consumed).toBe(true)
+    expect(
+      screen.getByRole('heading', { name: 'Agent connection connection-a' })
+    ).toBeVisible()
   })
 })

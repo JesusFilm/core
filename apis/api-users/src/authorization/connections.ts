@@ -5,6 +5,7 @@ import { z } from 'zod'
 
 import { isDynamicPolicy } from '@core/yoga/mcp/accessPolicy'
 
+import { createConnectionCompletion } from './completion'
 import type { AuthConfig } from './config'
 import {
   agentGrantScope,
@@ -121,6 +122,27 @@ export function createConnectionManagement(
     const token = /^Bearer ([^\s]+)$/.exec(authorization)?.[1]
     if (!token) throw new ConnectionFailure(401)
     const evidence = await identity.authenticate(token)
+    if (path === '/connections/completion') {
+      const input = z
+        .object({
+          csrf: z.string().min(32).max(128),
+          connectionIds: z.array(z.string().min(1).max(128)).max(100).optional()
+        })
+        .strict()
+        .parse(body)
+      const session = readSession(cookie, evidence, await databaseTime(db))
+      if (input.csrf !== session.csrf) throw new ConnectionFailure(403)
+      return {
+        body: {
+          connectionIds: await createConnectionCompletion(
+            config,
+            db,
+            identity,
+            provider
+          ).receipts(evidence, input.connectionIds)
+        }
+      }
+    }
     if (path === '/connections') {
       await reconcileConnectionChanges(db)
       const input = z

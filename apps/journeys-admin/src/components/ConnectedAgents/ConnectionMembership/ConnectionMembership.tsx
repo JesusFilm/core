@@ -49,10 +49,14 @@ export function ConnectionMembership({
   }
   return (
     <Stack spacing={1}>
-      <Button disabled={busy} onClick={() => handleLoad()}>
-        {t('View current eligible journeys for connection {{id}}', {
+      <Button
+        disabled={busy}
+        onClick={() => handleLoad()}
+        aria-label={t('View current eligible journeys for connection {{id}}', {
           id: connection.id
         })}
+      >
+        {t('View eligible journeys')}
       </Button>
       {error && (
         <Alert severity="warning">
