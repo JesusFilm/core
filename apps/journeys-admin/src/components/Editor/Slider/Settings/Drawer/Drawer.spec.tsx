@@ -2,8 +2,8 @@ import useMediaQuery from '@mui/material/useMediaQuery'
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import { type Mock } from 'vitest'
 
-import { EditorViewport } from '../../../EditorViewport'
 import { EditorLayoutProvider } from '../../../EditorLayoutContext'
+import { EditorViewport } from '../../../EditorViewport'
 
 import { Drawer } from './Drawer'
 
@@ -17,6 +17,7 @@ describe('Drawer', () => {
     vi.restoreAllMocks()
     vi.unstubAllGlobals()
   })
+
   it('should not swipe', () => {
     render(<Drawer open />)
     expect(screen.getByTestId('SettingsDrawerContent')).toHaveClass(

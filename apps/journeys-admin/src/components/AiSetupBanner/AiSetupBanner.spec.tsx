@@ -154,6 +154,7 @@ describe('AiSetupBanner', () => {
       screen.getByText('Use your AI agent to edit journeys.')
     ).toBeVisible()
   })
+
   it('keeps a previously dismissed invitation hidden on a fresh load', async () => {
     const { cache } = renderBanner({ dismissed: true })
     await waitFor(() =>
