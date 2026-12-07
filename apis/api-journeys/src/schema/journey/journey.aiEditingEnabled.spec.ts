@@ -2,10 +2,10 @@ import { createRequire } from 'node:module'
 
 import { journeyWithAcl } from '../../../test/journeyWithAcl'
 import { prismaMock } from '../../../test/prismaMock'
+import { Action } from '../../lib/auth/ability'
 import { AuthenticatedContext, Context } from '../authScopes'
 import { schema } from '../schema'
 
-import { Action } from '../../lib/auth/ability'
 import * as journeyAuthorization from './journey.acl'
 
 const { graphql } = createRequire(import.meta.url)(
