@@ -17,6 +17,7 @@ import { GetJourney_journey as Journey } from '../../../../__generated__/GetJour
 import { User } from '../../../libs/auth'
 import type { JourneyUpdateNotice } from '../../../libs/useAdminJourneyQuery/useAdminJourneyQuery'
 import { MuxVideoUploadProvider } from '../../MuxVideoUploadProvider'
+import { BlockDeleteProvider } from '../BlockDeleteProvider'
 import { EditorLayoutProvider } from '../EditorLayoutContext'
 import { Fab } from '../Fab'
 import { FontLoader } from '../FontLoader/FontLoader'
@@ -80,6 +81,7 @@ export const EditorContent = memo(function EditorContent({
         <MuxVideoUploadProvider>
           <HotkeysProvider>
             <EditorLayoutProvider value={mdUp ? 'layered' : 'slider'}>
+              <BlockDeleteProvider>
               <FontLoader
                 fonts={[
                   journey?.journeyTheme?.headerFont ?? '',
@@ -110,6 +112,7 @@ export const EditorContent = memo(function EditorContent({
                   <Fab variant="mobile" />
                 </Box>
               </JourneyUpdateContext.Provider>
+              </BlockDeleteProvider>
             </EditorLayoutProvider>
           </HotkeysProvider>
         </MuxVideoUploadProvider>

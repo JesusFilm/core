@@ -42,6 +42,10 @@ type HostRootPageProps =
   | CampaignRouteProps
   | JourneyRedirectProps
 
+// The route's dynamic segment. Typing it makes a misspelt key (such as
+// `params.host`) fail type-check instead of reading `undefined`.
+type HostRootParams = { hostname: string; lang?: string }
+
 // A custom domain renders its Campaign or journey collection at `/`.
 // A single journey redirects to its canonical page and shares its ISR cache.
 function HostRootPage(props: HostRootPageProps): ReactElement {
@@ -52,8 +56,10 @@ function HostRootPage(props: HostRootPageProps): ReactElement {
 
 /** The domain's collection, a redirect to its only journey, or not found. */
 const hostRootStaticProps: GetStaticProps<
-  HostCollectionProps | JourneyRedirectProps
+  HostCollectionProps | JourneyRedirectProps,
+  HostRootParams
 > = async (context) => {
+  const hostname = context.params?.hostname ?? ''
   const apolloClient = createApolloClient()
   const { data } = await apolloClient.query<
     GetJourneysSummary,
@@ -62,7 +68,7 @@ const hostRootStaticProps: GetStaticProps<
     query: GET_JOURNEYS,
     variables: {
       options: {
-        hostname: context.params?.hostname as string,
+        hostname,
         journeyCollection: true
       }
     }
@@ -109,9 +115,10 @@ const hostRootStaticProps: GetStaticProps<
 
 // Campaign Domain first: its published campaign owns `/`. Also the route of
 // `_lang/[lang]`: collections ignore the tag, single journeys redirect.
-export const getStaticProps: GetStaticProps<HostRootPageProps> = async (
-  context
-) => {
+export const getStaticProps: GetStaticProps<
+  HostRootPageProps,
+  HostRootParams
+> = async (context) => {
   const result = await readCampaignPage(context)
   if (result.kind === 'notACampaign') return await hostRootStaticProps(context)
   return await campaignStaticPropsFor(result, context.locale)

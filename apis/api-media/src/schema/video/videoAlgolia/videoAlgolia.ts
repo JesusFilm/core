@@ -12,6 +12,7 @@ import {
   updateVideoVariantInAlgolia,
   videoVariantAlgoliaInclude
 } from '../../../lib/algolia/algoliaVideoVariantUpdate'
+import { isAlgoliaVideoDownloadable } from '../../../lib/algolia/isAlgoliaVideoDownloadable/isAlgoliaVideoDownloadable'
 import { getLanguages } from '../../../lib/algolia/languages'
 import { logger } from '../../../logger'
 import { builder } from '../../builder'
@@ -424,7 +425,7 @@ builder.queryFields((t) => ({
       const batchSize = normalizeBatchSize(input.batchSize)
       const languages = await getVariantIndexLanguages()
       const client = getAlgoliaClient()
-      const algoliaConfig = getAlgoliaConfig()
+      const { videoVariantsIndex } = getAlgoliaConfig()
       const issues: VariantIndexIssue[] = []
 
       if (scanType === 'core') {
@@ -450,7 +451,7 @@ builder.queryFields((t) => ({
               // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-assertion
               (client as AlgoliaClientWithVariantBatch).getObjects({
                 requests: variants.map((variant) => ({
-                  indexName: algoliaConfig.videoVariantsIndex,
+                  indexName: videoVariantsIndex,
                   objectID: variant.id,
                   attributesToRetrieve: VARIANT_INDEX_STALE_ATTRIBUTES
                 }))
@@ -641,6 +642,7 @@ builder.queryFields((t) => ({
           variants: {
             select: {
               hls: true,
+              dash: true,
               lengthInMilliseconds: true,
               downloadable: true
             },
@@ -656,10 +658,7 @@ builder.queryFields((t) => ({
 
       const primaryVariant = video.variants[0]
       const isVideoContent = primaryVariant?.hls != null
-      const isDownloadable =
-        video.label === 'collection' || video.label === 'series'
-          ? false
-          : (primaryVariant?.downloadable ?? false)
+      const isDownloadable = isAlgoliaVideoDownloadable(primaryVariant)
       const expected = {
         objectID: video.id,
         mediaComponentId: video.id,

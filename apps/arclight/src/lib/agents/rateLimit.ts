@@ -1,0 +1,147 @@
+import { BlockList, isIPv6 } from 'node:net'
+
+export const DEMO_API_KEY = 'demo'
+
+const WINDOW_MS = 60 * 1000
+
+const PLANS = new Map<string, { limit: number }>([
+  ['anonymous', { limit: 10 }],
+  [DEMO_API_KEY, { limit: 60 }]
+])
+
+const MAX_BUCKETS = 10_000
+
+// Counted in process memory, so each ECS task enforces its own limit and the
+// effective limit across the service scales with the task count.
+// Buckets are kept in resetAt order (a reset bucket is re-inserted at the end),
+// so expired ones are always at the front of the map.
+const buckets = new Map<string, { count: number; resetAt: number }>()
+
+function sweepExpired(now: number): void {
+  for (const [key, bucket] of buckets) {
+    if (bucket.resetAt > now && buckets.size < MAX_BUCKETS) return
+    buckets.delete(key)
+  }
+}
+
+export interface RateLimitResult {
+  ok: boolean
+  status: 200 | 401 | 429
+  headers: Record<string, string>
+  body?: { error: string; message: string }
+}
+
+// https://www.cloudflare.com/ips/
+const CLOUDFLARE_RANGES: Array<[string, number, 'ipv4' | 'ipv6']> = [
+  ['173.245.48.0', 20, 'ipv4'],
+  ['103.21.244.0', 22, 'ipv4'],
+  ['103.22.200.0', 22, 'ipv4'],
+  ['103.31.4.0', 22, 'ipv4'],
+  ['141.101.64.0', 18, 'ipv4'],
+  ['108.162.192.0', 18, 'ipv4'],
+  ['190.93.240.0', 20, 'ipv4'],
+  ['188.114.96.0', 20, 'ipv4'],
+  ['197.234.240.0', 22, 'ipv4'],
+  ['198.41.128.0', 17, 'ipv4'],
+  ['162.158.0.0', 15, 'ipv4'],
+  ['104.16.0.0', 13, 'ipv4'],
+  ['104.24.0.0', 14, 'ipv4'],
+  ['172.64.0.0', 13, 'ipv4'],
+  ['131.0.72.0', 22, 'ipv4'],
+  ['2400:cb00::', 32, 'ipv6'],
+  ['2606:4700::', 32, 'ipv6'],
+  ['2803:f800::', 32, 'ipv6'],
+  ['2405:b500::', 32, 'ipv6'],
+  ['2405:8100::', 32, 'ipv6'],
+  ['2a06:98c0::', 29, 'ipv6'],
+  ['2c0f:f248::', 32, 'ipv6']
+]
+
+const cloudflareEdges = new BlockList()
+for (const [network, prefix, type] of CLOUDFLARE_RANGES) {
+  cloudflareEdges.addSubnet(network, prefix, type)
+}
+
+function isCloudflareEdge(ip: string): boolean {
+  try {
+    return cloudflareEdges.check(ip, isIPv6(ip) ? 'ipv6' : 'ipv4')
+  } catch {
+    return false
+  }
+}
+
+function clientIp(request: Request): string {
+  // The ALB appends its peer address; earlier entries are client-supplied.
+  // When that peer is a Cloudflare edge, the entry before it is the client
+  // Cloudflare saw, so key on that instead of sharing one bucket per edge.
+  const forwarded = request.headers
+    .get('x-forwarded-for')
+    ?.split(',')
+    .map((entry) => entry.trim())
+    .filter((entry) => entry !== '')
+  if (forwarded == null || forwarded.length === 0) {
+    return request.headers.get('x-real-ip') ?? 'local'
+  }
+  const peer = forwarded[forwarded.length - 1]
+  if (forwarded.length > 1 && isCloudflareEdge(peer)) {
+    return forwarded[forwarded.length - 2]
+  }
+  return peer
+}
+
+export function checkRateLimit(request: Request): RateLimitResult {
+  const url = new URL(request.url)
+  const apiKey =
+    request.headers.get('x-api-key') ?? url.searchParams.get('apiKey')
+
+  if (apiKey != null && apiKey !== '' && !PLANS.has(apiKey)) {
+    return {
+      ok: false,
+      status: 401,
+      headers: {},
+      body: {
+        error: 'invalid_api_key',
+        message: `Unknown API key. Send "x-api-key: ${DEMO_API_KEY}" or no key at all.`
+      }
+    }
+  }
+
+  const plan = apiKey != null && apiKey !== '' ? apiKey : 'anonymous'
+  const limit = PLANS.get(plan)?.limit ?? 0
+  const bucketKey = `${plan}:${clientIp(request)}`
+  const now = Date.now()
+  sweepExpired(now)
+  let bucket = buckets.get(bucketKey)
+  if (bucket == null || bucket.resetAt <= now) {
+    bucket = { count: 0, resetAt: now + WINDOW_MS }
+    buckets.delete(bucketKey)
+    buckets.set(bucketKey, bucket)
+  }
+  bucket.count += 1
+
+  const remaining = Math.max(0, limit - bucket.count)
+  const resetSeconds = Math.ceil((bucket.resetAt - now) / 1000)
+  const headers: Record<string, string> = {
+    'RateLimit-Limit': String(limit),
+    'RateLimit-Remaining': String(remaining),
+    'RateLimit-Reset': String(resetSeconds),
+    'RateLimit-Policy': `${limit};w=60`
+  }
+
+  if (bucket.count > limit) {
+    return {
+      ok: false,
+      status: 429,
+      headers: { ...headers, 'Retry-After': String(resetSeconds) },
+      body: {
+        error: 'rate_limited',
+        message: `Limit is ${limit} requests per minute. Retry in ${resetSeconds}s.`
+      }
+    }
+  }
+
+  return { ok: true, status: 200, headers }
+}
+
+export const EXPOSED_HEADERS =
+  'RateLimit-Limit, RateLimit-Remaining, RateLimit-Reset, RateLimit-Policy, Retry-After'

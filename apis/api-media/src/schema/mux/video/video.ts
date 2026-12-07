@@ -11,6 +11,7 @@ import { notifyMediaSlackOfOperationFailure } from '../../../lib/slack'
 import { queue as processVideoDownloadsQueue } from '../../../workers/processVideoDownloads/queue'
 import { builder } from '../../builder'
 import { logger } from '../../logger'
+import { assertVideoCanHavePlayableVariant } from '../../video/lib/videoLabelRules/videoLabelRules'
 import { VideoSource, VideoSourceShape } from '../../videoSource/videoSource'
 import { queueVideoUploadProcessing } from '../../videoVariantUpload/service'
 
@@ -310,6 +311,8 @@ builder.mutationFields((t) => ({
         throw new GraphQLError('User not found', {
           extensions: { code: 'NOT_FOUND' }
         })
+
+      await assertVideoCanHavePlayableVariant(videoId)
 
       let muxVideo: PrismaMuxVideo
       const r2Asset = await prisma.cloudflareR2.findFirst({

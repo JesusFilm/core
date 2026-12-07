@@ -1,6 +1,8 @@
 import { render } from '@testing-library/react'
 import { createElement } from 'react'
 
+import { GetStaticPropsContext } from 'next'
+
 import { campaignPublic, eurRegion } from '@core/journeys/ui/Campaign/testData'
 
 import { CampaignPageKind } from '../../../__generated__/globalTypes'
@@ -40,9 +42,9 @@ vi.mock('next-i18next/pages/serverSideTranslations', () => ({
 
 const HOSTNAME = 'christmas.example.org'
 
-function context(
-  params: Record<string, string> = {}
-): ReturnType<typeof routeContext> {
+function context<Params extends Record<string, string>>(
+  params: Params
+): GetStaticPropsContext<{ hostname: string } & Params> {
   return routeContext({ hostname: HOSTNAME, ...params })
 }
 
@@ -65,7 +67,7 @@ describe('custom domain', () => {
 
   describe('with a published campaign', () => {
     it('serves its landing page on /, regenerated every 60 s', async () => {
-      expect(await getHostRootStaticProps(context())).toEqual({
+      expect(await getHostRootStaticProps(context({}))).toEqual({
         props: {
           flags: {},
           _nextI18Next: {},
@@ -207,7 +209,7 @@ describe('custom domain', () => {
         })
 
         const result = await (lang == null
-          ? getHostRootStaticProps(context())
+          ? getHostRootStaticProps(context({}))
           : getLangHostRootStaticProps(context({ lang })))
 
         expect(mockQuery.mock.calls[0][0].variables).toEqual({
@@ -226,7 +228,7 @@ describe('custom domain', () => {
         data: { journeys: [journeyRow('path/with?query#fragment')] }
       })
 
-      expect(await getHostRootStaticProps(context())).toEqual({
+      expect(await getHostRootStaticProps(context({}))).toEqual({
         props: { journeyRedirect: '/path%2Fwith%3Fquery%23fragment' },
         revalidate: 60
       })
@@ -247,7 +249,7 @@ describe('custom domain', () => {
     it('is not found when the domain has no collection', async () => {
       mockQuery.mockResolvedValueOnce({ data: { journeys: null } })
 
-      expect(await getHostRootStaticProps(context())).toEqual(
+      expect(await getHostRootStaticProps(context({}))).toEqual(
         expect.objectContaining({ notFound: true, revalidate: 1 })
       )
     })

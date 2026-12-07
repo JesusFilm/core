@@ -1,8 +1,12 @@
+import { prismaMock } from '../../test/prismaMock'
+import { ENGLISH_LANGUAGE_ID } from '../lib/primaryLanguageName'
+
 import {
   extractWessRowArray,
   normalizeLanguageSlugBase,
   normalizeWessLanguageRow
 } from './wess-language-parsers'
+import { runWessLanguagesImport } from './wess-languages-import'
 
 describe('extractWessRowArray', () => {
   const row = { id: '529', name: 'English' }
@@ -84,11 +88,22 @@ describe('normalizeWessLanguageRow', () => {
     expect(normalized).toEqual({
       id: '185035',
       name: 'Wekais',
+      nativeName: null,
       bcp47: null,
       iso3: null,
       slug: null,
       hasVideos: null
     })
+  })
+
+  it('maps NATIVE_LAN_NAME to nativeName, null when blank', () => {
+    expect(
+      normalizeWessLanguageRow({ LAN_NO: 1, NATIVE_LAN_NAME: ' Español ' })
+        ?.nativeName
+    ).toBe('Español')
+    expect(
+      normalizeWessLanguageRow({ LAN_NO: 1, NATIVE_LAN_NAME: '  ' })?.nativeName
+    ).toBeNull()
   })
 
   it('prefers id over languageId when both exist', () => {
@@ -111,5 +126,112 @@ describe('normalizeWessLanguageRow', () => {
 
   it('returns null when id is missing', () => {
     expect(normalizeWessLanguageRow({ name: 'x' })).toBeNull()
+  })
+})
+
+describe('runWessLanguagesImport', () => {
+  beforeEach(() => {
+    vi.stubEnv('WESS_API_TOKEN', 'token')
+    vi.stubGlobal(
+      'fetch',
+      vi
+        .fn()
+        .mockResolvedValue(
+          new Response(
+            JSON.stringify([{ LAN_NO: 999, LAN_NAME: 'Test Language' }])
+          )
+        )
+    )
+  })
+
+  afterEach(() => {
+    vi.unstubAllEnvs()
+    vi.unstubAllGlobals()
+  })
+
+  it('demotes other primary names only after writing the English name', async () => {
+    await runWessLanguagesImport()
+
+    expect(prismaMock.languageName.upsert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          parentLanguageId_languageId: {
+            parentLanguageId: '999',
+            languageId: ENGLISH_LANGUAGE_ID
+          }
+        },
+        create: expect.objectContaining({
+          value: 'Test Language',
+          primary: true
+        }),
+        update: expect.objectContaining({
+          value: 'Test Language',
+          primary: true
+        })
+      })
+    )
+    expect(prismaMock.languageName.updateMany).toHaveBeenCalledWith({
+      where: {
+        parentLanguageId: '999',
+        languageId: { not: ENGLISH_LANGUAGE_ID },
+        primary: true
+      },
+      data: { primary: false }
+    })
+
+    const englishUpsertOrder =
+      prismaMock.languageName.upsert.mock.invocationCallOrder[0]
+    const demoteOrder =
+      prismaMock.languageName.updateMany.mock.invocationCallOrder[0]
+    expect(englishUpsertOrder).toBeLessThan(demoteOrder)
+  })
+
+  it('does not demote names for the English language itself', async () => {
+    vi.mocked(fetch).mockResolvedValue(
+      new Response(
+        JSON.stringify([
+          { LAN_NO: Number(ENGLISH_LANGUAGE_ID), LAN_NAME: 'English' }
+        ])
+      )
+    )
+
+    await runWessLanguagesImport()
+
+    expect(prismaMock.languageName.upsert).not.toHaveBeenCalled()
+    expect(prismaMock.languageName.updateMany).not.toHaveBeenCalled()
+  })
+
+  it('writes the autonym as a non-primary name and never flips primary on update', async () => {
+    vi.mocked(fetch).mockResolvedValue(
+      new Response(
+        JSON.stringify([
+          { LAN_NO: 999, LAN_NAME: 'Test Language', NATIVE_LAN_NAME: 'Prueba' }
+        ])
+      )
+    )
+
+    await runWessLanguagesImport()
+
+    expect(prismaMock.languageName.upsert).toHaveBeenCalledWith({
+      where: {
+        parentLanguageId_languageId: {
+          parentLanguageId: '999',
+          languageId: '999'
+        }
+      },
+      create: {
+        parentLanguageId: '999',
+        languageId: '999',
+        value: 'Prueba',
+        primary: false
+      },
+      update: { value: 'Prueba' }
+    })
+  })
+
+  it('skips the autonym when NATIVE_LAN_NAME is absent', async () => {
+    await runWessLanguagesImport()
+
+    expect(prismaMock.languageName.upsert).toHaveBeenCalledTimes(1)
   })
 })

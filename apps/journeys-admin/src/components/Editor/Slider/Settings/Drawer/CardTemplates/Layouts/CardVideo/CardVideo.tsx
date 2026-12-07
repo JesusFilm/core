@@ -119,9 +119,15 @@ export function CardVideo(): ReactElement {
         variant: {
           id: '1_529-jf-0-0',
           hls: 'https://arc.gt/j67rz',
-          __typename: 'VideoVariant'
+          __typename: 'VideoVariant',
+          language: {
+            __typename: 'Language',
+            id: '529',
+            name: [
+              { __typename: 'LanguageName', value: 'English', primary: true }
+            ]
+          }
         },
-        variantLanguages: [],
         __typename: 'Video'
       },
       action: null,

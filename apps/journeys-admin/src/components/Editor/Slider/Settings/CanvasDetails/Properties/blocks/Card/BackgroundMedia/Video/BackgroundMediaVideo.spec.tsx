@@ -163,9 +163,13 @@ const video: TreeBlock<VideoBlock> = {
     variant: {
       __typename: 'VideoVariant',
       id: '2_0-FallingPlates-529',
-      hls: 'https://arc.gt/zbrvj'
-    },
-    variantLanguages: []
+      hls: 'https://arc.gt/zbrvj',
+      language: {
+        __typename: 'Language',
+        id: '529',
+        name: [{ __typename: 'LanguageName', value: 'English', primary: true }]
+      }
+    }
   },
   posterBlockId: null,
   children: []
@@ -211,6 +215,7 @@ const getVideoMock: MockLink.MockedResponse<GetVideo, GetVideoVariables> = {
           id: 'variantA',
           duration: 144,
           hls: 'https://arc.gt/opsgn',
+          published: true,
           __typename: 'VideoVariant'
         },
         variantLanguages: [
@@ -268,6 +273,7 @@ const getExistingCoverVideoMock: MockLink.MockedResponse<
           id: '2_0-FallingPlates-529',
           duration: 144,
           hls: 'https://arc.gt/zbrvj',
+          published: true,
           __typename: 'VideoVariant'
         },
         variantLanguages: [

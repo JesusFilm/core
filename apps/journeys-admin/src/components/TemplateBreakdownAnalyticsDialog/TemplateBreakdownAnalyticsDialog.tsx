@@ -1,6 +1,8 @@
 import { gql } from '@apollo/client'
 import { useQuery } from '@apollo/client/react'
+import Alert from '@mui/material/Alert'
 import Box from '@mui/material/Box'
+import Button from '@mui/material/Button'
 import CircularProgress from '@mui/material/CircularProgress'
 import FormControlLabel from '@mui/material/FormControlLabel'
 import FormGroup from '@mui/material/FormGroup'
@@ -33,9 +35,11 @@ import {
   JourneyStatus,
   PlausibleEvent
 } from '../../../__generated__/globalTypes'
+import { useTemplateLabelsQuery } from '../../libs/useTemplateLabelsQuery'
 import { earliestStatsCollected } from '../Editor/Slider/JourneyFlow/AnalyticsOverlaySwitch/buildPresetDateRange'
 import { DateRangePicker } from '../JourneyVisitorsList/FilterDrawer/ExportDialog/DateRangePicker'
 
+import { getBrowserDateFormat } from './getBrowserDateFormat'
 import { InfoIcon } from './InfoIcon'
 import { TemplateBreakdownAnalyticsTable } from './TemplateBreakdownAnalyticsTable'
 
@@ -78,6 +82,10 @@ export function TemplateBreakdownAnalyticsDialog({
   handleClose
 }: TemplateBreakdownAnalyticsDialogProps): ReactElement {
   const { t } = useTranslation('apps-journeys-admin')
+  const [dateFormat, setDateFormat] = useState('dd-MM-yyyy')
+  useEffect(() => {
+    setDateFormat(getBrowserDateFormat())
+  }, [])
   const [includeArchivedJourneys, setIncludeArchivedJourneys] = useState(true)
   const today = useMemo(() => startOfToday(), [])
   const earliestDate = useMemo(() => parseISO(earliestStatsCollected), [])
@@ -90,6 +98,16 @@ export function TemplateBreakdownAnalyticsDialog({
   const [datePickerResetKey, setDatePickerResetKey] = useState(0)
   const [appliedDateRange, setAppliedDateRange] = useState<string | null>(null)
   const mdDown = useMediaQuery((theme: Theme) => theme.breakpoints.down('md'))
+  const {
+    data: templateLabelsData,
+    error: templateLabelsError,
+    loading: templateLabelsLoading,
+    refetch: refetchTemplateLabels
+  } = useTemplateLabelsQuery(open ? journeyId : undefined)
+
+  const handleRetryTemplateLabels = (): void => {
+    void refetchTemplateLabels().catch(() => undefined)
+  }
 
   const getValidDateRange = (
     from: Date | null,
@@ -239,9 +257,28 @@ export function TemplateBreakdownAnalyticsDialog({
       }}
     >
       <Box sx={{ px: 4, pb: 2 }}>
+        {templateLabelsError != null && (
+          <Alert
+            severity="warning"
+            sx={{ mb: 2 }}
+            action={
+              <Button
+                color="inherit"
+                size="small"
+                disabled={templateLabelsLoading}
+                onClick={handleRetryTemplateLabels}
+              >
+                {t('Retry')}
+              </Button>
+            }
+          >
+            {t('Unable to load custom tracking labels')}
+          </Alert>
+        )}
         <Stack direction="row" sx={{ alignItems: 'center' }}>
           <DateRangePicker
             key={datePickerResetKey}
+            format={dateFormat}
             onInputStateChange={setFieldInputState}
             startDate={startDate}
             endDate={endDate}
@@ -320,6 +357,11 @@ export function TemplateBreakdownAnalyticsDialog({
             data={data}
             loading={loading}
             error={error}
+            customTrackingLabels={
+              templateLabelsData?.adminJourney?.id === journeyId
+                ? templateLabelsData.adminJourney
+                : undefined
+            }
           />
         </Box>
       )}
