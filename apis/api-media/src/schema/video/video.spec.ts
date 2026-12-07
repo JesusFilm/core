@@ -4541,6 +4541,28 @@ describe('video', () => {
           expect(result).toHaveProperty('data.videoUpdate.id', 'id')
         })
 
+        it('rejects adding a video as its own child', async () => {
+          mockStoredVideo({
+            label: VideoLabel.collection,
+            childIds: [],
+            playable: false
+          })
+          mockRelatedVideos({})
+
+          const result = await authClient({
+            document: UPDATE_MUTATION,
+            variables: { input: { id: 'id', childIds: ['id'] } }
+          })
+
+          expect((result as any).errors[0].message).toContain(
+            'cannot be a child of itself'
+          )
+          expect((result as any).errors[0].extensions.code).toBe(
+            'BAD_USER_INPUT'
+          )
+          expect(prismaMock.video.update).not.toHaveBeenCalled()
+        })
+
         it('does not re-check children that were already attached', async () => {
           mockStoredVideo({
             label: VideoLabel.series,

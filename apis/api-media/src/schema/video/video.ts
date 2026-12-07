@@ -920,6 +920,12 @@ builder.mutationFields((t) => ({
         const validChildIds = (input.childIds || []).filter((id) =>
           existingVideoIds.has(id)
         )
+        if (validChildIds.includes(input.id)) {
+          throw new GraphQLError(
+            `Video "${input.id}" cannot be a child of itself.`,
+            { extensions: { code: 'BAD_USER_INPUT' } }
+          )
+        }
         // Only children that were added or removed change any parent's
         // languages. Reconciling every child on a reorder or a single add
         // queued one record per published Variant of every child (55k on

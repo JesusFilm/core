@@ -6,6 +6,8 @@ import { canHavePlaceholderVariant } from '../../../videoVariant/canHavePlacehol
 
 // Which labels may sit under which. Collections nest in the catalog. Parent
 // labels not listed here (shortFilm, trailer, ...) leave children unrestricted.
+// Keep in sync with videos-admin's getValidChildLabels, which drives the label
+// choices offered when creating or relabelling a child.
 const ALLOWED_CHILD_LABELS: Partial<Record<VideoLabel, readonly VideoLabel[]>> =
   {
     collection: ['collection', 'episode', 'featureFilm', 'shortFilm', 'series'],
