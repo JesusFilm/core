@@ -37,13 +37,16 @@ function getRedis(): { redis: Redis; firstConnect: Promise<void> } {
   return client
 }
 
-async function withTimeout<T>(promise: Promise<T>): Promise<T> {
+async function withTimeout<T>(
+  promise: Promise<T>,
+  onTimeout: () => void
+): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined
   const timeout = new Promise<never>((_, reject) => {
-    timer = setTimeout(
-      () => reject(new Error('Redis rate limit timeout')),
-      REDIS_TIMEOUT_MS
-    )
+    timer = setTimeout(() => {
+      onTimeout()
+      reject(new Error('Redis rate limit timeout'))
+    }, REDIS_TIMEOUT_MS)
   })
   try {
     return await Promise.race([promise, timeout])
@@ -53,9 +56,22 @@ async function withTimeout<T>(promise: Promise<T>): Promise<T> {
 }
 
 async function incrementWindow(key: string): Promise<number> {
+  const { redis, firstConnect } = getRedis()
+  // A stalled Redis keeps every unanswered transaction queued on the client
+  // until the socket closes, so drop the client once it misses the window.
+  // That flushes the queue, and the next request creates a fresh client.
+  return await withTimeout(countInWindow(redis, firstConnect, key), () =>
+    redis.disconnect()
+  )
+}
+
+async function countInWindow(
+  redis: Redis,
+  firstConnect: Promise<void>,
+  key: string
+): Promise<number> {
   // One MULTI so the TTL lands with the count; a lost EXPIRE would leave
   // the key in the shared cache Redis forever.
-  const { redis, firstConnect } = getRedis()
   if (redis.status !== 'ready') await firstConnect
   const results = await redis
     .multi()
@@ -159,20 +175,20 @@ export async function checkRateLimit(
 
   const plan = apiKey != null && apiKey !== '' ? apiKey : 'anonymous'
   const limit = PLANS.get(plan)?.limit ?? 0
-  const now = Date.now()
-  const windowIndex = Math.floor(now / WINDOW_MS)
+  const windowIndex = Math.floor(Date.now() / WINDOW_MS)
   const resetAt = (windowIndex + 1) * WINDOW_MS
   const key = `${KEY_PREFIX}${plan}:${clientIp(request)}:${windowIndex}`
   let count: number
   try {
-    count = await withTimeout(incrementWindow(key))
+    count = await incrementWindow(key)
   } catch (error) {
     logger.warn({ error }, 'Agents rate limit unavailable, allowing request')
     count = 0
   }
 
   const remaining = Math.max(0, limit - count)
-  const resetSeconds = Math.ceil((resetAt - now) / 1000)
+  // Measured after the Redis wait, so a slow reply does not overstate it.
+  const resetSeconds = Math.max(0, Math.ceil((resetAt - Date.now()) / 1000))
   const headers: Record<string, string> = {
     'RateLimit-Limit': String(limit),
     'RateLimit-Remaining': String(remaining),

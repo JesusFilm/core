@@ -42,6 +42,10 @@ vi.mock('ioredis', async () => {
         redisClients.push(this)
       }
 
+      disconnect() {
+        this.status = 'end'
+      }
+
       multi() {
         const queued: Array<() => unknown> = []
         const chain = {
@@ -264,5 +268,34 @@ describe('checkRateLimit', () => {
     const result = await pending
     expect(result.ok).toBe(true)
     expect(logger.warn).toHaveBeenCalledTimes(1)
+  })
+
+  it('drops the stalled client after a timeout so its queue is released', async () => {
+    exec.mockReturnValueOnce(new Promise<ExecResult>(() => undefined))
+    const pending = hit('10.0.0.50')
+    const stalled = redisClients.at(-1)!
+    await vi.advanceTimersByTimeAsync(250)
+    await pending
+    expect(stalled.status).toBe('end')
+
+    const result = await hit('10.0.0.50')
+    expect(redisClients.at(-1)).not.toBe(stalled)
+    expect(result.ok).toBe(true)
+    expect(logger.warn).toHaveBeenCalledTimes(1)
+  })
+
+  it('measures the countdown after the Redis reply', async () => {
+    for (let i = 0; i < 10; i++) await hit('10.0.0.51')
+    vi.setSystemTime(new Date('2026-01-01T00:00:14.990Z'))
+    exec.mockImplementationOnce(async (results: ExecResult) => {
+      await new Promise((resolve) => setTimeout(resolve, 20))
+      return results
+    })
+    const pending = hit('10.0.0.51')
+    await vi.advanceTimersByTimeAsync(20)
+    const limited = await pending
+    expect(limited.status).toBe(429)
+    expect(limited.headers['Retry-After']).toBe('45')
+    expect(limited.headers['RateLimit-Reset']).toBe('45')
   })
 })
