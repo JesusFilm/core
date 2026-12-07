@@ -4525,6 +4525,22 @@ describe('video', () => {
           expect(result).toHaveProperty('data.videoUpdate.id', 'id')
         })
 
+        it('allows adding a collection to a collection', async () => {
+          mockStoredVideo({
+            label: VideoLabel.collection,
+            childIds: [],
+            playable: false
+          })
+          mockRelatedVideos({ labelsById: { child: VideoLabel.collection } })
+
+          const result = await authClient({
+            document: UPDATE_MUTATION,
+            variables: { input: { id: 'id', childIds: ['child'] } }
+          })
+
+          expect(result).toHaveProperty('data.videoUpdate.id', 'id')
+        })
+
         it('does not re-check children that were already attached', async () => {
           mockStoredVideo({
             label: VideoLabel.series,
