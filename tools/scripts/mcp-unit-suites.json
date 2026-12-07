@@ -84,7 +84,9 @@
       "apis/api-journeys/src/lib/mcpPublicDelivery.spec.ts",
       "apis/api-journeys/src/workers/revalidate/service/publicDelivery.spec.ts",
       "apis/api-journeys/src/workers/revalidate/service/service.spec.ts",
-      "apis/api-journeys/src/lib/adminJourneyUpdates.spec.ts"
+      "apis/api-journeys/src/lib/adminJourneyUpdates.spec.ts",
+      "apis/api-journeys/src/schema/journeyProfile/getJourneyProfile.query.spec.ts",
+      "apis/api-journeys/src/schema/journeyProfile/journeyProfileUpdate.mutation.spec.ts"
     ]
   },
   "api-gateway": {
@@ -119,7 +121,14 @@
       "apps/journeys-admin/test/privatePreview/application.spec.tsx",
       "apps/journeys-admin/test/privatePreview/previewApi.spec.ts",
       "apps/journeys-admin/test/privatePreview/previewPage.spec.tsx",
-      "apps/journeys-admin/src/components/JourneyAiEditing/JourneyAiEditing.spec.tsx"
+      "apps/journeys-admin/src/components/JourneyAiEditing/JourneyAiEditing.spec.tsx",
+      "apps/journeys-admin/src/components/AiSetupBanner/AiSetupBanner.spec.tsx",
+      "apps/journeys-admin/src/libs/mcpPublicUrl.spec.ts",
+      "apps/journeys-admin/src/components/Editor/Editor.spec.tsx",
+      "apps/journeys-admin/src/components/PageWrapper/MainPanelHeader/MainPanelHeader.spec.tsx",
+      "apps/journeys-admin/test/pages/aiSetupList.spec.tsx",
+      "apps/journeys-admin/src/libs/apolloClient/apolloClient.test.ts",
+      "apps/journeys-admin/src/components/Editor/Slider/Settings/Drawer/Drawer.spec.tsx"
     ]
   }
 }

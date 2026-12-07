@@ -9,35 +9,21 @@ import Select from '@mui/material/Select'
 import Stack from '@mui/material/Stack'
 import Typography from '@mui/material/Typography'
 import { useTranslation } from 'next-i18next/pages'
-import { ReactElement, useCallback, useEffect, useState } from 'react'
+import { ReactElement, useEffect, useState } from 'react'
 
 import { isDynamicPolicy } from '@core/yoga/mcp/accessPolicy'
 
+import {
+  type AgentConnection as Connection,
+  type AgentConnectionPage as ConnectionPage,
+  useAgentRequest
+} from '../../libs/agentConnections'
 import { useAuth } from '../../libs/auth'
-import { getFirebaseAuth } from '../../libs/auth/firebase'
 
+import { AgentSetup } from './AgentSetup/AgentSetup'
 import { ConnectionAccess } from './ConnectionAccess'
 import { ConnectionMembership } from './ConnectionMembership'
 
-interface Connection {
-  id: string
-  clientId: string
-  mode: 'view' | 'edit'
-  policy?: string
-  policyVersion?: number
-  status: 'active' | 'expired' | 'pending' | 'disconnected'
-  version: number
-  change?: { id: string; kind: string; status: 'pending' | 'complete' } | null
-  credentialsPending?: boolean
-  expiresAt: string
-  journeys: Array<{ id: string; title: string | null }>
-}
-interface ConnectionPage {
-  titlesUnavailable?: boolean
-  csrf: string
-  connections: Connection[]
-  nextCursor: string | null
-}
 interface RenewalReview {
   reviewToken: string
   duration: string
@@ -61,30 +47,7 @@ export function ConnectedAgents({ issuer }: { issuer: string }): ReactElement {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(false)
   const [renewedExpiry, setRenewedExpiry] = useState<string>()
-  const send = useCallback(
-    async <T,>(path: string, body: unknown): Promise<T> => {
-      const auth = getFirebaseAuth()
-      await auth.authStateReady()
-      if (!userId || auth.currentUser?.uid !== userId)
-        throw new Error('Sign in required')
-      const token = await auth.currentUser.getIdToken()
-      const response = await fetch(`${issuer}/connections${path}`, {
-        method: 'POST',
-        credentials: 'include',
-        redirect: 'error',
-        headers: {
-          Authorization: `Bearer ${token}`,
-          'Content-Type': 'application/json'
-        },
-        body: JSON.stringify(body)
-      })
-      if (!response.ok) throw new Error('Review current connection')
-      const result = (await response.json()) as T
-      if (auth.currentUser?.uid !== userId) throw new Error('Session changed')
-      return result
-    },
-    [issuer, userId]
-  )
+  const send = useAgentRequest(issuer)
 
   useEffect(() => {
     let cancelled = false
@@ -190,6 +153,7 @@ export function ConnectedAgents({ issuer }: { issuer: string }): ReactElement {
   return (
     <Stack spacing={3} sx={{ maxWidth: 800 }}>
       <Typography variant="h4">{t('Connected agents')}</Typography>
+      <AgentSetup />
       <Typography>
         {t(
           'These connections belong to your account. Existing Admin permissions always apply.'

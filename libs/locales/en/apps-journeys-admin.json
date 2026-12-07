@@ -1930,5 +1930,20 @@
   "Could not refresh journey. Your current view has been kept. Try again after your changes have saved.": "Could not refresh journey. Your current view has been kept. Try again after your changes have saved.",
   "This journey changed. Could not load the latest changes. Your current view has been kept.": "This journey changed. Could not load the latest changes. Your current view has been kept.",
   "Edit text": "Edit text",
-  "AI agent active": "AI agent active"
+  "AI agent active": "AI agent active",
+  "Use NextSteps MCP to open `{{journey}}`. Summarize its current flow and suggest one concrete change based on my goal. Wait for me to choose a change before saving it.": "Use NextSteps MCP to open `{{journey}}`. Summarize its current flow and suggest one concrete change based on my goal. Wait for me to choose a change before saving it.",
+  "Could not dismiss the banner. Try again.": "Could not dismiss the banner. Try again.",
+  "Use your AI agent to edit journeys.": "Use your AI agent to edit journeys.",
+  "See how": "See how",
+  "Dismiss AI setup banner": "Dismiss AI setup banner",
+  "Pick a journey, open Journey Details, and enable Allow AI editing.": "Pick a journey, open Journey Details, and enable Allow AI editing.",
+  "Could not copy the link. Try again.": "Could not copy the link. Try again.",
+  "Connection access": "Connection access",
+  "Your agent has View only access. Use Change access below to request View and edit access, then reconnect from your client and approve the connection.": "Your agent has View only access. Use Change access below to request View and edit access, then reconnect from your client and approve the connection.",
+  "Set up your AI agent": "Set up your AI agent",
+  "Copy MCP URL": "Copy MCP URL",
+  "Help me add NextSteps MCP to this client using `{{url}}`. Show me where to add the connector and where to sign in. After I approve the connection, list the journeys I can access.": "Help me add NextSteps MCP to this client using `{{url}}`. Show me where to add the connector and where to sign in. After I approve the connection, list the journeys I can access.",
+  "Add a custom connector in your client, follow its sign-in link, sign in to NextSteps, and review and approve the requested connection. Return to your client to finish connecting.": "Add a custom connector in your client, follow its sign-in link, sign in to NextSteps, and review and approve the requested connection. Return to your client to finish connecting.",
+  "ChatGPT setup guide": "ChatGPT setup guide",
+  "Claude setup guide": "Claude setup guide"
 }

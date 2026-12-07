@@ -3,8 +3,9 @@ import Box from '@mui/material/Box'
 import Button from '@mui/material/Button'
 import type { Theme } from '@mui/material/styles'
 import useMediaQuery from '@mui/material/useMediaQuery'
+import dynamic from 'next/dynamic'
 import { useTranslation } from 'next-i18next/pages'
-import { ReactElement, memo, useMemo } from 'react'
+import { ReactElement, memo, useMemo, useState } from 'react'
 import { HotkeysProvider } from 'react-hotkeys-hook'
 
 import { TreeBlock } from '@core/journeys/ui/block'
@@ -16,9 +17,12 @@ import { BlockFields_StepBlock as StepBlock } from '../../../../__generated__/Bl
 import { GetJourney_journey as Journey } from '../../../../__generated__/GetJourney'
 import { User } from '../../../libs/auth'
 import type { JourneyUpdateNotice } from '../../../libs/useAdminJourneyQuery/useAdminJourneyQuery'
+import { AiSetupBanner } from '../../AiSetupBanner'
 import { MuxVideoUploadProvider } from '../../MuxVideoUploadProvider'
 import { BlockDeleteProvider } from '../BlockDeleteProvider'
+import { EDIT_TOOLBAR_HEIGHT } from '../constants'
 import { EditorLayoutProvider } from '../EditorLayoutContext'
+import { EditorViewport } from '../EditorViewport'
 import { Fab } from '../Fab'
 import { FontLoader } from '../FontLoader/FontLoader'
 import { Hotkeys } from '../Hotkeys'
@@ -29,6 +33,14 @@ import {
 import { LayeredView } from '../LayeredView'
 import { Slider } from '../Slider'
 import { Toolbar } from '../Toolbar'
+
+const JourneyDetailsDialog = dynamic(
+  async () =>
+    await import(
+      /* webpackChunkName: "Editor/Toolbar/JourneyDetails/JourneyDetailsDialog" */ '../Toolbar/JourneyDetails/JourneyDetailsDialog'
+    ).then((mod) => mod.JourneyDetailsDialog),
+  { ssr: false }
+)
 
 export interface EditorContentProps {
   journey?: Journey
@@ -50,6 +62,7 @@ export const EditorContent = memo(function EditorContent({
   refreshFailed = false,
   onRetry
 }: EditorContentProps): ReactElement {
+  const [detailsOpen, setDetailsOpen] = useState(false)
   const { t } = useTranslation('apps-journeys-admin')
   // noSsr defers the match to the client so the editor renders the correct
   // surface on first paint instead of mounting <Slider /> then remounting
@@ -94,21 +107,47 @@ export const EditorContent = memo(function EditorContent({
                   <Box sx={{ display: 'contents' }}>
                     <Hotkeys />
                     <Toolbar user={user} />
-                    {refreshFailed && (
-                      <Alert
-                        severity="warning"
-                        action={
-                          <Button color="inherit" onClick={onRetry}>
-                            {t('Try again')}
-                          </Button>
-                        }
-                      >
-                        {t(
-                          'This journey changed. Could not load the latest changes. Your current view has been kept.'
+                    <Box
+                      sx={{
+                        height: `calc(100svh - ${EDIT_TOOLBAR_HEIGHT}px)`,
+                        display: 'flex',
+                        flexDirection: 'column',
+                        overflow: 'hidden'
+                      }}
+                    >
+                      {journey && !journey.template && (
+                        <AiSetupBanner
+                          onJourneyDetails={() => setDetailsOpen(true)}
+                        />
+                      )}
+                      {detailsOpen && (
+                        <JourneyDetailsDialog
+                          open
+                          onClose={() => setDetailsOpen(false)}
+                        />
+                      )}
+                      {refreshFailed && (
+                        <Alert
+                          severity="warning"
+                          action={
+                            <Button color="inherit" onClick={onRetry}>
+                              {t('Try again')}
+                            </Button>
+                          }
+                        >
+                          {t(
+                            'This journey changed. Could not load the latest changes. Your current view has been kept.'
+                          )}
+                        </Alert>
+                      )}
+                      <EditorViewport>
+                        {mdUp ? (
+                          <LayeredView height="100%" />
+                        ) : (
+                          <Slider height="100%" />
                         )}
-                      </Alert>
-                    )}
-                    {mdUp ? <LayeredView /> : <Slider />}
+                      </EditorViewport>
+                    </Box>
                     <Fab variant="mobile" />
                   </Box>
                 </JourneyUpdateContext.Provider>

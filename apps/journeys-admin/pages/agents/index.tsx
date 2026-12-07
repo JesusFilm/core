@@ -12,6 +12,7 @@ import {
   useAuth
 } from '../../src/libs/auth'
 import { initAndAuthApp } from '../../src/libs/initAndAuthApp'
+import { mcpPublicUrl } from '../../src/libs/mcpPublicUrl'
 
 export default function ConnectedAgentsPage({
   issuer
@@ -43,6 +44,10 @@ export async function getServerSideProps(ctx: GetServerSidePropsContext) {
   if (redirect) return { redirect }
   return {
     props: {
+      mcpOnboarding: {
+        issuer: agentIssuer(process.env) ?? null,
+        publicUrl: mcpPublicUrl(process.env)
+      },
       ...translations,
       issuer: new URL(issuer).origin,
       flags,
