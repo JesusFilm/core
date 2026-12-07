@@ -38,25 +38,29 @@ const CampaignRoute = dynamic(
 )
 
 interface HostCollectionProps {
-  host?: string
+  hostname: string
   journeys?: GetJourneysSummary['journeys']
   journey?: GetJourney['journey']
 }
 
 type HostRootPageProps = HostCollectionProps | CampaignRouteProps
 
+// The route's dynamic segment. Typing it makes a misspelt key (such as
+// `params.host`) fail type-check instead of reading `undefined`.
+type HostRootParams = { hostname: string }
+
 // `/` on a custom domain: its campaign's landing page, else its only
 // journey, else its journey collection.
 function HostRootPage(props: HostRootPageProps): ReactElement {
   if ('kind' in props) return <CampaignRoute {...props} />
-  const { journeys, journey, host } = props
+  const { journeys, journey, hostname } = props
   if (journey == null) return <JourneysPage journeys={journeys ?? []} />
 
   const { rtl, locale } = getJourneyRTL(journey)
   return (
     <HostedJourney
       journey={journey}
-      host={host ?? ''}
+      hostname={hostname}
       locale={locale}
       rtl={rtl}
     />
@@ -64,9 +68,11 @@ function HostRootPage(props: HostRootPageProps): ReactElement {
 }
 
 /** The domain's journey collection, or its only journey, or not found. */
-const hostRootStaticProps: GetStaticProps<HostCollectionProps> = async (
-  context
-) => {
+const hostRootStaticProps: GetStaticProps<
+  HostCollectionProps,
+  HostRootParams
+> = async (context) => {
+  const hostname = context.params?.hostname ?? ''
   const apolloClient = createApolloClient()
   const { data } = await apolloClient.query<
     GetJourneysSummary,
@@ -75,7 +81,7 @@ const hostRootStaticProps: GetStaticProps<HostCollectionProps> = async (
     query: GET_JOURNEYS,
     variables: {
       options: {
-        hostname: context.params?.hostname as string,
+        hostname,
         journeyCollection: true
       }
     }
@@ -108,7 +114,7 @@ const hostRootStaticProps: GetStaticProps<HostCollectionProps> = async (
           id: data.journeys[0].slug.toString(),
           idType: IdType.slug,
           options: {
-            hostname: context.params?.hostname?.toString() ?? '',
+            hostname,
             status: JOURNEY_STATUS_EXCLUDE_DRAFT
           }
         }
@@ -121,7 +127,7 @@ const hostRootStaticProps: GetStaticProps<HostCollectionProps> = async (
       return {
         props: {
           flags: await getFlags(),
-          host: context.params?.host?.toString() ?? '',
+          hostname,
           ...(await serverSideTranslations(
             context.locale ?? 'en',
             ['apps-journeys', 'libs-journeys-ui'],
@@ -149,6 +155,7 @@ const hostRootStaticProps: GetStaticProps<HostCollectionProps> = async (
   return {
     props: {
       flags: await getFlags(),
+      hostname,
       ...(await serverSideTranslations(
         context.locale ?? 'en',
         ['apps-journeys', 'libs-journeys-ui'],
@@ -162,9 +169,10 @@ const hostRootStaticProps: GetStaticProps<HostCollectionProps> = async (
 
 // Campaign Domain first: its published campaign owns `/`. Also the route of
 // `_lang/[lang]`: the collection and a journey ignore the tag.
-export const getStaticProps: GetStaticProps<HostRootPageProps> = async (
-  context
-) => {
+export const getStaticProps: GetStaticProps<
+  HostRootPageProps,
+  HostRootParams
+> = async (context) => {
   const result = await readCampaignPage(context)
   if (result.kind === 'notACampaign') return await hostRootStaticProps(context)
   return await campaignStaticPropsFor(result, context.locale)
