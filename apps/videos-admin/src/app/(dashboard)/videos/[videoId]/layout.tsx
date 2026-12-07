@@ -56,6 +56,7 @@ export default function VideoViewLayout({
   // keep metadata visible when modal is open
   const availableTabs = [
     'metadata',
+    'validation',
     'audio',
     'children',
     'editions',

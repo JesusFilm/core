@@ -4,7 +4,7 @@ import { TreeBlock } from '@core/journeys/ui/block'
 import { isActionBlock } from '@core/journeys/ui/isActionBlock'
 import {
   VideoFields_mediaVideo_Video,
-  VideoFields_mediaVideo_Video_variantLanguages
+  VideoFields_mediaVideo_Video_variant_language
 } from '@core/journeys/ui/Video/__generated__/VideoFields'
 import { secondsToTimeFormat } from '@core/shared/ui/timeFormat'
 
@@ -30,21 +30,15 @@ interface CardMetadata {
 }
 
 function getVideoVariantLanguage(
-  selectedLanguageId,
-  languages?: VideoFields_mediaVideo_Video_variantLanguages[]
+  selectedLanguageId: string | null,
+  language?: VideoFields_mediaVideo_Video_variant_language | null
 ): string | undefined {
-  if (languages == null) return
+  if (language == null || language.id !== selectedLanguageId) return
 
-  const language = languages.find(
-    (language) => language.id === selectedLanguageId
-  )
+  const local = language.name?.find(({ primary }) => !primary)?.value
+  const native = language.name?.find(({ primary }) => primary)?.value
 
-  if (language != null) {
-    const local = language.name?.find(({ primary }) => !primary)?.value
-    const native = language.name?.find(({ primary }) => primary)?.value
-
-    return local ?? native
-  }
+  return local ?? native
 }
 
 function getVideoDescription(videoBlock: VideoBlock): string {
@@ -52,8 +46,8 @@ function getVideoDescription(videoBlock: VideoBlock): string {
     {
       [VideoBlockSource.internal]: getVideoVariantLanguage(
         videoBlock.videoVariantLanguageId,
-        (videoBlock.mediaVideo as VideoFields_mediaVideo_Video)
-          ?.variantLanguages
+        (videoBlock.mediaVideo as VideoFields_mediaVideo_Video)?.variant
+          ?.language
       ),
       [VideoBlockSource.youTube]: 'YouTube Media',
       [VideoBlockSource.mux]: 'Uploaded Media'
