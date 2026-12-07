@@ -21,7 +21,9 @@ let redis: Redis | undefined
 
 function getRedis(): Redis {
   if (redis == null || redis.status === 'end') {
-    redis = new Redis(connection)
+    // Without the offline queue, commands fail at once while Redis is down
+    // instead of each request waiting out the timeout.
+    redis = new Redis({ ...connection, enableOfflineQueue: false })
     redis.on('error', () => undefined)
   }
   return redis

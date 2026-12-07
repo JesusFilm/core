@@ -4,10 +4,11 @@ import { DEMO_API_KEY, checkRateLimit } from './rateLimit'
 
 type ExecResult = Array<[Error | null, unknown]>
 
-const { store, incr, expire, exec } = vi.hoisted(() => {
+const { store, redisOptions, incr, expire, exec } = vi.hoisted(() => {
   const store = new Map<string, number>()
   return {
     store,
+    redisOptions: [] as unknown[],
     incr: vi.fn((key: string) => {
       const count = (store.get(key) ?? 0) + 1
       store.set(key, count)
@@ -23,6 +24,10 @@ const { store, incr, expire, exec } = vi.hoisted(() => {
 vi.mock('ioredis', () => ({
   Redis: class {
     status = 'ready'
+    constructor(options: unknown) {
+      redisOptions.push(options)
+    }
+
     multi() {
       const queued: Array<() => unknown> = []
       const chain = {
@@ -186,6 +191,11 @@ describe('checkRateLimit', () => {
     const result = await hit('10.0.0.6')
     expect(result.ok).toBe(true)
     expect(result.headers['RateLimit-Remaining']).toBe('9')
+  })
+
+  it('fails commands fast instead of queueing them while Redis is offline', async () => {
+    await hit('10.0.0.30')
+    expect(redisOptions.at(-1)).toMatchObject({ enableOfflineQueue: false })
   })
 
   it('allows the request and warns once when Redis fails', async () => {
