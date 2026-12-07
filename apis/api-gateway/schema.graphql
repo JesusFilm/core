@@ -3985,6 +3985,7 @@ type JourneyNotification @join__type(graph: API_JOURNEYS_MODERN)  {
 
 type JourneyProfile @join__type(graph: API_JOURNEYS_MODERN, key: "id")  {
   id: ID!
+  aiSetupBannerDismissed: Boolean
   userId: ID!
   acceptedTermsAt: DateTime
   lastActiveTeamId: String
@@ -9108,6 +9109,7 @@ input JourneyNotificationUpdateInput @join__type(graph: API_JOURNEYS_MODERN)  {
 }
 
 input JourneyProfileUpdateInput @join__type(graph: API_JOURNEYS_MODERN)  {
+  aiSetupBannerDismissed: Boolean
   lastActiveTeamId: String
   journeyFlowBackButtonClicked: Boolean
   plausibleJourneyFlowViewed: Boolean

@@ -1,5 +1,9 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 
+import { FlagsProvider } from '@core/shared/ui/FlagsProvider'
+
+import { McpOnboardingProvider } from '../McpOnboarding/McpOnboarding'
+
 import { ConnectedAgents } from './ConnectedAgents'
 
 const authStateReady = vi.hoisted(() =>
@@ -784,5 +788,108 @@ describe('connection management boundaries', () => {
     expect(
       requests.filter((r) => r.url.includes('/connection-b/'))
     ).toHaveLength(0)
+  })
+})
+
+// Onboarding and existing connection management have independent rollout behavior.
+describe('ConnectedAgents onboarding', () => {
+  beforeEach(() => {
+    session.ownerId = 'alice'
+    session.firebaseId = 'alice'
+    authStateReady.mockResolvedValue(undefined)
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => ({
+        ok: true,
+        json: async () => ({
+          csrf: 'csrf',
+          connections: [connection],
+          nextCursor: null
+        })
+      }))
+    )
+  })
+
+  afterEach(() => vi.unstubAllGlobals())
+
+  it.each([false, undefined])(
+    'keeps management available when the onboarding flag is %s',
+    async (flag) => {
+      render(
+        <FlagsProvider flags={flag === undefined ? {} : { nextstepsMcp: flag }}>
+          <ConnectedAgents issuer="https://auth.example" />
+        </FlagsProvider>
+      )
+      expect(await screen.findByText('Client: client-a')).toBeVisible()
+      expect(
+        screen.getByRole('button', {
+          name: 'Disconnect connection connection-a'
+        })
+      ).toBeEnabled()
+      expect(screen.queryByText('Set up your AI agent')).not.toBeInTheDocument()
+    }
+  )
+
+  it('shows setup with the full public endpoint, prompt and client guides above management', async () => {
+    const writeText = vi.fn(async () => undefined)
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText }
+    })
+    render(
+      <FlagsProvider flags={{ nextstepsMcp: true }}>
+        <McpOnboardingProvider
+          value={{
+            issuer: 'https://auth.example',
+            publicUrl: 'https://mcp.example/mcp'
+          }}
+        >
+          <ConnectedAgents issuer="https://auth.example" />
+        </McpOnboardingProvider>
+      </FlagsProvider>
+    )
+    expect(await screen.findByText('Client: client-a')).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: 'Copy MCP URL' }))
+    await waitFor(() =>
+      expect(writeText).toHaveBeenCalledWith('https://mcp.example/mcp')
+    )
+    expect(
+      screen.getByText(
+        'Help me add NextSteps MCP to this client using `https://mcp.example/mcp`. Show me where to add the connector and where to sign in. After I approve the connection, list the journeys I can access.'
+      )
+    ).toBeVisible()
+    expect(
+      screen.getByRole('link', { name: 'ChatGPT setup guide' })
+    ).toHaveAttribute(
+      'href',
+      'https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt'
+    )
+    expect(
+      screen.getByRole('link', { name: 'Claude setup guide' })
+    ).toHaveAttribute(
+      'href',
+      'https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp'
+    )
+    expect(
+      screen
+        .getByText('Set up your AI agent')
+        .compareDocumentPosition(screen.getByText('Client: client-a')) &
+        Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy()
+  })
+
+  it('withholds copying and the setup invitation without a configured public endpoint', async () => {
+    render(
+      <FlagsProvider flags={{ nextstepsMcp: true }}>
+        <ConnectedAgents issuer="https://auth.example" />
+      </FlagsProvider>
+    )
+    expect(await screen.findByText('Client: client-a')).toBeVisible()
+    expect(
+      screen.queryByRole('button', { name: 'Copy MCP URL' })
+    ).not.toBeInTheDocument()
+    expect(
+      screen.queryByText(/Help me add NextSteps MCP/)
+    ).not.toBeInTheDocument()
   })
 })

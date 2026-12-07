@@ -95,6 +95,9 @@ describe('ConnectedAgentsPage', () => {
     }
     vi.mocked(redirectToLogin).mockReturnValue(redirect)
     expect(await getServerSideProps(context)).toEqual(redirect)
+    expect(
+      await consentProps({ ...context, query: { interaction: 'nonce' } })
+    ).toEqual(redirect)
     expect(redirectToLogin).toHaveBeenCalledWith(context)
     expect(initAndAuthApp).not.toHaveBeenCalled()
   })
@@ -105,6 +108,9 @@ describe('ConnectedAgentsPage', () => {
       redirect
     } as Awaited<ReturnType<typeof initAndAuthApp>>)
     expect(await getServerSideProps(context)).toEqual({ redirect })
+    expect(
+      await consentProps({ ...context, query: { interaction: 'nonce' } })
+    ).toEqual({ redirect })
     expect(initAndAuthApp).toHaveBeenCalledWith({
       user,
       locale: 'en',
@@ -112,12 +118,35 @@ describe('ConnectedAgentsPage', () => {
     })
   })
 
+  it.each([false, undefined])(
+    'silently redirects eligible first-connect requests with flag %s before rendering',
+    async (flag) => {
+      vi.mocked(initAndAuthApp).mockResolvedValue({
+        redirect: undefined,
+        flags: { nextstepsMcp: flag }
+      } as unknown as Awaited<ReturnType<typeof initAndAuthApp>>)
+      expect(
+        await consentProps({ ...context, query: { interaction: 'nonce' } })
+      ).toEqual({ redirect: { destination: '/', permanent: false } })
+    }
+  )
+
+  it.each([undefined, '', ['nonce'], 'invalid/request'])(
+    'rejects an invalid interaction before reading the session',
+    async (interaction) => {
+      expect(
+        await consentProps({ ...context, query: { interaction } })
+      ).toEqual({ notFound: true })
+      expect(getAuthTokens).not.toHaveBeenCalled()
+    }
+  )
+
   it('hydrates an authenticated page with only the issuer origin and application state', async () => {
     const initialApolloState = { ROOT_QUERY: { __typename: 'Query' } }
     const state = {
       redirect: undefined,
       translations: { _nextI18Next: { initialLocale: 'en' } },
-      flags: { example: true },
+      flags: { nextstepsMcp: true },
       apolloClient: { cache: { extract: vi.fn(() => initialApolloState) } }
     }
     vi.mocked(initAndAuthApp).mockResolvedValue(
@@ -127,6 +156,7 @@ describe('ConnectedAgentsPage', () => {
       props: {
         ...state.translations,
         issuer: 'https://auth.example',
+        mcpOnboarding: { issuer: 'https://auth.example', publicUrl: null },
         flags: state.flags,
         userSerialized: JSON.stringify(user),
         initialApolloState

@@ -53,13 +53,17 @@ are replaced with fixed errors. Credentials stay in Media configuration.
 
 ## Provider recovery and retained assets
 
-The production adapter calls Cloudflare Workers AI
-[`@cf/black-forest-labs/flux-1-schnell`](https://developers.cloudflare.com/workers-ai/models/flux-1-schnell/),
-validates the returned JPEG and uploads it once with the persisted Images identity.
-It uses explicit fetch calls with bounded responses/timeouts and no SDK retries.
-The existing synchronous Stable Diffusion model is deprecated according to its
-[provider documentation](https://developers.cloudflare.com/workers-ai/models/stable-diffusion-xl-base-1.0/).
-The adapter uses the documented FLUX response and its 2048-character prompt bound.
+Journey Editor and MCP share the API Media Workers AI request to
+`@cf/black-forest-labs/flux-2-klein-9b`. Both send a multipart `prompt` using
+`CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_IMAGES_TOKEN`. The shared handler bounds
+the JSON response before parsing, requires canonical base64, and fully decodes
+JPEG or PNG bytes within the existing image size and pixel limits before upload.
+The request has a 20-second timeout, refuses redirects and never retries.
+
+Editor retains its ordinary Images upload, library record and blurhash queue.
+MCP uploads separately with the persisted Images identity so recovery observes
+that same asset without repeating generation. Upload-by-file and upload-by-URL
+helpers keep their existing behavior.
 
 Cloudflare Images authenticated details plus the
 [original-image blob](https://developers.cloudflare.com/api/resources/images/subresources/v1/subresources/blobs/methods/get/)
@@ -90,12 +94,16 @@ gate requested generation or attachment. Public Admin asset delivery is unchange
 ## Configuration and evidence
 
 Keep the image-job prerequisites configured, then set
-`MCP_IMAGE_GENERATION_ENABLED=true` and a server-only
-`CLOUDFLARE_WORKERS_AI_TOKEN` with Workers AI access. Existing
-`CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_IMAGES_TOKEN` own Images upload/status/blob
-access. Disabling the generation rollout flag denies new generation; it does not
-delete assets or authorize repeating outstanding calls. Apply the additive Media
-migration before enabling the capability.
+`MCP_IMAGE_GENERATION_ENABLED=true` in the API Media profile. Generation uses the
+same existing `CLOUDFLARE_ACCOUNT_ID` and server-only `CLOUDFLARE_IMAGES_TOKEN`
+as Journey Editor, including Images upload/status/blob access. No separate
+Workers AI key is required. The shared credential must allow Workers AI and
+Images for that account. A configured credential does not prove provider access.
+Missing or invalid shared settings withhold generation; the disabled switch
+also withholds it. Upload capability flags remain independent of that switch.
+Disabling generation does not delete assets or authorize repeating outstanding
+calls. Apply the additive Media migration before enabling the capability.
+
 `MCP_GENERATION_POLL_INTERVAL_MS` configures the initial observation interval
 between 1 second and 5 minutes. `MCP_GENERATION_OBSERVATION_MS` configures the
 processing warning threshold, default 15 minutes, between 1 second and 24 hours.
@@ -106,3 +114,36 @@ MCP automated checks are unit-only under #10799. See [the unit command contract]
 Normal Admin browser flows, live provider qualification, deployment/container
 controls and real-agent instruction transcripts remain deferred feature checks.
 Controlled local results are not AWS, live-provider or real-client evidence.
+
+## Local operator verification for #10926
+
+Use an approved isolated profile directory, inheriting the working Editor Media
+settings through the normal secret manager. The launcher passes that Media
+profile to both callers with repository dotenv lookup disabled. It does not copy
+credentials from another participant or provision another account.
+
+1. Run `pnpm mcp:local validate <approved-profile-directory>`. Confirm
+   `generation-provider-config` is configured with the ordinary Editor account
+   and token, image jobs enabled, and `MCP_IMAGE_GENERATION_ENABLED=true`.
+2. With the authorized local operator, verify one ordinary Editor generation as
+   a positive control. If it fails, record a shared API Media configuration or
+   provider-permission failure and hand it to the preview configuration owner,
+   Siyang. Do not introduce another credential to work around the failure.
+3. On a disposable AI-enabled draft, verify authenticated discovery reports
+   `mediaAvailability.imageGeneration: true`. Explicitly request one image
+   through MCP. Observe its existing job until ready and verify the asset appears
+   in the existing image library under the authorized user/team.
+4. Retry the identical key and payload, then observe the same job. Verify its job
+   and asset identities stay unchanged and generation does not dispatch again.
+   If the provider result is unknown, retain that job and investigate; never
+   submit a replacement generation to recover it.
+5. Separately authorize attachment to a Contained cover and verify the rendered
+   result. Record commit, job/asset identifiers and outcomes without prompts,
+   credentials or sensitive logs. Record disabled-switch and missing-setting
+   observations separately from independent upload controls.
+
+The coding pass uses controlled provider responses and mocked persistence and
+authority at unit level. Approved preview profiles and operator/browser checks
+are required for the observations above. Stage Terraform stays with #10866;
+Doppler and live environment qualification stay with #10583. Verify this fix is
+integrated before enabling generation in stage.

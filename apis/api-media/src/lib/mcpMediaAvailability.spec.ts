@@ -6,6 +6,8 @@ import {
   probeMediaAvailability
 } from '@core/yoga/mcp/mediaAvailability'
 
+import { configuredApiMedia } from './mcpMediaAvailability'
+
 const trust = {
   issuer: 'http://127.0.0.1:4011',
   audience: 'http://127.0.0.1:4000/mcp/reads',
@@ -20,6 +22,51 @@ const config = {
 }
 
 describe('media participant availability', () => {
+  const generationEnv = {
+    MCP_MEDIA_ENABLED: 'true',
+    MCP_IMAGE_UPLOADS_ENABLED: 'true',
+    MCP_VIDEO_UPLOADS_ENABLED: 'true',
+    MCP_IMAGE_GENERATION_ENABLED: 'true',
+    CLOUDFLARE_ACCOUNT_ID: 'controlled-account',
+    CLOUDFLARE_IMAGES_TOKEN: 'shared-images-credential'
+  }
+
+  it('advertises generation with ordinary Editor configuration without a separate AI key', async () => {
+    const handler = createMediaAvailabilityHandler(
+      trust,
+      config.internalSecret,
+      configuredApiMedia(generationEnv)
+    )
+    vi.stubGlobal('fetch', async (url: URL, init: RequestInit) =>
+      handler(new Request(url, init))
+    )
+    expect(await probeMediaAvailability(config, trust)).toMatchObject({
+      imageGeneration: true,
+      imageUploads: true,
+      videoUploads: true
+    })
+  })
+
+  it.each([
+    { MCP_IMAGE_GENERATION_ENABLED: 'false' },
+    { CLOUDFLARE_ACCOUNT_ID: undefined },
+    { CLOUDFLARE_ACCOUNT_ID: '' },
+    { CLOUDFLARE_ACCOUNT_ID: '../other-account' },
+    { CLOUDFLARE_IMAGES_TOKEN: undefined },
+    { CLOUDFLARE_IMAGES_TOKEN: ' ' }
+  ])(
+    'withholds generation for disabled or missing configuration without changing upload flags: %j',
+    (changed) => {
+      expect(
+        configuredApiMedia({ ...generationEnv, ...changed })
+      ).toMatchObject({
+        imageGeneration: false,
+        imageUploads: true,
+        videoUploads: true
+      })
+    }
+  )
+
   afterEach(() => {
     vi.unstubAllGlobals()
     vi.useRealTimers()

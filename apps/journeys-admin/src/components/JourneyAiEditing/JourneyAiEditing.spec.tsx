@@ -7,6 +7,10 @@ import {
   JourneyAiEditing
 } from './JourneyAiEditing'
 
+const flags = vi.hoisted((): { nextstepsMcp?: boolean } => ({
+  nextstepsMcp: true
+}))
+vi.mock('@core/shared/ui/FlagsProvider', () => ({ useFlags: () => flags }))
 const state = {
   __typename: 'JourneyAiEditingState' as const,
   journeyId: 'journey',
@@ -31,6 +35,38 @@ const variables = {
 }
 
 describe('JourneyAiEditing', () => {
+  beforeEach(() => {
+    flags.nextstepsMcp = true
+  })
+
+  it.each([false, undefined])(
+    'hides onboarding when the flag is %s',
+    (flag) => {
+      flags.nextstepsMcp = flag
+      render(
+        <MockedProvider>
+          <JourneyAiEditing journeyId="journey" />
+        </MockedProvider>
+      )
+      expect(screen.queryByRole('switch')).not.toBeInTheDocument()
+    }
+  )
+
+  it('offers the provisional editing prompt only after AI editing is enabled', async () => {
+    render(
+      <MockedProvider
+        mocks={[query({ ...state, enabled: true, status: 'ON' })]}
+      >
+        <JourneyAiEditing journeyId="journey" journeyTitle="My journey" />
+      </MockedProvider>
+    )
+    expect(
+      await screen.findByText(
+        'Use NextSteps MCP to open `My journey`. Summarize its current flow and suggest one concrete change based on my goal. Wait for me to choose a change before saving it.'
+      )
+    ).toBeVisible()
+  })
+
   it('shows authoritative Off and waits for server confirmation before showing On', async () => {
     const enabled = {
       ...state,

@@ -8,6 +8,7 @@ import { ReactElement, useEffect } from 'react'
 
 import { useTeam } from '@core/journeys/ui/TeamProvider'
 
+import { AiSetupBanner } from '../src/components/AiSetupBanner'
 import { JourneyList } from '../src/components/JourneyList'
 import { OnboardingPanel } from '../src/components/OnboardingPanel'
 import { PageWrapper } from '../src/components/PageWrapper'
@@ -18,6 +19,7 @@ import {
   UseTemplateDeepLink,
   useTemplateDeepLinkActive
 } from '../src/components/UseTemplateDeepLink'
+import { agentIssuer } from '../src/libs/agentIssuer'
 import { useAuth } from '../src/libs/auth'
 import {
   getAuthTokens,
@@ -25,6 +27,7 @@ import {
   toUser
 } from '../src/libs/auth/getAuthTokens'
 import { initAndAuthApp } from '../src/libs/initAndAuthApp'
+import { mcpPublicUrl } from '../src/libs/mcpPublicUrl'
 
 export default function IndexPage(): ReactElement {
   const { t } = useTranslation('apps-journeys-admin')
@@ -56,6 +59,7 @@ export default function IndexPage(): ReactElement {
       <NextSeo title={t('Journeys')} />
       <PageWrapper
         user={user}
+        mainHeaderBanner={showSidePanel ? <AiSetupBanner /> : undefined}
         mainHeaderChildren={
           <Stack
             direction="row"
@@ -106,6 +110,10 @@ export const getServerSideProps = async (ctx: GetServerSidePropsContext) => {
 
   return {
     props: {
+      mcpOnboarding: {
+        issuer: agentIssuer(process.env) ?? null,
+        publicUrl: mcpPublicUrl(process.env)
+      },
       userSerialized: JSON.stringify(user),
       initialApolloState: apolloClient.cache.extract() as NormalizedCacheObject,
       ...translations,

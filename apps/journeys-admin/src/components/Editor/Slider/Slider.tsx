@@ -48,7 +48,13 @@ export const GET_JOURNEY_FLOW_BACK_BUTTON_CLICKED = gql`
   }
 `
 
-export function Slider(): ReactElement {
+interface SliderProps {
+  height?: string
+}
+
+export function Slider({
+  height = `calc(100svh - ${EDIT_TOOLBAR_HEIGHT}px)`
+}: SliderProps): ReactElement {
   const { breakpoints } = useTheme()
   const isMdUp = useMediaQuery(breakpoints.up('md'))
   const swiperRef = useRef<SwiperRef>(null)
@@ -163,7 +169,7 @@ export function Slider(): ReactElement {
       }}
       onTransitionEnd={resetCanvasFocus}
       style={{
-        height: `calc(100svh - ${EDIT_TOOLBAR_HEIGHT}px)`
+        height
       }}
       className={showAnalytics === true ? 'swiper-no-swiping' : ''}
     >
@@ -257,9 +263,7 @@ export function Slider(): ReactElement {
         style={{
           padding: isMdUp ? '32px' : '0',
           width: isMdUp ? 'calc(100% - 408px)' : '100%',
-          height: isMdUp
-            ? '100%'
-            : `calc(100svh - ${EDIT_TOOLBAR_HEIGHT}px - 50px)`,
+          height: isMdUp ? '100%' : `calc(${height} - 50px)`,
           boxSizing: 'border-box'
         }}
       >
@@ -285,9 +289,7 @@ export function Slider(): ReactElement {
         style={{
           padding: isMdUp ? '32px' : '0',
           width: isMdUp ? 'calc(100% - 120px - 360px)' : '100%',
-          height: isMdUp
-            ? '100%'
-            : `calc(100svh - ${EDIT_TOOLBAR_HEIGHT}px - 100px)`,
+          height: isMdUp ? '100%' : `calc(${height} - 100px)`,
           display: 'flex',
           flexDirection: isMdUp ? 'row' : 'column',
           justifyContent: isMdUp ? 'space-between' : 'flex-start',
@@ -325,9 +327,7 @@ export function Slider(): ReactElement {
         style={{
           padding: isMdUp ? '32px 32px 0 32px' : '0',
           width: isMdUp ? `${DRAWER_WIDTH + 64}px` : '100%', // 328 DRAWER_WIDTH + 32px * 2 (padding L & R)
-          height: isMdUp
-            ? '100%'
-            : `calc(100svh - ${EDIT_TOOLBAR_HEIGHT}px - 50px)`,
+          height: isMdUp ? '100%' : `calc(${height} - 50px)`,
           pointerEvents: showAnalytics === true ? 'none' : 'auto',
           boxSizing: 'border-box'
         }}

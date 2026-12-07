@@ -361,7 +361,11 @@ export function validateLocalProfiles(profiles: LocalProfiles): Diagnostic[] {
     }
     if (media.MCP_IMAGE_GENERATION_ENABLED === 'true')
       check('api-media', 'generation-provider-config', () => {
-        if (!media.CLOUDFLARE_WORKERS_AI_TOKEN) throw new Error()
+        if (
+          !/^[a-zA-Z0-9_-]+$/.test(media.CLOUDFLARE_ACCOUNT_ID ?? '') ||
+          !media.CLOUDFLARE_IMAGES_TOKEN?.trim()
+        )
+          throw new Error()
       })
     if (media.MCP_VIDEO_UPLOADS_ENABLED === 'true')
       check('api-media', 'video-provider-config', () => {

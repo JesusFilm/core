@@ -50,6 +50,8 @@ export async function getServerSideProps(ctx: GetServerSidePropsContext) {
     resolvedUrl: ctx.resolvedUrl
   })
   if (redirect) return { redirect }
+  if (flags?.nextstepsMcp !== true)
+    return { redirect: { destination: '/', permanent: false } }
   return {
     props: {
       ...translations,

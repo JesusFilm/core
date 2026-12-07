@@ -609,6 +609,61 @@ describe('media job owner with controlled database and authority', () => {
     })
   })
 
+  it('keeps an ambiguous generation on the same job and recovers its library asset without redispatch or attachment', async () => {
+    const f = fixture()
+    const input = {
+      kind: 'image_generation' as const,
+      idempotencyKey: 'generate',
+      prompt: 'Explicit request'
+    }
+    f.generation.dispatch.mockRejectedValue(
+      new Error('Generation handoff unresolved')
+    )
+    f.generation.status.mockResolvedValue('unknown')
+    const id = await f.service.admit(context, input)
+    const providerId = f.jobs.get(id)!.providerId
+    await f.service.resume(context, id)
+    expect(f.jobs.get(id)).toMatchObject({
+      state: 'reconciling',
+      active: true,
+      generationPrompt: null,
+      dispatchedAt: expect.any(Date)
+    })
+    expect(await f.service.admit(context, input)).toBe(id)
+    await f.service.resume(context, id)
+    expect(f.generation.dispatch).toHaveBeenCalledTimes(1)
+    expect(f.media.cloudflareImage.upsert).not.toHaveBeenCalled()
+
+    f.generation.status.mockResolvedValue({
+      state: 'ready',
+      metadata: { width: 4, height: 3, blurhash: 'controlled-blurhash' }
+    })
+    await f.service.resume(context, id)
+    expect(f.jobs.get(id)).toMatchObject({
+      state: 'ready',
+      active: false,
+      providerId
+    })
+    expect(f.media.cloudflareImage.upsert).toHaveBeenCalledWith({
+      where: { id: providerId },
+      create: {
+        id: providerId,
+        userId: 'alice',
+        teamId: 'team',
+        uploaded: true,
+        blurhash: 'controlled-blurhash',
+        isAi: true
+      },
+      update: { uploaded: true, blurhash: 'controlled-blurhash' }
+    })
+    expect(await f.service.admit(context, input)).toBe(id)
+    await f.service.resume(context, id)
+    expect(f.generation.dispatch).toHaveBeenCalledTimes(1)
+    expect(f.provider.allocate).not.toHaveBeenCalled()
+    expect(f.journeys.journey.update).not.toHaveBeenCalled()
+    expect(f.journeys.block.update).not.toHaveBeenCalled()
+  })
+
   it('refuses a legacy active staged job without deleting records or replaying provider work', async () => {
     const f = fixture()
     const id = await f.admit()
