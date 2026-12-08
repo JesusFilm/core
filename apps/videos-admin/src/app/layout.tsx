@@ -9,6 +9,9 @@ import { SnackbarProvider } from '../libs/SnackbarProvider'
 import { ApolloProvider } from './_ApolloProvider'
 import { UploadVideoVariantProvider } from './_UploadVideoVariantProvider'
 
+// Self-hosted so the build never fetches from Google Fonts (#10938).
+import '@fontsource-variable/inter'
+
 export default async function RootLayout({
   children
 }: {
