@@ -1,27 +1,92 @@
 import { BlockList, isIPv6 } from 'node:net'
 
+import { Redis } from 'ioredis'
+
+import { logger } from '../../logger'
+import { connection } from '../cache'
+
 export const DEMO_API_KEY = 'demo'
 
 const WINDOW_MS = 60 * 1000
+const WINDOW_SECONDS = WINDOW_MS / 1000
+const REDIS_TIMEOUT_MS = 250
+const KEY_PREFIX = 'agents:rl:'
 
 const PLANS = new Map<string, { limit: number }>([
   ['anonymous', { limit: 10 }],
   [DEMO_API_KEY, { limit: 60 }]
 ])
 
-const MAX_BUCKETS = 10_000
+let client: { redis: Redis; firstConnect: Promise<void> } | undefined
 
-// Counted in process memory, so each ECS task enforces its own limit and the
-// effective limit across the service scales with the task count.
-// Buckets are kept in resetAt order (a reset bucket is re-inserted at the end),
-// so expired ones are always at the front of the map.
-const buckets = new Map<string, { count: number; resetAt: number }>()
-
-function sweepExpired(now: number): void {
-  for (const [key, bucket] of buckets) {
-    if (bucket.resetAt > now && buckets.size < MAX_BUCKETS) return
-    buckets.delete(key)
+function getRedis(): { redis: Redis; firstConnect: Promise<void> } {
+  if (client == null || client.redis.status === 'end') {
+    // Without the offline queue, commands fail at once while Redis is down
+    // instead of each request waiting out the timeout.
+    const redis = new Redis({ ...connection, enableOfflineQueue: false })
+    redis.on('error', () => undefined)
+    // A new client starts out connecting, so requests wait for its first
+    // connect (bounded by the timeout) rather than failing open.
+    const firstConnect = new Promise<void>((resolve, reject) => {
+      redis.once('ready', resolve)
+      redis.once('error', reject)
+    })
+    firstConnect.catch(() => undefined)
+    client = { redis, firstConnect }
   }
+  return client
+}
+
+async function withTimeout<T>(
+  promise: Promise<T>,
+  onTimeout: () => void
+): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      onTimeout()
+      reject(new Error('Redis rate limit timeout'))
+    }, REDIS_TIMEOUT_MS)
+  })
+  try {
+    return await Promise.race([promise, timeout])
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+async function incrementWindow(key: string): Promise<number> {
+  const { redis, firstConnect } = getRedis()
+  // A stalled Redis keeps every unanswered transaction queued on the client
+  // until the socket closes, so drop the client once it misses the window.
+  // That flushes the queue, and the next request creates a fresh client.
+  return await withTimeout(countInWindow(redis, firstConnect, key), () =>
+    redis.disconnect()
+  )
+}
+
+async function countInWindow(
+  redis: Redis,
+  firstConnect: Promise<void>,
+  key: string
+): Promise<number> {
+  // One MULTI so the TTL lands with the count; a lost EXPIRE would leave
+  // the key in the shared cache Redis forever.
+  if (redis.status !== 'ready') await firstConnect
+  const results = await redis
+    .multi()
+    .incr(key)
+    .expire(key, WINDOW_SECONDS)
+    .exec()
+  if (results == null) throw new Error('Redis rate limit transaction aborted')
+  for (const [error] of results) {
+    if (error != null) throw error
+  }
+  const [, count] = results[0]
+  if (typeof count !== 'number') {
+    throw new Error('Redis rate limit returned a non-numeric count')
+  }
+  return count
 }
 
 export interface RateLimitResult {
@@ -89,7 +154,9 @@ function clientIp(request: Request): string {
   return peer
 }
 
-export function checkRateLimit(request: Request): RateLimitResult {
+export async function checkRateLimit(
+  request: Request
+): Promise<RateLimitResult> {
   const url = new URL(request.url)
   const apiKey =
     request.headers.get('x-api-key') ?? url.searchParams.get('apiKey')
@@ -108,19 +175,20 @@ export function checkRateLimit(request: Request): RateLimitResult {
 
   const plan = apiKey != null && apiKey !== '' ? apiKey : 'anonymous'
   const limit = PLANS.get(plan)?.limit ?? 0
-  const bucketKey = `${plan}:${clientIp(request)}`
-  const now = Date.now()
-  sweepExpired(now)
-  let bucket = buckets.get(bucketKey)
-  if (bucket == null || bucket.resetAt <= now) {
-    bucket = { count: 0, resetAt: now + WINDOW_MS }
-    buckets.delete(bucketKey)
-    buckets.set(bucketKey, bucket)
+  const windowIndex = Math.floor(Date.now() / WINDOW_MS)
+  const resetAt = (windowIndex + 1) * WINDOW_MS
+  const key = `${KEY_PREFIX}${plan}:${clientIp(request)}:${windowIndex}`
+  let count: number
+  try {
+    count = await incrementWindow(key)
+  } catch (error) {
+    logger.warn({ error }, 'Agents rate limit unavailable, allowing request')
+    count = 0
   }
-  bucket.count += 1
 
-  const remaining = Math.max(0, limit - bucket.count)
-  const resetSeconds = Math.ceil((bucket.resetAt - now) / 1000)
+  const remaining = Math.max(0, limit - count)
+  // Measured after the Redis wait, so a slow reply does not overstate it.
+  const resetSeconds = Math.max(0, Math.ceil((resetAt - Date.now()) / 1000))
   const headers: Record<string, string> = {
     'RateLimit-Limit': String(limit),
     'RateLimit-Remaining': String(remaining),
@@ -128,7 +196,7 @@ export function checkRateLimit(request: Request): RateLimitResult {
     'RateLimit-Policy': `${limit};w=60`
   }
 
-  if (bucket.count > limit) {
+  if (count > limit) {
     return {
       ok: false,
       status: 429,

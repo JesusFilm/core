@@ -344,9 +344,9 @@ test.describe.fixme('Template page', () => {
     await journeyLevelActions.verifyHelpWindowOpened() // verifying the help window is showing in the publisher page
   })
 
-  // Filter: Topics, holidays, felt needs, collections
+  // Filter: Topics, Holidays, Felt Needs, Collections
   // Skipped because this filter test is already covered in the 'Publisher-> Select existing template -> Three dots on top right -> Template Settings -> Categories' test.
-  test.skip('Filter: Topics, holidays, felt needs, collections', async ({
+  test.skip('Filter: Topics, Holidays, Felt Needs, Collections', async ({
     page
   }) => {
     const templatesPage = new TemplatePage(page)

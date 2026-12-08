@@ -1,0 +1,1 @@
+export { useScrollToTopOnPathChange } from './useScrollToTopOnPathChange'
