@@ -308,3 +308,64 @@ describe('agents v1 responses match the document', () => {
     })
   })
 })
+
+describe('agents v1 Cache-Control', () => {
+  const language = { bcp47: 'en', name: 'English', nativeName: 'English' }
+  let clientIndex = 0
+
+  // A fresh client address per request keeps these out of one rate limit bucket.
+  async function get(path: string): Promise<Response> {
+    clientIndex += 1
+    return await GET(
+      new Request(`http://localhost/agents/v1${path}`, {
+        headers: { 'x-forwarded-for': `198.51.100.${clientIndex}` }
+      })
+    )
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+  })
+
+  it('sends Cache-Control on a 200 from /languages', async () => {
+    vi.mocked(agents.listLanguages).mockResolvedValue([language])
+    const response = await get('/languages')
+    expect(response.status).toBe(200)
+    expect(response.headers.get('cache-control')).toBe('public, max-age=300')
+  })
+
+  it('sends Cache-Control on a 200 from /search', async () => {
+    vi.mocked(agents.search).mockResolvedValue({
+      language,
+      query: '',
+      total: 0,
+      results: [],
+      nextCursor: null
+    })
+    const response = await get('/search?language=en')
+    expect(response.status).toBe(200)
+    expect(response.headers.get('cache-control')).toBe('public, max-age=300')
+  })
+
+  it('sends Cache-Control on a 200 from /videos/{id}/languages', async () => {
+    vi.mocked(agents.listVideoLanguages).mockResolvedValue([language])
+    const response = await get('/videos/1_jf-0-0/languages')
+    expect(response.status).toBe(200)
+    expect(response.headers.get('cache-control')).toBe('public, max-age=300')
+  })
+
+  it('does not send Cache-Control on a 404', async () => {
+    vi.mocked(agents.getVideo).mockRejectedValue(
+      new AgentsError('video_not_found', 404, 'Video not found')
+    )
+    const response = await get('/videos/missing?language=en')
+    expect(response.status).toBe(404)
+    expect(response.headers.get('cache-control')).toBeNull()
+  })
+
+  it('does not send Cache-Control on the OpenAPI document', async () => {
+    const response = await get('/openapi.json')
+    expect(response.status).toBe(200)
+    expect(response.headers.get('cache-control')).toBeNull()
+  })
+})
