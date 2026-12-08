@@ -4,9 +4,9 @@ codecov:
 
 coverage:
   status:
-    # PRs upload coverage only for Nx-affected projects while main uploads every
-    # project, so a project-wide total compares a subset against the whole repo
-    # and says nothing about the PR. Turn it off.
+    # PRs and main pushes both upload coverage only for the Nx-affected projects
+    # of that commit, so the project total covers a different subset each time
+    # and rises and falls with which projects were touched. Turn it off.
     project: off
     # Coverage of the changed lines is the useful signal. Report it, but never
     # fail a PR on it: Codecov is not a required check.
