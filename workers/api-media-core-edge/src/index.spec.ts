@@ -476,56 +476,148 @@ describe('api-media-core-edge', () => {
     })
 
     describe('conditional requests', () => {
-      async function etag(): Promise<string> {
+      const FUTURE = 'Fri, 01 Jan 2100 00:00:00 GMT'
+      const PAST = 'Mon, 01 Jan 2001 00:00:00 GMT'
+
+      let etag: string
+
+      beforeAll(async () => {
         const object = await bindings.MEDIA.head(SUBTITLE_KEY)
         if (object === null) throw new Error('fixture missing')
-        return object.httpEtag
-      }
-
-      it('answers a matching If-None-Match with 304', async () => {
-        const response = await call(`/${SUBTITLE_KEY}`, {
-          headers: { 'if-none-match': await etag() }
-        })
-
-        expect(response.status).toBe(304)
-        expect(response.headers.get('etag')).toBe(await etag())
-        expectCors(response)
+        etag = object.httpEtag
       })
 
-      it('answers a later If-Modified-Since with 304', async () => {
+      const cases: Array<
+        [string, (current: string) => Record<string, string>, number]
+      > = [
+        ['a matching If-None-Match', (e) => ({ 'if-none-match': e }), 304],
+        [
+          'a weak matching If-None-Match',
+          (e) => ({ 'if-none-match': `W/${e}` }),
+          304
+        ],
+        ['If-None-Match: *', () => ({ 'if-none-match': '*' }), 304],
+        [
+          'a later If-Modified-Since',
+          () => ({ 'if-modified-since': FUTURE }),
+          304
+        ],
+        ['a failed If-Match', () => ({ 'if-match': '"not-the-etag"' }), 412],
+        [
+          'an earlier If-Unmodified-Since',
+          () => ({ 'if-unmodified-since': PAST }),
+          412
+        ],
+        // If-Match is evaluated first: its failure is a 412 even when
+        // If-None-Match is also present (previously answered 304).
+        [
+          'a failed If-Match with a non-matching If-None-Match',
+          () => ({ 'if-match': '"old"', 'if-none-match': '"old"' }),
+          412
+        ],
+        [
+          'a passing If-Match with a matching If-None-Match',
+          (e) => ({ 'if-match': e, 'if-none-match': e }),
+          304
+        ],
+        // A date condition is ignored when its entity-tag counterpart is sent.
+        [
+          'a passing If-Match with an earlier If-Unmodified-Since',
+          (e) => ({ 'if-match': e, 'if-unmodified-since': PAST }),
+          200
+        ],
+        [
+          'a non-matching If-None-Match with a later If-Modified-Since',
+          () => ({ 'if-none-match': '"stale"', 'if-modified-since': FUTURE }),
+          200
+        ],
+        [
+          'a non-matching If-None-Match',
+          () => ({ 'if-none-match': '"stale"' }),
+          200
+        ],
+        [
+          'an earlier If-Modified-Since',
+          () => ({ 'if-modified-since': PAST }),
+          200
+        ]
+      ]
+
+      describe.each(['GET', 'HEAD'])('%s', (method) => {
+        it.each(cases)('answers %s with %i', async (_name, headers, status) => {
+          const response = await call(`/${SUBTITLE_KEY}`, {
+            method,
+            headers: headers(etag)
+          })
+
+          expect(response.status).toBe(status)
+          expect(response.headers.get('etag')).toBe(etag)
+          expectCors(response)
+          if (status === 200 && method === 'GET') {
+            expect(await bodyText(response)).toBe(BODY)
+          } else {
+            expect(response.body).toBeNull()
+          }
+        })
+      })
+    })
+
+    describe('If-Range', () => {
+      // R2 does not evaluate If-Range, so Range is ignored whenever it is sent.
+      it.each([
+        ['matching', (e: string) => e],
+        ['stale', () => '"stale"']
+      ])(
+        'answers a Range with a %s If-Range with the whole object',
+        async (_name, ifRange) => {
+          const object = await bindings.MEDIA.head(SUBTITLE_KEY)
+          if (object === null) throw new Error('fixture missing')
+
+          const response = await call(`/${SUBTITLE_KEY}`, {
+            headers: {
+              range: 'bytes=2-5',
+              'if-range': ifRange(object.httpEtag)
+            }
+          })
+
+          expect(response.status).toBe(200)
+          expect(response.headers.get('content-range')).toBeNull()
+          expect(response.headers.get('content-length')).toBe('26')
+          expect(await bodyText(response)).toBe(BODY)
+          expectCors(response)
+        }
+      )
+    })
+
+    describe('storage errors', () => {
+      it('answers any other R2 GET failure with 500 and logs it', async () => {
+        vi.spyOn(bindings.MEDIA, 'get').mockRejectedValueOnce(
+          new Error('get: We encountered an internal error (10001)')
+        )
+
         const response = await call(`/${SUBTITLE_KEY}`, {
-          headers: { 'if-modified-since': 'Fri, 01 Jan 2100 00:00:00 GMT' }
+          headers: { range: 'bytes=2-5' }
         })
 
-        expect(response.status).toBe(304)
+        expect(response.status).toBe(500)
         expectCors(response)
+        expect(logSpy).toHaveBeenCalledWith({
+          source: 'r2',
+          outcome: 'error',
+          key: SUBTITLE_KEY,
+          error: 'Error: get: We encountered an internal error (10001)'
+        })
       })
 
-      it('answers a failed If-Match with 412', async () => {
-        const response = await call(`/${SUBTITLE_KEY}`, {
-          headers: { 'if-match': '"not-the-etag"' }
-        })
+      it('answers an R2 HEAD failure with 500', async () => {
+        vi.spyOn(bindings.MEDIA, 'head').mockRejectedValueOnce(
+          new Error('head: We encountered an internal error (10001)')
+        )
 
-        expect(response.status).toBe(412)
+        const response = await call(`/${SUBTITLE_KEY}`, { method: 'HEAD' })
+
+        expect(response.status).toBe(500)
         expectCors(response)
-      })
-
-      it('answers an earlier If-Unmodified-Since with 412', async () => {
-        const response = await call(`/${SUBTITLE_KEY}`, {
-          headers: { 'if-unmodified-since': 'Mon, 01 Jan 2001 00:00:00 GMT' }
-        })
-
-        expect(response.status).toBe(412)
-        expectCors(response)
-      })
-
-      it('serves the body when If-None-Match does not match', async () => {
-        const response = await call(`/${SUBTITLE_KEY}`, {
-          headers: { 'if-none-match': '"stale"' }
-        })
-
-        expect(response.status).toBe(200)
-        expect(await bodyText(response)).toBe(BODY)
       })
     })
   })

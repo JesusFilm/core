@@ -16,7 +16,7 @@
       "executor": "@nx/vitest:test",
       "outputs": ["{workspaceRoot}/coverage/workers/api-media-core-edge"],
       "options": {
-        "reportsDirectory": "../../coverage/workers/api-media-core-edge",
+        "reportsDirectory": "coverage/workers/api-media-core-edge",
         "config": "workers/api-media-core-edge/vite.config.ts",
         "configFile": "workers/api-media-core-edge/vitest.config.mts"
       }

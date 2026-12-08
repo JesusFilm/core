@@ -13,7 +13,7 @@ A key ending in `.mp4`, `.mov` or `.m4v`, case-insensitively. The only keys the 
 _Avoid_: media file (subtitles are media too)
 
 **R2 Fallback**:
-Serving a Video Key from R2 because the NZ Mirror threw or answered anything other than 200, 206, 304, 412 or 416. Logged as `outcome: 'fallback'` (with the status) or `outcome: 'error'`. The path every new upload takes until the next sync.
+Serving a Video Key from R2 because the NZ Mirror could not serve it: it failed, or it does not have the object yet.
 _Avoid_: failover, retry
 
 **Media Source**:

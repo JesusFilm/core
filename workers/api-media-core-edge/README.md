@@ -33,6 +33,7 @@ R2 by Tatai. The Worker forwards only `Range` and the conditional headers
 - `200`, `206`, `304`, `412` and `416` are passed through. Anything else, or a
   thrown fetch, falls back to R2 and logs
   `{ source: 'nz', outcome: 'fallback' | 'error', ... }` (Workers Observability).
+  This R2 fallback is also how every new upload is served until the next sync.
 - `Cache-Control: max-age=14400` replaces the mirror's `no-store`.
 
 ### R2 (everything else, and the video fallback)
@@ -42,11 +43,21 @@ time) and `Accept-Ranges: bytes`. A fallen-back video gets
 `Cache-Control: max-age=14400` unless the object stores its own.
 
 - **Range**: offset, offset+length and suffix ranges answer `206` with a
-  correct `Content-Range`; an unsatisfiable range answers `416`. R2's own
-  public domain ignores `Range` on objects over 1 GB and answers `200` with the
-  whole file; the Worker answers those correctly.
-- **Conditional**: a failed `If-None-Match` / `If-Modified-Since` answers `304`,
-  a failed `If-Match` / `If-Unmodified-Since` answers `412`.
+  correct `Content-Range`; an unsatisfiable range (R2 error `10039`) answers
+  `416`. R2's own public domain ignores `Range` on objects over 1 GB and
+  answers `200` with the whole file; the Worker answers those correctly.
+- **If-Range**: R2 does not evaluate it, so with `If-Range` present the Worker
+  ignores `Range` and answers `200` with the whole object. A resumed download
+  therefore never splices bytes from a changed object.
+- **Conditional** (GET and HEAD), evaluated in RFC 9110 order: a failed
+  `If-Match` (or, only without it, `If-Unmodified-Since`) answers `412`; then a
+  matching `If-None-Match` (or, only without it, a satisfied
+  `If-Modified-Since`) answers `304`. R2's `onlyIf` gets the same headers with
+  the ignored date condition dropped; when it reports a failure the Worker's
+  own evaluation picks 412 or 304, since R2 does not say which condition
+  failed.
+- **Storage errors**: any other R2 failure answers `500` and logs
+  `{ source: 'r2', outcome: 'error', key, error }`.
 - R2 can return a `range` whose `suffix` key is present with value `undefined`;
   `byteRange` compares the value (`range.suffix !== undefined`), never the key,
   or it emits `bytes NaN-...`.
