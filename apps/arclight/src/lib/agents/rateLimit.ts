@@ -255,7 +255,13 @@ export async function checkRateLimit(
   const apiKey = request.headers.get('x-api-key')
   const keyLabel = apiKey ? await getApiKeyLabel(apiKey) : ANONYMOUS_LABEL
 
-  return { ok: true, status: 200, keyLabel, headers }
+  return {
+    ok: true,
+    status: 200,
+    keyLabel,
+    // Measured again after the lookup, which can also take time.
+    headers: { ...headers, 'RateLimit-Reset': String(secondsUntil(resetAt)) }
+  }
 }
 
 export const EXPOSED_HEADERS =

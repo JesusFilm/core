@@ -387,4 +387,17 @@ describe('checkRateLimit', () => {
     expect(limited.headers['Retry-After']).toBe('45')
     expect(limited.headers['RateLimit-Reset']).toBe('45')
   })
+
+  it('measures the countdown after the key label lookup', async () => {
+    vi.setSystemTime(new Date('2026-01-01T00:00:14.990Z'))
+    getApiKeyLabel.mockImplementationOnce(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20))
+      return 'Partner app'
+    })
+    const pending = hit('10.0.0.52', 'k-partner')
+    await vi.advanceTimersByTimeAsync(20)
+    const result = await pending
+    expect(result.ok).toBe(true)
+    expect(result.headers['RateLimit-Reset']).toBe('45')
+  })
 })
