@@ -183,7 +183,13 @@ export function VideoInformation({
       .max(60, 'Title must be 60 characters or less'),
     url: string()
       .trim()
-      .required('URL is required')
+      // A video without a slug loads with an empty URL; it must stay
+      // saveable without the publisher having to invent one.
+      .test(
+        'required-url',
+        'URL is required',
+        (value) => slugBaseline === '' || (value != null && value !== '')
+      )
       // The server accepts a legacy, non-public-style slug as long as it is
       // unchanged, so only an edited slug has to be public-style.
       .test('valid-slug-format', function validSlugFormat(value) {

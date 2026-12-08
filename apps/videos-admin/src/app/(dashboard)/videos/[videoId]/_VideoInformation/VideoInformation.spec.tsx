@@ -1249,6 +1249,74 @@ describe('VideoInformation', () => {
       await waitFor(() => expect(result).toHaveBeenCalled())
     })
 
+    it('saves a video that has no slug without requiring a URL', async () => {
+      mockVideo({
+        adminVideo: { ...mockVideoData.adminVideo, slug: '' }
+      })
+      const result = vi.fn(() => ({
+        data: {
+          videoTitleUpdate: {
+            __typename: 'VideoTitle',
+            id: 'title-id',
+            value: 'New Title'
+          },
+          videoUpdate: {
+            __typename: 'Video',
+            id: mockVideoId,
+            label: 'featureFilm',
+            slug: '',
+            published: false
+          }
+        }
+      }))
+      const updateMock: MockLink.MockedResponse = {
+        request: {
+          query: UPDATE_VIDEO_INFORMATION,
+          variables: {
+            infoInput: { id: mockVideoId, published: false, keywordIds: [] },
+            titleInput: { id: 'title-id', value: 'New Title' }
+          }
+        },
+        result
+      }
+
+      render(
+        <MockedProvider mocks={[keywordsMock, updateMock]}>
+          <VideoInformation videoId={mockVideoId} />
+        </MockedProvider>
+      )
+
+      fireEvent.change(screen.getByLabelText('Title'), {
+        target: { value: 'New Title' }
+      })
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+
+      await waitFor(() => expect(result).toHaveBeenCalled())
+      expect(screen.queryByText('URL is required')).not.toBeInTheDocument()
+    })
+
+    it('still requires a URL when clearing an existing slug', async () => {
+      const updateMock = updateVideoInformationMock({
+        slug: '',
+        published: false
+      })
+
+      render(
+        <MockedProvider mocks={[keywordsMock, updateMock]}>
+          <VideoInformation videoId={mockVideoId} />
+        </MockedProvider>
+      )
+
+      const urlInput = screen.getByLabelText('Video URL')
+      fireEvent.change(urlInput, { target: { value: '' } })
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+
+      await waitFor(() =>
+        expect(urlInput).toHaveAccessibleDescription('URL is required')
+      )
+      expect(updateMock.result).not.toHaveBeenCalled()
+    })
+
     it('shows a slug collision error on the URL field', async () => {
       const slugTakenMock: MockLink.MockedResponse = {
         request: {
