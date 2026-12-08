@@ -3,14 +3,11 @@ import { GraphQLError } from 'graphql'
 import { prisma } from '@core/prisma/media/client'
 
 import { bumpVideoAndAncestorsUpdatedAt } from '../../lib/bumpVideoUpdatedAt'
-import {
-  videoCacheReset,
-  videoVariantCacheReset
-} from '../../lib/videoCacheReset'
-import { enqueueVideoAlgoliaSync } from '../../workers/videoAlgoliaSync'
 import { builder } from '../builder'
 import { logger } from '../logger'
 import { canHavePlaceholderVariant } from '../videoVariant/canHavePlaceholderVariant'
+import { announceVideoVariantChanges } from '../videoVariant/service/announceVideoVariantChanges'
+import { publishVideoVariantsInTransaction } from '../videoVariant/service/systemWrites'
 import {
   type ParentVariantCreationFailure,
   createEmptyParentVariant,
@@ -504,10 +501,7 @@ export async function executeVideoPublishChildren(
     }
 
     if (variantIdsToPublish.length > 0) {
-      await tx.videoVariant.updateMany({
-        where: { id: { in: variantIdsToPublish } },
-        data: { published: true }
-      })
+      await publishVideoVariantsInTransaction(tx, variantIdsToPublish)
     }
   })
 
@@ -593,32 +587,18 @@ export async function executeVideoPublishChildren(
     logger.error({ error, videoIds: affectedVideoIds }, 'updatedAt bump failed')
   }
 
-  await Promise.allSettled(
-    variantIdsToPublish.map((variantId) =>
-      videoVariantCacheReset(variantId).catch((error) => {
-        logger.error({ error, variantId }, 'Variant cache reset failed')
-      })
+  // One announce for the whole publish, so each Video gets a single search
+  // sync carrying both its published flag and its Variants.
+  await announceVideoVariantChanges([
+    ...affectedVideoIds.map((videoId) => ({
+      videoId,
+      videoPublished: videoIdsToPublish.includes(videoId)
+    })),
+    ...Array.from(variantIdsToPublishByVideoId).flatMap(
+      ([videoId, variantIds]) =>
+        variantIds.map((variantId) => ({ videoId, variantId }))
     )
-  )
-  await Promise.allSettled(
-    affectedVideoIds.map(async (videoId) => {
-      await enqueueVideoAlgoliaSync(
-        videoId,
-        {
-          syncVideoRecord: true,
-          syncAllVariants: false,
-          syncPublishedFlag: videoIdsToPublish.includes(videoId),
-          dirtyVariantIds: variantIdsToPublishByVideoId.get(videoId) ?? [],
-          deletedVariantIds: []
-        },
-        logger
-      )
-
-      await videoCacheReset(videoId).catch((error) => {
-        logger.error({ error, videoId }, 'Video cache reset failed')
-      })
-    })
-  )
+  ])
 
   // Everything has been published and synced by now; report an incomplete
   // availableLanguages sync instead of returning success. Re-running the

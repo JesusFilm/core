@@ -189,7 +189,18 @@ const videoNode = {
               variant: {
                 __typename: 'VideoVariant',
                 id: '1_529-0-TrainV_1Install',
-                hls: 'https://arc.gt/zxqrt'
+                hls: 'https://arc.gt/zxqrt',
+                language: {
+                  __typename: 'Language',
+                  id: '529',
+                  name: [
+                    {
+                      __typename: 'LanguageName',
+                      value: 'English',
+                      primary: true
+                    }
+                  ]
+                }
               }
             },
             action: null,
@@ -275,7 +286,18 @@ const videoNode = {
                   variant: {
                     __typename: 'VideoVariant',
                     id: '1_529-0-TrainV_1Install',
-                    hls: 'https://arc.gt/zxqrt'
+                    hls: 'https://arc.gt/zxqrt',
+                    language: {
+                      __typename: 'Language',
+                      id: '529',
+                      name: [
+                        {
+                          __typename: 'LanguageName',
+                          value: 'English',
+                          primary: true
+                        }
+                      ]
+                    }
                   }
                 },
                 action: null,
