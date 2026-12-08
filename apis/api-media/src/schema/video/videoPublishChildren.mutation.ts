@@ -2,7 +2,6 @@ import { GraphQLError } from 'graphql'
 
 import { prisma } from '@core/prisma/media/client'
 
-import { bumpVideoAndAncestorsUpdatedAt } from '../../lib/bumpVideoUpdatedAt'
 import { builder } from '../builder'
 import { logger } from '../logger'
 import { canHavePlaceholderVariant } from '../videoVariant/canHavePlaceholderVariant'
@@ -579,12 +578,6 @@ export async function executeVideoPublishChildren(
       videoIdsToPublish.includes(parent.id),
       publishedChildIds
     )
-  }
-
-  try {
-    await bumpVideoAndAncestorsUpdatedAt(affectedVideoIds)
-  } catch (error) {
-    logger.error({ error, videoIds: affectedVideoIds }, 'updatedAt bump failed')
   }
 
   // One announce for the whole publish, so each Video gets a single search

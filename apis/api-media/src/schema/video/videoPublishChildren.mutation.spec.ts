@@ -14,10 +14,6 @@ import { syncParentLanguage } from '../videoVariantReconciliation/reconcileParen
 
 import { executeVideoPublishChildren } from './videoPublishChildren.mutation'
 
-vi.mock('../../lib/bumpVideoUpdatedAt', () => ({
-  bumpVideoAndAncestorsUpdatedAt: vi.fn().mockResolvedValue([])
-}))
-
 // Spread the real module: updateAvailableLanguages, which the parent-variant
 // recovery path now calls, also imports `videoOnlyScope` from here. A factory
 // that returns only enqueueVideoAlgoliaSync leaves that export undefined.
@@ -213,6 +209,7 @@ describe('videoPublishChildren', () => {
       ).toEqual([])
       expect(prismaMock.videoVariant.updateMany).not.toHaveBeenCalled()
 
+      expect(bumpVideoAndAncestorsUpdatedAt).toHaveBeenCalledOnce()
       expect(bumpVideoAndAncestorsUpdatedAt).toHaveBeenCalledWith(
         expect.arrayContaining(['parent', 'c1', 'c3'])
       )
