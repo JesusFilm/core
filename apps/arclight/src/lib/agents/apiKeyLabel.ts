@@ -55,7 +55,10 @@ export async function getApiKeyLabel(apiKey: string): Promise<string> {
     remember(apiKey, label)
     return label
   } catch (error) {
-    logger.warn({ error }, 'Agents API key lookup failed, treating as anonymous')
+    logger.warn(
+      { error },
+      'Agents API key lookup failed, treating as anonymous'
+    )
     return ANONYMOUS_LABEL
   }
 }
