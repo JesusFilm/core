@@ -30,8 +30,6 @@ const app = new OpenAPIHono<{ Variables: { errorCode?: string } }>({
   }
 }).basePath('/agents/v1')
 
-app.use('*', cors({ origin: '*', exposeHeaders: EXPOSED_HEADERS.split(', ') }))
-
 const operationIds = new Map<string, string>()
 
 const LOGGABLE_LANGUAGE = /^[A-Za-z0-9-]{1,35}$/
@@ -64,6 +62,9 @@ app.use('*', async (c, next) => {
     ...(errorCode != null ? { errorCode } : {})
   })
 })
+
+// After the request log: CORS answers preflight without calling next().
+app.use('*', cors({ origin: '*', exposeHeaders: EXPOSED_HEADERS.split(', ') }))
 
 const UNLIMITED_PATHS = new Set(['/agents/v1/docs', '/agents/v1/openapi.json'])
 

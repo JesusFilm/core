@@ -9,7 +9,7 @@ import {
   Video
 } from '../../../../lib/agents/service'
 
-import { GET } from './route'
+import { GET, OPTIONS } from './route'
 
 const { info, error } = vi.hoisted(() => ({ info: vi.fn(), error: vi.fn() }))
 
@@ -466,6 +466,25 @@ describe('agents v1 request log', () => {
       })
     )
     expect(JSON.stringify(info.mock.calls)).not.toContain('not-a-real-key-123')
+  })
+
+  it('logs a CORS preflight', async () => {
+    const response = await OPTIONS(
+      new Request('http://localhost/agents/v1/videos/1_jf6102-0-0', {
+        method: 'OPTIONS',
+        headers: {
+          origin: 'https://example.com',
+          'access-control-request-method': 'GET',
+          'x-forwarded-for': '10.0.0.8'
+        }
+      })
+    )
+    expect(response.status).toBe(204)
+    expect(response.headers.get('access-control-allow-origin')).toBe('*')
+    expect(info).toHaveBeenCalledTimes(1)
+    expect(info).toHaveBeenCalledWith(
+      expect.objectContaining({ surface: 'rest', status: 204 })
+    )
   })
 
   it('logs unexpected errors through the logger', async () => {
