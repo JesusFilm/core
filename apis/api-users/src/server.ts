@@ -67,12 +67,18 @@ export async function createUsersHost(dependencies: UsersHostDependencies) {
       if (draining) return reply(res, 503)
       // Buffer before invoking the provider, including chunked bodies. Replay the
       // bounded body with the original transport and HTTP metadata for Koa.
+      const headers = { ...req.headers, 'content-length': String(size) }
+      delete headers['transfer-encoding']
       const bounded = new IncomingMessage(req.socket)
       Object.assign(bounded, {
         method: req.method,
         url: req.url,
-        headers: req.headers,
-        rawHeaders: req.rawHeaders,
+        headers,
+        rawHeaders: Object.entries(headers).flatMap(([name, value]) =>
+          value === undefined
+            ? []
+            : [value].flat().flatMap((entry) => [name, entry])
+        ),
         trailers: req.trailers,
         rawTrailers: req.rawTrailers,
         httpVersion: req.httpVersion,
@@ -218,33 +224,43 @@ export async function createUsersHost(dependencies: UsersHostDependencies) {
     async listen(port: number, hostname: string): Promise<void> {
       privatePort = port
       listeningReady = false
-      try {
+      let started = false
+      const failed = new Promise<never>((_resolve, reject) => {
         for (const listener of servers) {
-          await new Promise<void>((resolve, reject) => {
-            listener.once('error', reject)
-            listener.listen(
-              listener === publicServer ? embedded!.publicPort! : port,
-              hostname,
-              () => {
-                listener.off('error', reject)
-                resolve()
-              }
-            )
-          })
+          const unavailable = (error?: Error) => {
+            if (draining) return
+            if (!started) {
+              reject(error ?? new Error('Users listener closed during startup'))
+              return
+            }
+            dependencies.onError()
+            void this.close().catch(() => dependencies.onError())
+          }
+          listener.on('error', unavailable)
+          listener.once('close', unavailable)
         }
+      })
+      try {
+        await Promise.race([
+          failed,
+          (async () => {
+            for (const listener of servers) {
+              if (draining) throw new Error('Users stopped during startup')
+              await new Promise<void>((resolve) => {
+                listener.listen(
+                  listener === publicServer ? embedded!.publicPort! : port,
+                  hostname,
+                  resolve
+                )
+              })
+            }
+          })()
+        ])
+        started = true
         listeningReady = true
       } catch (error) {
         await this.close()
         throw error
-      }
-      for (const listener of servers) {
-        const unavailable = () => {
-          if (draining) return
-          dependencies.onError()
-          void this.close().catch(() => dependencies.onError())
-        }
-        listener.on('error', unavailable)
-        listener.once('close', unavailable)
       }
     },
     close(): Promise<boolean> {

@@ -1,5 +1,5 @@
 import { EventEmitter } from 'node:events'
-import { type IncomingMessage, type ServerResponse, Server } from 'node:http'
+import { type IncomingMessage, Server, type ServerResponse } from 'node:http'
 import { Readable } from 'node:stream'
 
 import { retireMcpAccount } from './schema/userDelete/service/retireMcpAccount'
@@ -346,6 +346,24 @@ describe('dedicated public Users listener', () => {
     expect(dependencies.disconnect).toHaveBeenCalledOnce()
   })
 
+  it('handles a private listener failure while the public bind is pending', async () => {
+    mockListening()
+    const { dependencies } = dualFixture()
+    host = await createUsersHost(dependencies)
+    vi.spyOn(host.publicServer!, 'listen').mockImplementation(function (
+      this: Server
+    ) {
+      queueMicrotask(() =>
+        host!.server.emit('error', new Error('private listener unavailable'))
+      )
+      return this
+    })
+    await expect(host.listen(4002, '0.0.0.0')).rejects.toThrow(
+      'private listener unavailable'
+    )
+    expect(dependencies.disconnect).toHaveBeenCalledOnce()
+  })
+
   it('preserves request timeouts and distrusts forwarded Host on both ports', async () => {
     vi.useFakeTimers()
     const { dependencies, authorization } = dualFixture()
@@ -599,6 +617,8 @@ describe('dedicated public Users listener', () => {
         const forwarded = authorization.handler.mock
           .calls[0][0] as IncomingMessage
         expect(forwarded.headers['x-forwarded-proto']).toBe('https')
+        expect(forwarded.headers['transfer-encoding']).toBeUndefined()
+        expect(forwarded.headers['content-length']).toBe('16384')
         const body: Buffer[] = []
         for await (const chunk of forwarded) body.push(Buffer.from(chunk))
         expect(Buffer.concat(body).equals(Buffer.alloc(16384, 'a'))).toBe(true)
