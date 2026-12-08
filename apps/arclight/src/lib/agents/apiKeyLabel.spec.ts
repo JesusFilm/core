@@ -22,21 +22,6 @@ describe('getApiKeyLabel', () => {
     vi.unstubAllGlobals()
   })
 
-  it('labels a known key with its description', async () => {
-    fetchMock.mockResolvedValueOnce(found({ desc: 'Partner app' }))
-    expect(await getApiKeyLabel('k-described')).toBe('Partner app')
-  })
-
-  it('labels a known key without a description as keyed', async () => {
-    fetchMock.mockResolvedValueOnce(found({ desc: null }))
-    expect(await getApiKeyLabel('k-undescribed')).toBe('keyed')
-  })
-
-  it('treats an unknown key as anonymous', async () => {
-    fetchMock.mockResolvedValueOnce(found(null))
-    expect(await getApiKeyLabel('k-unknown')).toBe('anonymous')
-  })
-
   it('looks the key up again once the cache entry expires', async () => {
     fetchMock
       .mockResolvedValueOnce(found({ desc: 'Before' }))

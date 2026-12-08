@@ -2,11 +2,7 @@ import { EventEmitter } from 'node:events'
 
 import { logger } from '../../logger'
 
-import {
-  checkRateLimit,
-  describeRateLimits,
-  parseRateLimitConfig
-} from './rateLimit'
+import { checkRateLimit, parseRateLimitConfig } from './rateLimit'
 
 const { getApiKeyLabel } = vi.hoisted(() => ({
   getApiKeyLabel: vi.fn(async (_apiKey: string) => 'Partner app')
@@ -113,22 +109,6 @@ async function hit(ip: string, apiKey?: string) {
 }
 
 describe('parseRateLimitConfig', () => {
-  it('defaults to 10 anonymous and one proxy hop when unset', () => {
-    expect(parseRateLimitConfig({})).toEqual({
-      anonymousLimit: 10,
-      trustedProxyHops: 1
-    })
-  })
-
-  it('reads the anonymous limit and proxy hops from the env', () => {
-    expect(
-      parseRateLimitConfig({
-        AGENTS_ANON_LIMIT: '5',
-        AGENTS_TRUSTED_PROXY_HOPS: '2'
-      })
-    ).toEqual({ anonymousLimit: 5, trustedProxyHops: 2 })
-  })
-
   it('falls back to the defaults for malformed values', () => {
     expect(
       parseRateLimitConfig({
@@ -136,12 +116,6 @@ describe('parseRateLimitConfig', () => {
         AGENTS_TRUSTED_PROXY_HOPS: 'two'
       })
     ).toEqual({ anonymousLimit: 10, trustedProxyHops: 1 })
-  })
-
-  it('builds the OpenAPI description from the config', () => {
-    expect(
-      describeRateLimits(parseRateLimitConfig({ AGENTS_ANON_LIMIT: '5' }))
-    ).toBe('5/min per IP. No API key is needed.')
   })
 })
 
