@@ -17,6 +17,7 @@ import { ResultOf, VariablesOf, graphql } from '@core/shared/gql'
 import { FormSelectField } from '../../../../components/FormSelectField'
 import { FormTextField } from '../../../../components/FormTextField'
 import { VideoLabelValue, videoLabelValues } from '../../../../constants'
+import { getSlugFormatError } from '../../../../libs/getSlugFormatError'
 import { getValidChildLabels } from '../../../../libs/getValidChildLabels'
 
 export const CREATE_VIDEO = graphql(`
@@ -122,43 +123,8 @@ export function VideoCreateForm({
       .required('Slug is required')
       .test('valid-slug-format', function validSlugFormat(value) {
         if (value == null || value === '') return true
-        // Matches the letter/number classes isPublicSlug (api-media) accepts,
-        // so this form doesn't reject slugs the server would allow.
-        const hasUppercase = /\p{Lu}/u.test(value)
-        const hasSpaces = /\s/.test(value)
-        if (hasUppercase && hasSpaces) {
-          return this.createError({
-            message: 'Slug must be all lowercase and cannot contain spaces'
-          })
-        }
-        if (hasUppercase) {
-          return this.createError({
-            message: 'Slug must be all lowercase'
-          })
-        }
-        if (hasSpaces) {
-          return this.createError({
-            message: 'Slug cannot contain spaces'
-          })
-        }
-        // Anything left over that isn't a lowercase letter, number or hyphen
-        // (underscores included) is not a public-style slug.
-        if (/[^\p{L}\p{N}-]/u.test(value)) {
-          return this.createError({
-            message:
-              'Slug can only contain lowercase letters, numbers and hyphens'
-          })
-        }
-        // isPublicSlug (api-media) also requires hyphens to separate
-        // non-empty letter/number runs, so leading, trailing or doubled
-        // hyphens would be rejected by the server too.
-        if (/^-|-$|--/.test(value)) {
-          return this.createError({
-            message:
-              'Slug cannot start or end with a hyphen, or contain repeated hyphens'
-          })
-        }
-        return true
+        const message = getSlugFormatError(value)
+        return message == null ? true : this.createError({ message })
       }),
     label: mixed<VideoLabelValue>()
       .oneOf(videoLabelValues)
