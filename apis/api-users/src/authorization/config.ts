@@ -94,7 +94,9 @@ export function readConfig(env: NodeJS.ProcessEnv): AuthConfig {
     throw new Error('Operational controls required')
   const permissionSecrets = [
     config.AUTH_PERMISSION_JOURNEYS_SECRET,
-    config.AUTH_PERMISSION_USERS_SECRET
+    ...(env.USERS_AUTHORIZATION_ENABLED === 'true'
+      ? []
+      : [config.AUTH_PERMISSION_USERS_SECRET])
   ]
   if (
     (config.AUTH_EXCHANGE_CLIENT_SECRET || permissionSecrets.some(Boolean)) &&
@@ -108,7 +110,8 @@ export function readConfig(env: NodeJS.ProcessEnv): AuthConfig {
     config.AUTH_READ_OWNER_SECRET,
     config.AUTH_READ_MEDIA_SECRET,
     config.AUTH_PERMISSION_MEDIA_SECRET,
-    ...permissionSecrets
+    config.AUTH_PERMISSION_JOURNEYS_SECRET,
+    config.AUTH_PERMISSION_USERS_SECRET
   ].filter((secret): secret is string => Boolean(secret))
   if (new Set(serviceSecrets).size !== serviceSecrets.length)
     throw new Error('Separate service credentials required')
