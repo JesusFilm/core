@@ -114,10 +114,18 @@ const languageLoaders = createContextCache(
     })
 )
 
-/** A Language by id, batched per request. Used to resolve entity references. */
+/**
+ * A Language by id, batched per request. Resolves entity references and
+ * LanguageName.language.
+ */
 export async function loadLanguage(
   context: object,
   id: string
 ): Promise<Language | null> {
   return await languageLoaders(context).load(id)
+}
+
+/** Forget a cached Language after updating it, as clearLanguageNames does. */
+export function clearLanguage(context: object, id: string): void {
+  languageLoaders(context).clear(id)
 }

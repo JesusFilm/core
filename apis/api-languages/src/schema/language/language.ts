@@ -8,6 +8,7 @@ import {
 import { DateTimeFilter, builder, toPrismaDateTimeFilter } from '../builder'
 
 import {
+  clearLanguage,
   clearLanguageNames,
   loadLanguage,
   loadLanguageNames
@@ -56,8 +57,7 @@ const LanguageName = builder.prismaObject('LanguageName', {
     id: t.exposeID('id', { nullable: false }),
     value: t.exposeString('value', { nullable: false }),
     languageId: t.exposeString('languageId', { nullable: false }),
-    primary: t.exposeBoolean('primary', { nullable: false }),
-    language: t.relation('language', { nullable: false })
+    primary: t.exposeBoolean('primary', { nullable: false })
   })
 })
 
@@ -142,6 +142,22 @@ export const Language = builder.prismaObject('Language', {
     audioPreview: t.relation('audioPreview')
   })
 })
+
+// Through the batched loader, not a Prisma relation: names come from
+// loadLanguageNames, so a relation here would fall back to one query per name
+// row. Added here because it needs the Language ref defined above.
+builder.prismaObjectField(LanguageName, 'language', (t) =>
+  t.field({
+    type: Language,
+    nullable: false,
+    resolve: async (name, _args, context) => {
+      const language = await loadLanguage(context, name.languageId)
+      if (language == null)
+        throw new Error(`Language ${name.languageId} not found`)
+      return language
+    }
+  })
+)
 
 builder.asEntity(Language, {
   key: builder.selection<{ id: string }>('id'),
@@ -279,8 +295,8 @@ builder.mutationFields((t) => ({
     args: {
       input: t.arg({ type: LanguageUpdateInput, required: true })
     },
-    resolve: async (query, _parent, { input }) =>
-      await prisma.language.update({
+    resolve: async (query, _parent, { input }, context) => {
+      const language = await prisma.language.update({
         ...query,
         where: { id: input.id },
         data: {
@@ -288,6 +304,9 @@ builder.mutationFields((t) => ({
           iso3: optionalString(input.iso3)
         }
       })
+      clearLanguage(context, input.id)
+      return language
+    }
   }),
   languageNameUpdate: t.withAuth({ isPublisher: true }).prismaField({
     type: 'Language',
