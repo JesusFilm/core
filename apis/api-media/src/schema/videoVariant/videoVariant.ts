@@ -1,47 +1,33 @@
 import compact from 'lodash/compact'
 
 import { Platform, prisma } from '@core/prisma/media/client'
-import type {
-  VideoVariant as PrismaVideoVariant,
-  VideoLabel
-} from '@core/prisma/media/client'
+import type { VideoLabel } from '@core/prisma/media/client'
 
 import { createConcurrencyLimiter } from '../../lib/concurrencyLimiter'
-import { ensureLanguageHasVideosTrue } from '../../lib/languages/ensureLanguageHasVideos'
-import { notifyMediaSlackOfOperationFailure } from '../../lib/slack'
-import {
-  videoCacheReset,
-  videoVariantCacheReset
-} from '../../lib/videoCacheReset'
-import { enqueueVideoAlgoliaSync } from '../../workers/videoAlgoliaSync'
 import { builder, toPrismaDateTimeFilter } from '../builder'
-import { deleteR2File } from '../cloudflare/r2/asset'
 import { Language } from '../language'
 import { logger } from '../logger'
-import { deleteVideo } from '../mux/video/service'
 import {
   CONTAINER_VIDEO_LABELS,
   findContainerParentIds,
-  updateParentCollectionLanguages,
-  withAvailableLanguagesRecompute
+  updateParentCollectionLanguages
 } from '../video/lib/updateAvailableLanguages'
-import { assertVariantWriteAllowedForContainer } from '../video/lib/videoLabelRules/videoLabelRules'
-import {
-  assertSlugNotAliasOfOtherVideo,
-  assertSlugPrefixOwnedByVideo,
-  lockVideoAndReadSlug,
-  lockVideoSlug
-} from '../video/lib/videoSlug'
 import { VideoSubtitle } from '../video/videoSubtitle'
-import { applyVariantPublication } from '../videoVariantReconciliation/applyVariantPublication'
 import { syncParentLanguage } from '../videoVariantReconciliation/reconcileParentVariants'
-import { requestVideoVariantReconciliation } from '../videoVariantReconciliation/requestVideoVariantReconciliation'
-import { videoVariantAwaitsMux } from '../videoVariantReconciliation/videoVariantHasUsableMedia'
 
 import { canHavePlaceholderVariant } from './canHavePlaceholderVariant'
 import { VideoVariantCreateInput } from './inputs/videoVariantCreate'
 import { VideoVariantFilter } from './inputs/videoVariantFilter'
 import { VideoVariantUpdateInput } from './inputs/videoVariantUpdate'
+import {
+  createVideoVariant,
+  deleteVideoVariant,
+  updateVideoVariant
+} from './service/service'
+import {
+  createPublishedPlaceholderVariant,
+  removePlaceholderVariant
+} from './service/systemWrites'
 import { VideoVariantDownload } from './videoVariantDownload'
 
 // Helper function to validate and extract language slug from a variant slug
@@ -66,17 +52,6 @@ function extractLanguageSlugFromVariantSlug(
   }
 
   return extractedSlug
-}
-
-// A VideoVariant slug is `<videoSlug>/<languageSlug>`. The video-slug prefix
-// is what the VideoSlug alias table reserves on rename, so create/update must
-// check this prefix - not the full variant slug - against that table.
-function extractVideoSlugPrefixFromVariantSlug(
-  variantSlug: string
-): string | null {
-  const lastSlashIndex = variantSlug.lastIndexOf('/')
-  if (lastSlashIndex <= 0) return null
-  return variantSlug.slice(0, lastSlashIndex)
 }
 
 // Helper function to create empty video variant for parent video
@@ -148,50 +123,36 @@ export async function createEmptyParentVariant(
   // Create the empty placeholder variant for the parent video and let the
   // shared recompute engine derive availableLanguages from current source
   // data (the parent's own published variants union its children's current
-  // values) rather than hand-rolling the union here. Both happen in one
-  // transaction: a recompute that throws must not leave the variant row
-  // committed with the parent's availableLanguages stale and no retry.
-  const { value: newVariant } = await withAvailableLanguagesRecompute(
-    parentVideoId,
-    async (tx) => {
-      const parentSlug = await lockVideoAndReadSlug(tx, parentVideoId)
-      return await tx.videoVariant.create({
-        data: {
-          id: `${languageId}_${parentVideoId}`,
-          videoId: parentVideoId,
-          edition: 'base',
-          languageId: languageId,
-          slug: `${parentSlug}/${resolvedLanguageSlug}`,
-          hls: '',
-          dash: '',
-          share: '',
-          downloadable: false,
-          published: true,
-          duration: 0,
-          lengthInMilliseconds: 0
-        }
-      })
-    }
-  )
-
+  // values) rather than hand-rolling the union here.
   // Not every caller of handleParentVariantCreation cascades further up the
   // container hierarchy itself (e.g. a video's own publish-status toggle in
   // video.ts does not), so cascade from here to keep grandparents in sync
   // regardless of caller. The variant and the parent's own recompute already
-  // committed above, so a cascade failure here must not make this function -
+  // committed by then, so a cascade failure here must not make this function -
   // and by extension variant creation - appear to have failed.
   // Always cascade here, even when the recompute left the parent's own value
   // unchanged: handleParentVariantCreation may already have written the
   // language onto the parent (syncParentLanguage), and if that call's own
   // cascade failed, this is the only place left that repairs the ancestors.
-  try {
-    await updateParentCollectionLanguages(parentVideoId)
-  } catch (error) {
-    logger.error(
-      { error, parentVideoId, languageId },
-      'availableLanguages cascade failed after parent variant create'
-    )
+  const cascade = async (): Promise<void> => {
+    try {
+      await updateParentCollectionLanguages(parentVideoId)
+    } catch (error) {
+      logger.error(
+        { error, parentVideoId, languageId },
+        'availableLanguages cascade failed after parent variant create'
+      )
+    }
   }
+
+  const newVariant = await createPublishedPlaceholderVariant(
+    {
+      videoId: parentVideoId,
+      languageId,
+      languageSlug: resolvedLanguageSlug
+    },
+    cascade
+  )
 
   return newVariant
 }
@@ -560,28 +521,25 @@ async function checkAndRemoveEmptyParentVariant(
   // availableLanguages in one transaction, so the two commit or roll back
   // together. The recompute reads current source data, so it keeps the
   // language when the parent has a published Variant of its own in it.
-  const { changed } = await withAvailableLanguagesRecompute(
+  // Not every caller cascades further up the container hierarchy itself, so
+  // cascade from here to keep grandparents in sync. The delete and the
+  // parent's own recompute already committed by then, so a cascade failure
+  // must not make the cleanup - which already succeeded - appear to have
+  // failed.
+  await removePlaceholderVariant(
     parentVideoId,
-    async (tx) => {
-      if (parentVariant != null) {
-        await tx.videoVariant.delete({ where: { id: parentVariant.id } })
+    parentVariant?.id ?? null,
+    async (changed) => {
+      try {
+        if (changed) await updateParentCollectionLanguages(parentVideoId)
+      } catch (error) {
+        logger.error(
+          { error, parentVideoId, languageId },
+          'availableLanguages cascade failed after parent variant cleanup'
+        )
       }
     }
   )
-
-  // Not every caller cascades further up the container hierarchy itself, so
-  // cascade from here to keep grandparents in sync. The delete and the
-  // parent's own recompute already committed above, so a cascade failure
-  // must not make the cleanup - which already succeeded - appear to have
-  // failed.
-  try {
-    if (changed) await updateParentCollectionLanguages(parentVideoId)
-  } catch (error) {
-    logger.error(
-      { error, parentVideoId, languageId },
-      'availableLanguages cascade failed after parent variant cleanup'
-    )
-  }
 }
 
 export const VideoVariant = builder.prismaObject('VideoVariant', {
@@ -756,145 +714,8 @@ builder.mutationFields((t) => ({
     args: {
       input: t.arg({ type: VideoVariantCreateInput, required: true })
     },
-    resolve: async (query, _parent, { input }) => {
-      await assertVariantWriteAllowedForContainer({
-        videoId: input.videoId,
-        hls: input.hls,
-        dash: input.dash,
-        muxVideoId: input.muxVideoId,
-        share: input.share
-      })
-
-      const publicationIntent = input.published ?? true
-      const videoSlugPrefix = extractVideoSlugPrefixFromVariantSlug(input.slug)
-      // A slug with no '/' has no prefix for assertSlugPrefixOwnedByVideo to
-      // check, but its full value can still equal another video's alias -
-      // the same hijack the prefix check exists to close, just reachable
-      // via a slash-less slug instead of a mismatched prefix (see PR #9978
-      // review thread). Fall back to the full slug so that case is still
-      // locked and rechecked below.
-      const slugAliasCheckValue = videoSlugPrefix ?? input.slug
-
-      // Fast-fail pre-check outside any lock, so an obviously-taken slug
-      // doesn't pay for opening a transaction. The authoritative recheck
-      // happens under lock just before the write, below - otherwise a freed
-      // slug (e.g. a video's previous slug, now a VideoSlug alias) could be
-      // claimed here for a different video, silently hijacking that alias.
-      await assertSlugNotAliasOfOtherVideo(slugAliasCheckValue, input.videoId)
-      // A prefix that isn't aliased to another video could still be that
-      // video's still-live slug - require it to match this variant's own
-      // video instead, so it can never squat on a slug that later becomes
-      // someone else's alias (see PR #9978 review thread).
-      await assertSlugPrefixOwnedByVideo(videoSlugPrefix, input.videoId)
-
-      const hadAnyVariantsForLanguage =
-        (await prisma.videoVariant.findFirst({
-          where: { languageId: input.languageId },
-          select: { id: true }
-        })) != null
-
-      let newVariant: PrismaVideoVariant
-      try {
-        newVariant = await prisma.$transaction(async (tx) => {
-          if (slugAliasCheckValue != null) {
-            await lockVideoSlug(tx, slugAliasCheckValue)
-            await assertSlugNotAliasOfOtherVideo(
-              slugAliasCheckValue,
-              input.videoId,
-              tx
-            )
-          }
-          if (videoSlugPrefix != null) {
-            await assertSlugPrefixOwnedByVideo(
-              videoSlugPrefix,
-              input.videoId,
-              tx
-            )
-          }
-          return await tx.videoVariant.create({
-            ...query,
-            data: {
-              ...input,
-              muxVideoId: input.muxVideoId ?? undefined,
-              published: false,
-              version: input.version ?? undefined
-            }
-          })
-        })
-      } catch (error) {
-        notifyMediaSlackOfOperationFailure({
-          operation: 'Video variant create failed',
-          error,
-          context: {
-            videoId: input.videoId,
-            languageId: input.languageId,
-            edition: input.edition,
-            version: input.version,
-            muxVideoId: input.muxVideoId
-          }
-        })
-        throw error
-      }
-      try {
-        await requestVideoVariantReconciliation({
-          videoVariantId: newVariant.id,
-          videoId: newVariant.videoId,
-          languageId: newVariant.languageId,
-          edition: newVariant.edition,
-          published: publicationIntent,
-          reason: 'video-variant-create'
-        })
-      } catch (error) {
-        console.error('Video variant reconciliation request error:', error)
-        notifyMediaSlackOfOperationFailure({
-          operation: 'Video variant reconciliation request failed',
-          error,
-          context: {
-            variantId: newVariant.id,
-            videoId: newVariant.videoId,
-            languageId: newVariant.languageId,
-            reason: 'video-variant-create'
-          }
-        })
-      }
-      // availableLanguages / parent-collection cascade for a newly-created
-      // Variant now happens once reconciliation confirms the Variant is
-      // publication-ready (see reconcileVideoVariantReconciliation) — the
-      // Variant is always created unpublished above, so this used to be
-      // unreachable dead code.
-
-      try {
-        if (!hadAnyVariantsForLanguage) {
-          await ensureLanguageHasVideosTrue(newVariant.languageId)
-        }
-      } catch (error) {
-        console.error('Language hasVideos update error:', error)
-      }
-
-      // Save the videoId before the try/catch block
-      const { id, videoId } = newVariant
-
-      await enqueueVideoAlgoliaSync(
-        videoId,
-        {
-          syncVideoRecord: true,
-          syncAllVariants: false,
-          syncPublishedFlag: false,
-          dirtyVariantIds: [id],
-          deletedVariantIds: []
-        },
-        logger
-      )
-
-      try {
-        void videoVariantCacheReset(id)
-        void videoCacheReset(videoId)
-      } catch (error) {
-        // Log the error but don't throw it
-        console.error('Cache reset error:', error)
-      }
-      return newVariant
-    }
+    resolve: async (query, _parent, { input }) =>
+      await createVideoVariant(input, query)
   }),
   videoVariantUpdate: t.withAuth({ isPublisher: true }).prismaField({
     type: 'VideoVariant',
@@ -903,288 +724,13 @@ builder.mutationFields((t) => ({
       input: t.arg({ type: VideoVariantUpdateInput, required: true })
     },
     resolve: async (query, _parent, { input }) => {
-      // Get the current variant to check if published status is changing
-      const currentVariant = await prisma.videoVariant.findUnique({
-        where: { id: input.id },
-        select: {
-          published: true,
-          videoId: true,
-          languageId: true,
-          edition: true,
-          hls: true,
-          dash: true,
-          muxVideoId: true,
-          share: true,
-          slug: true,
-          muxVideo: { select: { readyToStream: true } }
-        }
-      })
-
-      if (!currentVariant) {
-        throw new Error(`VideoVariant with id ${input.id} not found`)
-      }
-
-      // Only re-check the childless-container guard when this write actually
-      // touches a field the guard cares about. Otherwise a legacy variant
-      // that already sits on a childless container (predating the guard)
-      // can never be unpublished, or have unrelated fields edited, again.
-      const touchesContainerOrMedia =
-        input.videoId != null ||
-        input.hls != null ||
-        input.dash != null ||
-        input.muxVideoId != null ||
-        input.share != null
-      if (touchesContainerOrMedia) {
-        await assertVariantWriteAllowedForContainer({
-          videoId: input.videoId ?? currentVariant.videoId,
-          hls: input.hls ?? currentVariant.hls,
-          dash: input.dash ?? currentVariant.dash,
-          muxVideoId: input.muxVideoId ?? currentVariant.muxVideoId,
-          share: input.share ?? currentVariant.share
-        })
-      }
-
-      const nextLanguageId = input.languageId ?? currentVariant.languageId
-      const languageChanged = nextLanguageId !== currentVariant.languageId
-      const hadAnyVariantsForNextLanguage = languageChanged
-        ? (await prisma.videoVariant.findFirst({
-            where: { languageId: nextLanguageId },
-            select: { id: true }
-          })) != null
-        : true
-
-      // Unpublishing takes effect immediately. Publishing does too, unless a
-      // linked Mux asset is still transcoding with nothing else playable (see
-      // videoVariantAwaitsMux) -- that publish is left to reconciliation,
-      // which publishes the Variant as soon as Mux is ready. This is
-      // evaluated against this same call's own hls/share/muxVideoId, not just
-      // the pre-update row, so publishing and relinking usable media in one
-      // request publishes immediately instead of waiting on reconciliation.
-      const awaitingMux = videoVariantAwaitsMux({
-        hls: input.hls ?? currentVariant.hls,
-        share: input.share ?? currentVariant.share,
-        muxVideo:
-          input.muxVideoId != null
-            ? await prisma.muxVideo.findUnique({
-                where: { id: input.muxVideoId },
-                select: { readyToStream: true }
-              })
-            : currentVariant.muxVideo
-      })
-      const nextPublished =
-        input.published === true
-          ? awaitingMux
-            ? undefined
-            : true
-          : input.published === false
-            ? false
-            : undefined
-
-      const targetVideoId = input.videoId ?? currentVariant.videoId
-      // Moving a variant to another video without a new slug would keep the
-      // old video's prefix, which that video's later renames never rewrite
-      // (see PR #9978 review thread) - check the slug it will keep instead.
-      const movesToOtherVideo = targetVideoId !== currentVariant.videoId
-      const effectiveSlug =
-        input.slug ?? (movesToOtherVideo ? currentVariant.slug : null)
-      const videoSlugPrefix =
-        effectiveSlug != null
-          ? extractVideoSlugPrefixFromVariantSlug(effectiveSlug)
-          : null
-      // A slug with no '/' has no prefix for assertSlugPrefixOwnedByVideo to
-      // check, but its full value can still equal another video's alias -
-      // the same hijack the prefix check exists to close, just reachable
-      // via a slash-less slug instead of a mismatched prefix (see PR #9978
-      // review thread). Fall back to the full slug so that case is still
-      // locked and rechecked below.
-      const slugAliasCheckValue = videoSlugPrefix ?? effectiveSlug
-
-      // Fast-fail pre-check outside any lock, so an obviously-taken slug
-      // doesn't pay for opening a transaction. The authoritative recheck
-      // happens under lock just before the write, below - otherwise a freed
-      // slug (e.g. a video's previous slug, now a VideoSlug alias) could be
-      // claimed here for a different video, silently hijacking that alias.
-      await assertSlugNotAliasOfOtherVideo(slugAliasCheckValue, targetVideoId)
-      // A prefix that isn't aliased to another video could still be that
-      // video's still-live slug - require it to match this variant's own
-      // video instead, so it can never squat on a slug that later becomes
-      // someone else's alias (see PR #9978 review thread).
-      await assertSlugPrefixOwnedByVideo(videoSlugPrefix, targetVideoId)
-
-      let updated: PrismaVideoVariant
-      try {
-        updated = await prisma.$transaction(async (tx) => {
-          if (slugAliasCheckValue != null) {
-            await lockVideoSlug(tx, slugAliasCheckValue)
-            await assertSlugNotAliasOfOtherVideo(
-              slugAliasCheckValue,
-              targetVideoId,
-              tx
-            )
-          }
-          if (videoSlugPrefix != null) {
-            await assertSlugPrefixOwnedByVideo(
-              videoSlugPrefix,
-              targetVideoId,
-              tx
-            )
-          }
-          return await tx.videoVariant.update({
-            ...query,
-            where: { id: input.id },
-            data: {
-              hls: input.hls ?? undefined,
-              dash: input.dash ?? undefined,
-              share: input.share ?? undefined,
-              duration: input.duration ?? undefined,
-              lengthInMilliseconds: input.lengthInMilliseconds ?? undefined,
-              languageId: input.languageId ?? undefined,
-              slug: input.slug ?? undefined,
-              videoId: input.videoId ?? undefined,
-              edition: input.edition ?? undefined,
-              downloadable: input.downloadable ?? undefined,
-              published: nextPublished,
-              muxVideoId: input.muxVideoId ?? undefined,
-              assetId: input.assetId ?? undefined,
-              version: input.version ?? undefined,
-              brightcoveId: input.brightcoveId ?? undefined
-            }
-          })
-        })
-      } catch (error) {
-        notifyMediaSlackOfOperationFailure({
-          operation: 'Video variant update failed',
-          error,
-          context: {
-            variantId: input.id,
-            videoId: input.videoId ?? currentVariant.videoId,
-            languageId: input.languageId ?? currentVariant.languageId,
-            edition: input.edition,
-            version: input.version,
-            muxVideoId: input.muxVideoId
-          }
-        })
-        throw error
-      }
-
-      // Handle parent variant changes if published status changed
-      const wasPublished = currentVariant.published
-      const isNowPublished = input.published ?? currentVariant.published
-      // An explicit unpublish must reach reconciliation even when the
-      // published column does not change, so it overwrites any pending
-      // deferred-publish intent left there by an earlier request -- otherwise
-      // reconciliation would still publish the Variant once Mux is ready. A
-      // deferred publish needs the same treatment: nextPublished stays
-      // undefined while Mux is still processing, so the column itself does
-      // not change either.
-      const explicitUnpublish = input.published === false
-      const deferredPublish =
-        input.published === true && nextPublished === undefined
-
-      if (
-        wasPublished !== isNowPublished ||
-        explicitUnpublish ||
-        deferredPublish ||
-        languageChanged
-      ) {
-        // A fresh explicit `published` value always wins over a language
-        // change: requestVideoVariantReconciliation treats
-        // video-variant-language-change as a reason that must not carry a
-        // publish intent (it exists to protect a pending toggle from being
-        // clobbered by a stale upload), so routing a real new intent through
-        // it would silently drop that intent instead.
-        const reason =
-          input.published !== undefined
-            ? 'video-variant-publication-change'
-            : languageChanged
-              ? 'video-variant-language-change'
-              : 'video-variant-publication-change'
-        try {
-          await requestVideoVariantReconciliation({
-            videoVariantId: updated.id,
-            videoId: input.videoId ?? currentVariant.videoId,
-            languageId: nextLanguageId,
-            edition: input.edition ?? currentVariant.edition,
-            published: isNowPublished,
-            reason,
-            // Only an explicit toggle knows the Variant's media state here; a
-            // bare language change keeps whatever the row already records.
-            awaitingMux: input.published !== undefined ? awaitingMux : undefined
-          })
-        } catch (error) {
-          console.error('Video variant reconciliation request error:', error)
-          notifyMediaSlackOfOperationFailure({
-            operation: 'Video variant reconciliation request failed',
-            error,
-            context: {
-              variantId: updated.id,
-              videoId: input.videoId ?? currentVariant.videoId,
-              languageId: nextLanguageId,
-              reason
-            }
-          })
-        }
-      }
-
-      // A publish/Draft applied to the column above is applied to the
-      // Video's languages and its parents right away too, even when the
-      // column was already at that value: the editor's explicit toggle is
-      // also how a Video whose language went missing gets it back. It runs
-      // after the reconciliation request so that request's createdAt reset
-      // already makes any sweep run still in flight on this row step aside.
-      // A failure here is not fatal: the requested reconciliation repeats
-      // these same writes on the next sweep, and alerts if they keep failing.
-      if (nextPublished !== undefined) {
-        try {
-          await applyVariantPublication(updated)
-        } catch (error) {
-          logger.error(
-            { error, videoVariantId: updated.id, published: updated.published },
-            'Video variant publication apply failed; left to reconciliation'
-          )
-        }
-      }
-
-      if (languageChanged && !hadAnyVariantsForNextLanguage) {
-        try {
-          await ensureLanguageHasVideosTrue(nextLanguageId)
-        } catch (error) {
-          console.error('Language hasVideos update error:', error)
-        }
-      }
-
-      // Store the videoId before the try/catch block
-      const videoId = input.videoId ?? updated.videoId
-
-      await enqueueVideoAlgoliaSync(
-        videoId,
-        {
-          syncVideoRecord: true,
-          syncAllVariants: false,
-          syncPublishedFlag: false,
-          dirtyVariantIds: [updated.id],
-          deletedVariantIds: []
-        },
-        logger
-      )
-
-      try {
-        void videoVariantCacheReset(updated.id)
-        // Reset the video cache if we have a videoId
-        if (videoId) {
-          void videoCacheReset(videoId)
-        }
-      } catch (error) {
-        // Log the error but don't throw it
-        console.error('Cache reset error:', error)
-      }
-      // `updated` was read before reconciliation was requested, so re-read
-      // to return the request just made: videos-admin reads the response's
-      // `reconciliation` to tell a publish waiting on Mux from one that
-      // already applied.
+      const { id } = await updateVideoVariant(input, query)
+      // Read again to return the reconciliation request just made:
+      // videos-admin reads the response's `reconciliation` to tell a publish
+      // waiting on Mux from one that already applied.
       return await prisma.videoVariant.findUniqueOrThrow({
         ...query,
-        where: { id: updated.id }
+        where: { id }
       })
     }
   }),
@@ -1194,190 +740,7 @@ builder.mutationFields((t) => ({
     args: {
       id: t.arg.id({ required: true })
     },
-    resolve: async (query, _parent, { id }) => {
-      // Get the video variant with all associated assets
-      const variant = await prisma.videoVariant.findUnique({
-        where: { id },
-        include: {
-          downloads: {
-            include: {
-              asset: true
-            }
-          },
-          asset: true,
-          muxVideo: true
-        }
-      })
-
-      if (variant == null) {
-        throw new Error(`VideoVariant with id ${id} not found`)
-      }
-
-      // Store videoId and languageId to use later
-      const { videoId, languageId } = variant
-
-      // Clean up R2 assets
-      const assetsToDelete: string[] = []
-
-      // Add main variant asset if it exists
-      if (variant.assetId != null) {
-        assetsToDelete.push(variant.assetId)
-      }
-
-      // Add download assets if they exist
-      if (variant.downloads) {
-        variant.downloads.forEach((download) => {
-          if (download.assetId != null) {
-            assetsToDelete.push(download.assetId)
-          }
-        })
-      }
-
-      // Delete R2 assets
-      for (const assetId of assetsToDelete) {
-        try {
-          // Get the R2 asset record to get the fileName
-          const r2Asset = await prisma.cloudflareR2.findUnique({
-            where: { id: assetId },
-            select: { fileName: true }
-          })
-
-          if (r2Asset?.fileName != null) {
-            // Delete the actual file from Cloudflare R2 storage
-            await deleteR2File(r2Asset.fileName)
-          }
-
-          // Delete the database record
-          await prisma.cloudflareR2.delete({
-            where: { id: assetId }
-          })
-        } catch (error) {
-          // Log error but continue with other deletions
-          console.error(`Failed to delete R2 asset ${assetId}:`, error)
-          notifyMediaSlackOfOperationFailure({
-            operation: 'Video variant R2 cleanup failed',
-            error,
-            context: {
-              variantId: id,
-              videoId,
-              languageId,
-              assetId
-            }
-          })
-        }
-      }
-
-      // Clean up Mux asset
-      if (variant.muxVideoId != null && variant.muxVideo != null) {
-        try {
-          // Delete from Mux service first (using assetId, not our database ID)
-          if (variant.muxVideo.assetId != null) {
-            await deleteVideo(variant.muxVideo.assetId, false)
-          }
-
-          // Delete from our database
-          await prisma.muxVideo.delete({
-            where: { id: variant.muxVideoId }
-          })
-        } catch (error) {
-          // Log error but continue with variant deletion
-          console.error(
-            `Failed to delete Mux video ${variant.muxVideoId}:`,
-            error
-          )
-          notifyMediaSlackOfOperationFailure({
-            operation: 'Video variant Mux cleanup failed',
-            error,
-            context: {
-              variantId: id,
-              videoId,
-              languageId,
-              muxVideoId: variant.muxVideoId,
-              muxAssetId: variant.muxVideo.assetId
-            }
-          })
-        }
-      }
-
-      try {
-        await requestVideoVariantReconciliation({
-          videoVariantId: variant.id,
-          videoId,
-          languageId,
-          edition: variant.edition,
-          published: false,
-          reason: 'video-variant-delete'
-        })
-      } catch (error) {
-        console.error('Video variant reconciliation request error:', error)
-        notifyMediaSlackOfOperationFailure({
-          operation: 'Video variant reconciliation request failed',
-          error,
-          context: {
-            variantId: variant.id,
-            videoId,
-            languageId,
-            reason: 'video-variant-delete'
-          }
-        })
-      }
-
-      // Delete the video variant
-      let deleted: PrismaVideoVariant
-      try {
-        deleted = await prisma.videoVariant.delete({
-          ...query,
-          where: { id }
-        })
-      } catch (error) {
-        notifyMediaSlackOfOperationFailure({
-          operation: 'Video variant delete failed',
-          error,
-          context: {
-            variantId: id,
-            videoId,
-            languageId
-          }
-        })
-        throw error
-      }
-
-      // availableLanguages / parent-collection cascade for a deleted Variant
-      // now happens once reconciliation processes the 'video-variant-delete'
-      // request above (see reconcileReasonSpecificVariant's
-      // video-variant-delete branch, which calls
-      // removeLanguageFromVideoIfUnused + updateParentCollectionLanguages) —
-      // mirrors the same cascade already removed from videoVariantCreate and
-      // videoVariantUpdate.
-      //
-      // Known gap (not fixed here): the old handleParentVariantCleanup call
-      // that used to run here also deleted the orphaned, still-empty
-      // generated parent VideoVariant row (hls: '', no muxVideoId) once no
-      // published child in that language remained. Reconciliation has no
-      // equivalent step, so that placeholder row can now be left behind
-      // after this kind of delete. handleParentVariantCleanup itself is
-      // unchanged and still runs from video.ts's videoUpdate, so this only
-      // affects the direct-variant-delete trigger. See PR #9386 discussion.
-
-      await enqueueVideoAlgoliaSync(
-        videoId,
-        {
-          syncVideoRecord: true,
-          syncAllVariants: false,
-          syncPublishedFlag: false,
-          dirtyVariantIds: [],
-          deletedVariantIds: [id]
-        },
-        logger
-      )
-      try {
-        void videoVariantCacheReset(id)
-        void videoCacheReset(videoId)
-      } catch (error) {
-        // Log the error but don't throw it
-        console.error('Cache reset error:', error)
-      }
-      return deleted
-    }
+    resolve: async (query, _parent, { id }) =>
+      await deleteVideoVariant(id, query)
   })
 }))

@@ -4217,10 +4217,10 @@ describe('videoVariant', () => {
           )
           expect(mockedAddLanguageToVideo).toHaveBeenCalledTimes(2)
           // 2 from syncParentLanguage's own reset (shared/529, shared/496)
-          // plus one per placeholder create, since createEmptyParentVariant's
-          // withAvailableLanguagesRecompute resets the parent it just wrote
-          // to (shared/529, other/529, shared/496) -- 2 + 3.
-          expect(mockedVideoCacheReset).toHaveBeenCalledTimes(5)
+          // plus two per placeholder create (shared/529, other/529,
+          // shared/496): withAvailableLanguagesRecompute and the variant
+          // write follow-up each reset the parent -- 2 + 3 * 2.
+          expect(mockedVideoCacheReset).toHaveBeenCalledTimes(8)
           // Placeholders: shared/529, other/529 (lists it, no Variant yet),
           // shared/496. Nothing for 22658: only the featureFilm child has it.
           expect(
@@ -4504,13 +4504,19 @@ describe('videoVariant', () => {
           expect(mockedUpdateParentCollectionLanguages).toHaveBeenCalledWith(
             '1_jf-0-0'
           )
-          expect(mockedVideoCacheReset).toHaveBeenCalledTimes(1)
           expect(mockedVideoCacheReset).toHaveBeenCalledWith('1_jf-0-0')
           // Algolia sync and cache reset are network/queue I/O, not DB
-          // writes, so they run once after the transaction commits rather
-          // than inside it -- holding the row lock open for that I/O risks
+          // writes, so they run after the transaction commits rather than
+          // inside it -- holding the row lock open for that I/O risks
           // tripping Prisma's interactive-transaction timeout.
-          expect(mockedEnqueueVideoAlgoliaSync).toHaveBeenCalledTimes(1)
+          // The deleted placeholder is also removed from the search index.
+          expect(mockedEnqueueVideoAlgoliaSync).toHaveBeenCalledWith(
+            '1_jf-0-0',
+            expect.objectContaining({
+              deletedVariantIds: ['19372_1_jf-0-0']
+            }),
+            expect.anything()
+          )
           expect(mockedEnqueueVideoAlgoliaSync).toHaveBeenCalledWith(
             '1_jf-0-0',
             expect.objectContaining({ syncVideoRecord: true }),
