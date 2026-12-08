@@ -82,6 +82,12 @@ app.use('*', async (c, next) => {
   await next()
 })
 
+app.use('*', async (c, next) => {
+  await next()
+  if (c.res.status !== 200 || UNLIMITED_PATHS.has(c.req.path)) return
+  c.res.headers.set('Cache-Control', 'public, max-age=300')
+})
+
 app.onError((err, c) => {
   if (err instanceof AgentsError) return c.json(err.toJSON(), err.status)
   logger.error({ err }, 'Unhandled agents error')
