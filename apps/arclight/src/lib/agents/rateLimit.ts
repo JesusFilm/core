@@ -5,21 +5,16 @@ import { Redis } from 'ioredis'
 import { logger } from '../../logger'
 import { connection } from '../cache'
 
+import { ANONYMOUS_LABEL, getApiKeyLabel } from './apiKeyLabel'
+
 const WINDOW_MS = 60 * 1000
 const WINDOW_SECONDS = WINDOW_MS / 1000
 const REDIS_TIMEOUT_MS = 250
 const KEY_PREFIX = 'agents:rl:'
-const ANONYMOUS_LABEL = 'anonymous'
 const DEFAULT_ANON_LIMIT = 10
 const DEFAULT_TRUSTED_PROXY_HOPS = 1
 
-export interface ApiKeyPlan {
-  label: string
-  limit: number
-}
-
 export interface RateLimitConfig {
-  apiKeys: Map<string, ApiKeyPlan>
   anonymousLimit: number
   trustedProxyHops: number
 }
@@ -30,54 +25,10 @@ function parsePositiveInteger(value: string | undefined): number | undefined {
   return parsed > 0 ? parsed : undefined
 }
 
-export function parseApiKeys(raw: string | undefined): Map<string, ApiKeyPlan> {
-  const apiKeys = new Map<string, ApiKeyPlan>()
-  const labels = new Set<string>()
-  const entries = (raw ?? '')
-    .split(',')
-    .map((entry) => entry.trim())
-    .filter((entry) => entry !== '')
-  entries.forEach((entry, index) => {
-    const parts = entry.split(':').map((part) => part.trim())
-    const [label, key, limitText] = parts
-    const limit = parsePositiveInteger(limitText)
-    if (
-      parts.length !== 3 ||
-      label === '' ||
-      label === ANONYMOUS_LABEL ||
-      key === '' ||
-      limit == null
-    ) {
-      logger.warn(
-        { entry: index + 1 },
-        'Ignoring malformed AGENTS_API_KEYS entry, expected label:key:limitPerMinute'
-      )
-      return
-    }
-    // Redis buckets are keyed by label, so a repeated label would share one
-    // counter across keys with different limits.
-    if (labels.has(label) || apiKeys.has(key)) {
-      logger.warn(
-        { entry: index + 1 },
-        'Ignoring duplicate AGENTS_API_KEYS label or key'
-      )
-      return
-    }
-    labels.add(label)
-    apiKeys.set(key, { label, limit })
-  })
-  return apiKeys
-}
-
 export function parseRateLimitConfig(
   env: Record<string, string | undefined>
 ): RateLimitConfig {
-  // Fail closed: a missing Doppler entry must not ship a guessable key.
-  if (env.AGENTS_API_KEYS == null && env.NODE_ENV === 'production') {
-    logger.warn('AGENTS_API_KEYS is unset, no tester keys are accepted')
-  }
   return {
-    apiKeys: parseApiKeys(env.AGENTS_API_KEYS),
     anonymousLimit:
       parsePositiveInteger(env.AGENTS_ANON_LIMIT) ?? DEFAULT_ANON_LIMIT,
     trustedProxyHops:
@@ -96,10 +47,7 @@ export function getRateLimitConfig(): RateLimitConfig {
 export function describeRateLimits(
   config: RateLimitConfig = getRateLimitConfig()
 ): string {
-  const anonymous = `Without a key ${config.anonymousLimit}/min per IP.`
-  const keyLimits = [...config.apiKeys.values()].map(({ limit }) => limit)
-  if (keyLimits.length === 0) return anonymous
-  return `${anonymous} Testers may send an x-api-key header for up to ${Math.max(...keyLimits)}/min per IP.`
+  return `${config.anonymousLimit}/min per IP. No API key is needed.`
 }
 
 let client: { redis: Redis; firstConnect: Promise<void> } | undefined
@@ -237,24 +185,25 @@ function clientIp(request: Request, trustedProxyHops: number): string {
   return peer
 }
 
-function invalidApiKey(message: string): RateLimitResult {
+function queryStringKeyRejected(): RateLimitResult {
   return {
     ok: false,
     status: 401,
     keyLabel: ANONYMOUS_LABEL,
     headers: {},
-    body: { error: 'invalid_api_key', message }
+    body: {
+      error: 'invalid_api_key',
+      message:
+        'API keys are not accepted in the query string. Send the key in the x-api-key header instead.'
+    }
   }
 }
 
-async function countHit(key: string, keyLabel: string): Promise<number> {
+async function countHit(key: string): Promise<number> {
   try {
     return await incrementWindow(key)
   } catch (error) {
-    logger.warn(
-      { error, keyLabel },
-      'Agents rate limit unavailable, allowing request'
-    )
+    logger.warn({ error }, 'Agents rate limit unavailable, allowing request')
     return 0
   }
 }
@@ -263,63 +212,21 @@ function secondsUntil(resetAt: number): number {
   return Math.max(0, Math.ceil((resetAt - Date.now()) / 1000))
 }
 
-function rateLimited(
-  limit: number,
-  keyLabel: string,
-  headers: Record<string, string>,
-  resetSeconds: number
-): RateLimitResult {
-  return {
-    ok: false,
-    status: 429,
-    keyLabel,
-    headers: { ...headers, 'Retry-After': String(resetSeconds) },
-    body: {
-      error: 'rate_limited',
-      message: `Limit is ${limit} requests per minute. Retry in ${resetSeconds}s.`
-    }
-  }
-}
-
 export async function checkRateLimit(
   request: Request,
   config: RateLimitConfig = getRateLimitConfig()
 ): Promise<RateLimitResult> {
   if (new URL(request.url).searchParams.has('apiKey')) {
-    return invalidApiKey(
-      'API keys are not accepted in the query string. Send the key in the x-api-key header instead.'
-    )
+    return queryStringKeyRejected()
   }
 
   const ip = clientIp(request, config.trustedProxyHops)
   const windowIndex = Math.floor(Date.now() / WINDOW_MS)
   const resetAt = (windowIndex + 1) * WINDOW_MS
-  const bucketKey = (keyLabel: string): string =>
-    `${KEY_PREFIX}${keyLabel}:${ip}:${windowIndex}`
-
-  const apiKey = request.headers.get('x-api-key')
-  const plan =
-    apiKey == null || apiKey === '' ? undefined : config.apiKeys.get(apiKey)
-  if (apiKey != null && apiKey !== '' && plan == null) {
-    // Unknown keys spend the anonymous allowance, so tester keys cannot be
-    // guessed faster than an anonymous caller may query.
-    const count = await countHit(bucketKey(ANONYMOUS_LABEL), ANONYMOUS_LABEL)
-    if (count > config.anonymousLimit) {
-      return rateLimited(
-        config.anonymousLimit,
-        ANONYMOUS_LABEL,
-        {},
-        secondsUntil(resetAt)
-      )
-    }
-    return invalidApiKey(
-      'Unknown API key. Send a valid x-api-key header or no key at all.'
-    )
-  }
-
-  const keyLabel = plan?.label ?? ANONYMOUS_LABEL
-  const limit = plan?.limit ?? config.anonymousLimit
-  const count = await countHit(bucketKey(keyLabel), keyLabel)
+  const limit = config.anonymousLimit
+  const count = await countHit(
+    `${KEY_PREFIX}${ANONYMOUS_LABEL}:${ip}:${windowIndex}`
+  )
 
   const remaining = Math.max(0, limit - count)
   // Measured after the Redis wait, so a slow reply does not overstate it.
@@ -331,7 +238,22 @@ export async function checkRateLimit(
     'RateLimit-Policy': `${limit};w=60`
   }
 
-  if (count > limit) return rateLimited(limit, keyLabel, headers, resetSeconds)
+  if (count > limit) {
+    return {
+      ok: false,
+      status: 429,
+      keyLabel: ANONYMOUS_LABEL,
+      headers: { ...headers, 'Retry-After': String(resetSeconds) },
+      body: {
+        error: 'rate_limited',
+        message: `Limit is ${limit} requests per minute. Retry in ${resetSeconds}s.`
+      }
+    }
+  }
+
+  // Looked up only for allowed requests, so the limit also bounds lookups.
+  const apiKey = request.headers.get('x-api-key')
+  const keyLabel = apiKey ? await getApiKeyLabel(apiKey) : ANONYMOUS_LABEL
 
   return { ok: true, status: 200, keyLabel, headers }
 }

@@ -14,7 +14,9 @@ locals {
     "BC_POLICY_KEY",
     "PG_DATABASE_URL_MEDIA",
     "PG_DATABASE_URL_LANGUAGES",
-    "CLOUDFLARE_IMAGE_ACCOUNT"
+    "CLOUDFLARE_IMAGE_ACCOUNT",
+    "AGENTS_ANON_LIMIT",
+    "AGENTS_TRUSTED_PROXY_HOPS"
   ]
   # Stage peaked at 0.6 GiB of memory and a few percent of one vCPU over
   # 14 days, so it runs on half the task size prod gets.

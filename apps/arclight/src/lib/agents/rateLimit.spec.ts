@@ -5,9 +5,17 @@ import { logger } from '../../logger'
 import {
   checkRateLimit,
   describeRateLimits,
-  parseApiKeys,
   parseRateLimitConfig
 } from './rateLimit'
+
+const { getApiKeyLabel } = vi.hoisted(() => ({
+  getApiKeyLabel: vi.fn(async (_apiKey: string) => 'Partner app')
+}))
+
+vi.mock('./apiKeyLabel', () => ({
+  ANONYMOUS_LABEL: 'anonymous',
+  getApiKeyLabel
+}))
 
 type ExecResult = Array<[Error | null, unknown]>
 
@@ -101,92 +109,39 @@ function request(ip: string, apiKey?: string): Request {
 }
 
 async function hit(ip: string, apiKey?: string) {
-  return await checkRateLimit(
-    request(ip, apiKey),
-    parseRateLimitConfig({ AGENTS_API_KEYS: 'demo:demo:60' })
-  )
+  return await checkRateLimit(request(ip, apiKey), parseRateLimitConfig({}))
 }
 
 describe('parseRateLimitConfig', () => {
-  beforeEach(() => {
-    vi.clearAllMocks()
-  })
-
-  it('defaults to no keys, 10 anonymous and one proxy hop when unset', () => {
+  it('defaults to 10 anonymous and one proxy hop when unset', () => {
     expect(parseRateLimitConfig({})).toEqual({
-      apiKeys: new Map(),
       anonymousLimit: 10,
       trustedProxyHops: 1
     })
-    expect(logger.warn).not.toHaveBeenCalled()
   })
 
-  it('warns when the keys env var is unset in production', () => {
-    expect(parseRateLimitConfig({ NODE_ENV: 'production' }).apiKeys.size).toBe(
-      0
-    )
-    expect(logger.warn).toHaveBeenCalledTimes(1)
-  })
-
-  it('reads keys, the anonymous limit and proxy hops from the env', () => {
+  it('reads the anonymous limit and proxy hops from the env', () => {
     expect(
       parseRateLimitConfig({
-        AGENTS_API_KEYS: 'alice:k-alice:120, bob:k-bob:30',
         AGENTS_ANON_LIMIT: '5',
         AGENTS_TRUSTED_PROXY_HOPS: '2'
       })
-    ).toEqual({
-      apiKeys: new Map([
-        ['k-alice', { label: 'alice', limit: 120 }],
-        ['k-bob', { label: 'bob', limit: 30 }]
-      ]),
-      anonymousLimit: 5,
-      trustedProxyHops: 2
-    })
+    ).toEqual({ anonymousLimit: 5, trustedProxyHops: 2 })
   })
 
-  it('ignores malformed entries with a warning that omits the key', () => {
-    const apiKeys = parseApiKeys(
-      'good:k-good:60,nolimit:k-secret,bad:k-secret:abc,:k-secret:10,anonymous:k-secret:10'
-    )
-    expect(apiKeys).toEqual(new Map([['k-good', { label: 'good', limit: 60 }]]))
-    expect(logger.warn).toHaveBeenCalledTimes(4)
-    expect(JSON.stringify(vi.mocked(logger.warn).mock.calls)).not.toContain(
-      'k-secret'
-    )
-  })
-
-  it('keeps the first entry for a repeated label or key and warns without the key', () => {
-    const apiKeys = parseApiKeys(
-      'alice:k-alice:30,alice:k-secret:120,bob:k-alice:60'
-    )
-    expect(apiKeys).toEqual(
-      new Map([['k-alice', { label: 'alice', limit: 30 }]])
-    )
-    expect(logger.warn).toHaveBeenCalledTimes(2)
-    expect(JSON.stringify(vi.mocked(logger.warn).mock.calls)).not.toContain(
-      'k-secret'
-    )
-  })
-
-  it('has no keys when the env var is set but empty', () => {
-    expect(parseApiKeys('').size).toBe(0)
+  it('falls back to the defaults for malformed values', () => {
+    expect(
+      parseRateLimitConfig({
+        AGENTS_ANON_LIMIT: '0',
+        AGENTS_TRUSTED_PROXY_HOPS: 'two'
+      })
+    ).toEqual({ anonymousLimit: 10, trustedProxyHops: 1 })
   })
 
   it('builds the OpenAPI description from the config', () => {
     expect(
-      describeRateLimits(
-        parseRateLimitConfig({
-          AGENTS_API_KEYS: 'alice:k-alice:120',
-          AGENTS_ANON_LIMIT: '5'
-        })
-      )
-    ).toBe(
-      'Without a key 5/min per IP. Testers may send an x-api-key header for up to 120/min per IP.'
-    )
-    expect(
-      describeRateLimits(parseRateLimitConfig({ AGENTS_API_KEYS: '' }))
-    ).toBe('Without a key 10/min per IP.')
+      describeRateLimits(parseRateLimitConfig({ AGENTS_ANON_LIMIT: '5' }))
+    ).toBe('5/min per IP. No API key is needed.')
   })
 })
 
@@ -203,25 +158,22 @@ describe('checkRateLimit', () => {
     initialStatus.value = 'ready'
   })
 
-  it('rejects an unknown api key', async () => {
-    const result = await hit('10.0.0.1', 'nope')
-    expect(result.status).toBe(401)
-    expect(result.body?.error).toBe('invalid_api_key')
+  it('attributes a keyed request without changing its limit or bucket', async () => {
+    const result = await hit('10.0.0.14', 'k-partner')
+    expect(result.keyLabel).toBe('Partner app')
+    expect(result.headers['RateLimit-Limit']).toBe('10')
+    expect(incr).toHaveBeenCalledWith(
+      expect.stringMatching(/^agents:rl:anonymous:10\.0\.0\.14:/)
+    )
+    expect((await hit('10.0.0.14')).headers['RateLimit-Remaining']).toBe('8')
   })
 
-  it('counts unknown keys against the anonymous bucket so keys cannot be guessed unthrottled', async () => {
-    for (let i = 0; i < 10; i++) {
-      expect((await hit('10.0.0.18', `guess-${i}`)).status).toBe(401)
-    }
-    expect(incr).toHaveBeenLastCalledWith(
-      expect.stringMatching(/^agents:rl:anonymous:10\.0\.0\.18:/)
-    )
+  it('does not look up keys once the caller is over the limit', async () => {
+    for (let i = 0; i < 10; i++) await hit('10.0.0.18', `guess-${i}`)
     const limited = await hit('10.0.0.18', 'guess-10')
     expect(limited.status).toBe(429)
-    expect(limited.body?.error).toBe('rate_limited')
-    expect(limited.headers['Retry-After']).toBe('60')
-    expect((await hit('10.0.0.18')).status).toBe(429)
-    expect((await hit('10.0.0.18', 'demo')).ok).toBe(true)
+    expect(limited.keyLabel).toBe('anonymous')
+    expect(getApiKeyLabel).toHaveBeenCalledTimes(10)
   })
 
   it('rejects a key sent in the query string and points to the header', async () => {
@@ -235,24 +187,6 @@ describe('checkRateLimit', () => {
     expect(result.body?.error).toBe('invalid_api_key')
     expect(result.body?.message).toContain('x-api-key header')
     expect(incr).not.toHaveBeenCalled()
-  })
-
-  it('buckets and labels key callers by label, never the raw key', async () => {
-    const config = parseRateLimitConfig({
-      AGENTS_API_KEYS: 'alice:k-alice-secret:2'
-    })
-    const result = await checkRateLimit(
-      request('10.0.0.14', 'k-alice-secret'),
-      config
-    )
-    expect(result.ok).toBe(true)
-    expect(result.keyLabel).toBe('alice')
-    expect(result.headers['RateLimit-Limit']).toBe('2')
-    expect(incr).toHaveBeenCalledWith(
-      expect.stringMatching(/^agents:rl:alice:10\.0\.0\.14:/)
-    )
-    expect(incr.mock.calls[0][0]).not.toContain('k-alice-secret')
-    expect((await hit('10.0.0.14')).keyLabel).toBe('anonymous')
   })
 
   it('keys on the entry two hops from the right when two proxies are trusted', async () => {
@@ -282,10 +216,6 @@ describe('checkRateLimit', () => {
     expect(incr).toHaveBeenCalledWith(
       expect.stringMatching(/^agents:rl:anonymous:unknown:/)
     )
-  })
-
-  it('rejects a key that only matches an inherited property', async () => {
-    expect((await hit('10.0.0.8', 'constructor')).status).toBe(401)
   })
 
   it('counts in Redis and sets the window expiry with every hit', async () => {
@@ -344,12 +274,6 @@ describe('checkRateLimit', () => {
     expect(limited.headers['Retry-After']).toBe('45')
     expect(limited.headers['RateLimit-Reset']).toBe('45')
     expect((await hit('10.0.0.3')).ok).toBe(true)
-  })
-
-  it('buckets demo key callers per IP', async () => {
-    for (let i = 0; i < 60; i++) await hit('10.0.0.4', 'demo')
-    expect((await hit('10.0.0.4', 'demo')).status).toBe(429)
-    expect((await hit('10.0.0.5', 'demo')).ok).toBe(true)
   })
 
   it('keys on the right-most forwarded address, which the proxy appends', async () => {
