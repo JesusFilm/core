@@ -592,8 +592,7 @@ describe('local media preflight', () => {
 })
 
 describe('bounded local process ownership', () => {
-  function serviceProcess() {
-    const profiles = fixture()
+  function serviceProcess(profiles = fixture()) {
     vi.mocked(readFile).mockImplementation(async (path) => {
       const participant = String(path).split('/').at(-1)!.replace('.env', '')
       return Object.entries(profiles[participant as keyof LocalProfiles])
@@ -625,6 +624,48 @@ describe('bounded local process ownership', () => {
 
   beforeEach(() => vi.useFakeTimers())
   afterEach(() => vi.useRealTimers())
+
+  it.each([
+    'http://127.0.0.1:4010/mcp',
+    'http://localhost:15410/mcp',
+    'http://127.0.0.1:15410/mcp'
+  ])(
+    'passes the MCP profile endpoint %s to the Admin process independently of its issuer',
+    async (endpoint) => {
+      const profiles = fixture()
+      profiles['mcp-next-steps'].MCP_PUBLIC_URL = endpoint
+      profiles['api-users'].AUTH_AUDIENCE = endpoint
+      profiles['journeys-admin'].MCP_PUBLIC_URL = 'https://stale.example/mcp'
+      const worker = serviceProcess(profiles)
+      vi.stubEnv('MCP_LOCAL_ENV_DIR', '/controlled/profiles')
+      const previousExitCode = process.exitCode
+      try {
+        const service = localMain([
+          'service',
+          '/controlled/profiles',
+          'journeys-admin'
+        ])
+        await vi.advanceTimersByTimeAsync(0)
+        expect(spawn).toHaveBeenCalledWith(
+          'pnpm',
+          ['exec', 'nx', 'serve', 'journeys-admin'],
+          expect.objectContaining({
+            env: expect.objectContaining({
+              MCP_PUBLIC_URL: endpoint,
+              MCP_ISSUER_URL: profiles['api-users'].AUTH_ISSUER,
+              NX_LOAD_DOT_ENV_FILES: 'false'
+            })
+          })
+        )
+        worker.emit('close', 0)
+        await service
+      } finally {
+        worker.emit('close', 0)
+        vi.unstubAllEnvs()
+        process.exitCode = previousExitCode
+      }
+    }
+  )
 
   it.each(['api-users', 'mcp-next-steps', 'gateway-watcher'])(
     'kills composed %s within the outer deadline even when its wrapper receives SIGTERM late',

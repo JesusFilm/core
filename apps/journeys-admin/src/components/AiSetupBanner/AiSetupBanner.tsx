@@ -44,7 +44,7 @@ interface AiSetupBannerProps {
 }
 interface AccountBannerProps extends AiSetupBannerProps {
   accountId: string
-  issuer: string
+  issuer: string | null
 }
 
 export function AiSetupBanner({
@@ -52,15 +52,8 @@ export function AiSetupBanner({
 }: AiSetupBannerProps): ReactElement | null {
   const { nextstepsMcp } = useFlags()
   const { user } = useAuth()
-  const { issuer, publicUrl } = useMcpOnboarding()
-  if (
-    nextstepsMcp !== true ||
-    !user ||
-    user.isAnonymous ||
-    !issuer ||
-    !publicUrl
-  )
-    return null
+  const { issuer } = useMcpOnboarding()
+  if (nextstepsMcp !== true || !user || user.isAnonymous) return null
   return (
     <AccountBanner
       key={user.id}
@@ -110,7 +103,7 @@ function AccountBanner({
     setBusy(true)
     setError(undefined)
     try {
-      const mode = await activeAgentGrant(send)
+      const mode = await activeAgentGrant(send).catch(() => 'none' as const)
       if (mode === 'edit') {
         if (onJourneyDetails) onJourneyDetails()
         else setTipOpen(true)

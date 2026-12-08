@@ -843,6 +843,7 @@ describe('ConnectedAgents onboarding', () => {
     async (flag) => {
       render(
         <FlagsProvider flags={flag === undefined ? {} : { nextstepsMcp: flag }}>
+          <AgentSetup />
           <ConnectedAgents issuer="https://auth.example" />
         </FlagsProvider>
       )
@@ -857,6 +858,9 @@ describe('ConnectedAgents onboarding', () => {
         })
       ).toBeEnabled()
       expect(screen.queryByText('Set up your AI agent')).not.toBeInTheDocument()
+      expect(
+        screen.queryByRole('button', { name: 'Add an agent' })
+      ).not.toBeInTheDocument()
     }
   )
 
@@ -900,6 +904,12 @@ describe('ConnectedAgents onboarding', () => {
         'Help me add NextSteps MCP to this client using `https://mcp.example/mcp`. Show me where to add the connector and where to sign in. After I approve the connection, list the journeys I can access.'
       )
     ).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: 'Copy setup prompt' }))
+    await waitFor(() =>
+      expect(writeText).toHaveBeenLastCalledWith(
+        'Help me add NextSteps MCP to this client using `https://mcp.example/mcp`. Show me where to add the connector and where to sign in. After I approve the connection, list the journeys I can access.'
+      )
+    )
     expect(
       screen.getByRole('link', { name: 'ChatGPT setup guide' })
     ).toHaveAttribute(
@@ -920,7 +930,88 @@ describe('ConnectedAgents onboarding', () => {
     expect(add).toHaveFocus()
   })
 
-  it('withholds copying and the setup invitation without a configured public endpoint', async () => {
+  it('copies the configured resource URL even when the OAuth issuer is missing', async () => {
+    const writeText = vi.fn(async () => undefined)
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText }
+    })
+    render(
+      <FlagsProvider flags={{ nextstepsMcp: true }}>
+        <McpOnboardingProvider
+          value={{ issuer: null, publicUrl: 'http://localhost:15410/mcp' }}
+        >
+          <AgentSetup />
+        </McpOnboardingProvider>
+      </FlagsProvider>
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Add an agent' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Copy MCP URL' }))
+    await waitFor(() =>
+      expect(writeText).toHaveBeenCalledWith('http://localhost:15410/mcp')
+    )
+  })
+
+  it.each([null, '', 'invalid', 'https://mcp.example/mcp?token=secret'])(
+    'keeps instructions readable and reports unavailable copy actions for %s',
+    async (publicUrl) => {
+      const writeText = vi.fn()
+      Object.defineProperty(navigator, 'clipboard', {
+        configurable: true,
+        value: { writeText }
+      })
+      render(
+        <SnackbarProvider>
+          <FlagsProvider flags={{ nextstepsMcp: true }}>
+            <McpOnboardingProvider value={{ issuer: null, publicUrl }}>
+              <AgentSetup />
+            </McpOnboardingProvider>
+          </FlagsProvider>
+        </SnackbarProvider>
+      )
+      fireEvent.click(screen.getByRole('button', { name: 'Add an agent' }))
+      expect(screen.getByRole('dialog')).toBeVisible()
+      expect(screen.getByText(/custom MCP connection option/)).toBeVisible()
+      fireEvent.click(screen.getByRole('button', { name: 'Copy MCP URL' }))
+      expect(await screen.findByRole('alert')).toHaveTextContent(
+        'The MCP server URL is unavailable. Try again later.'
+      )
+      fireEvent.click(screen.getByRole('button', { name: 'Copy setup prompt' }))
+      expect(screen.getByRole('alert')).toHaveTextContent(
+        'The MCP server URL is unavailable. Try again later.'
+      )
+      expect(writeText).not.toHaveBeenCalled()
+    }
+  )
+
+  it.each([
+    null,
+    '',
+    'invalid',
+    'http://remote.invalid',
+    'https://user:secret@auth.example'
+  ])(
+    'reports unavailable connection actions without requesting an invalid issuer: %s',
+    async (issuer) => {
+      const request = vi.fn()
+      vi.stubGlobal('fetch', request)
+      render(<ConnectedAgents issuer={issuer} />)
+      expect(await screen.findByRole('alert')).toHaveTextContent(
+        'Connection details changed or are unavailable.'
+      )
+      fireEvent.click(
+        screen.getByRole('button', { name: 'Refresh connections' })
+      )
+      await waitFor(() =>
+        expect(
+          screen.getByRole('button', { name: 'Refresh connections' })
+        ).toBeEnabled()
+      )
+      expect(request).not.toHaveBeenCalled()
+    }
+  )
+
+  it('keeps connection management available without a public endpoint', async () => {
     render(
       <FlagsProvider flags={{ nextstepsMcp: true }}>
         <ConnectedAgents issuer="https://auth.example" />
@@ -1055,7 +1146,7 @@ describe('verified agent completion', () => {
         <McpOnboardingProvider
           value={{
             issuer: 'https://auth.example',
-            publicUrl: 'https://mcp.example/mcp'
+            publicUrl: null
           }}
         >
           <AgentSetup />

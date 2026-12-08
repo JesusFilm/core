@@ -64,11 +64,12 @@ describe('JourneyCard', () => {
         screen.getByTestId('JourneyCardQuickStartBadge'),
         screen.getByTestId('JourneyCardWebsiteBadge')
       ])
-      expect(screen.getByText('AI editing enabled')).toHaveStyle({ opacity: 0 })
+      expect(screen.getByText('editing enabled')).toHaveStyle({ opacity: 0 })
       fireEvent.mouseEnter(
         screen.getByTestId(`JourneyCard-${defaultJourney.id}`)
       )
-      expect(screen.getByText('AI editing enabled')).toHaveStyle({ opacity: 1 })
+      expect(screen.getByText('editing enabled')).toHaveStyle({ opacity: 1 })
+      expect(badge).toHaveTextContent(/^AIediting enabled$/)
     }
   )
 

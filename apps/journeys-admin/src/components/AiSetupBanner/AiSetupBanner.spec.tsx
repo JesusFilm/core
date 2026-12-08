@@ -6,6 +6,7 @@ import type { ReactElement } from 'react'
 
 import { FlagsProvider } from '@core/shared/ui/FlagsProvider'
 
+import { AgentSetup } from '../ConnectedAgents/AgentSetup/AgentSetup'
 import { McpOnboardingProvider } from '../McpOnboarding/McpOnboarding'
 
 import {
@@ -55,12 +56,14 @@ const grant = {
 function renderBanner({
   flags = { nextstepsMcp: true },
   publicUrl = 'https://mcp.example/mcp',
+  issuer = 'https://auth.example',
   onJourneyDetails,
   children,
   dismissed = false
 }: {
   flags?: Record<string, boolean>
   publicUrl?: string | null
+  issuer?: string | null
   onJourneyDetails?: () => void
   children?: ReactElement
   dismissed?: boolean
@@ -68,9 +71,7 @@ function renderBanner({
   const cache = new InMemoryCache()
   const result = render(
     <FlagsProvider flags={flags}>
-      <McpOnboardingProvider
-        value={{ issuer: 'https://auth.example', publicUrl }}
-      >
+      <McpOnboardingProvider value={{ issuer, publicUrl }}>
         <MockedProvider
           cache={cache}
           mocks={[
@@ -133,11 +134,17 @@ describe('AiSetupBanner', () => {
     }
   )
 
-  it('withholds the editing invitation without a public endpoint', () => {
-    renderBanner({ publicUrl: null })
-    expect(
-      screen.queryByRole('button', { name: 'See how' })
-    ).not.toBeInTheDocument()
+  it.each([
+    { issuer: null },
+    { publicUrl: null },
+    { issuer: null, publicUrl: null },
+    { issuer: 'invalid' }
+  ])('keeps setup reachable with unavailable settings: %j', async (config) => {
+    const request = connections([{ connections: [], nextCursor: null }])
+    renderBanner(config)
+    fireEvent.click(await screen.findByRole('button', { name: 'See how' }))
+    await waitFor(() => expect(push).toHaveBeenCalledWith('/agents#setup'))
+    if ('issuer' in config) expect(request).not.toHaveBeenCalled()
   })
 
   it('rejects dismissal from a stale account view after Firebase changes accounts', async () => {
@@ -163,6 +170,30 @@ describe('AiSetupBanner', () => {
     expect(
       screen.queryByText('Use your AI agent to edit journeys.')
     ).not.toBeInTheDocument()
+  })
+
+  it('keeps Add an agent available after banner dismissal with missing settings', async () => {
+    const { cache } = renderBanner({
+      dismissed: true,
+      issuer: null,
+      publicUrl: null,
+      children: (
+        <>
+          <AiSetupBanner />
+          <AgentSetup />
+        </>
+      )
+    })
+    await waitFor(() =>
+      expect(cache.readQuery({ query: AI_SETUP_PROFILE })).toBeTruthy()
+    )
+    expect(
+      screen.queryByRole('button', { name: 'See how' })
+    ).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Add an agent' }))
+    expect(screen.getByRole('dialog')).toHaveAccessibleName(
+      'Set up your AI agent'
+    )
   })
 
   it('dismisses both mounted entry points with the keyboard and updates the shared profile', async () => {
@@ -210,7 +241,7 @@ describe('AiSetupBanner', () => {
     'routes $name to the appropriate help',
     async ({ grants, destination }) => {
       connections([{ connections: grants, nextCursor: null }])
-      renderBanner()
+      renderBanner({ publicUrl: null })
       fireEvent.click(await screen.findByRole('button', { name: 'See how' }))
       await waitFor(() => expect(push).toHaveBeenCalledWith(destination))
     }
@@ -222,7 +253,7 @@ describe('AiSetupBanner', () => {
       { connections: [{ ...grant, mode: 'edit' }], nextCursor: null }
     ])
     const onJourneyDetails = vi.fn()
-    renderBanner({ onJourneyDetails })
+    renderBanner({ onJourneyDetails, publicUrl: null })
     const user = userEvent.setup()
     await screen.findByRole('button', { name: 'See how' })
     await user.tab()
@@ -245,7 +276,7 @@ describe('AiSetupBanner', () => {
     ).toBeVisible()
   })
 
-  it('reports unavailable connection status and permits retry', async () => {
+  it('opens the setup guide when connection status is unavailable', async () => {
     vi.stubGlobal(
       'fetch',
       vi
@@ -258,10 +289,6 @@ describe('AiSetupBanner', () => {
     )
     renderBanner()
     fireEvent.click(await screen.findByRole('button', { name: 'See how' }))
-    expect(await screen.findByRole('alert')).toHaveTextContent(
-      'Connection details changed or are unavailable.'
-    )
-    fireEvent.click(screen.getByRole('button', { name: 'See how' }))
     await waitFor(() => expect(push).toHaveBeenCalledWith('/agents#setup'))
   })
 })
