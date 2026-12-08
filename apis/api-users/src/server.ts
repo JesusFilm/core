@@ -1,8 +1,5 @@
-import {
-  type IncomingMessage,
-  type ServerResponse,
-  createServer
-} from 'node:http'
+import { IncomingMessage, type ServerResponse, createServer } from 'node:http'
+import { isIP } from 'node:net'
 
 import type { createAuthorization } from '@core/agent-authorization'
 
@@ -23,6 +20,8 @@ export interface UsersHostDependencies {
     authorization: Authorization
     publicHost: string
     privateHost: string
+    publicPort?: number
+    gatewayHost?: string
   }
 }
 
@@ -34,65 +33,164 @@ export async function createUsersHost(dependencies: UsersHostDependencies) {
   let stopWorkers: (() => Promise<void>) | undefined
   let unbindRetirement: (() => void) | undefined
   let settled: Promise<void> | undefined
+  let listeningReady = embedded?.publicPort === undefined
+  let privatePort = 4002
   const reply = (res: ServerResponse, status: number) => {
     res.writeHead(status, {
       'Content-Type': 'application/json',
-      'Cache-Control': 'no-store'
+      'Cache-Control': 'no-store',
+      ...(status === 413 ? { Connection: 'close' } : {})
     })
     res.end(
       JSON.stringify({ status: status === 200 ? 'ready' : 'unavailable' })
     )
   }
-  const handler = (req: IncomingMessage, res: ServerResponse): void => {
-    if (draining) return reply(res, 503)
-    if (req.headers['x-forwarded-host'] || req.headers.forwarded)
-      return reply(res, 400)
-    const path = canonicalRequestPath(req.url)
-    if (!path) return reply(res, 400)
-    const publicRequest = embedded && req.headers.host === embedded.publicHost
-    if (embedded && !publicRequest && req.headers.host !== embedded.privateHost)
-      return reply(res, 400)
-    const route = embedded
-      ? authorizationRoute(
-          path,
-          req.method ?? '',
-          publicRequest ? 'public' : 'private'
-        )
-      : 'unknown'
-    if (route === 'method') return reply(res, 405)
-    if (route === 'allowed' && embedded) {
-      const timer = setTimeout(() => res.destroy(), 10000)
-      timer.unref()
-      res.once('close', () => clearTimeout(timer))
-      embedded.authorization.handler(req, res)
-      return
+  const publicBody = async (
+    req: IncomingMessage,
+    res: ServerResponse
+  ): Promise<void> => {
+    const rejectSize = () => {
+      reply(res, 413)
+      req.resume()
     }
-    if (publicRequest) return reply(res, 404)
-    if (path === '/health' && req.method === 'GET') return reply(res, 200)
-    if (path === '/.well-known/apollo/server-health' && req.method === 'GET') {
-      void Promise.all([
-        dependencies.checkReady(),
-        embedded?.authorization.ready()
-      ]).then(
-        () => reply(res, draining ? 503 : 200),
-        () => reply(res, 503)
-      )
-      return
-    }
-    if (path !== '/graphql') return reply(res, 404)
-    // Yoga retains gateway HMAC, forwarded identity and interop validation.
-    void Promise.resolve()
-      .then(() => dependencies.graphql(req, res))
-      .catch(() => {
-        dependencies.onError()
-        if (!res.headersSent) reply(res, 503)
-        else res.destroy()
+    if (Number(req.headers['content-length']) > 16384) return rejectSize()
+    const chunks: Buffer[] = []
+    let size = 0
+    try {
+      for await (const chunk of req.iterator({ destroyOnReturn: false })) {
+        const bytes = Buffer.from(chunk as Uint8Array)
+        size += bytes.length
+        if (size > 16384) return rejectSize()
+        chunks.push(bytes)
+      }
+      if (res.destroyed) return
+      if (draining) return reply(res, 503)
+      // Buffer before invoking the provider, including chunked bodies. Replay the
+      // bounded body with the original transport and HTTP metadata for Koa.
+      const bounded = new IncomingMessage(req.socket)
+      Object.assign(bounded, {
+        method: req.method,
+        url: req.url,
+        headers: req.headers,
+        rawHeaders: req.rawHeaders,
+        trailers: req.trailers,
+        rawTrailers: req.rawTrailers,
+        httpVersion: req.httpVersion,
+        httpVersionMajor: req.httpVersionMajor,
+        httpVersionMinor: req.httpVersionMinor,
+        complete: true
       })
+      bounded.push(Buffer.concat(chunks))
+      bounded.push(null)
+      embedded!.authorization.handler(bounded, res)
+    } catch {
+      if (!res.destroyed && !res.headersSent) reply(res, 400)
+    }
   }
-  const server = createServer(handler)
-  server.requestTimeout = 10000
-  server.headersTimeout = 10000
-  server.maxConnections = 128
+  const handler =
+    (visibility: 'private' | 'public') =>
+    (req: IncomingMessage, res: ServerResponse): void => {
+      if (draining) return reply(res, 503)
+      if (req.headers['x-forwarded-host'] || req.headers.forwarded)
+        return reply(res, 400)
+      const path = canonicalRequestPath(req.url)
+      if (!path) return reply(res, 400)
+      const publicRequest =
+        embedded &&
+        (visibility === 'public' ||
+          (embedded.publicPort === undefined &&
+            req.headers.host === embedded.publicHost))
+      const readinessPath = '/.well-known/apollo/server-health'
+      const address = req.socket?.localAddress
+      const port = visibility === 'public' ? embedded?.publicPort : privatePort
+      const probeHost =
+        address && isIP(address) && req.socket.localPort === port
+          ? isIP(address) === 6
+            ? `[${address}]`
+            : address
+          : undefined
+      const probe =
+        req.method === 'GET' &&
+        req.url === readinessPath &&
+        probeHost &&
+        (req.headers.host === probeHost ||
+          req.headers.host === `${probeHost}:${port}`)
+      const gatewayRequest =
+        embedded?.publicPort !== undefined &&
+        req.headers.host === embedded.gatewayHost
+      const expectedHost = publicRequest
+        ? embedded?.publicHost
+        : embedded?.privateHost
+      if (
+        embedded &&
+        req.headers.host !== expectedHost &&
+        !(visibility === 'private' && gatewayRequest) &&
+        !probe
+      )
+        return reply(res, 400)
+      if (
+        path === readinessPath &&
+        req.method === 'GET' &&
+        (!publicRequest || visibility === 'public')
+      ) {
+        if (!listeningReady) return reply(res, 503)
+        void Promise.all([
+          dependencies.checkReady(),
+          embedded?.authorization.ready()
+        ]).then(
+          () => reply(res, draining ? 503 : 200),
+          () => reply(res, 503)
+        )
+        return
+      }
+      const route =
+        embedded && !gatewayRequest
+          ? authorizationRoute(
+              path,
+              req.method ?? '',
+              publicRequest ? 'public' : 'private'
+            )
+          : 'unknown'
+      if (route === 'method') return reply(res, 405)
+      if (route === 'allowed' && embedded) {
+        const timer = setTimeout(() => res.destroy(), 10000)
+        timer.unref()
+        res.once('close', () => clearTimeout(timer))
+        if (visibility === 'public') req.headers['x-forwarded-proto'] = 'https'
+        if (
+          visibility === 'public' &&
+          (req.headers['content-length'] !== undefined ||
+            req.headers['transfer-encoding'] !== undefined)
+        ) {
+          void publicBody(req, res)
+          return
+        }
+        embedded.authorization.handler(req, res)
+        return
+      }
+      if (publicRequest) return reply(res, 404)
+      if (path === '/health' && req.method === 'GET') return reply(res, 200)
+      if (path !== '/graphql') return reply(res, 404)
+      // Yoga retains gateway HMAC, forwarded identity and interop validation.
+      void Promise.resolve()
+        .then(() => dependencies.graphql(req, res))
+        .catch(() => {
+          dependencies.onError()
+          if (!res.headersSent) reply(res, 503)
+          else res.destroy()
+        })
+    }
+  const server = createServer(handler('private'))
+  const publicServer =
+    embedded?.publicPort !== undefined
+      ? createServer(handler('public'))
+      : undefined
+  const servers = publicServer ? [server, publicServer] : [server]
+  for (const listener of servers) {
+    listener.requestTimeout = 10000
+    listener.headersTimeout = 10000
+    listener.maxConnections = 128
+  }
   try {
     await embedded?.authorization.start()
     if (embedded)
@@ -116,19 +214,60 @@ export async function createUsersHost(dependencies: UsersHostDependencies) {
   }
   return {
     server,
+    publicServer,
+    async listen(port: number, hostname: string): Promise<void> {
+      privatePort = port
+      listeningReady = false
+      try {
+        for (const listener of servers) {
+          await new Promise<void>((resolve, reject) => {
+            listener.once('error', reject)
+            listener.listen(
+              listener === publicServer ? embedded!.publicPort! : port,
+              hostname,
+              () => {
+                listener.off('error', reject)
+                resolve()
+              }
+            )
+          })
+        }
+        listeningReady = true
+      } catch (error) {
+        await this.close()
+        throw error
+      }
+      for (const listener of servers) {
+        const unavailable = () => {
+          if (draining) return
+          dependencies.onError()
+          void this.close().catch(() => dependencies.onError())
+        }
+        listener.on('error', unavailable)
+        listener.once('close', unavailable)
+      }
+    },
     close(): Promise<boolean> {
       if (closing) return closing
       draining = true
       clearInterval(maintenance)
       const stopped = embedded?.authorization.stop(AbortSignal.timeout(10000))
-      const transportsClosed = new Promise<void>((resolve) => {
-        const timer = setTimeout(() => server.closeAllConnections(), 10000)
-        timer.unref()
-        server.close(() => {
-          clearTimeout(timer)
-          resolve()
-        })
-      })
+      const transportsClosed = Promise.all(
+        servers.map(
+          (listener) =>
+            new Promise<void>((resolve) => {
+              const timer = setTimeout(
+                () => listener.closeAllConnections(),
+                10000
+              )
+              timer.unref()
+              listener.close(() => {
+                clearTimeout(timer)
+                resolve()
+              })
+            })
+        )
+      )
       settled = (async () => {
         const results = await Promise.allSettled([
           transportsClosed,

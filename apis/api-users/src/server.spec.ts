@@ -1,5 +1,6 @@
 import { EventEmitter } from 'node:events'
-import type { IncomingMessage, ServerResponse } from 'node:http'
+import { type IncomingMessage, type ServerResponse, Server } from 'node:http'
+import { Readable } from 'node:stream'
 
 import { retireMcpAccount } from './schema/userDelete/service/retireMcpAccount'
 import { type UsersHostDependencies, createUsersHost } from './server'
@@ -34,7 +35,12 @@ function request(
   url: string,
   hostname = 'issuer.example',
   method = 'GET',
-  headers: Record<string, string | undefined> = {}
+  headers: Record<string, string | undefined> = {},
+  listener: 'private' | 'public' = 'private',
+  socket = {
+    localAddress: '10.0.1.5',
+    localPort: listener === 'public' ? 8080 : 4002
+  }
 ) {
   const res = Object.assign(new EventEmitter(), {
     writeHead: vi.fn(),
@@ -42,9 +48,16 @@ function request(
     destroy: vi.fn(),
     headersSent: false
   })
-  host.server.emit(
+  const server = listener === 'public' ? host.publicServer : host.server
+  if (!server) throw new Error('Listener unavailable')
+  server.emit(
     'request',
-    { url, method, headers: { host: hostname, ...headers } } as IncomingMessage,
+    {
+      url,
+      method,
+      headers: { host: hostname, ...headers },
+      socket
+    } as IncomingMessage,
     res as unknown as ServerResponse
   )
   return res
@@ -218,6 +231,7 @@ describe('composed Users host', () => {
     const { dependencies } = fixture()
     dependencies.embedded = undefined
     host = await createUsersHost(dependencies)
+    expect(host.publicServer).toBeUndefined()
     request(host, '/graphql', 'gateway', 'POST')
     expect(
       request(host, '/.well-known/openid-configuration', 'gateway').writeHead
@@ -285,5 +299,374 @@ describe('composed Users host', () => {
     expect(dependencies.disconnect).toHaveBeenCalledOnce()
     expect(dependencies.onError).toHaveBeenCalledOnce()
     host = undefined
+  })
+})
+
+describe('dedicated public Users listener', () => {
+  let host: Awaited<ReturnType<typeof createUsersHost>> | undefined
+  function dualFixture() {
+    const result = fixture()
+    result.dependencies.embedded = {
+      ...result.dependencies.embedded!,
+      publicPort: 8080,
+      gatewayHost: 'api-users.stage.internal:4002'
+    }
+    return result
+  }
+
+  afterEach(async () => {
+    await host?.close()
+    vi.useRealTimers()
+    vi.restoreAllMocks()
+  })
+
+  function mockListening() {
+    vi.spyOn(Server.prototype, 'listen').mockImplementation(function (
+      this: Server,
+      ...args: unknown[]
+    ) {
+      const callback = args.at(-1)
+      if (typeof callback === 'function') callback()
+      return this
+    })
+  }
+
+  it('drains the private listener when the public listener becomes unavailable', async () => {
+    mockListening()
+    const { dependencies } = dualFixture()
+    host = await createUsersHost(dependencies)
+    await host.listen(4002, '0.0.0.0')
+    host.publicServer!.emit('close')
+    expect(
+      request(host, '/.well-known/apollo/server-health', 'users.internal')
+        .writeHead
+    ).toHaveBeenCalledWith(503, expect.any(Object))
+    await host.settle()
+    expect(dependencies.onError).toHaveBeenCalledOnce()
+    expect(dependencies.disconnect).toHaveBeenCalledOnce()
+  })
+
+  it('preserves request timeouts and distrusts forwarded Host on both ports', async () => {
+    vi.useFakeTimers()
+    const { dependencies, authorization } = dualFixture()
+    host = await createUsersHost(dependencies)
+    for (const listener of ['private', 'public'] as const) {
+      const server = listener === 'public' ? host.publicServer! : host.server
+      expect(server.requestTimeout).toBe(10000)
+      expect(server.headersTimeout).toBe(10000)
+      expect(server.maxConnections).toBe(128)
+      const hostname =
+        listener === 'public' ? 'issuer.example' : 'users.internal'
+      const url = listener === 'public' ? '/token' : '/internal/reads/exchange'
+      for (const headers of [
+        { forwarded: `host=${hostname}` },
+        { 'x-forwarded-host': hostname }
+      ]) {
+        expect(
+          request(host, url, hostname, 'POST', headers, listener).writeHead
+        ).toHaveBeenCalledWith(400, expect.any(Object))
+      }
+      const response = request(host, url, hostname, 'POST', {}, listener)
+      await vi.advanceTimersByTimeAsync(10000)
+      expect(response.destroy).toHaveBeenCalledOnce()
+      response.emit('close')
+    }
+    expect(authorization.handler).toHaveBeenCalledTimes(2)
+  })
+
+  it.each([
+    ['/graphql', 'POST', 'issuer.example', 404],
+    ['/token/introspection', 'POST', 'issuer.example', 404],
+    ['/internal/reads/exchange', 'POST', 'issuer.example', 404],
+    ['/health', 'GET', 'issuer.example', 404],
+    ['/unknown', 'GET', 'issuer.example', 404],
+    ['/token', 'GET', 'issuer.example', 405],
+    ['/auth/../token', 'POST', 'issuer.example', 400],
+    ['/token', 'POST', 'users.internal', 400],
+    ['/token', 'POST', 'api-users.stage.internal:4002', 400],
+    ['/token', 'POST', 'attacker.example', 400]
+  ])(
+    'denies public %s %s with Host %s',
+    async (url, method, hostname, status) => {
+      const { dependencies, authorization } = dualFixture()
+      host = await createUsersHost(dependencies)
+      expect(
+        request(
+          host,
+          url,
+          hostname,
+          method,
+          { authorization: 'Bearer service' },
+          'public'
+        ).writeHead
+      ).toHaveBeenCalledWith(status, expect.any(Object))
+      expect(authorization.handler).not.toHaveBeenCalled()
+      expect(dependencies.graphql).not.toHaveBeenCalled()
+    }
+  )
+
+  it.each(['private', 'public'] as const)(
+    'accepts only the matching target-IP GET probe on the %s socket',
+    async (listener) => {
+      mockListening()
+      const { dependencies, authorization } = dualFixture()
+      host = await createUsersHost(dependencies)
+      await host.listen(4002, '0.0.0.0')
+      const probePath = '/.well-known/apollo/server-health'
+      const port = listener === 'public' ? 8080 : 4002
+      for (const hostname of ['10.0.1.5', `10.0.1.5:${port}`]) {
+        const response = request(host, probePath, hostname, 'GET', {}, listener)
+        await vi.waitFor(() =>
+          expect(response.writeHead).toHaveBeenCalledWith(
+            200,
+            expect.any(Object)
+          )
+        )
+      }
+      for (const [url, method, hostname] of [
+        [probePath, 'POST', `10.0.1.5:${port}`],
+        [`${probePath}/`, 'GET', `10.0.1.5:${port}`],
+        [`${probePath}?x=1`, 'GET', `10.0.1.5:${port}`],
+        ['/health', 'GET', `10.0.1.5:${port}`],
+        ['/token', 'POST', `10.0.1.5:${port}`],
+        ['/graphql', 'POST', `10.0.1.5:${port}`],
+        ['/internal/reads/exchange', 'POST', `10.0.1.5:${port}`],
+        [probePath, 'GET', '10.0.1.6'],
+        [probePath, 'GET', `10.0.1.5:${listener === 'public' ? 4002 : 8080}`]
+      ]) {
+        expect(
+          request(host, url, hostname, method, {}, listener).writeHead
+        ).toHaveBeenCalledWith(400, expect.any(Object))
+      }
+      expect(
+        request(host, probePath, `10.0.1.5:${port}`, 'GET', {}, listener, {
+          localAddress: '10.0.1.5',
+          localPort: 9999
+        }).writeHead
+      ).toHaveBeenCalledWith(400, expect.any(Object))
+      expect(authorization.handler).not.toHaveBeenCalled()
+      expect(dependencies.graphql).not.toHaveBeenCalled()
+    }
+  )
+
+  it('reports shared readiness, startup and drain on both ports', async () => {
+    mockListening()
+    const { dependencies, authorization, stopWorkers } = dualFixture()
+    host = await createUsersHost(dependencies)
+    const probePath = '/.well-known/apollo/server-health'
+    expect(
+      request(host, probePath, '10.0.1.5', 'GET', {}, 'public').writeHead
+    ).toHaveBeenCalledWith(503, expect.any(Object))
+    await host.listen(4002, '0.0.0.0')
+    expect(host.server.listen).toHaveBeenCalledWith(
+      4002,
+      '0.0.0.0',
+      expect.any(Function)
+    )
+    expect(host.publicServer!.listen).toHaveBeenCalledWith(
+      8080,
+      '0.0.0.0',
+      expect.any(Function)
+    )
+    for (const listener of ['private', 'public'] as const) {
+      authorization.ready.mockRejectedValueOnce(
+        new Error('authority unavailable')
+      )
+      const failedAuthority = request(
+        host,
+        probePath,
+        '10.0.1.5',
+        'GET',
+        {},
+        listener
+      )
+      await vi.waitFor(() =>
+        expect(failedAuthority.writeHead).toHaveBeenCalledWith(
+          503,
+          expect.any(Object)
+        )
+      )
+      vi.mocked(dependencies.checkReady).mockRejectedValueOnce(
+        new Error('users unavailable')
+      )
+      const failedUsers = request(
+        host,
+        probePath,
+        '10.0.1.5',
+        'GET',
+        {},
+        listener
+      )
+      await vi.waitFor(() =>
+        expect(failedUsers.writeHead).toHaveBeenCalledWith(
+          503,
+          expect.any(Object)
+        )
+      )
+    }
+    const closePrivate = vi.spyOn(host.server, 'close')
+    const closePublic = vi.spyOn(host.publicServer!, 'close')
+    const closing = host.close()
+    for (const listener of ['private', 'public'] as const) {
+      expect(
+        request(host, probePath, '10.0.1.5', 'GET', {}, listener).writeHead
+      ).toHaveBeenCalledWith(503, expect.any(Object))
+    }
+    await expect(closing).resolves.toBe(true)
+    expect(closePrivate).toHaveBeenCalledOnce()
+    expect(closePublic).toHaveBeenCalledOnce()
+    expect(authorization.start).toHaveBeenCalledOnce()
+    expect(stopWorkers).toHaveBeenCalledOnce()
+    expect(dependencies.disconnect).toHaveBeenCalledOnce()
+  })
+
+  it.each(['private', 'public'] as const)(
+    'closes both listeners and shared dependencies if the %s bind fails',
+    async (listener) => {
+      mockListening()
+      const { dependencies, stopWorkers } = dualFixture()
+      host = await createUsersHost(dependencies)
+      const failed = listener === 'public' ? host.publicServer! : host.server
+      vi.spyOn(failed, 'listen').mockImplementation(function (this: Server) {
+        queueMicrotask(() => this.emit('error', new Error('EADDRINUSE')))
+        return this
+      })
+      const closePrivate = vi.spyOn(host.server, 'close')
+      const closePublic = vi.spyOn(host.publicServer!, 'close')
+      await expect(host.listen(4002, '0.0.0.0')).rejects.toThrow('EADDRINUSE')
+      expect(closePrivate).toHaveBeenCalledOnce()
+      expect(closePublic).toHaveBeenCalledOnce()
+      expect(stopWorkers).toHaveBeenCalledOnce()
+      expect(dependencies.disconnect).toHaveBeenCalledOnce()
+    }
+  )
+
+  it.each([
+    {
+      headers: { 'content-length': '16385' },
+      chunks: [Buffer.alloc(16385)],
+      allowed: false
+    },
+    {
+      headers: { 'transfer-encoding': 'chunked' },
+      chunks: [Buffer.alloc(8192), Buffer.alloc(8193)],
+      allowed: false
+    },
+    {
+      headers: { 'content-length': '16384' },
+      chunks: [Buffer.alloc(16384, 'a')],
+      allowed: true
+    },
+    {
+      headers: { 'transfer-encoding': 'chunked' },
+      chunks: [Buffer.alloc(8192, 'a'), Buffer.alloc(8192, 'a')],
+      allowed: true
+    }
+  ])(
+    'enforces the public 16 KiB body limit before dispatch: $headers, allowed=$allowed',
+    async ({ headers, chunks, allowed }) => {
+      const { dependencies, authorization } = dualFixture()
+      host = await createUsersHost(dependencies)
+      const input = Object.assign(Readable.from(chunks), {
+        url: '/token',
+        method: 'POST',
+        headers: {
+          host: 'issuer.example',
+          'x-forwarded-proto': 'http,attacker',
+          ...headers
+        },
+        socket: { localAddress: '10.0.1.5', localPort: 8080 }
+      })
+      const response = Object.assign(new EventEmitter(), {
+        writeHead: vi.fn(),
+        end: vi.fn(),
+        destroy: vi.fn(),
+        headersSent: false
+      })
+      host.publicServer!.emit('request', input, response)
+      if (!allowed) {
+        await vi.waitFor(() =>
+          expect(response.writeHead).toHaveBeenCalledWith(
+            413,
+            expect.any(Object)
+          )
+        )
+        expect(authorization.handler).not.toHaveBeenCalled()
+      } else {
+        await vi.waitFor(() =>
+          expect(authorization.handler).toHaveBeenCalledOnce()
+        )
+        const forwarded = authorization.handler.mock
+          .calls[0][0] as IncomingMessage
+        expect(forwarded.headers['x-forwarded-proto']).toBe('https')
+        const body: Buffer[] = []
+        for await (const chunk of forwarded) body.push(Buffer.from(chunk))
+        expect(Buffer.concat(body).equals(Buffer.alloc(16384, 'a'))).toBe(true)
+      }
+      response.emit('close')
+    }
+  )
+
+  it('routes public OAuth only on the public socket and preserves private credentials', async () => {
+    const { dependencies, authorization } = dualFixture()
+    host = await createUsersHost(dependencies)
+    const response = request(
+      host,
+      '/token',
+      'issuer.example',
+      'POST',
+      {},
+      'public'
+    )
+    expect(authorization.handler).toHaveBeenCalledOnce()
+    response.emit('close')
+    authorization.handler.mockClear()
+    expect(
+      request(host, '/token', 'issuer.example', 'POST').writeHead
+    ).toHaveBeenCalledWith(400, expect.any(Object))
+    expect(authorization.handler).not.toHaveBeenCalled()
+    const privateResponse = request(
+      host,
+      '/internal/reads/exchange',
+      'users.internal',
+      'POST',
+      { authorization: 'Bearer service' }
+    )
+    expect(authorization.handler).toHaveBeenCalledWith(
+      expect.objectContaining({
+        headers: expect.objectContaining({ authorization: 'Bearer service' })
+      }),
+      privateResponse
+    )
+    privateResponse.emit('close')
+  })
+
+  it('passes the existing Gateway GraphQL request to Yoga without granting authority access', async () => {
+    const { dependencies, authorization } = dualFixture()
+    host = await createUsersHost(dependencies)
+    request(host, '/graphql', 'api-users.stage.internal:4002', 'POST', {
+      'x-hive-signature': 'existing-hmac',
+      'x-forwarded-for': 'gateway-ip'
+    })
+    await vi.waitFor(() =>
+      expect(dependencies.graphql).toHaveBeenCalledWith(
+        expect.objectContaining({
+          headers: expect.objectContaining({
+            'x-hive-signature': 'existing-hmac',
+            'x-forwarded-for': 'gateway-ip'
+          })
+        }),
+        expect.any(Object)
+      )
+    )
+    expect(
+      request(
+        host,
+        '/internal/reads/exchange',
+        'api-users.stage.internal:4002',
+        'POST'
+      ).writeHead
+    ).toHaveBeenCalledWith(404, expect.any(Object))
+    expect(authorization.handler).not.toHaveBeenCalled()
   })
 })
