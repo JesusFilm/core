@@ -187,8 +187,7 @@ export function VideoInformation({
       // The server accepts a legacy, non-public-style slug as long as it is
       // unchanged, so only an edited slug has to be public-style.
       .test('valid-slug-format', function validSlugFormat(value) {
-        if (value == null || value === '' || value === slugBaseline)
-          return true
+        if (value == null || value === '' || value === slugBaseline) return true
         const message = getSlugFormatError(value)
         return message == null ? true : this.createError({ message })
       }),
