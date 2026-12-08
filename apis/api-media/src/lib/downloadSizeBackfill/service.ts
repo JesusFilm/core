@@ -2,9 +2,9 @@ import { Prisma, prisma } from '@core/prisma/media/client'
 
 import { logger } from '../../logger'
 import { getVideo } from '../../schema/mux/video/service'
+import { createConcurrencyLimiter } from '../concurrencyLimiter'
 
 import { MUX_STREAM_BASE_URL, classifyProvider } from './classifyProvider'
-import { createConcurrencyLimiter } from './concurrencyLimiter'
 import { createFetchHttpSizeClient } from './httpSize'
 import { resolveLegacySize } from './resolveLegacySize'
 import { resolveMuxSize } from './resolveMuxSize'

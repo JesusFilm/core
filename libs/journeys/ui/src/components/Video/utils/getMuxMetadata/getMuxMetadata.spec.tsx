@@ -43,14 +43,7 @@ describe('getMuxMetadata', () => {
         mobileCinematicHigh: null
       }
     ],
-    variant: null,
-    variantLanguages: [
-      {
-        __typename: 'Language',
-        id: 'languageId',
-        name: [{ __typename: 'LanguageName', value: 'language', primary: true }]
-      }
-    ]
+    variant: null
   }
   const youtubeMediaVideo: YoutubeVideo = {
     __typename: 'YouTube',

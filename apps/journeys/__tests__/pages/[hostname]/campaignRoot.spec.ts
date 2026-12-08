@@ -1,3 +1,5 @@
+import { GetStaticPropsContext } from 'next'
+
 import { campaignPublic, eurRegion } from '@core/journeys/ui/Campaign/testData'
 
 import { CampaignPageKind } from '../../../__generated__/globalTypes'
@@ -33,9 +35,9 @@ vi.mock('next-i18next/pages/serverSideTranslations', () => ({
 
 const HOSTNAME = 'christmas.example.org'
 
-function context(
-  params: Record<string, string> = {}
-): ReturnType<typeof routeContext> {
+function context<Params extends Record<string, string>>(
+  params: Params
+): GetStaticPropsContext<{ hostname: string } & Params> {
   return routeContext({ hostname: HOSTNAME, ...params })
 }
 
@@ -58,7 +60,7 @@ describe('custom domain', () => {
 
   describe('with a published campaign', () => {
     it('serves its landing page on /, regenerated every 60 s', async () => {
-      expect(await getHostRootStaticProps(context())).toEqual({
+      expect(await getHostRootStaticProps(context({}))).toEqual({
         props: {
           flags: {},
           _nextI18Next: {},
@@ -161,7 +163,7 @@ describe('custom domain', () => {
         .mockResolvedValueOnce({ data: { journeys: [journeyRow('only')] } })
         .mockResolvedValueOnce({ data: { journey: journeyRow('only') } })
 
-      const result = await getHostRootStaticProps(context())
+      const result = await getHostRootStaticProps(context({}))
 
       expect(mockQuery.mock.calls[0][0].variables).toEqual({
         options: { hostname: HOSTNAME, journeyCollection: true }
@@ -190,7 +192,7 @@ describe('custom domain', () => {
     it('is not found when the domain has no collection', async () => {
       mockQuery.mockResolvedValueOnce({ data: { journeys: null } })
 
-      expect(await getHostRootStaticProps(context())).toEqual(
+      expect(await getHostRootStaticProps(context({}))).toEqual(
         expect.objectContaining({ notFound: true, revalidate: 1 })
       )
     })

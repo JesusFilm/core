@@ -5,6 +5,7 @@ import { prisma } from '@core/prisma/media/client'
 import { DateTimeFilter, builder, toPrismaDateTimeFilter } from '../builder'
 import { Language } from '../language'
 import { MaxResolutionTier } from '../mux/video/enums'
+import { assertVideoCanHavePlayableVariant } from '../video/lib/videoLabelRules/videoLabelRules'
 
 import { createMuxVideoForUpload, resumeVideoVariantUpload } from './service'
 
@@ -166,6 +167,7 @@ builder.mutationFields((t) => ({
       input: t.arg({ type: VideoVariantUploadStartInput, required: true })
     },
     resolve: async (query, _root, { input }) => {
+      await assertVideoCanHavePlayableVariant(input.videoId)
       return await prisma.videoVariantUpload.create({
         ...query,
         data: {
