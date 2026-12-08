@@ -197,7 +197,7 @@
     "codecov": {
       "executor": "nx:run-commands",
       "options": {
-        "command": "codecov -f coverage/apps/resources/cobertura-coverage.xml -F apps.resources"
+        "command": "codecov -f coverage/apps/resources/cobertura-coverage.xml -F apps.resources -Z"
       }
     }
   }

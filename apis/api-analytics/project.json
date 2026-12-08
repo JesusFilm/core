@@ -82,7 +82,7 @@
     "codecov": {
       "executor": "nx:run-commands",
       "options": {
-        "command": "codecov -f coverage/apis/api-analytics/cobertura-coverage.xml -F apps.api-analytics"
+        "command": "codecov -f coverage/apis/api-analytics/cobertura-coverage.xml -F apps.api-analytics -Z"
       }
     },
     "sites-add-goals": {

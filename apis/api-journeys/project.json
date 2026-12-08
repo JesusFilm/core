@@ -82,7 +82,7 @@
     "codecov": {
       "executor": "nx:run-commands",
       "options": {
-        "command": "codecov -f coverage/apis/api-journeys/cobertura-coverage.xml -F apps.api-journeys"
+        "command": "codecov -f coverage/apis/api-journeys/cobertura-coverage.xml -F apps.api-journeys -Z"
       }
     },
     "email": {

@@ -81,7 +81,7 @@
     "codecov": {
       "executor": "nx:run-commands",
       "options": {
-        "command": "codecov -f coverage/apis/api-users/cobertura-coverage.xml -F apps.api-users"
+        "command": "codecov -f coverage/apis/api-users/cobertura-coverage.xml -F apps.api-users -Z"
       }
     },
     "email": {
