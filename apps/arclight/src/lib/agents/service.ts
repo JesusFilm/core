@@ -218,7 +218,7 @@ function pageSize(limit: number | undefined): number {
 function parseCursor(cursor: string | undefined): number {
   if (cursor == null || cursor === '') return 0
   const offset = Number(cursor)
-  if (Number.isInteger(offset) && offset >= 0) return offset
+  if (/^\d+$/.test(cursor) && Number.isSafeInteger(offset)) return offset
   throw new AgentsError('bad_request', 400, `Invalid cursor "${cursor}".`)
 }
 
