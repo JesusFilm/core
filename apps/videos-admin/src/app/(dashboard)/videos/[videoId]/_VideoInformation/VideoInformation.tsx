@@ -32,6 +32,7 @@ import { Dialog } from '@core/shared/ui/Dialog'
 import { CancelButton } from '../../../../../components/CancelButton'
 import { SaveButton } from '../../../../../components/SaveButton'
 import { videoLabels, videoStatuses } from '../../../../../constants'
+import { getSlugFormatError } from '../../../../../libs/getSlugFormatError'
 import { getValidChildLabels } from '../../../../../libs/getValidChildLabels'
 import { DEFAULT_VIDEO_LANGUAGE_ID } from '../../constants'
 
@@ -180,7 +181,17 @@ export function VideoInformation({
       .trim()
       .required('Title is required')
       .max(60, 'Title must be 60 characters or less'),
-    url: string().trim().required('URL is required'),
+    url: string()
+      .trim()
+      .required('URL is required')
+      // The server accepts a legacy, non-public-style slug as long as it is
+      // unchanged, so only an edited slug has to be public-style.
+      .test('valid-slug-format', function validSlugFormat(value) {
+        if (value == null || value === '' || value === slugBaseline)
+          return true
+        const message = getSlugFormatError(value)
+        return message == null ? true : this.createError({ message })
+      }),
     published: string().required('Published is required'),
     label: string().required('Label is required')
   })
