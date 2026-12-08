@@ -53,7 +53,7 @@ export async function seedTags(): Promise<void> {
     'Anger',
     'Apologetics',
     'Finances',
-    'Gospel presentations',
+    'Gospel Presentations',
     'Health',
     'Holy Spirit',
     "Jesus' Life",
@@ -62,7 +62,7 @@ export async function seedTags(): Promise<void> {
     'Work & Success'
   ])
   await upsertTag('Holidays', [
-    'Christmas/New Years',
+    'Christmas/New Year',
     'Easter',
     'Ramadan',
     'Halloween',
