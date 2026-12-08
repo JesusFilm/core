@@ -1,10 +1,12 @@
-import { prisma } from '@core/prisma/media/client'
-
 import { updateVideoVariantInAlgolia } from '../../lib/algolia/algoliaVideoVariantUpdate'
 import {
   removeLanguageFromVideoIfUnused,
   updateParentCollectionLanguages
 } from '../video/lib/updateAvailableLanguages'
+import {
+  publishVideoVariantOrRevert,
+  unpublishVideoVariantIfRequested
+} from '../videoVariant/service/systemWrites'
 
 import {
   ProcessingStages,
@@ -248,27 +250,12 @@ async function reconcileUnpublishVariant({
       : notApplicableStage()
 
   try {
-    // Gate the write on the reconciliation row's state at write time, in the
-    // same statement, like the publish side in reconcileVideoVariantReconciliation:
-    // this run read `published = false` earlier, and an editor may have
-    // republished since. It matches rows rather than changing them, so a retry
-    // after a partial failure (Variant already unpublished, language removal
-    // not yet done) still goes on to finish the job.
-    const unpublished = await prisma.$executeRaw`
-      UPDATE "VideoVariant"
-      SET published = false
-      WHERE id = ${variant.id}
-        AND EXISTS (
-          SELECT 1 FROM "VideoVariantReconciliation"
-          WHERE "videoVariantId" = ${variant.id} AND published = false
-        )
-    `
     // A republish won: leave its languages alone. Its own request is already
     // due and will reconcile them.
-    if (unpublished > 0) {
+    await unpublishVideoVariantIfRequested(variant, async () => {
       await removeLanguageFromVideoIfUnused(variant.videoId, variant.languageId)
       await updateParentCollectionLanguages(variant.videoId)
-    }
+    })
   } catch (error) {
     // generatedParentStages() seeds parentSync's attempts assuming success
     // (previousAttempts + 1), so the failure here reuses that count rather
@@ -390,25 +377,16 @@ export async function reconcileGeneratedParentVariant({
   )
 
   try {
-    if (!variant.published) {
-      await prisma.videoVariant.update({
-        where: { id: variant.id },
-        data: { published: true }
-      })
+    const index = async (): Promise<void> => {
+      await updateVideoVariantInAlgolia(variant.id)
     }
-    await updateVideoVariantInAlgolia(variant.id)
+    if (variant.published) {
+      await index()
+    } else {
+      await publishVideoVariantOrRevert(variant, index)
+    }
     stages.algoliaVariant = completedStage(stages.algoliaVariant.attempts + 1)
   } catch (error) {
-    if (!variant.published) {
-      try {
-        await prisma.videoVariant.update({
-          where: { id: variant.id },
-          data: { published: false }
-        })
-      } catch {
-        // fall through; the persisted degraded status below records the failure
-      }
-    }
     stages.algoliaVariant = failedStage(
       error,
       stages.algoliaVariant.attempts + 1
