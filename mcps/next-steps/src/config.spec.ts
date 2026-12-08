@@ -6,6 +6,18 @@ const valid = {
 }
 
 describe('MCP configuration', () => {
+  it('keeps stage limits and readiness admission when redundant environment keys are omitted', () => {
+    expect(readConfig(valid)).toMatchObject({
+      port: 4010,
+      requestDeadlineMs: 20000,
+      drainDeadlineMs: 10000,
+      maxRequestBytes: 278528,
+      maxResponseBytes: 1048576,
+      maxConcurrentRequests: 64,
+      admissionEnabled: true
+    })
+  })
+
   it.each([
     {},
     { ...valid, MCP_AUTH_MODE: 'enabled' },
