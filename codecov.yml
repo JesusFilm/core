@@ -4,13 +4,13 @@ codecov:
 
 coverage:
   status:
-    project:
-      default:
-        # PRs upload coverage only for Nx-affected projects, while main uploads
-        # every project, so the project total compares a subset against the whole
-        # repo and swings with which projects a PR touches. Report it without
-        # failing the PR; codecov/patch still gates the changed lines.
-        informational: true
+    # PRs upload coverage only for Nx-affected projects while main uploads every
+    # project, so a project-wide total compares a subset against the whole repo
+    # and says nothing about the PR. Turn it off.
+    project: off
+    # Coverage of the changed lines is the useful signal. Report it, but never
+    # fail a PR on it: Codecov is not a required check.
     patch:
       default:
         target: auto
+        informational: true

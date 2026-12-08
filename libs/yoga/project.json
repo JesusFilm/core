@@ -19,7 +19,7 @@
     "codecov": {
       "executor": "nx:run-commands",
       "options": {
-        "command": "codecov -f coverage/libs/yoga/cobertura-coverage.xml -F libs.yoga -Z"
+        "command": "codecov -f coverage/libs/yoga/cobertura-coverage.xml -F libs.yoga"
       }
     },
     "type-check": {

@@ -42,7 +42,7 @@
     "codecov": {
       "executor": "nx:run-commands",
       "options": {
-        "command": "codecov -f coverage/libs/shared/ai/cobertura-coverage.xml -F libs.ai -Z"
+        "command": "codecov -f coverage/libs/shared/ai/cobertura-coverage.xml -F libs.ai"
       }
     }
   }

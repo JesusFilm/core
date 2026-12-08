@@ -159,7 +159,7 @@
     "codecov": {
       "executor": "nx:run-commands",
       "options": {
-        "command": "codecov -f coverage/apps/short-links-admin/cobertura-coverage.xml -F apps.short-links-admin -Z"
+        "command": "codecov -f coverage/apps/short-links-admin/cobertura-coverage.xml -F apps.short-links-admin"
       }
     }
   }

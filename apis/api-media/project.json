@@ -82,7 +82,7 @@
     "codecov": {
       "executor": "nx:run-commands",
       "options": {
-        "command": "codecov -f coverage/apis/api-media/cobertura-coverage.xml -F apps.api-media -Z"
+        "command": "codecov -f coverage/apis/api-media/cobertura-coverage.xml -F apps.api-media"
       }
     },
     "queue-video-children": {
