@@ -1,3 +1,5 @@
+import { generateCacheKey, getWithStaleCache } from '../cache'
+
 import {
   AgentsSource,
   LanguageRef,
@@ -11,7 +13,6 @@ import {
 const GATEWAY_URL =
   process.env.AGENTS_GATEWAY_URL ?? 'https://api-gateway.central.jesusfilm.org/'
 
-const CACHE_TTL_MS = 10 * 60 * 1000
 const GATEWAY_TIMEOUT_MS = 10_000
 
 interface GatewayText {
@@ -97,8 +98,6 @@ const LISTING_QUERY = `
   }
 `
 
-const cache = new Map<string, { expires: number; value: unknown }>()
-
 async function post<T>(
   name: string,
   query: string,
@@ -131,28 +130,37 @@ async function post<T>(
   }
 }
 
+async function load<T>(
+  name: string,
+  query: string,
+  variables: Record<string, unknown>,
+  notFoundValue?: T
+): Promise<{ value: T }> {
+  const body = await post<T>(name, query, variables)
+  if ((body.errors?.length ?? 0) > 0) {
+    const notFound =
+      body.errors?.some((e) => /not found/i.test(e.message)) ?? false
+    if (notFound && notFoundValue !== undefined) return { value: notFoundValue }
+    throw new SourceError(`Gateway error in ${name}`)
+  }
+  if (body.data == null) {
+    throw new SourceError(`Gateway returned no data for ${name}`)
+  }
+  return { value: body.data }
+}
+
 async function request<T>(
   name: string,
   query: string,
   variables: Record<string, unknown>,
   notFoundValue?: T
 ): Promise<T> {
-  const key = JSON.stringify([name, variables])
-  const hit = cache.get(key)
-  if (hit != null && hit.expires > Date.now()) return hit.value as T
-
-  const body = await post<T>(name, query, variables)
-  if ((body.errors?.length ?? 0) > 0) {
-    const notFound =
-      body.errors?.some((e) => /not found/i.test(e.message)) ?? false
-    if (notFound && notFoundValue !== undefined) return notFoundValue
-    throw new SourceError(`Gateway error in ${name}`)
-  }
-  if (body.data == null) {
-    throw new SourceError(`Gateway returned no data for ${name}`)
-  }
-  cache.set(key, { expires: Date.now() + CACHE_TTL_MS, value: body.data })
-  return body.data
+  let pending: Promise<{ value: T }> | undefined
+  const { value } = await getWithStaleCache(
+    generateCacheKey(['agents', name, JSON.stringify(variables)]),
+    () => (pending ??= load(name, query, variables, notFoundValue))
+  )
+  return value
 }
 
 function localized(texts: GatewayText[]): LocalizedText[] {
