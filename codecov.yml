@@ -1,15 +1,9 @@
 codecov:
-  # Nx restores coverage for unchanged test inputs, including its original timestamp.
   max_report_age: off
 
 coverage:
   status:
-    # PRs and main pushes both upload coverage only for the Nx-affected projects
-    # of that commit, so the project total covers a different subset each time
-    # and rises and falls with which projects were touched. Turn it off.
     project: off
-    # Coverage of the changed lines is the useful signal. Report it, but never
-    # fail a PR on it: Codecov is not a required check.
     patch:
       default:
         target: auto
