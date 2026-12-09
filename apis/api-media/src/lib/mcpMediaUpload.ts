@@ -1,0 +1,338 @@
+import { createHash } from 'node:crypto'
+
+import { type GraphQLParams } from 'graphql-yoga'
+import { Kind, getOperationAST, parse, valueFromASTUntyped } from 'graphql'
+import { z } from 'zod'
+
+import type { PrismaClient as JourneysDatabase } from '@core/prisma/journeys/client'
+import { Prisma, prisma } from '@core/prisma/media/client'
+import { assertDynamicRequest } from '@core/yoga/mcp/accessPolicy'
+import {
+  mediaUploadOperation,
+  mediaUploadTransport
+} from '@core/yoga/mcp/mediaUploadContract'
+import {
+  type ReadTrust,
+  fingerprint,
+  postJson,
+  verifyReadCredential
+} from '@core/yoga/mcp/readContract'
+
+import { resolveJourneyUploadTeamId } from './journeysAccess/journeysAccess'
+
+export interface McpUploadContext {
+  userId: string
+  connectionId: string
+  journeyId: string
+  teamId: string
+  input: z.infer<typeof mediaUploadTransport>['request']
+  stage: 'read' | 'output'
+  check: () => Promise<void>
+}
+
+export function uploadBindingMatches(
+  value: unknown,
+  context: Pick<McpUploadContext, 'connectionId' | 'journeyId'>
+): boolean {
+  const binding = z
+    .object({ connectionId: z.string(), journeyId: z.string() })
+    .safeParse(value)
+  return (
+    binding.success &&
+    binding.data.connectionId === context.connectionId &&
+    binding.data.journeyId === context.journeyId
+  )
+}
+
+function denied(): never {
+  throw new Error('ACCESS_DENIED_OR_NOT_FOUND')
+}
+
+/** Federation can add __typename and rename variables. Compare the executed
+ * field, arguments and scalar selection, rather than the printed document. */
+export function assertUploadOperation(
+  params: GraphQLParams,
+  input: McpUploadContext['input']
+) {
+  const expected = mediaUploadOperation(input)
+  const document = parse(params.query ?? '')
+  const operation = getOperationAST(document, params.operationName)
+  const root = operation?.selectionSet.selections.filter((selection) => {
+    if (selection.kind !== Kind.FIELD || selection.name.value !== '__typename')
+      return true
+    if (
+      selection.alias ||
+      selection.arguments?.length ||
+      selection.directives?.length ||
+      selection.selectionSet
+    )
+      denied()
+    return false
+  })
+  if (
+    !operation ||
+    document.definitions.length !== 1 ||
+    operation.directives?.length ||
+    root?.length !== 1
+  )
+    denied()
+  const field = root[0]
+  if (
+    field.kind !== Kind.FIELD ||
+    field.name.value !== expected.field ||
+    field.alias ||
+    field.directives?.length
+  )
+    denied()
+  const expectedOperation = getOperationAST(parse(expected.query))!
+  const expectedField = expectedOperation.selectionSet.selections[0]
+  if (
+    expectedField.kind !== Kind.FIELD ||
+    operation.operation !== expectedOperation.operation
+  )
+    denied()
+  const argumentsOf = (
+    node: typeof field,
+    variables: Record<string, unknown> | undefined
+  ) =>
+    Object.fromEntries(
+      (node.arguments ?? []).map((argument) => [
+        argument.name.value,
+        valueFromASTUntyped(argument.value, variables)
+      ])
+    )
+  const argumentHash = (value: Record<string, unknown>) =>
+    fingerprint(
+      Object.entries(value).sort(([left], [right]) => left.localeCompare(right))
+    )
+  if (
+    argumentHash(argumentsOf(field, params.variables)) !==
+    argumentHash(argumentsOf(expectedField, expected.variables))
+  )
+    denied()
+  const allowed = new Set(
+    expectedField.selectionSet?.selections.flatMap((selection) =>
+      selection.kind === Kind.FIELD ? [selection.name.value] : []
+    ) ?? []
+  )
+  // MuxVideo's federation key includes primaryLanguageId, which is always null
+  // for uploaded videos. Gateway adds it while collecting entity identity.
+  if (
+    expected.field === 'createMuxVideoUploadByFile' ||
+    expected.field === 'getMyMuxVideo'
+  )
+    allowed.add('primaryLanguageId')
+  for (const selection of field.selectionSet?.selections ?? []) {
+    if (
+      selection.kind !== Kind.FIELD ||
+      selection.alias ||
+      selection.directives?.length ||
+      selection.selectionSet ||
+      selection.arguments?.length ||
+      (!allowed.has(selection.name.value) &&
+        selection.name.value !== '__typename')
+    )
+      denied()
+  }
+}
+
+export function createUploadContext(
+  config: ReadTrust & { authorityUrl: string; authoritySecret: string },
+  journeys: JourneysDatabase,
+  enabled: { imageUploads: boolean; videoUploads: boolean }
+) {
+  return async (
+    request: Request,
+    params: GraphQLParams
+  ): Promise<McpUploadContext | undefined> => {
+    const header = request.headers.get('x-mcp-media')
+    if (!header) return
+    if (
+      header.length > 100000 ||
+      request.headers.has('authorization') ||
+      request.headers.has('interop-token')
+    )
+      denied()
+    const body = mediaUploadTransport.parse(
+      JSON.parse(Buffer.from(header, 'base64url').toString('utf8'))
+    )
+    const claims = verifyReadCredential(body.credential, config)
+    assertDynamicRequest(claims, body.request)
+    if (
+      claims.mode !== 'edit' ||
+      claims.scope !== 'journeys:edit' ||
+      claims.requestHash !== fingerprint(body.request) ||
+      !('journeyId' in body.request.input)
+    )
+      denied()
+    const journeyId = body.request.input.journeyId
+    if (!claims.journeyIds.includes(journeyId)) denied()
+    assertUploadOperation(params, body.request)
+    const kind =
+      'kind' in body.request.input ? body.request.input.kind : undefined
+    if (
+      (kind === 'image_upload' && !enabled.imageUploads) ||
+      (kind === 'video_upload' && !enabled.videoUploads)
+    )
+      denied()
+    let teamId: string | undefined
+    const check = async () => {
+      // API Users owns current person eligibility, grant expiry/revocation and
+      // the specific UserAIAgent connection. Never synthesize a Firebase token.
+      z.object({ allowed: z.literal(true) }).parse(
+        await postJson(
+          new URL('/internal/reads/media-upload-check', config.authorityUrl)
+            .href,
+          {
+            credential: body.credential,
+            permitId: body.permitId,
+            request: body.request
+          },
+          `Bearer ${config.authoritySecret}`
+        )
+      )
+      const profile = await journeys.journeyProfile.findUnique({
+        where: { userId: claims.subject }
+      })
+      const journey = await journeys.journey.findFirst({
+        where: {
+          id: journeyId,
+          aiEditingEnabled: true,
+          deletedAt: null,
+          archivedAt: null,
+          trashedAt: null,
+          status: { in: ['draft', 'published'] },
+          AND: [
+            { OR: [{ template: false }, { template: null }] },
+            { OR: [{ templateSite: false }, { templateSite: null }] },
+            {
+              OR: [
+                {
+                  userJourneys: {
+                    some: {
+                      userId: claims.subject,
+                      role: { in: ['owner', 'editor'] }
+                    }
+                  }
+                },
+                {
+                  team: {
+                    userTeams: {
+                      some: {
+                        userId: claims.subject,
+                        role: { in: ['manager', 'member'] }
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        select: { teamId: true }
+      })
+      if (
+        !profile?.acceptedTermsAt ||
+        !journey ||
+        (teamId && teamId !== journey.teamId)
+      )
+        denied()
+      teamId = journey.teamId
+    }
+    await check()
+    const context: McpUploadContext = {
+      userId: claims.subject,
+      connectionId: claims.connectionId,
+      journeyId,
+      teamId: teamId!,
+      input: body.request,
+      stage: body.stage,
+      check
+    }
+    if (body.request.tool === 'journey_media_status') {
+      const asset =
+        kind === 'image_upload'
+          ? await prisma.cloudflareImage.findUnique({
+              where: { id: body.request.input.jobId }
+            })
+          : await prisma.muxVideo.findUnique({
+              where: { id: body.request.input.jobId }
+            })
+      if (
+        !asset ||
+        asset.userId !== claims.subject ||
+        (asset.teamId !== null && asset.teamId !== context.teamId) ||
+        !uploadBindingMatches(asset.mcpUpload, context)
+      )
+        denied()
+    }
+    return context
+  }
+}
+
+/** Reserve the ordinary Media record before the provider call. A concurrent or
+ * lost request cannot allocate twice; an uncertain reservation stays uncertain. */
+export async function reserveMcpUpload(context: McpUploadContext) {
+  const request = context.input
+  if (
+    request.tool !== 'journey_media_start' ||
+    request.input.kind === 'image_generation'
+  )
+    denied()
+  const digest = createHash('sha256')
+    .update(
+      JSON.stringify([context.connectionId, request.input.idempotencyKey])
+    )
+    .digest('hex')
+  const image = request.input.kind === 'image_upload'
+  const uuid = `${digest.slice(0, 8)}-${digest.slice(8, 12)}-4${digest.slice(13, 16)}-a${digest.slice(17, 20)}-${digest.slice(20, 32)}`
+  // Cloudflare direct uploads forbid bare UUID custom IDs.
+  const id = image ? `mcp-${uuid}` : uuid
+  const binding = {
+    connectionId: context.connectionId,
+    journeyId: context.journeyId,
+    payloadHash: fingerprint(request.input)
+  }
+  const existing = image
+    ? await prisma.cloudflareImage.findUnique({ where: { id } })
+    : await prisma.muxVideo.findUnique({ where: { id } })
+  if (existing) {
+    const previous = z
+      .object({ payloadHash: z.string() })
+      .safeParse(existing.mcpUpload)
+    if (
+      existing.userId !== context.userId ||
+      (existing.teamId !== null && existing.teamId !== context.teamId) ||
+      !uploadBindingMatches(existing.mcpUpload, context) ||
+      !previous.success ||
+      previous.data.payloadHash !== binding.payloadHash
+    )
+      denied()
+    if (!existing.uploadUrl) throw new Error('DEPENDENCY_UNAVAILABLE')
+    return { id, created: false }
+  }
+  if (context.stage === 'output') denied()
+  await context.check()
+  const teamId = await resolveJourneyUploadTeamId({
+    journeyId: context.journeyId,
+    userId: context.userId
+  })
+  const data = { id, userId: context.userId, teamId, mcpUpload: binding }
+  try {
+    if (image)
+      await prisma.cloudflareImage.create({ data: { ...data, isAi: false } })
+    else
+      await prisma.muxVideo.create({
+        data: { ...data, name: request.input.file?.name }
+      })
+  } catch (error) {
+    if (
+      error instanceof Prisma.PrismaClientKnownRequestError &&
+      error.code === 'P2002'
+    )
+      throw new Error('DEPENDENCY_UNAVAILABLE')
+    throw error
+  }
+  await context.check()
+  return { id, created: true }
+}

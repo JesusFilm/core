@@ -3,7 +3,6 @@ import type { ServerResponse } from 'node:http'
 import type { Plugin } from 'graphql-yoga'
 import { z } from 'zod'
 
-import type { PrismaClient } from '@core/prisma/media/client'
 import {
   boundedJson,
   fingerprint,
@@ -19,32 +18,18 @@ import type { MediaJobs } from './mcpMediaJobs'
 import type { MediaSourcesConfig } from './mcpMediaSources'
 
 export function mediaJobHttp(
-  config: MediaSourcesConfig & {
-    adminOrigin: string
-  },
-  db: PrismaClient,
-  jobs: MediaJobs,
-  browserIdentity: (token: string) => Promise<string>
+  config: Omit<MediaSourcesConfig, 'flags'>,
+  jobs: MediaJobs
 ): Plugin {
   return {
     async onRequest(payload) {
       const { request, serverContext } = payload
       const url = new URL(request.url, 'http://localhost')
-      if (
-        url.pathname !== '/mcp/media-jobs' &&
-        !url.pathname.startsWith('/mcp/uploads/')
-      )
-        return
+      if (url.pathname !== '/mcp/media-jobs') return
       const headers = {
         'Cache-Control': 'private, no-store',
         'Referrer-Policy': 'no-referrer',
-        'X-Content-Type-Options': 'nosniff',
-        ...(request.headers.get('origin') === config.adminOrigin
-          ? {
-              'Access-Control-Allow-Origin': config.adminOrigin,
-              Vary: 'Origin'
-            }
-          : {})
+        'X-Content-Type-Options': 'nosniff'
       }
       const privateResponse = async (
         context: Parameters<MediaJobs['result']>[0],
@@ -120,10 +105,15 @@ export function mediaJobHttp(
           const context = jobs.fromClaims(claims, input.input.journeyId)
           let jobId: string
           if (input.tool === 'journey_media_start') {
+            if (input.input.kind !== 'image_generation')
+              throw new Error('ACCESS_DENIED_OR_NOT_FOUND')
             const { journeyId: _journeyId, ...start } = input.input
             jobId = await jobs.admit(context, start)
-            if (body.stage !== 'output') await jobs.start(context, jobId)
-          } else jobId = input.input.jobId
+          } else {
+            if (input.tool === 'journey_media_status' && input.input.kind)
+              throw new Error('ACCESS_DENIED_OR_NOT_FOUND')
+            jobId = input.input.jobId
+          }
           if (
             body.stage !== 'output' &&
             input.tool === 'journey_media_status' &&
@@ -140,66 +130,6 @@ export function mediaJobHttp(
           await privateResponse(context, jobId, cancellation)
           return
         }
-        if (
-          request.headers.has('origin') &&
-          request.headers.get('origin') !== config.adminOrigin
-        )
-          throw new Error('ACCESS_DENIED_OR_NOT_FOUND')
-        if (request.method === 'OPTIONS') {
-          payload.endResponse(
-            new Response(null, {
-              status: 204,
-              headers: {
-                ...headers,
-                'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-                'Access-Control-Allow-Headers':
-                  'Authorization, Content-Type, X-Upload-Action'
-              }
-            })
-          )
-          return
-        }
-        const jobId = z
-          .string()
-          .uuid()
-          .parse(url.pathname.slice('/mcp/uploads/'.length))
-        const job = await db.mcpMediaJob.findUnique({ where: { id: jobId } })
-        if (!job) throw new Error('ACCESS_DENIED_OR_NOT_FOUND')
-        const authorization = request.headers.get('authorization') ?? ''
-        let context: { userId: string; connectionId: string; journeyId: string }
-        {
-          const match = /^JWT ([^\s]+)$/.exec(authorization)
-          if (!match || (await browserIdentity(match[1])) !== job.userId)
-            throw new Error('ACCESS_DENIED_OR_NOT_FOUND')
-          context = {
-            userId: job.userId,
-            connectionId: job.connectionId,
-            journeyId: job.journeyId
-          }
-        }
-        if (request.method === 'POST') {
-          const action = request.headers.get('x-upload-action')
-          if (action === 'bind')
-            await jobs.bind(
-              context,
-              jobId,
-              (await boundedJson(
-                new Response(request.body),
-                4096
-              )) as Parameters<MediaJobs['bind']>[2]
-            )
-          else if (action === 'resume') await jobs.resume(context, jobId)
-          else if (action === 'cancel')
-            await jobs.cancel(context, jobId, `browser-cancel:${jobId}`)
-          else throw new Error('VALIDATION_FAILED')
-        } else if (request.method !== 'GET')
-          throw new Error('VALIDATION_FAILED')
-        if (
-          request.method === 'POST' &&
-          request.headers.get('x-upload-action') === 'bind'
-        )
-          await jobs.resume(context, jobId)
-        await privateResponse(context, jobId)
       } catch (error) {
         payload.endResponse(
           Response.json(

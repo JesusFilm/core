@@ -17,11 +17,8 @@ import {
   type ImageGenerationProvider,
   cloudflareGenerationProvider
 } from './mcpImageGenerationProvider'
-import {
-  type ImageUploadProvider,
-  cloudflareUploadProvider
-} from './mcpImageProvider'
 import { configuredApiMedia } from './mcpMediaAvailability'
+import { createUploadContext } from './mcpMediaUpload'
 import { mediaJobHttp } from './mcpMediaJobHttp'
 import { createMediaJobs } from './mcpMediaJobs'
 import { createMediaMutationGuard } from './mcpMediaMutations'
@@ -31,7 +28,6 @@ import {
   createMediaSourceHandler,
   useMcpMediaSources
 } from './mcpMediaSources'
-import { type VideoUploadProvider, muxUploadProvider } from './mcpVideoProvider'
 
 export function mediaRuntime(
   env: NodeJS.ProcessEnv,
@@ -42,19 +38,20 @@ export function mediaRuntime(
     providers?: Parameters<typeof createMediaSourceHandler>[4]
     flags?: MediaSourcesConfig['flags']
     scheduleBackgroundWork?: (work: () => void) => void
-    uploads?: {
-      provider: ImageUploadProvider
-      videoProvider?: VideoUploadProvider
-      generation?: ImageGenerationProvider
-      browserIdentity: (token: string) => Promise<string>
-      hooks?: Parameters<typeof createMediaJobs>[4]
+    generation?: {
+      provider: ImageGenerationProvider
+      hooks?: Parameters<typeof createMediaJobs>[3]
       scheduleProcessing?: (work: () => Promise<void>) => void
     }
   } = {}
 ) {
   const availability = configuredApiMedia(env)
   if (!env.MCP_MEDIA_ENABLED || env.MCP_MEDIA_ENABLED === 'false')
-    return { plugins: [useMcpMediaSources()], mutations: undefined }
+    return {
+      plugins: [useMcpMediaSources()],
+      mutations: undefined,
+      uploadContext: undefined
+    }
   if (env.MCP_MEDIA_ENABLED !== 'true')
     throw new Error('Invalid media configuration')
   const config = readTrustSchema
@@ -114,56 +111,48 @@ export function mediaRuntime(
     dependencies.languages ?? languages,
     dependencies.providers ?? mediaProviders(env)
   )
-  const uploads =
-    env.MCP_IMAGE_UPLOADS_ENABLED === 'true'
-      ? z
-          .object({
-            adminOrigin: serviceUrl,
-            uploadLimit: z.coerce.number().int().min(1).max(2).default(2),
-            generationPollIntervalMs: z.coerce
-              .number()
-              .int()
-              .min(1000)
-              .max(300000)
-              .default(10000),
-            generationObservationMs: z.coerce
-              .number()
-              .int()
-              .min(1000)
-              .max(86400000)
-              .default(900000)
-          })
-          .parse({
-            adminOrigin: env.JOURNEYS_ADMIN_URL,
-            uploadLimit: env.MCP_MEDIA_UPLOAD_LIMIT,
-            generationPollIntervalMs: env.MCP_GENERATION_POLL_INTERVAL_MS,
-            generationObservationMs: env.MCP_GENERATION_OBSERVATION_MS
-          })
-      : undefined
-  const jobs = uploads
+  const generation = availability.imageGeneration
+    ? z
+        .object({
+          generationPollIntervalMs: z.coerce
+            .number()
+            .int()
+            .min(1000)
+            .max(300000)
+            .default(10000),
+          generationObservationMs: z.coerce
+            .number()
+            .int()
+            .min(1000)
+            .max(86400000)
+            .default(900000)
+        })
+        .parse({
+          generationPollIntervalMs: env.MCP_GENERATION_POLL_INTERVAL_MS,
+          generationObservationMs: env.MCP_GENERATION_OBSERVATION_MS
+        })
+    : undefined
+  const jobs = generation
     ? createMediaJobs(
         {
-          ...uploads,
+          ...generation,
           authorityUrl: config.authorityUrl,
           authoritySecret: config.authoritySecret
         },
         dependencies.media ?? mediaRootClient,
         dependencies.journeys ?? journeys,
-        dependencies.uploads?.provider ?? cloudflareUploadProvider(env),
-        dependencies.uploads?.hooks,
-        env.MCP_VIDEO_UPLOADS_ENABLED === 'true'
-          ? (dependencies.uploads?.videoProvider ??
-              muxUploadProvider(env, dependencies.media ?? mediaRootClient))
-          : undefined,
-        availability.imageGeneration
-          ? (dependencies.uploads?.generation ??
-              cloudflareGenerationProvider(env))
-          : undefined
+        dependencies.generation?.hooks,
+        dependencies.generation?.provider ?? cloudflareGenerationProvider(env)
       )
     : undefined
   return {
     mutations,
     jobs,
+    uploadContext: createUploadContext(
+      config,
+      dependencies.journeys ?? journeys,
+      availability
+    ),
     plugins: [
       {
         async onRequest(payload) {
@@ -179,23 +168,7 @@ export function mediaRuntime(
           )
         }
       } satisfies Plugin,
-      ...(jobs && uploads
-        ? [
-            mediaJobHttp(
-              {
-                ...config,
-                ...uploads,
-                flags:
-                  dependencies.flags ??
-                  (async () => ({ mediaLibrary: true, websiteMode: false }))
-              },
-              dependencies.media ?? mediaRootClient,
-              jobs,
-              dependencies.uploads?.browserIdentity ??
-                (async (token) => (await auth.verifyIdToken(token, true)).uid)
-            )
-          ]
-        : []),
+      ...(jobs ? [mediaJobHttp(config, jobs)] : []),
       useMcpMediaSources(handler),
       mutations.plugin,
       {
@@ -203,19 +176,16 @@ export function mediaRuntime(
           let processing: Promise<void> | undefined
           const runProcessing = () => {
             if (!jobs) return Promise.resolve()
-            processing ??= jobs
-              .verifyCutover()
-              .then(() => jobs.processQueuedGeneration())
-              .finally(() => {
-                processing = undefined
-              })
+            processing ??= jobs.processQueuedGeneration().finally(() => {
+              processing = undefined
+            })
             return processing
           }
-          dependencies.uploads?.scheduleProcessing?.(runProcessing)
+          dependencies.generation?.scheduleProcessing?.(runProcessing)
           const runBackgroundWork = () => {
             void mutations.recover().catch(() => undefined)
             void jobs?.recover().catch(() => undefined)
-            if (jobs && !dependencies.uploads?.scheduleProcessing)
+            if (jobs && !dependencies.generation?.scheduleProcessing)
               void runProcessing().catch(() => undefined)
           }
           if (dependencies.scheduleBackgroundWork)

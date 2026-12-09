@@ -81,15 +81,26 @@ export const mediaStartInput = z.discriminatedUnion('kind', [
 export type MediaStart = z.infer<typeof mediaStartInput>
 export const generationWindowMs = 24 * 60 * 60 * 1000
 export const generationDispatchLimit = 10
+// Retained MCP tool handles identify generation jobs, ordinary Mux records or
+// Images records whose custom provider ID must not be a bare UUID.
+export const mediaJobId = z.union([
+  z.string().uuid(),
+  z
+    .string()
+    .regex(
+      /^mcp-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
+    )
+])
 export const mediaJobInput = z
   .object({
     journeyId,
-    jobId: z.string().uuid(),
+    jobId: mediaJobId,
+    kind: z.enum(['image_upload', 'video_upload']).optional(),
     resume: z.boolean().optional()
   })
   .strict()
 export const mediaCancelInput = mediaJobInput
-  .omit({ resume: true })
+  .omit({ resume: true, kind: true })
   .extend({ idempotencyKey: z.string().min(1).max(200) })
   .strict()
 export const mediaJobState = z.enum([

@@ -87,6 +87,7 @@ describe('cloudflareImage', () => {
             blurhash: null,
             blurhashAttemptedAt: null,
             teamId: null,
+            mcpUpload: null,
             isAi: null
           }
         ])
@@ -191,6 +192,7 @@ describe('cloudflareImage', () => {
             blurhash: 'testBlurhash',
             blurhashAttemptedAt: null,
             teamId: null,
+            mcpUpload: null,
             isAi: null
           }
         ])
@@ -243,6 +245,7 @@ describe('cloudflareImage', () => {
             blurhash: null,
             blurhashAttemptedAt: null,
             teamId: null,
+            mcpUpload: null,
             isAi: false
           }
         ])
@@ -335,6 +338,7 @@ describe('cloudflareImage', () => {
             blurhash: null,
             blurhashAttemptedAt: null,
             teamId: null,
+            mcpUpload: null,
             isAi: null
           }
         ])
@@ -452,6 +456,7 @@ describe('cloudflareImage', () => {
           blurhash: 'testBlurhash',
           blurhashAttemptedAt: null,
           teamId: null,
+          mcpUpload: null,
           isAi: null
         })
         const result = await authClient({
@@ -506,6 +511,7 @@ describe('cloudflareImage', () => {
           blurhash: null,
           blurhashAttemptedAt: null,
           teamId: null,
+          mcpUpload: null,
           isAi: null
         })
         const result = await authClient({
@@ -689,6 +695,7 @@ describe('cloudflareImage', () => {
           blurhash: null,
           blurhashAttemptedAt: null,
           teamId: null,
+          mcpUpload: null,
           isAi: null
         })
         const result = await authClient({
@@ -883,6 +890,7 @@ describe('cloudflareImage', () => {
           blurhash: null,
           blurhashAttemptedAt: null,
           teamId: null,
+          mcpUpload: null,
           isAi: null
         })
         const result = await authClient({

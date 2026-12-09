@@ -1,4 +1,9 @@
+import { GraphQLError } from 'graphql'
+
 import { Prisma, prisma } from '@core/prisma/media/client'
+
+import { cloudflareUploadProvider } from '../../../lib/mcpImageProvider'
+import { reserveMcpUpload } from '../../../lib/mcpMediaUpload'
 
 import {
   assertTeamMembership,
@@ -197,15 +202,40 @@ builder.mutationFields((t) => ({
         query,
         _root,
         { input, journeyId, teamId: requestedTeamId },
-        { user }
+        { user, mcpUpload }
       ) => {
-        const teamId = await resolveUploadTeamId({
-          journeyId,
-          teamId: requestedTeamId,
-          userId: user.id
-        })
+        const reserved = mcpUpload
+          ? await reserveMcpUpload(mcpUpload)
+          : undefined
+        if (reserved && !reserved.created) {
+          await mcpUpload!.check()
+          return prisma.cloudflareImage.findUniqueOrThrow({
+            ...query,
+            where: { id: reserved.id }
+          })
+        }
+        const teamId = reserved
+          ? null
+          : await resolveUploadTeamId({
+              journeyId,
+              teamId: requestedTeamId,
+              userId: user.id
+            })
 
-        const { id, uploadURL } = await createImageByDirectUpload()
+        const { id, uploadURL } = reserved
+          ? await createImageByDirectUpload(reserved.id)
+          : await createImageByDirectUpload()
+        if (reserved && id !== reserved.id)
+          throw new Error('DEPENDENCY_UNAVAILABLE')
+        if (reserved) {
+          const image = await prisma.cloudflareImage.update({
+            ...query,
+            where: { id },
+            data: { uploadUrl: uploadURL }
+          })
+          await mcpUpload!.check()
+          return image
+        }
 
         return await prisma.cloudflareImage.create({
           ...query,
@@ -334,7 +364,23 @@ builder.mutationFields((t) => ({
     args: {
       id: t.arg({ type: 'ID', required: true })
     },
-    resolve: async (_root, { id }, { user }) => {
+    resolve: async (_root, { id }, { user, mcpUpload }) => {
+      if (mcpUpload) {
+        await mcpUpload.check()
+        const status = await cloudflareUploadProvider(process.env).status(id)
+        if (status === 'unknown')
+          throw new GraphQLError('Upload failed', {
+            extensions: { code: 'MEDIA_UPLOAD_FAILED' }
+          })
+        if (status !== 'ready') return false
+        const image = await prisma.cloudflareImage.findUniqueOrThrow({
+          where: { id, userId: user.id }
+        })
+        if (image.uploaded) {
+          await mcpUpload.check()
+          return true
+        }
+      }
       await prisma.cloudflareImage.update({
         where: { id, userId: user.id },
         data: { uploaded: true }
@@ -343,6 +389,8 @@ builder.mutationFields((t) => ({
       await processImageBlurhashQueue.add(processImageBlurhashJobName, {
         imageId: id
       })
+
+      await mcpUpload?.check()
 
       return true
     }

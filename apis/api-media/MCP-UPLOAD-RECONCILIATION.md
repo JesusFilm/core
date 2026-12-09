@@ -1,4 +1,10 @@
-# Direct upload reconciliation, issue #10863
+# Historical direct upload reconciliation, issue #10863
+
+#10957 replaces this file-job implementation with the ordinary Admin GraphQL
+flow. The implementation, commands and recovery instructions below describe the
+retired preview only. There is no staging backlog to recover. Start local file
+uploads afresh and use [the current upload contract](README.mcp-image-upload.md).
+Generation acceptance remains in place.
 
 This carries forward patch `7c47aed617ca9ed9da423dcb2dfbaf5db9046008`
 from superseded PR #10865 onto feature base

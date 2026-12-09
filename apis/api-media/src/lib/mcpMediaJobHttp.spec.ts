@@ -2,7 +2,6 @@ import { EventEmitter } from 'node:events'
 
 import { mockDeep } from 'vitest-mock-extended'
 
-import type { PrismaClient } from '@core/prisma/media/client'
 import {
   fingerprint,
   internalSignature,
@@ -11,6 +10,7 @@ import {
 } from '@core/yoga/mcp/readContract'
 
 import { mediaJobHttp } from './mcpMediaJobHttp'
+import { useMcpMediaSources } from './mcpMediaSources'
 import type { MediaJobs } from './mcpMediaJobs'
 import type { MediaSourcesConfig } from './mcpMediaSources'
 
@@ -25,15 +25,7 @@ const context = {
 }
 const jobId = '11111111-1111-4111-8111-111111111111'
 function fixture() {
-  const db = mockDeep<PrismaClient>()
   const jobs = mockDeep<MediaJobs>()
-  const identity = vi.fn(async () => 'alice')
-  db.mcpMediaJob.findUnique.mockResolvedValue({
-    id: jobId,
-    userId: 'alice',
-    connectionId: 'connection',
-    journeyId: 'journey'
-  } as never)
   jobs.resultForOutput.mockResolvedValue({
     data: { state: 'provider_allocated', jobId } as never,
     permitId: jobId
@@ -53,7 +45,8 @@ function fixture() {
     adminOrigin: 'https://admin.example',
     internalSecret: 'synthetic-internal-secret-at-least-32'
   }
-  const hook = mediaJobHttp(config, db, jobs, identity).onRequest
+  const hook = mediaJobHttp(config, jobs).onRequest
+  const legacy = useMcpMediaSources().onRequest
   if (typeof hook !== 'function') throw new Error('Missing request hook')
   const response = Object.assign(new EventEmitter(), {
     destroyed: false,
@@ -62,6 +55,13 @@ function fixture() {
   })
   const invoke = async (request: Request) => {
     let result: Response | undefined
+    if (typeof legacy !== 'function') throw new Error('Missing hook')
+    await legacy({
+      request,
+      endResponse: (value: Response) => {
+        result = value
+      }
+    } as never)
     await hook({
       request,
       serverContext: { res: response },
@@ -71,67 +71,71 @@ function fixture() {
     } as unknown as Parameters<typeof hook>[0])
     return result!
   }
-  return { db, jobs, identity, response, config, invoke }
+  return { jobs, response, config, invoke }
 }
 
 describe('media upload HTTP boundary without listeners', () => {
   beforeEach(() => vi.clearAllMocks())
 
-  it.each(['PUT', 'cookie', 'ticket', 'foreign-user', 'foreign-origin'])(
-    'denies retired ingress or invalid continuation authority: %s',
+  it('denies the retired browser continuation for every method', async () => {
+    const f = fixture()
+    for (const method of ['GET', 'POST', 'PUT', 'OPTIONS']) {
+      expect(
+        (
+          await f.invoke(
+            new Request(`https://media.example/mcp/uploads/${jobId}`, {
+              method
+            })
+          )
+        ).status
+      ).toBe(403)
+    }
+    expect(f.jobs.resultForOutput).not.toHaveBeenCalled()
+  })
+
+  it.each(['image_upload', 'video_upload'] as const)(
+    'rejects %s on the generation job transport',
     async (kind) => {
       const f = fixture()
-      if (kind === 'foreign-user') f.identity.mockResolvedValue('other')
+      const request = readRequest.parse({
+        tool: 'journey_media_start',
+        input: { journeyId: 'journey', idempotencyKey: 'file', kind }
+      })
+      vi.mocked(verifyReadCredential).mockReturnValue({
+        requestHash: fingerprint(request)
+      } as never)
+      const body = JSON.stringify({
+        credential: 'synthetic-context',
+        permitId: jobId,
+        request,
+        stage: 'read'
+      })
       const response = await f.invoke(
-        new Request(`https://media.example/mcp/uploads/${jobId}`, {
-          method: kind === 'PUT' ? 'PUT' : 'GET',
+        new Request('https://media.example/mcp/media-jobs', {
+          method: 'POST',
+          body,
           headers: {
-            ...(kind === 'cookie'
-              ? { cookie: 'session=not-authority' }
-              : {
-                  authorization:
-                    kind === 'ticket'
-                      ? 'Upload retired-ticket'
-                      : 'JWT synthetic-token'
-                }),
-            origin:
-              kind === 'foreign-origin'
-                ? 'https://foreign.example'
-                : 'https://admin.example'
+            'x-mcp-signature': internalSignature(
+              'synthetic-context',
+              body,
+              f.config.internalSecret
+            )
           }
         })
       )
       expect(response.status).toBe(403)
-      expect(f.jobs.bind).not.toHaveBeenCalled()
-      expect(f.jobs.resultForOutput).not.toHaveBeenCalled()
+      expect(f.jobs.admit).not.toHaveBeenCalled()
     }
   )
 
-  it('continues the same job after fresh Firebase identity and holds output until physical close', async () => {
-    const f = fixture()
-    const response = await f.invoke(
-      new Request(`https://media.example/mcp/uploads/${jobId}`, {
-        headers: {
-          authorization: 'JWT synthetic-token',
-          origin: 'https://admin.example'
-        }
-      })
-    )
-    expect(response.status).toBe(200)
-    expect(response.headers.get('Cache-Control')).toBe('private, no-store')
-    expect(f.jobs.resultForOutput).toHaveBeenCalledWith(context, jobId)
-    expect(f.jobs.closeOutput).not.toHaveBeenCalled()
-    f.response.emit('finish')
-    expect(f.jobs.closeOutput).toHaveBeenCalledWith(jobId)
-  })
-
-  it('maps the MCP start to admission and same-job provider allocation, without any binary ingress', async () => {
+  it('maps the MCP start to admission and requested generation, without any binary ingress', async () => {
     const f = fixture()
     const request = readRequest.parse({
       tool: 'journey_media_start',
       input: {
         journeyId: 'journey',
-        kind: 'image_upload',
+        kind: 'image_generation',
+        prompt: 'Explicit generation',
         idempotencyKey: 'original'
       }
     })
@@ -162,10 +166,8 @@ describe('media upload HTTP boundary without listeners', () => {
       context,
       expect.objectContaining({
         idempotencyKey: 'original',
-        kind: 'image_upload'
+        kind: 'image_generation'
       })
     )
-    expect(f.jobs.start).toHaveBeenCalledWith(context, jobId)
-    expect(f.jobs.bind).not.toHaveBeenCalled()
   })
 })

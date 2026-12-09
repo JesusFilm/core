@@ -8,6 +8,7 @@ import {
   resolveJourneyUploadTeamId
 } from '../../../lib/journeysAccess/journeysAccess'
 import { notifyMediaSlackOfOperationFailure } from '../../../lib/slack'
+import { reserveMcpUpload } from '../../../lib/mcpMediaUpload'
 import { queue as processVideoDownloadsQueue } from '../../../workers/processVideoDownloads/queue'
 import { builder } from '../../builder'
 import { logger } from '../../logger'
@@ -154,7 +155,7 @@ builder.queryFields((t) => ({
       query,
       _root,
       { id, userGenerated },
-      { user, currentRoles }
+      { user, currentRoles, mcpUpload }
     ) => {
       if (user == null)
         throw new GraphQLError('User not found', {
@@ -170,7 +171,15 @@ builder.queryFields((t) => ({
       })
 
       if (video.assetId == null && video.uploadId != null) {
+        await mcpUpload?.check()
         const muxUpload = await getUpload(video.uploadId, isUserGenerated)
+        if (
+          mcpUpload &&
+          ['errored', 'cancelled', 'timed_out'].includes(muxUpload.status)
+        )
+          throw new GraphQLError('Upload failed', {
+            extensions: { code: 'MEDIA_UPLOAD_FAILED' }
+          })
         if (muxUpload.asset_id != null) {
           video = await prisma.muxVideo.update({
             ...query,
@@ -186,6 +195,18 @@ builder.queryFields((t) => ({
         (!video.readyToStream || video.playbackId == null)
       ) {
         const muxVideo = await getVideo(video.assetId, isUserGenerated)
+        if (mcpUpload && muxVideo.status === 'errored')
+          throw new GraphQLError('Processing failed', {
+            extensions: { code: 'MEDIA_UPLOAD_FAILED' }
+          })
+        if (
+          mcpUpload &&
+          muxVideo.status === 'ready' &&
+          (!muxVideo.playback_ids?.[0]?.id || (muxVideo.duration ?? 0) < 3)
+        )
+          throw new GraphQLError('Video is not playable', {
+            extensions: { code: 'MEDIA_UPLOAD_FAILED' }
+          })
 
         if (
           muxVideo.status === 'ready' &&
@@ -207,6 +228,7 @@ builder.queryFields((t) => ({
           }
         }
       }
+      await mcpUpload?.check()
       return video
     }
   }),
@@ -460,17 +482,29 @@ builder.mutationFields((t) => ({
           generateSubtitlesInput,
           journeyId
         },
-        { user, currentRoles }
+        { user, currentRoles, mcpUpload }
       ) => {
         if (user == null)
           throw new GraphQLError('User not found', {
             extensions: { code: 'NOT_FOUND' }
           })
 
-        const teamId = await resolveJourneyUploadTeamId({
-          journeyId,
-          userId: user.id
-        })
+        const reserved = mcpUpload
+          ? await reserveMcpUpload(mcpUpload)
+          : undefined
+        if (reserved && !reserved.created) {
+          await mcpUpload!.check()
+          return prisma.muxVideo.findUniqueOrThrow({
+            ...query,
+            where: { id: reserved.id }
+          })
+        }
+        const teamId = reserved
+          ? null
+          : await resolveJourneyUploadTeamId({
+              journeyId,
+              userId: user.id
+            })
 
         const isUserGenerated = !currentRoles.includes('publisher')
           ? true
@@ -478,12 +512,25 @@ builder.mutationFields((t) => ({
         const maxResolutionValue = getMaxResolutionValue(maxResolution)
 
         try {
-          const { id, uploadUrl } = await createVideoByDirectUpload(
+          const options = [
             isUserGenerated,
             maxResolutionValue,
             downloadable ?? false,
             generateSubtitlesInput
-          )
+          ] as const
+          const { id, uploadUrl } = reserved
+            ? await createVideoByDirectUpload(...options, reserved.id)
+            : await createVideoByDirectUpload(...options)
+
+          if (reserved) {
+            const video = await prisma.muxVideo.update({
+              ...query,
+              where: { id: reserved.id },
+              data: { uploadId: id, uploadUrl }
+            })
+            await mcpUpload!.check()
+            return video
+          }
 
           return await prisma.muxVideo.create({
             ...query,
@@ -497,6 +544,7 @@ builder.mutationFields((t) => ({
             }
           })
         } catch (error) {
+          if (mcpUpload) throw new Error('DEPENDENCY_UNAVAILABLE')
           notifyMediaSlackOfOperationFailure({
             operation: 'Mux direct upload create failed',
             error,

@@ -10,12 +10,9 @@ import {
 } from '@core/prisma/media/client'
 import { isDynamicPolicy } from '@core/yoga/mcp/accessPolicy'
 import {
-  type MediaFile,
   type MediaStart,
-  fileMatchesKind,
   generationDispatchLimit,
-  generationWindowMs,
-  mediaFile
+  generationWindowMs
 } from '@core/yoga/mcp/mediaJobContract'
 import {
   type ReadCredential,
@@ -23,14 +20,11 @@ import {
   postJson
 } from '@core/yoga/mcp/readContract'
 
-import { resolveJourneyUploadTeamId } from './journeysAccess/journeysAccess'
 import {
   type ImageGenerationProvider,
   generatedImageMetadata
 } from './mcpImageGenerationProvider'
-import type { ImageUploadProvider, ProviderUpload } from './mcpImageProvider'
 import { mediaExecutorIdentity, mediaExecutorStopped } from './mcpMediaExecutor'
-import type { VideoUploadProvider, VideoUploadStatus } from './mcpVideoProvider'
 
 interface JobContext {
   userId: string
@@ -42,8 +36,6 @@ interface JobContext {
 interface JobConfig {
   authorityUrl: string
   authoritySecret: string
-  adminOrigin: string
-  uploadLimit: number
   generationPollIntervalMs?: number
   generationObservationMs?: number
 }
@@ -57,28 +49,6 @@ const generationPoll = z.object({
   attempt: z.number().int().min(0).max(32),
   nextAt: z.number().int().min(0).max(8_640_000_000_000_000)
 })
-function directUpload(metadata: unknown): ProviderUpload | undefined {
-  const result = z
-    .object({
-      transport: z.literal('direct-provider-v1'),
-      upload: z
-        .object({
-          provider: z.enum(['cloudflare-images', 'mux']),
-          url: z.url(),
-          method: z.enum(['POST', 'PUT']),
-          encoding: z.enum(['multipart/form-data', 'application/octet-stream'])
-        })
-        .strict()
-    })
-    .safeParse(metadata)
-  return result.success ? result.data.upload : undefined
-}
-function uploadLibraryTeamId(job: McpMediaJob): string | null {
-  const value = z
-    .object({ libraryTeamId: z.string().nullable() })
-    .safeParse(job.metadata)
-  return value.success ? value.data.libraryTeamId : null
-}
 async function clock(tx: Transaction) {
   const rows = await tx.$queryRaw<
     Array<{ now: Date }>
@@ -93,14 +63,12 @@ export function createMediaJobs(
   config: JobConfig,
   media: PrismaClient,
   journeys: JourneysDatabase,
-  provider: ImageUploadProvider,
   hooks: {
     afterPrepare?: (action: Action) => Promise<void>
     beforeAccept?: (action: Action) => Promise<void>
     beforeSend?: () => Promise<void>
     afterSend?: () => Promise<void>
   } = {},
-  videoProvider?: VideoUploadProvider,
   generation?: ImageGenerationProvider
 ) {
   const authority = (action: string, body: unknown, timeoutMs?: number) =>
@@ -110,53 +78,11 @@ export function createMediaJobs(
       `Bearer ${config.authoritySecret}`,
       timeoutMs
     )
-  async function verifyCutover() {
-    let after: string | undefined
-    while (true) {
-      const jobs = await media.mcpMediaJob.findMany({
-        where: {
-          active: true,
-          kind: { in: ['image_upload', 'video_upload'] },
-          ...(after ? { id: { gt: after } } : {})
-        },
-        select: { id: true, metadata: true },
-        orderBy: { id: 'asc' },
-        take: 100
-      })
-      if (
-        jobs.some(
-          (job) =>
-            !job.metadata ||
-            typeof job.metadata !== 'object' ||
-            Array.isArray(job.metadata) ||
-            job.metadata.transport !== 'direct-provider-v1'
-        )
-      )
-        throw new Error('LEGACY_UPLOAD_CUTOVER_REQUIRED')
-      if (jobs.length < 100) break
-      after = jobs[jobs.length - 1].id
-    }
-    const writes = await media.mcpMediaExecution.count({
-      where: {
-        status: {
-          in: [
-            'staging',
-            'writing',
-            'staging_prepared',
-            'staging_rejected',
-            'video_cleanup_ready',
-            'video_cleanup_failed',
-            'video_cleanup_cancelled'
-          ]
-        }
-      }
-    })
-    if (writes) throw new Error('LEGACY_UPLOAD_CUTOVER_REQUIRED')
-  }
   async function own(jobId: string, context: JobContext) {
     const job = await media.mcpMediaJob.findUnique({ where: { id: jobId } })
     if (
       !job ||
+      job.kind !== 'image_generation' ||
       job.userId !== context.userId ||
       job.connectionId !== context.connectionId ||
       job.journeyId !== context.journeyId
@@ -190,7 +116,6 @@ export function createMediaJobs(
     ) => Promise<T>,
     deferred: boolean | 'output' = false
   ): Promise<T> {
-    await verifyCutover()
     const resource = await journeys.journey.findUnique({
       where: { id: context.journeyId },
       select: { teamId: true }
@@ -385,34 +310,6 @@ export function createMediaJobs(
       const receipt = await tx.mcpMediaExecution.findUniqueOrThrow({
         where: { id }
       })
-      if (receipt.status === 'sending' && receipt.jobId) {
-        const job = await lockJob(tx, receipt.jobId)
-        const metadata = z
-          .object({
-            transport: z.literal('direct-provider-v1'),
-            upload: z.never().optional()
-          })
-          .safeParse(job.metadata)
-        if (
-          job.kind === 'image_upload' &&
-          job.active &&
-          job.dispatchReceiptId === receipt.id &&
-          job.receivedBytes === 0 &&
-          !job.transferCompletedAt &&
-          metadata.success &&
-          job.transferDeadline <= (await clock(tx)) &&
-          (await mediaExecutorStopped(receipt.executor))
-        ) {
-          // The stopped sender can no longer publish the capability. Expire
-          // the local transfer without claiming the provider refused it.
-          await completeJob(tx, job, 'transfer_expired')
-          await tx.mcpMediaExecution.update({
-            where: { id },
-            data: { status: 'fenced', completedAt: await clock(tx) }
-          })
-          return 'fenced'
-        }
-      }
       if (
         ['prepared', 'accepted'].includes(receipt.status) ||
         (receipt.status === 'output' &&
@@ -448,22 +345,9 @@ export function createMediaJobs(
   }
   async function admit(
     context: JobContext,
-    input:
-      | Omit<
-          Extract<MediaStart, { kind: 'image_upload' | 'video_upload' }>,
-          'journeyId'
-        >
-      | Omit<Extract<MediaStart, { kind: 'image_generation' }>, 'journeyId'>
+    input: Omit<Extract<MediaStart, { kind: 'image_generation' }>, 'journeyId'>
   ) {
-    if (input.kind === 'image_generation' && !generation) denied()
-    if (input.kind === 'video_upload' && !videoProvider)
-      throw new Error('VALIDATION_FAILED')
-    if (
-      input.kind !== 'image_generation' &&
-      input.file &&
-      !fileMatchesKind(mediaFile.parse(input.file), input.kind)
-    )
-      throw new Error('VALIDATION_FAILED')
+    if (input.kind !== 'image_generation' || !generation) denied()
     return authorized(
       context,
       'admit',
@@ -500,21 +384,15 @@ export function createMediaJobs(
           await accept()
           return prior.id
         }
-        const generating = input.kind === 'image_generation'
-        if (generating) await checkGenerationUsage(tx, context.userId)
+        await checkGenerationUsage(tx, context.userId)
         const active = await tx.mcpMediaJob.count({
           where: {
             userId: context.userId,
             active: true,
-            kind: {
-              in: generating
-                ? ['image_generation']
-                : ['image_upload', 'video_upload']
-            }
+            kind: 'image_generation'
           }
         })
-        if (active >= (generating ? 1 : config.uploadLimit))
-          throw new Error('LIMIT_EXCEEDED')
+        if (active >= 1) throw new Error('LIMIT_EXCEEDED')
         await accept()
         const now = await clock(tx)
         const team = await journeys.journey.findUniqueOrThrow({
@@ -533,30 +411,12 @@ export function createMediaJobs(
             kind: input.kind,
             progressionGrantVersion: grantVersion,
             progressionPermissionHash: permissionHash,
-            file: input.kind !== 'image_generation' ? input.file : undefined,
-            metadata:
-              input.kind === 'image_generation'
-                ? undefined
-                : { transport: 'direct-provider-v1' },
-            ...(input.kind !== 'image_generation' && input.file
-              ? { state: 'dispatch_pending' }
-              : {}),
-            ...(input.kind === 'image_generation'
-              ? {
-                  generationPrompt: input.prompt,
-                  state: 'dispatch_pending',
-                  transferCompletedAt: now
-                }
-              : {}),
-            providerId:
-              input.kind === 'image_upload'
-                ? `mcp-${randomUUID()}`
-                : randomUUID(),
+            generationPrompt: input.prompt,
+            state: 'dispatch_pending',
+            transferCompletedAt: now,
+            providerId: randomUUID(),
             admittedAt: now,
-            transferDeadline: new Date(
-              now.getTime() +
-                (input.kind === 'video_upload' ? 3600000 : 1800000)
-            )
+            transferDeadline: new Date(now.getTime() + 1800000)
           }
         })
         return job.id
@@ -586,60 +446,34 @@ export function createMediaJobs(
       clientId: job.clientId,
       journeyId: job.journeyId,
       admittedAt: job.admittedAt.toISOString(),
-      ...(job.kind !== 'image_generation'
-        ? {
-            providerExpiresAt: job.dispatchedAt
-              ? job.transferDeadline.toISOString()
-              : null,
-            file: job.file
-          }
-        : {}),
       active: job.active,
       ...(job.state === 'ready'
         ? {
-            asset:
-              job.kind === 'video_upload'
-                ? { source: 'mux', videoId: job.providerId }
-                : { source: 'upload', jobId: job.id, id: job.providerId },
+            asset: { source: 'upload', jobId: job.id, id: job.providerId },
             attachment:
               'Separate current-revision journey_edit required. Successful library assets survive cancellation and content undo.'
           }
         : {}),
-      ...(job.kind === 'image_generation'
-        ? {
-            ...(job.active && poll.success
-              ? { nextObservationAt: new Date(poll.data.nextAt).toISOString() }
-              : {}),
-            recovery:
-              job.state === 'reconciling' || job.state === 'cancel_requested'
-                ? 'Poll this same job. The provider may not be able to retrieve an ambiguous generation. Keep uncertainty and capacity; ask operations to investigate the recorded job/provider identity. Never repeat generation or use a new key as recovery.'
-                : 'Poll this same job. Generation never attaches automatically.',
-            observationAfter: new Date(
-              (job.dispatchedAt ?? job.admittedAt).getTime() +
-                (config.generationObservationMs ?? 15 * 60 * 1000)
-            ).toISOString(),
-            escalateAfter: new Date(
-              (job.dispatchedAt ?? job.admittedAt).getTime() +
-                generationWindowMs
-            ).toISOString(),
-            operationsRequired:
-              job.active &&
-              !!job.dispatchedAt &&
-              job.dispatchedAt.getTime() + generationWindowMs <= now.getTime()
-          }
-        : {
-            adminLink: new URL(`/mcp/uploads/${job.id}`, config.adminOrigin)
-              .href
-          }),
-      ...(job.active &&
-      job.kind !== 'image_generation' &&
-      job.state === 'provider_allocated' &&
-      job.transferDeadline > now
-        ? { upload: directUpload(job.metadata) }
-        : {}),
-      expiryIsEstimate: job.kind !== 'image_generation',
-      transferControl:
-        'Provider capability expiry and client cancellation follow Admin. Issued capabilities cannot be revoked by application permission changes. Do not display or log the upload URL.'
+      ...{
+        ...(job.active && poll.success
+          ? { nextObservationAt: new Date(poll.data.nextAt).toISOString() }
+          : {}),
+        recovery:
+          job.state === 'reconciling' || job.state === 'cancel_requested'
+            ? 'Poll this same job. The provider may not be able to retrieve an ambiguous generation. Keep uncertainty and capacity; ask operations to investigate the recorded job/provider identity. Never repeat generation or use a new key as recovery.'
+            : 'Poll this same job. Generation never attaches automatically.',
+        observationAfter: new Date(
+          (job.dispatchedAt ?? job.admittedAt).getTime() +
+            (config.generationObservationMs ?? 15 * 60 * 1000)
+        ).toISOString(),
+        escalateAfter: new Date(
+          (job.dispatchedAt ?? job.admittedAt).getTime() + generationWindowMs
+        ).toISOString(),
+        operationsRequired:
+          job.active &&
+          !!job.dispatchedAt &&
+          job.dispatchedAt.getTime() + generationWindowMs <= now.getTime()
+      }
     }
   }
   async function readResult(
@@ -671,40 +505,12 @@ export function createMediaJobs(
   function resultForOutput(context: JobContext, jobId: string) {
     return readResult(context, jobId, true)
   }
-  async function bind(context: JobContext, jobId: string, input: MediaFile) {
-    if ((await own(jobId, context)).kind === 'image_generation') denied()
-    const file = mediaFile.parse(input)
-    await authorized(
-      { ...context, jobId },
-      'transfer',
-      async (tx, { accept }) => {
-        const job = await lockJob(tx, jobId)
-        if (!fileMatchesKind(file, job.kind))
-          throw new Error('VALIDATION_FAILED')
-        if (job.file) {
-          if (fingerprint(mediaFile.parse(job.file)) !== fingerprint(file))
-            throw new Error('IDEMPOTENCY_KEY_REUSED')
-          await accept()
-          return
-        }
-        if (job.state !== 'waiting_for_file')
-          throw new Error('VALIDATION_FAILED')
-        await accept()
-        await tx.mcpMediaJob.update({
-          where: { id: job.id },
-          data: { file, state: 'dispatch_pending' }
-        })
-      }
-    )
-  }
   async function dispatch(context: JobContext, jobId: string) {
     await own(jobId, context)
     const {
       permitId: receiptId,
-      kind,
       providerId,
-      prompt,
-      libraryTeamId
+      prompt
     } = await authorized(
       { ...context, jobId },
       'dispatch',
@@ -718,26 +524,8 @@ export function createMediaJobs(
           job.progressionPermissionHash !== permissionHash
         )
           denied()
-        const generating = job.kind === 'image_generation'
-        if (generating && (!generation || !job.generationPrompt)) denied()
-        if (!generating && !job.file) throw new Error('VALIDATION_FAILED')
-        const libraryTeamId = generating
-          ? job.teamId
-          : await resolveJourneyUploadTeamId({
-              journeyId: job.journeyId,
-              userId: job.userId
-            })
+        if (!generation || !job.generationPrompt) denied()
         await accept()
-        if (job.kind === 'video_upload')
-          await tx.muxVideo.upsert({
-            where: { id: job.providerId },
-            create: {
-              id: job.providerId,
-              userId: job.userId,
-              teamId: libraryTeamId
-            },
-            update: {}
-          })
         await tx.mcpMediaExecution.update({
           where: { id: permitId },
           data: { jobId }
@@ -745,18 +533,13 @@ export function createMediaJobs(
         await tx.mcpMediaJob.update({
           where: { id: jobId },
           data: {
-            dispatchReceiptId: permitId,
-            ...(!generating
-              ? { metadata: { transport: 'direct-provider-v1', libraryTeamId } }
-              : {})
+            dispatchReceiptId: permitId
           }
         })
         return {
           permitId,
-          kind: job.kind,
           providerId: job.providerId,
-          prompt: job.generationPrompt,
-          libraryTeamId
+          prompt: job.generationPrompt
         }
       }
     )
@@ -786,23 +569,12 @@ export function createMediaJobs(
           return false
         }
         if (job.state !== 'dispatch_pending') denied()
-        const now =
-          job.kind === 'image_generation'
-            ? await checkGenerationUsage(tx, context.userId)
-            : await clock(tx)
+        const now = await checkGenerationUsage(tx, context.userId)
         await tx.mcpMediaJob.update({
           where: { id: jobId },
           data: {
             dispatchedAt: now,
-            generationPrompt: null,
-            ...(job.kind !== 'image_generation'
-              ? {
-                  transferDeadline: new Date(
-                    now.getTime() +
-                      (job.kind === 'video_upload' ? 3600000 : 1800000)
-                  )
-                }
-              : {})
+            generationPrompt: null
           }
         })
         await tx.mcpMediaExecution.update({
@@ -812,7 +584,7 @@ export function createMediaJobs(
         await tx.mcpMediaJob.update({
           where: { id: jobId },
           data: {
-            state: kind === 'video_upload' ? 'reconciling' : 'processing'
+            state: 'processing'
           }
         })
         return true
@@ -827,22 +599,9 @@ export function createMediaJobs(
     }
     // Only the executor that committed accepted -> sending may contact the
     // provider. Recovery observes this same identity while the request is open.
-    let allocation: ProviderUpload | undefined
     let outcome: 'rejected' | 'processing' | 'ready' | 'unknown'
     try {
-      if (kind === 'image_generation')
-        outcome = await generation!.dispatch(providerId, prompt!) // eslint-disable-line @typescript-eslint/no-unnecessary-type-assertion -- Required by TypeScript 7.
-      else {
-        const result =
-          kind === 'video_upload'
-            ? await videoProvider!.allocate(providerId)
-            : await provider.allocate(providerId)
-        if (result === 'rejected') outcome = 'rejected'
-        else {
-          allocation = result
-          outcome = 'processing'
-        }
-      }
+      outcome = await generation!.dispatch(providerId, prompt!) // eslint-disable-line @typescript-eslint/no-unnecessary-type-assertion -- Required by TypeScript 7.
       await hooks.afterSend?.()
     } catch {
       outcome = 'unknown'
@@ -869,34 +628,6 @@ export function createMediaJobs(
           data: { state: 'reconciling' }
         })
       if (outcome === 'unknown') return false
-      if (allocation) {
-        if (kind === 'image_upload')
-          await tx.cloudflareImage.upsert({
-            where: { id: providerId },
-            create: {
-              id: providerId,
-              userId: job.userId,
-              teamId: libraryTeamId,
-              uploaded: false,
-              isAi: false
-            },
-            update: {}
-          })
-        await tx.mcpMediaJob.update({
-          where: { id: jobId },
-          data: {
-            state:
-              job.state === 'cancel_requested'
-                ? 'cancel_requested'
-                : 'provider_allocated',
-            metadata: {
-              transport: 'direct-provider-v1',
-              libraryTeamId,
-              upload: { ...allocation }
-            }
-          }
-        })
-      }
       await tx.mcpMediaExecution.update({
         where: { id: receiptId },
         data: {
@@ -948,23 +679,12 @@ export function createMediaJobs(
       return true
     })
   }
-  async function reconcileJob(
-    jobId: string,
-    immediate = false,
-    cancel = false
-  ) {
+  async function reconcileJob(jobId: string, immediate = false) {
     const known = await media.mcpMediaJob.findUniqueOrThrow({
       where: { id: jobId }
     })
     if (!known.dispatchReceiptId || !known.active) return
-    if (
-      known.kind !== 'image_generation' &&
-      (!known.metadata ||
-        typeof known.metadata !== 'object' ||
-        Array.isArray(known.metadata) ||
-        known.metadata.transport !== 'direct-provider-v1')
-    )
-      throw new Error('LEGACY_UPLOAD_CUTOVER_REQUIRED')
+    if (known.kind !== 'image_generation') return
     const execution = await media.mcpMediaExecution.findUniqueOrThrow({
       where: { id: known.dispatchReceiptId }
     })
@@ -974,57 +694,13 @@ export function createMediaJobs(
       !(await reserveGenerationObservation(jobId, immediate))
     )
       return
-    const videoStatus: VideoUploadStatus | undefined =
-      known.kind === 'video_upload' && execution.status !== 'rejected'
-        ? await videoProvider
-            ?.status(
-              known.providerId,
-              cancel || known.state === 'cancel_requested'
-            )
-            .catch(() => ({ state: 'unknown' as const }))
-        : undefined
     const status =
       execution.status === 'rejected'
         ? 'rejected'
-        : known.kind === 'video_upload'
-          ? (videoStatus?.state ?? 'unknown')
-          : known.kind === 'image_generation'
-            ? ((await generation
-                ?.status(known.providerId)
-                .catch(() => 'unknown' as const)) ?? 'unknown')
-            : await provider
-                .status(known.providerId)
-                .catch(() => 'unknown' as const)
-    if (known.kind === 'image_upload' && status === 'processing') {
-      if (execution.status === 'sending') {
-        await media.$transaction(async (tx) => {
-          await tx.$queryRaw`SELECT id FROM "McpMediaExecution" WHERE id = ${execution.id} FOR UPDATE`
-          const current = await tx.mcpMediaExecution.findUniqueOrThrow({
-            where: { id: execution.id }
-          })
-          if (current.status !== 'sending') return
-          await tx.mcpMediaExecution.update({
-            where: { id: execution.id },
-            data: { status: 'settled', completedAt: await clock(tx) }
-          })
-        })
-        await settle(execution.id)
-      }
-      return
-    }
+        : ((await generation
+            ?.status(known.providerId)
+            .catch(() => 'unknown' as const)) ?? 'unknown')
     if (status === 'unknown') {
-      if (
-        known.kind === 'video_upload' &&
-        execution.createdAt.getTime() + 6 * 3600000 <= Date.now()
-      )
-        await media.mcpMediaJob.updateMany({
-          where: {
-            id: jobId,
-            active: true,
-            state: { in: ['processing', 'provider_allocated'] }
-          },
-          data: { state: 'reconciling' }
-        })
       if (known.kind === 'image_generation') {
         await media.mcpMediaJob.updateMany({
           where: {
@@ -1062,46 +738,6 @@ export function createMediaJobs(
           })
           return true
         }
-        if (status === 'allocated') {
-          if (job.state !== 'cancel_requested') {
-            const existing = directUpload(job.metadata)
-            const recovered =
-              !existing &&
-              videoStatus?.state === 'allocated' &&
-              job.transferDeadline > (await clock(tx))
-                ? videoStatus.upload
-                : undefined
-            await tx.mcpMediaJob.update({
-              where: { id: jobId },
-              data: {
-                state:
-                  existing || recovered ? 'provider_allocated' : 'reconciling',
-                ...(recovered
-                  ? {
-                      metadata: {
-                        transport: 'direct-provider-v1',
-                        libraryTeamId: uploadLibraryTeamId(job),
-                        upload: { ...recovered }
-                      }
-                    }
-                  : {})
-              }
-            })
-          }
-          await tx.mcpMediaExecution.update({
-            where: { id: receipt.id },
-            data: { status: 'settled', completedAt: await clock(tx) }
-          })
-          return true
-        }
-        if (status === 'failed' || status === 'cancelled') {
-          if (!(await terminalJob(tx, job, status))) return false
-          await tx.mcpMediaExecution.update({
-            where: { id: receipt.id },
-            data: { status: 'settled', completedAt: await clock(tx) }
-          })
-          return true
-        }
         await tx.mcpMediaExecution.update({
           where: { id: receipt.id },
           data: { status: 'settled', completedAt: await clock(tx) }
@@ -1112,14 +748,11 @@ export function createMediaJobs(
               where: { id: jobId },
               data: {
                 state:
-                  (job.kind === 'video_upload' &&
-                    execution.createdAt.getTime() + 6 * 3600000 <=
-                      Date.now()) ||
-                  (job.kind === 'image_generation' &&
-                    job.dispatchedAt &&
-                    job.dispatchedAt.getTime() +
-                      (config.generationObservationMs ?? 15 * 60 * 1000) <=
-                      Date.now())
+                  job.kind === 'image_generation' &&
+                  job.dispatchedAt &&
+                  job.dispatchedAt.getTime() +
+                    (config.generationObservationMs ?? 15 * 60 * 1000) <=
+                    Date.now()
                     ? 'reconciling'
                     : 'processing',
                 transferCompletedAt:
@@ -1128,37 +761,18 @@ export function createMediaJobs(
             })
           return true
         }
-        if (videoStatus?.state === 'ready') {
-          await tx.muxVideo.update({
-            where: { id: job.providerId },
-            data: {
-              assetId: videoStatus.assetId,
-              playbackId: videoStatus.playbackId,
-              duration: videoStatus.duration,
-              readyToStream: true
-            }
-          })
-          await terminalJob(tx, job, 'ready')
-          return true
-        }
-        const metadata =
-          known.kind === 'image_generation'
-            ? generatedImageMetadata.parse(
-                typeof status === 'object' ? status.metadata : undefined
-              )
-            : { blurhash: null }
+        const metadata = generatedImageMetadata.parse(
+          typeof status === 'object' ? status.metadata : undefined
+        )
         await tx.cloudflareImage.upsert({
           where: { id: job.providerId },
           create: {
             id: job.providerId,
             userId: job.userId,
-            teamId:
-              job.kind === 'image_generation'
-                ? job.teamId
-                : uploadLibraryTeamId(job),
+            teamId: job.teamId,
             uploaded: true,
             blurhash: metadata.blurhash,
-            isAi: job.kind === 'image_generation'
+            isAi: true
           },
           update: { uploaded: true, blurhash: metadata.blurhash }
         })
@@ -1232,7 +846,6 @@ export function createMediaJobs(
     return outcome
   }
   async function recover() {
-    await verifyCutover()
     let after: string | undefined
     while (true) {
       const executions = await media.mcpMediaExecution.findMany({
@@ -1281,9 +894,7 @@ export function createMediaJobs(
         // Revocation cancels only unsent work. Uncertain writes and dispatch
         // receipts still prevent cleanup until positively reconciled or fenced.
         if (job.dispatchReceiptId)
-          await reconcileJob(job.id, false, retired || revoked).catch(
-            () => undefined
-          )
+          await reconcileJob(job.id, false).catch(() => undefined)
         else if (
           job.active &&
           (retired || revoked || job.state === 'cancel_requested')
@@ -1451,17 +1062,11 @@ export function createMediaJobs(
     await recoverExecution(id)
   }
   return {
-    verifyCutover,
     holdOutput,
     closeOutput,
     admit,
-    async start(context: JobContext, jobId: string) {
-      const job = await own(jobId, context)
-      if (job.kind !== 'image_generation') await progress(context, job)
-    },
     result,
     resultForOutput,
-    bind,
     dispatch,
     cancel,
     recover,

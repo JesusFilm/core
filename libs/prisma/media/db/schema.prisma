@@ -133,6 +133,7 @@ model CloudflareImage {
   blurhashAttemptedAt DateTime?
   isAi                Boolean?
   teamId              String?
+  mcpUpload           Json?
 
   @@index([userId, isAi, createdAt(sort: Desc)])
   @@index([userId, createdAt(sort: Desc)])
@@ -158,6 +159,7 @@ model MuxVideo {
   variantUploads VideoVariantUpload[]
   subtitles      MuxSubtitleTrack[]
   teamId         String?
+  mcpUpload      Json?
 
   @@index(userId(type: Hash))
   @@index([userId, createdAt(sort: Desc)])

@@ -19,6 +19,7 @@ import {
 } from '@core/yoga/mcp/mediaAvailability'
 import { mediaCommandNames } from '@core/yoga/mcp/mediaContract'
 import { mediaJobTools } from '@core/yoga/mcp/mediaJobContract'
+import { isFileUpload } from '@core/yoga/mcp/mediaUploadContract'
 import {
   type ReadCredential,
   type ReadRequest,
@@ -56,6 +57,7 @@ import {
   selectedFormDestinations
 } from './mcpFormDestinations'
 import { type MediaClientConfig, mediaRequest } from './mcpMediaClient'
+import { uploadMediaRequest } from './mcpMediaUploadClient'
 import { boundedReadPage } from './mcpReadPage'
 import { reconcileJourneyReads } from './mcpReadSettlement'
 
@@ -396,22 +398,30 @@ export function createJourneyReadHandler(
       }
       const mediaSearch =
         dataRequest.tool === 'journey_media_search' || mediaJob
-          ? await mediaRequest(
-              mediaJob
-                ? {
-                    ...config.media!,
-                    url: new URL('/mcp/media-jobs', config.media!.url).href
-                  }
-                : config.media!,
-              credential,
-              {
+          ? isFileUpload(dataRequest)
+            ? await uploadMediaRequest(
+                config.audience,
+                credential,
                 permitId,
-                request: dataRequest,
-                ...(mediaJob
-                  ? { stage: body.stage }
-                  : { search: dataRequest.input })
-              }
-            )
+                dataRequest,
+                body.stage
+              )
+            : await mediaRequest(
+                mediaJob
+                  ? {
+                      ...config.media!,
+                      url: new URL('/mcp/media-jobs', config.media!.url).href
+                    }
+                  : config.media!,
+                credential,
+                {
+                  permitId,
+                  request: dataRequest,
+                  ...(mediaJob
+                    ? { stage: body.stage }
+                    : { search: dataRequest.input })
+                }
+              )
           : undefined
       // Capabilities are informational. Reuse the hashed read snapshot during
       // output checks so transient Media loss cannot invalidate content reads.
@@ -690,7 +700,10 @@ function editCapabilities(
             ...(media.imageUploads ||
             media.videoUploads ||
             media.imageGeneration
-              ? mediaJobTools
+              ? mediaJobTools.filter(
+                  (tool) =>
+                    tool !== 'journey_media_cancel' || media.imageGeneration
+                )
               : [])
           ]
         : [])

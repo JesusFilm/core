@@ -1,11 +1,12 @@
 import { z } from 'zod'
 
 import { blockReference } from './structureContract'
+import { mediaJobId } from './mediaJobContract'
 
 const id = z.string().min(1).max(200)
 const providerId = z.string().regex(/^[a-zA-Z0-9_-]{1,200}$/)
 export const imageSource = z.discriminatedUnion('source', [
-  z.object({ source: z.literal('upload'), jobId: z.string().uuid() }).strict(),
+  z.object({ source: z.literal('upload'), jobId: mediaJobId }).strict(),
   z.object({ source: z.literal('library'), id }).strict(),
   z.object({ source: z.literal('history'), blockId: id }).strict(),
   z.object({ source: z.literal('unsplash'), id: providerId }).strict()

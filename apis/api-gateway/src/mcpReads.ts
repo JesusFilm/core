@@ -2,6 +2,10 @@ import type { GatewayPlugin } from '@graphql-hive/gateway'
 import { z } from 'zod'
 
 import {
+  mediaUploadOperation,
+  mediaUploadTransport
+} from '@core/yoga/mcp/mediaUploadContract'
+import {
   type ReadTrust,
   assertRequestInputSize,
   assertStructuredResultSize,
@@ -25,15 +29,20 @@ export interface GatewayReadsConfig extends ReadTrust {
 /** A closed HTTP relay, separate from the unrestricted federation endpoint. */
 export function useMcpReads(config?: GatewayReadsConfig): GatewayPlugin {
   return {
+    onResponse({ request, response }) {
+      if (request.headers.has('x-mcp-media'))
+        response.headers.set('Cache-Control', 'private, no-store')
+    },
     async onRequest(payload) {
       const { request } = payload
       const path = new URL(request.url, 'http://yoga').pathname
       const authorization = request.headers.get('authorization') ?? ''
       const hasInternal =
         request.headers.has('x-mcp-context') ||
-        request.headers.has('x-mcp-signature')
+        request.headers.has('x-mcp-signature') ||
+        request.headers.has('x-mcp-media')
       const restricted = /^MCP /i.test(authorization) || hasInternal
-      if (path !== '/mcp/reads') {
+      if (path !== '/mcp/reads' && path !== '/mcp/media') {
         if (restricted)
           payload.endResponse(
             Response.json(
@@ -55,6 +64,41 @@ export function useMcpReads(config?: GatewayReadsConfig): GatewayPlugin {
         const token = /^MCP ([^\s]+)$/.exec(authorization)?.[1]
         if (!token) throw new Error('Access denied')
         const claims = verifyReadCredential(token, config)
+        if (path === '/mcp/media') {
+          const input = mediaUploadTransport
+            .omit({ credential: true })
+            .parse(
+              await boundedJson(new Response(request.body), maxTransportBytes)
+            )
+          if (
+            claims.mode !== 'edit' ||
+            claims.scope !== 'journeys:edit' ||
+            claims.requestHash !== fingerprint(input.request) ||
+            !('journeyId' in input.request.input) ||
+            !claims.journeyIds.includes(input.request.input.journeyId)
+          )
+            throw new Error('Access denied')
+          const operation = mediaUploadOperation(input.request)
+          const url = new URL('/', request.url)
+          // Run the ordinary federation path. Only Media receives the verified
+          // request binding; no Firebase token or generic GraphQL is accepted.
+          payload.setRequest(
+            new Request(url, {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                'x-mcp-media': Buffer.from(
+                  JSON.stringify({ ...input, credential: token })
+                ).toString('base64url')
+              },
+              body: JSON.stringify({
+                query: operation.query,
+                variables: operation.variables
+              })
+            })
+          )
+          return
+        }
         const body = readTransportRequest.parse(
           await boundedJson(new Response(request.body), maxTransportBytes)
         )

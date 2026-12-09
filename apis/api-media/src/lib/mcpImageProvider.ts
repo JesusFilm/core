@@ -1,21 +1,10 @@
 import 'cloudflare/shims/web'
 
-import { APIError } from 'cloudflare'
 import { z } from 'zod'
 
 import { boundedJson } from '@core/yoga/mcp/readContract'
 
-import { logger } from '../logger'
-import { createImageByDirectUpload } from '../schema/cloudflare/image/service'
-
-export interface ProviderUpload {
-  provider: 'cloudflare-images' | 'mux'
-  url: string
-  method: 'POST' | 'PUT'
-  encoding: 'multipart/form-data' | 'application/octet-stream'
-}
 export interface ImageUploadProvider {
-  allocate(id: string): Promise<ProviderUpload | 'rejected'>
   dispatch(
     id: string,
     bytes: Buffer,
@@ -24,9 +13,7 @@ export interface ImageUploadProvider {
   status(id: string): Promise<'unknown' | 'processing' | 'ready'>
 }
 
-/** Server-to-server upload with the already persisted provider identity. A lost
- * creation response is reconciled with authenticated GET, never another POST.
- */
+/** Generated image transfer and authenticated Images completion checks. */
 export function cloudflareUploadProvider(
   env: NodeJS.ProcessEnv
 ): ImageUploadProvider {
@@ -52,52 +39,6 @@ export function cloudflareUploadProvider(
       : ('ready' as const)
   }
   return {
-    async allocate(id) {
-      let value
-      try {
-        value = await createImageByDirectUpload(id)
-      } catch (error) {
-        if (error instanceof APIError && error.status !== undefined) {
-          const refusal = z
-            .object({
-              success: z.literal(false),
-              result: z.null().optional(),
-              errors: z.array(z.object({ code: z.number().int() })).min(1)
-            })
-            .safeParse(error.error)
-          const rejected =
-            [400, 401, 403, 422].includes(error.status) && refusal.success
-          logger.warn({
-            event: 'mcp_image_allocation_failed',
-            status: error.status,
-            codes: refusal.success
-              ? refusal.data.errors.map(({ code }) => code)
-              : [],
-            outcome: rejected ? 'rejected' : 'unknown'
-          })
-          if (rejected) return 'rejected'
-        }
-        throw error
-      }
-      if (value.id !== id || !value.uploadURL)
-        throw new Error('DEPENDENCY_UNAVAILABLE')
-      const url = new URL(value.uploadURL)
-      if (
-        url.protocol !== 'https:' ||
-        url.hostname !== 'upload.imagedelivery.net' ||
-        url.username ||
-        url.password ||
-        url.port ||
-        url.hash
-      )
-        throw new Error('DEPENDENCY_UNAVAILABLE')
-      return {
-        provider: 'cloudflare-images',
-        url: value.uploadURL,
-        method: 'POST',
-        encoding: 'multipart/form-data'
-      }
-    },
     async dispatch(id, bytes, mime) {
       const body = new FormData()
       body.set('id', id)

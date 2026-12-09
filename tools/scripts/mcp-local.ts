@@ -119,9 +119,7 @@ export function validateLocalProfiles(profiles: LocalProfiles): Diagnostic[] {
     if (
       agentIssuer(admin) !== auth.AUTH_ISSUER ||
       owner.JOURNEYS_ADMIN_URL !== auth.AUTH_ADMIN_ORIGIN ||
-      (enabled && media.JOURNEYS_ADMIN_URL !== auth.AUTH_ADMIN_ORIGIN) ||
-      (media.MCP_IMAGE_UPLOADS_ENABLED === 'true' &&
-        admin.MCP_MEDIA_INGRESS_URL !== media.MCP_MEDIA_INGRESS_URL)
+      (enabled && media.JOURNEYS_ADMIN_URL !== auth.AUTH_ADMIN_ORIGIN)
     )
       throw new Error()
   })
@@ -356,8 +354,6 @@ export function validateLocalProfiles(profiles: LocalProfiles): Diagnostic[] {
       check('api-media', 'direct-upload-config', () => {
         if (!media.CLOUDFLARE_ACCOUNT_ID || !media.CLOUDFLARE_IMAGES_TOKEN)
           throw new Error()
-        localUrl(media.MCP_MEDIA_INGRESS_URL, 'http:')
-        localUrl(media.JOURNEYS_ADMIN_URL, 'http:')
       })
     }
     if (media.MCP_IMAGE_GENERATION_ENABLED === 'true')
