@@ -52,6 +52,10 @@ export const GET_VIDEO_INFORMATION = graphql(`
         id
         label
       }
+      children {
+        id
+        label
+      }
       keywords(languageId: $languageId) {
         id
         value
@@ -514,9 +518,10 @@ export function VideoInformation({
               )
             )
         )
-        const hasCollectionParent = data.adminVideo.parents.some(
-          ({ label }) => label === 'collection'
-        )
+        const hasCollectionParentOrChild = [
+          ...data.adminVideo.parents,
+          ...data.adminVideo.children
+        ].some(({ label }) => label === 'collection')
 
         return (
           <Form>
@@ -627,7 +632,7 @@ export function VideoInformation({
                   </Button>
                 </Box>
               </Stack>
-              {hasCollectionParent && values.label !== labelBaseline && (
+              {hasCollectionParentOrChild && values.label !== labelBaseline && (
                 <NestedCollectionWarning
                   parentLabel="collection"
                   childLabel={values.label}

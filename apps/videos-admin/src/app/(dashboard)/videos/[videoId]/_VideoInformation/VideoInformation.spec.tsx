@@ -60,6 +60,7 @@ const mockVideoData = {
     slug: 'test-video',
     primaryLanguageId: '529',
     parents: [] as Array<{ id: string; label: string }>,
+    children: [] as Array<{ id: string; label: string }>,
     keywords: [],
     title: [{ id: 'title-id', value: 'Test Video Title' }],
     snippet: [{ id: 'snippet-id', value: 'Test video snippet' }],
@@ -515,6 +516,29 @@ describe('VideoInformation', () => {
       mockVideo({
         label: 'episode',
         parents: [{ id: 'parent-id', label: 'collection' }]
+      })
+      render(
+        <MockedProvider mocks={[keywordsMock]}>
+          <VideoInformation videoId={mockVideoId} />
+        </MockedProvider>
+      )
+
+      expect(
+        screen.queryByText(/Nested collections are not recommended/)
+      ).not.toBeInTheDocument()
+      const user = userEvent.setup()
+      await user.click(await screen.findByLabelText('Label'))
+      await user.click(screen.getByRole('option', { name: 'Collection' }))
+
+      expect(
+        screen.getByText(/Nested collections are not recommended/)
+      ).toBeInTheDocument()
+    })
+
+    it('warns when relabelling a parent of a collection to collection', async () => {
+      mockVideo({
+        label: 'shortFilm',
+        children: [{ id: 'child-id', label: 'collection' }]
       })
       render(
         <MockedProvider mocks={[keywordsMock]}>
