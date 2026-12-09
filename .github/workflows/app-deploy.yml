@@ -239,7 +239,9 @@ jobs:
             playwright-report/
           retention-days: 30
   deploy-status:
-    runs-on: jfp-proxmox-core
+    # GitHub-hosted: it only reads job results and markers, so the required
+    # check does not wait for a self-hosted runner.
+    runs-on: ubuntu-latest
     needs: [affected, deploy-preview]
     if: ${{ always() && github.event_name == 'pull_request' }}
     permissions:
