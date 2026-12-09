@@ -475,9 +475,19 @@ describe('Card', () => {
               variant: {
                 __typename: 'VideoVariant',
                 id: '2_0-FallingPlates-529',
-                hls: 'https://arc.gt/hls/2_0-FallingPlates/529'
-              },
-              variantLanguages: []
+                hls: 'https://arc.gt/hls/2_0-FallingPlates/529',
+                language: {
+                  __typename: 'Language',
+                  id: '529',
+                  name: [
+                    {
+                      __typename: 'LanguageName',
+                      value: 'English',
+                      primary: true
+                    }
+                  ]
+                }
+              }
             },
             posterBlockId: null,
             muted: true,

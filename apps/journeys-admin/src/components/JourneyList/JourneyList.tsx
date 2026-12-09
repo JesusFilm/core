@@ -22,6 +22,7 @@ import { JourneyListContent } from './JourneyListContent'
 import { JourneyListView } from './JourneyListView'
 import type { ContentType, JourneyStatusFilter } from './JourneyListView'
 import { SortOrder } from './JourneySort'
+import { useJourneyListEvent } from './useJourneyListEvent'
 
 export interface JourneyListProps {
   sortOrder?: SortOrder
@@ -46,7 +47,7 @@ export function JourneyList({
   const { t } = useTranslation('apps-journeys-admin')
   const [sortOrder, setSortOrder] = useState<SortOrder>()
   const router = useRouter()
-  const [event, setEvent] = useState<JourneyListEvent>()
+  const [event, handleClick] = useJourneyListEvent()
   /** Mobile-only state for the Template Info side panel drawer (NES-1538). */
   const [templateInfoDrawerOpen, setTemplateInfoDrawerOpen] = useState(false)
   // When the flag is on, the Team Templates tab renders the Collections
@@ -89,14 +90,6 @@ export function JourneyList({
       router.events.off('routeChangeComplete', handleRouteChange)
     }
   }, [refetch, router.events])
-
-  const handleClick = (event: JourneyListEvent): void => {
-    setEvent(event)
-    // remove event after component lifecycle
-    setTimeout(() => {
-      setEvent(undefined)
-    }, 1000)
-  }
 
   // Determine active tab from router query (support both old 'tab' and new 'status' params)
   const activeTab =

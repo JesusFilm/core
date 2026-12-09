@@ -3,12 +3,10 @@ import Container from '@mui/material/Container'
 import dynamic from 'next/dynamic'
 import { ReactElement, useState } from 'react'
 
-import type {
-  JourneyListEvent,
-  JourneyListProps
-} from '../JourneyList/JourneyList'
+import type { JourneyListProps } from '../JourneyList/JourneyList'
 import { SortOrder } from '../JourneyList/JourneySort'
 import { LoadingJourneyList } from '../JourneyList/LoadingJourneyList'
+import { useJourneyListEvent } from '../JourneyList/useJourneyListEvent'
 import { StatusTabPanel } from '../StatusTabPanel'
 
 const ActiveTemplateList = dynamic(
@@ -40,15 +38,7 @@ const TrashedTemplateList = dynamic(
 
 export function TemplateList(): ReactElement {
   const [sortOrder, setSortOrder] = useState<SortOrder>()
-  const [event, setEvent] = useState<JourneyListEvent>()
-
-  const handleClick = (event: JourneyListEvent): void => {
-    setEvent(event)
-    // remove event after component lifecycle
-    setTimeout(() => {
-      setEvent(undefined)
-    }, 1000)
-  }
+  const [event, handleClick] = useJourneyListEvent()
 
   const journeyListProps: JourneyListProps = {
     sortOrder,

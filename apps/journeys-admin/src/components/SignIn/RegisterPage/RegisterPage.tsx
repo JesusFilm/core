@@ -41,6 +41,10 @@ export function RegisterPage({
 }: PageProps): ReactElement {
   const { t } = useTranslation('apps-journeys-admin')
   const [showPassword, setShowPassword] = React.useState(false)
+  // Formik's isSubmitting turns false as soon as the submit handler resolves,
+  // which is before a triggered reload or redirect has unloaded the page.
+  // This keeps the Sign Up button loading until the browser navigates away.
+  const [isRedirecting, setIsRedirecting] = React.useState(false)
   const router = useRouter()
   const [journeyPublish] = useMutation(JOURNEY_PUBLISH)
 
@@ -149,6 +153,7 @@ export function RegisterPage({
       } else {
         await createAccountAndSignIn(values.email, values.name, values.password)
       }
+      setIsRedirecting(true)
     } catch (error) {
       if (error.code === 'auth/email-already-in-use') {
         const auth = getFirebaseAuth()
@@ -170,10 +175,12 @@ export function RegisterPage({
               const redirectUrl =
                 existingRedirect ?? `/templates/${pending.journeyId}/customize`
               window.location.href = `/users/sign-in?redirect=${encodeURIComponent(redirectUrl)}`
+              setIsRedirecting(true)
               return
             }
 
             window.location.reload()
+            setIsRedirecting(true)
             return
           } catch {
             // Password incorrect - show original error
@@ -305,7 +312,8 @@ export function RegisterPage({
                   color="solid"
                   type="submit"
                   fullWidth
-                  disabled={!isValid || isSubmitting}
+                  disabled={!isValid}
+                  loading={isSubmitting || isRedirecting}
                 >
                   {t('Sign Up')}
                 </Button>
