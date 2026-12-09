@@ -33,18 +33,7 @@ async function main(): Promise<void> {
         : undefined
   })
   const port = 4002
-  try {
-    await new Promise<void>((resolve, reject) => {
-      host.server.once('error', reject)
-      host.server.listen(port, serverHost(process.env), () => {
-        host.server.off('error', reject)
-        resolve()
-      })
-    })
-  } catch (error) {
-    await host.close()
-    throw error
-  }
+  await host.listen(port, serverHost(process.env))
   for (const signal of ['SIGTERM', 'SIGINT'])
     process.once(signal, () => {
       void host
@@ -60,7 +49,10 @@ async function main(): Promise<void> {
           process.exitCode = 1
         })
     })
-  logger.info({ module: 'server', port }, 'waiting for requests')
+  logger.info(
+    { module: 'server', port, publicPort: settings?.publicPort },
+    'waiting for requests'
+  )
 }
 
 void main().catch(async () => {

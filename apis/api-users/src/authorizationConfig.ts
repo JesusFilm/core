@@ -27,6 +27,35 @@ export function readUsersAuthorizationConfig(env: NodeJS.ProcessEnv) {
     privateOrigin.host === new URL(config.AUTH_ISSUER).host
   )
     throw new Error('Separate private Users origin required')
+  const publicPort = z
+    .string()
+    .regex(/^[0-9]+$/)
+    .transform(Number)
+    .pipe(
+      z
+        .number()
+        .int()
+        .min(1)
+        .max(65535)
+        .refine((port) => port !== 4002)
+    )
+    .optional()
+    .parse(env.USERS_AUTHORIZATION_PUBLIC_PORT)
+  const gatewayHost = env.USERS_AUTHORIZATION_GATEWAY_HOST
+  if (publicPort !== undefined || gatewayHost !== undefined) {
+    const gateway = new URL(`http://${z.string().min(1).parse(gatewayHost)}`)
+    if (
+      gateway.host !== gatewayHost ||
+      gateway.username ||
+      gateway.password ||
+      gateway.pathname !== '/' ||
+      gateway.search ||
+      gateway.hash ||
+      gatewayHost === privateOrigin.host ||
+      gatewayHost === new URL(config.AUTH_ISSUER).host
+    )
+      throw new Error('Separate exact Gateway Host required')
+  }
   const users = new URL(z.string().url().parse(env.PG_DATABASE_URL_USERS))
   const authority = new URL(config.PG_DATABASE_URL_USERS_AUTH)
   if (
@@ -42,6 +71,8 @@ export function readUsersAuthorizationConfig(env: NodeJS.ProcessEnv) {
     )
   return {
     config,
+    publicPort,
+    gatewayHost,
     privateHost: privateOrigin.host,
     publicHost: new URL(config.AUTH_ISSUER).host
   }

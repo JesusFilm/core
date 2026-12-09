@@ -57,6 +57,67 @@ describe('Users authorization configuration', () => {
     })
   })
 
+  it('configures the staging public port and exact Gateway Host explicitly', () => {
+    expect(
+      readUsersAuthorizationConfig({
+        ...enabled,
+        USERS_AUTHORIZATION_PUBLIC_PORT: '8080',
+        USERS_AUTHORIZATION_GATEWAY_HOST: 'api-users.stage.internal:4002'
+      })
+    ).toMatchObject({
+      publicPort: 8080,
+      gatewayHost: 'api-users.stage.internal:4002'
+    })
+  })
+
+  it.each(['', '0', '-1', '65536', '4002', '8080.5', '8e3', ' 8080 '])(
+    'rejects an invalid or colliding public port %j',
+    (publicPort) => {
+      expect(() =>
+        readUsersAuthorizationConfig({
+          ...enabled,
+          USERS_AUTHORIZATION_PUBLIC_PORT: publicPort,
+          USERS_AUTHORIZATION_GATEWAY_HOST: 'api-users.stage.internal:4002'
+        })
+      ).toThrow()
+    }
+  )
+
+  it.each([
+    undefined,
+    '',
+    'http://gateway:4002',
+    'gateway:4002/path',
+    'user@gateway:4002',
+    'gateway:4002?query',
+    'gateway:4002#fragment',
+    'gateway:4002 ',
+    'Gateway:4002',
+    enabled.AUTH_ISSUER.slice('http://'.length),
+    '127.0.0.1:4002'
+  ])(
+    'requires a separate exact Gateway Host for two listeners: %j',
+    (gatewayHost) => {
+      expect(() =>
+        readUsersAuthorizationConfig({
+          ...enabled,
+          USERS_AUTHORIZATION_PUBLIC_PORT: '8080',
+          USERS_AUTHORIZATION_GATEWAY_HOST: gatewayHost
+        })
+      ).toThrow()
+    }
+  )
+
+  it('ignores listener settings when authorization is disabled', () => {
+    expect(
+      readUsersAuthorizationConfig({
+        USERS_AUTHORIZATION_PUBLIC_PORT: 'invalid',
+        USERS_AUTHORIZATION_GATEWAY_HOST: 'invalid'
+      })
+    ).toBeUndefined()
+    expect(readUsersAuthorizationConfig(enabled)?.publicPort).toBeUndefined()
+  })
+
   it.each([
     { USERS_AUTHORIZATION_PRIVATE_ORIGIN: undefined },
     { USERS_AUTHORIZATION_PRIVATE_ORIGIN: enabled.AUTH_ISSUER },
