@@ -22,6 +22,7 @@ import { ResultOf, graphql } from '@core/shared/gql'
 
 import { getClient } from '../../../test/client'
 import { prismaMock } from '../../../test/prismaMock'
+import { bumpVideoAndAncestorsUpdatedAt } from '../../lib/bumpVideoUpdatedAt'
 import { enqueueVideoAlgoliaSync } from '../../workers/videoAlgoliaSync'
 import { requestVideoVariantReconciliation } from '../videoVariantReconciliation/requestVideoVariantReconciliation'
 
@@ -31,6 +32,10 @@ import {
   updateVideoAvailableLanguages
 } from './lib/updateAvailableLanguages'
 import { getLanguageIdFromInfo } from './video'
+
+vi.mock('../../lib/bumpVideoUpdatedAt', () => ({
+  bumpVideoAndAncestorsUpdatedAt: vi.fn().mockResolvedValue([])
+}))
 
 vi.mock('./lib/updateAvailableLanguages', async (importOriginal) => {
   const actual =
@@ -76,6 +81,10 @@ const mockedUpdateVideoAvailableLanguages = vi.mocked(
 )
 
 describe('video', () => {
+  beforeEach(() => {
+    vi.mocked(bumpVideoAndAncestorsUpdatedAt).mockClear()
+  })
+
   const client = getClient()
 
   const authClient = getClient({
@@ -3530,6 +3539,10 @@ describe('video', () => {
         expect(result).toHaveProperty('data.videoUpdate', {
           id: 'parent-id'
         })
+
+        expect(bumpVideoAndAncestorsUpdatedAt).toHaveBeenCalledWith([
+          expect.any(String)
+        ])
       })
 
       it('stores only child IDs that resolve to an existing video', async () => {
@@ -3862,6 +3875,8 @@ describe('video', () => {
 
         expect(prismaMock.videoVariant.findMany).not.toHaveBeenCalled()
         expect(mockedRequestVideoVariantReconciliation).not.toHaveBeenCalled()
+
+        expect(bumpVideoAndAncestorsUpdatedAt).not.toHaveBeenCalled()
       })
 
       it('should set publishedAt when updating from unpublished to published', async () => {
@@ -4248,6 +4263,10 @@ describe('video', () => {
           },
           expect.anything()
         )
+
+        expect(bumpVideoAndAncestorsUpdatedAt).toHaveBeenCalledWith([
+          expect.any(String)
+        ])
       })
     })
 

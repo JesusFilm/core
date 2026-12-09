@@ -9,6 +9,7 @@ import {
   prisma
 } from '@core/prisma/media/client'
 
+import { bumpVideoAndAncestorsUpdatedAt } from '../../lib/bumpVideoUpdatedAt'
 import { isPublicSlug } from '../../lib/slugify'
 import { videoCacheReset } from '../../lib/videoCacheReset'
 import {
@@ -1155,6 +1156,16 @@ builder.mutationFields((t) => ({
         }
       }
 
+      // Ancestors derive from their children, so tell incremental consumers
+      // that they changed too.
+      if (affectedChildIds.length > 0 || publishedChanged) {
+        try {
+          await bumpVideoAndAncestorsUpdatedAt([video.id])
+        } catch (error) {
+          logger.error({ error, videoId: video.id }, 'updatedAt bump error')
+        }
+      }
+
       // label/childIds/restrictViewPlatforms are embedded in every variant's
       // Algolia record (see buildVideoVariantAlgoliaObject), so changing any
       // of them requires re-indexing all of this video's variants.
@@ -1217,6 +1228,8 @@ builder.mutationFields((t) => ({
           id: true,
           published: true,
           publishedAt: true,
+          // Read before the delete severs the relation.
+          parents: { select: { id: true } },
           // Get data for cleanup that won't cascade automatically
           variants: {
             select: {
@@ -1300,6 +1313,14 @@ builder.mutationFields((t) => ({
         ...query,
         where: { id }
       })
+
+      try {
+        await bumpVideoAndAncestorsUpdatedAt(
+          video.parents?.map((parent) => parent.id) ?? []
+        )
+      } catch (error) {
+        logger.error({ error, videoId: id }, 'updatedAt bump error')
+      }
 
       // Deleting the video cascades its variants away in the DB, but their
       // Algolia records are not cascaded — name them explicitly so the sync
