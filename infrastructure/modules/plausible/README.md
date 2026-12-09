@@ -149,5 +149,13 @@ and `api-journeys` stats fail.
 ## Upgrading Plausible
 
 Bump `plausible_version` (default in `variables.tf`, or per environment in the
-module call). Read the release notes for ClickHouse-side requirements; the
-service deploys 0/100 so the migration runs exactly once.
+module call). The service deploys 0/100 so the migration runs exactly once.
+
+Read more than the release notes first. `api-analytics` reads and writes
+Plausible's PostgreSQL directly (`libs/prisma/analytics`), so a Plausible
+migration can break it without any change to core's code. Plausible's
+ClickHouse migrations can also need grants the `plausible` user lacks
+(`clickhouse-cloud/users.sql`). Diff `priv/repo/migrations` and
+`priv/ingest_repo/migrations` in `plausible/analytics` between the two tags.
+[`UPGRADE-v3.md`](./UPGRADE-v3.md) is the plan for v2.1.1 → v3.2.2, and a
+worked example of that check.
