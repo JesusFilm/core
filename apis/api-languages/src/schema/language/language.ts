@@ -7,6 +7,13 @@ import {
 } from '../../lib/primaryLanguageName'
 import { DateTimeFilter, builder, toPrismaDateTimeFilter } from '../builder'
 
+import {
+  clearLanguage,
+  clearLanguageNames,
+  loadLanguage,
+  loadLanguageNames
+} from './languageLoaders'
+
 enum LanguageIdType {
   databaseId = 'databaseId',
   bcp47 = 'bcp47'
@@ -45,13 +52,12 @@ const AdminLanguagesFilter = builder.inputType('AdminLanguagesFilter', {
   })
 })
 
-builder.prismaObject('LanguageName', {
+const LanguageName = builder.prismaObject('LanguageName', {
   fields: (t) => ({
     id: t.exposeID('id', { nullable: false }),
     value: t.exposeString('value', { nullable: false }),
     languageId: t.exposeString('languageId', { nullable: false }),
-    primary: t.exposeBoolean('primary', { nullable: false }),
-    language: t.relation('language', { nullable: false })
+    primary: t.exposeBoolean('primary', { nullable: false })
   })
 })
 
@@ -118,36 +124,44 @@ export const Language = builder.prismaObject('Language', {
     iso3: t.exposeString('iso3'),
     slug: t.exposeString('slug'),
     hasVideos: t.exposeBoolean('hasVideos', { nullable: false }),
-    name: t.relation('name', {
+    // Batched per request rather than a Prisma relation: see languageLoaders.
+    name: t.field({
+      type: [LanguageName],
       nullable: false,
       args: {
         languageId: t.arg.id({ required: false }),
         primary: t.arg.boolean({ required: false })
       },
-      query: ({ languageId, primary }) => {
-        const where: Prisma.LanguageNameWhereInput = {
-          OR:
-            languageId == null && primary == null
-              ? [{ languageId: '529' }, { primary: true }]
-              : []
-        }
-        if (languageId != null) where.OR?.push({ languageId })
-        if (primary != null) where.OR?.push({ primary })
-        return {
-          where,
-          orderBy: { primary: 'desc' }
-        }
-      }
+      resolve: async (language, { languageId, primary }, context) =>
+        await loadLanguageNames(context, language.id, {
+          languageId: languageId?.toString(),
+          primary
+        })
     }),
     countryLanguages: t.relation('countryLanguages', { nullable: false }),
     audioPreview: t.relation('audioPreview')
   })
 })
 
+// Through the batched loader, not a Prisma relation: names come from
+// loadLanguageNames, so a relation here would fall back to one query per name
+// row. Added here because it needs the Language ref defined above.
+builder.prismaObjectField(LanguageName, 'language', (t) =>
+  t.field({
+    type: Language,
+    nullable: false,
+    resolve: async (name, _args, context) => {
+      const language = await loadLanguage(context, name.languageId)
+      if (language == null)
+        throw new Error(`Language ${name.languageId} not found`)
+      return language
+    }
+  })
+)
+
 builder.asEntity(Language, {
   key: builder.selection<{ id: string }>('id'),
-  resolveReference: async ({ id }) =>
-    await prisma.language.findUnique({ where: { id } })
+  resolveReference: async ({ id }, context) => await loadLanguage(context, id)
 })
 
 builder.queryFields((t) => ({
@@ -281,8 +295,8 @@ builder.mutationFields((t) => ({
     args: {
       input: t.arg({ type: LanguageUpdateInput, required: true })
     },
-    resolve: async (query, _parent, { input }) =>
-      await prisma.language.update({
+    resolve: async (query, _parent, { input }, context) => {
+      const language = await prisma.language.update({
         ...query,
         where: { id: input.id },
         data: {
@@ -290,6 +304,9 @@ builder.mutationFields((t) => ({
           iso3: optionalString(input.iso3)
         }
       })
+      clearLanguage(context, input.id)
+      return language
+    }
   }),
   languageNameUpdate: t.withAuth({ isPublisher: true }).prismaField({
     type: 'Language',
@@ -297,7 +314,7 @@ builder.mutationFields((t) => ({
     args: {
       input: t.arg({ type: LanguageNameUpdateInput, required: true })
     },
-    resolve: async (query, _parent, { input }) => {
+    resolve: async (query, _parent, { input }, context) => {
       const languageId = input.nameLanguageId ?? input.languageId
       const isEnglishName = languageId === ENGLISH_LANGUAGE_ID
       const value = input.value.trim()
@@ -335,6 +352,7 @@ builder.mutationFields((t) => ({
         if (isEnglishName)
           await demoteNonEnglishPrimaryNames(input.languageId, tx)
       })
+      clearLanguageNames(context, input.languageId)
 
       return await prisma.language.findUniqueOrThrow({
         ...query,
