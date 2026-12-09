@@ -155,7 +155,7 @@ export function createUploadContext(
     if (
       header.length > 100000 ||
       request.headers.has('authorization') ||
-      request.headers.has('interop-token')
+      request.headers.get('interop-token')
     )
       denied()
     const body = mediaUploadTransport.parse(

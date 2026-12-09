@@ -95,7 +95,9 @@ function fixture() {
     input: ReadRequest,
     overrides: Record<string, unknown> = {},
     stage: 'read' | 'output' = 'read',
-    params = mediaUploadOperation(input)
+    params = mediaUploadOperation(input),
+    // Match Gateway propagation when the client supplied no interop credential.
+    headers: Record<string, string> = { 'interop-token': '' }
   ) => {
     const credential = signEnvelope(
       {
@@ -129,7 +131,7 @@ function fixture() {
     ).toString('base64url')
     return (await contextFor(
       new Request('http://media/graphql', {
-        headers: { 'x-mcp-media': header }
+        headers: { 'x-mcp-media': header, ...headers }
       }),
       params
     ))!
@@ -139,6 +141,21 @@ function fixture() {
 
 describe('file upload authorization and ordinary record reservations', () => {
   beforeEach(() => vi.clearAllMocks())
+
+  it.each(['interop-token', 'authorization'])(
+    'rejects mixed %s credentials before authority verification',
+    async (header) => {
+      const f = fixture(),
+        input = start()
+      await expect(
+        f.invoke(input, {}, 'read', mediaUploadOperation(input), {
+          [header]: 'controlled-credential'
+        })
+      ).rejects.toThrow('ACCESS_DENIED_OR_NOT_FOUND')
+      expect(postJson).not.toHaveBeenCalled()
+      expect(prismaMock.cloudflareImage.create).not.toHaveBeenCalled()
+    }
+  )
 
   it.each(['image_upload', 'video_upload'] as const)(
     'reserves an ordinary %s record and reuses it despite JSON property order',

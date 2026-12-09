@@ -6,6 +6,7 @@ import {
   signEnvelope
 } from '@core/yoga/mcp/readContract'
 
+import { commonConfig } from './common.config'
 import { useMcpReads } from './mcpReads'
 
 const keys = generateKeyPairSync('rsa', { modulusLength: 2048 })
@@ -104,6 +105,17 @@ describe('MCP gateway relay', () => {
     const forwarded = setRequest.mock.calls[0][0] as Request
     expect(new URL(forwarded.url).pathname).toBe('/')
     expect(forwarded.headers.has('authorization')).toBe(false)
+    const propagate = commonConfig.propagateHeaders?.fromClientToSubgraphs
+    if (typeof propagate !== 'function') throw new Error('Missing propagation')
+    const subgraphHeaders = await propagate({
+      request: forwarded,
+      subgraphName: 'api-media'
+    } as never)
+    expect(subgraphHeaders).toMatchObject({
+      'interop-token': '',
+      'x-mcp-media': forwarded.headers.get('x-mcp-media')
+    })
+    expect(subgraphHeaders).not.toHaveProperty('authorization')
     expect(await forwarded.json()).toMatchObject({
       query: expect.stringContaining('createCloudflareUploadByFile'),
       variables: { journeyId: 'journey' }
