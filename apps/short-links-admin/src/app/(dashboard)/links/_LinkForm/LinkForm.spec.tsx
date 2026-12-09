@@ -47,7 +47,9 @@ function renderForm(
 async function changeDestination(): Promise<void> {
   const destination = screen.getByRole('textbox', { name: 'Destination URL' })
   await userEvent.clear(destination)
-  await userEvent.type(destination, 'https://www.jesusfilm.org/new')
+  // paste rather than type: per-keystroke typing through MUI is slow enough
+  // to brush the 5s test timeout on loaded CI runners
+  await userEvent.paste('https://www.jesusfilm.org/new')
   await userEvent.click(screen.getByRole('button', { name: 'Save changes' }))
 }
 
@@ -154,10 +156,8 @@ describe('LinkForm destination protection', () => {
     ).toBeInTheDocument()
     expect(onSubmit).not.toHaveBeenCalled()
 
-    await userEvent.type(
-      screen.getByRole('textbox', { name: 'Change note' }),
-      'Moved to the new watch page'
-    )
+    await userEvent.click(screen.getByRole('textbox', { name: 'Change note' }))
+    await userEvent.paste('Moved to the new watch page')
     await userEvent.click(
       screen.getByRole('button', { name: 'Change destination' })
     )
