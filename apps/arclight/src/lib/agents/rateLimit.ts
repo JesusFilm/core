@@ -6,7 +6,11 @@ import { Redis } from 'ioredis'
 import { logger } from '../../logger'
 import { connection } from '../cache'
 
-import { ANONYMOUS_LABEL, getApiKeyLabel } from './apiKeyLabel'
+import {
+  ANONYMOUS_LABEL,
+  getApiKeyLabel,
+  getCachedApiKeyLabel
+} from './apiKeyLabel'
 
 const WINDOW_MS = 60 * 1000
 const WINDOW_SECONDS = WINDOW_MS / 1000
@@ -226,16 +230,30 @@ export async function checkRateLimit(
   }
 
   const apiKey = request.headers.get('x-api-key')
-  const keyLabel = apiKey ? await getApiKeyLabel(apiKey) : ANONYMOUS_LABEL
+  const windowIndex = Math.floor(Date.now() / WINDOW_MS)
+  const resetAt = (windowIndex + 1) * WINDOW_MS
+  const ipKey = `${KEY_PREFIX}${ANONYMOUS_LABEL}:${clientIp(request, config.trustedProxyHops)}:${windowIndex}`
+
+  const cachedLabel = apiKey ? getCachedApiKeyLabel(apiKey) : ANONYMOUS_LABEL
+  let keyLabel = cachedLabel ?? ANONYMOUS_LABEL
+  let ipCount: number | undefined
+  if (apiKey && cachedLabel == null) {
+    // An uncached key counts against its IP before the gateway lookup, so a
+    // caller over the per-IP limit cannot send fresh keys to the gateway.
+    ipCount = await countHit(ipKey)
+    keyLabel =
+      ipCount > config.anonymousLimit
+        ? ANONYMOUS_LABEL
+        : await getApiKeyLabel(apiKey)
+  }
   const keyed = apiKey != null && keyLabel !== ANONYMOUS_LABEL
   const limit = keyed ? config.keyedLimit : config.anonymousLimit
 
-  const windowIndex = Math.floor(Date.now() / WINDOW_MS)
-  const resetAt = (windowIndex + 1) * WINDOW_MS
-  const bucket = keyed
-    ? `key:${createHash('sha256').update(apiKey).digest('hex').slice(0, 16)}`
-    : `${ANONYMOUS_LABEL}:${clientIp(request, config.trustedProxyHops)}`
-  const count = await countHit(`${KEY_PREFIX}${bucket}:${windowIndex}`)
+  const count = keyed
+    ? await countHit(
+        `${KEY_PREFIX}key:${createHash('sha256').update(apiKey).digest('hex').slice(0, 16)}:${windowIndex}`
+      )
+    : (ipCount ?? (await countHit(ipKey)))
 
   const remaining = Math.max(0, limit - count)
   const resetSeconds = secondsUntil(resetAt)

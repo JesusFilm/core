@@ -4,13 +4,21 @@ import { logger } from '../../logger'
 
 import { checkRateLimit, parseRateLimitConfig } from './rateLimit'
 
-const { getApiKeyLabel } = vi.hoisted(() => ({
-  getApiKeyLabel: vi.fn(async (_apiKey: string) => 'Partner app')
-}))
+const { labels, getApiKeyLabel } = vi.hoisted(() => {
+  const labels = new Map<string, string>()
+  return {
+    labels,
+    getApiKeyLabel: vi.fn(async (apiKey: string) => {
+      labels.set(apiKey, 'Partner app')
+      return 'Partner app'
+    })
+  }
+})
 
 vi.mock('./apiKeyLabel', () => ({
   ANONYMOUS_LABEL: 'anonymous',
-  getApiKeyLabel
+  getApiKeyLabel,
+  getCachedApiKeyLabel: (apiKey: string) => labels.get(apiKey)
 }))
 
 type ExecResult = Array<[Error | null, unknown]>
@@ -124,6 +132,7 @@ describe('checkRateLimit', () => {
     vi.useFakeTimers()
     vi.setSystemTime(new Date('2026-01-01T00:00:00Z'))
     store.clear()
+    labels.clear()
     vi.clearAllMocks()
   })
 
@@ -137,10 +146,26 @@ describe('checkRateLimit', () => {
     expect((await hit('10.0.0.14', 'k-partner')).status).toBe(200)
     expect((await hit('10.0.0.99', 'k-partner')).keyLabel).toBe('Partner app')
     expect((await hit('10.0.0.14')).headers['RateLimit-Limit']).toBe('10')
-    expect(incr.mock.calls[0][0]).not.toContain('k-partner')
+    expect(incr.mock.calls.flat().join()).not.toContain('k-partner')
 
     for (let i = 0; i < 10; i++) await hit('10.0.0.14')
     expect((await hit('10.0.0.14')).status).toBe(429)
+  })
+
+  it('does not look up a fresh key once the caller is over the limit', async () => {
+    for (let i = 0; i < 10; i++) await hit('10.0.0.18')
+    const limited = await hit('10.0.0.18', 'guess-1')
+    expect(limited.status).toBe(429)
+    expect(limited.keyLabel).toBe('anonymous')
+    expect(getApiKeyLabel).not.toHaveBeenCalled()
+  })
+
+  it('counts an unknown key once against its IP', async () => {
+    getApiKeyLabel.mockResolvedValueOnce('anonymous')
+    const result = await hit('10.0.0.19', 'k-unknown')
+    expect(result.keyLabel).toBe('anonymous')
+    expect(result.headers['RateLimit-Remaining']).toBe('9')
+    expect(incr).toHaveBeenCalledTimes(1)
   })
 
   it('rejects a key sent in the query string and points to the header', async () => {

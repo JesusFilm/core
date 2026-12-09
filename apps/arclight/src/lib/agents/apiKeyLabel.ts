@@ -30,9 +30,15 @@ function remember(apiKey: string, label: string): void {
   cache.set(apiKey, { label, expiresAt: Date.now() + CACHE_TTL_MS })
 }
 
-export async function getApiKeyLabel(apiKey: string): Promise<string> {
+export function getCachedApiKeyLabel(apiKey: string): string | undefined {
   const cached = cache.get(apiKey)
-  if (cached != null && cached.expiresAt > Date.now()) return cached.label
+  if (cached == null || cached.expiresAt <= Date.now()) return undefined
+  return cached.label
+}
+
+export async function getApiKeyLabel(apiKey: string): Promise<string> {
+  const cached = getCachedApiKeyLabel(apiKey)
+  if (cached != null) return cached
 
   try {
     const response = await fetch(GATEWAY_URL, {
