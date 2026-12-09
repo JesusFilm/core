@@ -632,13 +632,12 @@ export function VideoInformation({
                   </Button>
                 </Box>
               </Stack>
-              {hasCollectionParentOrChild &&
-                values.label !== labelBaseline && (
-                  <NestedCollectionWarning
-                    parentLabel="collection"
-                    childLabel={values.label}
-                  />
-                )}
+              {hasCollectionParentOrChild && values.label !== labelBaseline && (
+                <NestedCollectionWarning
+                  parentLabel="collection"
+                  childLabel={values.label}
+                />
+              )}
               <VideoKeywords
                 primaryLanguageId={data.adminVideo.primaryLanguageId}
                 initialKeywords={values.keywords}
