@@ -170,8 +170,7 @@ jobs:
           overwrite: true
           retention-days: 2
   deploy-status:
-    # GitHub-hosted (see .github/ci-runners.md): collects results, no build.
-    runs-on: ubuntu-latest
+    runs-on: jfp-proxmox-core
     needs: [affected, deploy-preview]
     if: ${{ always() && github.event_name == 'pull_request' }}
     permissions:
