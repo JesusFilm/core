@@ -5,6 +5,7 @@ import {
 } from '@modelcontextprotocol/server'
 
 import { GET as rest } from '../../app/agents/v1/[[...route]]/route'
+import { logger } from '../../logger'
 
 import { createMcpEndpoint, handleMcp } from './mcp'
 import { AgentsError, AgentsService, createAgentsService } from './service'
@@ -13,6 +14,16 @@ interface ServiceModule {
   AgentsError: typeof AgentsError
   createAgentsService: typeof createAgentsService
 }
+
+vi.mock('../../logger', () => {
+  const mockLogger = {
+    warn: vi.fn(),
+    error: vi.fn(),
+    debug: vi.fn(),
+    child: () => mockLogger
+  }
+  return { logger: mockLogger }
+})
 
 vi.mock('.', async () => {
   const { AgentsError, createAgentsService } =
@@ -220,7 +231,6 @@ describe('agents MCP', () => {
   })
 
   it('does not expose the message of an unexpected error', async () => {
-    const log = vi.spyOn(console, 'error').mockImplementation(() => undefined)
     const endpoint = createMcpEndpoint(
       fakeService({
         listLanguages: vi
@@ -233,7 +243,7 @@ describe('agents MCP', () => {
       error: 'internal_error',
       message: 'Something went wrong'
     })
-    log.mockRestore()
+    expect(logger.error).toHaveBeenCalledTimes(1)
   })
 
   it('rejects a batch, which would run many calls on one rate limit token', async () => {

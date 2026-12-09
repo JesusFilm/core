@@ -70,6 +70,7 @@ function bare(method: string, headers: Record<string, string> = {}): Request {
 
 describe('/agents/mcp', () => {
   afterEach(() => {
+    vi.unstubAllEnvs()
     vi.useRealTimers()
   })
 
@@ -103,6 +104,17 @@ describe('/agents/mcp', () => {
       )
       expect(response.status).toBe(403)
     }
+  })
+
+  it('accepts an origin listed in AGENTS_MCP_ALLOWED_ORIGINS', async () => {
+    vi.stubEnv('AGENTS_MCP_ALLOWED_ORIGINS', 'https://one.example')
+    const response = await POST(
+      post('10.1.0.4', { origin: 'https://one.example' })
+    )
+    expect(response.status).toBe(200)
+    expect(response.headers.get('Access-Control-Allow-Origin')).toBe(
+      'https://one.example'
+    )
   })
 
   it('refuses a look-alike host, which a rebound DNS name could send', async () => {

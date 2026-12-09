@@ -8,6 +8,8 @@ import {
 } from '@modelcontextprotocol/server'
 import { z } from 'zod'
 
+import { logger } from '../../logger'
+
 import {
   LanguagesSchema,
   SearchResponseSchema,
@@ -37,7 +39,7 @@ async function toToolResult(
     if (error instanceof AgentsError) {
       return { isError: true, content: textContent(error.toJSON()) }
     }
-    console.error(error)
+    logger.error({ error }, 'Agents MCP tool failed')
     return {
       isError: true,
       content: textContent({
@@ -176,7 +178,7 @@ function protocolError(status: number, message: string): Response {
 }
 
 function reportError(error: Error): void {
-  console.warn('agents mcp:', error.message)
+  logger.warn({ error }, 'Agents MCP transport error')
 }
 
 async function serveLegacy(
