@@ -12,24 +12,14 @@ import { prisma } from '@core/prisma/media/client'
 import type { MuxVideo, VideoVariantUpload } from '@core/prisma/media/client'
 
 import { notifyMediaSlackOfOperationFailure } from '../../lib/slack'
-import {
-  videoCacheReset,
-  videoVariantCacheReset
-} from '../../lib/videoCacheReset'
 import { jobName as processVideoUploadsJobName } from '../../workers/processVideoUploads/config'
 import { queue as processVideoUploadsQueue } from '../../workers/processVideoUploads/queue'
-import { enqueueVideoAlgoliaSync } from '../../workers/videoAlgoliaSync'
 import {
   createVideoFromUrl,
   getMaxResolutionValue,
   getVideo
 } from '../mux/video/service'
-import {
-  addLanguageToVideo,
-  updateParentCollectionLanguages
-} from '../video/lib/updateAvailableLanguages'
-import { assertVideoCanHavePlayableVariant } from '../video/lib/videoLabelRules/videoLabelRules'
-import { requestVideoVariantReconciliation } from '../videoVariantReconciliation/requestVideoVariantReconciliation'
+import { saveUploadedVideoVariant } from '../videoVariant/service/service'
 
 const FIVE_DAYS = 5 * 24 * 60 * 60
 
@@ -147,71 +137,6 @@ function getVariantId(videoId: string, languageId: string): string {
   return `${source}_${languageId}-${restOfId}`
 }
 
-async function syncPublishedVariantState({
-  variantId,
-  videoId,
-  languageId,
-  published,
-  muxVideoId,
-  uploadId,
-  logger
-}: {
-  variantId: string
-  videoId: string
-  languageId: string
-  published: boolean
-  muxVideoId: string
-  uploadId?: string
-  logger?: Logger
-}): Promise<void> {
-  if (!published) return
-
-  try {
-    await addLanguageToVideo(videoId, languageId)
-    await updateParentCollectionLanguages(videoId)
-  } catch (error) {
-    logger?.error(
-      { error, videoId, languageId, variantId, muxVideoId, uploadId },
-      'Failed to sync video available languages after upload variant creation'
-    )
-    notifyMediaSlackOfOperationFailure({
-      operation: 'Video variant upload language sync failed',
-      error,
-      context: {
-        videoId,
-        languageId,
-        variantId,
-        muxVideoId,
-        uploadId
-      }
-    })
-    throw error
-  }
-
-  // Durable, retriable Algolia sync (QA-543) — matches the videoVariant
-  // create/update mutations rather than calling updateVideoInAlgolia /
-  // updateVideoVariantInAlgolia directly, so a transient Algolia outage
-  // gets BullMQ retries instead of being silently dropped.
-  await enqueueVideoAlgoliaSync(
-    videoId,
-    {
-      syncVideoRecord: true,
-      syncAllVariants: false,
-      syncPublishedFlag: false,
-      dirtyVariantIds: [variantId],
-      deletedVariantIds: []
-    },
-    logger
-  )
-
-  try {
-    void videoVariantCacheReset(variantId)
-    void videoCacheReset(videoId)
-  } catch (error) {
-    console.error('Cache reset error:', error)
-  }
-}
-
 export async function createOrUpdateVideoVariant({
   videoId,
   edition,
@@ -254,71 +179,37 @@ export async function createOrUpdateVideoVariant({
     if (videoInfo == null) throw new Error(`Video not found: ${videoId}`)
     if (videoInfo.slug == null)
       throw new Error(`Video slug not found: ${videoId}`)
-    await assertVideoCanHavePlayableVariant(videoId)
-
     const slug =
       existingVariant?.slug ??
       (await getLanguageSlug(videoInfo.slug, languageId, logger))
 
-    const variantData = {
-      hls: `${muxStreamBaseUrl}${playbackId}.m3u8`,
-      share: `${watchPageBaseUrl}${slug}`,
-      duration: metadata.duration,
-      lengthInMilliseconds: metadata.durationMs,
-      muxVideoId,
-      published: false,
-      downloadable: true,
-      version
-    }
-
-    const variant =
-      existingVariant != null
-        ? await prisma.videoVariant.update({
-            where: { id: existingVariant.id },
-            data: variantData
-          })
-        : await prisma.videoVariant.create({
-            data: {
-              id: variantId,
-              videoId,
-              edition,
-              languageId,
-              slug,
-              ...variantData
-            }
-          })
-
-    await syncPublishedVariantState({
-      variantId: variant.id,
-      videoId,
-      languageId,
+    return await saveUploadedVideoVariant({
+      existingVariantId: existingVariant?.id,
+      identity: { id: variantId, videoId, edition, languageId, slug },
+      media: {
+        hls: `${muxStreamBaseUrl}${playbackId}.m3u8`,
+        share: `${watchPageBaseUrl}${slug}`,
+        duration: metadata.duration,
+        lengthInMilliseconds: metadata.durationMs,
+        muxVideoId,
+        version
+      },
       published,
-      muxVideoId,
       uploadId,
+      onSaved: async (variant) => {
+        if (uploadId == null) return
+
+        await prisma.videoVariantUpload.update({
+          where: { id: uploadId },
+          data: {
+            status: 'variantCreated',
+            videoVariantId: variant.id,
+            errorMessage: null
+          }
+        })
+      },
       logger
     })
-
-    if (uploadId != null) {
-      await prisma.videoVariantUpload.update({
-        where: { id: uploadId },
-        data: {
-          status: 'variantCreated',
-          videoVariantId: variant.id,
-          errorMessage: null
-        }
-      })
-    }
-
-    await requestVideoVariantReconciliation({
-      videoVariantId: variant.id,
-      videoId,
-      languageId,
-      edition,
-      published,
-      reason: 'process-video-upload'
-    })
-
-    return variant
   } catch (error) {
     if (uploadId != null) {
       await prisma.videoVariantUpload.update({
