@@ -110,7 +110,7 @@ describe('MCP gateway relay', () => {
     const subgraphHeaders = await propagate({
       request: forwarded,
       subgraphName: 'api-media'
-    } as never)
+    })
     expect(subgraphHeaders).toMatchObject({
       'interop-token': '',
       'x-mcp-media': forwarded.headers.get('x-mcp-media')
