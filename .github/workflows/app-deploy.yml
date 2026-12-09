@@ -151,21 +151,12 @@ jobs:
           state: ${{ job.status }}
           environment-url: ${{ steps.deployment-url.outputs.deployment-url }}
           deployment-id: ${{ steps.deployment.outputs.deployment_id }}
-      # deploy-status judges the deploy alone, from this marker: the E2E steps
-      # below can fail this job without failing that required check.
-      - name: Record successful deploy
-        if: ${{ github.event_name == 'pull_request' }}
-        run: |
-          mkdir -p deploy-ok
-          echo "${{ steps.deployment-url.outputs.deployment-url }}" > "deploy-ok/${{ matrix.app }}"
-      - name: Upload deploy marker
-        if: ${{ github.event_name == 'pull_request' }}
-        uses: actions/upload-artifact@v4
-        with:
-          name: deploy-ok-${{ matrix.app }}
-          path: deploy-ok/${{ matrix.app }}
-          overwrite: true
-          retention-days: 2
+      # deploy-status judges the deploy alone: it looks for this step, by name, in
+      # the latest execution of each Deploy Preview job. The E2E steps below can
+      # then fail this job without failing that required check. Rename this step
+      # and deploy-status with it.
+      - name: Deploy succeeded
+        run: echo "Deployed ${{ matrix.app }}"
       # E2E runs here, straight after the deploy it tests, instead of in a job of
       # its own that waits for a second runner and installs everything again.
       # Only for pull requests that are not drafts, and only for apps that have a
@@ -239,7 +230,7 @@ jobs:
             playwright-report/
           retention-days: 30
   deploy-status:
-    # GitHub-hosted: it only reads job results and markers, so the required
+    # GitHub-hosted: it only reads job results, so the required
     # check does not wait for a self-hosted runner.
     runs-on: ubuntu-latest
     needs: [affected, deploy-preview]
@@ -248,18 +239,11 @@ jobs:
       actions: read
       contents: read
     steps:
-      - name: Download deploy markers
-        if: ${{ needs.deploy-preview.result == 'failure' }}
-        uses: actions/download-artifact@v4
-        with:
-          path: deploy-ok
-          pattern: deploy-ok-*
-          merge-multiple: true
       - name: Resolve deploy result
         env:
+          GH_TOKEN: ${{ github.token }}
           AFFECTED_RESULT: ${{ needs.affected.result }}
           PREVIEW_RESULT: ${{ needs.deploy-preview.result }}
-          APPS: ${{ needs.affected.outputs.matrix }}
         run: |
           set -euo pipefail
           echo "affected concluded: $AFFECTED_RESULT"
@@ -271,18 +255,39 @@ jobs:
             exit 0
           fi
           # A Deploy Preview job runs the app's E2E tests after it deploys, so it
-          # can fail with the deploy done. Each app that deployed left a marker:
-          # only a missing marker is a failed deploy.
-          failed=0
-          for app in $(jq -r '.[]' <<<"$APPS"); do
-            if [ -f "deploy-ok/$app" ]; then
-              echo "✅ - $app deployed"
-            else
-              echo "🛑 - $app did not deploy"
-              failed=1
+          # can fail with the deploy done. Its "Deploy succeeded" step tells the
+          # two apart. filter=latest gives the latest execution of each job, so
+          # after a re-run of failed jobs a job that ran again is judged on that
+          # run, and one that was not re-run on the result it already had.
+          deploy_jobs() {
+            gh api --paginate \
+              "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?filter=latest&per_page=100" \
+              --jq '.jobs[]
+                | select(.name | startswith("Deploy Preview ("))
+                | {
+                    name,
+                    status,
+                    conclusion,
+                    deployed: any(.steps[]?; .name == "Deploy succeeded" and .conclusion == "success")
+                  }' | jq -s .
+          }
+          # The jobs have finished, but give the API a moment to say so.
+          for attempt in 1 2 3 4 5 6; do
+            jobs=$(deploy_jobs)
+            if [ "$(jq 'length > 0 and all(.[]; .status == "completed")' <<<"$jobs")" = "true" ]; then
+              break
             fi
+            if [ "$attempt" = 6 ]; then
+              echo "🛑 - could not read finished Deploy Preview jobs from the API:"
+              jq . <<<"$jobs"
+              exit 1
+            fi
+            sleep 10
           done
-          exit "$failed"
+          jq -r '.[] | "\(if .conclusion != "failure" or .deployed then "✅" else "🛑" end) - \(.name): \(.conclusion), deployed: \(.deployed)"' <<<"$jobs"
+          if [ "$(jq 'any(.[]; .conclusion == "failure" and (.deployed | not))' <<<"$jobs")" = "true" ]; then
+            exit 1
+          fi
   deploy-production:
     name: Deploy Production
     # if push to main or stage
