@@ -117,6 +117,32 @@ describe('permission coordination configuration', () => {
     )
   })
 
+  it('uses in-process retirement without a Users participant credential when embedded', () => {
+    const embedded = {
+      ...base,
+      ...reads,
+      USERS_AUTHORIZATION_ENABLED: 'true',
+      AUTH_PERMISSION_JOURNEYS_SECRET:
+        permissions.AUTH_PERMISSION_JOURNEYS_SECRET
+    }
+    expect(readConfig(embedded).AUTH_PERMISSION_USERS_SECRET).toBeUndefined()
+    expect(() =>
+      readConfig({
+        ...embedded,
+        AUTH_PERMISSION_JOURNEYS_SECRET: undefined
+      })
+    ).toThrow('Permission participants required')
+    expect(() =>
+      readConfig({ ...embedded, USERS_AUTHORIZATION_ENABLED: 'false' })
+    ).toThrow('Permission participants required')
+    expect(() =>
+      readConfig({
+        ...embedded,
+        AUTH_PERMISSION_USERS_SECRET: reads.AUTH_EXCHANGE_CLIENT_SECRET
+      })
+    ).toThrow('Separate service credentials required')
+  })
+
   it.each([
     ['AUTH_PERMISSION_JOURNEYS_SECRET', 'AUTH_PERMISSION_USERS_SECRET'],
     ['AUTH_PERMISSION_JOURNEYS_SECRET', 'AUTH_READ_OWNER_SECRET'],

@@ -1,5 +1,7 @@
 /** Public browser endpoint only. Private service addresses never select consent. */
-export function agentIssuer(env: NodeJS.ProcessEnv): string | undefined {
+export function agentIssuer(
+  env: Record<string, string | undefined>
+): string | undefined {
   if (!env.MCP_ISSUER_URL) return
   try {
     const issuer = new URL(env.MCP_ISSUER_URL)

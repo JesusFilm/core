@@ -67,7 +67,7 @@ export function JourneyAiEditingBadge({
       </Lettering>
       {isCard && (
         <Description component="span" variant="overline2" hovered={hovered}>
-          {t('AI editing enabled')}
+          {t('editing enabled')}
         </Description>
       )}
     </Badge>

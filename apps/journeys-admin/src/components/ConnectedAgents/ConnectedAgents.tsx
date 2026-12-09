@@ -39,7 +39,11 @@ interface RenewalReview {
   version: number
 }
 
-export function ConnectedAgents({ issuer }: { issuer: string }): ReactElement {
+export function ConnectedAgents({
+  issuer
+}: {
+  issuer: string | null
+}): ReactElement {
   const { user } = useAuth()
   const userId = user?.id
   const { t } = useTranslation('apps-journeys-admin')

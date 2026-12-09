@@ -1,3 +1,4 @@
+import Alert from '@mui/material/Alert'
 import Button from '@mui/material/Button'
 import Dialog from '@mui/material/Dialog'
 import DialogActions from '@mui/material/DialogActions'
@@ -14,43 +15,56 @@ import { type ReactElement, useEffect, useRef, useState } from 'react'
 import { useFlags } from '@core/shared/ui/FlagsProvider'
 import PlusIcon from '@core/shared/ui/icons/Plus1'
 
+import { mcpPublicUrl } from '../../../libs/mcpPublicUrl'
 import { useMcpOnboarding } from '../../McpOnboarding/McpOnboarding'
 
 export function AgentSetup(): ReactElement | null {
   const { nextstepsMcp } = useFlags()
   const { publicUrl } = useMcpOnboarding()
+  const serverUrl = mcpPublicUrl({ MCP_PUBLIC_URL: publicUrl ?? undefined })
   const { t } = useTranslation('apps-journeys-admin')
   const { enqueueSnackbar } = useSnackbar()
   const router = useRouter()
   const [open, setOpen] = useState(false)
+  const [copyError, setCopyError] = useState<string>()
   const trigger = useRef<HTMLButtonElement>(null)
   useEffect(() => {
-    if (
-      nextstepsMcp !== true ||
-      !publicUrl ||
-      !router.asPath?.includes('#setup')
-    )
-      return
+    if (nextstepsMcp !== true || !router.asPath?.includes('#setup')) return
     trigger.current?.focus()
     setOpen(true)
-  }, [nextstepsMcp, publicUrl, router.asPath])
-  if (nextstepsMcp !== true || !publicUrl) return null
+  }, [nextstepsMcp, router.asPath])
+  if (nextstepsMcp !== true) return null
+
+  const setupPrompt = serverUrl
+    ? t(
+        'Help me add NextSteps MCP to this client using `{{url}}`. Show me where to add the connector and where to sign in. After I approve the connection, list the journeys I can access.',
+        { url: serverUrl }
+      )
+    : null
 
   function handleClose(): void {
     setOpen(false)
+    setCopyError(undefined)
     if (router.asPath?.includes('#setup'))
       void router.replace('/agents', undefined, { shallow: true })
   }
 
-  async function handleCopy(): Promise<void> {
-    if (!publicUrl) return
+  async function handleCopy(content: 'url' | 'prompt'): Promise<void> {
+    setCopyError(undefined)
+    if (!serverUrl || !setupPrompt) {
+      setCopyError(t('The MCP server URL is unavailable. Try again later.'))
+      return
+    }
     try {
-      await navigator.clipboard.writeText(publicUrl)
-      enqueueSnackbar(t('Link copied'), { variant: 'success' })
+      await navigator.clipboard.writeText(
+        content === 'url' ? serverUrl : setupPrompt
+      )
+      enqueueSnackbar(
+        content === 'url' ? t('Link copied') : t('Prompt copied'),
+        { variant: 'success' }
+      )
     } catch {
-      enqueueSnackbar(t('Could not copy the link. Try again.'), {
-        variant: 'error'
-      })
+      setCopyError(t('Could not copy the link. Try again.'))
     }
   }
 
@@ -77,6 +91,7 @@ export function AgentSetup(): ReactElement | null {
         </DialogTitle>
         <DialogContent>
           <Stack spacing={2}>
+            {copyError && <Alert severity="error">{copyError}</Alert>}
             {router.query.help === 'access' && (
               <Stack spacing={1} id="connection-access">
                 <Typography variant="h5">{t('Connection access')}</Typography>
@@ -87,25 +102,28 @@ export function AgentSetup(): ReactElement | null {
                 </Typography>
               </Stack>
             )}
-            {publicUrl && (
-              <>
-                <Typography sx={{ overflowWrap: 'anywhere' }}>
-                  {publicUrl}
-                </Typography>
-                <Button onClick={handleCopy}>{t('Copy MCP URL')}</Button>
-                <Typography>
-                  {t(
-                    'Help me add NextSteps MCP to this client using `{{url}}`. Show me where to add the connector and where to sign in. After I approve the connection, list the journeys I can access.',
-                    { url: publicUrl }
-                  )}
-                </Typography>
-              </>
-            )}
             <Typography>
               {t(
-                'Add a custom connector in your client, follow its sign-in link, sign in to NextSteps, and review and approve the requested connection. Return to your client to finish connecting.'
+                "Choose your agent's custom MCP connection option. Copy the full MCP server URL below and paste it into your client."
               )}
             </Typography>
+            {serverUrl && (
+              <Typography sx={{ overflowWrap: 'anywhere' }}>
+                {serverUrl}
+              </Typography>
+            )}
+            <Button onClick={() => handleCopy('url')}>
+              {t('Copy MCP URL')}
+            </Button>
+            <Typography>
+              {t(
+                'Follow the sign-in link, sign in to Next Steps, choose the requested access, and review and approve consent. Return to your client and ask it to list the journeys it can see.'
+              )}
+            </Typography>
+            {setupPrompt && <Typography>{setupPrompt}</Typography>}
+            <Button onClick={() => handleCopy('prompt')}>
+              {t('Copy setup prompt')}
+            </Button>
             <Link
               href="https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt"
               target="_blank"

@@ -1,5 +1,5 @@
 import Typography from '@mui/material/Typography'
-import { render, screen } from '@testing-library/react'
+import { fireEvent, render, screen } from '@testing-library/react'
 import type { GetServerSidePropsContext } from 'next'
 import type { ReactNode } from 'react'
 
@@ -36,7 +36,7 @@ vi.mock('../../src/components/PageWrapper', () => ({
   )
 }))
 vi.mock('../../src/components/ConnectedAgents', () => ({
-  ConnectedAgents: ({ issuer }: { issuer: string }) => issuer
+  ConnectedAgents: ({ issuer }: { issuer: string | null }) => issuer
 }))
 
 const user = { id: 'alice', token: 'server-session' }
@@ -51,6 +51,12 @@ const context = {
 describe('ConnectedAgentsPage', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    vi.mocked(initAndAuthApp).mockResolvedValue({
+      flags: { nextstepsMcp: true },
+      translations: {},
+      apolloClient: { cache: { extract: () => ({}) } }
+    } as unknown as Awaited<ReturnType<typeof initAndAuthApp>>)
+    vi.stubEnv('MCP_PUBLIC_URL', '')
     vi.stubEnv('AUTH_ISSUER', '')
     vi.stubEnv('MCP_ISSUER_URL', 'https://auth.example')
     vi.mocked(getAuthTokens).mockResolvedValue(
@@ -68,30 +74,36 @@ describe('ConnectedAgentsPage', () => {
     expect(screen.getByText('https://auth.example')).toBeVisible()
   })
 
-  it('places setup in the existing app header independently of connection data', () => {
+  it.each([
+    { issuer: null, publicUrl: null },
+    { issuer: null, publicUrl: 'https://mcp.example/mcp' },
+    { issuer: 'https://auth.example', publicUrl: null },
+    { issuer: 'https://auth.example', publicUrl: 'https://mcp.example/mcp' }
+  ])('keeps the header and setup usable with settings %j', (config) => {
     render(
       <FlagsProvider flags={{ nextstepsMcp: true }}>
-        <McpOnboardingProvider
-          value={{
-            issuer: 'https://auth.example',
-            publicUrl: 'https://mcp.example/mcp'
-          }}
-        >
-          <ConnectedAgentsPage issuer="https://auth.example" />
+        <McpOnboardingProvider value={config}>
+          <ConnectedAgentsPage issuer={config.issuer} />
         </McpOnboardingProvider>
       </FlagsProvider>
     )
     expect(screen.getByText('Connected agents')).toBeVisible()
     expect(screen.getByRole('button', { name: 'Add an agent' })).toBeVisible()
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Add an agent' }))
+    expect(screen.getByRole('dialog')).toHaveAccessibleName(
+      'Set up your AI agent'
+    )
   })
 
-  it('disables the route when the issuer is not configured and prohibits caching', async () => {
+  it('renders the authenticated shell without an issuer and prohibits caching', async () => {
     vi.stubEnv('MCP_ISSUER_URL', '')
-    expect(await getServerSideProps(context)).toEqual({ notFound: true })
+    expect(await getServerSideProps(context)).toMatchObject({
+      props: { issuer: null, mcpOnboarding: { issuer: null, publicUrl: null } }
+    })
     expect(setHeader).toHaveBeenCalledWith('Cache-Control', 'private, no-store')
     expect(setHeader).toHaveBeenCalledWith('Referrer-Policy', 'no-referrer')
-    expect(getAuthTokens).not.toHaveBeenCalled()
+    expect(getAuthTokens).toHaveBeenCalledWith(context)
   })
 
   it.each([
@@ -101,42 +113,56 @@ describe('ConnectedAgentsPage', () => {
     'https://issuer.example?secret=sentinel',
     'malformed'
   ])(
-    'withholds both pages for an invalid browser issuer %s',
+    'keeps management available and withholds consent for an invalid browser issuer %s',
     async (issuer) => {
       vi.stubEnv('MCP_ISSUER_URL', issuer)
-      expect(await getServerSideProps(context)).toEqual({ notFound: true })
+      expect(await getServerSideProps(context)).toMatchObject({
+        props: {
+          issuer: null,
+          mcpOnboarding: { issuer: null, publicUrl: null }
+        }
+      })
       expect(
         await consentProps({ ...context, query: { interaction: 'valid' } })
       ).toEqual({ notFound: true })
-      expect(getAuthTokens).not.toHaveBeenCalled()
+      expect(getAuthTokens).toHaveBeenCalledTimes(1)
     }
   )
 
   it('rejects a stale standalone issuer and never substitutes a private authority URL', async () => {
     vi.stubEnv('AUTH_ISSUER', 'https://old.example')
     vi.stubEnv('MCP_AUTHORITY_URL', 'https://private.example')
-    expect(await getServerSideProps(context)).toEqual({ notFound: true })
+    expect(await getServerSideProps(context)).toMatchObject({
+      props: { issuer: null, mcpOnboarding: { issuer: null, publicUrl: null } }
+    })
     expect(
       await consentProps({ ...context, query: { interaction: 'valid' } })
     ).toEqual({ notFound: true })
     vi.stubEnv('MCP_ISSUER_URL', '')
     vi.stubEnv('AUTH_ISSUER', 'https://auth.example')
-    expect(await getServerSideProps(context)).toEqual({ notFound: true })
+    expect(await getServerSideProps(context)).toMatchObject({
+      props: { issuer: null, mcpOnboarding: { issuer: null, publicUrl: null } }
+    })
   })
 
-  it('redirects unauthenticated requests before initializing the application', async () => {
-    vi.mocked(getAuthTokens).mockResolvedValue(null)
-    const redirect: ReturnType<typeof redirectToLogin> = {
-      redirect: { destination: '/users/sign-in', permanent: false }
+  it.each(['https://auth.example', ''])(
+    'redirects unauthenticated management requests with issuer %s',
+    async (issuer) => {
+      vi.stubEnv('MCP_ISSUER_URL', issuer)
+      vi.mocked(getAuthTokens).mockResolvedValue(null)
+      const redirect: ReturnType<typeof redirectToLogin> = {
+        redirect: { destination: '/users/sign-in', permanent: false }
+      }
+      vi.mocked(redirectToLogin).mockReturnValue(redirect)
+      expect(await getServerSideProps(context)).toEqual(redirect)
+      if (issuer)
+        expect(
+          await consentProps({ ...context, query: { interaction: 'nonce' } })
+        ).toEqual(redirect)
+      expect(redirectToLogin).toHaveBeenCalledWith(context)
+      expect(initAndAuthApp).not.toHaveBeenCalled()
     }
-    vi.mocked(redirectToLogin).mockReturnValue(redirect)
-    expect(await getServerSideProps(context)).toEqual(redirect)
-    expect(
-      await consentProps({ ...context, query: { interaction: 'nonce' } })
-    ).toEqual(redirect)
-    expect(redirectToLogin).toHaveBeenCalledWith(context)
-    expect(initAndAuthApp).not.toHaveBeenCalled()
-  })
+  )
 
   it('preserves account verification and terms redirects', async () => {
     const redirect = { destination: '/users/verify-email', permanent: false }

@@ -64,6 +64,7 @@ export function applyLocalFeatureDefaults(profiles: LocalProfiles): void {
   const media = profiles['api-media']
   const mcp = profiles['mcp-next-steps']
 
+  profiles['journeys-admin'].MCP_PUBLIC_URL = mcp.MCP_PUBLIC_URL
   owner.MCP_EDITS_ENABLED ??= 'true'
   mcp.MCP_AUTHORING_ENABLED ??= owner.MCP_EDITS_ENABLED
   owner.MCP_MEDIA_ENABLED ??= media.MCP_MEDIA_ENABLED ?? 'true'
