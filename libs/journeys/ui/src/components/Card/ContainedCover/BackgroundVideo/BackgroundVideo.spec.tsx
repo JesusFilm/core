@@ -58,9 +58,13 @@ const video: TreeBlock<VideoFields> = {
     variant: {
       __typename: 'VideoVariant',
       id: '5_0-NUA0201-0-0-529',
-      hls: 'https://arc.gt/hls/5_0-NUA0201-0-0/529'
-    },
-    variantLanguages: []
+      hls: 'https://arc.gt/hls/5_0-NUA0201-0-0/529',
+      language: {
+        __typename: 'Language',
+        id: '529',
+        name: [{ __typename: 'LanguageName', value: 'English', primary: true }]
+      }
+    }
   },
   posterBlockId: null,
   customizable: null,

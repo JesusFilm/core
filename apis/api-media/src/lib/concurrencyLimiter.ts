@@ -1,8 +1,9 @@
 /**
  * Minimal concurrency limiter: at most `limit` tasks run at once, extra
- * tasks queue in submission order. Used to give each provider its own
- * conservative concurrency (Mux and legacy hosts are rate-sensitive; cheap
- * R2 metadata lookups can run with more headroom).
+ * tasks queue in submission order.
+ *
+ * Do not call a limiter from inside a task it is already running: once every
+ * slot holds such a task, the inner calls wait on slots that never free up.
  */
 export function createConcurrencyLimiter(limit: number) {
   if (!Number.isInteger(limit) || limit < 1) {

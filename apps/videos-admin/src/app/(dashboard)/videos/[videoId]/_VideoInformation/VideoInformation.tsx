@@ -28,6 +28,7 @@ import { graphql } from '@core/shared/gql'
 import { CancelButton } from '../../../../../components/CancelButton'
 import { SaveButton } from '../../../../../components/SaveButton'
 import { videoLabels, videoStatuses } from '../../../../../constants'
+import { getValidChildLabels } from '../../../../../libs/getValidChildLabels'
 import { DEFAULT_VIDEO_LANGUAGE_ID } from '../../constants'
 
 import { VideoKeywords } from './VideoKeywords'
@@ -45,6 +46,10 @@ export const GET_VIDEO_INFORMATION = graphql(`
       publishedAt
       slug
       primaryLanguageId
+      parents {
+        id
+        label
+      }
       keywords(languageId: $languageId) {
         id
         value
@@ -153,6 +158,15 @@ export function VideoInformation({
     }
   })
 
+  // The label the form last accepted as sent, as opposed to
+  // `data.adminVideo.label` (the latest query value). A publish attempt
+  // refetches the query, which can change `data.adminVideo.label` without
+  // the form's own label value changing. Comparing the submission against
+  // this baseline instead keeps an unrelated save from resending a label
+  // that only looks stale because of that refetch. It only advances on
+  // mount and after a successful save.
+  const [labelBaseline, setLabelBaseline] = useState(data.adminVideo.label)
+
   // If the query data is in sync, clear the local createdTitleId
   useEffect(() => {
     if (createdTitleId && data.adminVideo.title?.[0]?.id) {
@@ -202,7 +216,10 @@ export function VideoInformation({
 
     // Check if video has at least one published variant with streaming data
     // Only required for content videos (not collections or series which are containers)
-    // Use the current form label if provided, otherwise fall back to saved label
+    // Callers only pass currentLabel when the user has picked a different,
+    // unsaved label; otherwise they omit it so this falls back to the fresh
+    // (just-refetched) label, which catches a label changed by another
+    // editor instead of trusting the form's unchanged, possibly stale value.
     const labelToCheck = currentLabel || video.label
     const isContainerVideo =
       labelToCheck === 'collection' || labelToCheck === 'series'
@@ -225,7 +242,7 @@ export function VideoInformation({
     setFieldValue: (field: string, value: any) => void
   ) => {
     const missingFields = await validateVideoForPublishing(
-      values.label,
+      values.label !== labelBaseline ? values.label : undefined,
       values.title
     )
 
@@ -264,9 +281,6 @@ export function VideoInformation({
       return null
     }
 
-    const isContainerVideo =
-      values.label === 'collection' || values.label === 'series'
-
     // Create field descriptions with explanations
     const fieldDescriptions: Record<string, string> = {
       Title: 'Video title is required',
@@ -275,9 +289,12 @@ export function VideoInformation({
       'Image Alt Text': 'Alt text for accessibility is required',
       'Banner Image':
         'Banner image (1280x600) is required for video thumbnails',
-      'Published Video Content': isContainerVideo
-        ? 'Not required for collections/series'
-        : 'At least one published video variant with streaming content is required'
+      // The validator only adds this error when the checked label is not a
+      // collection/series, so its presence already means content is
+      // required — no need to re-derive that from the form's (possibly
+      // stale, unchanged) label here.
+      'Published Video Content':
+        'At least one published video variant with streaming content is required'
     }
 
     const handleTryAgain = async () => {
@@ -336,7 +353,9 @@ export function VideoInformation({
   ): Promise<void> {
     // If trying to publish, validate required fields first
     if (values.published === 'published') {
-      const missingFields = await validateVideoForPublishing(values.label)
+      const missingFields = await validateVideoForPublishing(
+        values.label !== labelBaseline ? values.label : undefined
+      )
       if (missingFields.length > 0) {
         enqueueSnackbar(
           `Cannot publish video. Missing required fields: ${missingFields.join(', ')}. Please complete all required content before publishing.`,
@@ -393,7 +412,7 @@ export function VideoInformation({
           id: videoId,
           slug: values.url,
           published: values.published === 'published',
-          label: values.label,
+          ...(values.label !== labelBaseline ? { label: values.label } : {}),
           keywordIds: values.keywords.map((k) => k.id)
         },
         titleInput: {
@@ -401,11 +420,17 @@ export function VideoInformation({
           value: values.title
         }
       },
-      onCompleted: () => {
+      onCompleted: (res) => {
         enqueueSnackbar('Successfully updated video information', {
           variant: 'success'
         })
-        resetForm({ values })
+        // Use the label the server actually retained rather than the
+        // submitted form value: when the label was unchanged it was never
+        // sent, so the server's value may reflect a concurrent edit that
+        // happened since this form last read the label.
+        const savedLabel = res.videoUpdate?.label ?? values.label
+        setLabelBaseline(savedLabel)
+        resetForm({ values: { ...values, label: savedLabel } })
         router.push('?', { scroll: false })
       },
       onError: () => {
@@ -466,147 +491,167 @@ export function VideoInformation({
         dirty,
         resetForm,
         setFieldValue
-      }) => (
-        <Form>
-          <Stack
-            sx={{
-              gap: 2
-            }}
-          >
+      }) => {
+        // Only labels valid under every parent are offered. The form's
+        // baseline label and the live (possibly dirty, unsaved) form
+        // selection both stay in the list so the select can always display
+        // them (pinning against the live query value instead would let an
+        // incidental refetch — e.g. a publish attempt — drop either one out
+        // of the options and render the select blank), but a label is only
+        // sent back when the user picks a different one from the baseline.
+        const labelOptions = videoLabels.filter(
+          ({ value }) =>
+            value === labelBaseline ||
+            value === values.label ||
+            data.adminVideo.parents.every(({ label }) =>
+              getValidChildLabels(label).validChildLabels.some(
+                (validLabel) => validLabel.value === value
+              )
+            )
+        )
+
+        return (
+          <Form>
             <Stack
               sx={{
-                gap: 2,
-                flexDirection: { xs: 'col', sm: 'row' }
+                gap: 2
               }}
             >
-              <TextField
-                id="title"
-                name="title"
-                label="Title"
-                fullWidth
-                value={values.title}
-                variant="outlined"
-                error={Boolean(errors.title)}
-                onChange={handleChange}
-                helperText={
-                  errors.title
-                    ? (errors.title as string)
-                    : `${values.title.length}/60`
-                }
-                sx={{ flexGrow: 1 }}
-                slotProps={{
-                  htmlInput: { maxLength: 60 }
+              <Stack
+                sx={{
+                  gap: 2,
+                  flexDirection: { xs: 'col', sm: 'row' }
                 }}
-              />
-              <TextField
-                id="url"
-                name="url"
-                label="Video URL"
-                fullWidth
-                value={`${jesusFilmUrl}${values.url}`}
-                variant="outlined"
-                helperText="URLs cannot be changed after creation"
-                disabled
-                sx={{ flexGrow: 1 }}
-              />
-            </Stack>
-            <Stack
-              sx={{
-                gap: 2,
-                flexDirection: { xs: 'col', sm: 'row' },
-                alignItems: { xs: 'start', sm: 'end' },
-                justifyContent: { sm: 'flex-end' }
-              }}
-            >
-              <FormControl variant="standard">
-                <InputLabel id="status-select-label">Status</InputLabel>
-                <Select
-                  labelId="status-select-label"
-                  id="status"
-                  name="published"
-                  label="Status"
-                  value={values.published}
-                  onChange={(event) =>
-                    handleStatusChange(event, setFieldValue, values)
-                  }
-                >
-                  {videoStatuses.map(({ label, value }) => (
-                    <MenuItem key={value} value={value}>
-                      {label}
-                    </MenuItem>
-                  ))}
-                </Select>
-              </FormControl>
-              <FormControl variant="standard">
-                <InputLabel id="label-select-label">Label</InputLabel>
-                <Select
-                  labelId="label-select-label"
-                  id="label"
-                  name="label"
-                  label="Label"
-                  value={values.label}
-                  onChange={handleChange}
-                >
-                  {videoLabels.map(({ label, value }) => (
-                    <MenuItem key={value} value={value}>
-                      {label}
-                    </MenuItem>
-                  ))}
-                </Select>
-              </FormControl>
-              <Box sx={{ ml: 'auto' }}>
-                <Button
+              >
+                <TextField
+                  id="title"
+                  name="title"
+                  label="Title"
+                  fullWidth
+                  value={values.title}
                   variant="outlined"
-                  color="primary"
-                  href={`${process.env.NEXT_PUBLIC_WATCH_URL ?? ''}/watch/${values.url}.html/${data.adminVideo.variant?.language.slug}.html`}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  startIcon={<OpenInNewIcon />}
-                  aria-label="View public watch page"
-                  sx={{
-                    alignSelf: { xs: 'stretch', sm: 'center' },
-                    whiteSpace: 'nowrap'
-                  }}
-                  disabled={
-                    !(data.adminVideo.published && data.adminVideo.variant)
+                  error={Boolean(errors.title)}
+                  onChange={handleChange}
+                  helperText={
+                    errors.title
+                      ? (errors.title as string)
+                      : `${values.title.length}/60`
                   }
-                >
-                  View Public Page
-                </Button>
-              </Box>
-            </Stack>
-            <VideoKeywords
-              primaryLanguageId={data.adminVideo.primaryLanguageId}
-              initialKeywords={values.keywords}
-              onChange={(keywords) =>
-                handleChange({
-                  target: { name: 'keywords', value: keywords }
-                })
-              }
-            />
-            <ValidationStatus values={values} setFieldValue={setFieldValue} />
-            <Divider sx={{ mx: -4 }} />
-            <Stack
-              direction="row"
-              sx={{
-                justifyContent: 'flex-end',
-                gap: 1
-              }}
-            >
-              <CancelButton show={dirty} handleCancel={() => resetForm()} />
-              <SaveButton
-                disabled={
-                  !isValid ||
-                  isSubmitting ||
-                  !dirty ||
-                  (values.published === 'published' && hasValidationErrors)
+                  sx={{ flexGrow: 1 }}
+                  slotProps={{
+                    htmlInput: { maxLength: 60 }
+                  }}
+                />
+                <TextField
+                  id="url"
+                  name="url"
+                  label="Video URL"
+                  fullWidth
+                  value={`${jesusFilmUrl}${values.url}`}
+                  variant="outlined"
+                  helperText="URLs cannot be changed after creation"
+                  disabled
+                  sx={{ flexGrow: 1 }}
+                />
+              </Stack>
+              <Stack
+                sx={{
+                  gap: 2,
+                  flexDirection: { xs: 'col', sm: 'row' },
+                  alignItems: { xs: 'start', sm: 'end' },
+                  justifyContent: { sm: 'flex-end' }
+                }}
+              >
+                <FormControl variant="standard">
+                  <InputLabel id="status-select-label">Status</InputLabel>
+                  <Select
+                    labelId="status-select-label"
+                    id="status"
+                    name="published"
+                    label="Status"
+                    value={values.published}
+                    onChange={(event) =>
+                      handleStatusChange(event, setFieldValue, values)
+                    }
+                  >
+                    {videoStatuses.map(({ label, value }) => (
+                      <MenuItem key={value} value={value}>
+                        {label}
+                      </MenuItem>
+                    ))}
+                  </Select>
+                </FormControl>
+                <FormControl variant="standard">
+                  <InputLabel id="label-select-label">Label</InputLabel>
+                  <Select
+                    labelId="label-select-label"
+                    id="label"
+                    name="label"
+                    label="Label"
+                    value={values.label}
+                    onChange={handleChange}
+                  >
+                    {labelOptions.map(({ label, value }) => (
+                      <MenuItem key={value} value={value}>
+                        {label}
+                      </MenuItem>
+                    ))}
+                  </Select>
+                </FormControl>
+                <Box sx={{ ml: 'auto' }}>
+                  <Button
+                    variant="outlined"
+                    color="primary"
+                    href={`${process.env.NEXT_PUBLIC_WATCH_URL ?? ''}/watch/${values.url}.html/${data.adminVideo.variant?.language.slug}.html`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    startIcon={<OpenInNewIcon />}
+                    aria-label="View public watch page"
+                    sx={{
+                      alignSelf: { xs: 'stretch', sm: 'center' },
+                      whiteSpace: 'nowrap'
+                    }}
+                    disabled={
+                      !(data.adminVideo.published && data.adminVideo.variant)
+                    }
+                  >
+                    View Public Page
+                  </Button>
+                </Box>
+              </Stack>
+              <VideoKeywords
+                primaryLanguageId={data.adminVideo.primaryLanguageId}
+                initialKeywords={values.keywords}
+                onChange={(keywords) =>
+                  handleChange({
+                    target: { name: 'keywords', value: keywords }
+                  })
                 }
-                loading={isSubmitting}
               />
+              <ValidationStatus values={values} setFieldValue={setFieldValue} />
+              <Divider sx={{ mx: -4 }} />
+              <Stack
+                direction="row"
+                sx={{
+                  justifyContent: 'flex-end',
+                  gap: 1
+                }}
+              >
+                <CancelButton show={dirty} handleCancel={() => resetForm()} />
+                <SaveButton
+                  disabled={
+                    !isValid ||
+                    isSubmitting ||
+                    !dirty ||
+                    (values.published === 'published' && hasValidationErrors)
+                  }
+                  loading={isSubmitting}
+                />
+              </Stack>
             </Stack>
-          </Stack>
-        </Form>
-      )}
+          </Form>
+        )
+      }}
     </Formik>
   )
 }
