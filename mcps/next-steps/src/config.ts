@@ -53,6 +53,12 @@ function endpoint(value: string | undefined, name: string): URL {
   }
 }
 
+export function readListenerConfig(env: NodeJS.ProcessEnv) {
+  const host = env.MCP_HOST ?? '127.0.0.1'
+  if (!host || host.trim() !== host) throw new Error('Invalid MCP_HOST')
+  return { host, port: integer(env, 'MCP_PORT', 4010, 65535) }
+}
+
 export function readConfig(env: NodeJS.ProcessEnv): McpConfig {
   const authorityUrl = env.MCP_AUTHORITY_URL
     ? endpoint(env.MCP_AUTHORITY_URL, 'MCP_AUTHORITY_URL')
@@ -123,11 +129,8 @@ export function readConfig(env: NodeJS.ProcessEnv): McpConfig {
   ) {
     throw new Error('Invalid MCP_ADMISSION_ENABLED')
   }
-  const host = env.MCP_HOST ?? '127.0.0.1'
-  if (!host || host.trim() !== host) throw new Error('Invalid MCP_HOST')
   return {
-    host,
-    port: integer(env, 'MCP_PORT', 4010, 65535),
+    ...readListenerConfig(env),
     publicUrl,
     authorityUrl,
     issuerUrl,

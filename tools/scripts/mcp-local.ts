@@ -8,7 +8,10 @@ import { PrismaPg } from '@prisma/adapter-pg'
 
 import { readUsersAuthorizationConfig } from '../../apis/api-users/src/authorizationConfig'
 import { agentIssuer } from '../../apps/journeys-admin/src/libs/agentIssuer'
-import { readConfig as mcpConfig } from '../../mcps/next-steps/src/config'
+import {
+  readConfig as mcpConfig,
+  readListenerConfig
+} from '../../mcps/next-steps/src/config'
 import {
   configuredMedia,
   probeMediaAvailability
@@ -59,18 +62,78 @@ function localUrl(value: string | undefined, protocol: string, path?: RegExp) {
 }
 
 /** Apply preview defaults before validation and passing profiles to services. */
-export function applyLocalFeatureDefaults(profiles: LocalProfiles): void {
+export function applyLocalProfileDefaults(profiles: LocalProfiles): void {
   const owner = profiles['api-journeys']
   const media = profiles['api-media']
   const mcp = profiles['mcp-next-steps']
+  const auth = profiles['api-users']
+  const gateway = profiles['api-gateway']
+  const admin = profiles['journeys-admin']
 
-  profiles['journeys-admin'].MCP_PUBLIC_URL = mcp.MCP_PUBLIC_URL
-  owner.MCP_EDITS_ENABLED ??= 'true'
+  auth.USERS_AUTHORIZATION_ENABLED ??= 'true'
+  auth.USERS_AUTHORIZATION_PRIVATE_ORIGIN ??= 'http://127.0.0.1:4002'
+  auth.AUTH_ISSUER ??= mcp.MCP_ISSUER_URL
+  auth.AUTH_AUDIENCE ??= mcp.MCP_PUBLIC_URL
+  auth.AUTH_ADMIN_ORIGIN ??= owner.JOURNEYS_ADMIN_URL
+  auth.AUTH_ENVIRONMENT ??= 'local'
+  auth.AUTH_INTROSPECTION_CLIENT_ID ??= 'local'
+  auth.AUTH_GATEWAY_URL ??= mcp.MCP_GATEWAY_URL ?? 'http://127.0.0.1:4000'
+  auth.AUTH_READ_GATEWAY_AUDIENCE ??= endpointPath(
+    auth.AUTH_GATEWAY_URL,
+    '/mcp/reads'
+  )
+  mcp.MCP_AUTH_MODE ??= 'granted-reads'
+  mcp.MCP_AUTHORITY_URL ??= auth.USERS_AUTHORIZATION_PRIVATE_ORIGIN
+  mcp.MCP_GATEWAY_URL ??= auth.AUTH_GATEWAY_URL
+  gateway.MCP_READ_OWNER_URL ??= 'http://127.0.0.1:4004/mcp/reads'
+  owner.MCP_READ_AUTHORITY_URL ??= auth.USERS_AUTHORIZATION_PRIVATE_ORIGIN
+  media.MCP_READ_AUTHORITY_URL ??= auth.USERS_AUTHORIZATION_PRIVATE_ORIGIN
+  owner.MCP_MEDIA_OWNER_URL ??= 'http://127.0.0.1:4005/mcp/media-sources'
+
+  for (const env of [gateway, owner, media, mcp]) {
+    env.MCP_READ_ISSUER ??= mcp.MCP_ISSUER_URL
+    env.MCP_READ_GATEWAY_AUDIENCE ??= auth.AUTH_READ_GATEWAY_AUDIENCE
+    env.MCP_READ_ENVIRONMENT ??= 'local'
+  }
+  for (const env of [gateway, owner, auth]) env.MCP_READS_ENABLED ??= 'true'
+
+  // Read the runtime's listener defaults without duplicating its port/host values.
+  // Invalid listeners remain invalid and are reported by the runtime check.
+  try {
+    const { host, port } = readListenerConfig(mcp)
+    mcp.MCP_AUTHORING_INTERNAL_URL ??= `http://${host}:${port}/internal/authoring/decision`
+  } catch {
+    // Validation supplies redacted diagnostics before any process is started.
+  }
+  owner.MCP_AUTHORING_AUTHORITY_URL ??= mcp.MCP_AUTHORING_INTERNAL_URL
+
+  admin.MCP_PUBLIC_URL = mcp.MCP_PUBLIC_URL
+  owner.MCP_EDITS_ENABLED ??= mcp.MCP_AUTHORING_ENABLED ?? 'true'
   mcp.MCP_AUTHORING_ENABLED ??= owner.MCP_EDITS_ENABLED
   owner.MCP_MEDIA_ENABLED ??= media.MCP_MEDIA_ENABLED ?? 'true'
   media.MCP_MEDIA_ENABLED ??= owner.MCP_MEDIA_ENABLED
-  media.MCP_IMAGE_UPLOADS_ENABLED ??= media.MCP_MEDIA_ENABLED
-  media.MCP_VIDEO_UPLOADS_ENABLED ??= media.MCP_IMAGE_UPLOADS_ENABLED
+  for (const name of [
+    'MCP_IMAGE_UPLOADS_ENABLED',
+    'MCP_VIDEO_UPLOADS_ENABLED',
+    'MCP_IMAGE_GENERATION_ENABLED'
+  ] as const) {
+    const fallback =
+      name === 'MCP_IMAGE_GENERATION_ENABLED'
+        ? 'false'
+        : name === 'MCP_VIDEO_UPLOADS_ENABLED'
+          ? media.MCP_IMAGE_UPLOADS_ENABLED
+          : media.MCP_MEDIA_ENABLED
+    owner[name] ??= media[name] ?? fallback
+    media[name] ??= owner[name]
+  }
+}
+
+function endpointPath(origin: string | undefined, path: string) {
+  try {
+    return new URL(path, origin).href
+  } catch {
+    return undefined
+  }
 }
 
 /** Inspect only the supplied profiles. No dotenv lookup or network activity. */
@@ -101,6 +164,12 @@ export function validateLocalProfiles(profiles: LocalProfiles): Diagnostic[] {
       auth.AUTH_PORT
     )
       throw new Error()
+    for (const name of [
+      'AUTH_INTROSPECTION_CLIENT_ID',
+      'AUTH_INTROSPECTION_CLIENT_SECRET'
+    ])
+      if (!auth[name]?.trim() || auth[name] !== auth[name]?.trim())
+        throw new Error()
   })
   check('mcp-next-steps', 'runtime', () => {
     mcpConfig(mcp)
@@ -139,6 +208,11 @@ export function validateLocalProfiles(profiles: LocalProfiles): Diagnostic[] {
       owner.MCP_READ_AUTHORITY_URL !== privateOrigin ||
       (enabled && media.MCP_READ_AUTHORITY_URL !== privateOrigin) ||
       mcp.MCP_GATEWAY_URL !== auth.AUTH_GATEWAY_URL
+    )
+      throw new Error()
+    if (
+      new URL(auth.AUTH_GATEWAY_URL ?? '').pathname !== '/' ||
+      new URL(auth.AUTH_READ_GATEWAY_AUDIENCE ?? '').pathname !== '/mcp/reads'
     )
       throw new Error()
     if (
@@ -216,7 +290,7 @@ export function validateLocalProfiles(profiles: LocalProfiles): Diagnostic[] {
     check(participant, 'local-endpoints', () => {
       for (const [name, value] of Object.entries(env))
         if (
-          value &&
+          value !== undefined &&
           /^(MCP_.*(?:URL|ISSUER|AUDIENCE)|USERS_AUTHORIZATION_PRIVATE_ORIGIN|AUTH_(?:ISSUER|AUDIENCE|GATEWAY_URL|ADMIN_ORIGIN|READ_GATEWAY_AUDIENCE)|JOURNEYS_ADMIN_URL|GATEWAY_URL)$/.test(
             name
           )
@@ -304,7 +378,9 @@ export function validateLocalProfiles(profiles: LocalProfiles): Diagnostic[] {
           ]
         : [])
     ]
-    if (pairs.some(([a, b]) => !a || a.length < 32 || a !== b))
+    if (
+      pairs.some(([a, b]) => !a || a.length < 32 || a !== a.trim() || a !== b)
+    )
       throw new Error()
     if (
       mcp.MCP_AUTHORING_ENABLED === 'true' &&
@@ -325,6 +401,13 @@ export function validateLocalProfiles(profiles: LocalProfiles): Diagnostic[] {
     configuredMedia(owner)
     const capability = configuredMedia(media)
     if (capability.sources !== enabled) throw new Error()
+    for (const name of [
+      'MCP_IMAGE_UPLOADS_ENABLED',
+      'MCP_VIDEO_UPLOADS_ENABLED',
+      'MCP_IMAGE_GENERATION_ENABLED'
+    ])
+      if (owner[name] !== undefined && owner[name] !== media[name])
+        throw new Error()
     if (
       enabled &&
       (!media.CLOUDFLARE_IMAGE_ACCOUNT ||
@@ -575,7 +658,7 @@ async function dependencies(
       })
   )
   const ports: Record<string, number> = {
-    'mcp-next-steps': Number(env.MCP_PORT ?? 4010),
+    'mcp-next-steps': readListenerConfig(env).port,
     'api-gateway': 4000,
     'api-journeys': 4004,
     'api-media': 4005,
@@ -690,7 +773,7 @@ export async function localMain(args: string[]) {
       })
     )
   ) as LocalProfiles
-  applyLocalFeatureDefaults(profiles)
+  applyLocalProfileDefaults(profiles)
   if (command === 'service') {
     if (
       validateLocalProfiles(profiles).some((entry) => entry.state === 'failed')
@@ -793,7 +876,7 @@ export async function localMain(args: string[]) {
     return
   }
   if (command !== 'start') return
-  await checkStartPorts(Number(profiles['mcp-next-steps'].MCP_PORT ?? 4010))
+  await checkStartPorts(readListenerConfig(profiles['mcp-next-steps']).port)
   const child = spawn(
     'pnpm',
     [
