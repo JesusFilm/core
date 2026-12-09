@@ -211,6 +211,8 @@ jobs:
     # [] means no affected project has a test target: start no runner at all.
     if: ${{ needs.test-plan.outputs.shards != '[]' }}
     runs-on: jfp-proxmox-core
+    permissions:
+      contents: read
     strategy:
       fail-fast: false
       matrix:
