@@ -941,33 +941,12 @@ export class CardLevelActionPage {
       .fill(testData.cardLevelAction.hostName)
   }
 
-  async enterLocation() {
-    await this.page
-      .locator('input#hostLocation')
-      .click({ delay: 3000, force: true })
-    await expect(this.page.locator('input#hostLocation')).toBeEnabled({
-      timeout: sixtySecondsTimeout
-    })
-    await this.page.locator('input#hostLocation').click({ delay: 3000 })
-    await this.page
-      .locator('input#hostLocation')
-      .fill(testData.cardLevelAction.location)
-  }
-
   async verifyHostNameAddedInCard() {
     await expect(
       this.page
         .frameLocator(this.journeyCardFrame)
-        .locator(
-          'div[data-testid="StepFooterHostAvatars"] + div h6[data-testid="StepFooterHostTitleLocation"]',
-          {
-            hasText:
-              testData.cardLevelAction.hostName +
-              ' - ' +
-              testData.cardLevelAction.location
-          }
-        )
-    ).toBeHidden()
+        .getByTestId('StepFooterHostTitleLocation')
+    ).toHaveText(testData.cardLevelAction.hostName)
   }
 
   async expandJourneyAppearance(tabName: string) {
