@@ -63,7 +63,6 @@ app.use('*', async (c, next) => {
   })
 })
 
-// After the request log: CORS answers preflight without calling next().
 app.use('*', cors({ origin: '*', exposeHeaders: EXPOSED_HEADERS.split(', ') }))
 
 const UNLIMITED_PATHS = new Set(['/agents/v1/docs', '/agents/v1/openapi.json'])

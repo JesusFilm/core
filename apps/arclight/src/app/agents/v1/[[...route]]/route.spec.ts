@@ -19,8 +19,6 @@ vi.mock('../../../../logger', () => ({
 
 const { getVideo } = vi.hoisted(() => ({ getVideo: vi.fn() }))
 
-// The limiter's Redis behaviour is covered in rateLimit.spec.ts; here every
-// request is allowed unless a test queues a rejection.
 const { checkRateLimit } = vi.hoisted(() => ({
   checkRateLimit: vi.fn(
     async (): Promise<RateLimitResult> => ({
