@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { BlockList, isIPv6 } from 'node:net'
 
 import { Redis } from 'ioredis'
@@ -12,10 +13,12 @@ const WINDOW_SECONDS = WINDOW_MS / 1000
 const REDIS_TIMEOUT_MS = 250
 const KEY_PREFIX = 'agents:rl:'
 const DEFAULT_ANON_LIMIT = 10
+const DEFAULT_KEYED_LIMIT = 60
 const DEFAULT_TRUSTED_PROXY_HOPS = 1
 
 export interface RateLimitConfig {
   anonymousLimit: number
+  keyedLimit: number
   trustedProxyHops: number
 }
 
@@ -31,6 +34,8 @@ export function parseRateLimitConfig(
   return {
     anonymousLimit:
       parsePositiveInteger(env.AGENTS_ANON_LIMIT) ?? DEFAULT_ANON_LIMIT,
+    keyedLimit:
+      parsePositiveInteger(env.AGENTS_KEYED_LIMIT) ?? DEFAULT_KEYED_LIMIT,
     trustedProxyHops:
       parsePositiveInteger(env.AGENTS_TRUSTED_PROXY_HOPS) ??
       DEFAULT_TRUSTED_PROXY_HOPS
@@ -47,7 +52,7 @@ export function getRateLimitConfig(): RateLimitConfig {
 export function describeRateLimits(
   config: RateLimitConfig = getRateLimitConfig()
 ): string {
-  return `${config.anonymousLimit}/min per IP. No API key is needed.`
+  return `${config.anonymousLimit}/min per IP. An x-api-key header raises this to ${config.keyedLimit}/min per key.`
 }
 
 let client: { redis: Redis; firstConnect: Promise<void> } | undefined
@@ -220,16 +225,19 @@ export async function checkRateLimit(
     return queryStringKeyRejected()
   }
 
-  const ip = clientIp(request, config.trustedProxyHops)
+  const apiKey = request.headers.get('x-api-key')
+  const keyLabel = apiKey ? await getApiKeyLabel(apiKey) : ANONYMOUS_LABEL
+  const keyed = apiKey != null && keyLabel !== ANONYMOUS_LABEL
+  const limit = keyed ? config.keyedLimit : config.anonymousLimit
+
   const windowIndex = Math.floor(Date.now() / WINDOW_MS)
   const resetAt = (windowIndex + 1) * WINDOW_MS
-  const limit = config.anonymousLimit
-  const count = await countHit(
-    `${KEY_PREFIX}${ANONYMOUS_LABEL}:${ip}:${windowIndex}`
-  )
+  const bucket = keyed
+    ? `key:${createHash('sha256').update(apiKey).digest('hex').slice(0, 16)}`
+    : `${ANONYMOUS_LABEL}:${clientIp(request, config.trustedProxyHops)}`
+  const count = await countHit(`${KEY_PREFIX}${bucket}:${windowIndex}`)
 
   const remaining = Math.max(0, limit - count)
-  // Measured after the Redis wait, so a slow reply does not overstate it.
   const resetSeconds = secondsUntil(resetAt)
   const headers: Record<string, string> = {
     'RateLimit-Limit': String(limit),
@@ -242,7 +250,7 @@ export async function checkRateLimit(
     return {
       ok: false,
       status: 429,
-      keyLabel: ANONYMOUS_LABEL,
+      keyLabel,
       headers: { ...headers, 'Retry-After': String(resetSeconds) },
       body: {
         error: 'rate_limited',
@@ -251,15 +259,7 @@ export async function checkRateLimit(
     }
   }
 
-  const apiKey = request.headers.get('x-api-key')
-  const keyLabel = apiKey ? await getApiKeyLabel(apiKey) : ANONYMOUS_LABEL
-
-  return {
-    ok: true,
-    status: 200,
-    keyLabel,
-    headers: { ...headers, 'RateLimit-Reset': String(secondsUntil(resetAt)) }
-  }
+  return { ok: true, status: 200, keyLabel, headers }
 }
 
 export const EXPOSED_HEADERS =

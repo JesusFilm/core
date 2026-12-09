@@ -115,7 +115,7 @@ describe('parseRateLimitConfig', () => {
         AGENTS_ANON_LIMIT: '0',
         AGENTS_TRUSTED_PROXY_HOPS: 'two'
       })
-    ).toEqual({ anonymousLimit: 10, trustedProxyHops: 1 })
+    ).toEqual({ anonymousLimit: 10, keyedLimit: 60, trustedProxyHops: 1 })
   })
 })
 
@@ -132,22 +132,15 @@ describe('checkRateLimit', () => {
     initialStatus.value = 'ready'
   })
 
-  it('attributes a keyed request without changing its limit or bucket', async () => {
-    const result = await hit('10.0.0.14', 'k-partner')
-    expect(result.keyLabel).toBe('Partner app')
-    expect(result.headers['RateLimit-Limit']).toBe('10')
-    expect(incr).toHaveBeenCalledWith(
-      expect.stringMatching(/^agents:rl:anonymous:10\.0\.0\.14:/)
-    )
-    expect((await hit('10.0.0.14')).headers['RateLimit-Remaining']).toBe('8')
-  })
+  it('gives a valid key its own higher budget and leaves no-key callers at 10', async () => {
+    for (let i = 0; i < 11; i++) await hit('10.0.0.14', 'k-partner')
+    expect((await hit('10.0.0.14', 'k-partner')).status).toBe(200)
+    expect((await hit('10.0.0.99', 'k-partner')).keyLabel).toBe('Partner app')
+    expect((await hit('10.0.0.14')).headers['RateLimit-Limit']).toBe('10')
+    expect(incr.mock.calls[0][0]).not.toContain('k-partner')
 
-  it('does not look up keys once the caller is over the limit', async () => {
-    for (let i = 0; i < 10; i++) await hit('10.0.0.18', `guess-${i}`)
-    const limited = await hit('10.0.0.18', 'guess-10')
-    expect(limited.status).toBe(429)
-    expect(limited.keyLabel).toBe('anonymous')
-    expect(getApiKeyLabel).toHaveBeenCalledTimes(10)
+    for (let i = 0; i < 10; i++) await hit('10.0.0.14')
+    expect((await hit('10.0.0.14')).status).toBe(429)
   })
 
   it('rejects a key sent in the query string and points to the header', async () => {
