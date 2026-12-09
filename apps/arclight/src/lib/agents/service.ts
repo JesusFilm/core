@@ -272,8 +272,6 @@ export interface AgentsService {
   listLanguages(): Promise<Language[]>
 }
 
-// Matches the gateway response cache, so new curated children appear once
-// the gateway would serve them.
 const CATALOG_TTL_MS = 10 * 60 * 1000
 
 export function createAgentsService(
