@@ -151,110 +151,33 @@ jobs:
           state: ${{ job.status }}
           environment-url: ${{ steps.deployment-url.outputs.deployment-url }}
           deployment-id: ${{ steps.deployment.outputs.deployment_id }}
-      # Only apps with a Playwright project take part in the E2E matrix; an
-      # input file for any other app makes the Playwright job fail on
-      # "Unsupported Playwright app".
-      - name: Prepare E2E input file
-        if: ${{ hashFiles(format('apps/{0}-e2e/project.json', matrix.app)) != '' }}
+      # deploy-status judges the deploy alone, from this marker: the E2E steps
+      # below can fail this job without failing that required check.
+      - name: Record successful deploy
+        if: ${{ github.event_name == 'pull_request' }}
         run: |
-          mkdir -p e2e-input
-          echo "${{ steps.deployment-url.outputs.deployment-url }}" > e2e-input/${{ matrix.app }}.txt
-      - name: Upload E2E input artifact
-        if: ${{ hashFiles(format('apps/{0}-e2e/project.json', matrix.app)) != '' }}
+          mkdir -p deploy-ok
+          echo "${{ steps.deployment-url.outputs.deployment-url }}" > "deploy-ok/${{ matrix.app }}"
+      - name: Upload deploy marker
+        if: ${{ github.event_name == 'pull_request' }}
         uses: actions/upload-artifact@v4
         with:
-          name: e2e-input-${{ matrix.app }}
-          path: e2e-input/${{ matrix.app }}.txt
-          if-no-files-found: ignore
+          name: deploy-ok-${{ matrix.app }}
+          path: deploy-ok/${{ matrix.app }}
           overwrite: true
           retention-days: 2
-  deploy-status:
-    runs-on: jfp-proxmox-core
-    needs: [affected, deploy-preview]
-    if: ${{ always() && github.event_name == 'pull_request' }}
-    permissions:
-      actions: read
-      contents: read
-    outputs:
-      include: ${{ steps.build.outputs.include }}
-      apps: ${{ steps.build.outputs.apps }}
-    steps:
-      - name: Download all E2E input artifacts
-        if: ${{ needs.deploy-preview.result == 'success' && !github.event.pull_request.draft }}
-        uses: actions/download-artifact@v4
-        with:
-          path: e2e-input
-          pattern: e2e-input-*
-          merge-multiple: true
-      - name: Build E2E matrix from deployments
-        if: ${{ needs.deploy-preview.result == 'success' && !github.event.pull_request.draft }}
-        id: build
-        run: |
-          set -euo pipefail
-          include='[]'
-          if [ ! -d e2e-input ]; then
-            echo "include=${include}" >> $GITHUB_OUTPUT
-            echo "apps=[]" >> $GITHUB_OUTPUT
-            exit 0
-          fi
-          shopt -s nullglob
-          files=(e2e-input/*.txt)
-          echo "E2E input files found: ${files[*]:-none}"
-          if [ ${#files[@]} -eq 0 ]; then
-            echo "include=${include}" >> $GITHUB_OUTPUT
-            echo "apps=[]" >> $GITHUB_OUTPUT
-            exit 0
-          fi
-          for f in "${files[@]}"; do
-            app=$(basename "${f}" .txt)
-            url=$(cat "${f}")
-            echo "Adding app=${app} url=${url}"
-            if [ -n "${url}" ]; then
-              include=$(jq -c --arg app "${app}" --arg url "${url}" '. + [{app:$app, url:$url}]' <<<"${include}")
-            fi
-          done
-          apps=$(jq -c '[.[] | .app]' <<<"${include}")
-          echo "Final E2E include: ${include}"
-          echo "include=${include}" >> $GITHUB_OUTPUT
-          echo "apps=${apps}" >> $GITHUB_OUTPUT
-      - name: Successful deploy
-        if: ${{ !(contains(needs.*.result, 'failure')) }}
-        run: exit 0
-      - name: Failing deploy
-        if: ${{ contains(needs.*.result, 'failure') }}
-        run: exit 1
-  e2e:
-    name: Playwright E2E (${{ matrix.app }})
-    needs: [deploy-status]
-    # Event filtering is inherited from the PR-only deploy-status job.
-    # Only run if ALL deploy-preview matrix entries succeeded and we have URLs.
-    if: ${{ needs.deploy-status.result == 'success' && needs.deploy-status.outputs.apps != '[]' && needs.deploy-status.outputs.apps != '' }}
-    permissions:
-      contents: read
-    runs-on: jfp-proxmox-core
-    env:
-      NX_CLOUD_ACCESS_TOKEN: ${{ secrets.NX_CLOUD_ACCESS_TOKEN }}
-    strategy:
-      fail-fast: false
-      matrix:
-        app: ${{ fromJson(needs.deploy-status.outputs.apps) }}
-        include: ${{ fromJson(needs.deploy-status.outputs.include) }}
-    steps:
-      - uses: actions/checkout@v4
-      - name: Setup pnpm
-        uses: pnpm/action-setup@v4
-        with:
-          run_install: false
-      - uses: actions/setup-node@v5
-        with:
-          node-version: 22.23.5
-          cache: ${{ !startsWith(runner.name, 'gh-runner-jfp-core-') && 'pnpm' || '' }}
-          package-manager-cache: false
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
+      # E2E runs here, straight after the deploy it tests, instead of in a job of
+      # its own that waits for a second runner and installs everything again.
+      # Only for pull requests that are not drafts, and only for apps that have a
+      # Playwright project and a preview URL. Every later E2E step keys off this
+      # step's output.
       - name: Select Playwright browser
         id: playwright-browser
+        if: |
+          github.event_name == 'pull_request' &&
+          !github.event.pull_request.draft &&
+          steps.deployment-url.outputs.deployment-url != '' &&
+          hashFiles(format('apps/{0}-e2e/project.json', matrix.app)) != ''
         env:
           APP: ${{ matrix.app }}
         run: |
@@ -274,7 +197,7 @@ jobs:
               ;;
           esac
       - name: Cache Playwright browser
-        if: steps.playwright-browser.outputs.name != 'chrome'
+        if: ${{ steps.playwright-browser.outputs.name != '' && steps.playwright-browser.outputs.name != 'chrome' }}
         uses: actions/cache@v4
         with:
           path: ~/.cache/ms-playwright
@@ -282,18 +205,19 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-node-22-playwright-${{ steps.playwright-browser.outputs.name }}-
       - name: Install Playwright browser
-        if: steps.playwright-browser.outputs.name != 'chrome'
+        if: ${{ steps.playwright-browser.outputs.name != '' && steps.playwright-browser.outputs.name != 'chrome' }}
         env:
           PLAYWRIGHT_BROWSER: ${{ steps.playwright-browser.outputs.name }}
         run: pnpm exec playwright install --with-deps "$PLAYWRIGHT_BROWSER"
       - name: Install Playwright video support
-        if: steps.playwright-browser.outputs.name == 'chrome'
+        if: ${{ steps.playwright-browser.outputs.name == 'chrome' }}
         # Chrome is preinstalled on the runner, but retry videos need Playwright's ffmpeg.
         run: pnpm exec playwright install ffmpeg
       - name: Run Playwright tests
+        if: ${{ steps.playwright-browser.outputs.name != '' }}
         run: pnpm exec nx run ${{ matrix.app }}-e2e:e2e
         env:
-          DEPLOYMENT_URL: ${{ matrix.url }}
+          DEPLOYMENT_URL: ${{ steps.deployment-url.outputs.deployment-url }}
           PLAYWRIGHT_USER: ${{ secrets.PLAYWRIGHT_USER }}
           PLAYWRIGHT_TEAM_NAME: ${{ secrets.PLAYWRIGHT_TEAM_NAME }}
           EXAMPLE_EMAIL_TOKEN: ${{ secrets.EXAMPLE_EMAIL_TOKEN }}
@@ -308,12 +232,55 @@ jobs:
           PLAYWRIGHT_EMAIL5: ${{ secrets.PLAYWRIGHT_EMAIL5 }}
           PLAYWRIGHT_PASSWORD5: ${{ secrets.PLAYWRIGHT_PASSWORD5 }}
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ always() && steps.playwright-browser.outputs.name != '' }}
         with:
           name: ${{ matrix.app }}-playwright-report
           path: |
             playwright-report/
           retention-days: 30
+  deploy-status:
+    runs-on: jfp-proxmox-core
+    needs: [affected, deploy-preview]
+    if: ${{ always() && github.event_name == 'pull_request' }}
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - name: Download deploy markers
+        if: ${{ needs.deploy-preview.result == 'failure' }}
+        uses: actions/download-artifact@v4
+        with:
+          path: deploy-ok
+          pattern: deploy-ok-*
+          merge-multiple: true
+      - name: Resolve deploy result
+        env:
+          AFFECTED_RESULT: ${{ needs.affected.result }}
+          PREVIEW_RESULT: ${{ needs.deploy-preview.result }}
+          APPS: ${{ needs.affected.outputs.matrix }}
+        run: |
+          set -euo pipefail
+          echo "affected concluded: $AFFECTED_RESULT"
+          echo "Deploy Preview concluded: $PREVIEW_RESULT"
+          if [ "$AFFECTED_RESULT" = "failure" ]; then
+            exit 1
+          fi
+          if [ "$PREVIEW_RESULT" != "failure" ]; then
+            exit 0
+          fi
+          # A Deploy Preview job runs the app's E2E tests after it deploys, so it
+          # can fail with the deploy done. Each app that deployed left a marker:
+          # only a missing marker is a failed deploy.
+          failed=0
+          for app in $(jq -r '.[]' <<<"$APPS"); do
+            if [ -f "deploy-ok/$app" ]; then
+              echo "✅ - $app deployed"
+            else
+              echo "🛑 - $app did not deploy"
+              failed=1
+            fi
+          done
+          exit "$failed"
   deploy-production:
     name: Deploy Production
     # if push to main or stage
