@@ -49,6 +49,9 @@ async function processSiteBatch(
           data: newGoals.map((eventName) => ({
             site_id: site.id,
             event_name: eventName,
+            // Required since Plausible v2.1.2; its own goals default to the
+            // event name.
+            display_name: eventName,
             inserted_at: now,
             updated_at: now
           })),

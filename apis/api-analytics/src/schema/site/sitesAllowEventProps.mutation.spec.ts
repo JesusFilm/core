@@ -44,7 +44,9 @@ describe('sitesAllowEventPropsMutation', () => {
       select: { id: true, allowed_event_props: true },
       where: {
         domain: { startsWith: 'api-journeys-campaign-' },
-        site_memberships: { some: { user_id: 1, role: 'owner' } },
+        teams: {
+          team_memberships: { some: { user_id: 1, role: 'owner' } }
+        },
         OR: [
           { allowed_event_props: { equals: null } },
           { NOT: { allowed_event_props: { hasEvery: ['region', 'language'] } } }
