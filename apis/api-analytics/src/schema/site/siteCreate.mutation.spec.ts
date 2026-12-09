@@ -47,6 +47,19 @@ const SITE_CREATE_MUTATION = graphql(`
   }
 `)
 
+const SITE_TEAM = {
+  team_memberships: [{ id: 'membershipId', role: 'owner' }]
+}
+
+const SITE_TEAM_SELECT = {
+  select: {
+    team_memberships: {
+      where: { role: { not: 'guest' } },
+      orderBy: { id: 'asc' }
+    }
+  }
+}
+
 describe('siteCreateMutation', () => {
   const client = getAuthenticatedClient()
   const date = fixedDate()
@@ -56,9 +69,6 @@ describe('siteCreateMutation', () => {
     prismaMock.team_memberships.findFirst.mockResolvedValue({
       team_id: BigInt(3)
     } as unknown as team_memberships)
-    prismaMock.team_memberships.findMany.mockResolvedValue([
-      { id: 'membershipId', role: 'owner' }
-    ] as unknown as team_memberships[])
   })
 
   it('should create a site', async () => {
@@ -71,6 +81,7 @@ describe('siteCreateMutation', () => {
           event_name: 'test-goal'
         }
       ],
+      teams: SITE_TEAM,
       shared_links: [
         {
           id: 'sharedLinkId',
@@ -119,7 +130,8 @@ describe('siteCreateMutation', () => {
       },
       include: {
         goals: true,
-        shared_links: true
+        shared_links: true,
+        teams: SITE_TEAM_SELECT
       }
     })
     expect(data).toEqual({
@@ -156,28 +168,6 @@ describe('siteCreateMutation', () => {
     })
   })
 
-  it('should list the members of the site team as its memberships', async () => {
-    prismaMock.sites.create.mockResolvedValue({
-      id: 'siteId',
-      domain: 'https://test-site.com',
-      goals: [],
-      shared_links: []
-    } as unknown as sites)
-
-    await client({
-      document: SITE_CREATE_MUTATION,
-      variables: { input: { domain: 'https://test-site.com' } }
-    })
-
-    expect(prismaMock.team_memberships.findMany).toHaveBeenCalledWith({
-      where: {
-        teams: { sites: { some: { id: 'siteId' } } },
-        role: { not: 'guest' }
-      },
-      orderBy: { id: 'asc' }
-    })
-  })
-
   it('should not create a site when the caller owns no team', async () => {
     prismaMock.team_memberships.findFirst.mockResolvedValue(null)
 
@@ -203,6 +193,7 @@ describe('siteCreateMutation', () => {
       id: 'siteId',
       domain: 'https://test-site.com',
       goals: [],
+      teams: SITE_TEAM,
       shared_links: [
         {
           id: 'sharedLinkId',
@@ -238,7 +229,8 @@ describe('siteCreateMutation', () => {
       },
       include: {
         goals: true,
-        shared_links: true
+        shared_links: true,
+        teams: SITE_TEAM_SELECT
       }
     })
     expect(data).toEqual({
@@ -308,6 +300,7 @@ describe('siteCreateMutation', () => {
           event_name: 'test-goal'
         }
       ],
+      teams: SITE_TEAM,
       shared_links: [
         {
           id: 'sharedLinkId',
@@ -340,7 +333,8 @@ describe('siteCreateMutation', () => {
     expect(prismaMock.sites.findFirst).toHaveBeenCalledWith({
       include: {
         goals: true,
-        shared_links: true
+        shared_links: true,
+        teams: SITE_TEAM_SELECT
       },
       where: {
         domain: 'https://test-site.com',
@@ -395,6 +389,7 @@ describe('siteCreateMutation', () => {
         domain: 'https://test-site.com',
         allowed_event_props: allowedEventProps,
         goals: [],
+        teams: SITE_TEAM,
         shared_links: []
       }) as unknown as sites
 
@@ -438,7 +433,7 @@ describe('siteCreateMutation', () => {
       })
 
       expect(prismaMock.sites.update).toHaveBeenCalledWith({
-        include: { goals: true, shared_links: true },
+        include: { goals: true, shared_links: true, teams: SITE_TEAM_SELECT },
         where: { id: 'siteId' },
         data: { allowed_event_props: ['source', 'region'], updated_at: date }
       })
@@ -499,6 +494,7 @@ describe('siteCreateMutation', () => {
           event_name: 'test-goal'
         }
       ],
+      teams: SITE_TEAM,
       shared_links: []
     } as unknown as sites
     prismaMock.sites.create.mockResolvedValue(site)
@@ -535,7 +531,8 @@ describe('siteCreateMutation', () => {
       },
       include: {
         goals: true,
-        shared_links: true
+        shared_links: true,
+        teams: SITE_TEAM_SELECT
       }
     })
     expect(data).toEqual({
