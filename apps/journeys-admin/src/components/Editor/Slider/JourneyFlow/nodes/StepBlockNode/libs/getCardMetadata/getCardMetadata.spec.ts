@@ -119,10 +119,8 @@ const video: TreeBlock<VideoBlock> = {
     variant: {
       __typename: 'VideoVariant',
       id: '2_0-FallingPlates-529',
-      hls: 'https://arc.gt/hls/2_0-FallingPlates/529'
-    },
-    variantLanguages: [
-      {
+      hls: 'https://arc.gt/hls/2_0-FallingPlates/529',
+      language: {
         __typename: 'Language',
         id: '529',
         name: [
@@ -133,7 +131,7 @@ const video: TreeBlock<VideoBlock> = {
           }
         ]
       }
-    ]
+    }
   },
   posterBlockId: null,
   children: []
@@ -216,6 +214,51 @@ describe('getCardMetadata', () => {
       priorityBlock: video,
       hasMultipleActions: false
     })
+  })
+
+  it('should prefer the local language name over the native one', () => {
+    const videoCard = {
+      ...card,
+      children: [
+        {
+          ...video,
+          videoVariantLanguageId: '496',
+          mediaVideo: {
+            ...video.mediaVideo,
+            variant: {
+              __typename: 'VideoVariant' as const,
+              id: '2_0-FallingPlates-496',
+              hls: 'https://arc.gt/hls/2_0-FallingPlates/496',
+              language: {
+                __typename: 'Language' as const,
+                id: '496',
+                name: [
+                  {
+                    __typename: 'LanguageName' as const,
+                    value: 'Français',
+                    primary: true
+                  },
+                  {
+                    __typename: 'LanguageName' as const,
+                    value: 'French',
+                    primary: false
+                  }
+                ]
+              }
+            }
+          }
+        } as TreeBlock<VideoBlock>
+      ]
+    }
+    expect(getCardMetadata(videoCard, t).description).toBe('French')
+  })
+
+  it('should fall back to Internal Media when the variant is not in the block language', () => {
+    const videoCard = {
+      ...card,
+      children: [{ ...video, videoVariantLanguageId: '496' }]
+    }
+    expect(getCardMetadata(videoCard, t).description).toBe('Internal Media')
   })
 
   it('should have image title and subtitle in metadata when image is only child on card', () => {

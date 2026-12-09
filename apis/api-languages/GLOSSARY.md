@@ -59,7 +59,7 @@ A rendering of an entity's name in a particular language. The shared pattern beh
 _Avoid_: translation, label, title, i18n name
 
 **Primary Name**:
-The Localized Name flagged `primary: true` — the entity's canonical/native rendering (e.g. a Language's autonym). Name resolution returns the name in the requested language, else the name in the **fallback name language**, else the Primary Name.
+The Localized Name flagged `primary: true` — the entity's canonical rendering. A Language has exactly one, its English name (Name Language `529`); its autonym is stored with `primary: false`, unless the Language has no primary name yet, in which case it stands in until an English name is saved. Name resolution returns the name in the requested language, else the name in the **fallback name language**, else the Primary Name.
 _Avoid_: default name, native name, canonical name (in code)
 
 **fallback name language**:

@@ -85,7 +85,7 @@ export function TemplateGallery(): ReactElement {
             }}
           >
             <TagsFilter
-              label={t('Topics, holidays, felt needs, collections')}
+              label={t('Topics, Holidays, Felt Needs, Collections')}
               tagNames={['Topics', 'Holidays', 'Felt Needs', 'Collections']}
               onChange={handleTagIdsChange}
               selectedTagIds={selectedTagIds}

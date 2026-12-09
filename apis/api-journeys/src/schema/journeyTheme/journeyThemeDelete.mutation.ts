@@ -1,11 +1,8 @@
 import { GraphQLError } from 'graphql'
 
-import {
-  UserJourneyRole,
-  UserTeamRole,
-  prisma
-} from '@core/prisma/journeys/client'
+import { prisma } from '@core/prisma/journeys/client'
 
+import { Action, ability, subject } from '../../lib/auth/ability'
 import { builder } from '../builder'
 
 import { JourneyThemeRef } from './journeyTheme'
@@ -37,22 +34,13 @@ builder.mutationField('journeyThemeDelete', (t) =>
             extensions: { code: 'NOT_FOUND' }
           })
 
-        const journey = journeyTheme.journey
-        const userId = context.user.id
-
-        const userJourney = journey.userJourneys.find(
-          (uj) => uj.userId === userId
+        if (
+          !ability(
+            Action.Update,
+            subject('Journey', journeyTheme.journey),
+            context.user
+          )
         )
-        const userTeam = journey.team?.userTeams.find(
-          (ut) => ut.userId === userId
-        )
-
-        const isOwnerOrEditor =
-          userJourney?.role === UserJourneyRole.owner ||
-          userJourney?.role === UserJourneyRole.editor
-        const isTeamManager = userTeam?.role === UserTeamRole.manager
-
-        if (!isOwnerOrEditor && !isTeamManager)
           throw new GraphQLError(
             'user is not allowed to delete journey theme',
             { extensions: { code: 'FORBIDDEN' } }
