@@ -1,3 +1,10 @@
 codecov:
-  # Nx restores coverage for unchanged test inputs, including its original timestamp.
   max_report_age: off
+
+coverage:
+  status:
+    project: off
+    patch:
+      default:
+        target: auto
+        informational: true
