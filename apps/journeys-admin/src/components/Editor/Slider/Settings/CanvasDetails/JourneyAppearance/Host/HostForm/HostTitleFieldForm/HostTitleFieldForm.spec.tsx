@@ -1,5 +1,8 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import noop from 'lodash/noop'
+import { SnackbarProvider } from 'notistack'
+
+import { ThemeProvider } from '../../../../../../../../ThemeProvider'
 
 import { HostTitleFieldForm } from './HostTitleFieldForm'
 
@@ -55,5 +58,59 @@ describe('HostTitleFieldForm', () => {
       ).not.toBeInTheDocument() // default error message
       expect(screen.getByText('new error message')).toBeInTheDocument()
     })
+  })
+
+  it('should trim the host name before calling on change', async () => {
+    const onChange = vi.fn()
+    render(
+      <SnackbarProvider>
+        <ThemeProvider>
+          <HostTitleFieldForm value="" onChange={onChange} />
+        </ThemeProvider>
+      </SnackbarProvider>
+    )
+    const input = screen.getByRole('textbox', { name: 'Host Name' })
+    fireEvent.change(input, { target: { value: '  Someone  ' } })
+    fireEvent.submit(input)
+
+    await waitFor(() => expect(onChange).toHaveBeenCalledWith('Someone'))
+  })
+
+  it('should require a host name', async () => {
+    const onChange = vi.fn()
+    render(
+      <SnackbarProvider>
+        <ThemeProvider>
+          <HostTitleFieldForm value="" onChange={onChange} />
+        </ThemeProvider>
+      </SnackbarProvider>
+    )
+    const input = screen.getByRole('textbox', { name: 'Host Name' })
+    fireEvent.change(input, { target: { value: '' } })
+    fireEvent.submit(input)
+
+    await waitFor(() =>
+      expect(screen.getByText('Please enter a host name')).toBeInTheDocument()
+    )
+    expect(onChange).not.toHaveBeenCalled()
+  })
+
+  it('should reject a whitespace-only host name', async () => {
+    const onChange = vi.fn()
+    render(
+      <SnackbarProvider>
+        <ThemeProvider>
+          <HostTitleFieldForm value="" onChange={onChange} />
+        </ThemeProvider>
+      </SnackbarProvider>
+    )
+    const input = screen.getByRole('textbox', { name: 'Host Name' })
+    fireEvent.change(input, { target: { value: '   ' } })
+    fireEvent.submit(input)
+
+    await waitFor(() =>
+      expect(screen.getByText('Please enter a host name')).toBeInTheDocument()
+    )
+    expect(onChange).not.toHaveBeenCalled()
   })
 })

@@ -97,7 +97,7 @@ describe('TemplateGallery', () => {
     )
     fireEvent.keyDown(
       screen.getByRole('combobox', {
-        name: 'Topics, holidays, felt needs, collections'
+        name: 'Topics, Holidays, Felt Needs, Collections'
       }),
       {
         key: 'ArrowDown'

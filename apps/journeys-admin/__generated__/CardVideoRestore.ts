@@ -29,22 +29,23 @@ export interface CardVideoRestore_video_VideoBlock_mediaVideo_Video_images {
   mobileCinematicHigh: string | null;
 }
 
-export interface CardVideoRestore_video_VideoBlock_mediaVideo_Video_variant {
-  __typename: "VideoVariant";
-  id: string;
-  hls: string | null;
-}
-
-export interface CardVideoRestore_video_VideoBlock_mediaVideo_Video_variantLanguages_name {
+export interface CardVideoRestore_video_VideoBlock_mediaVideo_Video_variant_language_name {
   __typename: "LanguageName";
   value: string;
   primary: boolean;
 }
 
-export interface CardVideoRestore_video_VideoBlock_mediaVideo_Video_variantLanguages {
+export interface CardVideoRestore_video_VideoBlock_mediaVideo_Video_variant_language {
   __typename: "Language";
   id: string;
-  name: CardVideoRestore_video_VideoBlock_mediaVideo_Video_variantLanguages_name[];
+  name: CardVideoRestore_video_VideoBlock_mediaVideo_Video_variant_language_name[];
+}
+
+export interface CardVideoRestore_video_VideoBlock_mediaVideo_Video_variant {
+  __typename: "VideoVariant";
+  id: string;
+  hls: string | null;
+  language: CardVideoRestore_video_VideoBlock_mediaVideo_Video_variant_language;
 }
 
 export interface CardVideoRestore_video_VideoBlock_mediaVideo_Video {
@@ -53,7 +54,6 @@ export interface CardVideoRestore_video_VideoBlock_mediaVideo_Video {
   title: CardVideoRestore_video_VideoBlock_mediaVideo_Video_title[];
   images: CardVideoRestore_video_VideoBlock_mediaVideo_Video_images[];
   variant: CardVideoRestore_video_VideoBlock_mediaVideo_Video_variant | null;
-  variantLanguages: CardVideoRestore_video_VideoBlock_mediaVideo_Video_variantLanguages[];
 }
 
 export interface CardVideoRestore_video_VideoBlock_mediaVideo_MuxVideo {
