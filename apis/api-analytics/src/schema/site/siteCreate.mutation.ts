@@ -2,6 +2,7 @@ import ShortUniqueId from 'short-unique-id'
 
 import { Prisma, prisma } from '@core/prisma/analytics/client'
 
+import { getSiteTeamId, ownedSitesWhere } from '../../lib/team'
 import { builder } from '../builder'
 
 const SiteCreateInput = builder.inputType('SiteCreateInput', {
@@ -30,6 +31,9 @@ builder.mutationType({
       resolve: async (query, _parent, { input }, context) => {
         try {
           const uid = new ShortUniqueId({ length: 21 })
+          // Plausible v3 owns a site through its team, and a site without one
+          // is invisible to it (the Stats API answers 401 for it).
+          const teamId = await getSiteTeamId(context)
           return await prisma.sites.create({
             ...query,
             data: {
@@ -38,16 +42,7 @@ builder.mutationType({
               allowed_event_props: input.allowedEventProps ?? undefined,
               inserted_at: new Date(),
               updated_at: new Date(),
-              site_memberships: {
-                create: {
-                  users: {
-                    connect: { id: context.currentUser.id }
-                  },
-                  role: 'owner',
-                  inserted_at: new Date(),
-                  updated_at: new Date()
-                }
-              },
+              teams: { connect: { id: teamId } },
               shared_links:
                 input.disableSharedLinks === true
                   ? undefined
@@ -65,6 +60,9 @@ builder.mutationType({
                       createMany: {
                         data: input.goals.map((eventName) => ({
                           event_name: eventName,
+                          // Required since Plausible v2.1.2; its own goals
+                          // default to the event name.
+                          display_name: eventName,
                           inserted_at: new Date(),
                           updated_at: new Date()
                         }))
@@ -81,25 +79,11 @@ builder.mutationType({
               'Unique constraint failed on the fields: (`domain`)'
             )
           ) {
-            const site = await prisma.sites.findUnique({
+            const site = await prisma.sites.findFirst({
               ...query,
-              include: {
-                ...query.include,
-                site_memberships: {
-                  where: {
-                    role: 'owner',
-                    user_id: context.currentUser.id
-                  }
-                }
-              },
-              where: {
-                domain: input.domain
-              }
+              where: { domain: input.domain, ...ownedSitesWhere(context) }
             })
-            if (
-              site?.site_memberships == null ||
-              site.site_memberships.length === 0
-            )
+            if (site == null)
               throw new Error('domain already exists', { cause: error })
 
             // Plausible leaves the column NULL on a site that never set one.

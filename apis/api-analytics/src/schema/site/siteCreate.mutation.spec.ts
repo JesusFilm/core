@@ -1,6 +1,6 @@
 import { vi } from 'vitest'
 
-import { Prisma, sites } from '@core/prisma/analytics/client'
+import { Prisma, sites, team_memberships } from '@core/prisma/analytics/client'
 import { graphql } from '@core/shared/gql'
 
 import { getAuthenticatedClient } from '../../../test/client'
@@ -51,16 +51,20 @@ describe('siteCreateMutation', () => {
   const client = getAuthenticatedClient()
   const date = fixedDate()
 
+  beforeEach(() => {
+    // The caller owns team 3, and is its only member.
+    prismaMock.team_memberships.findFirst.mockResolvedValue({
+      team_id: BigInt(3)
+    } as unknown as team_memberships)
+    prismaMock.team_memberships.findMany.mockResolvedValue([
+      { id: 'membershipId', role: 'owner' }
+    ] as unknown as team_memberships[])
+  })
+
   it('should create a site', async () => {
     const site = {
       id: 'siteId',
       domain: 'https://test-site.com',
-      site_memberships: [
-        {
-          id: 'membershipId',
-          role: 'owner'
-        }
-      ],
       goals: [
         {
           id: 'goalId',
@@ -76,7 +80,6 @@ describe('siteCreateMutation', () => {
       ]
     } as unknown as sites
     prismaMock.sites.create.mockResolvedValue(site)
-    prismaMock.sites.findUniqueOrThrow.mockResolvedValue(site)
     const data = await client({
       document: SITE_CREATE_MUTATION,
       variables: {
@@ -94,6 +97,7 @@ describe('siteCreateMutation', () => {
             data: [
               {
                 event_name: 'test-goal',
+                display_name: 'test-goal',
                 inserted_at: date,
                 updated_at: date
               }
@@ -109,25 +113,13 @@ describe('siteCreateMutation', () => {
             updated_at: date
           }
         },
-        site_memberships: {
-          create: {
-            inserted_at: date,
-            role: 'owner',
-            updated_at: date,
-            users: {
-              connect: {
-                id: 1
-              }
-            }
-          }
-        },
+        teams: { connect: { id: BigInt(3) } },
         timezone: 'Etc/UTC',
         updated_at: date
       },
       include: {
         goals: true,
-        shared_links: true,
-        site_memberships: true
+        shared_links: true
       }
     })
     expect(data).toEqual({
@@ -164,16 +156,52 @@ describe('siteCreateMutation', () => {
     })
   })
 
+  it('should list the members of the site team as its memberships', async () => {
+    prismaMock.sites.create.mockResolvedValue({
+      id: 'siteId',
+      domain: 'https://test-site.com',
+      goals: [],
+      shared_links: []
+    } as unknown as sites)
+
+    await client({
+      document: SITE_CREATE_MUTATION,
+      variables: { input: { domain: 'https://test-site.com' } }
+    })
+
+    expect(prismaMock.team_memberships.findMany).toHaveBeenCalledWith({
+      where: {
+        teams: { sites: { some: { id: 'siteId' } } },
+        role: { not: 'guest' }
+      },
+      orderBy: { id: 'asc' }
+    })
+  })
+
+  it('should not create a site when the caller owns no team', async () => {
+    prismaMock.team_memberships.findFirst.mockResolvedValue(null)
+
+    const data = await client({
+      document: SITE_CREATE_MUTATION,
+      variables: { input: { domain: 'https://test-site.com' } }
+    })
+
+    expect(prismaMock.sites.create).not.toHaveBeenCalled()
+    expect(data).toEqual({
+      data: {
+        siteCreate: {
+          __typename: 'Error',
+          message:
+            'the API key user owns no Plausible team: create a site in the Plausible dashboard once, which creates one'
+        }
+      }
+    })
+  })
+
   it('should create a site without goals', async () => {
     const site = {
       id: 'siteId',
       domain: 'https://test-site.com',
-      site_memberships: [
-        {
-          id: 'membershipId',
-          role: 'owner'
-        }
-      ],
       goals: [],
       shared_links: [
         {
@@ -204,25 +232,13 @@ describe('siteCreateMutation', () => {
             updated_at: date
           }
         },
-        site_memberships: {
-          create: {
-            inserted_at: date,
-            role: 'owner',
-            updated_at: date,
-            users: {
-              connect: {
-                id: 1
-              }
-            }
-          }
-        },
+        teams: { connect: { id: BigInt(3) } },
         timezone: 'Etc/UTC',
         updated_at: date
       },
       include: {
         goals: true,
-        shared_links: true,
-        site_memberships: true
+        shared_links: true
       }
     })
     expect(data).toEqual({
@@ -286,12 +302,6 @@ describe('siteCreateMutation', () => {
     const site = {
       id: 'siteId',
       domain: 'https://test-site.com',
-      site_memberships: [
-        {
-          id: 'membershipId',
-          role: 'owner'
-        }
-      ],
       goals: [
         {
           id: 'goalId',
@@ -315,7 +325,7 @@ describe('siteCreateMutation', () => {
         }
       )
     )
-    prismaMock.sites.findUnique.mockResolvedValue(site)
+    prismaMock.sites.findFirst.mockResolvedValue(site)
 
     const data = await client({
       document: SITE_CREATE_MUTATION,
@@ -327,19 +337,16 @@ describe('siteCreateMutation', () => {
       }
     })
 
-    expect(prismaMock.sites.findUnique).toHaveBeenCalledWith({
+    expect(prismaMock.sites.findFirst).toHaveBeenCalledWith({
       include: {
         goals: true,
-        shared_links: true,
-        site_memberships: {
-          where: {
-            role: 'owner',
-            user_id: 1
-          }
-        }
+        shared_links: true
       },
       where: {
-        domain: 'https://test-site.com'
+        domain: 'https://test-site.com',
+        teams: {
+          team_memberships: { some: { user_id: 1, role: 'owner' } }
+        }
       }
     })
 
@@ -387,7 +394,6 @@ describe('siteCreateMutation', () => {
         id: 'siteId',
         domain: 'https://test-site.com',
         allowed_event_props: allowedEventProps,
-        site_memberships: [{ id: 'membershipId', role: 'owner' }],
         goals: [],
         shared_links: []
       }) as unknown as sites
@@ -416,7 +422,7 @@ describe('siteCreateMutation', () => {
 
     it('should add the missing props to a site the user already owns', async () => {
       prismaMock.sites.create.mockRejectedValue(duplicateDomain)
-      prismaMock.sites.findUnique.mockResolvedValue(existingSite(['source']))
+      prismaMock.sites.findFirst.mockResolvedValue(existingSite(['source']))
       prismaMock.sites.update.mockResolvedValue(
         existingSite(['source', 'region'])
       )
@@ -432,7 +438,7 @@ describe('siteCreateMutation', () => {
       })
 
       expect(prismaMock.sites.update).toHaveBeenCalledWith({
-        include: { goals: true, shared_links: true, site_memberships: true },
+        include: { goals: true, shared_links: true },
         where: { id: 'siteId' },
         data: { allowed_event_props: ['source', 'region'], updated_at: date }
       })
@@ -443,7 +449,7 @@ describe('siteCreateMutation', () => {
 
     it('should allow every prop on an existing site that never set any', async () => {
       prismaMock.sites.create.mockRejectedValue(duplicateDomain)
-      prismaMock.sites.findUnique.mockResolvedValue(existingSite(null))
+      prismaMock.sites.findFirst.mockResolvedValue(existingSite(null))
       prismaMock.sites.update.mockResolvedValue(existingSite(['region']))
 
       await client({
@@ -465,7 +471,7 @@ describe('siteCreateMutation', () => {
 
     it('should leave an existing site alone when every prop is already allowed', async () => {
       prismaMock.sites.create.mockRejectedValue(duplicateDomain)
-      prismaMock.sites.findUnique.mockResolvedValue(
+      prismaMock.sites.findFirst.mockResolvedValue(
         existingSite(['region', 'language'])
       )
 
@@ -487,12 +493,6 @@ describe('siteCreateMutation', () => {
     const site = {
       id: 'siteId',
       domain: 'https://test-site.com',
-      site_memberships: [
-        {
-          id: 'membershipId',
-          role: 'owner'
-        }
-      ],
       goals: [
         {
           id: 'goalId',
@@ -502,7 +502,6 @@ describe('siteCreateMutation', () => {
       shared_links: []
     } as unknown as sites
     prismaMock.sites.create.mockResolvedValue(site)
-    prismaMock.sites.findUniqueOrThrow.mockResolvedValue(site)
     const data = await client({
       document: SITE_CREATE_MUTATION,
       variables: {
@@ -521,6 +520,7 @@ describe('siteCreateMutation', () => {
             data: [
               {
                 event_name: 'test-goal',
+                display_name: 'test-goal',
                 inserted_at: date,
                 updated_at: date
               }
@@ -529,25 +529,13 @@ describe('siteCreateMutation', () => {
         },
         inserted_at: date,
         shared_links: undefined,
-        site_memberships: {
-          create: {
-            inserted_at: date,
-            role: 'owner',
-            updated_at: date,
-            users: {
-              connect: {
-                id: 1
-              }
-            }
-          }
-        },
+        teams: { connect: { id: BigInt(3) } },
         timezone: 'Etc/UTC',
         updated_at: date
       },
       include: {
         goals: true,
-        shared_links: true,
-        site_memberships: true
+        shared_links: true
       }
     })
     expect(data).toEqual({

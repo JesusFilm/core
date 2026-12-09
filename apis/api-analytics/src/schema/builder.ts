@@ -18,6 +18,8 @@ const PrismaPlugin = pluginName
 
 export interface Context {
   currentUser?: User
+  /** The team the API key is scoped to; null for a key made before v3. */
+  apiKeyTeamId?: bigint | null
   apiKey?: string
 }
 

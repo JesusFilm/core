@@ -2,6 +2,7 @@ import { GraphQLError } from 'graphql'
 
 import { prisma } from '@core/prisma/analytics/client'
 
+import { ownedSitesWhere } from '../../lib/team'
 import { builder } from '../builder'
 
 const DEFAULT_PAGE_SIZE = 100
@@ -43,9 +44,7 @@ builder.queryType({
                 ? { startsWith: domainStartsWith }
                 : undefined,
             id: after != null ? { gt: BigInt(after) } : undefined,
-            site_memberships: {
-              some: { role: 'owner', user_id: context.currentUser.id }
-            }
+            ...ownedSitesWhere(context)
           },
           orderBy: { id: 'asc' },
           take
