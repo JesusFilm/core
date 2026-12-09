@@ -404,22 +404,23 @@ export interface StepBlockRestoreFromSocialPreview_blockRestore_VideoBlock_media
   mobileCinematicHigh: string | null;
 }
 
-export interface StepBlockRestoreFromSocialPreview_blockRestore_VideoBlock_mediaVideo_Video_variant {
-  __typename: "VideoVariant";
-  id: string;
-  hls: string | null;
-}
-
-export interface StepBlockRestoreFromSocialPreview_blockRestore_VideoBlock_mediaVideo_Video_variantLanguages_name {
+export interface StepBlockRestoreFromSocialPreview_blockRestore_VideoBlock_mediaVideo_Video_variant_language_name {
   __typename: "LanguageName";
   value: string;
   primary: boolean;
 }
 
-export interface StepBlockRestoreFromSocialPreview_blockRestore_VideoBlock_mediaVideo_Video_variantLanguages {
+export interface StepBlockRestoreFromSocialPreview_blockRestore_VideoBlock_mediaVideo_Video_variant_language {
   __typename: "Language";
   id: string;
-  name: StepBlockRestoreFromSocialPreview_blockRestore_VideoBlock_mediaVideo_Video_variantLanguages_name[];
+  name: StepBlockRestoreFromSocialPreview_blockRestore_VideoBlock_mediaVideo_Video_variant_language_name[];
+}
+
+export interface StepBlockRestoreFromSocialPreview_blockRestore_VideoBlock_mediaVideo_Video_variant {
+  __typename: "VideoVariant";
+  id: string;
+  hls: string | null;
+  language: StepBlockRestoreFromSocialPreview_blockRestore_VideoBlock_mediaVideo_Video_variant_language;
 }
 
 export interface StepBlockRestoreFromSocialPreview_blockRestore_VideoBlock_mediaVideo_Video {
@@ -428,7 +429,6 @@ export interface StepBlockRestoreFromSocialPreview_blockRestore_VideoBlock_media
   title: StepBlockRestoreFromSocialPreview_blockRestore_VideoBlock_mediaVideo_Video_title[];
   images: StepBlockRestoreFromSocialPreview_blockRestore_VideoBlock_mediaVideo_Video_images[];
   variant: StepBlockRestoreFromSocialPreview_blockRestore_VideoBlock_mediaVideo_Video_variant | null;
-  variantLanguages: StepBlockRestoreFromSocialPreview_blockRestore_VideoBlock_mediaVideo_Video_variantLanguages[];
 }
 
 export interface StepBlockRestoreFromSocialPreview_blockRestore_VideoBlock_mediaVideo_MuxVideo {

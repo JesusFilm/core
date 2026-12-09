@@ -369,8 +369,7 @@ describe('Source', () => {
                   title: [
                     { __typename: 'VideoTitle', value: 'Local Video Title' }
                   ],
-                  variant: null,
-                  variantLanguages: []
+                  variant: null
                 },
                 objectFit: null,
                 subtitleLanguage: null,
