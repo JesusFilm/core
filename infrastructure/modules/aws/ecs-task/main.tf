@@ -27,13 +27,26 @@ resource "aws_ecr_lifecycle_policy" "ecr_policy" {
     ]
   })
 }
+locals {
+  environment_variables = concat(var.environment_variables, [
+    for name in var.optional_environment_variables : name
+    if !contains(var.environment_variables, name) && try(nonsensitive(trimspace(data.doppler_secrets.app.map[name]) != ""), false)
+  ])
+}
+
 resource "aws_ssm_parameter" "parameters" {
-  for_each = toset(var.environment_variables)
+  for_each = toset(local.environment_variables)
 
   name      = "/ecs/${coalesce(var.service_config.doppler_project_name, var.service_config.name)}/${var.env}/${each.key}"
   type      = "SecureString"
-  value     = data.doppler_secrets.app.map[each.key]
+  value     = lookup(data.doppler_secrets.app.map, each.key, "")
   overwrite = true
+  lifecycle {
+    precondition {
+      condition     = try(nonsensitive(trimspace(data.doppler_secrets.app.map[each.key]) != ""), false)
+      error_message = "Populate the required Doppler setting ${each.key} before planning this service; SSM SecureStrings cannot be empty."
+    }
+  }
   tags = {
     name = each.key
   }
@@ -68,17 +81,19 @@ resource "aws_ecs_task_definition" "ecs_task_definition" {
       essential = true
       cpu       = var.service_config.cpu
       memory    = var.service_config.memory
-      portMappings = [
+      portMappings = concat([
         {
           containerPort = var.service_config.container_port
           hostPort      = var.service_config.host_port
           protocol      = "tcp"
         }
-      ]
+        ], [for port in var.additional_container_ports : {
+          containerPort = port, hostPort = port, protocol = "tcp"
+      }])
       secrets = concat(
         concat(
           [
-            for name in var.environment_variables : {
+            for name in local.environment_variables : {
               name      = name
               valueFrom = aws_ssm_parameter.parameters[name].arn
             }
@@ -143,7 +158,7 @@ resource "aws_ecs_task_definition" "ecs_task_definition" {
             name  = "ECS_CLUSTER",
             value = var.ecs_config.cluster.name
           }
-      ] : [])
+      ] : [], [for name, value in var.plain_environment : { name = name, value = value }])
       mountPoints = []
       volumesFrom = []
     }, var.command == null ? {} : { command = var.command }),
@@ -340,13 +355,22 @@ resource "aws_ecs_service" "ecs_service" {
   network_configuration {
     subnets          = var.ecs_config.subnets
     assign_public_ip = var.service_config.is_public
-    security_groups  = [var.ecs_config.security_group_id]
+    security_groups  = concat([var.ecs_config.security_group_id], var.additional_security_group_ids)
   }
 
   load_balancer {
     target_group_arn = aws_alb_target_group.alb_target_group.arn
     container_name   = "${local.ecs_task_definition_family}-app"
     container_port   = var.service_config.container_port
+  }
+
+  dynamic "load_balancer" {
+    for_each = var.additional_target_groups
+    content {
+      target_group_arn = load_balancer.value.arn
+      container_name   = "${local.ecs_task_definition_family}-app"
+      container_port   = load_balancer.value.port
+    }
   }
 
   lifecycle {
