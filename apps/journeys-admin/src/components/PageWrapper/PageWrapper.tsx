@@ -3,7 +3,7 @@ import Fade from '@mui/material/Fade'
 import Stack from '@mui/material/Stack'
 import { useTheme } from '@mui/material/styles'
 import { useRouter } from 'next/router'
-import { ReactElement, ReactNode, useState } from 'react'
+import { ReactElement, ReactNode, useRef, useState } from 'react'
 import { use100vh } from 'react-div-100vh'
 
 import { User } from '../../libs/auth'
@@ -16,6 +16,7 @@ import { MainPanelHeader } from './MainPanelHeader'
 import { NavigationDrawer } from './NavigationDrawer'
 import { SidePanel } from './SidePanel'
 import { usePageWrapperStyles } from './utils/usePageWrapperStyles'
+import { useScrollToTopOnPathChange } from './utils/useScrollToTopOnPathChange'
 
 interface PageWrapperProps {
   showAppHeader?: boolean
@@ -68,6 +69,9 @@ export function PageWrapper({
   const viewportHeight = use100vh()
   const { navbar, toolbar, bottomPanel, sidePanel } = usePageWrapperStyles()
   const router = useRouter()
+  const wrapperRef = useRef<HTMLDivElement>(null)
+  const mainPanelBodyRef = useRef<HTMLDivElement>(null)
+  useScrollToTopOnPathChange([wrapperRef, mainPanelBodyRef])
 
   const userInfo = {
     name: user?.displayName ?? '',
@@ -77,6 +81,7 @@ export function PageWrapper({
   return (
     <PageProvider initialState={initialState}>
       <Box
+        ref={wrapperRef}
         sx={{
           height: viewportHeight ?? '100vh',
           minHeight: '-webkit-fill-available',
@@ -179,6 +184,7 @@ export function PageWrapper({
                 }}
               >
                 <MainPanelBody
+                  ref={mainPanelBodyRef}
                   mainBodyPadding={mainBodyPadding}
                   bottomPanelChildren={bottomPanelChildren}
                 >

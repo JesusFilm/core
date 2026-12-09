@@ -71,6 +71,188 @@ describe('TextScreen', () => {
     expect(screen.getAllByText('Roe')[0]).toBeInTheDocument()
   })
 
+  describe('clearing a chip', () => {
+    const bibleStudyJourney = {
+      ...defaultJourney,
+      journeyCustomizationDescription:
+        'Gathers at {{ time: 9:00 }} on {{ day: April 5th }} with {{ host: Pastor }}.',
+      journeyCustomizationFields: [
+        {
+          id: '1',
+          journeyId: defaultJourney.id,
+          key: 'time',
+          value: '9:00',
+          defaultValue: '9:00',
+          __typename: 'JourneyCustomizationField'
+        },
+        {
+          id: '2',
+          journeyId: defaultJourney.id,
+          key: 'day',
+          value: 'April 5th',
+          defaultValue: 'April 5th',
+          __typename: 'JourneyCustomizationField'
+        },
+        {
+          id: '3',
+          journeyId: defaultJourney.id,
+          key: 'host',
+          value: null,
+          defaultValue: 'Pastor',
+          __typename: 'JourneyCustomizationField'
+        }
+      ]
+    } as unknown as JourneyFields
+
+    function renderBibleStudy(): void {
+      render(
+        <MockedProvider>
+          <JourneyProvider
+            value={{ journey: bibleStudyJourney, renderMode: 'admin' }}
+          >
+            <TextScreen handleNext={vi.fn()} />
+          </JourneyProvider>
+        </MockedProvider>
+      )
+    }
+
+    it('shows the original value again after clearing and blurring', () => {
+      renderBibleStudy()
+
+      const chip = screen.getByText('9:00')
+      chip.focus()
+      chip.textContent = ''
+      fireEvent.blur(chip)
+
+      expect(chip).toHaveTextContent('9:00')
+    })
+
+    it('shows the original value again after clearing and pressing Enter', () => {
+      renderBibleStudy()
+
+      const chip = screen.getByText('9:00')
+      chip.focus()
+      chip.textContent = ''
+      fireEvent.keyDown(chip, { key: 'Enter' })
+
+      expect(chip).toHaveTextContent('9:00')
+      expect(screen.getByText('April 5th')).toHaveFocus()
+    })
+
+    it('shows the original value again after clearing and pressing Tab', () => {
+      renderBibleStudy()
+
+      const chip = screen.getByText('9:00')
+      chip.focus()
+      chip.textContent = ''
+      fireEvent.keyDown(chip, { key: 'Tab' })
+
+      expect(chip).toHaveTextContent('9:00')
+      expect(screen.getByText('April 5th')).toHaveFocus()
+    })
+
+    it('reverts a whitespace-only chip the same way', () => {
+      renderBibleStudy()
+
+      const chip = screen.getByText('9:00')
+      chip.focus()
+      chip.textContent = '   '
+      fireEvent.blur(chip)
+
+      expect(chip).toHaveTextContent('9:00')
+    })
+
+    it('shows the default value when the field has no value of its own', () => {
+      renderBibleStudy()
+
+      const chip = screen.getByText('Pastor')
+      chip.focus()
+      chip.textContent = ''
+      fireEvent.blur(chip)
+
+      expect(chip).toHaveTextContent('Pastor')
+    })
+
+    it.each(['Enter', 'Tab'])(
+      'keeps the stored value when a cleared chip is committed with %s',
+      async (key) => {
+        const handleNext = vi.fn().mockResolvedValue(undefined)
+        // What a double commit would send: the repainted default saved as the
+        // host's own value.
+        const fallbackSaved: MockLink.MockedResponse<
+          JourneyCustomizationFieldUpdate,
+          JourneyCustomizationFieldUpdateVariables
+        > = {
+          request: {
+            query: JOURNEY_CUSTOMIZATION_FIELD_UPDATE,
+            variables: {
+              journeyId: bibleStudyJourney.id,
+              input: [
+                { id: '1', key: 'time', value: '9:00' },
+                { id: '2', key: 'day', value: 'April 5th' },
+                { id: '3', key: 'host', value: 'Pastor' }
+              ]
+            }
+          },
+          result: vi.fn(() => ({
+            data: { journeyCustomizationFieldUserUpdate: [] }
+          })) as MockLink.MockedResponse<
+            JourneyCustomizationFieldUpdate,
+            JourneyCustomizationFieldUpdateVariables
+          >['result']
+        }
+
+        render(
+          <MockedProvider mocks={[fallbackSaved]}>
+            <JourneyProvider
+              value={{ journey: bibleStudyJourney, renderMode: 'admin' }}
+            >
+              <TextScreen handleNext={handleNext} />
+            </JourneyProvider>
+          </MockedProvider>
+        )
+
+        const chip = screen.getByText('Pastor')
+        chip.focus()
+        chip.textContent = ''
+        fireEvent.keyDown(chip, { key })
+
+        expect(chip).toHaveTextContent('Pastor')
+
+        fireEvent.click(screen.getByTestId('CustomizeFlowNextButton'))
+
+        await waitFor(() => expect(handleNext).toHaveBeenCalled())
+        expect(fallbackSaved.result).not.toHaveBeenCalled()
+      }
+    )
+
+    it('moves focus back to the previous chip on Shift+Tab', () => {
+      renderBibleStudy()
+
+      const chip = screen.getByText('April 5th')
+      chip.focus()
+      fireEvent.keyDown(chip, { key: 'Tab', shiftKey: true })
+
+      expect(screen.getByText('9:00')).toHaveFocus()
+    })
+
+    it('shows the original value after typing, blurring, then clearing', () => {
+      renderBibleStudy()
+
+      const chip = screen.getByText('9:00')
+      chip.focus()
+      chip.textContent = '10:30'
+      fireEvent.blur(chip)
+      expect(chip).toHaveTextContent('10:30')
+
+      chip.focus()
+      chip.textContent = ''
+      fireEvent.blur(chip)
+
+      expect(chip).toHaveTextContent('9:00')
+    })
+  })
+
   it('submits only when values changed and calls handleNext', async () => {
     const handleNext = vi.fn().mockResolvedValue(undefined)
     const journeyCustomizationFieldUpdate: MockLink.MockedResponse<
