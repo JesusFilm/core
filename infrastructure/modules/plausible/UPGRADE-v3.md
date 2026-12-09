@@ -75,9 +75,11 @@ Do stage first and let it soak. Then repeat for prod. Each environment follows
 the same order: **prepare → Plausible → `api-analytics` → verify**.
 
 Atlantis `automerge: true` merges a PR after its first successful apply
-(`infrastructure/UPGRADES.md`). So the stage version bump is a PR of its own:
-when it merges it touches only stage. The prod bump goes into #10919, so that
-the prod apply merges #10919 and deploys `api-analytics` straight after it.
+(`infrastructure/UPGRADES.md`). So each environment's version bump is a PR of
+its own, and #10919 is merged by hand, last. The Plausible ECS service does not
+wait for a steady state, so an apply can return before the new task has run its
+migrations. Merging #10919 from the apply would deploy `api-analytics` while
+`api_keys.team_id` is still missing, and every authenticated request would fail.
 
 ### Before either environment
 
@@ -128,16 +130,16 @@ the prod apply merges #10919 and deploys `api-analytics` straight after it.
 
 1. **ClickHouse** (`jfp-clickhouse-prod`): the same SQL as stage step 1.
 2. **Back up `plausible_db`**, as in stage step 2.
-3. In a quiet hour, **push the prod bump to #10919**. Set the `plausible_version`
-   default in `variables.tf` to `"v3.2.2"`, and remove the stage override (it
-   is now equal to the default). Then:
+3. In a quiet hour, **open a separate prod bump PR** (not #10919). Set the
+   `plausible_version` default in `variables.tf` to `"v3.2.2"`, and remove the
+   stage override (it is now equal to the default). Then:
    `atlantis plan -d infrastructure -- -target=module.prod.module.plausible`.
    Check that it changes only the prod task definition's image. Then
    `atlantis apply`, with no push or plan in between.
 4. **Watch the first start**, as in stage step 4. Plausible is down while it
    migrates (the deploy is 0/100), and events sent meanwhile are lost.
-5. The apply **merges #10919**, and the push to `main` deploys `api-analytics`.
-   If automerge could not merge it, merge it by hand at once.
+5. Once the migration has finished and Plausible serves, **merge #10919 by
+   hand**. The push to `main` deploys `api-analytics`.
 6. **Verify** (below). Then force a new deployment of prod `api-journeys`, as in
    stage step 7.
 
