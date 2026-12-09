@@ -42,7 +42,6 @@ export function ExistingVideoByIdSelector({
   const [videoId, setVideoId] = useState('')
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  // The ID whose nested-collection warning is showing: saving again continues.
   const [warnedVideoId, setWarnedVideoId] = useState<string | null>(null)
 
   const [fetchVideo, { loading, data }] = useLazyQuery(GET_VIDEO_BY_ID)

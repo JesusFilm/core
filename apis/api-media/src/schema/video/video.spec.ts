@@ -3130,8 +3130,6 @@ describe('video', () => {
         }
       `)
 
-      // Every video id for the existing-child filter; no video has parents,
-      // so the ancestor check on added children finds nothing.
       function mockExistingVideoIds(videos: Array<{ id: string }>): void {
         prismaMock.video.findMany.mockImplementation(((args: any) =>
           Promise.resolve(args?.where?.childIds != null ? [] : videos)) as any)

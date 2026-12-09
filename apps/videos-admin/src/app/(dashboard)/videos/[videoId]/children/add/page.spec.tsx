@@ -72,7 +72,14 @@ describe('AddChildren', () => {
                 query: UPDATE_VIDEO_CHILDREN_ORDER,
                 variables: { input: { id: 'parent', childIds: ['child'] } }
               },
-              result: { errors: [{ message: 'server says no' }] }
+              result: {
+                errors: [
+                  {
+                    message: 'server says no',
+                    extensions: { code: 'BAD_USER_INPUT' }
+                  }
+                ]
+              }
             }
           ]}
         >

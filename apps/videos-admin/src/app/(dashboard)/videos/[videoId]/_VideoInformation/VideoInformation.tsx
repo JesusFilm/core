@@ -514,8 +514,6 @@ export function VideoInformation({
               )
             )
         )
-        // Relabelling a collection's child to Collection nests it, so warn
-        // the same way adding a collection under a collection does.
         const hasCollectionParent = data.adminVideo.parents.some(
           ({ label }) => label === 'collection'
         )

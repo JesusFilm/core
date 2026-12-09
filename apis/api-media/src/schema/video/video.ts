@@ -81,12 +81,6 @@ function isVideosAdminContext(context: Context): boolean {
   )
 }
 
-// Collections may contain collections, so adding a child that already sits
-// above the video (A under B, then B under A) would close a cycle in the
-// children/parents relation. Walks up from the video one level at a time,
-// skipping ancestors already seen, and rejects the first added child found.
-// The walk has no depth limit: stopping early would let a cycle through, and
-// the visited set already bounds it by the number of ancestors.
 async function assertAddedChildrenAreNotAncestors(
   videoId: string,
   addedChildIds: string[]

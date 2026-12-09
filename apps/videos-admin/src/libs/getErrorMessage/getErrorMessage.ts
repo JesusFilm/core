@@ -1,8 +1,10 @@
 import { CombinedGraphQLErrors } from '@apollo/client'
 
-/** The server's own message for a GraphQL error, otherwise `fallback`. */
 export function getErrorMessage(error: unknown, fallback: string): string {
   if (!CombinedGraphQLErrors.is(error)) return fallback
 
-  return error.errors[0]?.message || fallback
+  const [firstError] = error.errors
+  if (firstError?.extensions?.code !== 'BAD_USER_INPUT') return fallback
+
+  return firstError.message || fallback
 }

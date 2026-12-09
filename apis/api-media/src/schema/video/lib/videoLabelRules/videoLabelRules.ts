@@ -4,10 +4,8 @@ import { Prisma, VideoLabel, prisma } from '@core/prisma/media/client'
 
 import { canHavePlaceholderVariant } from '../../../videoVariant/canHavePlaceholderVariant'
 
-// Which labels may sit under which. Collections nest in the catalog. Parent
+// Mirrors the child-label choices in videos-admin VideoCreateForm. Parent
 // labels not listed here (shortFilm, trailer, ...) leave children unrestricted.
-// Keep in sync with videos-admin's getValidChildLabels, which drives the label
-// choices offered when creating or relabelling a child.
 const ALLOWED_CHILD_LABELS: Partial<Record<VideoLabel, readonly VideoLabel[]>> =
   {
     collection: ['collection', 'episode', 'featureFilm', 'shortFilm', 'series'],
@@ -51,7 +49,6 @@ function isPlayableVariantInput(input: {
   )
 }
 
-// The names videos-admin shows publishers, who read these messages.
 const LABEL_NAMES: Record<VideoLabel, string> = {
   collection: 'Collection',
   episode: 'Episode',
