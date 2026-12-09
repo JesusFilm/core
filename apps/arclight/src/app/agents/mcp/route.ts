@@ -80,17 +80,9 @@ function guarded(
   }
 }
 
-export const POST = guarded(async (request) => {
-  const rateLimit = await checkRateLimit(request)
-  const response = rateLimit.ok
-    ? await handleMcp(request)
-    : Response.json(rateLimit.body, { status: rateLimit.status })
-  const headers = new Headers(response.headers)
-  for (const [name, value] of Object.entries(rateLimit.headers)) {
-    headers.set(name, value)
-  }
-  return new Response(response.body, { status: response.status, headers })
-})
+export const POST = guarded((request) =>
+  handleMcp(request, () => checkRateLimit(request))
+)
 
 export const OPTIONS = guarded(() => new Response(null, { status: 204 }))
 

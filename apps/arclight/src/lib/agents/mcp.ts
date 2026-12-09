@@ -10,6 +10,7 @@ import { z } from 'zod'
 
 import { logger } from '../../logger'
 
+import type { RateLimitResult } from './rateLimit'
 import {
   LanguagesSchema,
   SearchResponseSchema,
@@ -177,6 +178,31 @@ function protocolError(status: number, message: string): Response {
   )
 }
 
+function isSetupMessage(text: string): boolean {
+  try {
+    const message: unknown = JSON.parse(text)
+    if (typeof message !== 'object' || message == null) return false
+    const { method } = message as { method?: unknown }
+    return (
+      typeof method === 'string' &&
+      (method === 'initialize' ||
+        method === 'tools/list' ||
+        method.startsWith('notifications/'))
+    )
+  } catch {
+    return false
+  }
+}
+
+function withHeaders(
+  response: Response,
+  extra: Record<string, string>
+): Response {
+  const headers = new Headers(response.headers)
+  for (const [name, value] of Object.entries(extra)) headers.set(name, value)
+  return new Response(response.body, { status: response.status, headers })
+}
+
 function reportError(error: Error): void {
   logger.warn({ error }, 'Agents MCP transport error')
 }
@@ -199,9 +225,14 @@ async function serveLegacy(
   }
 }
 
+type RequestBody = Awaited<ReturnType<typeof readRequestBody>>
+
 export function createMcpEndpoint(
   service: AgentsService = agents
-): (request: Request) => Promise<Response> {
+): (
+  request: Request,
+  spendToken?: () => Promise<RateLimitResult>
+) => Promise<Response> {
   const modern = createMcpHandler(() => createServer(service), {
     legacy: 'reject',
     responseMode: 'json',
@@ -210,8 +241,10 @@ export function createMcpEndpoint(
     onerror: reportError
   })
 
-  return async (request) => {
-    const body = await readRequestBody(request, MAX_BODY_BYTES)
+  async function answer(
+    request: Request,
+    body: RequestBody
+  ): Promise<Response> {
     if (body.tooLarge) return protocolError(413, 'Request body too large')
     if (body.text.trimStart().startsWith('[')) {
       return protocolError(400, 'Batch requests are not supported')
@@ -224,6 +257,20 @@ export function createMcpEndpoint(
     return (await isLegacyRequest(forwarded))
       ? serveLegacy(service, forwarded)
       : modern.fetch(forwarded)
+  }
+
+  return async (request, spendToken) => {
+    const body = await readRequestBody(request, MAX_BODY_BYTES)
+    const free = !body.tooLarge && isSetupMessage(body.text)
+    const limit = free ? undefined : await spendToken?.()
+    if (limit != null && !limit.ok) {
+      return withHeaders(
+        Response.json(limit.body, { status: limit.status }),
+        limit.headers
+      )
+    }
+    const response = await answer(request, body)
+    return limit == null ? response : withHeaders(response, limit.headers)
   }
 }
 

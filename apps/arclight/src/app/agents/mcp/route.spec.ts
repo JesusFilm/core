@@ -1,15 +1,4 @@
-import { handleMcp } from '../../../lib/agents/mcp'
-
 import { GET, OPTIONS, POST } from './route'
-
-interface McpModule {
-  handleMcp: typeof handleMcp
-}
-
-vi.mock('../../../lib/agents/mcp', async () => {
-  const actual = await vi.importActual<McpModule>('../../../lib/agents/mcp')
-  return { handleMcp: vi.fn(actual.handleMcp) }
-})
 
 vi.mock('ioredis', async () => {
   const { EventEmitter } =
@@ -56,11 +45,23 @@ function headersFor(overrides: Record<string, string> = {}): Headers {
   })
 }
 
-function post(ip: string, headers: Record<string, string> = {}): Request {
+const LIST = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' })
+const CALL = JSON.stringify({
+  jsonrpc: '2.0',
+  id: 1,
+  method: 'tools/call',
+  params: { name: 'unknown_tool', arguments: {} }
+})
+
+function post(
+  ip: string,
+  headers: Record<string, string> = {},
+  body = LIST
+): Request {
   return new Request(URL, {
     method: 'POST',
     headers: headersFor({ 'x-forwarded-for': ip, ...headers }),
-    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' })
+    body
   })
 }
 
@@ -74,11 +75,22 @@ describe('/agents/mcp', () => {
     vi.useRealTimers()
   })
 
-  it('serves a request with no Origin and charges it a rate limit token', async () => {
+  it('serves a request with no Origin', async () => {
     const response = await POST(post('10.1.0.1'))
     expect(response.status).toBe(200)
-    expect(response.headers.get('RateLimit-Remaining')).toBe('9')
     expect(await response.text()).toContain('videos_search')
+  })
+
+  it('charges tool calls but not the messages that set a session up', async () => {
+    for (const body of [
+      '{"jsonrpc":"2.0","id":1,"method":"initialize"}',
+      '{"jsonrpc":"2.0","method":"notifications/initialized"}',
+      LIST
+    ]) {
+      await POST(post('10.1.0.8', {}, body))
+    }
+    const response = await POST(post('10.1.0.8', {}, CALL))
+    expect(response.headers.get('RateLimit-Remaining')).toBe('9')
   })
 
   it('answers a same-origin CORS preflight', async () => {
@@ -123,30 +135,17 @@ describe('/agents/mcp', () => {
     expect((await response.json()).error).toBe('forbidden_host')
   })
 
-  it('answers an over-limit request with 429, without running it', async () => {
+  it('answers an over-limit tool call with 429', async () => {
     vi.useFakeTimers({ toFake: ['Date'] })
     vi.setSystemTime(new Date('2026-01-01T00:00:00Z'))
-    for (let i = 0; i < 10; i++) await POST(post('10.1.0.6'))
-    vi.mocked(handleMcp).mockClear()
-    const response = await POST(post('10.1.0.6'))
+    for (let i = 0; i < 10; i++) await POST(post('10.1.0.6', {}, CALL))
+    const response = await POST(post('10.1.0.6', {}, CALL))
     expect(response.status).toBe(429)
-    expect(handleMcp).not.toHaveBeenCalled()
+    expect((await response.json()).error).toBe('rate_limited')
   })
 
   it('charges a tool call hidden behind two byte order marks', async () => {
-    const call = JSON.stringify({
-      jsonrpc: '2.0',
-      id: 1,
-      method: 'tools/call',
-      params: { name: 'languages_list', arguments: {} }
-    })
-    const response = await POST(
-      new Request(URL, {
-        method: 'POST',
-        headers: headersFor({ 'x-forwarded-for': '10.1.0.7' }),
-        body: `\uFEFF\uFEFF${call}`
-      })
-    )
+    const response = await POST(post('10.1.0.7', {}, `\uFEFF\uFEFF${CALL}`))
     expect(response.headers.get('RateLimit-Remaining')).toBe('9')
   })
 
