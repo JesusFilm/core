@@ -213,7 +213,9 @@ const errorResponse = (description: string) => ({
 })
 
 const commonErrors = {
-  401: errorResponse('API key sent in the query string (use the x-api-key header)'),
+  401: errorResponse(
+    'API key sent in the query string (use the x-api-key header)'
+  ),
   429: errorResponse('Rate limited'),
   500: errorResponse('Unexpected server error'),
   502: errorResponse('The video catalog upstream failed')
