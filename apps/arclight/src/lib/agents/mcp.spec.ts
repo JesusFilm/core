@@ -231,19 +231,19 @@ describe('agents MCP', () => {
   })
 
   it('does not expose the message of an unexpected error', async () => {
+    const failure = new Error('connect ECONNREFUSED 10.0.0.1:4000')
     const endpoint = createMcpEndpoint(
-      fakeService({
-        listLanguages: vi
-          .fn()
-          .mockRejectedValue(new Error('connect ECONNREFUSED 10.0.0.1:4000'))
-      })
+      fakeService({ listLanguages: vi.fn().mockRejectedValue(failure) })
     )
     const result = await callTool('languages_list', {}, endpoint)
     expect(JSON.parse(result.content[0].text)).toEqual({
       error: 'internal_error',
       message: 'Something went wrong'
     })
-    expect(logger.error).toHaveBeenCalledTimes(1)
+    expect(logger.error).toHaveBeenCalledWith(
+      { error: failure },
+      'Agents MCP tool failed'
+    )
   })
 
   it('rejects a batch, which would run many calls on one rate limit token', async () => {
