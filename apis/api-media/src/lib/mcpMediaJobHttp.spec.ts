@@ -10,8 +10,8 @@ import {
 } from '@core/yoga/mcp/readContract'
 
 import { mediaJobHttp } from './mcpMediaJobHttp'
-import { useMcpMediaSources } from './mcpMediaSources'
 import type { MediaJobs } from './mcpMediaJobs'
+import { useMcpMediaSources } from './mcpMediaSources'
 import type { MediaSourcesConfig } from './mcpMediaSources'
 
 vi.mock('@core/yoga/mcp/readContract', async (original) => ({

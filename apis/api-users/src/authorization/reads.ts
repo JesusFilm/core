@@ -8,6 +8,7 @@ import {
   isDraftEditTool,
   isDynamicPolicy
 } from '@core/yoga/mcp/accessPolicy'
+import { isFileUpload } from '@core/yoga/mcp/mediaUploadContract'
 import {
   assertRequestInputSize,
   fingerprint,
@@ -17,7 +18,6 @@ import {
   signEnvelope,
   verifyReadCredential
 } from '@core/yoga/mcp/readContract'
-import { isFileUpload } from '@core/yoga/mcp/mediaUploadContract'
 
 import type { AuthConfig } from './config'
 import { type Identity, IdentityIneligible } from './identity'

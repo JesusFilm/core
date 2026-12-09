@@ -18,7 +18,6 @@ import {
   cloudflareGenerationProvider
 } from './mcpImageGenerationProvider'
 import { configuredApiMedia } from './mcpMediaAvailability'
-import { createUploadContext } from './mcpMediaUpload'
 import { mediaJobHttp } from './mcpMediaJobHttp'
 import { createMediaJobs } from './mcpMediaJobs'
 import { createMediaMutationGuard } from './mcpMediaMutations'
@@ -28,6 +27,7 @@ import {
   createMediaSourceHandler,
   useMcpMediaSources
 } from './mcpMediaSources'
+import { createUploadContext } from './mcpMediaUpload'
 
 export function mediaRuntime(
   env: NodeJS.ProcessEnv,

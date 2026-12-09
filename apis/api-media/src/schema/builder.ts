@@ -21,8 +21,8 @@ import { MediaRole, prisma } from '@core/prisma/media/client'
 import { User } from '@core/yoga/firebaseClient'
 import { InteropContext } from '@core/yoga/interop'
 
-import { contextIsSuperAdmin } from '../lib/superAdmin'
 import type { McpUploadContext } from '../lib/mcpMediaUpload'
+import { contextIsSuperAdmin } from '../lib/superAdmin'
 
 const PrismaPlugin = pluginName
 

@@ -227,7 +227,7 @@ function fixture() {
           body: String(init?.body)
         })
         return media.fetch(
-          new Request('http://media/graphql', init as RequestInit)
+          new Request('http://media/graphql', init)
         )
       })
     ]

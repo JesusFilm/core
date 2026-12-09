@@ -7,8 +7,8 @@ import {
   assertTeamMembership,
   resolveJourneyUploadTeamId
 } from '../../../lib/journeysAccess/journeysAccess'
-import { notifyMediaSlackOfOperationFailure } from '../../../lib/slack'
 import { reserveMcpUpload } from '../../../lib/mcpMediaUpload'
+import { notifyMediaSlackOfOperationFailure } from '../../../lib/slack'
 import { queue as processVideoDownloadsQueue } from '../../../workers/processVideoDownloads/queue'
 import { builder } from '../../builder'
 import { logger } from '../../logger'

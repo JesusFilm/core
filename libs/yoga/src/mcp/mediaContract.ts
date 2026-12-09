@@ -1,7 +1,7 @@
 import { z } from 'zod'
 
-import { blockReference } from './structureContract'
 import { mediaJobId } from './mediaJobContract'
+import { blockReference } from './structureContract'
 
 const id = z.string().min(1).max(200)
 const providerId = z.string().regex(/^[a-zA-Z0-9_-]{1,200}$/)

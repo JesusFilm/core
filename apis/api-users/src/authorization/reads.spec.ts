@@ -7,8 +7,8 @@ import { dynamicPolicy } from '@core/yoga/mcp/accessPolicy'
 import {
   type ReadRequest,
   fingerprint,
-  signEnvelope,
   readRequest,
+  signEnvelope,
   verifyReadCredential
 } from '@core/yoga/mcp/readContract'
 
