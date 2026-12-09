@@ -33,7 +33,10 @@ describe('Hotkeys', () => {
     await result.current.add(command0)
     await waitFor(() => expect(result.current.state.undo).toBeDefined())
     await userEvent.keyboard('{Meta>}Z{/Meta}')
-    expect(command0.undo).toHaveBeenCalledWith({ arg1: 'undo' })
+    expect(command0.undo).toHaveBeenCalledWith(
+      { arg1: 'undo' },
+      { adminActionId: expect.any(String) }
+    )
   })
 
   it('should redo command when mod+shift+z is pressed', async () => {
@@ -61,6 +64,9 @@ describe('Hotkeys', () => {
     await waitFor(() => expect(result.current.state.undo).toBeDefined())
     await result.current.undo()
     await userEvent.keyboard('{Meta>}{Shift>}Z{/Shift}{/Meta}')
-    expect(command0.redo).toHaveBeenCalledWith({ arg1: 'execute' })
+    expect(command0.redo).toHaveBeenCalledWith(
+      { arg1: 'execute' },
+      { adminActionId: expect.any(String) }
+    )
   })
 })
