@@ -1957,5 +1957,11 @@
   "View eligible journeys": "View eligible journeys",
   "Add an agent": "Add an agent",
   "Your agent has View only access. Close this guide and use Change access to request View and edit access, then reconnect from your client and approve the connection.": "Your agent has View only access. Close this guide and use Change access to request View and edit access, then reconnect from your client and approve the connection.",
-  "After your client finishes connecting and lists your journeys, return to your original Connected agents tab. Use Refresh connections if needed. Some clients keep their own completion page.": "After your client finishes connecting and lists your journeys, return to your original Connected agents tab. Use Refresh connections if needed. Some clients keep their own completion page."
+  "After your client finishes connecting and lists your journeys, return to your original Connected agents tab. Use Refresh connections if needed. Some clients keep their own completion page.": "After your client finishes connecting and lists your journeys, return to your original Connected agents tab. Use Refresh connections if needed. Some clients keep their own completion page.",
+  "editing enabled": "editing enabled",
+  "The MCP server URL is unavailable. Try again later.": "The MCP server URL is unavailable. Try again later.",
+  "Prompt copied": "Prompt copied",
+  "Choose your agent's custom MCP connection option. Copy the full MCP server URL below and paste it into your client.": "Choose your agent's custom MCP connection option. Copy the full MCP server URL below and paste it into your client.",
+  "Follow the sign-in link, sign in to Next Steps, choose the requested access, and review and approve consent. Return to your client and ask it to list the journeys it can see.": "Follow the sign-in link, sign in to Next Steps, choose the requested access, and review and approve consent. Return to your client and ask it to list the journeys it can see.",
+  "Copy setup prompt": "Copy setup prompt"
 }

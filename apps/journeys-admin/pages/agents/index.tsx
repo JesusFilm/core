@@ -18,7 +18,7 @@ import { mcpPublicUrl } from '../../src/libs/mcpPublicUrl'
 export default function ConnectedAgentsPage({
   issuer
 }: {
-  issuer: string
+  issuer: string | null
 }): ReactElement {
   const { user } = useAuth()
   const { t } = useTranslation('apps-journeys-admin')
@@ -37,7 +37,6 @@ export async function getServerSideProps(ctx: GetServerSidePropsContext) {
   ctx.res.setHeader('Cache-Control', 'private, no-store')
   ctx.res.setHeader('Referrer-Policy', 'no-referrer')
   const issuer = agentIssuer(process.env)
-  if (!issuer) return { notFound: true }
   const tokens = await getAuthTokens(ctx)
   if (!tokens) return redirectToLogin(ctx)
   const user = toUser(tokens)
@@ -50,11 +49,11 @@ export async function getServerSideProps(ctx: GetServerSidePropsContext) {
   return {
     props: {
       mcpOnboarding: {
-        issuer: agentIssuer(process.env) ?? null,
+        issuer: issuer ?? null,
         publicUrl: mcpPublicUrl(process.env)
       },
       ...translations,
-      issuer: new URL(issuer).origin,
+      issuer: issuer ?? null,
       flags,
       userSerialized: JSON.stringify(user),
       initialApolloState: apolloClient.cache.extract()

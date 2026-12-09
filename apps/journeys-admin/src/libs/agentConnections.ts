@@ -1,5 +1,6 @@
 import { useCallback } from 'react'
 
+import { agentIssuer } from './agentIssuer'
 import { useAuth } from './auth'
 import { getFirebaseAuth } from './auth/firebase'
 
@@ -76,17 +77,19 @@ export async function loadAgentConnections(
   }
 }
 
-export function useAgentRequest(issuer: string): AgentRequest {
+export function useAgentRequest(issuer: string | null): AgentRequest {
   const { user } = useAuth()
   const userId = user?.id
   return useCallback(
     async <T>(path: string, body: unknown): Promise<T> => {
+      const origin = agentIssuer({ MCP_ISSUER_URL: issuer ?? undefined })
+      if (!origin) throw new Error('Connection service unavailable')
       const auth = getFirebaseAuth()
       await auth.authStateReady()
       if (!userId || auth.currentUser?.uid !== userId)
         throw new AgentSessionChanged('Sign in required')
       const token = await auth.currentUser.getIdToken()
-      const response = await fetch(`${issuer}/connections${path}`, {
+      const response = await fetch(`${origin}/connections${path}`, {
         method: 'POST',
         credentials: 'include',
         redirect: 'error',
