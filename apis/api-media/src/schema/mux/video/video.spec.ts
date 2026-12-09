@@ -1,14 +1,29 @@
+import { createRequire } from 'node:module'
+
+import { initContextCache } from '@pothos/core'
 import { type Mock, vi } from 'vitest'
 
 import { MuxVideo } from '@core/prisma/media/client'
 import { graphql } from '@core/shared/gql'
+import { readRequest } from '@core/yoga/mcp/readContract'
 
 import { getClient } from '../../../../test/client'
 import { journeysPrismaMock } from '../../../../test/journeysPrismaMock'
 import { prismaMock } from '../../../../test/prismaMock'
+import {
+  type McpUploadContext,
+  reserveMcpUpload
+} from '../../../lib/mcpMediaUpload'
 import { notifyMediaSlackOfOperationFailure } from '../../../lib/slack'
+import { schema } from '../../index'
 
-import { deleteVideo, enableDownload, getUpload, getVideo } from './service'
+import {
+  createVideoByDirectUpload,
+  deleteVideo,
+  enableDownload,
+  getUpload,
+  getVideo
+} from './service'
 
 // Mock the processVideoDownloads queue
 
@@ -1357,3 +1372,122 @@ describe('mux/video', () => {
     })
   })
 })
+
+describe('MCP ordinary video resolvers with controlled authorization', () => {
+  const id = '11111111-1111-4111-8111-111111111111'
+  function fixture() {
+    const allocate = vi.fn()
+    const mcpUpload: McpUploadContext = {
+      userId: 'alice',
+      connectionId: 'connection',
+      journeyId: 'journey',
+      teamId: 'team',
+      grantVersion: 1,
+      input: readRequest.parse({
+        tool: 'journey_media_start',
+        input: {
+          journeyId: 'journey',
+          kind: 'video_upload',
+          idempotencyKey: 'file',
+          file: {
+            name: 'one.mp4',
+            mime: 'video/mp4',
+            size: 100,
+            sha256: 'a'.repeat(64)
+          }
+        }
+      }),
+      stage: 'read',
+      check: vi.fn(() => Promise.resolve()),
+      allocate: <T>(operation: () => Promise<T>) => {
+        allocate()
+        return operation()
+      }
+    }
+    const context = {
+      ...initContextCache(),
+      type: 'authenticated' as const,
+      user: { id: 'alice', firstName: '', emailVerified: true },
+      currentRoles: [],
+      mcpUpload
+    }
+    const request = (source: string) =>
+      executeGraphQL({ schema, source, contextValue: context })
+    return { request, mcpUpload, allocate }
+  }
+
+  beforeEach(() => vi.clearAllMocks())
+
+  it('uses the accepted allocation executor inside the existing video mutation', async () => {
+    const f = fixture()
+    vi.mocked(reserveMcpUpload).mockResolvedValue({ id, created: true })
+    vi.mocked(createVideoByDirectUpload).mockResolvedValue({
+      id: 'upload',
+      uploadUrl: 'https://storage.googleapis.com/capability'
+    })
+    prismaMock.muxVideo.update.mockResolvedValue({
+      id,
+      uploadUrl: 'https://storage.googleapis.com/capability'
+    } as never)
+    expect(
+      await f.request(
+        'mutation { createMuxVideoUploadByFile(journeyId:"journey",name:"one.mp4") { id uploadUrl } }'
+      )
+    ).toMatchObject({ data: { createMuxVideoUploadByFile: { id } } })
+    expect(f.allocate).toHaveBeenCalledOnce()
+    expect(createVideoByDirectUpload).toHaveBeenCalledWith(
+      true,
+      '1080p',
+      false,
+      undefined,
+      id
+    )
+  })
+
+  it.each(['waiting', 'errored', 'ready'] as const)(
+    'observes %s through getMyMuxVideo before readiness',
+    async (status) => {
+      const f = fixture()
+      const record = {
+        id,
+        userId: 'alice',
+        uploadId: 'upload',
+        assetId: null,
+        readyToStream: false,
+        playbackId: null,
+        duration: 0
+      }
+      prismaMock.muxVideo.findFirstOrThrow.mockResolvedValue(record as never)
+      prismaMock.muxVideo.update.mockImplementation(
+        ({ data }) => Promise.resolve(Object.assign(record, data)) as never
+      )
+      vi.mocked(getUpload).mockResolvedValue({
+        status: status === 'ready' ? 'asset_created' : status,
+        ...(status === 'ready' ? { asset_id: 'asset' } : {})
+      } as never)
+      vi.mocked(getVideo).mockResolvedValue({
+        status: 'ready',
+        playback_ids: [{ id: 'playback' }],
+        duration: 10
+      } as never)
+      const response = await f.request(
+        `query { getMyMuxVideo(id:"${id}") { id readyToStream } }`
+      )
+      if (status === 'errored')
+        expect(response.errors?.[0].extensions.code).toBe('MEDIA_UPLOAD_FAILED')
+      else
+        expect(response.data).toMatchObject({
+          getMyMuxVideo: { readyToStream: status === 'ready' }
+        })
+    }
+  )
+})
+
+vi.mock('../../../lib/mcpMediaUpload', async (original) => ({
+  ...(await original<typeof import('../../../lib/mcpMediaUpload')>()),
+  reserveMcpUpload: vi.fn()
+}))
+
+const { graphql: executeGraphQL } = createRequire(import.meta.url)(
+  'graphql'
+) as typeof import('graphql')

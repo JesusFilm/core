@@ -31,6 +31,7 @@ import {
   verifyReadCredential
 } from '@core/yoga/mcp/readContract'
 
+import { mediaJourneyWhere } from './mcpMediaAccess'
 import {
   type MediaProviders,
   catalogStreamUrl,
@@ -133,39 +134,7 @@ export function createMediaSourceHandler(
           where: { userId: claims.subject }
         })
         const journey = await journeys.journey.findFirst({
-          where: {
-            id: journeyId,
-            aiEditingEnabled: true,
-            deletedAt: null,
-            archivedAt: null,
-            trashedAt: null,
-            AND: [
-              { OR: [{ template: false }, { template: null }] },
-              { OR: [{ templateSite: false }, { templateSite: null }] },
-              {
-                OR: [
-                  {
-                    userJourneys: {
-                      some: {
-                        userId: claims.subject,
-                        role: { in: ['owner', 'editor'] }
-                      }
-                    }
-                  },
-                  {
-                    team: {
-                      userTeams: {
-                        some: {
-                          userId: claims.subject,
-                          role: { in: ['manager', 'member'] }
-                        }
-                      }
-                    }
-                  }
-                ]
-              }
-            ]
-          },
+          where: mediaJourneyWhere(claims.subject, journeyId),
           include: {
             revision: true,
             team: {

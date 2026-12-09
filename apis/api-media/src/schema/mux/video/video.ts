@@ -519,7 +519,9 @@ builder.mutationFields((t) => ({
             generateSubtitlesInput
           ] as const
           const { id, uploadUrl } = reserved
-            ? await createVideoByDirectUpload(...options, reserved.id)
+            ? await mcpUpload!.allocate(() =>
+                createVideoByDirectUpload(...options, reserved.id)
+              )
             : await createVideoByDirectUpload(...options)
 
           if (reserved) {
@@ -544,7 +546,8 @@ builder.mutationFields((t) => ({
             }
           })
         } catch (error) {
-          if (mcpUpload) throw new Error('DEPENDENCY_UNAVAILABLE')
+          if (mcpUpload)
+            throw new Error('DEPENDENCY_UNAVAILABLE', { cause: error })
           notifyMediaSlackOfOperationFailure({
             operation: 'Mux direct upload create failed',
             error,

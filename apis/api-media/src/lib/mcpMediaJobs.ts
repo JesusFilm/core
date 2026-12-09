@@ -24,6 +24,7 @@ import {
   type ImageGenerationProvider,
   generatedImageMetadata
 } from './mcpImageGenerationProvider'
+import { mediaJourneyWhere } from './mcpMediaAccess'
 import { mediaExecutorIdentity, mediaExecutorStopped } from './mcpMediaExecutor'
 
 interface JobContext {
@@ -160,38 +161,8 @@ export function createMediaJobs(
           })
           const journey = await jtx.journey.findFirst({
             where: {
-              id: context.journeyId,
-              teamId: resource.teamId,
-              aiEditingEnabled: true,
-              deletedAt: null,
-              archivedAt: null,
-              trashedAt: null,
-              AND: [
-                { OR: [{ template: false }, { template: null }] },
-                { OR: [{ templateSite: false }, { templateSite: null }] },
-                {
-                  OR: [
-                    {
-                      userJourneys: {
-                        some: {
-                          userId: context.userId,
-                          role: { in: ['owner', 'editor'] }
-                        }
-                      }
-                    },
-                    {
-                      team: {
-                        userTeams: {
-                          some: {
-                            userId: context.userId,
-                            role: { in: ['member', 'manager'] }
-                          }
-                        }
-                      }
-                    }
-                  ]
-                }
-              ]
+              ...mediaJourneyWhere(context.userId, context.journeyId),
+              teamId: resource.teamId
             }
           })
           if (

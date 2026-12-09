@@ -1,6 +1,10 @@
 import { generateKeyPairSync, randomUUID } from 'node:crypto'
 
-import { fingerprint, signEnvelope } from '@core/yoga/mcp/readContract'
+import {
+  fingerprint,
+  readRequest,
+  signEnvelope
+} from '@core/yoga/mcp/readContract'
 
 import { useMcpReads } from './mcpReads'
 
@@ -57,6 +61,63 @@ describe('MCP gateway relay', () => {
   })
 
   afterEach(() => vi.unstubAllGlobals())
+
+  it('constructs a fixed ordinary Media operation and forwards only its restricted context to federation', async () => {
+    const request = readRequest.parse({
+      tool: 'journey_media_start',
+      input: {
+        journeyId: 'journey',
+        kind: 'image_upload',
+        idempotencyKey: 'file',
+        file: {
+          name: 'one.png',
+          mime: 'image/png',
+          size: 100,
+          sha256: 'a'.repeat(64)
+        }
+      }
+    })
+    const token = credential(request, {
+      mode: 'edit',
+      scope: 'journeys:edit',
+      policy: 'eligible-journeys',
+      policyVersion: 1
+    })
+    const hook = useMcpReads(config).onRequest
+    if (typeof hook !== 'function') throw new Error('Missing hook')
+    const setRequest = vi.fn(),
+      endResponse = vi.fn()
+    const permitId = randomUUID()
+    await hook({
+      request: new Request('http://gateway/mcp/media', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `MCP ${token}`
+        },
+        body: JSON.stringify({ request, stage: 'read', permitId })
+      }),
+      setRequest,
+      endResponse
+    } as never)
+    expect(endResponse).not.toHaveBeenCalled()
+    const forwarded = setRequest.mock.calls[0][0] as Request
+    expect(new URL(forwarded.url).pathname).toBe('/')
+    expect(forwarded.headers.has('authorization')).toBe(false)
+    expect(await forwarded.json()).toMatchObject({
+      query: expect.stringContaining('createCloudflareUploadByFile'),
+      variables: { journeyId: 'journey' }
+    })
+    expect(
+      JSON.parse(
+        Buffer.from(
+          forwarded.headers.get('x-mcp-media')!,
+          'base64url'
+        ).toString('utf8')
+      )
+    ).toEqual({ request, credential: token, stage: 'read', permitId })
+    expect(fetchOwner).not.toHaveBeenCalled()
+  })
 
   it('accepts only bound file operations on the restricted GraphQL entry point', async () => {
     const request = {

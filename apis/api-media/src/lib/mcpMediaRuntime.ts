@@ -28,6 +28,7 @@ import {
   useMcpMediaSources
 } from './mcpMediaSources'
 import { createUploadContext } from './mcpMediaUpload'
+import { createUploadExecutor } from './mcpMediaUploadExecution'
 
 export function mediaRuntime(
   env: NodeJS.ProcessEnv,
@@ -145,13 +146,18 @@ export function mediaRuntime(
         dependencies.generation?.provider ?? cloudflareGenerationProvider(env)
       )
     : undefined
+  const uploadExecutor = createUploadExecutor(
+    config,
+    dependencies.media ?? mediaRootClient
+  )
   return {
     mutations,
     jobs,
     uploadContext: createUploadContext(
       config,
       dependencies.journeys ?? journeys,
-      availability
+      availability,
+      uploadExecutor
     ),
     plugins: [
       {
@@ -183,6 +189,7 @@ export function mediaRuntime(
           }
           dependencies.generation?.scheduleProcessing?.(runProcessing)
           const runBackgroundWork = () => {
+            void uploadExecutor.recover().catch(() => undefined)
             void mutations.recover().catch(() => undefined)
             void jobs?.recover().catch(() => undefined)
             if (jobs && !dependencies.generation?.scheduleProcessing)

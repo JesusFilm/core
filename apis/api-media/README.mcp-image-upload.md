@@ -60,9 +60,15 @@ second provider asset. An uncertain reservation stays unavailable instead of
 repeating creation. JSON property order does not affect replay.
 
 File operations capture the account, connection and journey authorization gates.
-They do not capture the media-source generation they themselves change.
-Attachment still captures that source generation and commits through the
-existing edit transaction. Successful library assets survive content undo.
+Before a provider allocation, the existing Media authority accepts a dispatch
+permit and Media records a durable executor receipt. Withdrawal waits until
+that provider call has stopped or recovery positively fences its executor.
+Unsent callbacks are excluded by an atomic receipt transition; live sending
+executors cannot be released merely because a deadline passed. These shared
+authority/executor operations create no file upload job.
+File operations do not capture the media-source generation they themselves
+change. Attachment still captures that source generation and commits through
+the existing edit transaction. Successful library assets survive content undo.
 
 ## Cutover and provisioning handoff
 
@@ -85,15 +91,19 @@ For #10941 and #10583:
   credentials and the current restricted trust/authority bindings. The Users
   private route allowlist now includes POST `/internal/reads/media-upload-check`.
 - Apply the generated additive Media migration before starting the new image.
-  Retain generation configuration and its private job/lifecycle routes.
+  Retain generation configuration and the shared private Media permission and
+  executor-fencing routes, including existing process/ECS termination checks.
 
 ## Verification and deferred checks
 
 Run `pnpm exec nx run-many -t test-unit -p mcp-next-steps api-gateway api-media api-journeys api-users`.
 The explicit manifest includes the upload client and federated upload suites.
-Controlled tests run the real Gateway federation executor, subgraph HMAC
-validation and Media GraphQL resolvers with synthetic grants, mocked databases,
-identity checks and provider responses. They do not contact live providers.
+Each owning unit controls its dependencies. Coverage includes fixed Gateway
+request construction, upload authorization/reservation, accepted execution and
+withdrawal races, ordinary Media resolvers, client readiness projection and
+attachment source resolution. Databases, identity checks and provider responses
+are controlled. These units do not establish assembled federation, a live
+provider transfer or manual acceptance.
 
 Before PR merge, record a manual branch check of one image and one video:
 allocation, direct provider transfer, readiness, separate attachment and readback.

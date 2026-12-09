@@ -222,7 +222,9 @@ builder.mutationFields((t) => ({
             })
 
         const { id, uploadURL } = reserved
-          ? await createImageByDirectUpload(reserved.id)
+          ? await mcpUpload!.allocate(() =>
+              createImageByDirectUpload(reserved.id)
+            )
           : await createImageByDirectUpload()
         if (reserved && id !== reserved.id)
           throw new Error('DEPENDENCY_UNAVAILABLE')

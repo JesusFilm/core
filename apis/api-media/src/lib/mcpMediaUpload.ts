@@ -19,15 +19,19 @@ import {
 } from '@core/yoga/mcp/readContract'
 
 import { resolveJourneyUploadTeamId } from './journeysAccess/journeysAccess'
+import { mediaJourneyWhere } from './mcpMediaAccess'
+import type { UploadExecutor } from './mcpMediaUploadExecution'
 
 export interface McpUploadContext {
   userId: string
   connectionId: string
   journeyId: string
   teamId: string
+  grantVersion: number
   input: z.infer<typeof mediaUploadTransport>['request']
   stage: 'read' | 'output'
   check: () => Promise<void>
+  allocate: <T>(operation: () => Promise<T>) => Promise<T>
 }
 
 export function uploadBindingMatches(
@@ -139,7 +143,8 @@ export function assertUploadOperation(
 export function createUploadContext(
   config: ReadTrust & { authorityUrl: string; authoritySecret: string },
   journeys: JourneysDatabase,
-  enabled: { imageUploads: boolean; videoUploads: boolean }
+  enabled: { imageUploads: boolean; videoUploads: boolean },
+  execution: Pick<UploadExecutor, 'run'>
 ) {
   return async (
     request: Request,
@@ -195,40 +200,7 @@ export function createUploadContext(
         where: { userId: claims.subject }
       })
       const journey = await journeys.journey.findFirst({
-        where: {
-          id: journeyId,
-          aiEditingEnabled: true,
-          deletedAt: null,
-          archivedAt: null,
-          trashedAt: null,
-          status: { in: ['draft', 'published'] },
-          AND: [
-            { OR: [{ template: false }, { template: null }] },
-            { OR: [{ templateSite: false }, { templateSite: null }] },
-            {
-              OR: [
-                {
-                  userJourneys: {
-                    some: {
-                      userId: claims.subject,
-                      role: { in: ['owner', 'editor'] }
-                    }
-                  }
-                },
-                {
-                  team: {
-                    userTeams: {
-                      some: {
-                        userId: claims.subject,
-                        role: { in: ['manager', 'member'] }
-                      }
-                    }
-                  }
-                }
-              ]
-            }
-          ]
-        },
+        where: mediaJourneyWhere(claims.subject, journeyId),
         select: { teamId: true }
       })
       if (
@@ -245,9 +217,11 @@ export function createUploadContext(
       connectionId: claims.connectionId,
       journeyId,
       teamId: teamId!,
+      grantVersion: claims.grantVersion,
       input: body.request,
       stage: body.stage,
-      check
+      check,
+      allocate: (operation) => execution.run(context, operation)
     }
     if (body.request.tool === 'journey_media_status') {
       const asset =
@@ -330,7 +304,7 @@ export async function reserveMcpUpload(context: McpUploadContext) {
       error instanceof Prisma.PrismaClientKnownRequestError &&
       error.code === 'P2002'
     )
-      throw new Error('DEPENDENCY_UNAVAILABLE')
+      throw new Error('DEPENDENCY_UNAVAILABLE', { cause: error })
     throw error
   }
   await context.check()

@@ -1,12 +1,22 @@
+import { createRequire } from 'node:module'
+
+import { initContextCache } from '@pothos/core'
 import { type Mocked, type MockedFunction, vi } from 'vitest'
 
 import { CloudflareImage, ImageAspectRatio } from '@core/prisma/media/client'
 import { graphql } from '@core/shared/gql'
+import { readRequest } from '@core/yoga/mcp/readContract'
 
 import { getClient } from '../../../../test/client'
 import { journeysPrismaMock } from '../../../../test/journeysPrismaMock'
 import { prismaMock } from '../../../../test/prismaMock'
+import { cloudflareUploadProvider } from '../../../lib/mcpImageProvider'
+import {
+  type McpUploadContext,
+  reserveMcpUpload
+} from '../../../lib/mcpMediaUpload'
 import { queue } from '../../../workers/processImageBlurhash/queue'
+import { schema } from '../../index'
 
 import {
   createImageByDirectUpload,
@@ -1103,3 +1113,105 @@ describe('cloudflareImage', () => {
     })
   })
 })
+
+describe('MCP ordinary image resolvers with controlled authorization', () => {
+  const id = 'mcp-11111111-1111-4111-8111-111111111111'
+  function fixture() {
+    const allocate = vi.fn()
+    const mcpUpload: McpUploadContext = {
+      userId: 'alice',
+      connectionId: 'connection',
+      journeyId: 'journey',
+      teamId: 'team',
+      grantVersion: 1,
+      input: readRequest.parse({
+        tool: 'journey_media_start',
+        input: {
+          journeyId: 'journey',
+          kind: 'image_upload',
+          idempotencyKey: 'file',
+          file: {
+            name: 'one.png',
+            mime: 'image/png',
+            size: 100,
+            sha256: 'a'.repeat(64)
+          }
+        }
+      }),
+      stage: 'read',
+      check: vi.fn(() => Promise.resolve()),
+      allocate: <T>(operation: () => Promise<T>) => {
+        allocate()
+        return operation()
+      }
+    }
+    const context = {
+      ...initContextCache(),
+      type: 'authenticated' as const,
+      user: { id: 'alice', firstName: '', emailVerified: true },
+      currentRoles: [],
+      mcpUpload
+    }
+    const request = (source: string) =>
+      executeGraphQL({ schema, source, contextValue: context })
+    return { request, mcpUpload, allocate }
+  }
+
+  beforeEach(() => vi.clearAllMocks())
+
+  it('uses the accepted allocation executor inside the existing image mutation', async () => {
+    const f = fixture()
+    vi.mocked(reserveMcpUpload).mockResolvedValue({ id, created: true })
+    mockCreateImageByDirectUpload.mockResolvedValue({
+      id,
+      uploadURL: 'https://upload.imagedelivery.net/capability'
+    })
+    prismaMock.cloudflareImage.update.mockResolvedValue({
+      id,
+      uploadUrl: 'https://upload.imagedelivery.net/capability'
+    } as never)
+    expect(
+      await f.request(
+        'mutation { createCloudflareUploadByFile(journeyId:"journey") { id uploadUrl } }'
+      )
+    ).toMatchObject({ data: { createCloudflareUploadByFile: { id } } })
+    expect(f.allocate).toHaveBeenCalledOnce()
+    expect(mockCreateImageByDirectUpload).toHaveBeenCalledWith(id)
+  })
+
+  it.each(['processing', 'ready', 'unknown'] as const)(
+    'checks provider completion before releasing an image with %s status',
+    async (status) => {
+      const f = fixture()
+      const observe = vi.fn(() => Promise.resolve(status))
+      vi.mocked(cloudflareUploadProvider).mockReturnValue({
+        status: observe
+      } as never)
+      prismaMock.cloudflareImage.findUniqueOrThrow.mockResolvedValue({
+        uploaded: false
+      } as never)
+      const response = await f.request(
+        `mutation { cloudflareUploadComplete(id:"${id}") }`
+      )
+      if (status === 'unknown')
+        expect(response.errors?.[0].extensions.code).toBe('MEDIA_UPLOAD_FAILED')
+      else
+        expect(response.data?.cloudflareUploadComplete).toBe(status === 'ready')
+      expect(prismaMock.cloudflareImage.update).toHaveBeenCalledTimes(
+        status === 'ready' ? 1 : 0
+      )
+    }
+  )
+})
+
+vi.mock('../../../lib/mcpMediaUpload', async (original) => ({
+  ...(await original<typeof import('../../../lib/mcpMediaUpload')>()),
+  reserveMcpUpload: vi.fn()
+}))
+vi.mock('../../../lib/mcpImageProvider', () => ({
+  cloudflareUploadProvider: vi.fn()
+}))
+
+const { graphql: executeGraphQL } = createRequire(import.meta.url)(
+  'graphql'
+) as typeof import('graphql')

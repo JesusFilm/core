@@ -114,7 +114,8 @@
       "apis/api-media/src/schema/cloudflare/image/generation.spec.ts",
       "apis/api-media/src/schema/cloudflare/image/image.spec.ts",
       "apis/api-media/src/lib/mcpMediaUpload.spec.ts",
-      "apis/api-media/src/schema/mux/video/video.spec.ts"
+      "apis/api-media/src/schema/mux/video/video.spec.ts",
+      "apis/api-media/src/lib/mcpMediaUploadExecution.spec.ts"
     ]
   },
   "journeys-admin": {
