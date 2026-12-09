@@ -141,10 +141,8 @@ Every required key must exist and be nonempty before enabling the gate. Missing
 or blank required values, including `PG_DATABASE_URL_USERS_AUTH`, fail a plan
 precondition naming the setting before SSM publication. Provision the restricted
 Users role and populate that URL first; an empty placeholder cannot enable Users.
-Optional
-`AUTH_CIMD_ORIGINS` in API Users and `MCP_MEDIA_INGRESS_URL` in API Media are
-published to SSM and injected only when configured. Dynamic client registration
-can use an empty origins list.
+Optional `AUTH_CIMD_ORIGINS` in API Users is published to SSM and injected only
+when configured. Dynamic client registration can use an empty origins list.
 
 | Setting                                                                                                                          | Proposed value or binding                                                                                                        |
 | -------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
@@ -201,13 +199,15 @@ SecureString reference only in authoring mode. Use the same Firebase project
 as API Users.
 
 Media retains all existing Cloudflare, Mux, Unsplash and Firebase credentials.
-Its `JOURNEYS_ADMIN_URL` is explicitly selected for the upload-origin check.
+Its `JOURNEYS_ADMIN_URL` remains selected while the current media-job runtime
+requires it. Recheck that consumer after #10957 separates file uploads from
+shared generation behavior; no new browser-facing Media origin is required.
 For #10926 staging generation, retain the existing Editor generator settings
 `CLOUDFLARE_IMAGES_TOKEN`, `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_IMAGE_ACCOUNT`.
 `MCP_IMAGE_GENERATION_ENABLED` is supplied to both Media and Journeys from the
 same feature input. Leave `CLOUDFLARE_WORKERS_AI_TOKEN` unselected for this rollout.
 Keep the media/upload/video/generation booleans false until their provider and
-ingress qualification is complete. Optional unprovisioned Media references are
+shared-flow qualification is complete. Optional unprovisioned Media references are
 `CLOUDFLARE_WORKERS_AI_TOKEN`, `YOUTUBE_CAPTIONS_CLIENT_ID`,
 `YOUTUBE_CAPTIONS_CLIENT_SECRET`, and `YOUTUBE_CAPTIONS_REFRESH_TOKEN`. Select only
 approved populated names with `mcp_stage.media_provider_variables`; this input
@@ -240,21 +240,21 @@ and `JOURNEYS_ADMIN_URL` retain their existing Doppler ownership; they are not
 inferred from an MCP hostname. Keep the Firebase project matched to the referenced
 API Users identity. Other derived endpoints and flags need no Doppler copy.
 
-For Admin consent, sync `MCP_ISSUER_URL` from `journeys-admin/stg` to the existing
-staging Vercel deployment. Once approved, set
-the same browser-reachable HTTPS `MCP_MEDIA_INGRESS_URL` in `api-media/stg`
-and `journeys-admin/stg`, and sync it to the Admin deployment. The current browser
-fallback needs the authenticated `/mcp/uploads/{jobId}` metadata route and
-provider callbacks still need operator qualification. The stage routing above
-keeps the existing internal Media listener private. File bytes go directly
-to Cloudflare Images or Mux.
+For Admin consent and onboarding, sync the existing `MCP_ISSUER_URL` and
+`MCP_PUBLIC_URL` from `journeys-admin/stg` to the staging Vercel deployment.
+Do not provision `MCP_MEDIA_INGRESS_URL` in Media or Admin. The stage routing
+keeps the existing Media listener private and adds no public Media upload route.
 
-A GraphQL upload-job migration through Gateway would remove the browser-facing
-Media metadata origin, its CORS policy and `MCP_MEDIA_INGRESS_URL`. This PR keeps
-that optional setting for the current REST contract and does not open new public
-Media ingress. Migrating the four operations also requires Media schema,
-Gateway composition, Admin Apollo/JWT calls and job-output cleanup verification.
-Complete that application change before removing the compatibility setting.
+#10957 moves new MCP image and video uploads onto the existing Media GraphQL
+allocation and completion operations through Gateway. File bytes go directly
+to Cloudflare Images or Mux. The first staging deployment must use qualified
+application images containing that change; the retired upload-job/browser
+fallback path is not a rollout dependency. No Admin frontend migration or
+parallel fallback deployment is required. Under #10583 and #10947, verify fresh
+image and video allocation, direct transfer, readiness and separate attachment
+through the shared flow. Keep generation and media-selection qualification in
+place. Preserve ordinary provider settings such as Mux's `CORS_ORIGIN` and
+shared coordination credentials while their current consumers remain.
 
 The API Users image selected under #10583 must include both #10944 and #10946.
 Infrastructure and disabled bootstrap review can proceed in parallel with these

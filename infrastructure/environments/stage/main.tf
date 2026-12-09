@@ -155,7 +155,6 @@ module "api-users" {
 module "api-media" {
   additional_environment_variables = var.mcp_stage.enabled ? concat(local.mcp_participant_variables.media, tolist(var.mcp_stage.media_provider_variables)) : []
   plain_environment                = var.mcp_stage.enabled ? local.mcp_participant_environment.media : {}
-  optional_environment_variables   = var.mcp_stage.enabled ? ["MCP_MEDIA_INGRESS_URL"] : []
   source                           = "../../../apis/api-media/infrastructure"
   ecs_config                       = local.internal_ecs_config
   env                              = "stage"

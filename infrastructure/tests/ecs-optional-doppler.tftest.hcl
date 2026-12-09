@@ -27,9 +27,9 @@ mock_provider "doppler" {
   mock_data "doppler_secrets" {
     defaults = {
       map = {
-        APP_CONFIG            = "synthetic-required"
-        AUTH_CIMD_ORIGINS     = "   "
-        MCP_MEDIA_INGRESS_URL = "https://media.example.test"
+        APP_CONFIG        = "synthetic-required"
+        AUTH_CIMD_ORIGINS = "   "
+        OPTIONAL_CONFIG   = "synthetic-optional"
       }
     }
   }
@@ -75,7 +75,7 @@ variables {
   alb_listener_arn               = "arn:aws:elasticloadbalancing:us-east-2:123456789012:listener/app/mock/0123456789abcdef/0123456789abcdef"
   alb_dns_name                   = "internal.example.test"
   environment_variables          = ["APP_CONFIG"]
-  optional_environment_variables = ["AUTH_CIMD_ORIGINS", "MCP_MEDIA_INGRESS_URL", "UNSET_SETTING", "APP_CONFIG"]
+  optional_environment_variables = ["AUTH_CIMD_ORIGINS", "OPTIONAL_CONFIG", "UNSET_SETTING", "APP_CONFIG"]
 }
 
 run "omit_missing_or_blank_optional_values" {
@@ -85,13 +85,13 @@ run "omit_missing_or_blank_optional_values" {
   }
 
   assert {
-    condition     = toset(keys(aws_ssm_parameter.parameters)) == toset(["APP_CONFIG", "MCP_MEDIA_INGRESS_URL"])
+    condition     = toset(keys(aws_ssm_parameter.parameters)) == toset(["APP_CONFIG", "OPTIONAL_CONFIG"])
     error_message = "Only required keys and populated optional keys may be published to SSM."
   }
   assert {
     condition = toset([
       for secret in jsondecode(aws_ecs_task_definition.ecs_task_definition.container_definitions)[0].secrets : secret.name
-    ]) == toset(["APP_CONFIG", "MCP_MEDIA_INGRESS_URL", "DD_API_KEY"])
+    ]) == toset(["APP_CONFIG", "OPTIONAL_CONFIG", "DD_API_KEY"])
     error_message = "The app container must receive no secret reference for a missing or blank optional key."
   }
 }
