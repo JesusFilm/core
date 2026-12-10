@@ -102,6 +102,37 @@ async function resolveVideoIdBySlugAlias(id: string): Promise<string | null> {
   return alias?.videoId ?? null
 }
 
+async function assertAddedChildrenAreNotAncestors(
+  videoId: string,
+  addedChildIds: string[]
+): Promise<void> {
+  if (addedChildIds.length === 0) return
+
+  const addedChildIdSet = new Set(addedChildIds)
+  const visited = new Set<string>([videoId])
+  let currentLevel = [videoId]
+
+  while (currentLevel.length > 0) {
+    const parents = await prisma.video.findMany({
+      where: { childIds: { hasSome: currentLevel } },
+      select: { id: true }
+    })
+    const nextLevel: string[] = []
+    for (const { id } of parents) {
+      if (addedChildIdSet.has(id)) {
+        throw new GraphQLError(
+          `Video "${id}" cannot be a child of "${videoId}": it already contains "${videoId}".`,
+          { extensions: { code: 'BAD_USER_INPUT' } }
+        )
+      }
+      if (visited.has(id)) continue
+      visited.add(id)
+      nextLevel.push(id)
+    }
+    currentLevel = nextLevel
+  }
+}
+
 interface Info {
   variableValues:
     | Record<
@@ -1006,6 +1037,12 @@ builder.mutationFields((t) => ({
         const validChildIds = (input.childIds || []).filter((id) =>
           existingVideoIds.has(id)
         )
+        if (validChildIds.includes(input.id)) {
+          throw new GraphQLError(
+            `Video "${input.id}" cannot be a child of itself.`,
+            { extensions: { code: 'BAD_USER_INPUT' } }
+          )
+        }
         // Only children that were added or removed change any parent's
         // languages. Reconciling every child on a reorder or a single add
         // queued one record per published Variant of every child (55k on
@@ -1019,6 +1056,7 @@ builder.mutationFields((t) => ({
         ]
 
         addedChildIds = validChildIds.filter((id) => !previousChildIds.has(id))
+        await assertAddedChildrenAreNotAncestors(input.id, addedChildIds)
         nextValidChildIds = validChildIds
 
         // Update the children relation, and store only the IDs that
