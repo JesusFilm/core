@@ -6,7 +6,7 @@ import Alert from '@mui/material/Alert'
 import Button from '@mui/material/Button'
 import Stack from '@mui/material/Stack'
 import Typography from '@mui/material/Typography'
-import { Form, Formik, useFormikContext } from 'formik'
+import { Field, FieldProps, Form, Formik, useFormikContext } from 'formik'
 import { useRouter } from 'next/navigation'
 import { useSnackbar } from 'notistack'
 import { ReactElement, useMemo, useState } from 'react'
@@ -16,6 +16,7 @@ import { ResultOf, VariablesOf, graphql } from '@core/shared/gql'
 
 import { FormSelectField } from '../../../../components/FormSelectField'
 import { FormTextField } from '../../../../components/FormTextField'
+import { NestedCollectionWarning } from '../../../../components/NestedCollectionWarning'
 import { VideoLabelValue, videoLabelValues } from '../../../../constants'
 import { getValidChildLabels } from '../../../../libs/getValidChildLabels'
 
@@ -371,6 +372,14 @@ export function VideoCreateForm({
             fullWidth
           />
           <ContainerLabelWarning validChildLabels={validChildLabels} />
+          <Field name="label">
+            {({ field }: FieldProps<string>) => (
+              <NestedCollectionWarning
+                parentLabel={parentData?.adminVideo?.label}
+                childLabel={field.value}
+              />
+            )}
+          </Field>
           {parentId && (
             <Typography
               variant="caption"
