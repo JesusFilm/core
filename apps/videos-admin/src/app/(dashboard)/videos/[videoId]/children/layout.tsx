@@ -12,6 +12,7 @@ import Plus2 from '@core/shared/ui/icons/Plus2'
 import { OrderedList } from '../../../../../components/OrderedList'
 import { OrderedItem } from '../../../../../components/OrderedList/OrderedItem'
 import { Section } from '../../../../../components/Section'
+import { getErrorMessage } from '../../../../../libs/getErrorMessage'
 import { getVideoChildrenLabel } from '../../../../../libs/getVideoChildrenLabel'
 
 const VIDEO_CHILDREN_ORDER_UPDATE = graphql(`
@@ -103,10 +104,13 @@ export default function ChildrenLayout({ children }: ChildrenLayoutProps) {
           })
           void refetch()
         },
-        onError: () => {
-          enqueueSnackbar('Failed to update video children order.', {
-            variant: 'error'
-          })
+        onError: (error) => {
+          enqueueSnackbar(
+            getErrorMessage(error, 'Failed to update video children order.'),
+            {
+              variant: 'error'
+            }
+          )
         }
       })
     }
