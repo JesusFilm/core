@@ -377,8 +377,9 @@ describe('VideoCreateForm', () => {
       return screen.getAllByRole('option').map((option) => option.textContent)
     }
 
-    it('offers only episodes, feature films, short films and series under a collection', async () => {
+    it('offers only collections, episodes, feature films, short films and series under a collection', async () => {
       expect(await renderWithParent('collection')).toEqual([
+        'Collection',
         'Episode',
         'Feature Film',
         'Series',

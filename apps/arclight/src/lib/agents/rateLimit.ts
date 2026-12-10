@@ -194,7 +194,8 @@ function clientIp(request: Request, trustedProxyHops: number): string {
   return peer
 }
 
-function queryStringKeyRejected(): RateLimitResult {
+export function checkApiKey(request: Request): RateLimitResult | undefined {
+  if (!new URL(request.url).searchParams.has('apiKey')) return undefined
   return {
     ok: false,
     status: 401,
@@ -225,9 +226,8 @@ export async function checkRateLimit(
   request: Request,
   config: RateLimitConfig = getRateLimitConfig()
 ): Promise<RateLimitResult> {
-  if (new URL(request.url).searchParams.has('apiKey')) {
-    return queryStringKeyRejected()
-  }
+  const rejected = checkApiKey(request)
+  if (rejected != null) return rejected
 
   const apiKey = request.headers.get('x-api-key')
   const windowIndex = Math.floor(Date.now() / WINDOW_MS)
