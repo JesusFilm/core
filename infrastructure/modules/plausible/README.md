@@ -36,15 +36,22 @@ Each step needs the one before it.
 1. **Doppler branch config and token.** In the `plausible` project create a
    branch config of `stg` named `stg_ecs` (prod: `prd_ecs` of `prd`). Leave
    it inheriting everything for now. Create a read-only service token for the
-   branch config and store it:
+   branch config and add it as the secret `DOPPLER_PLAUSIBLE_STAGE_TOKEN`
+   (prod: `DOPPLER_PLAUSIBLE_PROD_TOKEN`) in the Doppler `terraform` project,
+   in the config that syncs to `/terraform/prd/`. Doppler's AWS Parameter
+   Store sync then writes it to SSM. Don't write the parameter yourself with
+   `aws ssm put-parameter`: Doppler is the source, so a hand-written value is
+   overwritten by the sync or drifts from it (see **Doppler Token** in
+   `infrastructure/GLOSSARY.md`). Check that the sync published it as a
+   `SecureString`:
 
    ```bash
-   aws ssm put-parameter --type SecureString --overwrite \
-     --name /terraform/prd/DOPPLER_PLAUSIBLE_STAGE_TOKEN --value 'dp.st....'
+   aws ssm describe-parameters --region us-east-2 \
+     --parameter-filters Key=Name,Values=/terraform/prd/DOPPLER_PLAUSIBLE_STAGE_TOKEN \
+     --query 'Parameters[].[Name,Type]' --output text
    ```
 
-   (prod: `DOPPLER_PLAUSIBLE_PROD_TOKEN`). Without it the environment's plan
-   fails on the `data.aws_ssm_parameter`.
+   Without it the environment's plan fails on the `data.aws_ssm_parameter`.
 
 2. **Prepare the event store** ("Preparing the event store" below) and, in
    the branch config, set `CLICKHOUSE_DATABASE_URL` to its URL:

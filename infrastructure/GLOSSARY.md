@@ -63,7 +63,7 @@ One shared ClickHouse Cloud service per Environment (`jfp-clickhouse-<env>`, mod
 _Avoid_: "the short-links ClickHouse" (it is shared)
 
 **Doppler Token**:
-The per-Service, per-Environment secret handle: Terraform reads it from SSM and passes it to the task, which pulls its env vars from Doppler at runtime. Secrets never live in Terraform state or task definitions.
+The per-Service, per-Environment secret handle: Terraform reads it from SSM (`/terraform/prd/DOPPLER_<SERVICE>_<ENV>_TOKEN`) and passes it to the task, which pulls its env vars from Doppler at runtime. Secrets never live in Terraform state or task definitions. SSM is not where the token is kept: it is a secret in the Doppler `terraform` project (the config that syncs to `/terraform/prd/`), and Doppler's AWS Parameter Store sync writes it to SSM, authenticating as the Doppler writer IAM user (`jfp-doppler-integration`). Adding one: create a read-only service token on the Service's own Doppler config (e.g. `plausible` → `stg_ecs`), add it to the `terraform` project as `DOPPLER_<SERVICE>_<ENV>_TOKEN`, and once the sync has run check the parameter exists in `us-east-2` as a `SecureString`. Never create or edit the parameter with `aws ssm put-parameter`: a hand-written value is overwritten by the sync or drifts from Doppler.
 
 **Bastion**:
 The SSH jump host (`bastion.central.jesusfilm.org`) for reaching internal resources (the Core Database, Redis); access is an IP allowlist of named individuals.
