@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 
 import { EMPTY_LINK_FORM_VALUES, LinkForm, LinkFormValues } from './LinkForm'
@@ -45,9 +45,9 @@ function renderForm(
 }
 
 async function changeDestination(): Promise<void> {
-  const destination = screen.getByRole('textbox', { name: 'Destination URL' })
-  await userEvent.clear(destination)
-  await userEvent.type(destination, 'https://www.jesusfilm.org/new')
+  fireEvent.change(screen.getByRole('textbox', { name: 'Destination URL' }), {
+    target: { value: 'https://www.jesusfilm.org/new' }
+  })
   await userEvent.click(screen.getByRole('button', { name: 'Save changes' }))
 }
 
@@ -154,10 +154,9 @@ describe('LinkForm destination protection', () => {
     ).toBeInTheDocument()
     expect(onSubmit).not.toHaveBeenCalled()
 
-    await userEvent.type(
-      screen.getByRole('textbox', { name: 'Change note' }),
-      'Moved to the new watch page'
-    )
+    fireEvent.change(screen.getByRole('textbox', { name: 'Change note' }), {
+      target: { value: 'Moved to the new watch page' }
+    })
     await userEvent.click(
       screen.getByRole('button', { name: 'Change destination' })
     )

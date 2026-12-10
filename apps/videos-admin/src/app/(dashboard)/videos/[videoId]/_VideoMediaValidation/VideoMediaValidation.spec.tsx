@@ -1,12 +1,20 @@
+import { ApolloLink } from '@apollo/client'
 import { useSuspenseQuery } from '@apollo/client/react'
-import { type MockLink } from '@apollo/client/testing'
+import { MockLink } from '@apollo/client/testing'
 import { MockedProvider } from '@apollo/client/testing/react'
 import Box from '@mui/material/Box'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within
+} from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { GraphQLError } from 'graphql'
 import { SnackbarProvider } from 'notistack'
 import { Suspense } from 'react'
+import { ReplaySubject, mergeMap, take } from 'rxjs'
 
 import {
   GET_VIDEO_MEDIA_VALIDATION,
@@ -79,9 +87,9 @@ function buildUpdateMock(
   }
 }
 
-function renderComponent(mocks: MockLink.MockedResponse[]) {
+function renderComponent(mocks: MockLink.MockedResponse[], link?: ApolloLink) {
   return render(
-    <MockedProvider mocks={mocks}>
+    <MockedProvider mocks={mocks} link={link}>
       <SnackbarProvider>
         <Suspense fallback={<Box>Loading...</Box>}>
           <VideoMediaValidation videoId="video1" />
@@ -214,21 +222,43 @@ describe('VideoMediaValidation', () => {
   })
 
   it('locks the form while a save is pending', async () => {
-    const user = userEvent.setup()
-    renderComponent([queryMock, buildUpdateMock({ delay: 50 })])
+    const response = new ReplaySubject<void>(1)
+    const values = { ...loaded, gospelStartSeconds: 150 }
+    const updateMock = buildUpdateMock({
+      request: {
+        query: UPDATE_VIDEO_MEDIA_VALIDATION,
+        variables: { input: { id: 'video1', ...values } }
+      },
+      result: {
+        data: { videoUpdate: { __typename: 'Video', id: 'video1', ...values } }
+      }
+    })
+    const link = ApolloLink.from([
+      new ApolloLink((operation, forward) =>
+        operation.operationName === 'UpdateVideoMediaValidation'
+          ? response.pipe(
+              take(1),
+              mergeMap(() => forward(operation))
+            )
+          : forward(operation)
+      ),
+      new MockLink([queryMock, updateMock])
+    ])
+    renderComponent([], link)
 
     const start = await screen.findByLabelText('Gospel Start')
-    await user.clear(start)
-    await user.type(start, '2:30')
-    await selectNotAssessed(user, 'Gospel Presentation')
-    await user.click(screen.getByRole('button', { name: 'Save' }))
+    fireEvent.change(start, { target: { value: '2:30' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
 
-    expect(screen.getByLabelText('Comments')).toBeDisabled()
+    await waitFor(() =>
+      expect(screen.getByLabelText('Comments')).toBeDisabled()
+    )
     expect(start).toBeDisabled()
     expect(
       screen.queryByRole('button', { name: 'Cancel' })
     ).not.toBeInTheDocument()
 
+    response.next()
     expect(
       await screen.findByText('Successfully updated media validation')
     ).toBeInTheDocument()

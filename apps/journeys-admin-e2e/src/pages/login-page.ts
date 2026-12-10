@@ -1,11 +1,38 @@
 /* eslint-disable @typescript-eslint/explicit-function-return-type */
 import { expect } from '@playwright/test'
-import type { Page } from 'playwright-core'
+import type { Page, Response } from 'playwright-core'
 
 import { getEmail, getPassword } from '../framework/helpers'
 
-// eslint-disable-next-line @typescript-eslint/no-unused-vars
-const sixtySecondsTimeout = 60000
+async function findAdminJourneysSchemaError(
+  response: Response
+): Promise<Error | undefined> {
+  if (response.status() !== 400) return
+
+  try {
+    const request = response.request().postDataJSON() as {
+      operationName?: string
+    } | null
+    if (request?.operationName !== 'GetAdminJourneys') return
+
+    const body = (await response.json()) as {
+      errors?: Array<{ extensions?: { code?: string } }>
+    }
+    if (
+      body.errors?.some(
+        (error) => error.extensions?.code === 'GRAPHQL_VALIDATION_FAILED'
+      )
+    ) {
+      return new Error(
+        `The Journeys Admin gateway at ${new URL(response.url()).origin} ` +
+          'rejected GetAdminJourneys with GRAPHQL_VALIDATION_FAILED. ' +
+          'Check that the preview uses a gateway schema compatible with its Admin build.'
+      )
+    }
+  } catch {
+    // Unrelated HTTP 400 responses can carry non-JSON bodies.
+  }
+}
 
 export class LoginPage {
   readonly page: Page
@@ -36,14 +63,34 @@ export class LoginPage {
     ).toBeEnabled({ timeout: 90000 })
   }
 
+  private async submitPasswordAndWaitForDiscoverPage(): Promise<void> {
+    let checkResponse!: (response: Response) => Promise<void>
+    const schemaFailure = new Promise<never>((_, reject) => {
+      checkResponse = async (response) => {
+        const error = await findAdminJourneysSchemaError(response)
+        if (error != null) reject(error)
+      }
+    })
+
+    // Listen before submitting. The discover query can run during navigation.
+    this.page.on('response', checkResponse)
+    try {
+      await Promise.race([
+        this.clickSubmitButton().then(() => this.waitUntilDiscoverPageLoaded()),
+        schemaFailure
+      ])
+    } finally {
+      this.page.off('response', checkResponse)
+    }
+  }
+
   async login(accountKey: string = 'admin'): Promise<void> {
     const email = await getEmail(accountKey)
     await this.fillExistingEmail(email)
     await this.clickSubmitButton()
     const password = await getPassword(accountKey)
     await this.fillExistingPassword(password)
-    await this.clickSubmitButton()
-    await this.waitUntilDiscoverPageLoaded()
+    await this.submitPasswordAndWaitForDiscoverPage()
   }
 
   async logInWithCreatedNewUser(userName: string) {
@@ -52,7 +99,6 @@ export class LoginPage {
     await this.clickSubmitButton()
     const password = await getPassword()
     await this.fillExistingPassword(password)
-    await this.clickSubmitButton()
-    await this.waitUntilDiscoverPageLoaded()
+    await this.submitPasswordAndWaitForDiscoverPage()
   }
 }
