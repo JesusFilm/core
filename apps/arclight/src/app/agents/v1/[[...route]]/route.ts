@@ -1,20 +1,26 @@
 import { swaggerUI } from '@hono/swagger-ui'
 import { OpenAPIHono, createRoute, z } from '@hono/zod-openapi'
 import { cors } from 'hono/cors'
+import { routePath } from 'hono/route'
 import { handle } from 'hono/vercel'
 
 import { AgentsError, agents } from '../../../../lib/agents'
+import { LLMS_TXT_PATH, buildLlmsTxt } from '../../../../lib/agents/llmsTxt'
 import {
   DEMO_API_KEY,
   EXPOSED_HEADERS,
   checkRateLimit
 } from '../../../../lib/agents/rateLimit'
 import { COLLECTIONS } from '../../../../lib/agents/service'
+import { logger as parentLogger } from '../../../../logger'
 
-const app = new OpenAPIHono({
+const logger = parentLogger.child({ module: 'agents' })
+
+const app = new OpenAPIHono<{ Variables: { errorCode?: string } }>({
   defaultHook: (result, c) => {
     if (result.success) return
     const issue = result.error.issues[0]
+    c.set('errorCode', 'bad_request')
     return c.json(
       {
         error: 'bad_request',
@@ -25,9 +31,54 @@ const app = new OpenAPIHono({
   }
 }).basePath('/agents/v1')
 
-app.use('*', cors({ origin: '*', exposeHeaders: EXPOSED_HEADERS.split(', ') }))
+const operationIds = new Map<string, string>()
 
-const UNLIMITED_PATHS = new Set(['/agents/v1/docs', '/agents/v1/openapi.json'])
+const LOGGABLE_LANGUAGE = /^[A-Za-z0-9-]{1,35}$/
+
+function keyLabel(request: Request): 'anonymous' | 'keyed' {
+  const apiKey =
+    request.headers.get('x-api-key') ??
+    new URL(request.url).searchParams.get('apiKey')
+  return apiKey != null && apiKey !== '' ? 'keyed' : 'anonymous'
+}
+
+app.use('*', async (c, next) => {
+  const startedAt = performance.now()
+  await next()
+  const path = routePath(c, -1)
+  const rawLanguage = c.req.query('language')
+  const language =
+    rawLanguage != null && LOGGABLE_LANGUAGE.test(rawLanguage)
+      ? rawLanguage
+      : undefined
+  const errorCode =
+    c.error instanceof AgentsError ? c.error.code : c.get('errorCode')
+  logger.info({
+    surface: 'rest',
+    operation: operationIds.get(path) ?? path,
+    status: c.res.status,
+    durationMs: Math.round(performance.now() - startedAt),
+    keyLabel: keyLabel(c.req.raw),
+    ...(language != null ? { language } : {}),
+    ...(errorCode != null ? { errorCode } : {})
+  })
+})
+
+app.use(
+  '*',
+  cors({ origin: '*', exposeHeaders: [...EXPOSED_HEADERS.split(', '), 'Link'] })
+)
+
+app.use('*', async (c, next) => {
+  c.header('Link', `<${LLMS_TXT_PATH}>; rel="describedby"`)
+  await next()
+})
+
+const UNLIMITED_PATHS = new Set([
+  '/agents/v1/docs',
+  '/agents/v1/openapi.json',
+  LLMS_TXT_PATH
+])
 
 app.use('*', async (c, next) => {
   if (UNLIMITED_PATHS.has(c.req.path)) {
@@ -37,7 +88,10 @@ app.use('*', async (c, next) => {
   for (const [name, value] of Object.entries(result.headers)) {
     c.header(name, value)
   }
-  if (!result.ok) return c.json(result.body, result.status as 401 | 429)
+  if (!result.ok) {
+    c.set('errorCode', result.body?.error)
+    return c.json(result.body, result.status as 401 | 429)
+  }
   await next()
 })
 
@@ -49,7 +103,8 @@ app.use('*', async (c, next) => {
 
 app.onError((err, c) => {
   if (err instanceof AgentsError) return c.json(err.toJSON(), err.status)
-  console.error(err)
+  logger.error({ err }, 'Unhandled agents error')
+  c.set('errorCode', 'internal_error')
   return c.json(
     { error: 'internal_error', message: 'Something went wrong' },
     500
@@ -371,6 +426,19 @@ const languagesRoute = createRoute({
   responses: { 200: languagesResponse, ...commonErrors }
 })
 
+for (const route of [
+  searchRoute,
+  videoRoute,
+  childrenRoute,
+  videoLanguagesRoute,
+  languagesRoute
+]) {
+  operationIds.set(
+    `/agents/v1${route.path.replace(/{(\w+)}/g, ':$1')}`,
+    route.operationId
+  )
+}
+
 app.openapi(searchRoute, async (c) => {
   const { language, q, collection, limit, cursor } = c.req.valid('query')
   return c.json(
@@ -399,7 +467,7 @@ app.openapi(languagesRoute, async (c) =>
   c.json({ languages: await agents.listLanguages() }, 200)
 )
 
-app.doc('/openapi.json', {
+const openApiConfig = {
   openapi: '3.0.0',
   info: {
     version: '1.0.0',
@@ -407,6 +475,18 @@ app.doc('/openapi.json', {
     description: `Search, then get. Optional header x-api-key: ${DEMO_API_KEY} (60/min per IP); without a key 10/min per IP.`
   },
   servers: [{ url: '/' }]
+}
+
+app.doc('/openapi.json', openApiConfig)
+
+let llmsTxt: string | undefined
+
+app.get('/llms.txt', (c) => {
+  llmsTxt ??= buildLlmsTxt(app.getOpenAPIDocument(openApiConfig), {
+    demoApiKey: DEMO_API_KEY
+  })
+  c.header('Cache-Control', 'public, max-age=300')
+  return c.text(llmsTxt, 200, { 'Content-Type': 'text/plain; charset=utf-8' })
 })
 
 app.get('/docs', swaggerUI({ url: '/agents/v1/openapi.json' }))
