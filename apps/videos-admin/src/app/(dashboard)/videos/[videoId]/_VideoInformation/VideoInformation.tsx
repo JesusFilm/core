@@ -30,8 +30,10 @@ import { graphql } from '@core/shared/gql'
 import { Dialog } from '@core/shared/ui/Dialog'
 
 import { CancelButton } from '../../../../../components/CancelButton'
+import { NestedCollectionWarning } from '../../../../../components/NestedCollectionWarning'
 import { SaveButton } from '../../../../../components/SaveButton'
 import { videoLabels, videoStatuses } from '../../../../../constants'
+import { getErrorMessage } from '../../../../../libs/getErrorMessage'
 import { getSlugFormatError } from '../../../../../libs/getSlugFormatError'
 import { getValidChildLabels } from '../../../../../libs/getValidChildLabels'
 import { DEFAULT_VIDEO_LANGUAGE_ID } from '../../constants'
@@ -80,6 +82,10 @@ export const GET_VIDEO_INFORMATION = graphql(`
       slug
       primaryLanguageId
       parents {
+        id
+        label
+      }
+      children {
         id
         label
       }
@@ -518,9 +524,10 @@ export function VideoInformation({
         setFieldError('url', slugNotUniqueMessage)
         return
       }
-      enqueueSnackbar('Failed to update video information', {
-        variant: 'error'
-      })
+      enqueueSnackbar(
+        getErrorMessage(error, 'Failed to update video information'),
+        { variant: 'error' }
+      )
       return
     }
 
@@ -607,6 +614,10 @@ export function VideoInformation({
               )
             )
         )
+        const hasCollectionParentOrChild = [
+          ...data.adminVideo.parents,
+          ...data.adminVideo.children
+        ].some(({ label }) => label === 'collection')
 
         return (
           <Form>
@@ -736,6 +747,12 @@ export function VideoInformation({
                   </Button>
                 </Box>
               </Stack>
+              {hasCollectionParentOrChild && values.label !== labelBaseline && (
+                <NestedCollectionWarning
+                  parentLabel="collection"
+                  childLabel={values.label}
+                />
+              )}
               <VideoKeywords
                 primaryLanguageId={data.adminVideo.primaryLanguageId}
                 initialKeywords={values.keywords}

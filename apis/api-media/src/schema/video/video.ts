@@ -9,6 +9,7 @@ import {
   prisma
 } from '@core/prisma/media/client'
 
+import { bumpVideoAndAncestorsUpdatedAt } from '../../lib/bumpVideoUpdatedAt'
 import { isPublicSlug } from '../../lib/slugify'
 import { videoCacheReset } from '../../lib/videoCacheReset'
 import {
@@ -99,6 +100,37 @@ async function resolveVideoIdBySlugAlias(id: string): Promise<string | null> {
     select: { videoId: true }
   })
   return alias?.videoId ?? null
+}
+
+async function assertAddedChildrenAreNotAncestors(
+  videoId: string,
+  addedChildIds: string[]
+): Promise<void> {
+  if (addedChildIds.length === 0) return
+
+  const addedChildIdSet = new Set(addedChildIds)
+  const visited = new Set<string>([videoId])
+  let currentLevel = [videoId]
+
+  while (currentLevel.length > 0) {
+    const parents = await prisma.video.findMany({
+      where: { childIds: { hasSome: currentLevel } },
+      select: { id: true }
+    })
+    const nextLevel: string[] = []
+    for (const { id } of parents) {
+      if (addedChildIdSet.has(id)) {
+        throw new GraphQLError(
+          `Video "${id}" cannot be a child of "${videoId}": it already contains "${videoId}".`,
+          { extensions: { code: 'BAD_USER_INPUT' } }
+        )
+      }
+      if (visited.has(id)) continue
+      visited.add(id)
+      nextLevel.push(id)
+    }
+    currentLevel = nextLevel
+  }
 }
 
 interface Info {
@@ -1005,6 +1037,12 @@ builder.mutationFields((t) => ({
         const validChildIds = (input.childIds || []).filter((id) =>
           existingVideoIds.has(id)
         )
+        if (validChildIds.includes(input.id)) {
+          throw new GraphQLError(
+            `Video "${input.id}" cannot be a child of itself.`,
+            { extensions: { code: 'BAD_USER_INPUT' } }
+          )
+        }
         // Only children that were added or removed change any parent's
         // languages. Reconciling every child on a reorder or a single add
         // queued one record per published Variant of every child (55k on
@@ -1018,6 +1056,7 @@ builder.mutationFields((t) => ({
         ]
 
         addedChildIds = validChildIds.filter((id) => !previousChildIds.has(id))
+        await assertAddedChildrenAreNotAncestors(input.id, addedChildIds)
         nextValidChildIds = validChildIds
 
         // Update the children relation, and store only the IDs that
@@ -1330,6 +1369,16 @@ builder.mutationFields((t) => ({
         }
       }
 
+      // Ancestors derive from their children, so tell incremental consumers
+      // that they changed too.
+      if (affectedChildIds.length > 0 || publishedChanged) {
+        try {
+          await bumpVideoAndAncestorsUpdatedAt([video.id])
+        } catch (error) {
+          logger.error({ error, videoId: video.id }, 'updatedAt bump error')
+        }
+      }
+
       // label/childIds/restrictViewPlatforms are embedded in every variant's
       // Algolia record (see buildVideoVariantAlgoliaObject), so changing any
       // of them requires re-indexing all of this video's variants.
@@ -1392,6 +1441,8 @@ builder.mutationFields((t) => ({
           id: true,
           published: true,
           publishedAt: true,
+          // Read before the delete severs the relation.
+          parents: { select: { id: true } },
           // Get data for cleanup that won't cascade automatically
           variants: {
             select: {
@@ -1475,6 +1526,14 @@ builder.mutationFields((t) => ({
         ...query,
         where: { id }
       })
+
+      try {
+        await bumpVideoAndAncestorsUpdatedAt(
+          video.parents?.map((parent) => parent.id) ?? []
+        )
+      } catch (error) {
+        logger.error({ error, videoId: id }, 'updatedAt bump error')
+      }
 
       // Deleting the video cascades its variants away in the DB, but their
       // Algolia records are not cascaded — name them explicitly so the sync

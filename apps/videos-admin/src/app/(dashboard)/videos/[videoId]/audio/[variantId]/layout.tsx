@@ -33,6 +33,7 @@ import {
   isPublishPending
 } from '../../../../../../components/PublishedChip'
 import { videoStatuses } from '../../../../../../constants'
+import { getErrorMessage } from '../../../../../../libs/getErrorMessage'
 import { DEFAULT_VIDEO_LANGUAGE_ID } from '../../../constants'
 import { VariantVideo } from '../_VariantVideo'
 
@@ -141,8 +142,10 @@ function VariantDialogContent({
           scroll: false
         })
       },
-      onError: () => {
-        enqueueSnackbar('Error updating variant', { variant: 'error' })
+      onError: (error) => {
+        enqueueSnackbar(getErrorMessage(error, 'Error updating variant'), {
+          variant: 'error'
+        })
       }
     })
   }

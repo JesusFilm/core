@@ -22,6 +22,7 @@ import { ResultOf, graphql } from '@core/shared/gql'
 
 import { getClient } from '../../../test/client'
 import { prismaMock } from '../../../test/prismaMock'
+import { bumpVideoAndAncestorsUpdatedAt } from '../../lib/bumpVideoUpdatedAt'
 import { videoCacheReset } from '../../lib/videoCacheReset'
 import { enqueueVideoAlgoliaSync } from '../../workers/videoAlgoliaSync'
 import { requestVideoVariantReconciliation } from '../videoVariantReconciliation/requestVideoVariantReconciliation'
@@ -32,6 +33,10 @@ import {
   updateVideoAvailableLanguages
 } from './lib/updateAvailableLanguages'
 import { getLanguageIdFromInfo } from './video'
+
+vi.mock('../../lib/bumpVideoUpdatedAt', () => ({
+  bumpVideoAndAncestorsUpdatedAt: vi.fn().mockResolvedValue([])
+}))
 
 vi.mock('./lib/updateAvailableLanguages', async (importOriginal) => {
   const actual =
@@ -82,6 +87,10 @@ const mockedUpdateVideoAvailableLanguages = vi.mocked(
 const mockedVideoCacheReset = vi.mocked(videoCacheReset)
 
 describe('video', () => {
+  beforeEach(() => {
+    vi.mocked(bumpVideoAndAncestorsUpdatedAt).mockClear()
+  })
+
   const client = getClient()
 
   const authClient = getClient({
@@ -3412,6 +3421,11 @@ describe('video', () => {
         }
       `)
 
+      function mockExistingVideoIds(videos: Array<{ id: string }>): void {
+        prismaMock.video.findMany.mockImplementation(((args: any) =>
+          Promise.resolve(args?.where?.childIds != null ? [] : videos)) as any)
+      }
+
       beforeEach(() => {
         mockedUpdateVideoAvailableLanguages.mockClear()
         mockedUpdateParentCollectionLanguages.mockClear()
@@ -3820,11 +3834,11 @@ describe('video', () => {
           createdAt: new Date(),
           updatedAt: new Date()
         })
-        prismaMock.video.findMany.mockResolvedValue([
+        mockExistingVideoIds([
           { id: 'child1' },
           { id: 'child2' },
           { id: 'parent-id' }
-        ] as any)
+        ])
         prismaMock.video.update.mockResolvedValue({
           id: 'parent-id',
           label: VideoLabel.series,
@@ -3855,6 +3869,10 @@ describe('video', () => {
         expect(result).toHaveProperty('data.videoUpdate', {
           id: 'parent-id'
         })
+
+        expect(bumpVideoAndAncestorsUpdatedAt).toHaveBeenCalledWith([
+          expect.any(String)
+        ])
       })
 
       it('stores only child IDs that resolve to an existing video', async () => {
@@ -3865,10 +3883,7 @@ describe('video', () => {
           createdAt: new Date(),
           updatedAt: new Date()
         })
-        prismaMock.video.findMany.mockResolvedValue([
-          { id: 'child1' },
-          { id: 'parent-id' }
-        ] as any)
+        mockExistingVideoIds([{ id: 'child1' }, { id: 'parent-id' }])
         prismaMock.video.update.mockResolvedValue({
           id: 'parent-id',
           label: VideoLabel.series,
@@ -3917,11 +3932,11 @@ describe('video', () => {
         prismaMock.video.findUnique.mockResolvedValue({
           childIds: ['child1', 'child2']
         } as any)
-        prismaMock.video.findMany.mockResolvedValue([
+        mockExistingVideoIds([
           { id: 'child1' },
           { id: 'child2' },
           { id: 'parent-id' }
-        ] as any)
+        ])
         prismaMock.video.update.mockResolvedValue({
           id: 'parent-id',
           label: VideoLabel.series,
@@ -3971,10 +3986,7 @@ describe('video', () => {
           createdAt: new Date(),
           updatedAt: new Date()
         })
-        prismaMock.video.findMany.mockResolvedValue([
-          { id: 'child1' },
-          { id: 'parent-id' }
-        ] as any)
+        mockExistingVideoIds([{ id: 'child1' }, { id: 'parent-id' }])
         prismaMock.video.update.mockResolvedValue({
           id: 'parent-id',
           label: VideoLabel.series,
@@ -4020,10 +4032,7 @@ describe('video', () => {
           createdAt: new Date(),
           updatedAt: new Date()
         })
-        prismaMock.video.findMany.mockResolvedValue([
-          { id: 'child1' },
-          { id: 'parent-id' }
-        ] as any)
+        mockExistingVideoIds([{ id: 'child1' }, { id: 'parent-id' }])
         prismaMock.video.update.mockResolvedValue({
           id: 'parent-id',
           label: VideoLabel.series,
@@ -4054,10 +4063,7 @@ describe('video', () => {
           createdAt: new Date(),
           updatedAt: new Date()
         })
-        prismaMock.video.findMany.mockResolvedValue([
-          { id: 'child1' },
-          { id: 'parent-id' }
-        ] as any)
+        mockExistingVideoIds([{ id: 'child1' }, { id: 'parent-id' }])
         prismaMock.video.update.mockResolvedValue({
           id: 'parent-id',
           label: VideoLabel.series,
@@ -4129,12 +4135,12 @@ describe('video', () => {
         prismaMock.video.findUnique.mockResolvedValue({
           childIds: ['kept', 'removed']
         } as any)
-        prismaMock.video.findMany.mockResolvedValue([
+        mockExistingVideoIds([
           { id: 'kept' },
           { id: 'removed' },
           { id: 'added' },
           { id: 'parent-id' }
-        ] as any)
+        ])
         prismaMock.video.update.mockResolvedValue({
           id: 'parent-id',
           label: VideoLabel.collection,
@@ -4175,11 +4181,11 @@ describe('video', () => {
         prismaMock.video.findUnique.mockResolvedValue({
           childIds: ['child1', 'child2']
         } as any)
-        prismaMock.video.findMany.mockResolvedValue([
+        mockExistingVideoIds([
           { id: 'child1' },
           { id: 'child2' },
           { id: 'parent-id' }
-        ] as any)
+        ])
         prismaMock.video.update.mockResolvedValue({
           id: 'parent-id',
           label: VideoLabel.collection,
@@ -4199,6 +4205,8 @@ describe('video', () => {
 
         expect(prismaMock.videoVariant.findMany).not.toHaveBeenCalled()
         expect(mockedRequestVideoVariantReconciliation).not.toHaveBeenCalled()
+
+        expect(bumpVideoAndAncestorsUpdatedAt).not.toHaveBeenCalled()
       })
 
       it('should set publishedAt when updating from unpublished to published', async () => {
@@ -5171,6 +5179,10 @@ describe('video', () => {
           },
           expect.anything()
         )
+
+        expect(bumpVideoAndAncestorsUpdatedAt).toHaveBeenCalledWith([
+          expect.any(String)
+        ])
       })
     })
 
@@ -5279,7 +5291,7 @@ describe('video', () => {
 
           expect(result).toHaveProperty('errors.0.message')
           expect((result as any).errors[0].message).toContain(
-            'series with no children cannot have playable variants'
+            'cannot be labelled Series with no children'
           )
           expect((result as any).errors[0].extensions.code).toBe(
             'BAD_USER_INPUT'
@@ -5331,7 +5343,7 @@ describe('video', () => {
           })
 
           expect((result as any).errors[0].message).toContain(
-            'collection with no children cannot have playable variants'
+            'cannot be labelled Collection with no children'
           )
           expect(prismaMock.video.update).not.toHaveBeenCalled()
         })
@@ -5383,7 +5395,7 @@ describe('video', () => {
           })
 
           expect((result as any).errors[0].message).toContain(
-            'series with no children cannot have playable variants'
+            'cannot be labelled Series with no children'
           )
           expect(prismaMock.video.update).not.toHaveBeenCalled()
         })
@@ -5420,7 +5432,7 @@ describe('video', () => {
           })
 
           expect((result as any).errors[0].message).toContain(
-            'featureFilm video "child" cannot be a child of a series'
+            '"child" is labelled Feature Film and cannot be a child of a video labelled Series'
           )
           expect(prismaMock.video.update).not.toHaveBeenCalled()
         })
@@ -5439,6 +5451,155 @@ describe('video', () => {
           })
 
           expect(result).toHaveProperty('data.videoUpdate.id', 'id')
+        })
+
+        it('allows adding a collection to a collection', async () => {
+          mockStoredVideo({
+            label: VideoLabel.collection,
+            childIds: [],
+            playable: false
+          })
+          mockRelatedVideos({ labelsById: { child: VideoLabel.collection } })
+
+          const result = await authClient({
+            document: UPDATE_MUTATION,
+            variables: { input: { id: 'id', childIds: ['child'] } }
+          })
+
+          expect(result).toHaveProperty('data.videoUpdate.id', 'id')
+        })
+
+        it('rejects adding a video as its own child', async () => {
+          mockStoredVideo({
+            label: VideoLabel.collection,
+            childIds: [],
+            playable: false
+          })
+          mockRelatedVideos({})
+
+          const result = await authClient({
+            document: UPDATE_MUTATION,
+            variables: { input: { id: 'id', childIds: ['id'] } }
+          })
+
+          expect((result as any).errors[0].message).toContain(
+            'cannot be a child of itself'
+          )
+          expect((result as any).errors[0].extensions.code).toBe(
+            'BAD_USER_INPUT'
+          )
+          expect(prismaMock.video.update).not.toHaveBeenCalled()
+        })
+
+        it('rejects adding a parent of the video as its child', async () => {
+          mockStoredVideo({
+            label: VideoLabel.collection,
+            childIds: [],
+            playable: false
+          })
+          mockRelatedVideos({
+            labelsById: { child: VideoLabel.collection },
+            parents: [{ id: 'child', label: VideoLabel.collection }]
+          })
+
+          const result = await authClient({
+            document: UPDATE_MUTATION,
+            variables: { input: { id: 'id', childIds: ['child'] } }
+          })
+
+          expect((result as any).errors[0].message).toContain(
+            'it already contains "id"'
+          )
+          expect((result as any).errors[0].extensions.code).toBe(
+            'BAD_USER_INPUT'
+          )
+          expect(prismaMock.video.update).not.toHaveBeenCalled()
+        })
+
+        it('rejects adding a grandparent of the video as its child', async () => {
+          mockStoredVideo({
+            label: VideoLabel.collection,
+            childIds: [],
+            playable: false
+          })
+          const parentsById: Record<string, Array<{ id: string }>> = {
+            id: [{ id: 'middle' }],
+            middle: [{ id: 'child' }]
+          }
+          prismaMock.video.findMany.mockImplementation(((args: any) => {
+            const hasSome: string[] | undefined = args?.where?.childIds?.hasSome
+            if (hasSome != null)
+              return Promise.resolve(
+                hasSome.flatMap((id) => parentsById[id] ?? [])
+              )
+            if (args?.where?.id?.in != null)
+              return Promise.resolve(
+                (args.where.id.in as string[]).map((id) => ({
+                  id,
+                  label: VideoLabel.collection
+                }))
+              )
+            return Promise.resolve([
+              { id: 'id' },
+              { id: 'middle' },
+              { id: 'child' }
+            ])
+          }) as any)
+
+          const result = await authClient({
+            document: UPDATE_MUTATION,
+            variables: { input: { id: 'id', childIds: ['child'] } }
+          })
+
+          expect((result as any).errors[0].message).toContain(
+            'it already contains "id"'
+          )
+          expect(prismaMock.video.update).not.toHaveBeenCalled()
+        })
+
+        it('rejects adding an ancestor more than 25 levels above the video', async () => {
+          mockStoredVideo({
+            label: VideoLabel.collection,
+            childIds: [],
+            playable: false
+          })
+          const chainIds = Array.from({ length: 30 }, (_, i) => `level${i}`)
+          const parentsById: Record<string, Array<{ id: string }>> = {
+            id: [{ id: chainIds[0] }],
+            ...Object.fromEntries(
+              chainIds
+                .slice(0, -1)
+                .map((id, i) => [id, [{ id: chainIds[i + 1] }]])
+            ),
+            [chainIds[chainIds.length - 1]]: [{ id: 'child' }]
+          }
+          prismaMock.video.findMany.mockImplementation(((args: any) => {
+            const hasSome: string[] | undefined = args?.where?.childIds?.hasSome
+            if (hasSome != null)
+              return Promise.resolve(
+                hasSome.flatMap((id) => parentsById[id] ?? [])
+              )
+            if (args?.where?.id?.in != null)
+              return Promise.resolve(
+                (args.where.id.in as string[]).map((id) => ({
+                  id,
+                  label: VideoLabel.collection
+                }))
+              )
+            return Promise.resolve(
+              ['id', ...chainIds, 'child'].map((id) => ({ id }))
+            )
+          }) as any)
+
+          const result = await authClient({
+            document: UPDATE_MUTATION,
+            variables: { input: { id: 'id', childIds: ['child'] } }
+          })
+
+          expect((result as any).errors[0].message).toContain(
+            'it already contains "id"'
+          )
+          expect(prismaMock.video.update).not.toHaveBeenCalled()
         })
 
         it('does not re-check children that were already attached', async () => {
@@ -5476,7 +5637,7 @@ describe('video', () => {
           })
 
           expect((result as any).errors[0].message).toContain(
-            'featureFilm video "legacy" cannot be a child of a series'
+            '"legacy" is labelled Feature Film and cannot be a child of a video labelled Series'
           )
           expect(prismaMock.video.update).not.toHaveBeenCalled()
         })
@@ -5497,7 +5658,7 @@ describe('video', () => {
           })
 
           expect((result as any).errors[0].message).toContain(
-            'segment video "id" cannot be a child of a collection'
+            '"id" is labelled Clip and cannot be a child of a video labelled Collection'
           )
           expect(prismaMock.video.update).not.toHaveBeenCalled()
         })
@@ -5547,7 +5708,7 @@ describe('video', () => {
           })
 
           expect((result as any).errors[0].message).toContain(
-            'featureFilm video "child" cannot be a child of a series'
+            '"child" is labelled Feature Film and cannot be a child of a video labelled Series'
           )
           expect((result as any).errors[0].extensions.code).toBe(
             'BAD_USER_INPUT'
