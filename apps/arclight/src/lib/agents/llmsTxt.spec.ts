@@ -62,6 +62,8 @@ describe('buildLlmsTxt', () => {
   })
 
   it('handles a document without paths', () => {
-    expect(buildLlmsTxt({}, { demoApiKey: 'demo-key' })).toContain('## Endpoints\n\n\n## Reference')
+    expect(buildLlmsTxt({}, { demoApiKey: 'demo-key' })).toContain(
+      '## Endpoints\n\n\n## Reference'
+    )
   })
 })
