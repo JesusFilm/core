@@ -1,5 +1,9 @@
 import { handleMcp } from '../../../lib/agents/mcp'
-import { EXPOSED_HEADERS, checkRateLimit } from '../../../lib/agents/rateLimit'
+import {
+  EXPOSED_HEADERS,
+  checkApiKey,
+  checkRateLimit
+} from '../../../lib/agents/rateLimit'
 
 const LOCAL_HOSTS = ['localhost', '127.0.0.1', '[::1]']
 const PUBLIC_DOMAINS = ['arclight.org', 'arc.gt']
@@ -80,9 +84,15 @@ function guarded(
   }
 }
 
-export const POST = guarded((request) =>
-  handleMcp(request, () => checkRateLimit(request))
-)
+export const POST = guarded((request) => {
+  // Checked up front so setup messages, which spend no token, still get the
+  // same rejection REST gives an unknown key.
+  const rejected = checkApiKey(request)
+  if (rejected != null) {
+    return Response.json(rejected.body, { status: rejected.status })
+  }
+  return handleMcp(request, () => checkRateLimit(request))
+})
 
 export const OPTIONS = guarded(() => new Response(null, { status: 204 }))
 

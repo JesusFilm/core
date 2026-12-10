@@ -154,26 +154,34 @@ function clientIp(request: Request): string {
   return peer
 }
 
+function apiKeyOf(request: Request): string | null {
+  const apiKey =
+    request.headers.get('x-api-key') ??
+    new URL(request.url).searchParams.get('apiKey')
+  return apiKey === '' ? null : apiKey
+}
+
+export function checkApiKey(request: Request): RateLimitResult | undefined {
+  const apiKey = apiKeyOf(request)
+  if (apiKey == null || PLANS.has(apiKey)) return undefined
+  return {
+    ok: false,
+    status: 401,
+    headers: {},
+    body: {
+      error: 'invalid_api_key',
+      message: `Unknown API key. Send "x-api-key: ${DEMO_API_KEY}" or no key at all.`
+    }
+  }
+}
+
 export async function checkRateLimit(
   request: Request
 ): Promise<RateLimitResult> {
-  const url = new URL(request.url)
-  const apiKey =
-    request.headers.get('x-api-key') ?? url.searchParams.get('apiKey')
+  const rejected = checkApiKey(request)
+  if (rejected != null) return rejected
 
-  if (apiKey != null && apiKey !== '' && !PLANS.has(apiKey)) {
-    return {
-      ok: false,
-      status: 401,
-      headers: {},
-      body: {
-        error: 'invalid_api_key',
-        message: `Unknown API key. Send "x-api-key: ${DEMO_API_KEY}" or no key at all.`
-      }
-    }
-  }
-
-  const plan = apiKey != null && apiKey !== '' ? apiKey : 'anonymous'
+  const plan = apiKeyOf(request) ?? 'anonymous'
   const limit = PLANS.get(plan)?.limit ?? 0
   const windowIndex = Math.floor(Date.now() / WINDOW_MS)
   const resetAt = (windowIndex + 1) * WINDOW_MS

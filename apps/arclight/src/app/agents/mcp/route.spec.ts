@@ -94,6 +94,12 @@ describe('/agents/mcp', () => {
     expect(response.headers.get('RateLimit-Remaining')).toBe('9')
   })
 
+  it('rejects an unknown api key on a setup message, as REST does', async () => {
+    const response = await POST(post('10.1.0.9', { 'x-api-key': 'nope' }))
+    expect(response.status).toBe(401)
+    expect((await response.json()).error).toBe('invalid_api_key')
+  })
+
   it('answers a same-origin CORS preflight', async () => {
     const response = await OPTIONS(
       bare('OPTIONS', { origin: 'https://api.arclight.org' })
