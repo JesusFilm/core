@@ -100,7 +100,9 @@ describe('GET /agents/v1/llms.txt', () => {
     for (const operationId of operationIds) {
       expect(text.split(`\`${operationId}\``)).toHaveLength(2)
     }
-    expect(text).toBe(buildLlmsTxt(document, { rateLimits: describeRateLimits() }))
+    expect(text).toBe(
+      buildLlmsTxt(document, { rateLimits: describeRateLimits() })
+    )
   })
 
   it('links only to paths that answer 200', async () => {
