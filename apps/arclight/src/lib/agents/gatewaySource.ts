@@ -1,3 +1,6 @@
+import { logger as parentLogger } from '../../logger'
+import { generateCacheKey, getWithStaleCache } from '../cache'
+
 import {
   AgentsSource,
   LanguageRef,
@@ -11,8 +14,10 @@ import {
 const GATEWAY_URL =
   process.env.AGENTS_GATEWAY_URL ?? 'https://api-gateway.central.jesusfilm.org/'
 
-const CACHE_TTL_MS = 10 * 60 * 1000
 const GATEWAY_TIMEOUT_MS = 10_000
+const SLOW_GATEWAY_MS = 1000
+
+const logger = parentLogger.child({ module: 'agents' })
 
 interface GatewayText {
   value: string
@@ -97,13 +102,16 @@ const LISTING_QUERY = `
   }
 `
 
-const cache = new Map<string, { expires: number; value: unknown }>()
+interface GatewayBody<T> {
+  data?: T
+  errors?: Array<{ message: string }>
+}
 
 async function post<T>(
   name: string,
   query: string,
   variables: Record<string, unknown>
-): Promise<{ data?: T; errors?: Array<{ message: string }> }> {
+): Promise<GatewayBody<T>> {
   let response: Response
   try {
     response = await fetch(GATEWAY_URL, {
@@ -122,13 +130,38 @@ async function post<T>(
     throw new SourceError(`Gateway returned ${response.status} for ${name}`)
   }
   try {
-    return (await response.json()) as {
-      data?: T
-      errors?: Array<{ message: string }>
-    }
+    return (await response.json()) as GatewayBody<T>
   } catch {
     throw new SourceError(`Gateway returned invalid JSON for ${name}`)
   }
+}
+
+async function load<T>(
+  name: string,
+  query: string,
+  variables: Record<string, unknown>,
+  notFoundValue?: T
+): Promise<{ value: T }> {
+  const startedAt = performance.now()
+  let body: GatewayBody<T>
+  try {
+    body = await post<T>(name, query, variables)
+  } finally {
+    const durationMs = Math.round(performance.now() - startedAt)
+    if (durationMs > SLOW_GATEWAY_MS) {
+      logger.warn({ query: name, durationMs }, 'Slow gateway request')
+    }
+  }
+  if ((body.errors?.length ?? 0) > 0) {
+    const notFound =
+      body.errors?.some((e) => /not found/i.test(e.message)) ?? false
+    if (notFound && notFoundValue !== undefined) return { value: notFoundValue }
+    throw new SourceError(`Gateway error in ${name}`)
+  }
+  if (body.data == null) {
+    throw new SourceError(`Gateway returned no data for ${name}`)
+  }
+  return { value: body.data }
 }
 
 async function request<T>(
@@ -137,22 +170,12 @@ async function request<T>(
   variables: Record<string, unknown>,
   notFoundValue?: T
 ): Promise<T> {
-  const key = JSON.stringify([name, variables])
-  const hit = cache.get(key)
-  if (hit != null && hit.expires > Date.now()) return hit.value as T
-
-  const body = await post<T>(name, query, variables)
-  if ((body.errors?.length ?? 0) > 0) {
-    const notFound =
-      body.errors?.some((e) => /not found/i.test(e.message)) ?? false
-    if (notFound && notFoundValue !== undefined) return notFoundValue
-    throw new SourceError(`Gateway error in ${name}`)
-  }
-  if (body.data == null) {
-    throw new SourceError(`Gateway returned no data for ${name}`)
-  }
-  cache.set(key, { expires: Date.now() + CACHE_TTL_MS, value: body.data })
-  return body.data
+  let pending: Promise<{ value: T }> | undefined
+  const { value } = await getWithStaleCache(
+    generateCacheKey(['agents', name, JSON.stringify(variables)]),
+    () => (pending ??= load(name, query, variables, notFoundValue))
+  )
+  return value
 }
 
 function localized(texts: GatewayText[]): LocalizedText[] {

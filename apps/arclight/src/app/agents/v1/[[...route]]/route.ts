@@ -1,6 +1,7 @@
 import { swaggerUI } from '@hono/swagger-ui'
 import { OpenAPIHono, createRoute, z } from '@hono/zod-openapi'
 import { cors } from 'hono/cors'
+import { routePath } from 'hono/route'
 import { handle } from 'hono/vercel'
 
 import { AgentsError, agents } from '../../../../lib/agents'
@@ -11,11 +12,15 @@ import {
   checkRateLimit
 } from '../../../../lib/agents/rateLimit'
 import { COLLECTIONS } from '../../../../lib/agents/service'
+import { logger as parentLogger } from '../../../../logger'
 
-const app = new OpenAPIHono({
+const logger = parentLogger.child({ module: 'agents' })
+
+const app = new OpenAPIHono<{ Variables: { errorCode?: string } }>({
   defaultHook: (result, c) => {
     if (result.success) return
     const issue = result.error.issues[0]
+    c.set('errorCode', 'bad_request')
     return c.json(
       {
         error: 'bad_request',
@@ -25,6 +30,39 @@ const app = new OpenAPIHono({
     )
   }
 }).basePath('/agents/v1')
+
+const operationIds = new Map<string, string>()
+
+const LOGGABLE_LANGUAGE = /^[A-Za-z0-9-]{1,35}$/
+
+function keyLabel(request: Request): 'anonymous' | 'keyed' {
+  const apiKey =
+    request.headers.get('x-api-key') ??
+    new URL(request.url).searchParams.get('apiKey')
+  return apiKey != null && apiKey !== '' ? 'keyed' : 'anonymous'
+}
+
+app.use('*', async (c, next) => {
+  const startedAt = performance.now()
+  await next()
+  const path = routePath(c, -1)
+  const rawLanguage = c.req.query('language')
+  const language =
+    rawLanguage != null && LOGGABLE_LANGUAGE.test(rawLanguage)
+      ? rawLanguage
+      : undefined
+  const errorCode =
+    c.error instanceof AgentsError ? c.error.code : c.get('errorCode')
+  logger.info({
+    surface: 'rest',
+    operation: operationIds.get(path) ?? path,
+    status: c.res.status,
+    durationMs: Math.round(performance.now() - startedAt),
+    keyLabel: keyLabel(c.req.raw),
+    ...(language != null ? { language } : {}),
+    ...(errorCode != null ? { errorCode } : {})
+  })
+})
 
 app.use(
   '*',
@@ -46,17 +84,27 @@ app.use('*', async (c, next) => {
   if (UNLIMITED_PATHS.has(c.req.path)) {
     return next()
   }
-  const result = checkRateLimit(c.req.raw)
+  const result = await checkRateLimit(c.req.raw)
   for (const [name, value] of Object.entries(result.headers)) {
     c.header(name, value)
   }
-  if (!result.ok) return c.json(result.body, result.status as 401 | 429)
+  if (!result.ok) {
+    c.set('errorCode', result.body?.error)
+    return c.json(result.body, result.status as 401 | 429)
+  }
   await next()
+})
+
+app.use('*', async (c, next) => {
+  await next()
+  if (c.res.status !== 200 || UNLIMITED_PATHS.has(c.req.path)) return
+  c.res.headers.set('Cache-Control', 'public, max-age=300')
 })
 
 app.onError((err, c) => {
   if (err instanceof AgentsError) return c.json(err.toJSON(), err.status)
-  console.error(err)
+  logger.error({ err }, 'Unhandled agents error')
+  c.set('errorCode', 'internal_error')
   return c.json(
     { error: 'internal_error', message: 'Something went wrong' },
     500
@@ -377,6 +425,19 @@ const languagesRoute = createRoute({
     'Every language search accepts. A single video may be offered in fewer; check listVideoLanguages.',
   responses: { 200: languagesResponse, ...commonErrors }
 })
+
+for (const route of [
+  searchRoute,
+  videoRoute,
+  childrenRoute,
+  videoLanguagesRoute,
+  languagesRoute
+]) {
+  operationIds.set(
+    `/agents/v1${route.path.replace(/{(\w+)}/g, ':$1')}`,
+    route.operationId
+  )
+}
 
 app.openapi(searchRoute, async (c) => {
   const { language, q, collection, limit, cursor } = c.req.valid('query')
