@@ -1806,7 +1806,7 @@ describe('videoVariant', () => {
         })) as { errors?: { message: string }[] }
 
         expect(result.errors?.[0].message).toContain(
-          'series with no children cannot have playable variants'
+          'it is labelled Series and has no children'
         )
         expect(prismaMock.videoVariant.create).not.toHaveBeenCalled()
       })
@@ -1864,7 +1864,7 @@ describe('videoVariant', () => {
         })) as { errors?: { message: string }[] }
 
         expect(result.errors?.[0].message).toContain(
-          'series with no children cannot have playable variants'
+          'it is labelled Series and has no children'
         )
         expect(prismaMock.videoVariant.create).not.toHaveBeenCalled()
       })
@@ -3032,7 +3032,7 @@ describe('videoVariant', () => {
         })) as { errors?: { message: string }[] }
 
         expect(result.errors?.[0].message).toContain(
-          'collection with no children cannot have playable variants'
+          'it is labelled Collection and has no children'
         )
         expect(prismaMock.videoVariant.update).not.toHaveBeenCalled()
       })
@@ -3089,7 +3089,7 @@ describe('videoVariant', () => {
         })) as { errors?: { message: string }[] }
 
         expect(result.errors?.[0].message).toContain(
-          'collection with no children cannot have playable variants'
+          'it is labelled Collection and has no children'
         )
         expect(prismaMock.videoVariant.update).not.toHaveBeenCalled()
       })

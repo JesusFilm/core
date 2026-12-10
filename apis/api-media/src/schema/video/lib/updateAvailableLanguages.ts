@@ -396,9 +396,10 @@ export function sameLanguageSet(a: string[], b: string[]): boolean {
 // a collection that lists a video directly and also via a series inside it)
 // settle on the deeper branch's result instead of being left stale. The walk
 // stops when a level changes nothing (recomputes are idempotent, so a fixpoint
-// is reached), and `MAX_CASCADE_LEVELS` bounds it so a cycle in the
+// is reached), and `MAX_RECOMPUTES_PER_ANCESTOR` bounds it so a cycle in the
 // children/parents relation (A contains B, B contains A) can never run
-// forever. The video that started the cascade is never recomputed by it.
+// forever. The bound is per ancestor rather than on depth, so an acyclic
+// hierarchy of any depth (collections may now nest) is walked to its root. The video that started the cascade is never recomputed by it.
 //
 // Failures do not stop the walk, but they are never swallowed. A failed
 // recompute is recorded, that ancestor's own parents are not walked (they
@@ -406,9 +407,11 @@ export function sameLanguageSet(a: string[], b: string[]): boolean {
 // level and any independent branches still complete, and the collected
 // errors are rethrown as an `AggregateError` once the walk finishes - so the
 // caller can retry or roll back instead of silently inheriting a stale tree.
-// Upper bound on the walk's depth. Real hierarchies are 3-4 levels; this only
-// ever bites on a cyclic children/parents relation.
-const MAX_CASCADE_LEVELS = 25
+// Upper bound on how often one ancestor is recomputed in a single walk. In an
+// acyclic hierarchy an ancestor is only recomputed again when it is reachable
+// at another depth, so this only ever bites on a cyclic children/parents
+// relation.
+const MAX_RECOMPUTES_PER_ANCESTOR = 25
 
 export async function updateParentCollectionLanguages(
   childVideoId: string
@@ -420,22 +423,24 @@ export async function updateParentCollectionLanguages(
     childVideoId,
     failures
   )
-  let levelsWalked = 0
+  const recomputeCounts = new Map<string, number>()
 
   while (currentLevel.length > 0) {
-    if (++levelsWalked > MAX_CASCADE_LEVELS) {
-      logger.warn(
-        { childVideoId, levelsWalked },
-        'availableLanguages cascade hit the level cap - a cycle in the video children/parents relation; stopping the walk'
-      )
-      break
-    }
-
     // Ancestors at this depth whose recomputed value actually changed -
     // only those can affect the level above them.
     const changed: string[] = []
 
     for (const videoId of currentLevel) {
+      const recomputeCount = recomputeCounts.get(videoId) ?? 0
+      if (recomputeCount >= MAX_RECOMPUTES_PER_ANCESTOR) {
+        logger.warn(
+          { childVideoId, videoId, recomputeCount },
+          'availableLanguages cascade hit the recompute cap - a cycle in the video children/parents relation; not walking past this ancestor'
+        )
+        continue
+      }
+      recomputeCounts.set(videoId, recomputeCount + 1)
+
       try {
         const { before, after } = await updateVideoAvailableLanguages(videoId)
 

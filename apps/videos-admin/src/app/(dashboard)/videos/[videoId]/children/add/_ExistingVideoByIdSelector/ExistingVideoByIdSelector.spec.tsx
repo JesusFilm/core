@@ -10,6 +10,7 @@ const GET_VIDEO_BY_ID = graphql(`
   query GetVideoById($id: ID!) {
     adminVideo(id: $id) {
       id
+      label
       title {
         primary
         value
@@ -32,6 +33,7 @@ describe('ExistingVideoByIdSelector', () => {
         data: {
           adminVideo: {
             id: 'video123',
+            label: 'episode',
             title: [{ primary: true, value: 'Test Video' }]
           }
         }
@@ -171,5 +173,40 @@ describe('ExistingVideoByIdSelector', () => {
     await userEvent.click(cancelButton)
 
     expect(handleCancel).toHaveBeenCalled()
+  })
+
+  it('warns before adding a collection to a collection, then continues', async () => {
+    const collectionMock = {
+      request: { query: GET_VIDEO_BY_ID, variables: { id: 'nested' } },
+      result: {
+        data: {
+          adminVideo: {
+            id: 'nested',
+            label: 'collection' as const,
+            title: [{ primary: true, value: 'Nested' }]
+          }
+        }
+      }
+    }
+    render(
+      <MockedProvider mocks={[collectionMock, collectionMock]}>
+        <ExistingVideoByIdSelector
+          parentLabel="collection"
+          onSelect={handleSelect}
+        />
+      </MockedProvider>
+    )
+
+    await userEvent.type(screen.getByLabelText('Video ID'), 'nested')
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+
+    expect(
+      await screen.findByText(/Nested collections are not recommended/)
+    ).toBeInTheDocument()
+    expect(handleSelect).not.toHaveBeenCalled()
+
+    await userEvent.click(screen.getByRole('button', { name: 'Add anyway' }))
+
+    await waitFor(() => expect(handleSelect).toHaveBeenCalledWith('nested'))
   })
 })
