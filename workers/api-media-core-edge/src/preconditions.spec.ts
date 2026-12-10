@@ -58,6 +58,24 @@ describe('evaluatePreconditions', () => {
     expect(evaluate({ 'if-unmodified-since': 'yesterday' })).toBe('proceed')
   })
 
+  // ISO 8601 is not an HTTP-date, although `Date.parse` accepts it.
+  it('ignores ISO 8601 dates', () => {
+    expect(evaluate({ 'if-unmodified-since': '2026-12-04' })).toBe('proceed')
+    expect(evaluate({ 'if-modified-since': '2026-12-05' })).toBe('proceed')
+    expect(evaluate({ 'if-modified-since': '2026-12-05T00:00:00Z' })).toBe(
+      'proceed'
+    )
+  })
+
+  it('accepts the obsolete HTTP-date formats', () => {
+    expect(
+      evaluate({ 'if-unmodified-since': 'Friday, 04-Dec-26 11:59:59 GMT' })
+    ).toBe('failed')
+    expect(evaluate({ 'if-modified-since': 'Fri Dec  4 12:00:00 2026' })).toBe(
+      'not-modified'
+    )
+  })
+
   it('checks If-Match before If-None-Match', () => {
     expect(evaluate({ 'if-match': '"old"', 'if-none-match': '"old"' })).toBe(
       'failed'
@@ -113,5 +131,16 @@ describe('onlyIfHeaders', () => {
       'if-unmodified-since': LAST_MODIFIED,
       'if-modified-since': LAST_MODIFIED
     })
+  })
+
+  it('drops dates that are not HTTP-dates', () => {
+    const headers = onlyIfHeaders(
+      new Headers({
+        'if-unmodified-since': '2026-12-04',
+        'if-modified-since': 'yesterday'
+      })
+    )
+
+    expect(Object.fromEntries(headers.entries())).toEqual({})
   })
 })

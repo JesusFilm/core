@@ -540,6 +540,17 @@ describe('api-media-core-edge', () => {
           'an earlier If-Modified-Since',
           () => ({ 'if-modified-since': PAST }),
           200
+        ],
+        // Not HTTP-dates, so ignored rather than evaluated.
+        [
+          'an ISO 8601 If-Unmodified-Since',
+          () => ({ 'if-unmodified-since': '2001-01-01' }),
+          200
+        ],
+        [
+          'an ISO 8601 If-Modified-Since',
+          () => ({ 'if-modified-since': '2100-01-01' }),
+          200
         ]
       ]
 

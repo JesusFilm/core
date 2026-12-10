@@ -1,15 +1,15 @@
 # api-media-core-edge (media edge worker)
 
-The Cloudflare Worker on `api-media-core.jesusfilm.org/*` (`workers/api-media-core-edge`), the public domain of api-media's R2 bucket `prd-api-media-core`. Serves videos from the NZ Mirror with an R2 Fallback and everything else from R2. Owns no entities; the bucket's objects are written by api-media.
+The edge Worker in front of api-media's public media bucket: every public request for a media file passes through it. It serves videos from the NZ Mirror with an R2 Fallback, and everything else from R2. Owns no entities; api-media writes the bucket. Routes, hosts and endpoints are in README.md.
 
 ## Language
 
 **NZ Mirror**:
-The anonymous S3 endpoint `https://s3.jesusfilm.nz/prd-api-media-core/` (Versity S3 Gateway), a one-way copy of the bucket synced from R2 by Tatai. Serves video keys only. Copies new and changed objects but never deletions.
+A one-way copy of the media bucket hosted in New Zealand and synced from R2 by Tatai. The Worker serves Video Keys from it. It picks up new and changed files but never deletions.
 _Avoid_: CDN, origin (it is a copy, not the source of truth)
 
 **Video Key**:
-A key ending in `.mp4`, `.mov` or `.m4v`, case-insensitively. The only keys the Worker asks the NZ Mirror for; subtitles, audio previews, flags and backups always come from R2.
+A bucket key that names a video file. Only Video Keys are served from the NZ Mirror; subtitles, audio previews, flags and backups always come from R2.
 _Avoid_: media file (subtitles are media too)
 
 **R2 Fallback**:
@@ -17,7 +17,7 @@ Serving a Video Key from R2 because the NZ Mirror could not serve it: it failed,
 _Avoid_: failover, retry
 
 **Media Source**:
-The `x-media-source` response header, `nz` or `r2`, naming which store answered.
+The store that answered a request: the NZ Mirror or R2. Every served response names it.
 
 **Test Host**:
-`api-media-core-nz.jesusfilm.org`, a custom domain on the same Worker for checking it without the public route.
+A second hostname on the same Worker, used to check it without going through the public route.

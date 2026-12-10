@@ -5,6 +5,8 @@
  * that a condition failed without saying which one.
  */
 
+import { parseHttpDate } from './httpDate'
+
 export type PreconditionOutcome = 'proceed' | 'not-modified' | 'failed'
 
 interface Validators {
@@ -40,12 +42,6 @@ function weakMatch(header: string, etag: string): boolean {
   return entityTags(header).some((tag) => opaque(tag) === opaque(etag))
 }
 
-function httpDate(value: string | null): number | null {
-  if (value === null) return null
-  const time = Date.parse(value)
-  return Number.isNaN(time) ? null : time
-}
-
 /** Last-Modified as sent, which has whole-second precision. */
 function lastModified(object: Validators): number {
   return Math.floor(object.uploaded.getTime() / 1000) * 1000
@@ -64,7 +60,7 @@ export function evaluatePreconditions(
   if (ifMatch !== null) {
     if (!strongMatch(ifMatch, object.httpEtag)) return 'failed'
   } else {
-    const ifUnmodifiedSince = httpDate(headers.get('if-unmodified-since'))
+    const ifUnmodifiedSince = parseHttpDate(headers.get('if-unmodified-since'))
     if (
       ifUnmodifiedSince !== null &&
       lastModified(object) > ifUnmodifiedSince
@@ -77,7 +73,7 @@ export function evaluatePreconditions(
   if (ifNoneMatch !== null) {
     return weakMatch(ifNoneMatch, object.httpEtag) ? 'not-modified' : 'proceed'
   }
-  const ifModifiedSince = httpDate(headers.get('if-modified-since'))
+  const ifModifiedSince = parseHttpDate(headers.get('if-modified-since'))
   if (ifModifiedSince !== null && lastModified(object) <= ifModifiedSince) {
     return 'not-modified'
   }
@@ -87,7 +83,8 @@ export function evaluatePreconditions(
 /**
  * The request's conditional headers as R2's `onlyIf` should see them: R2
  * applies every header it is given, so drop the date condition that RFC 9110
- * says to ignore when the matching entity-tag condition is present.
+ * says to ignore when the matching entity-tag condition is present, and any
+ * date that is not an HTTP-date (R2 may parse what RFC 9110 says to ignore).
  */
 export function onlyIfHeaders(headers: Headers): Headers {
   const out = new Headers()
@@ -95,9 +92,13 @@ export function onlyIfHeaders(headers: Headers): Headers {
     const value = headers.get(name)
     if (value !== null) out.set(name, value)
   }
+  const copyDate = (name: string): void => {
+    const value = headers.get(name)
+    if (value !== null && parseHttpDate(value) !== null) out.set(name, value)
+  }
   if (headers.has('if-match')) copy('if-match')
-  else copy('if-unmodified-since')
+  else copyDate('if-unmodified-since')
   if (headers.has('if-none-match')) copy('if-none-match')
-  else copy('if-modified-since')
+  else copyDate('if-modified-since')
   return out
 }

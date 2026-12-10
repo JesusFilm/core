@@ -52,8 +52,9 @@ time) and `Accept-Ranges: bytes`. A fallen-back video gets
 - **Conditional** (GET and HEAD), evaluated in RFC 9110 order: a failed
   `If-Match` (or, only without it, `If-Unmodified-Since`) answers `412`; then a
   matching `If-None-Match` (or, only without it, a satisfied
-  `If-Modified-Since`) answers `304`. R2's `onlyIf` gets the same headers with
-  the ignored date condition dropped; when it reports a failure the Worker's
+  `If-Modified-Since`) answers `304`. A date that is not an RFC 9110
+  HTTP-date (an ISO 8601 date, say) is ignored. R2's `onlyIf` gets the same
+  headers with the ignored date conditions dropped; when it reports a failure the Worker's
   own evaluation picks 412 or 304, since R2 does not say which condition
   failed.
 - **Storage errors**: any other R2 failure answers `500` and logs
@@ -63,6 +64,11 @@ time) and `Accept-Ranges: bytes`. A fallen-back video gets
   or it emits `bytes NaN-...`.
 
 There is no caching layer (no Cache API); the mirror sends `no-store` anyway.
+
+Hosts, routes and endpoints named in `GLOSSARY.md` terms: the **NZ Mirror** is
+`https://s3.jesusfilm.nz/prd-api-media-core/`, **Video Keys** are the
+extensions above, the **Media Source** is the `x-media-source` header, and the
+**Test Host** is `api-media-core-nz.jesusfilm.org`.
 
 ## Environments
 
