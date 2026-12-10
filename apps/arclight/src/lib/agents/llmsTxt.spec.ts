@@ -15,7 +15,7 @@ const document = {
 }
 
 describe('buildLlmsTxt', () => {
-  const text = buildLlmsTxt(document)
+  const text = buildLlmsTxt(document, { demoApiKey: 'demo-key' })
 
   it('puts the sections in order', () => {
     const headings = text.split('\n').filter((line) => line.startsWith('#'))
@@ -41,6 +41,10 @@ describe('buildLlmsTxt', () => {
     ])
   })
 
+  it('names the demo API key to send', () => {
+    expect(text).toContain('`x-api-key: demo-key`')
+  })
+
   it('requires attribution with the terms link', () => {
     expect(text).toContain(TERMS.attribution)
     expect(text).toContain(`(${TERMS.url})`)
@@ -58,6 +62,6 @@ describe('buildLlmsTxt', () => {
   })
 
   it('handles a document without paths', () => {
-    expect(buildLlmsTxt({})).toContain('## Endpoints\n\n\n## Reference')
+    expect(buildLlmsTxt({}, { demoApiKey: 'demo-key' })).toContain('## Endpoints\n\n\n## Reference')
   })
 })

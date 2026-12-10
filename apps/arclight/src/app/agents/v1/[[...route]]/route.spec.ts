@@ -96,7 +96,7 @@ describe('GET /agents/v1/llms.txt', () => {
     for (const operationId of operationIds) {
       expect(text.split(`\`${operationId}\``)).toHaveLength(2)
     }
-    expect(text).toBe(buildLlmsTxt(document))
+    expect(text).toBe(buildLlmsTxt(document, { demoApiKey: 'demo' }))
   })
 
   it('links only to paths that answer 200', async () => {

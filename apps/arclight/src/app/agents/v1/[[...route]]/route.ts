@@ -482,7 +482,9 @@ app.doc('/openapi.json', openApiConfig)
 let llmsTxt: string | undefined
 
 app.get('/llms.txt', (c) => {
-  llmsTxt ??= buildLlmsTxt(app.getOpenAPIDocument(openApiConfig))
+  llmsTxt ??= buildLlmsTxt(app.getOpenAPIDocument(openApiConfig), {
+    demoApiKey: DEMO_API_KEY
+  })
   c.header('Cache-Control', 'public, max-age=300')
   return c.text(llmsTxt, 200, { 'Content-Type': 'text/plain; charset=utf-8' })
 })
