@@ -632,7 +632,7 @@ def run(github: GitHub, event_name: str, event: dict):
         return
 
     if event_name not in {
-        "pull_request_target",
+        "pull_request",
         "pull_request_review",
         "review_recovery",
     }:

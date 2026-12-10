@@ -316,7 +316,7 @@ class HandlerTests(unittest.TestCase):
     def setUp(self):
         self.github = MemoryGitHub()
 
-    def handle(self, action="opened", event_name="pull_request_target", payload=None):
+    def handle(self, action="opened", event_name="pull_request", payload=None):
         run(self.github, event_name, payload or event(action))
 
     def merge(self, base="main"):
@@ -1133,7 +1133,7 @@ class IssueLookupTests(unittest.TestCase):
         github.pr["state"] = "MERGED"
         payload = event("closed")
         payload["pull_request"]["merged"] = True
-        run(github, "pull_request_target", payload)
+        run(github, "pull_request", payload)
 
     def test_declared_pr_number_is_ignored_without_creating_a_card(self):
         github = MemoryGitHub()
