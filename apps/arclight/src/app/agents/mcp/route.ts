@@ -85,8 +85,6 @@ function guarded(
 }
 
 export const POST = guarded((request) => {
-  // Checked up front so setup messages, which spend no token, still get the
-  // same rejection REST gives an unknown key.
   const rejected = checkApiKey(request)
   if (rejected != null) {
     return Response.json(rejected.body, { status: rejected.status })
