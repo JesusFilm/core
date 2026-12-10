@@ -8,6 +8,7 @@ import { GET as rest } from '../../app/agents/v1/[[...route]]/route'
 import { logger } from '../../logger'
 
 import { createMcpEndpoint, handleMcp } from './mcp'
+import type { RateLimitResult } from './rateLimit'
 import { AgentsError, AgentsService, createAgentsService } from './service'
 
 interface ServiceModule {
@@ -25,6 +26,17 @@ vi.mock('../../logger', () => {
   }
   return { logger: mockLogger }
 })
+
+vi.mock('./rateLimit', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./rateLimit')>()),
+  checkRateLimit: vi.fn(
+    async (): Promise<RateLimitResult> => ({
+      ok: true,
+      status: 200,
+      headers: {}
+    })
+  )
+}))
 
 vi.mock('.', async () => {
   const { AgentsError, createAgentsService } =
