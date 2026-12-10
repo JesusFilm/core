@@ -10,6 +10,7 @@ const SEARCH_VIDEOS = graphql(`
   query SearchVideos($title: String!) {
     adminVideos(where: { title: $title }, limit: 20) {
       id
+      label
       title {
         primary
         value
@@ -33,10 +34,12 @@ describe('ExistingVideoSelector', () => {
           adminVideos: [
             {
               id: 'video1',
+              label: 'episode',
               title: [{ primary: true, value: 'Test Video 1' }]
             },
             {
               id: 'video2',
+              label: 'collection',
               title: [{ primary: true, value: 'Test Video 2' }]
             }
           ]
@@ -53,10 +56,12 @@ describe('ExistingVideoSelector', () => {
           adminVideos: [
             {
               id: 'video1',
+              label: 'episode',
               title: [{ primary: true, value: 'Test Video 1' }]
             },
             {
               id: 'video2',
+              label: 'collection',
               title: [{ primary: true, value: 'Test Video 2' }]
             }
           ]
@@ -73,10 +78,12 @@ describe('ExistingVideoSelector', () => {
           adminVideos: [
             {
               id: 'video1',
+              label: 'episode',
               title: [{ primary: true, value: 'Test Video 1' }]
             },
             {
               id: 'video2',
+              label: 'collection',
               title: [{ primary: true, value: 'Test Video 2' }]
             }
           ]
@@ -93,10 +100,12 @@ describe('ExistingVideoSelector', () => {
           adminVideos: [
             {
               id: 'video1',
+              label: 'episode',
               title: [{ primary: true, value: 'Test Video 1' }]
             },
             {
               id: 'video2',
+              label: 'collection',
               title: [{ primary: true, value: 'Test Video 2' }]
             }
           ]
@@ -185,5 +194,30 @@ describe('ExistingVideoSelector', () => {
     await userEvent.click(cancelButton)
 
     expect(handleCancel).toHaveBeenCalled()
+  })
+
+  it('warns when adding a collection to a collection and still allows it', async () => {
+    render(
+      <MockedProvider mocks={mocks}>
+        <ExistingVideoSelector
+          parentLabel="collection"
+          onSelect={handleSelect}
+        />
+      </MockedProvider>
+    )
+
+    await userEvent.type(
+      screen.getByLabelText('Search videos by title'),
+      'test'
+    )
+    await userEvent.click(await screen.findByText('Test Video 2'))
+
+    expect(
+      screen.getByText(/Nested collections are not recommended/)
+    ).toBeInTheDocument()
+
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+
+    expect(handleSelect).toHaveBeenCalledWith('video2')
   })
 })
