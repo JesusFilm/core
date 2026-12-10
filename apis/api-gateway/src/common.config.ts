@@ -30,6 +30,8 @@ export const commonConfig = defineConfig({
           request.headers.get('x-journey-admin-action-id') ?? ''
       if (subgraphName === 'api-analytics')
         headers.authorization = request.headers.get('authorization') ?? ''
+      if (subgraphName === 'api-media' && request.headers.has('x-mcp-media'))
+        headers['x-mcp-media'] = request.headers.get('x-mcp-media')!
       // Journeys must reject an external bearer instead of treating it as a
       // public request. Preserve analytics' existing Bearer authentication.
       if (

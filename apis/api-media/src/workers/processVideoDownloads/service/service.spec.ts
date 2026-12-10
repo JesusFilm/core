@@ -49,7 +49,8 @@ const mockMuxVideo: MuxVideo = {
   updatedAt: new Date(),
   readyToStream: true,
   downloadable: true,
-  teamId: null
+  teamId: null,
+  mcpUpload: null
 }
 
 const mockMuxVideoAsset = {

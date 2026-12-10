@@ -738,11 +738,8 @@ describe('local media preflight', () => {
     const media = profiles['api-media']
     Object.assign(media, {
       MCP_IMAGE_UPLOADS_ENABLED: 'true',
-      MCP_IMAGE_GENERATION_ENABLED: 'true',
-      MCP_MEDIA_INGRESS_URL: media.JOURNEYS_ADMIN_URL
+      MCP_IMAGE_GENERATION_ENABLED: 'true'
     })
-    profiles['journeys-admin'].MCP_MEDIA_INGRESS_URL =
-      media.MCP_MEDIA_INGRESS_URL
     expect(
       validateLocalProfiles(profiles).filter(
         (entry) => entry.state === 'failed'
@@ -805,7 +802,7 @@ describe('local media preflight', () => {
         {
           component: 'api-media',
           category: 'direct-upload-config',
-          state: 'failed'
+          state: 'configured'
         },
         {
           component: 'api-media',
@@ -816,18 +813,15 @@ describe('local media preflight', () => {
     )
   })
 
-  it('accepts video uploads with the existing Admin Mux credentials', () => {
+  it('accepts video uploads with existing Admin credentials and no public Media ingress', () => {
     const profiles = fixture()
     const media = profiles['api-media']
     Object.assign(media, {
       MCP_IMAGE_UPLOADS_ENABLED: 'true',
       MCP_VIDEO_UPLOADS_ENABLED: 'true',
-      MCP_MEDIA_INGRESS_URL: media.JOURNEYS_ADMIN_URL,
       MUX_UGC_ACCESS_TOKEN_ID: 'synthetic-token-id',
       MUX_UGC_SECRET_KEY: secret('mux')
     })
-    profiles['journeys-admin'].MCP_MEDIA_INGRESS_URL =
-      media.MCP_MEDIA_INGRESS_URL
 
     expect(
       validateLocalProfiles(profiles).filter(

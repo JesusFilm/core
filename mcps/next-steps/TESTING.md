@@ -75,8 +75,9 @@ Selected post-cleanup run on 1 December 2026, Node 24.21.0, pnpm 10.33.4, Vitest
 
 ### api-media
 
-Current #10768 additions cover job and source authority, metadata HTTP mapping,
-direct provider helper/options, same-job retry and late completion. The live
+Current #10957 additions cover ordinary image/video GraphQL through Gateway,
+restricted identity and ownership checks, readiness and separate source resolution.
+Generation retains the #10768 job authority and reconciliation tests. The live
 inventory is `tools/scripts/mcp-unit-suites.json`; the counts above are the
 historical #10799 baseline. Retired staging storage units and the orphaned
 real-process output executor were removed with their exclusive runtime.
@@ -91,7 +92,9 @@ real-process output executor were removed with their exclusive runtime.
 - `apis/api-media/src/lib/mcpImageUploadAdapters.spec.ts`
 - `apis/api-media/src/lib/mcpMediaExecutor.spec.ts`
 - `apis/api-media/src/lib/mcpMediaProviders.spec.ts`
-- `apis/api-media/src/lib/mcpVideoProvider.spec.ts`
+- `apis/api-media/src/lib/mcpMediaUpload.spec.ts`
+- `apis/api-journeys/src/lib/mcpMediaUploadClient.spec.ts`
+- `apis/api-media/src/schema/mux/video/video.spec.ts`
 
 ### journeys-admin
 

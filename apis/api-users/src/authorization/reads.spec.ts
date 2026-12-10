@@ -6,6 +6,9 @@ import { mockDeep } from 'vitest-mock-extended'
 import { dynamicPolicy } from '@core/yoga/mcp/accessPolicy'
 import {
   type ReadRequest,
+  fingerprint,
+  readRequest,
+  signEnvelope,
   verifyReadCredential
 } from '@core/yoga/mcp/readContract'
 
@@ -443,5 +446,163 @@ describe('versioned dynamic exchange', () => {
     const { exchange, db } = fixture('view')
     await expect(exchange(request)).rejects.toThrow('Access denied')
     expect(db.readExecutor.upsert).not.toHaveBeenCalled()
+  })
+})
+
+describe('ordinary Media file upload authority', () => {
+  function fixture() {
+    const now = new Date()
+    const db = mockDeep<Database>()
+    const identity = { check: vi.fn().mockResolvedValue(undefined) }
+    const mediaConfig = {
+      ...config,
+      AUTH_READ_MEDIA_SECRET: 'controlled-media-read-secret-32-characters'
+    }
+    const connection = {
+      id: 'connection',
+      userId: 'alice',
+      clientId: 'client',
+      ...dynamicPolicy,
+      mode: 'edit',
+      environment: 'local',
+      version: 1,
+      expiresAt: new Date(now.getTime() + 60000),
+      revokedAt: null,
+      firebaseAuthTime: 123,
+      firebaseCreatedAt: 'created'
+    }
+    const request = readRequest.parse({
+      tool: 'journey_media_start' as const,
+      input: {
+        journeyId: 'journey',
+        kind: 'image_upload' as const,
+        idempotencyKey: 'file',
+        file: {
+          name: 'one.png',
+          mime: 'image/png' as const,
+          size: 100,
+          sha256: 'a'.repeat(64)
+        }
+      }
+    })
+    const permit = {
+      id: '22222222-2222-4222-8222-222222222222',
+      status: 'prepared',
+      connectionId: 'connection',
+      requestId: '33333333-3333-4333-8333-333333333333',
+      grantVersion: 1,
+      requestHash: fingerprint(request),
+      executor: 'journeys',
+      executorId: '44444444-4444-4444-8444-444444444444',
+      journeyIds: ['journey'],
+      gates: [
+        { id: 'operations:admission', generation: 1 },
+        { id: 'journey:journey', generation: 1 }
+      ]
+    }
+    const claims = {
+      issuer: config.AUTH_ISSUER,
+      audience: config.AUTH_READ_GATEWAY_AUDIENCE!,
+      environment: 'local',
+      purpose: 'gateway-dynamic-read-v1',
+      ...dynamicPolicy,
+      subject: 'alice',
+      clientId: 'client',
+      connectionId: 'connection',
+      grantVersion: 1,
+      journeyIds: ['journey'],
+      mode: 'edit',
+      scope: 'journeys:edit',
+      requestId: permit.requestId,
+      requestHash: permit.requestHash,
+      executorId: '11111111-1111-4111-8111-111111111111',
+      expiresAt: now.getTime() + 60000,
+      consentExpiresAt: now.getTime() + 60000,
+      consentHistoryGeneration: 0
+    }
+    db.$transaction.mockImplementation(async (callback) =>
+      (callback as (tx: Database) => Promise<unknown>)(db)
+    )
+    db.userAIAgent.findUniqueOrThrow.mockResolvedValue(connection as never)
+    db.readPermit.findUniqueOrThrow.mockResolvedValue(permit as never)
+    db.readExecutor.findUniqueOrThrow.mockImplementation(
+      ({ where }) =>
+        Promise.resolve({
+          executor: where.id === claims.executorId ? 'mcp' : 'journeys',
+          fencedAt: null
+        }) as never
+    )
+    vi.mocked(databaseTime).mockResolvedValue(now)
+    vi.mocked(lockGates).mockReset().mockResolvedValue(undefined)
+    const authority = createReadAuthority(
+      mediaConfig,
+      db,
+      identity as unknown as Identity,
+      {} as OidcProvider
+    )
+    const invoke = (
+      input: ReadRequest = request,
+      secret = mediaConfig.AUTH_READ_MEDIA_SECRET
+    ) =>
+      authority('/internal/reads/media-upload-check', `Bearer ${secret}`, {
+        credential: signEnvelope(claims, config.AUTH_JWKS.keys[0]),
+        permitId: permit.id,
+        request: input
+      })
+    return { invoke, db, identity, connection, claims, permit }
+  }
+
+  it('checks the current person and connection without capturing the source gate that allocation changes', async () => {
+    const f = fixture()
+    expect(await f.invoke()).toEqual({ allowed: true })
+    expect(f.identity.check).toHaveBeenCalledWith({
+      userId: 'alice',
+      authTime: 123,
+      createdAt: 'created'
+    })
+    expect(lockGates).toHaveBeenCalledWith(f.db, f.permit.gates)
+  })
+
+  it.each([
+    'view',
+    'revoked',
+    'expired',
+    'version',
+    'person',
+    'journey',
+    'fenced',
+    'request',
+    'gate',
+    'secret'
+  ] as const)('denies %s before Media effects', async (denial) => {
+    const f = fixture()
+    if (denial === 'view') f.connection.mode = 'view'
+    if (denial === 'revoked') f.connection.revokedAt = new Date() as never
+    if (denial === 'expired') f.connection.expiresAt = new Date(0)
+    if (denial === 'version') f.connection.version = 2
+    if (denial === 'person')
+      f.identity.check.mockRejectedValue(new IdentityIneligible('Disabled'))
+    if (denial === 'journey') f.permit.journeyIds = ['other']
+    if (denial === 'fenced')
+      f.db.readExecutor.findUniqueOrThrow.mockResolvedValue({
+        executor: 'mcp',
+        fencedAt: new Date()
+      } as never)
+    if (denial === 'request') f.claims.requestHash = '0'.repeat(64)
+    if (denial === 'gate')
+      vi.mocked(lockGates).mockRejectedValue(new Error('Authorization changed'))
+    await expect(
+      f.invoke(undefined, denial === 'secret' ? 'wrong' : undefined)
+    ).rejects.toThrow()
+  })
+
+  it('does not extend the upload check to generic content or media selection requests', async () => {
+    const f = fixture()
+    await expect(
+      f.invoke({
+        tool: 'journey_read',
+        input: { journeyId: 'journey', view: 'outline' }
+      })
+    ).rejects.toThrow()
   })
 })

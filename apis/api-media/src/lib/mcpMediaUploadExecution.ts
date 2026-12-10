@@ -1,0 +1,133 @@
+import { randomUUID } from 'node:crypto'
+
+import { z } from 'zod'
+
+import type { PrismaClient } from '@core/prisma/media/client'
+import { fingerprint, postJson } from '@core/yoga/mcp/readContract'
+
+import { mediaExecutorIdentity, mediaExecutorStopped } from './mcpMediaExecutor'
+import type { McpUploadContext } from './mcpMediaUpload'
+
+/** File uploads use ordinary records and resolvers. Only their bounded provider
+ * effect shares the existing Media permission coordinator and executor journal. */
+export function createUploadExecutor(
+  config: { authorityUrl: string; authoritySecret: string },
+  db: PrismaClient
+) {
+  const authority = (action: string, body: unknown) =>
+    postJson(
+      new URL(`/internal/reads/media-jobs/${action}`, config.authorityUrl).href,
+      body,
+      `Bearer ${config.authoritySecret}`
+    )
+  async function report(id: string) {
+    const receipt = await db.mcpMediaExecution.findUniqueOrThrow({
+      where: { id }
+    })
+    if (!['upload_settled', 'upload_fenced'].includes(receipt.status)) return
+    z.object({ settled: z.literal(true) }).parse(
+      await authority('settle', { permitId: id })
+    )
+    await db.mcpMediaExecution.update({
+      where: { id },
+      data: { reportedAt: new Date() }
+    })
+  }
+  async function run<T>(
+    context: McpUploadContext,
+    operation: () => Promise<T>
+  ): Promise<T> {
+    await context.check()
+    const prepared = z
+      .object({ permitId: z.string().uuid(), grantVersion: z.number().int() })
+      .parse(
+        await authority('prepare', {
+          userId: context.userId,
+          connectionId: context.connectionId,
+          journeyId: context.journeyId,
+          teamId: context.teamId,
+          executorId: randomUUID(),
+          action: 'dispatch',
+          requestHash: fingerprint(context.input)
+        })
+      )
+    const id = prepared.permitId
+    await db.mcpMediaExecution.create({
+      data: {
+        id,
+        status: 'upload_prepared',
+        executor: await mediaExecutorIdentity()
+      }
+    })
+    let sending = false
+    try {
+      if (prepared.grantVersion !== context.grantVersion)
+        throw new Error('ACCESS_DENIED_OR_NOT_FOUND')
+      await context.check()
+      z.object({ accepted: z.literal(true) }).parse(
+        await authority('accept', { permitId: id })
+      )
+      await context.check()
+      const started = await db.mcpMediaExecution.updateMany({
+        where: { id, status: 'upload_prepared' },
+        data: { status: 'upload_sending' }
+      })
+      if (started.count !== 1) throw new Error('ACCESS_DENIED_OR_NOT_FOUND')
+      sending = true
+      return await operation()
+    } finally {
+      // Even an ambiguous provider response cannot cause another allocation:
+      // the ordinary asset reservation persists. This executor has stopped.
+      await db.mcpMediaExecution.updateMany({
+        where: { id, status: sending ? 'upload_sending' : 'upload_prepared' },
+        data: {
+          status: sending ? 'upload_settled' : 'upload_fenced',
+          completedAt: new Date()
+        }
+      })
+      await report(id)
+    }
+  }
+  async function recover() {
+    let after: string | undefined
+    while (true) {
+      const pending = await db.mcpMediaExecution.findMany({
+        where: {
+          reportedAt: null,
+          status: {
+            in: [
+              'upload_prepared',
+              'upload_sending',
+              'upload_settled',
+              'upload_fenced'
+            ]
+          },
+          ...(after ? { id: { gt: after } } : {})
+        },
+        orderBy: { id: 'asc' },
+        take: 100
+      })
+      if (!pending.length) return
+      after = pending[pending.length - 1].id
+      for (const receipt of pending) {
+        if (
+          (receipt.status === 'upload_prepared' &&
+            receipt.createdAt.getTime() + 120000 <= Date.now()) ||
+          (receipt.status === 'upload_sending' &&
+            (await mediaExecutorStopped(receipt.executor)))
+        ) {
+          // A CAS fences an unsent callback. A sending callback additionally
+          // requires positive process/task termination, never elapsed time.
+          await db.mcpMediaExecution.updateMany({
+            where: { id: receipt.id, status: receipt.status },
+            data: { status: 'upload_fenced', completedAt: new Date() }
+          })
+        }
+        await report(receipt.id)
+      }
+      if (pending.length < 100) return
+    }
+  }
+  return { run, recover }
+}
+export type UploadExecutor = ReturnType<typeof createUploadExecutor>

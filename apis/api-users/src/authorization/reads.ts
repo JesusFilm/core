@@ -8,6 +8,7 @@ import {
   isDraftEditTool,
   isDynamicPolicy
 } from '@core/yoga/mcp/accessPolicy'
+import { isFileUpload } from '@core/yoga/mcp/mediaUploadContract'
 import {
   assertRequestInputSize,
   fingerprint,
@@ -123,17 +124,40 @@ export function createReadAuthority(
       authorization,
       `Bearer ${config.AUTH_READ_OWNER_SECRET}`
     )
-    if (path === '/internal/reads/media-check') {
+    if (
+      path === '/internal/reads/media-check' ||
+      path === '/internal/reads/media-upload-check'
+    ) {
+      const upload = path === '/internal/reads/media-upload-check'
       if (
         !config.AUTH_READ_MEDIA_SECRET ||
         !sameSecret(authorization, `Bearer ${config.AUTH_READ_MEDIA_SECRET}`)
       )
         throw new Error('Access denied')
       const input = z
-        .object({ credential: z.string(), permitId: z.string().uuid() })
+        .object({
+          credential: z.string(),
+          permitId: z.string().uuid(),
+          request: readRequest.optional()
+        })
         .strict()
         .parse(body)
       const { claims, connection } = await connectionFor(input.credential)
+      if (upload) {
+        if (
+          !input.request ||
+          !isFileUpload(input.request) ||
+          fingerprint(input.request) !== claims.requestHash ||
+          claims.scope !== 'journeys:edit'
+        )
+          throw new Error('Access denied')
+        assertDynamicRequest(claims, input.request)
+        await identity.check({
+          userId: connection.userId,
+          authTime: connection.firebaseAuthTime,
+          createdAt: connection.firebaseCreatedAt
+        })
+      }
       return db.$transaction(async (tx) => {
         const permit = await tx.readPermit.findUniqueOrThrow({
           where: { id: input.permitId }
@@ -141,8 +165,30 @@ export function createReadAuthority(
         const gates = z
           .array(z.object({ id: z.string(), generation: z.number().int() }))
           .parse(permit.gates)
-        if (!gates.some((gate) => gate.id === 'media:sources'))
+        if (!upload && !gates.some((gate) => gate.id === 'media:sources'))
           throw new Error('Access denied')
+        if (upload) {
+          assertOperationGates(gates)
+          const request = input.request!
+          if (
+            !('journeyId' in request.input) ||
+            !permit.journeyIds.includes(request.input.journeyId)
+          )
+            throw new Error('Access denied')
+          const sender = await tx.readExecutor.findUniqueOrThrow({
+            where: { id: claims.executorId }
+          })
+          const executor = await tx.readExecutor.findUniqueOrThrow({
+            where: { id: permit.executorId }
+          })
+          if (
+            sender.fencedAt ||
+            sender.executor !== 'mcp' ||
+            executor.fencedAt ||
+            executor.executor !== permit.executor
+          )
+            throw new Error('Access denied')
+        }
         await lockGates(tx, gates)
         await tx.$queryRaw`SELECT id FROM "UserAIAgent" WHERE id = ${connection.id} FOR SHARE`
         const current = await tx.userAIAgent.findUniqueOrThrow({
@@ -166,8 +212,12 @@ export function createReadAuthority(
           throw new Error('Access denied')
         return {
           allowed: true,
-          generation: gates.find((gate) => gate.id === 'media:sources')!
-            .generation
+          ...(!upload
+            ? {
+                generation: gates.find((gate) => gate.id === 'media:sources')!
+                  .generation
+              }
+            : {})
         }
       })
     }

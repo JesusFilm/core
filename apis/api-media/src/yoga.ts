@@ -20,6 +20,8 @@ import { logger } from './logger'
 import { schema } from './schema'
 import { Context } from './schema/builder'
 
+const media = mediaRuntime(process.env)
+
 export const yoga = createYoga<
   Record<string, unknown>,
   Context & ReturnType<typeof initContextCache>
@@ -28,6 +30,17 @@ export const yoga = createYoga<
   logging: logger,
   maskedErrors: process.env.NODE_ENV === 'test' ? false : undefined,
   context: async ({ request, params }) => {
+    const mcpUpload = await media.uploadContext?.(request, params)
+    if (request.headers.has('x-mcp-media') && !mcpUpload)
+      throw new Error('ACCESS_DENIED_OR_NOT_FOUND')
+    if (mcpUpload)
+      return {
+        ...initContextCache(),
+        type: 'authenticated',
+        user: { id: mcpUpload.userId, firstName: '', emailVerified: true },
+        currentRoles: [],
+        mcpUpload
+      }
     const payload = get(params, 'extensions.jwt.payload')
     const user =
       process.env.NODE_ENV !== 'test' ||
@@ -68,7 +81,7 @@ export const yoga = createYoga<
     }
   },
   plugins: [
-    ...mediaRuntime(process.env).plugins,
+    ...media.plugins,
     tracingPlugin,
     useForwardedJWT({}),
     process.env.NODE_ENV !== 'test'
@@ -89,6 +102,7 @@ export const yoga = createYoga<
             request.headers.get('interop-token') ??
             null,
           enabled: (request) =>
+            !request.headers.has('x-mcp-media') &&
             get(request, '_json.extensions.jwt.payload.user_id') == null &&
             request.headers.get('interop-token') == null,
           cache,

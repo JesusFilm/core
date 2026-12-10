@@ -9,6 +9,7 @@ import {
   fingerprint,
   internalSignature,
   postJson,
+  readRequest,
   readTransportRequest,
   signEnvelope
 } from '@core/yoga/mcp/readContract'
@@ -166,6 +167,67 @@ function fixture(media = false) {
 
 describe('dynamic private owner release', () => {
   beforeEach(() => vi.clearAllMocks())
+
+  it('routes file allocation and protected output through Gateway without a source gate or upload job', async () => {
+    const { invoke, db } = fixture(true)
+    const request = readRequest.parse({
+      tool: 'journey_media_start',
+      input: {
+        journeyId: 'journey',
+        kind: 'image_upload',
+        idempotencyKey: 'file',
+        file: {
+          name: 'one.png',
+          mime: 'image/png',
+          size: 100,
+          sha256: 'a'.repeat(64)
+        }
+      }
+    })
+    const overrides = {
+      mode: 'edit',
+      scope: 'journeys:edit',
+      requestHash: fingerprint(request)
+    }
+    vi.mocked(postJson).mockImplementation(async (url) =>
+      url === 'https://gateway.example/mcp/media'
+        ? {
+            data: {
+              createCloudflareUploadByFile: {
+                id: permitId,
+                uploadUrl: 'https://upload.imagedelivery.net/capability'
+              }
+            }
+          }
+        : url.endsWith('/prepare')
+          ? { permitId }
+          : {}
+    )
+    const response = await invoke(request, overrides)
+    expect(response.status).toBe(200)
+    const { data } = await response.json()
+    expect(data).toMatchObject({
+      kind: 'media_upload',
+      jobId: permitId,
+      state: 'provider_allocated'
+    })
+    expect(
+      (await invoke(request, overrides, 'output', fingerprint(data))).status
+    ).toBe(200)
+    expect(postJson).toHaveBeenCalledWith(
+      'https://gateway.example/mcp/media',
+      expect.objectContaining({ request, permitId, stage: 'output' }),
+      expect.stringMatching(/^MCP /),
+      15000
+    )
+    expect(postJson).toHaveBeenCalledWith(
+      'https://auth.example/internal/reads/prepare',
+      expect.objectContaining({ media: false }),
+      expect.any(String)
+    )
+    expect(db.block.update).not.toHaveBeenCalled()
+    expect(db.journeyRevision.update).not.toHaveBeenCalled()
+  })
 
   it('starts explicitly authorized planning activity without changing journey content', async () => {
     const { db, invoke } = fixture()

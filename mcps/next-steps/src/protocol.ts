@@ -145,17 +145,17 @@ export function createProtocolServer(reads?: ReadSession): McpServer {
         [
           'journey_media_start',
           mediaStartInput,
-          'Reuse the exact key and payload after lost responses; failed/uncertain dispatches count, replay does not. Never repeat an ambiguous creation with a new key. Send file bytes directly to the authorized provider upload URL. Keep it out of chat and logs. If binary transfer is unavailable, use the same-job signed-in Admin link. Never fetch arbitrary URLs. No attachment occurs.'
+          'Supply a file manifest for uploads. Reuse the exact key and payload after lost responses; never repeat an ambiguous creation with a new key. Send file bytes directly to the authorized provider upload URL. Keep it out of chat and logs. File uploads use the ordinary Admin Media GraphQL operations. No attachment occurs.'
         ],
         [
           'journey_media_status',
           mediaJobInput,
-          'Read the same image or video job under fresh current rights and its originating grant. Set resume: true only to explicitly queue the same unsent job after an authority interruption or request an immediate observation of an outstanding generation. Status alone does not renew dispatch authority. Resume acknowledges queued work; poll the same job for its outcome. Background generation observations use persistent backoff and return nextObservationAt; operationsRequired flags unresolved work after 24 hours. Waiting, transfer, provider allocation, processing, uncertain and ready states differ. Unknown generation outcomes may be unretrievable. Keep uncertainty and capacity and follow controlled recovery instructions; never repeat provider creation. A ready asset needs a separate current-revision journey_edit image_set, video_source_set or media_slot_set save and its own undo step. Prompts are private and are never returned.'
+          'For file uploads, supply jobId and kind from allocation. Poll for provider-confirmed readiness under the originating connection and journey. Failed or unfinished transfers cannot attach. For generated images omit kind. Set resume: true only to explicitly queue the same unsent generation after an authority interruption or request an immediate observation. Background generation observations use persistent backoff and return nextObservationAt; operationsRequired flags unresolved work after 24 hours. Unknown generation outcomes may be unretrievable; never repeat provider creation. A ready asset needs a separate current-revision journey_edit image_set, video_source_set or media_slot_set save and its own undo step. Prompts are private and are never returned.'
         ],
         [
           'journey_media_cancel',
           mediaCancelInput,
-          'Request safe cancellation of this job. An uncertain provider send stays unresolved and keeps capacity until authoritative reconciliation. Successful library images and videos survive cancellation, disconnect, result expiry, account deletion and content undo.'
+          'Request safe cancellation of an image generation job. File transfers are controlled by the uploading client and provider. An uncertain generation send stays unresolved and keeps capacity until authoritative reconciliation. Successful library assets survive disconnect and content undo.'
         ]
       ] as const
     ).map(([name, schema, description]) => ({

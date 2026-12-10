@@ -26,7 +26,7 @@ const privateRoutes: Array<{ path: RegExp; methods: readonly string[] }> = [
     methods: ['POST']
   },
   {
-    path: /^\/internal\/reads\/(activity|media-check|purge-complete|connections|exchange|fence|prepare|accept|settle|deny)$/,
+    path: /^\/internal\/reads\/(activity|media-check|media-upload-check|purge-complete|connections|exchange|fence|prepare|accept|settle|deny)$/,
     methods: ['POST']
   },
   {

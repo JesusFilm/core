@@ -31,11 +31,13 @@ import {
   verifyReadCredential
 } from '@core/yoga/mcp/readContract'
 
+import { mediaJourneyWhere } from './mcpMediaAccess'
 import {
   type MediaProviders,
   catalogStreamUrl,
   publicMediaUrl
 } from './mcpMediaProviders'
+import { uploadBindingMatches } from './mcpMediaUpload'
 
 export interface MediaSourcesConfig extends ReadTrust {
   internalSecret: string
@@ -132,39 +134,7 @@ export function createMediaSourceHandler(
           where: { userId: claims.subject }
         })
         const journey = await journeys.journey.findFirst({
-          where: {
-            id: journeyId,
-            aiEditingEnabled: true,
-            deletedAt: null,
-            archivedAt: null,
-            trashedAt: null,
-            AND: [
-              { OR: [{ template: false }, { template: null }] },
-              { OR: [{ templateSite: false }, { templateSite: null }] },
-              {
-                OR: [
-                  {
-                    userJourneys: {
-                      some: {
-                        userId: claims.subject,
-                        role: { in: ['owner', 'editor'] }
-                      }
-                    }
-                  },
-                  {
-                    team: {
-                      userTeams: {
-                        some: {
-                          userId: claims.subject,
-                          role: { in: ['manager', 'member'] }
-                        }
-                      }
-                    }
-                  }
-                ]
-              }
-            ]
-          },
+          where: mediaJourneyWhere(claims.subject, journeyId),
           include: {
             revision: true,
             team: {
@@ -200,12 +170,25 @@ export function createMediaSourceHandler(
         source: MediaResolutionSource
       ): Promise<ReadyMedia> => {
         if (source.source === 'upload') {
+          const uploaded = await media.cloudflareImage.findFirst({
+            where: { id: source.jobId, userId: claims.subject, uploaded: true }
+          })
+          if (
+            uploaded &&
+            (uploaded.teamId === null || uploaded.teamId === journey.teamId) &&
+            uploadBindingMatches(uploaded.mcpUpload, {
+              connectionId: claims.connectionId,
+              journeyId
+            })
+          )
+            return providers.image(imageUrl(uploaded.id))
           const job = await media.mcpMediaJob.findFirst({
             where: {
               id: source.jobId,
               userId: claims.subject,
               connectionId: claims.connectionId,
               journeyId,
+              kind: 'image_generation',
               state: 'ready',
               active: false
             }
@@ -290,8 +273,20 @@ export function createMediaSourceHandler(
           if (url.hostname === 'imagedelivery.net') {
             const parts = url.pathname.split('/').filter(Boolean)
             if (parts[0] !== config.imageAccount || !parts[1]) denied()
+            const asset = await media.cloudflareImage.findFirst({
+              where: {
+                id: decodeURIComponent(parts[1]),
+                uploaded: true,
+                ...owner
+              }
+            })
+            if (!asset) denied()
             if (
               !flags.mediaLibrary &&
+              !uploadBindingMatches(asset.mcpUpload, {
+                connectionId: claims.connectionId,
+                journeyId
+              }) &&
               !(await media.mcpMediaJob.findFirst({
                 where: {
                   providerId: decodeURIComponent(parts[1]),
@@ -305,14 +300,6 @@ export function createMediaSourceHandler(
               }))
             )
               denied()
-            const asset = await media.cloudflareImage.findFirst({
-              where: {
-                id: decodeURIComponent(parts[1]),
-                uploaded: true,
-                ...owner
-              }
-            })
-            if (!asset) denied()
           } else if (url.hostname !== 'images.unsplash.com') denied()
           return providers.image(src)
         }
@@ -335,21 +322,6 @@ export function createMediaSourceHandler(
           })
         }
         if (source.source === 'mux') {
-          if (
-            !flags.mediaLibrary &&
-            !(await media.mcpMediaJob.findFirst({
-              where: {
-                providerId: source.videoId,
-                userId: claims.subject,
-                connectionId: claims.connectionId,
-                journeyId,
-                kind: 'video_upload',
-                state: 'ready',
-                active: false
-              }
-            }))
-          )
-            denied()
           const video = await media.muxVideo.findFirst({
             where: {
               id: source.videoId,
@@ -365,6 +337,14 @@ export function createMediaSourceHandler(
           if (
             !video?.playbackId ||
             !/^[a-zA-Z0-9_-]{1,200}$/.test(video.playbackId)
+          )
+            denied()
+          if (
+            !flags.mediaLibrary &&
+            !uploadBindingMatches(video.mcpUpload, {
+              connectionId: claims.connectionId,
+              journeyId
+            })
           )
             denied()
           await providers.catalog(
@@ -707,13 +687,22 @@ export function useMcpMediaSources(
     async onRequest(payload) {
       const { request } = payload
       if (
-        new URL(request.url, 'http://localhost').pathname ===
-          '/mcp/media-jobs' ||
+        new URL(request.url, 'http://localhost').pathname === '/mcp/media-jobs'
+      )
+        return
+      if (
         new URL(request.url, 'http://localhost').pathname.startsWith(
           '/mcp/uploads/'
         )
-      )
+      ) {
+        payload.endResponse(
+          Response.json(
+            { error: 'ACCESS_DENIED_OR_NOT_FOUND' },
+            { status: 403 }
+          )
+        )
         return
+      }
       if (
         new URL(request.url, 'http://localhost').pathname !==
         '/mcp/media-sources'

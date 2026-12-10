@@ -55,6 +55,7 @@ describe('segmind', () => {
         blurhash: null,
         blurhashAttemptedAt: null,
         teamId: null,
+        mcpUpload: null,
         isAi: true
       })
       const result = await authClient({

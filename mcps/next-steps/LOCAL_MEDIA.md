@@ -42,24 +42,23 @@ even in content-only MCP mode. Intentional content-only mode sets both
 For source-only work, explicitly set the image and video upload flags to false.
 Leave image generation off for source-only work. For generation qualification,
 follow [the shared Editor/MCP generation checks](../../apis/api-media/README.mcp-image-generation.md#local-operator-verification-for-10926).
-For direct uploads, enable `MCP_IMAGE_UPLOADS_ENABLED` and supply `JOURNEYS_ADMIN_URL`,
-the existing Images configuration, and `MCP_MEDIA_INGRESS_URL` for the signed-in
-Admin metadata continuation. There is no file ingress, upload ticket secret or
-staging bucket. Video additionally needs its existing UGC Mux configuration;
-generation uses the same existing `CLOUDFLARE_ACCOUNT_ID` and
-`CLOUDFLARE_IMAGES_TOKEN` as Editor, with `MCP_IMAGE_GENERATION_ENABLED=true`.
-No additional Workers AI key is required. Both still depend
-on the image-job runtime. The preflight reports `direct-upload-config`.
-[The upload contract](../../apis/api-media/README.mcp-image-upload.md) records cutover,
-provider defaults, same-job recovery and the limits of cancellation.
+For direct uploads, enable `MCP_IMAGE_UPLOADS_ENABLED` with the existing Images
+configuration. Video also needs `MCP_VIDEO_UPLOADS_ENABLED` and the ordinary UGC
+Mux configuration. Upload allocation and completion use ordinary Media GraphQL
+through Gateway. No public Media ingress or `MCP_MEDIA_INGRESS_URL` is required.
+Generation remains independent of the file upload transport and uses the existing
+`CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_IMAGES_TOKEN` as Editor, with
+`MCP_IMAGE_GENERATION_ENABLED=true`. No additional Workers AI key is required.
+The preflight reports `direct-upload-config`.
+[The upload contract](../../apis/api-media/README.mcp-image-upload.md) describes
+the file flow, private authorization route and provisioning handoff for #10957.
 
 MCP readiness describes transport admission, not Media or provider success.
 Authorized reads and discovery report disabled, unavailable or configured Media
 capabilities. An unavailable participant withholds Media tools while current
 content-only reads and edits remain usable. Provider credentials being configured
-never proves a live provider request succeeded. The public ingress URL used by
-any applicable controlled upload observation must match Media and Admin and be
-reachable from the browser origin.
+never proves a live provider request succeeded. File bytes travel directly to the provider; the existing private Media GraphQL
+route and private Users authority must be reachable by their owning services.
 
 ## Manual branch observations and supervisor handoff
 
@@ -79,7 +78,8 @@ unattended run.
    handlers with approved controlled providers. Through authenticated MCP, select
    library/history and Unsplash sources, explicitly request generation when that
    revision supports its local dependencies, and observe background/status paths.
-   Record direct upload, fallback and generation observations under #10768,
+   Record the new direct image/video upload observations under #10957 and generation
+   observations under #10768,
    including every unexecuted check.
 3. Attach ready sources to an Image and Card cover. Check replacement, clear,
    sparse crop/focal/alt changes, exact undo/redo and persisted readback. Exercise

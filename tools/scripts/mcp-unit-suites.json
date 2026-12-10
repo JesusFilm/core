@@ -90,7 +90,8 @@
       "apis/api-journeys/src/workers/revalidate/service/service.spec.ts",
       "apis/api-journeys/src/lib/adminJourneyUpdates.spec.ts",
       "apis/api-journeys/src/schema/journeyProfile/getJourneyProfile.query.spec.ts",
-      "apis/api-journeys/src/schema/journeyProfile/journeyProfileUpdate.mutation.spec.ts"
+      "apis/api-journeys/src/schema/journeyProfile/journeyProfileUpdate.mutation.spec.ts",
+      "apis/api-journeys/src/lib/mcpMediaUploadClient.spec.ts"
     ]
   },
   "api-gateway": {
@@ -104,7 +105,6 @@
       "apis/api-media/src/lib/mcpImageUploadAdapters.spec.ts",
       "apis/api-media/src/lib/mcpMediaExecutor.spec.ts",
       "apis/api-media/src/lib/mcpMediaProviders.spec.ts",
-      "apis/api-media/src/lib/mcpVideoProvider.spec.ts",
       "apis/api-media/src/lib/mcpMediaAvailability.spec.ts",
       "apis/api-media/src/lib/mcpMediaJobs.spec.ts",
       "apis/api-media/src/lib/mcpMediaSources.spec.ts",
@@ -112,7 +112,10 @@
       "apis/api-media/src/schema/cloudflare/image/service.spec.ts",
       "apis/api-media/src/schema/mux/video/service.spec.ts",
       "apis/api-media/src/schema/cloudflare/image/generation.spec.ts",
-      "apis/api-media/src/schema/cloudflare/image/image.spec.ts"
+      "apis/api-media/src/schema/cloudflare/image/image.spec.ts",
+      "apis/api-media/src/lib/mcpMediaUpload.spec.ts",
+      "apis/api-media/src/schema/mux/video/video.spec.ts",
+      "apis/api-media/src/lib/mcpMediaUploadExecution.spec.ts"
     ]
   },
   "journeys-admin": {
