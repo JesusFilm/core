@@ -84,6 +84,7 @@ describe('/agents/mcp', () => {
   it('charges tool calls but not the messages that set a session up', async () => {
     for (const body of [
       '{"jsonrpc":"2.0","id":1,"method":"initialize"}',
+      '{"jsonrpc":"2.0","id":1,"method":"server/discover"}',
       '{"jsonrpc":"2.0","method":"notifications/initialized"}',
       LIST
     ]) {

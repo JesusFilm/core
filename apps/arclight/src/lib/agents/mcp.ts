@@ -186,6 +186,7 @@ function isSetupMessage(text: string): boolean {
     return (
       typeof method === 'string' &&
       (method === 'initialize' ||
+        method === 'server/discover' ||
         method === 'tools/list' ||
         method.startsWith('notifications/'))
     )
