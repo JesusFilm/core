@@ -66,8 +66,9 @@ time) and `Accept-Ranges: bytes`. A fallen-back video gets
 There is no caching layer (no Cache API); the mirror sends `no-store` anyway.
 
 Hosts, routes and endpoints named in `GLOSSARY.md` terms: the **NZ Mirror** is
-`https://s3.jesusfilm.nz/prd-api-media-core/`, **Video Keys** are the
-extensions above, the **Media Source** is the `x-media-source` header, and the
+`https://s3.jesusfilm.nz/prd-api-media-core/`, **Video Keys** are keys
+with the extensions above (any other video format, `.webm` say, goes straight
+to R2), the **Media Source** is the `x-media-source` header, and the
 **Test Host** is `api-media-core-nz.jesusfilm.org`.
 
 ## Environments
