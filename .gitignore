@@ -112,3 +112,6 @@ debug-storybook.log
 
 # local nx native binary cache
 .nx-native-cache-local/
+
+# python bytecode
+__pycache__/

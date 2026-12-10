@@ -51,13 +51,29 @@ artifact. Other fork PRs neither move issues nor count toward the multiple-PR
 guard. Triage initialization applies to all authors of open issues already on
 Next Steps.
 
+Fork PRs, even from trusted authors, do not run the writer for PR events
+(opened, reopened, pushes, review requests, close/merge), because fork
+`pull_request` runs receive no `CI_BOT_*` secrets. Only their submitted reviews
+move the issue, via the `Project status reviews` workflow or the scheduled
+recovery. The trusted-author rule above still applies to those reviews and to
+the multiple-PR guard.
+
 Every target/base branch is supported, including child PRs targeting a parent
 stack branch. The head is the source branch; the base is the merge destination.
-GitHub loads [`pull_request_target`](https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target)
-from Core's default branch and this workflow
-checks out `main`, regardless of the PR's target. Older stack branches do not
-need this workflow copied into them. The statuses below describe the linked
-issue, not an additional PR card.
+The workflow runs on `pull_request`, so GitHub loads its definition from the
+PR's merge ref, which takes it from the base branch. The job itself always
+checks out and runs the scripts from `main`, regardless of the PR's target.
+Two limits follow:
+
+- A child PR whose parent stack branch predates the switch from
+  `pull_request_target` to `pull_request` gets no PR-event runs until the
+  parent branch is updated from `main` to pick up this workflow.
+- GitHub does not run `pull_request` workflows while a PR has merge conflicts,
+  so its PR events do not move the issue until the conflicts are resolved and
+  the next qualifying event arrives. The scheduled recovery restores reviews
+  only, not these events.
+
+The statuses below describe the linked issue, not an additional PR card.
 
 | Event or current condition                                                                    | Status                                                           |
 | --------------------------------------------------------------------------------------------- | ---------------------------------------------------------------- |
@@ -181,7 +197,7 @@ For read-only validation against a saved GitHub event payload:
 
 ```bash
 python3 .github/scripts/project_status.py --dry-run \
-  --event-name pull_request_target --event-path /path/to/event.json
+  --event-name pull_request --event-path /path/to/event.json
 ```
 
 These workflows take effect after merging to `main`. They do not replay past PR
