@@ -3,10 +3,20 @@ import { type ChildProcess, spawn } from 'node:child_process'
 import { EventEmitter } from 'node:events'
 import { readFileSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
+import { createConnection, type Socket } from 'node:net'
+
+import { PrismaPg } from '@prisma/adapter-pg'
+
+import {
+  environmentBinding,
+  readConfig as authConfig
+} from '../../apis/api-users/src/authorization/config'
+import { readConfig as mcpConfig } from '../../mcps/next-steps/src/config'
+import { configuredMedia } from '../../libs/yoga/src/mcp/mediaAvailability'
 
 import {
   type LocalProfiles,
-  applyLocalFeatureDefaults,
+  applyLocalProfileDefaults,
   checkAuthorityTopology,
   checkStartPorts,
   preflight,
@@ -24,6 +34,11 @@ vi.mock('node:fs/promises', async (importOriginal) => ({
   ...(await importOriginal<typeof import('node:fs/promises')>()),
   readFile: vi.fn()
 }))
+vi.mock('node:net', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('node:net')>()),
+  createConnection: vi.fn()
+}))
+vi.mock('@prisma/adapter-pg', () => ({ PrismaPg: vi.fn() }))
 
 const { privateKey, publicKey } = generateKeyPairSync('rsa', {
   modulusLength: 2048
@@ -67,7 +82,6 @@ function fixture(): LocalProfiles {
     AUTH_READ_OWNER_SECRET: secret('owner'),
     AUTH_READ_GATEWAY_AUDIENCE: audience,
     AUTH_PERMISSION_JOURNEYS_SECRET: secret('journeys-permission'),
-    AUTH_PERMISSION_USERS_SECRET: secret('users-permission'),
     AUTH_READ_MEDIA_SECRET: secret('media-read'),
     AUTH_PERMISSION_MEDIA_SECRET: secret('media-permission'),
     PG_DATABASE_URL_USERS_AUTH: db('users').replace(
@@ -150,6 +164,574 @@ function fixture(): LocalProfiles {
   }
 }
 
+// Project-scoped removal inventory from #10943, including runtime-owned defaults.
+const removedSettings = {
+  'api-users': [
+    'AUTH_AUDIENCE',
+    'AUTH_ENVIRONMENT',
+    'AUTH_GATEWAY_URL',
+    'AUTH_INTROSPECTION_CLIENT_ID',
+    'AUTH_ISSUER',
+    'AUTH_READ_GATEWAY_AUDIENCE',
+    'USERS_AUTHORIZATION_ENABLED',
+    'USERS_AUTHORIZATION_PRIVATE_ORIGIN'
+  ],
+  'api-gateway': [
+    'MCP_READS_ENABLED',
+    'MCP_READ_ENVIRONMENT',
+    'MCP_READ_GATEWAY_AUDIENCE',
+    'MCP_READ_ISSUER',
+    'MCP_READ_OWNER_URL'
+  ],
+  'api-journeys': [
+    'MCP_AUTHORING_AUTHORITY_URL',
+    'MCP_EDITS_ENABLED',
+    'MCP_IMAGE_GENERATION_ENABLED',
+    'MCP_IMAGE_UPLOADS_ENABLED',
+    'MCP_MEDIA_ENABLED',
+    'MCP_MEDIA_OWNER_URL',
+    'MCP_READS_ENABLED',
+    'MCP_READ_AUTHORITY_URL',
+    'MCP_READ_ENVIRONMENT',
+    'MCP_READ_GATEWAY_AUDIENCE',
+    'MCP_READ_ISSUER',
+    'MCP_VIDEO_UPLOADS_ENABLED'
+  ],
+  'api-media': [
+    'MCP_GENERATION_OBSERVATION_MS',
+    'MCP_GENERATION_POLL_INTERVAL_MS',
+    'MCP_IMAGE_GENERATION_ENABLED',
+    'MCP_IMAGE_UPLOADS_ENABLED',
+    'MCP_MEDIA_ENABLED',
+    'MCP_MEDIA_UPLOAD_LIMIT',
+    'MCP_READ_AUTHORITY_URL',
+    'MCP_READ_ENVIRONMENT',
+    'MCP_READ_GATEWAY_AUDIENCE',
+    'MCP_READ_ISSUER',
+    'MCP_VIDEO_UPLOADS_ENABLED'
+  ],
+  'mcp-next-steps': [
+    'MCP_ADMISSION_ENABLED',
+    'MCP_AUTHORING_ENABLED',
+    'MCP_AUTHORING_INTERNAL_URL',
+    'MCP_AUTHORITY_URL',
+    'MCP_AUTH_MODE',
+    'MCP_DRAIN_DEADLINE_MS',
+    'MCP_GATEWAY_URL',
+    'MCP_HOST',
+    'MCP_MAX_CONCURRENT_REQUESTS',
+    'MCP_MAX_REQUEST_BYTES',
+    'MCP_MAX_RESPONSE_BYTES',
+    'MCP_PORT',
+    'MCP_READ_ENVIRONMENT',
+    'MCP_READ_GATEWAY_AUDIENCE',
+    'MCP_READ_ISSUER',
+    'MCP_REQUEST_DEADLINE_MS'
+  ]
+} satisfies Partial<Record<keyof LocalProfiles, string[]>>
+
+function cleanedFixture(): LocalProfiles {
+  const profiles = fixture()
+  Object.assign(profiles['mcp-next-steps'], {
+    MCP_READ_PUBLIC_KEY: profiles['api-journeys'].MCP_READ_PUBLIC_KEY,
+    MCP_AUTHORING_INTERNAL_SECRET: secret('gateway-owner'),
+    MCP_LAUNCH_DARKLY_SDK_KEY: secret('flags'),
+    GOOGLE_APPLICATION_JSON: JSON.stringify({ project_id: 'synthetic' })
+  })
+  Object.assign(profiles['api-media'], {
+    MUX_UGC_ACCESS_TOKEN_ID: 'synthetic-token-id',
+    MUX_UGC_SECRET_KEY: secret('mux'),
+    MCP_MEDIA_INGRESS_URL: 'http://127.0.0.1:4201'
+  })
+  profiles['journeys-admin'].MCP_MEDIA_INGRESS_URL = 'http://127.0.0.1:4201'
+  profiles['api-users'].AUTH_CLIENTS = JSON.stringify([
+    {
+      client_id: 'existing-client',
+      client_name: 'Existing client',
+      redirect_uris: ['http://127.0.0.1:14900/callback']
+    }
+  ])
+  for (const [participant, names] of Object.entries(removedSettings))
+    for (const name of names)
+      delete profiles[participant as keyof LocalProfiles][name]
+  return profiles
+}
+
+function mockProfileFiles(profiles: LocalProfiles) {
+  vi.mocked(readFile).mockImplementation(async (path) => {
+    const participant = String(path).split('/').at(-1)!.replace('.env', '')
+    return Object.entries(profiles[participant as keyof LocalProfiles])
+      .filter(([, value]) => value !== undefined)
+      .map(([name, value]) => `${name}=${value}`)
+      .join('\n')
+  })
+}
+
+describe('local profile defaults after Doppler cleanup', () => {
+  it('resolves the 52 absent settings without restoring unused credentials or runtime defaults', () => {
+    const profiles = cleanedFixture()
+    expect(Object.values(removedSettings).flat()).toHaveLength(52)
+    for (const [participant, names] of Object.entries(removedSettings))
+      for (const name of names)
+        expect(
+          profiles[participant as keyof LocalProfiles][name]
+        ).toBeUndefined()
+    applyLocalProfileDefaults(profiles)
+    expect(
+      validateLocalProfiles(profiles).filter(
+        (entry) => entry.state === 'failed'
+      )
+    ).toEqual([])
+    expect(profiles['api-users']).toMatchObject({
+      AUTH_ISSUER: profiles['mcp-next-steps'].MCP_ISSUER_URL,
+      AUTH_AUDIENCE: profiles['mcp-next-steps'].MCP_PUBLIC_URL,
+      AUTH_ADMIN_ORIGIN: profiles['api-journeys'].JOURNEYS_ADMIN_URL,
+      AUTH_GATEWAY_URL: 'http://127.0.0.1:4000',
+      AUTH_READ_GATEWAY_AUDIENCE: 'http://127.0.0.1:4000/mcp/reads',
+      AUTH_ENVIRONMENT: 'local',
+      AUTH_INTROSPECTION_CLIENT_ID: 'local'
+    })
+    expect(profiles['mcp-next-steps']).toMatchObject({
+      MCP_AUTHORITY_URL: 'http://127.0.0.1:4002',
+      MCP_AUTHORING_INTERNAL_URL:
+        'http://127.0.0.1:4010/internal/authoring/decision',
+      MCP_AUTH_MODE: 'granted-reads',
+      MCP_AUTHORING_ENABLED: 'true'
+    })
+    expect(profiles['api-gateway'].MCP_READ_OWNER_URL).toBe(
+      'http://127.0.0.1:4004/mcp/reads'
+    )
+    expect(profiles['api-journeys'].MCP_MEDIA_OWNER_URL).toBe(
+      'http://127.0.0.1:4005/mcp/media-sources'
+    )
+    for (const participant of ['api-media', 'api-journeys'] as const)
+      expect(profiles[participant]).toMatchObject({
+        MCP_MEDIA_ENABLED: 'true',
+        MCP_IMAGE_UPLOADS_ENABLED: 'true',
+        MCP_VIDEO_UPLOADS_ENABLED: 'true',
+        MCP_IMAGE_GENERATION_ENABLED: 'false'
+      })
+    const runtime = mcpConfig(profiles['mcp-next-steps'])
+    expect(runtime).toMatchObject({
+      host: '127.0.0.1',
+      port: 4010,
+      admissionEnabled: true
+    })
+    for (const name of removedSettings['mcp-next-steps'].filter((name) =>
+      /HOST|PORT|ADMISSION|DEADLINE|BYTES|CONCURRENT/.test(name)
+    ))
+      expect(profiles['mcp-next-steps'][name]).toBeUndefined()
+    for (const name of [
+      'MCP_MEDIA_UPLOAD_LIMIT',
+      'MCP_GENERATION_POLL_INTERVAL_MS',
+      'MCP_GENERATION_OBSERVATION_MS'
+    ])
+      expect(profiles['api-media'][name]).toBeUndefined()
+    expect(profiles['api-users'].AUTH_PERMISSION_USERS_SECRET).toBeUndefined()
+    expect(profiles['mcp-next-steps'].MUX_UGC_ACCESS_TOKEN_ID).toBeUndefined()
+    expect(profiles['mcp-next-steps'].MUX_UGC_SECRET_KEY).toBeUndefined()
+    expect(authConfig(profiles['api-users']).AUTH_CLIENTS[0].client_id).toBe(
+      'existing-client'
+    )
+  })
+
+  it('follows listener and local URL overrides while preserving approval and verification bindings', async () => {
+    const profiles = cleanedFixture()
+    profiles['mcp-next-steps'].MCP_PORT = '15410'
+    profiles['mcp-next-steps'].MCP_GATEWAY_URL = 'http://localhost:4000/'
+    profiles['api-users'].USERS_AUTHORIZATION_PRIVATE_ORIGIN =
+      'http://localhost:4002'
+    profiles['api-gateway'].MCP_READ_OWNER_URL =
+      'http://localhost:4004/mcp/reads'
+    profiles['api-journeys'].MCP_MEDIA_OWNER_URL =
+      'http://localhost:4005/mcp/media-sources'
+    const before = structuredClone(profiles)
+    applyLocalProfileDefaults(profiles)
+    expect(
+      validateLocalProfiles(profiles).filter(
+        (entry) => entry.state === 'failed'
+      )
+    ).toEqual([])
+    expect(environmentBinding(authConfig(profiles['api-users']))).toBe(
+      environmentBinding(authConfig(fixture()['api-users']))
+    )
+    for (const participant of [
+      'mcp-next-steps',
+      'api-gateway',
+      'api-journeys',
+      'api-media'
+    ] as const) {
+      expect(profiles[participant].MCP_READ_PUBLIC_KEY).toBe(
+        before[participant].MCP_READ_PUBLIC_KEY
+      )
+      expect(profiles[participant].MCP_READ_GATEWAY_AUDIENCE).toBe(
+        'http://localhost:4000/mcp/reads'
+      )
+      expect(profiles[participant].MCP_READ_ISSUER).toBe(
+        before['mcp-next-steps'].MCP_ISSUER_URL
+      )
+    }
+    expect(profiles['mcp-next-steps'].MCP_PUBLIC_URL).toBe(
+      before['mcp-next-steps'].MCP_PUBLIC_URL
+    )
+    expect(profiles['api-journeys'].MCP_AUTHORING_AUTHORITY_URL).toBe(
+      'http://127.0.0.1:15410/internal/authoring/decision'
+    )
+    expect(profiles['mcp-next-steps'].MCP_AUTHORITY_URL).toBe(
+      'http://localhost:4002'
+    )
+    const listening = vi.fn().mockRejectedValue(new Error('refused'))
+    await checkStartPorts(mcpConfig(profiles['mcp-next-steps']).port, listening)
+    expect(listening).toHaveBeenCalledWith('127.0.0.1', 15410)
+    expect(listening).not.toHaveBeenCalledWith('127.0.0.1', 4010)
+  })
+
+  it('preserves explicit opt-outs, source selection and opt-in generation', () => {
+    for (const settings of [
+      { MCP_MEDIA_ENABLED: 'false' },
+      { MCP_IMAGE_UPLOADS_ENABLED: 'false' },
+      { MCP_VIDEO_UPLOADS_ENABLED: 'false' },
+      { MCP_IMAGE_GENERATION_ENABLED: 'true' }
+    ]) {
+      const profiles = cleanedFixture()
+      profiles['api-journeys'].MCP_EDITS_ENABLED = 'false'
+      Object.assign(profiles['api-media'], settings)
+      applyLocalProfileDefaults(profiles)
+      expect(profiles['mcp-next-steps'].MCP_AUTHORING_ENABLED).toBe('false')
+      expect(
+        validateLocalProfiles(profiles).filter(
+          (entry) => entry.state === 'failed'
+        )
+      ).toEqual([])
+      for (const [name, value] of Object.entries(settings))
+        expect(profiles['api-media'][name]).toBe(value)
+      if (settings.MCP_MEDIA_ENABLED !== 'false')
+        expect(profiles['api-journeys'].MCP_MEDIA_ENABLED).toBe('true')
+    }
+  })
+
+  it('defaults edits off when MCP authoring is explicitly disabled', () => {
+    const profiles = cleanedFixture()
+    profiles['mcp-next-steps'].MCP_AUTHORING_ENABLED = 'false'
+    applyLocalProfileDefaults(profiles)
+    expect(profiles['api-journeys'].MCP_EDITS_ENABLED).toBe('false')
+    expect(
+      validateLocalProfiles(profiles).filter(
+        (entry) => entry.state === 'failed'
+      )
+    ).toEqual([])
+  })
+
+  it.each([
+    [
+      'api-media',
+      { MCP_IMAGE_UPLOADS_ENABLED: 'false', MCP_VIDEO_UPLOADS_ENABLED: 'true' }
+    ],
+    [
+      'api-media',
+      { MCP_MEDIA_ENABLED: 'false', MCP_IMAGE_GENERATION_ENABLED: 'true' }
+    ],
+    [
+      'api-media',
+      {
+        MCP_IMAGE_UPLOADS_ENABLED: 'false',
+        MCP_IMAGE_GENERATION_ENABLED: 'true'
+      }
+    ],
+    ['api-journeys', { MCP_IMAGE_UPLOADS_ENABLED: 'false' }],
+    ['mcp-next-steps', { MCP_AUTHORING_ENABLED: 'false' }]
+  ] as const)(
+    'does not overwrite conflicting feature settings in %s: %j',
+    (participant, settings) => {
+      const profiles = cleanedFixture()
+      // An explicit Media value must not be overwritten by a Journeys value.
+      profiles['api-media'].MCP_IMAGE_UPLOADS_ENABLED = 'true'
+      profiles['api-journeys'].MCP_EDITS_ENABLED = 'true'
+      Object.assign(profiles[participant], settings)
+      applyLocalProfileDefaults(profiles)
+      expect(profiles[participant]).toMatchObject(settings)
+      expect(
+        validateLocalProfiles(profiles).some(
+          (entry) => entry.state === 'failed'
+        )
+      ).toBe(true)
+    }
+  )
+
+  it.each([
+    ['api-users', 'AUTH_INTROSPECTION_CLIENT_SECRET', undefined, 'runtime'],
+    ['api-users', 'AUTH_INTROSPECTION_CLIENT_ID', '', 'runtime'],
+    ['api-users', 'AUTH_CLIENTS', '', 'runtime'],
+    ['api-users', 'AUTH_EXCHANGE_CLIENT_SECRET', undefined, 'credentials'],
+    ['api-users', 'AUTH_JWKS', undefined, 'runtime'],
+    [
+      'api-users',
+      'GOOGLE_APPLICATION_JSON',
+      '{"project_id":"wrong-identity"}',
+      'runtime'
+    ],
+    ['api-users', 'AUTH_ADMIN_ORIGIN', '', 'runtime'],
+    ['mcp-next-steps', 'MCP_PORT', '', 'runtime'],
+    ['mcp-next-steps', 'MCP_HOST', '', 'runtime'],
+    ['mcp-next-steps', 'MCP_AUTH_MODE', '', 'runtime'],
+    ['mcp-next-steps', 'MCP_PUBLIC_URL', '', 'runtime'],
+    [
+      'mcp-next-steps',
+      'MCP_ISSUER_URL',
+      'https://production.invalid',
+      'local-endpoints'
+    ],
+    ['mcp-next-steps', 'NODE_ENV', 'production', 'local-runtime'],
+    [
+      'api-journeys',
+      'MCP_READ_ISSUER',
+      'http://localhost:9999',
+      'issuer-binding'
+    ],
+    ['api-journeys', 'MCP_READ_ENVIRONMENT', 'production', 'issuer-binding'],
+    ['api-journeys', 'MCP_READ_PUBLIC_KEY', '', 'issuer-binding'],
+    ['api-journeys', 'MCP_MEDIA_OWNER_URL', '', 'local-endpoints'],
+    ['api-journeys', 'MCP_EDITS_ENABLED', '', 'runtime'],
+    ['api-media', 'MCP_IMAGE_GENERATION_ENABLED', '', 'participant'],
+    ['api-media', 'MUX_UGC_SECRET_KEY', undefined, 'video-provider-config'],
+    [
+      'api-media',
+      'PG_DATABASE_URL_MEDIA',
+      'postgresql://sentinel:secret@localhost:5432/media',
+      'local-databases'
+    ],
+    ['api-media', 'REDIS_PORT', '6379', 'isolated-redis'],
+    [
+      'api-gateway',
+      'MCP_READ_OWNER_URL',
+      'http://remote.invalid/mcp/reads',
+      'local-endpoints'
+    ],
+    [
+      'api-users',
+      'AUTH_GATEWAY_URL',
+      'http://127.0.0.1:4000/graphql',
+      'owner-routing'
+    ]
+  ] as const)(
+    'rejects %s %s without replacing it or exposing values',
+    async (participant, name, value, category) => {
+      const profiles = cleanedFixture()
+      profiles[participant][name] = value
+      applyLocalProfileDefaults(profiles)
+      expect(profiles[participant][name]).toBe(value)
+      const probe = vi.fn()
+      const diagnostics = await preflight(profiles, probe)
+      expect(probe).not.toHaveBeenCalled()
+      expect(diagnostics).toContainEqual(
+        expect.objectContaining({ category, state: 'failed' })
+      )
+      expect(JSON.stringify(diagnostics)).not.toMatch(
+        /controlled-|sentinel|production.invalid|wrong-identity|remote.invalid/
+      )
+    }
+  )
+
+  it('does not apply local fallbacks to deployable runtime configuration', () => {
+    const profiles = cleanedFixture()
+    expect(() =>
+      mcpConfig({ ...profiles['mcp-next-steps'], NODE_ENV: 'development' })
+    ).toThrow()
+    expect(() =>
+      authConfig({ ...profiles['api-users'], NODE_ENV: 'development' })
+    ).toThrow()
+  })
+})
+
+describe('resolved profiles at local command boundaries', () => {
+  const directory = '/controlled/profiles'
+  let previousExitCode: typeof process.exitCode
+
+  beforeEach(() => {
+    previousExitCode = process.exitCode
+    vi.spyOn(process.stdout, 'write').mockImplementation(() => true)
+    vi.spyOn(process, 'kill').mockImplementation(() => {
+      throw Object.assign(new Error('gone'), { code: 'ESRCH' })
+    })
+    vi.mocked(spawn)
+      .mockReset()
+      .mockImplementation(() => {
+        const child = Object.assign(new EventEmitter(), {
+          pid: 10958
+        }) as ChildProcess
+        queueMicrotask(() => {
+          child.emit('exit', 0)
+          child.emit('close', 0)
+        })
+        return child
+      })
+  })
+  afterEach(() => {
+    process.exitCode = previousExitCode
+    vi.restoreAllMocks()
+    vi.unstubAllEnvs()
+    vi.unstubAllGlobals()
+  })
+
+  it.each(['validate', 'preflight', 'start'] as const)(
+    'uses resolved profiles for %s before probes or processes',
+    async (command) => {
+      const profiles = cleanedFixture()
+      profiles['mcp-next-steps'].MCP_PORT = '15410'
+      mockProfileFiles(profiles)
+      const query = vi
+        .fn()
+        .mockResolvedValue({ rows: [{ relation: 'present' }] })
+      vi.mocked(PrismaPg).mockImplementation(function () {
+        return {
+          connect: async () => ({
+            underlyingDriver: () => ({ query }),
+            dispose: async () => {}
+          })
+        } as unknown as PrismaPg
+      })
+      vi.mocked(createConnection)
+        .mockReset()
+        .mockImplementation(((options: { port: number }) => {
+          const socket = Object.assign(new EventEmitter(), {
+            setTimeout: vi.fn(),
+            destroy: vi.fn()
+          })
+          queueMicrotask(() =>
+            socket.emit(
+              options.port === 4011 ||
+                (command === 'start' && options.port !== 16379)
+                ? 'error'
+                : 'connect',
+              new Error('controlled connection refusal')
+            )
+          )
+          return socket as unknown as Socket
+        }) as typeof createConnection)
+      const resolved = structuredClone(profiles)
+      applyLocalProfileDefaults(resolved)
+      const request = vi
+        .fn<typeof fetch>()
+        .mockImplementation(async (input) => {
+          const url = new URL(String(input))
+          if (url.pathname === '/.well-known/oauth-authorization-server')
+            return Response.json({
+              issuer: profiles['mcp-next-steps'].MCP_ISSUER_URL
+            })
+          if (url.pathname === '/mcp/media-capabilities')
+            return Response.json(configuredMedia(resolved['api-media']))
+          return new Response(null, {
+            status:
+              url.pathname === '/.well-known/apollo/server-health' ? 200 : 404
+          })
+        })
+      vi.stubGlobal('fetch', request)
+      await localMain([command, directory])
+      expect(process.exitCode).not.toBe(1)
+      const diagnostics = vi
+        .mocked(process.stdout.write)
+        .mock.calls.map(
+          ([value]) =>
+            JSON.parse(String(value)) as { state: string; category: string }
+        )
+      expect(diagnostics.some((entry) => entry.state === 'failed')).toBe(false)
+      expect(diagnostics).toContainEqual({
+        component: 'api-users',
+        category: 'runtime',
+        state: 'configured'
+      })
+      if (command === 'validate') {
+        expect(query).not.toHaveBeenCalled()
+        expect(createConnection).not.toHaveBeenCalled()
+        expect(request).not.toHaveBeenCalled()
+      } else expect(query).toHaveBeenCalled()
+      if (command === 'preflight') {
+        expect(request).toHaveBeenCalledWith(
+          new URL('http://127.0.0.1:4002/.well-known/apollo/server-health'),
+          expect.any(Object)
+        )
+        expect(request).toHaveBeenCalledWith(
+          new URL('http://127.0.0.1:4005/mcp/media-capabilities'),
+          expect.any(Object)
+        )
+        expect(createConnection).toHaveBeenCalledWith({
+          host: '127.0.0.1',
+          port: 15410
+        })
+      }
+      if (command !== 'start') {
+        expect(spawn).not.toHaveBeenCalled()
+        return
+      }
+      expect(createConnection).toHaveBeenCalledWith({
+        host: '127.0.0.1',
+        port: 15410
+      })
+      expect(createConnection).not.toHaveBeenCalledWith({
+        host: '127.0.0.1',
+        port: 4010
+      })
+      expect(spawn).toHaveBeenCalledWith(
+        'pnpm',
+        [
+          'exec',
+          'nf',
+          '--procfile',
+          'Procfile.mcp-local',
+          '--env',
+          '/dev/null',
+          'start'
+        ],
+        expect.objectContaining({
+          env: expect.objectContaining({ MCP_LOCAL_ENV_DIR: directory })
+        })
+      )
+      // Model Foreman's wrappers. Every service, watcher and its workers inherits
+      // the same resolved participant environment after reloading the raw files.
+      vi.stubEnv('MCP_LOCAL_ENV_DIR', directory)
+      for (const participant of [...localParticipants, 'gateway-watcher']) {
+        await localMain(['service', directory, participant])
+        const profile =
+          participant === 'gateway-watcher'
+            ? 'api-gateway'
+            : (participant as keyof LocalProfiles)
+        expect(vi.mocked(spawn).mock.lastCall?.[2]).toMatchObject({
+          detached: false,
+          env: {
+            ...resolved[profile],
+            NX_LOAD_DOT_ENV_FILES: 'false',
+            NX_DAEMON: 'false'
+          }
+        })
+      }
+    }
+  )
+
+  it.each([...localParticipants, 'journeys-admin', 'gateway-watcher'])(
+    'passes resolved profiles to direct service %s',
+    async (participant) => {
+      const profiles = cleanedFixture()
+      mockProfileFiles(profiles)
+      vi.stubEnv('MCP_LOCAL_ENV_DIR', undefined)
+      await localMain(['service', directory, participant])
+      const resolved = structuredClone(profiles)
+      applyLocalProfileDefaults(resolved)
+      const profile =
+        participant === 'gateway-watcher'
+          ? 'api-gateway'
+          : (participant as keyof LocalProfiles)
+      expect(vi.mocked(spawn).mock.lastCall?.[2]).toMatchObject({
+        detached: true,
+        env: {
+          ...resolved[profile],
+          NX_LOAD_DOT_ENV_FILES: 'false',
+          NX_DAEMON: 'false'
+        }
+      })
+    }
+  )
+})
+
 describe('local media preflight', () => {
   it('accepts generation with the inherited Editor settings and no additional credential', () => {
     const profiles = fixture()
@@ -198,7 +780,7 @@ describe('local media preflight', () => {
     delete media.MCP_IMAGE_UPLOADS_ENABLED
     delete mcp.MCP_AUTHORING_ENABLED
 
-    applyLocalFeatureDefaults(profiles)
+    applyLocalProfileDefaults(profiles)
 
     expect(journeys).toMatchObject({
       MCP_EDITS_ENABLED: 'true',
@@ -266,7 +848,7 @@ describe('local media preflight', () => {
     delete media.MCP_IMAGE_UPLOADS_ENABLED
     delete mcp.MCP_AUTHORING_ENABLED
 
-    applyLocalFeatureDefaults(profiles)
+    applyLocalProfileDefaults(profiles)
 
     expect(mcp.MCP_AUTHORING_ENABLED).toBe('false')
     expect(media).toMatchObject({

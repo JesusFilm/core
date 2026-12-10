@@ -27,6 +27,11 @@ video uploads to enabled. Validation requires the matching wiring and provider
 configuration before starting any service. Set `MCP_EDITS_ENABLED=false` in
 Journeys for a read-only check. This also defaults MCP authoring to off.
 These defaults apply to local launcher profiles.
+The [cleanup inventory and retained inputs](LOCAL_AUTHORIZATION.md#local-defaults-after-doppler-cleanup)
+describe which settings the launcher supplies and which stay owned by runtimes,
+profiles or infrastructure. Optional image generation defaults off. Explicit false
+flags remain off, and contradictory feature flags fail validation. Media retains
+provider credentials; the MCP profile does not need Mux credentials.
 
 For source selection, enable Media in both Journeys and Media, retain normal
 Admin provider settings, and configure the matching read/permission/transport

@@ -146,9 +146,8 @@ unchanged. Only protocol/consent/owner-management routes are public. Internal
 exchange/fence/permissions/operations, introspection, GraphQL and readiness are
 private. Configure each distinct service credential to match its counterpart:
 MCP exchange, Journeys reads, Journeys permissions, Media reads, Media permissions,
-introspection and operator controls. Users keeps its separate retirement credential
-in authority configuration for the transitional protocol, although embedded
-account deletion calls it directly. Gateway-to-Journeys and Journeys-to-Media
+introspection and operator controls. Embedded Users does not require
+`AUTH_PERMISSION_USERS_SECRET`. Gateway-to-Journeys and Journeys-to-Media
 transport credentials are independent of these authority credentials.
 
 MCP's shell launcher still allows only `MCP_*`, trusted Firebase targeting JSON
@@ -158,6 +157,76 @@ public issuer prop, never a copy of the authority environment. Set the same
 nonempty, unpadded gateway HMAC in all normal APIs, including Analytics, separately
 from MCP credentials. The Firebase service-account project in Users must match
 `AUTH_FIREBASE_PROJECT_ID`.
+
+## Local defaults after Doppler cleanup
+
+Issue #10958 supplies missing non-secret settings at the profile-loading boundary
+of `pnpm mcp:local`. `validate`, `preflight`, `start` and `service` all use the same
+resolution. Foreman wrappers reload and resolve their participant profiles before
+starting Nx, so workers inherit the resolved environment too. These fallbacks do
+not apply to `dev:api`, `dev:mcp` or deployed services. `NODE_ENV=development` does
+not enable them outside this launcher. Infrastructure owns deployment injection;
+local startup neither reads Terraform nor needs AWS credentials.
+
+Keep `MCP_ISSUER_URL` and `MCP_PUBLIC_URL` in the MCP profile and the existing
+`JOURNEYS_ADMIN_URL` in Journeys. Users' missing `AUTH_ADMIN_ORIGIN` uses that
+Admin origin. An explicit `AUTH_ADMIN_ORIGIN` must match it. Admin still supplies
+its public issuer, and the launcher passes the MCP public resource to Admin.
+Unchanged public URLs, Admin origin, Firebase project and keys preserve the same
+Users approval binding. Private Users transport remains separate from discovery.
+
+The following inventory accounts for all 52 project-scoped non-secret removals
+in [#10943](https://github.com/JesusFilm/core/issues/10943). The launcher resolves
+41; the remaining 11 stay owned by their existing service runtimes. Addresses
+follow the endpoint matrix above, using each local API's fixed listener. A valid
+`MCP_PORT` override changes the authoring callback and startup port check without
+changing the public MCP URL. Configure a public forward separately if needed.
+Valid explicit loopback endpoint overrides remain subject to the normal route,
+issuer, audience and participant consistency checks.
+
+| Profile                       | Removed settings                                                                                                                                                                      | Local source                                                                                                                                                                       |
+| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Users                         | `AUTH_ISSUER`, `AUTH_AUDIENCE`                                                                                                                                                        | Retained MCP `MCP_ISSUER_URL`, `MCP_PUBLIC_URL`                                                                                                                                    |
+| Users                         | `AUTH_GATEWAY_URL`, `AUTH_READ_GATEWAY_AUDIENCE`                                                                                                                                      | Local Gateway `http://127.0.0.1:4000`, its origin plus `/mcp/reads`. Local GraphQL uses `/`, not `/graphql`. A configured Gateway URL in Users or MCP supplies the shared default. |
+| Users                         | `USERS_AUTHORIZATION_PRIVATE_ORIGIN`, `USERS_AUTHORIZATION_ENABLED`                                                                                                                   | `http://127.0.0.1:4002`, `true`                                                                                                                                                    |
+| Users                         | `AUTH_ENVIRONMENT`, `AUTH_INTROSPECTION_CLIENT_ID`                                                                                                                                    | `local`, `local`. Existing `AUTH_CLIENTS` registrations are preserved.                                                                                                             |
+| Gateway                       | `MCP_READS_ENABLED`, `MCP_READ_OWNER_URL`                                                                                                                                             | `true`, `http://127.0.0.1:4004/mcp/reads`                                                                                                                                          |
+| Gateway, Journeys, Media, MCP | `MCP_READ_ISSUER`, `MCP_READ_GATEWAY_AUDIENCE`, `MCP_READ_ENVIRONMENT` in each profile                                                                                                | Retained public MCP issuer, Users' internal Gateway audience, `local`. Public verification keys remain required inputs.                                                            |
+| Journeys                      | `MCP_READS_ENABLED`, `MCP_READ_AUTHORITY_URL`                                                                                                                                         | `true`, private Users origin                                                                                                                                                       |
+| Journeys                      | `MCP_AUTHORING_AUTHORITY_URL`, `MCP_MEDIA_OWNER_URL`                                                                                                                                  | MCP's resolved authoring callback, `http://127.0.0.1:4005/mcp/media-sources`                                                                                                       |
+| Journeys                      | `MCP_EDITS_ENABLED`                                                                                                                                                                   | MCP authoring flag when configured, otherwise `true`                                                                                                                               |
+| Journeys, Media               | `MCP_MEDIA_ENABLED`, `MCP_IMAGE_UPLOADS_ENABLED`, `MCP_VIDEO_UPLOADS_ENABLED`, `MCP_IMAGE_GENERATION_ENABLED` in each profile                                                         | Matching flags. Media defaults on, images follow media, video follows images, generation defaults off. A configured value supplies the missing counterpart.                        |
+| Media                         | `MCP_READ_AUTHORITY_URL`                                                                                                                                                              | Private Users origin                                                                                                                                                               |
+| MCP                           | `MCP_AUTH_MODE`, `MCP_AUTHORITY_URL`, `MCP_GATEWAY_URL`                                                                                                                               | `granted-reads`, private Users origin, local Gateway GraphQL endpoint                                                                                                              |
+| MCP                           | `MCP_AUTHORING_ENABLED`, `MCP_AUTHORING_INTERNAL_URL`                                                                                                                                 | Journeys' edit flag, effective MCP listener plus `/internal/authoring/decision`                                                                                                    |
+| MCP, runtime-owned            | `MCP_HOST`, `MCP_PORT`, `MCP_ADMISSION_ENABLED`, `MCP_REQUEST_DEADLINE_MS`, `MCP_DRAIN_DEADLINE_MS`, `MCP_MAX_REQUEST_BYTES`, `MCP_MAX_RESPONSE_BYTES`, `MCP_MAX_CONCURRENT_REQUESTS` | Existing MCP runtime defaults. The launcher reuses its listener parser for dependent addresses and checks.                                                                         |
+| Media, runtime-owned          | `MCP_MEDIA_UPLOAD_LIMIT`, `MCP_GENERATION_POLL_INTERVAL_MS`, `MCP_GENERATION_OBSERVATION_MS`                                                                                          | Existing Media defaults wherever still consumed. No launcher copies.                                                                                                               |
+
+Defaults fill absent values only. Explicit false feature switches stay off;
+blank or invalid required values still fail validation. Video and generation
+require enabled media and image uploads under the current Media contract.
+Conflicting flags or identity bindings fail rather than replacing either input.
+The launcher's existing Admin public URL forwarding remains authoritative.
+
+Profiles still need genuine credentials from the approved secret workflow:
+matching Firebase configuration, Users signing/cookie material, participant public
+verification keys, distinct matching service credentials, the introspection
+secret, gateway HMAC and provider credentials for enabled Media features.
+`AUTH_CLIENTS` remains a configured registration input, with the service's
+existing empty-list default when omitted. No credential is inferred or copied
+between profiles. Omit the removed `AUTH_PERMISSION_USERS_SECRET` in embedded
+Users and both `MUX_UGC_*` credentials in MCP; enabled Media video still requires
+its existing Mux credentials. Missing required credentials produce fixed,
+redacted check failures.
+
+Keep explicit isolated Postgres URLs, the restricted authorization login on the
+same Users database and dedicated matching Redis settings for all workers.
+Port `6379` is rejected. Existing pre-MCP application settings remain outside
+this cleanup. On this branch the upload contract still requires matching
+`MCP_MEDIA_INGRESS_URL` in Media and Admin when image uploads are enabled.
+Upload routing and ingress cleanup remain owned by #10957 and PR #10960;
+reconcile shared launcher/documentation files when integrating those changes.
+Staging injection and deployed checks remain with #10941, #10583 and #10947.
 
 ## Configure, start, check and stop
 
