@@ -17,8 +17,8 @@ import {
 import { type EditInput } from '@core/yoga/mcp/editContract'
 import { mediaSourceKey } from '@core/yoga/mcp/mediaContract'
 import {
-  type ReadRequest,
   type ReadCredential,
+  type ReadRequest,
   fingerprint,
   internalSignature,
   postJson,
@@ -27,8 +27,8 @@ import {
   verifyReadCredential
 } from '@core/yoga/mcp/readContract'
 
-import { type JourneyEditHooks, createJourneyEditHandler } from './mcpEdits'
 import { readJourneyActivity, signalJourneyActivity } from './mcpActivity'
+import { type JourneyEditHooks, createJourneyEditHandler } from './mcpEdits'
 import { resolveEditMedia } from './mcpMediaClient'
 import { emptyBlock } from './mcpStructureState'
 

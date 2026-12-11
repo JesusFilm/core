@@ -7,6 +7,7 @@ import type {
   Prisma,
   PrismaClient
 } from '@core/prisma/journeys/client'
+import type { OperationReceipt } from '@core/yoga/mcp/editContract'
 import {
   type ReadCredential,
   activityInput,
@@ -15,7 +16,6 @@ import {
   postJson,
   serviceUrl
 } from '@core/yoga/mcp/readContract'
-import type { OperationReceipt } from '@core/yoga/mcp/editContract'
 
 import { Action, type Journey, journeyAcl } from '../schema/journey/journey.acl'
 
