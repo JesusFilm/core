@@ -1,0 +1,1 @@
+export { getSlugFormatError } from './getSlugFormatError'
