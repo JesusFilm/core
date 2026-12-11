@@ -60,15 +60,20 @@ function fixture() {
     return resolved(row)
   })
   db.mcpJourneyActivity.updateMany.mockImplementation(({ where, data }) => {
-    const row = activities.get(`${where!.connectionId}:${where!.journeyId}`)
+    if (
+      typeof where?.connectionId !== 'string' ||
+      typeof where.journeyId !== 'string'
+    )
+      throw new Error('Expected activity identity filters')
+    const row = activities.get(`${where.connectionId}:${where.journeyId}`)
     if (
       !row ||
       row.finishedAt ||
       row.expiresAt <= clock() ||
-      row.grantVersion !== where!.grantVersion ||
-      row.actorId !== where!.actorId ||
-      row.clientId !== where!.clientId ||
-      row.aiEditingGeneration !== where!.aiEditingGeneration
+      row.grantVersion !== where.grantVersion ||
+      row.actorId !== where.actorId ||
+      row.clientId !== where.clientId ||
+      row.aiEditingGeneration !== where.aiEditingGeneration
     )
       return resolved({ count: 0 })
     Object.assign(row, data)

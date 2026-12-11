@@ -50,7 +50,7 @@ describe('committed Admin notices', () => {
 
   it('reuses active work on a second save and returns an unchanged original receipt on replay', async () => {
     let time = new Date('2026-12-04T00:00:00Z')
-    const { invoke, edit, state } = fixture({ now: () => time })
+    const { invoke, edit, active } = fixture({ now: () => time })
     const request = edit()
     const first = (await (await invoke(request)).json()).data
     time = new Date('2026-12-04T00:10:00Z')
@@ -69,24 +69,21 @@ describe('committed Admin notices', () => {
     })
     time = new Date('2026-12-04T00:20:00Z')
     expect((await (await invoke(request)).json()).data).toEqual(first)
-    expect(state().activity?.expiresAt.toISOString()).toBe(
-      second.activity.expiresAt
-    )
+    time = new Date('2026-12-04T00:39:00Z')
+    expect(await active()).toBe(true)
+    time = new Date('2026-12-04T00:40:00Z')
+    expect(await active()).toBe(false)
   })
 
   it('does not restart expired work on replay and keeps a replacement ID on a delayed replay', async () => {
     let time = new Date('2026-12-04T00:00:00Z')
     const now = () => time
-    const { db, invoke, edit, state } = fixture({ now })
+    const { invoke, edit, active, signal } = fixture({ now })
     const request = edit()
     const first = (await (await invoke(request)).json()).data
     time = new Date('2026-12-04T00:30:00Z')
     expect((await (await invoke(request)).json()).data).toEqual(first)
-    vi.mocked(postJson).mockResolvedValue({ connectionIds: ['connection'] })
-    expect(await readJourneyActivity(db, 'journey', config, now)).toBe(false)
-    vi.mocked(postJson).mockImplementation(async (url) =>
-      url.endsWith('/prepare') ? { permitId: randomUUID() } : {}
-    )
+    expect(await active()).toBe(false)
     const next = (
       await (
         await invoke(
@@ -98,35 +95,19 @@ describe('committed Admin notices', () => {
     ).data
     expect(next.activity.activityId).not.toBe(first.activity.activityId)
     expect((await (await invoke(request)).json()).data).toEqual(first)
-    expect(state().activity?.activityId).toBe(next.activity.activityId)
+    expect((await signal('renew', next.activity.activityId)).active).toBe(true)
   })
 
   it.each(['active', 'expired', 'finished'] as const)(
     'undo and redo only renew %s work without starting it',
     async (status) => {
       let time = new Date('2026-12-04T00:00:00Z')
-      const { db, invoke, edit, state } = fixture({ now: () => time })
+      const { invoke, edit, state, active, signal } = fixture({
+        now: () => time
+      })
       const saved = (await (await invoke(edit())).json()).data
-      if (status === 'finished') {
-        await signalJourneyActivity(
-          db,
-          {
-            journeyId: 'journey',
-            action: 'finish',
-            activityId: saved.activity.activityId,
-            idempotencyKey: randomUUID()
-          },
-          {
-            connectionId: 'connection',
-            subject: 'alice',
-            clientId: 'client',
-            grantVersion: 1
-          } as ReadCredential,
-          1n,
-          true,
-          () => time
-        )
-      }
+      if (status === 'finished')
+        await signal('finish', saved.activity.activityId)
       time = new Date(
         status === 'expired' ? '2026-12-04T00:30:00Z' : '2026-12-04T00:10:00Z'
       )
@@ -142,22 +123,15 @@ describe('committed Admin notices', () => {
         })
         expect(response.status).toBe(200)
         expect((await response.json()).data.activity).toBeUndefined()
-        expect(state().activity?.activityId).toBe(saved.activity.activityId)
-        expect(state().activity?.expiresAt.toISOString()).toBe(
-          status === 'active'
-            ? '2026-12-04T00:40:00.000Z'
-            : saved.activity.expiresAt
-        )
-        expect(Boolean(state().activity?.finishedAt)).toBe(
-          status === 'finished'
-        )
+        expect(await active()).toBe(status === 'active')
       }
-      expect(db.mcpJourneyActivity.upsert).toHaveBeenCalledOnce()
+      time = new Date('2026-12-04T00:30:00Z')
+      expect(await active()).toBe(status === 'active')
     }
   )
 
   it('rolls back the notice with a failed save', async () => {
-    const { invoke, edit, state } = fixture({
+    const { invoke, edit, state, active } = fixture({
       checkpoint: async (point) => {
         if (point === 'before_commit') throw new Error('controlled rollback')
       }
@@ -165,33 +139,32 @@ describe('committed Admin notices', () => {
     expect((await invoke(edit())).status).not.toBe(200)
     expect(state().notice).toBeNull()
     expect(state().revision).toBe(1n)
-    expect(state().activity).toBeNull()
+    expect(await active()).toBe(false)
   })
 
   it('records the committed revision and directly edited Card in the save transaction', async () => {
-    const { db, invoke, edit } = fixture()
+    const { db, invoke, edit, active } = fixture()
     expect((await invoke(edit())).status).toBe(200)
     expect(db.journeyRevision.update).toHaveBeenCalledWith({
       where: { journeyId: 'journey' },
       data: { lastMcpRevision: 2n, lastMcpFocusStepId: 'step' }
     })
-    expect(db.mcpJourneyActivity.upsert).toHaveBeenCalledOnce()
+    expect(await active()).toBe(true)
   })
 
   it('does not notify again for a no-op or an exact idempotent replay', async () => {
-    const { db, invoke, edit, state } = fixture()
+    const { db, invoke, edit, active } = fixture()
     const unchanged = await invoke(
       edit([{ type: 'typography_set', blockId: 'text', content: 'Original' }])
     )
     expect((await unchanged.json()).data.activity).toBeUndefined()
-    expect(state().activity).toBeNull()
+    expect(await active()).toBe(false)
     expect(db.journeyRevision.update).not.toHaveBeenCalled()
-    expect(db.mcpJourneyActivity.upsert).not.toHaveBeenCalled()
     const request = edit()
     await invoke(request)
     await invoke(request)
     expect(db.journeyRevision.update).toHaveBeenCalledTimes(1)
-    expect(db.mcpJourneyActivity.upsert).toHaveBeenCalledTimes(1)
+    expect(await active()).toBe(true)
   })
 
   it('chooses the last authored surviving Card, excluding reorders and deleted targets', async () => {
@@ -290,12 +263,12 @@ describe('committed Admin notices', () => {
   })
 
   it('rejects a stale compare-and-save without recording an update', async () => {
-    const { invoke, edit, state } = fixture()
+    const { invoke, edit, state, active } = fixture()
     expect((await (await invoke(edit(undefined, '99'))).json()).data.code).toBe(
       'REVISION_CONFLICT'
     )
     expect(state().notice).toBeNull()
-    expect(state().activity).toBeNull()
+    expect(await active()).toBe(false)
   })
 })
 
@@ -656,9 +629,11 @@ function fixture(hooks: JourneyEditHooks = {}, media = false) {
       throw error
     }
   })
-  vi.mocked(postJson).mockImplementation(async (url) =>
-    url.endsWith('/prepare') ? { permitId: randomUUID() } : {}
-  )
+  vi.mocked(postJson).mockImplementation(async (url) => {
+    if (url.endsWith('/prepare')) return { permitId: randomUUID() }
+    if (url.endsWith('/activity')) return { connectionIds: ['connection'] }
+    return {}
+  })
   db.mcpEditHistory.findFirst.mockImplementation((args) =>
     resolved(history.find((entry) => entry.id === args?.where?.id))
   )
@@ -747,11 +722,30 @@ function fixture(hooks: JourneyEditHooks = {}, media = false) {
     journey,
     invoke,
     edit,
+    active: () => readJourneyActivity(db, 'journey', config, hooks.now),
+    signal: (action: 'renew' | 'finish', activityId: string) =>
+      signalJourneyActivity(
+        db,
+        {
+          journeyId: 'journey',
+          action,
+          activityId,
+          idempotencyKey: randomUUID()
+        },
+        {
+          connectionId: 'connection',
+          subject: 'alice',
+          clientId: 'client',
+          grantVersion: 1
+        } as ReadCredential,
+        1n,
+        true,
+        hooks.now
+      ),
     state: () => ({
       blocks,
       operations,
       history,
-      activity,
       revision,
       effects,
       mcpSaveCount,
@@ -946,16 +940,16 @@ describe('dynamic draft and published edit owner', () => {
   )
 
   it('does not count denied work as actions', async () => {
-    const { invoke, edit, state } = fixture()
+    const { invoke, edit, state, active } = fixture()
     expect(
       (await invoke(edit(), { mode: 'view', scope: 'journeys:view' })).status
     ).toBe(403)
     expect(state().mcpActionCount).toBe(0n)
-    expect(state().activity).toBeNull()
+    expect(await active()).toBe(false)
   })
 
   it('rolls a count back with its content and receipt on failure', async () => {
-    const { invoke, edit, state } = fixture({
+    const { invoke, edit, state, active } = fixture({
       checkpoint: async (point) => {
         if (point === 'after_receipt') throw new Error('Controlled failure')
       }
@@ -965,7 +959,7 @@ describe('dynamic draft and published edit owner', () => {
     expect(state().mcpActionCount).toBe(0n)
     expect(state().revision).toBe(1n)
     expect(state().operations).toHaveLength(0)
-    expect(state().activity).toBeNull()
+    expect(await active()).toBe(false)
     expect(state().blocks.find((row) => row.id === 'text')?.content).toBe(
       'Original'
     )

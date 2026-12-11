@@ -107,6 +107,26 @@ function isActiveWork(
   )
 }
 
+function activeWorkData(
+  journeyId: string,
+  activityId: string,
+  claims: ReadCredential,
+  generation: bigint,
+  expiresAt: Date
+) {
+  return {
+    connectionId: claims.connectionId,
+    journeyId,
+    activityId,
+    actorId: claims.subject,
+    clientId: claims.clientId,
+    grantVersion: claims.grantVersion,
+    aiEditingGeneration: generation,
+    expiresAt,
+    finishedAt: null
+  }
+}
+
 /** Caller holds namespace then journey locks and an accepted current permit. */
 export async function signalJourneyActivity(
   tx: Prisma.TransactionClient,
@@ -148,17 +168,13 @@ export async function signalJourneyActivity(
   ) {
     active = true
     expiresAt = new Date(now.getTime() + inactivityMs)
-    const data = {
-      connectionId: claims.connectionId,
-      journeyId: input.journeyId,
-      activityId: input.activityId,
-      actorId: claims.subject,
-      clientId: claims.clientId,
-      grantVersion: claims.grantVersion,
-      aiEditingGeneration: generation,
-      expiresAt,
-      finishedAt: null
-    }
+    const data = activeWorkData(
+      input.journeyId,
+      input.activityId,
+      claims,
+      generation,
+      expiresAt
+    )
     await tx.mcpJourneyActivity.upsert({ where, create: data, update: data })
   } else if (input.action === 'finish' && sameSession) {
     await tx.mcpJourneyActivity.update({ where, data: { finishedAt: now } })
@@ -194,17 +210,13 @@ export async function ensureJourneyActivityAfterEdit(
     ? current.activityId
     : randomUUID()
   const expiresAt = new Date(now.getTime() + inactivityMs)
-  const data = {
-    connectionId: claims.connectionId,
+  const data = activeWorkData(
     journeyId,
     activityId,
-    actorId: claims.subject,
-    clientId: claims.clientId,
-    grantVersion: claims.grantVersion,
-    aiEditingGeneration: generation,
-    expiresAt,
-    finishedAt: null
-  }
+    claims,
+    generation,
+    expiresAt
+  )
   await tx.mcpJourneyActivity.upsert({ where, create: data, update: data })
   return {
     activityId,
