@@ -8,7 +8,7 @@ import { canHavePlaceholderVariant } from '../../../videoVariant/canHavePlacehol
 // labels not listed here (shortFilm, trailer, ...) leave children unrestricted.
 const ALLOWED_CHILD_LABELS: Partial<Record<VideoLabel, readonly VideoLabel[]>> =
   {
-    collection: ['episode', 'featureFilm', 'shortFilm', 'series'],
+    collection: ['collection', 'episode', 'featureFilm', 'shortFilm', 'series'],
     featureFilm: ['segment', 'trailer', 'behindTheScenes'],
     series: ['episode', 'trailer', 'behindTheScenes'],
     episode: ['segment', 'trailer', 'behindTheScenes']
@@ -49,6 +49,17 @@ function isPlayableVariantInput(input: {
   )
 }
 
+const LABEL_NAMES: Record<VideoLabel, string> = {
+  collection: 'Collection',
+  episode: 'Episode',
+  featureFilm: 'Feature Film',
+  segment: 'Clip',
+  series: 'Series',
+  shortFilm: 'Short Film',
+  trailer: 'Trailer/Preview',
+  behindTheScenes: 'Behind The Scenes'
+}
+
 function invalidLabelError(message: string): GraphQLError {
   return new GraphQLError(message, {
     extensions: { code: 'BAD_USER_INPUT' }
@@ -66,8 +77,8 @@ function assertChildLabelsAllowed(
   if (invalidChild == null) return
 
   throw invalidLabelError(
-    `A ${invalidChild.label} video "${invalidChild.id}" cannot be a child of a ${parentLabel}. ` +
-      `Children of a ${parentLabel} must be one of: ${allowed.join(', ')}.`
+    `"${invalidChild.id}" is labelled ${LABEL_NAMES[invalidChild.label]} and cannot be a child of a video labelled ${LABEL_NAMES[parentLabel]}. ` +
+      `Allowed child labels: ${allowed.map((label) => LABEL_NAMES[label]).join(', ')}.`
   )
 }
 
@@ -102,8 +113,8 @@ export async function assertVideoCanHavePlayableVariant(
     return
 
   throw invalidLabelError(
-    `Video "${videoId}" cannot have a playable variant: a ${video.label} with no children cannot have playable variants. ` +
-      `Add children to the video, or use a label such as episode or featureFilm.`
+    `Video "${videoId}" cannot have a playable variant: it is labelled ${LABEL_NAMES[video.label]} and has no children. ` +
+      `Add children to the video, or use a label such as Episode or Feature Film.`
   )
 }
 
@@ -173,8 +184,8 @@ export async function assertVideoUpdateLabelsValid({
     current.variants.length > 0
   ) {
     throw invalidLabelError(
-      `Video "${videoId}" cannot be labelled ${nextLabel}: a ${nextLabel} with no children cannot have playable variants. ` +
-        `Add children, or use a label such as episode or featureFilm.`
+      `Video "${videoId}" has a playable variant, so it cannot be labelled ${LABEL_NAMES[nextLabel]} with no children. ` +
+        `Keep at least one child, or use a label such as Episode or Feature Film.`
     )
   }
 
