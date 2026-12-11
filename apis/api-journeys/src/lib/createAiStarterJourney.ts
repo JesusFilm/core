@@ -40,7 +40,10 @@ export async function createAiStarterJourney(
   const id = attempt.data
   // Serialize retries, including two requests whose first response was lost.
   await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${id}, 0))`
-  const existing = await tx.journey.findUnique({ where: { id }, include })
+  const existing = await tx.journey.findUnique({
+    where: { id, deletedAt: null },
+    include
+  })
   if (existing) {
     assertStarterAccess(existing, teamId, context)
     if (existing.status !== 'published' || !existing.aiEditingEnabled)
@@ -64,7 +67,10 @@ export async function createAiStarterJourney(
       userJourneys: { create: { userId: context.user.id, role: 'owner' } }
     }
   })
-  const journey = await tx.journey.findUniqueOrThrow({ where: { id }, include })
+  const journey = await tx.journey.findUniqueOrThrow({
+    where: { id, deletedAt: null },
+    include
+  })
   assertStarterAccess(journey, teamId, context)
   const stepId = uuidv4()
   const cardId = uuidv4()
