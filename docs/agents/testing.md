@@ -10,7 +10,7 @@ walk up from the spec to the nearest `vitest.config.mts`:
 | ---------- | ------------------------------------------------------------------------------------------------------------------- |
 | `apps/`    | `arclight`, `journeys`, `journeys-admin`, `player`, `resources`, `short-links`, `short-links-admin`, `videos-admin` |
 | `apis/`    | `api-analytics`, `api-journeys`, `api-languages`, `api-media`, `api-users`                                          |
-| `libs/`    | `journeys/ui`, `shared/ai`, `shared/dev-hosts`, `shared/ui`, `shared/ui-dynamic`, `yoga`                            |
+| `libs/`    | `journeys/ui`, `shared/ai`, `shared/dev-hosts`, `shared/eslint-rules`, `shared/ui`, `shared/ui-dynamic`, `yoga`     |
 | `workers/` | `jf-proxy`, `short-links-redirect` (Cloudflare Workers pool — see [Vitest 4 notes](#vitest-4-notes))                |
 | `tools/`   | `langfuse-export`                                                                                                   |
 
