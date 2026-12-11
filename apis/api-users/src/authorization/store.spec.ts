@@ -62,6 +62,7 @@ function fixture() {
     approvedAt: now,
     expiresAt: new Date(now.getTime() + 60000),
     revokedAt: null,
+    deletedAt: null,
     credentialsPending: false
   }
   db.userAIAgent.findUnique.mockResolvedValue(connection)

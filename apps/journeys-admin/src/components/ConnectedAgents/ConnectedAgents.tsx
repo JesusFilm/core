@@ -70,6 +70,7 @@ export function ConnectedAgents({
   const [review, setReview] = useState<RenewalReview>()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(false)
+  const [deleteError, setDeleteError] = useState(false)
   const [renewedExpiry, setRenewedExpiry] = useState<string>()
   const send = useAgentRequest(issuer)
   const [resume, setResume] = useState(0)
@@ -160,6 +161,7 @@ export function ConnectedAgents({
     setReview(undefined)
     setRenewedExpiry(undefined)
     setError(false)
+    setDeleteError(false)
     if (!userId) return
     setBusy(true)
     void loadAgentConnections(send, undefined, () => !cancelled)
@@ -190,6 +192,7 @@ export function ConnectedAgents({
     const generation = lifecycle.current
     setBusy(true)
     setError(false)
+    setDeleteError(false)
     setSelected(undefined)
     setReview(undefined)
     try {
@@ -228,6 +231,7 @@ export function ConnectedAgents({
     if (!selected || !page) return
     setBusy(true)
     setError(false)
+    setDeleteError(false)
     try {
       setReview(
         await send<RenewalReview>(
@@ -251,6 +255,7 @@ export function ConnectedAgents({
     if (!selected || !review || !page) return
     setBusy(true)
     setError(false)
+    setDeleteError(false)
     try {
       const result = await send<{ expiresAt: string }>(
         `/${encodeURIComponent(selected.id)}/approve`,
@@ -268,6 +273,35 @@ export function ConnectedAgents({
       setReview(undefined)
     } finally {
       setBusy(false)
+    }
+  }
+
+  async function handleDelete(connection: Connection): Promise<void> {
+    if (!page || busy || connection.status !== 'disconnected') return
+    const generation = lifecycle.current
+    const previousPage = page
+    setBusy(true)
+    setDeleteError(false)
+    setSelected(undefined)
+    setReview(undefined)
+    setPage({
+      ...page,
+      connections: page.connections.filter(({ id }) => id !== connection.id)
+    })
+    try {
+      await send(`/${encodeURIComponent(connection.id)}/delete`, {
+        csrf: page.csrf,
+        expectedVersion: connection.version,
+        clientId: connection.clientId
+      })
+    } catch {
+      if (currentOwner.current !== userId || lifecycle.current !== generation)
+        return
+      setPage(previousPage)
+      setDeleteError(true)
+    } finally {
+      if (currentOwner.current === userId && lifecycle.current === generation)
+        setBusy(false)
     }
   }
 
@@ -289,6 +323,11 @@ export function ConnectedAgents({
           {t(
             'Connection details changed or are unavailable. Refresh and review again before approving.'
           )}
+        </Alert>
+      )}
+      {deleteError && (
+        <Alert severity="error">
+          {t('Could not delete the disconnected connection. Please try again.')}
         </Alert>
       )}
       {renewedExpiry && (
@@ -447,6 +486,18 @@ export function ConnectedAgents({
                         />
                       )}
 
+                    {connection.status === 'disconnected' && (
+                      <Button
+                        color="error"
+                        disabled={busy}
+                        aria-label={t('Delete connection {{id}}', {
+                          id: connection.id
+                        })}
+                        onClick={() => handleDelete(connection)}
+                      >
+                        {t('Delete')}
+                      </Button>
+                    )}
                     {(['access', 'renew', 'disconnect'] as const).map(
                       (nextAction) => (
                         <Button

@@ -157,14 +157,15 @@ describe('consent HTTP handler units', () => {
   async function request(
     step = 'details',
     body: unknown = {},
-    origin = config.AUTH_ADMIN_ORIGIN
+    origin = config.AUTH_ADMIN_ORIGIN,
+    path = `/interaction/interaction-a/${step}`
   ) {
     const headers: Record<string, string> = {
       Origin: origin,
       Authorization: 'Bearer synthetic-evidence'
     }
     const ctx = {
-      path: `/interaction/interaction-a/${step}`,
+      path,
       method: 'POST',
       req: Object.assign(Readable.from([Buffer.from(JSON.stringify(body))]), {
         headers: { host: new URL(config.AUTH_ISSUER).host }
@@ -378,6 +379,20 @@ describe('consent HTTP handler units', () => {
     })
     expect(db.consentReview.upsert).not.toHaveBeenCalled()
   })
+
+  it.each([
+    '',
+    'https://untrusted.example',
+    config.AUTH_ADMIN_ORIGIN + '.untrusted.example'
+  ])(
+    'rejects delete with a missing or untrusted origin: %s',
+    async (origin) => {
+      expect(
+        await request('delete', {}, origin, '/connections/connection/delete')
+      ).toMatchObject({ status: 403 })
+      expect(identity.authenticate).not.toHaveBeenCalled()
+    }
+  )
 
   it('preserves origin and CSRF rejection', async () => {
     expect(

@@ -175,6 +175,7 @@ export function createConnectionManagement(
         where: {
           userId: evidence.userId,
           environment: config.AUTH_ENVIRONMENT,
+          deletedAt: null,
           ...(input.after ? { id: { gt: input.after } } : {})
         },
         orderBy: { id: 'asc' },
@@ -245,7 +246,11 @@ export function createConnectionManagement(
             current.revokedAt?.getTime() !== connection.revokedAt?.getTime()
           )
             throw new ConnectionFailure(409)
-          if (current.firebaseCreatedAt !== evidence.createdAt) continue
+          if (
+            current.deletedAt ||
+            current.firebaseCreatedAt !== evidence.createdAt
+          )
+            continue
           const change = await tx.connectionChange.findFirst({
             where: { connectionId: current.id },
             orderBy: { requestedAt: 'desc' }
@@ -299,7 +304,7 @@ export function createConnectionManagement(
       })
     }
     const route =
-      /^\/connections\/([A-Za-z0-9-]{1,128})\/(review|approve|access-options|access-review|access-approve|disconnect|members)$/.exec(
+      /^\/connections\/([A-Za-z0-9-]{1,128})\/(review|approve|access-options|access-review|access-approve|disconnect|delete|members)$/.exec(
         path
       )
     if (!route) throw new ConnectionFailure(404)
@@ -325,6 +330,40 @@ export function createConnectionManagement(
     })
     if (!connection || connection.firebaseCreatedAt !== evidence.createdAt)
       throw new ConnectionFailure(403)
+    if (route[2] === 'delete') {
+      const gates = await captureGates(db, [`account:${evidence.userId}`])
+      await identity.check(evidence)
+      return db.$transaction(async (tx) => {
+        await lockGates(tx, gates)
+        await tx.$queryRaw`SELECT id FROM "UserAIAgent" WHERE id = ${connection.id} FOR UPDATE`
+        const current = await tx.userAIAgent.findUniqueOrThrow({
+          where: { id: connection.id }
+        })
+        const now = await databaseTime(tx)
+        if (
+          current.userId !== evidence.userId ||
+          current.clientId !== input.clientId ||
+          current.environment !== config.AUTH_ENVIRONMENT ||
+          current.firebaseCreatedAt !== evidence.createdAt
+        )
+          throw new ConnectionFailure(403)
+        if (
+          current.version !== input.expectedVersion ||
+          !current.revokedAt ||
+          session.expiresAt <= now.getTime() ||
+          (await tx.connectionChange.findFirst({
+            where: { connectionId: current.id, status: 'pending' }
+          }))
+        )
+          throw new ConnectionFailure(409)
+        if (!current.deletedAt)
+          await tx.userAIAgent.update({
+            where: { id: current.id },
+            data: { deletedAt: now }
+          })
+        return { body: { id: current.id } }
+      })
+    }
     if (connection.version !== input.expectedVersion || connection.revokedAt)
       throw new ConnectionFailure(409)
     const dynamic = isDynamicPolicy(connection)

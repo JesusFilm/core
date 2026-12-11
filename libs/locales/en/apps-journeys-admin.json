@@ -1978,5 +1978,7 @@
   "Prompt copied. Paste it into your AI agent to try it out.": "Prompt copied. Paste it into your AI agent to try it out.",
   "Try your AI agent": "Try your AI agent",
   "Automatic copy was unavailable. Copy the prompt below.": "Automatic copy was unavailable. Copy the prompt below.",
-  "Copy prompt": "Copy prompt"
+  "Copy prompt": "Copy prompt",
+  "Could not delete the disconnected connection. Please try again.": "Could not delete the disconnected connection. Please try again.",
+  "Delete connection {{id}}": "Delete connection {{id}}"
 }
