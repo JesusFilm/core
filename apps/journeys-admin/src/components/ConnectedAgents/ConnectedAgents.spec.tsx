@@ -1290,3 +1290,182 @@ describe('completion refresh retry', () => {
     ).toBeVisible()
   })
 })
+
+describe('delete disconnected connections', () => {
+  beforeEach(() => {
+    session.ownerId = 'alice'
+    session.firebaseId = 'alice'
+    authStateReady.mockResolvedValue(undefined)
+  })
+
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('offers Delete only for disconnected rows and hides once immediately, across refresh and a new session', async () => {
+    let finish!: (response: Response) => void
+    let deleted = false
+    const fetchMock = vi.fn(async (url: string) => {
+      if (url.endsWith('/delete')) {
+        const response = await new Promise<Response>((resolve) => {
+          finish = resolve
+        })
+        deleted = true
+        return response
+      }
+      if (url.endsWith('/completion'))
+        return Response.json({ connectionIds: [] })
+      return Response.json({
+        csrf: 'csrf',
+        connections: [
+          connection,
+          { ...connection, id: 'expired', status: 'expired' },
+          { ...connection, id: 'pending', status: 'pending' },
+          ...(!deleted
+            ? [{ ...connection, id: 'disconnected', status: 'disconnected' }]
+            : [])
+        ],
+        nextCursor: null
+      })
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    const view = render(<ConnectedAgents issuer="https://auth.example" />)
+    const button = await screen.findByRole('button', {
+      name: 'Delete connection disconnected'
+    })
+    expect(
+      screen.getAllByRole('button', { name: /^Delete connection/ })
+    ).toHaveLength(1)
+    fireEvent.click(button)
+    expect(
+      screen.queryByRole('heading', { name: 'Agent connection disconnected' })
+    ).not.toBeInTheDocument()
+    expect(
+      screen.getByRole('heading', { name: 'Agent connection connection-a' })
+    ).toBeVisible()
+    await waitFor(() => expect(finish).toBeDefined())
+    expect(fetchMock).toHaveBeenCalledWith(
+      'https://auth.example/connections/disconnected/delete',
+      expect.objectContaining({
+        method: 'POST',
+        credentials: 'include',
+        body: JSON.stringify({
+          csrf: 'csrf',
+          expectedVersion: 7,
+          clientId: 'client-a'
+        })
+      })
+    )
+    await act(async () => finish(Response.json({ id: 'disconnected' })))
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh connections' }))
+    await waitFor(() =>
+      expect(
+        screen.getByRole('button', { name: 'Refresh connections' })
+      ).toBeEnabled()
+    )
+    expect(
+      screen.queryByRole('heading', { name: 'Agent connection disconnected' })
+    ).not.toBeInTheDocument()
+    view.unmount()
+    render(<ConnectedAgents issuer="https://auth.example" />)
+    await screen.findByRole('heading', {
+      name: 'Agent connection connection-a'
+    })
+    expect(
+      screen.queryByRole('heading', { name: 'Agent connection disconnected' })
+    ).not.toBeInTheDocument()
+    expect(
+      fetchMock.mock.calls.filter(([url]) => url.endsWith('/delete'))
+    ).toHaveLength(1)
+  })
+
+  it('restores a failed deletion in place, shows an error and lets the owner retry', async () => {
+    let fail = true
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        if (url.endsWith('/delete'))
+          return fail
+            ? new Response('{}', { status: 503 })
+            : Response.json({ id: 'disconnected' })
+        if (url.endsWith('/completion'))
+          return Response.json({ connectionIds: [] })
+        return Response.json({
+          csrf: 'csrf',
+          connections: [
+            { ...connection, id: 'disconnected', status: 'disconnected' },
+            connection
+          ],
+          nextCursor: null
+        })
+      })
+    )
+    render(<ConnectedAgents issuer="https://auth.example" />)
+    fireEvent.click(
+      await screen.findByRole('button', {
+        name: 'Delete connection disconnected'
+      })
+    )
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Could not delete the disconnected connection. Please try again.'
+    )
+    expect(
+      screen
+        .getAllByRole('heading', { name: /^Agent connection / })
+        .map((heading) => heading.textContent)
+    ).toEqual([
+      'Agent connection disconnected',
+      'Agent connection connection-a'
+    ])
+    fail = false
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Delete connection disconnected' })
+    )
+    await waitFor(() =>
+      expect(
+        screen.getByRole('button', { name: 'Refresh connections' })
+      ).toBeEnabled()
+    )
+    expect(
+      screen.queryByRole('heading', { name: 'Agent connection disconnected' })
+    ).not.toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('does not restore the previous owner row after the account changes during a failed delete', async () => {
+    let finish!: (response: Response) => void
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        if (url.endsWith('/delete'))
+          return new Promise<Response>((resolve) => {
+            finish = resolve
+          })
+        if (url.endsWith('/completion'))
+          return Response.json({ connectionIds: [] })
+        return Response.json({
+          csrf: 'csrf',
+          connections:
+            session.ownerId === 'alice'
+              ? [{ ...connection, status: 'disconnected' }]
+              : [],
+          nextCursor: null
+        })
+      })
+    )
+    const view = render(<ConnectedAgents issuer="https://auth.example" />)
+    fireEvent.click(
+      await screen.findByRole('button', {
+        name: 'Delete connection connection-a'
+      })
+    )
+    await waitFor(() => expect(finish).toBeDefined())
+    session.ownerId = 'bob'
+    session.firebaseId = 'bob'
+    view.rerender(<ConnectedAgents issuer="https://auth.example" />)
+    await screen.findByText('You have no connected agents.')
+    await act(async () => finish(new Response('{}', { status: 503 })))
+    expect(
+      screen.queryByRole('heading', { name: 'Agent connection connection-a' })
+    ).not.toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+})

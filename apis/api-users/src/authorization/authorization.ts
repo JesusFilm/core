@@ -52,7 +52,8 @@ function securityAction(path: string): AuditAction | undefined {
   if (path === '/connections') return 'connection_view'
   if (path === '/connection-completion' || path === '/connections/completion')
     return 'connection_view'
-  if (/^\/connections\/[^/]+\/members$/.test(path)) return 'connection_view'
+  if (/^\/connections\/[^/]+\/(members|delete)$/.test(path))
+    return 'connection_view'
   if (path.endsWith('/disconnect')) return 'disconnect'
   if (/\/connections\/[^/]+\/access-/.test(path)) return 'access_change'
   if (path.startsWith('/connections/')) return 'renewal'
