@@ -3,9 +3,11 @@ import { useSuspenseQuery } from '@apollo/client/react'
 import { MockLink } from '@apollo/client/testing'
 import { MockedProvider } from '@apollo/client/testing/react'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import type { FormattedExecutionResult } from 'graphql'
 import { type MockedFunction } from 'vitest'
 
-import { VideoInformation } from './VideoInformation'
+import { UPDATE_VIDEO_INFORMATION, VideoInformation } from './VideoInformation'
 import { GET_KEYWORDS } from './VideoKeywords'
 
 // Mock useSuspenseQuery hook
@@ -57,6 +59,8 @@ const mockVideoData = {
     publishedAt: null,
     slug: 'test-video',
     primaryLanguageId: '529',
+    parents: [] as Array<{ id: string; label: string }>,
+    children: [] as Array<{ id: string; label: string }>,
     keywords: [],
     title: [{ id: 'title-id', value: 'Test Video Title' }],
     snippet: [{ id: 'snippet-id', value: 'Test video snippet' }],
@@ -415,6 +419,572 @@ describe('VideoInformation', () => {
       ).toBeInTheDocument()
       // Counter should NOT be shown when there is an error
       expect(screen.queryByText('61/60')).not.toBeInTheDocument()
+    })
+  })
+
+  describe('label', () => {
+    function mockVideo(overrides: Partial<typeof mockVideoData.adminVideo>) {
+      const videoData = {
+        adminVideo: { ...mockVideoData.adminVideo, ...overrides }
+      }
+      ;(
+        useSuspenseQuery as MockedFunction<typeof useSuspenseQuery>
+      ).mockReturnValue({
+        data: videoData,
+        fetchMore: vi.fn(),
+        subscribeToMore: vi.fn(),
+        client: {} as any,
+        error: undefined,
+        dataState: 'complete' as const,
+        networkStatus: NetworkStatus.ready,
+        refetch: vi.fn().mockResolvedValue({ data: videoData })
+      })
+    }
+
+    async function openLabelOptions(): Promise<string[]> {
+      const user = userEvent.setup()
+      await user.click(await screen.findByLabelText('Label'))
+      return screen.getAllByRole('option').map((option) => option.textContent)
+    }
+
+    it('offers every label when the video has no parent', async () => {
+      mockVideo({ parents: [] })
+      render(
+        <MockedProvider mocks={[keywordsMock]}>
+          <VideoInformation videoId={mockVideoId} />
+        </MockedProvider>
+      )
+
+      expect(await openLabelOptions()).toHaveLength(8)
+    })
+
+    it('offers only the labels valid under the parent', async () => {
+      mockVideo({
+        label: 'episode',
+        parents: [{ id: 'parent-id', label: 'series' }]
+      })
+      render(
+        <MockedProvider mocks={[keywordsMock]}>
+          <VideoInformation videoId={mockVideoId} />
+        </MockedProvider>
+      )
+
+      expect(await openLabelOptions()).toEqual([
+        'Episode',
+        'Trailer/Preview',
+        'Behind The Scenes'
+      ])
+    })
+
+    it('offers only labels valid under every parent', async () => {
+      mockVideo({
+        label: 'episode',
+        parents: [
+          { id: 'collection-id', label: 'collection' },
+          { id: 'series-id', label: 'series' }
+        ]
+      })
+      render(
+        <MockedProvider mocks={[keywordsMock]}>
+          <VideoInformation videoId={mockVideoId} />
+        </MockedProvider>
+      )
+
+      expect(await openLabelOptions()).toEqual(['Episode'])
+    })
+
+    it('keeps a saved label that is not valid under the parent selectable', async () => {
+      mockVideo({
+        label: 'collection',
+        parents: [{ id: 'parent-id', label: 'series' }]
+      })
+      render(
+        <MockedProvider mocks={[keywordsMock]}>
+          <VideoInformation videoId={mockVideoId} />
+        </MockedProvider>
+      )
+
+      expect(await openLabelOptions()).toEqual([
+        'Collection',
+        'Episode',
+        'Trailer/Preview',
+        'Behind The Scenes'
+      ])
+    })
+
+    it('warns when relabelling a collection child to collection', async () => {
+      mockVideo({
+        label: 'episode',
+        parents: [{ id: 'parent-id', label: 'collection' }]
+      })
+      render(
+        <MockedProvider mocks={[keywordsMock]}>
+          <VideoInformation videoId={mockVideoId} />
+        </MockedProvider>
+      )
+
+      expect(
+        screen.queryByText(/Nested collections are not recommended/)
+      ).not.toBeInTheDocument()
+      const user = userEvent.setup()
+      await user.click(await screen.findByLabelText('Label'))
+      await user.click(screen.getByRole('option', { name: 'Collection' }))
+
+      expect(
+        screen.getByText(/Nested collections are not recommended/)
+      ).toBeInTheDocument()
+    })
+
+    it('warns when relabelling a parent of a collection to collection', async () => {
+      mockVideo({
+        label: 'shortFilm',
+        children: [{ id: 'child-id', label: 'collection' }]
+      })
+      render(
+        <MockedProvider mocks={[keywordsMock]}>
+          <VideoInformation videoId={mockVideoId} />
+        </MockedProvider>
+      )
+
+      expect(
+        screen.queryByText(/Nested collections are not recommended/)
+      ).not.toBeInTheDocument()
+      const user = userEvent.setup()
+      await user.click(await screen.findByLabelText('Label'))
+      await user.click(screen.getByRole('option', { name: 'Collection' }))
+
+      expect(
+        screen.getByText(/Nested collections are not recommended/)
+      ).toBeInTheDocument()
+    })
+
+    it('does not warn for a saved collection under a collection', async () => {
+      mockVideo({
+        label: 'collection',
+        parents: [{ id: 'parent-id', label: 'collection' }]
+      })
+      render(
+        <MockedProvider mocks={[keywordsMock]}>
+          <VideoInformation videoId={mockVideoId} />
+        </MockedProvider>
+      )
+
+      await screen.findByLabelText('Label')
+      expect(
+        screen.queryByText(/Nested collections are not recommended/)
+      ).not.toBeInTheDocument()
+    })
+
+    function updateMock(
+      infoInput: Record<string, unknown>,
+      result: () => FormattedExecutionResult
+    ): MockLink.MockedResponse {
+      return {
+        request: {
+          query: UPDATE_VIDEO_INFORMATION,
+          variables: {
+            infoInput,
+            titleInput: { id: 'title-id', value: 'Renamed Title' }
+          }
+        },
+        result
+      }
+    }
+
+    it('does not send the label when saving an unrelated change', async () => {
+      mockVideo({ label: 'series' })
+      const result = vi.fn(() => ({
+        data: {
+          videoTitleUpdate: {
+            __typename: 'VideoTitle',
+            id: 'title-id',
+            value: 'Renamed Title'
+          },
+          videoUpdate: {
+            __typename: 'Video',
+            id: mockVideoId,
+            label: 'series',
+            slug: 'test-video',
+            published: false
+          }
+        }
+      }))
+      render(
+        <MockedProvider
+          mocks={[
+            keywordsMock,
+            updateMock(
+              {
+                id: mockVideoId,
+                slug: 'test-video',
+                published: false,
+                keywordIds: []
+              },
+              result
+            )
+          ]}
+        >
+          <VideoInformation videoId={mockVideoId} />
+        </MockedProvider>
+      )
+
+      const titleInput = await screen.findByLabelText('Title')
+      fireEvent.change(titleInput, { target: { value: 'Renamed Title' } })
+      fireEvent.click(screen.getByRole('button', { name: /save/i }))
+
+      await waitFor(() => expect(result).toHaveBeenCalled())
+    })
+
+    it('does not resend a stale label after a publish-triggered refetch changes it', async () => {
+      // Simulates another editor changing the label while this form is
+      // open: selecting "Published" triggers a refetch (to validate the
+      // video is complete) that returns the other editor's new label,
+      // without this form's own label value changing.
+      let currentVideo = { ...mockVideoData.adminVideo, label: 'episode' }
+      const refetch = vi.fn().mockImplementation(async () => {
+        currentVideo = { ...currentVideo, label: 'featureFilm' }
+        return { data: { adminVideo: currentVideo } }
+      })
+      ;(
+        useSuspenseQuery as MockedFunction<typeof useSuspenseQuery>
+      ).mockImplementation(() => ({
+        data: { adminVideo: currentVideo },
+        fetchMore: vi.fn(),
+        subscribeToMore: vi.fn(),
+        client: {} as any,
+        error: undefined,
+        dataState: 'complete' as const,
+        networkStatus: NetworkStatus.ready,
+        refetch
+      }))
+
+      const result = vi.fn(() => ({
+        data: {
+          videoTitleUpdate: {
+            __typename: 'VideoTitle',
+            id: 'title-id',
+            value: 'Renamed Title'
+          },
+          videoUpdate: {
+            __typename: 'Video',
+            id: mockVideoId,
+            label: 'episode',
+            slug: 'test-video',
+            published: true
+          }
+        }
+      }))
+
+      render(
+        <MockedProvider
+          mocks={[
+            keywordsMock,
+            updateMock(
+              {
+                id: mockVideoId,
+                slug: 'test-video',
+                published: true,
+                keywordIds: []
+              },
+              result
+            )
+          ]}
+        >
+          <VideoInformation videoId={mockVideoId} />
+        </MockedProvider>
+      )
+
+      // Select "Published" to trigger the publish-validation refetch.
+      fireEvent.mouseDown(await screen.findByLabelText('Status'))
+      await waitFor(() => {
+        fireEvent.click(screen.getByText('Published'))
+      })
+      await waitFor(() => expect(refetch).toHaveBeenCalled())
+
+      // Save an unrelated change without touching the label field.
+      fireEvent.change(screen.getByLabelText('Title'), {
+        target: { value: 'Renamed Title' }
+      })
+      fireEvent.click(screen.getByRole('button', { name: /save/i }))
+
+      // The update only matches the mock (and succeeds) if `label` was
+      // omitted, i.e. the untouched label was not resent as a stale value.
+      await waitFor(() => expect(result).toHaveBeenCalled())
+    })
+
+    it('adopts the label retained by a concurrent edit after an unrelated save', async () => {
+      // The form's label is untouched, so it was omitted from the mutation
+      // and the server never saw it. Another editor's concurrent label
+      // change is therefore still whatever the mutation response reports,
+      // not the form's own (now stale) submitted value.
+      mockVideo({ label: 'episode' })
+      const result = vi.fn(() => ({
+        data: {
+          videoTitleUpdate: {
+            __typename: 'VideoTitle',
+            id: 'title-id',
+            value: 'Renamed Title'
+          },
+          videoUpdate: {
+            __typename: 'Video',
+            id: mockVideoId,
+            label: 'featureFilm',
+            slug: 'test-video',
+            published: false
+          }
+        }
+      }))
+      render(
+        <MockedProvider
+          mocks={[
+            keywordsMock,
+            updateMock(
+              {
+                id: mockVideoId,
+                slug: 'test-video',
+                published: false,
+                keywordIds: []
+              },
+              result
+            )
+          ]}
+        >
+          <VideoInformation videoId={mockVideoId} />
+        </MockedProvider>
+      )
+
+      fireEvent.change(await screen.findByLabelText('Title'), {
+        target: { value: 'Renamed Title' }
+      })
+      fireEvent.click(screen.getByRole('button', { name: /save/i }))
+
+      await waitFor(() => expect(result).toHaveBeenCalled())
+      await waitFor(() => {
+        expect(
+          screen.getByRole('combobox', { name: 'Label' })
+        ).toHaveTextContent('Feature Film')
+      })
+    })
+
+    it('keeps the untouched label selected after a publish-triggered refetch changes it', async () => {
+      // Same scenario as above, but the video's own label ("featureFilm")
+      // isn't itself valid under its parent, so it only appears in the
+      // dropdown because it's pinned as the form's current value. Pinning
+      // against the live query value instead of the form baseline would
+      // drop it from the options as soon as the refetch returns a different
+      // label, leaving the select with no matching option to display.
+      let currentVideo = {
+        ...mockVideoData.adminVideo,
+        label: 'featureFilm',
+        parents: [{ id: 'parent-id', label: 'series' }]
+      }
+      const refetch = vi.fn().mockImplementation(async () => {
+        currentVideo = { ...currentVideo, label: 'episode' }
+        return { data: { adminVideo: currentVideo } }
+      })
+      ;(
+        useSuspenseQuery as MockedFunction<typeof useSuspenseQuery>
+      ).mockImplementation(() => ({
+        data: { adminVideo: currentVideo },
+        fetchMore: vi.fn(),
+        subscribeToMore: vi.fn(),
+        client: {} as any,
+        error: undefined,
+        dataState: 'complete' as const,
+        networkStatus: NetworkStatus.ready,
+        refetch
+      }))
+
+      render(
+        <MockedProvider mocks={[keywordsMock]}>
+          <VideoInformation videoId={mockVideoId} />
+        </MockedProvider>
+      )
+
+      // Select "Published" to trigger the publish-validation refetch.
+      fireEvent.mouseDown(await screen.findByLabelText('Status'))
+      await waitFor(() => {
+        fireEvent.click(screen.getByText('Published'))
+      })
+      await waitFor(() => expect(refetch).toHaveBeenCalled())
+
+      expect(screen.getByRole('combobox', { name: 'Label' })).toHaveTextContent(
+        'Feature Film'
+      )
+      expect(await openLabelOptions()).toEqual([
+        'Episode',
+        'Feature Film',
+        'Trailer/Preview',
+        'Behind The Scenes'
+      ])
+    })
+
+    it('keeps a newly picked, unsaved label selected after a publish-triggered refetch changes its parent', async () => {
+      // The user picks a label that's currently valid but hasn't saved yet.
+      // A publish-triggered refetch then changes the parent so that picked
+      // label is no longer valid under it, and it isn't the baseline either.
+      // Pinning only the baseline (not the live, dirty form value) would
+      // drop the just-picked value from the options and render the select
+      // blank.
+      let currentVideo = {
+        ...mockVideoData.adminVideo,
+        label: 'episode',
+        parents: [{ id: 'parent-id', label: 'series' }]
+      }
+      const refetch = vi.fn().mockImplementation(async () => {
+        currentVideo = {
+          ...currentVideo,
+          parents: [{ id: 'parent-id', label: 'collection' }]
+        }
+        return { data: { adminVideo: currentVideo } }
+      })
+      ;(
+        useSuspenseQuery as MockedFunction<typeof useSuspenseQuery>
+      ).mockImplementation(() => ({
+        data: { adminVideo: currentVideo },
+        fetchMore: vi.fn(),
+        subscribeToMore: vi.fn(),
+        client: {} as any,
+        error: undefined,
+        dataState: 'complete' as const,
+        networkStatus: NetworkStatus.ready,
+        refetch
+      }))
+
+      render(
+        <MockedProvider mocks={[keywordsMock]}>
+          <VideoInformation videoId={mockVideoId} />
+        </MockedProvider>
+      )
+
+      const user = userEvent.setup()
+      await user.click(await screen.findByLabelText('Label'))
+      await user.click(screen.getByRole('option', { name: 'Trailer/Preview' }))
+
+      // Select "Published" to trigger the publish-validation refetch.
+      fireEvent.mouseDown(screen.getByLabelText('Status'))
+      await waitFor(() => {
+        fireEvent.click(screen.getByText('Published'))
+      })
+      await waitFor(() => expect(refetch).toHaveBeenCalled())
+
+      expect(screen.getByRole('combobox', { name: 'Label' })).toHaveTextContent(
+        'Trailer/Preview'
+      )
+      expect(await openLabelOptions()).toEqual(
+        expect.arrayContaining(['Trailer/Preview'])
+      )
+    })
+
+    it('validates against the fresh label when an unrelated editor changed it on the server', async () => {
+      // The form's label is untouched ("series", a container type that
+      // needs no published content), but another editor changed the saved
+      // label to "episode" (a content type) before this publish attempt's
+      // refetch. The missing-content check must use the fresh label, not
+      // the form's stale, unchanged value, or it would wrongly let an
+      // episode with no variant publish.
+      let currentVideo = {
+        ...mockVideoData.adminVideo,
+        label: 'series',
+        variant: null
+      }
+      const refetch = vi.fn().mockImplementation(async () => {
+        currentVideo = { ...currentVideo, label: 'episode' }
+        return { data: { adminVideo: currentVideo } }
+      })
+      ;(
+        useSuspenseQuery as MockedFunction<typeof useSuspenseQuery>
+      ).mockImplementation(() => ({
+        data: { adminVideo: currentVideo },
+        fetchMore: vi.fn(),
+        subscribeToMore: vi.fn(),
+        client: {} as any,
+        error: undefined,
+        dataState: 'complete' as const,
+        networkStatus: NetworkStatus.ready,
+        refetch
+      }))
+
+      render(
+        <MockedProvider mocks={[keywordsMock]}>
+          <VideoInformation videoId={mockVideoId} />
+        </MockedProvider>
+      )
+
+      // Select "Published" without touching the label field.
+      fireEvent.mouseDown(await screen.findByLabelText('Status'))
+      await waitFor(() => {
+        fireEvent.click(screen.getByText('Published'))
+      })
+
+      await waitFor(() => {
+        expect(
+          screen.getByText('Cannot Publish - Missing Required Fields')
+        ).toBeInTheDocument()
+        expect(screen.getByText('Published Video Content')).toBeInTheDocument()
+        expect(screen.getByDisplayValue('unpublished')).toBeInTheDocument()
+      })
+
+      // The explanation must match the error that actually fired (the
+      // fresh "episode" label needs content), not the form's stale
+      // "series" label, which would wrongly claim content isn't required.
+      expect(
+        screen.getByText(
+          'At least one published video variant with streaming content is required'
+        )
+      ).toBeInTheDocument()
+      expect(
+        screen.queryByText('Not required for collections/series')
+      ).not.toBeInTheDocument()
+    })
+
+    it('sends the label when the user changes it', async () => {
+      mockVideo({ label: 'series' })
+      const result = vi.fn(() => ({
+        data: {
+          videoTitleUpdate: {
+            __typename: 'VideoTitle',
+            id: 'title-id',
+            value: 'Renamed Title'
+          },
+          videoUpdate: {
+            __typename: 'Video',
+            id: mockVideoId,
+            label: 'episode',
+            slug: 'test-video',
+            published: false
+          }
+        }
+      }))
+      render(
+        <MockedProvider
+          mocks={[
+            keywordsMock,
+            updateMock(
+              {
+                id: mockVideoId,
+                slug: 'test-video',
+                published: false,
+                label: 'episode',
+                keywordIds: []
+              },
+              result
+            )
+          ]}
+        >
+          <VideoInformation videoId={mockVideoId} />
+        </MockedProvider>
+      )
+
+      const user = userEvent.setup()
+      await user.click(await screen.findByLabelText('Label'))
+      await user.click(screen.getByRole('option', { name: 'Episode' }))
+      fireEvent.change(screen.getByLabelText('Title'), {
+        target: { value: 'Renamed Title' }
+      })
+      fireEvent.click(screen.getByRole('button', { name: /save/i }))
+
+      await waitFor(() => expect(result).toHaveBeenCalled())
     })
   })
 })

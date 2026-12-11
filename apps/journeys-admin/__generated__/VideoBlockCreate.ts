@@ -25,22 +25,23 @@ export interface VideoBlockCreate_videoBlockCreate_mediaVideo_Video_images {
   mobileCinematicHigh: string | null;
 }
 
-export interface VideoBlockCreate_videoBlockCreate_mediaVideo_Video_variant {
-  __typename: "VideoVariant";
-  id: string;
-  hls: string | null;
-}
-
-export interface VideoBlockCreate_videoBlockCreate_mediaVideo_Video_variantLanguages_name {
+export interface VideoBlockCreate_videoBlockCreate_mediaVideo_Video_variant_language_name {
   __typename: "LanguageName";
   value: string;
   primary: boolean;
 }
 
-export interface VideoBlockCreate_videoBlockCreate_mediaVideo_Video_variantLanguages {
+export interface VideoBlockCreate_videoBlockCreate_mediaVideo_Video_variant_language {
   __typename: "Language";
   id: string;
-  name: VideoBlockCreate_videoBlockCreate_mediaVideo_Video_variantLanguages_name[];
+  name: VideoBlockCreate_videoBlockCreate_mediaVideo_Video_variant_language_name[];
+}
+
+export interface VideoBlockCreate_videoBlockCreate_mediaVideo_Video_variant {
+  __typename: "VideoVariant";
+  id: string;
+  hls: string | null;
+  language: VideoBlockCreate_videoBlockCreate_mediaVideo_Video_variant_language;
 }
 
 export interface VideoBlockCreate_videoBlockCreate_mediaVideo_Video {
@@ -49,7 +50,6 @@ export interface VideoBlockCreate_videoBlockCreate_mediaVideo_Video {
   title: VideoBlockCreate_videoBlockCreate_mediaVideo_Video_title[];
   images: VideoBlockCreate_videoBlockCreate_mediaVideo_Video_images[];
   variant: VideoBlockCreate_videoBlockCreate_mediaVideo_Video_variant | null;
-  variantLanguages: VideoBlockCreate_videoBlockCreate_mediaVideo_Video_variantLanguages[];
 }
 
 export interface VideoBlockCreate_videoBlockCreate_mediaVideo_MuxVideo {
