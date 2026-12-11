@@ -361,14 +361,7 @@ describe('dedicated public Users listener', () => {
   ])('mounts banner %s %s on the public socket', async (url, method) => {
     const { dependencies, authorization } = dualFixture()
     host = await createUsersHost(dependencies)
-    const response = request(
-      host,
-      url,
-      'issuer.example',
-      method,
-      {},
-      'public'
-    )
+    const response = request(host, url, 'issuer.example', method, {}, 'public')
     expect(authorization.handler).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({ url, method }),
       response
