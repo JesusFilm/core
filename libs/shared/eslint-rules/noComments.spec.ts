@@ -38,7 +38,10 @@ const toolDirectives: Array<[string, string, string?]> = [
     'eslint-disable naming a rule with a reason',
     '// eslint-disable-next-line no-console -- CLI output\nconsole.log(1)'
   ],
-  ['an eslint global declaration', '/* global Buffer */\nexport const b = Buffer'],
+  [
+    'an eslint global declaration',
+    '/* global Buffer */\nexport const b = Buffer'
+  ],
   ['eslint inline rule config', '/* eslint no-console: off */\nconsole.log(1)'],
   [
     'ts-expect-error with a reason',
@@ -77,7 +80,10 @@ const toolDirectives: Array<[string, string, string?]> = [
 
 const publicDocs: Array<[string, string, string?]> = [
   ['a doc on an exported function', '/** Adds. */\nexport function add() {}'],
-  ['a doc on an exported const', '/** The answer. */\nexport const answer = 42'],
+  [
+    'a doc on an exported const',
+    '/** The answer. */\nexport const answer = 42'
+  ],
   [
     'a doc on a default export',
     '/** The default. */\nexport default function main() {}'

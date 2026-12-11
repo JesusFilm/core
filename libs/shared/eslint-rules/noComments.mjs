@@ -299,7 +299,8 @@ export const noCommentsRule = {
             group[0].range[1] <= headerEnd &&
             group.some((comment) => LICENSE.test(comment.value))
           const groupLinks =
-            group.length > 1 && group.some((comment) => LINK.test(comment.value))
+            group.length > 1 &&
+            group.some((comment) => LINK.test(comment.value))
           for (const comment of group) {
             if (isLicense || groupLinks) continue
             if (isDirective(comment.value)) continue
