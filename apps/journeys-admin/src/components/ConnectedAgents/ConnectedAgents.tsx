@@ -73,6 +73,9 @@ export function ConnectedAgents({
   const [renewedExpiry, setRenewedExpiry] = useState<string>()
   const send = useAgentRequest(issuer)
   const [resume, setResume] = useState(0)
+  const pendingResume = useRef<{ accountId: string; attemptId: string }>(
+    undefined
+  )
   const returnHome = useCallback(
     async (result: ConnectionPage, isCurrent: () => boolean): Promise<void> => {
       if (!userId || !isCurrent()) return
@@ -99,13 +102,13 @@ export function ConnectedAgents({
 
   useEffect(() => {
     function handleResume(): void {
-      if (
-        !userId ||
-        busy ||
-        document.visibilityState === 'hidden' ||
-        !readBannerSetupIntent(userId)
-      )
+      if (!userId || document.visibilityState === 'hidden') return
+      const intent = readBannerSetupIntent(userId)
+      if (!intent) return
+      if (busy) {
+        pendingResume.current = intent
         return
+      }
       setResume((value) => value + 1)
     }
     window.addEventListener('focus', handleResume)
@@ -114,6 +117,23 @@ export function ConnectedAgents({
       window.removeEventListener('focus', handleResume)
       document.removeEventListener('visibilitychange', handleResume)
     }
+  }, [userId, busy])
+
+  useEffect(() => {
+    const pending = pendingResume.current
+    if (!pending) return
+    if (pending.accountId !== userId) {
+      pendingResume.current = undefined
+      return
+    }
+    if (busy) return
+    pendingResume.current = undefined
+    if (
+      document.visibilityState === 'hidden' ||
+      readBannerSetupIntent(pending.accountId)?.attemptId !== pending.attemptId
+    )
+      return
+    setResume((value) => value + 1)
   }, [userId, busy])
 
   const announceCompletion = useCallback(
