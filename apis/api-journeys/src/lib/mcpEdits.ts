@@ -52,6 +52,7 @@ import {
 import { countJourneySave } from './journeySaveCounts'
 import {
   canSignalJourneyActivity,
+  ensureJourneyActivityAfterEdit,
   renewJourneyActivityAfterSave
 } from './mcpActivity'
 import { type FeatureCheck } from './mcpAppearance'
@@ -858,14 +859,24 @@ export function createJourneyEditHandler(
             await hooks.checkpoint?.('after_content', context)
             const revision = await readJourneyRevision(tx, journey.id)
             let focusStepId: string | null = null
+            let activity: OperationReceipt['activity']
             if (contentChanged) {
-              await renewJourneyActivityAfterSave(
-                tx,
-                journey.id,
-                claims,
-                journey.aiEditingGeneration,
-                hooks.now
-              )
+              if (operation.tool === 'journey_edit')
+                activity = await ensureJourneyActivityAfterEdit(
+                  tx,
+                  journey.id,
+                  claims,
+                  journey.aiEditingGeneration,
+                  hooks.now
+                )
+              else
+                await renewJourneyActivityAfterSave(
+                  tx,
+                  journey.id,
+                  claims,
+                  journey.aiEditingGeneration,
+                  hooks.now
+                )
               focusStepId =
                 operation.tool === 'journey_edit'
                   ? await mcpFocusStep(
@@ -939,6 +950,7 @@ export function createJourneyEditHandler(
               ).href,
               committedRevision: revision,
               kind: 'historical_receipt',
+              ...(activity ? { activity } : {}),
               ...(deliveryId
                 ? {
                     publicDelivery: {

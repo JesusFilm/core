@@ -180,6 +180,14 @@ export const operationReceipt = z
     completedAt: z.string().datetime(),
     historyId: z.string().uuid().nullable(),
     historyAction: z.enum(['undo', 'redo']).optional(),
+    activity: z
+      .object({
+        activityId: z.string().uuid(),
+        expiresAt: z.string().datetime(),
+        observedAt: z.literal('commit')
+      })
+      .strict()
+      .optional(),
     publicDelivery: z
       .object({
         intentId: z.string().uuid(),

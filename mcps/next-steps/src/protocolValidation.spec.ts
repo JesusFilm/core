@@ -4,7 +4,7 @@ import {
 } from '@modelcontextprotocol/server'
 import { z } from 'zod'
 
-import { editInput } from '@core/yoga/mcp/editContract'
+import { editInput, operationReceipt } from '@core/yoga/mcp/editContract'
 import {
   configuredMedia,
   unavailableMedia
@@ -163,6 +163,18 @@ describe('social preview authoring discovery', () => {
       )
       expect(activity?.description).toContain('planning without saving')
       expect(activity?.description).toContain('idle heartbeats')
+      const edit = listing.result.tools.find(
+        ({ name }) => name === 'journey_edit'
+      )
+      expect(edit?.description).toMatch(/^Call journey_activity start/)
+      for (const reminder of [
+        'substantive follow-up',
+        'finish when done',
+        'activity.activityId',
+        'snapshot at commit',
+        'replayed receipt does not mean activity is still live'
+      ])
+        expect(edit?.description).toContain(reminder)
       for (const action of ['start', 'renew', 'finish']) {
         const input = {
           journeyId: 'journey',
@@ -186,6 +198,70 @@ describe('social preview authoring discovery', () => {
       }
     })
   })
+
+  it.each([false, true])(
+    'returns historical edit receipts with optional activity, included: %s',
+    async (includeActivity) => {
+      const receipt = {
+        contractVersion: '1',
+        status: 'committed',
+        kind: 'historical_receipt',
+        operationId: '11111111-1111-4111-8111-111111111111',
+        journeyId: 'journey',
+        committedRevision: '2',
+        adminLink: 'https://admin.example/journeys/journey',
+        completedAt: '2026-12-04T00:00:00.000Z',
+        historyId: null,
+        changedFields: [],
+        idMap: {},
+        effectIds: [],
+        warnings: [],
+        ...(includeActivity
+          ? {
+              activity: {
+                activityId: '22222222-2222-4222-8222-222222222222',
+                expiresAt: '2026-12-04T00:30:00.000Z',
+                observedAt: 'commit'
+              }
+            }
+          : {})
+      }
+      expect(operationReceipt.parse(receipt)).toEqual(receipt)
+      if (includeActivity) {
+        expect(
+          operationReceipt.safeParse({
+            ...receipt,
+            activity: { ...receipt.activity, expiresAt: 'invalid' }
+          }).success
+        ).toBe(false)
+        expect(
+          operationReceipt.safeParse({
+            ...receipt,
+            activity: { ...receipt.activity, activityId: 'invalid' }
+          }).success
+        ).toBe(false)
+      }
+      const read = vi
+        .fn<ReadSession['read']>()
+        .mockResolvedValue(operationReceipt.parse(receipt))
+      await withProtocol(read, async (call) => {
+        const response = await call('journey_edit', {
+          journeyId: 'journey',
+          expectedRevision: '1',
+          idempotencyKey: 'controlled-edit-operation',
+          commands: [
+            { type: 'typography_set', blockId: 'text', content: 'Changed' }
+          ]
+        })
+        expect(response).toMatchObject({
+          result: { structuredContent: receipt }
+        })
+        expect(JSON.stringify(response)).toContain(
+          'historical operation receipt'
+        )
+      })
+    }
+  )
 
   it.each([
     configuredMedia({ MCP_MEDIA_ENABLED: 'true' }),
