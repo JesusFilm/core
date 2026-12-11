@@ -1,5 +1,5 @@
 import { MockedProvider } from '@apollo/client/testing/react'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 
 import {
   JOURNEY_AI_EDITING,
@@ -39,6 +39,10 @@ describe('JourneyAiEditing', () => {
     flags.nextstepsMcp = true
   })
 
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
   it.each([false, undefined])(
     'hides onboarding when the flag is %s',
     (flag) => {
@@ -68,6 +72,7 @@ describe('JourneyAiEditing', () => {
   })
 
   it('shows authoritative Off and waits for server confirmation before showing On', async () => {
+    vi.useFakeTimers()
     const enabled = {
       ...state,
       enabled: true,
@@ -75,32 +80,112 @@ describe('JourneyAiEditing', () => {
       revision: '8',
       status: 'ON'
     }
+    const save = vi.fn(() => ({ data: { journeyAiEditingSet: enabled } }))
     render(
       <MockedProvider
         mocks={[
-          query(),
+          { ...query(), delay: 0 },
           {
             request: { query: JOURNEY_AI_EDITING_SET, variables },
             delay: 80,
-            result: { data: { journeyAiEditingSet: enabled } }
+            result: save
           },
-          query(enabled)
+          { ...query(enabled), delay: 80 }
         ]}
       >
         <JourneyAiEditing journeyId="journey" />
       </MockedProvider>
     )
     const control = screen.getByRole('switch', { name: 'Allow AI editing' })
-    await waitFor(() => expect(control).toBeEnabled())
+    expect(control).toBeDisabled()
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0)
+    })
+    expect(control).toBeEnabled()
     expect(control).not.toBeChecked()
     fireEvent.click(control)
+    expect(control).toBeDisabled()
     expect(control).not.toBeChecked()
+    fireEvent.click(control)
     expect(screen.getByRole('status')).toHaveTextContent('Pending')
-    await waitFor(() => expect(control).toBeChecked())
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(80)
+    })
+    expect(save).toHaveBeenCalledOnce()
+    expect(control).toBeDisabled()
+    expect(control).not.toBeChecked()
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(80)
+    })
+    expect(control).toBeChecked()
+    expect(control).toBeEnabled()
+    expect(save).toHaveBeenCalledOnce()
     expect(screen.getByRole('status')).toHaveTextContent('On')
     expect(
       screen.getByText(/Turning this off does not unpublish/)
     ).toBeVisible()
+  })
+
+  it('keeps the confirmed switch steady during polls and applies a newer result', async () => {
+    vi.useFakeTimers()
+    const enabled = { ...state, enabled: true, status: 'ON' }
+    const pollStarted = vi.fn(() => 500)
+    const pollResult = vi.fn(() => ({ data: { journeyAiEditing: enabled } }))
+    try {
+      render(
+        <MockedProvider
+          mocks={[
+            { ...query(enabled), delay: 0 },
+            {
+              request: query().request,
+              delay: pollStarted,
+              result: pollResult
+            },
+            {
+              ...query({ ...state, generation: '1', revision: '8' }),
+              delay: 0
+            }
+          ]}
+        >
+          <JourneyAiEditing journeyId="journey" />
+        </MockedProvider>
+      )
+      const control = screen.getByRole('switch', { name: 'Allow AI editing' })
+      expect(control).toBeDisabled()
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0)
+      })
+      expect(control).toBeChecked()
+      expect(control).toBeEnabled()
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(3000)
+      })
+      expect(pollStarted).toHaveBeenCalledOnce()
+      expect(pollResult).not.toHaveBeenCalled()
+      expect(screen.getByRole('switch')).toBe(control)
+      expect(control).toBeChecked()
+      expect(control).toBeEnabled()
+      expect(screen.getByRole('status')).toHaveTextContent('On')
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(500)
+      })
+      expect(pollResult).toHaveBeenCalledOnce()
+      expect(screen.getByRole('switch')).toBe(control)
+      expect(control).toBeChecked()
+      expect(control).toBeEnabled()
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(3001)
+      })
+      expect(screen.getByRole('switch')).toBe(control)
+      expect(control).not.toBeChecked()
+      expect(control).toBeEnabled()
+      expect(screen.getByRole('status')).toHaveTextContent('Off')
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('shows Pending and disables changes until the server reports settlement', async () => {
@@ -142,7 +227,9 @@ describe('JourneyAiEditing', () => {
       'The setting could not be confirmed. Refresh or retry the request.'
     )
     expect(screen.getByRole('switch')).not.toBeChecked()
-    fireEvent.click(screen.getByRole('button', { name: 'Retry request' }))
+    const retryButton = screen.getByRole('button', { name: 'Retry request' })
+    await waitFor(() => expect(retryButton).toBeEnabled())
+    fireEvent.click(retryButton)
     await waitFor(() => expect(retry).toHaveBeenCalledOnce())
     expect(screen.getByRole('switch')).not.toBeChecked()
   })
