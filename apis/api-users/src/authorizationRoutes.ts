@@ -13,6 +13,8 @@ const publicRoutes: Array<{ path: RegExp; methods: readonly string[] }> = [
   },
   { path: /^\/connections$/, methods: ['POST', 'OPTIONS'] },
   { path: /^\/connections\/completion$/, methods: ['POST', 'OPTIONS'] },
+  { path: /^\/connections\/banner-start$/, methods: ['POST', 'OPTIONS'] },
+  { path: /^\/connections\/banner-completion$/, methods: ['POST', 'OPTIONS'] },
   { path: /^\/connection-completion$/, methods: ['POST'] },
   {
     path: /^\/connections\/[A-Za-z0-9-]{1,128}\/(review|approve|access-options|access-review|access-approve|disconnect|delete|members)$/,
