@@ -7,6 +7,8 @@ import { use } from 'react'
 import { graphql } from '@core/shared/gql'
 import { Dialog } from '@core/shared/ui/Dialog'
 
+import { getErrorMessage } from '../../../../../../../libs/getErrorMessage'
+
 const REMOVE_VIDEO_CHILD = graphql(`
   mutation RemoveVideoChild($input: VideoUpdateInput!) {
     videoUpdate(input: $input) {
@@ -78,10 +80,13 @@ export default function DeleteChild({ params }: DeleteChildProps) {
           scroll: false
         })
       },
-      onError: () => {
-        enqueueSnackbar('Failed to remove child video.', {
-          variant: 'error'
-        })
+      onError: (error) => {
+        enqueueSnackbar(
+          getErrorMessage(error, 'Failed to remove child video.'),
+          {
+            variant: 'error'
+          }
+        )
       }
     })
   }
