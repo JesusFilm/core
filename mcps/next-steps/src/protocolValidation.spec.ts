@@ -260,6 +260,11 @@ describe('social preview authoring discovery', () => {
 describe('media placement guidance in tool discovery', () => {
   it.each([
     configuredMedia({ MCP_MEDIA_ENABLED: 'true' }),
+    configuredMedia({
+      MCP_MEDIA_ENABLED: 'true',
+      MCP_IMAGE_UPLOADS_ENABLED: 'true',
+      MCP_IMAGE_GENERATION_ENABLED: 'true'
+    }),
     unavailableMedia('disabled'),
     unavailableMedia('unavailable')
   ])('advertises supported placements when media is $state', async (media) => {
@@ -288,19 +293,24 @@ describe('media placement guidance in tool discovery', () => {
       if (!media.sources) {
         expect(description).not.toContain('Media placement:')
         expect(description).not.toContain('approved-image-id')
+        expect(description).not.toContain('Placement examples')
+        expect(description).not.toContain('```json')
+        expect(description).not.toContain('journey_media_search')
         return
       }
       for (const guidance of [
-        'estimate the total content height on a typical narrow mobile viewport, including copy, spacing, buttons and other controls',
-        'Use approximate content height as the single default for new Cards',
-        'Up to about one mobile screen, including short and half-screen Cards, use a Contained cover (fullscreen: false)',
-        'More than about one mobile screen and up to about two, use an Expanded cover (fullscreen: true)',
-        'More than about two mobile screens, use a plain background without a background image',
+        'When planning a new non-video Card, including a question, choice or ending, look for a relevant existing image using journey_media_search',
+        'Use a suitable authorized image as the Card cover by default, even when the user does not mention images',
+        'a single Card or new Cards across a whole journey',
+        'Estimate the full Card height on mobile, including copy, spacing, navigation and controls',
+        'Use Contained up to about one mobile screen, Expanded over one and up to about two, and a plain background beyond that',
+        'Contained uses fullscreen: false and Expanded uses fullscreen: true',
+        'Use plain if no suitable image keeps the content readable',
+        'Both cover layouts use the Card cover slot through media_slot_set',
         'text and controls readable at narrow and wide widths',
         'Card layout, not a per-image object-fit switch',
         'both can crop the cover',
-        'Honor an explicit layout choice',
-        'preserve an existing Card’s layout during unrelated edits',
+        'Honor explicit choices and preserve existing covers and layouts during unrelated edits',
         'standalone image when viewers need to see the whole image or specific details',
         'useful alt text',
         'social-share image',
@@ -321,10 +331,28 @@ describe('media placement guidance in tool discovery', () => {
         'Prefer a Contained image cover on a new Card'
       )
       expect(description).not.toContain('text is the main focus')
+      expect(description).not.toContain('Before placing an image')
+      expect(description).not.toContain(
+        'Use approximate content height as the single default for new Cards'
+      )
+      if (media.imageGeneration) {
+        expect(description).toContain(
+          'Generate only when explicitly requested with journey_media_start'
+        )
+        const generationDescription = tools.find(
+          (tool) => tool.name === 'journey_media_start'
+        )!.description
+        expect(generationDescription).toContain(
+          'Generate ONLY when the user requests generation or accepts a generation suggestion'
+        )
+        expect(generationDescription).toContain(
+          'Ordinary text/layout editing, selecting existing media, and an unaccepted suggestion MUST NOT call image_generation'
+        )
+      }
       for (const example of [
-        'Contained cover for a short or screen-height Card',
-        'Expanded cover for content between one and two mobile screens',
-        'Plain background for content over two mobile screens',
+        'Contained cover for up to one mobile screen',
+        'Expanded cover for over one and up to two mobile screens',
+        'Plain background for over two mobile screens',
         'no cover write is needed'
       ])
         expect(description).toContain(example)
