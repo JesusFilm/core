@@ -8,8 +8,8 @@ import type { ReactElement } from 'react'
 
 import { FlagsProvider } from '@core/shared/ui/FlagsProvider'
 
-import { GET_CUSTOM_DOMAINS } from '../../libs/useCustomDomainsQuery/useCustomDomainsQuery'
 import { ADMIN_JOURNEY_AI_EDITING } from '../../libs/useAdminJourneyAiEditingQuery'
+import { GET_CUSTOM_DOMAINS } from '../../libs/useCustomDomainsQuery/useCustomDomainsQuery'
 import { AgentPromptProvider } from '../AgentPrompt/AgentPrompt'
 import { AgentSetup } from '../ConnectedAgents/AgentSetup/AgentSetup'
 import { McpOnboardingProvider } from '../McpOnboarding/McpOnboarding'

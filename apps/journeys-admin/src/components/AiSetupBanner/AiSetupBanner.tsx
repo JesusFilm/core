@@ -19,7 +19,6 @@ import type {
   GetCustomDomains,
   GetCustomDomainsVariables
 } from '../../../__generated__/GetCustomDomains'
-import { GET_CUSTOM_DOMAINS } from '../../libs/useCustomDomainsQuery/useCustomDomainsQuery'
 import {
   type AgentConnectionPage,
   activeAgentGrant,
@@ -32,6 +31,7 @@ import {
   saveBannerSetupIntent
 } from '../../libs/bannerSetupIntent'
 import { ADMIN_JOURNEY_AI_EDITING } from '../../libs/useAdminJourneyAiEditingQuery'
+import { GET_CUSTOM_DOMAINS } from '../../libs/useCustomDomainsQuery/useCustomDomainsQuery'
 import { useAgentPrompt } from '../AgentPrompt/AgentPrompt'
 import { useMcpOnboarding } from '../McpOnboarding/McpOnboarding'
 

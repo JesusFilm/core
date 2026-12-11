@@ -1980,5 +1980,6 @@
   "Automatic copy was unavailable. Copy the prompt below.": "Automatic copy was unavailable. Copy the prompt below.",
   "Copy prompt": "Copy prompt",
   "Could not delete the disconnected connection. Please try again.": "Could not delete the disconnected connection. Please try again.",
-  "Delete connection {{id}}": "Delete connection {{id}}"
+  "Delete connection {{id}}": "Delete connection {{id}}",
+  "Could not prepare the prompt. Try again.": "Could not prepare the prompt. Try again."
 }
