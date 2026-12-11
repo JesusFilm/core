@@ -1437,6 +1437,7 @@ describe('banner setup return to Home', () => {
     ).toBe(false)
     expect(sessionStorage.getItem('nextsteps.bannerSetup')).toBeNull()
   })
+
   it('clears abandoned banner intent when someone deliberately starts setup directly', async () => {
     await router.push('/agents')
     start()
