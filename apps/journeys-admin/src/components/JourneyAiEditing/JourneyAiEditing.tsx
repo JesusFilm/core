@@ -68,15 +68,14 @@ function JourneyAiEditingControl({
 }: JourneyAiEditingProps): ReactElement {
   const { t } = useTranslation('apps-journeys-admin')
   const client = useApolloClient()
-  const { data, error, loading, refetch } = useQuery(JOURNEY_AI_EDITING, {
+  const { data, error, refetch } = useQuery(JOURNEY_AI_EDITING, {
     variables: { id: journeyId },
     fetchPolicy: 'network-only',
     pollInterval: 3000,
     notifyOnNetworkStatusChange: true
   })
-  const [setAiEditing, { loading: saving }] = useMutation(
-    JOURNEY_AI_EDITING_SET
-  )
+  const [setAiEditing] = useMutation(JOURNEY_AI_EDITING_SET)
+  const [saving, setSaving] = useState(false)
   const [message, setMessage] = useState<string>()
   const request = useRef<{
     id: string
@@ -89,7 +88,7 @@ function JourneyAiEditingControl({
   const pending = state?.status === 'PENDING'
 
   async function handleChange(): Promise<void> {
-    if (!state || saving || pending || error) return
+    if (!state || saving || pending || error || request.current != null) return
     const input = {
       id: journeyId,
       enabled: !state.enabled,
@@ -103,6 +102,7 @@ function JourneyAiEditingControl({
 
   async function handleSave(): Promise<void> {
     if (!request.current) return
+    setSaving(true)
     setMessage(undefined)
     try {
       const result = await setAiEditing({ variables: request.current })
@@ -129,6 +129,7 @@ function JourneyAiEditingControl({
           }
         })
         .catch(() => undefined)
+      setSaving(false)
     }
   }
 
@@ -142,7 +143,6 @@ function JourneyAiEditingControl({
             disabled={
               !state ||
               Boolean(error) ||
-              loading ||
               saving ||
               pending ||
               request.current != null
