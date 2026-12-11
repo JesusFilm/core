@@ -1,0 +1,222 @@
+name: Users Database Migrations
+
+# Applies the Users database's Prisma migrations as root, as a one-off ECS
+# Fargate task inside the VPC: the CI runners cannot reach Aurora. The task
+# definition, ECR repository and log group are Terraform
+# (module.stage.module.users-migrate, infrastructure/environments/stage).
+#
+# The stage deploy calls this before api-users, api-journeys and api-media
+# roll out. Those services connect to Users with read-only logins, so the
+# `migrate deploy` in their startup scripts only passes once this has run.
+#
+# Run it by hand (Actions > Users Database Migrations > Run workflow) with
+# `status` for a read-only check that the task starts, reads its secret,
+# reaches the database and logs. It builds the image from the chosen branch.
+
+on:
+  workflow_call:
+    inputs:
+      env:
+        required: true
+        type: string
+      command:
+        description: 'Prisma migrate subcommand: deploy applies pending migrations, status only reports them.'
+        required: false
+        type: string
+        default: deploy
+    secrets:
+      AWS_DEFAULT_REGION:
+        required: true
+      JFP_AWS_ACCESS_KEY_ID:
+        required: true
+      JFP_AWS_SECRET_ACCESS_KEY:
+        required: true
+  workflow_dispatch:
+    inputs:
+      command:
+        description: 'status only reports pending migrations; deploy applies them to the stage Users database.'
+        required: true
+        type: choice
+        options:
+          - status
+          - deploy
+        default: status
+
+permissions:
+  contents: read
+
+jobs:
+  migrate:
+    name: Migrate Users database (${{ inputs.env || 'stage' }}, ${{ inputs.command || 'deploy' }})
+    runs-on: jfp-proxmox-core
+    timeout-minutes: 30
+    # One migration at a time per environment, and never cancel one that has
+    # started: the task would keep running in ECS without anyone reading it.
+    concurrency:
+      group: users-migrate-${{ inputs.env || 'stage' }}
+      cancel-in-progress: false
+    env:
+      ENV_NAME: ${{ inputs.env || 'stage' }}
+      PRISMA_COMMAND: ${{ inputs.command || 'deploy' }}
+      ECS_CLUSTER: jfp-ecs-cluster-${{ inputs.env || 'stage' }}
+      # The task runs with this service's subnets and security group, so it
+      # reaches Aurora the same way api-users does.
+      NETWORK_SERVICE: api-users-${{ inputs.env || 'stage' }}-service
+      TASK_FAMILY: jfp-users-migrate-${{ inputs.env || 'stage' }}
+      CONTAINER_NAME: jfp-users-migrate-${{ inputs.env || 'stage' }}-app
+      ECR_REPOSITORY: jfp-users-migrate-${{ inputs.env || 'stage' }}
+      LOG_GROUP: users-migrate-${{ inputs.env || 'stage' }}-logs
+      LOG_STREAM_PREFIX: core
+      IMAGE_TAG: ${{ github.sha }}
+    steps:
+      - name: Check inputs
+        run: |
+          if [ "$ENV_NAME" != "stage" ]; then
+            echo "::error::Users migrations run in CI on stage only so far (got '$ENV_NAME')."
+            exit 1
+          fi
+          case "$PRISMA_COMMAND" in
+            deploy|status) ;;
+            *) echo "::error::command must be deploy or status (got '$PRISMA_COMMAND')."; exit 1 ;;
+          esac
+
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Read pinned Prisma and dotenv versions
+        id: versions
+        run: |
+          # The versions the root importer of pnpm-lock.yaml resolves, which is
+          # what the service images install.
+          root_version() {
+            awk -v pkg="$1" '
+              /^importers:/ { in_importers = 1; next }
+              in_importers && /^  \.:$/ { in_root = 1; next }
+              in_root && /^  [^ ]/ { exit }
+              in_root && $0 == "      " pkg ":" { found = 1; next }
+              found && /^        version:/ { v = $2; sub(/\(.*/, "", v); print v; exit }
+            ' pnpm-lock.yaml
+          }
+          prisma_version=$(root_version prisma)
+          dotenv_version=$(root_version dotenv)
+          semver='^[0-9]+\.[0-9]+\.[0-9]+$'
+          if ! [[ "$prisma_version" =~ $semver && "$dotenv_version" =~ $semver ]]; then
+            echo "::error::Could not read prisma ('$prisma_version') or dotenv ('$dotenv_version') from pnpm-lock.yaml."
+            exit 1
+          fi
+          echo "prisma=$prisma_version" >> "$GITHUB_OUTPUT"
+          echo "dotenv=$dotenv_version" >> "$GITHUB_OUTPUT"
+          echo "prisma $prisma_version, dotenv $dotenv_version"
+
+      - name: Set up AWS CLI
+        uses: ./.github/actions/setup-aws-cli
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.JFP_AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.JFP_AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ secrets.AWS_DEFAULT_REGION }}
+
+      - name: Login to Amazon ECR
+        id: login-ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build and push migration image
+        id: build
+        uses: docker/build-push-action@v6
+        with:
+          context: libs/prisma/users
+          file: libs/prisma/users/migrate.Dockerfile
+          push: true
+          # A single manifest, so the digest ECS reports for the task matches
+          # the digest pushed here.
+          provenance: false
+          sbom: false
+          tags: |
+            ${{ steps.login-ecr.outputs.registry }}/${{ env.ECR_REPOSITORY }}:${{ env.IMAGE_TAG }}
+            ${{ steps.login-ecr.outputs.registry }}/${{ env.ECR_REPOSITORY }}:latest
+          build-args: |
+            PRISMA_VERSION=${{ steps.versions.outputs.prisma }}
+            DOTENV_VERSION=${{ steps.versions.outputs.dotenv }}
+
+      - name: Run migration task
+        env:
+          IMAGE_DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          set -euo pipefail
+
+          network_configuration=$(aws ecs describe-services \
+            --cluster "$ECS_CLUSTER" --services "$NETWORK_SERVICE" \
+            --query 'services[0].networkConfiguration' --output json)
+          if [ -z "$network_configuration" ] || [ "$network_configuration" = "null" ]; then
+            echo "::error::Could not read the network configuration of $NETWORK_SERVICE."
+            exit 1
+          fi
+
+          overrides="{\"containerOverrides\":[{\"name\":\"$CONTAINER_NAME\",\"command\":[\"migrate\",\"$PRISMA_COMMAND\",\"--config\",\"./prisma.config.ts\"]}]}"
+
+          # On-demand Fargate, not Spot: a migration must not be reclaimed halfway.
+          IFS=$'\t' read -r task_arn failure_reason < <(aws ecs run-task \
+            --cluster "$ECS_CLUSTER" \
+            --task-definition "$TASK_FAMILY" \
+            --launch-type FARGATE \
+            --network-configuration "$network_configuration" \
+            --overrides "$overrides" \
+            --started-by "gha-$GITHUB_RUN_ID" \
+            --query '[tasks[0].taskArn, failures[0].reason]' --output text)
+          if [ -z "$task_arn" ] || [ "$task_arn" = "None" ]; then
+            echo "::error::ECS did not start $TASK_FAMILY: $failure_reason"
+            exit 1
+          fi
+          task_id=${task_arn##*/}
+          echo "Started $task_arn (prisma migrate $PRISMA_COMMAND)"
+
+          # The waiter gives up after 10 minutes; keep waiting until the task
+          # stops or the job times out. A timed-out job leaves the task running.
+          until aws ecs wait tasks-stopped --cluster "$ECS_CLUSTER" --tasks "$task_arn"; do
+            last_status=$(aws ecs describe-tasks --cluster "$ECS_CLUSTER" --tasks "$task_arn" \
+              --query 'tasks[0].lastStatus' --output text)
+            if [ "$last_status" = "STOPPED" ]; then
+              break
+            fi
+            echo "Task is $last_status; still waiting"
+          done
+
+          IFS=$'\t' read -r exit_code stop_code image_digest < <(aws ecs describe-tasks \
+            --cluster "$ECS_CLUSTER" --tasks "$task_arn" \
+            --query 'tasks[0].[containers[0].exitCode, stopCode, containers[0].imageDigest]' \
+            --output text)
+          stopped_reason=$(aws ecs describe-tasks --cluster "$ECS_CLUSTER" --tasks "$task_arn" \
+            --query 'tasks[0].stoppedReason' --output text)
+
+          log_stream="$LOG_STREAM_PREFIX/$CONTAINER_NAME/$task_id"
+          echo "Prisma output ($LOG_GROUP, $log_stream):"
+          printed_log=false
+          for _ in 1 2 3 4 5 6; do
+            if messages=$(aws logs get-log-events \
+              --log-group-name "$LOG_GROUP" --log-stream-name "$log_stream" \
+              --start-from-head --query 'events[].[message]' --output text 2>/dev/null) \
+              && [ -n "$messages" ]; then
+              printf '%s\n' "$messages"
+              printed_log=true
+              break
+            fi
+            sleep 5
+          done
+          if [ "$printed_log" = false ]; then
+            echo "(no log events; the container may not have started)"
+          fi
+
+          if [ "$exit_code" != "0" ]; then
+            echo "::error::prisma migrate $PRISMA_COMMAND failed: exit code $exit_code, $stop_code: $stopped_reason"
+            exit 1
+          fi
+          if [ -n "$IMAGE_DIGEST" ] && [ "$image_digest" != "$IMAGE_DIGEST" ]; then
+            echo "::error::The task ran $image_digest, not the image this run pushed ($IMAGE_DIGEST)."
+            exit 1
+          fi
+          echo "prisma migrate $PRISMA_COMMAND succeeded."
