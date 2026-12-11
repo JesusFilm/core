@@ -2,7 +2,11 @@ import { generateKeyPairSync, randomUUID } from 'node:crypto'
 
 import { mockDeep } from 'vitest-mock-extended'
 
-import type { Prisma, PrismaClient } from '@core/prisma/journeys/client'
+import type {
+  McpJourneyActivity,
+  Prisma,
+  PrismaClient
+} from '@core/prisma/journeys/client'
 import { dynamicPolicy } from '@core/yoga/mcp/accessPolicy'
 import {
   type AuthoringFeature,
@@ -14,6 +18,7 @@ import { type EditInput } from '@core/yoga/mcp/editContract'
 import { mediaSourceKey } from '@core/yoga/mcp/mediaContract'
 import {
   type ReadRequest,
+  type ReadCredential,
   fingerprint,
   internalSignature,
   postJson,
@@ -23,10 +28,134 @@ import {
 } from '@core/yoga/mcp/readContract'
 
 import { type JourneyEditHooks, createJourneyEditHandler } from './mcpEdits'
+import { readJourneyActivity, signalJourneyActivity } from './mcpActivity'
 import { resolveEditMedia } from './mcpMediaClient'
 import { emptyBlock } from './mcpStructureState'
 
 describe('committed Admin notices', () => {
+  it('starts visible activity on the first content-changing save without an explicit signal', async () => {
+    const now = () => new Date('2026-12-04T00:00:00Z')
+    const { db, invoke, edit } = fixture({ now })
+    const response = await invoke(edit())
+    expect(response.status).toBe(200)
+    const { data } = await response.json()
+    expect(data.activity).toEqual({
+      activityId: expect.any(String),
+      expiresAt: '2026-12-04T00:30:00.000Z',
+      observedAt: 'commit'
+    })
+    vi.mocked(postJson).mockResolvedValue({ connectionIds: ['connection'] })
+    expect(await readJourneyActivity(db, 'journey', config, now)).toBe(true)
+  })
+
+  it('reuses active work on a second save and returns an unchanged original receipt on replay', async () => {
+    let time = new Date('2026-12-04T00:00:00Z')
+    const { invoke, edit, state } = fixture({ now: () => time })
+    const request = edit()
+    const first = (await (await invoke(request)).json()).data
+    time = new Date('2026-12-04T00:10:00Z')
+    const second = (
+      await (
+        await invoke(
+          edit([
+            { type: 'typography_set', blockId: 'text', content: 'Second edit' }
+          ])
+        )
+      ).json()
+    ).data
+    expect(second.activity).toEqual({
+      ...first.activity,
+      expiresAt: '2026-12-04T00:40:00.000Z'
+    })
+    time = new Date('2026-12-04T00:20:00Z')
+    expect((await (await invoke(request)).json()).data).toEqual(first)
+    expect(state().activity?.expiresAt.toISOString()).toBe(
+      second.activity.expiresAt
+    )
+  })
+
+  it('does not restart expired work on replay and keeps a replacement ID on a delayed replay', async () => {
+    let time = new Date('2026-12-04T00:00:00Z')
+    const now = () => time
+    const { db, invoke, edit, state } = fixture({ now })
+    const request = edit()
+    const first = (await (await invoke(request)).json()).data
+    time = new Date('2026-12-04T00:30:00Z')
+    expect((await (await invoke(request)).json()).data).toEqual(first)
+    vi.mocked(postJson).mockResolvedValue({ connectionIds: ['connection'] })
+    expect(await readJourneyActivity(db, 'journey', config, now)).toBe(false)
+    vi.mocked(postJson).mockImplementation(async (url) =>
+      url.endsWith('/prepare') ? { permitId: randomUUID() } : {}
+    )
+    const next = (
+      await (
+        await invoke(
+          edit([
+            { type: 'typography_set', blockId: 'text', content: 'Fresh edit' }
+          ])
+        )
+      ).json()
+    ).data
+    expect(next.activity.activityId).not.toBe(first.activity.activityId)
+    expect((await (await invoke(request)).json()).data).toEqual(first)
+    expect(state().activity?.activityId).toBe(next.activity.activityId)
+  })
+
+  it.each(['active', 'expired', 'finished'] as const)(
+    'undo and redo only renew %s work without starting it',
+    async (status) => {
+      let time = new Date('2026-12-04T00:00:00Z')
+      const { db, invoke, edit, state } = fixture({ now: () => time })
+      const saved = (await (await invoke(edit())).json()).data
+      if (status === 'finished') {
+        await signalJourneyActivity(
+          db,
+          {
+            journeyId: 'journey',
+            action: 'finish',
+            activityId: saved.activity.activityId,
+            idempotencyKey: randomUUID()
+          },
+          {
+            connectionId: 'connection',
+            subject: 'alice',
+            clientId: 'client',
+            grantVersion: 1
+          } as ReadCredential,
+          1n,
+          true,
+          () => time
+        )
+      }
+      time = new Date(
+        status === 'expired' ? '2026-12-04T00:30:00Z' : '2026-12-04T00:10:00Z'
+      )
+      for (const tool of ['journey_undo', 'journey_redo'] as const) {
+        const response = await invoke({
+          tool,
+          input: {
+            journeyId: 'journey',
+            expectedRevision: state().revision.toString(),
+            entryId: saved.historyId,
+            idempotencyKey: randomUUID()
+          }
+        })
+        expect(response.status).toBe(200)
+        expect((await response.json()).data.activity).toBeUndefined()
+        expect(state().activity?.activityId).toBe(saved.activity.activityId)
+        expect(state().activity?.expiresAt.toISOString()).toBe(
+          status === 'active'
+            ? '2026-12-04T00:40:00.000Z'
+            : saved.activity.expiresAt
+        )
+        expect(Boolean(state().activity?.finishedAt)).toBe(
+          status === 'finished'
+        )
+      }
+      expect(db.mcpJourneyActivity.upsert).toHaveBeenCalledOnce()
+    }
+  )
+
   it('rolls back the notice with a failed save', async () => {
     const { invoke, edit, state } = fixture({
       checkpoint: async (point) => {
@@ -36,6 +165,7 @@ describe('committed Admin notices', () => {
     expect((await invoke(edit())).status).not.toBe(200)
     expect(state().notice).toBeNull()
     expect(state().revision).toBe(1n)
+    expect(state().activity).toBeNull()
   })
 
   it('records the committed revision and directly edited Card in the save transaction', async () => {
@@ -45,21 +175,23 @@ describe('committed Admin notices', () => {
       where: { journeyId: 'journey' },
       data: { lastMcpRevision: 2n, lastMcpFocusStepId: 'step' }
     })
-    expect(db.mcpJourneyActivity.updateMany).toHaveBeenCalledOnce()
+    expect(db.mcpJourneyActivity.upsert).toHaveBeenCalledOnce()
   })
 
   it('does not notify again for a no-op or an exact idempotent replay', async () => {
-    const { db, invoke, edit } = fixture()
-    await invoke(
+    const { db, invoke, edit, state } = fixture()
+    const unchanged = await invoke(
       edit([{ type: 'typography_set', blockId: 'text', content: 'Original' }])
     )
+    expect((await unchanged.json()).data.activity).toBeUndefined()
+    expect(state().activity).toBeNull()
     expect(db.journeyRevision.update).not.toHaveBeenCalled()
-    expect(db.mcpJourneyActivity.updateMany).not.toHaveBeenCalled()
+    expect(db.mcpJourneyActivity.upsert).not.toHaveBeenCalled()
     const request = edit()
     await invoke(request)
     await invoke(request)
     expect(db.journeyRevision.update).toHaveBeenCalledTimes(1)
-    expect(db.mcpJourneyActivity.updateMany).toHaveBeenCalledTimes(1)
+    expect(db.mcpJourneyActivity.upsert).toHaveBeenCalledTimes(1)
   })
 
   it('chooses the last authored surviving Card, excluding reorders and deleted targets', async () => {
@@ -163,6 +295,7 @@ describe('committed Admin notices', () => {
       'REVISION_CONFLICT'
     )
     expect(state().notice).toBeNull()
+    expect(state().activity).toBeNull()
   })
 })
 
@@ -258,6 +391,7 @@ function fixture(hooks: JourneyEditHooks = {}, media = false) {
     status: 'draft',
     website: false,
     aiEditingEnabled: true,
+    aiEditingGeneration: 1n,
     template: false,
     templateSite: false,
     archivedAt: null,
@@ -289,6 +423,7 @@ function fixture(hooks: JourneyEditHooks = {}, media = false) {
   let effects: Array<Record<string, unknown>> = []
   let operations: Operation[] = []
   let history: History[] = []
+  let activity: McpJourneyActivity | null = null
   let revision = 1n
   let notice: {
     lastMcpRevision: bigint
@@ -314,6 +449,52 @@ function fixture(hooks: JourneyEditHooks = {}, media = false) {
   db.journeyProfile.findUnique.mockResolvedValue({
     acceptedTermsAt: new Date()
   } as never)
+  db.journeyProfile.findMany.mockResolvedValue([{ userId: 'alice' }] as never)
+  db.mcpJourneyActivity.findUnique.mockImplementation(() => resolved(activity))
+  db.mcpJourneyActivity.upsert.mockImplementation(({ create }) => {
+    activity = { ...create } as McpJourneyActivity
+    return resolved(activity)
+  })
+  db.mcpJourneyActivity.update.mockImplementation(({ data }) => {
+    Object.assign(activity!, data)
+    return resolved(activity)
+  })
+  db.mcpJourneyActivity.updateMany.mockImplementation(({ data, where }) => {
+    const now = hooks.now?.() ?? new Date()
+    if (
+      !activity ||
+      activity.finishedAt ||
+      activity.expiresAt <= now ||
+      activity.connectionId !== where?.connectionId ||
+      activity.journeyId !== where.journeyId ||
+      activity.actorId !== where.actorId ||
+      activity.clientId !== where.clientId ||
+      activity.grantVersion !== where.grantVersion ||
+      activity.aiEditingGeneration !== where.aiEditingGeneration
+    )
+      return resolved({ count: 0 })
+    Object.assign(activity, data)
+    return resolved({ count: 1 })
+  })
+  db.mcpJourneyActivity.findMany.mockImplementation(({ where } = {}) =>
+    resolved(
+      activity &&
+        !activity.finishedAt &&
+        activity.expiresAt > (hooks.now?.() ?? new Date()) &&
+        !where?.connectionId
+        ? [activity]
+        : []
+    )
+  )
+  db.mcpJourneyActivity.findFirst.mockImplementation(() =>
+    resolved(
+      activity &&
+        !activity.finishedAt &&
+        activity.expiresAt > (hooks.now?.() ?? new Date())
+        ? activity
+        : null
+    )
+  )
   db.journeyRevision.findUnique.mockImplementation(() =>
     resolved({ revision, ...notice })
   )
@@ -453,6 +634,7 @@ function fixture(hooks: JourneyEditHooks = {}, media = false) {
       blocks,
       operations,
       history,
+      activity,
       revision,
       effects,
       mcpSaveCount,
@@ -466,6 +648,7 @@ function fixture(hooks: JourneyEditHooks = {}, media = false) {
       blocks = saved.blocks
       operations = saved.operations
       history = saved.history
+      activity = saved.activity
       revision = saved.revision
       mcpSaveCount = saved.mcpSaveCount
       mcpActionCount = saved.mcpActionCount
@@ -568,6 +751,7 @@ function fixture(hooks: JourneyEditHooks = {}, media = false) {
       blocks,
       operations,
       history,
+      activity,
       revision,
       effects,
       mcpSaveCount,
@@ -767,6 +951,7 @@ describe('dynamic draft and published edit owner', () => {
       (await invoke(edit(), { mode: 'view', scope: 'journeys:view' })).status
     ).toBe(403)
     expect(state().mcpActionCount).toBe(0n)
+    expect(state().activity).toBeNull()
   })
 
   it('rolls a count back with its content and receipt on failure', async () => {
@@ -780,6 +965,7 @@ describe('dynamic draft and published edit owner', () => {
     expect(state().mcpActionCount).toBe(0n)
     expect(state().revision).toBe(1n)
     expect(state().operations).toHaveLength(0)
+    expect(state().activity).toBeNull()
     expect(state().blocks.find((row) => row.id === 'text')?.content).toBe(
       'Original'
     )

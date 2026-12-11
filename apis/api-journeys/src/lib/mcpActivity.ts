@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto'
+
 import { z } from 'zod'
 
 import type {
@@ -13,6 +15,7 @@ import {
   postJson,
   serviceUrl
 } from '@core/yoga/mcp/readContract'
+import type { OperationReceipt } from '@core/yoga/mcp/editContract'
 
 import { Action, type Journey, journeyAcl } from '../schema/journey/journey.acl'
 
@@ -87,6 +90,23 @@ export function activityAuthorityEnvironment(): ActivityAuthority | undefined {
   }
 }
 
+function isActiveWork(
+  current: McpJourneyActivity | null,
+  claims: ReadCredential,
+  generation: bigint,
+  now: Date
+): current is McpJourneyActivity {
+  return Boolean(
+    current &&
+      !current.finishedAt &&
+      current.expiresAt > now &&
+      current.actorId === claims.subject &&
+      current.clientId === claims.clientId &&
+      current.grantVersion === claims.grantVersion &&
+      current.aiEditingGeneration === generation
+  )
+}
+
 /** Caller holds namespace then journey locks and an accepted current permit. */
 export async function signalJourneyActivity(
   tx: Prisma.TransactionClient,
@@ -119,15 +139,7 @@ export async function signalJourneyActivity(
   }
   const current = await tx.mcpJourneyActivity.findUnique({ where })
   const sameSession = current?.activityId === input.activityId
-  const eligible = Boolean(
-    current &&
-      !current.finishedAt &&
-      current.expiresAt > now &&
-      current.actorId === claims.subject &&
-      current.clientId === claims.clientId &&
-      current.grantVersion === claims.grantVersion &&
-      current.aiEditingGeneration === generation
-  )
+  const eligible = isActiveWork(current, claims, generation, now)
   let active = false
   let expiresAt: Date | null = null
   if (
@@ -165,7 +177,43 @@ export async function signalJourneyActivity(
   return result
 }
 
-/** A save extends only explicitly started, still-active work. */
+/** Caller holds namespace then journey locks and an accepted current edit permit. */
+export async function ensureJourneyActivityAfterEdit(
+  tx: Prisma.TransactionClient,
+  journeyId: string,
+  claims: ReadCredential,
+  generation: bigint,
+  clock?: () => Date
+): Promise<NonNullable<OperationReceipt['activity']>> {
+  const now = await editDatabaseTime(tx, clock)
+  const where = {
+    connectionId_journeyId: { connectionId: claims.connectionId, journeyId }
+  }
+  const current = await tx.mcpJourneyActivity.findUnique({ where })
+  const activityId = isActiveWork(current, claims, generation, now)
+    ? current.activityId
+    : randomUUID()
+  const expiresAt = new Date(now.getTime() + inactivityMs)
+  const data = {
+    connectionId: claims.connectionId,
+    journeyId,
+    activityId,
+    actorId: claims.subject,
+    clientId: claims.clientId,
+    grantVersion: claims.grantVersion,
+    aiEditingGeneration: generation,
+    expiresAt,
+    finishedAt: null
+  }
+  await tx.mcpJourneyActivity.upsert({ where, create: data, update: data })
+  return {
+    activityId,
+    expiresAt: expiresAt.toISOString(),
+    observedAt: 'commit'
+  }
+}
+
+/** Undo and redo extend only still-active work. */
 export async function renewJourneyActivityAfterSave(
   tx: Prisma.TransactionClient,
   journeyId: string,

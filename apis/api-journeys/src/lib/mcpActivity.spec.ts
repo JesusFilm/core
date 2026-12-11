@@ -10,6 +10,7 @@ import type {
 import { type ReadCredential, postJson } from '@core/yoga/mcp/readContract'
 
 import {
+  ensureJourneyActivityAfterEdit,
   readJourneyActivity,
   renewJourneyActivityAfterSave,
   signalJourneyActivity
@@ -40,25 +41,34 @@ function fixture() {
   const signals = new Map<string, McpJourneyActivitySignal>()
   const clock = () => new Date()
   db.mcpJourneyActivity.findUnique.mockImplementation(({ where }) =>
-    resolved(activities.get(where.connectionId_journeyId!.connectionId) ?? null)
+    resolved(
+      activities.get(
+        `${where.connectionId_journeyId!.connectionId}:${where.connectionId_journeyId!.journeyId}`
+      ) ?? null
+    )
   )
   db.mcpJourneyActivity.upsert.mockImplementation(({ create }) => {
     const row = create as McpJourneyActivity
-    activities.set(row.connectionId, { ...row })
+    activities.set(`${row.connectionId}:${row.journeyId}`, { ...row })
     return resolved(row)
   })
   db.mcpJourneyActivity.update.mockImplementation(({ where, data }) => {
-    const row = activities.get(where.connectionId_journeyId!.connectionId)!
+    const row = activities.get(
+      `${where.connectionId_journeyId!.connectionId}:${where.connectionId_journeyId!.journeyId}`
+    )!
     Object.assign(row, data)
     return resolved(row)
   })
   db.mcpJourneyActivity.updateMany.mockImplementation(({ where, data }) => {
-    const row = activities.get(where!.connectionId as string)
+    const row = activities.get(`${where!.connectionId}:${where!.journeyId}`)
     if (
       !row ||
       row.finishedAt ||
       row.expiresAt <= clock() ||
-      row.grantVersion !== where!.grantVersion
+      row.grantVersion !== where!.grantVersion ||
+      row.actorId !== where!.actorId ||
+      row.clientId !== where!.clientId ||
+      row.aiEditingGeneration !== where!.aiEditingGeneration
     )
       return resolved({ count: 0 })
     Object.assign(row, data)
@@ -80,6 +90,7 @@ function fixture() {
       [...activities.values()].filter(
         (row) =>
           !row.finishedAt &&
+          row.journeyId === where?.journeyId &&
           row.expiresAt > clock() &&
           (!where?.connectionId ||
             row.connectionId > (where.connectionId as { gt: string }).gt)
@@ -110,11 +121,12 @@ function fixture() {
     action: 'start' | 'renew' | 'finish',
     activityId: string,
     key = randomUUID(),
-    identity = claims
+    identity = claims,
+    journeyId = 'journey'
   ) =>
     signalJourneyActivity(
       db,
-      { action, activityId, idempotencyKey: key, journeyId: 'journey' },
+      { action, activityId, idempotencyKey: key, journeyId },
       identity,
       1n,
       true,
@@ -124,13 +136,169 @@ function fixture() {
   return { db, signal, active, activities, clock }
 }
 
-describe('explicit journey activity', () => {
+describe('journey activity', () => {
   beforeEach(() => {
     vi.useFakeTimers()
     vi.setSystemTime(new Date('2026-12-04T00:00:00Z'))
   })
 
   afterEach(() => vi.useRealTimers())
+
+  it('starts visible work on an edit and reuses its ID on subsequent edits and signals', async () => {
+    const { db, clock, signal, active } = fixture()
+    const first = await ensureJourneyActivityAfterEdit(
+      db,
+      'journey',
+      claims,
+      1n,
+      clock
+    )
+    expect(first).toEqual({
+      activityId: expect.any(String),
+      expiresAt: '2026-12-04T00:30:00.000Z',
+      observedAt: 'commit'
+    })
+    expect(await active()).toBe(true)
+    vi.advanceTimersByTime(20 * 60 * 1000)
+    expect(
+      await ensureJourneyActivityAfterEdit(db, 'journey', claims, 1n, clock)
+    ).toEqual({
+      ...first,
+      expiresAt: '2026-12-04T00:50:00.000Z'
+    })
+    expect((await signal('renew', first.activityId)).active).toBe(true)
+    await signal('finish', first.activityId)
+    expect(await active()).toBe(false)
+  })
+
+  it('preserves an explicitly started ID on an edit', async () => {
+    const { db, clock, signal } = fixture()
+    const activityId = randomUUID()
+    await signal('start', activityId)
+    vi.advanceTimersByTime(10 * 60 * 1000)
+    expect(
+      await ensureJourneyActivityAfterEdit(db, 'journey', claims, 1n, clock)
+    ).toEqual({
+      activityId,
+      expiresAt: '2026-12-04T00:40:00.000Z',
+      observedAt: 'commit'
+    })
+  })
+
+  it.each(['expired', 'finished'] as const)(
+    'starts a fresh ID after %s work and ignores an old finish',
+    async (reason) => {
+      const { db, clock, signal, active } = fixture()
+      const first = await ensureJourneyActivityAfterEdit(
+        db,
+        'journey',
+        claims,
+        1n,
+        clock
+      )
+      if (reason === 'expired') vi.advanceTimersByTime(30 * 60 * 1000)
+      else await signal('finish', first.activityId)
+      expect(await active()).toBe(false)
+      const next = await ensureJourneyActivityAfterEdit(
+        db,
+        'journey',
+        claims,
+        1n,
+        clock
+      )
+      expect(next.activityId).not.toBe(first.activityId)
+      await signal('finish', first.activityId)
+      expect((await signal('renew', first.activityId)).active).toBe(false)
+      expect(await active()).toBe(true)
+      await signal('finish', next.activityId)
+      expect(await active()).toBe(false)
+    }
+  )
+
+  it.each([
+    { subject: 'bob' },
+    { clientId: 'other-client' },
+    { grantVersion: 2 }
+  ])(
+    'does not reuse activity with stale identity or grant %j',
+    async (change) => {
+      const { db, clock, signal } = fixture()
+      const activityId = randomUUID()
+      await signal('start', activityId)
+      const next = await ensureJourneyActivityAfterEdit(
+        db,
+        'journey',
+        { ...claims, ...change },
+        1n,
+        clock
+      )
+      expect(next.activityId).not.toBe(activityId)
+    }
+  )
+
+  it('does not reuse activity from a previous AI-setting generation', async () => {
+    const { db, clock, signal } = fixture()
+    const activityId = randomUUID()
+    await signal('start', activityId)
+    expect(
+      (await ensureJourneyActivityAfterEdit(db, 'journey', claims, 2n, clock))
+        .activityId
+    ).not.toBe(activityId)
+  })
+
+  it.each(['connection', 'journey'] as const)(
+    'cannot renew or finish another %s activity',
+    async (boundary) => {
+      const { db, clock, signal, active, activities } = fixture()
+      const first = await ensureJourneyActivityAfterEdit(
+        db,
+        'journey',
+        claims,
+        1n,
+        clock
+      )
+      vi.advanceTimersByTime(10 * 60 * 1000)
+      const identity =
+        boundary === 'connection'
+          ? { ...claims, connectionId: 'second' }
+          : claims
+      const journeyId = boundary === 'journey' ? 'other-journey' : 'journey'
+      expect(
+        (
+          await signal(
+            'renew',
+            first.activityId,
+            randomUUID(),
+            identity,
+            journeyId
+          )
+        ).active
+      ).toBe(false)
+      await signal(
+        'finish',
+        first.activityId,
+        randomUUID(),
+        identity,
+        journeyId
+      )
+      await renewJourneyActivityAfterSave(db, journeyId, identity, 1n, clock)
+      expect(
+        activities.get('connection:journey')?.expiresAt.toISOString()
+      ).toBe(first.expiresAt)
+      expect(await active()).toBe(true)
+      const next = await ensureJourneyActivityAfterEdit(
+        db,
+        journeyId,
+        identity,
+        1n,
+        clock
+      )
+      expect(next.activityId).not.toBe(first.activityId)
+      expect(activities.get('connection:journey')?.activityId).toBe(
+        first.activityId
+      )
+    }
+  )
 
   it('erases activity and signal receipts through existing connection-retirement cleanup', async () => {
     const { db, clock } = fixture()
@@ -214,7 +382,7 @@ describe('explicit journey activity', () => {
     const first = await signal('start', activity, key)
     vi.advanceTimersByTime(10 * 60 * 1000)
     expect(await signal('start', activity, key)).toEqual(first)
-    expect(activities.get('connection')?.expiresAt.toISOString()).toBe(
+    expect(activities.get('connection:journey')?.expiresAt.toISOString()).toBe(
       '2026-12-04T00:30:00.000Z'
     )
     await signal('finish', activity)
@@ -235,7 +403,7 @@ describe('explicit journey activity', () => {
     await signal('finish', old)
     expect((await signal('renew', old)).active).toBe(false)
     expect(await active()).toBe(true)
-    expect(activities.get('connection')?.activityId).toBe(current)
+    expect(activities.get('connection:journey')?.activityId).toBe(current)
   })
 
   it('keeps one aggregate display state until both edit connections finish, including a fresh reader', async () => {
@@ -263,12 +431,12 @@ describe('explicit journey activity', () => {
     await signal('start', randomUUID())
     vi.advanceTimersByTime(20 * 60 * 1000)
     await renewJourneyActivityAfterSave(db, 'journey', claims, 1n, clock)
-    expect(activities.get('connection')?.expiresAt.toISOString()).toBe(
+    expect(activities.get('connection:journey')?.expiresAt.toISOString()).toBe(
       '2026-12-04T00:50:00.000Z'
     )
     vi.advanceTimersByTime(30 * 60 * 1000)
     await renewJourneyActivityAfterSave(db, 'journey', claims, 1n, clock)
-    expect(activities.get('connection')?.expiresAt.toISOString()).toBe(
+    expect(activities.get('connection:journey')?.expiresAt.toISOString()).toBe(
       '2026-12-04T00:50:00.000Z'
     )
   })
