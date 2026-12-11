@@ -4,6 +4,7 @@ import { v4 as uuidv4 } from 'uuid'
 
 import { UserJourneyRole, prisma } from '@core/prisma/journeys/client'
 
+import { createAiStarterJourney } from '../../lib/createAiStarterJourney'
 import { queue as plausibleQueue } from '../../workers/plausible/queue'
 import { builder } from '../builder'
 
@@ -40,6 +41,13 @@ builder.mutationField('journeyCreate', (t) =>
         while (retry) {
           try {
             const journey = await prisma.$transaction(async (tx) => {
+              if (input.aiStarter === true)
+                return await createAiStarterJourney(
+                  tx,
+                  input.id,
+                  teamId,
+                  context
+                )
               await tx.journey.create({
                 data: {
                   id,
@@ -110,8 +118,13 @@ builder.mutationField('journeyCreate', (t) =>
               ...query,
               where: { id: journey.id }
             })
-          } catch (err: any) {
-            if (err.code === ERROR_PSQL_UNIQUE_CONSTRAINT_VIOLATED) {
+          } catch (err: unknown) {
+            if (
+              input.aiStarter !== true &&
+              err instanceof Error &&
+              'code' in err &&
+              err.code === ERROR_PSQL_UNIQUE_CONSTRAINT_VIOLATED
+            ) {
               slug = slugify(`${slug}-${id}`)
             } else {
               throw err

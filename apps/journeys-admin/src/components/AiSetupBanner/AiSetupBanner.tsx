@@ -1,23 +1,33 @@
 import { useMutation, useQuery } from '@apollo/client/react'
 import Alert from '@mui/material/Alert'
+import Box from '@mui/material/Box'
 import Button from '@mui/material/Button'
-import Dialog from '@mui/material/Dialog'
-import DialogActions from '@mui/material/DialogActions'
-import DialogContent from '@mui/material/DialogContent'
 import IconButton from '@mui/material/IconButton'
 import Stack from '@mui/material/Stack'
 import Typography from '@mui/material/Typography'
 import { useRouter } from 'next/router'
 import { useTranslation } from 'next-i18next/pages'
-import { type ReactElement, useState } from 'react'
+import { type ReactElement, useEffect, useRef, useState } from 'react'
+import { v4 as uuidv4 } from 'uuid'
 
+import { useTeam } from '@core/journeys/ui/TeamProvider'
 import { graphql } from '@core/shared/gql'
 import { useFlags } from '@core/shared/ui/FlagsProvider'
 import CloseIcon from '@core/shared/ui/icons/X2'
 
-import { activeAgentGrant, useAgentRequest } from '../../libs/agentConnections'
+import {
+  type AgentConnectionPage,
+  activeAgentGrant,
+  useAgentRequest
+} from '../../libs/agentConnections'
 import { useAuth } from '../../libs/auth'
 import { getFirebaseAuth } from '../../libs/auth/firebase'
+import {
+  readBannerSetupIntent,
+  saveBannerSetupIntent
+} from '../../libs/bannerSetupIntent'
+import { ADMIN_JOURNEY_AI_EDITING } from '../../libs/useAdminJourneyAiEditingQuery'
+import { useAgentPrompt } from '../AgentPrompt/AgentPrompt'
 import { useMcpOnboarding } from '../McpOnboarding/McpOnboarding'
 
 export const AI_SETUP_PROFILE = graphql(`
@@ -39,17 +49,35 @@ export const DISMISS_AI_SETUP = graphql(`
   }
 `)
 
+export const CREATE_AI_STARTER = graphql(`
+  mutation CreateAiStarter($id: ID!, $teamId: ID!) {
+    journeyCreate(
+      input: {
+        id: $id
+        title: "Finding hope in a difficult week"
+        languageId: "529"
+        aiStarter: true
+      }
+      teamId: $teamId
+    ) {
+      id
+      slug
+      status
+      aiEditingEnabled
+    }
+  }
+`)
+
 interface AiSetupBannerProps {
   onJourneyDetails?: () => void
+  journey?: { id: string; slug: string }
 }
 interface AccountBannerProps extends AiSetupBannerProps {
   accountId: string
   issuer: string | null
 }
 
-export function AiSetupBanner({
-  onJourneyDetails
-}: AiSetupBannerProps): ReactElement | null {
+export function AiSetupBanner(props: AiSetupBannerProps): ReactElement | null {
   const { nextstepsMcp } = useFlags()
   const { user } = useAuth()
   const { issuer } = useMcpOnboarding()
@@ -59,7 +87,7 @@ export function AiSetupBanner({
       key={user.id}
       accountId={user.id}
       issuer={issuer}
-      onJourneyDetails={onJourneyDetails}
+      {...props}
     />
   )
 }
@@ -67,19 +95,51 @@ export function AiSetupBanner({
 function AccountBanner({
   accountId,
   issuer,
-  onJourneyDetails
+  onJourneyDetails,
+  journey
 }: AccountBannerProps): ReactElement | null {
   const { t } = useTranslation('apps-journeys-admin')
   const router = useRouter()
+  const { activeTeam } = useTeam()
+  const copyPrompt = useAgentPrompt()
   const { data, error: profileError } = useQuery(AI_SETUP_PROFILE, {
     fetchPolicy: 'network-only',
     context: { expectedUserId: accountId }
   })
+  const { data: aiState } = useQuery(ADMIN_JOURNEY_AI_EDITING, {
+    variables: { id: journey?.id ?? '' },
+    skip: !journey
+  })
   const [dismiss, { loading: dismissing }] = useMutation(DISMISS_AI_SETUP)
+  const [createStarter] = useMutation(CREATE_AI_STARTER)
   const send = useAgentRequest(issuer)
+  const [mode, setMode] = useState<'edit' | 'view' | 'none'>('none')
+  const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string>()
-  const [tipOpen, setTipOpen] = useState(false)
+  const running = useRef(false)
+  const mounted = useRef(true)
+  const activeTeamId = useRef(activeTeam?.id)
+  activeTeamId.current = activeTeam?.id
+  const starterAttempt = useRef<{ teamId: string; id: string } | null>(null)
+  const setupAttempt = useRef<string | null>(null)
+  useEffect(() => {
+    mounted.current = true
+    let cancelled = false
+    readBannerSetupIntent(accountId)
+    setLoading(true)
+    void activeAgentGrant(send)
+      .catch(() => 'none' as const)
+      .then((value) => {
+        if (cancelled) return
+        setMode(value)
+        setLoading(false)
+      })
+    return () => {
+      cancelled = true
+      mounted.current = false
+    }
+  }, [send, accountId])
   const profile = data?.getJourneyProfile
   if (
     !data ||
@@ -89,65 +149,204 @@ function AccountBanner({
   )
     return null
 
+  const aiEnabled = aiState?.adminJourney.aiEditingEnabled === true
+  const editor = Boolean(onJourneyDetails)
+  const isCurrent = (): boolean =>
+    mounted.current && getFirebaseAuth().currentUser?.uid === accountId
+  const journeyUrl = (slug: string): string =>
+    new URL(
+      '/' + slug,
+      process.env.NEXT_PUBLIC_JOURNEYS_URL ?? 'https://your.nextstep.is'
+    ).href
+
   async function handleDismiss(): Promise<void> {
     setError(undefined)
     try {
-      if (getFirebaseAuth().currentUser?.uid !== accountId)
-        throw new Error('Session changed')
+      if (!isCurrent()) throw new Error('Session changed')
       await dismiss({ context: { expectedUserId: accountId } })
     } catch {
       setError(t('Could not dismiss the banner. Try again.'))
     }
   }
-  async function handleSeeHow(): Promise<void> {
+
+  async function handleAction(): Promise<void> {
+    if (running.current || loading || !isCurrent()) return
+    running.current = true
     setBusy(true)
     setError(undefined)
     try {
-      const mode = await activeAgentGrant(send).catch(() => 'none' as const)
-      if (mode === 'edit') {
-        if (onJourneyDetails) onJourneyDetails()
-        else setTipOpen(true)
-      } else {
+      if (mode !== 'edit') {
+        // Keep the guide reachable even when connection management is unavailable.
+        try {
+          const page = await send<AgentConnectionPage>('', {})
+          if (!isCurrent()) return
+          setupAttempt.current ??= uuidv4()
+          await send('/banner-start', {
+            csrf: page.csrf,
+            attemptId: setupAttempt.current
+          })
+          if (!isCurrent()) return
+          saveBannerSetupIntent(accountId, setupAttempt.current)
+        } catch {
+          if (!isCurrent()) return
+        }
         await router.push(
           mode === 'view' ? '/agents?help=access#setup' : '/agents#setup'
         )
+        return
       }
-    } catch {
-      setError(
-        t(
-          'Connection details changed or are unavailable. Refresh and review again before approving.'
+      if (editor) {
+        if (!aiEnabled) {
+          onJourneyDetails?.()
+          return
+        }
+        if (!journey) return
+        await copyPrompt(
+          accountId,
+          t(
+            'Use NextSteps MCP to review the journey at {{journeyUrl}}. Suggest one change that fits its content, then wait for my approval before saving.',
+            { journeyUrl: journeyUrl(journey.slug) }
+          )
         )
+        return
+      }
+      const teamId = activeTeam?.id
+      if (!teamId) throw new Error('Select a team')
+      const storageKey = 'nextsteps.aiStarter:' + accountId + ':' + teamId
+      if (starterAttempt.current?.teamId !== teamId) {
+        let saved: string | null = null
+        try {
+          saved = sessionStorage.getItem(storageKey)
+        } catch {
+          /* A ref still preserves retries in this tab. */
+        }
+        starterAttempt.current = { teamId, id: saved ?? uuidv4() }
+        try {
+          sessionStorage.setItem(storageKey, starterAttempt.current.id)
+        } catch {
+          /* Creation remains usable. */
+        }
+      }
+      const result = await createStarter({
+        variables: { id: starterAttempt.current.id, teamId },
+        context: { expectedUserId: accountId }
+      })
+      if (!isCurrent() || activeTeamId.current !== teamId) return
+      const created = result.data?.journeyCreate
+      if (
+        !created ||
+        created.status !== 'published' ||
+        !created.aiEditingEnabled
       )
+        throw new Error('Starter unconfirmed')
+      const prompt = t(
+        'Use NextSteps MCP to update the journey at {{journeyUrl}} about finding hope in a difficult week. Make it a short reflection with one engaging question and one practical next step.',
+        { journeyUrl: journeyUrl(created.slug) }
+      )
+      const opened = await router.push('/journeys/' + created.id)
+      if (!opened) throw new Error('Navigation interrupted')
+      starterAttempt.current = null
+      try {
+        sessionStorage.removeItem(storageKey)
+      } catch {
+        /* The confirmed result is already retained. */
+      }
+      if (getFirebaseAuth().currentUser?.uid !== accountId) return
+      await copyPrompt(accountId, prompt)
+    } catch {
+      if (isCurrent())
+        setError(
+          t(
+            'Could not confirm the starter. Try again to recover the same journey.'
+          )
+        )
     } finally {
-      setBusy(false)
+      running.current = false
+      if (mounted.current) setBusy(false)
     }
   }
 
+  const text =
+    mode === 'view'
+      ? t('Your agent can view journeys. Give it edit access to make changes.')
+      : mode !== 'edit'
+        ? t('Connect an AI agent to help edit your journeys.')
+        : !editor
+          ? t(
+              'Try the new AI editor. Create a published journey with AI editing on.'
+            )
+          : aiEnabled
+            ? t('Try your AI agent on this journey.')
+            : t('Turn on AI editing to let your agent work on this journey.')
+  const action =
+    mode === 'view'
+      ? t('Get edit access')
+      : mode !== 'edit'
+        ? t('Connect an agent')
+        : editor && !aiEnabled
+          ? t('Open Journey Details')
+          : t('Try now')
   return (
-    <>
+    <Box
+      data-testid="AiSetupBanner"
+      sx={{
+        position: 'absolute',
+        top: 0,
+        left: 0,
+        right: 0,
+        zIndex: (theme) => theme.zIndex.modal - 1
+      }}
+    >
       <Stack
         direction="row"
         spacing={1}
         sx={{
-          flexShrink: 0,
-          alignItems: 'center',
-          bgcolor: 'error.dark',
-          color: 'common.white',
+          alignItems: 'flex-start',
+          bgcolor: 'primary.main',
+          color: 'primary.contrastText',
           px: 2,
-          py: 0.5
+          py: 1
         }}
       >
-        <Typography variant="body2" sx={{ flex: 1 }}>
-          {t('Use your AI agent to edit journeys.')}
-        </Typography>
-        <Button
-          color="inherit"
-          size="small"
-          disabled={busy}
-          onClick={handleSeeHow}
+        <Stack
+          direction={{ xs: 'column', sm: 'row' }}
+          spacing={1}
+          sx={{
+            alignItems: { xs: 'flex-start', sm: 'center' },
+            flex: 1,
+            minWidth: 0
+          }}
         >
-          {busy ? t('Loading...') : t('See how')}
-        </Button>
+          <Typography
+            variant="body2"
+            sx={{ flex: 1, overflowWrap: 'anywhere' }}
+          >
+            {text}
+          </Typography>
+          <Button
+            variant="contained"
+            size="small"
+            disabled={
+              busy || loading || (mode === 'edit' && !editor && !activeTeam)
+            }
+            aria-busy={busy || loading}
+            onClick={handleAction}
+            sx={{
+              flexShrink: 0,
+              bgcolor: 'common.white',
+              color: 'primary.main',
+              '&:hover': { bgcolor: 'grey.100' },
+              '&.Mui-focusVisible': {
+                outline: '2px solid',
+                outlineColor: 'primary.contrastText',
+                outlineOffset: 3
+              },
+              '&.Mui-disabled': { bgcolor: 'grey.200', color: 'grey.600' }
+            }}
+          >
+            {busy || loading ? t('Loading...') : action}
+          </Button>
+        </Stack>
         <IconButton
           color="inherit"
           size="small"
@@ -159,16 +358,6 @@ function AccountBanner({
         </IconButton>
       </Stack>
       {error && <Alert severity="error">{error}</Alert>}
-      <Dialog open={tipOpen} onClose={() => setTipOpen(false)}>
-        <DialogContent>
-          {t(
-            'Pick a journey, open Journey Details, and enable Allow AI editing.'
-          )}
-        </DialogContent>
-        <DialogActions>
-          <Button onClick={() => setTipOpen(false)}>{t('Close')}</Button>
-        </DialogActions>
-      </Dialog>
-    </>
+    </Box>
   )
 }

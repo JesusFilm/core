@@ -15,10 +15,16 @@ import { type ReactElement, useEffect, useRef, useState } from 'react'
 import { useFlags } from '@core/shared/ui/FlagsProvider'
 import PlusIcon from '@core/shared/ui/icons/Plus1'
 
+import { useAuth } from '../../../libs/auth'
+import {
+  clearBannerSetupIntent,
+  readBannerSetupIntent
+} from '../../../libs/bannerSetupIntent'
 import { mcpPublicUrl } from '../../../libs/mcpPublicUrl'
 import { useMcpOnboarding } from '../../McpOnboarding/McpOnboarding'
 
 export function AgentSetup(): ReactElement | null {
+  const { user } = useAuth()
   const { nextstepsMcp } = useFlags()
   const { publicUrl } = useMcpOnboarding()
   const serverUrl = mcpPublicUrl({ MCP_PUBLIC_URL: publicUrl ?? undefined })
@@ -49,6 +55,12 @@ export function AgentSetup(): ReactElement | null {
       void router.replace('/agents', undefined, { shallow: true })
   }
 
+  function handleOpen(): void {
+    const intent = user ? readBannerSetupIntent(user.id) : null
+    if (intent) clearBannerSetupIntent(intent.accountId, intent.attemptId)
+    setOpen(true)
+  }
+
   async function handleCopy(content: 'url' | 'prompt'): Promise<void> {
     setCopyError(undefined)
     if (!serverUrl || !setupPrompt) {
@@ -74,7 +86,7 @@ export function AgentSetup(): ReactElement | null {
         ref={trigger}
         startIcon={<PlusIcon />}
         variant="contained"
-        onClick={() => setOpen(true)}
+        onClick={handleOpen}
         sx={{ ml: 'auto', flexShrink: 0 }}
       >
         {t('Add an agent')}

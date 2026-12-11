@@ -50,7 +50,12 @@ function securityAction(path: string): AuditAction | undefined {
   if (path === '/internal/reads/exchange') return 'read_exchange'
   if (path.startsWith('/internal/reads/')) return 'read_accept'
   if (path === '/connections') return 'connection_view'
-  if (path === '/connection-completion' || path === '/connections/completion')
+  if (
+    path === '/connection-completion' ||
+    path === '/connections/completion' ||
+    path === '/connections/banner-start' ||
+    path === '/connections/banner-completion'
+  )
     return 'connection_view'
   if (/^\/connections\/[^/]+\/members$/.test(path)) return 'connection_view'
   if (path.endsWith('/disconnect')) return 'disconnect'

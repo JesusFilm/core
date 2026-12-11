@@ -1,25 +1,45 @@
 import { InMemoryCache } from '@apollo/client'
+import type { MockedResponse } from '@apollo/client/testing'
 import { MockedProvider } from '@apollo/client/testing/react'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { SnackbarProvider } from 'notistack'
 import type { ReactElement } from 'react'
 
 import { FlagsProvider } from '@core/shared/ui/FlagsProvider'
 
+import { ADMIN_JOURNEY_AI_EDITING } from '../../libs/useAdminJourneyAiEditingQuery'
+import { AgentPromptProvider } from '../AgentPrompt/AgentPrompt'
 import { AgentSetup } from '../ConnectedAgents/AgentSetup/AgentSetup'
 import { McpOnboardingProvider } from '../McpOnboarding/McpOnboarding'
 
 import {
   AI_SETUP_PROFILE,
   AiSetupBanner,
+  CREATE_AI_STARTER,
   DISMISS_AI_SETUP
 } from './AiSetupBanner'
 
-const session = vi.hoisted(() => ({ accountId: 'alice', firebaseId: 'alice' }))
+const session = vi.hoisted(() => ({
+  accountId: 'alice',
+  firebaseId: 'alice',
+  anonymous: false,
+  signedIn: true,
+  teamId: 'team'
+}))
 const push = vi.hoisted(() => vi.fn(async () => true))
 vi.mock('next/router', () => ({ useRouter: () => ({ push, query: {} }) }))
+vi.mock('@core/journeys/ui/TeamProvider', () => ({
+  useTeam: () => ({
+    activeTeam: session.teamId ? { id: session.teamId } : undefined
+  })
+}))
 vi.mock('../../libs/auth', () => ({
-  useAuth: () => ({ user: { id: session.accountId } })
+  useAuth: () => ({
+    user: session.signedIn
+      ? { id: session.accountId, isAnonymous: session.anonymous }
+      : null
+  })
 }))
 vi.mock('../../libs/auth/firebase', () => ({
   getFirebaseAuth: () => ({
@@ -33,17 +53,14 @@ vi.mock('../../libs/auth/firebase', () => ({
   })
 }))
 
+const invitation = 'Connect an AI agent to help edit your journeys.'
 const profile = {
   __typename: 'JourneyProfile',
   id: 'profile-alice',
   userId: 'alice',
   aiSetupBannerDismissed: null
 }
-const read = (
-  value: Omit<typeof profile, 'aiSetupBannerDismissed'> & {
-    aiSetupBannerDismissed: boolean | null
-  } = profile
-) => ({
+const read = (value: object = profile) => ({
   request: { query: AI_SETUP_PROFILE },
   result: { data: { getJourneyProfile: value } }
 })
@@ -53,54 +70,109 @@ const grant = {
   status: 'active',
   expiresAt: '2099-01-01T00:00:00Z'
 }
+const journey = { id: 'current', slug: 'current-journey' }
+const copied = 'Prompt copied. Paste it into your AI agent to try it out.'
+const starter = {
+  __typename: 'Journey',
+  id: 'created',
+  slug: 'finding-hope-actual-link',
+  status: 'published',
+  aiEditingEnabled: true
+}
+function starterMock(
+  result = vi.fn((_variables: Record<string, unknown>) => ({
+    data: { journeyCreate: starter }
+  })),
+  delay = 0
+): MockedResponse {
+  return {
+    request: { query: CREATE_AI_STARTER, variables: () => true },
+    result,
+    delay
+  }
+}
 function renderBanner({
   flags = { nextstepsMcp: true },
   publicUrl = 'https://mcp.example/mcp',
   issuer = 'https://auth.example',
   onJourneyDetails,
+  currentJourney,
+  aiEnabled = false,
   children,
-  dismissed = false
+  dismissed = false,
+  mocks = []
 }: {
   flags?: Record<string, boolean>
   publicUrl?: string | null
   issuer?: string | null
   onJourneyDetails?: () => void
+  currentJourney?: typeof journey
+  aiEnabled?: boolean
   children?: ReactElement
   dismissed?: boolean
+  mocks?: MockedResponse[]
 } = {}) {
   const cache = new InMemoryCache()
-  const result = render(
-    <FlagsProvider flags={flags}>
-      <McpOnboardingProvider value={{ issuer, publicUrl }}>
-        <MockedProvider
-          cache={cache}
-          mocks={[
-            read({
-              ...profile,
-              aiSetupBannerDismissed: dismissed ? true : null
-            }),
-            {
-              request: { query: DISMISS_AI_SETUP },
-              result: {
-                data: {
-                  journeyProfileUpdate: {
-                    ...profile,
-                    aiSetupBannerDismissed: true
+  const content = () => (
+    <SnackbarProvider>
+      <FlagsProvider flags={flags}>
+        <McpOnboardingProvider value={{ issuer, publicUrl }}>
+          <MockedProvider
+            cache={cache}
+            mocks={[
+              read({
+                ...profile,
+                aiSetupBannerDismissed: dismissed ? true : null
+              }),
+              {
+                request: { query: DISMISS_AI_SETUP },
+                result: {
+                  data: {
+                    journeyProfileUpdate: {
+                      ...profile,
+                      aiSetupBannerDismissed: true
+                    }
                   }
                 }
-              }
-            }
-          ]}
-        >
-          {children ?? <AiSetupBanner onJourneyDetails={onJourneyDetails} />}
-        </MockedProvider>
-      </McpOnboardingProvider>
-    </FlagsProvider>
+              },
+              {
+                request: {
+                  query: ADMIN_JOURNEY_AI_EDITING,
+                  variables: { id: journey.id }
+                },
+                result: {
+                  data: {
+                    adminJourney: {
+                      __typename: 'Journey',
+                      id: journey.id,
+                      aiEditingEnabled: aiEnabled
+                    }
+                  }
+                }
+              },
+              ...mocks
+            ]}
+          >
+            <AgentPromptProvider>
+              {children ?? (
+                <AiSetupBanner
+                  onJourneyDetails={onJourneyDetails}
+                  journey={currentJourney}
+                />
+              )}
+            </AgentPromptProvider>
+          </MockedProvider>
+        </McpOnboardingProvider>
+      </FlagsProvider>
+    </SnackbarProvider>
   )
-  return { ...result, cache }
+  const result = render(content())
+  return { ...result, cache, rerenderBanner: () => result.rerender(content()) }
 }
 function connections(
-  pages: Array<{ connections: object[]; nextCursor: string | null }>
+  pages: Array<{ connections: object[]; nextCursor: string | null }> = [
+    { connections: [], nextCursor: null }
+  ]
 ) {
   const fetchMock = vi.fn()
   for (const page of pages)
@@ -108,15 +180,38 @@ function connections(
       ok: true,
       json: async () => ({ csrf: 'csrf', ...page })
     })
+  fetchMock.mockResolvedValue({
+    ok: true,
+    json: async () => ({ csrf: 'csrf', connections: [], nextCursor: null })
+  })
   vi.stubGlobal('fetch', fetchMock)
   return fetchMock
 }
+async function action(name: string) {
+  const button = await screen.findByRole('button', { name })
+  await waitFor(() => expect(button).toBeEnabled())
+  return button
+}
 
 describe('AiSetupBanner', () => {
+  const writeText = vi.fn(async () => undefined)
+
   beforeEach(() => {
-    session.accountId = 'alice'
-    session.firebaseId = 'alice'
+    Object.assign(session, {
+      accountId: 'alice',
+      firebaseId: 'alice',
+      anonymous: false,
+      signedIn: true,
+      teamId: 'team'
+    })
+    sessionStorage.clear()
     push.mockClear()
+    writeText.mockReset().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText }
+    })
+    connections()
   })
 
   afterEach(() => vi.unstubAllGlobals())
@@ -128,9 +223,17 @@ describe('AiSetupBanner', () => {
         flags: flag === undefined ? {} : { nextstepsMcp: flag }
       })
       expect(cache.extract()).toEqual({})
-      expect(
-        screen.queryByText('Use your AI agent to edit journeys.')
-      ).not.toBeInTheDocument()
+      expect(screen.queryByText(invitation)).not.toBeInTheDocument()
+    }
+  )
+
+  it.each(['anonymous', 'signed-out'])(
+    'withholds onboarding for %s accounts',
+    (state) => {
+      session.anonymous = state === 'anonymous'
+      session.signedIn = state !== 'signed-out'
+      renderBanner()
+      expect(screen.queryByTestId('AiSetupBanner')).not.toBeInTheDocument()
     }
   )
 
@@ -140,14 +243,26 @@ describe('AiSetupBanner', () => {
     { issuer: null, publicUrl: null },
     { issuer: 'invalid' }
   ])('keeps setup reachable with unavailable settings: %j', async (config) => {
-    const request = connections([{ connections: [], nextCursor: null }])
+    const request = connections()
     renderBanner(config)
-    fireEvent.click(await screen.findByRole('button', { name: 'See how' }))
+    fireEvent.click(await action('Connect an agent'))
     await waitFor(() => expect(push).toHaveBeenCalledWith('/agents#setup'))
     if ('issuer' in config) expect(request).not.toHaveBeenCalled()
   })
 
-  it('rejects dismissal from a stale account view after Firebase changes accounts', async () => {
+  it('disables the action while checking connections', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() => new Promise(() => undefined))
+    )
+    renderBanner()
+    expect(
+      await screen.findByRole('button', { name: 'Loading...' })
+    ).toBeDisabled()
+    expect(push).not.toHaveBeenCalled()
+  })
+
+  it('rejects dismissal from a stale Firebase account', async () => {
     renderBanner()
     const dismiss = await screen.findByRole('button', {
       name: 'Dismiss AI setup banner'
@@ -157,22 +272,9 @@ describe('AiSetupBanner', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent(
       'Could not dismiss the banner.'
     )
-    expect(
-      screen.getByText('Use your AI agent to edit journeys.')
-    ).toBeVisible()
   })
 
-  it('keeps a previously dismissed invitation hidden on a fresh load', async () => {
-    const { cache } = renderBanner({ dismissed: true })
-    await waitFor(() =>
-      expect(cache.readQuery({ query: AI_SETUP_PROFILE })).toBeTruthy()
-    )
-    expect(
-      screen.queryByText('Use your AI agent to edit journeys.')
-    ).not.toBeInTheDocument()
-  })
-
-  it('keeps Add an agent available after banner dismissal with missing settings', async () => {
+  it('keeps a dismissed invitation hidden and Add an agent available without settings', async () => {
     const { cache } = renderBanner({
       dismissed: true,
       issuer: null,
@@ -187,16 +289,14 @@ describe('AiSetupBanner', () => {
     await waitFor(() =>
       expect(cache.readQuery({ query: AI_SETUP_PROFILE })).toBeTruthy()
     )
-    expect(
-      screen.queryByRole('button', { name: 'See how' })
-    ).not.toBeInTheDocument()
+    expect(screen.queryByTestId('AiSetupBanner')).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Add an agent' }))
     expect(screen.getByRole('dialog')).toHaveAccessibleName(
       'Set up your AI agent'
     )
   })
 
-  it('dismisses both mounted entry points with the keyboard and updates the shared profile', async () => {
+  it('dismisses both mounted entry points using the keyboard and shared profile', async () => {
     const user = userEvent.setup()
     renderBanner({
       children: (
@@ -206,7 +306,7 @@ describe('AiSetupBanner', () => {
         </>
       )
     })
-    await screen.findAllByRole('button', { name: 'Dismiss AI setup banner' })
+    await screen.findAllByRole('button', { name: 'Connect an agent' })
     await user.tab()
     await user.tab()
     expect(
@@ -214,81 +314,301 @@ describe('AiSetupBanner', () => {
     ).toHaveFocus()
     await user.keyboard('{Enter}')
     await waitFor(() =>
-      expect(
-        screen.queryAllByText('Use your AI agent to edit journeys.')
-      ).toHaveLength(0)
+      expect(screen.queryAllByText(invitation)).toHaveLength(0)
     )
   })
 
   it.each([
-    { name: 'no connections', grants: [], destination: '/agents#setup' },
     {
-      name: 'expired, pending and disconnected grants',
-      grants: [
-        { ...grant, mode: 'edit', status: 'expired' },
-        { ...grant, status: 'pending' },
-        { ...grant, status: 'disconnected' },
-        { ...grant, expiresAt: '2000-01-01T00:00:00Z' }
-      ],
+      name: 'no connections',
+      grants: [],
+      label: 'Connect an agent',
       destination: '/agents#setup'
     },
     {
-      name: 'active view access',
+      name: 'expired or pending connections',
+      grants: [
+        { ...grant, status: 'pending' },
+        { ...grant, status: 'disconnected' },
+        { ...grant, status: 'expired' },
+        { ...grant, expiresAt: '2000-01-01T00:00:00Z' }
+      ],
+      label: 'Connect an agent',
+      destination: '/agents#setup'
+    },
+    {
+      name: 'view access',
       grants: [grant],
+      label: 'Get edit access',
       destination: '/agents?help=access#setup'
     }
   ])(
-    'routes $name to the appropriate help',
-    async ({ grants, destination }) => {
-      connections([{ connections: grants, nextCursor: null }])
-      renderBanner({ publicUrl: null })
-      fireEvent.click(await screen.findByRole('button', { name: 'See how' }))
+    'routes $name to help and records an account-owned setup attempt',
+    async ({ grants, label, destination }) => {
+      const request = connections([{ connections: grants, nextCursor: null }])
+      renderBanner()
+      fireEvent.click(await action(label))
       await waitFor(() => expect(push).toHaveBeenCalledWith(destination))
+      expect(
+        request.mock.calls.some(([url]) => url.endsWith('/banner-start'))
+      ).toBe(true)
+      expect(
+        JSON.parse(sessionStorage.getItem('nextsteps.bannerSetup') ?? '{}')
+      ).toMatchObject({ accountId: 'alice', attemptId: expect.any(String) })
     }
   )
 
-  it('prioritizes an active edit grant on a later page and opens the current Journey Details', async () => {
-    const request = connections([
+  it('opens current Journey Details for edit access on a later page when AI editing is off', async () => {
+    connections([
       { connections: [grant], nextCursor: 'next' },
       { connections: [{ ...grant, mode: 'edit' }], nextCursor: null }
     ])
     const onJourneyDetails = vi.fn()
-    renderBanner({ onJourneyDetails, publicUrl: null })
-    const user = userEvent.setup()
-    await screen.findByRole('button', { name: 'See how' })
-    await user.tab()
-    await user.keyboard(' ')
-    await waitFor(() => expect(onJourneyDetails).toHaveBeenCalledOnce())
-    expect(JSON.parse(request.mock.calls[1][1].body)).toEqual({ after: 'next' })
+    renderBanner({ onJourneyDetails, currentJourney: journey })
+    fireEvent.click(await action('Open Journey Details'))
+    expect(onJourneyDetails).toHaveBeenCalledOnce()
     expect(push).not.toHaveBeenCalled()
+    expect(writeText).not.toHaveBeenCalled()
   })
 
-  it('shows the pick-a-journey tip for edit access from the list', async () => {
+  it('copies an approval-first prompt for the current AI-enabled journey without creating or enabling anything', async () => {
     connections([
       { connections: [{ ...grant, mode: 'edit' }], nextCursor: null }
     ])
-    renderBanner()
-    fireEvent.click(await screen.findByRole('button', { name: 'See how' }))
-    expect(
-      await screen.findByText(
-        'Pick a journey, open Journey Details, and enable Allow AI editing.'
-      )
-    ).toBeVisible()
+    const onJourneyDetails = vi.fn()
+    renderBanner({ onJourneyDetails, currentJourney: journey, aiEnabled: true })
+    fireEvent.click(await action('Try now'))
+    expect(await screen.findByText(copied)).toBeVisible()
+    expect(writeText).toHaveBeenCalledWith(
+      'Use NextSteps MCP to review the journey at https://your.nextstep.is/current-journey. Suggest one change that fits its content, then wait for my approval before saving.'
+    )
+    expect(onJourneyDetails).not.toHaveBeenCalled()
+    expect(push).not.toHaveBeenCalled()
   })
 
-  it('opens the setup guide when connection status is unavailable', async () => {
+  it('creates one confirmed published starter in the current team, opens it, then copies its actual link', async () => {
+    connections([
+      { connections: [{ ...grant, mode: 'edit' }], nextCursor: null }
+    ])
+    const result = vi.fn((_variables: Record<string, unknown>) => ({
+      data: { journeyCreate: starter }
+    }))
+    renderBanner({ mocks: [starterMock(result, 50)] })
+    const button = await action('Try now')
+    fireEvent.click(button)
+    fireEvent.click(button)
+    expect(await screen.findByText(copied)).toBeVisible()
+    expect(result).toHaveBeenCalledOnce()
+    expect(result.mock.calls[0][0]).toMatchObject({
+      teamId: 'team',
+      id: expect.any(String)
+    })
+    expect(push).toHaveBeenCalledWith('/journeys/created')
+    expect(writeText).toHaveBeenCalledWith(
+      'Use NextSteps MCP to update the journey at https://your.nextstep.is/finding-hope-actual-link about finding hope in a difficult week. Make it a short reflection with one engaging question and one practical next step.'
+    )
+    expect(push.mock.invocationCallOrder[0]).toBeLessThan(
+      writeText.mock.invocationCallOrder[0]
+    )
+  })
+
+  it('keeps the attempt ID after an uncertain creation and recovers the same starter on retry', async () => {
+    connections([
+      { connections: [{ ...grant, mode: 'edit' }], nextCursor: null }
+    ])
+    const ids: unknown[] = []
+    const match = (variables: object) => {
+      ids.push(variables)
+      return true
+    }
+    renderBanner({
+      mocks: [
+        {
+          request: { query: CREATE_AI_STARTER, variables: match },
+          error: new Error('response lost')
+        },
+        {
+          ...starterMock(),
+          request: { query: CREATE_AI_STARTER, variables: match }
+        }
+      ]
+    })
+    fireEvent.click(await action('Try now'))
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Could not confirm the starter.'
+    )
+    expect(writeText).not.toHaveBeenCalled()
+    fireEvent.click(await action('Try now'))
+    expect(await screen.findByText(copied)).toBeVisible()
+    expect(ids).toHaveLength(2)
+    expect(ids[0]).toEqual(ids[1])
+  })
+
+  it('prepares the prompt on refused clipboard access and retries copying without creating another journey', async () => {
+    connections([
+      { connections: [{ ...grant, mode: 'edit' }], nextCursor: null }
+    ])
+    writeText.mockRejectedValueOnce(new Error('denied'))
+    const result = vi.fn((_variables: Record<string, unknown>) => ({
+      data: { journeyCreate: starter }
+    }))
+    renderBanner({ mocks: [starterMock(result)] })
+    fireEvent.click(await action('Try now'))
+    expect(await screen.findByRole('dialog')).toHaveTextContent(
+      'finding-hope-actual-link'
+    )
+    expect(screen.queryByText(copied)).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Copy prompt' }))
+    expect(await screen.findByText(copied)).toBeVisible()
+    expect(result).toHaveBeenCalledOnce()
+  })
+
+  it('allows a new starter for a deliberate click after a completed attempt', async () => {
+    connections([
+      { connections: [{ ...grant, mode: 'edit' }], nextCursor: null }
+    ])
+    const result = vi.fn((_variables: Record<string, unknown>) => ({
+      data: { journeyCreate: starter }
+    }))
+    renderBanner({ mocks: [starterMock(result), starterMock(result)] })
+    fireEvent.click(await action('Try now'))
+    await screen.findByText(copied)
+    fireEvent.click(await action('Try now'))
+    await waitFor(() => expect(result).toHaveBeenCalledTimes(2))
+    expect(result.mock.calls[0][0]).not.toEqual(result.mock.calls[1][0])
+  })
+
+  it('does not navigate or copy when the account changes while creation is in flight', async () => {
+    connections([
+      { connections: [{ ...grant, mode: 'edit' }], nextCursor: null }
+    ])
+    const result = vi.fn((_variables: Record<string, unknown>) => ({
+      data: { journeyCreate: starter }
+    }))
+    renderBanner({ mocks: [starterMock(result, 50)] })
+    fireEvent.click(await action('Try now'))
+    session.firebaseId = 'bob'
+    await waitFor(() => expect(result).toHaveBeenCalledOnce())
+    expect(writeText).not.toHaveBeenCalled()
+    expect(push).not.toHaveBeenCalled()
+  })
+
+  it('discards an old account lookup and does not show its edit access to the next account', async () => {
+    let resolve: (value: unknown) => void = () => undefined
     vi.stubGlobal(
       'fetch',
       vi
         .fn()
-        .mockRejectedValueOnce(new Error('unavailable'))
+        .mockImplementationOnce(
+          () =>
+            new Promise((done) => {
+              resolve = done
+            })
+        )
         .mockResolvedValue({
           ok: true,
           json: async () => ({ connections: [], nextCursor: null })
         })
     )
+    const view = renderBanner({
+      mocks: [read({ ...profile, id: 'bob-profile', userId: 'bob' })]
+    })
+    await screen.findByRole('button', { name: 'Loading...' })
+    session.accountId = 'bob'
+    session.firebaseId = 'bob'
+    view.rerenderBanner()
+    resolve({
+      ok: true,
+      json: async () => ({
+        connections: [{ ...grant, mode: 'edit' }],
+        nextCursor: null
+      })
+    })
+    expect(await action('Connect an agent')).toBeVisible()
+    expect(
+      screen.queryByRole('button', { name: 'Try now' })
+    ).not.toBeInTheDocument()
+  })
+
+  it('opens setup after a failed connection lookup', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('unavailable')))
     renderBanner()
-    fireEvent.click(await screen.findByRole('button', { name: 'See how' }))
+    fireEvent.click(await action('Connect an agent'))
     await waitFor(() => expect(push).toHaveBeenCalledWith('/agents#setup'))
+  })
+
+  it('keeps a prepared editor prompt available when copying is refused', async () => {
+    connections([
+      { connections: [{ ...grant, mode: 'edit' }], nextCursor: null }
+    ])
+    writeText.mockRejectedValueOnce(new Error('denied'))
+    renderBanner({
+      onJourneyDetails: vi.fn(),
+      currentJourney: journey,
+      aiEnabled: true
+    })
+    fireEvent.click(await action('Try now'))
+    expect(await screen.findByRole('dialog')).toHaveTextContent(
+      'current-journey'
+    )
+    expect(screen.queryByText(copied)).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Copy prompt' }))
+    expect(await screen.findByText(copied)).toBeVisible()
+    expect(push).not.toHaveBeenCalled()
+  })
+
+  it('does not expose a prompt for an unconfirmed starter result', async () => {
+    connections([
+      { connections: [{ ...grant, mode: 'edit' }], nextCursor: null }
+    ])
+    renderBanner({
+      mocks: [
+        {
+          request: { query: CREATE_AI_STARTER, variables: () => true },
+          result: {
+            data: { journeyCreate: { ...starter, aiEditingEnabled: false } }
+          }
+        }
+      ]
+    })
+    fireEvent.click(await action('Try now'))
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Could not confirm the starter.'
+    )
+    expect(writeText).not.toHaveBeenCalled()
+    expect(push).not.toHaveBeenCalled()
+  })
+
+  it('does not navigate or copy for a different team after a create started', async () => {
+    connections([
+      { connections: [{ ...grant, mode: 'edit' }], nextCursor: null }
+    ])
+    const result = vi.fn((_variables: Record<string, unknown>) => ({
+      data: { journeyCreate: starter }
+    }))
+    const view = renderBanner({ mocks: [starterMock(result, 50)] })
+    fireEvent.click(await action('Try now'))
+    session.teamId = 'other-team'
+    view.rerenderBanner()
+    await waitFor(() => expect(result).toHaveBeenCalledOnce())
+    expect(writeText).not.toHaveBeenCalled()
+    expect(push).not.toHaveBeenCalled()
+  })
+
+  it('keeps the same attempt when opening the confirmed starter is interrupted', async () => {
+    connections([
+      { connections: [{ ...grant, mode: 'edit' }], nextCursor: null }
+    ])
+    const result = vi.fn((_variables: Record<string, unknown>) => ({
+      data: { journeyCreate: starter }
+    }))
+    push.mockResolvedValueOnce(false)
+    renderBanner({ mocks: [starterMock(result), starterMock(result)] })
+    fireEvent.click(await action('Try now'))
+    await screen.findByRole('alert')
+    expect(writeText).not.toHaveBeenCalled()
+    fireEvent.click(await action('Try now'))
+    expect(await screen.findByText(copied)).toBeVisible()
+    expect(result.mock.calls[0][0]).toEqual(result.mock.calls[1][0])
   })
 })

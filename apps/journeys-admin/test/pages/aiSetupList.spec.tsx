@@ -89,7 +89,7 @@ describe('Journeys list AI setup entry point', () => {
   it('places the banner above the team switcher', async () => {
     renderList()
     const invitation = await screen.findByText(
-      'Use your AI agent to edit journeys.'
+      'Connect an AI agent to help edit your journeys.'
     )
     expect(
       invitation.compareDocumentPosition(screen.getByText('Team switcher')) &
@@ -104,7 +104,7 @@ describe('Journeys list AI setup entry point', () => {
       query.type = type
       renderList()
       expect(
-        screen.queryByText('Use your AI agent to edit journeys.')
+        screen.queryByText('Connect an AI agent to help edit your journeys.')
       ).not.toBeInTheDocument()
     }
   )

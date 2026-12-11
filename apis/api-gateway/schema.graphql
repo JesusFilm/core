@@ -9061,6 +9061,10 @@ input JourneyCreateInput @join__type(graph: API_JOURNEYS_MODERN)  {
   ID should be unique Response UUID (Provided for optimistic mutation result matching)
   """
   id: ID
+  """
+  Explicitly create a seeded, published AI-editable onboarding journey. Requires a stable UUID id for retries.
+  """
+  aiStarter: Boolean
   title: String!
   languageId: String!
   themeMode: ThemeMode
