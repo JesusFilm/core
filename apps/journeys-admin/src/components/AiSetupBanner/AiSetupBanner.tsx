@@ -123,7 +123,7 @@ function AccountBanner({
   const [getCustomDomains] = useLazyQuery<
     GetCustomDomains,
     GetCustomDomainsVariables
-  >(GET_CUSTOM_DOMAINS)
+  >(GET_CUSTOM_DOMAINS, { fetchPolicy: 'network-only' })
   const send = useAgentRequest(issuer)
   const [mode, setMode] = useState<'edit' | 'view' | 'none'>('none')
   const [loading, setLoading] = useState(true)
@@ -170,7 +170,6 @@ function AccountBanner({
   async function journeyUrl(teamId: string, slug: string): Promise<string> {
     const result = await getCustomDomains({
       variables: { teamId },
-      fetchPolicy: 'network-only',
       context: { expectedUserId: accountId }
     })
     if (!result.data) throw new Error('Journey hostname unconfirmed')
