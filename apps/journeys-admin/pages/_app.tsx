@@ -24,6 +24,7 @@ import { FlagsProvider } from '@core/shared/ui/FlagsProvider'
 import XCircleContainedIcon from '@core/shared/ui/icons/XCircleContained'
 
 import i18nConfig from '../next-i18next.config'
+import { AgentPromptProvider } from '../src/components/AgentPrompt/AgentPrompt'
 import {
   type McpOnboardingConfig,
   McpOnboardingProvider
@@ -164,7 +165,9 @@ function JourneysAdminApp({
                         dataLayer={{ userId: user?.id ?? '' }}
                       />
                     )}
-                    <Component {...pageProps} />
+                    <AgentPromptProvider>
+                      <Component {...pageProps} />
+                    </AgentPromptProvider>
                   </SnackbarProvider>
                 </PageTeamProvider>
               </ApolloProvider>

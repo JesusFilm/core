@@ -557,6 +557,29 @@ describe('completion management', () => {
   })
 })
 
+describe('banner setup management', () => {
+  it.each(['/connections/banner-start', '/connections/banner-completion'])(
+    'requires the account cookie and CSRF for %s',
+    async (path) => {
+      vi.mocked(databaseTime).mockResolvedValue(now)
+      vi.mocked(lockGates).mockReset().mockResolvedValue(undefined)
+      const { manage, db } = fixture()
+      const attemptId = '78738afe-ed11-4af7-9a14-31b8b67aed89'
+      await expect(
+        manage(path, 'Bearer synthetic-owner', undefined, { csrf, attemptId })
+      ).rejects.toMatchObject({ status: 403 })
+      await expect(
+        manage(path, 'Bearer synthetic-owner', cookie, {
+          csrf: 'incorrect-csrf-value-longer-than-32',
+          attemptId
+        })
+      ).rejects.toMatchObject({ status: 403 })
+      expect(db.oAuthArtifact.upsert).not.toHaveBeenCalled()
+      expect(db.oAuthArtifact.findUnique).not.toHaveBeenCalled()
+    }
+  )
+})
+
 describe('delete disconnected connections from the owner list', () => {
   beforeEach(() => {
     vi.mocked(databaseTime).mockReset().mockResolvedValue(now)

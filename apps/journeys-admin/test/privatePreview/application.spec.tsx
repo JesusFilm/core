@@ -17,6 +17,7 @@ vi.mock('next/router', () => ({ useRouter: () => navigation }))
 vi.mock('../../src/libs/apolloClient', () => ({ useApollo: () => client }))
 vi.mock('../../src/libs/auth/firebase', () => ({ getFirebaseAuth: vi.fn() }))
 vi.mock('../../src/libs/auth', () => ({
+  useAuth: () => ({ user: null }),
   AuthProvider: ({ children }: { children: ReactNode }) => <>{children}</>
 }))
 vi.mock('@core/journeys/ui/TeamProvider', () => ({

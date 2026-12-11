@@ -86,6 +86,10 @@ describe('composed Users host', () => {
     ['/interaction/interaction_id/decision', 'OPTIONS'],
     ['/connections', 'POST'],
     ['/connections/completion', 'POST'],
+    ['/connections/banner-start', 'POST'],
+    ['/connections/banner-start', 'OPTIONS'],
+    ['/connections/banner-completion', 'POST'],
+    ['/connections/banner-completion', 'OPTIONS'],
     ['/connection-completion', 'POST'],
     ['/connections/abc/disconnect', 'POST'],
     ['/connections/abc/delete', 'POST'],
@@ -110,6 +114,8 @@ describe('composed Users host', () => {
     '/unrecognized',
     '/auth/uid/extra',
     '/connections/abc/unknown',
+    '/connections/banner-start/extra',
+    '/connections/banner-completion/extra',
     '/connections/abc/delete/extra'
   ])('rejects public %s even with service credentials', async (url) => {
     const { dependencies, authorization } = fixture()
@@ -126,6 +132,8 @@ describe('composed Users host', () => {
     '/reg',
     '/token',
     '/connections',
+    '/connections/banner-start',
+    '/connections/banner-completion',
     '/connections/abc/delete',
     '/interaction/id/details'
   ])('rejects the wrong public method for %s', async (url) => {
@@ -163,7 +171,14 @@ describe('composed Users host', () => {
     response.emit('close')
   })
 
-  it.each(['/internal/unknown', '/internal/reads/unknown', '/auth', '/token'])(
+  it.each([
+    '/internal/unknown',
+    '/internal/reads/unknown',
+    '/auth',
+    '/token',
+    '/connections/banner-start',
+    '/connections/banner-completion'
+  ])(
     'does not expose private unknown or public protocol path %s',
     async (url) => {
       const { dependencies, authorization } = fixture()
@@ -337,6 +352,23 @@ describe('dedicated public Users listener', () => {
       return this
     })
   }
+
+  it.each([
+    ['/connections/banner-start', 'POST'],
+    ['/connections/banner-start', 'OPTIONS'],
+    ['/connections/banner-completion', 'POST'],
+    ['/connections/banner-completion', 'OPTIONS']
+  ])('mounts banner %s %s on the public socket', async (url, method) => {
+    const { dependencies, authorization } = dualFixture()
+    host = await createUsersHost(dependencies)
+    const response = request(host, url, 'issuer.example', method, {}, 'public')
+    expect(authorization.handler).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ url, method }),
+      response
+    )
+    expect(dependencies.graphql).not.toHaveBeenCalled()
+    response.emit('close')
+  })
 
   it('drains the private listener when the public listener becomes unavailable', async () => {
     mockListening()

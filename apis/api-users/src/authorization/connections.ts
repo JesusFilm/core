@@ -5,6 +5,7 @@ import { z } from 'zod'
 
 import { isDynamicPolicy } from '@core/yoga/mcp/accessPolicy'
 
+import { createBannerSetup } from './bannerSetup'
 import { createConnectionCompletion } from './completion'
 import type { AuthConfig } from './config'
 import {
@@ -122,6 +123,26 @@ export function createConnectionManagement(
     const token = /^Bearer ([^\s]+)$/.exec(authorization)?.[1]
     if (!token) throw new ConnectionFailure(401)
     const evidence = await identity.authenticate(token)
+    if (
+      path === '/connections/banner-start' ||
+      path === '/connections/banner-completion'
+    ) {
+      const input = z
+        .object({
+          csrf: z.string().min(32).max(128),
+          attemptId: z.string().uuid()
+        })
+        .strict()
+        .parse(body)
+      const session = readSession(cookie, evidence, await databaseTime(db))
+      if (input.csrf !== session.csrf) throw new ConnectionFailure(403)
+      const setup = createBannerSetup(config, db, identity)
+      if (path === '/connections/banner-start') {
+        await setup.start(evidence, input.attemptId)
+        return { body: { attemptId: input.attemptId } }
+      }
+      return { body: await setup.complete(evidence, input.attemptId) }
+    }
     if (path === '/connections/completion') {
       const input = z
         .object({

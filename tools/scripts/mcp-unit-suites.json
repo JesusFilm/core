@@ -45,7 +45,8 @@
       "apis/api-users/src/authorization/permissionSettlement.spec.ts",
       "apis/api-users/src/authorization/mediaJobs.spec.ts",
       "apis/api-users/src/authorization/store.spec.ts",
-      "apis/api-users/src/authorization/completion.spec.ts"
+      "apis/api-users/src/authorization/completion.spec.ts",
+      "apis/api-users/src/authorization/bannerSetup.spec.ts"
     ],
     "coverageSources": [
       "apis/api-users/src/authorization/authorization.ts",
@@ -62,7 +63,8 @@
       "apis/api-users/src/authorization/reads.ts",
       "apis/api-users/src/authorization/store.ts",
       "apis/api-users/src/authorization/withdrawal.ts",
-      "apis/api-users/src/authorization/completion.ts"
+      "apis/api-users/src/authorization/completion.ts",
+      "apis/api-users/src/authorization/bannerSetup.ts"
     ]
   },
   "api-journeys": {
@@ -91,7 +93,8 @@
       "apis/api-journeys/src/lib/adminJourneyUpdates.spec.ts",
       "apis/api-journeys/src/schema/journeyProfile/getJourneyProfile.query.spec.ts",
       "apis/api-journeys/src/schema/journeyProfile/journeyProfileUpdate.mutation.spec.ts",
-      "apis/api-journeys/src/lib/mcpMediaUploadClient.spec.ts"
+      "apis/api-journeys/src/lib/mcpMediaUploadClient.spec.ts",
+      "apis/api-journeys/src/schema/journey/journeyCreate.mutation.spec.ts"
     ]
   },
   "api-gateway": {

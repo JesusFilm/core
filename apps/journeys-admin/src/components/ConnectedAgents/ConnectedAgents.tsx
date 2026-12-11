@@ -13,6 +13,7 @@ import MenuItem from '@mui/material/MenuItem'
 import Select from '@mui/material/Select'
 import Stack from '@mui/material/Stack'
 import Typography from '@mui/material/Typography'
+import { useRouter } from 'next/router'
 import { useTranslation } from 'next-i18next/pages'
 import { useSnackbar } from 'notistack'
 import { ReactElement, useCallback, useEffect, useRef, useState } from 'react'
@@ -27,6 +28,10 @@ import {
   useAgentRequest
 } from '../../libs/agentConnections'
 import { useAuth } from '../../libs/auth'
+import {
+  clearBannerSetupIntent,
+  readBannerSetupIntent
+} from '../../libs/bannerSetupIntent'
 
 import { ConnectionAccess } from './ConnectionAccess'
 import { ConnectionMembership } from './ConnectionMembership'
@@ -46,6 +51,9 @@ export function ConnectedAgents({
 }): ReactElement {
   const { user } = useAuth()
   const userId = user?.id
+  const router = useRouter()
+  const currentRouter = useRef(router)
+  currentRouter.current = router
   const { t } = useTranslation('apps-journeys-admin')
   const { enqueueSnackbar } = useSnackbar()
   const announced = useRef(new Set<string>())
@@ -65,6 +73,69 @@ export function ConnectedAgents({
   const [deleteError, setDeleteError] = useState(false)
   const [renewedExpiry, setRenewedExpiry] = useState<string>()
   const send = useAgentRequest(issuer)
+  const [resume, setResume] = useState(0)
+  const pendingResume = useRef<{ accountId: string; attemptId: string }>(
+    undefined
+  )
+  const returnHome = useCallback(
+    async (result: ConnectionPage, isCurrent: () => boolean): Promise<void> => {
+      if (!userId || !isCurrent()) return
+      const intent = readBannerSetupIntent(userId)
+      if (!intent) return
+      const completion = await send<{ completed: boolean }>(
+        '/banner-completion',
+        {
+          csrf: result.csrf,
+          attemptId: intent.attemptId
+        }
+      ).catch(() => ({ completed: false }))
+      if (
+        !isCurrent() ||
+        !completion.completed ||
+        readBannerSetupIntent(userId)?.attemptId !== intent.attemptId
+      )
+        return
+      clearBannerSetupIntent(userId, intent.attemptId)
+      await currentRouter.current.replace('/')
+    },
+    [send, userId]
+  )
+
+  useEffect(() => {
+    function handleResume(): void {
+      if (!userId || document.visibilityState === 'hidden') return
+      const intent = readBannerSetupIntent(userId)
+      if (!intent) return
+      if (busy) {
+        pendingResume.current = intent
+        return
+      }
+      setResume((value) => value + 1)
+    }
+    window.addEventListener('focus', handleResume)
+    document.addEventListener('visibilitychange', handleResume)
+    return () => {
+      window.removeEventListener('focus', handleResume)
+      document.removeEventListener('visibilitychange', handleResume)
+    }
+  }, [userId, busy])
+
+  useEffect(() => {
+    const pending = pendingResume.current
+    if (!pending) return
+    if (pending.accountId !== userId) {
+      pendingResume.current = undefined
+      return
+    }
+    if (busy) return
+    pendingResume.current = undefined
+    if (
+      document.visibilityState === 'hidden' ||
+      readBannerSetupIntent(pending.accountId)?.attemptId !== pending.attemptId
+    )
+      return
+    setResume((value) => value + 1)
+  }, [userId, busy])
 
   const announceCompletion = useCallback(
     (completed: string[]) => {
@@ -94,11 +165,15 @@ export function ConnectedAgents({
     if (!userId) return
     setBusy(true)
     void loadAgentConnections(send, undefined, () => !cancelled)
-      .then(({ page: result, completed }) => {
+      .then(async ({ page: result, completed }) => {
         if (!cancelled) {
           setPage(result)
           setOwner(userId)
           announceCompletion(completed)
+          await returnHome(
+            result,
+            () => !cancelled && currentOwner.current === userId
+          )
         }
       })
       .catch(() => {
@@ -111,7 +186,7 @@ export function ConnectedAgents({
       cancelled = true
       lifecycle.current++
     }
-  }, [send, userId, announceCompletion])
+  }, [send, userId, announceCompletion, returnHome, resume])
 
   async function handleRefresh(after?: string): Promise<void> {
     const generation = lifecycle.current
@@ -137,6 +212,11 @@ export function ConnectedAgents({
       }))
       setOwner(userId)
       announceCompletion(completed)
+      await returnHome(
+        result,
+        () =>
+          currentOwner.current === userId && lifecycle.current === generation
+      )
     } catch {
       if (currentOwner.current !== userId || lifecycle.current !== generation)
         return

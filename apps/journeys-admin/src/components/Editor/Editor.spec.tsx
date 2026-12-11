@@ -162,7 +162,7 @@ describe('Editor', () => {
       </FlagsProvider>
     )
     const invitation = await screen.findByText(
-      'Use your AI agent to edit journeys.'
+      'Connect an AI agent to help edit your journeys.'
     )
     expect(
       screen.getByTestId('Toolbar').compareDocumentPosition(invitation) &
@@ -173,7 +173,9 @@ describe('Editor', () => {
         Node.DOCUMENT_POSITION_FOLLOWING
     ).toBeTruthy()
     expect(screen.getByTestId('LayeredView')).toBeVisible()
-    expect(screen.getByRole('button', { name: 'See how' })).toBeEnabled()
+    expect(
+      screen.getByRole('button', { name: 'Connect an agent' })
+    ).toBeEnabled()
   })
 
   it('should render the Toolbar', () => {

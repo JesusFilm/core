@@ -228,6 +228,55 @@ export function adapterFactory(
             create: { model, id, ...data },
             update: data
           })
+          if (
+            model === 'AccessToken' &&
+            payload.grantId &&
+            payload.aud === config.AUTH_AUDIENCE
+          ) {
+            const code = await transaction.oAuthArtifact.findFirst({
+              where: {
+                model: 'AuthorizationCode',
+                grantId: payload.grantId,
+                consumedAt: { not: null }
+              }
+            })
+            const connection = await transaction.userAIAgent.findUnique({
+              where: { grantId: payload.grantId }
+            })
+            if (
+              code?.consumedAt &&
+              connection &&
+              payload.accountId === connection.userId &&
+              payload.clientId === connection.clientId &&
+              payload.scope?.split(' ').includes('journeys:read')
+            ) {
+              // Keep only completion metadata beyond the short-lived code's
+              // cleanup window. No credentials are returned to the Admin tab.
+              const receiptId = digest(
+                `${connection.grantId}:${connection.version}`
+              )
+              await transaction.oAuthArtifact.upsert({
+                where: {
+                  model_id: { model: 'AgentCredentialExchange', id: receiptId }
+                },
+                create: {
+                  model: 'AgentCredentialExchange',
+                  id: receiptId,
+                  grantId: connection.grantId,
+                  expiresAt: connection.expiresAt,
+                  payload: {
+                    userId: connection.userId,
+                    createdAt: connection.firebaseCreatedAt,
+                    connectionId: connection.id,
+                    clientId: connection.clientId,
+                    version: connection.version,
+                    exchangedAt: code.consumedAt.getTime()
+                  }
+                },
+                update: {}
+              })
+            }
+          }
         }
         const transaction = transactionScope.getStore()
         if (transaction) await save(transaction)

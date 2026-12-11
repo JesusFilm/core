@@ -9,6 +9,11 @@ export const JourneyCreateInput = builder.inputType('JourneyCreateInput', {
       description:
         'ID should be unique Response UUID (Provided for optimistic mutation result matching)'
     }),
+    aiStarter: t.boolean({
+      required: false,
+      description:
+        'Explicitly create a seeded, published AI-editable onboarding journey. Requires a stable UUID id for retries.'
+    }),
     title: t.string({ required: true }),
     languageId: t.string({ required: true }),
     themeMode: t.field({ type: ThemeMode, required: false }),

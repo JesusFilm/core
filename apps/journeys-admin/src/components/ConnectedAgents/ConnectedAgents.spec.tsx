@@ -1291,6 +1291,361 @@ describe('completion refresh retry', () => {
   })
 })
 
+describe('banner setup return to Home', () => {
+  const attemptId = '78738afe-ed11-4af7-9a14-31b8b67aed89'
+
+  beforeEach(async () => {
+    session.ownerId = 'alice'
+    session.firebaseId = 'alice'
+    authStateReady.mockResolvedValue(undefined)
+    sessionStorage.clear()
+    await router.push('/agents#setup')
+  })
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    sessionStorage.clear()
+  })
+
+  function start(accountId = 'alice') {
+    sessionStorage.setItem(
+      'nextsteps.bannerSetup',
+      JSON.stringify({ accountId, attemptId })
+    )
+  }
+  function response({
+    completed = false,
+    receipt = false,
+    changeAccount = false,
+    firstCompletion
+  }: {
+    completed?: boolean
+    receipt?: boolean
+    changeAccount?: boolean
+    firstCompletion?: Promise<Response>
+  } = {}) {
+    const requests: Array<{ url: string; body: Record<string, unknown> }> = []
+    const fetchMock = vi.fn(async (url: string, init: RequestInit) => {
+      const body = JSON.parse(init.body as string) as Record<string, unknown>
+      requests.push({ url, body })
+      if (url.endsWith('/banner-completion')) {
+        if (firstCompletion) {
+          const pending = firstCompletion
+          firstCompletion = undefined
+          return pending
+        }
+        if (changeAccount) session.firebaseId = 'bob'
+        return Response.json({
+          completed,
+          ...(completed ? { connectionId: connection.id, mode: 'edit' } : {})
+        })
+      }
+      if (url.endsWith('/completion'))
+        return Response.json({ connectionIds: receipt ? [connection.id] : [] })
+      return Response.json({
+        csrf: 'csrf',
+        connections: [{ ...connection, mode: 'edit' }],
+        nextCursor: null
+      })
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    return { requests, fetchMock }
+  }
+
+  it.each([
+    'stock-client exchange',
+    'helper verification acknowledged in another tab'
+  ])(
+    'returns a verified banner attempt after %s without depending on a toast receipt',
+    async () => {
+      start()
+      const { requests } = response({ completed: true })
+      const replace = vi.spyOn(router, 'replace')
+      render(
+        <SnackbarProvider>
+          <ConnectedAgents issuer="https://auth.example" />
+        </SnackbarProvider>
+      )
+      await waitFor(() => expect(router.asPath).toBe('/'))
+      expect(replace).toHaveBeenCalledWith('/')
+      expect(
+        requests.find((request) => request.url.endsWith('/banner-completion'))
+          ?.body
+      ).toEqual({ csrf: 'csrf', attemptId })
+      expect(sessionStorage.getItem('nextsteps.bannerSetup')).toBeNull()
+      expect(screen.queryByText('Agent connected')).not.toBeInTheDocument()
+      replace.mockRestore()
+    }
+  )
+
+  it('checks completion when the original Admin tab resumes after approval in a separate client tab', async () => {
+    start()
+    response()
+    render(<ConnectedAgents issuer="https://auth.example" />)
+    await screen.findByRole('heading', {
+      name: 'Agent connection connection-a'
+    })
+    expect(router.asPath).toBe('/agents#setup')
+    response({ completed: true })
+    fireEvent(window, new Event('focus'))
+    await waitFor(() => expect(router.asPath).toBe('/'))
+  })
+
+  it.each([
+    ['initial load', 'focus'],
+    ['initial load', 'visibilitychange'],
+    ['refresh', 'focus'],
+    ['refresh', 'visibilitychange']
+  ])(
+    'rechecks a queued %s resume from %s after a stale negative result',
+    async (operation, event) => {
+      start()
+      let finish!: (result: Response) => void
+      const firstCompletion = new Promise<Response>((resolve) => {
+        finish = resolve
+      })
+      if (operation === 'refresh') response()
+      const delayed =
+        operation === 'initial load'
+          ? response({ completed: true, firstCompletion })
+          : undefined
+      render(<ConnectedAgents issuer="https://auth.example" />)
+      if (operation === 'refresh') {
+        await waitFor(() =>
+          expect(
+            screen.getByRole('button', { name: 'Refresh connections' })
+          ).toBeEnabled()
+        )
+      }
+      const { requests } =
+        delayed ?? response({ completed: true, firstCompletion })
+      if (operation === 'refresh')
+        fireEvent.click(
+          screen.getByRole('button', { name: 'Refresh connections' })
+        )
+      await waitFor(() =>
+        expect(
+          requests.filter(({ url }) => url.endsWith('/banner-completion'))
+        ).toHaveLength(1)
+      )
+      expect(
+        screen.getByRole('button', { name: 'Refresh connections' })
+      ).toBeDisabled()
+      const target = event === 'focus' ? window : document
+      fireEvent(target, new Event(event))
+      fireEvent(target, new Event(event))
+      expect(
+        requests.filter(({ url }) => url.endsWith('/banner-completion'))
+      ).toHaveLength(1)
+      await act(async () => {
+        finish(Response.json({ completed: false }))
+      })
+      await waitFor(() => expect(router.asPath).toBe('/'))
+      expect(
+        requests.filter(({ url }) => url.endsWith('/banner-completion'))
+      ).toHaveLength(2)
+      expect(sessionStorage.getItem('nextsteps.bannerSetup')).toBeNull()
+    }
+  )
+
+  it.each(['changed', 'cleared'])(
+    'discards a queued resume when its setup intent is %s',
+    async (change) => {
+      start()
+      let finish!: (result: Response) => void
+      const firstCompletion = new Promise<Response>((resolve) => {
+        finish = resolve
+      })
+      const { requests } = response({ completed: true, firstCompletion })
+      render(<ConnectedAgents issuer="https://auth.example" />)
+      await waitFor(() =>
+        expect(
+          requests.some(({ url }) => url.endsWith('/banner-completion'))
+        ).toBe(true)
+      )
+      fireEvent(window, new Event('focus'))
+      if (change === 'cleared') sessionStorage.clear()
+      else
+        sessionStorage.setItem(
+          'nextsteps.bannerSetup',
+          JSON.stringify({
+            accountId: 'alice',
+            attemptId: '8b8899fe-823c-40af-a98c-6502e342605c'
+          })
+        )
+      await act(async () => {
+        finish(Response.json({ completed: false }))
+      })
+      await waitFor(() =>
+        expect(
+          screen.getByRole('button', { name: 'Refresh connections' })
+        ).toBeEnabled()
+      )
+      expect(router.asPath).toBe('/agents#setup')
+      expect(
+        requests.filter(({ url }) => url.endsWith('/banner-completion'))
+      ).toHaveLength(1)
+    }
+  )
+
+  it('discards a queued resume when the current account changes', async () => {
+    start()
+    let finish!: (result: Response) => void
+    const firstCompletion = new Promise<Response>((resolve) => {
+      finish = resolve
+    })
+    const alice = response({ completed: true, firstCompletion })
+    const view = render(<ConnectedAgents issuer="https://auth.example" />)
+    await waitFor(() =>
+      expect(
+        alice.requests.some(({ url }) => url.endsWith('/banner-completion'))
+      ).toBe(true)
+    )
+    fireEvent(window, new Event('focus'))
+    session.ownerId = 'bob'
+    session.firebaseId = 'bob'
+    start('bob')
+    const bob = response()
+    view.rerender(<ConnectedAgents issuer="https://auth.example" />)
+    await waitFor(() =>
+      expect(
+        screen.getByRole('button', { name: 'Refresh connections' })
+      ).toBeEnabled()
+    )
+    await act(async () => {
+      finish(Response.json({ completed: true }))
+    })
+    expect(router.asPath).toBe('/agents#setup')
+    expect(
+      bob.requests.filter(({ url }) => url.endsWith('/banner-completion'))
+    ).toHaveLength(1)
+    expect(
+      JSON.parse(sessionStorage.getItem('nextsteps.bannerSetup') ?? 'null')
+    ).toEqual({
+      accountId: 'bob',
+      attemptId
+    })
+  })
+
+  it.each([
+    'previous connection',
+    'consent without exchange',
+    'denied setup',
+    'abandoned setup'
+  ])(
+    'stays on Connected Agents when the server cannot confirm a fresh attempt: %s',
+    async () => {
+      start()
+      response()
+      render(<ConnectedAgents issuer="https://auth.example" />)
+      await screen.findByRole('heading', {
+        name: 'Agent connection connection-a'
+      })
+      fireEvent.click(
+        screen.getByRole('button', { name: 'Refresh connections' })
+      )
+      await waitFor(() =>
+        expect(
+          screen.getByRole('button', { name: 'Refresh connections' })
+        ).toBeEnabled()
+      )
+      expect(router.asPath).toBe('/agents#setup')
+      expect(sessionStorage.getItem('nextsteps.bannerSetup')).not.toBeNull()
+    }
+  )
+
+  it('keeps direct setup and its verified toast on Connected Agents even with navigation flags', async () => {
+    await router.push('/agents?connected=true&banner=true')
+    const { requests } = response({ completed: true, receipt: true })
+    render(
+      <SnackbarProvider>
+        <ConnectedAgents issuer="https://auth.example" />
+      </SnackbarProvider>
+    )
+    expect(await screen.findByRole('status')).toHaveTextContent(
+      'Agent connected'
+    )
+    expect(router.asPath).toBe('/agents?connected=true&banner=true')
+    expect(
+      requests.some((request) => request.url.endsWith('/banner-completion'))
+    ).toBe(false)
+  })
+
+  it('does not return for another account intent', async () => {
+    start('bob')
+    const { requests } = response({ completed: true })
+    render(<ConnectedAgents issuer="https://auth.example" />)
+    await screen.findByRole('heading', {
+      name: 'Agent connection connection-a'
+    })
+    expect(router.asPath).toBe('/agents#setup')
+    expect(
+      requests.some((request) => request.url.endsWith('/banner-completion'))
+    ).toBe(false)
+    expect(sessionStorage.getItem('nextsteps.bannerSetup')).toBeNull()
+  })
+
+  it('clears abandoned banner intent when someone deliberately starts setup directly', async () => {
+    await router.push('/agents')
+    start()
+    response()
+    render(
+      <FlagsProvider flags={{ nextstepsMcp: true }}>
+        <AgentSetup />
+        <ConnectedAgents issuer="https://auth.example" />
+      </FlagsProvider>
+    )
+    await screen.findByRole('heading', {
+      name: 'Agent connection connection-a'
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Add an agent' }))
+    expect(sessionStorage.getItem('nextsteps.bannerSetup')).toBeNull()
+    response({ completed: true })
+    fireEvent(window, new Event('focus'))
+    expect(router.asPath).toBe('/agents')
+  })
+
+  it('rejects a return after Firebase changes accounts during verification', async () => {
+    start()
+    response({ completed: true, changeAccount: true })
+    render(<ConnectedAgents issuer="https://auth.example" />)
+    await screen.findByRole('heading', {
+      name: 'Agent connection connection-a'
+    })
+    await waitFor(() =>
+      expect(
+        screen.getByRole('button', { name: 'Refresh connections' })
+      ).toBeEnabled()
+    )
+    expect(router.asPath).toBe('/agents#setup')
+  })
+
+  it('consumes a return once across refresh and reload', async () => {
+    start()
+    const first = response({ completed: true })
+    const view = render(<ConnectedAgents issuer="https://auth.example" />)
+    await waitFor(() => expect(router.asPath).toBe('/'))
+    expect(
+      first.requests.filter((request) =>
+        request.url.endsWith('/banner-completion')
+      )
+    ).toHaveLength(1)
+    view.unmount()
+    await router.push('/agents')
+    const second = response({ completed: true })
+    render(<ConnectedAgents issuer="https://auth.example" />)
+    await screen.findByRole('heading', {
+      name: 'Agent connection connection-a'
+    })
+    expect(router.asPath).toBe('/agents')
+    expect(
+      second.requests.some((request) =>
+        request.url.endsWith('/banner-completion')
+      )
+    ).toBe(false)
+  })
+})
+
 describe('delete disconnected connections', () => {
   beforeEach(() => {
     session.ownerId = 'alice'

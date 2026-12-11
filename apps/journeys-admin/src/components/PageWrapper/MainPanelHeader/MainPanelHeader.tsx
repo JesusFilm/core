@@ -5,7 +5,7 @@ import Typography from '@mui/material/Typography'
 import Box from '@mui/system/Box'
 import NextLink from 'next/link'
 import { useRouter } from 'next/router'
-import { ReactElement, ReactNode, useEffect, useRef, useState } from 'react'
+import { ReactElement, ReactNode } from 'react'
 
 import ChevronLeftIcon from '@core/shared/ui/icons/ChevronLeft'
 
@@ -13,7 +13,6 @@ import { usePageWrapperStyles } from '../utils/usePageWrapperStyles'
 
 export interface MainPanelHeaderProps {
   banner?: ReactNode
-  onBannerHeightChange?: (height: number) => void
   title?: string
   backHref?: string
   children?: ReactNode
@@ -22,7 +21,6 @@ export interface MainPanelHeaderProps {
 
 export function MainPanelHeader({
   banner,
-  onBannerHeightChange,
   title,
   backHref,
   children,
@@ -30,22 +28,6 @@ export function MainPanelHeader({
 }: MainPanelHeaderProps): ReactElement {
   const { toolbar } = usePageWrapperStyles()
   const router = useRouter()
-  const bannerRef = useRef<HTMLDivElement>(null)
-  const [bannerHeight, setBannerHeight] = useState(0)
-  useEffect(() => {
-    const element = bannerRef.current
-    if (!element) return
-    function updateHeight(): void {
-      const height = element?.getBoundingClientRect().height ?? 0
-      setBannerHeight(height)
-      onBannerHeightChange?.(height)
-    }
-    updateHeight()
-    if (typeof ResizeObserver === 'undefined') return
-    const observer = new ResizeObserver(updateHeight)
-    observer.observe(element)
-    return () => observer.disconnect()
-  }, [onBannerHeightChange])
 
   return (
     <>
@@ -58,7 +40,7 @@ export function MainPanelHeader({
         }}
         data-testid="MainPanelHeader"
       >
-        <Box ref={bannerRef}>{banner}</Box>
+        {banner}
         <Toolbar variant={toolbar.variant}>
           {backHrefHistory ? (
             <Box onClick={() => router.back()}>
@@ -97,7 +79,7 @@ export function MainPanelHeader({
       {/* Reserves space beneath MainHeader on mobile - allows us to export MainPanel */}
       <Box
         sx={{
-          height: `calc(${toolbar.height} + ${bannerHeight}px)`,
+          height: toolbar.height,
           flexShrink: 0,
           display: { md: 'none' }
         }}

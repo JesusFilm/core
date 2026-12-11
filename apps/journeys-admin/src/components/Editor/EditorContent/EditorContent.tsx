@@ -109,6 +109,7 @@ export const EditorContent = memo(function EditorContent({
                     <Toolbar user={user} />
                     <Box
                       sx={{
+                        position: 'relative',
                         height: `calc(100svh - ${EDIT_TOOLBAR_HEIGHT}px)`,
                         display: 'flex',
                         flexDirection: 'column',
@@ -117,6 +118,7 @@ export const EditorContent = memo(function EditorContent({
                     >
                       {journey && !journey.template && (
                         <AiSetupBanner
+                          journey={journey}
                           onJourneyDetails={() => setDetailsOpen(true)}
                         />
                       )}

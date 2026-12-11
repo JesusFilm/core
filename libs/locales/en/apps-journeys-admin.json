@@ -1964,6 +1964,22 @@
   "Choose your agent's custom MCP connection option. Copy the full MCP server URL below and paste it into your client.": "Choose your agent's custom MCP connection option. Copy the full MCP server URL below and paste it into your client.",
   "Follow the sign-in link, sign in to Next Steps, choose the requested access, and review and approve consent. Return to your client and ask it to list the journeys it can see.": "Follow the sign-in link, sign in to Next Steps, choose the requested access, and review and approve consent. Return to your client and ask it to list the journeys it can see.",
   "Copy setup prompt": "Copy setup prompt",
+  "Use NextSteps MCP to review the journey at {{journeyUrl}}. Suggest one change that fits its content, then wait for my approval before saving.": "Use NextSteps MCP to review the journey at {{journeyUrl}}. Suggest one change that fits its content, then wait for my approval before saving.",
+  "Use NextSteps MCP to update the journey at {{journeyUrl}} about finding hope in a difficult week. Make it a short reflection with one engaging question and one practical next step.": "Use NextSteps MCP to update the journey at {{journeyUrl}} about finding hope in a difficult week. Make it a short reflection with one engaging question and one practical next step.",
+  "Could not confirm the starter. Try again to recover the same journey.": "Could not confirm the starter. Try again to recover the same journey.",
+  "Your agent can view journeys. Give it edit access to make changes.": "Your agent can view journeys. Give it edit access to make changes.",
+  "Connect an AI agent to help edit your journeys.": "Connect an AI agent to help edit your journeys.",
+  "Try the new AI editor. Create a published journey with AI editing on.": "Try the new AI editor. Create a published journey with AI editing on.",
+  "Try your AI agent on this journey.": "Try your AI agent on this journey.",
+  "Turn on AI editing to let your agent work on this journey.": "Turn on AI editing to let your agent work on this journey.",
+  "Get edit access": "Get edit access",
+  "Open Journey Details": "Open Journey Details",
+  "Try now": "Try now",
+  "Prompt copied. Paste it into your AI agent to try it out.": "Prompt copied. Paste it into your AI agent to try it out.",
+  "Try your AI agent": "Try your AI agent",
+  "Automatic copy was unavailable. Copy the prompt below.": "Automatic copy was unavailable. Copy the prompt below.",
+  "Copy prompt": "Copy prompt",
   "Could not delete the disconnected connection. Please try again.": "Could not delete the disconnected connection. Please try again.",
-  "Delete connection {{id}}": "Delete connection {{id}}"
+  "Delete connection {{id}}": "Delete connection {{id}}",
+  "Could not prepare the prompt. Try again.": "Could not prepare the prompt. Try again."
 }

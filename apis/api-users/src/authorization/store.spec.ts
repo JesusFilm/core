@@ -495,3 +495,91 @@ describe('Users profile retirement reference', () => {
     }
   )
 })
+
+describe('stock client credential exchange evidence', () => {
+  const payload = {
+    grantId: 'grant-a',
+    accountId: 'original-firebase-uid',
+    clientId: 'client-a',
+    aud: 'https://mcp.example/mcp',
+    scope: 'journeys:read',
+    iat: now.getTime() / 1000,
+    exp: now.getTime() / 1000 + 300
+  }
+
+  it('keeps metadata only when a current access token is saved after consuming its grant code', async () => {
+    const f = fixture()
+    f.db.oAuthArtifact.findFirst.mockResolvedValue({ consumedAt: now } as never)
+    const adapters = adapterFactory(
+      f.db,
+      { ...config, AUTH_AUDIENCE: payload.aud },
+      f.checkIdentity
+    )
+    await adapters('AccessToken').upsert('synthetic-token', payload, 300)
+    expect(f.db.oAuthArtifact.upsert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        create: {
+          model: 'AgentCredentialExchange',
+          id: expect.any(String),
+          grantId: 'grant-a',
+          expiresAt: f.connection.expiresAt,
+          payload: {
+            userId: 'original-firebase-uid',
+            createdAt: '2026-01-01T00:00:00Z',
+            connectionId: 'connection-a',
+            clientId: 'client-a',
+            version: 1,
+            exchangedAt: now.getTime()
+          }
+        },
+        update: {}
+      })
+    )
+    expect(f.db.oAuthArtifact.findFirst).toHaveBeenCalledWith({
+      where: {
+        model: 'AuthorizationCode',
+        grantId: 'grant-a',
+        consumedAt: { not: null }
+      }
+    })
+  })
+
+  it.each([
+    'unconsumed-code',
+    'failed-token-save',
+    'wrong-audience',
+    'wrong-account',
+    'wrong-client',
+    'no-read-scope'
+  ])('does not record exchange completion for %s', async (failure) => {
+    const f = fixture()
+    const claims = { ...payload }
+    f.db.oAuthArtifact.findFirst.mockResolvedValue({
+      consumedAt: failure === 'unconsumed-code' ? null : now
+    } as never)
+    if (failure === 'failed-token-save')
+      f.db.oAuthArtifact.upsert.mockRejectedValue(new Error('failed'))
+    if (failure === 'wrong-audience') claims.aud = 'https://other.example/mcp'
+    if (failure === 'wrong-account') claims.accountId = 'bob'
+    if (failure === 'wrong-client') claims.clientId = 'other'
+    if (failure === 'no-read-scope') claims.scope = 'openid'
+    const adapters = adapterFactory(
+      f.db,
+      { ...config, AUTH_AUDIENCE: payload.aud },
+      f.checkIdentity
+    )
+    const result = adapters('AccessToken').upsert(
+      'synthetic-token',
+      claims,
+      300
+    )
+    if (failure === 'failed-token-save')
+      await expect(result).rejects.toThrow('failed')
+    else await result
+    expect(
+      f.db.oAuthArtifact.upsert.mock.calls.some(
+        ([args]) => args.create.model === 'AgentCredentialExchange'
+      )
+    ).toBe(false)
+  })
+})
