@@ -13,7 +13,7 @@ An Affected Project that also has a `deploy` target — the intersection CI actu
 _Avoid_: app (not every app is deployable, not every deployable is an app)
 
 **Test Shard Plan**:
-How many runners the Main workflow's unit tests are split across for one push, chosen from the number of test files in the Affected Projects: none when nothing with tests is affected, one for most pushes, three when the count is large.
+How the unit tests of a push's Affected Projects are split across CI runners in the Main workflow.
 _Avoid_: test matrix, shard count
 
 **Stage Reset**:
