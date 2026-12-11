@@ -8,6 +8,7 @@ import type { ReactElement } from 'react'
 
 import { FlagsProvider } from '@core/shared/ui/FlagsProvider'
 
+import { GET_CUSTOM_DOMAINS } from '../../libs/useCustomDomainsQuery/useCustomDomainsQuery'
 import { ADMIN_JOURNEY_AI_EDITING } from '../../libs/useAdminJourneyAiEditingQuery'
 import { AgentPromptProvider } from '../AgentPrompt/AgentPrompt'
 import { AgentSetup } from '../ConnectedAgents/AgentSetup/AgentSetup'
@@ -70,14 +71,41 @@ const grant = {
   status: 'active',
   expiresAt: '2099-01-01T00:00:00Z'
 }
-const journey = { id: 'current', slug: 'current-journey' }
+const journey = {
+  id: 'current',
+  slug: 'current-journey',
+  team: { id: 'journey-team' }
+}
 const copied = 'Prompt copied. Paste it into your AI agent to try it out.'
 const starter = {
   __typename: 'Journey',
   id: 'created',
   slug: 'finding-hope-actual-link',
   status: 'published',
-  aiEditingEnabled: true
+  aiEditingEnabled: true,
+  team: { __typename: 'Team', id: 'team' }
+}
+function domainMock(teamId: string, hostname?: string) {
+  return {
+    request: { query: GET_CUSTOM_DOMAINS, variables: { teamId } },
+    maxUsageCount: 10,
+    result: {
+      data: {
+        customDomains: hostname
+          ? [
+              {
+                __typename: 'CustomDomain',
+                id: teamId + '-domain',
+                apexName: hostname,
+                name: hostname,
+                routeAllTeamJourneys: true,
+                journeyCollection: null
+              }
+            ]
+          : []
+      }
+    }
+  }
 }
 function starterMock(
   result = vi.fn((_variables: Record<string, unknown>) => ({
@@ -150,7 +178,9 @@ function renderBanner({
                   }
                 }
               },
-              ...mocks
+              ...mocks,
+              domainMock('team'),
+              domainMock('journey-team')
             ]}
           >
             <AgentPromptProvider>
@@ -411,6 +441,181 @@ describe('AiSetupBanner', () => {
       writeText.mock.invocationCallOrder[0]
     )
   })
+
+  it.each(['home', 'editor'])(
+    'copies the owning team custom domain from %s',
+    async (surface) => {
+      connections([
+        { connections: [{ ...grant, mode: 'edit' }], nextCursor: null }
+      ])
+      renderBanner({
+        ...(surface === 'editor'
+          ? {
+              onJourneyDetails: vi.fn(),
+              currentJourney: journey,
+              aiEnabled: true
+            }
+          : {}),
+        mocks: [
+          starterMock(),
+          domainMock(
+            surface === 'editor' ? 'journey-team' : 'team',
+            'hope.example.org'
+          )
+        ]
+      })
+      fireEvent.click(await action('Try now'))
+      await screen.findByText(copied)
+      expect(writeText).toHaveBeenCalledWith(
+        expect.stringContaining(
+          'https://hope.example.org/' +
+            (surface === 'editor' ? journey.slug : starter.slug)
+        )
+      )
+      expect(writeText).not.toHaveBeenCalledWith(
+        expect.stringContaining('https://your.nextstep.is')
+      )
+    }
+  )
+
+  it('recovers the same starter after a failed domain lookup without copying an unverified root link', async () => {
+    connections([
+      { connections: [{ ...grant, mode: 'edit' }], nextCursor: null }
+    ])
+    const result = vi.fn((_variables: Record<string, unknown>) => ({
+      data: { journeyCreate: starter }
+    }))
+    renderBanner({
+      mocks: [
+        starterMock(result),
+        starterMock(result),
+        {
+          request: { query: GET_CUSTOM_DOMAINS, variables: { teamId: 'team' } },
+          error: new Error('lookup unavailable')
+        },
+        domainMock('team', 'hope.example.org')
+      ]
+    })
+    fireEvent.click(await action('Try now'))
+    await screen.findByRole('alert')
+    expect(writeText).not.toHaveBeenCalled()
+    expect(push).not.toHaveBeenCalled()
+    fireEvent.click(await action('Try now'))
+    await screen.findByText(copied)
+    expect(result.mock.calls[0]).toEqual(result.mock.calls[1])
+    expect(writeText).toHaveBeenCalledWith(
+      expect.stringContaining('https://hope.example.org/')
+    )
+  })
+
+  it.each([
+    ['home', 'team'],
+    ['editor', 'team'],
+    ['home', 'account'],
+    ['editor', 'account']
+  ])(
+    'discards a delayed %s hostname result after the %s changes',
+    async (surface, change) => {
+      connections([
+        { connections: [{ ...grant, mode: 'edit' }], nextCursor: null }
+      ])
+      const lookup = domainMock(
+        surface === 'editor' ? 'journey-team' : 'team',
+        'hope.example.org'
+      )
+      const requested = vi.fn(() => true)
+      const resolved = vi.fn(() => lookup.result)
+      const view = renderBanner({
+        ...(surface === 'editor'
+          ? {
+              onJourneyDetails: vi.fn(),
+              currentJourney: journey,
+              aiEnabled: true
+            }
+          : {}),
+        mocks: [
+          starterMock(),
+          {
+            ...lookup,
+            request: { ...lookup.request, variables: requested },
+            result: resolved,
+            delay: 100
+          }
+        ]
+      })
+      fireEvent.click(await action('Try now'))
+      await waitFor(() => expect(requested).toHaveBeenCalledOnce())
+      if (change === 'team') {
+        session.teamId = 'other-team'
+        view.rerenderBanner()
+      } else {
+        session.firebaseId = 'bob'
+      }
+      await waitFor(() => expect(resolved).toHaveBeenCalledOnce())
+      expect(writeText).not.toHaveBeenCalled()
+      expect(push).not.toHaveBeenCalled()
+    }
+  )
+
+  it.each(['unrouted', 'collection', 'route-all'])(
+    'chooses a serving hostname for %s domain configuration',
+    async (configuration) => {
+      connections([
+        { connections: [{ ...grant, mode: 'edit' }], nextCursor: null }
+      ])
+      const domain = domainMock('team', 'hope.example.org').result.data
+        .customDomains[0]
+      renderBanner({
+        mocks: [
+          starterMock(),
+          {
+            request: {
+              query: GET_CUSTOM_DOMAINS,
+              variables: { teamId: 'team' }
+            },
+            result: {
+              data: {
+                customDomains: [
+                  {
+                    ...domain,
+                    routeAllTeamJourneys: false,
+                    journeyCollection:
+                      configuration === 'collection'
+                        ? {
+                            __typename: 'JourneyCollection',
+                            id: 'collection',
+                            journeys: [
+                              {
+                                __typename: 'Journey',
+                                id: starter.id,
+                                title: 'Hope'
+                              }
+                            ]
+                          }
+                        : null
+                  },
+                  ...(configuration === 'route-all'
+                    ? [{ ...domain, id: 'route-all', name: 'all.example.org' }]
+                    : [])
+                ]
+              }
+            }
+          }
+        ]
+      })
+      fireEvent.click(await action('Try now'))
+      await screen.findByText(copied)
+      expect(writeText).toHaveBeenCalledWith(
+        expect.stringContaining(
+          configuration === 'unrouted'
+            ? 'https://your.nextstep.is/'
+            : configuration === 'collection'
+              ? 'https://hope.example.org/'
+              : 'https://all.example.org/'
+        )
+      )
+    }
+  )
 
   it('keeps the attempt ID after an uncertain creation and recovers the same starter on retry', async () => {
     connections([

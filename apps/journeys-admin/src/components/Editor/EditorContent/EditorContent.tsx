@@ -118,7 +118,7 @@ export const EditorContent = memo(function EditorContent({
                     >
                       {journey && !journey.template && (
                         <AiSetupBanner
-                          journey={{ id: journey.id, slug: journey.slug }}
+                          journey={journey}
                           onJourneyDetails={() => setDetailsOpen(true)}
                         />
                       )}

@@ -1,4 +1,4 @@
-import { useMutation, useQuery } from '@apollo/client/react'
+import { useLazyQuery, useMutation, useQuery } from '@apollo/client/react'
 import Alert from '@mui/material/Alert'
 import Box from '@mui/material/Box'
 import Button from '@mui/material/Button'
@@ -15,6 +15,11 @@ import { graphql } from '@core/shared/gql'
 import { useFlags } from '@core/shared/ui/FlagsProvider'
 import CloseIcon from '@core/shared/ui/icons/X2'
 
+import type {
+  GetCustomDomains,
+  GetCustomDomainsVariables
+} from '../../../__generated__/GetCustomDomains'
+import { GET_CUSTOM_DOMAINS } from '../../libs/useCustomDomainsQuery/useCustomDomainsQuery'
 import {
   type AgentConnectionPage,
   activeAgentGrant,
@@ -64,13 +69,16 @@ export const CREATE_AI_STARTER = graphql(`
       slug
       status
       aiEditingEnabled
+      team {
+        id
+      }
     }
   }
 `)
 
 interface AiSetupBannerProps {
   onJourneyDetails?: () => void
-  journey?: { id: string; slug: string }
+  journey?: { id: string; slug: string; team?: { id: string } | null }
 }
 interface AccountBannerProps extends AiSetupBannerProps {
   accountId: string
@@ -112,6 +120,10 @@ function AccountBanner({
   })
   const [dismiss, { loading: dismissing }] = useMutation(DISMISS_AI_SETUP)
   const [createStarter] = useMutation(CREATE_AI_STARTER)
+  const [getCustomDomains] = useLazyQuery<
+    GetCustomDomains,
+    GetCustomDomainsVariables
+  >(GET_CUSTOM_DOMAINS)
   const send = useAgentRequest(issuer)
   const [mode, setMode] = useState<'edit' | 'view' | 'none'>('none')
   const [loading, setLoading] = useState(true)
@@ -121,6 +133,8 @@ function AccountBanner({
   const mounted = useRef(true)
   const activeTeamId = useRef(activeTeam?.id)
   activeTeamId.current = activeTeam?.id
+  const currentJourneyId = useRef(journey?.id)
+  currentJourneyId.current = journey?.id
   const starterAttempt = useRef<{ teamId: string; id: string } | null>(null)
   const setupAttempt = useRef<string | null>(null)
   useEffect(() => {
@@ -153,11 +167,26 @@ function AccountBanner({
   const editor = Boolean(onJourneyDetails)
   const isCurrent = (): boolean =>
     mounted.current && getFirebaseAuth().currentUser?.uid === accountId
-  const journeyUrl = (slug: string): string =>
-    new URL(
+  async function journeyUrl(teamId: string, slug: string): Promise<string> {
+    const result = await getCustomDomains({
+      variables: { teamId },
+      fetchPolicy: 'network-only',
+      context: { expectedUserId: accountId }
+    })
+    if (!result.data) throw new Error('Journey hostname unconfirmed')
+    const hostname =
+      result.data.customDomains.find((domain) => domain.routeAllTeamJourneys)
+        ?.name ??
+      result.data.customDomains.find(
+        (domain) => domain.journeyCollection != null
+      )?.name
+    return new URL(
       '/' + slug,
-      process.env.NEXT_PUBLIC_JOURNEYS_URL ?? 'https://your.nextstep.is'
+      hostname
+        ? 'https://' + hostname
+        : (process.env.NEXT_PUBLIC_JOURNEYS_URL ?? 'https://your.nextstep.is')
     ).href
+  }
 
   async function handleDismiss(): Promise<void> {
     setError(undefined)
@@ -200,12 +229,20 @@ function AccountBanner({
           onJourneyDetails?.()
           return
         }
-        if (!journey) return
+        if (!journey?.team) throw new Error('Journey team unavailable')
+        const teamId = activeTeamId.current
+        const url = await journeyUrl(journey.team.id, journey.slug)
+        if (
+          !isCurrent() ||
+          activeTeamId.current !== teamId ||
+          currentJourneyId.current !== journey.id
+        )
+          return
         await copyPrompt(
           accountId,
           t(
             'Use NextSteps MCP to review the journey at {{journeyUrl}}. Suggest one change that fits its content, then wait for my approval before saving.',
-            { journeyUrl: journeyUrl(journey.slug) }
+            { journeyUrl: url }
           )
         )
         return
@@ -236,12 +273,15 @@ function AccountBanner({
       if (
         !created ||
         created.status !== 'published' ||
-        !created.aiEditingEnabled
+        !created.aiEditingEnabled ||
+        created.team?.id !== teamId
       )
         throw new Error('Starter unconfirmed')
+      const url = await journeyUrl(created.team.id, created.slug)
+      if (!isCurrent() || activeTeamId.current !== teamId) return
       const prompt = t(
         'Use NextSteps MCP to update the journey at {{journeyUrl}} about finding hope in a difficult week. Make it a short reflection with one engaging question and one practical next step.',
-        { journeyUrl: journeyUrl(created.slug) }
+        { journeyUrl: url }
       )
       const opened = await router.push('/journeys/' + created.id)
       if (!opened) throw new Error('Navigation interrupted')
@@ -251,14 +291,20 @@ function AccountBanner({
       } catch {
         /* The confirmed result is already retained. */
       }
-      if (getFirebaseAuth().currentUser?.uid !== accountId) return
+      if (
+        getFirebaseAuth().currentUser?.uid !== accountId ||
+        activeTeamId.current !== teamId
+      )
+        return
       await copyPrompt(accountId, prompt)
     } catch {
       if (isCurrent())
         setError(
-          t(
-            'Could not confirm the starter. Try again to recover the same journey.'
-          )
+          editor
+            ? t('Could not prepare the prompt. Try again.')
+            : t(
+                'Could not confirm the starter. Try again to recover the same journey.'
+              )
         )
     } finally {
       running.current = false
