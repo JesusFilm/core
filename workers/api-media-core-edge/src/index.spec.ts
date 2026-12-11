@@ -598,6 +598,35 @@ describe('api-media-core-edge', () => {
           expectCors(response)
         }
       )
+
+      it('still applies the other conditions', async () => {
+        const object = await bindings.MEDIA.head(SUBTITLE_KEY)
+        if (object === null) throw new Error('fixture missing')
+
+        const response = await call(`/${SUBTITLE_KEY}`, {
+          headers: {
+            range: 'bytes=2-5',
+            'if-range': object.httpEtag,
+            'if-none-match': object.httpEtag
+          }
+        })
+
+        expect(response.status).toBe(304)
+        expect(response.body).toBeNull()
+        expectCors(response)
+      })
+    })
+
+    it('answers a HEAD with a Range from metadata with 200', async () => {
+      const response = await call(`/${SUBTITLE_KEY}`, {
+        method: 'HEAD',
+        headers: { range: 'bytes=2-5' }
+      })
+
+      expect(response.status).toBe(200)
+      expect(response.headers.get('content-range')).toBeNull()
+      expect(response.headers.get('content-length')).toBe('26')
+      expectCors(response)
     })
 
     describe('storage errors', () => {

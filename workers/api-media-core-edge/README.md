@@ -42,13 +42,17 @@ Served with the object's stored HTTP metadata, `ETag`, `Last-Modified` (upload
 time) and `Accept-Ranges: bytes`. A fallen-back video gets
 `Cache-Control: max-age=14400` unless the object stores its own.
 
-- **Range**: offset, offset+length and suffix ranges answer `206` with a
-  correct `Content-Range`; an unsatisfiable range (R2 error `10039`) answers
-  `416`. R2's own public domain ignores `Range` on objects over 1 GB and
-  answers `200` with the whole file; the Worker answers those correctly.
-- **If-Range**: R2 does not evaluate it, so with `If-Range` present the Worker
-  ignores `Range` and answers `200` with the whole object. A resumed download
-  therefore never splices bytes from a changed object.
+- **Range** (GET only): offset, offset+length and suffix ranges answer `206`
+  with a correct `Content-Range`; an unsatisfiable range (R2 error `10039`)
+  answers `416`. R2's own public domain ignores `Range` on objects over 1 GB and
+  answers `200` with the whole file; the Worker answers those correctly. A HEAD
+  ignores `Range` and answers from the object's metadata (`200`, or `304` /
+  `412` from the conditions below), never `206` or `416`.
+- **If-Range** (GET): R2 does not evaluate it, so with `If-Range` present the
+  Worker ignores `Range` and serves the whole object. A resumed download
+  therefore never splices bytes from a changed object. The other conditional
+  headers still apply, so the answer is `200` with the whole object unless one
+  of them gives `304` or `412`.
 - **Conditional** (GET and HEAD), evaluated in RFC 9110 order: a failed
   `If-Match` (or, only without it, `If-Unmodified-Since`) answers `412`; then a
   matching `If-None-Match` (or, only without it, a satisfied
