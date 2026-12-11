@@ -1,6 +1,7 @@
 import { MockedProvider } from '@apollo/client/testing/react'
 import useMediaQuery from '@mui/material/useMediaQuery'
-import { fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen } from '@testing-library/react'
+import mockRouter from 'next-router-mock'
 import { type Mock } from 'vitest'
 
 import { User } from '../../libs/auth/authContext'
@@ -200,6 +201,62 @@ describe('PageWrapper', () => {
         </MockedProvider>
       )
       expect(getByTestId('HelpScoutBeaconFab')).toBeInTheDocument()
+    })
+  })
+
+  describe('Scroll position', () => {
+    function trackScrollTop(
+      element: HTMLElement,
+      initial: number
+    ): {
+      value: () => number
+    } {
+      let scrollTop = initial
+      Object.defineProperty(element, 'scrollTop', {
+        configurable: true,
+        get: () => scrollTop,
+        set: (value: number) => {
+          scrollTop = value
+        }
+      })
+      return { value: () => scrollTop }
+    }
+
+    it('should scroll back to the top when the page path changes', async () => {
+      mockRouter.setCurrentUrl('/templates/template-1')
+      render(
+        <MockedProvider>
+          <PageWrapper title="Page title" />
+        </MockedProvider>
+      )
+      const body = trackScrollTop(screen.getByTestId('MainPanelBody'), 800)
+      const wrapper = trackScrollTop(
+        screen.getByTestId('JourneysAdminPageWrapper'),
+        600
+      )
+
+      await act(async () => {
+        await mockRouter.push('/templates/template-2')
+      })
+
+      expect(body.value()).toBe(0)
+      expect(wrapper.value()).toBe(0)
+    })
+
+    it('should keep the scroll position when only the query changes', async () => {
+      mockRouter.setCurrentUrl('/templates')
+      render(
+        <MockedProvider>
+          <PageWrapper title="Page title" />
+        </MockedProvider>
+      )
+      const body = trackScrollTop(screen.getByTestId('MainPanelBody'), 800)
+
+      await act(async () => {
+        await mockRouter.push('/templates?tagIds=tag-1')
+      })
+
+      expect(body.value()).toBe(800)
     })
   })
 })

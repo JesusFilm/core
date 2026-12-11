@@ -109,3 +109,6 @@ sea-prep.blob
 # storybook
 storybook-static/
 debug-storybook.log
+
+# local nx native binary cache
+.nx-native-cache-local/

@@ -111,7 +111,8 @@ export function PasswordResetPage({
                   fullWidth
                   color="solid"
                   type="submit"
-                  disabled={!isValid || isSubmitting}
+                  disabled={!isValid}
+                  loading={isSubmitting}
                 >
                   {t('Send')}
                 </Button>

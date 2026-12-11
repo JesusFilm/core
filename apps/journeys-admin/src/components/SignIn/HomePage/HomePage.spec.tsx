@@ -1,5 +1,5 @@
 import { MockedProvider } from '@apollo/client/testing/react'
-import { fireEvent, render, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, waitFor, within } from '@testing-library/react'
 import { fetchSignInMethodsForEmail } from 'firebase/auth'
 import { type MockedFunction } from 'vitest'
 
@@ -107,5 +107,43 @@ describe('Home', () => {
     await waitFor(() =>
       expect(mockFetchSignInMethodsForEmail).toHaveBeenCalled()
     )
+  })
+
+  it('should show a loader on continue with email while checking the email', async () => {
+    const mockFetchSignInMethodsForEmail =
+      fetchSignInMethodsForEmail as MockedFunction<
+        typeof fetchSignInMethodsForEmail
+      >
+    let resolveFetch: (methods: string[]) => void = () => undefined
+    mockFetchSignInMethodsForEmail.mockReturnValueOnce(
+      new Promise((resolve) => {
+        resolveFetch = resolve
+      })
+    )
+    const setActivePage = vi.fn()
+
+    const { getByRole } = render(
+      <MockedProvider>
+        <HomePage setActivePage={setActivePage} />
+      </MockedProvider>
+    )
+
+    fireEvent.change(getByRole('textbox'), {
+      target: { value: 'example@example.com' }
+    })
+    const button = getByRole('button', { name: 'Continue with email' })
+    fireEvent.click(button)
+
+    await waitFor(() =>
+      expect(within(button).getByRole('progressbar')).toBeInTheDocument()
+    )
+    expect(button).toBeDisabled()
+
+    await act(async () => resolveFetch([]))
+
+    await waitFor(() =>
+      expect(within(button).queryByRole('progressbar')).not.toBeInTheDocument()
+    )
+    expect(setActivePage).toHaveBeenCalledWith('register')
   })
 })
