@@ -1963,5 +1963,7 @@
   "Prompt copied": "Prompt copied",
   "Choose your agent's custom MCP connection option. Copy the full MCP server URL below and paste it into your client.": "Choose your agent's custom MCP connection option. Copy the full MCP server URL below and paste it into your client.",
   "Follow the sign-in link, sign in to Next Steps, choose the requested access, and review and approve consent. Return to your client and ask it to list the journeys it can see.": "Follow the sign-in link, sign in to Next Steps, choose the requested access, and review and approve consent. Return to your client and ask it to list the journeys it can see.",
-  "Copy setup prompt": "Copy setup prompt"
+  "Copy setup prompt": "Copy setup prompt",
+  "Could not delete the disconnected connection. Please try again.": "Could not delete the disconnected connection. Please try again.",
+  "Delete connection {{id}}": "Delete connection {{id}}"
 }

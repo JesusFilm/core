@@ -87,7 +87,9 @@ describe('composed Users host', () => {
     ['/connections', 'POST'],
     ['/connections/completion', 'POST'],
     ['/connection-completion', 'POST'],
-    ['/connections/abc/disconnect', 'POST']
+    ['/connections/abc/disconnect', 'POST'],
+    ['/connections/abc/delete', 'POST'],
+    ['/connections/abc/delete', 'OPTIONS']
   ])('mounts public %s %s on the existing authority', async (url, method) => {
     const { dependencies, authorization } = fixture()
     host = await createUsersHost(dependencies)
@@ -107,7 +109,8 @@ describe('composed Users host', () => {
     '/.well-known/apollo/server-health',
     '/unrecognized',
     '/auth/uid/extra',
-    '/connections/abc/unknown'
+    '/connections/abc/unknown',
+    '/connections/abc/delete/extra'
   ])('rejects public %s even with service credentials', async (url) => {
     const { dependencies, authorization } = fixture()
     host = await createUsersHost(dependencies)
@@ -119,18 +122,21 @@ describe('composed Users host', () => {
     expect(dependencies.graphql).not.toHaveBeenCalled()
   })
 
-  it.each(['/reg', '/token', '/connections', '/interaction/id/details'])(
-    'rejects the wrong public method for %s',
-    async (url) => {
-      const { dependencies, authorization } = fixture()
-      host = await createUsersHost(dependencies)
-      expect(request(host, url).writeHead).toHaveBeenCalledWith(
-        405,
-        expect.any(Object)
-      )
-      expect(authorization.handler).not.toHaveBeenCalled()
-    }
-  )
+  it.each([
+    '/reg',
+    '/token',
+    '/connections',
+    '/connections/abc/delete',
+    '/interaction/id/details'
+  ])('rejects the wrong public method for %s', async (url) => {
+    const { dependencies, authorization } = fixture()
+    host = await createUsersHost(dependencies)
+    expect(request(host, url).writeHead).toHaveBeenCalledWith(
+      405,
+      expect.any(Object)
+    )
+    expect(authorization.handler).not.toHaveBeenCalled()
+  })
 
   it.each([
     '/internal/reads/exchange',
@@ -175,6 +181,7 @@ describe('composed Users host', () => {
     '//[',
     '//',
     '/%74oken',
+    '/connections/abc/%64elete',
     '/token%2f',
     '/token\\x',
     'http://issuer.example/token',
