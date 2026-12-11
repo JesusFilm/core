@@ -93,6 +93,7 @@ model UserAIAgent {
   historyGeneration  Int       @default(0)
   approvedAt         DateTime
   revokedAt          DateTime?
+  deletedAt          DateTime?
   firebaseAuthTime   Int
   firebaseCreatedAt  String
   credentialsPending Boolean   @default(false)

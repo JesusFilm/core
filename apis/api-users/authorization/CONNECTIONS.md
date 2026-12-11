@@ -22,6 +22,32 @@ Before the authoritative permission read, capture stable account, connection, jo
 
 Approval atomically creates a replacement OAuth grant, deletes the old grant/code/access/refresh artifacts, advances the existing connection version and gate generation, records approval/expiry and marks credentials pending. It retains the same connection ID, user/client, mode and selected journey IDs. Pending authorization withdrawal cannot be cancelled by renewal. Accepted read/output permits retain their original identity and require positive executor settlement; renewal never treats their age as proof of completion. New protected output requires current authorization.
 
+## Delete a disconnected row
+
+Issue #10972 adds `POST /connections/:id/delete`. Admin offers Delete only for
+Disconnected rows. One selection hides the row immediately. A failed request
+restores its position and shows a retry error. Refresh and a new Admin session
+use the persisted list state.
+
+The action requires the same exact Admin origin, fresh signed-in identity,
+environment, management cookie, CSRF, client and expected version as owner
+management. It locks the account gate and connection, rechecks identity bindings
+and the session deadline, and rejects rows without `revokedAt` or with a pending
+connection change. Expiry alone never makes a row eligible. A retry of an already
+hidden disconnected row succeeds without changing its timestamp.
+
+Only the database-clock `UserAIAgent.deletedAt` changes. The row, `revokedAt`,
+grant state, version and history remain intact. Existing rows have null timestamps
+and stay visible after disconnect until the owner deletes them. Every owner list
+page includes `deletedAt: null` in its database filter before cursor/limit selection.
+
+For the isolated preview, disconnect an expired synthetic connection and refresh.
+Confirm it remains Disconnected, delete once, confirm immediate removal, then
+refresh and open a new Admin session. Confirm the row stays absent and another
+connection remains visible. Inspect the retained row, revocation timestamp and
+history. Use the normal isolated workflow below; unit mocks do not establish this
+manual evidence.
+
 ## Reconnect after renewal
 
 Restart connection authorization from the agent. The normal consent page offers **Reconnect connection** only for that verified owner/client's active connections. Select the matching connection ID, review its unchanged resources/mode and exact stored expiry, and approve. Server-side binding and expected-version checks repeat at review and final approval. An abandoned callback or expired authorization code can repeat this flow on the same connection. The OAuth callback issues fresh credentials for the same logical connection. It does not renew consent again. Creating a separate connection instead creates a separate identity and cannot inherit the first connection's history.
