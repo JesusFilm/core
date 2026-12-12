@@ -43,3 +43,15 @@ variable "alb" {
     dns_name = string
   })
 }
+
+variable "additional_environment_variables" {
+  description = "Opt-in names from this service's existing Doppler config, published to SSM. Defaults preserve existing environments."
+  type        = list(string)
+  default     = []
+}
+
+variable "plain_environment" {
+  description = "Non-secret environment supplied by the environment stack."
+  type        = map(string)
+  default     = {}
+}
