@@ -10,6 +10,16 @@ const saveObjectsSpy = vi.fn()
 const deleteObjectsSpy = vi.fn()
 
 // Mock the algolia client helper
+// Only 'test-video-id' offers any language.
+vi.mock('@core/prisma/media/derivedLanguages', () => ({
+  languagesFor: vi.fn(
+    async (ids: string[]) =>
+      new Map(
+        ids.map((id) => [id, id === 'test-video-id' ? ['529', '3934'] : []])
+      )
+  )
+}))
+
 vi.mock('../algoliaClient', () => ({
   getAlgoliaClient: () => ({
     saveObjects: saveObjectsSpy,

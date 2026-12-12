@@ -19,6 +19,16 @@ import {
 // the opposite — failures must propagate so the videoAlgoliaSync worker can
 // catch them and let BullMQ retry the job instead of losing the write.
 
+// Only 'test-video-id' offers any language.
+vi.mock('@core/prisma/media/derivedLanguages', () => ({
+  languagesFor: vi.fn(
+    async (ids: string[]) =>
+      new Map(
+        ids.map((id) => [id, id === 'test-video-id' ? ['529', '3934'] : []])
+      )
+  )
+}))
+
 vi.mock('../algoliaClient', () => ({
   getAlgoliaClient: () => ({
     saveObjects: vi.fn().mockRejectedValue(new Error('Algolia unavailable')),
