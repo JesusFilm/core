@@ -5,7 +5,6 @@ import { AppCacheProvider } from '@mui/material-nextjs/v15-pagesRouter'
 import { GoogleTagManager } from '@next/third-parties/google'
 import type { AppProps as NextJsAppProps } from 'next/app'
 import dynamic from 'next/dynamic'
-import { Noto_Serif } from 'next/font/google'
 import localFont from 'next/font/local'
 import Head from 'next/head'
 import Script from 'next/script'
@@ -22,6 +21,8 @@ import { ThemeMode, ThemeName } from '@core/shared/ui/themes'
 import i18nConfig from '../next-i18next.config'
 import { useApolloClient } from '../src/libs/apolloClient'
 
+// Self-hosted so the build never fetches from Google Fonts (#10938).
+import '@fontsource-variable/noto-serif'
 import 'swiper/css'
 import 'swiper/css/a11y'
 import 'swiper/css/navigation'
@@ -37,11 +38,6 @@ const BetaBanner = dynamic(
     ssr: false
   }
 )
-
-const notoSerif = Noto_Serif({
-  weight: ['500', '700'],
-  subsets: ['latin']
-})
 
 const apercuPro = localFont({
   src: [
@@ -111,7 +107,7 @@ function WatchApp({
     <>
       <style jsx global>{`
         :root {
-          --font-noto-serif: ${notoSerif.style.fontFamily};
+          --font-noto-serif: 'Noto Serif Variable', serif;
           --font-apercu-pro: ${apercuPro.style.fontFamily};
         }
       `}</style>

@@ -148,6 +148,9 @@
 }
 
 :root {
+  /* Self-hosted via @fontsource-variable, imported in layout.tsx. */
+  --font-sans: 'Inter Variable', Arial, sans-serif;
+  --font-mono: 'JetBrains Mono Variable', ui-monospace, monospace;
   --destructive-foreground: var(--color-red-700);
   --info: var(--color-blue-500);
   --info-foreground: var(--color-blue-700);

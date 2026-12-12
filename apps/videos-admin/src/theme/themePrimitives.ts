@@ -1,5 +1,4 @@
 import { alpha, createTheme } from '@mui/material/styles'
-import { Inter } from 'next/font/google'
 
 declare module '@mui/material/Paper' {
   interface PaperPropsVariantOverrides {
@@ -89,12 +88,6 @@ export const red = {
   800: 'hsl(0, 95%, 12%)',
   900: 'hsl(0, 93%, 6%)'
 }
-
-const inter = Inter({
-  weight: ['300', '400', '500', '700'],
-  subsets: ['latin'],
-  display: 'swap'
-})
 
 export const designTokens: Parameters<typeof createTheme>[0] = {
   colorSchemes: {
@@ -190,7 +183,8 @@ export const designTokens: Parameters<typeof createTheme>[0] = {
     }
   },
   typography: {
-    fontFamily: inter.style.fontFamily,
+    // Loaded by @fontsource-variable/inter in src/app/layout.tsx.
+    fontFamily: "'Inter Variable', Arial, sans-serif",
     h1: {
       fontSize: defaultTheme.typography.pxToRem(48),
       fontWeight: 600,

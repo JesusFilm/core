@@ -1,4 +1,3 @@
-import { Inter, JetBrains_Mono } from 'next/font/google'
 import { ThemeProvider } from 'next-themes'
 import { ReactNode } from 'react'
 
@@ -10,19 +9,11 @@ import { ApolloProvider } from './_ApolloProvider'
 
 import { AnchoredToastProvider, ToastProvider } from '@/components/ui/toast'
 
+// Self-hosted so the build never fetches from Google Fonts (#10938).
+// globals.css maps them to --font-sans and --font-mono.
+import '@fontsource-variable/inter'
+import '@fontsource-variable/jetbrains-mono'
 import './globals.css'
-
-const inter = Inter({
-  subsets: ['latin'],
-  variable: '--font-sans',
-  display: 'swap'
-})
-
-const jetBrainsMono = JetBrains_Mono({
-  subsets: ['latin'],
-  variable: '--font-mono',
-  display: 'swap'
-})
 
 export const metadata = {
   title: 'Short Links Admin'
@@ -36,11 +27,7 @@ export default async function RootLayout({
   const user = await getUser()
 
   return (
-    <html
-      lang="en"
-      className={`${inter.variable} ${jetBrainsMono.variable}`}
-      suppressHydrationWarning
-    >
+    <html lang="en" suppressHydrationWarning>
       <body className="min-h-svh font-sans antialiased">
         <ThemeProvider attribute="class" defaultTheme="system" enableSystem>
           <EnvironmentBanner />

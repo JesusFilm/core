@@ -10,6 +10,14 @@ import promisePlugin from 'eslint-plugin-promise'
 import storybook from 'eslint-plugin-storybook'
 import tseslint from 'typescript-eslint'
 
+// Turbopack's next/font/google fetches from Google at build time and fails the
+// build when Google serves `/l/font?kit=…&…` URLs (#10938).
+const noGoogleFonts = {
+  name: 'next/font/google',
+  message:
+    'Self-host the font with an @fontsource-variable package instead; the build-time Google Fonts fetch breaks builds intermittently (#10938).'
+}
+
 const commonConfig = [
   {
     ignores: [
@@ -153,7 +161,8 @@ const commonConfig = [
             '@mui/material',
             '@mui/system',
             '@mui/icons-material',
-            'react-i18next'
+            'react-i18next',
+            noGoogleFonts
           ],
           patterns: ['@mui/*/*/*', '!@mui/material/test-utils/*', '*.mock']
         }
@@ -195,7 +204,8 @@ const commonConfig = [
             '@mui/material',
             '@mui/system',
             '@mui/icons-material',
-            'react-i18next'
+            'react-i18next',
+            noGoogleFonts
           ],
           patterns: ['@mui/*/*/*', '!@mui/material/test-utils/*']
         }
