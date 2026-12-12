@@ -8,6 +8,11 @@ import { JourneyProvider } from '@core/journeys/ui/JourneyProvider'
 import { JourneyFields as Journey } from '@core/journeys/ui/JourneyProvider/__generated__/JourneyFields'
 
 import { BlockFields_ImageBlock as ImageBlock } from '../../../../../../../../../__generated__/BlockFields'
+import {
+  HEIF_FILE_BYTES,
+  PNG_FILE_BYTES,
+  WEBP_FILE_BYTES
+} from '../../../../../../../../libs/prepareImageUpload/prepareImageUpload.mock'
 import { CREATE_CLOUDFLARE_UPLOAD_BY_FILE } from '../../../../../../../../libs/useCloudflareUploadByFileMutation/useCloudflareUploadByFileMutation'
 import { prependCloudflareImage } from '../../MediaLibrary/prependCloudflareImage'
 
@@ -116,7 +121,7 @@ describe('ImageUpload', () => {
     )
     window.URL.createObjectURL = vi.fn().mockImplementation(() => 'url')
     const input = screen.getByTestId('drop zone')
-    const file = new File(['file'], 'testFile.png', {
+    const file = new File([PNG_FILE_BYTES], 'testFile.png', {
       type: 'image/png'
     })
     Object.defineProperty(input, 'files', {
@@ -127,10 +132,10 @@ describe('ImageUpload', () => {
   })
 
   it.each([
-    ['webp', 'testFile.webp', 'image/webp'],
-    ['heif', 'testFile.heif', 'image/heif'],
-    ['heif with no reported type', 'testFile.heif', '']
-  ])('should accept %s files', async (_label, fileName, fileType) => {
+    ['webp', WEBP_FILE_BYTES, 'testFile.webp', 'image/webp'],
+    ['heif', HEIF_FILE_BYTES, 'testFile.heif', 'image/heif'],
+    ['heif with no reported type', HEIF_FILE_BYTES, 'testFile.heif', '']
+  ])('should accept %s files', async (_label, bytes, fileName, fileType) => {
     const result = vi.fn(() => ({
       data: {
         createCloudflareUploadByFile: {
@@ -160,7 +165,7 @@ describe('ImageUpload', () => {
     )
     window.URL.createObjectURL = vi.fn().mockImplementation(() => 'url')
     const input = screen.getByTestId('drop zone')
-    const file = new File(['file'], fileName, { type: fileType })
+    const file = new File([bytes], fileName, { type: fileType })
     Object.defineProperty(input, 'files', {
       value: [file]
     })
@@ -207,7 +212,9 @@ describe('ImageUpload', () => {
       </MockedProvider>
     )
     const input = screen.getByTestId('drop zone')
-    const file = new File(['file'], 'testFile.png', { type: 'image/png' })
+    const file = new File([PNG_FILE_BYTES], 'testFile.png', {
+      type: 'image/png'
+    })
     Object.defineProperty(input, 'files', { value: [file] })
     fireEvent.drop(input)
     // The mock only matches when journeyId is sent, so being called proves it threaded
@@ -251,7 +258,7 @@ describe('ImageUpload', () => {
     const inputEl = screen.getByTestId('drop zone')
     Object.defineProperty(inputEl, 'files', {
       value: [
-        new File([new Blob(['file'])], 'testFile.png', {
+        new File([PNG_FILE_BYTES], 'testFile.png', {
           type: 'image/png'
         })
       ]
@@ -305,7 +312,7 @@ describe('ImageUpload', () => {
     const inputEl = screen.getByTestId('drop zone')
     Object.defineProperty(inputEl, 'files', {
       value: [
-        new File([new Blob(['file'])], 'testFile.png', {
+        new File([PNG_FILE_BYTES], 'testFile.png', {
           type: 'image/png'
         })
       ]
@@ -414,7 +421,7 @@ describe('ImageUpload', () => {
     const inputEl = screen.getByTestId('drop zone')
     Object.defineProperty(inputEl, 'files', {
       value: [
-        new File([new Blob(['file'])], 'testFile.png', {
+        new File([PNG_FILE_BYTES], 'testFile.png', {
           type: 'image/png'
         })
       ]
@@ -554,7 +561,7 @@ describe('ImageUpload', () => {
 
     const inputEl = screen.getByTestId('drop zone')
     const justUnderLimit = new File(
-      [new ArrayBuffer(9_999_999)],
+      [PNG_FILE_BYTES, new ArrayBuffer(9_999_999 - PNG_FILE_BYTES.length)],
       'just-under.png',
       { type: 'image/png' }
     )
@@ -608,6 +615,153 @@ describe('ImageUpload', () => {
 
     expect(setUploading).toHaveBeenCalledWith(false)
     expect(onChange).not.toHaveBeenCalled()
+  })
+
+  it('should reject a text file named like an image without uploading it', async () => {
+    const onChange = vi.fn()
+    const setUploading = vi.fn()
+    const result = vi.fn(() => ({
+      data: {
+        createCloudflareUploadByFile: {
+          id: 'uploadId',
+          uploadUrl: 'uploadUrl',
+          __typename: 'CloudflareImage'
+        }
+      }
+    }))
+
+    render(
+      <MockedProvider
+        mocks={[
+          {
+            request: {
+              query: CREATE_CLOUDFLARE_UPLOAD_BY_FILE,
+              variables: { journeyId: undefined }
+            },
+            result
+          }
+        ]}
+      >
+        <ImageUpload
+          onChange={onChange}
+          setUploading={setUploading}
+          loading={false}
+          selectedBlock={imageBlock}
+        />
+      </MockedProvider>
+    )
+
+    const inputEl = screen.getByTestId('drop zone')
+    const textFile = new File(['just some notes'], 'notes.png', {
+      type: 'image/png'
+    })
+    Object.defineProperty(inputEl, 'files', { value: [textFile] })
+    fireEvent.drop(inputEl)
+
+    await waitFor(() => {
+      expect(screen.getByText('Upload Failed!')).toBeInTheDocument()
+      expect(
+        screen.getByText(
+          'File type not accepted. Please upload one of the following: (PNG, JPG, GIF, SVG, HEIC, or WebP)'
+        )
+      ).toBeInTheDocument()
+    })
+
+    expect(result).not.toHaveBeenCalled()
+    expect(setUploading).toHaveBeenCalledWith(false)
+    expect(onChange).not.toHaveBeenCalled()
+    await waitFor(() =>
+      expect(mockSendGTMEvent).toHaveBeenCalledWith({
+        event: 'image_upload_failure',
+        fileSize: textFile.size,
+        fileType: 'image/png',
+        errorCode: 'file-invalid-type',
+        detectedFileType: 'text'
+      })
+    )
+  })
+
+  it('should report what a renamed non-image file really is', async () => {
+    render(
+      <MockedProvider>
+        <ImageUpload onChange={vi.fn()} loading={false} />
+      </MockedProvider>
+    )
+
+    const inputEl = screen.getByTestId('drop zone')
+    const pdfFile = new File(['%PDF-1.7\n'], 'scan.png', { type: 'image/png' })
+    Object.defineProperty(inputEl, 'files', { value: [pdfFile] })
+    fireEvent.drop(inputEl)
+
+    await waitFor(() =>
+      expect(mockSendGTMEvent).toHaveBeenCalledWith(
+        expect.objectContaining({
+          fileType: 'image/png',
+          errorCode: 'file-invalid-type',
+          detectedFileType: 'pdf'
+        })
+      )
+    )
+  })
+
+  it('should show an error when preparing the file fails unexpectedly', async () => {
+    // The SVG loads but cannot be drawn: a plain Error, not a dropzone code
+    vi.stubGlobal(
+      'Image',
+      class {
+        onload: (() => void) | null = null
+        set src(_value: string) {
+          setTimeout(() => this.onload?.())
+        }
+      }
+    )
+    const getContext = vi
+      .spyOn(HTMLCanvasElement.prototype, 'getContext')
+      .mockReturnValue(null)
+    const setUploading = vi.fn()
+    const onChange = vi.fn()
+
+    try {
+      render(
+        <MockedProvider>
+          <ImageUpload
+            onChange={onChange}
+            setUploading={setUploading}
+            loading={false}
+            selectedBlock={imageBlock}
+          />
+        </MockedProvider>
+      )
+
+      const inputEl = screen.getByTestId('drop zone')
+      const svgFile = new File(
+        ['<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"/>'],
+        'logo.svg',
+        { type: 'image/svg+xml' }
+      )
+      Object.defineProperty(inputEl, 'files', { value: [svgFile] })
+      fireEvent.drop(inputEl)
+
+      await waitFor(() => {
+        expect(screen.getByText('Upload Failed!')).toBeInTheDocument()
+        expect(
+          screen.getByText('Something went wrong, try again')
+        ).toBeInTheDocument()
+      })
+      expect(setUploading).toHaveBeenCalledWith(false)
+      expect(onChange).not.toHaveBeenCalled()
+      await waitFor(() =>
+        expect(mockSendGTMEvent).toHaveBeenCalledWith(
+          expect.objectContaining({
+            event: 'image_upload_failure',
+            errorCode: 'upload-prepare-failed'
+          })
+        )
+      )
+    } finally {
+      getContext.mockRestore()
+      vi.unstubAllGlobals()
+    }
   })
 
   it('should handle Cloudflare error response', async () => {
@@ -666,7 +820,7 @@ describe('ImageUpload', () => {
 
     Object.defineProperty(inputEl, 'files', {
       value: [
-        new File([new Blob(['file'])], 'testFile.png', {
+        new File([PNG_FILE_BYTES], 'testFile.png', {
           type: 'image/png'
         })
       ]
@@ -746,7 +900,7 @@ describe('ImageUpload', () => {
       ).toBeInTheDocument()
     })
 
-    const validFile = new File([new Blob(['file'])], 'valid-image.png', {
+    const validFile = new File([PNG_FILE_BYTES], 'valid-image.png', {
       type: 'image/png'
     })
 
@@ -773,6 +927,241 @@ describe('ImageUpload', () => {
       focalLeft: 50,
       focalTop: 50
     })
+  })
+
+  it('should clear a failed upload when another block is selected', async () => {
+    const { rerender } = render(
+      <MockedProvider mocks={[]}>
+        <ImageUpload
+          onChange={vi.fn()}
+          loading={false}
+          selectedBlock={imageBlock}
+        />
+      </MockedProvider>
+    )
+    const inputEl = screen.getByTestId('drop zone')
+    Object.defineProperty(inputEl, 'files', {
+      value: [
+        new File([new ArrayBuffer(11000000)], 'large-image.png', {
+          type: 'image/png'
+        })
+      ]
+    })
+    fireEvent.drop(inputEl)
+    await waitFor(() =>
+      expect(screen.getByText('Upload Failed!')).toBeInTheDocument()
+    )
+
+    rerender(
+      <MockedProvider mocks={[]}>
+        <ImageUpload
+          onChange={vi.fn()}
+          loading={false}
+          selectedBlock={{ ...imageBlock, id: 'otherImageBlockId' }}
+        />
+      </MockedProvider>
+    )
+
+    await waitFor(() =>
+      expect(screen.queryByText('Upload Failed!')).not.toBeInTheDocument()
+    )
+    expect(
+      screen.queryByText('Something went wrong, try again')
+    ).not.toBeInTheDocument()
+  })
+
+  it('should clear the last error as soon as another upload starts', async () => {
+    mockFetch.mockRejectedValueOnce(new Error('network'))
+    const uploadUrlResult = {
+      data: {
+        createCloudflareUploadByFile: {
+          id: 'uploadId',
+          uploadUrl: 'https://upload.imagedelivery.net/uploadId',
+          userId: 'userId',
+          __typename: 'CloudflareImage'
+        }
+      }
+    }
+
+    render(
+      <MockedProvider
+        mocks={[
+          {
+            request: { query: CREATE_CLOUDFLARE_UPLOAD_BY_FILE },
+            result: uploadUrlResult
+          },
+          {
+            // The retry's upload URL never arrives within the test
+            request: { query: CREATE_CLOUDFLARE_UPLOAD_BY_FILE },
+            result: uploadUrlResult,
+            delay: 60000
+          }
+        ]}
+      >
+        <ImageUpload
+          onChange={vi.fn()}
+          loading={false}
+          selectedBlock={imageBlock}
+        />
+      </MockedProvider>
+    )
+    const inputEl = screen.getByTestId('drop zone')
+    Object.defineProperty(inputEl, 'files', {
+      value: [new File([PNG_FILE_BYTES], 'first.png', { type: 'image/png' })],
+      configurable: true
+    })
+    fireEvent.drop(inputEl)
+    await waitFor(() =>
+      expect(
+        screen.getByText('Something went wrong, try again')
+      ).toBeInTheDocument()
+    )
+
+    Object.defineProperty(inputEl, 'files', {
+      value: [new File([PNG_FILE_BYTES], 'second.png', { type: 'image/png' })],
+      configurable: true
+    })
+    fireEvent.drop(inputEl)
+
+    await waitFor(() =>
+      expect(
+        screen.queryByText('Something went wrong, try again')
+      ).not.toBeInTheDocument()
+    )
+    expect(screen.queryByText('Upload Failed!')).not.toBeInTheDocument()
+  })
+
+  it('should keep a failed upload visible after an earlier success times out', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      mockFetch.mockResolvedValueOnce({
+        ok: true,
+        json: async () => await Promise.resolve(cfResponse)
+      } as unknown as Response)
+      mockFetch.mockRejectedValueOnce(new Error('network'))
+      const uploadMock = {
+        request: { query: CREATE_CLOUDFLARE_UPLOAD_BY_FILE },
+        result: {
+          data: {
+            createCloudflareUploadByFile: {
+              id: 'uploadId',
+              uploadUrl: 'https://upload.imagedelivery.net/uploadId',
+              userId: 'userId',
+              __typename: 'CloudflareImage'
+            }
+          }
+        }
+      }
+      const onChange = vi.fn()
+
+      render(
+        <MockedProvider mocks={[uploadMock, uploadMock]}>
+          <ImageUpload
+            onChange={onChange}
+            loading={false}
+            selectedBlock={imageBlock}
+          />
+        </MockedProvider>
+      )
+      const inputEl = screen.getByTestId('drop zone')
+      Object.defineProperty(inputEl, 'files', {
+        value: [new File([PNG_FILE_BYTES], 'first.png', { type: 'image/png' })],
+        configurable: true
+      })
+      fireEvent.drop(inputEl)
+      await waitFor(() => expect(onChange).toHaveBeenCalledTimes(1))
+
+      // The second upload fails with no error code, before the first
+      // success's four-second reset fires
+      Object.defineProperty(inputEl, 'files', {
+        value: [
+          new File([PNG_FILE_BYTES], 'second.png', { type: 'image/png' })
+        ],
+        configurable: true
+      })
+      fireEvent.drop(inputEl)
+      await waitFor(() =>
+        expect(
+          screen.getByText('Something went wrong, try again')
+        ).toBeInTheDocument()
+      )
+
+      vi.advanceTimersByTime(5000)
+
+      await waitFor(() =>
+        expect(
+          screen.getByText('Something went wrong, try again')
+        ).toBeInTheDocument()
+      )
+      expect(screen.getByText('Upload Failed!')).toBeInTheDocument()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('should ignore a drop while the previous one is still uploading', async () => {
+    mockFetch.mockClear()
+    let finishUpload: (() => void) | undefined
+    mockFetch.mockImplementationOnce(
+      async () =>
+        await new Promise((resolve) => {
+          finishUpload = () =>
+            resolve({
+              ok: true,
+              json: async () => await Promise.resolve(cfResponse)
+            } as unknown as Response)
+        })
+    )
+    mockFetch.mockResolvedValueOnce({
+      ok: true,
+      json: async () => await Promise.resolve(cfResponse)
+    } as unknown as Response)
+    const result = vi.fn(() => ({
+      data: {
+        createCloudflareUploadByFile: {
+          id: 'uploadId',
+          uploadUrl: 'https://upload.imagedelivery.net/uploadId',
+          userId: 'userId',
+          __typename: 'CloudflareImage' as const
+        }
+      }
+    }))
+    const uploadMock = {
+      request: { query: CREATE_CLOUDFLARE_UPLOAD_BY_FILE },
+      result
+    }
+    const onChange = vi.fn()
+
+    render(
+      <MockedProvider mocks={[uploadMock, uploadMock]}>
+        <ImageUpload
+          onChange={onChange}
+          loading={false}
+          selectedBlock={imageBlock}
+        />
+      </MockedProvider>
+    )
+
+    const inputEl = screen.getByTestId('drop zone')
+    Object.defineProperty(inputEl, 'files', {
+      value: [new File([PNG_FILE_BYTES], 'testFile.png', { type: 'image/png' })]
+    })
+
+    fireEvent.drop(inputEl)
+    await waitFor(() => expect(mockFetch).toHaveBeenCalledTimes(1))
+    fireEvent.drop(inputEl)
+    // Give the second drop time to reach the handler
+    await new Promise((resolve) => setTimeout(resolve, 100))
+    expect(result).toHaveBeenCalledTimes(1)
+
+    finishUpload?.()
+    await waitFor(() => expect(onChange).toHaveBeenCalledTimes(1))
+    expect(mockFetch).toHaveBeenCalledTimes(1)
+
+    // The guard clears once the first upload settles
+    fireEvent.drop(inputEl)
+    await waitFor(() => expect(onChange).toHaveBeenCalledTimes(2))
+    expect(result).toHaveBeenCalledTimes(2)
   })
 
   it('should send image_upload_success GTM event on successful upload', async () => {
@@ -808,9 +1197,7 @@ describe('ImageUpload', () => {
     )
     const inputEl = screen.getByTestId('drop zone')
     Object.defineProperty(inputEl, 'files', {
-      value: [
-        new File([new Blob(['file'])], 'testFile.png', { type: 'image/png' })
-      ]
+      value: [new File([PNG_FILE_BYTES], 'testFile.png', { type: 'image/png' })]
     })
     fireEvent.drop(inputEl)
 
@@ -889,9 +1276,7 @@ describe('ImageUpload', () => {
     )
     const inputEl = screen.getByTestId('drop zone')
     Object.defineProperty(inputEl, 'files', {
-      value: [
-        new File([new Blob(['file'])], 'testFile.png', { type: 'image/png' })
-      ]
+      value: [new File([PNG_FILE_BYTES], 'testFile.png', { type: 'image/png' })]
     })
     fireEvent.drop(inputEl)
 
@@ -935,9 +1320,7 @@ describe('ImageUpload', () => {
     )
     const inputEl = screen.getByTestId('drop zone')
     Object.defineProperty(inputEl, 'files', {
-      value: [
-        new File([new Blob(['file'])], 'testFile.png', { type: 'image/png' })
-      ]
+      value: [new File([PNG_FILE_BYTES], 'testFile.png', { type: 'image/png' })]
     })
     fireEvent.drop(inputEl)
 
@@ -949,5 +1332,9 @@ describe('ImageUpload', () => {
         errorCode: 'upload-exception'
       })
     )
+    expect(screen.getByText('Upload Failed!')).toBeInTheDocument()
+    expect(
+      screen.getByText('Something went wrong, try again')
+    ).toBeInTheDocument()
   })
 })
