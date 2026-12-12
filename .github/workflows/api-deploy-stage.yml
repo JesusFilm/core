@@ -8,7 +8,8 @@ permissions:
   checks: write
 jobs:
   affected:
-    runs-on: jfp-proxmox-core
+    # GitHub-hosted (see .github/ci-runners.md): only works out what to deploy.
+    runs-on: ubuntu-latest
     env:
       NX_CLOUD_ACCESS_TOKEN: ${{ secrets.NX_CLOUD_ACCESS_TOKEN }}
     outputs:

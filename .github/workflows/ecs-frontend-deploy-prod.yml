@@ -7,7 +7,8 @@ on:
       - main
 jobs:
   affected:
-    runs-on: jfp-proxmox-core
+    # GitHub-hosted (see .github/ci-runners.md): only works out what to deploy.
+    runs-on: ubuntu-latest
     outputs:
       matrix: ${{ steps.set-matrix.outputs.matrix }}
     steps:
