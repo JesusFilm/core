@@ -23,12 +23,12 @@ export interface LlmsTxtDocument {
 }
 
 export interface LlmsTxtOptions {
-  demoApiKey: string
+  rateLimits: string
 }
 
 export const LLMS_TXT_PATH = '/agents/v1/llms.txt'
 
-function preamble({ demoApiKey }: LlmsTxtOptions): string {
+function preamble({ rateLimits }: LlmsTxtOptions): string {
   return `# Arclight for agents
 
 > A small JSON API to search the JESUS film, Magdalena and the LUMO gospels and get each video, with an embeddable player, in exactly one language.
@@ -37,7 +37,7 @@ function preamble({ demoApiKey }: LlmsTxtOptions): string {
 
 - Languages are BCP-47 codes such as \`en\`, \`es\` or \`fr\`. Omit \`language\` and you get English (\`en\`).
 - The API never falls back to another language. A 404 with \`"error": "not_offered"\` lists the codes to retry with in \`languages\`.
-- An API key is optional. Send \`x-api-key: ${demoApiKey}\` for 60 requests/min per IP; without a key the limit is 10/min. Unknown keys get a 401.
+- An API key is optional. The limit is ${rateLimits} Send a key in the \`x-api-key\` header; an \`apiKey\` query parameter gets a 401.
 - Every rate-limited response carries \`RateLimit-Limit\`, \`RateLimit-Remaining\`, \`RateLimit-Reset\` and \`RateLimit-Policy\` headers. A 429 also sends \`Retry-After\` in seconds.
 - Attribution is required wherever you show a video: "${TERMS.attribution}". See the [terms of use](${TERMS.url}).
 

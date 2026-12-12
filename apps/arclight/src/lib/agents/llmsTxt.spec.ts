@@ -14,8 +14,10 @@ const document = {
   }
 }
 
+const RATE_LIMITS = '10/min per IP.'
+
 describe('buildLlmsTxt', () => {
-  const text = buildLlmsTxt(document, { demoApiKey: 'demo-key' })
+  const text = buildLlmsTxt(document, { rateLimits: RATE_LIMITS })
 
   it('puts the sections in order', () => {
     const headings = text.split('\n').filter((line) => line.startsWith('#'))
@@ -41,8 +43,9 @@ describe('buildLlmsTxt', () => {
     ])
   })
 
-  it('names the demo API key to send', () => {
-    expect(text).toContain('`x-api-key: demo-key`')
+  it('states the rate limits and where to send a key', () => {
+    expect(text).toContain(RATE_LIMITS)
+    expect(text).toContain('`x-api-key` header')
   })
 
   it('requires attribution with the terms link', () => {
@@ -62,7 +65,7 @@ describe('buildLlmsTxt', () => {
   })
 
   it('handles a document without paths', () => {
-    expect(buildLlmsTxt({}, { demoApiKey: 'demo-key' })).toContain(
+    expect(buildLlmsTxt({}, { rateLimits: RATE_LIMITS })).toContain(
       '## Endpoints\n\n\n## Reference'
     )
   })

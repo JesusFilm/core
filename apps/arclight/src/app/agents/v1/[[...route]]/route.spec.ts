@@ -2,7 +2,10 @@ import { z } from 'zod'
 
 import { AgentsError, agents } from '../../../../lib/agents'
 import { buildLlmsTxt } from '../../../../lib/agents/llmsTxt'
-import type { RateLimitResult } from '../../../../lib/agents/rateLimit'
+import {
+  type RateLimitResult,
+  describeRateLimits
+} from '../../../../lib/agents/rateLimit'
 import {
   AgentsErrorCode,
   COLLECTIONS,
@@ -27,6 +30,7 @@ const { checkRateLimit } = vi.hoisted(() => ({
     async (): Promise<RateLimitResult> => ({
       ok: true,
       status: 200,
+      keyLabel: 'anonymous',
       headers: {}
     })
   )
@@ -96,7 +100,9 @@ describe('GET /agents/v1/llms.txt', () => {
     for (const operationId of operationIds) {
       expect(text.split(`\`${operationId}\``)).toHaveLength(2)
     }
-    expect(text).toBe(buildLlmsTxt(document, { demoApiKey: 'demo' }))
+    expect(text).toBe(
+      buildLlmsTxt(document, { rateLimits: describeRateLimits() })
+    )
   })
 
   it('links only to paths that answer 200', async () => {
@@ -127,6 +133,7 @@ describe('Link header', () => {
     checkRateLimit.mockResolvedValueOnce({
       ok: false,
       status: 429,
+      keyLabel: 'anonymous',
       headers: { 'Retry-After': '30' },
       body: { error: 'rate_limited', message: 'Retry in 30s.' }
     })
@@ -522,6 +529,7 @@ describe('agents v1 request log', () => {
     checkRateLimit.mockResolvedValueOnce({
       ok: false,
       status: 429,
+      keyLabel: 'anonymous',
       headers: { 'Retry-After': '30' },
       body: { error: 'rate_limited', message: 'Retry in 30s.' }
     })
@@ -543,6 +551,7 @@ describe('agents v1 request log', () => {
     checkRateLimit.mockResolvedValueOnce({
       ok: false,
       status: 401,
+      keyLabel: 'anonymous',
       headers: {},
       body: { error: 'invalid_api_key', message: 'Unknown API key.' }
     })

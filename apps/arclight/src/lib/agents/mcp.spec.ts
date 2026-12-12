@@ -33,6 +33,7 @@ vi.mock('./rateLimit', async (importOriginal) => ({
     async (): Promise<RateLimitResult> => ({
       ok: true,
       status: 200,
+      keyLabel: 'anonymous',
       headers: {}
     })
   )

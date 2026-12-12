@@ -7,9 +7,9 @@ import { handle } from 'hono/vercel'
 import { AgentsError, agents } from '../../../../lib/agents'
 import { LLMS_TXT_PATH, buildLlmsTxt } from '../../../../lib/agents/llmsTxt'
 import {
-  DEMO_API_KEY,
   EXPOSED_HEADERS,
-  checkRateLimit
+  checkRateLimit,
+  describeRateLimits
 } from '../../../../lib/agents/rateLimit'
 import {
   LanguagesSchema,
@@ -161,7 +161,9 @@ const errorResponse = (description: string) => ({
 })
 
 const commonErrors = {
-  401: errorResponse('Unknown x-api-key'),
+  401: errorResponse(
+    'API key sent in the query string (use the x-api-key header)'
+  ),
   429: errorResponse('Rate limited'),
   500: errorResponse('Unexpected server error'),
   502: errorResponse('The video catalog upstream failed')
@@ -347,7 +349,7 @@ const openApiConfig = {
   info: {
     version: '1.0.0',
     title: 'Arclight for agents',
-    description: `Search, then get. Optional header x-api-key: ${DEMO_API_KEY} (60/min per IP); without a key 10/min per IP.`
+    description: `Search, then get. ${describeRateLimits()}`
   },
   servers: [{ url: '/' }]
 }
@@ -358,7 +360,7 @@ let llmsTxt: string | undefined
 
 app.get('/llms.txt', (c) => {
   llmsTxt ??= buildLlmsTxt(app.getOpenAPIDocument(openApiConfig), {
-    demoApiKey: DEMO_API_KEY
+    rateLimits: describeRateLimits()
   })
   c.header('Cache-Control', 'public, max-age=300')
   return c.text(llmsTxt, 200, { 'Content-Type': 'text/plain; charset=utf-8' })

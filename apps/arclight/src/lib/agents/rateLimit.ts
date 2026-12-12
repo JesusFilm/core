@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { BlockList, isIPv6 } from 'node:net'
 
 import { Redis } from 'ioredis'
@@ -5,17 +6,58 @@ import { Redis } from 'ioredis'
 import { logger } from '../../logger'
 import { connection } from '../cache'
 
-export const DEMO_API_KEY = 'demo'
+import {
+  ANONYMOUS_LABEL,
+  getApiKeyLabel,
+  getCachedApiKeyLabel
+} from './apiKeyLabel'
 
 const WINDOW_MS = 60 * 1000
 const WINDOW_SECONDS = WINDOW_MS / 1000
 const REDIS_TIMEOUT_MS = 250
 const KEY_PREFIX = 'agents:rl:'
+const DEFAULT_ANON_LIMIT = 10
+const DEFAULT_KEYED_LIMIT = 60
+const DEFAULT_TRUSTED_PROXY_HOPS = 1
 
-const PLANS = new Map<string, { limit: number }>([
-  ['anonymous', { limit: 10 }],
-  [DEMO_API_KEY, { limit: 60 }]
-])
+export interface RateLimitConfig {
+  anonymousLimit: number
+  keyedLimit: number
+  trustedProxyHops: number
+}
+
+function parsePositiveInteger(value: string | undefined): number | undefined {
+  if (value == null || !/^\d+$/.test(value.trim())) return undefined
+  const parsed = Number(value.trim())
+  return parsed > 0 ? parsed : undefined
+}
+
+export function parseRateLimitConfig(
+  env: Record<string, string | undefined>
+): RateLimitConfig {
+  return {
+    anonymousLimit:
+      parsePositiveInteger(env.AGENTS_ANON_LIMIT) ?? DEFAULT_ANON_LIMIT,
+    keyedLimit:
+      parsePositiveInteger(env.AGENTS_KEYED_LIMIT) ?? DEFAULT_KEYED_LIMIT,
+    trustedProxyHops:
+      parsePositiveInteger(env.AGENTS_TRUSTED_PROXY_HOPS) ??
+      DEFAULT_TRUSTED_PROXY_HOPS
+  }
+}
+
+let cachedConfig: RateLimitConfig | undefined
+
+export function getRateLimitConfig(): RateLimitConfig {
+  cachedConfig ??= parseRateLimitConfig(process.env)
+  return cachedConfig
+}
+
+export function describeRateLimits(
+  config: RateLimitConfig = getRateLimitConfig()
+): string {
+  return `${config.anonymousLimit}/min per IP. An x-api-key header raises this to ${config.keyedLimit}/min per key.`
+}
 
 let client: { redis: Redis; firstConnect: Promise<void> } | undefined
 
@@ -92,6 +134,7 @@ async function countInWindow(
 export interface RateLimitResult {
   ok: boolean
   status: 200 | 401 | 429
+  keyLabel: string
   headers: Record<string, string>
   body?: { error: string; message: string }
 }
@@ -135,7 +178,7 @@ function isCloudflareEdge(ip: string): boolean {
   }
 }
 
-function clientIp(request: Request): string {
+function clientIp(request: Request, trustedProxyHops: number): string {
   // The ALB appends its peer address; earlier entries are client-supplied.
   // When that peer is a Cloudflare edge, the entry before it is the client
   // Cloudflare saw, so key on that instead of sharing one bucket per edge.
@@ -144,59 +187,76 @@ function clientIp(request: Request): string {
     ?.split(',')
     .map((entry) => entry.trim())
     .filter((entry) => entry !== '')
-  if (forwarded == null || forwarded.length === 0) {
-    return request.headers.get('x-real-ip') ?? 'local'
-  }
-  const peer = forwarded[forwarded.length - 1]
-  if (forwarded.length > 1 && isCloudflareEdge(peer)) {
-    return forwarded[forwarded.length - 2]
-  }
+  if (forwarded == null || forwarded.length === 0) return 'unknown'
+  const index = Math.max(0, forwarded.length - trustedProxyHops)
+  const peer = forwarded[index]
+  if (index > 0 && isCloudflareEdge(peer)) return forwarded[index - 1]
   return peer
 }
 
-function apiKeyOf(request: Request): string | null {
-  const apiKey =
-    request.headers.get('x-api-key') ??
-    new URL(request.url).searchParams.get('apiKey')
-  return apiKey === '' ? null : apiKey
-}
-
 export function checkApiKey(request: Request): RateLimitResult | undefined {
-  const apiKey = apiKeyOf(request)
-  if (apiKey == null || PLANS.has(apiKey)) return undefined
+  if (!new URL(request.url).searchParams.has('apiKey')) return undefined
   return {
     ok: false,
     status: 401,
+    keyLabel: ANONYMOUS_LABEL,
     headers: {},
     body: {
       error: 'invalid_api_key',
-      message: `Unknown API key. Send "x-api-key: ${DEMO_API_KEY}" or no key at all.`
+      message:
+        'API keys are not accepted in the query string. Send the key in the x-api-key header instead.'
     }
   }
 }
 
+async function countHit(key: string): Promise<number> {
+  try {
+    return await incrementWindow(key)
+  } catch (error) {
+    logger.warn({ error }, 'Agents rate limit unavailable, allowing request')
+    return 0
+  }
+}
+
+function secondsUntil(resetAt: number): number {
+  return Math.max(0, Math.ceil((resetAt - Date.now()) / 1000))
+}
+
 export async function checkRateLimit(
-  request: Request
+  request: Request,
+  config: RateLimitConfig = getRateLimitConfig()
 ): Promise<RateLimitResult> {
   const rejected = checkApiKey(request)
   if (rejected != null) return rejected
 
-  const plan = apiKeyOf(request) ?? 'anonymous'
-  const limit = PLANS.get(plan)?.limit ?? 0
+  const apiKey = request.headers.get('x-api-key')
   const windowIndex = Math.floor(Date.now() / WINDOW_MS)
   const resetAt = (windowIndex + 1) * WINDOW_MS
-  const key = `${KEY_PREFIX}${plan}:${clientIp(request)}:${windowIndex}`
-  let count: number
-  try {
-    count = await incrementWindow(key)
-  } catch (error) {
-    logger.warn({ error }, 'Agents rate limit unavailable, allowing request')
-    count = 0
+  const ipKey = `${KEY_PREFIX}${ANONYMOUS_LABEL}:${clientIp(request, config.trustedProxyHops)}:${windowIndex}`
+
+  const cachedLabel = apiKey ? getCachedApiKeyLabel(apiKey) : ANONYMOUS_LABEL
+  let keyLabel = cachedLabel ?? ANONYMOUS_LABEL
+  let ipCount: number | undefined
+  if (apiKey && cachedLabel == null) {
+    // An uncached key counts against its IP before the gateway lookup, so a
+    // caller over the per-IP limit cannot send fresh keys to the gateway.
+    ipCount = await countHit(ipKey)
+    keyLabel =
+      ipCount > config.anonymousLimit
+        ? ANONYMOUS_LABEL
+        : await getApiKeyLabel(apiKey)
   }
+  const keyed = apiKey != null && keyLabel !== ANONYMOUS_LABEL
+  const limit = keyed ? config.keyedLimit : config.anonymousLimit
+
+  const count = keyed
+    ? await countHit(
+        `${KEY_PREFIX}key:${createHash('sha256').update(apiKey).digest('hex').slice(0, 16)}:${windowIndex}`
+      )
+    : (ipCount ?? (await countHit(ipKey)))
 
   const remaining = Math.max(0, limit - count)
-  // Measured after the Redis wait, so a slow reply does not overstate it.
-  const resetSeconds = Math.max(0, Math.ceil((resetAt - Date.now()) / 1000))
+  const resetSeconds = secondsUntil(resetAt)
   const headers: Record<string, string> = {
     'RateLimit-Limit': String(limit),
     'RateLimit-Remaining': String(remaining),
@@ -208,6 +268,7 @@ export async function checkRateLimit(
     return {
       ok: false,
       status: 429,
+      keyLabel,
       headers: { ...headers, 'Retry-After': String(resetSeconds) },
       body: {
         error: 'rate_limited',
@@ -216,7 +277,7 @@ export async function checkRateLimit(
     }
   }
 
-  return { ok: true, status: 200, headers }
+  return { ok: true, status: 200, keyLabel, headers }
 }
 
 export const EXPOSED_HEADERS =

@@ -2,7 +2,24 @@ import { EventEmitter } from 'node:events'
 
 import { logger } from '../../logger'
 
-import { DEMO_API_KEY, checkRateLimit } from './rateLimit'
+import { checkRateLimit, parseRateLimitConfig } from './rateLimit'
+
+const { labels, getApiKeyLabel } = vi.hoisted(() => {
+  const labels = new Map<string, string>()
+  return {
+    labels,
+    getApiKeyLabel: vi.fn(async (apiKey: string) => {
+      labels.set(apiKey, 'Partner app')
+      return 'Partner app'
+    })
+  }
+})
+
+vi.mock('./apiKeyLabel', () => ({
+  ANONYMOUS_LABEL: 'anonymous',
+  getApiKeyLabel,
+  getCachedApiKeyLabel: (apiKey: string) => labels.get(apiKey)
+}))
 
 type ExecResult = Array<[Error | null, unknown]>
 
@@ -96,14 +113,26 @@ function request(ip: string, apiKey?: string): Request {
 }
 
 async function hit(ip: string, apiKey?: string) {
-  return await checkRateLimit(request(ip, apiKey))
+  return await checkRateLimit(request(ip, apiKey), parseRateLimitConfig({}))
 }
+
+describe('parseRateLimitConfig', () => {
+  it('falls back to the defaults for malformed values', () => {
+    expect(
+      parseRateLimitConfig({
+        AGENTS_ANON_LIMIT: '0',
+        AGENTS_TRUSTED_PROXY_HOPS: 'two'
+      })
+    ).toEqual({ anonymousLimit: 10, keyedLimit: 60, trustedProxyHops: 1 })
+  })
+})
 
 describe('checkRateLimit', () => {
   beforeEach(() => {
     vi.useFakeTimers()
     vi.setSystemTime(new Date('2026-01-01T00:00:00Z'))
     store.clear()
+    labels.clear()
     vi.clearAllMocks()
   })
 
@@ -112,15 +141,73 @@ describe('checkRateLimit', () => {
     initialStatus.value = 'ready'
   })
 
-  it('rejects an unknown api key', async () => {
-    const result = await hit('10.0.0.1', 'nope')
+  it('gives a valid key its own higher budget and leaves no-key callers at 10', async () => {
+    for (let i = 0; i < 11; i++) await hit('10.0.0.14', 'k-partner')
+    expect((await hit('10.0.0.14', 'k-partner')).status).toBe(200)
+    expect((await hit('10.0.0.99', 'k-partner')).keyLabel).toBe('Partner app')
+    expect((await hit('10.0.0.14')).headers['RateLimit-Limit']).toBe('10')
+    expect(incr.mock.calls.flat().join()).not.toContain('k-partner')
+
+    for (let i = 0; i < 10; i++) await hit('10.0.0.14')
+    expect((await hit('10.0.0.14')).status).toBe(429)
+  })
+
+  it('does not look up a fresh key once the caller is over the limit', async () => {
+    for (let i = 0; i < 10; i++) await hit('10.0.0.18')
+    const limited = await hit('10.0.0.18', 'guess-1')
+    expect(limited.status).toBe(429)
+    expect(limited.keyLabel).toBe('anonymous')
+    expect(getApiKeyLabel).not.toHaveBeenCalled()
+  })
+
+  it('counts an unknown key once against its IP', async () => {
+    getApiKeyLabel.mockResolvedValueOnce('anonymous')
+    const result = await hit('10.0.0.19', 'k-unknown')
+    expect(result.keyLabel).toBe('anonymous')
+    expect(result.headers['RateLimit-Remaining']).toBe('9')
+    expect(incr).toHaveBeenCalledTimes(1)
+  })
+
+  it('rejects a key sent in the query string and points to the header', async () => {
+    const result = await checkRateLimit(
+      new Request('https://example.com/agents/v1/search?apiKey=demo', {
+        headers: { 'x-forwarded-for': '10.0.0.13' }
+      }),
+      parseRateLimitConfig({})
+    )
     expect(result.status).toBe(401)
     expect(result.body?.error).toBe('invalid_api_key')
+    expect(result.body?.message).toContain('x-api-key header')
     expect(incr).not.toHaveBeenCalled()
   })
 
-  it('rejects a key that only matches an inherited property', async () => {
-    expect((await hit('10.0.0.8', 'constructor')).status).toBe(401)
+  it('keys on the entry two hops from the right when two proxies are trusted', async () => {
+    const config = parseRateLimitConfig({ AGENTS_TRUSTED_PROXY_HOPS: '2' })
+    const hitTwoHops = async (forwardedFor: string) =>
+      await checkRateLimit(request(forwardedFor), config)
+    for (let i = 0; i < 10; i++) {
+      await hitTwoHops(`198.51.100.${i}, 203.0.113.30, 10.0.0.15`)
+    }
+    expect(incr).toHaveBeenLastCalledWith(
+      expect.stringMatching(/^agents:rl:anonymous:203\.0\.113\.30:/)
+    )
+    expect(
+      (await hitTwoHops('198.51.100.99, 203.0.113.30, 10.0.0.16')).status
+    ).toBe(429)
+    expect((await hitTwoHops('203.0.113.31, 10.0.0.15')).ok).toBe(true)
+  })
+
+  it('shares one unknown bucket when there is no x-forwarded-for header', async () => {
+    const result = await checkRateLimit(
+      new Request('https://example.com/agents/v1/search', {
+        headers: { 'x-real-ip': '10.0.0.17' }
+      }),
+      parseRateLimitConfig({})
+    )
+    expect(result.ok).toBe(true)
+    expect(incr).toHaveBeenCalledWith(
+      expect.stringMatching(/^agents:rl:anonymous:unknown:/)
+    )
   })
 
   it('counts in Redis and sets the window expiry with every hit', async () => {
@@ -179,12 +266,6 @@ describe('checkRateLimit', () => {
     expect(limited.headers['Retry-After']).toBe('45')
     expect(limited.headers['RateLimit-Reset']).toBe('45')
     expect((await hit('10.0.0.3')).ok).toBe(true)
-  })
-
-  it('buckets demo key callers per IP', async () => {
-    for (let i = 0; i < 60; i++) await hit('10.0.0.4', DEMO_API_KEY)
-    expect((await hit('10.0.0.4', DEMO_API_KEY)).status).toBe(429)
-    expect((await hit('10.0.0.5', DEMO_API_KEY)).ok).toBe(true)
   })
 
   it('keys on the right-most forwarded address, which the proxy appends', async () => {
@@ -297,5 +378,18 @@ describe('checkRateLimit', () => {
     expect(limited.status).toBe(429)
     expect(limited.headers['Retry-After']).toBe('45')
     expect(limited.headers['RateLimit-Reset']).toBe('45')
+  })
+
+  it('measures the countdown after the key label lookup', async () => {
+    vi.setSystemTime(new Date('2026-01-01T00:00:14.990Z'))
+    getApiKeyLabel.mockImplementationOnce(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20))
+      return 'Partner app'
+    })
+    const pending = hit('10.0.0.52', 'k-partner')
+    await vi.advanceTimersByTimeAsync(20)
+    const result = await pending
+    expect(result.ok).toBe(true)
+    expect(result.headers['RateLimit-Reset']).toBe('45')
   })
 })
