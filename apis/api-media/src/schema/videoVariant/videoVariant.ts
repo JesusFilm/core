@@ -149,7 +149,7 @@ export async function createEmptyParentVariant(
     {
       videoId: parentVideoId,
       languageId,
-      slug: `${parentVideo.slug}/${resolvedLanguageSlug}`
+      languageSlug: resolvedLanguageSlug
     },
     cascade
   )

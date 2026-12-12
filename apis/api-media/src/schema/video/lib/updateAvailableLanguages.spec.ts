@@ -1011,6 +1011,18 @@ describe('withAvailableLanguagesRecompute', () => {
     )
   })
 
+  it('takes the rename lock before the video row lock', async () => {
+    await withAvailableLanguagesRecompute('video-id', vi.fn())
+
+    // Same order as videoUpdate; the reverse order deadlocks against it.
+    expect(prismaMock.$executeRaw.mock.calls[0]).toContain(
+      'video-rename:video-id'
+    )
+    expect(prismaMock.$executeRaw.mock.invocationCallOrder[0]).toBeLessThan(
+      prismaMock.$queryRaw.mock.invocationCallOrder[0]
+    )
+  })
+
   it('does not fail the committed recompute when the post-commit cache reset throws', async () => {
     mockedVideoCacheReset.mockRejectedValueOnce(new Error('cache down'))
 

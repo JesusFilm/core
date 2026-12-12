@@ -7,13 +7,16 @@ import { Prisma, prisma } from '@core/prisma/media/client'
 import type { VideoVariant } from '@core/prisma/media/client'
 
 import { withAvailableLanguagesRecompute } from '../../video/lib/updateAvailableLanguages'
+import { lockVideoAndReadSlug } from '../../video/lib/videoSlug'
 
 import { announceVideoVariantChanges } from './announceVideoVariantChanges'
 
 type Placeholder = {
   videoId: string
   languageId: string
-  slug: string
+  // The last segment of the Variant slug; the Video's slug in front of it is
+  // read under the video lock, so a rename cannot land in between.
+  languageSlug: string
 }
 
 type VariantRef = {
@@ -23,7 +26,8 @@ type VariantRef = {
 
 // An empty Variant that only marks a language a container's children provide.
 function placeholderData(
-  { videoId, languageId, slug }: Placeholder,
+  { videoId, languageId }: Placeholder,
+  slug: string,
   published: boolean
 ): Prisma.VideoVariantUncheckedCreateInput & { id: string } {
   return {
@@ -69,10 +73,16 @@ export async function createPublishedPlaceholderVariant(
 ): Promise<VideoVariant> {
   const { value: variant } = await withAvailableLanguagesRecompute(
     placeholder.videoId,
-    async (tx) =>
-      await tx.videoVariant.create({
-        data: placeholderData(placeholder, true)
+    async (tx) => {
+      const videoSlug = await lockVideoAndReadSlug(tx, placeholder.videoId)
+      return await tx.videoVariant.create({
+        data: placeholderData(
+          placeholder,
+          `${videoSlug ?? placeholder.videoId}/${placeholder.languageSlug}`,
+          true
+        )
       })
+    }
   )
   await announce({ id: variant.id, videoId: placeholder.videoId }, derive)
   return variant
@@ -88,10 +98,16 @@ export async function createPlaceholderVariantWith(
   alsoWrite: (tx: Prisma.TransactionClient, variantId: string) => Promise<void>,
   derive?: DeriveFromWrite
 ): Promise<void> {
-  const data = placeholderData(placeholder, published)
-  const variantId = data.id
+  const variantId = `${placeholder.languageId}_${placeholder.videoId}`
   await prisma.$transaction(async (tx) => {
-    await tx.videoVariant.create({ data })
+    const videoSlug = await lockVideoAndReadSlug(tx, placeholder.videoId)
+    await tx.videoVariant.create({
+      data: placeholderData(
+        placeholder,
+        `${videoSlug ?? placeholder.videoId}/${placeholder.languageSlug}`,
+        published
+      )
+    })
     await alsoWrite(tx, variantId)
   })
   await announce({ id: variantId, videoId: placeholder.videoId }, derive)

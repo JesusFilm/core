@@ -89,7 +89,11 @@ describe('videoVariant service', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     mockedBump.mockResolvedValue(['video', 'parent'])
+    prismaMock.$transaction.mockImplementation(
+      async (run: any) => await run(prismaMock)
+    )
     prismaMock.video.findUnique.mockResolvedValue({
+      slug: 'video',
       label: 'episode',
       childIds: []
     } as any)

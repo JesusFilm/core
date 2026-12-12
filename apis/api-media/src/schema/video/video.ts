@@ -49,6 +49,11 @@ import {
   assertVideoUpdateLabelsValid
 } from './lib/videoLabelRules/videoLabelRules'
 import { videosFilter } from './lib/videosFilter'
+import {
+  assertSlugNotAliasOfOtherVideo,
+  lockVideo,
+  lockVideoSlug
+} from './lib/videoSlug'
 
 // Helper function to check if video viewing is restricted for the current platform
 function isVideoViewRestricted(
@@ -80,6 +85,21 @@ function isVideosAdminContext(context: Context): boolean {
     context.type === 'authenticated' &&
     context.currentRoles.includes('publisher')
   )
+}
+
+// A slug-based lookup id is `<videoSlug>/<languageSlug>` (VideoVariant.slug's
+// format). Renaming a video resyncs every variant's slug to the new prefix,
+// so a stale id no longer matches any variant directly - resolve the video
+// slug portion through the VideoSlug alias table instead.
+async function resolveVideoIdBySlugAlias(id: string): Promise<string | null> {
+  const separatorIndex = id.lastIndexOf('/')
+  if (separatorIndex === -1) return null
+  const baseSlug = id.slice(0, separatorIndex)
+  const alias = await prisma.videoSlug.findUnique({
+    where: { value: baseSlug },
+    select: { videoId: true }
+  })
+  return alias?.videoId ?? null
 }
 
 async function assertAddedChildrenAreNotAncestors(
@@ -301,6 +321,18 @@ export const Video = builder.prismaObject('Video', {
       resolve: ({ slug }) => slug ?? '',
       description: 'slug is a permanent link to the video.'
     }),
+    previousSlugs: t.field({
+      type: ['String'],
+      nullable: false,
+      description: 'Former slugs of this video. Redirect them to `slug`.',
+      select: () => ({
+        previousSlugs: {
+          select: { value: true },
+          orderBy: { createdAt: 'desc' }
+        }
+      }),
+      resolve: (video) => video.previousSlugs.map(({ value }) => value)
+    }),
     noIndex: t.exposeBoolean('noIndex'),
     childrenCount: t.relationCount('children', {
       nullable: false,
@@ -402,11 +434,19 @@ export const Video = builder.prismaObject('Video', {
           !isEmpty(variableValueId) &&
           !isEmpty(requestedLanguage)
         ) {
-          const slug = `${video.slug as string}/${requestedLanguage}`
-          return await prisma.videoVariant.findUnique({
+          // Match the video's current slug exactly, not just the language
+          // suffix - an unordered `endsWith` can also return a variant left
+          // behind on a different video (e.g. by a videoId move that didn't
+          // touch its slug), since its slug can share the same suffix
+          // without being this video's canonical variant (see PR #9978
+          // review thread). The Video prismaObject uses include mode, so the
+          // parent row already carries every scalar, including `slug`.
+          if (video.slug == null) return null
+          return await prisma.videoVariant.findFirst({
             ...query,
             where: {
-              slug,
+              videoId: video.id,
+              slug: `${video.slug}/${requestedLanguage}`,
               published: input?.onlyPublished === false ? undefined : true
             }
           })
@@ -593,15 +633,33 @@ builder.queryFields((t) => ({
       })
     },
     resolve: async (query, _parent, { id, idType }) => {
-      return idType === IdTypeShape.slug
-        ? await prisma.video.findFirstOrThrow({
-            ...query,
-            where: { variants: { some: { slug: id } } }
-          })
-        : await prisma.video.findUniqueOrThrow({
-            ...query,
-            where: { id }
-          })
+      if (idType !== IdTypeShape.slug) {
+        return await prisma.video.findUniqueOrThrow({
+          ...query,
+          where: { id }
+        })
+      }
+      try {
+        return await prisma.video.findFirstOrThrow({
+          ...query,
+          where: { variants: { some: { slug: id } } }
+        })
+      } catch (err) {
+        if (
+          !(
+            err instanceof Prisma.PrismaClientKnownRequestError &&
+            err.code === 'P2025'
+          )
+        ) {
+          throw err
+        }
+        const aliasedVideoId = await resolveVideoIdBySlugAlias(id)
+        if (aliasedVideoId == null) throw err
+        return await prisma.video.findUniqueOrThrow({
+          ...query,
+          where: { id: aliasedVideoId }
+        })
+      }
     }
   }),
   adminVideos: t.withAuth({ isPublisher: true }).prismaField({
@@ -644,24 +702,39 @@ builder.queryFields((t) => ({
     },
     resolve: async (query, _parent, { id, idType }, context) => {
       try {
-        const video =
-          idType === IdTypeShape.slug
-            ? await prisma.video.findFirstOrThrow({
-                ...query,
-                where: {
-                  variants: { some: { slug: id } },
-                  published: true,
-                  availableLanguages: { isEmpty: false }
-                }
-              })
-            : await prisma.video.findUniqueOrThrow({
-                ...query,
-                where: {
-                  id,
-                  published: true,
-                  availableLanguages: { isEmpty: false }
-                }
-              })
+        const publishedFilter = {
+          published: true,
+          availableLanguages: { isEmpty: false }
+        }
+        let video
+        if (idType === IdTypeShape.slug) {
+          try {
+            video = await prisma.video.findFirstOrThrow({
+              ...query,
+              where: { variants: { some: { slug: id } }, ...publishedFilter }
+            })
+          } catch (err) {
+            if (
+              !(
+                err instanceof Prisma.PrismaClientKnownRequestError &&
+                err.code === 'P2025'
+              )
+            ) {
+              throw err
+            }
+            const aliasedVideoId = await resolveVideoIdBySlugAlias(id)
+            if (aliasedVideoId == null) throw err
+            video = await prisma.video.findUniqueOrThrow({
+              ...query,
+              where: { id: aliasedVideoId, ...publishedFilter }
+            })
+          }
+        } else {
+          video = await prisma.video.findUniqueOrThrow({
+            ...query,
+            where: { id, ...publishedFilter }
+          })
+        }
 
         // Check if video viewing is restricted for the current platform
         if (
@@ -755,6 +828,10 @@ builder.mutationFields((t) => ({
           'Slug must be lowercase, with words separated by hyphens (e.g. "jesus-walks-on-water")'
         )
       }
+      // Fast-fail pre-check outside any lock, so an obviously-taken slug
+      // doesn't pay for opening a transaction. The authoritative recheck
+      // happens under lock just before the write, below.
+      await assertSlugNotAliasOfOtherVideo(input.slug, input.id)
 
       // Handle child relation synchronization if childIds is provided
       let childRelationData = {}
@@ -791,9 +868,13 @@ builder.mutationFields((t) => ({
       }
 
       try {
-        const video = await prisma.video.create({
-          ...query,
-          data
+        const video = await prisma.$transaction(async (tx) => {
+          await lockVideoSlug(tx, input.slug)
+          await assertSlugNotAliasOfOtherVideo(input.slug, input.id, tx)
+          return await tx.video.create({
+            ...query,
+            data
+          })
         })
         await enqueueVideoAlgoliaSync(video.id, videoOnlyScope, logger)
 
@@ -809,7 +890,11 @@ builder.mutationFields((t) => ({
         ) {
           // Handle unique constraint violation
           const target = e.meta?.target as string[] | undefined
-          if (target?.includes('slug')) {
+          // The pg driver adapter omits `target`; its cause names the slug.
+          if (
+            target?.includes('slug') ||
+            (target == null && /slug/i.test(JSON.stringify(e.meta)))
+          ) {
             throw new NotUniqueError('Video slug already exists', [
               { path: ['input', 'slug'], value: input.slug ?? '' }
             ])
@@ -836,7 +921,12 @@ builder.mutationFields((t) => ({
       input: t.arg({ type: VideoUpdateInput, required: true })
     },
     resolve: async (query, _parent, { input }) => {
-      // Get current video data to check if published status is changing and to prevent slug change after publish
+      // Fast-fail pre-check outside any lock, so an obviously-taken slug
+      // doesn't pay for opening a transaction. The authoritative recheck
+      // happens under lock just before the write, below.
+      await assertSlugNotAliasOfOtherVideo(input.slug, input.id)
+
+      // Get current video data to check if published status is changing and to record the previous slug
       const currentVideo =
         input.published !== undefined ||
         input.slug !== undefined ||
@@ -853,8 +943,12 @@ builder.mutationFields((t) => ({
                 gospelStartSeconds: true,
                 gospelEndSeconds: true,
                 variants: {
-                  where: { published: true },
-                  select: { languageId: true }
+                  select: {
+                    id: true,
+                    slug: true,
+                    languageId: true,
+                    published: true
+                  }
                 }
               }
             })
@@ -893,15 +987,6 @@ builder.mutationFields((t) => ({
           'Gospel end time must not be before gospel start time',
           { extensions: { code: 'BAD_USER_INPUT' } }
         )
-      }
-
-      // Prevent changing slug after video has been published
-      if (
-        input.slug != null &&
-        input.slug !== currentVideo?.slug &&
-        currentVideo?.publishedAt != null
-      ) {
-        throw new Error('Cannot change slug after video has been published')
       }
 
       if (
@@ -1004,8 +1089,10 @@ builder.mutationFields((t) => ({
           : { id: input.id }
 
       let video
+      let renamedVariantIds: string[] = []
+      let renamedFromSlug: string | undefined
       try {
-        video = await prisma.video.update({
+        const videoUpdateArgs = {
           ...query,
           where: videoWhere,
           data: {
@@ -1039,7 +1126,98 @@ builder.mutationFields((t) => ({
             ...query.include,
             children: true
           }
-        })
+        } satisfies Prisma.VideoUpdateArgs
+
+        if (input.slug != null) {
+          // Narrowed to a plain `string` so it stays narrowed inside the
+          // transaction closure below - `input.slug` itself widens back to
+          // `string | null | undefined` across the closure boundary.
+          const newSlug = input.slug
+          video = await prisma.$transaction(async (tx) => {
+            // Serialize concurrent renames of this *same* video before
+            // reading anything - see lockVideo's doc comment for why the
+            // slug-value lock below can't do this on its own.
+            await lockVideo(tx, input.id)
+
+            // Re-read the slug fresh, now that the lock above guarantees no
+            // concurrent rename of this video can still be in flight -
+            // rather than trusting the `currentVideo` snapshot taken before
+            // any lock was held. Whether a rename is even needed is also
+            // decided from this fresh read, not from `currentVideo?.slug`:
+            // that snapshot is taken before any lock is held, so a
+            // concurrent rename could land between the snapshot and this
+            // transaction and make the snapshot stale, which previously let
+            // this call fall through to the unlocked `prisma.video.update`
+            // branch below with its own `input.slug` still writing
+            // `Video.slug` directly - no lock, no alias bookkeeping, no
+            // recheck (see PR #9978 review thread).
+            const fresh = await tx.video.findUnique({
+              where: { id: input.id },
+              select: { slug: true }
+            })
+            const lockKeys = Array.from(
+              new Set(compact([newSlug, fresh?.slug]))
+            ).sort()
+            for (const slug of lockKeys) {
+              await lockVideoSlug(tx, slug)
+            }
+            await assertSlugNotAliasOfOtherVideo(newSlug, input.id, tx)
+
+            const previousSlug = fresh?.slug
+            if (previousSlug != null && newSlug !== previousSlug) {
+              // VideoVariant.slug is `${video.slug}/${languageSlug}`, set once at
+              // variant-creation time and never recomputed from the parent. Renaming
+              // the video must resync every variant's slug prefix so the new slug is
+              // actually reachable through the variant-based idType:slug lookup.
+              //
+              // Read after the slug locks above, not before: a
+              // videoVariantCreate/Update racing on the same video-slug
+              // prefix only takes lockVideoSlug, not lockVideo, so a variant
+              // committed between an earlier read and this lock would
+              // otherwise be missed here and left pointing at the
+              // now-retired prefix (see PR #9978 review thread).
+              // One statement, not one per variant: a video can have thousands
+              // of variants, and per-row round trips overrun the interactive
+              // transaction's timeout. Raw SQL skips @updatedAt, so set it
+              // here for consumers that sync incrementally.
+              //
+              // `share` is `${WATCH_PAGE_BASE_URL}${variant.slug}` (see
+              // videoVariantUpload/service.ts) and is served to clients as
+              // the canonical share URL, so it is rewritten alongside `slug`.
+              // Only the trailing `/<old variant slug>` path segment is
+              // replaced (the SET expressions read the pre-update "slug"), so
+              // a share URL that was customised away from that shape is left
+              // untouched.
+              const variantPrefix = `${previousSlug}/`
+              const renamedVariants = await tx.$queryRaw<Array<{ id: string }>>`
+                UPDATE "VideoVariant"
+                SET "slug" = ${newSlug}::text || substr("slug", char_length(${previousSlug}::text) + 1),
+                    "share" = CASE
+                      WHEN right("share", char_length("slug") + 1) = '/' || "slug"
+                      THEN left("share", char_length("share") - char_length("slug"))
+                        || ${newSlug}::text
+                        || substr("slug", char_length(${previousSlug}::text) + 1)
+                      ELSE "share"
+                    END,
+                    "updatedAt" = ${new Date()}
+                WHERE "videoId" = ${input.id}
+                  AND starts_with("slug", ${variantPrefix}::text)
+                RETURNING "id"
+              `
+              renamedVariantIds = renamedVariants.map((variant) => variant.id)
+              renamedFromSlug = previousSlug
+              await tx.videoSlug.create({
+                data: { value: previousSlug, videoId: input.id }
+              })
+              await tx.videoSlug.deleteMany({
+                where: { value: newSlug, videoId: input.id }
+              })
+            }
+            return await tx.video.update(videoUpdateArgs)
+          })
+        } else {
+          video = await prisma.video.update(videoUpdateArgs)
+        }
       } catch (e) {
         if (
           input.restrictTranslations === false &&
@@ -1050,6 +1228,42 @@ builder.mutationFields((t) => ({
           throw new Error(
             'Translation restriction cannot be disabled once enabled',
             { cause: e }
+          )
+        }
+        // The bulk variant rename is raw SQL, which reports a unique violation
+        // as P2010 wrapping Postgres 23505 instead of P2002.
+        if (
+          e instanceof Prisma.PrismaClientKnownRequestError &&
+          e.code === 'P2010' &&
+          (e.meta?.driverAdapterError as { cause?: { originalCode?: string } })
+            ?.cause?.originalCode === '23505'
+        ) {
+          throw new NotUniqueError('Video slug already exists', [
+            { path: ['input', 'slug'], value: input.slug ?? '' }
+          ])
+        }
+        if (
+          e instanceof Prisma.PrismaClientKnownRequestError &&
+          e.code === 'P2002'
+        ) {
+          // This transaction only ever writes slug-related uniques:
+          // VideoSlug.value, VideoVariant.slug, and Video.slug - Postgres
+          // reports the bare column name, so VideoSlug's is 'value', not
+          // 'slug'. Missing target info is treated as slug-related too, to
+          // keep matching the pre-check's "Video slug already exists" rather
+          // than regressing to a raw 500 for an unmapped P2002.
+          const target = e.meta?.target as string[] | undefined
+          const isSlugConstraint =
+            target == null ||
+            target.some((field) => field === 'slug' || field === 'value')
+          if (isSlugConstraint) {
+            throw new NotUniqueError('Video slug already exists', [
+              { path: ['input', 'slug'], value: input.slug ?? '' }
+            ])
+          }
+          throw new NotUniqueError(
+            'Video with this information already exists',
+            [{ path: ['input'], value: 'duplicate' }]
           )
         }
         throw e
@@ -1136,13 +1350,12 @@ builder.mutationFields((t) => ({
         input.published !== undefined &&
         currentVideo.published !== input.published
 
-      if (
-        publishedChanged &&
-        currentVideo &&
-        currentVideo.variants.length > 0
-      ) {
+      const publishedVariants =
+        currentVideo?.variants.filter((variant) => variant.published) ?? []
+
+      if (publishedChanged && publishedVariants.length > 0) {
         try {
-          for (const variant of currentVideo.variants) {
+          for (const variant of publishedVariants) {
             if (input.published) {
               // Video was unpublished and is now published - create parent variants for all published variants
               await handleParentVariantCreation(input.id, variant.languageId)
@@ -1180,7 +1393,7 @@ builder.mutationFields((t) => ({
           syncVideoRecord: true,
           syncAllVariants: variantEmbeddedFieldsChanged,
           syncPublishedFlag: publishedChanged,
-          dirtyVariantIds: [],
+          dirtyVariantIds: renamedVariantIds,
           deletedVariantIds: []
         },
         logger
@@ -1200,7 +1413,7 @@ builder.mutationFields((t) => ({
       }
 
       try {
-        await videoCacheReset(video.id)
+        await videoCacheReset(video.id, renamedFromSlug)
       } catch {}
 
       if (languageSyncFailed) {

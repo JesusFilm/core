@@ -307,7 +307,7 @@ async function createGeneratedParentVariant({
     {
       videoId: parentVideo.id,
       languageId: variant.languageId,
-      slug: `${parentVideo.slug ?? parentVideo.id}/${languageSlug}`
+      languageSlug
     },
     published,
     async (transaction, parentVariantId) => {

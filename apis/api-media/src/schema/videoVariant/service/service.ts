@@ -18,6 +18,12 @@ import {
   updateParentCollectionLanguages
 } from '../../video/lib/updateAvailableLanguages'
 import { assertVariantWriteAllowedForContainer } from '../../video/lib/videoLabelRules/videoLabelRules'
+import {
+  assertSlugNotAliasOfOtherVideo,
+  assertSlugPrefixOwnedByVideo,
+  lockVideoAndReadSlug,
+  lockVideoSlug
+} from '../../video/lib/videoSlug'
 import { applyVariantPublication } from '../../videoVariantReconciliation/applyVariantPublication'
 import {
   VideoVariantReconciliationReason,
@@ -38,6 +44,17 @@ type VariantQuery = {
 type ReconciliationIntent = Parameters<
   typeof requestVideoVariantReconciliation
 >[0]
+
+// A VideoVariant slug is `<videoSlug>/<languageSlug>`. The video-slug prefix
+// is what the VideoSlug alias table reserves on rename, so writes must check
+// this prefix - not the full variant slug - against that table.
+function extractVideoSlugPrefixFromVariantSlug(
+  variantSlug: string
+): string | null {
+  const lastSlashIndex = variantSlug.lastIndexOf('/')
+  if (lastSlashIndex <= 0) return null
+  return variantSlug.slice(0, lastSlashIndex)
+}
 
 async function languageHasVariants(languageId: string): Promise<boolean> {
   const variant = await prisma.videoVariant.findFirst({
@@ -92,17 +109,34 @@ export async function createVideoVariant(
   const publicationIntent = input.published ?? true
   const hadAnyVariantsForLanguage = await languageHasVariants(input.languageId)
 
+  const videoSlugPrefix = extractVideoSlugPrefixFromVariantSlug(input.slug)
+  // A slug with no '/' has no prefix to check, but its full value can still
+  // equal another video's alias, so fall back to the full slug.
+  const slugAliasCheckValue = videoSlugPrefix ?? input.slug
+  // Fast-fail outside any lock; the authoritative recheck is under lock below.
+  await assertSlugNotAliasOfOtherVideo(slugAliasCheckValue, input.videoId)
+  await assertSlugPrefixOwnedByVideo(videoSlugPrefix, input.videoId)
+
   let variant: VideoVariant
   try {
-    variant = await prisma.videoVariant.create({
-      ...query,
-      data: {
-        ...input,
-        muxVideoId: input.muxVideoId ?? undefined,
-        // Reconciliation publishes it, and adds its language, once ready.
-        published: false,
-        version: input.version ?? undefined
-      }
+    variant = await prisma.$transaction(async (tx) => {
+      await lockVideoSlug(tx, slugAliasCheckValue)
+      await assertSlugNotAliasOfOtherVideo(
+        slugAliasCheckValue,
+        input.videoId,
+        tx
+      )
+      await assertSlugPrefixOwnedByVideo(videoSlugPrefix, input.videoId, tx)
+      return await tx.videoVariant.create({
+        ...query,
+        data: {
+          ...input,
+          muxVideoId: input.muxVideoId ?? undefined,
+          // Reconciliation publishes it, and adds its language, once ready.
+          published: false,
+          version: input.version ?? undefined
+        }
+      })
     })
   } catch (error) {
     notifyMediaSlackOfOperationFailure({
@@ -154,6 +188,7 @@ export async function updateVideoVariant(
       dash: true,
       muxVideoId: true,
       share: true,
+      slug: true,
       muxVideo: { select: { readyToStream: true } }
     }
   })
@@ -215,28 +250,56 @@ export async function updateVideoVariant(
         ? false
         : undefined
 
+  const targetVideoId = input.videoId ?? currentVariant.videoId
+  // Moving a variant to another video without a new slug would keep the old
+  // video's prefix, which that video's renames never rewrite, so check the
+  // slug it will keep instead.
+  const movesToOtherVideo = targetVideoId !== currentVariant.videoId
+  const effectiveSlug =
+    input.slug ?? (movesToOtherVideo ? currentVariant.slug : null)
+  const videoSlugPrefix =
+    effectiveSlug != null
+      ? extractVideoSlugPrefixFromVariantSlug(effectiveSlug)
+      : null
+  const slugAliasCheckValue = videoSlugPrefix ?? effectiveSlug
+
+  // Fast-fail outside any lock; the authoritative recheck is under lock below.
+  await assertSlugNotAliasOfOtherVideo(slugAliasCheckValue, targetVideoId)
+  await assertSlugPrefixOwnedByVideo(videoSlugPrefix, targetVideoId)
+
   let updated: VideoVariant
   try {
-    updated = await prisma.videoVariant.update({
-      ...query,
-      where: { id: input.id },
-      data: {
-        hls: input.hls ?? undefined,
-        dash: input.dash ?? undefined,
-        share: input.share ?? undefined,
-        duration: input.duration ?? undefined,
-        lengthInMilliseconds: input.lengthInMilliseconds ?? undefined,
-        languageId: input.languageId ?? undefined,
-        slug: input.slug ?? undefined,
-        videoId: input.videoId ?? undefined,
-        edition: input.edition ?? undefined,
-        downloadable: input.downloadable ?? undefined,
-        published: nextPublished,
-        muxVideoId: input.muxVideoId ?? undefined,
-        assetId: input.assetId ?? undefined,
-        version: input.version ?? undefined,
-        brightcoveId: input.brightcoveId ?? undefined
+    updated = await prisma.$transaction(async (tx) => {
+      if (slugAliasCheckValue != null) {
+        await lockVideoSlug(tx, slugAliasCheckValue)
+        await assertSlugNotAliasOfOtherVideo(
+          slugAliasCheckValue,
+          targetVideoId,
+          tx
+        )
       }
+      await assertSlugPrefixOwnedByVideo(videoSlugPrefix, targetVideoId, tx)
+      return await tx.videoVariant.update({
+        ...query,
+        where: { id: input.id },
+        data: {
+          hls: input.hls ?? undefined,
+          dash: input.dash ?? undefined,
+          share: input.share ?? undefined,
+          duration: input.duration ?? undefined,
+          lengthInMilliseconds: input.lengthInMilliseconds ?? undefined,
+          languageId: input.languageId ?? undefined,
+          slug: input.slug ?? undefined,
+          videoId: input.videoId ?? undefined,
+          edition: input.edition ?? undefined,
+          downloadable: input.downloadable ?? undefined,
+          published: nextPublished,
+          muxVideoId: input.muxVideoId ?? undefined,
+          assetId: input.assetId ?? undefined,
+          version: input.version ?? undefined,
+          brightcoveId: input.brightcoveId ?? undefined
+        }
+      })
     })
   } catch (error) {
     notifyMediaSlackOfOperationFailure({
@@ -334,6 +397,15 @@ export async function updateVideoVariant(
   return updated
 }
 
+function replaceTrailingSlug(
+  share: string,
+  builtSlug: string,
+  currentSlug: string
+): string {
+  if (builtSlug === currentSlug || !share.endsWith(builtSlug)) return share
+  return `${share.slice(0, -builtSlug.length)}${currentSlug}`
+}
+
 export interface SaveUploadedVideoVariantInput {
   // Set when the upload replaces an existing Variant's media.
   existingVariantId?: string
@@ -383,13 +455,35 @@ export async function saveUploadedVideoVariant({
   })
 
   const data = { ...media, published: false, downloadable: true }
-  const variant =
-    existingVariantId != null
-      ? await prisma.videoVariant.update({
-          where: { id: existingVariantId },
-          data
-        })
-      : await prisma.videoVariant.create({ data: { ...identity, ...data } })
+  const variant = await prisma.$transaction(async (tx) => {
+    // `identity.slug` was built before the lock; a rename may have landed
+    // since, so the current slug is read again under it.
+    const videoSlug = await lockVideoAndReadSlug(tx, videoId)
+    if (existingVariantId != null) {
+      const locked = await tx.videoVariant.findUnique({
+        where: { id: existingVariantId },
+        select: { slug: true }
+      })
+      const currentSlug = locked?.slug ?? identity.slug
+      return await tx.videoVariant.update({
+        where: { id: existingVariantId },
+        data: {
+          ...data,
+          share: replaceTrailingSlug(media.share, identity.slug, currentSlug)
+        }
+      })
+    }
+    if (videoSlug == null) throw new Error(`Video slug not found: ${videoId}`)
+    const currentSlug = `${videoSlug}/${identity.slug.split('/').at(-1)}`
+    return await tx.videoVariant.create({
+      data: {
+        ...identity,
+        ...data,
+        slug: currentSlug,
+        share: replaceTrailingSlug(media.share, identity.slug, currentSlug)
+      }
+    })
+  })
 
   try {
     if (published) {

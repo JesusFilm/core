@@ -109,6 +109,10 @@ describe('reconcileVideoVariantReconciliation', () => {
     } as never)
     prismaMock.videoVariantDownload.count.mockResolvedValue(0)
 
+    prismaMock.video.findUnique.mockResolvedValue({
+      slug: 'do-you-ever-wonder'
+    } as any)
+
     const result = await reconcileVideoVariantReconciliation('reconciliation-1')
 
     expect(prismaMock.videoVariant.create).toHaveBeenCalledWith({
@@ -143,10 +147,10 @@ describe('reconcileVideoVariantReconciliation', () => {
     // Regression guard: the publish write must be a single atomic conditional
     // UPDATE gated on the reconciliation row's current state, not a blind
     // write based on the (possibly stale) snapshot read at the top of the sweep.
-    const [sqlParts, ...values] = prismaMock.$executeRaw.mock.calls[0] as [
-      readonly string[],
-      ...unknown[]
-    ]
+    // calls[0] is no longer it: the parent Variant insert takes a lock first.
+    const [sqlParts, ...values] = prismaMock.$executeRaw.mock.calls.find(
+      ([parts]) => (parts as readonly string[]).join(' ').includes('EXISTS')
+    ) as [readonly string[], ...unknown[]]
     expect(sqlParts.join(' ')).toContain('EXISTS')
     expect(values).toEqual(['variant-1', 'variant-1'])
     expect(updateVideoVariantInAlgolia).toHaveBeenCalledWith('variant-1')
