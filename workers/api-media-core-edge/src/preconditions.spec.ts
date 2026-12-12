@@ -1,3 +1,5 @@
+import { vi } from 'vitest'
+
 import { evaluatePreconditions, onlyIfHeaders } from './preconditions'
 
 const object = {
@@ -65,6 +67,25 @@ describe('evaluatePreconditions', () => {
     expect(evaluate({ 'if-modified-since': '2026-12-05T00:00:00Z' })).toBe(
       'proceed'
     )
+  })
+
+  describe('at the RFC 850 fifty-year boundary', () => {
+    // On 2026-12-11, 31-Dec-76 is more than 50 years ahead as 2076, so it
+    // means 1976: the object was modified after it.
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ['Date'] })
+      vi.setSystemTime(new Date('2026-12-11T00:00:00Z'))
+    })
+
+    afterEach(() => {
+      vi.useRealTimers()
+    })
+
+    it('reads 31-Dec-76 as 1976: If-Unmodified-Since fails, If-Modified-Since proceeds', () => {
+      const date = 'Thursday, 31-Dec-76 00:00:00 GMT'
+      expect(evaluate({ 'if-unmodified-since': date })).toBe('failed')
+      expect(evaluate({ 'if-modified-since': date })).toBe('proceed')
+    })
   })
 
   it('accepts the obsolete HTTP-date formats', () => {
