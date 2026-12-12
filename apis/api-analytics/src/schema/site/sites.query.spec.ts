@@ -17,7 +17,9 @@ describe('sitesQuery', () => {
   const client = getAuthenticatedClient()
 
   const ownedByCaller = {
-    site_memberships: { some: { role: 'owner', user_id: 1 } }
+    teams: {
+      team_memberships: { some: { user_id: 1, role: 'owner' } }
+    }
   }
 
   it('returns the sites the caller owns, ordered by id', async () => {

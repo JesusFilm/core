@@ -85,7 +85,8 @@ services:
     restart: unless-stopped
     network_mode: service:db
   clickhouse:
-    image: clickhouse/clickhouse-server:23.3.7.5-alpine
+    # The version Plausible CE v3's own compose file runs (v3 needs 24.12+).
+    image: clickhouse/clickhouse-server:24.12-alpine
     profiles: ['analytics']
     restart: always
     network_mode: service:db
@@ -96,8 +97,12 @@ services:
       nofile:
         soft: 262144
         hard: 262144
+    environment:
+      # Since 24.x the image limits the passwordless `default` user to
+      # localhost unless this is set. Plausible's compose file sets it too.
+      CLICKHOUSE_SKIP_USER_SETUP: 1
   plausible:
-    image: ghcr.io/plausible/community-edition:v2.1.1
+    image: ghcr.io/plausible/community-edition:v3.2.2
     profiles: ['analytics']
     restart: always
     command: sh -c "sleep 10 && /entrypoint.sh db createdb && /entrypoint.sh db migrate && /entrypoint.sh run"

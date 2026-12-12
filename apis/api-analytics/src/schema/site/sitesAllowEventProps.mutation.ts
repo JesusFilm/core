@@ -1,5 +1,6 @@
 import { prisma } from '@core/prisma/analytics/client'
 
+import { ownedSitesWhere } from '../../lib/team'
 import { builder } from '../builder'
 
 const SitesAllowEventPropsInput = builder.inputType(
@@ -34,9 +35,7 @@ builder.mutationField('sitesAllowEventProps', (t) =>
         select: { id: true, allowed_event_props: true },
         where: {
           domain: { startsWith: input.domainPrefix },
-          site_memberships: {
-            some: { user_id: context.currentUser.id, role: 'owner' }
-          },
+          ...ownedSitesWhere(context),
           // Plausible leaves the column NULL on a site that never set one, and
           // a list filter's NOT never matches NULL, so NULL is its own case.
           OR: [

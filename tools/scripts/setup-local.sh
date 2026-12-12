@@ -118,10 +118,11 @@ ok "pnpm install"
 # --- plausible ---------------------------------------------------------------
 if [ "$ANALYTICS" = true ]; then
   echo "Setting up Plausible database..."
-  # plausible creates plausible_db on first boot; wait for it before loading.
-  for i in {1..30}; do
-    pg -tAc "SELECT 1 FROM pg_database WHERE datname = 'plausible_db'" | grep -q 1 && break
-    echo "plausible_db not ready (try $i/30)…"
+  # plausible creates plausible_db and migrates it on first boot; wait for the
+  # teams table (a v3 migration, after users and api_keys) before loading.
+  for i in {1..90}; do
+    pg -d plausible_db -tAc "SELECT to_regclass('public.teams') IS NOT NULL" 2>/dev/null | grep -q t && break
+    echo "plausible_db not migrated yet (try $i/90)…"
     sleep 2
   done
   # plausible.sql is not idempotent (plain INSERTs), so only load it once.
@@ -133,6 +134,22 @@ if [ "$ANALYTICS" = true ]; then
       || fail "Plausible DB bootstrap failed"
     ok "plausible_db seeded"
   fi
+  # Plausible v3 owns sites through teams, and api-analytics creates sites in
+  # a team the API key's user owns. Give the seeded user (id 1) one, as
+  # Plausible's own first site would. Also covers a plausible_db seeded before
+  # v3, whose upgrade made teams only for users that already owned sites.
+  pg -d plausible_db -v ON_ERROR_STOP=1 -q <<'SQL' || fail "Plausible team bootstrap failed"
+WITH new_team AS (
+  INSERT INTO teams (name, inserted_at, updated_at)
+  SELECT 'My Personal Sites', now() AT TIME ZONE 'utc', now() AT TIME ZONE 'utc'
+  WHERE EXISTS (SELECT 1 FROM users WHERE id = 1)
+    AND NOT EXISTS (SELECT 1 FROM team_memberships WHERE user_id = 1 AND role = 'owner')
+  RETURNING id
+)
+INSERT INTO team_memberships (team_id, user_id, role, inserted_at, updated_at)
+SELECT id, 1, 'owner', now() AT TIME ZONE 'utc', now() AT TIME ZONE 'utc' FROM new_team;
+SQL
+  ok "plausible_db seeded user owns a team"
 fi
 
 echo
