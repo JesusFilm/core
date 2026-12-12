@@ -32,6 +32,27 @@ GraphQL API layer for the NextSteps platform, composed via Apollo Federation.
 | languages | `prisma-languages` | `libs/prisma/languages/db/schema.prisma` | `PG_DATABASE_URL_LANGUAGES` | `api-languages`                                                               |
 | media     | `prisma-media`     | `libs/prisma/media/db/schema.prisma`     | `PG_DATABASE_URL_MEDIA`     | `api-media`                                                                   |
 
+#### Migrations must work with the code already running
+
+**This is a guardrail: a violation is Critical in reviews.**
+
+Every migration has to work with the code that is deployed when it runs. A schema change is never applied at the same moment as the code that needs it:
+
+- **Users on stage** is migrated by its own CI step (`users-migrate` in `.github/workflows/api-deploy-stage.yml`) before `api-users`, `api-journeys` and `api-media` deploy. Those services pick up the new schema minutes later. If a deploy fails, they keep running the old code on the new schema until someone fixes it.
+- **Everywhere else**, the new task applies migrations on startup, and the old tasks keep serving until the new ones are healthy.
+- **A shared domain** has more readers than the service you're changing. Users, for example, is read by three APIs that deploy separately, and the schema must suit the deployed version of each.
+- **Rolling back the code doesn't roll back the schema.**
+
+So make each migration either safe for the previous code version, or ship the change in steps:
+
+- **Additive changes are safe.** That means a new table, a nullable column, or a column with a default. The Prisma client names every column it selects, so old code ignores new columns.
+- **Renaming, dropping or retyping a column, or making it `NOT NULL` without a default, breaks old code.** Old Prisma clients still select or write the old shape. Do it in separate PRs, each deployed everywhere (prod included) before the next one starts:
+  1. Add the new column.
+  2. Deploy code that writes both columns and reads the new one, then backfill.
+  3. Drop the old column.
+- **Don't write a new enum value until every service that reads the column has deployed code that knows it.** GraphQL fails to serialize a value it doesn't know.
+- **Don't lock a busy table while the services are using it.** Build indexes with `CREATE INDEX CONCURRENTLY`, alone in its own migration file, because Postgres rejects it inside a transaction. See `libs/prisma/users/db/migrations/20261103000000_add_user_email_lower_index`.
+
 #### Which Steps Do I Need?
 
 | Change Type                              | Prisma Steps (1-3) |     GraphQL Steps (4-7)      |
@@ -187,6 +208,7 @@ with a caret under the `implements` of an `interface … implements …` line in
 
 #### Common Mistakes to Avoid
 
+- **Do NOT rename, drop or retype a column, or add a `NOT NULL` column without a default, in one migration.** The code already running still uses the old shape (see "Migrations must work with the code already running").
 - **Do NOT edit `schema.graphql` directly** in any API — it is auto-generated. Edit the Pothos schema code instead. The `graphql-schema-check` CI job regenerates every schema and fails on any diff, so stale or hand-edited schema files fail CI rather than merging silently.
 - **Do NOT forget `generate-graphql api-gateway`** after updating any subgraph schema — the gateway supergraph must be recomposed.
 - **Do NOT forget `nx run-many -t codegen`** — frontend TypeScript types will be stale until codegen runs.
