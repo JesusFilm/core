@@ -183,7 +183,8 @@ export const designTokens: Parameters<typeof createTheme>[0] = {
     }
   },
   typography: {
-    // Loaded by @fontsource-variable/inter in src/app/layout.tsx.
+    // Loaded by @fontsource-variable/inter in src/app/layout.tsx and the
+    // Storybook config.
     fontFamily: "'Inter Variable', Arial, sans-serif",
     h1: {
       fontSize: defaultTheme.typography.pxToRem(48),
