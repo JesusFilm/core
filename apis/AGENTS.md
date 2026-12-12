@@ -47,9 +47,10 @@ So make each migration either safe for the previous code version, or ship the ch
 
 - **Additive changes are safe.** That means a new table, a nullable column, or a column with a default. The Prisma client names every column it selects, so old code ignores new columns.
 - **Renaming, dropping or retyping a column, or making it `NOT NULL` without a default, breaks old code.** Old Prisma clients still select or write the old shape. Do it in separate PRs, each deployed everywhere (prod included) before the next one starts:
-  1. Add the new column.
-  2. Deploy code that writes both columns and reads the new one, then backfill.
-  3. Drop the old column.
+  1. Add the new column, nullable or with a default.
+  2. Deploy code that writes both columns but still reads the old one. Then backfill the new column and check that every row has it.
+  3. Deploy code that reads and writes only the new column. Keep the old column in `schema.prisma`, and make it nullable (or give it a default) if it was required, so the new writes still succeed.
+  4. Drop the old column.
 - **Don't write a new enum value until every service that reads the column has deployed code that knows it.** GraphQL fails to serialize a value it doesn't know.
 - **Don't lock a busy table while the services are using it.** Build indexes with `CREATE INDEX CONCURRENTLY`, alone in its own migration file, because Postgres rejects it inside a transaction. See `libs/prisma/users/db/migrations/20261103000000_add_user_email_lower_index`.
 

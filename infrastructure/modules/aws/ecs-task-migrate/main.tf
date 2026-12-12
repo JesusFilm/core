@@ -50,6 +50,8 @@ resource "aws_ecs_task_definition" "migrate" {
 
   container_definitions = jsonencode([
     {
+      # `image` is only a placeholder: CI never runs this revision as is. Each
+      # run registers a copy pinned to the digest it pushed and runs that.
       name      = local.container_name
       image     = "${aws_ecr_repository.migrate.repository_url}:latest"
       essential = true
