@@ -1,3 +1,9 @@
+import {
+  CURATED_ROOTS,
+  CatalogItem,
+  CuratedRoot,
+  createCatalog
+} from './catalog'
 import { OfferedLanguage, OfferedSet } from './offered'
 import {
   AgentsSource,
@@ -8,19 +14,7 @@ import {
   SourceError
 } from './source'
 
-export interface CuratedRoot {
-  id: string
-  collection: string
-}
-
-export const CURATED_ROOTS: CuratedRoot[] = [
-  { id: '1_jf-0-0', collection: 'JESUS' },
-  { id: '1_wl60-0-0', collection: 'Magdalena' },
-  { id: 'GOMattCollection', collection: 'LUMO' },
-  { id: 'GOMarkCollection', collection: 'LUMO' },
-  { id: 'GOLukeCollection', collection: 'LUMO' },
-  { id: 'GOJohnCollection', collection: 'LUMO' }
-]
+export { COLLECTIONS } from './catalog'
 
 const PLAYER_URL =
   process.env.AGENTS_PLAYER_URL ?? 'https://api.arclight.org/videoPlayerUrl'
@@ -139,12 +133,6 @@ export class AgentsError extends Error {
   }
 }
 
-interface CatalogItem {
-  id: string
-  collection: string
-  parentId: string | null
-}
-
 function normalize(text: string): string {
   return text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
 }
@@ -248,8 +236,6 @@ function notOffered(
   )
 }
 
-export const COLLECTIONS = ['JESUS', 'Magdalena', 'LUMO'] as const
-
 export interface SearchInput {
   language?: string
   query?: string
@@ -272,19 +258,12 @@ export interface AgentsService {
   listLanguages(): Promise<Language[]>
 }
 
-// Matches the gateway response cache, so new curated children appear once
-// the gateway would serve them.
-const CATALOG_TTL_MS = 10 * 60 * 1000
-
 export function createAgentsService(
   source: AgentsSource,
   offeredSet: OfferedSet,
   roots: CuratedRoot[] = CURATED_ROOTS
 ): AgentsService {
-  let cachedCatalog: {
-    promise: Promise<CatalogItem[]>
-    loadedAt: number
-  } | null = null
+  const catalog = createCatalog(source, roots)
 
   async function guard<T>(action: () => Promise<T>): Promise<T> {
     try {
@@ -295,44 +274,6 @@ export function createAgentsService(
       }
       throw error
     }
-  }
-
-  async function loadCatalog(): Promise<CatalogItem[]> {
-    const groups = await Promise.all(
-      roots.map(async (root) => {
-        const childIds = await source.getChildIds(root.id)
-        return [
-          { id: root.id, collection: root.collection, parentId: null },
-          ...childIds.map((id) => ({
-            id,
-            collection: root.collection,
-            parentId: root.id
-          }))
-        ]
-      })
-    )
-    const seen = new Set<string>()
-    return groups.flat().filter((item) => {
-      if (seen.has(item.id)) return false
-      seen.add(item.id)
-      return true
-    })
-  }
-
-  function catalog(): Promise<CatalogItem[]> {
-    const now = Date.now()
-    if (
-      cachedCatalog != null &&
-      now - cachedCatalog.loadedAt < CATALOG_TTL_MS
-    ) {
-      return cachedCatalog.promise
-    }
-    const promise = loadCatalog().catch((error: unknown) => {
-      if (cachedCatalog?.promise === promise) cachedCatalog = null
-      throw error
-    })
-    cachedCatalog = { promise, loadedAt: now }
-    return promise
   }
 
   async function offeredListing(
@@ -361,7 +302,7 @@ export function createAgentsService(
   async function curatedVideo(
     id: string
   ): Promise<{ item: CatalogItem; media: MediaRecord }> {
-    const item = (await catalog()).find((i) => i.id === id)
+    const item = await catalog.find(id)
     const media = item == null ? null : await source.getMedia(id)
     if (item != null && media != null) return { item, media }
     throw new AgentsError(
@@ -443,17 +384,16 @@ export function createAgentsService(
     const offset = parseCursor(cursor)
     const entry = await offeredEntry(code)
 
-    const wanted = COLLECTIONS.find(
-      (c) => c.toLowerCase() === collection?.trim().toLowerCase()
-    )
-    if (collection != null && collection.trim() !== '' && wanted == null) {
+    const named = collection?.trim() ?? ''
+    const wanted = named === '' ? undefined : catalog.collectionNamed(named)
+    if (named !== '' && wanted == null) {
       throw new AgentsError(
         'bad_request',
         400,
-        `Unknown collection "${collection}". Use one of ${COLLECTIONS.join(', ')}.`
+        `Unknown collection "${collection}". Use one of ${catalog.collections.join(', ')}.`
       )
     }
-    const all = await catalog()
+    const all = await catalog.items()
     const items = all.filter((i) => wanted == null || i.collection === wanted)
     const listing = await offeredListing(
       all.map((i) => i.id),
