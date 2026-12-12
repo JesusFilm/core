@@ -5,6 +5,7 @@ import {
   addLanguageToVideo,
   updateParentCollectionLanguages
 } from '../video/lib/updateAvailableLanguages'
+import { publishVideoVariantIfRequested } from '../videoVariant/service/systemWrites'
 
 import { reconcileParentVariants } from './reconcileParentVariants'
 import { reconcileReasonSpecificVariant } from './reconcileReasonSpecificVariant'
@@ -208,16 +209,7 @@ export async function reconcileVideoVariantReconciliation(
   // again here would still be a stale in-memory value, so gate the write on the
   // row's state at write time, in the same statement, instead of a read-then-write.
   if (reconciliation.published && !variant.published) {
-    await prisma.$executeRaw`
-      UPDATE "VideoVariant"
-      SET published = true
-      WHERE id = ${variant.id}
-        AND published = false
-        AND EXISTS (
-          SELECT 1 FROM "VideoVariantReconciliation"
-          WHERE "videoVariantId" = ${variant.id} AND published = true
-        )
-    `
+    await publishVideoVariantIfRequested(variant)
   }
   try {
     await updateVideoVariantInAlgolia(variant.id)
