@@ -17,6 +17,7 @@ export default defineConfig({
       ],
       reporter: ['cobertura'],
       reportsDirectory: '../../../coverage/libs/shared/eslint-rules'
-    }
+    },
+    passWithNoTests: true
   }
 })

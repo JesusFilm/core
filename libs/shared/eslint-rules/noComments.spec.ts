@@ -225,6 +225,26 @@ const failures: Array<[string, string, MessageId?, string?]> = [
     'bareDisable'
   ],
   [
+    'ts-ignore carrying a link',
+    "// @ts-ignore https://example.com/issues/1\nconst a: number = '1'",
+    'tsIgnore'
+  ],
+  [
+    'a bare ts-expect-error grouped under a link',
+    "// https://example.com/issues/1\n// @ts-expect-error\nconst a: number = '1'",
+    'bareExpectError'
+  ],
+  [
+    'a bare eslint-disable-next-line grouped under a link',
+    '// https://example.com/issues/1\n// eslint-disable-next-line\nconsole.log(1)',
+    'bareDisable'
+  ],
+  [
+    'ts-ignore under a license header',
+    "// Copyright 2026 Example Inc.\n// @ts-ignore\nconst a: number = '1'",
+    'tsIgnore'
+  ],
+  [
     'a URL placeholder that is not a link',
     '// `https://<host>` is what we accept\nexport const a = 1'
   ],

@@ -70,11 +70,11 @@ function isDirective(value) {
   return DIRECTIVES.some((pattern) => pattern.test(value))
 }
 
-function failureReason(value) {
+function forbiddenDirective(value) {
   if (TS_IGNORE.test(value)) return 'tsIgnore'
   if (BARE_EXPECT_ERROR.test(value)) return 'bareExpectError'
   if (BARE_DISABLE.test(value)) return 'bareDisable'
-  return 'notAllowed'
+  return null
 }
 
 function isJsTypeAnnotation(filename, comment) {
@@ -302,15 +302,17 @@ export const noCommentsRule = {
             group.length > 1 &&
             group.some((comment) => LINK.test(comment.value))
           for (const comment of group) {
+            const forbidden = forbiddenDirective(comment.value)
+            if (forbidden != null) {
+              context.report({ loc: comment.loc, messageId: forbidden })
+              continue
+            }
             if (isLicense || groupLinks) continue
             if (isDirective(comment.value)) continue
             if (isJsTypeAnnotation(filename, comment)) continue
             if (isPublicDoc(comment)) continue
             if (LINK.test(comment.value)) continue
-            context.report({
-              loc: comment.loc,
-              messageId: failureReason(comment.value)
-            })
+            context.report({ loc: comment.loc, messageId: 'notAllowed' })
           }
         }
       }
