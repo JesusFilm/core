@@ -33,6 +33,19 @@ jobs:
         run: |
           echo "matrix=$(pnpm exec tsx tools/scripts/affected-apps.ts --projects apis/*)" >> $GITHUB_OUTPUT
           cat $GITHUB_OUTPUT
+  # Users migrations run before anything that reads the Users database rolls
+  # out. Those services connect with read-only logins, so their own startup
+  # `migrate deploy` fails if a migration is still pending.
+  users-migrate:
+    needs: affected
+    if: contains(needs.affected.outputs.matrix, 'api-users') || contains(needs.affected.outputs.matrix, 'api-journeys') || contains(needs.affected.outputs.matrix, 'api-media')
+    uses: ./.github/workflows/users-migrate-worker.yml
+    with:
+      env: stage
+    secrets:
+      AWS_DEFAULT_REGION: ${{ secrets.AWS_DEFAULT_REGION }}
+      JFP_AWS_ACCESS_KEY_ID: ${{ secrets.JFP_AWS_ACCESS_KEY_ID }}
+      JFP_AWS_SECRET_ACCESS_KEY: ${{ secrets.JFP_AWS_SECRET_ACCESS_KEY }}
   api-analytics:
     needs: affected
     if: contains(needs.affected.outputs.matrix, 'api-analytics')
@@ -50,8 +63,10 @@ jobs:
       AWS_NETWORK_CONFIG: ${{ secrets.AWS_NETWORK_CONFIG }}
       NX_CLOUD_ACCESS_TOKEN: ${{ secrets.NX_CLOUD_ACCESS_TOKEN }}
   api-journeys:
-    needs: affected
-    if: contains(needs.affected.outputs.matrix, 'api-journeys')
+    needs: [affected, users-migrate]
+    # Deploy when users-migrate succeeded or was skipped, never when it failed.
+    # !cancelled() stops a skipped need from skipping this job too.
+    if: ${{ !cancelled() && needs.affected.result == 'success' && contains(needs.affected.outputs.matrix, 'api-journeys') && (needs.users-migrate.result == 'success' || needs.users-migrate.result == 'skipped') }}
     uses: JesusFilm/core/.github/workflows/api-deploy-worker.yml@stage
     with:
       name: api-journeys
@@ -67,8 +82,10 @@ jobs:
       AWS_NETWORK_CONFIG: ${{ secrets.AWS_NETWORK_CONFIG }}
       NX_CLOUD_ACCESS_TOKEN: ${{ secrets.NX_CLOUD_ACCESS_TOKEN }}
   api-users:
-    needs: affected
-    if: contains(needs.affected.outputs.matrix, 'api-users')
+    needs: [affected, users-migrate]
+    # Deploy when users-migrate succeeded or was skipped, never when it failed.
+    # !cancelled() stops a skipped need from skipping this job too.
+    if: ${{ !cancelled() && needs.affected.result == 'success' && contains(needs.affected.outputs.matrix, 'api-users') && (needs.users-migrate.result == 'success' || needs.users-migrate.result == 'skipped') }}
     uses: JesusFilm/core/.github/workflows/api-deploy-worker.yml@stage
     with:
       name: api-users
@@ -99,8 +116,10 @@ jobs:
       AWS_NETWORK_CONFIG: ${{ secrets.AWS_NETWORK_CONFIG }}
       NX_CLOUD_ACCESS_TOKEN: ${{ secrets.NX_CLOUD_ACCESS_TOKEN }}
   api-media:
-    needs: affected
-    if: contains(needs.affected.outputs.matrix, 'api-media')
+    needs: [affected, users-migrate]
+    # Deploy when users-migrate succeeded or was skipped, never when it failed.
+    # !cancelled() stops a skipped need from skipping this job too.
+    if: ${{ !cancelled() && needs.affected.result == 'success' && contains(needs.affected.outputs.matrix, 'api-media') && (needs.users-migrate.result == 'success' || needs.users-migrate.result == 'skipped') }}
     uses: JesusFilm/core/.github/workflows/api-deploy-worker.yml@stage
     with:
       name: api-media
