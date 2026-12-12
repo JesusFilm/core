@@ -46,9 +46,10 @@ export async function service(logger?: Logger): Promise<void> {
       })
       // Only real link changes: bumping every container on every run would
       // make incremental consumers re-read all of them.
+      const nextChildIdSet = new Set(nextChildIds)
       if (
-        nextChildIds.length !== currentChildIds.size ||
-        nextChildIds.some((id) => !currentChildIds.has(id))
+        nextChildIdSet.size !== currentChildIds.size ||
+        [...nextChildIdSet].some((id) => !currentChildIds.has(id))
       )
         changedVideoIds.push(video.id)
     } catch (error) {

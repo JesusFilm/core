@@ -3541,7 +3541,7 @@ describe('video', () => {
         })
 
         expect(bumpVideoAndAncestorsUpdatedAt).toHaveBeenCalledWith([
-          expect.any(String)
+          'parent-id'
         ])
       })
 
@@ -4265,7 +4265,7 @@ describe('video', () => {
         )
 
         expect(bumpVideoAndAncestorsUpdatedAt).toHaveBeenCalledWith([
-          expect.any(String)
+          'child-id'
         ])
       })
     })
@@ -4875,6 +4875,50 @@ describe('video', () => {
           }),
           expect.anything()
         )
+      })
+
+      it("should bump the deleted video's parents", async () => {
+        prismaMock.userMediaRole.findUnique.mockResolvedValue({
+          id: 'userId',
+          userId: 'userId',
+          roles: ['publisher'],
+          createdAt: new Date(),
+          updatedAt: new Date()
+        })
+        prismaMock.video.findUnique.mockResolvedValue({
+          id: 'videoId',
+          published: false,
+          publishedAt: null,
+          parents: [{ id: 'parent-id' }],
+          variants: [],
+          cloudflareAssets: [],
+          bibleCitation: []
+        } as any)
+        prismaMock.video.delete.mockResolvedValue({
+          id: 'videoId'
+        } as any)
+
+        await authClient({
+          document: VIDEO_DELETE_MUTATION,
+          variables: {
+            id: 'videoId'
+          }
+        })
+
+        expect(prismaMock.video.findUnique).toHaveBeenCalledWith(
+          expect.objectContaining({
+            select: expect.objectContaining({
+              parents: { select: { id: true } }
+            })
+          })
+        )
+        // parents must be read before the delete severs the relation
+        expect(
+          prismaMock.video.findUnique.mock.invocationCallOrder[0]
+        ).toBeLessThan(prismaMock.video.delete.mock.invocationCallOrder[0])
+        expect(bumpVideoAndAncestorsUpdatedAt).toHaveBeenCalledWith([
+          'parent-id'
+        ])
       })
 
       it('should fail to delete video that has been published', async () => {
