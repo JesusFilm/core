@@ -1,7 +1,9 @@
 import nextConfig from '../../libs/shared/eslint/next.mjs'
+import { noCommentsConfig } from '../../libs/shared/eslint-rules/noComments.mjs'
 
 export default [
   ...nextConfig,
+  noCommentsConfig,
   {
     files: ['**/*.ts', '**/*.tsx', '**/*.js', '**/*.jsx'],
     rules: {

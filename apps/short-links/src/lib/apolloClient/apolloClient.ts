@@ -1,7 +1,7 @@
 import { ApolloClient, HttpLink, InMemoryCache } from '@apollo/client'
 import { registerApolloClient } from '@apollo/client-integration-nextjs'
 
-const ONE_HOUR_IN_SECONDS = 60 * 60 // 60 seconds times 60 minutes
+const ONE_HOUR_IN_SECONDS = 60 * 60
 
 export const { getClient: getApolloClient } = registerApolloClient(() => {
   const httpLink = new HttpLink({
