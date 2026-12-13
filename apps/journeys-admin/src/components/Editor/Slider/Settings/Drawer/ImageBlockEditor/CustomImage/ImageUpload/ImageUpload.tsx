@@ -44,6 +44,22 @@ async function detectRejectedFileType(
   }
 }
 
+// Sends the failure event for a file that was not uploaded. Labelling it reads
+// its contents, so callers don't wait for this: it must not hold up the next
+// drop.
+async function sendFileFailureEvent(
+  file: File,
+  fileErrorCode: ErrorCode | undefined,
+  eventErrorCode: string
+): Promise<void> {
+  sendImageUploadFailureEvent({
+    fileSize: file.size,
+    fileType: file.type,
+    errorCode: eventErrorCode,
+    detectedFileType: await detectRejectedFileType(file, fileErrorCode)
+  })
+}
+
 interface ImageUploadProps {
   onChange: (input: ImageBlockUpdateInput) => void
   setUploading?: (uploading?: boolean) => void
@@ -123,15 +139,7 @@ export function ImageUpload({
       setErrorCode(rejectionCode)
       setUploading?.(false)
       setSuccess(false)
-      sendImageUploadFailureEvent({
-        fileSize: rejection.file.size,
-        fileType: rejection.file.type,
-        errorCode: rejectionCode,
-        detectedFileType: await detectRejectedFileType(
-          rejection.file,
-          rejectionCode
-        )
-      })
+      void sendFileFailureEvent(rejection.file, rejectionCode, rejectionCode)
       return
     }
 
@@ -147,15 +155,11 @@ export function ImageUpload({
       setErrorCode(prepareErrorCode)
       setUploading?.(false)
       setSuccess(false)
-      sendImageUploadFailureEvent({
-        fileSize: droppedFile.size,
-        fileType: droppedFile.type,
-        errorCode: prepareErrorCode ?? 'upload-prepare-failed',
-        detectedFileType: await detectRejectedFileType(
-          droppedFile,
-          prepareErrorCode
-        )
-      })
+      void sendFileFailureEvent(
+        droppedFile,
+        prepareErrorCode,
+        prepareErrorCode ?? 'upload-prepare-failed'
+      )
       return
     }
 

@@ -1164,6 +1164,60 @@ describe('ImageUpload', () => {
     expect(result).toHaveBeenCalledTimes(2)
   })
 
+  it('should accept a drop while a rejected file is still being labelled', async () => {
+    mockFetch.mockResolvedValueOnce({
+      ok: true,
+      json: async () => await Promise.resolve(cfResponse)
+    } as unknown as Response)
+    const onChange = vi.fn()
+
+    render(
+      <MockedProvider
+        mocks={[
+          {
+            request: { query: CREATE_CLOUDFLARE_UPLOAD_BY_FILE },
+            result: {
+              data: {
+                createCloudflareUploadByFile: {
+                  id: 'uploadId',
+                  uploadUrl: 'https://upload.imagedelivery.net/uploadId',
+                  userId: 'userId',
+                  __typename: 'CloudflareImage'
+                }
+              }
+            }
+          }
+        ]}
+      >
+        <ImageUpload
+          onChange={onChange}
+          loading={false}
+          selectedBlock={imageBlock}
+        />
+      </MockedProvider>
+    )
+
+    // Reading the rejected video's contents for the failure event never ends
+    const video = new File(['not an image'], 'clip.mp4', { type: 'video/mp4' })
+    vi.spyOn(video, 'slice').mockReturnValue({
+      arrayBuffer: async () => await new Promise<ArrayBuffer>(() => undefined)
+    } as unknown as Blob)
+    let droppedFiles = [video]
+    const inputEl = screen.getByTestId('drop zone')
+    Object.defineProperty(inputEl, 'files', { get: () => droppedFiles })
+
+    fireEvent.drop(inputEl)
+    await waitFor(() =>
+      expect(screen.getByText('Upload Failed!')).toBeInTheDocument()
+    )
+
+    droppedFiles = [
+      new File([PNG_FILE_BYTES], 'testFile.png', { type: 'image/png' })
+    ]
+    fireEvent.drop(inputEl)
+    await waitFor(() => expect(onChange).toHaveBeenCalledTimes(1))
+  })
+
   it('should send image_upload_success GTM event on successful upload', async () => {
     mockFetch.mockResolvedValueOnce({
       ok: true,

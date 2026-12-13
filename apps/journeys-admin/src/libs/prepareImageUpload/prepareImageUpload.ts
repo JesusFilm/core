@@ -89,6 +89,16 @@ function parseSvg(text: string): SVGSVGElement | undefined {
 export async function detectImageType(
   file: Blob
 ): Promise<DetectedImageType | undefined> {
+  const rasterType = await detectRasterImageType(file)
+  if (rasterType != null) return rasterType
+  // SVG has no signature: it is recognised only by parsing the whole file
+  if (parseSvg(await file.text()) != null) return 'svg'
+}
+
+// Identifies a raster image by the signature in its first bytes
+async function detectRasterImageType(
+  file: Blob
+): Promise<Exclude<DetectedImageType, 'svg'> | undefined> {
   const bytes = new Uint8Array(await file.slice(0, HEADER_BYTES).arrayBuffer())
 
   if (matchesBytes(bytes, [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))
@@ -104,8 +114,6 @@ export async function detectImageType(
     return 'heif'
   if (readAscii(bytes, 0, 4) === 'RIFF' && readAscii(bytes, 8, 12) === 'WEBP')
     return 'webp'
-
-  if (parseSvg(await file.text()) != null) return 'svg'
 }
 
 // Formats people pick by mistake, matched on their leading bytes. Only used to
@@ -177,7 +185,12 @@ function isText(bytes: Uint8Array): boolean {
  * 'unknown'.
  */
 export async function describeFileContents(file: Blob): Promise<string> {
-  const imageType = await detectImageType(file)
+  // Checking for SVG reads the whole file as text. Past the upload limit,
+  // such as a large video, that costs too much just to label a failure.
+  const imageType =
+    file.size > MAX_IMAGE_UPLOAD_BYTES
+      ? await detectRasterImageType(file)
+      : await detectImageType(file)
   if (imageType != null) return imageType
 
   const bytes = new Uint8Array(await file.slice(0, HEADER_BYTES).arrayBuffer())

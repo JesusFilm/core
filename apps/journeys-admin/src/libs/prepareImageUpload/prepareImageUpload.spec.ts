@@ -7,6 +7,8 @@ import {
   detectImageType,
   prepareImageUpload
 } from './prepareImageUpload'
+import { MAX_IMAGE_UPLOAD_BYTES } from '../useImageUpload/constants'
+
 import { JPEG_FILE_BYTES, PNG_FILE_BYTES } from './prepareImageUpload.mock'
 
 function binaryFile(
@@ -177,6 +179,23 @@ describe('prepareImageUpload', () => {
   })
 
   describe('describeFileContents', () => {
+    it('should not read a file over the upload limit as text', async () => {
+      const file = textFile(
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"/>',
+        'huge.svg',
+        'image/svg+xml'
+      )
+      Object.defineProperty(file, 'size', {
+        value: MAX_IMAGE_UPLOAD_BYTES + 1
+      })
+      const text = vi.spyOn(file, 'text')
+
+      expect(await describeFileContents(file)).toBe('text')
+      expect(text).not.toHaveBeenCalled()
+      // Upload detection still reads it: it decides what can be uploaded
+      expect(await detectImageType(file)).toBe('svg')
+    })
+
     it.each([
       ['an accepted image', PNG_FILE_BYTES, 'png'],
       ['a PDF', asciiBytes('%PDF-1.7\n'), 'pdf'],
