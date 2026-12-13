@@ -1,5 +1,7 @@
 import { ErrorCode } from 'react-dropzone'
 
+import { MAX_IMAGE_UPLOAD_BYTES } from '../useImageUpload/constants'
+
 import {
   ImageUploadFileError,
   SVG_RASTER_LONGEST_EDGE,
@@ -7,8 +9,6 @@ import {
   detectImageType,
   prepareImageUpload
 } from './prepareImageUpload'
-import { MAX_IMAGE_UPLOAD_BYTES } from '../useImageUpload/constants'
-
 import { JPEG_FILE_BYTES, PNG_FILE_BYTES } from './prepareImageUpload.mock'
 
 function binaryFile(
