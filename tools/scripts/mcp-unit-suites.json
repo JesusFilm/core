@@ -141,6 +141,8 @@
       "apps/journeys-admin/src/components/Editor/Slider/Settings/Drawer/Drawer.spec.tsx",
       "apps/journeys-admin/src/components/JourneyList/JourneyCard/JourneyCard.spec.tsx",
       "apps/journeys-admin/src/components/Editor/Toolbar/Toolbar.spec.tsx",
+      "apps/journeys-admin/src/components/PageWrapper/NavigationDrawer/UserNavigation/UserMenu/UserMenu.spec.tsx",
+      "apps/journeys-admin/src/components/PageWrapper/NavigationDrawer/UserNavigation/UserNavigation.spec.tsx",
       "apps/journeys-admin/src/libs/useJourneyCreateMutation/useJourneyCreateMutation.spec.tsx"
     ]
   }

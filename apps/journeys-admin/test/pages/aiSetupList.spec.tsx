@@ -18,18 +18,18 @@ vi.mock('../../src/libs/auth', () => ({
 }))
 vi.mock('../../src/components/PageWrapper', () => ({
   PageWrapper: ({
-    mainHeaderBanner,
+    mainBodyOverlay,
     mainHeaderChildren,
     children
   }: {
-    mainHeaderBanner: ReactNode
+    mainBodyOverlay: ReactNode
     mainHeaderChildren: ReactNode
     children: ReactNode
   }) => (
     <>
-      {mainHeaderBanner}
       {mainHeaderChildren}
       {children}
+      {mainBodyOverlay}
     </>
   )
 }))
@@ -86,13 +86,13 @@ describe('Journeys list AI setup entry point', () => {
     query.type = undefined
   })
 
-  it('places the banner above the team switcher', async () => {
+  it('renders the Home overlay after the list and keeps the team switcher available', async () => {
     renderList()
     const invitation = await screen.findByText(
       'Connect an AI agent to help edit your journeys.'
     )
     expect(
-      invitation.compareDocumentPosition(screen.getByText('Team switcher')) &
+      screen.getByText('Journey list').compareDocumentPosition(invitation) &
         Node.DOCUMENT_POSITION_FOLLOWING
     ).toBeTruthy()
     expect(screen.getByText('Journey list')).toBeVisible()

@@ -11,12 +11,14 @@ interface MembershipPage {
 }
 interface ConnectionMembershipProps {
   connection: { id: string; clientId: string; version: number }
+  disabled?: boolean
   csrf: string
   send: <T>(path: string, body: unknown) => Promise<T>
 }
 
 export function ConnectionMembership({
   connection,
+  disabled = false,
   csrf,
   send
 }: ConnectionMembershipProps): ReactElement {
@@ -50,7 +52,7 @@ export function ConnectionMembership({
   return (
     <Stack spacing={1}>
       <Button
-        disabled={busy}
+        disabled={busy || disabled}
         onClick={() => handleLoad()}
         aria-label={t('View current eligible journeys for connection {{id}}', {
           id: connection.id
@@ -74,7 +76,10 @@ export function ConnectionMembership({
         <Typography key={journey.id}>{journey.title}</Typography>
       ))}
       {page?.nextCursor && (
-        <Button disabled={busy} onClick={() => handleLoad(page.nextCursor!)}>
+        <Button
+          disabled={busy || disabled}
+          onClick={() => handleLoad(page.nextCursor!)}
+        >
           {t('Next eligible journeys')}
         </Button>
       )}
