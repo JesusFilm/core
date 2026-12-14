@@ -2360,7 +2360,9 @@ describe('independent connection actions', () => {
     )
     render(<ConnectedAgents issuer="https://auth.example" />)
     fireEvent.click(
-      await screen.findByRole('button', { name: 'Renew connection connection-a' })
+      await screen.findByRole('button', {
+        name: 'Renew connection connection-a'
+      })
     )
     fireEvent.click(screen.getByRole('button', { name: 'Review renewal' }))
     await waitFor(() => expect(finishReview).toBeDefined())
@@ -2374,7 +2376,9 @@ describe('independent connection actions', () => {
       target: { value: 'Codex on PC' }
     })
     fireEvent.click(
-      screen.getByRole('button', { name: 'Save name for connection connection-b' })
+      screen.getByRole('button', {
+        name: 'Save name for connection connection-b'
+      })
     )
     await waitFor(() => expect(finishName).toBeDefined())
     await act(async () =>
@@ -2387,12 +2391,20 @@ describe('independent connection actions', () => {
         })
       )
     )
-    expect(screen.getByRole('button', { name: 'Approve renewal' })).toBeEnabled()
+    expect(
+      screen.getByRole('button', { name: 'Approve renewal' })
+    ).toBeEnabled()
     await act(async () =>
-      finishName(Response.json({ id: 'connection-b', displayName: 'Codex on PC' }))
+      finishName(
+        Response.json({ id: 'connection-b', displayName: 'Codex on PC' })
+      )
     )
-    expect(await screen.findByRole('heading', { name: 'Codex on PC' })).toBeVisible()
-    expect(screen.getByRole('button', { name: 'Approve renewal' })).toBeEnabled()
+    expect(
+      await screen.findByRole('heading', { name: 'Codex on PC' })
+    ).toBeVisible()
+    expect(
+      screen.getByRole('button', { name: 'Approve renewal' })
+    ).toBeEnabled()
   })
 
   it('keeps B usable while A reviews and does not replace B confirmation with A review', async () => {
