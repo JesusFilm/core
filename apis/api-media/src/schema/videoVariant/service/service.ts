@@ -374,9 +374,8 @@ export async function saveUploadedVideoVariant({
   onSaved,
   logger
 }: SaveUploadedVideoVariantInput): Promise<VideoVariant> {
-  const { videoId, edition } = identity
   await assertVariantWriteAllowedForContainer({
-    videoId,
+    videoId: identity.videoId,
     hls: media.hls,
     share: media.share,
     muxVideoId: media.muxVideoId
@@ -390,9 +389,10 @@ export async function saveUploadedVideoVariant({
           data
         })
       : await prisma.videoVariant.create({ data: { ...identity, ...data } })
-  // The saved row's language, which differs from the upload's if the existing
-  // Variant was reassigned to another language.
-  const { languageId } = variant
+  // Everything after the write describes the saved row. An existing Variant is
+  // matched by id, and an editor can since have moved it to another video,
+  // language or edition, so the upload's identity may no longer match it.
+  const { videoId, languageId, edition } = variant
 
   try {
     if (published) {

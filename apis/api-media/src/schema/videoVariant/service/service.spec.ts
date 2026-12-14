@@ -228,6 +228,34 @@ describe('videoVariant service', () => {
       )
     })
 
+    it('follows up on the saved variant video and edition when it was moved', async () => {
+      prismaMock.videoVariant.update.mockResolvedValue({
+        ...variant,
+        videoId: 'other',
+        languageId: '496',
+        edition: 'directors-cut'
+      })
+
+      await saveUploadedVideoVariant({
+        ...upload,
+        existingVariantId: 'variant',
+        published: true
+      })
+
+      expect(addLanguageToVideo).toHaveBeenCalledWith('other', '496')
+      expect(updateParentCollectionLanguages).toHaveBeenCalledWith('other')
+      expect(mockedBump).toHaveBeenCalledWith(['other'])
+      expect(ensureLanguageHasVideosTrue).toHaveBeenCalledWith('496')
+      expect(requestVideoVariantReconciliation).toHaveBeenCalledWith(
+        expect.objectContaining({
+          videoVariantId: 'variant',
+          videoId: 'other',
+          languageId: '496',
+          edition: 'directors-cut'
+        })
+      )
+    })
+
     it('does not mark the language for a draft upload', async () => {
       await saveUploadedVideoVariant({ ...upload, published: false })
 

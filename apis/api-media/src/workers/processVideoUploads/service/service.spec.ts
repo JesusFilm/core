@@ -88,7 +88,9 @@ describe('processVideoUploads service', () => {
     } as any)
     prismaMock.videoVariant.update.mockResolvedValue({
       id: 'variant-id',
-      languageId: '529'
+      videoId: 'video-id',
+      languageId: '529',
+      edition: 'standard'
     } as any)
 
     await service(mockJob, mockLogger)
@@ -172,7 +174,9 @@ describe('processVideoUploads service', () => {
     } as any)
     prismaMock.videoVariant.update.mockResolvedValue({
       id: 'variant-id',
-      languageId: '529'
+      videoId: 'video-id',
+      languageId: '529',
+      edition: 'standard'
     } as any)
 
     await service(uploadJob, mockLogger)
