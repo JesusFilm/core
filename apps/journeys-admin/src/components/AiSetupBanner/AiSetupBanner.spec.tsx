@@ -77,13 +77,14 @@ const journey = {
   slug: 'current-journey',
   team: { id: 'journey-team' }
 }
+const gospelPrompt =
+  'Use NextSteps MCP to update the journey at https://your.nextstep.is/untitled-journey-actual-link. Make it a short, welcoming introduction to the Christian gospel for someone exploring faith.\n\nHelp the reader understand that God loves them and wants them to know him. Explain how sin separates us from God and how Jesus’ death and resurrection make it possible to be reconciled to God. Show what it means to respond by trusting Jesus as Savior and Lord. End with a gentle invitation to respond in faith or keep exploring.\n\nDecide how to split the story across cards so it flows naturally. Give readers meaningful choices they can tap, such as exploring a question, taking a moment to reflect, or continuing to the next part. Use relevant images where they help communicate the point of the card, and keep the text and buttons easy to read.\n\nWhichever path a reader takes, add further-reading links to the final card they land on. Choose resources that fit that ending and use link labels that tell readers what they’ll find.'
 const copied = 'Prompt copied. Paste it into your AI agent to try it out.'
 const starter = {
   __typename: 'Journey',
   id: 'created',
   slug: 'untitled-journey-actual-link',
   status: 'published',
-  aiEditingEnabled: true,
   team: { __typename: 'Team', id: 'team' }
 }
 function domainMock(teamId: string, hostname?: string) {
@@ -120,6 +121,26 @@ function starterMock(
     delay
   }
 }
+
+function starterAiEditingMock(aiEditingEnabled: boolean): MockedResponse {
+  return {
+    request: {
+      query: ADMIN_JOURNEY_AI_EDITING,
+      variables: { id: starter.id }
+    },
+    maxUsageCount: 10,
+    result: {
+      data: {
+        adminJourney: {
+          __typename: 'Journey',
+          id: starter.id,
+          aiEditingEnabled
+        }
+      }
+    }
+  }
+}
+
 function renderBanner({
   flags = { nextstepsMcp: true },
   publicUrl = 'https://mcp.example/mcp',
@@ -180,6 +201,7 @@ function renderBanner({
                 }
               },
               ...mocks,
+              starterAiEditingMock(true),
               domainMock('team'),
               domainMock('journey-team')
             ]}
@@ -486,7 +508,7 @@ describe('AiSetupBanner', () => {
     expect(writeText).not.toHaveBeenCalled()
   })
 
-  it('copies an approval-first prompt for the current AI-enabled journey without creating or enabling anything', async () => {
+  it('copies the same gospel prompt for the current AI-enabled journey without creating another', async () => {
     connections([
       { connections: [{ ...grant, mode: 'edit' }], nextCursor: null }
     ])
@@ -495,13 +517,13 @@ describe('AiSetupBanner', () => {
     fireEvent.click(await action('Try now'))
     expect(await screen.findByText(copied)).toBeVisible()
     expect(writeText).toHaveBeenCalledWith(
-      'Use NextSteps MCP to review the journey at https://your.nextstep.is/current-journey. Suggest one change that fits its content, then wait for my approval before saving.'
+      gospelPrompt.replace('/untitled-journey-actual-link', '/current-journey')
     )
     expect(onJourneyDetails).not.toHaveBeenCalled()
     expect(push).not.toHaveBeenCalled()
   })
 
-  it('creates one confirmed published starter in the current team, opens it, then copies its actual link', async () => {
+  it('confirms AI editing through the Admin query after creating a published starter, then opens it and copies its link', async () => {
     connections([
       { connections: [{ ...grant, mode: 'edit' }], nextCursor: null }
     ])
@@ -519,9 +541,7 @@ describe('AiSetupBanner', () => {
       id: expect.any(String)
     })
     expect(push).toHaveBeenCalledWith('/journeys/created')
-    expect(writeText).toHaveBeenCalledWith(
-      'Use NextSteps MCP to update the journey at https://your.nextstep.is/untitled-journey-actual-link. Make it a short, welcoming introduction to the Christian gospel for someone exploring faith.\n\nHelp the reader understand that God loves them and wants them to know him. Explain how sin separates us from God and how Jesus’ death and resurrection make it possible to be reconciled to God. Show what it means to respond by trusting Jesus as Savior and Lord. End with a gentle invitation to respond in faith or keep exploring.\n\nDecide how to split the story across cards so it flows naturally. Give readers meaningful choices they can tap, such as exploring a question, taking a moment to reflect, or continuing to the next part. Use relevant images where they help communicate the point of the card, and keep the text and buttons easy to read.\n\nWhichever path a reader takes, add further-reading links to the final card they land on. Choose resources that fit that ending and use link labels that tell readers what they’ll find.'
-    )
+    expect(writeText).toHaveBeenCalledWith(gospelPrompt)
     expect(push.mock.invocationCallOrder[0]).toBeLessThan(
       writeText.mock.invocationCallOrder[0]
     )
@@ -847,20 +867,11 @@ describe('AiSetupBanner', () => {
     expect(push).not.toHaveBeenCalled()
   })
 
-  it('does not expose a prompt for an unconfirmed starter result', async () => {
+  it('does not expose a prompt when Admin reports that AI editing is off', async () => {
     connections([
       { connections: [{ ...grant, mode: 'edit' }], nextCursor: null }
     ])
-    renderBanner({
-      mocks: [
-        {
-          request: { query: CREATE_AI_STARTER, variables: () => true },
-          result: {
-            data: { journeyCreate: { ...starter, aiEditingEnabled: false } }
-          }
-        }
-      ]
-    })
+    renderBanner({ mocks: [starterMock(), starterAiEditingMock(false)] })
     fireEvent.click(await action('Try now'))
     expect(await screen.findByRole('alert')).toHaveTextContent(
       'Could not confirm the starter.'

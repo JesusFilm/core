@@ -71,12 +71,11 @@ function fixture() {
     languages,
     providers
   )
-  const invoke = (source: Record<string, unknown>) => {
+  const post = (payload: Record<string, unknown>) => {
     const body = JSON.stringify({
       credential: 'protected-context',
       permitId: '11111111-1111-4111-8111-111111111111',
-      request,
-      sources: [source]
+      ...payload
     })
     return handler(
       new Request('https://media.example/mcp/media-sources', {
@@ -92,6 +91,14 @@ function fixture() {
       })
     )
   }
+  const invoke = (source: Record<string, unknown>) =>
+    post({ request, sources: [source] })
+  const search = (source: Record<string, unknown>) => {
+    const input = { journeyId: 'journey', ...source }
+    const request = readRequest.parse({ tool: 'journey_media_search', input })
+    claims.requestHash = fingerprint(request)
+    return post({ request, search: request.input })
+  }
   providers.image.mockResolvedValue({
     kind: 'image',
     src: 'https://imagedelivery.net/account/asset/public',
@@ -99,11 +106,108 @@ function fixture() {
     height: 600,
     blurhash: 'trusted'
   })
-  return { media, journeys, providers, claims, invoke, config }
+  return {
+    media,
+    journeys,
+    languages,
+    providers,
+    claims,
+    invoke,
+    search,
+    config
+  }
 }
 
 describe('media source owner', () => {
   beforeEach(() => vi.clearAllMocks())
+
+  it('resolves a Watch URL by exact variant, in Watch candidate order', async () => {
+    const f = fixture()
+    f.media.videoVariant.findMany.mockResolvedValue([
+      { slug: 'clip/english' },
+      { slug: 'series/clip' }
+    ] as never)
+    f.media.videoVariant.findFirst.mockResolvedValue({
+      videoId: 'exact',
+      languageId: '496'
+    } as never)
+    const response = await f.search({
+      source: 'internal',
+      watchUrl: 'https://www.jesusfilm.org/watch/series.html/clip.html'
+    })
+    expect(response.status).toBe(200)
+    expect(await response.json()).toMatchObject({
+      data: {
+        items: [{ source: 'internal', videoId: 'exact', languageId: '496' }],
+        nextCursor: null
+      }
+    })
+    expect(f.media.videoVariant.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { slug: { in: ['series/clip', 'clip/english'] } }
+      })
+    )
+    expect(f.media.videoVariant.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          published: true,
+          slug: 'series/clip',
+          video: { is: expect.objectContaining({ published: true }) }
+        })
+      })
+    )
+    expect(f.media.video.findMany).not.toHaveBeenCalled()
+    expect(f.providers.youtube).not.toHaveBeenCalled()
+  })
+
+  it('returns no substitutes when the Watch variant is missing from the catalog', async () => {
+    const f = fixture()
+    f.media.videoVariant.findMany.mockResolvedValue([])
+    const response = await f.search({
+      source: 'internal',
+      watchUrl:
+        'https://www.jesusfilm.org/watch/jesus.html/spanish-latin-american.html'
+    })
+    expect(await response.json()).toMatchObject({
+      data: { items: [], nextCursor: null }
+    })
+    expect(f.media.video.findMany).not.toHaveBeenCalled()
+    expect(f.media.muxVideo.findMany).not.toHaveBeenCalled()
+  })
+
+  it('does not choose the alternate slug when the exact variant is unavailable', async () => {
+    const f = fixture()
+    f.media.videoVariant.findMany.mockResolvedValue([
+      { slug: 'series/clip' },
+      { slug: 'clip/english' }
+    ] as never)
+    f.media.videoVariant.findFirst.mockResolvedValue(null)
+    const response = await f.search({
+      source: 'internal',
+      watchUrl: 'https://www.jesusfilm.org/watch/series.html/clip.html'
+    })
+    expect(await response.json()).toMatchObject({ data: { items: [] } })
+    expect(f.media.videoVariant.findFirst).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ slug: 'series/clip' })
+      })
+    )
+  })
+
+  it('looks up a Journey language without requiring a video variant', async () => {
+    const f = fixture()
+    f.languages.language.findMany.mockResolvedValue([
+      { id: '496', bcp47: 'es', iso3: 'spa', name: [{ value: 'Spanish' }] }
+    ] as never)
+    const response = await f.search({ source: 'languages', query: 'Spanish' })
+    expect(await response.json()).toMatchObject({
+      data: {
+        items: [{ languageId: '496', bcp47: 'es', name: 'Spanish' }],
+        nextCursor: null
+      }
+    })
+    expect(f.media.videoVariant.findMany).not.toHaveBeenCalled()
+  })
 
   it('resolves a confirmed ordinary file image under its originating connection without a generation job', async () => {
     const f = fixture()

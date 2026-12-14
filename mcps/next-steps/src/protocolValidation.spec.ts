@@ -366,6 +366,13 @@ describe('media placement guidance in tool discovery', () => {
       const description = tools.find(
         (tool) => tool.name === 'journey_edit'
       )!.description
+      expect(description).toContain(
+        'When creating, editing or rebuilding, never add, move or convert a Card so that video opens the journey unless the user explicitly asks to open with video'
+      )
+      expect(description).toContain(
+        'For all video content, embed a matching library video or another supported playable source. If none can be attached, explain the blocker and get explicit approval before adding an external video button.'
+      )
+      expect(description).toContain('journey_details_set.languageId')
       if (!media.sources) {
         expect(description).not.toContain('Media placement:')
         expect(description).not.toContain('approved-image-id')
@@ -395,14 +402,23 @@ describe('media placement guidance in tool discovery', () => {
         'autoplay: true and muted: true',
         'subtitleLanguageId: null and showGeneratedSubtitles: false',
         'without sound or waiting for video completion',
-        'standalone video when the viewer is meant to watch the clip',
-        'only foreground content block on its own Card',
+        'standalone video the only foreground content on a fullscreen Card',
         'step_default_set to connect its Step to the intended next Step',
         'defaults playback-end navigation to that successor when no action is set',
         'An explicit action_set, including a clear, takes precedence',
         'Preserve existing explicit end actions'
       ])
         expect(description).toContain(guidance)
+      const searchDescription = tools.find(
+        (tool) => tool.name === 'journey_media_search'
+      )!.description
+      expect(searchDescription).toContain(
+        'Resolve Jesus Film Watch links with source: "internal" and watchUrl for the exact video and language'
+      )
+      expect(searchDescription).toContain('watchUrl')
+      expect(searchDescription).toContain(
+        'query for Journey language names and codes'
+      )
       expect(description).not.toContain(
         'Prefer a Contained image cover on a new Card'
       )
