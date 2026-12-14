@@ -83,6 +83,7 @@ model UserAIAgent {
   grantId            String    @unique
   userId             String
   clientId           String
+  displayName        String?   @db.VarChar(120)
   environment        String
   mode               String
   journeyIds         String[]

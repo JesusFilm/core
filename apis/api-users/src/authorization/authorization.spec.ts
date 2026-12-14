@@ -406,6 +406,20 @@ describe('consent HTTP handler units', () => {
     })
     expect(eligibility).not.toHaveBeenCalled()
   })
+
+  it.each([
+    '',
+    'https://untrusted.example',
+    config.AUTH_ADMIN_ORIGIN + '.untrusted.example'
+  ])(
+    'rejects naming with a missing or untrusted origin: %s',
+    async (origin) => {
+      expect(
+        await request('name', {}, origin, '/connections/connection/name')
+      ).toMatchObject({ status: 403 })
+      expect(identity.authenticate).not.toHaveBeenCalled()
+    }
+  )
 })
 
 function deferred() {

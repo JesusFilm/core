@@ -35,6 +35,7 @@ import {
 
 import { ConnectionAccess } from './ConnectionAccess'
 import { ConnectionMembership } from './ConnectionMembership'
+import { ConnectionName, type ConnectionNameChange } from './ConnectionName'
 
 interface RenewalReview {
   reviewToken: string
@@ -59,6 +60,10 @@ export function ConnectedAgents({
   const announced = useRef(new Set<string>())
   const currentOwner = useRef(userId)
   const lifecycle = useRef(0)
+  const pendingNames = useRef(new Set<string>())
+  const nameRevision = useRef(0)
+  const nameRevisions = useRef(new Map<string, number>())
+  const [naming, setNaming] = useState(new Set<string>())
   currentOwner.current = userId
   const [page, setPage] = useState<ConnectionPage>()
   const [owner, setOwner] = useState<string>()
@@ -155,6 +160,9 @@ export function ConnectedAgents({
 
   useEffect(() => {
     lifecycle.current++
+    pendingNames.current.clear()
+    nameRevisions.current.clear()
+    setNaming(new Set())
     let cancelled = false
     setPage(undefined)
     setSelected(undefined)
@@ -190,6 +198,7 @@ export function ConnectedAgents({
 
   async function handleRefresh(after?: string): Promise<void> {
     const generation = lifecycle.current
+    const revision = nameRevision.current
     setBusy(true)
     setError(false)
     setDeleteError(false)
@@ -208,7 +217,16 @@ export function ConnectedAgents({
         ...result,
         connections: after
           ? [...(current?.connections ?? []), ...result.connections]
-          : result.connections
+          : result.connections.map((connection) => {
+              if ((nameRevisions.current.get(connection.id) ?? 0) <= revision)
+                return connection
+              const latest = current?.connections.find(
+                ({ id }) => id === connection.id
+              )
+              return latest
+                ? { ...connection, displayName: latest.displayName }
+                : connection
+            })
       }))
       setOwner(userId)
       announceCompletion(completed)
@@ -225,6 +243,52 @@ export function ConnectedAgents({
     } finally {
       if (currentOwner.current === userId && lifecycle.current === generation)
         setBusy(false)
+    }
+  }
+  async function handleName(
+    connection: Connection,
+    change: ConnectionNameChange
+  ): Promise<boolean> {
+    if (!page || busy || pendingNames.current.has(connection.id)) return false
+    const generation = lifecycle.current
+    pendingNames.current.add(connection.id)
+    setNaming(new Set(pendingNames.current))
+    if (selected?.id === connection.id) {
+      setSelected(undefined)
+      setReview(undefined)
+    }
+    try {
+      const result = await send<{ id: string; displayName: string | null }>(
+        `/${encodeURIComponent(connection.id)}/name`,
+        {
+          csrf: page.csrf,
+          expectedVersion: connection.version,
+          clientId: connection.clientId,
+          ...change
+        }
+      )
+      if (currentOwner.current !== userId || lifecycle.current !== generation)
+        return false
+      nameRevisions.current.set(connection.id, ++nameRevision.current)
+      setPage(
+        (current) =>
+          current && {
+            ...current,
+            connections: current.connections.map((row) =>
+              row.id === connection.id
+                ? { ...row, displayName: result.displayName }
+                : row
+            )
+          }
+      )
+      return true
+    } catch {
+      return false
+    } finally {
+      if (currentOwner.current === userId && lifecycle.current === generation) {
+        pendingNames.current.delete(connection.id)
+        setNaming(new Set(pendingNames.current))
+      }
     }
   }
   async function handleReview(): Promise<void> {
@@ -377,13 +441,16 @@ export function ConnectedAgents({
                       justifyContent: 'space-between'
                     }}
                   >
-                    <Typography
-                      variant="h6"
-                      component="h3"
-                      sx={{ overflowWrap: 'anywhere', minWidth: 0 }}
-                    >
-                      {t('Agent connection {{id}}', { id: connection.id })}
-                    </Typography>
+                    <ConnectionName
+                      connection={connection}
+                      disabled={
+                        busy ||
+                        naming.has(connection.id) ||
+                        connection.status === 'pending' ||
+                        connection.status === 'disconnected'
+                      }
+                      onSave={(change) => handleName(connection, change)}
+                    />
                     <Chip
                       label={statuses[connection.status]}
                       size="small"
@@ -507,6 +574,7 @@ export function ConnectedAgents({
                           }
                           disabled={
                             busy ||
+                            naming.has(connection.id) ||
                             connection.status === 'pending' ||
                             connection.status === 'disconnected'
                           }

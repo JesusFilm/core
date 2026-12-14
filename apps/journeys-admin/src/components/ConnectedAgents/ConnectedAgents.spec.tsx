@@ -1,4 +1,11 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within
+} from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import router from 'next-router-mock'
 import { SnackbarProvider } from 'notistack'
@@ -47,6 +54,323 @@ const connection = {
   ]
 }
 
+describe('connection naming', () => {
+  beforeEach(() => {
+    session.ownerId = 'alice'
+    session.firebaseId = 'alice'
+    authStateReady.mockResolvedValue(undefined)
+  })
+  afterEach(() => vi.unstubAllGlobals())
+
+  function serveNames({
+    delay,
+    fail = false
+  }: { delay?: Promise<Response>; fail?: boolean } = {}) {
+    const rows = [
+      {
+        ...connection,
+        clientName: 'Codex',
+        displayName: null as string | null
+      },
+      {
+        ...connection,
+        id: 'second-connection',
+        clientName: 'Codex',
+        displayName: null as string | null
+      }
+    ]
+    const requests: Array<{ url: string; body: Record<string, unknown> }> = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init: RequestInit) => {
+        const body = JSON.parse(init.body as string) as Record<string, unknown>
+        requests.push({ url, body })
+        if (url.endsWith('/completion'))
+          return Response.json({ connectionIds: [] })
+        if (url.endsWith('/name')) {
+          if (delay) return delay
+          if (fail) return new Response('{}', { status: 409 })
+          const row = rows.find(({ id }) => url.includes(`/${id}/`))!
+          row.displayName =
+            body.operation === 'reset' ? null : String(body.name)
+          return Response.json({ id: row.id, displayName: row.displayName })
+        }
+        return Response.json({
+          csrf: 'csrf',
+          connections: session.ownerId === 'alice' ? rows : [],
+          nextCursor: null
+        })
+      })
+    )
+    return { rows, requests }
+  }
+
+  async function rename(id: string, name: string) {
+    fireEvent.click(
+      await screen.findByRole('button', { name: `Rename connection ${id}` })
+    )
+    fireEvent.change(screen.getByRole('textbox', { name: 'Connection name' }), {
+      target: { value: name }
+    })
+    fireEvent.click(
+      screen.getByRole('button', { name: `Save name for connection ${id}` })
+    )
+  }
+
+  it('uses the registered name or a short connection ID and keeps full IDs in details', async () => {
+    const { rows } = serveNames()
+    rows[0].clientName = '<b>Codex</b>'
+    Object.assign(rows[1], {
+      clientName: null,
+      id: '12345678-abcd-1234-5678-123456789012'
+    })
+    render(<ConnectedAgents issuer="https://auth.example" />)
+    const title = await screen.findByRole('heading', { name: '<b>Codex</b>' })
+    expect(title.querySelector('b')).toBeNull()
+    expect(
+      screen.getByRole('heading', { name: 'Agent connection 12345678' })
+    ).toBeVisible()
+    for (const button of screen.getAllByRole('button', {
+      name: 'Connection details'
+    }))
+      fireEvent.click(button)
+    expect(
+      screen.getByText('Connection: 12345678-abcd-1234-5678-123456789012')
+    ).toBeVisible()
+    expect(screen.getAllByText('Client: client-a')).toHaveLength(2)
+  })
+
+  it('persists different labels for one client through refresh and reopening, then resets one to its default', async () => {
+    const { requests } = serveNames()
+    const view = render(<ConnectedAgents issuer="https://auth.example" />)
+    await rename(connection.id, '  Codex on Mac  ')
+    await screen.findByRole('heading', { name: 'Codex on Mac' })
+    await rename('second-connection', 'Codex on PC')
+    await screen.findByRole('heading', { name: 'Codex on PC' })
+    expect(
+      requests.find(({ url }) => url.endsWith('/connection-a/name'))?.body
+    ).toEqual({
+      csrf: 'csrf',
+      expectedVersion: 7,
+      clientId: 'client-a',
+      operation: 'rename',
+      name: 'Codex on Mac'
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh connections' }))
+    await waitFor(() =>
+      expect(
+        screen.getByRole('button', { name: 'Refresh connections' })
+      ).toBeEnabled()
+    )
+    expect(screen.getByRole('heading', { name: 'Codex on Mac' })).toBeVisible()
+    view.unmount()
+    render(<ConnectedAgents issuer="https://auth.example" />)
+    await screen.findByRole('heading', { name: 'Codex on PC' })
+    fireEvent.click(
+      screen.getByRole('button', {
+        name: 'Reset name for connection connection-a'
+      })
+    )
+    expect(await screen.findByRole('heading', { name: 'Codex' })).toBeVisible()
+    expect(screen.getByRole('heading', { name: 'Codex on PC' })).toBeVisible()
+    expect(
+      requests.find(({ body }) => body.operation === 'reset')?.body
+    ).toEqual({
+      csrf: 'csrf',
+      expectedVersion: 7,
+      clientId: 'client-a',
+      operation: 'reset'
+    })
+    expect(
+      screen.queryByRole('button', {
+        name: 'Reset name for connection connection-a'
+      })
+    ).not.toBeInTheDocument()
+  })
+
+  it('blocks blank and control input, allows cancel and renders owner text literally', async () => {
+    const { requests } = serveNames()
+    render(<ConnectedAgents issuer="https://auth.example" />)
+    fireEvent.click(
+      await screen.findByRole('button', {
+        name: 'Rename connection connection-a'
+      })
+    )
+    const input = screen.getByRole('textbox', { name: 'Connection name' })
+    expect(input).toHaveAttribute('maxLength', '120')
+    const save = screen.getByRole('button', {
+      name: 'Save name for connection connection-a'
+    })
+    for (const value of ['   ', 'a\u0000b', 'a'.repeat(121)]) {
+      fireEvent.change(input, { target: { value } })
+      expect(save).toBeDisabled()
+    }
+    expect(requests.some(({ url }) => url.endsWith('/name'))).toBe(false)
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(screen.queryByRole('textbox')).not.toBeInTheDocument()
+    await rename(connection.id, '<img src=x onerror=alert(1)>')
+    const title = await screen.findByRole('heading', {
+      name: '<img src=x onerror=alert(1)>'
+    })
+    expect(title.querySelector('img')).toBeNull()
+  })
+
+  it('disables repeat actions on the pending row while keeping the other row usable', async () => {
+    let finish!: (response: Response) => void
+    const delay = new Promise<Response>((resolve) => {
+      finish = resolve
+    })
+    const { requests } = serveNames({ delay })
+    render(<ConnectedAgents issuer="https://auth.example" />)
+    await rename(connection.id, 'Mac')
+    await waitFor(() =>
+      expect(requests.some(({ url }) => url.endsWith('/name'))).toBe(true)
+    )
+    expect(
+      screen.getByRole('button', {
+        name: 'Save name for connection connection-a'
+      })
+    ).toBeDisabled()
+    for (const action of [
+      'Renew connection',
+      'Disconnect connection',
+      'Change access for connection'
+    ]) {
+      expect(
+        screen.getByRole('button', { name: `${action} connection-a` })
+      ).toBeDisabled()
+      expect(
+        screen.getByRole('button', { name: `${action} second-connection` })
+      ).toBeEnabled()
+    }
+    expect(
+      screen.getByRole('button', {
+        name: 'Rename connection second-connection'
+      })
+    ).toBeEnabled()
+    await act(async () =>
+      finish(Response.json({ id: connection.id, displayName: 'Mac' }))
+    )
+    await screen.findByRole('heading', { name: 'Mac' })
+    expect(
+      screen.getByRole('button', { name: 'Renew connection connection-a' })
+    ).toBeEnabled()
+  })
+
+  it('keeps the current name and entered value on failure and lets the owner retry', async () => {
+    serveNames({ fail: true })
+    render(<ConnectedAgents issuer="https://auth.example" />)
+    await rename(connection.id, 'Mac')
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Could not update the connection name.'
+    )
+    expect(
+      screen.getByRole('textbox', { name: 'Connection name' })
+    ).toHaveValue('Mac')
+    expect(
+      screen.getByRole('button', {
+        name: 'Save name for connection connection-a'
+      })
+    ).toBeEnabled()
+    const card = screen
+      .getByRole('button', { name: 'Save name for connection connection-a' })
+      .closest('.MuiCard-root')!
+    expect(
+      within(card as HTMLElement).getByRole('heading', { name: 'Codex' })
+    ).toBeVisible()
+  })
+
+  it('discards a naming response after the owner changes', async () => {
+    let finish!: (response: Response) => void
+    const delay = new Promise<Response>((resolve) => {
+      finish = resolve
+    })
+    const { requests } = serveNames({ delay })
+    const view = render(<ConnectedAgents issuer="https://auth.example" />)
+    await rename(connection.id, 'Mac')
+    await waitFor(() =>
+      expect(requests.some(({ url }) => url.endsWith('/name'))).toBe(true)
+    )
+    session.ownerId = 'bob'
+    session.firebaseId = 'bob'
+    view.rerender(<ConnectedAgents issuer="https://auth.example" />)
+    await screen.findByText('You have no connected agents.')
+    await act(async () =>
+      finish(Response.json({ id: connection.id, displayName: 'Mac' }))
+    )
+    expect(
+      screen.queryByRole('heading', { name: 'Mac' })
+    ).not.toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('keeps a confirmed name when an older refresh response arrives afterwards', async () => {
+    let finishName!: (response: Response) => void
+    let finishList!: (response: Response) => void
+    let lists = 0
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        if (url.endsWith('/name'))
+          return new Promise<Response>((resolve) => {
+            finishName = resolve
+          })
+        if (url.endsWith('/completion'))
+          return Response.json({ connectionIds: [] })
+        lists++
+        if (lists === 2)
+          return new Promise<Response>((resolve) => {
+            finishList = resolve
+          })
+        return Response.json({
+          csrf: 'csrf',
+          connections: [{ ...connection, clientName: 'Codex' }],
+          nextCursor: null
+        })
+      })
+    )
+    render(<ConnectedAgents issuer="https://auth.example" />)
+    await rename(connection.id, 'Mac')
+    await waitFor(() => expect(finishName).toBeDefined())
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh connections' }))
+    await waitFor(() => expect(finishList).toBeDefined())
+    await act(async () =>
+      finishName(Response.json({ id: connection.id, displayName: 'Mac' }))
+    )
+    await screen.findByRole('heading', { name: 'Mac' })
+    await act(async () =>
+      finishList(
+        Response.json({
+          csrf: 'fresh-csrf',
+          connections: [
+            { ...connection, clientName: 'Codex', displayName: null }
+          ],
+          nextCursor: null
+        })
+      )
+    )
+    expect(screen.getByRole('heading', { name: 'Mac' })).toBeVisible()
+    expect(
+      screen.queryByRole('heading', { name: 'Codex' })
+    ).not.toBeInTheDocument()
+  })
+
+  it('restores the short-ID fallback when resetting a name without retained client metadata', async () => {
+    const { rows } = serveNames()
+    Object.assign(rows[0], { clientName: null, displayName: 'Old setup' })
+    render(<ConnectedAgents issuer="https://auth.example" />)
+    await screen.findByRole('heading', { name: 'Old setup' })
+    fireEvent.click(
+      screen.getByRole('button', {
+        name: 'Reset name for connection connection-a'
+      })
+    )
+    expect(
+      await screen.findByRole('heading', { name: 'Agent connection connecti' })
+    ).toBeVisible()
+  })
+})
+
 describe('ConnectedAgents', () => {
   beforeEach(() => {
     authStateReady.mockResolvedValue(undefined)
@@ -87,7 +411,7 @@ describe('ConnectedAgents', () => {
       ready()
     })
     await screen.findByRole('heading', {
-      name: 'Agent connection connection-a'
+      name: 'Agent connection connecti'
     })
     for (const details of screen.getAllByRole('button', {
       name: 'Connection details'
@@ -107,6 +431,11 @@ describe('ConnectedAgents', () => {
     expect(
       screen.getByRole('button', { name: 'Disconnect connection pending' })
     ).toBeDisabled()
+    for (const id of ['pending', 'disconnected']) {
+      expect(
+        screen.getByRole('button', { name: `Rename connection ${id}` })
+      ).toBeDisabled()
+    }
   })
 
   it('previews shortening before an explicit version-bound approval and shows the final expiry', async () => {
@@ -298,7 +627,7 @@ describe('connection management boundaries', () => {
             connections: [
               {
                 ...connection,
-                id: 'connection-b',
+                id: 'second-connection',
                 mode: 'edit',
                 status: 'expired',
                 credentialsPending: true
@@ -325,11 +654,11 @@ describe('connection management boundaries', () => {
     )
     expect(
       await screen.findByRole('heading', {
-        name: 'Agent connection connection-b'
+        name: 'Agent connection second-c'
       })
     ).toBeVisible()
     expect(
-      screen.getByRole('heading', { name: 'Agent connection connection-a' })
+      screen.getByRole('heading', { name: 'Agent connection connecti' })
     ).toBeVisible()
     expect(screen.getByText('View and edit drafts')).toBeVisible()
     expect(screen.getByText('Expired')).toBeVisible()
@@ -778,7 +1107,7 @@ describe('connection management boundaries', () => {
               expiresAt: renewed ? expiresAt : connection.expiresAt,
               version: renewed ? 8 : 7
             },
-            { ...dynamic, id: 'connection-b' }
+            { ...dynamic, id: 'second-connection' }
           ],
           nextCursor: null
         })
@@ -849,7 +1178,7 @@ describe('ConnectedAgents onboarding', () => {
       )
       expect(
         await screen.findByRole('heading', {
-          name: 'Agent connection connection-a'
+          name: 'Agent connection connecti'
         })
       ).toBeVisible()
       expect(
@@ -886,7 +1215,7 @@ describe('ConnectedAgents onboarding', () => {
     )
     expect(
       await screen.findByRole('heading', {
-        name: 'Agent connection connection-a'
+        name: 'Agent connection connecti'
       })
     ).toBeVisible()
     const add = screen.getByRole('button', { name: 'Add an agent' })
@@ -1019,7 +1348,7 @@ describe('ConnectedAgents onboarding', () => {
     )
     expect(
       await screen.findByRole('heading', {
-        name: 'Agent connection connection-a'
+        name: 'Agent connection connecti'
       })
     ).toBeVisible()
     expect(
@@ -1071,7 +1400,7 @@ describe('verified agent completion', () => {
     )
     expect(
       await screen.findByRole('heading', {
-        name: 'Agent connection connection-a'
+        name: 'Agent connection connecti'
       })
     ).toBeVisible()
     expect(screen.queryByText('Agent connected')).not.toBeInTheDocument()
@@ -1097,7 +1426,7 @@ describe('verified agent completion', () => {
       </SnackbarProvider>
     )
     await screen.findByRole('heading', {
-      name: 'Agent connection connection-a'
+      name: 'Agent connection connecti'
     })
     expect(screen.queryByText('Agent connected')).not.toBeInTheDocument()
   })
@@ -1129,7 +1458,7 @@ describe('verified agent completion', () => {
       'Agent connected'
     )
     expect(
-      screen.getByRole('heading', { name: 'Agent connection new-connection' })
+      screen.getByRole('heading', { name: 'Agent connection new-conn' })
     ).toBeVisible()
   })
 
@@ -1201,7 +1530,7 @@ describe('completion account isolation', () => {
         'Connection details changed or are unavailable'
       )
       expect(
-        screen.queryByRole('heading', { name: 'Agent connection connection-a' })
+        screen.queryByRole('heading', { name: 'Agent connection connecti' })
       ).not.toBeInTheDocument()
       expect(screen.queryByText('Agent connected')).not.toBeInTheDocument()
     } finally {
@@ -1286,7 +1615,7 @@ describe('completion refresh retry', () => {
     )
     expect(consumed).toBe(true)
     expect(
-      screen.getByRole('heading', { name: 'Agent connection connection-a' })
+      screen.getByRole('heading', { name: 'Agent connection connecti' })
     ).toBeVisible()
   })
 })
@@ -1383,7 +1712,7 @@ describe('banner setup return to Home', () => {
     response()
     render(<ConnectedAgents issuer="https://auth.example" />)
     await screen.findByRole('heading', {
-      name: 'Agent connection connection-a'
+      name: 'Agent connection connecti'
     })
     expect(router.asPath).toBe('/agents#setup')
     response({ completed: true })
@@ -1539,7 +1868,7 @@ describe('banner setup return to Home', () => {
       response()
       render(<ConnectedAgents issuer="https://auth.example" />)
       await screen.findByRole('heading', {
-        name: 'Agent connection connection-a'
+        name: 'Agent connection connecti'
       })
       fireEvent.click(
         screen.getByRole('button', { name: 'Refresh connections' })
@@ -1576,7 +1905,7 @@ describe('banner setup return to Home', () => {
     const { requests } = response({ completed: true })
     render(<ConnectedAgents issuer="https://auth.example" />)
     await screen.findByRole('heading', {
-      name: 'Agent connection connection-a'
+      name: 'Agent connection connecti'
     })
     expect(router.asPath).toBe('/agents#setup')
     expect(
@@ -1596,7 +1925,7 @@ describe('banner setup return to Home', () => {
       </FlagsProvider>
     )
     await screen.findByRole('heading', {
-      name: 'Agent connection connection-a'
+      name: 'Agent connection connecti'
     })
     fireEvent.click(screen.getByRole('button', { name: 'Add an agent' }))
     expect(sessionStorage.getItem('nextsteps.bannerSetup')).toBeNull()
@@ -1610,7 +1939,7 @@ describe('banner setup return to Home', () => {
     response({ completed: true, changeAccount: true })
     render(<ConnectedAgents issuer="https://auth.example" />)
     await screen.findByRole('heading', {
-      name: 'Agent connection connection-a'
+      name: 'Agent connection connecti'
     })
     await waitFor(() =>
       expect(
@@ -1635,7 +1964,7 @@ describe('banner setup return to Home', () => {
     const second = response({ completed: true })
     render(<ConnectedAgents issuer="https://auth.example" />)
     await screen.findByRole('heading', {
-      name: 'Agent connection connection-a'
+      name: 'Agent connection connecti'
     })
     expect(router.asPath).toBe('/agents')
     expect(
@@ -1691,10 +2020,10 @@ describe('delete disconnected connections', () => {
     ).toHaveLength(1)
     fireEvent.click(button)
     expect(
-      screen.queryByRole('heading', { name: 'Agent connection disconnected' })
+      screen.queryByRole('heading', { name: 'Agent connection disconne' })
     ).not.toBeInTheDocument()
     expect(
-      screen.getByRole('heading', { name: 'Agent connection connection-a' })
+      screen.getByRole('heading', { name: 'Agent connection connecti' })
     ).toBeVisible()
     await waitFor(() => expect(finish).toBeDefined())
     expect(fetchMock).toHaveBeenCalledWith(
@@ -1717,15 +2046,15 @@ describe('delete disconnected connections', () => {
       ).toBeEnabled()
     )
     expect(
-      screen.queryByRole('heading', { name: 'Agent connection disconnected' })
+      screen.queryByRole('heading', { name: 'Agent connection disconne' })
     ).not.toBeInTheDocument()
     view.unmount()
     render(<ConnectedAgents issuer="https://auth.example" />)
     await screen.findByRole('heading', {
-      name: 'Agent connection connection-a'
+      name: 'Agent connection connecti'
     })
     expect(
-      screen.queryByRole('heading', { name: 'Agent connection disconnected' })
+      screen.queryByRole('heading', { name: 'Agent connection disconne' })
     ).not.toBeInTheDocument()
     expect(
       fetchMock.mock.calls.filter(([url]) => url.endsWith('/delete'))
@@ -1766,10 +2095,7 @@ describe('delete disconnected connections', () => {
       screen
         .getAllByRole('heading', { name: /^Agent connection / })
         .map((heading) => heading.textContent)
-    ).toEqual([
-      'Agent connection disconnected',
-      'Agent connection connection-a'
-    ])
+    ).toEqual(['Agent connection disconne', 'Agent connection connecti'])
     fail = false
     fireEvent.click(
       screen.getByRole('button', { name: 'Delete connection disconnected' })
@@ -1780,7 +2106,7 @@ describe('delete disconnected connections', () => {
       ).toBeEnabled()
     )
     expect(
-      screen.queryByRole('heading', { name: 'Agent connection disconnected' })
+      screen.queryByRole('heading', { name: 'Agent connection disconne' })
     ).not.toBeInTheDocument()
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
@@ -1819,7 +2145,7 @@ describe('delete disconnected connections', () => {
     await screen.findByText('You have no connected agents.')
     await act(async () => finish(new Response('{}', { status: 503 })))
     expect(
-      screen.queryByRole('heading', { name: 'Agent connection connection-a' })
+      screen.queryByRole('heading', { name: 'Agent connection connecti' })
     ).not.toBeInTheDocument()
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })

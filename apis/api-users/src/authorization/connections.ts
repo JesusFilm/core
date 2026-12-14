@@ -68,6 +68,19 @@ const approvalInput = managementInput
 const membershipInput = managementInput
   .extend({ cursor: z.string().max(4096).optional() })
   .strict()
+const connectionName = z
+  .string()
+  .max(512)
+  .refine((value) => !/[\p{Cc}\p{Cf}]/u.test(value))
+  .transform((value) => value.normalize('NFC').trim())
+  .pipe(z.string().min(1).max(120))
+const nameInput = managementInput
+  .extend({
+    operation: z.literal('rename'),
+    name: connectionName
+  })
+  .strict()
+  .or(managementInput.extend({ operation: z.literal('reset') }).strict())
 
 export function createConnectionManagement(
   config: AuthConfig,
@@ -219,6 +232,20 @@ export function createConnectionManagement(
         return { journeys: [], pending: new Set<string>() }
       })
       const { journeys } = rights
+      const clientNames = new Map<string, string | null>()
+      await Promise.all(
+        [
+          ...new Set(connections.slice(0, 100).map(({ clientId }) => clientId))
+        ].map(async (clientId) => {
+          try {
+            const client = await provider.Client.find(clientId)
+            const name = connectionName.safeParse(client?.clientName)
+            clientNames.set(clientId, name.success ? name.data : null)
+          } catch {
+            clientNames.set(clientId, null)
+          }
+        })
+      )
       for (const connection of connections)
         if (connection.journeyIds.some((id) => rights.pending.has(id)))
           pending.add(connection.id)
@@ -268,6 +295,8 @@ export function createConnectionManagement(
           result.push({
             id: current.id,
             clientId: current.clientId,
+            clientName: clientNames.get(current.clientId) ?? null,
+            displayName: current.displayName ?? null,
             mode: current.mode,
             policy: current.policy,
             policyVersion: current.policyVersion,
@@ -304,20 +333,22 @@ export function createConnectionManagement(
       })
     }
     const route =
-      /^\/connections\/([A-Za-z0-9-]{1,128})\/(review|approve|access-options|access-review|access-approve|disconnect|delete|members)$/.exec(
+      /^\/connections\/([A-Za-z0-9-]{1,128})\/(review|approve|access-options|access-review|access-approve|disconnect|delete|members|name)$/.exec(
         path
       )
     if (!route) throw new ConnectionFailure(404)
     const input =
-      route[2] === 'review'
-        ? reviewInput.parse(body)
-        : route[2] === 'access-review'
-          ? accessInput.parse(body)
-          : ['approve', 'access-approve'].includes(route[2])
-            ? approvalInput.parse(body)
-            : route[2] === 'members'
-              ? membershipInput.parse(body)
-              : managementInput.strict().parse(body)
+      route[2] === 'name'
+        ? nameInput.parse(body)
+        : route[2] === 'review'
+          ? reviewInput.parse(body)
+          : route[2] === 'access-review'
+            ? accessInput.parse(body)
+            : ['approve', 'access-approve'].includes(route[2])
+              ? approvalInput.parse(body)
+              : route[2] === 'members'
+                ? membershipInput.parse(body)
+                : managementInput.strict().parse(body)
     const session = readSession(cookie, evidence, await databaseTime(db))
     if (session.csrf !== input.csrf) throw new ConnectionFailure(403)
     const connection = await db.userAIAgent.findFirst({
@@ -330,6 +361,47 @@ export function createConnectionManagement(
     })
     if (!connection || connection.firebaseCreatedAt !== evidence.createdAt)
       throw new ConnectionFailure(403)
+    if (route[2] === 'name') {
+      const naming = nameInput.parse(body)
+      const gates = await captureGates(db, [`account:${evidence.userId}`])
+      await identity.check(evidence)
+      return db.$transaction(async (tx) => {
+        await lockGates(tx, gates)
+        await tx.$queryRaw`SELECT id FROM "UserAIAgent" WHERE id = ${connection.id} FOR UPDATE`
+        const current = await tx.userAIAgent.findUniqueOrThrow({
+          where: { id: connection.id }
+        })
+        const now = await databaseTime(tx)
+        if (
+          current.userId !== evidence.userId ||
+          current.clientId !== input.clientId ||
+          current.environment !== config.AUTH_ENVIRONMENT ||
+          current.firebaseCreatedAt !== evidence.createdAt
+        )
+          throw new ConnectionFailure(403)
+        if (
+          current.version !== input.expectedVersion ||
+          current.revokedAt ||
+          current.deletedAt ||
+          session.expiresAt <= now.getTime() ||
+          (await tx.connectionChange.findFirst({
+            where: { connectionId: current.id, status: 'pending' }
+          }))
+        )
+          throw new ConnectionFailure(409)
+        const displayName = naming.operation === 'reset' ? null : naming.name
+        // The grant version binds credentials. A label change must not invalidate them.
+        await tx.userAIAgent.update({
+          where: { id: current.id },
+          data: { displayName }
+        })
+        await audit(tx, 'connection_name', 'allowed', {
+          userId: current.userId,
+          clientId: current.clientId
+        })
+        return { body: { id: current.id, displayName } }
+      })
+    }
     if (route[2] === 'delete') {
       const gates = await captureGates(db, [`account:${evidence.userId}`])
       await identity.check(evidence)

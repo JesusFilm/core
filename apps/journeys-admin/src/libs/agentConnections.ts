@@ -7,6 +7,8 @@ import { getFirebaseAuth } from './auth/firebase'
 export interface AgentConnection {
   id: string
   clientId: string
+  clientName?: string | null
+  displayName?: string | null
   mode: 'view' | 'edit'
   policy?: string
   policyVersion?: number

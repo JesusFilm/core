@@ -93,7 +93,9 @@ describe('composed Users host', () => {
     ['/connection-completion', 'POST'],
     ['/connections/abc/disconnect', 'POST'],
     ['/connections/abc/delete', 'POST'],
-    ['/connections/abc/delete', 'OPTIONS']
+    ['/connections/abc/delete', 'OPTIONS'],
+    ['/connections/abc/name', 'POST'],
+    ['/connections/abc/name', 'OPTIONS']
   ])('mounts public %s %s on the existing authority', async (url, method) => {
     const { dependencies, authorization } = fixture()
     host = await createUsersHost(dependencies)
@@ -116,7 +118,8 @@ describe('composed Users host', () => {
     '/connections/abc/unknown',
     '/connections/banner-start/extra',
     '/connections/banner-completion/extra',
-    '/connections/abc/delete/extra'
+    '/connections/abc/delete/extra',
+    '/connections/abc/name/extra'
   ])('rejects public %s even with service credentials', async (url) => {
     const { dependencies, authorization } = fixture()
     host = await createUsersHost(dependencies)
@@ -135,6 +138,7 @@ describe('composed Users host', () => {
     '/connections/banner-start',
     '/connections/banner-completion',
     '/connections/abc/delete',
+    '/connections/abc/name',
     '/interaction/id/details'
   ])('rejects the wrong public method for %s', async (url) => {
     const { dependencies, authorization } = fixture()
@@ -357,8 +361,10 @@ describe('dedicated public Users listener', () => {
     ['/connections/banner-start', 'POST'],
     ['/connections/banner-start', 'OPTIONS'],
     ['/connections/banner-completion', 'POST'],
-    ['/connections/banner-completion', 'OPTIONS']
-  ])('mounts banner %s %s on the public socket', async (url, method) => {
+    ['/connections/banner-completion', 'OPTIONS'],
+    ['/connections/abc/name', 'POST'],
+    ['/connections/abc/name', 'OPTIONS']
+  ])('mounts management %s %s on the public socket', async (url, method) => {
     const { dependencies, authorization } = dualFixture()
     host = await createUsersHost(dependencies)
     const response = request(host, url, 'issuer.example', method, {}, 'public')

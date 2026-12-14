@@ -60,6 +60,7 @@ function fixture(at = now) {
     grantId: 'old-grant',
     userId: evidence.userId,
     clientId: 'sdk-client',
+    displayName: null,
     environment: 'local',
     mode: 'view',
     policy: 'fixed-journeys',
@@ -108,6 +109,7 @@ function fixture(at = now) {
     save: vi.fn().mockResolvedValue('replacement-grant')
   }
   const provider = {
+    Client: { find: vi.fn().mockResolvedValue({ clientName: '  Codex  ' }) },
     Grant: vi.fn(function () {
       return grant
     })
@@ -154,9 +156,309 @@ function fixture(at = now) {
     manage,
     eligibility,
     identity,
-    membership
+    membership,
+    provider
   }
 }
+
+describe('connection names', () => {
+  beforeEach(() => {
+    vi.mocked(databaseTime).mockResolvedValue(now)
+    vi.mocked(lockGates).mockReset().mockResolvedValue(undefined)
+  })
+
+  it('uses issuer client metadata and returns a separate per-connection override', async () => {
+    const { manage, db, connection } = fixture()
+    db.userAIAgent.findMany.mockResolvedValue([connection])
+    const result = await manage(
+      '/connections',
+      'Bearer synthetic-owner',
+      undefined,
+      {}
+    )
+    expect(result.body).toMatchObject({
+      connections: [
+        {
+          id: 'connection',
+          clientId: 'sdk-client',
+          clientName: 'Codex',
+          displayName: null
+        }
+      ]
+    })
+  })
+
+  it.each([
+    undefined,
+    null,
+    '',
+    '   ',
+    'a'.repeat(121),
+    'Codex\nclient',
+    'Codex\u202Eclient',
+    42
+  ])(
+    'leaves the short-ID fallback available for unusable client metadata %j',
+    async (clientName) => {
+      const { manage, db, connection, provider } = fixture()
+      vi.mocked(provider.Client.find).mockResolvedValue({ clientName } as never)
+      db.userAIAgent.findMany.mockResolvedValue([connection])
+      expect(
+        (await manage('/connections', 'Bearer synthetic-owner', undefined, {}))
+          .body
+      ).toMatchObject({
+        connections: [{ clientName: null, displayName: null }]
+      })
+    }
+  )
+
+  it('keeps management available when client metadata is no longer retained or cannot be resolved', async () => {
+    const { manage, db, connection, provider } = fixture()
+    db.userAIAgent.findMany.mockResolvedValue([connection])
+    vi.mocked(provider.Client.find)
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValueOnce(new Error('metadata unavailable'))
+    for (let attempt = 0; attempt < 2; attempt++) {
+      expect(
+        (await manage('/connections', 'Bearer synthetic-owner', undefined, {}))
+          .body
+      ).toMatchObject({ connections: [{ clientName: null }] })
+    }
+  })
+
+  it('renames two connections from one client independently and resets only the chosen label', async () => {
+    const { db, manage, connection } = fixture()
+    const other = {
+      ...connection,
+      id: 'other-connection',
+      grantId: 'other-grant'
+    }
+    const rows = [connection, other]
+    db.userAIAgent.findMany.mockResolvedValue(rows)
+    db.userAIAgent.findFirst.mockImplementation(
+      (args) =>
+        Promise.resolve(
+          rows.find(({ id }) => id === args?.where?.id) ?? null
+        ) as ReturnType<Database['userAIAgent']['findFirst']>
+    )
+    db.userAIAgent.findUniqueOrThrow.mockImplementation(
+      ({ where }) =>
+        Promise.resolve(rows.find(({ id }) => id === where.id)!) as ReturnType<
+          Database['userAIAgent']['findUniqueOrThrow']
+        >
+    )
+    db.userAIAgent.update.mockImplementation(({ where, data }) => {
+      const row = rows.find(({ id }) => id === where.id)!
+      Object.assign(row, data)
+      return Promise.resolve(row) as ReturnType<
+        Database['userAIAgent']['update']
+      >
+    })
+    const before = rows.map((row) => ({ ...row }))
+    for (const [id, name] of [
+      ['connection', '  Codex on Mac  '],
+      ['other-connection', 'Codex on PC']
+    ]) {
+      await manage(
+        `/connections/${id}/name`,
+        'Bearer synthetic-owner',
+        cookie,
+        {
+          csrf,
+          clientId: connection.clientId,
+          expectedVersion: 1,
+          operation: 'rename',
+          name
+        }
+      )
+    }
+    expect(
+      (await manage('/connections', 'Bearer synthetic-owner', undefined, {}))
+        .body
+    ).toMatchObject({
+      connections: [
+        { displayName: 'Codex on Mac' },
+        { displayName: 'Codex on PC' }
+      ]
+    })
+    await manage(
+      '/connections/connection/name',
+      'Bearer synthetic-owner',
+      cookie,
+      {
+        csrf,
+        clientId: connection.clientId,
+        expectedVersion: 1,
+        operation: 'reset'
+      }
+    )
+    expect(
+      (await manage('/connections', 'Bearer synthetic-owner', undefined, {}))
+        .body
+    ).toMatchObject({
+      connections: [
+        { clientName: 'Codex', displayName: null },
+        { displayName: 'Codex on PC' }
+      ]
+    })
+    expect(rows).toEqual([
+      { ...before[0], displayName: null },
+      { ...before[1], displayName: 'Codex on PC' }
+    ])
+    expect(db.oAuthArtifact.deleteMany).not.toHaveBeenCalled()
+    expect(db.authorizationGate.update).not.toHaveBeenCalled()
+    expect(db.readPermit.deleteMany).not.toHaveBeenCalled()
+    expect(db.agentRenewalReview.updateMany).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    {},
+    { operation: 'rename' },
+    { operation: 'rename', name: null },
+    { operation: 'rename', name: 4 },
+    { operation: 'rename', name: '' },
+    { operation: 'rename', name: '   ' },
+    { operation: 'rename', name: 'a'.repeat(121) },
+    { operation: 'rename', name: 'a\u0000b' },
+    { operation: 'rename', name: 'a\nb' },
+    { operation: 'reset', name: 'ignored' },
+    { operation: 'delete' }
+  ])('rejects malformed or blank naming requests %j', async (input) => {
+    const { request, db } = fixture()
+    await expect(request('name', input)).rejects.toThrow()
+    expect(db.userAIAgent.update).not.toHaveBeenCalled()
+  })
+
+  it('normalizes Unicode and treats owner and client names as plain text', async () => {
+    const { request, db, manage, connection, provider } = fixture()
+    await request('name', {
+      operation: 'rename',
+      name: '  Cafe\u0301 <b>Mac</b>  '
+    })
+    expect(db.userAIAgent.update).toHaveBeenCalledWith({
+      where: { id: connection.id },
+      data: { displayName: 'Café <b>Mac</b>' }
+    })
+    vi.mocked(provider.Client.find).mockResolvedValue({
+      clientName: '<b>Codex</b>'
+    } as never)
+    db.userAIAgent.findMany.mockResolvedValue([connection])
+    expect(
+      (await manage('/connections', 'Bearer synthetic-owner', undefined, {}))
+        .body
+    ).toMatchObject({ connections: [{ clientName: '<b>Codex</b>' }] })
+  })
+
+  it.each(['rename', 'reset'])(
+    'rejects another account trying to %s a connection',
+    async (operation) => {
+      const { request, db } = fixture()
+      db.userAIAgent.findFirst.mockResolvedValue(null)
+      await expect(
+        request('name', {
+          operation,
+          ...(operation === 'rename' ? { name: 'Stolen' } : {})
+        })
+      ).rejects.toMatchObject({ status: 403 })
+      expect(db.userAIAgent.findFirst).toHaveBeenCalledWith({
+        where: {
+          id: 'connection',
+          userId: 'owner',
+          clientId: 'sdk-client',
+          environment: 'local'
+        }
+      })
+      expect(db.userAIAgent.update).not.toHaveBeenCalled()
+    }
+  )
+
+  it.each([
+    { userId: 'another-owner' },
+    { clientId: 'other-client' },
+    { environment: 'stage' },
+    { firebaseCreatedAt: 'another-account' }
+  ])(
+    'rechecks owner and environment bindings after locking %j',
+    async (changed) => {
+      const { request, db, connection } = fixture()
+      db.userAIAgent.findUniqueOrThrow.mockResolvedValue({
+        ...connection,
+        ...changed
+      })
+      await expect(
+        request('name', { operation: 'rename', name: 'Mac' })
+      ).rejects.toMatchObject({ status: 403 })
+      expect(db.userAIAgent.update).not.toHaveBeenCalled()
+    }
+  )
+
+  it.each([{ version: 2 }, { revokedAt: now }, { deletedAt: now }])(
+    'rejects stale or unavailable rows after locking %j',
+    async (changed) => {
+      const { request, db, connection } = fixture()
+      db.userAIAgent.findUniqueOrThrow.mockResolvedValue({
+        ...connection,
+        ...changed
+      })
+      await expect(
+        request('name', { operation: 'reset' })
+      ).rejects.toMatchObject({ status: 409 })
+      expect(db.userAIAgent.update).not.toHaveBeenCalled()
+    }
+  )
+
+  it('rejects pending changes and sessions that expire while waiting for the row lock', async () => {
+    const { request, db } = fixture()
+    db.connectionChange.findFirst.mockResolvedValueOnce({
+      status: 'pending'
+    } as never)
+    await expect(request('name', { operation: 'reset' })).rejects.toMatchObject(
+      { status: 409 }
+    )
+    vi.mocked(databaseTime)
+      .mockResolvedValueOnce(now)
+      .mockResolvedValueOnce(new Date(now.getTime() + 600001))
+    await expect(request('name', { operation: 'reset' })).rejects.toMatchObject(
+      { status: 409 }
+    )
+    expect(db.userAIAgent.update).not.toHaveBeenCalled()
+  })
+
+  it('requires the current signed-in session, CSRF and eligible identity', async () => {
+    const { request, manage, identity, db } = fixture()
+    const input = {
+      csrf,
+      expectedVersion: 1,
+      clientId: 'sdk-client',
+      operation: 'reset'
+    }
+    await expect(
+      manage(
+        '/connections/connection/name',
+        'Bearer synthetic-owner',
+        undefined,
+        input
+      )
+    ).rejects.toMatchObject({ status: 403 })
+    await expect(
+      request('name', { operation: 'reset', csrf: 'x'.repeat(40) })
+    ).rejects.toMatchObject({ status: 403 })
+    vi.mocked(identity.authenticate).mockResolvedValueOnce({
+      ...evidence,
+      userId: 'bob'
+    })
+    await expect(request('name', { operation: 'reset' })).rejects.toMatchObject(
+      { status: 403 }
+    )
+    vi.mocked(identity.check).mockRejectedValueOnce(
+      new Error('Account disabled')
+    )
+    await expect(request('name', { operation: 'reset' })).rejects.toThrow(
+      'Account disabled'
+    )
+    expect(db.userAIAgent.update).not.toHaveBeenCalled()
+  })
+})
 
 describe('scope-preserving explicit renewal', () => {
   beforeEach(() => {
