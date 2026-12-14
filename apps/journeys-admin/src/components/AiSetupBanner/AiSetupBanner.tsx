@@ -107,6 +107,36 @@ function AccountBanner({
   journey
 }: AccountBannerProps): ReactElement | null {
   const { t } = useTranslation('apps-journeys-admin')
+  const [bannerElement, setBannerElement] = useState<HTMLDivElement | null>(
+    null
+  )
+  useEffect(() => {
+    const region = bannerElement?.closest<HTMLElement>(
+      '[data-ai-setup-banner-region]'
+    )
+    if (!bannerElement || !region) return
+
+    // Share the wrapped height, including the safe area and errors, without
+    // reserving space in the viewport. Scroll tails and floating controls use it.
+    function handleResize(): void {
+      region?.style.setProperty(
+        '--ai-setup-banner-height',
+        `${bannerElement?.getBoundingClientRect().height ?? 0}px`
+      )
+    }
+    handleResize()
+    const observer =
+      typeof ResizeObserver !== 'undefined'
+        ? new ResizeObserver(handleResize)
+        : undefined
+    observer?.observe(bannerElement)
+    window.addEventListener('resize', handleResize)
+    return () => {
+      observer?.disconnect()
+      window.removeEventListener('resize', handleResize)
+      region.style.removeProperty('--ai-setup-banner-height')
+    }
+  }, [bannerElement])
   const router = useRouter()
   const { activeTeam } = useTeam()
   const copyPrompt = useAgentPrompt()
@@ -279,7 +309,7 @@ function AccountBanner({
       const url = await journeyUrl(created.team.id, created.slug)
       if (!isCurrent() || activeTeamId.current !== teamId) return
       const prompt = t(
-        'Use NextSteps MCP to update the journey at {{journeyUrl}} about finding hope in a difficult week. Make it a short reflection with one engaging question and one practical next step.',
+        'Use NextSteps MCP to update the journey at {{journeyUrl}}. Make it a short, welcoming introduction to the Christian gospel for someone exploring faith.\n\nHelp the reader understand that God loves them and wants them to know him. Explain how sin separates us from God and how Jesus’ death and resurrection make it possible to be reconciled to God. Show what it means to respond by trusting Jesus as Savior and Lord. End with a gentle invitation to respond in faith or keep exploring.\n\nDecide how to split the story across cards so it flows naturally. Give readers meaningful choices they can tap, such as exploring a question, taking a moment to reflect, or continuing to the next part. Use relevant images where they help communicate the point of the card, and keep the text and buttons easy to read.\n\nWhichever path a reader takes, add further-reading links to the final card they land on. Choose resources that fit that ending and use link labels that tell readers what they’ll find.',
         { journeyUrl: url }
       )
       const opened = await router.push('/journeys/' + created.id)
@@ -333,12 +363,17 @@ function AccountBanner({
           : t('Try now')
   return (
     <Box
+      ref={setBannerElement}
       data-testid="AiSetupBanner"
       sx={{
         position: 'absolute',
-        top: 0,
+        bottom: 0,
         left: 0,
         right: 0,
+        maxHeight: '100%',
+        overflowY: 'auto',
+        bgcolor: 'primary.main',
+        pb: 'env(safe-area-inset-bottom, 0px)',
         zIndex: (theme) => theme.zIndex.modal - 1
       }}
     >
@@ -349,7 +384,10 @@ function AccountBanner({
           alignItems: 'flex-start',
           bgcolor: 'primary.main',
           color: 'primary.contrastText',
-          px: 2,
+          pl: (theme) =>
+            `max(${theme.spacing(2)}, env(safe-area-inset-left, 0px))`,
+          pr: (theme) =>
+            `max(${theme.spacing(2)}, env(safe-area-inset-right, 0px))`,
           py: 1
         }}
       >
