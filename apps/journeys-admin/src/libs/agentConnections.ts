@@ -79,7 +79,10 @@ export async function loadAgentConnections(
   }
 }
 
-export function useAgentRequest(issuer: string | null): AgentRequest {
+export function useAgentRequest(
+  issuer: string | null,
+  credentials: 'include' | 'omit' = 'include'
+): AgentRequest {
   const { user } = useAuth()
   const userId = user?.id
   return useCallback(
@@ -93,7 +96,7 @@ export function useAgentRequest(issuer: string | null): AgentRequest {
       const token = await auth.currentUser.getIdToken()
       const response = await fetch(`${origin}/connections${path}`, {
         method: 'POST',
-        credentials: 'include',
+        credentials,
         redirect: 'error',
         headers: {
           Authorization: `Bearer ${token}`,
@@ -107,7 +110,7 @@ export function useAgentRequest(issuer: string | null): AgentRequest {
         throw new AgentSessionChanged('Session changed')
       return result
     },
-    [issuer, userId]
+    [issuer, userId, credentials]
   )
 }
 
