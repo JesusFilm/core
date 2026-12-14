@@ -92,8 +92,6 @@ describe('composed Users host', () => {
     ['/connections/banner-completion', 'OPTIONS'],
     ['/connection-completion', 'POST'],
     ['/connections/abc/disconnect', 'POST'],
-    ['/connections/abc/delete', 'POST'],
-    ['/connections/abc/delete', 'OPTIONS'],
     ['/connections/abc/name', 'POST'],
     ['/connections/abc/name', 'OPTIONS']
   ])('mounts public %s %s on the existing authority', async (url, method) => {
@@ -118,6 +116,7 @@ describe('composed Users host', () => {
     '/connections/abc/unknown',
     '/connections/banner-start/extra',
     '/connections/banner-completion/extra',
+    '/connections/abc/delete',
     '/connections/abc/delete/extra',
     '/connections/abc/name/extra'
   ])('rejects public %s even with service credentials', async (url) => {
@@ -137,7 +136,6 @@ describe('composed Users host', () => {
     '/connections',
     '/connections/banner-start',
     '/connections/banner-completion',
-    '/connections/abc/delete',
     '/connections/abc/name',
     '/interaction/id/details'
   ])('rejects the wrong public method for %s', async (url) => {

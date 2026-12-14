@@ -70,8 +70,7 @@ function fixture(at = now) {
     expiresAt: new Date(at.getTime() - 1000),
     firebaseCreatedAt: evidence.createdAt,
     historyGeneration: 0,
-    revokedAt: null,
-    deletedAt: null
+    revokedAt: null
   } as UserAIAgent
   const review = {
     id: digest(reviewToken),
@@ -392,7 +391,7 @@ describe('connection names', () => {
     }
   )
 
-  it.each([{ version: 2 }, { revokedAt: now }, { deletedAt: now }])(
+  it.each([{ version: 2 }, { revokedAt: now }])(
     'rejects stale or unavailable rows after locking %j',
     async (changed) => {
       const { request, db, connection } = fixture()
@@ -882,192 +881,129 @@ describe('banner setup management', () => {
   )
 })
 
-describe('delete disconnected connections from the owner list', () => {
+describe('owner connection visibility', () => {
   beforeEach(() => {
     vi.mocked(databaseTime).mockReset().mockResolvedValue(now)
     vi.mocked(lockGates).mockReset().mockResolvedValue(undefined)
   })
 
-  function disconnectedFixture() {
-    const f = fixture()
-    f.connection.revokedAt = new Date(now.getTime() - 10000)
-    f.connection.deletedAt = null
-    f.db.connectionChange.findFirst.mockResolvedValue(null)
-    return f
-  }
-
-  it('hides once with a server timestamp and accepts a retry without changing consent or history', async () => {
-    const { request, connection, db, grant, eligibility } =
-      disconnectedFixture()
-    await expect(request('delete')).resolves.toEqual({
-      body: { id: connection.id }
-    })
-    expect(db.userAIAgent.update).toHaveBeenCalledExactlyOnceWith({
-      where: { id: connection.id },
-      data: { deletedAt: now }
-    })
-    connection.deletedAt = now
-    await expect(request('delete')).resolves.toEqual({
-      body: { id: connection.id }
-    })
-    expect(db.userAIAgent.update).toHaveBeenCalledTimes(1)
-    expect(db.userAIAgent.delete).not.toHaveBeenCalled()
-    expect(db.userAIAgent.deleteMany).not.toHaveBeenCalled()
-    expect(db.oAuthArtifact.deleteMany).not.toHaveBeenCalled()
-    expect(db.connectionChange.create).not.toHaveBeenCalled()
-    expect(db.connectionChange.update).not.toHaveBeenCalled()
-    expect(db.connectionHistoryPurge.upsert).not.toHaveBeenCalled()
-    expect(db.readPermit.deleteMany).not.toHaveBeenCalled()
-    expect(db.authorizationGate.update).not.toHaveBeenCalled()
-    expect(grant.save).not.toHaveBeenCalled()
-    expect(eligibility).not.toHaveBeenCalled()
-  })
-
-  it.each(['active', 'expired', 'pending', 'stale'])(
-    'rejects a %s connection under the row lock',
-    async (state) => {
-      const { request, connection, db } = disconnectedFixture()
-      const current = { ...connection }
-      if (state === 'active' || state === 'expired') {
-        current.revokedAt = null
-        current.expiresAt = new Date(
-          now.getTime() + (state === 'active' ? 10000 : -10000)
-        )
-      }
-      if (state === 'stale') current.version++
-      if (state === 'pending')
-        db.connectionChange.findFirst.mockResolvedValue({
-          id: 'pending-disconnect',
-          connectionId: connection.id,
-          expectedVersion: 1,
-          version: 2,
-          kind: 'disconnect',
-          mode: connection.mode,
-          journeyIds: connection.journeyIds,
-          gateGeneration: 1,
-          status: 'pending',
-          requestedAt: now,
-          completedAt: null
-        })
-      db.userAIAgent.findUniqueOrThrow.mockResolvedValue(current)
-      await expect(request('delete')).rejects.toMatchObject({ status: 409 })
-      expect(db.userAIAgent.update).not.toHaveBeenCalled()
-    }
-  )
-
-  it('scopes lookup to the owner, client and environment', async () => {
-    const { request, db } = disconnectedFixture()
-    db.userAIAgent.findFirst.mockResolvedValue(null)
-    await expect(request('delete')).rejects.toMatchObject({ status: 403 })
-    expect(db.userAIAgent.findFirst).toHaveBeenCalledWith({
-      where: {
-        id: 'connection',
-        userId: evidence.userId,
-        clientId: 'sdk-client',
-        environment: 'local'
-      }
-    })
-    expect(db.userAIAgent.update).not.toHaveBeenCalled()
-  })
-
-  it.each(['userId', 'clientId', 'environment', 'firebaseCreatedAt'] as const)(
-    'rechecks %s after waiting for the row lock',
-    async (field) => {
-      const { request, db, connection } = disconnectedFixture()
-      db.userAIAgent.findUniqueOrThrow.mockResolvedValue({
-        ...connection,
-        [field]: 'foreign'
-      })
-      await expect(request('delete')).rejects.toMatchObject({ status: 403 })
-      expect(db.userAIAgent.update).not.toHaveBeenCalled()
-    }
-  )
-
-  it.each([
-    ['missing cookie', undefined, csrf],
-    ['invalid signature', cookie + 'tampered', csrf],
-    ['wrong CSRF', cookie, 'invalid-csrf-longer-than-32-characters']
-  ])('rejects %s management proof', async (_name, proof, requestCsrf) => {
-    const { manage, db } = disconnectedFixture()
-    await expect(
-      manage(
-        '/connections/connection/delete',
-        'Bearer synthetic-owner',
-        proof,
-        {
-          csrf: requestCsrf,
-          clientId: 'sdk-client',
-          expectedVersion: 1
-        }
-      )
-    ).rejects.toMatchObject({ status: 403 })
-    expect(db.userAIAgent.update).not.toHaveBeenCalled()
-  })
-
-  it('rejects a different signed-in account and an expired session', async () => {
-    const { request, identity, db } = disconnectedFixture()
-    vi.mocked(identity.authenticate).mockResolvedValueOnce({
-      ...evidence,
-      userId: 'foreign'
-    })
-    await expect(request('delete')).rejects.toMatchObject({ status: 403 })
-    vi.mocked(databaseTime).mockResolvedValue(new Date(now.getTime() + 600000))
-    await expect(request('delete')).rejects.toMatchObject({ status: 403 })
-    expect(db.userAIAgent.update).not.toHaveBeenCalled()
-  })
-
-  it('rechecks identity, account gates and the session deadline before writing', async () => {
-    const { request, identity, db } = disconnectedFixture()
-    vi.mocked(identity.check).mockRejectedValueOnce(
-      new Error('Account disabled')
-    )
-    await expect(request('delete')).rejects.toThrow('Account disabled')
-    vi.mocked(lockGates).mockRejectedValueOnce(new Error('Account retired'))
-    await expect(request('delete')).rejects.toThrow('Account retired')
-    vi.mocked(databaseTime)
-      .mockResolvedValueOnce(now)
-      .mockResolvedValueOnce(new Date(now.getTime() + 600000))
-    await expect(request('delete')).rejects.toMatchObject({ status: 409 })
-    expect(db.userAIAgent.update).not.toHaveBeenCalled()
-  })
-
-  it.each([undefined, '00000000-0000-4000-8000-000000000001'])(
-    'filters hidden rows in the database before pagination after %s and keeps disconnected rows by default',
-    async (after) => {
-      const { manage, db, connection } = disconnectedFixture()
-      db.userAIAgent.findMany.mockResolvedValue([connection])
-      const result = await manage(
-        '/connections',
-        'Bearer synthetic-owner',
-        undefined,
-        after ? { after } : {}
-      )
-      expect(db.userAIAgent.findMany).toHaveBeenCalledWith({
+  it('filters revoked rows before cursor and limit while retaining expired rows and owner/environment scoping', async () => {
+    const { manage, db, connection } = fixture()
+    const rows = Array.from({ length: 320 }, (_, index) => ({
+      ...connection,
+      id: `00000000-0000-4000-8000-${String(index).padStart(12, '0')}`,
+      userId: index % 11 === 0 ? 'foreign-owner' : evidence.userId,
+      environment: index % 13 === 0 ? 'stage' : 'local',
+      revokedAt: index % 3 === 0 ? now : null,
+      expiresAt: new Date(now.getTime() + (index % 2 ? -1000 : 1000))
+    }))
+    db.userAIAgent.findMany.mockImplementation((query) => {
+      expect(query).toMatchObject({
         where: {
           userId: evidence.userId,
           environment: 'local',
-          deletedAt: null,
-          ...(after ? { id: { gt: after } } : {})
+          revokedAt: null
         },
         orderBy: { id: 'asc' },
         take: 101
       })
-      expect(result.body).toMatchObject({
-        connections: [{ id: connection.id, status: 'disconnected' }]
-      })
-    }
-  )
-
-  it('omits a row hidden between the page query and the list row lock', async () => {
-    const { manage, db, connection } = disconnectedFixture()
-    db.userAIAgent.findMany.mockResolvedValue([{ ...connection }])
-    connection.deletedAt = now
-    const result = await manage(
-      '/connections',
-      'Bearer synthetic-owner',
-      undefined,
-      {}
+      const after = (query?.where?.id as { gt?: string } | undefined)?.gt
+      const matches = rows
+        .filter(
+          (row) =>
+            row.userId === query?.where?.userId &&
+            row.environment === query?.where?.environment &&
+            row.revokedAt === query?.where?.revokedAt &&
+            (!after || row.id > after)
+        )
+        .slice(0, query?.take ?? rows.length)
+      return Promise.resolve(matches) as ReturnType<
+        typeof db.userAIAgent.findMany
+      >
+    })
+    db.userAIAgent.findUniqueOrThrow.mockImplementation(
+      (query) =>
+        Promise.resolve(
+          rows.find((row) => row.id === query.where.id)!
+        ) as ReturnType<typeof db.userAIAgent.findUniqueOrThrow>
     )
-    expect(result.body).toMatchObject({ connections: [] })
+    const list = async (after?: string) =>
+      (
+        await manage(
+          '/connections',
+          'Bearer synthetic-owner',
+          undefined,
+          after ? { after } : {}
+        )
+      ).body as {
+        connections: Array<{ id: string; status: string }>
+        nextCursor: string | null
+      }
+    const first = await list()
+    expect(first.connections).toHaveLength(100)
+    expect(first.nextCursor).toBe(first.connections[99].id)
+    const second = await list(first.nextCursor!)
+    expect(db.userAIAgent.findMany).toHaveBeenLastCalledWith({
+      where: {
+        userId: evidence.userId,
+        environment: 'local',
+        revokedAt: null,
+        id: { gt: first.nextCursor }
+      },
+      orderBy: { id: 'asc' },
+      take: 101
+    })
+    const expected = rows.filter(
+      (row) =>
+        row.userId === evidence.userId &&
+        row.environment === 'local' &&
+        !row.revokedAt
+    )
+    expect(
+      [...first.connections, ...second.connections].map(({ id, status }) => ({
+        id,
+        status
+      }))
+    ).toEqual(
+      expected.map((row) => ({
+        id: row.id,
+        status: row.expiresAt <= now ? 'expired' : 'active'
+      }))
+    )
+    expect(second.nextCursor).toBeNull()
+    expect(db.userAIAgent.update).not.toHaveBeenCalled()
+    expect(db.userAIAgent.deleteMany).not.toHaveBeenCalled()
+  })
+
+  it('rejects a page changed by concurrent revocation before the row lock', async () => {
+    const { manage, db, connection } = fixture()
+    db.userAIAgent.findMany.mockResolvedValue([{ ...connection }])
+    connection.revokedAt = now
+    await expect(
+      manage('/connections', 'Bearer synthetic-owner', undefined, {})
+    ).rejects.toMatchObject({ status: 409 })
+  })
+
+  it('retains an unrevoked pending access settlement as pending', async () => {
+    const { manage, db, connection } = fixture()
+    db.userAIAgent.findMany.mockResolvedValue([connection])
+    db.connectionChange.findFirst.mockResolvedValue({
+      id: 'change',
+      kind: 'access',
+      status: 'pending'
+    } as never) // eslint-disable-line @typescript-eslint/no-unnecessary-type-assertion -- Required by TypeScript 7.
+    expect(
+      (await manage('/connections', 'Bearer synthetic-owner', undefined, {}))
+        .body
+    ).toMatchObject({ connections: [{ id: connection.id, status: 'pending' }] })
+  })
+
+  it('retires the delete endpoint without changing connection authority or history', async () => {
+    const { request, db } = fixture()
+    await expect(request('delete')).rejects.toMatchObject({ status: 404 })
+    expect(db.userAIAgent.update).not.toHaveBeenCalled()
+    expect(db.userAIAgent.delete).not.toHaveBeenCalled()
+    expect(db.oAuthArtifact.deleteMany).not.toHaveBeenCalled()
+    expect(db.connectionChange.create).not.toHaveBeenCalled()
   })
 })

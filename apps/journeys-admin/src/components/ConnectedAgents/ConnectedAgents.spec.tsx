@@ -361,10 +361,10 @@ describe('connection naming', () => {
     ['rename', 'Mac'],
     ['reset', 'Codex']
   ])(
-    'preserves a confirmed %s when another row deletion fails',
+    'preserves a confirmed %s when disconnecting another row fails',
     async (operation, expectedName) => {
       let finishName!: (response: Response) => void
-      let finishDelete!: (response: Response) => void
+      let finishDisconnect!: (response: Response) => void
       vi.stubGlobal(
         'fetch',
         vi.fn(async (url: string) => {
@@ -372,9 +372,9 @@ describe('connection naming', () => {
             return new Promise<Response>((resolve) => {
               finishName = resolve
             })
-          if (url.endsWith('/delete'))
+          if (url.endsWith('/disconnect'))
             return new Promise<Response>((resolve) => {
-              finishDelete = resolve
+              finishDisconnect = resolve
             })
           if (url.endsWith('/completion'))
             return Response.json({ connectionIds: [] })
@@ -382,7 +382,6 @@ describe('connection naming', () => {
             csrf: 'csrf',
             connections: [
               { ...connection, clientName: 'Codex', displayName: 'Old name' },
-              { ...connection, id: 'disconnected', status: 'disconnected' },
               { ...connection, id: 'other', displayName: 'Other connection' }
             ],
             nextCursor: null
@@ -402,12 +401,15 @@ describe('connection naming', () => {
       }
       await waitFor(() => expect(finishName).toBeDefined())
       fireEvent.click(
-        screen.getByRole('button', { name: 'Delete connection disconnected' })
+        screen.getByRole('button', { name: 'Disconnect connection other' })
       )
-      await waitFor(() => expect(finishDelete).toBeDefined())
+      fireEvent.click(
+        screen.getByRole('button', { name: 'Confirm disconnect' })
+      )
+      await waitFor(() => expect(finishDisconnect).toBeDefined())
       expect(
-        screen.queryByRole('heading', { name: 'Agent connection disconne' })
-      ).not.toBeInTheDocument()
+        screen.getByRole('heading', { name: 'Other connection' })
+      ).toBeVisible()
       await act(async () =>
         finishName(
           Response.json({
@@ -417,10 +419,14 @@ describe('connection naming', () => {
         )
       )
       await screen.findByRole('heading', { name: expectedName })
-      await act(async () => finishDelete(new Response('{}', { status: 503 })))
-      expect(await screen.findByRole('alert')).toHaveTextContent(
-        'Could not delete the disconnected connection. Please try again.'
+      await act(async () =>
+        finishDisconnect(new Response('{}', { status: 503 }))
       )
+      expect(
+        screen.getAllByText(
+          'Connection details changed or are unavailable. Refresh and review again before approving.'
+        )[0]
+      ).toBeVisible()
       expect(
         screen
           .getAllByRole('heading', {
@@ -428,9 +434,9 @@ describe('connection naming', () => {
             name: /^(?!Connection details$)/
           })
           .map((heading) => heading.textContent)
-      ).toEqual([expectedName, 'Agent connection disconne', 'Other connection'])
+      ).toEqual([expectedName, 'Other connection'])
       expect(
-        screen.getByRole('button', { name: 'Delete connection disconnected' })
+        screen.getByRole('button', { name: 'Confirm disconnect' })
       ).toBeEnabled()
     }
   )
@@ -938,7 +944,7 @@ describe('connection management boundaries', () => {
     expect(screen.getByText('Expires at ' + connection.expiresAt)).toBeVisible()
   })
 
-  it('requires explicit disconnect confirmation and displays its completed receipt', async () => {
+  it('requires explicit disconnect confirmation and removes the confirmed connection', async () => {
     let disconnected = false
     const requests: Array<Record<string, unknown>> = []
     vi.stubGlobal(
@@ -949,19 +955,15 @@ describe('connection management boundaries', () => {
           requests.push(
             JSON.parse(init.body as string) as Record<string, unknown>
           )
-          return Response.json({ status: 'complete' })
+          return Response.json({
+            status: 'complete',
+            changeId: 'change',
+            version: 8
+          })
         }
         return Response.json({
           csrf: 'csrf',
-          connections: [
-            {
-              ...connection,
-              status: disconnected ? 'disconnected' : 'active',
-              change: disconnected
-                ? { id: 'change', kind: 'disconnect', status: 'complete' }
-                : null
-            }
-          ],
+          connections: disconnected ? [] : [connection],
           nextCursor: null
         })
       })
@@ -977,15 +979,19 @@ describe('connection management boundaries', () => {
       screen.getByText(/Saved journeys and successful media are kept/)
     ).toBeVisible()
     fireEvent.click(screen.getByRole('button', { name: 'Confirm disconnect' }))
-    expect(await screen.findByText('Change complete')).toBeVisible()
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('heading', { name: 'Agent connection connection-a' })
+      ).not.toBeInTheDocument()
+    )
     expect(requests).toEqual([
       { csrf: 'csrf', expectedVersion: 7, clientId: 'client-a' }
     ])
     expect(
-      screen.getByRole('button', {
+      screen.queryByRole('button', {
         name: 'Change access for connection connection-a'
       })
-    ).toBeDisabled()
+    ).not.toBeInTheDocument()
   })
 
   it('keeps owner disconnect available when journey titles cannot be loaded', async () => {
@@ -2149,7 +2155,7 @@ describe('banner setup return to Home', () => {
   })
 })
 
-describe('delete disconnected connections', () => {
+describe('confirmed disconnect visibility', () => {
   beforeEach(() => {
     session.ownerId = 'alice'
     session.firebaseId = 'alice'
@@ -2158,139 +2164,12 @@ describe('delete disconnected connections', () => {
 
   afterEach(() => vi.unstubAllGlobals())
 
-  it('offers Delete only for disconnected rows and hides once immediately, across refresh and a new session', async () => {
-    let finish!: (response: Response) => void
-    let deleted = false
-    const fetchMock = vi.fn(async (url: string) => {
-      if (url.endsWith('/delete')) {
-        const response = await new Promise<Response>((resolve) => {
-          finish = resolve
-        })
-        deleted = true
-        return response
-      }
-      if (url.endsWith('/completion'))
-        return Response.json({ connectionIds: [] })
-      return Response.json({
-        csrf: 'csrf',
-        connections: [
-          connection,
-          { ...connection, id: 'expired', status: 'expired' },
-          { ...connection, id: 'pending', status: 'pending' },
-          ...(!deleted
-            ? [{ ...connection, id: 'disconnected', status: 'disconnected' }]
-            : [])
-        ],
-        nextCursor: null
-      })
-    })
-    vi.stubGlobal('fetch', fetchMock)
-    const view = render(<ConnectedAgents issuer="https://auth.example" />)
-    const button = await screen.findByRole('button', {
-      name: 'Delete connection disconnected'
-    })
-    expect(
-      screen.getAllByRole('button', { name: /^Delete connection/ })
-    ).toHaveLength(1)
-    fireEvent.click(button)
-    expect(
-      screen.queryByRole('heading', { name: 'Agent connection disconne' })
-    ).not.toBeInTheDocument()
-    expect(
-      screen.getByRole('heading', { name: 'Agent connection connecti' })
-    ).toBeVisible()
-    await waitFor(() => expect(finish).toBeDefined())
-    expect(fetchMock).toHaveBeenCalledWith(
-      'https://auth.example/connections/disconnected/delete',
-      expect.objectContaining({
-        method: 'POST',
-        credentials: 'include',
-        body: JSON.stringify({
-          csrf: 'csrf',
-          expectedVersion: 7,
-          clientId: 'client-a'
-        })
-      })
-    )
-    await act(async () => finish(Response.json({ id: 'disconnected' })))
-    fireEvent.click(screen.getByRole('button', { name: 'Refresh connections' }))
-    await waitFor(() =>
-      expect(
-        screen.getByRole('button', { name: 'Refresh connections' })
-      ).toBeEnabled()
-    )
-    expect(
-      screen.queryByRole('heading', { name: 'Agent connection disconne' })
-    ).not.toBeInTheDocument()
-    view.unmount()
-    render(<ConnectedAgents issuer="https://auth.example" />)
-    await screen.findByRole('heading', {
-      name: 'Agent connection connecti'
-    })
-    expect(
-      screen.queryByRole('heading', { name: 'Agent connection disconne' })
-    ).not.toBeInTheDocument()
-    expect(
-      fetchMock.mock.calls.filter(([url]) => url.endsWith('/delete'))
-    ).toHaveLength(1)
-  })
-
-  it('restores a failed deletion in place, shows an error and lets the owner retry', async () => {
-    let fail = true
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async (url: string) => {
-        if (url.endsWith('/delete'))
-          return fail
-            ? new Response('{}', { status: 503 })
-            : Response.json({ id: 'disconnected' })
-        if (url.endsWith('/completion'))
-          return Response.json({ connectionIds: [] })
-        return Response.json({
-          csrf: 'csrf',
-          connections: [
-            { ...connection, id: 'disconnected', status: 'disconnected' },
-            connection
-          ],
-          nextCursor: null
-        })
-      })
-    )
-    render(<ConnectedAgents issuer="https://auth.example" />)
-    fireEvent.click(
-      await screen.findByRole('button', {
-        name: 'Delete connection disconnected'
-      })
-    )
-    expect(await screen.findByRole('alert')).toHaveTextContent(
-      'Could not delete the disconnected connection. Please try again.'
-    )
-    expect(
-      screen
-        .getAllByRole('heading', { name: /^Agent connection / })
-        .map((heading) => heading.textContent)
-    ).toEqual(['Agent connection disconne', 'Agent connection connecti'])
-    fail = false
-    fireEvent.click(
-      screen.getByRole('button', { name: 'Delete connection disconnected' })
-    )
-    await waitFor(() =>
-      expect(
-        screen.getByRole('button', { name: 'Refresh connections' })
-      ).toBeEnabled()
-    )
-    expect(
-      screen.queryByRole('heading', { name: 'Agent connection disconne' })
-    ).not.toBeInTheDocument()
-    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
-  })
-
-  it('does not restore the previous owner row after the account changes during a failed delete', async () => {
-    let finish!: (response: Response) => void
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async (url: string) => {
-        if (url.endsWith('/delete'))
+  it.each(['complete', 'pending', 'failure'] as const)(
+    'keeps the card until the server responds and handles %s without losing other rows',
+    async (outcome) => {
+      let finish!: (response: Response) => void
+      const fetchMock = vi.fn(async (url: string) => {
+        if (url.endsWith('/disconnect'))
           return new Promise<Response>((resolve) => {
             finish = resolve
           })
@@ -2298,10 +2177,112 @@ describe('delete disconnected connections', () => {
           return Response.json({ connectionIds: [] })
         return Response.json({
           csrf: 'csrf',
-          connections:
-            session.ownerId === 'alice'
-              ? [{ ...connection, status: 'disconnected' }]
-              : [],
+          connections: [
+            connection,
+            { ...connection, id: 'other', status: 'expired' }
+          ],
+          nextCursor: null
+        })
+      })
+      vi.stubGlobal('fetch', fetchMock)
+      render(<ConnectedAgents issuer="https://auth.example" />)
+      fireEvent.click(
+        await screen.findByRole('button', {
+          name: 'Disconnect connection connection-a'
+        })
+      )
+      expect(
+        screen.queryByRole('button', { name: /^Delete/ })
+      ).not.toBeInTheDocument()
+      fireEvent.click(
+        screen.getByRole('button', { name: 'Confirm disconnect' })
+      )
+      await waitFor(() => expect(finish).toBeDefined())
+      expect(
+        screen.getByRole('heading', { name: 'Agent connection connecti' })
+      ).toBeVisible()
+      expect(
+        screen.getByRole('button', { name: 'Confirm disconnect' })
+      ).toBeDisabled()
+      await act(async () =>
+        finish(
+          outcome === 'failure'
+            ? new Response('{}', { status: 503 })
+            : Response.json({ status: outcome, changeId: 'change', version: 8 })
+        )
+      )
+      expect(
+        screen.getByRole('heading', { name: 'Agent connection other' })
+      ).toBeVisible()
+      expect(
+        screen.getByRole('button', { name: 'Renew connection other' })
+      ).toBeEnabled()
+      if (outcome === 'complete') {
+        expect(
+          screen.queryByRole('heading', {
+            name: 'Agent connection connecti'
+          })
+        ).not.toBeInTheDocument()
+      } else if (outcome === 'pending') {
+        expect(screen.getByText('Change pending')).toBeVisible()
+        expect(screen.getByText(/Pending: new work is blocked/)).toBeVisible()
+        expect(
+          screen.getByRole('button', {
+            name: 'Disconnect connection connection-a'
+          })
+        ).toBeDisabled()
+      } else {
+        expect(
+          screen.getAllByText(
+            'Connection details changed or are unavailable. Refresh and review again before approving.'
+          )[0]
+        ).toBeVisible()
+        expect(
+          screen.getByRole('button', { name: 'Confirm disconnect' })
+        ).toBeEnabled()
+        fireEvent.click(
+          screen.getByRole('button', { name: 'Confirm disconnect' })
+        )
+        await waitFor(() =>
+          expect(
+            fetchMock.mock.calls.filter(([url]) => url.endsWith('/disconnect'))
+          ).toHaveLength(2)
+        )
+        await act(async () =>
+          finish(
+            Response.json({
+              status: 'complete',
+              changeId: 'change',
+              version: 8
+            })
+          )
+        )
+        expect(
+          screen.queryByRole('heading', {
+            name: 'Agent connection connecti'
+          })
+        ).not.toBeInTheDocument()
+      }
+      expect(
+        fetchMock.mock.calls.filter(([url]) => url.endsWith('/connections'))
+      ).toHaveLength(1)
+    }
+  )
+
+  it('ignores an old owner completion after the signed-in account changes', async () => {
+    let finish!: (response: Response) => void
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        if (url.endsWith('/disconnect'))
+          return new Promise<Response>((resolve) => {
+            finish = resolve
+          })
+        if (url.endsWith('/completion'))
+          return Response.json({ connectionIds: [] })
+        return Response.json({
+          csrf: 'csrf',
+          connections: session.ownerId === 'alice' ? [connection] : [],
           nextCursor: null
         })
       })
@@ -2309,18 +2290,21 @@ describe('delete disconnected connections', () => {
     const view = render(<ConnectedAgents issuer="https://auth.example" />)
     fireEvent.click(
       await screen.findByRole('button', {
-        name: 'Delete connection connection-a'
+        name: 'Disconnect connection connection-a'
       })
     )
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm disconnect' }))
     await waitFor(() => expect(finish).toBeDefined())
     session.ownerId = 'bob'
     session.firebaseId = 'bob'
     view.rerender(<ConnectedAgents issuer="https://auth.example" />)
     await screen.findByText('You have no connected agents.')
-    await act(async () => finish(new Response('{}', { status: 503 })))
-    expect(
-      screen.queryByRole('heading', { name: 'Agent connection connecti' })
-    ).not.toBeInTheDocument()
+    await act(async () =>
+      finish(
+        Response.json({ status: 'complete', changeId: 'change', version: 8 })
+      )
+    )
+    expect(screen.getByText('You have no connected agents.')).toBeVisible()
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
 })

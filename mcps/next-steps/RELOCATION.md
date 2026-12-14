@@ -45,26 +45,19 @@ workflow selects the new directory, shared libraries and toolchain changes, then
 builds this bundle and `journeys-mcp:build-<commit>` from the repository root.
 Neither workflow starts application containers for unit verification.
 
-## Connected Agents ingress addition for #10583
+## Connected Agents ingress and schema retirement for #10583
 
-Issue #10972 adds the exact public issuer route
-`/connections/[A-Za-z0-9-]{1,128}/delete`. Route only POST and OPTIONS to the
-existing API Users authorization backend. Reject GET, DELETE and other methods,
-extra suffixes and encoded path variants. Keep the existing exact Admin Origin
-check, management cookie/CSRF, owner identity and environment restrictions.
-The server route allowlist and
-[`authorization.nginx.conf.template`](../../apis/api-users/authorization.nginx.conf.template)
-include this entry for the normal isolated preview. Match it in staging ingress
-under #10583 before qualifying the Admin Delete action.
+Issue #10990 removes the public Delete route introduced by #10972. Remove
+`/connections/[A-Za-z0-9-]{1,128}/delete` from staging ingress, matching the Users
+host and issuer proxy allowlists. It is no longer a supported management action.
 
-Apply the additive Users `hide_disconnected_connections` migration before starting
-the updated Users binary. It adds nullable `UserAIAgent.deletedAt`; no rows or
-revocation/history state are removed. Repeat the Users runtime-grant verification
-from [the storage provisioning guide](../../libs/prisma/users/AUTHORIZATION.md).
-A rollback to an older binary retains the column and data but displays hidden rows
-again because that binary lacks the list filter. Keep this limitation in the
-release record. Staging routing, migration and browser observations remain pending
-until the deployment owner records them.
+The Users `retire_connection_deleted_at` migration drops the obsolete visibility
+column after checking that every previously hidden row is revoked. Follow the
+[read-only precheck, deployment order and rollback rules](../../apis/api-users/authorization/CONNECTIONS.md#retire-the-legacy-visibility-column).
+Deploy new binaries with the extra column first; stop every old Prisma consumer
+before applying the drop. Old binaries cannot read the dropped column. The release
+owner qualifies and applies this shared-environment change. Staging routing,
+migration and browser observations remain pending.
 
 ## Local configuration and compatibility
 

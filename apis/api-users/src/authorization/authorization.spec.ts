@@ -1,13 +1,19 @@
 import { generateKeyPairSync } from 'node:crypto'
 import { EventEmitter } from 'node:events'
-import { type IncomingMessage, Server, type ServerResponse } from 'node:http'
+import { type IncomingMessage, Server, ServerResponse } from 'node:http'
+import { createRequire } from 'node:module'
 import { Readable } from 'node:stream'
 
-import OidcProvider, { errors } from 'oidc-provider'
+import OidcProvider, {
+  type Client,
+  type RefreshToken,
+  errors
+} from 'oidc-provider'
 import type { MockInstance } from 'vitest'
 
 import { createAuthorization } from './authorization'
 import { environmentBinding, readConfig } from './config'
+import { createAgentGrant } from './consent'
 import { IdentityIneligible } from './identity'
 import { createMetadataFetcher } from './metadataFetch'
 import { retireAccount } from './permissions'
@@ -16,6 +22,36 @@ import { type Database, digest } from './store'
 
 vi.mock('./metadataFetch', { spy: true })
 vi.mock('./permissions', { spy: true })
+
+// Run the pinned provider's scope filter with controlled context and client data.
+const scopeFilterPath = createRequire(import.meta.url).resolve(
+  'oidc-provider/lib/actions/authorization/scopes.js'
+)
+const { checkScope } = (await import(
+  /* webpackChunkName: "oidc-scope-filter" */ scopeFilterPath
+)) as {
+  checkScope: (ctx: unknown, next: () => Promise<void>) => Promise<void>
+}
+const requestParametersPath = createRequire(import.meta.url).resolve(
+  'oidc-provider/lib/actions/authorization/request_parameters.js'
+)
+const { checkPrompt } = (await import(
+  /* webpackChunkName: "oidc-request-parameters" */ requestParametersPath
+)) as {
+  checkPrompt: (ctx: unknown, next: () => Promise<void>) => Promise<void>
+}
+const refreshHandlerPath = createRequire(import.meta.url).resolve(
+  'oidc-provider/lib/actions/grants/refresh_token.js'
+)
+const { handler: refreshTokenHandler } = (await import(
+  /* webpackChunkName: "oidc-refresh-handler" */ refreshHandlerPath
+)) as {
+  handler: (
+    provider: OidcProvider,
+    helpers: Record<string, unknown>,
+    ctx: unknown
+  ) => Promise<void>
+}
 
 const now = new Date('2026-12-01T00:00:00.000Z')
 const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 })
@@ -184,6 +220,264 @@ describe('consent HTTP handler units', () => {
     return ctx
   }
 
+  async function authorizationRequest(
+    query: string,
+    path = '/auth',
+    method = 'GET'
+  ) {
+    const req = {
+      url: `${path}?${query}`,
+      method,
+      headers: { host: new URL(config.AUTH_ISSUER).host },
+      socket: {}
+    } as IncomingMessage
+    const ctx = runtime.provider.createContext(req, new ServerResponse(req))
+    const next = vi.fn().mockResolvedValue(undefined)
+    await handler(ctx, next)
+    expect(next).toHaveBeenCalledOnce()
+    return ctx
+  }
+
+  const offlineRequest = () =>
+    new URLSearchParams({
+      client_id: 'client-a',
+      redirect_uri: 'https://client.example/callback',
+      response_type: 'code',
+      resource: config.AUTH_AUDIENCE,
+      scope: 'openid offline_access journeys:read journeys:edit',
+      code_challenge: 'synthetic-pkce-challenge',
+      code_challenge_method: 'S256',
+      state: 'preserve-this-state'
+    })
+
+  it.each([
+    [undefined, 'consent'],
+    ['consent', 'consent'],
+    ['login', 'login consent'],
+    ['login consent', 'login consent']
+  ])(
+    'retains offline scope before provider filtering for prompt %s',
+    async (prompt, expected) => {
+      const parameters = offlineRequest()
+      if (prompt !== undefined) parameters.set('prompt', prompt)
+      const ctx = await authorizationRequest(parameters.toString())
+      const params = { ...ctx.query }
+      Object.defineProperty(ctx, 'oidc', {
+        value: {
+          provider: runtime.provider,
+          route: 'authorization',
+          params,
+          prompts: new Set(String(params.prompt).split(' ')),
+          client: { grantTypeAllowed: () => true }
+        }
+      })
+      await checkPrompt(ctx, async () => undefined)
+      await checkScope(ctx, async () => undefined)
+      expect(params.scope).toBe(parameters.get('scope'))
+      expect(ctx.query).toEqual({
+        ...Object.fromEntries(parameters),
+        prompt: expected
+      })
+      expect(identity.authenticate).not.toHaveBeenCalled()
+      expect(db.userAIAgent.create).not.toHaveBeenCalled()
+    }
+  )
+
+  it.each([
+    ['prompt', 'none'],
+    ['prompt', 'none login'],
+    ['prompt', 'unsupported'],
+    ['prompt', 'select_account'],
+    ['prompt', 'login select_account'],
+    ['prompt', ''],
+    ['prompt', 'login\tselect_account'],
+    ['prompt', 'login  select_account'],
+    ['scope', 'openid journeys:read'],
+    ['scope', 'offline_access\tjourneys:read'],
+    ['scope', 'offline_access  journeys:read'],
+    ['scope', 'offline_access journeys:"read'],
+    ['resource', 'https://other.example/mcp'],
+    ['resource', ''],
+    ['response_type', 'token'],
+    ['response_type', 'code id_token'],
+    ['request', 'signed.request.object'],
+    ['request', ''],
+    ['request_uri', 'urn:ietf:params:oauth:request_uri:synthetic']
+  ])('leaves provider validation unchanged for %s=%s', async (key, value) => {
+    const parameters = offlineRequest()
+    parameters.set(key, value)
+    const query = parameters.toString()
+    expect((await authorizationRequest(query)).querystring).toBe(query)
+  })
+
+  it.each([
+    'prompt=login&prompt=consent',
+    'scope=offline_access',
+    'resource=' + encodeURIComponent(config.AUTH_AUDIENCE),
+    'response_type=code',
+    'client_id=client-a',
+    'redirect_uri=https%3A%2F%2Fclient.example%2Fcallback',
+    'state=duplicate',
+    'code_challenge=duplicate',
+    'extra=one&extra=two',
+    'extra=%ZZ',
+    'extra=%E0%A4',
+    'pro%6Dpt=login&prompt=consent'
+  ])(
+    'passes repeated or malformed parameters through intact: %s',
+    async (suffix) => {
+      const query = `${offlineRequest()}&${suffix}`
+      expect((await authorizationRequest(query)).querystring).toBe(query)
+    }
+  )
+
+  it.each(['resource', 'response_type', 'scope'])(
+    'leaves a request without %s to the provider',
+    async (key) => {
+      const parameters = offlineRequest()
+      parameters.delete(key)
+      const query = parameters.toString()
+      expect((await authorizationRequest(query)).querystring).toBe(query)
+    }
+  )
+
+  it.each(['/auth/', '/AUTH', '/AUTH/'])(
+    'normalizes the provider authorization route alias %s',
+    async (path) => {
+      const ctx = await authorizationRequest(offlineRequest().toString(), path)
+      expect(ctx.query.prompt).toBe('consent')
+    }
+  )
+
+  it.each([
+    ['/auth/interaction-a', 'GET'],
+    ['/token', 'POST'],
+    ['/auth', 'POST'],
+    ['/auth', 'PUT'],
+    ['/auth', 'HEAD']
+  ])('does not normalize %s %s', async (path, method) => {
+    const query = offlineRequest().toString()
+    expect((await authorizationRequest(query, path, method)).querystring).toBe(
+      query
+    )
+  })
+
+  it.each(['view', 'edit'] as const)(
+    'keeps approved %s scope through two provider refresh rotations',
+    async (mode) => {
+      const saveGrant = vi
+        .spyOn(runtime.provider.Grant.prototype, 'save')
+        .mockResolvedValue('offline-grant')
+      await createAgentGrant(
+        runtime.provider,
+        config.AUTH_AUDIENCE,
+        'alice',
+        'client-a',
+        mode,
+        'openid offline_access journeys:read journeys:edit'
+      )
+      const grant = saveGrant.mock.instances[0]
+      const scope =
+        mode === 'view'
+          ? 'journeys:read offline_access'
+          : 'journeys:read journeys:edit offline_access'
+      const client = { clientId: 'client-a' } as Client
+      let token = new runtime.provider.RefreshToken({
+        accountId: 'alice',
+        client,
+        gty: 'authorization_code',
+        grantId: 'offline-grant',
+        scope,
+        resource: config.AUTH_AUDIENCE,
+        rotations: 0
+      })
+      vi.spyOn(runtime.provider.RefreshToken, 'find').mockImplementation(
+        async () => token
+      )
+      const consume = vi
+        .spyOn(runtime.provider.RefreshToken.prototype, 'consume')
+        .mockResolvedValue(undefined)
+      const saveRefresh = vi
+        .spyOn(runtime.provider.RefreshToken.prototype, 'save')
+        .mockImplementation(async function (this: RefreshToken) {
+          return `rotated-${this.rotations}`
+        })
+      const saveAccess = vi
+        .spyOn(runtime.provider.AccessToken.prototype, 'save')
+        .mockResolvedValue('controlled-access-token')
+      const ctx = {
+        oidc: {
+          provider: runtime.provider,
+          client,
+          params: {
+            refresh_token: 'saved-token',
+            scope,
+            resource: config.AUTH_AUDIENCE
+          },
+          requestParamScopes: new Set(scope.split(' ')),
+          entity: vi.fn()
+        },
+        body: undefined
+      }
+      const helpers = {
+        validateDpop: vi.fn(),
+        checkDpopRequired: vi.fn(),
+        checkDpopReplay: vi.fn(),
+        validateGrant: vi.fn().mockResolvedValue(grant),
+        applyAuthorizationDetails: vi.fn(),
+        buildTokenResponse: (response: unknown) => response
+      }
+      for (const rotation of [1, 2]) {
+        await refreshTokenHandler(runtime.provider, helpers, ctx)
+        token = saveRefresh.mock.instances.at(-1) as RefreshToken
+        expect(token).toMatchObject({
+          scope,
+          grantId: 'offline-grant',
+          rotations: rotation
+        })
+        expect(ctx.body).toMatchObject({
+          refreshToken: `rotated-${rotation}`,
+          expiresIn: 300,
+          scope:
+            mode === 'view' ? 'journeys:read' : 'journeys:read journeys:edit'
+        })
+        expect(saveAccess.mock.instances.at(-1)).toMatchObject({
+          grantId: 'offline-grant',
+          aud: config.AUTH_AUDIENCE
+        })
+        ctx.oidc.params.refresh_token = `rotated-${rotation}`
+      }
+      expect(consume).toHaveBeenCalledTimes(2)
+      expect(saveRefresh).toHaveBeenCalledTimes(2)
+      ctx.oidc.params.scope = `${scope} arbitrary`
+      ctx.oidc.requestParamScopes.add('arbitrary')
+      await expect(
+        refreshTokenHandler(runtime.provider, helpers, ctx)
+      ).rejects.toMatchObject({ error: 'invalid_scope' })
+      if (mode === 'view') {
+        ctx.oidc.requestParamScopes.delete('arbitrary')
+        ctx.oidc.requestParamScopes.add('journeys:edit')
+        ctx.oidc.params.scope = `${scope} journeys:edit`
+        await expect(
+          refreshTokenHandler(runtime.provider, helpers, ctx)
+        ).rejects.toMatchObject({ error: 'invalid_scope' })
+      }
+      // Saved pre-fix credentials remain scope-bound until explicit reapproval.
+      token.scope = 'journeys:read'
+      ctx.oidc.params.scope = 'journeys:read offline_access'
+      ctx.oidc.requestParamScopes = new Set(['journeys:read', 'offline_access'])
+      await expect(
+        refreshTokenHandler(runtime.provider, helpers, ctx)
+      ).rejects.toMatchObject({
+        error: 'invalid_scope',
+        scope: 'offline_access'
+      })
+      expect(saveRefresh).toHaveBeenCalledTimes(2)
+      expect(saveAccess).toHaveBeenCalledTimes(2)
+      expect(db.userAIAgent.create).not.toHaveBeenCalled()
+    }
+  )
+
   it.each([
     ['/.well-known/openid-configuration', 'GET', '', ''],
     ['/auth', 'GET', '', ''],
@@ -244,7 +538,9 @@ describe('consent HTTP handler units', () => {
   it.each([
     ['view', 'journeys:read journeys:edit'],
     ['edit', 'journeys:read journeys:edit'],
-    ['view', 'journeys:read']
+    ['view', 'journeys:read'],
+    ['view', 'openid offline_access journeys:read journeys:edit'],
+    ['edit', 'openid offline_access journeys:read journeys:edit']
   ] as const)(
     'approves dynamic %s access within requested scope %s',
     async (mode, scope) => {
@@ -323,11 +619,17 @@ describe('consent HTTP handler units', () => {
         decision: 'approve'
       })
       expect(approved.status).toBe(200)
-      const approvedScope = mode === 'edit' ? scope : 'journeys:read'
+      const approvedScope =
+        mode === 'edit'
+          ? scope
+          : scope
+              .split(' ')
+              .filter((value) => value !== 'journeys:edit')
+              .join(' ')
       expect(addScope).toHaveBeenCalledWith(approvedScope)
       expect(addResourceScope).toHaveBeenCalledWith(
         config.AUTH_AUDIENCE,
-        approvedScope
+        mode === 'edit' ? 'journeys:read journeys:edit' : 'journeys:read'
       )
       if (mode === 'view' && scope.includes('journeys:edit')) {
         expect(rejectScope).toHaveBeenCalledWith('journeys:edit')
@@ -347,7 +649,8 @@ describe('consent HTTP handler units', () => {
           grantId: 'new-dynamic-grant',
           profileId: 'profile-alice',
           userId: 'alice',
-          firebaseCreatedAt: evidence.createdAt
+          firebaseCreatedAt: evidence.createdAt,
+          expiresAt: new Date(now.getTime() + 604800000)
         })
       })
       expect(eligibility).toHaveBeenCalledWith(
@@ -465,10 +768,15 @@ describe('consent HTTP handler units', () => {
     'https://untrusted.example',
     config.AUTH_ADMIN_ORIGIN + '.untrusted.example'
   ])(
-    'rejects delete with a missing or untrusted origin: %s',
+    'rejects disconnect with a missing or untrusted origin: %s',
     async (origin) => {
       expect(
-        await request('delete', {}, origin, '/connections/connection/delete')
+        await request(
+          'disconnect',
+          {},
+          origin,
+          '/connections/connection/disconnect'
+        )
       ).toMatchObject({ status: 403 })
       expect(identity.authenticate).not.toHaveBeenCalled()
     }
