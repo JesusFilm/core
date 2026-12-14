@@ -511,7 +511,29 @@ describe('cascading availableLanguages upward to the root', () => {
     expect(prismaMock.video.update).toHaveBeenCalledTimes(3)
   })
 
-  it('stops at the level cap when a cycle never converges', async () => {
+  it('walks a valid hierarchy deeper than the recompute cap to its root', async () => {
+    // leaf -> C30 -> C29 -> ... -> C0: nested collections, 31 levels deep.
+    const chain: Record<string, FixtureVideo> = {
+      leaf: { variants: ['529'], childIds: [], availableLanguages: ['529'] }
+    }
+    for (let level = 0; level <= 30; level++) {
+      chain[`C${level}`] = {
+        variants: [],
+        childIds: [level === 30 ? 'leaf' : `C${level + 1}`],
+        availableLanguages: []
+      }
+    }
+    const store = buildFixtureGraph(chain)
+
+    await updateParentCollectionLanguages('leaf')
+
+    expect(store.C30.availableLanguages).toEqual(['529'])
+    expect(store.C0.availableLanguages).toEqual(['529'])
+    expect(prismaMock.video.update).toHaveBeenCalledTimes(31)
+    expect(mockedLoggerWarn).not.toHaveBeenCalled()
+  })
+
+  it('stops at the recompute cap when a cycle never converges', async () => {
     // A and B contain each other and every recompute sees a brand-new
     // language, so no level is ever "unchanged" and only the cap can stop it.
     let nextLanguage = 0
@@ -539,11 +561,11 @@ describe('cascading availableLanguages upward to the root', () => {
       updateParentCollectionLanguages('leaf')
     ).resolves.toBeUndefined()
 
-    // One ancestor per level, 25 levels, then the walk gives up.
-    expect(prismaMock.video.update).toHaveBeenCalledTimes(25)
+    // A and B are each recomputed 25 times, then the walk gives up.
+    expect(prismaMock.video.update).toHaveBeenCalledTimes(50)
     expect(mockedLoggerWarn).toHaveBeenCalledWith(
-      expect.objectContaining({ childVideoId: 'leaf' }),
-      expect.stringContaining('hit the level cap')
+      expect.objectContaining({ childVideoId: 'leaf', videoId: 'A' }),
+      expect.stringContaining('hit the recompute cap')
     )
   })
 

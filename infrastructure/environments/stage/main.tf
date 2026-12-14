@@ -144,6 +144,23 @@ module "api-media" {
   }
 }
 
+# Applies the Users database's Prisma migrations as root, as a step of the
+# stage deploy (.github/workflows/users-migrate-worker.yml). The services
+# connect to Users with read-only logins, so their startup `migrate deploy`
+# only checks that nothing is pending. The root URL is the Doppler key
+# PG_DATABASE_URL_USERS_MIGRATE in the api-users stg config, which the Doppler
+# integration syncs to the SSM path below. Keep that key out of every
+# service's environment_variables.
+module "users-migrate" {
+  source                  = "../../modules/aws/ecs-task-migrate"
+  name                    = "users-migrate"
+  env                     = "stage"
+  task_execution_role_arn = data.aws_iam_role.ecs_task_execution_role.arn
+  secrets = {
+    PG_DATABASE_URL_USERS = "/ecs/api-users/stage/PG_DATABASE_URL_USERS_MIGRATE"
+  }
+}
+
 module "arclight" {
   source = "../../../apps/arclight/infrastructure"
   ecs_config = merge(local.public_ecs_config, {

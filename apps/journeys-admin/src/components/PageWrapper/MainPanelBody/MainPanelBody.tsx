@@ -1,5 +1,5 @@
 import Stack from '@mui/material/Stack'
-import { ReactElement, ReactNode } from 'react'
+import { ReactElement, ReactNode, Ref } from 'react'
 
 import { usePageWrapperStyles } from '../utils/usePageWrapperStyles'
 
@@ -7,12 +7,15 @@ export interface MainPanelBodyProps {
   children: ReactNode
   mainBodyPadding?: boolean
   bottomPanelChildren?: ReactNode
+  /** The scroll container, so PageWrapper can reset its scroll position. */
+  ref?: Ref<HTMLDivElement>
 }
 
 export function MainPanelBody({
   children,
   mainBodyPadding = true,
-  bottomPanelChildren
+  bottomPanelChildren,
+  ref
 }: MainPanelBodyProps): ReactElement {
   const { navbar, bottomPanel } = usePageWrapperStyles()
 
@@ -25,6 +28,7 @@ export function MainPanelBody({
 
   return (
     <Stack
+      ref={ref}
       data-testid="MainPanelBody"
       sx={{
         flexGrow: 1,
