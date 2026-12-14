@@ -1,5 +1,5 @@
 import Mux from '@mux/mux-node'
-import { Job } from 'bullmq'
+import { DelayedError, Job, UnrecoverableError } from 'bullmq'
 import { Logger } from 'pino'
 
 import { MuxVideo, prisma } from '@core/prisma/media/client'
@@ -10,16 +10,66 @@ import {
 } from '../../../lib/downloads'
 import { getVideo } from '../../../schema/mux/video/service'
 
-interface ProcessVideoDownloadsJobData {
+export interface ProcessVideoDownloadsJobData {
   videoId: string
   assetId: string
   isUserGenerated: boolean
 }
 
+/**
+ * How long after a job was queued it keeps checking Mux for static
+ * renditions. A two-hour feature film's renditions can take well over the
+ * 30-minute in-job polling window, so a job that runs out of that window is
+ * rescheduled until this deadline rather than finishing with no downloads.
+ */
+export const STATIC_RENDITION_DEADLINE_MS = 6 * 60 * 60 * 1000
+
+/** Delay before a rescheduled job checks Mux again. */
+export const STATIC_RENDITION_RECHECK_DELAY_MS = 5 * 60 * 1000
+
 export async function service(
   job: Job<ProcessVideoDownloadsJobData>,
-  logger?: Logger
+  logger?: Logger,
+  token?: string
 ): Promise<void> {
+  const finalStatus = await monitorAndProcessDownloads(job, logger)
+
+  if (finalStatus !== 'timeout') return
+
+  await recheckLaterOrFail(job, token, logger)
+}
+
+async function recheckLaterOrFail(
+  job: Job<ProcessVideoDownloadsJobData>,
+  token: string | undefined,
+  logger?: Logger
+): Promise<never> {
+  const { videoId, assetId } = job.data
+  const recheckAt = Date.now() + STATIC_RENDITION_RECHECK_DELAY_MS
+  const deadline = job.timestamp + STATIC_RENDITION_DEADLINE_MS
+
+  if (token == null || recheckAt > deadline) {
+    logger?.error(
+      { videoId, assetId, queuedAt: new Date(job.timestamp).toISOString() },
+      'Static renditions were not ready before the deadline, no downloads created'
+    )
+    throw new UnrecoverableError(
+      `Static renditions for Mux asset ${assetId} were not ready before the deadline`
+    )
+  }
+
+  logger?.info(
+    { videoId, assetId, recheckAt: new Date(recheckAt).toISOString() },
+    'Static renditions still processing, rescheduling download job'
+  )
+  await job.moveToDelayed(recheckAt, token)
+  throw new DelayedError()
+}
+
+async function monitorAndProcessDownloads(
+  job: Job<ProcessVideoDownloadsJobData>,
+  logger?: Logger
+): Promise<'ready' | 'timeout' | null> {
   const { videoId, assetId, isUserGenerated } = job.data
 
   logger?.info(
@@ -38,12 +88,12 @@ export async function service(
 
     if (!muxVideo) {
       logger?.warn({ videoId }, 'Video not found')
-      return
+      return null
     }
 
     if (!muxVideo.assetId) {
       logger?.warn({ videoId }, 'Video has no asset ID')
-      return
+      return null
     }
 
     // Monitor the static rendition status until it reaches a final state
@@ -61,6 +111,7 @@ export async function service(
       { videoId, finalStatus },
       'Static rendition downloads processing completed'
     )
+    return finalStatus
   } catch (error) {
     logger?.error(
       { error, videoId, assetId },
