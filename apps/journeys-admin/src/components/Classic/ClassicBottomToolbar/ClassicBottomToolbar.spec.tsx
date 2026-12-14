@@ -1,5 +1,5 @@
 import { MockedProvider } from '@apollo/client/testing/react'
-import { act, fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import { SnackbarProvider } from 'notistack'
 import { type ReactElement } from 'react'
 
@@ -48,13 +48,21 @@ const button = {
   children: []
 } as unknown as TreeBlock<ButtonBlock>
 
+const spacer = {
+  __typename: 'SpacerBlock',
+  id: 'spacer.id',
+  parentBlockId: 'card.id',
+  parentOrder: 2,
+  children: []
+} as unknown as TreeBlock
+
 const card = {
   __typename: 'CardBlock',
   id: 'card.id',
   parentBlockId: 'step.id',
   parentOrder: 0,
   coverBlockId: null,
-  children: [typography, button]
+  children: [typography, button, spacer]
 } as unknown as TreeBlock<CardBlock>
 
 const step = {
@@ -87,6 +95,7 @@ function Canvas(): ReactElement {
       </button>
       <button onClick={() => selectBlock(typography)}>text block</button>
       <button onClick={() => selectBlock(button)}>button block</button>
+      <button onClick={() => selectBlock(spacer)}>spacer block</button>
       <textarea data-testid="field" />
     </>
   )
@@ -244,6 +253,28 @@ describe('ClassicBottomToolbar', () => {
     expect(
       screen.queryByTestId('ClassicSecondaryToolbar')
     ).not.toBeInTheDocument()
+  })
+
+  it('opens the only section of a single-property block when it is selected', () => {
+    renderToolbar()
+
+    tap('spacer block')
+
+    const toolbar = screen.getByTestId('ClassicBottomToolbar-block')
+    expect(within(toolbar).getAllByRole('button')).toHaveLength(1)
+    expect(screen.getByTestId('ClassicSecondaryToolbar')).toBeInTheDocument()
+
+    // closing it holds until the block is selected again
+    tap('Close')
+    expect(
+      screen.queryByTestId('ClassicSecondaryToolbar')
+    ).not.toBeInTheDocument()
+    tap('text block')
+    expect(
+      screen.queryByTestId('ClassicSecondaryToolbar')
+    ).not.toBeInTheDocument()
+    tap('spacer block')
+    expect(screen.getByTestId('ClassicSecondaryToolbar')).toBeInTheDocument()
   })
 
   it('hides both rows while the keyboard is open', () => {

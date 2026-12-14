@@ -40,6 +40,7 @@ interface OpenSection {
  * - block selected: that block's property sections
  *
  * Tapping a section opens the secondary toolbar, a second row directly above.
+ * Selecting a block that has only one section opens it without a tap.
  * The two rows' space is always kept below the card, so opening the second
  * row never moves it. While the keyboard is open both rows and their space
  * go, and the card grows into the room they leave.
@@ -55,6 +56,7 @@ export function ClassicBottomToolbar(): ReactElement {
   const { keyboardOpen } = useClassicKeyboard()
   const createCard = useClassicCreateCard()
   const [openSection, setOpenSection] = useState<OpenSection>()
+  const [lastOwner, setLastOwner] = useState<string>()
 
   const card = selectedStep?.children.find(
     (block) => block.__typename === 'CardBlock'
@@ -67,16 +69,25 @@ export function ClassicBottomToolbar(): ReactElement {
         : undefined
   const owner = `${selection}:${sectionsBlock?.id ?? ''}`
 
-  // the secondary toolbar closes for good when the selection changes
-  if (openSection != null && openSection.owner !== owner)
-    setOpenSection(undefined)
-
-  if (keyboardOpen) return <></>
-
   const sections = getClassicSections(sectionsBlock, {
     t,
     showTracking: journey?.template === true || editJourneyTrackingMetrics
   })
+
+  // When the selection changes the secondary toolbar closes for good, with
+  // one exception: a block with a single property has nothing to choose
+  // between, so its one section opens straight away.
+  if (lastOwner !== owner) {
+    setLastOwner(owner)
+    setOpenSection(
+      selection === 'block' && sections.length === 1
+        ? { owner, section: sections[0] }
+        : undefined
+    )
+  }
+
+  if (keyboardOpen) return <></>
+
   const open = openSection?.owner === owner ? openSection.section : undefined
 
   function handleSectionClick(section: ClassicSection): void {
