@@ -901,13 +901,13 @@ describe('ConnectedAgents onboarding', () => {
     )
     expect(
       screen.getByText(
-        'Help me add NextSteps MCP to this client using `https://mcp.example/mcp`. Show me where to add the connector and where to sign in. After I approve the connection, list the journeys I can access.'
+        "Help me connect NextSteps MCP to this client at https://mcp.example/mcp. Start the connection if you can, or show me where to add it. If this client supports scope options, request journeys:read and journeys:edit so both access choices are available. I'll choose View only or View and edit and approve the connection on the Next Steps Connect an agent page. Do not ask me to choose access in chat. Once I approve, list the journeys I can access."
       )
     ).toBeVisible()
     fireEvent.click(screen.getByRole('button', { name: 'Copy setup prompt' }))
     await waitFor(() =>
       expect(writeText).toHaveBeenLastCalledWith(
-        'Help me add NextSteps MCP to this client using `https://mcp.example/mcp`. Show me where to add the connector and where to sign in. After I approve the connection, list the journeys I can access.'
+        "Help me connect NextSteps MCP to this client at https://mcp.example/mcp. Start the connection if you can, or show me where to add it. If this client supports scope options, request journeys:read and journeys:edit so both access choices are available. I'll choose View only or View and edit and approve the connection on the Next Steps Connect an agent page. Do not ask me to choose access in chat. Once I approve, list the journeys I can access."
       )
     )
     expect(
@@ -1026,7 +1026,7 @@ describe('ConnectedAgents onboarding', () => {
       screen.queryByRole('button', { name: 'Copy MCP URL' })
     ).not.toBeInTheDocument()
     expect(
-      screen.queryByText(/Help me add NextSteps MCP/)
+      screen.queryByText(/Help me connect NextSteps MCP/)
     ).not.toBeInTheDocument()
   })
 })

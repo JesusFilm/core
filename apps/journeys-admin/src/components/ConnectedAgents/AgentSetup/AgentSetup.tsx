@@ -43,7 +43,7 @@ export function AgentSetup(): ReactElement | null {
 
   const setupPrompt = serverUrl
     ? t(
-        'Help me add NextSteps MCP to this client using `{{url}}`. Show me where to add the connector and where to sign in. After I approve the connection, list the journeys I can access.',
+        "Help me connect NextSteps MCP to this client at {{url}}. Start the connection if you can, or show me where to add it. If this client supports scope options, request journeys:read and journeys:edit so both access choices are available. I'll choose View only or View and edit and approve the connection on the Next Steps Connect an agent page. Do not ask me to choose access in chat. Once I approve, list the journeys I can access.",
         { url: serverUrl }
       )
     : null
@@ -129,7 +129,7 @@ export function AgentSetup(): ReactElement | null {
             </Button>
             <Typography>
               {t(
-                'Follow the sign-in link, sign in to Next Steps, choose the requested access, and review and approve consent. Return to your client and ask it to list the journeys it can see.'
+                'Follow the sign-in link and sign in to Next Steps. On Connect an agent, choose View only or View and edit, review the duration, and approve the connection. View and edit is available only when your client requests it. Return to your client and ask it to list the journeys it can see.'
               )}
             </Typography>
             {setupPrompt && <Typography>{setupPrompt}</Typography>}
