@@ -241,9 +241,13 @@ describe('consent HTTP handler units', () => {
     expect(db.userAIAgent.create).not.toHaveBeenCalled()
   })
 
-  it.each(['view', 'edit'])(
-    'persists explicit dynamic %s policy with no fixed IDs at fresh approval',
-    async (mode) => {
+  it.each([
+    ['view', 'journeys:read journeys:edit'],
+    ['edit', 'journeys:read journeys:edit'],
+    ['view', 'journeys:read']
+  ] as const)(
+    'approves dynamic %s access within requested scope %s',
+    async (mode, scope) => {
       const csrf = 'synthetic-csrf-10764-at-least-32-characters'
       const policy = { policy: 'eligible-journeys', policyVersion: 1 }
       interaction.mockResolvedValue({
@@ -251,9 +255,14 @@ describe('consent HTTP handler units', () => {
         params: {
           client_id: 'client-a',
           redirect_uri: 'https://client.example/callback',
-          scope: 'journeys:read journeys:edit'
+          scope
         }
       } as never)
+      const details = await request()
+      expect(details.body).toMatchObject({
+        canRequestEdit: scope.includes('journeys:edit'),
+        ...policy
+      })
       const currentReview = {
         ...existing,
         ...policy,
@@ -275,6 +284,7 @@ describe('consent HTTP handler units', () => {
         journeyIds: []
       })
       expect(reviewed.status).toBe(200)
+      expect(reviewed.body).toMatchObject({ mode, duration: 'week' })
       expect(db.consentReview.updateMany).toHaveBeenCalledWith(
         expect.objectContaining({
           data: expect.objectContaining({ ...policy, mode, journeyIds: [] })
@@ -288,6 +298,22 @@ describe('consent HTTP handler units', () => {
       vi.spyOn(runtime.provider.Grant.prototype, 'save').mockResolvedValue(
         'new-dynamic-grant'
       )
+      const addScope = vi.spyOn(
+        runtime.provider.Grant.prototype,
+        'addOIDCScope'
+      )
+      const addResourceScope = vi.spyOn(
+        runtime.provider.Grant.prototype,
+        'addResourceScope'
+      )
+      const rejectScope = vi.spyOn(
+        runtime.provider.Grant.prototype,
+        'rejectOIDCScope'
+      )
+      const rejectResourceScope = vi.spyOn(
+        runtime.provider.Grant.prototype,
+        'rejectResourceScope'
+      )
       vi.spyOn(runtime.provider, 'interactionResult').mockResolvedValue(
         `${config.AUTH_ISSUER}/auth/interaction-a`
       )
@@ -297,6 +323,22 @@ describe('consent HTTP handler units', () => {
         decision: 'approve'
       })
       expect(approved.status).toBe(200)
+      const approvedScope = mode === 'edit' ? scope : 'journeys:read'
+      expect(addScope).toHaveBeenCalledWith(approvedScope)
+      expect(addResourceScope).toHaveBeenCalledWith(
+        config.AUTH_AUDIENCE,
+        approvedScope
+      )
+      if (mode === 'view' && scope.includes('journeys:edit')) {
+        expect(rejectScope).toHaveBeenCalledWith('journeys:edit')
+        expect(rejectResourceScope).toHaveBeenCalledWith(
+          config.AUTH_AUDIENCE,
+          'journeys:edit'
+        )
+      } else {
+        expect(rejectScope).not.toHaveBeenCalled()
+        expect(rejectResourceScope).not.toHaveBeenCalled()
+      }
       expect(db.userAIAgent.create).toHaveBeenCalledWith({
         data: expect.objectContaining({
           ...policy,
@@ -313,6 +355,44 @@ describe('consent HTTP handler units', () => {
         'alice',
         true
       )
+    }
+  )
+
+  it.each(['review', 'decision'])(
+    'rejects edit at %s when the client requested read only',
+    async (stage) => {
+      const csrf = 'synthetic-csrf-10992-at-least-32-characters'
+      const reviewToken = 'synthetic-review-token-10992-at-least-32-characters'
+      interaction.mockResolvedValue({
+        uid: existing.interactionId,
+        params: { client_id: existing.clientId, scope: 'journeys:read' }
+      } as never)
+      db.consentReview.findUnique.mockResolvedValue({
+        ...existing,
+        csrfHash: digest(csrf),
+        reviewHash: digest(reviewToken),
+        policy: 'eligible-journeys',
+        policyVersion: 1,
+        mode: 'edit'
+      })
+      const save = vi.spyOn(runtime.provider.Grant.prototype, 'save')
+      const response = await request(
+        stage,
+        stage === 'review'
+          ? {
+              csrf,
+              policy: 'eligible-journeys',
+              policyVersion: 1,
+              mode: 'edit',
+              duration: 'week',
+              journeyIds: []
+            }
+          : { csrf, reviewToken, decision: 'approve' }
+      )
+      expect(response.status).toBe(403)
+      expect(save).not.toHaveBeenCalled()
+      expect(db.consentReview.updateMany).not.toHaveBeenCalled()
+      expect(db.userAIAgent.create).not.toHaveBeenCalled()
     }
   )
 
