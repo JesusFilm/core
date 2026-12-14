@@ -25,8 +25,6 @@ const mockGetApolloClient = getApolloClient as MockedFunction<
   typeof getApolloClient
 >
 
-// Stands in for Apollo Client 3's `createMockClient`, removed in v4: a client
-// whose link answers exactly one request with `data`.
 function createMockClient<
   TData extends Record<string, unknown>,
   TVariables extends Record<string, unknown>

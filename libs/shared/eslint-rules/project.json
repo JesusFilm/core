@@ -1,0 +1,22 @@
+{
+  "name": "shared-eslint-rules",
+  "$schema": "../../../node_modules/nx/schemas/project-schema.json",
+  "sourceRoot": "libs/shared/eslint-rules",
+  "projectType": "library",
+  "tags": [],
+  "targets": {
+    "type-check": {
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "pnpm tsc7 -p libs/shared/eslint-rules/tsconfig.ts7.json"
+      }
+    },
+    "test": {
+      "executor": "@nx/vitest:test",
+      "outputs": ["{workspaceRoot}/coverage/libs/shared/eslint-rules"],
+      "options": {
+        "configFile": "libs/shared/eslint-rules/vitest.config.mts"
+      }
+    }
+  }
+}
