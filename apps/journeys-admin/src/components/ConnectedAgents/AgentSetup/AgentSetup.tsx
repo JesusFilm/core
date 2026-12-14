@@ -4,8 +4,11 @@ import Dialog from '@mui/material/Dialog'
 import DialogActions from '@mui/material/DialogActions'
 import DialogContent from '@mui/material/DialogContent'
 import DialogTitle from '@mui/material/DialogTitle'
+import Divider from '@mui/material/Divider'
 import Link from '@mui/material/Link'
+import Paper from '@mui/material/Paper'
 import Stack from '@mui/material/Stack'
+import { styled } from '@mui/material/styles'
 import Typography from '@mui/material/Typography'
 import { useRouter } from 'next/router'
 import { useTranslation } from 'next-i18next/pages'
@@ -22,6 +25,15 @@ import {
 } from '../../../libs/bannerSetupIntent'
 import { mcpPublicUrl } from '../../../libs/mcpPublicUrl'
 import { useMcpOnboarding } from '../../McpOnboarding/McpOnboarding'
+
+const CopyBox = styled(Paper)(({ theme }) => ({
+  display: 'flex',
+  flexDirection: 'column',
+  gap: theme.spacing(1),
+  padding: theme.spacing(2),
+  '& > .MuiTypography-root': { overflowWrap: 'anywhere' },
+  '& > .MuiButton-root': { alignSelf: 'flex-end' }
+}))
 
 export function AgentSetup(): ReactElement | null {
   const { user } = useAuth()
@@ -43,7 +55,7 @@ export function AgentSetup(): ReactElement | null {
 
   const setupPrompt = serverUrl
     ? t(
-        'Help me add NextSteps MCP to this client using `{{url}}`. Show me where to add the connector and where to sign in. After I approve the connection, list the journeys I can access.',
+        "Help me connect NextSteps MCP to this client at {{url}}. Start the connection if you can, or show me where to add it. If this client supports scope options, request journeys:read and journeys:edit so both access choices are available. I'll choose View only or View and edit and approve the connection on the Next Steps Connect an agent page. Do not ask me to choose access in chat. Once I approve, list the journeys I can access.",
         { url: serverUrl }
       )
     : null
@@ -103,7 +115,12 @@ export function AgentSetup(): ReactElement | null {
         </DialogTitle>
         <DialogContent>
           <Stack spacing={2}>
-            {copyError && <Alert severity="error">{copyError}</Alert>}
+            {(copyError || !serverUrl) && (
+              <Alert severity="error">
+                {copyError ??
+                  t('The MCP server URL is unavailable. Try again later.')}
+              </Alert>
+            )}
             {router.query.help === 'access' && (
               <Stack spacing={1} id="connection-access">
                 <Typography variant="h5">{t('Connection access')}</Typography>
@@ -114,41 +131,51 @@ export function AgentSetup(): ReactElement | null {
                 </Typography>
               </Stack>
             )}
-            <Typography>
-              {t(
-                "Choose your agent's custom MCP connection option. Copy the full MCP server URL below and paste it into your client."
-              )}
-            </Typography>
-            {serverUrl && (
-              <Typography sx={{ overflowWrap: 'anywhere' }}>
-                {serverUrl}
+            <Stack spacing={1}>
+              <Typography component="h3" variant="h5">
+                {t('Manual setup')}
               </Typography>
-            )}
-            <Button onClick={() => handleCopy('url')}>
-              {t('Copy MCP URL')}
-            </Button>
+              <Typography>
+                {t(
+                  'Add a custom MCP connection in your client and paste this address. Sign in to Next Steps when prompted, then choose your access and approve the connection.'
+                )}
+              </Typography>
+              <CopyBox variant="outlined">
+                {serverUrl && <Typography>{serverUrl}</Typography>}
+                <Button onClick={() => handleCopy('url')} disabled={!serverUrl}>
+                  {t('Copy MCP URL')}
+                </Button>
+              </CopyBox>
+            </Stack>
+            <Divider>{t('OR')}</Divider>
+            <Stack spacing={1}>
+              <Typography component="h3" variant="h5">
+                {t('Agent setup')}
+              </Typography>
+              <Typography>
+                {t('Copy the following prompt into your agent of choice.')}
+              </Typography>
+              <CopyBox variant="outlined">
+                {setupPrompt && <Typography>{setupPrompt}</Typography>}
+                <Button
+                  onClick={() => handleCopy('prompt')}
+                  disabled={!setupPrompt}
+                >
+                  {t('Copy setup prompt')}
+                </Button>
+              </CopyBox>
+            </Stack>
             <Typography>
               {t(
-                'Follow the sign-in link, sign in to Next Steps, choose the requested access, and review and approve consent. Return to your client and ask it to list the journeys it can see.'
+                'Follow the sign-in link and sign in to Next Steps. On Connect an agent, choose View only or View and edit, review the duration, and approve the connection. View and edit is available only when your client requests it. Return to your client and ask it to list the journeys it can see.'
               )}
             </Typography>
-            {setupPrompt && <Typography>{setupPrompt}</Typography>}
-            <Button onClick={() => handleCopy('prompt')}>
-              {t('Copy setup prompt')}
-            </Button>
             <Link
               href="https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt"
               target="_blank"
               rel="noopener noreferrer"
             >
               {t('ChatGPT setup guide')}
-            </Link>
-            <Link
-              href="https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp"
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              {t('Claude setup guide')}
             </Link>
             <Typography>
               {t(
