@@ -2,16 +2,16 @@ import Box from '@mui/material/Box'
 import { type ReactElement, type ReactNode } from 'react'
 
 import { CLASSIC_TOOLBAR_HEIGHT } from '../constants'
-import { useVisualViewportPin } from '../libs/useVisualViewportPin'
 
 interface ClassicPinnedTopBarProps {
   children: ReactNode
 }
 
 /**
- * Keeps the top bar on screen at all times, including while the keyboard is
- * open: fixed to the page and moved down by the visual viewport's top offset.
- * An in-flow placeholder keeps the bar's room in the layout.
+ * The top bar, fixed to the top of the screen over an in-flow placeholder
+ * that keeps its room in the layout. ClassicLayout moves the whole editor
+ * with the visible area, which carries this bar with it, so it stays on
+ * screen while the keyboard is open.
  *
  * Its background matches the top toolbar: browsers that tint the area around
  * their address bar from the page take the colour of a fixed element at the
@@ -20,8 +20,6 @@ interface ClassicPinnedTopBarProps {
 export function ClassicPinnedTopBar({
   children
 }: ClassicPinnedTopBarProps): ReactElement {
-  const offsetTop = useVisualViewportPin()
-
   return (
     <Box sx={{ flexShrink: 0, height: CLASSIC_TOOLBAR_HEIGHT }}>
       <Box
@@ -33,11 +31,6 @@ export function ClassicPinnedTopBar({
           right: 0,
           zIndex: 1,
           backgroundColor: 'background.paper'
-        }}
-        style={{
-          // no transform at rest: a transformed element would become the
-          // containing block of any fixed element inside the bar
-          transform: offsetTop > 0 ? `translateY(${offsetTop}px)` : undefined
         }}
       >
         {children}

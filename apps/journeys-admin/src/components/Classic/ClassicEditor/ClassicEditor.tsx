@@ -20,6 +20,7 @@ import { ClassicBottomToolbar } from '../ClassicBottomToolbar'
 import { ClassicCardArea } from '../ClassicCardArea'
 import { ClassicCardViewGuard } from '../ClassicCardViewGuard'
 import { ClassicKeyboardProvider } from '../ClassicKeyboardProvider'
+import { ClassicLayout } from '../ClassicLayout'
 import { ClassicPinnedTopBar } from '../ClassicPinnedTopBar'
 import { ClassicSelectionProvider } from '../ClassicSelectionProvider'
 import { ClassicStatusBar } from '../ClassicStatusBar'
@@ -77,14 +78,7 @@ export function ClassicEditor({
                 <ClassicCardViewGuard>
                   <ClassicSelectionProvider>
                     <ClassicKeyboardProvider>
-                      <Stack
-                        data-testid="ClassicEditor"
-                        sx={{
-                          height: '100svh',
-                          overflow: 'hidden',
-                          backgroundColor: 'background.default'
-                        }}
-                      >
+                      <ClassicLayout>
                         <ClassicPinnedTopBar>
                           <ClassicToolbar user={user} />
                         </ClassicPinnedTopBar>
@@ -97,7 +91,7 @@ export function ClassicEditor({
                         >
                           <ClassicBottomToolbar />
                         </Box>
-                      </Stack>
+                      </ClassicLayout>
                     </ClassicKeyboardProvider>
                   </ClassicSelectionProvider>
                 </ClassicCardViewGuard>

@@ -33,11 +33,16 @@ import {
   CARD_WIDTH,
   calculateScaledMargin
 } from '../../Editor/Slider/Content/Canvas/utils/calculateDimensions'
+import { useClassicKeyboard } from '../ClassicKeyboardProvider'
 import { ClassicInlineEditWrapper } from '../ClassicInlineEditWrapper'
 import { useClassicSelection } from '../ClassicSelectionProvider'
+import { CLASSIC_ZOOM_GUTTER } from '../constants'
 import { ClassicSwipeFrameStyle } from '../ClassicSwipe/ClassicSwipeFrameStyle'
 
-import { calculateClassicScale } from './utils/calculateClassicScale'
+import {
+  calculateClassicScale,
+  calculateClassicZoomScale
+} from './utils/calculateClassicScale'
 
 const fadeIn = keyframes`
   from {
@@ -68,7 +73,14 @@ export function ClassicCanvas(): ReactElement {
     useClassicSelection()
   const { journey } = useJourney()
   const { rtl, locale } = getJourneyRTL(journey)
-  const [scale, setScale] = useState(0)
+  const { keyboardOpen } = useClassicKeyboard()
+  const [size, setSize] = useState({ width: 0, height: 0 })
+  // While the keyboard is open the card is zoomed: shown at up to its natural
+  // size in a window that scrolls, in place of the whole card scaled to fit.
+  const zoomed = keyboardOpen
+  const scale = zoomed
+    ? calculateClassicZoomScale(size.width)
+    : calculateClassicScale(size)
 
   useEffect(() => {
     const container = containerRef.current
@@ -76,11 +88,12 @@ export function ClassicCanvas(): ReactElement {
 
     function handleResize(): void {
       if (container == null) return
-      setScale(
-        calculateClassicScale({
-          width: container.clientWidth,
-          height: container.clientHeight
-        })
+      const width = container.clientWidth
+      const height = container.clientHeight
+      setSize((previous) =>
+        previous.width === width && previous.height === height
+          ? previous
+          : { width, height }
       )
     }
     handleResize()
@@ -93,6 +106,32 @@ export function ClassicCanvas(): ReactElement {
     observer.observe(container)
     return () => observer.disconnect()
   }, [])
+
+  // Zoomed, the window shows only part of the card: bring the field being
+  // typed in to the middle of it, again whenever the window changes size (the
+  // keyboard arriving). Back to the top when the zoom ends.
+  useEffect(() => {
+    const container = containerRef.current
+    if (container == null) return
+    if (!zoomed) {
+      container.scrollTop = 0
+      return
+    }
+    const animationFrame = requestAnimationFrame(() => {
+      const frame = frameRef.current
+      const field = frame?.contentDocument?.activeElement
+      if (frame == null || field == null || field.tagName === 'BODY') return
+      const frameRect = frame.getBoundingClientRect()
+      const fieldRect = field.getBoundingClientRect()
+      const containerRect = container.getBoundingClientRect()
+      // the field's rect is in the iframe's own unscaled coordinates
+      const fieldMiddle =
+        frameRect.top + (fieldRect.top + fieldRect.height / 2) * scale
+      container.scrollTop +=
+        fieldMiddle - (containerRect.top + containerRect.height / 2)
+    })
+    return () => cancelAnimationFrame(animationFrame)
+  }, [zoomed, scale, size.height])
 
   function handleSelectCard(): void {
     if (showAnalytics === true) return
@@ -162,8 +201,17 @@ export function ClassicCanvas(): ReactElement {
         height: '100%',
         width: '100%',
         alignItems: 'center',
-        justifyContent: 'center',
-        overflow: 'hidden'
+        justifyContent: zoomed ? 'flex-start' : 'center',
+        overflowX: 'hidden',
+        overflowY: zoomed ? 'auto' : 'hidden',
+        overscrollBehavior: 'contain',
+        // zoomed: space above and below the card inside the scrolling window
+        '&::before, &::after': {
+          content: '""',
+          display: zoomed ? 'block' : 'none',
+          flexShrink: 0,
+          height: CLASSIC_ZOOM_GUTTER
+        }
       }}
     >
       {selectedStep != null && theme != null && scale > 0 && (

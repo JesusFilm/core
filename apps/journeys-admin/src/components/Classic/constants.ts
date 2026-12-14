@@ -22,6 +22,10 @@ export const CLASSIC_MAP_BUTTON_GAP = 16
 // gap between the button and the edge of the screen
 export const CLASSIC_MAP_BUTTON_EDGE_GAP = 8
 
+// While the keyboard is open the card is shown at up to its natural size, in
+// a window that scrolls. Space kept around it inside that window.
+export const CLASSIC_ZOOM_GUTTER = 16
+
 // The step counter sits left of the card, this far from its left edge
 export const CLASSIC_STEP_COUNTER_GAP = 16
 

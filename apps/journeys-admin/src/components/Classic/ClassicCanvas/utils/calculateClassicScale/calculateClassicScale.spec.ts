@@ -1,4 +1,7 @@
-import { calculateClassicScale } from './calculateClassicScale'
+import {
+  calculateClassicScale,
+  calculateClassicZoomScale
+} from './calculateClassicScale'
 
 describe('calculateClassicScale', () => {
   it('scales the card to the height left between the toolbars', () => {
@@ -22,5 +25,15 @@ describe('calculateClassicScale', () => {
 
   it('returns 0 when there is no room', () => {
     expect(calculateClassicScale({ width: 0, height: 0 })).toBe(0)
+  })
+})
+
+describe('calculateClassicZoomScale', () => {
+  it('shows the card at its natural size when the screen is wide enough', () => {
+    expect(calculateClassicZoomScale(390)).toBe(1)
+  })
+
+  it('fits the width of a narrow screen, keeping 16px on each side', () => {
+    expect(calculateClassicZoomScale(320)).toBeCloseTo((320 - 32) / 324)
   })
 })

@@ -1,22 +1,33 @@
 import { useEffect, useState } from 'react'
 
+interface VisualViewportPin {
+  /** distance from the top of the layout viewport to the visible area */
+  offsetTop: number
+  /** height of the visible area; 0 until it has been measured */
+  height: number
+}
+
 /**
- * How far down a bar fixed to the top of the page must be moved to stay at
- * the top of the visible area. When the on-screen keyboard opens, the browser
- * scrolls the layout viewport under position: fixed elements, so the bar
- * would slide off screen. The offset follows the visual viewport on every
- * event, so the bar is always on screen; viewport events can arrive a frame
- * late, so it may trail a moving viewport slightly.
+ * Where the visible area is. When the on-screen keyboard opens the browser
+ * keeps the page its full height and shows only part of it, which it may
+ * also pan down the page: the visible area is then shorter than the page and
+ * no longer starts at its top. Followed on every viewport event.
  */
-export function useVisualViewportPin(): number {
-  const [offsetTop, setOffsetTop] = useState(0)
+export function useVisualViewportPin(): VisualViewportPin {
+  const [pin, setPin] = useState<VisualViewportPin>({ offsetTop: 0, height: 0 })
 
   useEffect(() => {
     const viewport = window.visualViewport
     if (viewport == null) return
 
     function handleViewportChange(): void {
-      setOffsetTop(Math.max(0, viewport?.offsetTop ?? 0))
+      const offsetTop = Math.max(0, viewport?.offsetTop ?? 0)
+      const height = viewport?.height ?? 0
+      setPin((previous) =>
+        previous.offsetTop === offsetTop && previous.height === height
+          ? previous
+          : { offsetTop, height }
+      )
     }
     handleViewportChange()
 
@@ -30,5 +41,5 @@ export function useVisualViewportPin(): number {
     }
   }, [])
 
-  return offsetTop
+  return pin
 }
