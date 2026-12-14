@@ -12,8 +12,7 @@ export const CLASSIC_BOTTOM_SPACE =
   CLASSIC_BOTTOM_TOOLBAR_HEIGHT * CLASSIC_BOTTOM_TOOLBAR_ROWS
 
 // Breathing room kept around the bezel inside the card area. The card is
-// centred, so the vertical gutter is the space both above it (where the step
-// counter sits) and below it.
+// centred, so the vertical gutter is the space both above and below it.
 export const CLASSIC_CARD_VERTICAL_GUTTER = 32
 
 // The map button sits beside the card's bottom right corner
