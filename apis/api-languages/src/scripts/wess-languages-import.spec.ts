@@ -229,6 +229,40 @@ describe('runWessLanguagesImport', () => {
     })
   })
 
+  it('never sets hasVideos back to false on an existing language', async () => {
+    vi.mocked(fetch).mockResolvedValue(
+      new Response(
+        JSON.stringify([
+          { LAN_NO: 999, LAN_NAME: 'Test Language', hasVideos: false }
+        ])
+      )
+    )
+
+    await runWessLanguagesImport()
+
+    const upsert = prismaMock.language.upsert.mock.calls[0][0]
+    expect(upsert.update).not.toHaveProperty('hasVideos')
+    expect(upsert.create).toEqual(
+      expect.objectContaining({ hasVideos: false })
+    )
+  })
+
+  it('promotes hasVideos to true on an existing language', async () => {
+    vi.mocked(fetch).mockResolvedValue(
+      new Response(
+        JSON.stringify([
+          { LAN_NO: 999, LAN_NAME: 'Test Language', hasVideos: true }
+        ])
+      )
+    )
+
+    await runWessLanguagesImport()
+
+    expect(prismaMock.language.upsert.mock.calls[0][0].update).toEqual(
+      expect.objectContaining({ hasVideos: true })
+    )
+  })
+
   it('skips the autonym when NATIVE_LAN_NAME is absent', async () => {
     await runWessLanguagesImport()
 

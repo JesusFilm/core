@@ -419,6 +419,11 @@ export async function saveUploadedVideoVariant({
     await announceVideoVariantChanges([{ videoId, variantId: variant.id }])
   }
 
+  // Not gated on this being the language's first Variant, unlike
+  // createVideoVariant: the flag can be reset after the first upload (a WESS
+  // import did this to 16 languages), and the next upload should repair it.
+  if (published) await markLanguageHasVideos(languageId)
+
   await onSaved?.(variant)
 
   await requestVideoVariantReconciliation({

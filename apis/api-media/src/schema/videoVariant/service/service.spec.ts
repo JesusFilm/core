@@ -4,6 +4,7 @@ import type { VideoVariant } from '@core/prisma/media/client'
 
 import { prismaMock } from '../../../../test/prismaMock'
 import { bumpVideoAndAncestorsUpdatedAt } from '../../../lib/bumpVideoUpdatedAt'
+import { ensureLanguageHasVideosTrue } from '../../../lib/languages/ensureLanguageHasVideos'
 import { enqueueVideoAlgoliaSync } from '../../../workers/videoAlgoliaSync'
 import {
   addLanguageToVideo,
@@ -190,6 +191,36 @@ describe('videoVariant service', () => {
         vi.mocked(requestVideoVariantReconciliation)
       ].map((mock) => mock.mock.invocationCallOrder[0])
       expect(order).toEqual([...order].sort((a, b) => a - b))
+    })
+
+    it('marks the language as having videos on a published upload, even when it already had variants', async () => {
+      prismaMock.videoVariant.findFirst.mockResolvedValue(variant)
+
+      await saveUploadedVideoVariant({
+        ...upload,
+        existingVariantId: 'variant',
+        published: true
+      })
+
+      expect(ensureLanguageHasVideosTrue).toHaveBeenCalledWith('529')
+    })
+
+    it('does not mark the language for a draft upload', async () => {
+      await saveUploadedVideoVariant({ ...upload, published: false })
+
+      expect(ensureLanguageHasVideosTrue).not.toHaveBeenCalled()
+    })
+
+    it('still saves the upload when marking the language fails', async () => {
+      vi.mocked(ensureLanguageHasVideosTrue).mockRejectedValueOnce(
+        new Error('languages db down')
+      )
+      const onSaved = vi.fn()
+
+      await saveUploadedVideoVariant({ ...upload, published: true, onSaved })
+
+      expect(onSaved).toHaveBeenCalled()
+      expect(requestVideoVariantReconciliation).toHaveBeenCalled()
     })
 
     it('only replaces the media of an existing variant', async () => {

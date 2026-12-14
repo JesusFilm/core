@@ -186,7 +186,10 @@ async function upsertLanguage(row: WessLanguageRow): Promise<void> {
     update: {
       ...(row.bcp47 != null ? { bcp47: row.bcp47 } : {}),
       ...(row.iso3 != null ? { iso3: row.iso3 } : {}),
-      ...(row.hasVideos != null ? { hasVideos: row.hasVideos } : {}),
+      // WESS may promote a language to hasVideos but never demote it: api-media
+      // sets the flag when a Variant is saved, and WESS does not know about
+      // those, so a WESS `false` would hide languages that have published videos.
+      ...(row.hasVideos === true ? { hasVideos: true } : {}),
       ...(computedSlug != null && existing != null
         ? { slug: computedSlug }
         : {})
