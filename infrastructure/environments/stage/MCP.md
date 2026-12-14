@@ -41,10 +41,11 @@ Doppler. Enabling the gate replaces it with the declared SSM token.
    revision in #10583. The policy and log group are outside this first target
    and are included in later rollout plans. A targeted plan gives no assurance
    about other resources in the root.
+
 2. Read `tofu -chdir=infrastructure output -json mcp_stage_repository` after the
    authorized bootstrap. Keep the digests of qualified images and rollback
    candidates. The lifecycle policy retains the most recent 30 images and
-   expires older ones; confirm the rollback digest is still present before use.
+   expires older ones. Confirm the rollback digest is still present before use.
 3. Build and qualify the image from the application feature branch. Its
    `mcps/next-steps/deployment.json` names Nx project
    `mcp-next-steps`, target `mcp-next-steps:build`, bundle
@@ -91,14 +92,14 @@ Every proposed hostname uses the existing stage zone and validated
 443 listener availability and public rule priorities 200, 201, 210 through 220 and 229.
 These are proposals pending operator approval, not a claim of provisioned names.
 
-| Hostname in `stage.central.jesusfilm.org` | Destination                                                                             | Allowed routes                                                                                                                                                      |
-| ----------------------------------------- | --------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `mcp-nextsteps`                           | Existing public ALB HTTPS listener, MCP port 4010                                       | POST `/mcp`, GET `/.well-known/oauth-protected-resource/mcp`                                                                                                        |
+| Hostname in `stage.central.jesusfilm.org` | Destination                                                                             | Allowed routes                                                                                              |
+| ----------------------------------------- | --------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| `mcp-nextsteps`                           | Existing public ALB HTTPS listener, MCP port 4010                                       | POST `/mcp`, GET `/.well-known/oauth-protected-resource/mcp`                                                |
 | `auth-nextsteps`                          | Existing public ALB HTTPS listener, Users public OAuth listener on port 8080            | Exact paths and methods from the API Users feature branch’s `AUTHORIZATION.md` and `authorizationRoutes.ts` |
-| `users-mcp-private`                       | Existing internal ALB, new HTTPS 443 listener, existing Users target group on port 4002 | GraphQL, private probes, introspection and internal authority routes                                                                                                |
-| `mcp-private`                             | Internal HTTPS listener, MCP port 4010                                                  | `/internal/authoring/decision`, `/health`, `/ready`                                                                                                                 |
-| `journeys-mcp-private`                    | Internal HTTPS listener, existing Journeys target group port 4004                       | `/mcp/*` and private probes                                                                                                                                         |
-| `media-mcp-private`                       | Internal HTTPS listener, existing Media target group port 4005                          | `/mcp/*` and private probes                                                                                                                                         |
+| `users-mcp-private`                       | Existing internal ALB, new HTTPS 443 listener, existing Users target group on port 4002 | GraphQL, private probes, introspection and internal authority routes                                        |
+| `mcp-private`                             | Internal HTTPS listener, MCP port 4010                                                  | `/internal/authoring/decision`, `/health`, `/ready`                                                         |
+| `journeys-mcp-private`                    | Internal HTTPS listener, existing Journeys target group port 4004                       | `/mcp/*` and private probes                                                                                 |
+| `media-mcp-private`                       | Internal HTTPS listener, existing Media target group port 4005                          | `/mcp/*` and private probes                                                                                 |
 
 The private CNAMEs are in public DNS but resolve to the internal ALB's private
 addresses. Network isolation comes from the internal ALB and security groups.

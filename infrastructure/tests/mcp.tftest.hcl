@@ -340,4 +340,3 @@ run "reject_plaintext_credentials" {
   }
   expect_failures = [var.plain_environment]
 }
-
