@@ -17,6 +17,11 @@ import { BlockFields_ImageBlock as ImageBlock } from '../../../../../../../../..
 import { ImageBlockUpdateInput } from '../../../../../../../../../__generated__/globalTypes'
 import { useAuth } from '../../../../../../../../libs/auth'
 import {
+  ImageUploadFileError,
+  describeFileContents,
+  prepareImageUpload
+} from '../../../../../../../../libs/prepareImageUpload'
+import {
   sendImageUploadFailureEvent,
   sendImageUploadSuccessEvent
 } from '../../../../../../../../libs/sendImageUploadEvent'
@@ -24,6 +29,36 @@ import { useCloudflareUploadByFileMutation } from '../../../../../../../../libs/
 import { MAX_IMAGE_UPLOAD_BYTES } from '../../../../../../../../libs/useImageUpload'
 import { UploadDropZoneShell } from '../../../UploadDropZoneShell'
 import { prependCloudflareImage } from '../../MediaLibrary/prependCloudflareImage'
+
+// Labels a wrong-type file by its contents for the failure event. Analytics
+// must never break the upload UI, so a file that can't be read goes unlabelled.
+async function detectRejectedFileType(
+  file: File,
+  errorCode: string | undefined
+): Promise<string | undefined> {
+  if (errorCode !== ErrorCode.FileInvalidType) return
+  try {
+    return await describeFileContents(file)
+  } catch {
+    return undefined
+  }
+}
+
+// Sends the failure event for a file that was not uploaded. Labelling it reads
+// its contents, so callers don't wait for this: it must not hold up the next
+// drop.
+async function sendFileFailureEvent(
+  file: File,
+  fileErrorCode: ErrorCode | undefined,
+  eventErrorCode: string
+): Promise<void> {
+  sendImageUploadFailureEvent({
+    fileSize: file.size,
+    fileType: file.type,
+    errorCode: eventErrorCode,
+    detectedFileType: await detectRejectedFileType(file, fileErrorCode)
+  })
+}
 
 interface ImageUploadProps {
   onChange: (input: ImageBlockUpdateInput) => void
@@ -52,9 +87,13 @@ export function ImageUpload({
   const successResetTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
     null
   )
+  const dropInFlightRef = useRef(false)
 
+  // A failure belongs to the block it happened on. Only a failure is cleared:
+  // a successful upload changes the block too, and keeps its success message.
   useEffect(() => {
     setErrorCode(undefined)
+    setSuccess((previous) => (previous === false ? undefined : previous))
   }, [selectedBlock])
 
   useEffect(() => {
@@ -69,19 +108,61 @@ export function ImageUpload({
     acceptedFiles: File[],
     rejectedFiles: FileRejection[]
   ): Promise<void> {
+    // Preparing an SVG runs before the parent marks the upload as loading, so
+    // a second drop would otherwise race the first one
+    if (dropInFlightRef.current) return
+    dropInFlightRef.current = true
+    try {
+      await uploadDroppedFile(acceptedFiles, rejectedFiles)
+    } finally {
+      dropInFlightRef.current = false
+    }
+  }
+
+  async function uploadDroppedFile(
+    acceptedFiles: File[],
+    rejectedFiles: FileRejection[]
+  ): Promise<void> {
+    // A new attempt clears the last one's error at once, not after the file is
+    // prepared and the upload URL is fetched. It also cancels the last
+    // success's reset, which would otherwise hide this attempt's failure.
+    if (successResetTimerRef.current != null) {
+      clearTimeout(successResetTimerRef.current)
+      successResetTimerRef.current = null
+    }
+    setSuccess(undefined)
+    setErrorCode(undefined)
+
     if (rejectedFiles.length > 0) {
       const rejection = rejectedFiles[0]
       const rejectionCode = rejection.errors[0].code as ErrorCode
       setErrorCode(rejectionCode)
       setUploading?.(false)
       setSuccess(false)
-      sendImageUploadFailureEvent({
-        fileSize: rejection.file.size,
-        fileType: rejection.file.type,
-        errorCode: rejectionCode
-      })
+      void sendFileFailureEvent(rejection.file, rejectionCode, rejectionCode)
       return
     }
+
+    const droppedFile = acceptedFiles[0]
+    let file: File
+    try {
+      file = await prepareImageUpload(droppedFile)
+    } catch (prepareError) {
+      const prepareErrorCode =
+        prepareError instanceof ImageUploadFileError
+          ? prepareError.code
+          : undefined
+      setErrorCode(prepareErrorCode)
+      setUploading?.(false)
+      setSuccess(false)
+      void sendFileFailureEvent(
+        droppedFile,
+        prepareErrorCode,
+        prepareErrorCode ?? 'upload-prepare-failed'
+      )
+      return
+    }
+
     const { data } = await createCloudflareUploadByFile({
       variables: { journeyId: journey?.id }
     })
@@ -90,7 +171,6 @@ export function ImageUpload({
     setErrorCode(undefined)
 
     if (data?.createCloudflareUploadByFile?.uploadUrl != null) {
-      const file = acceptedFiles[0]
       const formData = new FormData()
       formData.append('file', file)
 
@@ -110,8 +190,8 @@ export function ImageUpload({
           setUploading?.(false)
           setErrorCode(cloudflareError as ErrorCode)
           sendImageUploadFailureEvent({
-            fileSize: file.size,
-            fileType: file.type,
+            fileSize: droppedFile.size,
+            fileType: droppedFile.type,
             errorCode: String(cloudflareError)
           })
           return
@@ -128,8 +208,8 @@ export function ImageUpload({
           setSuccess(false)
           setUploading?.(false)
           sendImageUploadFailureEvent({
-            fileSize: file.size,
-            fileType: file.type,
+            fileSize: droppedFile.size,
+            fileType: droppedFile.type,
             errorCode: 'upload-invalid-response'
           })
           return
@@ -152,24 +232,21 @@ export function ImageUpload({
           focalLeft: 50,
           focalTop: 50
         })
-        if (successResetTimerRef.current != null) {
-          clearTimeout(successResetTimerRef.current)
-        }
         successResetTimerRef.current = setTimeout(
           () => setSuccess(undefined),
           4000
         )
         setUploading?.(undefined)
         sendImageUploadSuccessEvent({
-          fileSize: file.size,
-          fileType: file.type
+          fileSize: droppedFile.size,
+          fileType: droppedFile.type
         })
       } catch {
         setSuccess(false)
         setUploading?.(false)
         sendImageUploadFailureEvent({
-          fileSize: file.size,
-          fileType: file.type,
+          fileSize: droppedFile.size,
+          fileType: droppedFile.type,
           errorCode: 'upload-exception'
         })
       }
@@ -193,7 +270,9 @@ export function ImageUpload({
   })
 
   const uploadSuccess = success === true && selectedBlock?.src != null
-  const hasError = error === true || errorCode != null
+  // success is false after any failed upload, including failures with no
+  // dropzone error code, which show the generic message
+  const hasError = error === true || errorCode != null || success === false
 
   function getErrorMessage(errorCode: ErrorCode | undefined) {
     switch (errorCode) {
