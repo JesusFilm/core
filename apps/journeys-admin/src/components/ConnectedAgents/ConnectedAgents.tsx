@@ -68,11 +68,22 @@ export function ConnectedAgents({
   )
   const [duration, setDuration] = useState('week')
   const [review, setReview] = useState<RenewalReview>()
-  const [busy, setBusy] = useState(false)
+  const [listBusy, setListBusy] = useState(false)
   const [error, setError] = useState(false)
   const [deleteError, setDeleteError] = useState(false)
-  const [renewedExpiry, setRenewedExpiry] = useState<string>()
+  const [renewedExpiries, setRenewedExpiries] = useState<
+    Record<string, string>
+  >({})
+  const [pendingIds, setPendingIds] = useState<Set<string>>(new Set())
+  const [rowErrors, setRowErrors] = useState<Record<string, boolean>>({})
+  const pendingRequests = useRef(new Map<string, symbol>())
+  const rowRevisions = useRef(new Map<string, number>())
+  const listRequest = useRef(0)
+  const currentSelection = useRef<Connection>(undefined)
   const send = useAgentRequest(issuer)
+  // List reads issue a new management cookie. Omit cookies during reconciliation
+  // so the browser preserves the session and CSRF binding of other open reviews.
+  const readConnections = useAgentRequest(issuer, 'omit')
   const [resume, setResume] = useState(0)
   const pendingResume = useRef<{ accountId: string; attemptId: string }>(
     undefined
@@ -106,7 +117,7 @@ export function ConnectedAgents({
       if (!userId || document.visibilityState === 'hidden') return
       const intent = readBannerSetupIntent(userId)
       if (!intent) return
-      if (busy) {
+      if (listBusy) {
         pendingResume.current = intent
         return
       }
@@ -118,7 +129,7 @@ export function ConnectedAgents({
       window.removeEventListener('focus', handleResume)
       document.removeEventListener('visibilitychange', handleResume)
     }
-  }, [userId, busy])
+  }, [userId, listBusy])
 
   useEffect(() => {
     const pending = pendingResume.current
@@ -127,7 +138,7 @@ export function ConnectedAgents({
       pendingResume.current = undefined
       return
     }
-    if (busy) return
+    if (listBusy) return
     pendingResume.current = undefined
     if (
       document.visibilityState === 'hidden' ||
@@ -135,7 +146,7 @@ export function ConnectedAgents({
     )
       return
     setResume((value) => value + 1)
-  }, [userId, busy])
+  }, [userId, listBusy])
 
   const announceCompletion = useCallback(
     (completed: string[]) => {
@@ -155,32 +166,39 @@ export function ConnectedAgents({
 
   useEffect(() => {
     lifecycle.current++
+    const generation = lifecycle.current
     let cancelled = false
+    const isCurrent = (): boolean =>
+      !cancelled &&
+      lifecycle.current === generation &&
+      currentOwner.current === userId
     setPage(undefined)
     setSelected(undefined)
     setReview(undefined)
-    setRenewedExpiry(undefined)
+    setRenewedExpiries({})
+    currentSelection.current = undefined
+    pendingRequests.current.clear()
+    rowRevisions.current.clear()
+    setPendingIds(new Set())
+    setRowErrors({})
     setError(false)
     setDeleteError(false)
     if (!userId) return
-    setBusy(true)
-    void loadAgentConnections(send, undefined, () => !cancelled)
+    setListBusy(true)
+    void loadAgentConnections(send, undefined, isCurrent)
       .then(async ({ page: result, completed }) => {
-        if (!cancelled) {
+        if (isCurrent()) {
           setPage(result)
           setOwner(userId)
           announceCompletion(completed)
-          await returnHome(
-            result,
-            () => !cancelled && currentOwner.current === userId
-          )
+          await returnHome(result, isCurrent)
         }
       })
       .catch(() => {
-        if (!cancelled) setError(true)
+        if (isCurrent()) setError(true)
       })
       .finally(() => {
-        if (!cancelled) setBusy(false)
+        if (isCurrent()) setListBusy(false)
       })
     return () => {
       cancelled = true
@@ -188,11 +206,142 @@ export function ConnectedAgents({
     }
   }, [send, userId, announceCompletion, returnHome, resume])
 
+  useEffect(() => {
+    function handleRouteChange(): void {
+      lifecycle.current++
+      currentSelection.current = undefined
+      pendingRequests.current.clear()
+      setPendingIds(new Set())
+      setSelected(undefined)
+      setReview(undefined)
+      setListBusy(false)
+    }
+    router.events.on('routeChangeStart', handleRouteChange)
+    return () => router.events.off('routeChangeStart', handleRouteChange)
+  }, [router.events])
+
+  const runRowRequest = useCallback(
+    async <T,>(
+      connection: Connection,
+      operation: (isCurrent: () => boolean) => Promise<T>
+    ): Promise<T> => {
+      if (pendingRequests.current.has(connection.id))
+        throw new Error('Connection request already pending')
+      const generation = lifecycle.current
+      const token = Symbol(connection.id)
+      const isCurrent = (): boolean =>
+        currentOwner.current === userId &&
+        lifecycle.current === generation &&
+        pendingRequests.current.get(connection.id) === token
+      pendingRequests.current.set(connection.id, token)
+      rowRevisions.current.set(
+        connection.id,
+        (rowRevisions.current.get(connection.id) ?? 0) + 1
+      )
+      setPendingIds(new Set(pendingRequests.current.keys()))
+      setRowErrors((current) => ({ ...current, [connection.id]: false }))
+      try {
+        return await operation(isCurrent)
+      } catch (error) {
+        if (isCurrent())
+          setRowErrors((current) => ({ ...current, [connection.id]: true }))
+        throw error
+      } finally {
+        if (isCurrent()) {
+          pendingRequests.current.delete(connection.id)
+          rowRevisions.current.set(
+            connection.id,
+            (rowRevisions.current.get(connection.id) ?? 0) + 1
+          )
+          setPendingIds(new Set(pendingRequests.current.keys()))
+        }
+      }
+    },
+    [userId]
+  )
+
+  const reconcileConnection = useCallback(
+    async (
+      connection: Connection,
+      isCurrent: () => boolean,
+      version = connection.version
+    ): Promise<void> => {
+      const generation = lifecycle.current
+      // Read through pagination without replacing the loaded list or its cursor.
+      let after: string | null = null
+      const cursors = new Set<string>()
+      let authoritative: Connection | undefined
+      do {
+        const result: ConnectionPage = await readConnections(
+          '',
+          after ? { after } : {}
+        )
+        if (!isCurrent()) return
+        authoritative = result.connections.find(
+          ({ id }) => id === connection.id
+        )
+        after = result.nextCursor
+        if (authoritative || !after) break
+        if (cursors.has(after)) throw new Error('Connection list unavailable')
+        cursors.add(after)
+      } while (after)
+      if (!isCurrent()) return
+      if (authoritative && authoritative.version < version)
+        throw new Error('Connection list is older than the mutation')
+      setPage((current) => {
+        if (
+          currentOwner.current !== userId ||
+          lifecycle.current !== generation ||
+          !current
+        )
+          return current
+        return {
+          ...current,
+          connections: current.connections.flatMap((row) => {
+            if (row.id !== connection.id) return [row]
+            if (authoritative)
+              return [
+                authoritative.version >= row.version ? authoritative : row
+              ]
+            return row.version > connection.version ? [row] : []
+          })
+        }
+      })
+    },
+    [readConnections, userId]
+  )
+
+  const sendSelected = useCallback(
+    async <T,>(path: string, body: unknown): Promise<T> => {
+      if (!selected) throw new Error('Select a connection')
+      return runRowRequest(selected, async (isCurrent) => {
+        const result = await send<T & { version?: number }>(path, body)
+        if (!isCurrent()) throw new Error('Connection request superseded')
+        if (path.endsWith('/disconnect') || path.endsWith('/access-approve'))
+          await reconcileConnection(selected, isCurrent, result.version)
+        if (!isCurrent()) throw new Error('Connection request superseded')
+        return result
+      })
+    },
+    [selected, runRowRequest, send, reconcileConnection]
+  )
+
+  function closeSelection(connection: Connection): void {
+    if (currentSelection.current !== connection) return
+    currentSelection.current = undefined
+    setSelected(undefined)
+    setReview(undefined)
+  }
+
   async function handleRefresh(after?: string): Promise<void> {
+    if (listBusy) return
     const generation = lifecycle.current
-    setBusy(true)
+    const request = ++listRequest.current
+    const revisions = new Map(rowRevisions.current)
+    setListBusy(true)
     setError(false)
     setDeleteError(false)
+    currentSelection.current = undefined
     setSelected(undefined)
     setReview(undefined)
     try {
@@ -202,14 +351,35 @@ export function ConnectedAgents({
         () =>
           currentOwner.current === userId && lifecycle.current === generation
       )
-      if (currentOwner.current !== userId || lifecycle.current !== generation)
+      if (
+        currentOwner.current !== userId ||
+        lifecycle.current !== generation ||
+        listRequest.current !== request
+      )
         return
-      setPage((current) => ({
-        ...result,
-        connections: after
-          ? [...(current?.connections ?? []), ...result.connections]
-          : result.connections
-      }))
+      setPage((current) => {
+        const existing = new Map(
+          current?.connections.map((row) => [row.id, row])
+        )
+        const changed = (id: string): boolean =>
+          pendingRequests.current.has(id) ||
+          rowRevisions.current.get(id) !== revisions.get(id)
+        const connections = result.connections.flatMap((row) => {
+          const previous = existing.get(row.id)
+          if (changed(row.id)) return previous ? [previous] : []
+          return [previous && previous.version > row.version ? previous : row]
+        })
+        const ids = new Set(connections.map(({ id }) => id))
+        const retained = (current?.connections ?? []).filter(
+          (row) => !ids.has(row.id) && (after || changed(row.id))
+        )
+        return {
+          ...result,
+          connections: after
+            ? [...retained, ...connections]
+            : [...connections, ...retained]
+        }
+      })
       setOwner(userId)
       announceCompletion(completed)
       await returnHome(
@@ -218,90 +388,124 @@ export function ConnectedAgents({
           currentOwner.current === userId && lifecycle.current === generation
       )
     } catch {
-      if (currentOwner.current !== userId || lifecycle.current !== generation)
+      if (
+        currentOwner.current !== userId ||
+        lifecycle.current !== generation ||
+        listRequest.current !== request
+      )
         return
       setError(true)
       setPage(undefined)
     } finally {
-      if (currentOwner.current === userId && lifecycle.current === generation)
-        setBusy(false)
+      if (
+        currentOwner.current === userId &&
+        lifecycle.current === generation &&
+        listRequest.current === request
+      )
+        setListBusy(false)
     }
   }
   async function handleReview(): Promise<void> {
-    if (!selected || !page) return
-    setBusy(true)
-    setError(false)
-    setDeleteError(false)
+    if (!selected || !page || pendingRequests.current.has(selected.id)) return
+    const connection = selected
     try {
-      setReview(
-        await send<RenewalReview>(
-          `/${encodeURIComponent(selected.id)}/review`,
+      await runRowRequest(connection, async (isCurrent) => {
+        const result = await send<RenewalReview>(
+          '/' + encodeURIComponent(connection.id) + '/review',
           {
             csrf: page.csrf,
-            expectedVersion: selected.version,
-            clientId: selected.clientId,
+            expectedVersion: connection.version,
+            clientId: connection.clientId,
             duration
           }
         )
-      )
+        if (isCurrent() && currentSelection.current === connection)
+          setReview(result)
+      })
     } catch {
-      setError(true)
-      setReview(undefined)
-    } finally {
-      setBusy(false)
+      if (currentSelection.current === connection) setReview(undefined)
     }
   }
   async function handleApprove(): Promise<void> {
-    if (!selected || !review || !page) return
-    setBusy(true)
-    setError(false)
-    setDeleteError(false)
+    if (
+      !selected ||
+      !review ||
+      !page ||
+      pendingRequests.current.has(selected.id)
+    )
+      return
+    const connection = selected
     try {
-      const result = await send<{ expiresAt: string }>(
-        `/${encodeURIComponent(selected.id)}/approve`,
-        {
-          csrf: page.csrf,
-          expectedVersion: review.version,
-          clientId: selected.clientId,
-          reviewToken: review.reviewToken
-        }
-      )
-      setRenewedExpiry(result.expiresAt)
-      await handleRefresh()
+      await runRowRequest(connection, async (isCurrent) => {
+        const result = await send<{ expiresAt: string; version?: number }>(
+          '/' + encodeURIComponent(connection.id) + '/approve',
+          {
+            csrf: page.csrf,
+            expectedVersion: review.version,
+            clientId: connection.clientId,
+            reviewToken: review.reviewToken
+          }
+        )
+        if (!isCurrent()) return
+        await reconcileConnection(connection, isCurrent, result.version)
+        if (!isCurrent()) return
+        setRenewedExpiries((current) => ({
+          ...current,
+          [connection.id]: result.expiresAt
+        }))
+        closeSelection(connection)
+      })
     } catch {
-      setError(true)
-      setReview(undefined)
-    } finally {
-      setBusy(false)
+      if (currentSelection.current === connection) setReview(undefined)
     }
   }
 
   async function handleDelete(connection: Connection): Promise<void> {
-    if (!page || busy || connection.status !== 'disconnected') return
-    const generation = lifecycle.current
-    const previousPage = page
-    setBusy(true)
+    if (
+      !page ||
+      listBusy ||
+      pendingRequests.current.has(connection.id) ||
+      connection.status !== 'disconnected'
+    )
+      return
+    const index = page.connections.findIndex(({ id }) => id === connection.id)
     setDeleteError(false)
-    setSelected(undefined)
-    setReview(undefined)
-    setPage({
-      ...page,
-      connections: page.connections.filter(({ id }) => id !== connection.id)
-    })
     try {
-      await send(`/${encodeURIComponent(connection.id)}/delete`, {
-        csrf: page.csrf,
-        expectedVersion: connection.version,
-        clientId: connection.clientId
+      await runRowRequest(connection, async (isCurrent) => {
+        setPage(
+          (current) =>
+            current && {
+              ...current,
+              connections: current.connections.filter(
+                ({ id }) => id !== connection.id
+              )
+            }
+        )
+        try {
+          await send('/' + encodeURIComponent(connection.id) + '/delete', {
+            csrf: page.csrf,
+            expectedVersion: connection.version,
+            clientId: connection.clientId
+          })
+        } catch (error) {
+          if (isCurrent()) {
+            setPage((current) => {
+              if (
+                !current ||
+                current.connections.some(({ id }) => id === connection.id)
+              )
+                return current
+              const connections = [...current.connections]
+              connections.splice(index, 0, connection)
+              return { ...current, connections }
+            })
+            setDeleteError(true)
+          }
+          throw error
+        }
       })
     } catch {
-      if (currentOwner.current !== userId || lifecycle.current !== generation)
-        return
-      setPage(previousPage)
-      setDeleteError(true)
-    } finally {
-      if (currentOwner.current === userId && lifecycle.current === generation)
-        setBusy(false)
+      // The failed deletion is restored above without replacing other rows.
     }
   }
 
@@ -330,14 +534,6 @@ export function ConnectedAgents({
           {t('Could not delete the disconnected connection. Please try again.')}
         </Alert>
       )}
-      {renewedExpiry && (
-        <Alert severity="success">
-          {t(
-            'Connection renewed until {{expiry}}. Reconnect from your agent and choose this renewed connection to get new credentials.',
-            { expiry: renewedExpiry }
-          )}
-        </Alert>
-      )}
       <Stack
         direction="row"
         spacing={1}
@@ -346,11 +542,11 @@ export function ConnectedAgents({
         <Typography variant="h5" component="h2">
           {t('Your connections')}
         </Typography>
-        <Button disabled={busy} onClick={() => handleRefresh()}>
+        <Button disabled={listBusy} onClick={() => handleRefresh()}>
           {t('Refresh connections')}
         </Button>
       </Stack>
-      {busy && (
+      {listBusy && (
         <CircularProgress size={24} aria-label={t('Loading connections')} />
       )}
       {page && owner === userId && (
@@ -366,7 +562,11 @@ export function ConnectedAgents({
             <Typography>{t('You have no connected agents.')}</Typography>
           )}
           {page.connections.map((connection) => (
-            <Card key={connection.id} variant="outlined">
+            <Card
+              key={connection.id}
+              variant="outlined"
+              aria-busy={pendingIds.has(connection.id)}
+            >
               <CardContent>
                 <Stack spacing={1}>
                   <Stack
@@ -392,6 +592,23 @@ export function ConnectedAgents({
                       }
                     />
                   </Stack>
+                  {rowErrors[connection.id] &&
+                    connection.status !== 'disconnected' &&
+                    (selected?.id !== connection.id || action === 'renew') && (
+                      <Alert severity="error">
+                        {t(
+                          'Connection details changed or are unavailable. Refresh and review again before approving.'
+                        )}
+                      </Alert>
+                    )}
+                  {renewedExpiries[connection.id] && (
+                    <Alert severity="success">
+                      {t(
+                        'Connection renewed until {{expiry}}. Reconnect from your agent and choose this renewed connection to get new credentials.',
+                        { expiry: renewedExpiries[connection.id] }
+                      )}
+                    </Alert>
+                  )}
                   <Typography>
                     {connection.mode === 'view'
                       ? t('View only')
@@ -481,6 +698,7 @@ export function ConnectedAgents({
                             page.csrf
                           }
                           connection={connection}
+                          disabled={pendingIds.has(connection.id)}
                           csrf={page.csrf}
                           send={send}
                         />
@@ -489,7 +707,7 @@ export function ConnectedAgents({
                     {connection.status === 'disconnected' && (
                       <Button
                         color="error"
-                        disabled={busy}
+                        disabled={listBusy || pendingIds.has(connection.id)}
                         aria-label={t('Delete connection {{id}}', {
                           id: connection.id
                         })}
@@ -506,7 +724,8 @@ export function ConnectedAgents({
                             nextAction === 'disconnect' ? 'error' : 'primary'
                           }
                           disabled={
-                            busy ||
+                            listBusy ||
+                            pendingIds.has(connection.id) ||
                             connection.status === 'pending' ||
                             connection.status === 'disconnected'
                           }
@@ -524,12 +743,19 @@ export function ConnectedAgents({
                                   })
                           }
                           onClick={() => {
+                            if (pendingRequests.current.has(connection.id))
+                              return
+                            currentSelection.current = connection
                             setSelected(connection)
                             setAction(nextAction)
                             setReview(undefined)
                             if (nextAction === 'renew') {
                               setDuration('week')
-                              setRenewedExpiry(undefined)
+                              setRenewedExpiries((current) => {
+                                const next = { ...current }
+                                delete next[connection.id]
+                                return next
+                              })
                             }
                           }}
                         >
@@ -548,7 +774,7 @@ export function ConnectedAgents({
           ))}
           {page.nextCursor && (
             <Button
-              disabled={busy}
+              disabled={listBusy}
               onClick={() => handleRefresh(page.nextCursor!)}
             >
               {t('Load more connections')}
@@ -560,9 +786,10 @@ export function ConnectedAgents({
               connection={selected}
               csrf={page.csrf}
               disconnect={action === 'disconnect'}
-              send={send}
-              onClose={() => setSelected(undefined)}
-              onComplete={() => handleRefresh()}
+              pending={pendingIds.has(selected.id)}
+              send={sendSelected}
+              onClose={() => closeSelection(selected)}
+              onComplete={async () => closeSelection(selected)}
             />
           )}
           {selected && action === 'renew' && (
@@ -589,7 +816,7 @@ export function ConnectedAgents({
                       labelId="renewal-duration"
                       label={t('Connection duration')}
                       value={duration}
-                      disabled={busy}
+                      disabled={listBusy || pendingIds.has(selected.id)}
                       onChange={(event) => setDuration(event.target.value)}
                     >
                       <MenuItem value="day">{t('One day')}</MenuItem>
@@ -598,7 +825,10 @@ export function ConnectedAgents({
                       <MenuItem value="year">{t('One year')}</MenuItem>
                     </Select>
                   </FormControl>
-                  <Button disabled={busy} onClick={handleReview}>
+                  <Button
+                    disabled={listBusy || pendingIds.has(selected.id)}
+                    onClick={handleReview}
+                  >
                     {t('Review renewal')}
                   </Button>
                 </>
@@ -624,21 +854,23 @@ export function ConnectedAgents({
                   </Typography>
                   <Button
                     variant="contained"
-                    disabled={busy}
+                    disabled={listBusy || pendingIds.has(selected.id)}
                     onClick={handleApprove}
                   >
                     {t('Approve renewal')}
                   </Button>
-                  <Button disabled={busy} onClick={() => setReview(undefined)}>
+                  <Button
+                    disabled={listBusy || pendingIds.has(selected.id)}
+                    onClick={() => setReview(undefined)}
+                  >
                     {t('Change duration')}
                   </Button>
                 </>
               )}
               <Button
-                disabled={busy}
+                disabled={listBusy || pendingIds.has(selected.id)}
                 onClick={() => {
-                  setSelected(undefined)
-                  setReview(undefined)
+                  closeSelection(selected)
                 }}
               >
                 {t('Cancel')}
