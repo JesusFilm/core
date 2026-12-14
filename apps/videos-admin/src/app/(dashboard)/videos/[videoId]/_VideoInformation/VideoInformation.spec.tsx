@@ -118,9 +118,7 @@ describe('VideoInformation', () => {
     expect(screen.getByLabelText('Video URL')).toHaveValue('test-video')
     expect(screen.getByText('jesusfilm.org/watch/')).toBeInTheDocument()
     expect(
-      screen.getByText(
-        'Changing the URL keeps the old one working.'
-      )
+      screen.getByText('Changing the URL keeps the old one working.')
     ).toBeInTheDocument()
   })
 
