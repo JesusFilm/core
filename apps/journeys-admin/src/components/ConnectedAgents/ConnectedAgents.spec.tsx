@@ -6,6 +6,7 @@ import { StrictMode } from 'react'
 
 import { FlagsProvider } from '@core/shared/ui/FlagsProvider'
 
+import type { AgentConnection } from '../../libs/agentConnections'
 import { McpOnboardingProvider } from '../McpOnboarding/McpOnboarding'
 
 import { AgentSetup } from './AgentSetup/AgentSetup'
@@ -34,7 +35,7 @@ vi.mock('../../libs/auth/firebase', () => ({
     }
   })
 }))
-const connection = {
+const connection: AgentConnection = {
   id: 'connection-a',
   clientId: 'client-a',
   version: 7,
@@ -836,7 +837,10 @@ describe('ConnectedAgents onboarding', () => {
     )
   })
 
-  afterEach(() => vi.unstubAllGlobals())
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    void router.push('/agents')
+  })
 
   it.each([false, undefined])(
     'keeps management available when the onboarding flag is %s',
@@ -872,17 +876,19 @@ describe('ConnectedAgents onboarding', () => {
       value: { writeText }
     })
     render(
-      <FlagsProvider flags={{ nextstepsMcp: true }}>
-        <McpOnboardingProvider
-          value={{
-            issuer: 'https://auth.example',
-            publicUrl: 'https://mcp.example/mcp'
-          }}
-        >
-          <AgentSetup />
-          <ConnectedAgents issuer="https://auth.example" />
-        </McpOnboardingProvider>
-      </FlagsProvider>
+      <SnackbarProvider>
+        <FlagsProvider flags={{ nextstepsMcp: true }}>
+          <McpOnboardingProvider
+            value={{
+              issuer: 'https://auth.example',
+              publicUrl: 'https://mcp.example/mcp'
+            }}
+          >
+            <AgentSetup />
+            <ConnectedAgents issuer="https://auth.example" />
+          </McpOnboardingProvider>
+        </FlagsProvider>
+      </SnackbarProvider>
     )
     expect(
       await screen.findByRole('heading', {
@@ -895,21 +901,29 @@ describe('ConnectedAgents onboarding', () => {
     expect(
       screen.getByRole('dialog', { name: 'Set up your AI agent' })
     ).toBeVisible()
+    expect(screen.getByRole('heading', { name: 'Manual setup' })).toBeVisible()
+    expect(screen.getByRole('heading', { name: 'Agent setup' })).toBeVisible()
+    expect(screen.getByText('OR')).toBeVisible()
+    expect(screen.queryByText('Connection access')).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Copy MCP URL' }))
     await waitFor(() =>
       expect(writeText).toHaveBeenCalledWith('https://mcp.example/mcp')
     )
+    expect(await screen.findByText('Link copied')).toBeVisible()
+    expect(screen.getByRole('dialog')).toBeVisible()
     expect(
       screen.getByText(
-        'Help me add NextSteps MCP to this client using `https://mcp.example/mcp`. Show me where to add the connector and where to sign in. After I approve the connection, list the journeys I can access.'
+        "Help me connect NextSteps MCP to this client at https://mcp.example/mcp. Start the connection if you can, or show me where to add it. If this client supports scope options, request journeys:read and journeys:edit so both access choices are available. I'll choose View only or View and edit and approve the connection on the Next Steps Connect an agent page. Do not ask me to choose access in chat. Once I approve, list the journeys I can access."
       )
     ).toBeVisible()
     fireEvent.click(screen.getByRole('button', { name: 'Copy setup prompt' }))
     await waitFor(() =>
       expect(writeText).toHaveBeenLastCalledWith(
-        'Help me add NextSteps MCP to this client using `https://mcp.example/mcp`. Show me where to add the connector and where to sign in. After I approve the connection, list the journeys I can access.'
+        "Help me connect NextSteps MCP to this client at https://mcp.example/mcp. Start the connection if you can, or show me where to add it. If this client supports scope options, request journeys:read and journeys:edit so both access choices are available. I'll choose View only or View and edit and approve the connection on the Next Steps Connect an agent page. Do not ask me to choose access in chat. Once I approve, list the journeys I can access."
       )
     )
+    expect(await screen.findByText('Prompt copied')).toBeVisible()
+    expect(screen.getByRole('dialog')).toBeVisible()
     expect(
       screen.getByRole('link', { name: 'ChatGPT setup guide' })
     ).toHaveAttribute(
@@ -917,17 +931,92 @@ describe('ConnectedAgents onboarding', () => {
       'https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt'
     )
     expect(
-      screen.getByRole('link', { name: 'Claude setup guide' })
-    ).toHaveAttribute(
-      'href',
-      'https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp'
-    )
+      screen.getByRole('link', { name: 'ChatGPT setup guide' })
+    ).toHaveAttribute('target', '_blank')
+    expect(
+      screen.getByRole('link', { name: 'ChatGPT setup guide' })
+    ).toHaveAttribute('rel', 'noopener noreferrer')
+    expect(
+      screen.queryByRole('link', { name: 'Claude setup guide' })
+    ).not.toBeInTheDocument()
     expect(screen.getByText(/original Connected agents tab/)).toBeVisible()
     await user.keyboard('{Escape}')
     await waitFor(() =>
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     )
     expect(add).toHaveFocus()
+  })
+
+  it.each([
+    ['Copy MCP URL', 'Link copied'],
+    ['Copy setup prompt', 'Prompt copied']
+  ])(
+    'keeps setup open when %s is denied and allows retry',
+    async (label, success) => {
+      const user = userEvent.setup()
+      const writeText = vi
+        .fn()
+        .mockRejectedValueOnce(new DOMException('Denied', 'NotAllowedError'))
+        .mockResolvedValueOnce(undefined)
+      Object.defineProperty(navigator, 'clipboard', {
+        configurable: true,
+        value: { writeText }
+      })
+      render(
+        <SnackbarProvider>
+          <FlagsProvider flags={{ nextstepsMcp: true }}>
+            <McpOnboardingProvider
+              value={{ issuer: null, publicUrl: 'https://mcp.example/mcp' }}
+            >
+              <AgentSetup />
+            </McpOnboardingProvider>
+          </FlagsProvider>
+        </SnackbarProvider>
+      )
+      await user.click(screen.getByRole('button', { name: 'Add an agent' }))
+      const copy = screen.getByRole('button', { name: label })
+      copy.focus()
+      await user.keyboard('{Enter}')
+      expect(await screen.findByRole('alert')).toHaveTextContent(
+        'Could not copy the link. Try again.'
+      )
+      expect(screen.getByRole('dialog')).toBeVisible()
+      expect(copy).toHaveFocus()
+      await user.keyboard('{Enter}')
+      expect(await screen.findByText(success)).toBeVisible()
+      expect(
+        screen.queryByText('Could not copy the link. Try again.')
+      ).not.toBeInTheDocument()
+      expect(screen.getByRole('dialog')).toBeVisible()
+      expect(writeText).toHaveBeenCalledTimes(2)
+    }
+  )
+
+  it('preserves contextual View only upgrade help through the access setup route', async () => {
+    await router.push('/agents?help=access#setup')
+    render(
+      <FlagsProvider flags={{ nextstepsMcp: true }}>
+        <McpOnboardingProvider
+          value={{ issuer: null, publicUrl: 'https://mcp.example/mcp' }}
+        >
+          <AgentSetup />
+        </McpOnboardingProvider>
+      </FlagsProvider>
+    )
+    expect(await screen.findByRole('dialog')).toBeVisible()
+    expect(screen.getByText('Connection access')).toBeVisible()
+    expect(screen.getByText(/Your agent has View only access/)).toBeVisible()
+    expect(screen.getByRole('heading', { name: 'Manual setup' })).toBeVisible()
+    expect(screen.getByRole('heading', { name: 'Agent setup' })).toBeVisible()
+    expect(
+      screen.getByRole('link', { name: 'ChatGPT setup guide' })
+    ).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: 'Done' }))
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    )
+    expect(router.asPath).toBe('/agents')
+    expect(screen.getByRole('button', { name: 'Add an agent' })).toHaveFocus()
   })
 
   it('copies the configured resource URL even when the OAuth issuer is missing', async () => {
@@ -953,7 +1042,7 @@ describe('ConnectedAgents onboarding', () => {
   })
 
   it.each([null, '', 'invalid', 'https://mcp.example/mcp?token=secret'])(
-    'keeps instructions readable and reports unavailable copy actions for %s',
+    'keeps instructions readable and disables unavailable copy actions for %s',
     async (publicUrl) => {
       const writeText = vi.fn()
       Object.defineProperty(navigator, 'clipboard', {
@@ -971,7 +1060,13 @@ describe('ConnectedAgents onboarding', () => {
       )
       fireEvent.click(screen.getByRole('button', { name: 'Add an agent' }))
       expect(screen.getByRole('dialog')).toBeVisible()
-      expect(screen.getByText(/custom MCP connection option/)).toBeVisible()
+      expect(screen.getByText(/Add a custom MCP connection/)).toBeVisible()
+      expect(
+        screen.getByRole('button', { name: 'Copy MCP URL' })
+      ).toBeDisabled()
+      expect(
+        screen.getByRole('button', { name: 'Copy setup prompt' })
+      ).toBeDisabled()
       fireEvent.click(screen.getByRole('button', { name: 'Copy MCP URL' }))
       expect(await screen.findByRole('alert')).toHaveTextContent(
         'The MCP server URL is unavailable. Try again later.'
@@ -1026,7 +1121,7 @@ describe('ConnectedAgents onboarding', () => {
       screen.queryByRole('button', { name: 'Copy MCP URL' })
     ).not.toBeInTheDocument()
     expect(
-      screen.queryByText(/Help me add NextSteps MCP/)
+      screen.queryByText(/Help me connect NextSteps MCP/)
     ).not.toBeInTheDocument()
   })
 })
@@ -1823,4 +1918,603 @@ describe('delete disconnected connections', () => {
     ).not.toBeInTheDocument()
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
+})
+
+describe('independent connection actions', () => {
+  beforeEach(async () => {
+    session.ownerId = 'alice'
+    session.firebaseId = 'alice'
+    authStateReady.mockResolvedValue(undefined)
+    await router.push('/agents')
+  })
+
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('keeps B usable while A reviews and does not replace B confirmation with A review', async () => {
+    let finishReview!: (response: Response) => void
+    const fetchMock = vi.fn(async (url: string) => {
+      if (url.endsWith('/review'))
+        return new Promise<Response>((resolve) => {
+          finishReview = resolve
+        })
+      if (url.endsWith('/completion'))
+        return Response.json({ connectionIds: [] })
+      return Response.json({
+        csrf: 'csrf',
+        connections: [connection, { ...connection, id: 'connection-b' }],
+        nextCursor: null
+      })
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    render(<ConnectedAgents issuer="https://auth.example" />)
+    fireEvent.click(
+      await screen.findByRole('button', {
+        name: 'Renew connection connection-a'
+      })
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Review renewal' }))
+    await waitFor(() => expect(finishReview).toBeDefined())
+    expect(
+      screen.getByRole('button', { name: 'Renew connection connection-a' })
+    ).toBeDisabled()
+    expect(
+      screen.getByRole('button', { name: 'Disconnect connection connection-b' })
+    ).toBeEnabled()
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Disconnect connection connection-b' })
+    )
+    await act(async () =>
+      finishReview(
+        Response.json({
+          reviewToken: 'review-a',
+          version: 7,
+          previewExpiresAt: '2028-01-01',
+          previousExpiresAt: connection.expiresAt
+        })
+      )
+    )
+    expect(
+      screen.getByRole('button', { name: 'Confirm disconnect' })
+    ).toBeEnabled()
+    expect(
+      screen.queryByRole('button', { name: 'Approve renewal' })
+    ).not.toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: 'Renew connection connection-a' })
+    ).toBeEnabled()
+  })
+})
+
+describe('connection mutation reconciliation', () => {
+  interface PendingResponse {
+    path: string
+    body: Record<string, unknown>
+    respond: (response: Response) => void
+    taken?: boolean
+  }
+  const second = { ...connection, id: 'connection-b', clientId: 'client-b' }
+  let requests: PendingResponse[]
+
+  beforeEach(async () => {
+    session.ownerId = 'alice'
+    session.firebaseId = 'alice'
+    authStateReady.mockResolvedValue(undefined)
+    await router.push('/agents')
+    requests = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url: string, init: RequestInit) => {
+        const path = url.replace('https://auth.example/connections', '')
+        if (path === '/completion')
+          return Promise.resolve(Response.json({ connectionIds: [] }))
+        return new Promise<Response>((respond) => {
+          requests.push({
+            path,
+            body: JSON.parse(init.body as string) as Record<string, unknown>,
+            respond
+          })
+        })
+      })
+    )
+  })
+
+  afterEach(() => vi.unstubAllGlobals())
+
+  async function next(path: string): Promise<PendingResponse> {
+    await waitFor(() =>
+      expect(
+        requests.some((request) => request.path === path && !request.taken)
+      ).toBe(true)
+    )
+    const request = requests.find(
+      (request) => request.path === path && !request.taken
+    )!
+    request.taken = true
+    return request
+  }
+  async function reply(
+    request: PendingResponse,
+    body: unknown,
+    status = 200
+  ): Promise<void> {
+    await act(async () => request.respond(Response.json(body, { status })))
+  }
+  async function page(
+    request: PendingResponse,
+    connections: AgentConnection[] = [connection, second],
+    nextCursor: string | null = null
+  ): Promise<void> {
+    await reply(request, { csrf: 'csrf', connections, nextCursor })
+  }
+  async function mount(nextCursor: string | null = null) {
+    const view = render(<ConnectedAgents issuer="https://auth.example" />)
+    await page(
+      await next(''),
+      nextCursor ? [connection] : [connection, second],
+      nextCursor
+    )
+    await waitFor(() =>
+      expect(
+        screen.getByRole('button', { name: 'Refresh connections' })
+      ).toBeEnabled()
+    )
+    return view
+  }
+  function choose(action: 'Disconnect' | 'Renew', id: string): void {
+    fireEvent.click(
+      screen.getByRole('button', { name: `${action} connection ${id}` })
+    )
+  }
+  async function disconnect(id: string): Promise<PendingResponse> {
+    choose('Disconnect', id)
+    const confirm = screen.getByRole('button', { name: 'Confirm disconnect' })
+    act(() => {
+      fireEvent.click(confirm)
+      fireEvent.click(confirm)
+    })
+    return next(`/${id}/disconnect`)
+  }
+  async function renew(id: string): Promise<PendingResponse> {
+    choose('Renew', id)
+    fireEvent.click(screen.getByRole('button', { name: 'Review renewal' }))
+    await reply(await next(`/${id}/review`), {
+      reviewToken: `review-${id}`,
+      version: 7,
+      previewExpiresAt: '2028-01-01',
+      previousExpiresAt: connection.expiresAt
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Approve renewal' }))
+    return next(`/${id}/approve`)
+  }
+
+  it('holds only A through disconnect and reconciliation, prevents duplicate sends, and preserves B confirmation', async () => {
+    await mount()
+    const a = await disconnect(connection.id)
+    expect(a.body).toEqual({
+      csrf: 'csrf',
+      expectedVersion: 7,
+      clientId: 'client-a'
+    })
+    expect(requests.filter(({ path }) => path === a.path)).toHaveLength(1)
+    expect(
+      screen.getByRole('button', { name: 'Renew connection connection-a' })
+    ).toBeDisabled()
+    expect(
+      screen.getByRole('button', { name: 'Disconnect connection connection-b' })
+    ).toBeEnabled()
+    choose('Disconnect', second.id)
+    await reply(a, { status: 'complete' })
+    const reconciliation = await next('')
+    expect(
+      screen.getByRole('button', { name: 'Refresh connections' })
+    ).toBeEnabled()
+    expect(
+      screen.getByRole('button', { name: 'Confirm disconnect' })
+    ).toBeEnabled()
+    expect(
+      screen
+        .getByRole('button', { name: 'Renew connection connection-a' })
+        .closest('[aria-busy]')
+    ).toHaveAttribute('aria-busy', 'true')
+    await page(reconciliation, [
+      { ...connection, version: 8, status: 'disconnected' },
+      second
+    ])
+    expect(
+      screen.getByRole('button', { name: 'Confirm disconnect' })
+    ).toBeEnabled()
+    expect(
+      screen
+        .getByRole('button', { name: 'Renew connection connection-a' })
+        .closest('[aria-busy]')
+    ).toHaveAttribute('aria-busy', 'false')
+  })
+
+  it('cannot clear B pending state when A finishes, or replace B authoritative state with A older snapshot', async () => {
+    await mount()
+    const a = await disconnect(connection.id)
+    const b = await disconnect(second.id)
+    await reply(a, { status: 'complete' })
+    await page(await next(''), [
+      { ...connection, version: 8, status: 'disconnected' },
+      second
+    ])
+    expect(
+      screen.getByRole('button', { name: 'Confirm disconnect' })
+    ).toBeDisabled()
+    expect(
+      screen
+        .getByRole('button', { name: 'Renew connection connection-b' })
+        .closest('[aria-busy]')
+    ).toHaveAttribute('aria-busy', 'true')
+    await reply(b, { status: 'complete' })
+    await page(await next(''), [
+      connection,
+      { ...second, version: 8, status: 'disconnected' }
+    ])
+    expect(screen.getAllByText('Disconnected')).toHaveLength(2)
+    expect(
+      screen.queryByRole('button', { name: 'Confirm disconnect' })
+    ).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh connections' }))
+    await page(await next(''), [
+      { ...connection, version: 8, status: 'disconnected' },
+      { ...second, version: 8, status: 'disconnected' }
+    ])
+    expect(screen.getAllByText('Disconnected')).toHaveLength(2)
+  })
+
+  it('discards stale B data when B renewal reconciles before A disconnect', async () => {
+    await mount()
+    const a = await disconnect(connection.id)
+    const b = await renew(second.id)
+    await reply(b, { expiresAt: '2028-02-01' })
+    await page(await next(''), [
+      connection,
+      { ...second, version: 9, expiresAt: '2028-02-01' }
+    ])
+    await reply(a, { status: 'complete' })
+    await page(await next(''), [
+      { ...connection, version: 8, status: 'disconnected' },
+      second
+    ])
+    expect(screen.getByText('Expires at 2028-02-01')).toBeVisible()
+    choose('Renew', second.id)
+    fireEvent.click(screen.getByRole('button', { name: 'Review renewal' }))
+    expect((await next(`/${second.id}/review`)).body.expectedVersion).toBe(9)
+  })
+
+  it('keeps a failed renewal error on A while B remains usable, and allows A to review and retry', async () => {
+    await mount()
+    const a = await renew(connection.id)
+    choose('Disconnect', second.id)
+    await reply(a, {}, 503)
+    expect(
+      screen.getByText(/Connection details changed or are unavailable/)
+    ).toBeVisible()
+    expect(
+      screen.getByRole('button', { name: 'Confirm disconnect' })
+    ).toBeEnabled()
+    expect(
+      screen.getByRole('button', { name: 'Renew connection connection-a' })
+    ).toBeEnabled()
+    const retry = await renew(connection.id)
+    expect(requests.filter(({ path }) => path === a.path)).toHaveLength(2)
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    await reply(retry, { expiresAt: '2028-03-01' })
+    await page(await next(''), [
+      { ...connection, version: 8, expiresAt: '2028-03-01' },
+      second
+    ])
+    expect(screen.getByText('Expires at 2028-03-01')).toBeVisible()
+  })
+
+  it('preserves the loaded pages and next cursor while silently reconciling a later row', async () => {
+    await mount('cursor-a')
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Load more connections' })
+    )
+    const more = await next('')
+    expect(more.body).toEqual({ after: 'cursor-a' })
+    await page(more, [second], 'cursor-b')
+    const b = await disconnect(second.id)
+    await reply(b, { status: 'pending' })
+    await page(await next(''), [connection], 'cursor-a')
+    const later = await next('')
+    expect(later.body).toEqual({ after: 'cursor-a' })
+    await page(
+      later,
+      [
+        {
+          ...second,
+          version: 8,
+          status: 'pending',
+          change: { id: 'change-b', kind: 'disconnect', status: 'pending' }
+        }
+      ],
+      'cursor-b'
+    )
+    expect(
+      screen.getByRole('heading', { name: 'Agent connection connection-a' })
+    ).toBeVisible()
+    expect(screen.getByText(/Pending: new work is blocked/)).toBeVisible()
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Load more connections' })
+    )
+    const last = await next('')
+    expect(last.body).toEqual({ after: 'cursor-b' })
+    await page(last, [{ ...connection, id: 'connection-c' }])
+    expect(
+      screen.getAllByRole('heading', { name: /^Agent connection / })
+    ).toHaveLength(3)
+  })
+
+  it('keeps the list on reconciliation failure and permits disconnect retry after the error settles', async () => {
+    await mount()
+    const a = await disconnect(connection.id)
+    await reply(a, { status: 'complete' })
+    await reply(await next(''), {}, 503)
+    expect(
+      screen.getByText(/Connection details changed or are unavailable/)
+    ).toBeVisible()
+    expect(
+      screen.getByRole('button', { name: 'Confirm disconnect' })
+    ).toBeEnabled()
+    expect(
+      screen.getByRole('heading', { name: 'Agent connection connection-b' })
+    ).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm disconnect' }))
+    await reply(await next(a.path), { status: 'complete' })
+    await page(await next(''), [
+      { ...connection, version: 8, status: 'disconnected' },
+      second
+    ])
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('does not resurrect a removed row when a full refresh started before reconciliation finishes', async () => {
+    await mount()
+    const a = await disconnect(connection.id)
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh connections' }))
+    const staleRefresh = await next('')
+    await reply(a, { status: 'complete' })
+    await page(await next(''), [second])
+    expect(
+      screen.queryByRole('heading', { name: 'Agent connection connection-a' })
+    ).not.toBeInTheDocument()
+    await page(staleRefresh)
+    expect(
+      screen.queryByRole('heading', { name: 'Agent connection connection-a' })
+    ).not.toBeInTheDocument()
+    expect(
+      screen.getByRole('heading', { name: 'Agent connection connection-b' })
+    ).toBeVisible()
+  })
+
+  it('keeps B renewal pending while A access approval reconciles', async () => {
+    await mount()
+    fireEvent.click(
+      screen.getByRole('button', {
+        name: 'Change access for connection connection-a'
+      })
+    )
+    await reply(await next('/connection-a/access-options'), {
+      journeys: [{ id: 'a', title: 'Selected A' }]
+    })
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Review access change' })
+    )
+    await reply(await next('/connection-a/access-review'), {
+      reviewToken: 'access-a',
+      version: 7,
+      mode: 'view',
+      journeys: connection.journeys,
+      expiresAt: connection.expiresAt
+    })
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Approve access change' })
+    )
+    const approval = await next('/connection-a/access-approve')
+    expect(approval.body).toEqual({
+      csrf: 'csrf',
+      clientId: 'client-a',
+      expectedVersion: 7,
+      reviewToken: 'access-a'
+    })
+    choose('Renew', second.id)
+    fireEvent.click(screen.getByRole('button', { name: 'Review renewal' }))
+    const review = await next('/connection-b/review')
+    await reply(approval, { version: 8, status: 'pending' })
+    await page(await next(''), [
+      { ...connection, version: 8, status: 'pending' },
+      second
+    ])
+    expect(
+      screen.getByRole('button', { name: 'Review renewal' })
+    ).toBeDisabled()
+    expect(
+      screen.getByRole('button', { name: 'Renew connection connection-a' })
+    ).toBeDisabled()
+    await reply(review, {
+      reviewToken: 'renew-b',
+      version: 7,
+      previewExpiresAt: '2028-01-01',
+      previousExpiresAt: second.expiresAt
+    })
+    expect(
+      screen.getByRole('button', { name: 'Approve renewal' })
+    ).toBeEnabled()
+    expect(
+      screen.getByRole('button', { name: 'Renew connection connection-b' })
+    ).toBeEnabled()
+  })
+
+  it('preserves the management cookie and B review binding during silent reconciliation', async () => {
+    let cookie = ''
+    let cookieNumber = 0
+    let reviewCookie = ''
+    let disconnected = false
+    let renewed = false
+    let finish!: (response: Response) => void
+    const fetchMock = vi.fn(async (url: string, init: RequestInit) => {
+      const body = JSON.parse(init.body as string) as Record<string, unknown>
+      if (url.endsWith('/completion'))
+        return Response.json({ connectionIds: [] })
+      if (url.endsWith('/connection-a/disconnect')) {
+        const response = await new Promise<Response>((resolve) => {
+          finish = resolve
+        })
+        disconnected = true
+        return response
+      }
+      if (url.endsWith('/connection-b/review')) {
+        reviewCookie = cookie
+        return Response.json({
+          reviewToken: 'bound-to-cookie',
+          version: 7,
+          previewExpiresAt: '2028-05-01',
+          previousExpiresAt: second.expiresAt
+        })
+      }
+      if (url.endsWith('/connection-b/approve')) {
+        if (body.csrf !== cookie || reviewCookie !== cookie)
+          return Response.json({}, { status: 403 })
+        renewed = true
+        return Response.json({ version: 8, expiresAt: '2028-05-01' })
+      }
+      // Model the browser accepting Set-Cookie only on credentialed list reads.
+      if (init.credentials !== 'omit') cookie = `session-${++cookieNumber}`
+      return Response.json({
+        csrf: init.credentials === 'omit' ? 'unused-read-session' : cookie,
+        connections: [
+          {
+            ...connection,
+            version: disconnected ? 8 : 7,
+            status: disconnected ? 'disconnected' : 'active'
+          },
+          {
+            ...second,
+            version: renewed ? 8 : 7,
+            expiresAt: renewed ? '2028-05-01' : second.expiresAt
+          }
+        ],
+        nextCursor: null
+      })
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    render(<ConnectedAgents issuer="https://auth.example" />)
+    fireEvent.click(
+      await screen.findByRole('button', {
+        name: 'Disconnect connection connection-a'
+      })
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm disconnect' }))
+    await waitFor(() => expect(finish).toBeDefined())
+    choose('Renew', second.id)
+    fireEvent.click(screen.getByRole('button', { name: 'Review renewal' }))
+    await screen.findByRole('button', { name: 'Approve renewal' })
+    await act(async () =>
+      finish(Response.json({ version: 8, status: 'complete' }))
+    )
+    expect(cookieNumber).toBe(1)
+    fireEvent.click(screen.getByRole('button', { name: 'Approve renewal' }))
+    expect(await screen.findByText('Expires at 2028-05-01')).toBeVisible()
+    expect(fetchMock).toHaveBeenCalledWith(
+      'https://auth.example/connections',
+      expect.objectContaining({
+        credentials: 'omit',
+        headers: expect.objectContaining({
+          Authorization: 'Bearer session-token'
+        })
+      })
+    )
+    expect(cookieNumber).toBe(1)
+  })
+
+  it('rejects reconciliation older than the server mutation version and recovers on refresh', async () => {
+    await mount()
+    const a = await renew(connection.id)
+    await reply(a, { version: 9, expiresAt: '2028-04-01' })
+    await page(await next(''), [
+      { ...connection, version: 8, expiresAt: '2028-03-01' },
+      second
+    ])
+    expect(
+      screen.getByText(/Connection details changed or are unavailable/)
+    ).toBeVisible()
+    expect(screen.queryByText('Expires at 2028-03-01')).not.toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: 'Renew connection connection-a' })
+    ).toBeEnabled()
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh connections' }))
+    await page(await next(''), [
+      { ...connection, version: 9, expiresAt: '2028-04-01' },
+      second
+    ])
+    expect(screen.getByText('Expires at 2028-04-01')).toBeVisible()
+    choose('Renew', connection.id)
+    fireEvent.click(screen.getByRole('button', { name: 'Review renewal' }))
+    expect((await next('/connection-a/review')).body.expectedVersion).toBe(9)
+  })
+
+  it.each(['mutation', 'reconciliation'])(
+    'discards an old account %s response without clearing the new account pending row',
+    async (phase) => {
+      const view = await mount()
+      let old = await disconnect(connection.id)
+      if (phase === 'reconciliation') {
+        await reply(old, { status: 'complete' })
+        old = await next('')
+      }
+      session.ownerId = 'bob'
+      session.firebaseId = 'bob'
+      view.rerender(<ConnectedAgents issuer="https://auth.example" />)
+      await page(await next(''))
+      choose('Renew', connection.id)
+      fireEvent.click(screen.getByRole('button', { name: 'Review renewal' }))
+      const currentReview = await next(`/${connection.id}/review`)
+      await reply(old, {}, 503)
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+      expect(
+        screen.getByRole('button', { name: 'Review renewal' })
+      ).toBeDisabled()
+      await reply(currentReview, {
+        reviewToken: 'bob',
+        version: 7,
+        previewExpiresAt: '2028-01-01',
+        previousExpiresAt: connection.expiresAt
+      })
+      expect(
+        screen.getByRole('button', { name: 'Approve renewal' })
+      ).toBeEnabled()
+    }
+  )
+
+  it.each(['mutation', 'reconciliation'])(
+    'discards a late %s response after a page transition',
+    async (phase) => {
+      await mount()
+      let old = await renew(connection.id)
+      if (phase === 'reconciliation') {
+        await reply(old, { expiresAt: '2028-01-01' })
+        old = await next('')
+      }
+      await act(async () => {
+        await router.push('/elsewhere')
+      })
+      const count = requests.length
+      await reply(old, {
+        csrf: 'csrf',
+        connections: [{ ...connection, expiresAt: '2028-01-01' }],
+        nextCursor: null
+      })
+      expect(requests).toHaveLength(count)
+      expect(
+        screen.queryByText('Expires at 2028-01-01')
+      ).not.toBeInTheDocument()
+      expect(
+        screen.queryByText(/Connection renewed until/)
+      ).not.toBeInTheDocument()
+    }
+  )
 })
