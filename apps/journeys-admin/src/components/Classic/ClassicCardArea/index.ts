@@ -1,0 +1,1 @@
+export { ClassicCardArea } from './ClassicCardArea'

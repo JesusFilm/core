@@ -27,6 +27,7 @@ import {
   CARD_WIDTH,
   calculateScaledMargin
 } from '../../Editor/Slider/Content/Canvas/utils/calculateDimensions'
+import { ClassicSwipeFrameStyle } from '../ClassicSwipe/ClassicSwipeFrameStyle'
 
 import { calculateClassicScale } from './utils/calculateClassicScale'
 
@@ -189,6 +190,7 @@ export function ClassicCanvas(): ReactElement {
                 fontFamilies={fontFamilies}
               >
                 <Hotkeys document={document} />
+                <ClassicSwipeFrameStyle document={document} />
                 <Stack
                   key={selectedStep.id}
                   data-testid={`step-${selectedStep.id}`}

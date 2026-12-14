@@ -3,7 +3,10 @@ import { ReactElement } from 'react'
 
 import { User } from '../../../libs/auth'
 import { Toolbar } from '../../Editor/Toolbar'
-import { CLASSIC_TOOLBAR_HEIGHT } from '../constants'
+import {
+  CLASSIC_TOOLBAR_BOTTOM_SPACE,
+  CLASSIC_TOOLBAR_HEIGHT
+} from '../constants'
 
 interface ClassicToolbarProps {
   user?: User | null
@@ -25,7 +28,11 @@ export function ClassicToolbar({ user }: ClassicToolbarProps): ReactElement {
         boxSizing: 'border-box',
         '& > [data-testid="Toolbar"]': {
           height: '100%',
-          px: 1
+          px: 1,
+          // the 8px taken off the toolbar's height comes from above the
+          // buttons only, so the space below them is kept
+          pb: `${CLASSIC_TOOLBAR_BOTTOM_SPACE}px`,
+          boxSizing: 'border-box'
         },
         '& [data-testid="NextStepsLogo"]': {
           p: '6px'
