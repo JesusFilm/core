@@ -37,7 +37,11 @@ interface ConnectionAccessProps {
   disconnect: boolean
   send: <T>(path: string, body: unknown) => Promise<T>
   onClose: () => void
-  onComplete: () => Promise<void>
+  onComplete: (result: {
+    status: 'pending' | 'complete'
+    changeId: string
+    version: number
+  }) => Promise<void>
 }
 
 export function ConnectionAccess({
@@ -115,7 +119,11 @@ export function ConnectionAccess({
     setBusy(true)
     setError(false)
     try {
-      await send(
+      const result = await send<{
+        status: 'pending' | 'complete'
+        changeId: string
+        version: number
+      }>(
         `${path}/${disconnect ? 'disconnect' : 'access-approve'}`,
         disconnect
           ? binding
@@ -125,7 +133,7 @@ export function ConnectionAccess({
               reviewToken: review!.reviewToken
             }
       )
-      await onComplete()
+      await onComplete(result)
     } catch {
       setError(true)
       setReview(undefined)
