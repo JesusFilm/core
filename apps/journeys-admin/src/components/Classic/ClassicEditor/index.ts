@@ -1,0 +1,1 @@
+export { ClassicEditor } from './ClassicEditor'
