@@ -8,6 +8,7 @@ import CardContent from '@mui/material/CardContent'
 import Chip from '@mui/material/Chip'
 import CircularProgress from '@mui/material/CircularProgress'
 import FormControl from '@mui/material/FormControl'
+import IconButton from '@mui/material/IconButton'
 import InputLabel from '@mui/material/InputLabel'
 import MenuItem from '@mui/material/MenuItem'
 import Select from '@mui/material/Select'
@@ -19,9 +20,11 @@ import { useSnackbar } from 'notistack'
 import { ReactElement, useCallback, useEffect, useRef, useState } from 'react'
 
 import ChevronDownIcon from '@core/shared/ui/icons/ChevronDown'
+import ArrowRefreshIcon from '@core/shared/ui/icons/ArrowRefresh6'
 import { isDynamicPolicy } from '@core/yoga/mcp/accessPolicy'
 
 import {
+  AgentSessionChanged,
   type AgentConnection as Connection,
   type AgentConnectionPage as ConnectionPage,
   loadAgentConnections,
@@ -69,6 +72,7 @@ export function ConnectedAgents({
   const [duration, setDuration] = useState('week')
   const [review, setReview] = useState<RenewalReview>()
   const [busy, setBusy] = useState(false)
+  const [refreshing, setRefreshing] = useState(false)
   const [error, setError] = useState(false)
   const [deleteError, setDeleteError] = useState(false)
   const [renewedExpiry, setRenewedExpiry] = useState<string>()
@@ -154,16 +158,25 @@ export function ConnectedAgents({
   )
 
   useEffect(() => {
+    setPage(undefined)
+    setOwner(undefined)
+  }, [send, userId])
+
+  useEffect(() => {
     lifecycle.current++
     let cancelled = false
-    setPage(undefined)
     setSelected(undefined)
     setReview(undefined)
     setRenewedExpiry(undefined)
     setError(false)
     setDeleteError(false)
-    if (!userId) return
+    if (!userId) {
+      setBusy(false)
+      setRefreshing(false)
+      return
+    }
     setBusy(true)
+    setRefreshing(true)
     void loadAgentConnections(send, undefined, () => !cancelled)
       .then(async ({ page: result, completed }) => {
         if (!cancelled) {
@@ -176,11 +189,17 @@ export function ConnectedAgents({
           )
         }
       })
-      .catch(() => {
-        if (!cancelled) setError(true)
+      .catch((error: unknown) => {
+        if (!cancelled) {
+          setError(true)
+          if (error instanceof AgentSessionChanged) setPage(undefined)
+        }
       })
       .finally(() => {
-        if (!cancelled) setBusy(false)
+        if (!cancelled) {
+          setBusy(false)
+          setRefreshing(false)
+        }
       })
     return () => {
       cancelled = true
@@ -188,9 +207,14 @@ export function ConnectedAgents({
     }
   }, [send, userId, announceCompletion, returnHome, resume])
 
-  async function handleRefresh(after?: string): Promise<void> {
+  async function handleRefresh(
+    after?: string,
+    showRefresh = true
+  ): Promise<void> {
+    if (busy && showRefresh) return
     const generation = lifecycle.current
     setBusy(true)
+    setRefreshing(showRefresh && !after)
     setError(false)
     setDeleteError(false)
     setSelected(undefined)
@@ -217,14 +241,16 @@ export function ConnectedAgents({
         () =>
           currentOwner.current === userId && lifecycle.current === generation
       )
-    } catch {
+    } catch (error) {
       if (currentOwner.current !== userId || lifecycle.current !== generation)
         return
       setError(true)
-      setPage(undefined)
+      if (error instanceof AgentSessionChanged) setPage(undefined)
     } finally {
-      if (currentOwner.current === userId && lifecycle.current === generation)
+      if (currentOwner.current === userId && lifecycle.current === generation) {
         setBusy(false)
+        setRefreshing(false)
+      }
     }
   }
   async function handleReview(): Promise<void> {
@@ -267,7 +293,7 @@ export function ConnectedAgents({
         }
       )
       setRenewedExpiry(result.expiresAt)
-      await handleRefresh()
+      await handleRefresh(undefined, false)
     } catch {
       setError(true)
       setReview(undefined)
@@ -318,13 +344,6 @@ export function ConnectedAgents({
           'These connections belong to your account. Existing Admin permissions always apply.'
         )}
       </Typography>
-      {error && (
-        <Alert severity="error">
-          {t(
-            'Connection details changed or are unavailable. Refresh and review again before approving.'
-          )}
-        </Alert>
-      )}
       {deleteError && (
         <Alert severity="error">
           {t('Could not delete the disconnected connection. Please try again.')}
@@ -346,13 +365,19 @@ export function ConnectedAgents({
         <Typography variant="h5" component="h2">
           {t('Your connections')}
         </Typography>
-        <Button disabled={busy} onClick={() => handleRefresh()}>
-          {t('Refresh connections')}
-        </Button>
+        <IconButton
+          aria-label={t('Refresh connections')}
+          disabled={busy || !userId}
+          onClick={() => handleRefresh()}
+          sx={{ width: 40, height: 40, flexShrink: 0 }}
+        >
+          {refreshing ? (
+            <CircularProgress size={24} aria-label={t('Loading connections')} />
+          ) : (
+            <ArrowRefreshIcon />
+          )}
+        </IconButton>
       </Stack>
-      {busy && (
-        <CircularProgress size={24} aria-label={t('Loading connections')} />
-      )}
       {page && owner === userId && (
         <>
           {page.titlesUnavailable && (
@@ -562,7 +587,7 @@ export function ConnectedAgents({
               disconnect={action === 'disconnect'}
               send={send}
               onClose={() => setSelected(undefined)}
-              onComplete={() => handleRefresh()}
+              onComplete={() => handleRefresh(undefined, false)}
             />
           )}
           {selected && action === 'renew' && (
@@ -646,6 +671,13 @@ export function ConnectedAgents({
             </Stack>
           )}
         </>
+      )}
+      {error && (
+        <Alert severity="error">
+          {t(
+            'Connection details changed or are unavailable. Refresh and review again before approving.'
+          )}
+        </Alert>
       )}
     </Stack>
   )

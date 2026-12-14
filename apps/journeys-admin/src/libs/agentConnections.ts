@@ -25,7 +25,7 @@ export interface AgentConnectionPage {
 }
 
 type AgentRequest = <T>(path: string, body: unknown) => Promise<T>
-class AgentSessionChanged extends Error {}
+export class AgentSessionChanged extends Error {}
 
 export async function loadAgentConnections(
   send: AgentRequest,
