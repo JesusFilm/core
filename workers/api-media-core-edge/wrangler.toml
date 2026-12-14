@@ -1,0 +1,48 @@
+# api-media-core-edge: the edge Worker in front of api-media's R2 bucket on
+# `api-media-core.jesusfilm.org`. Videos come from the NZ S3 mirror with an R2
+# fallback; everything else comes from R2. See README.md.
+#
+# There is deliberately no `env.stage`: no staging bucket has its own public
+# domain (stage's data points at the prod domain), so a stage Worker would have
+# nothing to front. The project's default `deploy` target is a no-op for that
+# reason; only `--prod` (push to `main`) runs `wrangler deploy --env=prod`.
+#
+# The top level is the local dev environment that `wrangler dev` and the vitest
+# Workers pool use. It has no routes and its R2 bucket is simulated locally;
+# never deploy it.
+
+name = "api-media-core-edge-dev"
+# Jesus Film Project. Pinned so deploys work with an account-owned API token,
+# which cannot list memberships, and so a local login with several accounts
+# never has to be asked.
+account_id = "365cdc1a5b0a9fbed04a6b09a10732b8"
+compatibility_date = "2026-11-01"
+main = "src/index.ts"
+workers_dev = false
+
+[[r2_buckets]]
+binding = "MEDIA"
+bucket_name = "api-media-core-dev"
+
+# ---------------------------------------------------------------------------
+# prod: live since 2026-12-04. Keep the name, routes and binding exactly as
+# they are; a merge to `main` redeploys this.
+# ---------------------------------------------------------------------------
+
+[env.prod]
+name = "api-media-core-edge"
+workers_dev = false
+# `api-media-core-nz.jesusfilm.org` is a custom domain kept as a test host.
+# Rollback: delete the `api-media-core.jesusfilm.org/*` route in the dashboard
+# (README.md, "Rollback"); a deploy does not remove routes.
+routes = [
+  { pattern = "api-media-core-nz.jesusfilm.org", custom_domain = true },
+  { pattern = "api-media-core.jesusfilm.org/*", zone_name = "jesusfilm.org" },
+]
+
+[[env.prod.r2_buckets]]
+binding = "MEDIA"
+bucket_name = "prd-api-media-core"
+
+[env.prod.observability]
+enabled = true
