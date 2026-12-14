@@ -96,6 +96,7 @@ describe('videoVariant service', () => {
     } as any)
     prismaMock.videoVariant.create.mockResolvedValue(variant)
     prismaMock.videoVariant.update.mockResolvedValue(variant)
+    prismaMock.videoVariant.findUniqueOrThrow.mockResolvedValue(variant)
     prismaMock.videoVariant.delete.mockResolvedValue(variant)
   })
 
@@ -168,6 +169,27 @@ describe('videoVariant service', () => {
 
       expect(prismaMock.videoVariant.create).not.toHaveBeenCalled()
       expect(mockedBump).not.toHaveBeenCalled()
+    })
+
+    it('checks an existing variant against the video it is on now', async () => {
+      prismaMock.videoVariant.findUniqueOrThrow.mockResolvedValue({
+        ...variant,
+        videoId: 'series'
+      })
+      prismaMock.video.findUnique.mockImplementation((async ({ where }) =>
+        where.id === 'series'
+          ? { label: 'series', childIds: [] }
+          : { label: 'episode', childIds: [] }) as any)
+
+      await expect(
+        saveUploadedVideoVariant({
+          ...upload,
+          existingVariantId: 'variant',
+          published: true
+        })
+      ).rejects.toThrow('cannot have a playable variant')
+
+      expect(prismaMock.videoVariant.update).not.toHaveBeenCalled()
     })
 
     it('writes the row unpublished, then languages, follow-up, onSaved and reconciliation', async () => {

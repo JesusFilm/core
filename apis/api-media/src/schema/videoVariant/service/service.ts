@@ -374,8 +374,19 @@ export async function saveUploadedVideoVariant({
   onSaved,
   logger
 }: SaveUploadedVideoVariantInput): Promise<VideoVariant> {
+  // An existing Variant is checked against the video it is on now, which an
+  // editor may have changed since the upload started.
+  const targetVideoId =
+    existingVariantId != null
+      ? (
+          await prisma.videoVariant.findUniqueOrThrow({
+            where: { id: existingVariantId },
+            select: { videoId: true }
+          })
+        ).videoId
+      : identity.videoId
   await assertVariantWriteAllowedForContainer({
-    videoId: identity.videoId,
+    videoId: targetVideoId,
     hls: media.hls,
     share: media.share,
     muxVideoId: media.muxVideoId
