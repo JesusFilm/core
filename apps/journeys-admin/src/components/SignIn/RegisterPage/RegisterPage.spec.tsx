@@ -1,6 +1,12 @@
 import { MockLink } from '@apollo/client/testing'
 import { MockedProvider } from '@apollo/client/testing/react'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within
+} from '@testing-library/react'
 import { FirebaseError } from 'firebase/app'
 import {
   UserCredential,
@@ -399,5 +405,76 @@ describe('PasswordPage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
 
     expect(back).toHaveBeenCalled()
+  })
+
+  describe('loading state', () => {
+    const mockCreateUserWithEmailAndPassword =
+      createUserWithEmailAndPassword as MockedFunction<
+        typeof createUserWithEmailAndPassword
+      >
+
+    function submitSignUp(): HTMLElement {
+      render(
+        <MockedProvider>
+          <RegisterPage
+            setActivePage={vi.fn()}
+            userEmail="example@example.com"
+          />
+        </MockedProvider>
+      )
+      fireEvent.change(screen.getByLabelText('Name'), {
+        target: { value: 'First name last name' }
+      })
+      fireEvent.change(screen.getByLabelText('Password'), {
+        target: { value: 'Password' }
+      })
+      const button = screen.getByRole('button', { name: 'Sign Up' })
+      fireEvent.click(button)
+      return button
+    }
+
+    it('should show a loader on sign up while the account is being created', async () => {
+      mockCreateUserWithEmailAndPassword.mockReturnValueOnce(
+        new Promise(() => undefined)
+      )
+
+      const button = submitSignUp()
+
+      await waitFor(() =>
+        expect(within(button).getByRole('progressbar')).toBeInTheDocument()
+      )
+      expect(button).toBeDisabled()
+    })
+
+    it('should keep the loader on sign up after a successful sign up until the page navigates away', async () => {
+      mockCreateUserWithEmailAndPassword.mockResolvedValueOnce({
+        user: { uid: '123' }
+      } as unknown as UserCredential)
+
+      const button = submitSignUp()
+
+      await waitFor(() => expect(mockLoginWithCredential).toHaveBeenCalled())
+      // let Formik settle isSubmitting back to false
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      expect(within(button).getByRole('progressbar')).toBeInTheDocument()
+      expect(button).toBeDisabled()
+    })
+
+    it('should stop the loader on sign up when the email is already used', async () => {
+      mockCreateUserWithEmailAndPassword.mockRejectedValueOnce(
+        new FirebaseError('auth/email-already-in-use', 'error message text')
+      )
+
+      const button = submitSignUp()
+
+      await waitFor(() =>
+        expect(
+          screen.getByText(
+            'The email address is already used by another account'
+          )
+        ).toBeInTheDocument()
+      )
+      expect(within(button).queryByRole('progressbar')).not.toBeInTheDocument()
+    })
   })
 })

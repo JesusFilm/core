@@ -138,9 +138,15 @@ describe('VideoPreviewPlayer', () => {
         variant: {
           __typename: 'VideoVariant',
           id: 'variant-id',
-          hls: hlsUrl
-        },
-        variantLanguages: []
+          hls: hlsUrl,
+          language: {
+            __typename: 'Language',
+            id: '529',
+            name: [
+              { __typename: 'LanguageName', value: 'English', primary: true }
+            ]
+          }
+        }
       }
     })
 

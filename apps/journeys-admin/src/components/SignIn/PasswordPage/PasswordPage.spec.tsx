@@ -1,4 +1,4 @@
-import { fireEvent, render, waitFor } from '@testing-library/react'
+import { fireEvent, render, waitFor, within } from '@testing-library/react'
 import { FirebaseError } from 'firebase/app'
 import {
   UserCredential,
@@ -219,5 +219,78 @@ describe('PasswordPage', () => {
     mockGetFirebaseAuth.mockImplementation(
       () => ({ currentUser: null }) as ReturnType<typeof getFirebaseAuth>
     )
+  })
+
+  describe('loading state', () => {
+    const mockSignInWithEmailAndPassword =
+      signInWithEmailAndPassword as MockedFunction<
+        typeof signInWithEmailAndPassword
+      >
+
+    beforeEach(() => {
+      mockSignInWithEmailAndPassword.mockReset()
+      mockLoginWithCredential.mockClear()
+    })
+
+    function submitSignIn(): HTMLElement {
+      const { getByLabelText, getByRole } = render(
+        <PasswordPage setActivePage={vi.fn()} userEmail="example@example.com" />
+      )
+      fireEvent.change(getByLabelText('Password'), {
+        target: { value: 'Password' }
+      })
+      const button = getByRole('button', { name: 'Sign In' })
+      fireEvent.click(button)
+      return button
+    }
+
+    it('should show a loader on sign in and ignore repeat clicks while signing in', async () => {
+      mockSignInWithEmailAndPassword.mockReturnValue(
+        new Promise(() => undefined)
+      )
+
+      const button = submitSignIn()
+
+      await waitFor(() =>
+        expect(within(button).getByRole('progressbar')).toBeInTheDocument()
+      )
+      expect(button).toBeDisabled()
+
+      fireEvent.click(button)
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      expect(mockSignInWithEmailAndPassword).toHaveBeenCalledTimes(1)
+    })
+
+    it('should keep the loader on sign in after a successful sign in until the page navigates away', async () => {
+      mockSignInWithEmailAndPassword.mockResolvedValue({
+        user: { getIdToken: vi.fn().mockResolvedValue('token') }
+      } as unknown as UserCredential)
+
+      const button = submitSignIn()
+
+      await waitFor(() => expect(mockLoginWithCredential).toHaveBeenCalled())
+      // let Formik settle isSubmitting back to false
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      expect(within(button).getByRole('progressbar')).toBeInTheDocument()
+      expect(button).toBeDisabled()
+    })
+
+    it('should stop the loader on sign in when the password is wrong', async () => {
+      mockSignInWithEmailAndPassword.mockRejectedValue(
+        new FirebaseError('auth/wrong-password', 'error message text')
+      )
+
+      const button = submitSignIn()
+
+      await waitFor(() =>
+        expect(
+          within(button.closest('form') as HTMLElement).getByText(
+            "The email and password you entered don't match"
+          )
+        ).toBeInTheDocument()
+      )
+      expect(within(button).queryByRole('progressbar')).not.toBeInTheDocument()
+      expect(button).toBeEnabled()
+    })
   })
 })
