@@ -3,6 +3,7 @@ import { useMutation } from '@apollo/client/react'
 import { v4 as uuidv4 } from 'uuid'
 
 import { useTeam } from '@core/journeys/ui/TeamProvider'
+import { journeyCreationDefaults } from '@core/journeys/ui/journeyCreationDefaults'
 
 import {
   CreateJourney,
@@ -138,16 +139,15 @@ export function useJourneyCreateMutation(): {
         const { data } = await createJourney({
           variables: {
             journeyId,
-            title: 'Untitled Journey',
-            description:
-              'Use journey description for notes about the audience, topic, traffic source, etc. Only you and other editors can see it.',
+            title: journeyCreationDefaults.title,
+            description: journeyCreationDefaults.description,
             stepId,
             cardId,
             imageId,
-            alt: 'two hot air balloons in the sky',
-            headlineTypographyContent: 'The Journey Is On',
-            bodyTypographyContent: '"Go, and lead the people on their way..."',
-            captionTypographyContent: 'Deuteronomy 10:11',
+            alt: journeyCreationDefaults.coverImage.alt,
+            headlineTypographyContent: journeyCreationDefaults.headline.content,
+            bodyTypographyContent: journeyCreationDefaults.body.content,
+            captionTypographyContent: journeyCreationDefaults.caption.content,
             teamId: activeTeam?.id
           },
           update(cache, { data }) {

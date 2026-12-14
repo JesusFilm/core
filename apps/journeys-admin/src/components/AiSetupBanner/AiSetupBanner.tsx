@@ -59,7 +59,7 @@ export const CREATE_AI_STARTER = graphql(`
     journeyCreate(
       input: {
         id: $id
-        title: "Finding hope in a difficult week"
+        title: "Untitled Journey"
         languageId: "529"
         aiStarter: true
       }

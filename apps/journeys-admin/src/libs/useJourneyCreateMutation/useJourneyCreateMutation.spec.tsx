@@ -1,8 +1,11 @@
 import { InMemoryCache } from '@apollo/client'
 import { MockedProvider } from '@apollo/client/testing/react'
 import { act, renderHook, waitFor } from '@testing-library/react'
+import { Kind, getOperationAST, valueFromASTUntyped } from 'graphql'
 import { v4 as uuidv4 } from 'uuid'
 import { type MockedFunction } from 'vitest'
+
+import { journeyCreationDefaults } from '@core/journeys/ui/journeyCreationDefaults'
 
 import {
   CREATE_JOURNEY,
@@ -12,6 +15,9 @@ import {
 vi.mock('uuid', () => ({
   __esModule: true,
   v4: vi.fn()
+}))
+vi.mock('@core/journeys/ui/TeamProvider', () => ({
+  useTeam: () => ({ activeTeam: { id: 'teamId' } })
 }))
 
 const mockUuidv4 = uuidv4 as MockedFunction<typeof uuidv4>
@@ -27,7 +33,8 @@ const variables = {
   alt: 'two hot air balloons in the sky',
   headlineTypographyContent: 'The Journey Is On',
   bodyTypographyContent: '"Go, and lead the people on their way..."',
-  captionTypographyContent: 'Deuteronomy 10:11'
+  captionTypographyContent: 'Deuteronomy 10:11',
+  teamId: 'teamId'
 }
 
 const data = {
@@ -145,6 +152,49 @@ describe('useJourneyCreateMutation', () => {
       const created = await result.current.createJourney()
       expect(created).toMatchObject(data.journeyCreate)
     })
+    // Compare the actual Add Journey inputs with the shared starter defaults,
+    // including literals that stay in the GraphQL document for code generation.
+    const operation = getOperationAST(CREATE_JOURNEY)
+    const inputs = Object.fromEntries<unknown>(
+      (operation?.selectionSet.selections ?? []).flatMap((selection) => {
+        if (selection.kind !== Kind.FIELD) return []
+        const input = selection.arguments?.find(
+          (argument) => argument.name.value === 'input'
+        )
+        if (!input) return []
+        return [
+          [
+            selection.alias?.value ?? selection.name.value,
+            valueFromASTUntyped(input.value, variables)
+          ]
+        ]
+      })
+    )
+    expect(inputs.journeyCreate).toMatchObject({
+      title: journeyCreationDefaults.title,
+      description: journeyCreationDefaults.description,
+      languageId: journeyCreationDefaults.languageId,
+      themeMode: journeyCreationDefaults.themeMode
+    })
+    expect(inputs.cardBlockCreate).toMatchObject({
+      parentBlockId: variables.stepId,
+      themeMode: journeyCreationDefaults.themeMode
+    })
+    expect(inputs.imageBlockCreate).toMatchObject({
+      parentBlockId: variables.cardId,
+      isCover: true,
+      ...journeyCreationDefaults.coverImage
+    })
+    for (const [name, defaults] of [
+      ['headlineTypographyBlockCreate', journeyCreationDefaults.headline],
+      ['bodyTypographyBlockCreate', journeyCreationDefaults.body],
+      ['captionTypographyBlockCreate', journeyCreationDefaults.caption]
+    ] as const) {
+      expect(inputs[name]).toMatchObject({
+        parentBlockId: variables.cardId,
+        ...defaults
+      })
+    }
     await waitFor(() => {
       const cacheData = cache.extract()?.ROOT_QUERY
       // With keyArgs, cache entries are keyed by variables

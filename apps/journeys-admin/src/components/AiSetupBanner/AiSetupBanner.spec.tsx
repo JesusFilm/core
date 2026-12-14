@@ -80,7 +80,7 @@ const copied = 'Prompt copied. Paste it into your AI agent to try it out.'
 const starter = {
   __typename: 'Journey',
   id: 'created',
-  slug: 'finding-hope-actual-link',
+  slug: 'untitled-journey-actual-link',
   status: 'published',
   aiEditingEnabled: true,
   team: { __typename: 'Team', id: 'team' }
@@ -435,7 +435,7 @@ describe('AiSetupBanner', () => {
     })
     expect(push).toHaveBeenCalledWith('/journeys/created')
     expect(writeText).toHaveBeenCalledWith(
-      'Use NextSteps MCP to update the journey at https://your.nextstep.is/finding-hope-actual-link about finding hope in a difficult week. Make it a short reflection with one engaging question and one practical next step.'
+      'Use NextSteps MCP to update the journey at https://your.nextstep.is/untitled-journey-actual-link about finding hope in a difficult week. Make it a short reflection with one engaging question and one practical next step.'
     )
     expect(push.mock.invocationCallOrder[0]).toBeLessThan(
       writeText.mock.invocationCallOrder[0]
@@ -660,7 +660,7 @@ describe('AiSetupBanner', () => {
     renderBanner({ mocks: [starterMock(result)] })
     fireEvent.click(await action('Try now'))
     expect(await screen.findByRole('dialog')).toHaveTextContent(
-      'finding-hope-actual-link'
+      'untitled-journey-actual-link'
     )
     expect(screen.queryByText(copied)).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Copy prompt' }))

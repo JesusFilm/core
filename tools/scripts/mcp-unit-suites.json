@@ -140,7 +140,8 @@
       "apps/journeys-admin/src/libs/apolloClient/apolloClient.test.ts",
       "apps/journeys-admin/src/components/Editor/Slider/Settings/Drawer/Drawer.spec.tsx",
       "apps/journeys-admin/src/components/JourneyList/JourneyCard/JourneyCard.spec.tsx",
-      "apps/journeys-admin/src/components/Editor/Toolbar/Toolbar.spec.tsx"
+      "apps/journeys-admin/src/components/Editor/Toolbar/Toolbar.spec.tsx",
+      "apps/journeys-admin/src/libs/useJourneyCreateMutation/useJourneyCreateMutation.spec.tsx"
     ]
   }
 }
