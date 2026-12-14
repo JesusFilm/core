@@ -13,13 +13,13 @@ import { useSnackbar } from 'notistack'
 import { ReactElement, useState } from 'react'
 
 import { useTeam } from '@core/journeys/ui/TeamProvider'
-import LinkIcon from '@core/shared/ui/icons/Link'
 import Logout2Icon from '@core/shared/ui/icons/Logout2'
 import Mail1 from '@core/shared/ui/icons/Mail1'
 
 import { GetMe_me_AuthenticatedUser as ApiUser } from '../../../../../../__generated__/GetMe'
 import { User } from '../../../../../libs/auth'
 import { logout } from '../../../../../libs/auth/firebase'
+import { JourneyAiEditingBadge } from '../../../../JourneyAiEditingBadge'
 import { LanguageSwitcher } from '../../../../LanguageSwitcher'
 import { MenuItem } from '../../../../MenuItem'
 
@@ -98,7 +98,7 @@ export function UserMenu({
         />
         <MenuItem
           label={t('Connected agents')}
-          icon={<LinkIcon />}
+          icon={<JourneyAiEditingBadge variant="icon" />}
           onClick={async () => {
             handleProfileClose()
             await router.push('/agents')
