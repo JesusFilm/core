@@ -162,6 +162,15 @@ start `node dist/apps/api-users/main.js` with the configuration above. Repeat wi
 `USERS_AUTHORIZATION_ENABLED=false`, omitting all authority-only keys. The root
 frozen install and generated production-package install are separate steps.
 
+The API Users image sets `NODE_EXTRA_CA_CERTS` before Node starts so the
+authorization PostgreSQL client can verify the RDS server with
+`sslmode=verify-full`. The image includes the checked-in
+`certificates/aws-rds-us-east-2.pem` with the public roots for the Users database
+region. For a root rotation, refresh this file from the
+[official AWS RDS us-east-2 bundle](https://truststore.pki.rds.amazonaws.com/us-east-2/us-east-2-bundle.pem),
+rebuild the image, and verify the authorization connection inside the staging VPC
+before enabling MCP.
+
 On an approved Docker-capable host, after separate migration/grant verification:
 
 ```sh
