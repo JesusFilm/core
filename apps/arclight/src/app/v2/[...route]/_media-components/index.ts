@@ -1,10 +1,7 @@
 import { OpenAPIHono, createRoute, z } from '@hono/zod-openapi'
 import { timeout } from 'hono/timeout'
 
-import {
-  VideoLabel,
-  prisma as mediaPrisma
-} from '@core/prisma/media/client'
+import { VideoLabel, prisma as mediaPrisma } from '@core/prisma/media/client'
 
 import { generateCacheKey } from '../../../../lib/cache'
 import { getWithStaleCacheForRequest } from '../../../../lib/cacheBypass'
