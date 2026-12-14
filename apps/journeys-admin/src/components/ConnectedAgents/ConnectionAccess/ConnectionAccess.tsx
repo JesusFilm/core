@@ -102,7 +102,7 @@ export function ConnectionAccess({
   }, [connection, csrf, disconnect, dynamic, path, send])
 
   async function handleReview(): Promise<void> {
-    if (requestPending.current) return
+    if (busy || requestPending.current) return
     requestPending.current = true
     setBusy(true)
     setError(false)
@@ -123,7 +123,7 @@ export function ConnectionAccess({
     }
   }
   async function handleApprove(): Promise<void> {
-    if (requestPending.current) return
+    if (busy || requestPending.current || (!disconnect && !review)) return
     requestPending.current = true
     setBusy(true)
     setError(false)
