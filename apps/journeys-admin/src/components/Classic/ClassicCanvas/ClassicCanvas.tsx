@@ -27,6 +27,7 @@ import {
   CARD_WIDTH,
   calculateScaledMargin
 } from '../../Editor/Slider/Content/Canvas/utils/calculateDimensions'
+import { useClassicSelection } from '../ClassicSelectionProvider'
 
 import { calculateClassicScale } from './utils/calculateClassicScale'
 
@@ -55,6 +56,7 @@ export function ClassicCanvas(): ReactElement {
     state: { selectedStep, selectedBlock, showAnalytics },
     dispatch
   } = useEditor()
+  const { selection, selectCard, selectNone } = useClassicSelection()
   const { journey } = useJourney()
   const { rtl, locale } = getJourneyRTL(journey)
   const [scale, setScale] = useState(0)
@@ -102,6 +104,7 @@ export function ClassicCanvas(): ReactElement {
       selectionRef.current = false
       return
     }
+    selectCard()
     dispatch({ type: 'SetSelectedBlockAction', selectedBlock: selectedStep })
     dispatch({
       type: 'SetSelectedAttributeIdAction',
@@ -128,7 +131,8 @@ export function ClassicCanvas(): ReactElement {
     <Stack
       ref={containerRef}
       data-testid="ClassicCanvas"
-      onClick={handleSelectCard}
+      // a tap on the grey area around the card selects nothing
+      onClick={selectNone}
       onMouseDown={() => {
         selectionRef.current = true
       }}
@@ -143,6 +147,10 @@ export function ClassicCanvas(): ReactElement {
       {selectedStep != null && theme != null && scale > 0 && (
         <Box
           data-testid="ClassicCardFrame"
+          onClick={(event) => {
+            event.stopPropagation()
+            handleSelectCard()
+          }}
           sx={{
             animation: `${fadeIn} 300ms ease-in-out`,
             position: 'relative',
@@ -163,7 +171,7 @@ export function ClassicCanvas(): ReactElement {
                 easing: 'ease-out'
               }),
             outline: (theme) =>
-              selectedStep.id === selectedBlock?.id
+              selection === 'card'
                 ? `2px solid ${theme.palette.primary.main}`
                 : 'none',
             outlineOffset: 4,

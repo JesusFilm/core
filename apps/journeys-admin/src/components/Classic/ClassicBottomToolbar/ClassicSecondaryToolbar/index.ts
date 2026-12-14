@@ -1,0 +1,1 @@
+export { ClassicSecondaryToolbar } from './ClassicSecondaryToolbar'

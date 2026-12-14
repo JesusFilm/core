@@ -16,7 +16,11 @@ import { EditorLayoutProvider } from '../../Editor/EditorLayoutContext'
 import { FontLoader } from '../../Editor/FontLoader/FontLoader'
 import { Hotkeys } from '../../Editor/Hotkeys'
 import { MuxVideoUploadProvider } from '../../MuxVideoUploadProvider'
+import { ClassicBottomToolbar } from '../ClassicBottomToolbar'
 import { ClassicCanvas } from '../ClassicCanvas'
+import { ClassicKeyboardProvider } from '../ClassicKeyboardProvider'
+import { ClassicPinnedTopBar } from '../ClassicPinnedTopBar'
+import { ClassicSelectionProvider } from '../ClassicSelectionProvider'
 import { ClassicToolbar } from '../ClassicToolbar'
 import { CLASSIC_BOTTOM_SPACE } from '../constants'
 
@@ -68,23 +72,31 @@ export function ClassicEditor({
                   ]}
                 />
                 <Hotkeys />
-                <Stack
-                  data-testid="ClassicEditor"
-                  sx={{
-                    height: '100svh',
-                    overflow: 'hidden',
-                    backgroundColor: 'background.default'
-                  }}
-                >
-                  <ClassicToolbar user={user} />
-                  <Box sx={{ flexGrow: 1, minHeight: 0 }}>
-                    <ClassicCanvas />
-                  </Box>
-                  <Box
-                    data-testid="ClassicBottomToolbarSpace"
-                    sx={{ flexShrink: 0, height: CLASSIC_BOTTOM_SPACE }}
-                  />
-                </Stack>
+                <ClassicSelectionProvider>
+                  <ClassicKeyboardProvider>
+                    <Stack
+                      data-testid="ClassicEditor"
+                      sx={{
+                        height: '100svh',
+                        overflow: 'hidden',
+                        backgroundColor: 'background.default'
+                      }}
+                    >
+                      <ClassicPinnedTopBar>
+                        <ClassicToolbar user={user} />
+                      </ClassicPinnedTopBar>
+                      <Box sx={{ flexGrow: 1, minHeight: 0 }}>
+                        <ClassicCanvas />
+                      </Box>
+                      <Box
+                        data-testid="ClassicBottomToolbarSpace"
+                        sx={{ flexShrink: 0, height: CLASSIC_BOTTOM_SPACE }}
+                      >
+                        <ClassicBottomToolbar />
+                      </Box>
+                    </Stack>
+                  </ClassicKeyboardProvider>
+                </ClassicSelectionProvider>
               </BlockDeleteProvider>
             </EditorLayoutProvider>
           </HotkeysProvider>

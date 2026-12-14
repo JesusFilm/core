@@ -1,0 +1,1 @@
+export { ClassicBottomToolbar } from './ClassicBottomToolbar'
