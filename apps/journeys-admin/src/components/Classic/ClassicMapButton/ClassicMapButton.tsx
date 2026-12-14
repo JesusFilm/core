@@ -8,7 +8,7 @@ import { type ClassicCardRect } from '../ClassicCardArea/utils/getClassicCardRec
 
 import { ClassicMapIcon } from './ClassicMapIcon'
 
-export const CLASSIC_MAP_BUTTON_SIZE = 40
+export const CLASSIC_MAP_BUTTON_SIZE = 48
 // gap between the card's right edge and the button, matching the space above
 // the card. It narrows only when the screen leaves less room than that.
 export const CLASSIC_MAP_BUTTON_GAP = 32
@@ -54,7 +54,7 @@ export function ClassicMapButton({
     <Fab
       data-testid="ClassicMapButton"
       aria-label={t('Open map')}
-      size="small"
+      size="medium"
       onClick={handleClick}
       sx={{
         position: 'absolute',
