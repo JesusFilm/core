@@ -343,7 +343,9 @@ export function ConnectedAgents({
   async function handleDelete(connection: Connection): Promise<void> {
     if (!page || busy || connection.status !== 'disconnected') return
     const generation = lifecycle.current
-    const previousPage = page
+    const connectionIndex = page.connections.findIndex(
+      ({ id }) => id === connection.id
+    )
     setBusy(true)
     setDeleteError(false)
     setSelected(undefined)
@@ -361,7 +363,21 @@ export function ConnectedAgents({
     } catch {
       if (currentOwner.current !== userId || lifecycle.current !== generation)
         return
-      setPage(previousPage)
+      setPage((current) => {
+        if (
+          !current ||
+          current.connections.some(({ id }) => id === connection.id)
+        )
+          return current
+        return {
+          ...current,
+          connections: [
+            ...current.connections.slice(0, connectionIndex),
+            connection,
+            ...current.connections.slice(connectionIndex)
+          ]
+        }
+      })
       setDeleteError(true)
     } finally {
       if (currentOwner.current === userId && lifecycle.current === generation)

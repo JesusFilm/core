@@ -356,6 +356,84 @@ describe('connection naming', () => {
     ).not.toBeInTheDocument()
   })
 
+  it.each([
+    ['rename', 'Mac'],
+    ['reset', 'Codex']
+  ])(
+    'preserves a confirmed %s when another row deletion fails',
+    async (operation, expectedName) => {
+      let finishName!: (response: Response) => void
+      let finishDelete!: (response: Response) => void
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (url: string) => {
+          if (url.endsWith('/name'))
+            return new Promise<Response>((resolve) => {
+              finishName = resolve
+            })
+          if (url.endsWith('/delete'))
+            return new Promise<Response>((resolve) => {
+              finishDelete = resolve
+            })
+          if (url.endsWith('/completion'))
+            return Response.json({ connectionIds: [] })
+          return Response.json({
+            csrf: 'csrf',
+            connections: [
+              { ...connection, clientName: 'Codex', displayName: 'Old name' },
+              { ...connection, id: 'disconnected', status: 'disconnected' },
+              { ...connection, id: 'other', displayName: 'Other connection' }
+            ],
+            nextCursor: null
+          })
+        })
+      )
+      render(<ConnectedAgents issuer="https://auth.example" />)
+      await screen.findByRole('heading', { name: 'Old name' })
+      if (operation === 'rename') {
+        await rename(connection.id, expectedName)
+      } else {
+        fireEvent.click(
+          screen.getByRole('button', {
+            name: 'Reset name for connection connection-a'
+          })
+        )
+      }
+      await waitFor(() => expect(finishName).toBeDefined())
+      fireEvent.click(
+        screen.getByRole('button', { name: 'Delete connection disconnected' })
+      )
+      await waitFor(() => expect(finishDelete).toBeDefined())
+      expect(
+        screen.queryByRole('heading', { name: 'Agent connection disconne' })
+      ).not.toBeInTheDocument()
+      await act(async () =>
+        finishName(
+          Response.json({
+            id: connection.id,
+            displayName: operation === 'reset' ? null : expectedName
+          })
+        )
+      )
+      await screen.findByRole('heading', { name: expectedName })
+      await act(async () => finishDelete(new Response('{}', { status: 503 })))
+      expect(await screen.findByRole('alert')).toHaveTextContent(
+        'Could not delete the disconnected connection. Please try again.'
+      )
+      expect(
+        screen
+          .getAllByRole('heading', {
+            level: 3,
+            name: /^(?!Connection details$)/
+          })
+          .map((heading) => heading.textContent)
+      ).toEqual([expectedName, 'Agent connection disconne', 'Other connection'])
+      expect(
+        screen.getByRole('button', { name: 'Delete connection disconnected' })
+      ).toBeEnabled()
+    }
+  )
+
   it('restores the short-ID fallback when resetting a name without retained client metadata', async () => {
     const { rows } = serveNames()
     Object.assign(rows[0], { clientName: null, displayName: 'Old setup' })
