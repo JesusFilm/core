@@ -108,20 +108,23 @@ export const EditorContent = memo(function EditorContent({
                     <Hotkeys />
                     <Toolbar user={user} />
                     <Box
+                      data-ai-setup-banner-region
                       sx={{
                         position: 'relative',
                         height: `calc(100svh - ${EDIT_TOOLBAR_HEIGHT}px)`,
                         display: 'flex',
                         flexDirection: 'column',
-                        overflow: 'hidden'
+                        overflow: 'hidden',
+                        '& .react-flow__controls': {
+                          bottom: 'var(--ai-setup-banner-height, 0px)'
+                        },
+                        '& [data-testid="SettingsDrawerContent"]': {
+                          pb: 'var(--ai-setup-banner-height, 0px)',
+                          scrollPaddingBottom:
+                            'var(--ai-setup-banner-height, 0px)'
+                        }
                       }}
                     >
-                      {journey && !journey.template && (
-                        <AiSetupBanner
-                          journey={journey}
-                          onJourneyDetails={() => setDetailsOpen(true)}
-                        />
-                      )}
                       {detailsOpen && (
                         <JourneyDetailsDialog
                           open
@@ -149,8 +152,14 @@ export const EditorContent = memo(function EditorContent({
                           <Slider height="100%" />
                         )}
                       </EditorViewport>
+                      <Fab variant="mobile" />
+                      {journey && !journey.template && (
+                        <AiSetupBanner
+                          journey={journey}
+                          onJourneyDetails={() => setDetailsOpen(true)}
+                        />
+                      )}
                     </Box>
-                    <Fab variant="mobile" />
                   </Box>
                 </JourneyUpdateContext.Provider>
               </BlockDeleteProvider>
