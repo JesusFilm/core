@@ -91,9 +91,7 @@ describe('composed Users host', () => {
     ['/connections/banner-completion', 'POST'],
     ['/connections/banner-completion', 'OPTIONS'],
     ['/connection-completion', 'POST'],
-    ['/connections/abc/disconnect', 'POST'],
-    ['/connections/abc/delete', 'POST'],
-    ['/connections/abc/delete', 'OPTIONS']
+    ['/connections/abc/disconnect', 'POST']
   ])('mounts public %s %s on the existing authority', async (url, method) => {
     const { dependencies, authorization } = fixture()
     host = await createUsersHost(dependencies)
@@ -116,6 +114,7 @@ describe('composed Users host', () => {
     '/connections/abc/unknown',
     '/connections/banner-start/extra',
     '/connections/banner-completion/extra',
+    '/connections/abc/delete',
     '/connections/abc/delete/extra'
   ])('rejects public %s even with service credentials', async (url) => {
     const { dependencies, authorization } = fixture()
@@ -134,7 +133,6 @@ describe('composed Users host', () => {
     '/connections',
     '/connections/banner-start',
     '/connections/banner-completion',
-    '/connections/abc/delete',
     '/interaction/id/details'
   ])('rejects the wrong public method for %s', async (url) => {
     const { dependencies, authorization } = fixture()

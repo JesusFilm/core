@@ -22,31 +22,71 @@ Before the authoritative permission read, capture stable account, connection, jo
 
 Approval atomically creates a replacement OAuth grant, deletes the old grant/code/access/refresh artifacts, advances the existing connection version and gate generation, records approval/expiry and marks credentials pending. It retains the same connection ID, user/client, mode and selected journey IDs. Pending authorization withdrawal cannot be cancelled by renewal. Accepted read/output permits retain their original identity and require positive executor settlement; renewal never treats their age as proof of completion. New protected output requires current authorization.
 
-## Delete a disconnected row
+## Automatic removal of revoked connections
 
-Issue #10972 adds `POST /connections/:id/delete`. Admin offers Delete only for
-Disconnected rows. One selection hides the row immediately. A failed request
-restores its position and shows a retry error. Refresh and a new Admin session
-use the persisted list state.
+Issue #10990 removes the separate Delete action and public endpoint. The owner
+query selects `revokedAt: null` alongside its existing owner/environment and
+cursor predicates, before its limit. Old disconnected rows and previously hidden
+revoked rows disappear. Expired unrevoked rows remain available for renewal.
+No connection, audit, grant revocation or settlement records are deleted.
+A fresh approval from the same client may create a new connection with its own
+identity and history.
 
-The action requires the same exact Admin origin, fresh signed-in identity,
-environment, management cookie, CSRF, client and expected version as owner
-management. It locks the account gate and connection, rechecks identity bindings
-and the session deadline, and rejects rows without `revokedAt` or with a pending
-connection change. Expiry alone never makes a row eligible. A retry of an already
-hidden disconnected row succeeds without changing its timestamp.
+Admin removes a card after a successful disconnect response with `status: complete`.
+A failed or unsettled response does not confirm completion. A `pending` response
+keeps the local card pending with its actions disabled. The existing withdrawal
+protocol records `revokedAt` when admission closes, before accepted work settles.
+Consequently a later owner-list request omits that revoked row even if settlement
+is still pending. Its durable `ConnectionChange` and read permits remain available
+to the coordinator; list visibility is not settlement evidence.
 
-Only the database-clock `UserAIAgent.deletedAt` changes. The row, `revokedAt`,
-grant state, version and history remain intact. Existing rows have null timestamps
-and stay visible after disconnect until the owner deletes them. Every owner list
-page includes `deletedAt: null` in its database filter before cursor/limit selection.
+## Retire the legacy visibility column
 
-For the isolated preview, disconnect an expired synthetic connection and refresh.
-Confirm it remains Disconnected, delete once, confirm immediate removal, then
-refresh and open a new Admin session. Confirm the row stays absent and another
-connection remains visible. Inspect the retained row, revocation timestamp and
-history. Use the normal isolated workflow below; unit mocks do not establish this
-manual evidence.
+The release owner applies and qualifies this migration in shared environments.
+This is an intentional column drop, rather than an additive migration. Do not run
+it as an automatic migration-before-binary rollout with old Users replicas alive.
+
+1. Before rollout, run this read-only precheck with an authorized migration role
+   against the legacy Users database. Record only the count in the release evidence.
+
+   ```sql
+   SELECT count(*) AS invalid_hidden_connections
+   FROM "UserAIAgent"
+   WHERE "deletedAt" IS NOT NULL AND "revokedAt" IS NULL;
+   ```
+
+   The result must be zero. Otherwise stop the rollout. Investigate each anomaly
+   with the release owner. Do not clear `deletedAt` or fabricate `revokedAt` to
+   make it pass, since either changes visibility or connection authority.
+   The migration repeats the invariant check under an exclusive table lock and
+   aborts before the drop if it fails, including changes after the precheck.
+
+2. Deploy the new Users binary with the column still present. New Prisma clients
+   tolerate the extra column. Old and new binaries may coexist only in this phase;
+   old Admin clients can no longer use Delete on new Users replicas. Stop routing
+   old clients and remove the former Delete route from the issuer ingress allowlist.
+3. Drain and stop every old Users binary, worker and other consumer built with a
+   Prisma client that still selects `UserAIAgent.deletedAt`. Verify image/build
+   identities and pending work with the release owner. A default Prisma model read
+   selects the column even without an explicit field reference. Old clients fail
+   after the drop; a rolling drop with mixed clients is unsupported.
+4. Apply the guarded migration with the migration role, then qualify the new
+   binaries, list paging, withdrawal settlement, retention and fresh approval.
+   Preserve the existing runtime-role grants and audit/settlement records.
+
+Before the drop, binary rollback can retain the extra column. An old binary still
+shows disconnected rows according to its legacy list behavior. After the drop,
+first stop new writes and restore the nullable `deletedAt TIMESTAMP(3)` column
+using a separately reviewed release-owner recovery migration before starting an
+old binary. Preserve or restore the legacy visibility timestamps from the release
+backup if the old list must retain its exact hidden-row state. Adding a null column
+alone satisfies old client SQL but makes old disconnected/hidden rows visible.
+Never reverse revocation or delete settlement/audit records for rollback. Qualify
+backup/recovery and binary compatibility on disposable data before shared rollout.
+
+Manual Admin/Firebase, old disconnected/hidden rows, pending settlement, expired
+renewal and same-client fresh approval checks remain on the supervisor's feature
+checklist. Unit mocks do not qualify those assembled flows.
 
 ## Reconnect after renewal
 
