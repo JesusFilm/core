@@ -1,4 +1,69 @@
-import { createCompletionHandler } from './mcp-connect.mjs'
+import { createServer } from 'node:http'
+
+import { connect, createCompletionHandler } from './mcp-connect.mjs'
+
+vi.mock('node:http', () => ({ createServer: vi.fn() }))
+
+it('offers both access choices through the local setup entry with a controlled callback', async () => {
+  let callback
+  vi.mocked(createServer).mockImplementation((handle) => {
+    callback = handle
+    return {
+      once: vi.fn(),
+      listen: (_port, _host, ready) => ready(),
+      address: () => ({ port: 12345 }),
+      close: (done) => done()
+    }
+  })
+  const fetch = vi
+    .fn()
+    .mockResolvedValueOnce(Response.json({ client_id: 'registered-client' }))
+    .mockResolvedValueOnce(
+      Response.json({ access_token: 'controlled-token', token_type: 'Bearer' })
+    )
+    .mockResolvedValueOnce(
+      Response.json({ destination: 'http://localhost:3000/agents' })
+    )
+  vi.stubGlobal('fetch', fetch)
+  let authorization
+  const write = vi
+    .spyOn(process.stdout, 'write')
+    .mockImplementation((message) => {
+      authorization = new URL(String(message).split('\n')[1])
+      const response = { setHeader: vi.fn(), writeHead: vi.fn(), end: vi.fn() }
+      response.writeHead.mockReturnValue(response)
+      void callback(
+        {
+          method: 'GET',
+          url: `/callback?code=controlled-code&state=${authorization.searchParams.get('state')}`
+        },
+        response
+      )
+      return true
+    })
+  try {
+    await expect(
+      connect({
+        MCP_ISSUER_URL: 'http://127.0.0.1:4002',
+        MCP_PUBLIC_URL: 'http://127.0.0.1:4003/mcp',
+        JOURNEYS_ADMIN_URL: 'http://localhost:3000'
+      })
+    ).resolves.toBe(303)
+    expect(JSON.parse(fetch.mock.calls[0][1].body).scope).toBe(
+      'journeys:read journeys:edit'
+    )
+    expect(authorization.searchParams.get('scope')).toBe(
+      'journeys:read journeys:edit'
+    )
+    expect(authorization.searchParams.get('resource')).toBe(
+      'http://127.0.0.1:4003/mcp'
+    )
+    expect(authorization.searchParams.get('code_challenge_method')).toBe('S256')
+  } finally {
+    write.mockRestore()
+    vi.unstubAllGlobals()
+  }
+})
 
 const config = {
   issuer: 'http://127.0.0.1:4002',

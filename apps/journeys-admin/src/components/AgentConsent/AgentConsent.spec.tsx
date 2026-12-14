@@ -66,14 +66,23 @@ function jsonResponse(body: unknown, status = 200): Response {
 }
 
 describe('AgentConsent', () => {
-  it.each(['view', 'edit'])(
-    'reviews dynamic %s consent with zero journeys and no fixed selection',
-    async (mode) => {
+  it.each([
+    ['view', true],
+    ['edit', true],
+    ['view', false]
+  ] as const)(
+    'reviews dynamic %s consent with edit requested: %s',
+    async (mode, canRequestEdit) => {
       const policy = { policy: 'eligible-journeys', policyVersion: 1 }
       const request = vi
         .fn()
         .mockResolvedValueOnce(
-          jsonResponse({ ...consentDetails, ...policy, journeys: [] })
+          jsonResponse({
+            ...consentDetails,
+            ...policy,
+            canRequestEdit,
+            journeys: []
+          })
         )
         .mockResolvedValueOnce(
           jsonResponse({ ...consentReview, ...policy, mode, journeyIds: [] })
@@ -90,12 +99,21 @@ describe('AgentConsent', () => {
         screen.getByText(/current and future ordinary journeys/)
       ).toBeVisible()
       expect(screen.queryByRole('checkbox')).not.toBeInTheDocument()
-      if (mode === 'view')
-        fireEvent.click(screen.getByRole('radio', { name: 'View only' }))
+      const viewOnly = screen.getByRole('radio', { name: 'View only' })
+      const viewAndEdit = screen.getByRole('radio', { name: 'View and edit' })
+      expect(viewOnly).toBeEnabled()
+      expect(viewAndEdit).toHaveProperty('disabled', !canRequestEdit)
+      if (mode === 'view') fireEvent.click(viewOnly)
+      expect(mode === 'view' ? viewOnly : viewAndEdit).toBeChecked()
       fireEvent.click(review)
       expect(
         await screen.findByRole('button', { name: 'Approve connection' })
       ).toBeEnabled()
+      expect(
+        screen.getByText(mode === 'view' ? 'View only' : 'View and edit')
+      ).toBeVisible()
+      expect(screen.queryByRole('radio')).not.toBeInTheDocument()
+      expect(screen.getByText(/2027-01-31T14:15:16.000Z/)).toBeVisible()
       expect(JSON.parse(request.mock.calls[1][1].body)).toMatchObject({
         ...policy,
         mode,
