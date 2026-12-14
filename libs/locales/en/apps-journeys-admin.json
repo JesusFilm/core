@@ -1981,5 +1981,7 @@
   "Copy prompt": "Copy prompt",
   "Could not delete the disconnected connection. Please try again.": "Could not delete the disconnected connection. Please try again.",
   "Delete connection {{id}}": "Delete connection {{id}}",
-  "Could not prepare the prompt. Try again.": "Could not prepare the prompt. Try again."
+  "Could not prepare the prompt. Try again.": "Could not prepare the prompt. Try again.",
+  "All current and future AI-enabled journeys you can access under your existing Admin permissions. Your approved access level and connection expiry still apply.": "All current and future AI-enabled journeys you can access under your existing Admin permissions. Your approved access level and connection expiry still apply.",
+  "Only the journeys selected when you approved this connection, subject to your existing Admin permissions. Your approved access level and connection expiry still apply.": "Only the journeys selected when you approved this connection, subject to your existing Admin permissions. Your approved access level and connection expiry still apply."
 }
