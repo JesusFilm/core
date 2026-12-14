@@ -5,7 +5,7 @@ describe('calculateClassicScale', () => {
     // 844px phone: 844 - 56 (top toolbar) - 144 (bottom toolbars) = 644
     const scale = calculateClassicScale({ width: 390, height: 644 })
 
-    expect(scale).toBeCloseTo((644 - 32) / 674)
+    expect(scale).toBeCloseTo((644 - 64) / 674)
   })
 
   it('scales to the width when the screen is narrow for its height', () => {

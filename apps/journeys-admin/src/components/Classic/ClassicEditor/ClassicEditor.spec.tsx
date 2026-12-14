@@ -70,7 +70,7 @@ describe('ClassicEditor', () => {
     renderEditor()
 
     expect(screen.getByTestId('ClassicCardFrame')).toHaveStyle({
-      transform: `scale(${(644 - 32) / 674})`
+      transform: `scale(${(644 - 64) / 674})`
     })
   })
 

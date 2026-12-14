@@ -7,6 +7,8 @@ import { ClassicMapButton } from '../ClassicMapButton'
 import { ClassicStepCounter } from '../ClassicStepCounter'
 import { ClassicSwipe } from '../ClassicSwipe'
 
+import { getClassicCardRect } from './utils/getClassicCardRect'
+
 interface Size {
   width: number
   height: number
@@ -40,6 +42,8 @@ export function ClassicCardArea(): ReactElement {
     return () => observer.disconnect()
   }, [])
 
+  const cardRect = getClassicCardRect(size)
+
   return (
     <Box
       ref={areaRef}
@@ -49,8 +53,8 @@ export function ClassicCardArea(): ReactElement {
       <ClassicSwipe>
         <ClassicCanvas />
       </ClassicSwipe>
-      <ClassicStepCounter width={size.width} height={size.height} />
-      <ClassicMapButton />
+      <ClassicStepCounter cardRect={cardRect} />
+      <ClassicMapButton cardRect={cardRect} areaWidth={size.width} />
       <ClassicMap />
     </Box>
   )

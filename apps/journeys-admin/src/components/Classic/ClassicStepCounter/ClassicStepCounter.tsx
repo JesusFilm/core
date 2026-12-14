@@ -3,18 +3,15 @@ import { type ReactElement } from 'react'
 
 import { useEditor } from '@core/journeys/ui/EditorProvider'
 
-import {
-  CARD_HEIGHT,
-  CARD_WIDTH
-} from '../../Editor/Slider/Content/Canvas/utils/calculateDimensions'
-import { calculateClassicScale } from '../ClassicCanvas/utils/calculateClassicScale'
+import { type ClassicCardRect } from '../ClassicCardArea/utils/getClassicCardRect'
 
-export const CLASSIC_STEP_COUNTER_HEIGHT = 14
+export const CLASSIC_STEP_COUNTER_HEIGHT = 16
+// gap between the counter and the card, clear of the card's selection outline
+export const CLASSIC_STEP_COUNTER_GAP = 8
 
 interface ClassicStepCounterProps {
-  // size of the card area the card is centred in
-  width: number
-  height: number
+  // where the card sits in the card area
+  cardRect?: ClassicCardRect
 }
 
 /**
@@ -22,16 +19,14 @@ interface ClassicStepCounterProps {
  * grey area just above the card, lined up with the card's left edge.
  */
 export function ClassicStepCounter({
-  width,
-  height
+  cardRect
 }: ClassicStepCounterProps): ReactElement {
   const {
     state: { steps, selectedStep }
   } = useEditor()
 
   const index = steps?.findIndex(({ id }) => id === selectedStep?.id) ?? -1
-  const scale = calculateClassicScale({ width, height })
-  if (steps == null || index < 0 || scale <= 0) return <></>
+  if (steps == null || index < 0 || cardRect == null) return <></>
 
   return (
     <Typography
@@ -39,9 +34,9 @@ export function ClassicStepCounter({
       variant="caption"
       sx={{
         position: 'absolute',
-        left: (width - CARD_WIDTH * scale) / 2,
+        left: cardRect.left,
         top: Math.max(
-          (height - CARD_HEIGHT * scale) / 2 - CLASSIC_STEP_COUNTER_HEIGHT - 1,
+          cardRect.top - CLASSIC_STEP_COUNTER_HEIGHT - CLASSIC_STEP_COUNTER_GAP,
           0
         ),
         lineHeight: `${CLASSIC_STEP_COUNTER_HEIGHT}px`,
