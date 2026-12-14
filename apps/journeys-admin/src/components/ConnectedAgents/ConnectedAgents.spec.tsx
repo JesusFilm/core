@@ -192,67 +192,83 @@ describe('ConnectedAgents', () => {
     ).toBeDisabled()
   })
 
-  it('retains loaded cards through refresh failure and retries in the same control', async () => {
-    const user = userEvent.setup()
-    let finish!: (response: Response) => void
-    const fetchPage = vi
-      .fn()
-      .mockResolvedValueOnce(
-        Response.json({
-          csrf: 'csrf',
-          connections: [connection],
-          nextCursor: null
-        })
-      )
-      .mockImplementationOnce(
-        () =>
-          new Promise<Response>((resolve) => {
-            finish = resolve
+  it.each(['HTTP 503', 'fetch rejection', 'invalid JSON'])(
+    'retains loaded cards through %s and retries in the same control',
+    async (failure) => {
+      const user = userEvent.setup()
+      let finish!: (response: Response) => void
+      let reject!: (error: Error) => void
+      const fetchPage = vi
+        .fn()
+        .mockResolvedValueOnce(
+          Response.json({
+            csrf: 'csrf',
+            connections: [connection],
+            nextCursor: null
           })
+        )
+        .mockImplementationOnce(
+          () =>
+            new Promise<Response>((resolve, rejectResponse) => {
+              finish = resolve
+              reject = rejectResponse
+            })
+        )
+        .mockResolvedValueOnce(
+          Response.json({
+            csrf: 'new-csrf',
+            connections: [connection],
+            nextCursor: null
+          })
+        )
+      vi.stubGlobal('fetch', (url: string) =>
+        url.endsWith('/completion')
+          ? Response.json({ connectionIds: [] })
+          : fetchPage()
       )
-      .mockResolvedValueOnce(
-        Response.json({
-          csrf: 'new-csrf',
-          connections: [connection],
-          nextCursor: null
-        })
+      render(<ConnectedAgents issuer="https://auth.example" />)
+      const card = await screen.findByRole('heading', {
+        name: 'Agent connection connection-a'
+      })
+      const heading = screen.getByRole('heading', { name: 'Your connections' })
+      const row = heading.parentElement!
+      const content = row.parentElement!
+      const children = Array.from(content.children)
+      const refresh = screen.getByRole('button', {
+        name: 'Refresh connections'
+      })
+      await user.click(refresh)
+      await waitFor(() => expect(finish).toBeDefined())
+      await act(async () => {
+        if (failure === 'fetch rejection')
+          reject(new Error('Network unavailable'))
+        else
+          finish(
+            new Response(failure === 'invalid JSON' ? '{' : '{}', {
+              status: failure === 'HTTP 503' ? 503 : 200
+            })
+          )
+      })
+      expect(await screen.findByRole('alert')).toHaveTextContent(
+        /Refresh and review again/
       )
-    vi.stubGlobal('fetch', (url: string) =>
-      url.endsWith('/completion')
-        ? Response.json({ connectionIds: [] })
-        : fetchPage()
-    )
-    render(<ConnectedAgents issuer="https://auth.example" />)
-    const card = await screen.findByRole('heading', {
-      name: 'Agent connection connection-a'
-    })
-    const heading = screen.getByRole('heading', { name: 'Your connections' })
-    const row = heading.parentElement!
-    const content = row.parentElement!
-    const children = Array.from(content.children)
-    const refresh = screen.getByRole('button', { name: 'Refresh connections' })
-    await user.click(refresh)
-    await waitFor(() => expect(finish).toBeDefined())
-    await act(async () => finish(new Response('{}', { status: 503 })))
-    expect(await screen.findByRole('alert')).toHaveTextContent(
-      /Refresh and review again/
-    )
-    expect(
-      screen.getByRole('heading', { name: 'Agent connection connection-a' })
-    ).toBe(card)
-    expect(Array.from(content.children).slice(0, children.length)).toEqual(
-      children
-    )
-    expect(refresh).toBeEnabled()
-    expect(screen.queryByRole('progressbar')).not.toBeInTheDocument()
-    await user.click(refresh)
-    await waitFor(() => expect(refresh).toBeEnabled())
-    expect(fetchPage).toHaveBeenCalledTimes(3)
-    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
-    expect(
-      screen.getByRole('heading', { name: 'Agent connection connection-a' })
-    ).toBe(card)
-  })
+      expect(
+        screen.getByRole('heading', { name: 'Agent connection connection-a' })
+      ).toBe(card)
+      expect(Array.from(content.children).slice(0, children.length)).toEqual(
+        children
+      )
+      expect(refresh).toBeEnabled()
+      expect(screen.queryByRole('progressbar')).not.toBeInTheDocument()
+      await user.click(refresh)
+      await waitFor(() => expect(refresh).toBeEnabled())
+      expect(fetchPage).toHaveBeenCalledTimes(3)
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+      expect(
+        screen.getByRole('heading', { name: 'Agent connection connection-a' })
+      ).toBe(card)
+    }
+  )
 
   it('uses the same named control for initial loading, failure and retry', async () => {
     let finish!: (response: Response) => void
@@ -358,6 +374,74 @@ describe('ConnectedAgents', () => {
         expect(
           await screen.findByText('You have no connected agents.')
         ).toBeVisible()
+    }
+  )
+
+  it.each([
+    ['HTTP 503', 'bob'],
+    ['fetch rejection', 'bob'],
+    ['invalid JSON', 'bob'],
+    ['HTTP 503', undefined],
+    ['fetch rejection', undefined],
+    ['invalid JSON', undefined]
+  ])(
+    'clears loaded cards and titles after %s when browser identity becomes %s',
+    async (failure, firebaseId) => {
+      let finish!: (response: Response) => void
+      let reject!: (error: Error) => void
+      const fetchPage = vi
+        .fn()
+        .mockResolvedValueOnce(
+          Response.json({
+            csrf: 'csrf',
+            connections: [connection],
+            nextCursor: null
+          })
+        )
+        .mockImplementationOnce(
+          () =>
+            new Promise<Response>((resolve, rejectResponse) => {
+              finish = resolve
+              reject = rejectResponse
+            })
+        )
+      vi.stubGlobal('fetch', (url: string) =>
+        url.endsWith('/completion')
+          ? Response.json({ connectionIds: [] })
+          : fetchPage()
+      )
+      render(<ConnectedAgents issuer="https://auth.example" />)
+      const card = await screen.findByRole('heading', {
+        name: 'Agent connection connection-a'
+      })
+      fireEvent.click(
+        screen.getByRole('button', { name: 'Connection details' })
+      )
+      expect(screen.getByText('Selected A')).toBeVisible()
+      const refresh = screen.getByRole('button', {
+        name: 'Refresh connections'
+      })
+      fireEvent.click(refresh)
+      await waitFor(() => expect(finish).toBeDefined())
+      session.firebaseId = firebaseId
+      await act(async () => {
+        if (failure === 'fetch rejection')
+          reject(new Error('Network unavailable'))
+        else
+          finish(
+            new Response(failure === 'invalid JSON' ? '{' : '{}', {
+              status: failure === 'HTTP 503' ? 503 : 200
+            })
+          )
+      })
+      expect(await screen.findByRole('alert')).toHaveTextContent(
+        /Refresh and review again/
+      )
+      expect(card).not.toBeInTheDocument()
+      expect(screen.queryByText('Selected A')).not.toBeInTheDocument()
+      expect(refresh).toBeEnabled()
+      expect(screen.queryByRole('progressbar')).not.toBeInTheDocument()
+      expect(session.ownerId).toBe('alice')
     }
   )
 

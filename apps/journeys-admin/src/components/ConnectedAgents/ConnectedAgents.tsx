@@ -13,6 +13,7 @@ import InputLabel from '@mui/material/InputLabel'
 import MenuItem from '@mui/material/MenuItem'
 import Select from '@mui/material/Select'
 import Stack from '@mui/material/Stack'
+import { styled } from '@mui/material/styles'
 import Typography from '@mui/material/Typography'
 import { useRouter } from 'next/router'
 import { useTranslation } from 'next-i18next/pages'
@@ -46,6 +47,12 @@ interface RenewalReview {
   previousExpiresAt: string
   version: number
 }
+
+const RefreshButton = styled(IconButton)({
+  width: 40,
+  height: 40,
+  flexShrink: 0
+})
 
 export function ConnectedAgents({
   issuer
@@ -365,18 +372,17 @@ export function ConnectedAgents({
         <Typography variant="h5" component="h2">
           {t('Your connections')}
         </Typography>
-        <IconButton
+        <RefreshButton
           aria-label={t('Refresh connections')}
           disabled={busy || !userId}
           onClick={() => handleRefresh()}
-          sx={{ width: 40, height: 40, flexShrink: 0 }}
         >
           {refreshing ? (
             <CircularProgress size={24} aria-label={t('Loading connections')} />
           ) : (
             <ArrowRefreshIcon />
           )}
-        </IconButton>
+        </RefreshButton>
       </Stack>
       {page && owner === userId && (
         <>
