@@ -114,7 +114,9 @@ export function ConnectionName({
               aria-label={t('Reset name for connection {{id}}', {
                 id: connection.id
               })}
-              onClick={() => void handleSave({ operation: 'reset' })}
+              onClick={() => {
+                void handleSave({ operation: 'reset' })
+              }}
             >
               {t('Reset name')}
             </Button>
