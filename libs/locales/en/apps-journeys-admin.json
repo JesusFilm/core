@@ -1981,5 +1981,13 @@
   "Copy prompt": "Copy prompt",
   "Could not delete the disconnected connection. Please try again.": "Could not delete the disconnected connection. Please try again.",
   "Delete connection {{id}}": "Delete connection {{id}}",
-  "Could not prepare the prompt. Try again.": "Could not prepare the prompt. Try again."
+  "Could not prepare the prompt. Try again.": "Could not prepare the prompt. Try again.",
+  "Could not update the connection name. Refresh connections and try again.": "Could not update the connection name. Refresh connections and try again.",
+  "Connection name": "Connection name",
+  "Use between 1 and 120 characters. This name only changes how the connection appears.": "Use between 1 and 120 characters. This name only changes how the connection appears.",
+  "Save name for connection {{id}}": "Save name for connection {{id}}",
+  "Save name": "Save name",
+  "Rename connection {{id}}": "Rename connection {{id}}",
+  "Reset name for connection {{id}}": "Reset name for connection {{id}}",
+  "Reset name": "Reset name"
 }

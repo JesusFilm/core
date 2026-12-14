@@ -60,6 +60,7 @@ describe('connection naming', () => {
     session.firebaseId = 'alice'
     authStateReady.mockResolvedValue(undefined)
   })
+
   afterEach(() => vi.unstubAllGlobals())
 
   function serveNames({
