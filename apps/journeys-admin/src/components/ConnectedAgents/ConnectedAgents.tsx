@@ -34,7 +34,6 @@ import {
 } from '../../libs/bannerSetupIntent'
 
 import { ConnectionAccess } from './ConnectionAccess'
-import { ConnectionMembership } from './ConnectionMembership'
 
 interface RenewalReview {
   reviewToken: string
@@ -42,6 +41,12 @@ interface RenewalReview {
   previewExpiresAt: string
   previousExpiresAt: string
   version: number
+}
+
+function hasPendingChange(connection: Connection): boolean {
+  return (
+    connection.status === 'pending' || connection.change?.status === 'pending'
+  )
 }
 
 export function ConnectedAgents({
@@ -225,7 +230,10 @@ export function ConnectedAgents({
       connection: Connection,
       operation: (isCurrent: () => boolean) => Promise<T>
     ): Promise<T> => {
-      if (pendingRequests.current.has(connection.id))
+      if (
+        hasPendingChange(connection) ||
+        pendingRequests.current.has(connection.id)
+      )
         throw new Error('Connection request already pending')
       const generation = lifecycle.current
       const token = Symbol(connection.id)
@@ -406,7 +414,14 @@ export function ConnectedAgents({
     }
   }
   async function handleReview(): Promise<void> {
-    if (!selected || !page || pendingRequests.current.has(selected.id)) return
+    if (
+      !selected ||
+      !page ||
+      listBusy ||
+      selectedPending ||
+      pendingRequests.current.has(selected.id)
+    )
+      return
     const connection = selected
     try {
       await runRowRequest(connection, async (isCurrent) => {
@@ -431,6 +446,8 @@ export function ConnectedAgents({
       !selected ||
       !review ||
       !page ||
+      listBusy ||
+      selectedPending ||
       pendingRequests.current.has(selected.id)
     )
       return
@@ -509,6 +526,15 @@ export function ConnectedAgents({
     }
   }
 
+  function isConnectionPending(connection: Connection): boolean {
+    return pendingIds.has(connection.id) || hasPendingChange(connection)
+  }
+  const selectedPending = selected
+    ? isConnectionPending(
+        page?.connections.find(({ id }) => id === selected.id) ?? selected
+      )
+    : false
+
   const statuses = {
     active: t('Active'),
     expired: t('Expired'),
@@ -565,7 +591,7 @@ export function ConnectedAgents({
             <Card
               key={connection.id}
               variant="outlined"
-              aria-busy={pendingIds.has(connection.id)}
+              aria-busy={isConnectionPending(connection)}
             >
               <CardContent>
                 <Stack spacing={1}>
@@ -639,20 +665,15 @@ export function ConnectedAgents({
                         <Typography>
                           {t('Connection: {{id}}', { id: connection.id })}
                         </Typography>
-                        {isDynamicPolicy(connection) && (
-                          <>
-                            <Typography>
-                              {t(
-                                'All current and future AI-enabled journeys within your Admin permissions. Membership updates do not change consent or expiry.'
+                        <Typography>
+                          {isDynamicPolicy(connection)
+                            ? t(
+                                'All current and future AI-enabled journeys you can access under your existing Admin permissions. Your approved access level and connection expiry still apply.'
+                              )
+                            : t(
+                                'Only the journeys selected when you approved this connection, subject to your existing Admin permissions. Your approved access level and connection expiry still apply.'
                               )}
-                            </Typography>
-                            <Typography>
-                              {t(
-                                'This version supports reads and private previews; content and media changes are unavailable.'
-                              )}
-                            </Typography>
-                          </>
-                        )}
+                        </Typography>
                         {connection.journeys.map((journey) => (
                           <Typography key={journey.id}>
                             {journey.title ??
@@ -686,28 +707,10 @@ export function ConnectedAgents({
                     spacing={1}
                     sx={{ flexWrap: 'wrap', alignItems: 'flex-start' }}
                   >
-                    {isDynamicPolicy(connection) &&
-                      connection.status !== 'disconnected' &&
-                      connection.status !== 'pending' && (
-                        <ConnectionMembership
-                          key={
-                            connection.id +
-                            ':' +
-                            connection.version +
-                            ':' +
-                            page.csrf
-                          }
-                          connection={connection}
-                          disabled={pendingIds.has(connection.id)}
-                          csrf={page.csrf}
-                          send={send}
-                        />
-                      )}
-
                     {connection.status === 'disconnected' && (
                       <Button
                         color="error"
-                        disabled={listBusy || pendingIds.has(connection.id)}
+                        disabled={listBusy || isConnectionPending(connection)}
                         aria-label={t('Delete connection {{id}}', {
                           id: connection.id
                         })}
@@ -725,8 +728,7 @@ export function ConnectedAgents({
                           }
                           disabled={
                             listBusy ||
-                            pendingIds.has(connection.id) ||
-                            connection.status === 'pending' ||
+                            isConnectionPending(connection) ||
                             connection.status === 'disconnected'
                           }
                           aria-label={
@@ -743,7 +745,12 @@ export function ConnectedAgents({
                                   })
                           }
                           onClick={() => {
-                            if (pendingRequests.current.has(connection.id))
+                            if (
+                              listBusy ||
+                              hasPendingChange(connection) ||
+                              connection.status === 'disconnected' ||
+                              pendingRequests.current.has(connection.id)
+                            )
                               return
                             currentSelection.current = connection
                             setSelected(connection)
@@ -786,7 +793,7 @@ export function ConnectedAgents({
               connection={selected}
               csrf={page.csrf}
               disconnect={action === 'disconnect'}
-              pending={pendingIds.has(selected.id)}
+              pending={selectedPending}
               send={sendSelected}
               onClose={() => closeSelection(selected)}
               onComplete={async () => closeSelection(selected)}
@@ -816,7 +823,7 @@ export function ConnectedAgents({
                       labelId="renewal-duration"
                       label={t('Connection duration')}
                       value={duration}
-                      disabled={listBusy || pendingIds.has(selected.id)}
+                      disabled={listBusy || selectedPending}
                       onChange={(event) => setDuration(event.target.value)}
                     >
                       <MenuItem value="day">{t('One day')}</MenuItem>
@@ -826,7 +833,7 @@ export function ConnectedAgents({
                     </Select>
                   </FormControl>
                   <Button
-                    disabled={listBusy || pendingIds.has(selected.id)}
+                    disabled={listBusy || selectedPending}
                     onClick={handleReview}
                   >
                     {t('Review renewal')}
@@ -854,13 +861,13 @@ export function ConnectedAgents({
                   </Typography>
                   <Button
                     variant="contained"
-                    disabled={listBusy || pendingIds.has(selected.id)}
+                    disabled={listBusy || selectedPending}
                     onClick={handleApprove}
                   >
                     {t('Approve renewal')}
                   </Button>
                   <Button
-                    disabled={listBusy || pendingIds.has(selected.id)}
+                    disabled={listBusy || selectedPending}
                     onClick={() => setReview(undefined)}
                   >
                     {t('Change duration')}
@@ -868,7 +875,7 @@ export function ConnectedAgents({
                 </>
               )}
               <Button
-                disabled={listBusy || pendingIds.has(selected.id)}
+                disabled={listBusy || selectedPending}
                 onClick={() => {
                   closeSelection(selected)
                 }}
