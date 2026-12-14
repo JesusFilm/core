@@ -242,9 +242,7 @@ describe('runWessLanguagesImport', () => {
 
     const upsert = prismaMock.language.upsert.mock.calls[0][0]
     expect(upsert.update).not.toHaveProperty('hasVideos')
-    expect(upsert.create).toEqual(
-      expect.objectContaining({ hasVideos: false })
-    )
+    expect(upsert.create).toEqual(expect.objectContaining({ hasVideos: false }))
   })
 
   it('promotes hasVideos to true on an existing language', async () => {
