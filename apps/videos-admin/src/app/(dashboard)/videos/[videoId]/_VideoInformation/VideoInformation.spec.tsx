@@ -119,7 +119,7 @@ describe('VideoInformation', () => {
     expect(screen.getByText('jesusfilm.org/watch/')).toBeInTheDocument()
     expect(
       screen.getByText(
-        'Changing the URL keeps the old one working as a redirect.'
+        'Changing the URL keeps the old one working.'
       )
     ).toBeInTheDocument()
   })
