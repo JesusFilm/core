@@ -254,6 +254,7 @@ describe('processVideoDownloads service', () => {
           'lock-token'
         )
         const [recheckAt] = job.moveToDelayed.mock.calls[0]
+        expect(STATIC_RENDITION_RECHECK_DELAY_MS).toBe(30 * 60 * 1000)
         expect(recheckAt).toBeGreaterThanOrEqual(
           before + STATIC_RENDITION_RECHECK_DELAY_MS
         )

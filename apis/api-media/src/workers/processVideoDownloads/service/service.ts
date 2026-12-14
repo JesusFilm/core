@@ -24,8 +24,12 @@ export interface ProcessVideoDownloadsJobData {
  */
 export const STATIC_RENDITION_DEADLINE_MS = 6 * 60 * 60 * 1000
 
-/** Delay before a rescheduled job checks Mux again. */
-export const STATIC_RENDITION_RECHECK_DELAY_MS = 5 * 60 * 1000
+/**
+ * Delay before a rescheduled job checks Mux again. Renditions that miss the
+ * first 30 minutes usually take about two hours, so checking more often only
+ * adds Mux requests.
+ */
+export const STATIC_RENDITION_RECHECK_DELAY_MS = 30 * 60 * 1000
 
 export async function service(
   job: Job<ProcessVideoDownloadsJobData>,
