@@ -1,5 +1,6 @@
 import { useQuery } from '@apollo/client/react'
 import MenuList from '@mui/material/MenuList'
+import { useTranslation } from 'next-i18next/pages'
 import { type ReactElement } from 'react'
 
 import { type TreeBlock } from '@core/journeys/ui/block'
@@ -27,10 +28,15 @@ interface ClassicCardActionsProps {
  * editor's own menu items (the map's card menu), restyled from the outside
  * into toolbar items, so their mutations and undo commands are reused as is.
  * MUI menu items must sit in a MenuList.
+ *
+ * Their own labels ("Duplicate Card", "Delete Card") are fixed inside those
+ * components and stay as the accessible names; on screen they are swapped for
+ * the short "Duplicate" and "Delete".
  */
 export function ClassicCardActions({
   step
 }: ClassicCardActionsProps): ReactElement {
+  const { t } = useTranslation('apps-journeys-admin')
   const { journey } = useJourney()
   // the copy is placed on the map beside the card it was made from
   const { data } = useQuery<
@@ -68,9 +74,20 @@ export function ClassicCardActions({
         '& .MuiListItemIcon-root': { minWidth: 0, color: 'inherit' },
         '& .MuiListItemText-root': { flex: 'none', m: 0 },
         '& .MuiListItemText-primary': {
-          typography: 'caption',
-          lineHeight: '16px',
-          whiteSpace: 'nowrap'
+          // hides the component's own label
+          fontSize: 0,
+          lineHeight: 0,
+          '&::after': {
+            typography: 'caption',
+            lineHeight: '16px',
+            whiteSpace: 'nowrap'
+          }
+        },
+        '& .MuiMenuItem-root:first-of-type .MuiListItemText-primary::after': {
+          content: `"${t('Duplicate')}"`
+        },
+        '& .MuiMenuItem-root:last-of-type .MuiListItemText-primary::after': {
+          content: `"${t('Delete')}"`
         },
         '& .MuiSvgIcon-root': { fontSize: CLASSIC_TOOLBAR_ICON_SIZE }
       }}

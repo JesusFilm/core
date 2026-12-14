@@ -26,12 +26,11 @@ const button = {
 
 function labels(
   block: TreeBlock | undefined,
-  options: { showTracking?: boolean; showAiChat?: boolean } = {}
+  options: { showTracking?: boolean } = {}
 ): string[] {
   return getClassicSections(block, {
     t,
-    showTracking: options.showTracking ?? false,
-    showAiChat: options.showAiChat ?? false
+    showTracking: options.showTracking ?? false
   }).map(({ label }) => label)
 }
 
@@ -40,14 +39,13 @@ describe('getClassicSections', () => {
     expect(labels(card)).toEqual(['Background', 'Filter', 'Style', 'Layout'])
   })
 
-  it('adds Tracking and AI chat to the card only when they apply', () => {
-    expect(labels(card, { showTracking: true, showAiChat: true })).toEqual([
+  it('adds Tracking to the card only when it applies, and never AI chat', () => {
+    expect(labels(card, { showTracking: true })).toEqual([
       'Background',
       'Filter',
       'Style',
       'Layout',
-      'Tracking',
-      'AI chat'
+      'Tracking'
     ])
   })
 
@@ -55,8 +53,7 @@ describe('getClassicSections', () => {
     expect(
       getClassicSections(card, {
         t,
-        showTracking: false,
-        showAiChat: false
+        showTracking: false
       }).map(({ id }) => id)
     ).toEqual([
       'card.id-cover-block',
@@ -70,7 +67,7 @@ describe('getClassicSections', () => {
     expect(labels(button)).toEqual([
       'Action',
       'Color',
-      'Button Size',
+      'Size',
       'Alignment',
       'Variant',
       'Leading Icon',

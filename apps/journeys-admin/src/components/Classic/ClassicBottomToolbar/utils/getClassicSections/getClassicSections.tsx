@@ -11,7 +11,6 @@ import Image3Icon from '@core/shared/ui/icons/Image3'
 import InformationCircleContainedIcon from '@core/shared/ui/icons/InformationCircleContained'
 import LineNumbersIcon from '@core/shared/ui/icons/LineNumbers'
 import LinkIcon from '@core/shared/ui/icons/Link'
-import MessageChat1Icon from '@core/shared/ui/icons/MessageChat1'
 import PaletteIcon from '@core/shared/ui/icons/Palette'
 import Play1Icon from '@core/shared/ui/icons/Play1'
 import SpaceHorizontalIcon from '@core/shared/ui/icons/SpaceHorizontal'
@@ -35,8 +34,6 @@ interface ClassicSectionOptions {
   t: TFunction
   /** Tracking applies to templates, or when the tracking flag is on */
   showTracking: boolean
-  /** AI chat applies when its flag is on */
-  showAiChat: boolean
 }
 
 /**
@@ -45,11 +42,12 @@ interface ClassicSectionOptions {
  * (Editor/Slider/Settings/CanvasDetails/Properties/blocks/*): same names and
  * same order for every block type. The card is the exception: its order is
  * the classic editor's own (Background, Filter, Style, Layout, then Tracking
- * and AI chat when they apply).
+ * when it applies), AI chat is left out, and the button's "Button Size" is
+ * shortened to "Size".
  */
 export function getClassicSections(
   block: TreeBlock | undefined,
-  { t, showTracking, showAiChat }: ClassicSectionOptions
+  { t, showTracking }: ClassicSectionOptions
 ): ClassicSection[] {
   if (block == null) return []
   const { id } = block
@@ -91,16 +89,7 @@ export function getClassicSections(
           label: t('Layout'),
           icon: <FlexAlignBottom1Icon />
         },
-        ...tracking,
-        ...(showAiChat
-          ? [
-              {
-                id: `${id}-chat-assistant`,
-                label: t('AI chat'),
-                icon: <MessageChat1Icon />
-              }
-            ]
-          : [])
+        ...tracking
       ]
     }
     case 'TypographyBlock':
@@ -128,7 +117,7 @@ export function getClassicSections(
         { id: `${id}-button-color`, label: t('Color'), icon: <PaletteIcon /> },
         {
           id: `${id}-button-size`,
-          label: t('Button Size'),
+          label: t('Size'),
           icon: <SpaceHorizontalIcon />
         },
         {

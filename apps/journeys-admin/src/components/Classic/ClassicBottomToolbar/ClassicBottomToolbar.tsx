@@ -50,7 +50,7 @@ export function ClassicBottomToolbar(): ReactElement {
     state: { selectedStep, selectedBlock }
   } = useEditor()
   const { journey } = useJourney()
-  const { aiChatEditor, editJourneyTrackingMetrics } = useFlags()
+  const { editJourneyTrackingMetrics } = useFlags()
   const { selection } = useClassicSelection()
   const { keyboardOpen } = useClassicKeyboard()
   const createCard = useClassicCreateCard()
@@ -75,8 +75,7 @@ export function ClassicBottomToolbar(): ReactElement {
 
   const sections = getClassicSections(sectionsBlock, {
     t,
-    showTracking: journey?.template === true || editJourneyTrackingMetrics,
-    showAiChat: aiChatEditor
+    showTracking: journey?.template === true || editJourneyTrackingMetrics
   })
   const open = openSection?.owner === owner ? openSection.section : undefined
 
