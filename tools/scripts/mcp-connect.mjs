@@ -165,7 +165,7 @@ export async function connect(env = process.env) {
       token_endpoint_auth_method: 'none',
       grant_types: ['authorization_code', 'refresh_token'],
       response_types: ['code'],
-      scope: 'journeys:read'
+      scope: 'journeys:read journeys:edit'
     })
     if (typeof client.client_id !== 'string')
       throw new Error('Registration failed')
@@ -184,7 +184,7 @@ export async function connect(env = process.env) {
       response_type: 'code',
       client_id: client.client_id,
       redirect_uri: redirectUri,
-      scope: 'journeys:read',
+      scope: 'journeys:read journeys:edit',
       resource: resource.href,
       state,
       code_challenge_method: 'S256',
