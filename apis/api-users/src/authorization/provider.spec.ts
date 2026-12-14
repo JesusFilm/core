@@ -12,6 +12,7 @@ import { readConfig } from './config'
 import type { Identity } from './identity'
 import { createProvider, validateClient } from './provider'
 import type { Database } from './store'
+import { databaseTime } from './store'
 
 vi.mock('oidc-provider', async (importOriginal) => {
   const original = await importOriginal<typeof import('oidc-provider')>()
@@ -52,8 +53,11 @@ const metadata: AllClientMetadata = {
   response_types: ['code']
 }
 
-function settings(): Configuration {
-  createProvider(config, {} as Database, {} as Identity)
+function settings(
+  db = {} as Database,
+  identity = {} as Identity
+): Configuration {
+  createProvider(config, db, identity)
   return vi.mocked(OidcProvider).mock.calls.at(-1)![1]!
 }
 
@@ -129,7 +133,78 @@ describe('issuer scope and client policy', () => {
     const configuration = settings()
     expect(configuration.rotateRefreshToken).toBe(true)
     expect(configuration.pkce!.required!({} as never, {} as never)).toBe(true)
+    expect(configuration.ttl).toMatchObject({ AccessToken: 300 })
+    expect(
+      configuration.issueRefreshToken!(
+        {} as never,
+        { grantTypeAllowed: () => true } as never,
+        {} as never
+      )
+    ).toBe(true)
+    expect(
+      configuration.issueRefreshToken!(
+        {} as never,
+        { grantTypeAllowed: () => false } as never,
+        {} as never
+      )
+    ).toBe(false)
   })
+
+  it.each(['view', 'edit'])(
+    'keeps the %s connection and consent deadline on issuance and refresh',
+    async (mode) => {
+      const now = new Date('2026-12-01T00:00:00Z')
+      const connection = {
+        id: 'connection-a',
+        environment: 'local',
+        policy: 'eligible-journeys',
+        policyVersion: 1,
+        userId: 'alice',
+        mode,
+        version: 1,
+        revokedAt: null as Date | null,
+        expiresAt: new Date('2026-12-08T00:00:00Z'),
+        firebaseAuthTime: 100,
+        firebaseCreatedAt: '2026-01-01T00:00:00Z'
+      }
+      const snapshot = structuredClone(connection)
+      const findUnique = vi.fn().mockResolvedValue(connection)
+      const identity = { check: vi.fn().mockResolvedValue(undefined) }
+      const claims = settings(
+        { userAIAgent: { findUnique } } as unknown as Database,
+        identity as unknown as Identity
+      ).extraTokenClaims!
+      vi.mocked(databaseTime).mockResolvedValue(now)
+      // The same callback guards both initial and refreshed access tokens.
+      for (const time of [
+        now,
+        new Date(now.getTime() + 301000),
+        new Date(now.getTime() + 602000)
+      ]) {
+        vi.mocked(databaseTime).mockResolvedValue(time)
+        await expect(
+          claims({} as never, { grantId: 'grant-a' } as never)
+        ).resolves.toMatchObject({
+          connection_id: 'connection-a',
+          mode,
+          grant_version: 1,
+          consent_expires_at: Math.floor(snapshot.expiresAt.getTime() / 1000)
+        })
+      }
+      expect(findUnique).toHaveBeenCalledWith({ where: { grantId: 'grant-a' } })
+      expect(connection).toEqual(snapshot)
+      vi.mocked(databaseTime).mockResolvedValue(connection.expiresAt)
+      await expect(
+        claims({} as never, { grantId: 'grant-a' } as never)
+      ).rejects.toMatchObject({ error: 'invalid_grant' })
+      vi.mocked(databaseTime).mockResolvedValue(now)
+      connection.revokedAt = now
+      await expect(
+        claims({} as never, { grantId: 'grant-a' } as never)
+      ).rejects.toMatchObject({ error: 'invalid_grant' })
+      expect(identity.check).toHaveBeenCalledTimes(3)
+    }
+  )
 
   it('refuses HTTP callbacks outside local development', () => {
     expect(() =>

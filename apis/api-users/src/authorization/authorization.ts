@@ -44,6 +44,43 @@ import {
 } from './store'
 import { reconcileConnectionChanges } from './withdrawal'
 
+function offlineConsentQuery(query: string, audience: string): string {
+  // URLSearchParams tolerates broken escapes. Leave malformed encodings for
+  // the provider instead of repairing them while adding the consent prompt.
+  try {
+    decodeURIComponent(query)
+  } catch {
+    return query
+  }
+  const parameters = new URLSearchParams(query)
+  const names = [...parameters.keys()]
+  if (
+    new Set(names).size !== names.length ||
+    parameters.has('request') ||
+    parameters.has('request_uri') ||
+    parameters.get('response_type') !== 'code' ||
+    parameters.get('resource') !== audience
+  )
+    return query
+  const scope = parameters.get('scope') ?? ''
+  // RFC 6749 scope-token syntax, also enforced by oidc-provider.
+  if (
+    !/^[\x21\x23-\x5B\x5D-\x7E]+(?: [\x21\x23-\x5B\x5D-\x7E]+)*$/.test(scope) ||
+    !scope.split(' ').includes('offline_access')
+  )
+    return query
+  const prompt = parameters.get('prompt')
+  // createProvider's interaction policy makes only login and consent requestable.
+  if (
+    prompt !== null &&
+    (!/^(?:login|consent)(?: (?:login|consent))*$/.test(prompt) ||
+      prompt.split(' ').includes('consent'))
+  )
+    return query
+  parameters.set('prompt', prompt === null ? 'consent' : `${prompt} consent`)
+  return parameters.toString()
+}
+
 function securityAction(path: string): AuditAction | undefined {
   if (path === '/internal/permissions/retire-account') return 'account_retire'
   if (path.startsWith('/internal/permissions/')) return 'permission_change'
@@ -332,6 +369,17 @@ export function createAuthorization(
         await reject(413, 'request_too_large')
         return
       }
+      // v9.15.0 exposes initial authorization via GET /auth only. Resume and
+      // token requests must keep their existing provider-owned parameters.
+      if (
+        ctx.method === 'GET' &&
+        /^\/auth\/?$/i.test(ctx.path) &&
+        ctx.querystring
+      )
+        ctx.querystring = offlineConsentQuery(
+          ctx.querystring,
+          config.AUTH_AUDIENCE
+        )
       await next()
       const action = securityAction(ctx.path)
       if (action) {
