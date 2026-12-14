@@ -1089,6 +1089,8 @@ importers:
         specifier: ^7.0.2
         version: 7.0.2
 
+  workers/api-media-core-edge: {}
+
   workers/jf-proxy: {}
 
   workers/short-links-redirect: {}
