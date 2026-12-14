@@ -1,7 +1,11 @@
 import Box from '@mui/material/Box'
 import { type ReactElement, type ReactNode } from 'react'
 
-import { CLASSIC_TOOLBAR_HEIGHT } from '../constants'
+import {
+  CLASSIC_DARK_MODE_QUERY,
+  CLASSIC_TOOLBAR_DARK_COLOR,
+  CLASSIC_TOOLBAR_HEIGHT
+} from '../constants'
 
 interface ClassicPinnedTopBarProps {
   children: ReactNode
@@ -30,7 +34,10 @@ export function ClassicPinnedTopBar({
           left: 0,
           right: 0,
           zIndex: 1,
-          backgroundColor: 'background.paper'
+          backgroundColor: 'background.paper',
+          [CLASSIC_DARK_MODE_QUERY]: {
+            backgroundColor: CLASSIC_TOOLBAR_DARK_COLOR
+          }
         }}
       >
         {children}

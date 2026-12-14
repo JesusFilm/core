@@ -43,6 +43,12 @@ const step = {
   children: []
 } as unknown as TreeBlock<StepBlock>
 
+const mockButton = vi.fn()
+function MockButton(props: { editableLabel?: ReactElement }): ReactElement {
+  mockButton(props)
+  return <div data-testid="plain-button" />
+}
+
 function Controls(): ReactElement {
   const { dispatch } = useEditor()
   const { startEditing } = useClassicSelection()
@@ -67,7 +73,7 @@ function renderWrappers(): void {
       <ClassicSelectionProvider>
         <Controls />
         <ClassicInlineEditWrapper block={button}>
-          <div data-testid="plain-button" />
+          <MockButton />
         </ClassicInlineEditWrapper>
         <ClassicInlineEditWrapper block={poll}>
           <div data-testid="plain-poll" />
@@ -88,6 +94,10 @@ describe('ClassicInlineEditWrapper', () => {
     tap('select button')
     expect(screen.getByTestId('plain-button')).toBeInTheDocument()
     expect(screen.queryByTestId('edit-wrapper-button.id')).toBeNull()
+    // the button is given a plain label so it draws its selection outline
+    expect(mockButton).toHaveBeenLastCalledWith(
+      expect.objectContaining({ editableLabel: expect.anything() })
+    )
 
     tap('edit button')
     expect(screen.getByTestId('edit-wrapper-button.id')).toBeInTheDocument()

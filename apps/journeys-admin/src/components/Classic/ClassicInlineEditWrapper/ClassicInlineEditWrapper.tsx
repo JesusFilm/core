@@ -1,5 +1,5 @@
 import { useTranslation } from 'next-i18next/pages'
-import { type ComponentProps, type ReactElement } from 'react'
+import { type ComponentProps, type ReactElement, cloneElement } from 'react'
 
 import { useEditor } from '@core/journeys/ui/EditorProvider'
 import { Typography } from '@core/journeys/ui/Typography'
@@ -40,6 +40,18 @@ export function ClassicInlineEditWrapper({
   if (block.__typename === 'TypographyBlock')
     return (
       <Typography {...block} placeholderText={t('Add your text here...')} />
+    )
+
+  // A button draws its own selection outline, and only when it is given an
+  // editable label: hand it a plain one, so it is outlined without a field.
+  if (block.__typename === 'ButtonBlock')
+    return cloneElement(
+      children as ReactElement<{ editableLabel: ReactElement }>,
+      {
+        editableLabel: (
+          <>{block.label !== '' ? block.label : t('Edit text...')}</>
+        )
+      }
     )
 
   return children

@@ -3,6 +3,7 @@ import { type ReactElement } from 'react'
 
 import {
   CLASSIC_KEYBOARD_BLUR_DELAY,
+  CLASSIC_KEYBOARD_CHECK_INTERVAL,
   ClassicKeyboardProvider,
   useClassicKeyboard
 } from './ClassicKeyboardProvider'
@@ -65,5 +66,48 @@ describe('ClassicKeyboardProvider', () => {
     fireEvent.focus(screen.getByTestId('checkbox'))
 
     expect(screen.getByTestId('state')).toHaveTextContent('closed')
+  })
+
+  it('closes when the focused field is removed without a blur', () => {
+    const field = screen.getByTestId('first')
+    act(() => field.focus())
+    expect(screen.getByTestId('state')).toHaveTextContent('open')
+
+    field.remove()
+    act(() => {
+      vi.advanceTimersByTime(CLASSIC_KEYBOARD_CHECK_INTERVAL)
+    })
+
+    expect(screen.getByTestId('state')).toHaveTextContent('closed')
+  })
+
+  it('blurs the field when the keyboard is put away with it still focused', () => {
+    const originalViewport = window.visualViewport
+    const viewport = Object.assign(new EventTarget(), { height: 664 })
+    Object.defineProperty(window, 'visualViewport', {
+      configurable: true,
+      value: viewport
+    })
+    const field = screen.getByTestId('first')
+    act(() => field.focus())
+
+    // keyboard up, then down again
+    viewport.height = 360
+    act(() => {
+      viewport.dispatchEvent(new Event('resize'))
+    })
+    expect(field).toHaveFocus()
+    viewport.height = 664
+    act(() => {
+      viewport.dispatchEvent(new Event('resize'))
+      vi.advanceTimersByTime(CLASSIC_KEYBOARD_BLUR_DELAY)
+    })
+
+    expect(field).not.toHaveFocus()
+    expect(screen.getByTestId('state')).toHaveTextContent('closed')
+    Object.defineProperty(window, 'visualViewport', {
+      configurable: true,
+      value: originalViewport
+    })
   })
 })

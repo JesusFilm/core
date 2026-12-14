@@ -4,7 +4,9 @@ import { ReactElement } from 'react'
 import { User } from '../../../libs/auth'
 import { Toolbar } from '../../Editor/Toolbar'
 import {
+  CLASSIC_DARK_MODE_QUERY,
   CLASSIC_TOOLBAR_BOTTOM_SPACE,
+  CLASSIC_TOOLBAR_DARK_COLOR,
   CLASSIC_TOOLBAR_HEIGHT
 } from '../constants'
 
@@ -39,6 +41,19 @@ export function ClassicToolbar({ user }: ClassicToolbarProps): ReactElement {
         },
         '& [data-testid="NextStepsLogo"] img': {
           width: 36
+        },
+        // dark mode: the browser's address bar colour, with light buttons
+        [CLASSIC_DARK_MODE_QUERY]: {
+          borderBottomColor: 'transparent',
+          color: 'rgba(255, 255, 255, 0.87)',
+          '& > [data-testid="Toolbar"]': {
+            backgroundColor: CLASSIC_TOOLBAR_DARK_COLOR
+          },
+          '& .MuiIconButton-root, & .MuiButton-root, & .MuiSvgIcon-root, & .MuiTypography-root':
+            { color: 'rgba(255, 255, 255, 0.87)' },
+          '& .Mui-disabled, & .Mui-disabled .MuiSvgIcon-root': {
+            color: 'rgba(255, 255, 255, 0.3)'
+          }
         }
       }}
     >
