@@ -1,5 +1,5 @@
 import Mux from '@mux/mux-node'
-import { DelayedError, Job, UnrecoverableError } from 'bullmq'
+import { DelayedError, Job } from 'bullmq'
 import { Logger } from 'pino'
 
 import { MuxVideo, prisma } from '@core/prisma/media/client'
@@ -14,6 +14,8 @@ export interface ProcessVideoDownloadsJobData {
   videoId: string
   assetId: string
   isUserGenerated: boolean
+  /** Set once the job has been rescheduled, so later runs check Mux once. */
+  isRecheck?: boolean
 }
 
 /**
@@ -25,11 +27,14 @@ export interface ProcessVideoDownloadsJobData {
 export const STATIC_RENDITION_DEADLINE_MS = 6 * 60 * 60 * 1000
 
 /**
- * Delay before a rescheduled job checks Mux again. Renditions that miss the
- * first 30 minutes usually take about two hours, so checking more often only
- * adds Mux requests.
+ * Delay before a rescheduled job checks Mux again, once, instead of polling
+ * for another in-job window. Renditions that miss the first 30 minutes usually
+ * take about two hours, so checking more often only adds Mux requests and
+ * holds the queue.
  */
 export const STATIC_RENDITION_RECHECK_DELAY_MS = 30 * 60 * 1000
+
+const IN_JOB_POLLING_ATTEMPTS = 180 // 30 minutes (180 * 10 seconds)
 
 export async function service(
   job: Job<ProcessVideoDownloadsJobData>,
@@ -40,14 +45,14 @@ export async function service(
 
   if (finalStatus !== 'timeout') return
 
-  await recheckLaterOrFail(job, token, logger)
+  await recheckLaterOrGiveUp(job, token, logger)
 }
 
-async function recheckLaterOrFail(
+async function recheckLaterOrGiveUp(
   job: Job<ProcessVideoDownloadsJobData>,
   token: string | undefined,
   logger?: Logger
-): Promise<never> {
+): Promise<void> {
   const { videoId, assetId } = job.data
   const recheckAt = Date.now() + STATIC_RENDITION_RECHECK_DELAY_MS
   const deadline = job.timestamp + STATIC_RENDITION_DEADLINE_MS
@@ -57,15 +62,14 @@ async function recheckLaterOrFail(
       { videoId, assetId, queuedAt: new Date(job.timestamp).toISOString() },
       'Static renditions were not ready before the deadline, no downloads created'
     )
-    throw new UnrecoverableError(
-      `Static renditions for Mux asset ${assetId} were not ready before the deadline`
-    )
+    return
   }
 
   logger?.info(
     { videoId, assetId, recheckAt: new Date(recheckAt).toISOString() },
     'Static renditions still processing, rescheduling download job'
   )
+  await job.updateData({ ...job.data, isRecheck: true })
   await job.moveToDelayed(recheckAt, token)
   throw new DelayedError()
 }
@@ -74,7 +78,7 @@ async function monitorAndProcessDownloads(
   job: Job<ProcessVideoDownloadsJobData>,
   logger?: Logger
 ): Promise<'ready' | 'timeout' | null> {
-  const { videoId, assetId, isUserGenerated } = job.data
+  const { videoId, assetId, isUserGenerated, isRecheck = false } = job.data
 
   logger?.info(
     { videoId, assetId },
@@ -104,6 +108,7 @@ async function monitorAndProcessDownloads(
     const { finalStatus, muxVideoAsset } = await monitorStaticRenditionStatus(
       muxVideo.assetId,
       isUserGenerated,
+      isRecheck ? 1 : IN_JOB_POLLING_ATTEMPTS,
       logger
     )
 
@@ -128,13 +133,13 @@ async function monitorAndProcessDownloads(
 async function monitorStaticRenditionStatus(
   assetId: string,
   isUserGenerated: boolean,
+  maxAttempts: number,
   logger?: Logger
 ): Promise<
   | { finalStatus: 'ready'; muxVideoAsset: Mux.Video.Asset }
   | { finalStatus: 'timeout'; muxVideoAsset: null }
 > {
   const monitoringIntervalMs = 10000 // 10 seconds
-  const maxAttempts = 180 // 30 minutes (180 * 10 seconds)
   let attempts = 0
 
   while (attempts < maxAttempts) {

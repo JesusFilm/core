@@ -1,5 +1,5 @@
 import { AssetOptions } from '@mux/mux-node/resources/video/assets'
-import { DelayedError, Job, UnrecoverableError } from 'bullmq'
+import { DelayedError, Job } from 'bullmq'
 import { Logger } from 'pino'
 import { type Mock, vi } from 'vitest'
 
@@ -226,16 +226,22 @@ describe('processVideoDownloads service', () => {
         return { calls: () => callCount }
       }
 
+      type ReschedulableJob = Job<ProcessVideoDownloadsJobData> & {
+        moveToDelayed: Mock
+        updateData: Mock
+      }
+
       function jobQueuedAt(
-        timestamp: number
-      ): Job<ProcessVideoDownloadsJobData> & { moveToDelayed: Mock } {
+        timestamp: number,
+        data: Partial<ProcessVideoDownloadsJobData> = {}
+      ): ReschedulableJob {
         return {
           ...mockJob,
+          data: { ...mockJob.data, ...data },
           timestamp,
-          moveToDelayed: vi.fn().mockResolvedValue(undefined)
-        } as unknown as Job<ProcessVideoDownloadsJobData> & {
-          moveToDelayed: Mock
-        }
+          moveToDelayed: vi.fn().mockResolvedValue(undefined),
+          updateData: vi.fn().mockResolvedValue(undefined)
+        } as unknown as ReschedulableJob
       }
 
       it('reschedules the job to check Mux again instead of finishing without downloads', async () => {
@@ -249,6 +255,9 @@ describe('processVideoDownloads service', () => {
         )
 
         expect(renditions.calls()).toBe(180)
+        expect(job.updateData).toHaveBeenCalledWith(
+          expect.objectContaining({ isRecheck: true })
+        )
         expect(job.moveToDelayed).toHaveBeenCalledWith(
           expect.any(Number),
           'lock-token'
@@ -265,14 +274,29 @@ describe('processVideoDownloads service', () => {
         )
       }, 10000)
 
-      it('fails the job without retries once the deadline has passed', async () => {
+      it('checks Mux once on a rescheduled run before rescheduling again', async () => {
         prismaMock.muxVideo.findUnique.mockResolvedValue(mockMuxVideo)
-        mockRenditionsNeverReady()
-        const job = jobQueuedAt(Date.now() - STATIC_RENDITION_DEADLINE_MS)
+        const renditions = mockRenditionsNeverReady()
+        const job = jobQueuedAt(Date.now(), { isRecheck: true })
 
         await expect(service(job, mockLogger, 'lock-token')).rejects.toThrow(
-          UnrecoverableError
+          DelayedError
         )
+
+        expect(renditions.calls()).toBe(1)
+        expect(job.moveToDelayed).toHaveBeenCalled()
+      })
+
+      it('finishes the job so it is removed once the deadline has passed', async () => {
+        prismaMock.muxVideo.findUnique.mockResolvedValue(mockMuxVideo)
+        mockRenditionsNeverReady()
+        const job = jobQueuedAt(Date.now() - STATIC_RENDITION_DEADLINE_MS, {
+          isRecheck: true
+        })
+
+        await expect(
+          service(job, mockLogger, 'lock-token')
+        ).resolves.toBeUndefined()
 
         expect(job.moveToDelayed).not.toHaveBeenCalled()
         expect(mockLogger.error).toHaveBeenCalledWith(
@@ -281,14 +305,12 @@ describe('processVideoDownloads service', () => {
         )
       }, 10000)
 
-      it('fails the job without retries when it has no lock token to reschedule with', async () => {
+      it('finishes the job when it has no lock token to reschedule with', async () => {
         prismaMock.muxVideo.findUnique.mockResolvedValue(mockMuxVideo)
         mockRenditionsNeverReady()
         const job = jobQueuedAt(Date.now())
 
-        await expect(service(job, mockLogger)).rejects.toThrow(
-          UnrecoverableError
-        )
+        await expect(service(job, mockLogger)).resolves.toBeUndefined()
 
         expect(job.moveToDelayed).not.toHaveBeenCalled()
       }, 10000)
