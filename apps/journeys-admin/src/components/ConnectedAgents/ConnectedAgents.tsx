@@ -39,6 +39,7 @@ import {
 
 import { ConnectionAccess } from './ConnectionAccess'
 import { ConnectionMembership } from './ConnectionMembership'
+import { ConnectionName, type ConnectionNameChange } from './ConnectionName'
 
 interface RenewalReview {
   reviewToken: string
@@ -471,6 +472,48 @@ export function ConnectedAgents({
       }
     }
   }
+  async function handleName(
+    connection: Connection,
+    change: ConnectionNameChange
+  ): Promise<boolean> {
+    if (!page || listBusy || pendingRequests.current.has(connection.id))
+      return false
+    if (selected?.id === connection.id) closeSelection(selected)
+    try {
+      return await runRowRequest(connection, async (isCurrent) => {
+        try {
+          const result = await send<{ id: string; displayName: string | null }>(
+            '/' + encodeURIComponent(connection.id) + '/name',
+            {
+              csrf: page.csrf,
+              expectedVersion: connection.version,
+              clientId: connection.clientId,
+              ...change
+            }
+          )
+          if (!isCurrent()) return false
+          setPage(
+            (current) =>
+              current && {
+                ...current,
+                connections: current.connections.map((row) =>
+                  row.id === connection.id
+                    ? { ...row, displayName: result.displayName }
+                    : row
+                )
+              }
+          )
+          return true
+        } catch {
+          // ConnectionName keeps the entered value and reports naming failures.
+          return false
+        }
+      })
+    } catch {
+      return false
+    }
+  }
+
   async function handleReview(): Promise<void> {
     if (!selected || !page || pendingRequests.current.has(selected.id)) return
     const connection = selected
@@ -587,13 +630,16 @@ export function ConnectedAgents({
                       justifyContent: 'space-between'
                     }}
                   >
-                    <Typography
-                      variant="h6"
-                      component="h3"
-                      sx={{ overflowWrap: 'anywhere', minWidth: 0 }}
-                    >
-                      {t('Agent connection {{id}}', { id: connection.id })}
-                    </Typography>
+                    <ConnectionName
+                      connection={connection}
+                      disabled={
+                        listBusy ||
+                        pendingIds.has(connection.id) ||
+                        connection.status === 'pending' ||
+                        connection.status === 'disconnected'
+                      }
+                      onSave={(change) => handleName(connection, change)}
+                    />
                     <Chip
                       label={statuses[connection.status]}
                       size="small"
