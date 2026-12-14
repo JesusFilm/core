@@ -53,6 +53,7 @@ function fixture() {
     firebaseCreatedAt: '2026-01-01T00:00:00Z',
     firebaseAuthTime: 123,
     clientId: 'client-a',
+    displayName: null,
     environment: 'local',
     grantId: 'grant-a',
     mode: 'view',

@@ -1,7 +1,9 @@
 import { GraphQLError } from 'graphql'
+import slugify from 'slugify'
 import { v4 as uuidv4 } from 'uuid'
 import { z } from 'zod'
 
+import { journeyCreationDefaults } from '@core/journeys/ui/journeyCreationDefaults'
 import { type Prisma } from '@core/prisma/journeys/client'
 
 import { type Context } from '../schema/authScopes'
@@ -12,7 +14,6 @@ import {
   assertOrdinaryAiEditingJourney
 } from './journeyAiEditing'
 
-const title = 'Finding hope in a difficult week'
 const include = {
   userJourneys: true,
   team: { include: { userTeams: true } }
@@ -58,11 +59,12 @@ export async function createAiStarterJourney(
   await tx.journey.create({
     data: {
       id,
-      title,
-      languageId: '529',
-      slug: `finding-hope-in-a-difficult-week-${id}`,
+      title: journeyCreationDefaults.title,
+      description: journeyCreationDefaults.description,
+      languageId: journeyCreationDefaults.languageId,
+      slug: `${slugify(journeyCreationDefaults.title, { lower: true, strict: true })}-${id}`,
       status: 'draft',
-      themeMode: 'light',
+      themeMode: journeyCreationDefaults.themeMode,
       team: { connect: { id: teamId } },
       userJourneys: { create: { userId: context.user.id, role: 'owner' } }
     }
@@ -74,6 +76,7 @@ export async function createAiStarterJourney(
   assertStarterAccess(journey, teamId, context)
   const stepId = uuidv4()
   const cardId = uuidv4()
+  const imageId = uuidv4()
   await tx.block.createMany({
     data: [
       { id: stepId, journeyId: id, typename: 'StepBlock', parentOrder: 0 },
@@ -83,7 +86,16 @@ export async function createAiStarterJourney(
         typename: 'CardBlock',
         parentBlockId: stepId,
         parentOrder: 0,
-        themeMode: 'light'
+        themeMode: journeyCreationDefaults.themeMode,
+        coverBlockId: imageId
+      },
+      {
+        id: imageId,
+        journeyId: id,
+        typename: 'ImageBlock',
+        parentBlockId: cardId,
+        parentOrder: null,
+        ...journeyCreationDefaults.coverImage
       },
       {
         id: uuidv4(),
@@ -91,8 +103,7 @@ export async function createAiStarterJourney(
         typename: 'TypographyBlock',
         parentBlockId: cardId,
         parentOrder: 0,
-        variant: 'h3',
-        content: title
+        ...journeyCreationDefaults.headline
       },
       {
         id: uuidv4(),
@@ -100,9 +111,15 @@ export async function createAiStarterJourney(
         typename: 'TypographyBlock',
         parentBlockId: cardId,
         parentOrder: 1,
-        variant: 'body1',
-        content:
-          'A difficult week can leave us feeling alone. Take a quiet breath and remember that even a small moment of hope can help us keep going. What has brought you hope today? Reach out to someone you trust and share one thing you are carrying.'
+        ...journeyCreationDefaults.body
+      },
+      {
+        id: uuidv4(),
+        journeyId: id,
+        typename: 'TypographyBlock',
+        parentBlockId: cardId,
+        parentOrder: 2,
+        ...journeyCreationDefaults.caption
       }
     ]
   })

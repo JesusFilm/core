@@ -32,8 +32,8 @@ const mockUser = {
 const created = () => ({
   id,
   teamId: 'teamId',
-  title: 'Finding hope in a difficult week',
-  slug: 'finding-hope-in-a-difficult-week-' + id,
+  title: 'Untitled Journey',
+  slug: 'untitled-journey-' + id,
   status: 'draft' as JourneyStatus,
   aiEditingEnabled: false,
   template: false,
@@ -123,16 +123,21 @@ describe('journeyCreate', () => {
     return { draft, published }
   }
 
-  it('seeds the opening card before publishing the authorized AI-enabled starter', async () => {
+  it('seeds the standard Add Journey opening card before publishing the authorized AI-enabled starter', async () => {
     newStarter()
     const result = await create(starterInput)
     expect(result.errors).toBeUndefined()
     expect(result.data?.journeyCreate.id).toBe(id)
     expect(prismaMock.journey.create).toHaveBeenCalledWith({
       data: expect.objectContaining({
-        title: 'Finding hope in a difficult week',
+        title: 'Untitled Journey',
+        slug: `untitled-journey-${id}`,
+        description:
+          'Use journey description for notes about the audience, topic, traffic source, etc. Only you and other editors can see it.',
         status: 'draft',
         languageId: '529',
+        themeMode: 'dark',
+        userJourneys: { create: { userId: 'userId', role: 'owner' } },
         team: { connect: { id: 'teamId' } }
       })
     })
@@ -146,19 +151,46 @@ describe('journeyCreate', () => {
       expect.objectContaining({
         typename: 'CardBlock',
         journeyId: id,
-        parentOrder: 0
+        parentOrder: 0,
+        themeMode: 'dark',
+        coverBlockId: expect.any(String)
+      }),
+      expect.objectContaining({
+        typename: 'ImageBlock',
+        journeyId: id,
+        parentOrder: null,
+        src: 'https://images.unsplash.com/photo-1524414287096-c7fb74ab3ba0?w=854&q=50',
+        alt: 'two hot air balloons in the sky',
+        blurhash: 'LgFiG+59PC=s|AE3XT$gnjngs7Ne'
       }),
       expect.objectContaining({
         typename: 'TypographyBlock',
         variant: 'h3',
-        content: 'Finding hope in a difficult week'
+        parentOrder: 0,
+        content: 'The Journey Is On'
       }),
       expect.objectContaining({
         typename: 'TypographyBlock',
         variant: 'body1',
-        content: expect.stringContaining('What has brought you hope today?')
+        parentOrder: 1,
+        content: '"Go, and lead the people on their way..."'
+      }),
+      expect.objectContaining({
+        typename: 'TypographyBlock',
+        variant: 'caption',
+        parentOrder: 2,
+        content: 'Deuteronomy 10:11'
       })
     ])
+    const [step, card, image, ...typography] = Array.isArray(blocks)
+      ? blocks
+      : []
+    expect(card?.parentBlockId).toBe(step?.id)
+    expect(card?.coverBlockId).toBe(image?.id)
+    for (const block of [image, ...typography]) {
+      expect(block?.journeyId).toBe(id)
+      expect(block?.parentBlockId).toBe(card?.id)
+    }
     expect(prismaMock.journey.update).toHaveBeenCalledWith({
       where: { id },
       data: {
@@ -177,6 +209,8 @@ describe('journeyCreate', () => {
   it('recovers an already published starter for the same attempt without reseeding', async () => {
     const published = {
       ...created(),
+      title: 'Finding hope in a difficult week',
+      slug: 'finding-hope-in-a-difficult-week-' + id,
       status: 'published',
       aiEditingEnabled: true
     }
@@ -187,6 +221,24 @@ describe('journeyCreate', () => {
     expect(prismaMock.block.createMany).not.toHaveBeenCalled()
     expect(prismaMock.journey.update).not.toHaveBeenCalled()
     expect(prismaMock.$executeRaw).toHaveBeenCalled()
+  })
+
+  it('returns one journey when a successful creation is retried with the same attempt ID', async () => {
+    const { published } = newStarter()
+    const first = await create(starterInput)
+    prismaMock.journey.findUnique.mockResolvedValue(published as never)
+    const recovered = await create(starterInput)
+    expect(first.errors).toBeUndefined()
+    expect(recovered.errors).toBeUndefined()
+    expect(first.data?.journeyCreate.id).toBe(id)
+    expect(recovered.data).toEqual(first.data)
+    expect(prismaMock.journey.create).toHaveBeenCalledOnce()
+    expect(prismaMock.block.createMany).toHaveBeenCalledOnce()
+    expect(prismaMock.journey.update).toHaveBeenCalledOnce()
+    expect(prismaMock.$executeRaw).toHaveBeenCalledTimes(2)
+    expect(prismaMock.$executeRaw.mock.calls[0]).toEqual(
+      prismaMock.$executeRaw.mock.calls[1]
+    )
   })
 
   it.each(['missing', 'invalid'])(

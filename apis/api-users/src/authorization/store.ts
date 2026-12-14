@@ -429,6 +429,7 @@ export type AuditAction =
   | 'read_accept'
   | 'output_accept'
   | 'connection_view'
+  | 'connection_name'
   | 'renewal'
   | 'access_change'
   | 'disconnect'

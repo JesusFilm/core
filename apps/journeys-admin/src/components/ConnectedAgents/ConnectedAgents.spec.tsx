@@ -55,6 +55,408 @@ const connection: AgentConnection = {
   ]
 }
 
+describe('connection naming', () => {
+  beforeEach(() => {
+    session.ownerId = 'alice'
+    session.firebaseId = 'alice'
+    authStateReady.mockResolvedValue(undefined)
+  })
+
+  afterEach(() => vi.unstubAllGlobals())
+
+  function serveNames({
+    delay,
+    fail = false
+  }: { delay?: Promise<Response>; fail?: boolean } = {}) {
+    const rows = [
+      {
+        ...connection,
+        clientName: 'Codex',
+        displayName: null as string | null
+      },
+      {
+        ...connection,
+        id: 'second-connection',
+        clientName: 'Codex',
+        displayName: null as string | null
+      }
+    ]
+    const requests: Array<{ url: string; body: Record<string, unknown> }> = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init: RequestInit) => {
+        const body = JSON.parse(init.body as string) as Record<string, unknown>
+        requests.push({ url, body })
+        if (url.endsWith('/completion'))
+          return Response.json({ connectionIds: [] })
+        if (url.endsWith('/name')) {
+          if (delay) return delay
+          if (fail) return new Response('{}', { status: 409 })
+          const row = rows.find(({ id }) => url.includes(`/${id}/`))!
+          row.displayName =
+            body.operation === 'reset' ? null : String(body.name)
+          return Response.json({ id: row.id, displayName: row.displayName })
+        }
+        return Response.json({
+          csrf: 'csrf',
+          connections: session.ownerId === 'alice' ? rows : [],
+          nextCursor: null
+        })
+      })
+    )
+    return { rows, requests }
+  }
+
+  async function rename(id: string, name: string) {
+    fireEvent.click(
+      await screen.findByRole('button', { name: `Rename connection ${id}` })
+    )
+    fireEvent.change(screen.getByRole('textbox', { name: 'Connection name' }), {
+      target: { value: name }
+    })
+    fireEvent.click(
+      screen.getByRole('button', { name: `Save name for connection ${id}` })
+    )
+  }
+
+  it('uses the registered name or a short connection ID and keeps full IDs in details', async () => {
+    const { rows } = serveNames()
+    rows[0].clientName = '<b>Codex</b>'
+    Object.assign(rows[1], {
+      clientName: null,
+      id: '12345678-abcd-1234-5678-123456789012'
+    })
+    render(<ConnectedAgents issuer="https://auth.example" />)
+    const title = await screen.findByRole('heading', { name: '<b>Codex</b>' })
+    expect(title.querySelector('b')).toBeNull()
+    expect(
+      screen.getByRole('heading', { name: 'Agent connection 12345678' })
+    ).toBeVisible()
+    for (const button of screen.getAllByRole('button', {
+      name: 'Connection details'
+    }))
+      fireEvent.click(button)
+    expect(
+      screen.getByText('Connection: 12345678-abcd-1234-5678-123456789012')
+    ).toBeVisible()
+    expect(screen.getAllByText('Client: client-a')).toHaveLength(2)
+  })
+
+  it('persists different labels for one client through refresh and reopening, then resets one to its default', async () => {
+    const { requests } = serveNames()
+    const view = render(<ConnectedAgents issuer="https://auth.example" />)
+    await rename(connection.id, '  Codex on Mac  ')
+    await screen.findByRole('heading', { name: 'Codex on Mac' })
+    await rename('second-connection', 'Codex on PC')
+    await screen.findByRole('heading', { name: 'Codex on PC' })
+    expect(
+      requests.find(({ url }) => url.endsWith('/connection-a/name'))?.body
+    ).toEqual({
+      csrf: 'csrf',
+      expectedVersion: 7,
+      clientId: 'client-a',
+      operation: 'rename',
+      name: 'Codex on Mac'
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh connections' }))
+    await waitFor(() =>
+      expect(
+        screen.getByRole('button', { name: 'Refresh connections' })
+      ).toBeEnabled()
+    )
+    expect(screen.getByRole('heading', { name: 'Codex on Mac' })).toBeVisible()
+    view.unmount()
+    render(<ConnectedAgents issuer="https://auth.example" />)
+    await screen.findByRole('heading', { name: 'Codex on PC' })
+    fireEvent.click(
+      screen.getByRole('button', {
+        name: 'Reset name for connection connection-a'
+      })
+    )
+    expect(await screen.findByRole('heading', { name: 'Codex' })).toBeVisible()
+    expect(screen.getByRole('heading', { name: 'Codex on PC' })).toBeVisible()
+    expect(
+      requests.find(({ body }) => body.operation === 'reset')?.body
+    ).toEqual({
+      csrf: 'csrf',
+      expectedVersion: 7,
+      clientId: 'client-a',
+      operation: 'reset'
+    })
+    expect(
+      screen.queryByRole('button', {
+        name: 'Reset name for connection connection-a'
+      })
+    ).not.toBeInTheDocument()
+  })
+
+  it('blocks blank and control input, allows cancel and renders owner text literally', async () => {
+    const { requests } = serveNames()
+    render(<ConnectedAgents issuer="https://auth.example" />)
+    fireEvent.click(
+      await screen.findByRole('button', {
+        name: 'Rename connection connection-a'
+      })
+    )
+    const input = screen.getByRole('textbox', { name: 'Connection name' })
+    expect(input).toHaveAttribute('maxLength', '120')
+    const save = screen.getByRole('button', {
+      name: 'Save name for connection connection-a'
+    })
+    for (const value of ['   ', 'a\u0000b', 'a'.repeat(121)]) {
+      fireEvent.change(input, { target: { value } })
+      expect(save).toBeDisabled()
+    }
+    expect(requests.some(({ url }) => url.endsWith('/name'))).toBe(false)
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(screen.queryByRole('textbox')).not.toBeInTheDocument()
+    await rename(connection.id, '<img src=x onerror=alert(1)>')
+    const title = await screen.findByRole('heading', {
+      name: '<img src=x onerror=alert(1)>'
+    })
+    expect(title.querySelector('img')).toBeNull()
+  })
+
+  it('disables repeat actions on the pending row while keeping the other row usable', async () => {
+    let finish!: (response: Response) => void
+    const delay = new Promise<Response>((resolve) => {
+      finish = resolve
+    })
+    const { requests } = serveNames({ delay })
+    render(<ConnectedAgents issuer="https://auth.example" />)
+    await rename(connection.id, 'Mac')
+    await waitFor(() =>
+      expect(requests.some(({ url }) => url.endsWith('/name'))).toBe(true)
+    )
+    expect(
+      screen.getByRole('button', {
+        name: 'Save name for connection connection-a'
+      })
+    ).toBeDisabled()
+    for (const action of [
+      'Renew connection',
+      'Disconnect connection',
+      'Change access for connection'
+    ]) {
+      expect(
+        screen.getByRole('button', { name: `${action} connection-a` })
+      ).toBeDisabled()
+      expect(
+        screen.getByRole('button', { name: `${action} second-connection` })
+      ).toBeEnabled()
+    }
+    expect(
+      screen.getByRole('button', {
+        name: 'Rename connection second-connection'
+      })
+    ).toBeEnabled()
+    await act(async () =>
+      finish(Response.json({ id: connection.id, displayName: 'Mac' }))
+    )
+    await screen.findByRole('heading', { name: 'Mac' })
+    expect(
+      screen.getByRole('button', { name: 'Renew connection connection-a' })
+    ).toBeEnabled()
+  })
+
+  it('keeps the current name and entered value on failure and lets the owner retry', async () => {
+    serveNames({ fail: true })
+    render(<ConnectedAgents issuer="https://auth.example" />)
+    await rename(connection.id, 'Mac')
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Could not update the connection name.'
+    )
+    expect(
+      screen.getByRole('textbox', { name: 'Connection name' })
+    ).toHaveValue('Mac')
+    expect(
+      screen.getByRole('button', {
+        name: 'Save name for connection connection-a'
+      })
+    ).toBeEnabled()
+    const card = screen
+      .getByRole('button', { name: 'Save name for connection connection-a' })
+      .closest('.MuiCard-root')!
+    expect(
+      within(card as HTMLElement).getByRole('heading', { name: 'Codex' })
+    ).toBeVisible()
+  })
+
+  it('discards a naming response after the owner changes', async () => {
+    let finish!: (response: Response) => void
+    const delay = new Promise<Response>((resolve) => {
+      finish = resolve
+    })
+    const { requests } = serveNames({ delay })
+    const view = render(<ConnectedAgents issuer="https://auth.example" />)
+    await rename(connection.id, 'Mac')
+    await waitFor(() =>
+      expect(requests.some(({ url }) => url.endsWith('/name'))).toBe(true)
+    )
+    session.ownerId = 'bob'
+    session.firebaseId = 'bob'
+    view.rerender(<ConnectedAgents issuer="https://auth.example" />)
+    await screen.findByText('You have no connected agents.')
+    await act(async () =>
+      finish(Response.json({ id: connection.id, displayName: 'Mac' }))
+    )
+    expect(
+      screen.queryByRole('heading', { name: 'Mac' })
+    ).not.toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('keeps a confirmed name when an older refresh response arrives afterwards', async () => {
+    let finishName!: (response: Response) => void
+    let finishList!: (response: Response) => void
+    let lists = 0
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        if (url.endsWith('/name'))
+          return new Promise<Response>((resolve) => {
+            finishName = resolve
+          })
+        if (url.endsWith('/completion'))
+          return Response.json({ connectionIds: [] })
+        lists++
+        if (lists === 2)
+          return new Promise<Response>((resolve) => {
+            finishList = resolve
+          })
+        return Response.json({
+          csrf: 'csrf',
+          connections: [{ ...connection, clientName: 'Codex' }],
+          nextCursor: null
+        })
+      })
+    )
+    render(<ConnectedAgents issuer="https://auth.example" />)
+    await rename(connection.id, 'Mac')
+    await waitFor(() => expect(finishName).toBeDefined())
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh connections' }))
+    await waitFor(() => expect(finishList).toBeDefined())
+    await act(async () =>
+      finishName(Response.json({ id: connection.id, displayName: 'Mac' }))
+    )
+    await screen.findByRole('heading', { name: 'Mac' })
+    await act(async () =>
+      finishList(
+        Response.json({
+          csrf: 'fresh-csrf',
+          connections: [
+            { ...connection, clientName: 'Codex', displayName: null }
+          ],
+          nextCursor: null
+        })
+      )
+    )
+    expect(screen.getByRole('heading', { name: 'Mac' })).toBeVisible()
+    expect(
+      screen.queryByRole('heading', { name: 'Codex' })
+    ).not.toBeInTheDocument()
+  })
+
+  it.each([
+    ['rename', 'Mac'],
+    ['reset', 'Codex']
+  ])(
+    'preserves a confirmed %s when disconnecting another row fails',
+    async (operation, expectedName) => {
+      let finishName!: (response: Response) => void
+      let finishDisconnect!: (response: Response) => void
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (url: string) => {
+          if (url.endsWith('/name'))
+            return new Promise<Response>((resolve) => {
+              finishName = resolve
+            })
+          if (url.endsWith('/disconnect'))
+            return new Promise<Response>((resolve) => {
+              finishDisconnect = resolve
+            })
+          if (url.endsWith('/completion'))
+            return Response.json({ connectionIds: [] })
+          return Response.json({
+            csrf: 'csrf',
+            connections: [
+              { ...connection, clientName: 'Codex', displayName: 'Old name' },
+              { ...connection, id: 'other', displayName: 'Other connection' }
+            ],
+            nextCursor: null
+          })
+        })
+      )
+      render(<ConnectedAgents issuer="https://auth.example" />)
+      await screen.findByRole('heading', { name: 'Old name' })
+      if (operation === 'rename') {
+        await rename(connection.id, expectedName)
+      } else {
+        fireEvent.click(
+          screen.getByRole('button', {
+            name: 'Reset name for connection connection-a'
+          })
+        )
+      }
+      await waitFor(() => expect(finishName).toBeDefined())
+      fireEvent.click(
+        screen.getByRole('button', { name: 'Disconnect connection other' })
+      )
+      fireEvent.click(
+        screen.getByRole('button', { name: 'Confirm disconnect' })
+      )
+      await waitFor(() => expect(finishDisconnect).toBeDefined())
+      expect(
+        screen.getByRole('heading', { name: 'Other connection' })
+      ).toBeVisible()
+      await act(async () =>
+        finishName(
+          Response.json({
+            id: connection.id,
+            displayName: operation === 'reset' ? null : expectedName
+          })
+        )
+      )
+      await screen.findByRole('heading', { name: expectedName })
+      await act(async () =>
+        finishDisconnect(new Response('{}', { status: 503 }))
+      )
+      expect(
+        screen.getAllByText(
+          'Connection details changed or are unavailable. Refresh and review again before approving.'
+        )[0]
+      ).toBeVisible()
+      expect(
+        screen
+          .getAllByRole('heading', {
+            level: 3,
+            name: /^(?!Connection details$)/
+          })
+          .map((heading) => heading.textContent)
+      ).toEqual([expectedName, 'Other connection'])
+      expect(
+        screen.getByRole('button', { name: 'Confirm disconnect' })
+      ).toBeEnabled()
+    }
+  )
+
+  it('restores the short-ID fallback when resetting a name without retained client metadata', async () => {
+    const { rows } = serveNames()
+    Object.assign(rows[0], { clientName: null, displayName: 'Old setup' })
+    render(<ConnectedAgents issuer="https://auth.example" />)
+    await screen.findByRole('heading', { name: 'Old setup' })
+    fireEvent.click(
+      screen.getByRole('button', {
+        name: 'Reset name for connection connection-a'
+      })
+    )
+    expect(
+      await screen.findByRole('heading', { name: 'Agent connection connecti' })
+    ).toBeVisible()
+  })
+})
+
 describe('ConnectedAgents', () => {
   beforeEach(() => {
     authStateReady.mockResolvedValue(undefined)
@@ -66,6 +468,89 @@ describe('ConnectedAgents', () => {
     vi.unstubAllGlobals()
     void router.push('/agents')
   })
+
+  it.each(['click', 'Enter', 'Space'])(
+    'keeps the heading, cards and refresh control mounted during a deferred refresh activated by %s',
+    async (activation) => {
+      const user = userEvent.setup()
+      let finish!: (response: Response) => void
+      const fetchPage = vi
+        .fn()
+        .mockResolvedValueOnce(
+          Response.json({
+            csrf: 'csrf',
+            connections: [connection],
+            nextCursor: null
+          })
+        )
+        .mockImplementationOnce(
+          () =>
+            new Promise<Response>((resolve) => {
+              finish = resolve
+            })
+        )
+      vi.stubGlobal('fetch', (url: string) =>
+        url.endsWith('/completion')
+          ? Response.json({ connectionIds: [] })
+          : fetchPage()
+      )
+      render(<ConnectedAgents issuer="https://auth.example" />)
+      const heading = screen.getByRole('heading', { name: 'Your connections' })
+      const cardHeading = await screen.findByRole('heading', {
+        name: 'Agent connection connecti'
+      })
+      const refresh = screen.getByRole('button', {
+        name: 'Refresh connections'
+      })
+      const headingRow = heading.parentElement!
+      const content = headingRow.parentElement!
+      const children = Array.from(content.children)
+      expect(refresh.textContent).toBe('')
+      if (activation === 'click') await user.click(refresh)
+      else {
+        refresh.focus()
+        await user.keyboard(activation === 'Enter' ? '{Enter}' : ' ')
+      }
+      await waitFor(() => expect(finish).toBeDefined())
+      expect(refresh).toBeDisabled()
+      expect(screen.getByRole('button', { name: 'Refresh connections' })).toBe(
+        refresh
+      )
+      expect(screen.getByRole('heading', { name: 'Your connections' })).toBe(
+        heading
+      )
+      expect(
+        screen.getByRole('heading', { name: 'Agent connection connecti' })
+      ).toBe(cardHeading)
+      expect(Array.from(content.children)).toEqual(children)
+      expect(refresh).toContainElement(
+        screen.getByRole('progressbar', { name: 'Loading connections' })
+      )
+      expect(screen.getAllByRole('progressbar')).toHaveLength(1)
+      fireEvent.click(refresh)
+      await user.keyboard('{Enter} ')
+      expect(fetchPage).toHaveBeenCalledTimes(2)
+      await act(async () =>
+        finish(
+          Response.json({
+            csrf: 'csrf-new',
+            connections: [
+              { ...connection, expiresAt: '2028-01-01T00:00:00.000Z' }
+            ],
+            nextCursor: null
+          })
+        )
+      )
+      expect(
+        await screen.findByText('Expires at 2028-01-01T00:00:00.000Z')
+      ).toBeVisible()
+      expect(refresh).toBeEnabled()
+      expect(screen.queryByRole('progressbar')).not.toBeInTheDocument()
+      expect(
+        screen.getByRole('heading', { name: 'Agent connection connecti' })
+      ).toBe(cardHeading)
+    }
+  )
 
   it('waits for the browser session and shows current grant metadata and disables changes while pending or disconnected', async () => {
     let ready!: () => void
@@ -95,7 +580,7 @@ describe('ConnectedAgents', () => {
       ready()
     })
     await screen.findByRole('heading', {
-      name: 'Agent connection connection-a'
+      name: 'Agent connection connecti'
     })
     for (const details of screen.getAllByRole('button', {
       name: 'Connection details'
@@ -115,7 +600,396 @@ describe('ConnectedAgents', () => {
     expect(
       screen.getByRole('button', { name: 'Disconnect connection pending' })
     ).toBeDisabled()
+    for (const id of ['pending', 'disconnected']) {
+      expect(
+        screen.getByRole('button', { name: `Rename connection ${id}` })
+      ).toBeDisabled()
+    }
   })
+
+  it.each(['HTTP 503', 'fetch rejection', 'invalid JSON'])(
+    'retains loaded cards through %s and retries in the same control',
+    async (failure) => {
+      const user = userEvent.setup()
+      let finish!: (response: Response) => void
+      let reject!: (error: Error) => void
+      const fetchPage = vi
+        .fn()
+        .mockResolvedValueOnce(
+          Response.json({
+            csrf: 'csrf',
+            connections: [connection],
+            nextCursor: null
+          })
+        )
+        .mockImplementationOnce(
+          () =>
+            new Promise<Response>((resolve, rejectResponse) => {
+              finish = resolve
+              reject = rejectResponse
+            })
+        )
+        .mockResolvedValueOnce(
+          Response.json({
+            csrf: 'new-csrf',
+            connections: [connection],
+            nextCursor: null
+          })
+        )
+      vi.stubGlobal('fetch', (url: string) =>
+        url.endsWith('/completion')
+          ? Response.json({ connectionIds: [] })
+          : fetchPage()
+      )
+      render(<ConnectedAgents issuer="https://auth.example" />)
+      const card = await screen.findByRole('heading', {
+        name: 'Agent connection connecti'
+      })
+      const heading = screen.getByRole('heading', { name: 'Your connections' })
+      const row = heading.parentElement!
+      const content = row.parentElement!
+      const children = Array.from(content.children)
+      const refresh = screen.getByRole('button', {
+        name: 'Refresh connections'
+      })
+      await user.click(refresh)
+      await waitFor(() => expect(finish).toBeDefined())
+      await act(async () => {
+        if (failure === 'fetch rejection')
+          reject(new Error('Network unavailable'))
+        else
+          finish(
+            new Response(failure === 'invalid JSON' ? '{' : '{}', {
+              status: failure === 'HTTP 503' ? 503 : 200
+            })
+          )
+      })
+      expect(await screen.findByRole('alert')).toHaveTextContent(
+        /Refresh and review again/
+      )
+      expect(
+        screen.getByRole('heading', { name: 'Agent connection connecti' })
+      ).toBe(card)
+      expect(Array.from(content.children).slice(0, children.length)).toEqual(
+        children
+      )
+      expect(refresh).toBeEnabled()
+      expect(screen.queryByRole('progressbar')).not.toBeInTheDocument()
+      await user.click(refresh)
+      await waitFor(() => expect(refresh).toBeEnabled())
+      expect(fetchPage).toHaveBeenCalledTimes(3)
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+      expect(
+        screen.getByRole('heading', { name: 'Agent connection connecti' })
+      ).toBe(card)
+    }
+  )
+
+  it('uses the same named control for initial loading, failure and retry', async () => {
+    let finish!: (response: Response) => void
+    const fetchPage = vi
+      .fn()
+      .mockImplementationOnce(
+        () =>
+          new Promise<Response>((resolve) => {
+            finish = resolve
+          })
+      )
+      .mockResolvedValueOnce(
+        Response.json({
+          csrf: 'csrf',
+          connections: [connection],
+          nextCursor: null
+        })
+      )
+    vi.stubGlobal('fetch', (url: string) =>
+      url.endsWith('/completion')
+        ? Response.json({ connectionIds: [] })
+        : fetchPage()
+    )
+    render(<ConnectedAgents issuer="https://auth.example" />)
+    const refresh = screen.getByRole('button', { name: 'Refresh connections' })
+    expect(refresh).toBeDisabled()
+    expect(refresh).toContainElement(
+      screen.getByRole('progressbar', { name: 'Loading connections' })
+    )
+    await waitFor(() => expect(finish).toBeDefined())
+    await act(async () => finish(new Response('{}', { status: 503 })))
+    expect(await screen.findByRole('alert')).toBeVisible()
+    expect(refresh).toBeEnabled()
+    fireEvent.click(refresh)
+    await screen.findByRole('heading', {
+      name: 'Agent connection connecti'
+    })
+    expect(screen.getByRole('button', { name: 'Refresh connections' })).toBe(
+      refresh
+    )
+    expect(refresh).toBeEnabled()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it.each(['account switch', 'sign out', 'browser identity change'])(
+    'clears loaded information after %s during a deferred refresh',
+    async (change) => {
+      let finish!: (response: Response) => void
+      const fetchPage = vi
+        .fn()
+        .mockResolvedValueOnce(
+          Response.json({
+            csrf: 'csrf',
+            connections: [connection],
+            nextCursor: null
+          })
+        )
+        .mockImplementationOnce(
+          () =>
+            new Promise<Response>((resolve) => {
+              finish = resolve
+            })
+        )
+        .mockResolvedValueOnce(
+          Response.json({ csrf: 'bob-csrf', connections: [], nextCursor: null })
+        )
+      vi.stubGlobal('fetch', (url: string) =>
+        url.endsWith('/completion')
+          ? Response.json({ connectionIds: [] })
+          : fetchPage()
+      )
+      const view = render(<ConnectedAgents issuer="https://auth.example" />)
+      await screen.findByRole('heading', {
+        name: 'Agent connection connecti'
+      })
+      fireEvent.click(
+        screen.getByRole('button', { name: 'Refresh connections' })
+      )
+      await waitFor(() => expect(finish).toBeDefined())
+      session.firebaseId = change === 'sign out' ? undefined : 'bob'
+      if (change !== 'browser identity change') {
+        session.ownerId = session.firebaseId
+        view.rerender(<ConnectedAgents issuer="https://auth.example" />)
+        expect(
+          screen.queryByRole('heading', {
+            name: 'Agent connection connecti'
+          })
+        ).not.toBeInTheDocument()
+      }
+      await act(async () =>
+        finish(
+          Response.json({
+            csrf: 'stale',
+            connections: [connection],
+            nextCursor: null
+          })
+        )
+      )
+      expect(
+        screen.queryByRole('heading', { name: 'Agent connection connecti' })
+      ).not.toBeInTheDocument()
+      if (change === 'account switch')
+        expect(
+          await screen.findByText('You have no connected agents.')
+        ).toBeVisible()
+    }
+  )
+
+  it.each([
+    ['HTTP 503', 'bob'],
+    ['fetch rejection', 'bob'],
+    ['invalid JSON', 'bob'],
+    ['HTTP 503', undefined],
+    ['fetch rejection', undefined],
+    ['invalid JSON', undefined]
+  ])(
+    'clears loaded cards and titles after %s when browser identity becomes %s',
+    async (failure, firebaseId) => {
+      let finish!: (response: Response) => void
+      let reject!: (error: Error) => void
+      const fetchPage = vi
+        .fn()
+        .mockResolvedValueOnce(
+          Response.json({
+            csrf: 'csrf',
+            connections: [connection],
+            nextCursor: null
+          })
+        )
+        .mockImplementationOnce(
+          () =>
+            new Promise<Response>((resolve, rejectResponse) => {
+              finish = resolve
+              reject = rejectResponse
+            })
+        )
+      vi.stubGlobal('fetch', (url: string) =>
+        url.endsWith('/completion')
+          ? Response.json({ connectionIds: [] })
+          : fetchPage()
+      )
+      render(<ConnectedAgents issuer="https://auth.example" />)
+      const card = await screen.findByRole('heading', {
+        name: 'Agent connection connecti'
+      })
+      fireEvent.click(
+        screen.getByRole('button', { name: 'Connection details' })
+      )
+      expect(screen.getByText('Selected A')).toBeVisible()
+      const refresh = screen.getByRole('button', {
+        name: 'Refresh connections'
+      })
+      fireEvent.click(refresh)
+      await waitFor(() => expect(finish).toBeDefined())
+      session.firebaseId = firebaseId
+      await act(async () => {
+        if (failure === 'fetch rejection')
+          reject(new Error('Network unavailable'))
+        else
+          finish(
+            new Response(failure === 'invalid JSON' ? '{' : '{}', {
+              status: failure === 'HTTP 503' ? 503 : 200
+            })
+          )
+      })
+      expect(await screen.findByRole('alert')).toHaveTextContent(
+        /Refresh and review again/
+      )
+      expect(card).not.toBeInTheDocument()
+      expect(screen.queryByText('Selected A')).not.toBeInTheDocument()
+      expect(refresh).toBeEnabled()
+      expect(screen.queryByRole('progressbar')).not.toBeInTheDocument()
+      expect(session.ownerId).toBe('alice')
+    }
+  )
+
+  it('keeps pagination loading separate from the refresh indicator', async () => {
+    let finish!: (response: Response) => void
+    const fetchPage = vi
+      .fn()
+      .mockResolvedValueOnce(
+        Response.json({
+          csrf: 'csrf',
+          connections: [connection],
+          nextCursor: 'next'
+        })
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise<Response>((resolve) => {
+            finish = resolve
+          })
+      )
+    vi.stubGlobal('fetch', (url: string) =>
+      url.endsWith('/completion')
+        ? Response.json({ connectionIds: [] })
+        : fetchPage()
+    )
+    render(<ConnectedAgents issuer="https://auth.example" />)
+    const more = await screen.findByRole('button', {
+      name: 'Load more connections'
+    })
+    fireEvent.click(more)
+    await waitFor(() => expect(finish).toBeDefined())
+    expect(more).toBeDisabled()
+    expect(
+      screen.getByRole('button', { name: 'Refresh connections' })
+    ).toBeDisabled()
+    expect(screen.queryByRole('progressbar')).not.toBeInTheDocument()
+    expect(
+      screen.getByRole('heading', { name: 'Agent connection connecti' })
+    ).toBeVisible()
+    await act(async () =>
+      finish(
+        Response.json({
+          csrf: 'csrf',
+          connections: [{ ...connection, id: 'second' }],
+          nextCursor: null
+        })
+      )
+    )
+    expect(
+      await screen.findByRole('heading', { name: 'Agent connection second' })
+    ).toBeVisible()
+  })
+
+  it.each(['renew', 'disconnect'])(
+    'does not show the refresh spinner during %s or its list reconciliation',
+    async (action) => {
+      let finish!: (response: Response) => void
+      let reconcile!: (response: Response) => void
+      const fetchPage = vi
+        .fn()
+        .mockResolvedValueOnce(
+          Response.json({
+            csrf: 'csrf',
+            connections: [connection],
+            nextCursor: null
+          })
+        )
+        .mockImplementationOnce(
+          () =>
+            new Promise<Response>((resolve) => {
+              reconcile = resolve
+            })
+        )
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (url: string) => {
+          if (url.endsWith('/completion'))
+            return Response.json({ connectionIds: [] })
+          if (url.endsWith('/review'))
+            return Response.json({
+              reviewToken: 'review',
+              duration: 'week',
+              previewExpiresAt: connection.expiresAt,
+              previousExpiresAt: connection.expiresAt,
+              version: 7
+            })
+          if (url.endsWith('/approve') || url.endsWith('/disconnect'))
+            return new Promise<Response>((resolve) => {
+              finish = resolve
+            })
+          return fetchPage()
+        })
+      )
+      render(<ConnectedAgents issuer="https://auth.example" />)
+      fireEvent.click(
+        await screen.findByRole('button', {
+          name:
+            action === 'renew'
+              ? 'Renew connection connection-a'
+              : 'Disconnect connection connection-a'
+        })
+      )
+      if (action === 'renew')
+        fireEvent.click(screen.getByRole('button', { name: 'Review renewal' }))
+      const approve = await screen.findByRole('button', {
+        name: action === 'renew' ? 'Approve renewal' : 'Confirm disconnect'
+      })
+      fireEvent.click(approve)
+      await waitFor(() => expect(finish).toBeDefined())
+      expect(approve).toBeDisabled()
+      expect(screen.queryByRole('progressbar')).not.toBeInTheDocument()
+      await act(async () =>
+        finish(Response.json({ expiresAt: connection.expiresAt }))
+      )
+      await waitFor(() => expect(reconcile).toBeDefined())
+      expect(screen.queryByRole('progressbar')).not.toBeInTheDocument()
+      expect(
+        screen.getByRole('heading', { name: 'Agent connection connecti' })
+      ).toBeVisible()
+      await act(async () =>
+        reconcile(
+          Response.json({
+            csrf: 'new-csrf',
+            connections: [connection],
+            nextCursor: null
+          })
+        )
+      )
+      expect(
+        screen.getByRole('button', { name: 'Refresh connections' })
+      ).toBeEnabled()
+    }
+  )
 
   it.each([
     { status: 'pending', change: null },
@@ -134,6 +1008,7 @@ describe('ConnectedAgents', () => {
             {
               ...connection,
               ...pending,
+              displayName: 'Named agent',
               ...(settled
                 ? {
                     status: 'active',
@@ -149,7 +1024,7 @@ describe('ConnectedAgents', () => {
       const user = userEvent.setup({ pointerEventsCheck: 0 })
       render(<ConnectedAgents issuer="https://auth.example" />)
       await screen.findByRole('heading', {
-        name: 'Agent connection connection-a'
+        name: 'Named agent'
       })
       const actions = [
         screen.getByRole('button', {
@@ -158,6 +1033,12 @@ describe('ConnectedAgents', () => {
         screen.getByRole('button', { name: 'Renew connection connection-a' }),
         screen.getByRole('button', {
           name: 'Disconnect connection connection-a'
+        }),
+        screen.getByRole('button', {
+          name: 'Rename connection connection-a'
+        }),
+        screen.getByRole('button', {
+          name: 'Reset name for connection connection-a'
         })
       ]
       for (const button of actions) {
@@ -358,7 +1239,7 @@ describe('connection management boundaries', () => {
     expect(screen.queryByText('Selected A')).not.toBeInTheDocument()
   })
 
-  it('appends another page, then replaces the list on refresh and clears it on failure', async () => {
+  it('appends another page, then replaces the list on refresh and retains it on failure', async () => {
     const fetchPage = vi
       .fn()
       .mockResolvedValueOnce(
@@ -377,7 +1258,7 @@ describe('connection management boundaries', () => {
             connections: [
               {
                 ...connection,
-                id: 'connection-b',
+                id: 'second-connection',
                 mode: 'edit',
                 status: 'expired',
                 credentialsPending: true
@@ -404,11 +1285,11 @@ describe('connection management boundaries', () => {
     )
     expect(
       await screen.findByRole('heading', {
-        name: 'Agent connection connection-b'
+        name: 'Agent connection second-c'
       })
     ).toBeVisible()
     expect(
-      screen.getByRole('heading', { name: 'Agent connection connection-a' })
+      screen.getByRole('heading', { name: 'Agent connection connecti' })
     ).toBeVisible()
     expect(screen.getByText('View and edit drafts')).toBeVisible()
     expect(screen.getByText('Expired')).toBeVisible()
@@ -438,9 +1319,7 @@ describe('connection management boundaries', () => {
     ).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Refresh connections' }))
     expect(await screen.findByRole('alert')).toBeVisible()
-    expect(
-      screen.queryByText('You have no connected agents.')
-    ).not.toBeInTheDocument()
+    expect(screen.getByText('You have no connected agents.')).toBeVisible()
   })
 
   it('requires a fresh review after review failure or changing the chosen duration', async () => {
@@ -645,7 +1524,7 @@ describe('connection management boundaries', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Confirm disconnect' }))
     await waitFor(() =>
       expect(
-        screen.queryByRole('heading', { name: 'Agent connection connection-a' })
+        screen.queryByRole('heading', { name: 'Agent connection connecti' })
       ).not.toBeInTheDocument()
     )
     expect(requests).toEqual([
@@ -715,7 +1594,7 @@ describe('connection management boundaries', () => {
       vi.stubGlobal('fetch', fetchConnection)
       render(<ConnectedAgents issuer="https://auth.example" />)
       await screen.findByRole('heading', {
-        name: 'Agent connection connection-a'
+        name: 'Agent connection connecti'
       })
       expect(
         screen.queryByRole('button', { name: /eligible journeys/i })
@@ -726,7 +1605,7 @@ describe('connection management boundaries', () => {
         fireEvent.click(details)
       const dynamicCard = within(
         screen
-          .getByRole('heading', { name: 'Agent connection connection-a' })
+          .getByRole('heading', { name: 'Agent connection connecti' })
           .closest('[aria-busy]') as HTMLElement
       )
       const fixedCard = within(
@@ -882,7 +1761,7 @@ describe('connection management boundaries', () => {
               expiresAt: renewed ? expiresAt : connection.expiresAt,
               version: renewed ? 8 : 7
             },
-            { ...dynamic, id: 'connection-b' }
+            { ...dynamic, id: 'second-connection' }
           ],
           nextCursor: null
         })
@@ -956,7 +1835,7 @@ describe('ConnectedAgents onboarding', () => {
       )
       expect(
         await screen.findByRole('heading', {
-          name: 'Agent connection connection-a'
+          name: 'Agent connection connecti'
         })
       ).toBeVisible()
       expect(
@@ -995,7 +1874,7 @@ describe('ConnectedAgents onboarding', () => {
     )
     expect(
       await screen.findByRole('heading', {
-        name: 'Agent connection connection-a'
+        name: 'Agent connection connecti'
       })
     ).toBeVisible()
     const add = screen.getByRole('button', { name: 'Add an agent' })
@@ -1217,7 +2096,7 @@ describe('ConnectedAgents onboarding', () => {
     )
     expect(
       await screen.findByRole('heading', {
-        name: 'Agent connection connection-a'
+        name: 'Agent connection connecti'
       })
     ).toBeVisible()
     expect(
@@ -1269,7 +2148,7 @@ describe('verified agent completion', () => {
     )
     expect(
       await screen.findByRole('heading', {
-        name: 'Agent connection connection-a'
+        name: 'Agent connection connecti'
       })
     ).toBeVisible()
     expect(screen.queryByText('Agent connected')).not.toBeInTheDocument()
@@ -1295,7 +2174,7 @@ describe('verified agent completion', () => {
       </SnackbarProvider>
     )
     await screen.findByRole('heading', {
-      name: 'Agent connection connection-a'
+      name: 'Agent connection connecti'
     })
     expect(screen.queryByText('Agent connected')).not.toBeInTheDocument()
   })
@@ -1327,7 +2206,7 @@ describe('verified agent completion', () => {
       'Agent connected'
     )
     expect(
-      screen.getByRole('heading', { name: 'Agent connection new-connection' })
+      screen.getByRole('heading', { name: 'Agent connection new-conn' })
     ).toBeVisible()
   })
 
@@ -1399,7 +2278,7 @@ describe('completion account isolation', () => {
         'Connection details changed or are unavailable'
       )
       expect(
-        screen.queryByRole('heading', { name: 'Agent connection connection-a' })
+        screen.queryByRole('heading', { name: 'Agent connection connecti' })
       ).not.toBeInTheDocument()
       expect(screen.queryByText('Agent connected')).not.toBeInTheDocument()
     } finally {
@@ -1484,7 +2363,7 @@ describe('completion refresh retry', () => {
     )
     expect(consumed).toBe(true)
     expect(
-      screen.getByRole('heading', { name: 'Agent connection connection-a' })
+      screen.getByRole('heading', { name: 'Agent connection connecti' })
     ).toBeVisible()
   })
 })
@@ -1581,7 +2460,7 @@ describe('banner setup return to Home', () => {
     response()
     render(<ConnectedAgents issuer="https://auth.example" />)
     await screen.findByRole('heading', {
-      name: 'Agent connection connection-a'
+      name: 'Agent connection connecti'
     })
     expect(router.asPath).toBe('/agents#setup')
     response({ completed: true })
@@ -1737,7 +2616,7 @@ describe('banner setup return to Home', () => {
       response()
       render(<ConnectedAgents issuer="https://auth.example" />)
       await screen.findByRole('heading', {
-        name: 'Agent connection connection-a'
+        name: 'Agent connection connecti'
       })
       fireEvent.click(
         screen.getByRole('button', { name: 'Refresh connections' })
@@ -1774,7 +2653,7 @@ describe('banner setup return to Home', () => {
     const { requests } = response({ completed: true })
     render(<ConnectedAgents issuer="https://auth.example" />)
     await screen.findByRole('heading', {
-      name: 'Agent connection connection-a'
+      name: 'Agent connection connecti'
     })
     expect(router.asPath).toBe('/agents#setup')
     expect(
@@ -1794,7 +2673,7 @@ describe('banner setup return to Home', () => {
       </FlagsProvider>
     )
     await screen.findByRole('heading', {
-      name: 'Agent connection connection-a'
+      name: 'Agent connection connecti'
     })
     fireEvent.click(screen.getByRole('button', { name: 'Add an agent' }))
     expect(sessionStorage.getItem('nextsteps.bannerSetup')).toBeNull()
@@ -1808,7 +2687,7 @@ describe('banner setup return to Home', () => {
     response({ completed: true, changeAccount: true })
     render(<ConnectedAgents issuer="https://auth.example" />)
     await screen.findByRole('heading', {
-      name: 'Agent connection connection-a'
+      name: 'Agent connection connecti'
     })
     await waitFor(() =>
       expect(
@@ -1833,7 +2712,7 @@ describe('banner setup return to Home', () => {
     const second = response({ completed: true })
     render(<ConnectedAgents issuer="https://auth.example" />)
     await screen.findByRole('heading', {
-      name: 'Agent connection connection-a'
+      name: 'Agent connection connecti'
     })
     expect(router.asPath).toBe('/agents')
     expect(
@@ -1888,7 +2767,7 @@ describe('confirmed disconnect visibility', () => {
       )
       await waitFor(() => expect(finish).toBeDefined())
       expect(
-        screen.getByRole('heading', { name: 'Agent connection connection-a' })
+        screen.getByRole('heading', { name: 'Agent connection connecti' })
       ).toBeVisible()
       expect(
         screen.getByRole('button', { name: 'Confirm disconnect' })
@@ -1909,7 +2788,7 @@ describe('confirmed disconnect visibility', () => {
       if (outcome === 'complete') {
         expect(
           screen.queryByRole('heading', {
-            name: 'Agent connection connection-a'
+            name: 'Agent connection connecti'
           })
         ).not.toBeInTheDocument()
       } else if (outcome === 'pending') {
@@ -1948,7 +2827,7 @@ describe('confirmed disconnect visibility', () => {
         )
         expect(
           screen.queryByRole('heading', {
-            name: 'Agent connection connection-a'
+            name: 'Agent connection connecti'
           })
         ).not.toBeInTheDocument()
       }
@@ -2007,6 +2886,78 @@ describe('independent connection actions', () => {
   })
 
   afterEach(() => vi.unstubAllGlobals())
+
+  it('blocks naming on a pending renewal row and keeps its review when another row is renamed', async () => {
+    let finishReview!: (response: Response) => void
+    let finishName!: (response: Response) => void
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        if (url.endsWith('/review'))
+          return new Promise<Response>((resolve) => {
+            finishReview = resolve
+          })
+        if (url.endsWith('/name'))
+          return new Promise<Response>((resolve) => {
+            finishName = resolve
+          })
+        if (url.endsWith('/completion'))
+          return Response.json({ connectionIds: [] })
+        return Response.json({
+          csrf: 'csrf',
+          connections: [connection, { ...connection, id: 'connection-b' }],
+          nextCursor: null
+        })
+      })
+    )
+    render(<ConnectedAgents issuer="https://auth.example" />)
+    fireEvent.click(
+      await screen.findByRole('button', {
+        name: 'Renew connection connection-a'
+      })
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Review renewal' }))
+    await waitFor(() => expect(finishReview).toBeDefined())
+    expect(
+      screen.getByRole('button', { name: 'Rename connection connection-a' })
+    ).toBeDisabled()
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Rename connection connection-b' })
+    )
+    fireEvent.change(screen.getByRole('textbox', { name: 'Connection name' }), {
+      target: { value: 'Codex on PC' }
+    })
+    fireEvent.click(
+      screen.getByRole('button', {
+        name: 'Save name for connection connection-b'
+      })
+    )
+    await waitFor(() => expect(finishName).toBeDefined())
+    await act(async () =>
+      finishReview(
+        Response.json({
+          reviewToken: 'review-a',
+          version: 7,
+          previewExpiresAt: '2028-01-01',
+          previousExpiresAt: connection.expiresAt
+        })
+      )
+    )
+    expect(
+      screen.getByRole('button', { name: 'Approve renewal' })
+    ).toBeEnabled()
+    await act(async () =>
+      finishName(
+        Response.json({ id: 'connection-b', displayName: 'Codex on PC' })
+      )
+    )
+    expect(
+      await screen.findByRole('heading', { name: 'Codex on PC' })
+    ).toBeVisible()
+    expect(
+      screen.getByRole('button', { name: 'Approve renewal' })
+    ).toBeEnabled()
+  })
 
   it('keeps B usable while A reviews and does not replace B confirmation with A review', async () => {
     let finishReview!: (response: Response) => void
@@ -2464,7 +3415,7 @@ describe('connection mutation reconciliation', () => {
       'cursor-b'
     )
     expect(
-      screen.getByRole('heading', { name: 'Agent connection connection-a' })
+      screen.getByRole('button', { name: 'Renew connection connection-a' })
     ).toBeVisible()
     expect(screen.getByText(/Pending: new work is blocked/)).toBeVisible()
     fireEvent.click(
@@ -2490,7 +3441,7 @@ describe('connection mutation reconciliation', () => {
       screen.getByRole('button', { name: 'Confirm disconnect' })
     ).toBeEnabled()
     expect(
-      screen.getByRole('heading', { name: 'Agent connection connection-b' })
+      screen.getByRole('button', { name: 'Renew connection connection-b' })
     ).toBeVisible()
     fireEvent.click(screen.getByRole('button', { name: 'Confirm disconnect' }))
     await reply(await next(a.path), { status: 'complete' })
@@ -2509,14 +3460,14 @@ describe('connection mutation reconciliation', () => {
     await reply(a, { status: 'complete' })
     await page(await next(''), [second])
     expect(
-      screen.queryByRole('heading', { name: 'Agent connection connection-a' })
+      screen.queryByRole('button', { name: 'Renew connection connection-a' })
     ).not.toBeInTheDocument()
     await page(staleRefresh)
     expect(
-      screen.queryByRole('heading', { name: 'Agent connection connection-a' })
+      screen.queryByRole('button', { name: 'Renew connection connection-a' })
     ).not.toBeInTheDocument()
     expect(
-      screen.getByRole('heading', { name: 'Agent connection connection-b' })
+      screen.getByRole('button', { name: 'Renew connection connection-b' })
     ).toBeVisible()
   })
 
