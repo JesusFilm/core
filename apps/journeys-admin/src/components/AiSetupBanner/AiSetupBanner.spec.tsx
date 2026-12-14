@@ -520,7 +520,7 @@ describe('AiSetupBanner', () => {
     })
     expect(push).toHaveBeenCalledWith('/journeys/created')
     expect(writeText).toHaveBeenCalledWith(
-      'Use NextSteps MCP to update the journey at https://your.nextstep.is/untitled-journey-actual-link about finding hope in a difficult week. Make it a short reflection with one engaging question and one practical next step.'
+      'Use NextSteps MCP to update the journey at https://your.nextstep.is/untitled-journey-actual-link. Make it a short, welcoming introduction to the Christian gospel for someone exploring faith.\n\nHelp the reader understand that God loves them and wants them to know him. Explain how sin separates us from God and how Jesus’ death and resurrection make it possible to be reconciled to God. Show what it means to respond by trusting Jesus as Savior and Lord. End with a gentle invitation to respond in faith or keep exploring.\n\nDecide how to split the story across cards so it flows naturally. Give readers meaningful choices they can tap, such as exploring a question, taking a moment to reflect, or continuing to the next part. Use relevant images where they help communicate the point of the card, and keep the text and buttons easy to read.\n\nWhichever path a reader takes, add further-reading links to the final card they land on. Choose resources that fit that ending and use link labels that tell readers what they’ll find.'
     )
     expect(push.mock.invocationCallOrder[0]).toBeLessThan(
       writeText.mock.invocationCallOrder[0]
