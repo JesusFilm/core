@@ -159,7 +159,7 @@ mediaComponentLanguage.openapi(route, async (c) => {
   const apiSessionId = c.req.query('apiSessionId') ?? '6622f10d2260a8.05128925'
 
   const cacheKey = generateCacheKey([
-    'media-component-language',
+    'media-component-language-v2',
     mediaComponentId ?? '',
     languageId ?? '',
     expand,
