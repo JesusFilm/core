@@ -939,7 +939,8 @@ describe('videoVariantUpload lifecycle API', () => {
       slug: 'video-slug/en'
     } as any)
     prismaMock.videoVariant.update.mockResolvedValue({
-      id: 'variant-id'
+      id: 'variant-id',
+      languageId: '529'
     } as any)
     prismaMock.videoVariantUpload.update.mockResolvedValue({} as any)
     prismaMock.videoVariantUpload.findUniqueOrThrow.mockResolvedValue({
@@ -1025,7 +1026,8 @@ describe('videoVariantUpload lifecycle API', () => {
       slug: 'video-slug/en'
     } as any)
     prismaMock.videoVariant.update.mockResolvedValue({
-      id: 'variant-id'
+      id: 'variant-id',
+      languageId: '529'
     } as any)
     prismaMock.videoVariantUpload.update.mockResolvedValue({} as any)
     prismaMock.videoVariantUpload.findUniqueOrThrow.mockResolvedValue({

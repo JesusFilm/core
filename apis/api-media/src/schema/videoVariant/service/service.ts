@@ -374,7 +374,7 @@ export async function saveUploadedVideoVariant({
   onSaved,
   logger
 }: SaveUploadedVideoVariantInput): Promise<VideoVariant> {
-  const { videoId, languageId, edition } = identity
+  const { videoId, edition } = identity
   await assertVariantWriteAllowedForContainer({
     videoId,
     hls: media.hls,
@@ -390,6 +390,9 @@ export async function saveUploadedVideoVariant({
           data
         })
       : await prisma.videoVariant.create({ data: { ...identity, ...data } })
+  // The saved row's language, which differs from the upload's if the existing
+  // Variant was reassigned to another language.
+  const { languageId } = variant
 
   try {
     if (published) {
@@ -422,9 +425,7 @@ export async function saveUploadedVideoVariant({
   // Not gated on this being the language's first Variant, unlike
   // createVideoVariant: the flag can be reset after the first upload (a WESS
   // import did this to 16 languages), and the next upload should repair it.
-  // The saved row's language, which differs from the upload's if the Variant
-  // was reassigned.
-  if (published) await markLanguageHasVideos(variant.languageId)
+  if (published) await markLanguageHasVideos(languageId)
 
   await onSaved?.(variant)
 
