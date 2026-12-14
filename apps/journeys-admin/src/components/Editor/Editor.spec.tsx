@@ -123,7 +123,7 @@ describe('Editor', () => {
     } as unknown as NextRouter)
   })
 
-  it('places the invitation between the toolbar and JourneyFlow while keeping editing available', async () => {
+  it('renders the editor overlay after JourneyFlow while keeping editing available', async () => {
     ;(useMediaQuery as Mock).mockImplementation(() => true)
     render(
       <FlagsProvider flags={{ nextstepsMcp: true }}>
@@ -169,7 +169,7 @@ describe('Editor', () => {
         Node.DOCUMENT_POSITION_FOLLOWING
     ).toBeTruthy()
     expect(
-      invitation.compareDocumentPosition(screen.getByTestId('LayeredView')) &
+      screen.getByTestId('LayeredView').compareDocumentPosition(invitation) &
         Node.DOCUMENT_POSITION_FOLLOWING
     ).toBeTruthy()
     expect(screen.getByTestId('LayeredView')).toBeVisible()
