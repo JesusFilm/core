@@ -19,8 +19,8 @@ import { useTranslation } from 'next-i18next/pages'
 import { useSnackbar } from 'notistack'
 import { ReactElement, useCallback, useEffect, useRef, useState } from 'react'
 
-import ChevronDownIcon from '@core/shared/ui/icons/ChevronDown'
 import ArrowRefreshIcon from '@core/shared/ui/icons/ArrowRefresh6'
+import ChevronDownIcon from '@core/shared/ui/icons/ChevronDown'
 import { isDynamicPolicy } from '@core/yoga/mcp/accessPolicy'
 
 import {
