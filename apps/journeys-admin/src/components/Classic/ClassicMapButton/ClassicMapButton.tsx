@@ -5,15 +5,13 @@ import { type ReactElement } from 'react'
 import { ActiveSlide, useEditor } from '@core/journeys/ui/EditorProvider'
 
 import { type ClassicCardRect } from '../ClassicCardArea/utils/getClassicCardRect'
+import {
+  CLASSIC_MAP_BUTTON_EDGE_GAP,
+  CLASSIC_MAP_BUTTON_GAP,
+  CLASSIC_MAP_BUTTON_SIZE
+} from '../constants'
 
 import { ClassicMapIcon } from './ClassicMapIcon'
-
-export const CLASSIC_MAP_BUTTON_SIZE = 48
-// gap between the card's right edge and the button, matching the space above
-// the card. It narrows only when the screen leaves less room than that.
-export const CLASSIC_MAP_BUTTON_GAP = 32
-// kept clear of the screen edge when the card leaves little room beside it
-const CLASSIC_MAP_BUTTON_EDGE_GAP = 2
 
 interface ClassicMapButtonProps {
   // where the card sits in the card area

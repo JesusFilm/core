@@ -13,4 +13,15 @@ export const CLASSIC_BOTTOM_SPACE =
 // centred, so the vertical gutter is the space both above it (where the step
 // counter sits) and below it.
 export const CLASSIC_CARD_VERTICAL_GUTTER = 32
-export const CLASSIC_CARD_HORIZONTAL_GUTTER = 24
+
+// The map button sits beside the card's bottom right corner
+export const CLASSIC_MAP_BUTTON_SIZE = 48
+// gap between the card's right edge and the button
+export const CLASSIC_MAP_BUTTON_GAP = 32
+// gap between the button and the edge of the screen
+export const CLASSIC_MAP_BUTTON_EDGE_GAP = 16
+
+// The card is centred, so each side keeps the room the map button needs on the
+// right: its gap from the card, the button, and its gap from the screen edge.
+export const CLASSIC_CARD_HORIZONTAL_GUTTER =
+  CLASSIC_MAP_BUTTON_GAP + CLASSIC_MAP_BUTTON_SIZE + CLASSIC_MAP_BUTTON_EDGE_GAP

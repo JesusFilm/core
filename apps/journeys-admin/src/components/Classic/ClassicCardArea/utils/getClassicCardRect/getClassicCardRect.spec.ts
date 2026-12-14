@@ -2,14 +2,15 @@ import { getClassicCardRect } from './getClassicCardRect'
 
 describe('getClassicCardRect', () => {
   it('centres the scaled card in the area', () => {
-    // 844px phone: 644px between the top toolbar and the bottom toolbars
+    // 844px phone: 644px between the top toolbar and the bottom toolbars.
+    // The width limits the card: 96px is kept on each side.
     const rect = getClassicCardRect({ width: 390, height: 644 })
-    const scale = (644 - 64) / 674
+    const cardHeight = (674 * (390 - 192)) / 324
 
-    expect(rect?.top).toBeCloseTo(32)
-    expect(rect?.bottom).toBeCloseTo(644 - 32)
-    expect(rect?.left).toBeCloseTo((390 - 324 * scale) / 2)
-    expect(rect?.right).toBeCloseTo((390 + 324 * scale) / 2)
+    expect(rect?.left).toBeCloseTo(96)
+    expect(rect?.right).toBeCloseTo(390 - 96)
+    expect(rect?.top).toBeCloseTo((644 - cardHeight) / 2)
+    expect(rect?.bottom).toBeCloseTo((644 + cardHeight) / 2)
   })
 
   it('returns undefined before the area is measured', () => {

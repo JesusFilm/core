@@ -66,11 +66,11 @@ describe('ClassicEditor', () => {
     })
   })
 
-  it('scales the card to the space above the bottom toolbars', () => {
+  it('scales the card to the space left beside the map button', () => {
     renderEditor()
 
     expect(screen.getByTestId('ClassicCardFrame')).toHaveStyle({
-      transform: `scale(${(644 - 64) / 674})`
+      transform: `scale(${(390 - 192) / 324})`
     })
   })
 
