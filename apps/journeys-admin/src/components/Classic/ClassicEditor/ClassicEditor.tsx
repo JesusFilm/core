@@ -17,10 +17,11 @@ import { FontLoader } from '../../Editor/FontLoader/FontLoader'
 import { Hotkeys } from '../../Editor/Hotkeys'
 import { MuxVideoUploadProvider } from '../../MuxVideoUploadProvider'
 import { ClassicBottomToolbar } from '../ClassicBottomToolbar'
-import { ClassicCanvas } from '../ClassicCanvas'
+import { ClassicCardArea } from '../ClassicCardArea'
 import { ClassicKeyboardProvider } from '../ClassicKeyboardProvider'
 import { ClassicPinnedTopBar } from '../ClassicPinnedTopBar'
 import { ClassicSelectionProvider } from '../ClassicSelectionProvider'
+import { ClassicStatusBar } from '../ClassicStatusBar'
 import { ClassicToolbar } from '../ClassicToolbar'
 import { CLASSIC_BOTTOM_SPACE } from '../constants'
 
@@ -72,6 +73,7 @@ export function ClassicEditor({
                   ]}
                 />
                 <Hotkeys />
+                <ClassicStatusBar />
                 <ClassicSelectionProvider>
                   <ClassicKeyboardProvider>
                     <Stack
@@ -86,7 +88,7 @@ export function ClassicEditor({
                         <ClassicToolbar user={user} />
                       </ClassicPinnedTopBar>
                       <Box sx={{ flexGrow: 1, minHeight: 0 }}>
-                        <ClassicCanvas />
+                        <ClassicCardArea />
                       </Box>
                       <Box
                         data-testid="ClassicBottomToolbarSpace"

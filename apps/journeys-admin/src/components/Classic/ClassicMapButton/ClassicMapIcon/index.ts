@@ -1,0 +1,1 @@
+export { ClassicMapIcon } from './ClassicMapIcon'
