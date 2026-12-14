@@ -165,6 +165,11 @@ export function AgentSetup(): ReactElement | null {
                 </Button>
               </CopyBox>
             </Stack>
+            <Typography>
+              {t(
+                'Follow the sign-in link and sign in to Next Steps. On Connect an agent, choose View only or View and edit, review the duration, and approve the connection. View and edit is available only when your client requests it. Return to your client and ask it to list the journeys it can see.'
+              )}
+            </Typography>
             <Link
               href="https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt"
               target="_blank"
