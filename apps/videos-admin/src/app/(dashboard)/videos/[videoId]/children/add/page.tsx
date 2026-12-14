@@ -12,6 +12,7 @@ import { ReactElement, useState } from 'react'
 import { graphql } from '@core/shared/gql'
 import { Dialog } from '@core/shared/ui/Dialog'
 
+import { getErrorMessage } from '../../../../../../libs/getErrorMessage'
 import { VideoCreateForm } from '../../../_VideoCreateForm'
 
 import { ExistingVideoByIdSelector } from './_ExistingVideoByIdSelector'
@@ -21,6 +22,7 @@ const GET_VIDEO_CHILDREN = graphql(`
   query GetVideoChildren($id: ID!) {
     adminVideo(id: $id) {
       id
+      label
       children {
         id
       }
@@ -62,8 +64,8 @@ export default function AddChildren(): ReactElement {
         scroll: false
       })
     },
-    onError: () => {
-      enqueueSnackbar('Failed to add video as child.', {
+    onError: (error) => {
+      enqueueSnackbar(getErrorMessage(error, 'Failed to add video as child.'), {
         variant: 'error'
       })
     }
@@ -142,11 +144,13 @@ export default function AddChildren(): ReactElement {
         />
       ) : addMethod === 'existing' ? (
         <ExistingVideoSelector
+          parentLabel={data.adminVideo.label}
           onSelect={handleExistingVideoSelect}
           onCancel={handleCancel}
         />
       ) : (
         <ExistingVideoByIdSelector
+          parentLabel={data.adminVideo.label}
           onSelect={handleExistingVideoSelect}
           onCancel={handleCancel}
         />
