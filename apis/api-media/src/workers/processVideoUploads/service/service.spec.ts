@@ -63,6 +63,9 @@ describe('processVideoUploads service', () => {
     prismaMock.$transaction.mockImplementation(async (transaction) => {
       return await transaction(prismaMock)
     })
+    prismaMock.videoVariant.findUniqueOrThrow.mockResolvedValue({
+      videoId: 'video-id'
+    } as any)
   })
 
   it('creates or updates variant when mux video is ready', async () => {

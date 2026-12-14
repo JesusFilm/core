@@ -56,6 +56,9 @@ describe('videoVariantUpload lifecycle API', () => {
       roles: ['publisher']
     })
     ;(processVideoUploadsQueue.add as Mock).mockResolvedValue({ id: 'job-id' })
+    prismaMock.videoVariant.findUniqueOrThrow.mockResolvedValue({
+      videoId: 'video-id'
+    } as any)
   })
 
   it('starts and records a durable upload row', async () => {

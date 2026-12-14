@@ -176,10 +176,13 @@ describe('videoVariant service', () => {
         ...variant,
         videoId: 'series'
       })
-      prismaMock.video.findUnique.mockImplementation((async ({ where }) =>
-        where.id === 'series'
-          ? { label: 'series', childIds: [] }
-          : { label: 'episode', childIds: [] }) as any)
+      prismaMock.video.findUnique.mockImplementation(((args: {
+        where: { id: string }
+      }) =>
+        Promise.resolve({
+          label: args.where.id === 'series' ? 'series' : 'episode',
+          childIds: []
+        })) as any)
 
       await expect(
         saveUploadedVideoVariant({
