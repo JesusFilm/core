@@ -11,6 +11,11 @@ RUN apk upgrade --update-cache --available && \
     apk add g++ make python3 py3-pip curl-dev && \
     rm -rf /var/cache/apk/*
 
+# Extend Node's trust with the AWS RDS roots for the Users database region.
+COPY ./apis/api-users/certificates/aws-rds-us-east-2.pem /usr/local/share/ca-certificates/aws-rds-us-east-2.pem
+ENV NODE_EXTRA_CA_CERTS=/usr/local/share/ca-certificates/aws-rds-us-east-2.pem
+RUN node -e 'if (require("node:tls").getCACertificates("extra").length === 0) throw new Error("AWS RDS CA bundle was not loaded")'
+
 WORKDIR /app
 COPY ./dist/apps/api-users .
 COPY ./libs/prisma/users/db ./prisma/db
