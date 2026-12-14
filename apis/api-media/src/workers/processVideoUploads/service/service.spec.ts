@@ -87,7 +87,8 @@ describe('processVideoUploads service', () => {
       slug: 'variant-slug'
     } as any)
     prismaMock.videoVariant.update.mockResolvedValue({
-      id: 'variant-id'
+      id: 'variant-id',
+      languageId: '529'
     } as any)
 
     await service(mockJob, mockLogger)
@@ -170,7 +171,8 @@ describe('processVideoUploads service', () => {
       slug: 'variant-slug'
     } as any)
     prismaMock.videoVariant.update.mockResolvedValue({
-      id: 'variant-id'
+      id: 'variant-id',
+      languageId: '529'
     } as any)
 
     await service(uploadJob, mockLogger)
