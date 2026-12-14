@@ -7,7 +7,7 @@ output "repository_name" {
 }
 
 output "target_groups" {
-  value = { for name, group in aws_lb_target_group.mcp : name => group.arn }
+  value = local.mcp_target_groups
 }
 
 output "users_issuer_target_group_arn" {

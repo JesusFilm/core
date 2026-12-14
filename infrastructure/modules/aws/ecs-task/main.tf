@@ -28,10 +28,10 @@ resource "aws_ecr_lifecycle_policy" "ecr_policy" {
   })
 }
 locals {
-  environment_variables = concat(var.environment_variables, [
+  environment_variables = distinct(concat(var.environment_variables, [
     for name in var.optional_environment_variables : name
     if !contains(var.environment_variables, name) && try(nonsensitive(trimspace(data.doppler_secrets.app.map[name]) != ""), false)
-  ])
+  ]))
 }
 
 resource "aws_ssm_parameter" "parameters" {

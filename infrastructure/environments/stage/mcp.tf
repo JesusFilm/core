@@ -72,7 +72,7 @@ locals {
       "JOURNEYS_MCP_AUTHORITY_SECRET", "MEDIA_MCP_INTERNAL_SECRET"
     ]
     media = [
-      "MCP_READ_PUBLIC_KEY", "MEDIA_MCP_INTERNAL_SECRET", "JOURNEYS_ADMIN_URL",
+      "MCP_READ_PUBLIC_KEY", "MEDIA_MCP_INTERNAL_SECRET",
       "MEDIA_MCP_AUTHORITY_SECRET", "MCP_PERMISSION_MEDIA_SECRET"
     ]
   }
@@ -97,6 +97,7 @@ module "mcp_next_steps" {
     hosts                  = local.mcp_hosts
     zone_id                = module.route53_stage_central_jesusfilm_org.zone_id
     public_alb_dns         = module.stage.public_alb.dns_name
+    public_alb_arn         = module.stage.public_alb.arn
     internal_alb_dns       = module.stage.internal_alb.dns_name
     internal_alb_arn       = module.stage.internal_alb.arn
     certificate_arn        = aws_acm_certificate_validation.stage.certificate_arn

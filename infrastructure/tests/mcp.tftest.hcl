@@ -1,9 +1,6 @@
 # Every run uses a mocked AWS provider and plan-only execution. No credentials,
 # backend, Doppler reads, AWS requests or apply operations are involved.
 mock_provider "aws" {
-  mock_resource "aws_lb_target_group" {
-    defaults = { arn = "arn:aws:elasticloadbalancing:us-east-2:123456789012:targetgroup/mock/1234567890123456" }
-  }
   mock_resource "aws_lb_listener" {
     defaults = { arn = "arn:aws:elasticloadbalancing:us-east-2:123456789012:listener/app/mock/1234567890123456/1234567890123456" }
   }
@@ -24,6 +21,16 @@ mock_provider "aws" {
   }
   mock_data "aws_caller_identity" {
     defaults = { account_id = "123456789012" }
+  }
+  mock_resource "aws_lb_target_group" {
+    defaults = {
+      arn = "arn:aws:elasticloadbalancing:us-east-2:123456789012:targetgroup/mcp/1234567890123456"
+    }
+  }
+  mock_resource "aws_wafv2_web_acl" {
+    defaults = {
+      arn = "arn:aws:wafv2:us-east-2:123456789012:regional/webacl/mock/12345678-abcd-1234-abcd-123456789012"
+    }
   }
   mock_resource "aws_ecr_repository" {
     defaults = {
@@ -52,6 +59,7 @@ variables {
     }
     zone_id                = "Z0000000000000"
     public_alb_dns         = "public-alb.example.test"
+    public_alb_arn         = "arn:aws:elasticloadbalancing:us-east-2:123456789012:loadbalancer/app/public/1234567890123456"
     internal_alb_dns       = "internal-alb.example.test"
     internal_alb_arn       = "arn:aws:elasticloadbalancing:us-east-2:123456789012:loadbalancer/app/internal/1234567890123456"
     certificate_arn        = "arn:aws:acm:us-east-2:123456789012:certificate/12345678-1234-1234-1234-123456789012"
@@ -82,8 +90,16 @@ run "disabled_bootstrap" {
     error_message = "The repository must be preparable before an image exists."
   }
   assert {
-    condition     = length(aws_ecs_service.mcp) == 0 && length(aws_ecs_task_definition.mcp) == 0 && length(aws_ssm_parameter.runtime) == 0 && length(aws_lb_listener.mcp_private) == 0 && length(aws_lb_listener_rule.mcp_public) == 0 && length(aws_route53_record.mcp) == 0
+    condition     = length(aws_ecs_service.mcp) == 0 && length(aws_ecs_task_definition.mcp) == 0 && length(aws_ssm_parameter.runtime) == 0 && length(aws_lb_listener.mcp_private) == 0 && length(aws_lb_listener_rule.mcp_public) == 0 && length(aws_route53_record.mcp) == 0 && length(aws_wafv2_web_acl_association.mcp) == 0
     error_message = "Bootstrap must not start tasks, provision secrets or expose ingress."
+  }
+  assert {
+    condition = (
+      aws_cloudwatch_log_group.mcp.name == "/ecs/jfp-mcp-next-steps-stage" &&
+      aws_cloudwatch_log_group.mcp.retention_in_days == 14 &&
+      jsondecode(aws_ecr_lifecycle_policy.mcp.policy).rules[0].selection.countNumber == 30
+    )
+    error_message = "Keep logs and recent rollback images even while the runtime is disabled."
   }
 }
 
@@ -100,6 +116,18 @@ run "enabled_stage" {
       MCP_PUBLIC_URL = "https://mcp-nextsteps.stage.central.jesusfilm.org/mcp"
       MCP_AUTH_MODE  = "granted-reads"
     }
+  }
+  override_resource {
+    target = aws_lb_target_group.mcp_public
+    values = { arn = "arn:aws:elasticloadbalancing:us-east-2:123456789012:targetgroup/mcp-public/1234567890123456" }
+  }
+  override_resource {
+    target = aws_lb_target_group.mcp_private
+    values = { arn = "arn:aws:elasticloadbalancing:us-east-2:123456789012:targetgroup/mcp-private/1234567890123456" }
+  }
+  override_resource {
+    target = aws_lb_target_group.users_issuer
+    values = { arn = "arn:aws:elasticloadbalancing:us-east-2:123456789012:targetgroup/users-issuer/1234567890123456" }
   }
   assert {
     condition = (
@@ -138,7 +166,7 @@ run "enabled_stage" {
     error_message = "Reads-only MCP must inject endpoints as plain environment and publish only its exchange credential. Runtime limits use code defaults."
   }
   assert {
-    condition     = length(aws_lb_target_group.mcp) == 2 && length(aws_lb_listener_rule.mcp_public) == 2 && length(aws_lb_listener_rule.users_issuer) == 8 && length(aws_lb_listener_rule.mcp_private) == 4
+    condition     = length(aws_lb_target_group.mcp_public) == 1 && length(aws_lb_target_group.mcp_private) == 1 && length(aws_lb_listener_rule.mcp_public) == 2 && length(aws_lb_listener_rule.users_issuer) == 11 && length(aws_lb_listener_rule.mcp_private) == 4
     error_message = "Stage must compose both ingress classes and all public issuer route families."
   }
   assert {
@@ -146,7 +174,47 @@ run "enabled_stage" {
     error_message = "Private TLS and public fallback must fail closed."
   }
   assert {
-    condition     = aws_ecs_service.mcp[0].desired_count == 2 && aws_ecs_service.mcp[0].network_configuration[0].assign_public_ip == false && aws_ecs_service.mcp[0].deployment_minimum_healthy_percent == 100 && aws_lb_target_group.mcp["public"].deregistration_delay == "30"
+    condition = (
+      alltrue([for rule in aws_lb_listener_rule.mcp_public :
+        rule.action[0].target_group_arn == aws_lb_target_group.mcp_public[0].arn &&
+        toset(flatten([for condition in rule.condition : [for header in condition.host_header : header.values]])) == toset([var.ingress.hosts.public])
+      ]) &&
+      alltrue([for rule in aws_lb_listener_rule.users_issuer :
+        rule.action[0].target_group_arn == aws_lb_target_group.users_issuer[0].arn &&
+        toset(flatten([for condition in rule.condition : [for header in condition.host_header : header.values]])) == toset([var.ingress.hosts.issuer])
+      ]) &&
+      aws_lb_listener_rule.mcp_private["mcp"].action[0].target_group_arn == aws_lb_target_group.mcp_private[0].arn &&
+      aws_lb_target_group.mcp_public[0].arn != aws_lb_target_group.mcp_private[0].arn &&
+      aws_lb_listener_rule.mcp_public_deny[0].priority == 229 &&
+      toset(flatten([for condition in aws_lb_listener_rule.mcp_public_deny[0].condition : [for header in condition.host_header : header.values]])) == toset([var.ingress.hosts.public, var.ingress.hosts.issuer])
+    )
+    error_message = "Public and private traffic must reach distinct targets. Only the two MCP hosts may reach the public priority-229 deny rule."
+  }
+  assert {
+    condition = (
+      jsondecode(aws_ecs_task_definition.mcp[0].container_definitions)[0].image == "${aws_ecr_repository.mcp.repository_url}@${var.image_digest}" &&
+      length(jsondecode(aws_iam_role_policy.execution[0].policy).Statement) == 4 &&
+      toset(flatten([for statement in jsondecode(aws_iam_role_policy.execution[0].policy).Statement : statement.Action])) == toset([
+        "ecr:GetAuthorizationToken", "ecr:BatchCheckLayerAvailability", "ecr:GetDownloadUrlForLayer", "ecr:BatchGetImage",
+        "ssm:GetParameters", "logs:CreateLogStream", "logs:PutLogEvents"
+      ]) &&
+      contains([for statement in jsondecode(aws_iam_role_policy.execution[0].policy).Statement : jsonencode(statement.Resource)], jsonencode(aws_ecr_repository.mcp.arn)) &&
+      contains([for statement in jsondecode(aws_iam_role_policy.execution[0].policy).Statement : jsonencode(statement.Resource)], jsonencode([aws_ssm_parameter.runtime["MCP_EXCHANGE_CLIENT_SECRET"].arn])) &&
+      contains([for statement in jsondecode(aws_iam_role_policy.execution[0].policy).Statement : jsonencode(statement.Resource)], jsonencode("${aws_cloudwatch_log_group.mcp.arn}:*"))
+    )
+    error_message = "Run only the qualified image digest. Scope the execution role to its image repository, injected parameters and retained logs."
+  }
+  assert {
+    condition = (
+      aws_wafv2_web_acl_association.mcp[0].resource_arn == var.ingress.public_alb_arn &&
+      length(one(aws_wafv2_web_acl.mcp[0].default_action).allow) == 1 &&
+      one(one(aws_wafv2_web_acl.mcp[0].rule).statement).rate_based_statement[0].limit == 300 &&
+      one(one(aws_wafv2_web_acl.mcp[0].rule).statement).rate_based_statement[0].aggregate_key_type == "IP"
+    )
+    error_message = "Apply an IP-based limit for scoped OAuth traffic while allowing unrelated shared-ALB requests."
+  }
+  assert {
+    condition     = aws_ecs_service.mcp[0].desired_count == 2 && aws_ecs_service.mcp[0].network_configuration[0].assign_public_ip == false && aws_ecs_service.mcp[0].deployment_minimum_healthy_percent == 100 && aws_lb_target_group.mcp_public[0].deregistration_delay == "30"
     error_message = "Qualification requires private tasks, two replicas and bounded rolling drain."
   }
   assert {
@@ -169,6 +237,8 @@ run "enabled_stage" {
       ["/interaction/abc-123", "GET"],
       ["/connections", "POST"]
       ], [for operation in ["details", "review", "decision"] : ["/interaction/abc-123/${operation}", "POST"]],
+      [["/connection-completion", "POST"]],
+      [for request in setproduct(["/connections/completion", "/connections/banner-start", "/connections/banner-completion", "/connections/abc-123/name"], ["POST", "OPTIONS"]) : tolist(request)],
       [for operation in ["review", "approve", "access-options", "access-review", "access-approve", "disconnect", "members"] : ["/connections/abc-123/${operation}", "OPTIONS"]]) :
       anytrue([for rule in aws_lb_listener_rule.users_issuer :
         anytrue(flatten([for condition in rule.condition : [for pattern in condition.path_pattern : can(regex(one(pattern.regex_values), request[0]))]])) &&
@@ -178,7 +248,7 @@ run "enabled_stage" {
     error_message = "Every public issuer route family must permit its contracted method."
   }
   assert {
-    condition = alltrue([for request in [["/token", "GET"], ["/jwks", "POST"], ["/auth", "DELETE"], ["/interaction/abc-123", "POST"], ["/connections/abc-123/approve", "GET"]] :
+    condition = alltrue([for request in [["/token", "GET"], ["/jwks", "POST"], ["/auth", "DELETE"], ["/interaction/abc-123", "POST"], ["/connections/abc-123/approve", "GET"], ["/connection-completion", "OPTIONS"], ["/connections/abc-123/name", "GET"]] :
       !anytrue([for rule in aws_lb_listener_rule.users_issuer :
         anytrue(flatten([for condition in rule.condition : [for pattern in condition.path_pattern : can(regex(one(pattern.regex_values), request[0]))]])) &&
         anytrue(flatten([for condition in rule.condition : [for method in condition.http_request_method : contains(method.values, request[1])]]))
@@ -187,7 +257,7 @@ run "enabled_stage" {
     error_message = "A matching public path must not bypass its HTTP method restriction."
   }
   assert {
-    condition = alltrue(flatten([for path in ["/graphql", "/health", "/.well-known/apollo/server-health", "/token/introspection", "/internal/reads/exchange", "/internal/permissions/begin", "/internal/operations", "/connections/id/unrecognized", "/auth/id/extra"] :
+    condition = alltrue(flatten([for path in ["/graphql", "/health", "/.well-known/apollo/server-health", "/token/introspection", "/internal/reads/exchange", "/internal/permissions/begin", "/internal/operations", "/connections/id/unrecognized", "/connections/abc-123/delete", "/auth/id/extra"] :
       [for rule in aws_lb_listener_rule.users_issuer : [for condition in rule.condition : [for pattern in condition.path_pattern : !can(regex(one(pattern.regex_values), path))]]]
     ]))
     error_message = "No private or unknown Users path may match a public issuer rule."

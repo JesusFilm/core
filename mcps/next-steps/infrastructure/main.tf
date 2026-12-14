@@ -40,6 +40,22 @@ resource "aws_ecr_repository" "mcp" {
   tags = local.tags
 }
 
+resource "aws_ecr_lifecycle_policy" "mcp" {
+  repository = aws_ecr_repository.mcp.name
+  policy = jsonencode({
+    rules = [{
+      rulePriority = 1
+      description  = "Retain the latest 30 images for digest-pinned rollback"
+      selection = {
+        tagStatus   = "any"
+        countType   = "imageCountMoreThan"
+        countNumber = 30
+      }
+      action = { type = "expire" }
+    }]
+  })
+}
+
 resource "aws_ssm_parameter" "runtime" {
   for_each = var.enabled ? local.environment_variables : toset([])
   name     = "/ecs/mcp-nextsteps/${var.env}/${each.key}"
@@ -54,8 +70,13 @@ resource "aws_ssm_parameter" "runtime" {
   tags = local.tags
 }
 
+moved {
+  from = aws_cloudwatch_log_group.mcp[0]
+  to   = aws_cloudwatch_log_group.mcp
+}
+
+# Keep logs available when the runtime is disabled for rollback.
 resource "aws_cloudwatch_log_group" "mcp" {
-  count             = var.enabled ? 1 : 0
   name              = "/ecs/${local.family}"
   retention_in_days = 14
   tags              = local.tags
@@ -89,7 +110,7 @@ resource "aws_iam_role_policy" "execution" {
       {
         Effect   = "Allow"
         Action   = ["logs:CreateLogStream", "logs:PutLogEvents"]
-        Resource = "${aws_cloudwatch_log_group.mcp[0].arn}:*"
+        Resource = "${aws_cloudwatch_log_group.mcp.arn}:*"
       }
     ]
   })
@@ -123,9 +144,19 @@ resource "aws_security_group" "mcp" {
   tags = local.tags
 }
 
-resource "aws_lb_target_group" "mcp" {
-  for_each             = var.enabled ? toset(["public", "private"]) : toset([])
-  name                 = "${var.name}-${var.env}-${each.key}"
+moved {
+  from = aws_lb_target_group.mcp["public"]
+  to   = aws_lb_target_group.mcp_public[0]
+}
+
+moved {
+  from = aws_lb_target_group.mcp["private"]
+  to   = aws_lb_target_group.mcp_private[0]
+}
+
+resource "aws_lb_target_group" "mcp_public" {
+  count                = var.enabled ? 1 : 0
+  name                 = "${var.name}-${var.env}-public"
   port                 = var.port
   protocol             = "HTTP"
   target_type          = "ip"
@@ -141,6 +172,33 @@ resource "aws_lb_target_group" "mcp" {
     unhealthy_threshold = 2
   }
   tags = local.tags
+}
+
+resource "aws_lb_target_group" "mcp_private" {
+  count                = var.enabled ? 1 : 0
+  name                 = "${var.name}-${var.env}-private"
+  port                 = var.port
+  protocol             = "HTTP"
+  target_type          = "ip"
+  vpc_id               = var.ecs_config.vpc_id
+  deregistration_delay = 30
+  health_check {
+    path                = "/ready"
+    port                = "traffic-port"
+    matcher             = "200"
+    interval            = 10
+    timeout             = 4
+    healthy_threshold   = 2
+    unhealthy_threshold = 2
+  }
+  tags = local.tags
+}
+
+locals {
+  mcp_target_groups = var.enabled ? {
+    public  = aws_lb_target_group.mcp_public[0].arn
+    private = aws_lb_target_group.mcp_private[0].arn
+  } : {}
 }
 
 resource "aws_ecs_task_definition" "mcp" {
@@ -175,7 +233,7 @@ resource "aws_ecs_task_definition" "mcp" {
     logConfiguration = {
       logDriver = "awslogs"
       options = {
-        awslogs-group         = aws_cloudwatch_log_group.mcp[0].name
+        awslogs-group         = aws_cloudwatch_log_group.mcp.name
         awslogs-region        = data.aws_region.current.id
         awslogs-stream-prefix = var.name
       }
@@ -211,9 +269,9 @@ resource "aws_ecs_service" "mcp" {
     security_groups  = [aws_security_group.mcp[0].id]
   }
   dynamic "load_balancer" {
-    for_each = aws_lb_target_group.mcp
+    for_each = local.mcp_target_groups
     content {
-      target_group_arn = load_balancer.value.arn
+      target_group_arn = load_balancer.value
       container_name   = var.name
       container_port   = var.port
     }

@@ -1,5 +1,5 @@
 locals {
-  # Exact public paths from api-users/authorizationRoutes.ts. Split connection
+  # Match the public route table in the feature-branch Users image. Split connection
   # operations to keep each ALB regular expression within its length limit.
   issuer_routes = {
     metadata          = { priority = 210, path = "^/(\\.well-known/(openid-configuration|oauth-authorization-server)|jwks)$", methods = ["GET"] }
@@ -10,6 +10,9 @@ locals {
     connections       = { priority = 215, path = "^/connections$", methods = ["POST", "OPTIONS"] }
     connection_review = { priority = 216, path = "^/connections/[A-Za-z0-9-]{1,128}/(review|approve|disconnect|members)$", methods = ["POST", "OPTIONS"] }
     connection_access = { priority = 217, path = "^/connections/[A-Za-z0-9-]{1,128}/(access-options|access-review|access-approve)$", methods = ["POST", "OPTIONS"] }
+    connection_events = { priority = 218, path = "^/connections/(completion|banner-start|banner-completion)$", methods = ["POST", "OPTIONS"] }
+    connection_name   = { priority = 219, path = "^/connections/[A-Za-z0-9-]{1,128}/name$", methods = ["POST", "OPTIONS"] }
+    completion        = { priority = 220, path = "^/connection-completion$", methods = ["POST"] }
   }
 }
 
@@ -47,7 +50,7 @@ resource "aws_lb_listener_rule" "mcp_public" {
   priority     = each.value.priority
   action {
     type             = "forward"
-    target_group_arn = aws_lb_target_group.mcp["public"].arn
+    target_group_arn = aws_lb_target_group.mcp_public[0].arn
   }
   condition {
     host_header { values = [var.ingress.hosts.public] }
@@ -58,7 +61,8 @@ resource "aws_lb_listener_rule" "mcp_public" {
   condition {
     http_request_method { values = each.value.methods }
   }
-  tags = local.tags
+  tags       = local.tags
+  depends_on = [aws_wafv2_web_acl_association.mcp]
 }
 
 resource "aws_lb_target_group" "users_issuer" {
@@ -94,7 +98,8 @@ resource "aws_lb_listener_rule" "users_issuer" {
   condition {
     http_request_method { values = each.value.methods }
   }
-  tags = local.tags
+  tags       = local.tags
+  depends_on = [aws_wafv2_web_acl_association.mcp]
 }
 
 resource "aws_lb_listener_rule" "mcp_public_deny" {
@@ -117,7 +122,7 @@ resource "aws_lb_listener_rule" "mcp_public_deny" {
 resource "aws_lb_listener_rule" "mcp_private" {
   for_each = var.enabled ? {
     users = { host = var.ingress.hosts.users, target = var.ingress.users_target_group_arn, path = "^/(graphql|health|\\.well-known/apollo/server-health|token/introspection|internal/.*)$" }
-    mcp   = { host = var.ingress.hosts.mcp, target = aws_lb_target_group.mcp["private"].arn, path = "^/(internal/authoring/decision|health|ready)$" }
+    mcp   = { host = var.ingress.hosts.mcp, target = aws_lb_target_group.mcp_private[0].arn, path = "^/(internal/authoring/decision|health|ready)$" }
     owner = { host = var.ingress.hosts.owner, target = var.ingress.owner_target_group_arn, path = "^/(mcp/.*|health|\\.well-known/apollo/server-health)$" }
     media = { host = var.ingress.hosts.media, target = var.ingress.media_target_group_arn, path = "^/(mcp/.*|health|\\.well-known/apollo/server-health)$" }
   } : {}
@@ -146,6 +151,7 @@ resource "aws_security_group" "users_issuer" {
     security_groups = [var.ecs_config.public_alb_sg]
   }
   tags = local.tags
+  timeouts { delete = "30m" }
 }
 
 # Security groups are additive. Replace Users' shared all-ports internal group
@@ -167,4 +173,5 @@ resource "aws_security_group" "users_private" {
     cidr_blocks = ["0.0.0.0/0"]
   }
   tags = local.tags
+  timeouts { delete = "30m" }
 }

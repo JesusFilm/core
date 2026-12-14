@@ -1,5 +1,5 @@
 variable "mcp_stage" {
-  description = "Stage MCP operator gate; leave disabled for this review. See environments/stage/MCP.md."
+  description = "Committed stage MCP settings. Enable and roll back through reviewed PRs as described in environments/stage/MCP.md."
   type = object({
     features = optional(object({
       authoring        = optional(bool, false)

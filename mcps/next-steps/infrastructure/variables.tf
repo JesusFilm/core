@@ -74,6 +74,7 @@ variable "ingress" {
     hosts                  = object({ public = string, issuer = string, users = string, mcp = string, owner = string, media = string })
     zone_id                = string
     public_alb_dns         = string
+    public_alb_arn         = string
     internal_alb_dns       = string
     internal_alb_arn       = string
     certificate_arn        = string

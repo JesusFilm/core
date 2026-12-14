@@ -3,7 +3,7 @@ variable "datadog_forwarder_lambda_arn" {
 }
 
 variable "mcp_stage" {
-  description = "Review-only defaults. Enable only through the separately authorized #10583 rollout after approving DNS, configuration and image."
+  description = "Stage MCP settings supplied by the root configuration. See #10583 for rollout prerequisites."
   type = object({
     features = optional(object({
       authoring        = optional(bool, false)
