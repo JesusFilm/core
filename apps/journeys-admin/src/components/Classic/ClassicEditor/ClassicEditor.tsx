@@ -17,6 +17,7 @@ import { FontLoader } from '../../Editor/FontLoader/FontLoader'
 import { Hotkeys } from '../../Editor/Hotkeys'
 import { MuxVideoUploadProvider } from '../../MuxVideoUploadProvider'
 import { ClassicCardArea } from '../ClassicCardArea'
+import { ClassicStatusBar } from '../ClassicStatusBar'
 import { ClassicToolbar } from '../ClassicToolbar'
 import { CLASSIC_BOTTOM_SPACE } from '../constants'
 
@@ -68,6 +69,7 @@ export function ClassicEditor({
                   ]}
                 />
                 <Hotkeys />
+                <ClassicStatusBar />
                 <Stack
                   data-testid="ClassicEditor"
                   sx={{
