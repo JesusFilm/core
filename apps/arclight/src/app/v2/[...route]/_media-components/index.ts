@@ -2,7 +2,6 @@ import { OpenAPIHono, createRoute, z } from '@hono/zod-openapi'
 import { timeout } from 'hono/timeout'
 
 import {
-  Platform,
   VideoLabel,
   prisma as mediaPrisma
 } from '@core/prisma/media/client'
@@ -16,6 +15,7 @@ import {
 } from '../../../../lib/getLanguageIdsFromTags'
 import { getImageUrl } from '../../../../lib/imageHelper'
 import { getComponentType } from '../../../../lib/mediaComponentType'
+import { visibleToArclight } from '../../../../lib/visibleToArclight'
 
 import { mediaComponent } from './[mediaComponentId]'
 
@@ -123,14 +123,6 @@ const route = createRoute({
 
 export const mediaComponents = new OpenAPIHono()
 mediaComponents.route('/:mediaComponentId', mediaComponent)
-
-// The detail route goes through api-media, which hides a video from any client
-// named in its restrictViewPlatforms. This route reads Prisma directly, so it
-// has to apply the same rule or it lists videos whose detail returns 404.
-// Mirrors the filter api-media's own videos query applies.
-const visibleToArclight = {
-  NOT: { restrictViewPlatforms: { has: Platform.arclight } }
-}
 
 mediaComponents.openapi(route, async (c) => {
   const page = c.req.query('page') == null ? 1 : Number(c.req.query('page'))

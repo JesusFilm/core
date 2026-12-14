@@ -12,6 +12,7 @@ import {
   getWebEmbedPlayer,
   getWebEmbedSharePlayer
 } from '../../../../../../lib/stringsForArclight/webEmbedStrings'
+import { visibleToArclight } from '../../../../../../lib/visibleToArclight'
 
 import { mediaComponentLanguage } from './[languageId]'
 
@@ -100,8 +101,8 @@ mediaComponentLanguages.openapi(route, async (c) => {
     async () => {
       let video
       try {
-        video = await mediaPrisma.video.findUnique({
-          where: { id: mediaComponentId },
+        video = await mediaPrisma.video.findFirst({
+          where: { id: mediaComponentId, ...visibleToArclight },
           select: {
             id: true,
             variants: {
