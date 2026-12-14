@@ -33,6 +33,10 @@ vi.mock('../../lib/slack', () => ({
   notifyMediaSlackOfOperationFailure: vi.fn()
 }))
 
+vi.mock('../../lib/languages/ensureLanguageHasVideos', () => ({
+  ensureLanguageHasVideosTrue: vi.fn().mockResolvedValue(undefined)
+}))
+
 describe('videoVariantUpload lifecycle API', () => {
   const publisherClient = getClient({
     headers: {

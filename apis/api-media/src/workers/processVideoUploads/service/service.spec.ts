@@ -34,6 +34,10 @@ vi.mock('../../../lib/slack', () => ({
   notifyMediaSlackOfOperationFailure: vi.fn()
 }))
 
+vi.mock('../../../lib/languages/ensureLanguageHasVideos', () => ({
+  ensureLanguageHasVideosTrue: vi.fn().mockResolvedValue(undefined)
+}))
+
 const mockLogger = {
   info: vi.fn(),
   warn: vi.fn(),
