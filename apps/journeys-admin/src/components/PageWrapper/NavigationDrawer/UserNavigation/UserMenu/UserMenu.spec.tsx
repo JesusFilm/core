@@ -2,7 +2,8 @@ import { ApolloClient } from '@apollo/client'
 import { useApolloClient } from '@apollo/client/react'
 import { MockLink } from '@apollo/client/testing'
 import { MockedProvider } from '@apollo/client/testing/react'
-import { fireEvent, render, waitFor } from '@testing-library/react'
+import { fireEvent, render, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { NextRouter, useRouter } from 'next/router'
 import { SnackbarProvider } from 'notistack'
 import { type MockedFunction } from 'vitest'
@@ -87,53 +88,86 @@ describe('UserMenu', () => {
     expect(
       getByRole('menuitem', { name: 'Email Preferences' })
     ).toBeInTheDocument()
+    const connectedAgents = getByRole('menuitem', {
+      name: 'Connected agents'
+    })
+    const badge = within(connectedAgents)
+      .getByText('AI')
+      .closest('[aria-hidden]')
+    expect(badge).toHaveAttribute('aria-hidden', 'true')
+    expect(badge).toHaveStyle({
+      width: '24px',
+      height: '24px',
+      paddingRight: '0px',
+      backgroundColor: '#202020',
+      color: '#fff'
+    })
+    expect(
+      within(connectedAgents).queryByLabelText('AI editing enabled')
+    ).not.toBeInTheDocument()
+    expect(
+      within(connectedAgents).queryByText('editing enabled')
+    ).not.toBeInTheDocument()
   })
 
   it.each([
-    ['Email Preferences', '/email-preferences/amin@email.com'],
-    ['Connected agents', '/agents']
-  ])('navigates from %s to its personal page', async (label, destination) => {
-    const push = vi.fn()
-    mockUseRouter.mockReturnValue({ push } as unknown as NextRouter)
+    ['Email Preferences', '/email-preferences/amin@email.com', 'click'],
+    ['Connected agents', '/agents', 'click'],
+    ['Connected agents', '/agents', '{Enter}'],
+    ['Connected agents', '/agents', ' ']
+  ])(
+    'navigates from %s to its personal page with %s using %s',
+    async (label, destination, activation) => {
+      const push = vi.fn()
+      mockUseRouter.mockReturnValue({ push } as unknown as NextRouter)
 
-    const { getByText } = render(
-      <MockedProvider>
-        <SnackbarProvider>
-          <UserMenu
-            apiUser={{
-              __typename: 'AuthenticatedUser',
-              id: 'userId',
-              firstName: 'Amin',
-              lastName: 'One',
-              imageUrl: 'https://bit.ly/3Gth4Yf',
-              email: 'amin@email.com',
-              emailVerified: true,
-              superAdmin: false
-            }}
-            profileOpen
-            profileAnchorEl={null}
-            handleProfileClose={handleProfileClose}
-            user={
-              {
+      const { getByRole } = render(
+        <MockedProvider>
+          <SnackbarProvider>
+            <UserMenu
+              apiUser={{
+                __typename: 'AuthenticatedUser',
                 id: 'userId',
-                displayName: 'Amin One',
-                photoURL: 'https://bit.ly/3Gth4Yf',
+                firstName: 'Amin',
+                lastName: 'One',
+                imageUrl: 'https://bit.ly/3Gth4Yf',
                 email: 'amin@email.com',
-                phoneNumber: null,
                 emailVerified: true,
-                token: 'mock-token'
-              } as unknown as User
-            }
-          />
-        </SnackbarProvider>
-      </MockedProvider>
-    )
+                superAdmin: false
+              }}
+              profileOpen
+              profileAnchorEl={null}
+              handleProfileClose={handleProfileClose}
+              user={
+                {
+                  id: 'userId',
+                  displayName: 'Amin One',
+                  photoURL: 'https://bit.ly/3Gth4Yf',
+                  email: 'amin@email.com',
+                  phoneNumber: null,
+                  emailVerified: true,
+                  token: 'mock-token'
+                } as unknown as User
+              }
+            />
+          </SnackbarProvider>
+        </MockedProvider>
+      )
 
-    fireEvent.click(getByText(label))
-    await waitFor(() => expect(push).toHaveBeenCalledWith(destination))
-    if (label === 'Connected agents')
-      expect(handleProfileClose).toHaveBeenCalled()
-  })
+      const interaction = userEvent.setup()
+      const menuItem = getByRole('menuitem', { name: label })
+      if (activation === 'click') {
+        await interaction.click(menuItem)
+      } else {
+        await interaction.keyboard('{Home}{ArrowDown}')
+        expect(menuItem).toHaveFocus()
+        await interaction.keyboard(activation)
+      }
+      await waitFor(() => expect(push).toHaveBeenCalledWith(destination))
+      if (label === 'Connected agents')
+        expect(handleProfileClose).toHaveBeenCalled()
+    }
+  )
 
   it('should call logout on logout click', async () => {
     const clearStore = vi.fn()

@@ -1,7 +1,8 @@
 import { InMemoryCache } from '@apollo/client'
 import type { MockedResponse } from '@apollo/client/testing'
 import { MockedProvider } from '@apollo/client/testing/react'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import Box from '@mui/material/Box'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { SnackbarProvider } from 'notistack'
 import type { ReactElement } from 'react'
@@ -244,6 +245,90 @@ describe('AiSetupBanner', () => {
     connections()
   })
 
+  it.each(['home', 'editor'])(
+    'keeps setup and dismissal keyboard operable on %s',
+    async (surface) => {
+      const user = userEvent.setup()
+      renderBanner({
+        ...(surface === 'editor'
+          ? { onJourneyDetails: vi.fn(), currentJourney: journey }
+          : {})
+      })
+      const connect = await action('Connect an agent')
+      await user.tab()
+      expect(connect).toHaveFocus()
+      await user.keyboard('{Enter}')
+      await waitFor(() => expect(push).toHaveBeenCalledWith('/agents#setup'))
+      await user.tab()
+      expect(
+        screen.getByRole('button', { name: 'Dismiss AI setup banner' })
+      ).toHaveFocus()
+      await user.keyboard('{Enter}')
+      await waitFor(() =>
+        expect(screen.queryByTestId('AiSetupBanner')).not.toBeInTheDocument()
+      )
+    }
+  )
+
+  it.each(['home', 'editor'])(
+    'keeps the dismissed banner hidden on %s',
+    async (surface) => {
+      const { cache } = renderBanner({
+        dismissed: true,
+        ...(surface === 'editor'
+          ? { onJourneyDetails: vi.fn(), currentJourney: journey }
+          : {})
+      })
+      await waitFor(() =>
+        expect(cache.readQuery({ query: AI_SETUP_PROFILE })).toBeTruthy()
+      )
+      expect(screen.queryByTestId('AiSetupBanner')).not.toBeInTheDocument()
+    }
+  )
+
+  it('updates and clears overlay clearance as the banner wraps and is dismissed', async () => {
+    let resize: () => void = () => undefined
+    const disconnect = vi.fn()
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        constructor(callback: () => void) {
+          resize = callback
+        }
+        observe = vi.fn()
+        disconnect = disconnect
+      }
+    )
+    renderBanner({
+      children: (
+        <Box data-ai-setup-banner-region data-testid="banner-region">
+          <AiSetupBanner />
+        </Box>
+      )
+    })
+    const banner = await screen.findByTestId('AiSetupBanner')
+    const region = screen.getByTestId('banner-region')
+    let height = 64
+    vi.spyOn(banner, 'getBoundingClientRect').mockImplementation(
+      () => ({ height }) as DOMRect
+    )
+    act(() => resize())
+    expect(region.style.getPropertyValue('--ai-setup-banner-height')).toBe(
+      '64px'
+    )
+    height = 144
+    act(() => resize())
+    expect(region.style.getPropertyValue('--ai-setup-banner-height')).toBe(
+      '144px'
+    )
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Dismiss AI setup banner' })
+    )
+    await waitFor(() => expect(banner).not.toBeInTheDocument())
+    expect(region.style.getPropertyValue('--ai-setup-banner-height')).toBe('')
+    expect(disconnect).toHaveBeenCalled()
+  })
+
   afterEach(() => vi.unstubAllGlobals())
 
   it.each([false, undefined])(
@@ -435,7 +520,7 @@ describe('AiSetupBanner', () => {
     })
     expect(push).toHaveBeenCalledWith('/journeys/created')
     expect(writeText).toHaveBeenCalledWith(
-      'Use NextSteps MCP to update the journey at https://your.nextstep.is/finding-hope-actual-link about finding hope in a difficult week. Make it a short reflection with one engaging question and one practical next step.'
+      'Use NextSteps MCP to update the journey at https://your.nextstep.is/finding-hope-actual-link. Make it a short, welcoming introduction to the Christian gospel for someone exploring faith.\n\nHelp the reader understand that God loves them and wants them to know him. Explain how sin separates us from God and how Jesus’ death and resurrection make it possible to be reconciled to God. Show what it means to respond by trusting Jesus as Savior and Lord. End with a gentle invitation to respond in faith or keep exploring.\n\nDecide how to split the story across cards so it flows naturally. Give readers meaningful choices they can tap, such as exploring a question, taking a moment to reflect, or continuing to the next part. Use relevant images where they help communicate the point of the card, and keep the text and buttons easy to read.\n\nWhichever path a reader takes, add further-reading links to the final card they land on. Choose resources that fit that ending and use link labels that tell readers what they’ll find.'
     )
     expect(push.mock.invocationCallOrder[0]).toBeLessThan(
       writeText.mock.invocationCallOrder[0]

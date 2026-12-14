@@ -59,7 +59,7 @@ export default function IndexPage(): ReactElement {
       <NextSeo title={t('Journeys')} />
       <PageWrapper
         user={user}
-        mainHeaderBanner={showSidePanel ? <AiSetupBanner /> : undefined}
+        mainBodyOverlay={showSidePanel ? <AiSetupBanner /> : undefined}
         mainHeaderChildren={
           <Stack
             direction="row"
