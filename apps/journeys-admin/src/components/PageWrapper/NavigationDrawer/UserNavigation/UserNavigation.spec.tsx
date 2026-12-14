@@ -228,6 +228,22 @@ describe('UserNavigation', () => {
     expect(queryByTestId('NavigationListItemProfile')).not.toBeInTheDocument()
   })
 
+  it('hides the profile menu and Connected agents when signed out', () => {
+    const { queryByTestId, queryByRole } = render(
+      <MockedProvider>
+        <Suspense>
+          <UserNavigation user={null} />
+        </Suspense>
+      </MockedProvider>
+    )
+
+    expect(queryByTestId('NavigationListItemProfile')).not.toBeInTheDocument()
+    expect(queryByTestId('UserMenu')).not.toBeInTheDocument()
+    expect(
+      queryByRole('menuitem', { name: 'Connected agents' })
+    ).not.toBeInTheDocument()
+  })
+
   it('should set tooltip to new editing request', async () => {
     const setTooltip = vi.fn()
     mockUseAdminJourneysSuspenseQuery.mockReturnValueOnce({

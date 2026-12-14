@@ -5,14 +5,15 @@ import { useTranslation } from 'next-i18next/pages'
 import { ReactElement } from 'react'
 
 interface JourneyAiEditingBadgeProps {
-  variant?: 'card' | 'label'
+  variant?: 'card' | 'label' | 'icon'
   hovered?: boolean
 }
 
 const Badge = styled(Box, {
-  shouldForwardProp: (prop) => prop !== 'isCard' && prop !== 'hovered'
-})<{ isCard: boolean; hovered: boolean; component?: string }>(
-  ({ theme, isCard, hovered }) => ({
+  shouldForwardProp: (prop) =>
+    prop !== 'isCard' && prop !== 'isIcon' && prop !== 'hovered'
+})<{ isCard: boolean; isIcon: boolean; hovered: boolean; component?: string }>(
+  ({ theme, isCard, isIcon, hovered }) => ({
     display: 'inline-flex',
     alignItems: 'center',
     backgroundColor: '#202020',
@@ -23,7 +24,14 @@ const Badge = styled(Box, {
     minWidth: 0,
     flexShrink: isCard ? 1 : 0,
     transition: 'padding 0.3s ease',
-    boxShadow: isCard ? '0 3px 4px 0 #0000004D' : undefined
+    boxShadow: isCard ? '0 3px 4px 0 #0000004D' : undefined,
+    ...(isIcon && {
+      width: 24,
+      height: 24,
+      padding: 0,
+      paddingRight: 0,
+      justifyContent: 'center'
+    })
   })
 )
 
@@ -54,12 +62,15 @@ export function JourneyAiEditingBadge({
 }: JourneyAiEditingBadgeProps): ReactElement {
   const { t } = useTranslation('apps-journeys-admin')
   const isCard = variant === 'card'
+  const isIcon = variant === 'icon'
 
   return (
     <Badge
       component="span"
-      aria-label={t('AI editing enabled')}
+      aria-label={isIcon ? undefined : t('AI editing enabled')}
+      aria-hidden={isIcon ? true : undefined}
       isCard={isCard}
+      isIcon={isIcon}
       hovered={hovered}
     >
       <Lettering component="span" variant="overline2">
