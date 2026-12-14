@@ -68,7 +68,6 @@ export const CREATE_AI_STARTER = graphql(`
       id
       slug
       status
-      aiEditingEnabled
       team {
         id
       }
@@ -148,6 +147,9 @@ function AccountBanner({
     variables: { id: journey?.id ?? '' },
     skip: !journey
   })
+  const [checkStarterAiEditing] = useLazyQuery(ADMIN_JOURNEY_AI_EDITING, {
+    fetchPolicy: 'network-only'
+  })
   const [dismiss, { loading: dismissing }] = useMutation(DISMISS_AI_SETUP)
   const [createStarter] = useMutation(CREATE_AI_STARTER)
   const [getCustomDomains] = useLazyQuery<
@@ -217,6 +219,13 @@ function AccountBanner({
     ).href
   }
 
+  function journeyPrompt(url: string): string {
+    return t(
+      'Use NextSteps MCP to update the journey at {{journeyUrl}}. Make it a short, welcoming introduction to the Christian gospel for someone exploring faith.\n\nHelp the reader understand that God loves them and wants them to know him. Explain how sin separates us from God and how Jesus’ death and resurrection make it possible to be reconciled to God. Show what it means to respond by trusting Jesus as Savior and Lord. End with a gentle invitation to respond in faith or keep exploring.\n\nDecide how to split the story across cards so it flows naturally. Give readers meaningful choices they can tap, such as exploring a question, taking a moment to reflect, or continuing to the next part. Use relevant images where they help communicate the point of the card, and keep the text and buttons easy to read.\n\nWhichever path a reader takes, add further-reading links to the final card they land on. Choose resources that fit that ending and use link labels that tell readers what they’ll find.',
+      { journeyUrl: url }
+    )
+  }
+
   async function handleDismiss(): Promise<void> {
     setError(undefined)
     try {
@@ -267,13 +276,7 @@ function AccountBanner({
           currentJourneyId.current !== journey.id
         )
           return
-        await copyPrompt(
-          accountId,
-          t(
-            'Use NextSteps MCP to review the journey at {{journeyUrl}}. Suggest one change that fits its content, then wait for my approval before saving.',
-            { journeyUrl: url }
-          )
-        )
+        await copyPrompt(accountId, journeyPrompt(url))
         return
       }
       const teamId = activeTeam?.id
@@ -302,16 +305,18 @@ function AccountBanner({
       if (
         !created ||
         created.status !== 'published' ||
-        !created.aiEditingEnabled ||
         created.team?.id !== teamId
       )
         throw new Error('Starter unconfirmed')
+      const confirmation = await checkStarterAiEditing({
+        variables: { id: created.id },
+        context: { expectedUserId: accountId }
+      })
+      if (!isCurrent() || activeTeamId.current !== teamId) return
+      if (confirmation.data?.adminJourney.aiEditingEnabled !== true)
+        throw new Error('Starter unconfirmed')
       const url = await journeyUrl(created.team.id, created.slug)
       if (!isCurrent() || activeTeamId.current !== teamId) return
-      const prompt = t(
-        'Use NextSteps MCP to update the journey at {{journeyUrl}}. Make it a short, welcoming introduction to the Christian gospel for someone exploring faith.\n\nHelp the reader understand that God loves them and wants them to know him. Explain how sin separates us from God and how Jesus’ death and resurrection make it possible to be reconciled to God. Show what it means to respond by trusting Jesus as Savior and Lord. End with a gentle invitation to respond in faith or keep exploring.\n\nDecide how to split the story across cards so it flows naturally. Give readers meaningful choices they can tap, such as exploring a question, taking a moment to reflect, or continuing to the next part. Use relevant images where they help communicate the point of the card, and keep the text and buttons easy to read.\n\nWhichever path a reader takes, add further-reading links to the final card they land on. Choose resources that fit that ending and use link labels that tell readers what they’ll find.',
-        { journeyUrl: url }
-      )
       const opened = await router.push('/journeys/' + created.id)
       if (!opened) throw new Error('Navigation interrupted')
       starterAttempt.current = null
@@ -325,7 +330,7 @@ function AccountBanner({
         activeTeamId.current !== teamId
       )
         return
-      await copyPrompt(accountId, prompt)
+      await copyPrompt(accountId, journeyPrompt(url))
     } catch {
       if (isCurrent())
         setError(

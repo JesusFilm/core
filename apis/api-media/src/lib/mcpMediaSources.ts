@@ -30,6 +30,7 @@ import {
   sameSecret,
   verifyReadCredential
 } from '@core/yoga/mcp/readContract'
+import { watchSlugCandidates } from '@core/yoga/watchSlugCandidates'
 
 import { mediaJourneyWhere } from './mcpMediaAccess'
 import {
@@ -568,6 +569,45 @@ export function createMediaSourceHandler(
             ),
             hasMore: videos.length > take
           }
+        } else if (search.source === 'languages' && !search.videoId) {
+          if (!query) throw new Error('VALIDATION_FAILED')
+          const names = await languages.language.findMany({
+            where: {
+              OR: [
+                { id: query },
+                { bcp47: { equals: query, mode: 'insensitive' } },
+                { iso3: { equals: query, mode: 'insensitive' } },
+                { slug: { equals: query, mode: 'insensitive' } },
+                {
+                  name: {
+                    some: { value: { contains: query, mode: 'insensitive' } }
+                  }
+                }
+              ]
+            },
+            select: {
+              id: true,
+              bcp47: true,
+              iso3: true,
+              name: {
+                where: { primary: true },
+                take: 1,
+                select: { value: true }
+              }
+            },
+            orderBy: { id: 'asc' },
+            take: take + 1,
+            skip
+          })
+          data = {
+            items: names.slice(0, take).map((language) => ({
+              languageId: language.id,
+              bcp47: language.bcp47,
+              iso3: language.iso3,
+              name: language.name[0]?.value ?? null
+            })),
+            hasMore: names.length > take
+          }
         } else if (search.source === 'languages') {
           if (
             !(await media.video.findFirst({
@@ -610,6 +650,66 @@ export function createMediaSourceHandler(
               name: language.name[0]?.value ?? null
             })),
             hasMore: variants.length > take
+          }
+        } else if (search.watchUrl) {
+          const url = new URL(search.watchUrl)
+          if (
+            !['https:', 'http:'].includes(url.protocol) ||
+            ![
+              'jesusfilm.org',
+              'www.jesusfilm.org',
+              'watch.jesusfilm.org'
+            ].includes(url.hostname) ||
+            !url.pathname.startsWith('/watch/')
+          )
+            throw new Error('VALIDATION_FAILED')
+          const candidates = watchSlugCandidates(search.watchUrl)
+          if (!candidates.length) throw new Error('VALIDATION_FAILED')
+          const matches = await media.videoVariant.findMany({
+            where: { slug: { in: candidates } },
+            select: { slug: true }
+          })
+          // Resolve Watch's first matching slug before applying availability,
+          // so a blocked variant never selects a different interpretation.
+          const slug = candidates.find((slug) =>
+            matches.some((match) => match.slug === slug)
+          )
+          const variant = slug
+            ? await media.videoVariant.findFirst({
+                where: {
+                  slug,
+                  published: true,
+                  hls: { not: null },
+                  duration: { gte: 3 },
+                  video: { is: catalogWhere }
+                },
+                select: {
+                  videoId: true,
+                  languageId: true,
+                  video: {
+                    select: {
+                      title: {
+                        where: { primary: true },
+                        select: { value: true },
+                        take: 1
+                      }
+                    }
+                  }
+                }
+              })
+            : null
+          data = {
+            items: variant
+              ? [
+                  {
+                    source: 'internal',
+                    videoId: variant.videoId,
+                    languageId: variant.languageId,
+                    title: variant.video?.title[0]?.value ?? null
+                  }
+                ]
+              : [],
+            hasMore: false
           }
         } else {
           const videos = await media.video.findMany({

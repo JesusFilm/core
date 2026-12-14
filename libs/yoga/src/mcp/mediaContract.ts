@@ -152,12 +152,22 @@ export const mediaSearchInput = z.discriminatedUnion('source', [
       ...searchCommon,
       source: z.literal('internal'),
       query,
-      videoId: id.optional()
+      videoId: id.optional(),
+      watchUrl: z.string().max(2048).url().optional()
     })
-    .strict(),
+    .strict()
+    .refine(
+      ({ watchUrl, query, videoId }) => !watchUrl || (!query && !videoId)
+    ),
   z
-    .object({ ...searchCommon, source: z.literal('languages'), videoId: id })
-    .strict(),
+    .object({
+      ...searchCommon,
+      source: z.literal('languages'),
+      videoId: id.optional(),
+      query
+    })
+    .strict()
+    .refine(({ videoId, query }) => (videoId ? !query : !!query?.trim())),
   z
     .object({
       ...searchCommon,
