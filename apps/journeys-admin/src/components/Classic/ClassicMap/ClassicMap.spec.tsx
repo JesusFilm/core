@@ -100,7 +100,7 @@ describe('ClassicMap', () => {
     expect(screen.queryByTestId('ClassicMapButton')).not.toBeInTheDocument()
     expect(screen.getByTestId('ClassicMap')).toHaveStyle({
       position: 'fixed',
-      top: '56px',
+      top: '48px',
       left: '0px'
     })
     expect(screen.getByTestId('activeSlide')).toHaveTextContent(

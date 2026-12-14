@@ -57,7 +57,7 @@ describe('ClassicEditor', () => {
     renderEditor()
 
     expect(screen.getByTestId('ClassicToolbar')).toHaveStyle({
-      height: '56px'
+      height: '48px'
     })
     expect(screen.getByTestId('Toolbar')).toBeInTheDocument()
     expect(screen.getAllByTestId('ClassicCardFrame')).toHaveLength(1)
@@ -70,7 +70,7 @@ describe('ClassicEditor', () => {
     renderEditor()
 
     expect(screen.getByTestId('ClassicCardFrame')).toHaveStyle({
-      transform: `scale(${(390 - 192) / 324})`
+      transform: `scale(${(390 - 160) / 324})`
     })
   })
 

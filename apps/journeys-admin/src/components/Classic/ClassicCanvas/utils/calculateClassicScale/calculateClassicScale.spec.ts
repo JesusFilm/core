@@ -9,11 +9,11 @@ describe('calculateClassicScale', () => {
   })
 
   it('scales to the width when the screen is narrow for its height', () => {
-    // 844px phone: 844 - 56 (top toolbar) - 144 (bottom toolbars) = 644.
-    // 96px is kept on each side for the map button.
+    // 844px phone: 844 - 48 (top toolbar) - 144 (bottom toolbars) = 652.
+    // 80px is kept on each side for the map button.
     const scale = calculateClassicScale({ width: 390, height: 644 })
 
-    expect(scale).toBeCloseTo((390 - 192) / 324)
+    expect(scale).toBeCloseTo((390 - 160) / 324)
   })
 
   it('never scales the card above its natural size', () => {

@@ -1,5 +1,5 @@
-// Top toolbar: about 2/3 of the current editor's EDIT_TOOLBAR_HEIGHT (86)
-export const CLASSIC_TOOLBAR_HEIGHT = 56
+// Top toolbar: a little over half the current editor's EDIT_TOOLBAR_HEIGHT (86)
+export const CLASSIC_TOOLBAR_HEIGHT = 48
 
 // Each bottom toolbar row is the height of today's mobile toolbar. Two rows are
 // reserved below the card: the bottom toolbar and the secondary toolbar a
@@ -17,7 +17,7 @@ export const CLASSIC_CARD_VERTICAL_GUTTER = 32
 // The map button sits beside the card's bottom right corner
 export const CLASSIC_MAP_BUTTON_SIZE = 48
 // gap between the card's right edge and the button
-export const CLASSIC_MAP_BUTTON_GAP = 32
+export const CLASSIC_MAP_BUTTON_GAP = 16
 // gap between the button and the edge of the screen
 export const CLASSIC_MAP_BUTTON_EDGE_GAP = 16
 
