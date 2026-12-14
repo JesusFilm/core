@@ -16,7 +16,7 @@ import { EditorLayoutProvider } from '../../Editor/EditorLayoutContext'
 import { FontLoader } from '../../Editor/FontLoader/FontLoader'
 import { Hotkeys } from '../../Editor/Hotkeys'
 import { MuxVideoUploadProvider } from '../../MuxVideoUploadProvider'
-import { ClassicCanvas } from '../ClassicCanvas'
+import { ClassicCardArea } from '../ClassicCardArea'
 import { ClassicToolbar } from '../ClassicToolbar'
 import { CLASSIC_BOTTOM_SPACE } from '../constants'
 
@@ -78,7 +78,7 @@ export function ClassicEditor({
                 >
                   <ClassicToolbar user={user} />
                   <Box sx={{ flexGrow: 1, minHeight: 0 }}>
-                    <ClassicCanvas />
+                    <ClassicCardArea />
                   </Box>
                   <Box
                     data-testid="ClassicBottomToolbarSpace"
