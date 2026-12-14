@@ -1,7 +1,8 @@
 import { InMemoryCache } from '@apollo/client'
 import type { MockedResponse } from '@apollo/client/testing'
 import { MockedProvider } from '@apollo/client/testing/react'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import Box from '@mui/material/Box'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { SnackbarProvider } from 'notistack'
 import type { ReactElement } from 'react'
@@ -242,6 +243,90 @@ describe('AiSetupBanner', () => {
       value: { writeText }
     })
     connections()
+  })
+
+  it.each(['home', 'editor'])(
+    'keeps setup and dismissal keyboard operable on %s',
+    async (surface) => {
+      const user = userEvent.setup()
+      renderBanner({
+        ...(surface === 'editor'
+          ? { onJourneyDetails: vi.fn(), currentJourney: journey }
+          : {})
+      })
+      const connect = await action('Connect an agent')
+      await user.tab()
+      expect(connect).toHaveFocus()
+      await user.keyboard('{Enter}')
+      await waitFor(() => expect(push).toHaveBeenCalledWith('/agents#setup'))
+      await user.tab()
+      expect(
+        screen.getByRole('button', { name: 'Dismiss AI setup banner' })
+      ).toHaveFocus()
+      await user.keyboard('{Enter}')
+      await waitFor(() =>
+        expect(screen.queryByTestId('AiSetupBanner')).not.toBeInTheDocument()
+      )
+    }
+  )
+
+  it.each(['home', 'editor'])(
+    'keeps the dismissed banner hidden on %s',
+    async (surface) => {
+      const { cache } = renderBanner({
+        dismissed: true,
+        ...(surface === 'editor'
+          ? { onJourneyDetails: vi.fn(), currentJourney: journey }
+          : {})
+      })
+      await waitFor(() =>
+        expect(cache.readQuery({ query: AI_SETUP_PROFILE })).toBeTruthy()
+      )
+      expect(screen.queryByTestId('AiSetupBanner')).not.toBeInTheDocument()
+    }
+  )
+
+  it('updates and clears overlay clearance as the banner wraps and is dismissed', async () => {
+    let resize: () => void = () => undefined
+    const disconnect = vi.fn()
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        constructor(callback: () => void) {
+          resize = callback
+        }
+        observe = vi.fn()
+        disconnect = disconnect
+      }
+    )
+    renderBanner({
+      children: (
+        <Box data-ai-setup-banner-region data-testid="banner-region">
+          <AiSetupBanner />
+        </Box>
+      )
+    })
+    const banner = await screen.findByTestId('AiSetupBanner')
+    const region = screen.getByTestId('banner-region')
+    let height = 64
+    vi.spyOn(banner, 'getBoundingClientRect').mockImplementation(
+      () => ({ height }) as DOMRect
+    )
+    act(() => resize())
+    expect(region.style.getPropertyValue('--ai-setup-banner-height')).toBe(
+      '64px'
+    )
+    height = 144
+    act(() => resize())
+    expect(region.style.getPropertyValue('--ai-setup-banner-height')).toBe(
+      '144px'
+    )
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Dismiss AI setup banner' })
+    )
+    await waitFor(() => expect(banner).not.toBeInTheDocument())
+    expect(region.style.getPropertyValue('--ai-setup-banner-height')).toBe('')
+    expect(disconnect).toHaveBeenCalled()
   })
 
   afterEach(() => vi.unstubAllGlobals())
