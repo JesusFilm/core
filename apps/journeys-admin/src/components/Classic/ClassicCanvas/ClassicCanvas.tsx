@@ -33,11 +33,11 @@ import {
   CARD_WIDTH,
   calculateScaledMargin
 } from '../../Editor/Slider/Content/Canvas/utils/calculateDimensions'
-import { useClassicKeyboard } from '../ClassicKeyboardProvider'
 import { ClassicInlineEditWrapper } from '../ClassicInlineEditWrapper'
+import { useClassicKeyboard } from '../ClassicKeyboardProvider'
 import { useClassicSelection } from '../ClassicSelectionProvider'
-import { CLASSIC_ZOOM_GUTTER } from '../constants'
 import { ClassicSwipeFrameStyle } from '../ClassicSwipe/ClassicSwipeFrameStyle'
+import { CLASSIC_ZOOM_GUTTER } from '../constants'
 
 import {
   calculateClassicScale,
