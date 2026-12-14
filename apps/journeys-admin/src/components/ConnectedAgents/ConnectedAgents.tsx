@@ -75,7 +75,6 @@ export function ConnectedAgents({
   const [review, setReview] = useState<RenewalReview>()
   const [listBusy, setListBusy] = useState(false)
   const [error, setError] = useState(false)
-  const [deleteError, setDeleteError] = useState(false)
   const [renewedExpiries, setRenewedExpiries] = useState<
     Record<string, string>
   >({})
@@ -187,7 +186,6 @@ export function ConnectedAgents({
     setPendingIds(new Set())
     setRowErrors({})
     setError(false)
-    setDeleteError(false)
     if (!userId) return
     setListBusy(true)
     void loadAgentConnections(send, undefined, isCurrent)
@@ -323,15 +321,54 @@ export function ConnectedAgents({
     async <T,>(path: string, body: unknown): Promise<T> => {
       if (!selected) throw new Error('Select a connection')
       return runRowRequest(selected, async (isCurrent) => {
-        const result = await send<T & { version?: number }>(path, body)
+        const generation = lifecycle.current
+        const result = await send<
+          T & { status?: string; version?: number; changeId?: string }
+        >(path, body)
         if (!isCurrent()) throw new Error('Connection request superseded')
-        if (path.endsWith('/disconnect') || path.endsWith('/access-approve'))
+        const { status, version, changeId } = result
+        const disconnect = path.endsWith('/disconnect')
+        const pendingChange =
+          status === 'pending' && changeId !== undefined
+            ? ({ id: changeId, kind: 'disconnect', status: 'pending' } as const)
+            : undefined
+        if (
+          disconnect &&
+          version !== undefined &&
+          (status === 'complete' || pendingChange !== undefined)
+        ) {
+          setPage((current) => {
+            if (
+              !current ||
+              currentOwner.current !== userId ||
+              lifecycle.current !== generation
+            )
+              return current
+            return {
+              ...current,
+              connections: current.connections.flatMap((row) => {
+                if (row.id !== selected.id || row.version > version)
+                  return [row]
+                if (status === 'complete') return []
+                return [
+                  {
+                    ...row,
+                    status: 'pending' as const,
+                    version,
+                    change: pendingChange
+                  }
+                ]
+              })
+            }
+          })
+        } else if (disconnect || path.endsWith('/access-approve')) {
           await reconcileConnection(selected, isCurrent, result.version)
+        }
         if (!isCurrent()) throw new Error('Connection request superseded')
         return result
       })
     },
-    [selected, runRowRequest, send, reconcileConnection]
+    [selected, runRowRequest, send, reconcileConnection, userId]
   )
 
   function closeSelection(connection: Connection): void {
@@ -348,7 +385,6 @@ export function ConnectedAgents({
     const revisions = new Map(rowRevisions.current)
     setListBusy(true)
     setError(false)
-    setDeleteError(false)
     currentSelection.current = undefined
     setSelected(undefined)
     setReview(undefined)
@@ -477,55 +513,6 @@ export function ConnectedAgents({
     }
   }
 
-  async function handleDelete(connection: Connection): Promise<void> {
-    if (
-      !page ||
-      listBusy ||
-      pendingRequests.current.has(connection.id) ||
-      connection.status !== 'disconnected'
-    )
-      return
-    const index = page.connections.findIndex(({ id }) => id === connection.id)
-    setDeleteError(false)
-    try {
-      await runRowRequest(connection, async (isCurrent) => {
-        setPage(
-          (current) =>
-            current && {
-              ...current,
-              connections: current.connections.filter(
-                ({ id }) => id !== connection.id
-              )
-            }
-        )
-        try {
-          await send('/' + encodeURIComponent(connection.id) + '/delete', {
-            csrf: page.csrf,
-            expectedVersion: connection.version,
-            clientId: connection.clientId
-          })
-        } catch (error) {
-          if (isCurrent()) {
-            setPage((current) => {
-              if (
-                !current ||
-                current.connections.some(({ id }) => id === connection.id)
-              )
-                return current
-              const connections = [...current.connections]
-              connections.splice(index, 0, connection)
-              return { ...current, connections }
-            })
-            setDeleteError(true)
-          }
-          throw error
-        }
-      })
-    } catch {
-      // The failed deletion is restored above without replacing other rows.
-    }
-  }
-
   function isConnectionPending(connection: Connection): boolean {
     return pendingIds.has(connection.id) || hasPendingChange(connection)
   }
@@ -553,11 +540,6 @@ export function ConnectedAgents({
           {t(
             'Connection details changed or are unavailable. Refresh and review again before approving.'
           )}
-        </Alert>
-      )}
-      {deleteError && (
-        <Alert severity="error">
-          {t('Could not delete the disconnected connection. Please try again.')}
         </Alert>
       )}
       <Stack
@@ -707,18 +689,6 @@ export function ConnectedAgents({
                     spacing={1}
                     sx={{ flexWrap: 'wrap', alignItems: 'flex-start' }}
                   >
-                    {connection.status === 'disconnected' && (
-                      <Button
-                        color="error"
-                        disabled={listBusy || isConnectionPending(connection)}
-                        aria-label={t('Delete connection {{id}}', {
-                          id: connection.id
-                        })}
-                        onClick={() => handleDelete(connection)}
-                      >
-                        {t('Delete')}
-                      </Button>
-                    )}
                     {(['access', 'renew', 'disconnect'] as const).map(
                       (nextAction) => (
                         <Button

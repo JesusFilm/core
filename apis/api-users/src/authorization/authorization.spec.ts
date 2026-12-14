@@ -768,10 +768,15 @@ describe('consent HTTP handler units', () => {
     'https://untrusted.example',
     config.AUTH_ADMIN_ORIGIN + '.untrusted.example'
   ])(
-    'rejects delete with a missing or untrusted origin: %s',
+    'rejects disconnect with a missing or untrusted origin: %s',
     async (origin) => {
       expect(
-        await request('delete', {}, origin, '/connections/connection/delete')
+        await request(
+          'disconnect',
+          {},
+          origin,
+          '/connections/connection/disconnect'
+        )
       ).toMatchObject({ status: 403 })
       expect(identity.authenticate).not.toHaveBeenCalled()
     }
