@@ -41,13 +41,14 @@ Each step needs the one before it.
    in the config that syncs to `/terraform/prd/`. Doppler's AWS Parameter
    Store sync then writes it to SSM. Don't write the parameter yourself with
    `aws ssm put-parameter`: Doppler is the source, so a hand-written value is
-   overwritten by the sync or drifts from it (see **Doppler Token** in
-   `infrastructure/GLOSSARY.md`). Check that the sync published it as a
+   overwritten by the sync or drifts from it (see "Doppler tokens" in
+   `infrastructure/AGENTS.md`). Check that the sync published it as a
    `SecureString`:
 
    ```bash
+   TOKEN_ENV=STAGE # prod: PROD
    aws ssm describe-parameters --region us-east-2 \
-     --parameter-filters Key=Name,Values=/terraform/prd/DOPPLER_PLAUSIBLE_STAGE_TOKEN \
+     --parameter-filters "Key=Name,Values=/terraform/prd/DOPPLER_PLAUSIBLE_${TOKEN_ENV}_TOKEN" \
      --query 'Parameters[].[Name,Type]' --output text
    ```
 
