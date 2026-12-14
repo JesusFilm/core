@@ -7,6 +7,11 @@
 import { Prisma, prisma } from './client'
 
 const countsAsVariant = Prisma.sql`v.published AND (v.hls IS NULL OR v.hls <> '' OR v."muxVideoId" IS NOT NULL)`
+// The same rule as `countsAsVariant`, for Prisma filters.
+const countingVariant = {
+  published: true,
+  OR: [{ hls: null }, { hls: { not: '' } }, { muxVideoId: { not: null } }]
+} satisfies Prisma.VideoVariantWhereInput
 
 /** Always fresh. Every requested id is present, with [] when it has none. */
 export async function languagesFor(
@@ -75,10 +80,16 @@ function offeringLanguages(languageIds?: string[]): Prisma.Sql {
     )`
 }
 
-async function queryVideoIds(languageIds: string[]): Promise<string[]> {
+// Videos offering one of `languageIds` only through a descendant: the ones
+// with children, not the catalogue, so few enough to bind.
+async function queryInheritingIds(languageIds: string[]): Promise<string[]> {
   const rows = await prisma.$queryRaw<Array<{ id: string }>>`
     ${offeringLanguages(languageIds)}
-    SELECT id FROM up`
+    SELECT id FROM up WHERE NOT EXISTS (
+      SELECT 1 FROM "VideoVariant" v
+      WHERE v."videoId" = up.id AND ${countsAsVariant}
+        AND v."languageId" = ANY(${languageIds})
+    )`
   return rows.map(({ id }) => id)
 }
 
@@ -125,23 +136,38 @@ async function cached(
 }
 
 /**
- * Ids of Videos offering any of `languageIds`. For list filters. Cached per
- * process for `ttlMs`, so a new or removed language can take that long to show.
+ * A Video filter matching Videos offering any of `languageIds`. A Video's own
+ * Variants are checked in the database; only the Videos inheriting a language
+ * from a descendant are bound as ids, since every Video offering a common
+ * language is too many to bind. Those ids are cached per process for `ttlMs`,
+ * so an inherited language can take that long to show or go.
  */
-export async function videoIdsWithLanguages(
+export async function videosOfferingLanguages(
   languageIds: string[],
   ttlMs: number = defaultTtlMs()
-): Promise<string[]> {
-  return await cached(`in:${[...languageIds].sort().join(',')}`, ttlMs, () =>
-    queryVideoIds(languageIds)
+): Promise<Prisma.VideoWhereInput> {
+  const inheriting = await cached(
+    `inherit:${[...languageIds].sort().join(',')}`,
+    ttlMs,
+    () => queryInheritingIds(languageIds)
   )
+  return {
+    OR: [
+      {
+        variants: {
+          some: { ...countingVariant, languageId: { in: languageIds } }
+        }
+      },
+      { id: { in: inheriting } }
+    ]
+  }
 }
 
 /**
  * Ids of published Videos offering no language. For excluding them from a list
  * of published Videos: the set is small, where the Videos that do offer a
  * language are nearly the whole catalogue and too many to bind. Cached like
- * `videoIdsWithLanguages`.
+ * the ids in `videosOfferingLanguages`.
  */
 export async function publishedVideoIdsWithoutLanguages(
   ttlMs: number = defaultTtlMs()

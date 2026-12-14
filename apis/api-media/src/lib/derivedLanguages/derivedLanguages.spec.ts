@@ -2,7 +2,7 @@ import {
   clearVideoIdsCache,
   languagesFor,
   publishedVideoIdsWithoutLanguages,
-  videoIdsWithLanguages
+  videosOfferingLanguages
 } from '@core/prisma/media/derivedLanguages'
 
 import { prismaMock } from '../../../test/prismaMock'
@@ -35,13 +35,13 @@ describe('derivedLanguages', () => {
     prismaMock.$queryRaw.mockResolvedValue([{ id: 'a' }])
 
     await Promise.all([
-      videoIdsWithLanguages(['529'], 1000),
-      videoIdsWithLanguages(['529'], 1000)
+      videosOfferingLanguages(['529'], 1000),
+      videosOfferingLanguages(['529'], 1000)
     ])
     expect(prismaMock.$queryRaw).toHaveBeenCalledTimes(1)
 
     vi.advanceTimersByTime(1001)
-    await videoIdsWithLanguages(['529'], 1000)
+    await videosOfferingLanguages(['529'], 1000)
     expect(prismaMock.$queryRaw).toHaveBeenCalledTimes(2)
     vi.useRealTimers()
   })
@@ -59,12 +59,37 @@ describe('derivedLanguages', () => {
     ])
   })
 
+  it('matches own variants in the database and binds only inheriting ids', async () => {
+    prismaMock.$queryRaw.mockResolvedValueOnce([{ id: 'parent' }])
+
+    await expect(videosOfferingLanguages(['529'], 1000)).resolves.toEqual({
+      OR: [
+        {
+          variants: {
+            some: {
+              published: true,
+              OR: [
+                { hls: null },
+                { hls: { not: '' } },
+                { muxVideoId: { not: null } }
+              ],
+              languageId: { in: ['529'] }
+            }
+          }
+        },
+        { id: { in: ['parent'] } }
+      ]
+    })
+  })
+
   it('caches videos with and without languages separately', async () => {
     prismaMock.$queryRaw
       .mockResolvedValueOnce([{ id: 'with' }])
       .mockResolvedValueOnce([{ id: 'without' }])
 
-    await expect(videoIdsWithLanguages([], 1000)).resolves.toEqual(['with'])
+    await expect(videosOfferingLanguages([], 1000)).resolves.toMatchObject({
+      OR: [expect.anything(), { id: { in: ['with'] } }]
+    })
     await expect(publishedVideoIdsWithoutLanguages(1000)).resolves.toEqual([
       'without'
     ])

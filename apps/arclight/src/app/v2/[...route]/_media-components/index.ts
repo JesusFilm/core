@@ -8,7 +8,7 @@ import {
 } from '@core/prisma/media/client'
 import {
   languagesFor,
-  videoIdsWithLanguages
+  videosOfferingLanguages
 } from '@core/prisma/media/derivedLanguages'
 
 import { generateCacheKey } from '../../../../lib/cache'
@@ -176,10 +176,11 @@ mediaComponents.openapi(route, async (c) => {
       await getLanguageDetailsFromTags(metadataLanguageTags)
     const metadataLanguageIds = metadataLanguages.map((lang) => lang.id)
 
-    // AND, so it narrows rather than replaces a filter on `ids`.
+    // AND, so it narrows rather than replaces the filters on `ids` and on
+    // metadata languages (a top-level OR).
     const languageFilter =
       languageIds != null
-        ? { AND: [{ id: { in: await videoIdsWithLanguages(languageIds) } }] }
+        ? { AND: [await videosOfferingLanguages(languageIds)] }
         : {}
 
     let videos

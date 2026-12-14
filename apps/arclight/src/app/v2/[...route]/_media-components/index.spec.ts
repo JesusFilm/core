@@ -8,14 +8,14 @@ import {
 } from '@core/prisma/media/client'
 import {
   languagesFor,
-  videoIdsWithLanguages
+  videosOfferingLanguages
 } from '@core/prisma/media/derivedLanguages'
 
 import { mediaComponents } from './index'
 
 vi.mock('@core/prisma/media/derivedLanguages', () => ({
   languagesFor: vi.fn().mockResolvedValue(new Map()),
-  videoIdsWithLanguages: vi.fn().mockResolvedValue([])
+  videosOfferingLanguages: vi.fn().mockResolvedValue({})
 }))
 
 vi.mock('@core/prisma/media/client', async () => ({
@@ -453,17 +453,18 @@ describe('GET /media-components', () => {
 
   describe('languages', () => {
     it('narrows an ids filter to videos offering the requested languages', async () => {
-      vi.mocked(videoIdsWithLanguages).mockResolvedValueOnce(['1_jf-0-0'])
+      const offering = { OR: [{ id: { in: ['1_jf-0-0'] } }] }
+      vi.mocked(videosOfferingLanguages).mockResolvedValueOnce(offering)
 
       await app.request(
         '/media-components?ids=1_jf-0-0,2_other&languageIds=529,20615'
       )
 
-      expect(videoIdsWithLanguages).toHaveBeenCalledWith(['529', '20615'])
+      expect(videosOfferingLanguages).toHaveBeenCalledWith(['529', '20615'])
       const expected = {
         where: expect.objectContaining({
           id: { in: ['1_jf-0-0', '2_other'] },
-          AND: [{ id: { in: ['1_jf-0-0'] } }]
+          AND: [offering]
         })
       }
       expect(mediaPrismaMock.video.findMany).toHaveBeenCalledWith(
