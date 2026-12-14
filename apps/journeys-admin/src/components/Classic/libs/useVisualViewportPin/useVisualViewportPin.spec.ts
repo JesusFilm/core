@@ -1,16 +1,12 @@
 import { act, renderHook } from '@testing-library/react'
 
-import {
-  VIEWPORT_SETTLE_DELAY,
-  useVisualViewportPin
-} from './useVisualViewportPin'
+import { useVisualViewportPin } from './useVisualViewportPin'
 
 describe('useVisualViewportPin', () => {
   const originalViewport = window.visualViewport
   let viewport: EventTarget & { offsetTop: number }
 
   beforeEach(() => {
-    vi.useFakeTimers()
     viewport = Object.assign(new EventTarget(), { offsetTop: 0 })
     Object.defineProperty(window, 'visualViewport', {
       configurable: true,
@@ -19,50 +15,32 @@ describe('useVisualViewportPin', () => {
   })
 
   afterEach(() => {
-    vi.useRealTimers()
     Object.defineProperty(window, 'visualViewport', {
       configurable: true,
       value: originalViewport
     })
   })
 
-  it('starts at the top and settled', () => {
+  it('starts at the top', () => {
     const { result } = renderHook(() => useVisualViewportPin())
 
-    expect(result.current).toEqual({ offsetTop: 0, settling: false })
+    expect(result.current).toBe(0)
   })
 
-  it('reports settling while the viewport moves, without chasing it', () => {
+  it('follows the viewport as it moves', () => {
     const { result } = renderHook(() => useVisualViewportPin())
 
     viewport.offsetTop = 120
     act(() => {
       viewport.dispatchEvent(new Event('scroll'))
     })
+    expect(result.current).toBe(120)
 
-    expect(result.current).toEqual({ offsetTop: 0, settling: true })
-  })
-
-  it('publishes the offset once the viewport has been still', () => {
-    const { result } = renderHook(() => useVisualViewportPin())
-
-    viewport.offsetTop = 120
-    act(() => {
-      viewport.dispatchEvent(new Event('scroll'))
-      vi.advanceTimersByTime(VIEWPORT_SETTLE_DELAY - 1)
-    })
-    // still moving: the timer starts again
     viewport.offsetTop = 260
     act(() => {
       viewport.dispatchEvent(new Event('resize'))
-      vi.advanceTimersByTime(VIEWPORT_SETTLE_DELAY - 1)
     })
-    expect(result.current.settling).toBe(true)
-
-    act(() => {
-      vi.advanceTimersByTime(1)
-    })
-    expect(result.current).toEqual({ offsetTop: 260, settling: false })
+    expect(result.current).toBe(260)
   })
 
   it('returns to the top when the keyboard closes', () => {
@@ -71,14 +49,12 @@ describe('useVisualViewportPin', () => {
     viewport.offsetTop = 260
     act(() => {
       viewport.dispatchEvent(new Event('scroll'))
-      vi.advanceTimersByTime(VIEWPORT_SETTLE_DELAY)
     })
     viewport.offsetTop = 0
     act(() => {
       window.dispatchEvent(new Event('scroll'))
-      vi.advanceTimersByTime(VIEWPORT_SETTLE_DELAY)
     })
 
-    expect(result.current).toEqual({ offsetTop: 0, settling: false })
+    expect(result.current).toBe(0)
   })
 })

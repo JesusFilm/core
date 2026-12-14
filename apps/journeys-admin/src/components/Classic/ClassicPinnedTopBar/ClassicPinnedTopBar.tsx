@@ -4,23 +4,23 @@ import { type ReactElement, type ReactNode } from 'react'
 import { CLASSIC_TOOLBAR_HEIGHT } from '../constants'
 import { useVisualViewportPin } from '../libs/useVisualViewportPin'
 
-// How long the bar takes to fade back in once the viewport has settled
-const FADE_IN_DURATION = 160
-
 interface ClassicPinnedTopBarProps {
   children: ReactNode
 }
 
 /**
- * Keeps the top bar at the top of the visible area while the keyboard is
- * open: fixed to the page, moved down by the visual viewport's top offset,
- * hidden while the viewport moves and faded back in once it is still. An
- * in-flow placeholder keeps the bar's room in the layout.
+ * Keeps the top bar on screen at all times, including while the keyboard is
+ * open: fixed to the page and moved down by the visual viewport's top offset.
+ * An in-flow placeholder keeps the bar's room in the layout.
+ *
+ * Its background matches the top toolbar: browsers that tint the area around
+ * their address bar from the page take the colour of a fixed element at the
+ * top edge, which is this one.
  */
 export function ClassicPinnedTopBar({
   children
 }: ClassicPinnedTopBarProps): ReactElement {
-  const { offsetTop, settling } = useVisualViewportPin()
+  const offsetTop = useVisualViewportPin()
 
   return (
     <Box sx={{ flexShrink: 0, height: CLASSIC_TOOLBAR_HEIGHT }}>
@@ -32,14 +32,12 @@ export function ClassicPinnedTopBar({
           left: 0,
           right: 0,
           zIndex: 1,
-          backgroundColor: 'background.default'
+          backgroundColor: 'background.paper'
         }}
         style={{
           // no transform at rest: a transformed element would become the
           // containing block of any fixed element inside the bar
-          transform: offsetTop > 0 ? `translateY(${offsetTop}px)` : undefined,
-          opacity: settling ? 0 : 1,
-          transition: settling ? 'none' : `opacity ${FADE_IN_DURATION}ms ease`
+          transform: offsetTop > 0 ? `translateY(${offsetTop}px)` : undefined
         }}
       >
         {children}
