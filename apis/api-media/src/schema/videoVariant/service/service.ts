@@ -374,8 +374,7 @@ export async function saveUploadedVideoVariant({
   onSaved,
   logger
 }: SaveUploadedVideoVariantInput): Promise<VideoVariant> {
-  // An existing Variant is checked against the video it is on now, which an
-  // editor may have changed since the upload started.
+  // An editor may have moved the Variant since the upload started.
   const targetVideoId =
     existingVariantId != null
       ? (
@@ -400,9 +399,6 @@ export async function saveUploadedVideoVariant({
           data
         })
       : await prisma.videoVariant.create({ data: { ...identity, ...data } })
-  // Everything after the write describes the saved row. An existing Variant is
-  // matched by id, and an editor can since have moved it to another video,
-  // language or edition, so the upload's identity may no longer match it.
   const { videoId, languageId, edition } = variant
 
   try {
@@ -433,9 +429,7 @@ export async function saveUploadedVideoVariant({
     await announceVideoVariantChanges([{ videoId, variantId: variant.id }])
   }
 
-  // Not gated on this being the language's first Variant, unlike
-  // createVideoVariant: the flag can be reset after the first upload (a WESS
-  // import did this to 16 languages), and the next upload should repair it.
+  // Every published upload, not just the first: it repairs a reset flag.
   if (published) await markLanguageHasVideos(languageId)
 
   await onSaved?.(variant)
