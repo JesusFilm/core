@@ -219,7 +219,10 @@ describe('videoVariant service', () => {
 
       expect(ensureLanguageHasVideosTrue).toHaveBeenCalledWith('496')
       expect(ensureLanguageHasVideosTrue).not.toHaveBeenCalledWith('529')
-      expect(addLanguageToVideo).toHaveBeenCalledWith(upload.identity.videoId, '496')
+      expect(addLanguageToVideo).toHaveBeenCalledWith(
+        upload.identity.videoId,
+        '496'
+      )
       expect(requestVideoVariantReconciliation).toHaveBeenCalledWith(
         expect.objectContaining({ languageId: '496' })
       )
