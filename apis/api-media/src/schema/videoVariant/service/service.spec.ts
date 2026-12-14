@@ -205,6 +205,22 @@ describe('videoVariant service', () => {
       expect(ensureLanguageHasVideosTrue).toHaveBeenCalledWith('529')
     })
 
+    it('marks the saved variant language when it differs from the upload', async () => {
+      prismaMock.videoVariant.update.mockResolvedValue({
+        ...variant,
+        languageId: '496'
+      })
+
+      await saveUploadedVideoVariant({
+        ...upload,
+        existingVariantId: 'variant',
+        published: true
+      })
+
+      expect(ensureLanguageHasVideosTrue).toHaveBeenCalledWith('496')
+      expect(ensureLanguageHasVideosTrue).not.toHaveBeenCalledWith('529')
+    })
+
     it('does not mark the language for a draft upload', async () => {
       await saveUploadedVideoVariant({ ...upload, published: false })
 
