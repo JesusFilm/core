@@ -25,7 +25,7 @@ export interface AgentConnectionPage {
 }
 
 type AgentRequest = <T>(path: string, body: unknown) => Promise<T>
-class AgentSessionChanged extends Error {}
+export class AgentSessionChanged extends Error {}
 
 export async function loadAgentConnections(
   send: AgentRequest,
@@ -88,25 +88,31 @@ export function useAgentRequest(
       const origin = agentIssuer({ MCP_ISSUER_URL: issuer ?? undefined })
       if (!origin) throw new Error('Connection service unavailable')
       const auth = getFirebaseAuth()
-      await auth.authStateReady()
-      if (!userId || auth.currentUser?.uid !== userId)
-        throw new AgentSessionChanged('Sign in required')
-      const token = await auth.currentUser.getIdToken()
-      const response = await fetch(`${origin}/connections${path}`, {
-        method: 'POST',
-        credentials,
-        redirect: 'error',
-        headers: {
-          Authorization: `Bearer ${token}`,
-          'Content-Type': 'application/json'
-        },
-        body: JSON.stringify(body)
-      })
-      if (!response.ok) throw new Error('Review current connection')
-      const result = (await response.json()) as T
-      if (auth.currentUser?.uid !== userId)
-        throw new AgentSessionChanged('Session changed')
-      return result
+      try {
+        await auth.authStateReady()
+        if (!userId || auth.currentUser?.uid !== userId)
+          throw new AgentSessionChanged('Sign in required')
+        const token = await auth.currentUser.getIdToken()
+        const response = await fetch(`${origin}/connections${path}`, {
+          method: 'POST',
+          credentials,
+          redirect: 'error',
+          headers: {
+            Authorization: `Bearer ${token}`,
+            'Content-Type': 'application/json'
+          },
+          body: JSON.stringify(body)
+        })
+        if (!response.ok) throw new Error('Review current connection')
+        const result = (await response.json()) as T
+        if (auth.currentUser?.uid !== userId)
+          throw new AgentSessionChanged('Session changed')
+        return result
+      } catch (error) {
+        if (auth.currentUser?.uid !== userId)
+          throw new AgentSessionChanged('Session changed')
+        throw error
+      }
     },
     [issuer, userId, credentials]
   )
