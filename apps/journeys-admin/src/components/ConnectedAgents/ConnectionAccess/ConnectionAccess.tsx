@@ -5,7 +5,7 @@ import FormControlLabel from '@mui/material/FormControlLabel'
 import Stack from '@mui/material/Stack'
 import Typography from '@mui/material/Typography'
 import { useTranslation } from 'next-i18next/pages'
-import { type ReactElement, useEffect, useState } from 'react'
+import { type ReactElement, useEffect, useRef, useState } from 'react'
 
 import { isDynamicPolicy } from '@core/yoga/mcp/accessPolicy'
 
@@ -35,6 +35,7 @@ interface ConnectionAccessProps {
   connection: Connection
   csrf: string
   disconnect: boolean
+  pending?: boolean
   send: <T>(path: string, body: unknown) => Promise<T>
   onClose: () => void
   onComplete: () => Promise<void>
@@ -44,6 +45,7 @@ export function ConnectionAccess({
   connection,
   csrf,
   disconnect,
+  pending = false,
   send,
   onClose,
   onComplete
@@ -56,7 +58,9 @@ export function ConnectionAccess({
   )
   const [mode, setMode] = useState(connection.mode)
   const [review, setReview] = useState<AccessReview>()
-  const [busy, setBusy] = useState(!disconnect && !dynamic)
+  const [requestBusy, setBusy] = useState(!disconnect && !dynamic)
+  const busy = requestBusy || pending
+  const requestPending = useRef(false)
   const [error, setError] = useState(false)
   const binding = {
     csrf,
@@ -94,6 +98,8 @@ export function ConnectionAccess({
   }, [connection, csrf, disconnect, dynamic, path, send])
 
   async function handleReview(): Promise<void> {
+    if (requestPending.current) return
+    requestPending.current = true
     setBusy(true)
     setError(false)
     try {
@@ -108,10 +114,13 @@ export function ConnectionAccess({
       setError(true)
       setReview(undefined)
     } finally {
+      requestPending.current = false
       setBusy(false)
     }
   }
   async function handleApprove(): Promise<void> {
+    if (requestPending.current) return
+    requestPending.current = true
     setBusy(true)
     setError(false)
     try {
@@ -130,6 +139,7 @@ export function ConnectionAccess({
       setError(true)
       setReview(undefined)
     } finally {
+      requestPending.current = false
       setBusy(false)
     }
   }
