@@ -388,7 +388,12 @@ describe('consent HTTP handler units', () => {
     'rejects disconnect with a missing or untrusted origin: %s',
     async (origin) => {
       expect(
-        await request('disconnect', {}, origin, '/connections/connection/disconnect')
+        await request(
+          'disconnect',
+          {},
+          origin,
+          '/connections/connection/disconnect'
+        )
       ).toMatchObject({ status: 403 })
       expect(identity.authenticate).not.toHaveBeenCalled()
     }
