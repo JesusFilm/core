@@ -60,9 +60,9 @@ describe('useClassicFlags', () => {
       editorAnalytics: true,
       $valid: true
     })
-    expect(
-      window.localStorage.getItem(`${FLAGS_CACHE_KEY_PREFIX}userId`)
-    ).toBe(JSON.stringify({ editorAnalytics: true, $valid: true }))
+    expect(window.localStorage.getItem(`${FLAGS_CACHE_KEY_PREFIX}userId`)).toBe(
+      JSON.stringify({ editorAnalytics: true, $valid: true })
+    )
   })
 
   it('uses cached flags when the request fails', async () => {

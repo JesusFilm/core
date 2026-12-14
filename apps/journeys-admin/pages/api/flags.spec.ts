@@ -75,7 +75,11 @@ describe('api/flags', () => {
 
     await handler(flagsReq(), res)
 
-    const ldUser = { key: 'userId', firstName: 'Amin', email: 'amin@example.com' }
+    const ldUser = {
+      key: 'userId',
+      firstName: 'Amin',
+      email: 'amin@example.com'
+    }
     expect(mockGetLaunchDarklyClient).toHaveBeenCalledWith(ldUser)
     expect(allFlagsState).toHaveBeenCalledWith(ldUser)
     expect(setHeader).toHaveBeenCalledWith('Cache-Control', 'private, no-store')
@@ -118,10 +122,7 @@ describe('api/flags', () => {
     verifyIdToken.mockRejectedValue(new Error('bad token'))
     const { res, status } = mockResponse()
 
-    await handler(
-      flagsReq({ headers: { authorization: 'Bearer nope' } }),
-      res
-    )
+    await handler(flagsReq({ headers: { authorization: 'Bearer nope' } }), res)
 
     expect(allFlagsState).toHaveBeenCalledWith(
       expect.objectContaining({ anonymous: true })

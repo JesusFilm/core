@@ -8,9 +8,7 @@ const NAMESPACES = ['apps-journeys-admin', 'libs-journeys-ui'] as const
 
 type Bundle = Record<string, unknown>
 
-async function importBundles(
-  folder: string
-): Promise<[Bundle, Bundle]> {
+async function importBundles(folder: string): Promise<[Bundle, Bundle]> {
   const [admin, ui] = await Promise.all([
     import(
       /* webpackChunkName: "locale-[request]" */
