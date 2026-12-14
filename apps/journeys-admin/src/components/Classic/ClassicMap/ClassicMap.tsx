@@ -65,18 +65,21 @@ export function ClassicMap(): ReactElement {
     <Box
       data-testid="ClassicMap"
       aria-hidden={!open}
+      inert={!open}
       onClickCapture={handleClickCapture}
       sx={{
         position: 'fixed',
         top: CLASSIC_TOOLBAR_HEIGHT,
-        left: 0,
-        right: 0,
+        // closed, the map is moved off screen rather than unmounted, so it
+        // keeps its size, pan and zoom. Hiding it with visibility does not
+        // work: React Flow sets visibility: visible on every node, which
+        // shows them through a hidden parent.
+        left: open ? 0 : '-200vw',
+        width: '100vw',
         height: `calc(100svh - ${CLASSIC_TOOLBAR_HEIGHT}px)`,
         // above the map button and anything else floating over the card area
         zIndex: (theme) => theme.zIndex.fab + 1,
         backgroundColor: 'background.default',
-        // hidden rather than unmounted, so the map keeps its pan and zoom
-        visibility: open ? 'visible' : 'hidden',
         pointerEvents: open ? 'auto' : 'none'
       }}
     >

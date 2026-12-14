@@ -101,7 +101,7 @@ describe('ClassicMap', () => {
     expect(screen.getByTestId('ClassicMap')).toHaveStyle({
       position: 'fixed',
       top: '56px',
-      visibility: 'visible'
+      left: '0px'
     })
     expect(screen.getByTestId('activeSlide')).toHaveTextContent(
       `${ActiveSlide.JourneyFlow}`
@@ -146,15 +146,13 @@ describe('ClassicMap', () => {
     )
   })
 
-  it('keeps the map mounted but hidden once the card is open', () => {
+  it('keeps the map mounted but off screen once the card is open', () => {
     renderMap(ActiveSlide.JourneyFlow)
 
     fireEvent.click(screen.getByTestId('node-step1'))
 
     expect(screen.getByTestId('JourneyFlow')).toBeInTheDocument()
-    expect(screen.getByTestId('ClassicMap')).toHaveStyle({
-      visibility: 'hidden'
-    })
+    expect(screen.getByTestId('ClassicMap')).toHaveStyle({ left: '-200vw' })
   })
 })
 
