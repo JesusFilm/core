@@ -1,5 +1,7 @@
 // Top toolbar: a little over half the current editor's EDIT_TOOLBAR_HEIGHT (86)
 export const CLASSIC_TOOLBAR_HEIGHT = 48
+// Space kept below the top toolbar's buttons; none is kept above them
+export const CLASSIC_TOOLBAR_BOTTOM_SPACE = 8
 
 // Each bottom toolbar row is the height of today's mobile toolbar. Two rows are
 // reserved below the card: the bottom toolbar and the secondary toolbar a
