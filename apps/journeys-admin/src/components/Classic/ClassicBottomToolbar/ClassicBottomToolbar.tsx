@@ -1,3 +1,4 @@
+import Box from '@mui/material/Box'
 import Divider from '@mui/material/Divider'
 import Stack from '@mui/material/Stack'
 import Typography from '@mui/material/Typography'
@@ -11,7 +12,10 @@ import Plus2Icon from '@core/shared/ui/icons/Plus2'
 
 import { useClassicKeyboard } from '../ClassicKeyboardProvider'
 import { useClassicSelection } from '../ClassicSelectionProvider'
-import { CLASSIC_BOTTOM_TOOLBAR_HEIGHT } from '../constants'
+import {
+  CLASSIC_BOTTOM_SPACE,
+  CLASSIC_BOTTOM_TOOLBAR_HEIGHT
+} from '../constants'
 import { useClassicCreateCard } from '../libs/useClassicCreateCard'
 
 import { ClassicAddBlockItems } from './ClassicAddBlockItems'
@@ -36,8 +40,9 @@ interface OpenSection {
  * - block selected: that block's property sections
  *
  * Tapping a section opens the secondary toolbar, a second row directly above.
- * Both rows hide while the keyboard is open; the space they sit in is kept,
- * so the card does not move or change size.
+ * The two rows' space is always kept below the card, so opening the second
+ * row never moves it. While the keyboard is open both rows and their space
+ * go, and the card grows into the room they leave.
  */
 export function ClassicBottomToolbar(): ReactElement {
   const { t } = useTranslation('apps-journeys-admin')
@@ -82,8 +87,22 @@ export function ClassicBottomToolbar(): ReactElement {
   return (
     <Stack
       data-testid="ClassicBottomToolbar"
-      sx={{ height: '100%', justifyContent: 'flex-end' }}
+      sx={{ height: CLASSIC_BOTTOM_SPACE, justifyContent: 'flex-end' }}
     >
+      {/* Below the page: white wherever the browser shows past the bottom
+          toolbar, such as behind Safari's address bar. */}
+      <Box
+        data-testid="ClassicBottomUnderlay"
+        sx={{
+          position: 'fixed',
+          top: '100svh',
+          left: 0,
+          right: 0,
+          height: '50vh',
+          pointerEvents: 'none',
+          backgroundColor: 'background.paper'
+        }}
+      />
       {open != null && (
         <ClassicSecondaryToolbar
           label={open.label}

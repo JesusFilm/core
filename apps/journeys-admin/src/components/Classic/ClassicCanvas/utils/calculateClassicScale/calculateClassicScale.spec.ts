@@ -5,15 +5,15 @@ describe('calculateClassicScale', () => {
     // a short screen, such as a phone browser with its bars showing
     const scale = calculateClassicScale({ width: 390, height: 400 })
 
-    expect(scale).toBeCloseTo((400 - 64) / 674)
+    expect(scale).toBeCloseTo((400 - 32) / 674)
   })
 
   it('scales to the width when the screen is narrow for its height', () => {
-    // 844px phone: 844 - 48 (top toolbar) - 144 (bottom toolbars) = 652.
-    // 80px is kept on each side for the map button.
-    const scale = calculateClassicScale({ width: 390, height: 644 })
+    // 844px phone: 844 - 48 (top toolbar) - 136 (bottom toolbars) = 660.
+    // 72px is kept on each side for the map button.
+    const scale = calculateClassicScale({ width: 390, height: 660 })
 
-    expect(scale).toBeCloseTo((390 - 160) / 324)
+    expect(scale).toBeCloseTo((390 - 144) / 324)
   })
 
   it('never scales the card above its natural size', () => {

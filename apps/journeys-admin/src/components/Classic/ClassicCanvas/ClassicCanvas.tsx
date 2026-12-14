@@ -1,7 +1,14 @@
 import { keyframes } from '@emotion/react'
 import Box from '@mui/material/Box'
 import Stack from '@mui/material/Stack'
-import { type ReactElement, useEffect, useMemo, useRef, useState } from 'react'
+import {
+  type MouseEvent,
+  type ReactElement,
+  useEffect,
+  useMemo,
+  useRef,
+  useState
+} from 'react'
 
 import { BlockRenderer } from '@core/journeys/ui/BlockRenderer'
 import { useEditor } from '@core/journeys/ui/EditorProvider'
@@ -19,7 +26,6 @@ import { Hotkeys } from '../../Editor/Hotkeys'
 import { CardWrapper } from '../../Editor/Slider/Content/Canvas/CardWrapper'
 import { DragDropWrapper } from '../../Editor/Slider/Content/Canvas/DragDropWrapper'
 import { DragItemWrapper } from '../../Editor/Slider/Content/Canvas/DragItemWrapper'
-import { InlineEditWrapper } from '../../Editor/Slider/Content/Canvas/InlineEditWrapper'
 import { JourneyLocaleProvider } from '../../Editor/Slider/Content/Canvas/JourneyLocaleProvider'
 import { SelectableWrapper } from '../../Editor/Slider/Content/Canvas/SelectableWrapper'
 import {
@@ -27,6 +33,7 @@ import {
   CARD_WIDTH,
   calculateScaledMargin
 } from '../../Editor/Slider/Content/Canvas/utils/calculateDimensions'
+import { ClassicInlineEditWrapper } from '../ClassicInlineEditWrapper'
 import { useClassicSelection } from '../ClassicSelectionProvider'
 import { ClassicSwipeFrameStyle } from '../ClassicSwipe/ClassicSwipeFrameStyle'
 
@@ -57,7 +64,8 @@ export function ClassicCanvas(): ReactElement {
     state: { selectedStep, selectedBlock, showAnalytics },
     dispatch
   } = useEditor()
-  const { selection, selectCard, selectNone } = useClassicSelection()
+  const { selection, selectCard, selectNone, startEditing } =
+    useClassicSelection()
   const { journey } = useJourney()
   const { rtl, locale } = getJourneyRTL(journey)
   const [scale, setScale] = useState(0)
@@ -112,6 +120,19 @@ export function ClassicCanvas(): ReactElement {
       selectedAttributeId: `${selectedStep?.id ?? ''}-next-block`
     })
     selectionRef.current = false
+  }
+
+  // Runs before the block's own tap handling, so selectedBlock is still what
+  // was selected before this tap: a tap on the block that is already selected
+  // starts editing its text, any other tap only selects.
+  function handleBlockTapCapture(event: MouseEvent<HTMLElement>): void {
+    if (selectedBlock == null) return
+    const target = event.target as Partial<Element>
+    const tappedId = target
+      .closest?.('[data-testid^="SelectableWrapper-"]')
+      ?.getAttribute('data-testid')
+      ?.replace('SelectableWrapper-', '')
+    if (tappedId === selectedBlock.id) startEditing(selectedBlock.id)
   }
 
   const theme =
@@ -202,6 +223,7 @@ export function ClassicCanvas(): ReactElement {
                 <Stack
                   key={selectedStep.id}
                   data-testid={`step-${selectedStep.id}`}
+                  onClickCapture={handleBlockTapCapture}
                   sx={{
                     justifyContent: 'center',
                     position: 'relative',
@@ -225,14 +247,14 @@ export function ClassicCanvas(): ReactElement {
                         block={selectedStep}
                         wrappers={{
                           Wrapper: SelectableWrapper,
-                          TypographyWrapper: InlineEditWrapper,
-                          ButtonWrapper: InlineEditWrapper,
-                          RadioQuestionWrapper: InlineEditWrapper,
-                          RadioOptionWrapper: InlineEditWrapper,
-                          MultiselectWrapper: InlineEditWrapper,
-                          MultiselectOptionWrapper: InlineEditWrapper,
-                          TextResponseWrapper: InlineEditWrapper,
-                          SignUpWrapper: InlineEditWrapper,
+                          TypographyWrapper: ClassicInlineEditWrapper,
+                          ButtonWrapper: ClassicInlineEditWrapper,
+                          RadioQuestionWrapper: ClassicInlineEditWrapper,
+                          RadioOptionWrapper: ClassicInlineEditWrapper,
+                          MultiselectWrapper: ClassicInlineEditWrapper,
+                          MultiselectOptionWrapper: ClassicInlineEditWrapper,
+                          TextResponseWrapper: ClassicInlineEditWrapper,
+                          SignUpWrapper: ClassicInlineEditWrapper,
                           VideoWrapper,
                           CardWrapper,
                           DragItemWrapper

@@ -1,5 +1,5 @@
 import { MockedProvider } from '@apollo/client/testing/react'
-import { render, screen } from '@testing-library/react'
+import { render, screen, within } from '@testing-library/react'
 import { SnackbarProvider } from 'notistack'
 
 import { blocks, defaultJourney } from '@core/journeys/ui/TemplateView/data'
@@ -61,16 +61,18 @@ describe('ClassicEditor', () => {
     })
     expect(screen.getByTestId('Toolbar')).toBeInTheDocument()
     expect(screen.getAllByTestId('ClassicCardFrame')).toHaveLength(1)
-    expect(screen.getByTestId('ClassicBottomToolbarSpace')).toHaveStyle({
-      height: '144px'
-    })
+    expect(
+      within(screen.getByTestId('ClassicBottomToolbarSpace')).getByTestId(
+        'ClassicBottomToolbar'
+      )
+    ).toHaveStyle({ height: '136px' })
   })
 
   it('scales the card to the space left beside the map button', () => {
     renderEditor()
 
     expect(screen.getByTestId('ClassicCardFrame')).toHaveStyle({
-      transform: `scale(${(390 - 160) / 324})`
+      transform: `scale(${(390 - 144) / 324})`
     })
   })
 

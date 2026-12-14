@@ -18,12 +18,12 @@ import { Hotkeys } from '../../Editor/Hotkeys'
 import { MuxVideoUploadProvider } from '../../MuxVideoUploadProvider'
 import { ClassicBottomToolbar } from '../ClassicBottomToolbar'
 import { ClassicCardArea } from '../ClassicCardArea'
+import { ClassicCardViewGuard } from '../ClassicCardViewGuard'
 import { ClassicKeyboardProvider } from '../ClassicKeyboardProvider'
 import { ClassicPinnedTopBar } from '../ClassicPinnedTopBar'
 import { ClassicSelectionProvider } from '../ClassicSelectionProvider'
 import { ClassicStatusBar } from '../ClassicStatusBar'
 import { ClassicToolbar } from '../ClassicToolbar'
-import { CLASSIC_BOTTOM_SPACE } from '../constants'
 
 interface ClassicEditorProps {
   journey?: Journey
@@ -74,31 +74,33 @@ export function ClassicEditor({
                 />
                 <Hotkeys />
                 <ClassicStatusBar />
-                <ClassicSelectionProvider>
-                  <ClassicKeyboardProvider>
-                    <Stack
-                      data-testid="ClassicEditor"
-                      sx={{
-                        height: '100svh',
-                        overflow: 'hidden',
-                        backgroundColor: 'background.default'
-                      }}
-                    >
-                      <ClassicPinnedTopBar>
-                        <ClassicToolbar user={user} />
-                      </ClassicPinnedTopBar>
-                      <Box sx={{ flexGrow: 1, minHeight: 0 }}>
-                        <ClassicCardArea />
-                      </Box>
-                      <Box
-                        data-testid="ClassicBottomToolbarSpace"
-                        sx={{ flexShrink: 0, height: CLASSIC_BOTTOM_SPACE }}
+                <ClassicCardViewGuard>
+                  <ClassicSelectionProvider>
+                    <ClassicKeyboardProvider>
+                      <Stack
+                        data-testid="ClassicEditor"
+                        sx={{
+                          height: '100svh',
+                          overflow: 'hidden',
+                          backgroundColor: 'background.default'
+                        }}
                       >
-                        <ClassicBottomToolbar />
-                      </Box>
-                    </Stack>
-                  </ClassicKeyboardProvider>
-                </ClassicSelectionProvider>
+                        <ClassicPinnedTopBar>
+                          <ClassicToolbar user={user} />
+                        </ClassicPinnedTopBar>
+                        <Box sx={{ flexGrow: 1, minHeight: 0 }}>
+                          <ClassicCardArea />
+                        </Box>
+                        <Box
+                          data-testid="ClassicBottomToolbarSpace"
+                          sx={{ flexShrink: 0 }}
+                        >
+                          <ClassicBottomToolbar />
+                        </Box>
+                      </Stack>
+                    </ClassicKeyboardProvider>
+                  </ClassicSelectionProvider>
+                </ClassicCardViewGuard>
               </BlockDeleteProvider>
             </EditorLayoutProvider>
           </HotkeysProvider>

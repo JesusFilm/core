@@ -1,0 +1,1 @@
+export { ClassicInlineEditWrapper } from './ClassicInlineEditWrapper'

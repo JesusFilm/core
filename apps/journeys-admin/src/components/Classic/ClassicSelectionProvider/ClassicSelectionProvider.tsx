@@ -16,12 +16,17 @@ interface ClassicSelectionContext {
   selectCard: () => void
   /** Clears the selection (tap on the grey area outside the card). */
   selectNone: () => void
+  /** id of the selected block whose text is being edited, if any */
+  editingBlockId?: string
+  /** Puts a block into text editing (second tap on a selected block). */
+  startEditing: (blockId: string) => void
 }
 
 const Context = createContext<ClassicSelectionContext>({
   selection: 'none',
   selectCard: () => undefined,
-  selectNone: () => undefined
+  selectNone: () => undefined,
+  startEditing: () => undefined
 })
 
 export function useClassicSelection(): ClassicSelectionContext {
@@ -41,6 +46,10 @@ interface ClassicSelectionProviderProps {
  * selected once it has been tapped, and that is remembered here per step: it
  * resets by itself when another card is shown, and is dropped when a block is
  * selected.
+ *
+ * It also holds which block is in text editing. Selecting a block does not
+ * edit it: a second tap on the selected block does, and editing ends when the
+ * selection moves on.
  */
 export function ClassicSelectionProvider({
   children
@@ -50,6 +59,7 @@ export function ClassicSelectionProvider({
     dispatch
   } = useEditor()
   const [cardSelectedStepId, setCardSelectedStepId] = useState<string>()
+  const [editingId, setEditingId] = useState<string>()
 
   const blockSelected =
     selectedBlock != null &&
@@ -58,6 +68,11 @@ export function ClassicSelectionProvider({
 
   if (blockSelected && cardSelectedStepId != null)
     setCardSelectedStepId(undefined)
+
+  if (editingId != null && editingId !== selectedBlock?.id)
+    setEditingId(undefined)
+  const editingBlockId =
+    editingId != null && editingId === selectedBlock?.id ? editingId : undefined
 
   const cardSelected =
     cardSelectedStepId != null && cardSelectedStepId === selectedStep?.id
@@ -79,7 +94,15 @@ export function ClassicSelectionProvider({
   }
 
   return (
-    <Context.Provider value={{ selection, selectCard, selectNone }}>
+    <Context.Provider
+      value={{
+        selection,
+        selectCard,
+        selectNone,
+        editingBlockId,
+        startEditing: setEditingId
+      }}
+    >
       {children}
     </Context.Provider>
   )

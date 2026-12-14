@@ -4,10 +4,9 @@ import { type ReactElement } from 'react'
 import { useEditor } from '@core/journeys/ui/EditorProvider'
 
 import { type ClassicCardRect } from '../ClassicCardArea/utils/getClassicCardRect'
+import { CLASSIC_STEP_COUNTER_GAP } from '../constants'
 
 export const CLASSIC_STEP_COUNTER_HEIGHT = 16
-// gap between the counter and the left edge of the screen
-export const CLASSIC_STEP_COUNTER_EDGE_GAP = 16
 
 interface ClassicStepCounterProps {
   // where the card sits in the card area
@@ -16,7 +15,8 @@ interface ClassicStepCounterProps {
 
 /**
  * The "3 / 7" position of the current card in step order. It sits in the
- * grey area left of the card, in line with the card's top edge.
+ * grey area left of the card, in line with the card's top edge and right
+ * aligned so it ends a fixed gap before the card.
  */
 export function ClassicStepCounter({
   cardRect
@@ -34,7 +34,10 @@ export function ClassicStepCounter({
       variant="caption"
       sx={{
         position: 'absolute',
-        left: CLASSIC_STEP_COUNTER_EDGE_GAP,
+        left: 0,
+        width: Math.max(cardRect.left - CLASSIC_STEP_COUNTER_GAP, 0),
+        textAlign: 'right',
+        whiteSpace: 'nowrap',
         top: cardRect.top,
         lineHeight: `${CLASSIC_STEP_COUNTER_HEIGHT}px`,
         color: 'secondary.light',

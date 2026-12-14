@@ -6,7 +6,7 @@ import { type ReactElement } from 'react'
 
 import X2Icon from '@core/shared/ui/icons/X2'
 
-import { CLASSIC_BOTTOM_TOOLBAR_HEIGHT } from '../../constants'
+import { CLASSIC_SECONDARY_TOOLBAR_HEIGHT } from '../../constants'
 
 interface ClassicSecondaryToolbarProps {
   /** name of the property item that opened the row */
@@ -31,7 +31,7 @@ export function ClassicSecondaryToolbar({
       data-testid="ClassicSecondaryToolbar"
       sx={{
         flexShrink: 0,
-        height: CLASSIC_BOTTOM_TOOLBAR_HEIGHT,
+        height: CLASSIC_SECONDARY_TOOLBAR_HEIGHT,
         alignItems: 'center',
         justifyContent: 'space-between',
         pl: 4,
