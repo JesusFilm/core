@@ -836,7 +836,10 @@ describe('ConnectedAgents onboarding', () => {
     )
   })
 
-  afterEach(() => vi.unstubAllGlobals())
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    void router.push('/agents')
+  })
 
   it.each([false, undefined])(
     'keeps management available when the onboarding flag is %s',
@@ -872,17 +875,19 @@ describe('ConnectedAgents onboarding', () => {
       value: { writeText }
     })
     render(
-      <FlagsProvider flags={{ nextstepsMcp: true }}>
-        <McpOnboardingProvider
-          value={{
-            issuer: 'https://auth.example',
-            publicUrl: 'https://mcp.example/mcp'
-          }}
-        >
-          <AgentSetup />
-          <ConnectedAgents issuer="https://auth.example" />
-        </McpOnboardingProvider>
-      </FlagsProvider>
+      <SnackbarProvider>
+        <FlagsProvider flags={{ nextstepsMcp: true }}>
+          <McpOnboardingProvider
+            value={{
+              issuer: 'https://auth.example',
+              publicUrl: 'https://mcp.example/mcp'
+            }}
+          >
+            <AgentSetup />
+            <ConnectedAgents issuer="https://auth.example" />
+          </McpOnboardingProvider>
+        </FlagsProvider>
+      </SnackbarProvider>
     )
     expect(
       await screen.findByRole('heading', {
@@ -895,21 +900,29 @@ describe('ConnectedAgents onboarding', () => {
     expect(
       screen.getByRole('dialog', { name: 'Set up your AI agent' })
     ).toBeVisible()
+    expect(screen.getByRole('heading', { name: 'Manual setup' })).toBeVisible()
+    expect(screen.getByRole('heading', { name: 'Agent setup' })).toBeVisible()
+    expect(screen.getByText('OR')).toBeVisible()
+    expect(screen.queryByText('Connection access')).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Copy MCP URL' }))
     await waitFor(() =>
       expect(writeText).toHaveBeenCalledWith('https://mcp.example/mcp')
     )
+    expect(await screen.findByText('Link copied')).toBeVisible()
+    expect(screen.getByRole('dialog')).toBeVisible()
     expect(
       screen.getByText(
-        'Help me add NextSteps MCP to this client using `https://mcp.example/mcp`. Show me where to add the connector and where to sign in. After I approve the connection, list the journeys I can access.'
+        "Help me connect NextSteps MCP to this client at https://mcp.example/mcp. Start the connection if you can, or show me where to add it. If this client supports scope options, request journeys:read and journeys:edit so both access choices are available. I'll choose View only or View and edit and approve the connection on the Next Steps Connect an agent page. Do not ask me to choose access in chat. Once I approve, list the journeys I can access."
       )
     ).toBeVisible()
     fireEvent.click(screen.getByRole('button', { name: 'Copy setup prompt' }))
     await waitFor(() =>
       expect(writeText).toHaveBeenLastCalledWith(
-        'Help me add NextSteps MCP to this client using `https://mcp.example/mcp`. Show me where to add the connector and where to sign in. After I approve the connection, list the journeys I can access.'
+        "Help me connect NextSteps MCP to this client at https://mcp.example/mcp. Start the connection if you can, or show me where to add it. If this client supports scope options, request journeys:read and journeys:edit so both access choices are available. I'll choose View only or View and edit and approve the connection on the Next Steps Connect an agent page. Do not ask me to choose access in chat. Once I approve, list the journeys I can access."
       )
     )
+    expect(await screen.findByText('Prompt copied')).toBeVisible()
+    expect(screen.getByRole('dialog')).toBeVisible()
     expect(
       screen.getByRole('link', { name: 'ChatGPT setup guide' })
     ).toHaveAttribute(
@@ -917,17 +930,92 @@ describe('ConnectedAgents onboarding', () => {
       'https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt'
     )
     expect(
-      screen.getByRole('link', { name: 'Claude setup guide' })
-    ).toHaveAttribute(
-      'href',
-      'https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp'
-    )
+      screen.getByRole('link', { name: 'ChatGPT setup guide' })
+    ).toHaveAttribute('target', '_blank')
+    expect(
+      screen.getByRole('link', { name: 'ChatGPT setup guide' })
+    ).toHaveAttribute('rel', 'noopener noreferrer')
+    expect(
+      screen.queryByRole('link', { name: 'Claude setup guide' })
+    ).not.toBeInTheDocument()
     expect(screen.getByText(/original Connected agents tab/)).toBeVisible()
     await user.keyboard('{Escape}')
     await waitFor(() =>
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     )
     expect(add).toHaveFocus()
+  })
+
+  it.each([
+    ['Copy MCP URL', 'Link copied'],
+    ['Copy setup prompt', 'Prompt copied']
+  ])(
+    'keeps setup open when %s is denied and allows retry',
+    async (label, success) => {
+      const user = userEvent.setup()
+      const writeText = vi
+        .fn()
+        .mockRejectedValueOnce(new DOMException('Denied', 'NotAllowedError'))
+        .mockResolvedValueOnce(undefined)
+      Object.defineProperty(navigator, 'clipboard', {
+        configurable: true,
+        value: { writeText }
+      })
+      render(
+        <SnackbarProvider>
+          <FlagsProvider flags={{ nextstepsMcp: true }}>
+            <McpOnboardingProvider
+              value={{ issuer: null, publicUrl: 'https://mcp.example/mcp' }}
+            >
+              <AgentSetup />
+            </McpOnboardingProvider>
+          </FlagsProvider>
+        </SnackbarProvider>
+      )
+      await user.click(screen.getByRole('button', { name: 'Add an agent' }))
+      const copy = screen.getByRole('button', { name: label })
+      copy.focus()
+      await user.keyboard('{Enter}')
+      expect(await screen.findByRole('alert')).toHaveTextContent(
+        'Could not copy the link. Try again.'
+      )
+      expect(screen.getByRole('dialog')).toBeVisible()
+      expect(copy).toHaveFocus()
+      await user.keyboard('{Enter}')
+      expect(await screen.findByText(success)).toBeVisible()
+      expect(
+        screen.queryByText('Could not copy the link. Try again.')
+      ).not.toBeInTheDocument()
+      expect(screen.getByRole('dialog')).toBeVisible()
+      expect(writeText).toHaveBeenCalledTimes(2)
+    }
+  )
+
+  it('preserves contextual View only upgrade help through the access setup route', async () => {
+    await router.push('/agents?help=access#setup')
+    render(
+      <FlagsProvider flags={{ nextstepsMcp: true }}>
+        <McpOnboardingProvider
+          value={{ issuer: null, publicUrl: 'https://mcp.example/mcp' }}
+        >
+          <AgentSetup />
+        </McpOnboardingProvider>
+      </FlagsProvider>
+    )
+    expect(await screen.findByRole('dialog')).toBeVisible()
+    expect(screen.getByText('Connection access')).toBeVisible()
+    expect(screen.getByText(/Your agent has View only access/)).toBeVisible()
+    expect(screen.getByRole('heading', { name: 'Manual setup' })).toBeVisible()
+    expect(screen.getByRole('heading', { name: 'Agent setup' })).toBeVisible()
+    expect(
+      screen.getByRole('link', { name: 'ChatGPT setup guide' })
+    ).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: 'Done' }))
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    )
+    expect(router.asPath).toBe('/agents')
+    expect(screen.getByRole('button', { name: 'Add an agent' })).toHaveFocus()
   })
 
   it('copies the configured resource URL even when the OAuth issuer is missing', async () => {
@@ -953,7 +1041,7 @@ describe('ConnectedAgents onboarding', () => {
   })
 
   it.each([null, '', 'invalid', 'https://mcp.example/mcp?token=secret'])(
-    'keeps instructions readable and reports unavailable copy actions for %s',
+    'keeps instructions readable and disables unavailable copy actions for %s',
     async (publicUrl) => {
       const writeText = vi.fn()
       Object.defineProperty(navigator, 'clipboard', {
@@ -971,7 +1059,13 @@ describe('ConnectedAgents onboarding', () => {
       )
       fireEvent.click(screen.getByRole('button', { name: 'Add an agent' }))
       expect(screen.getByRole('dialog')).toBeVisible()
-      expect(screen.getByText(/custom MCP connection option/)).toBeVisible()
+      expect(screen.getByText(/Add a custom MCP connection/)).toBeVisible()
+      expect(
+        screen.getByRole('button', { name: 'Copy MCP URL' })
+      ).toBeDisabled()
+      expect(
+        screen.getByRole('button', { name: 'Copy setup prompt' })
+      ).toBeDisabled()
       fireEvent.click(screen.getByRole('button', { name: 'Copy MCP URL' }))
       expect(await screen.findByRole('alert')).toHaveTextContent(
         'The MCP server URL is unavailable. Try again later.'
@@ -1026,7 +1120,7 @@ describe('ConnectedAgents onboarding', () => {
       screen.queryByRole('button', { name: 'Copy MCP URL' })
     ).not.toBeInTheDocument()
     expect(
-      screen.queryByText(/Help me add NextSteps MCP/)
+      screen.queryByText(/Help me connect NextSteps MCP/)
     ).not.toBeInTheDocument()
   })
 })
