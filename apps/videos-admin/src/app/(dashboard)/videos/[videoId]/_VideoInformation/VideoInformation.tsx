@@ -668,7 +668,7 @@ export function VideoInformation({
                   helperText={
                     errors.url
                       ? (errors.url as string)
-                      : 'Changing the URL keeps the old one working as a redirect.'
+                      : 'Changing the URL keeps the old one working.'
                   }
                   sx={{ flexGrow: 1 }}
                   slotProps={{
@@ -794,7 +794,7 @@ export function VideoInformation({
               }}
             >
               <Typography variant="body1">
-                {`This video is published. Its URL will change from ${jesusFilmUrl}${data.adminVideo.slug} to ${jesusFilmUrl}${pendingSlugChange?.values.url.trim() ?? ''}. The old URL will keep working as a redirect.`}
+                {`This video is published. Its URL will change from ${jesusFilmUrl}${data.adminVideo.slug} to ${jesusFilmUrl}${pendingSlugChange?.values.url.trim() ?? ''}. The old URL will keep working.`}
               </Typography>
             </Dialog>
           </Form>
