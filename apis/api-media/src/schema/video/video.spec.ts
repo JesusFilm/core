@@ -1939,9 +1939,10 @@ describe('video', () => {
         })
       )
       prismaMock.videoSlug.findUnique.mockResolvedValueOnce({
-        videoId: 'videoId'
+        videoId: 'videoId',
+        video: { slug: 'new-slug' }
       } as any)
-      prismaMock.video.findUniqueOrThrow.mockResolvedValueOnce({
+      prismaMock.video.findFirstOrThrow.mockResolvedValueOnce({
         ...video,
         slug: 'new-slug'
       })
@@ -1966,11 +1967,12 @@ describe('video', () => {
       })
       expect(prismaMock.videoSlug.findUnique).toHaveBeenCalledWith({
         where: { value: 'old-slug' },
-        select: { videoId: true }
+        select: { videoId: true, video: { select: { slug: true } } }
       })
-      expect(prismaMock.video.findUniqueOrThrow).toHaveBeenCalledWith({
+      expect(prismaMock.video.findFirstOrThrow).toHaveBeenLastCalledWith({
         where: {
           id: 'videoId',
+          variants: { some: { slug: 'new-slug/english' } },
           published: true,
           availableLanguages: { isEmpty: false }
         }
@@ -1987,6 +1989,40 @@ describe('video', () => {
       )
       expect(data).toHaveProperty('data.video.id', 'videoId')
       expect(data).toHaveProperty('data.video.variant', { id: 'variantId' })
+    })
+
+    it('should throw not found when a stale slug names a language the video has no variant in', async () => {
+      const notFound = new Prisma.PrismaClientKnownRequestError(
+        'No Video found',
+        { code: 'P2025', clientVersion: 'prismaVersion' }
+      )
+      prismaMock.video.findFirstOrThrow
+        .mockRejectedValueOnce(notFound)
+        .mockRejectedValueOnce(notFound)
+      prismaMock.videoSlug.findUnique.mockResolvedValueOnce({
+        videoId: 'videoId',
+        video: { slug: 'new-slug' }
+      } as any)
+      const data = await client({
+        document: VIDEO_QUERY,
+        variables: {
+          id: 'old-slug/no-such-language',
+          idType: 'slug'
+        }
+      })
+      expect(prismaMock.video.findFirstOrThrow).toHaveBeenLastCalledWith({
+        where: {
+          id: 'videoId',
+          variants: { some: { slug: 'new-slug/no-such-language' } },
+          published: true,
+          availableLanguages: { isEmpty: false }
+        }
+      })
+      expect(data).toHaveProperty('errors', [
+        expect.objectContaining({
+          message: 'Video not found with id slug:old-slug/no-such-language'
+        })
+      ])
     })
 
     it('should throw not found when the stale slug has no VideoSlug alias', async () => {
@@ -2877,9 +2913,10 @@ describe('video', () => {
         })
       )
       prismaMock.videoSlug.findUnique.mockResolvedValueOnce({
-        videoId: 'videoId'
+        videoId: 'videoId',
+        video: { slug: 'new-slug' }
       } as any)
-      prismaMock.video.findUniqueOrThrow.mockResolvedValueOnce({
+      prismaMock.video.findFirstOrThrow.mockResolvedValueOnce({
         ...video,
         slug: 'new-slug'
       })
@@ -2899,10 +2936,13 @@ describe('video', () => {
       })
       expect(prismaMock.videoSlug.findUnique).toHaveBeenCalledWith({
         where: { value: 'old-slug' },
-        select: { videoId: true }
+        select: { videoId: true, video: { select: { slug: true } } }
       })
-      expect(prismaMock.video.findUniqueOrThrow).toHaveBeenCalledWith({
-        where: { id: 'videoId' }
+      expect(prismaMock.video.findFirstOrThrow).toHaveBeenLastCalledWith({
+        where: {
+          id: 'videoId',
+          variants: { some: { slug: 'new-slug/english' } }
+        }
       })
       expect(data).toHaveProperty('data.adminVideo', { id: 'videoId' })
     })
@@ -3708,12 +3748,8 @@ describe('video', () => {
             gospelStartSeconds: true,
             gospelEndSeconds: true,
             variants: {
-              select: {
-                id: true,
-                slug: true,
-                languageId: true,
-                published: true
-              }
+              where: { published: true },
+              select: { languageId: true }
             }
           }
         })

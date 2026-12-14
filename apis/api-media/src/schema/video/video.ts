@@ -90,16 +90,24 @@ function isVideosAdminContext(context: Context): boolean {
 // A slug-based lookup id is `<videoSlug>/<languageSlug>` (VideoVariant.slug's
 // format). Renaming a video resyncs every variant's slug to the new prefix,
 // so a stale id no longer matches any variant directly - resolve the video
-// slug portion through the VideoSlug alias table instead.
-async function resolveVideoIdBySlugAlias(id: string): Promise<string | null> {
+// slug portion through the VideoSlug alias table and rebuild the id on the
+// aliased video's current slug. Callers look that id up the same way as a
+// direct hit, so an unknown language 404s on both paths.
+async function resolveSlugIdThroughAlias(
+  id: string
+): Promise<{ videoId: string; slugId: string } | null> {
   const separatorIndex = id.lastIndexOf('/')
   if (separatorIndex === -1) return null
   const baseSlug = id.slice(0, separatorIndex)
   const alias = await prisma.videoSlug.findUnique({
     where: { value: baseSlug },
-    select: { videoId: true }
+    select: { videoId: true, video: { select: { slug: true } } }
   })
-  return alias?.videoId ?? null
+  if (alias?.video.slug == null) return null
+  return {
+    videoId: alias.videoId,
+    slugId: `${alias.video.slug}${id.slice(separatorIndex)}`
+  }
 }
 
 async function assertAddedChildrenAreNotAncestors(
@@ -653,11 +661,14 @@ builder.queryFields((t) => ({
         ) {
           throw err
         }
-        const aliasedVideoId = await resolveVideoIdBySlugAlias(id)
-        if (aliasedVideoId == null) throw err
-        return await prisma.video.findUniqueOrThrow({
+        const aliased = await resolveSlugIdThroughAlias(id)
+        if (aliased == null) throw err
+        return await prisma.video.findFirstOrThrow({
           ...query,
-          where: { id: aliasedVideoId }
+          where: {
+            id: aliased.videoId,
+            variants: { some: { slug: aliased.slugId } }
+          }
         })
       }
     }
@@ -722,11 +733,15 @@ builder.queryFields((t) => ({
             ) {
               throw err
             }
-            const aliasedVideoId = await resolveVideoIdBySlugAlias(id)
-            if (aliasedVideoId == null) throw err
-            video = await prisma.video.findUniqueOrThrow({
+            const aliased = await resolveSlugIdThroughAlias(id)
+            if (aliased == null) throw err
+            video = await prisma.video.findFirstOrThrow({
               ...query,
-              where: { id: aliasedVideoId, ...publishedFilter }
+              where: {
+                id: aliased.videoId,
+                variants: { some: { slug: aliased.slugId } },
+                ...publishedFilter
+              }
             })
           }
         } else {
@@ -943,12 +958,8 @@ builder.mutationFields((t) => ({
                 gospelStartSeconds: true,
                 gospelEndSeconds: true,
                 variants: {
-                  select: {
-                    id: true,
-                    slug: true,
-                    languageId: true,
-                    published: true
-                  }
+                  where: { published: true },
+                  select: { languageId: true }
                 }
               }
             })
@@ -1350,8 +1361,7 @@ builder.mutationFields((t) => ({
         input.published !== undefined &&
         currentVideo.published !== input.published
 
-      const publishedVariants =
-        currentVideo?.variants.filter((variant) => variant.published) ?? []
+      const publishedVariants = currentVideo?.variants ?? []
 
       if (publishedChanged && publishedVariants.length > 0) {
         try {
