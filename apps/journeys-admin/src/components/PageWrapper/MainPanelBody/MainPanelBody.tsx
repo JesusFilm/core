@@ -31,6 +31,7 @@ export function MainPanelBody({
         border: 'hidden',
         overflow: 'hidden',
         overflowY: 'auto',
+        scrollPaddingBottom: 'var(--ai-setup-banner-height, 0px)',
         width: 'inherit',
 
         // Hide scrollbar for webkit browsers (Chrome, Safari, Edge)
@@ -51,6 +52,11 @@ export function MainPanelBody({
         sx={{
           flexGrow: 1,
           ...padding,
+          '&::after': {
+            content: '""',
+            flexShrink: 0,
+            height: 'var(--ai-setup-banner-height, 0px)'
+          },
 
           mb: {
             xs: 0,

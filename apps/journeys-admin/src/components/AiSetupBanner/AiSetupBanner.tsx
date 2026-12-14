@@ -107,6 +107,36 @@ function AccountBanner({
   journey
 }: AccountBannerProps): ReactElement | null {
   const { t } = useTranslation('apps-journeys-admin')
+  const [bannerElement, setBannerElement] = useState<HTMLDivElement | null>(
+    null
+  )
+  useEffect(() => {
+    const region = bannerElement?.closest<HTMLElement>(
+      '[data-ai-setup-banner-region]'
+    )
+    if (!bannerElement || !region) return
+
+    // Share the wrapped height, including the safe area and errors, without
+    // reserving space in the viewport. Scroll tails and floating controls use it.
+    function handleResize(): void {
+      region?.style.setProperty(
+        '--ai-setup-banner-height',
+        `${bannerElement?.getBoundingClientRect().height ?? 0}px`
+      )
+    }
+    handleResize()
+    const observer =
+      typeof ResizeObserver !== 'undefined'
+        ? new ResizeObserver(handleResize)
+        : undefined
+    observer?.observe(bannerElement)
+    window.addEventListener('resize', handleResize)
+    return () => {
+      observer?.disconnect()
+      window.removeEventListener('resize', handleResize)
+      region.style.removeProperty('--ai-setup-banner-height')
+    }
+  }, [bannerElement])
   const router = useRouter()
   const { activeTeam } = useTeam()
   const copyPrompt = useAgentPrompt()
@@ -333,12 +363,17 @@ function AccountBanner({
           : t('Try now')
   return (
     <Box
+      ref={setBannerElement}
       data-testid="AiSetupBanner"
       sx={{
         position: 'absolute',
-        top: 0,
+        bottom: 0,
         left: 0,
         right: 0,
+        maxHeight: '100%',
+        overflowY: 'auto',
+        bgcolor: 'primary.main',
+        pb: 'env(safe-area-inset-bottom, 0px)',
         zIndex: (theme) => theme.zIndex.modal - 1
       }}
     >
@@ -349,7 +384,10 @@ function AccountBanner({
           alignItems: 'flex-start',
           bgcolor: 'primary.main',
           color: 'primary.contrastText',
-          px: 2,
+          pl: (theme) =>
+            `max(${theme.spacing(2)}, env(safe-area-inset-left, 0px))`,
+          pr: (theme) =>
+            `max(${theme.spacing(2)}, env(safe-area-inset-right, 0px))`,
           py: 1
         }}
       >
