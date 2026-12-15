@@ -226,7 +226,8 @@ describe('createAgentsService', () => {
       expect(error.status).toBe(404)
       expect(error.toJSON()).toMatchObject({
         reason: 'not_in_v1',
-        message: '"sw" is not offered in Arclight for AI v1. Retry with one of languages.'
+        message:
+          '"sw" is not offered in Arclight for AI v1. Retry with one of languages.'
       })
     })
 

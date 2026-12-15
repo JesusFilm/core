@@ -488,7 +488,12 @@ export function createAgentsService(
     const hint =
       matches.length > 0
         ? undefined
-        : emptySearchHint(entry, terms.length > 0 ? query : '', wanted, offeredCount)
+        : emptySearchHint(
+            entry,
+            terms.length > 0 ? query : '',
+            wanted,
+            offeredCount
+          )
     return {
       language: entry,
       query,
