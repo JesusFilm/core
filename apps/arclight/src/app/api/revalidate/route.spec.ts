@@ -95,10 +95,15 @@ describe('POST /api/revalidate', () => {
     ])
   })
 
-  it('escapes glob characters in the media component id', async () => {
+  it('walks the keyspace once for every media component key prefix', async () => {
+    await POST(revalidateRequest({ mediaComponentId: '1_jf-0-0' }))
+
+    expect(scanPatterns).toEqual(['media-component*'])
+  })
+
+  it('matches glob characters in the media component id literally', async () => {
     await POST(revalidateRequest({ mediaComponentId: '1_*' }))
 
-    expect(scanPatterns).toContain('media-component:1_\\*:*')
     expect(store.size).toBe(9)
   })
 

@@ -248,10 +248,6 @@ const MEDIA_COMPONENT_KEY_PREFIXES = [
   'media-component-languages'
 ]
 
-function escapeGlob(value: string): string {
-  return value.replace(/[*?[\]\\]/g, '\\$&')
-}
-
 /**
  * Deletes every cached response, fresh and stale, for a single Media
  * Component and its languages so the next request refetches from the gateway.
@@ -260,16 +256,17 @@ function escapeGlob(value: string): string {
 export async function invalidateMediaComponentCache(
   mediaComponentId: string
 ): Promise<number> {
+  const keyPrefixes = MEDIA_COMPONENT_KEY_PREFIXES.map(
+    (prefix) => `${prefix}:${mediaComponentId}:`
+  )
+  const keyStream = redis.scanStream({ match: 'media-component*', count: 500 })
   let deletedCount = 0
-  for (const prefix of MEDIA_COMPONENT_KEY_PREFIXES) {
-    const keyStream = redis.scanStream({
-      match: `${prefix}:${escapeGlob(mediaComponentId)}:*`,
-      count: 500
-    })
-    for await (const keys of keyStream as AsyncIterable<string[]>) {
-      if (keys.length === 0) continue
-      deletedCount += await redis.del(...keys)
-    }
+  for await (const keys of keyStream as AsyncIterable<string[]>) {
+    const matchingKeys = keys.filter((key) =>
+      keyPrefixes.some((keyPrefix) => key.startsWith(keyPrefix))
+    )
+    if (matchingKeys.length === 0) continue
+    deletedCount += await redis.del(...matchingKeys)
   }
   return deletedCount
 }
