@@ -140,6 +140,81 @@ describe('videoCacheReset', () => {
   })
 })
 
+describe('videoCacheReset arclight revalidation', () => {
+  const mockFetch = fetch as MockedFunction<typeof fetch>
+  const originalEnv = process.env
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    process.env = { ...originalEnv }
+    process.env.WATCH_URL = undefined
+    process.env.WATCH_REVALIDATE_SECRET = undefined
+    process.env.ARCLIGHT_URL = 'https://arclight.example.com'
+    process.env.ARCLIGHT_REVALIDATE_SECRET = 'arclight-secret'
+  })
+
+  afterEach(() => {
+    process.env = originalEnv
+  })
+
+  it('asks arclight to evict its cached media component', async () => {
+    vi.mocked(prisma.video.findUnique).mockResolvedValueOnce({
+      slug: 'jesus'
+    } as any)
+
+    await videoCacheReset('1_jf-0-0')
+
+    expect(mockFetch).toHaveBeenCalledWith(
+      'https://arclight.example.com/api/revalidate',
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: 'Bearer arclight-secret'
+        },
+        body: JSON.stringify({ mediaComponentId: '1_jf-0-0' })
+      }
+    )
+  })
+
+  it('asks arclight even when the video has no slug', async () => {
+    vi.mocked(prisma.video.findUnique).mockResolvedValueOnce(null)
+
+    await videoCacheReset('1_jf-0-0')
+
+    expect(mockFetch).toHaveBeenCalledWith(
+      'https://arclight.example.com/api/revalidate',
+      expect.objectContaining({
+        body: JSON.stringify({ mediaComponentId: '1_jf-0-0' })
+      })
+    )
+  })
+
+  it('does not call arclight when it is not configured', async () => {
+    process.env.ARCLIGHT_REVALIDATE_SECRET = undefined
+    vi.mocked(prisma.video.findUnique).mockResolvedValueOnce({
+      slug: 'jesus'
+    } as any)
+
+    await videoCacheReset('1_jf-0-0')
+
+    expect(mockFetch).not.toHaveBeenCalled()
+  })
+
+  it('still invalidates the yoga cache when arclight fails', async () => {
+    mockFetch.mockRejectedValueOnce(new Error('Network error'))
+    vi.mocked(prisma.video.findUnique).mockResolvedValueOnce({
+      slug: 'jesus'
+    } as any)
+
+    await videoCacheReset('1_jf-0-0')
+
+    expect(cache.invalidate).toHaveBeenCalledWith([
+      { typename: 'Video', id: '1_jf-0-0' }
+    ])
+  })
+})
+
 describe('videoVariantCacheReset', () => {
   const mockFetch = fetch as MockedFunction<typeof fetch>
   const originalEnv = process.env

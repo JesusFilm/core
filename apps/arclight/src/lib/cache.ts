@@ -242,6 +242,38 @@ export async function getWithStrictCache<T>(
   }
 }
 
+const MEDIA_COMPONENT_KEY_PREFIXES = [
+  'media-component',
+  'media-component-language',
+  'media-component-languages'
+]
+
+function escapeGlob(value: string): string {
+  return value.replace(/[*?[\]\\]/g, '\\$&')
+}
+
+/**
+ * Deletes every cached response, fresh and stale, for a single Media
+ * Component and its languages so the next request refetches from the gateway.
+ * Returns the number of keys deleted.
+ */
+export async function invalidateMediaComponentCache(
+  mediaComponentId: string
+): Promise<number> {
+  let deletedCount = 0
+  for (const prefix of MEDIA_COMPONENT_KEY_PREFIXES) {
+    const keyStream = redis.scanStream({
+      match: `${prefix}:${escapeGlob(mediaComponentId)}:*`,
+      count: 500
+    })
+    for await (const keys of keyStream as AsyncIterable<string[]>) {
+      if (keys.length === 0) continue
+      deletedCount += await redis.del(...keys)
+    }
+  }
+  return deletedCount
+}
+
 export function generateCacheKey(parts: (string | number)[]): string {
   return parts.join(':')
 }
