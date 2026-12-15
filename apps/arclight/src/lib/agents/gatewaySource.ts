@@ -10,6 +10,7 @@ import {
   SourceError,
   VariantRecord
 } from './source'
+import { cleanText } from './text'
 
 const GATEWAY_URL =
   process.env.AGENTS_GATEWAY_URL ?? 'https://api-gateway.central.jesusfilm.org/'
@@ -179,7 +180,16 @@ async function request<T>(
 }
 
 function localized(texts: GatewayText[]): LocalizedText[] {
-  return texts.map((t) => ({ value: t.value, languageId: t.language.id }))
+  return texts.flatMap((t) => {
+    const value = cleanText(t.value)
+    return value === '' ? [] : [{ value, languageId: t.language.id }]
+  })
+}
+
+function cleanTitle(value: string | undefined): string | null {
+  if (value == null) return null
+  const title = cleanText(value)
+  return title === '' ? null : title
 }
 
 function toLanguageRef(language: GatewayLanguage): LanguageRef | null {
@@ -323,7 +333,7 @@ export const gatewaySource: AgentsSource = {
       (v): ListingRecord => ({
         id: v.id,
         label: v.label,
-        title: v.title[0]?.value ?? null,
+        title: cleanTitle(v.title[0]?.value),
         hasDescription: v.description.length > 0,
         imageUrl: firstStill(v.images),
         variant:

@@ -13,6 +13,7 @@ import {
   MediaRecord,
   SourceError
 } from './source'
+import { summarize } from './text'
 
 export { COLLECTIONS } from './catalog'
 
@@ -468,7 +469,9 @@ export function createAgentsService(
     )
 
     const title = forLanguage(media.title, languageId)[0]
-    const snippet = forLanguage(media.snippet, languageId)[0] ?? null
+    const description = forLanguage(media.description, languageId)[0]
+    const snippet =
+      forLanguage(media.snippet, languageId)[0] ?? summarize(description)
     const studyQuestions = forLanguage(media.studyQuestions, languageId)
     const citations = media.bibleCitations.map((citation) => {
       const book = forLanguage(citation.bookNames, languageId)[0]
@@ -493,7 +496,7 @@ export function createAgentsService(
       languages: languages.map((l) => l.bcp47),
       parent,
       title,
-      description: forLanguage(media.description, languageId)[0],
+      description,
       snippet,
       studyQuestions,
       bibleCitations: citations.map(({ book, osisId, reference }) => ({

@@ -269,11 +269,7 @@ describe('createAgentsService', () => {
         'Lucas 3:1-5',
         'Matt 4'
       ])
-      expect(video.untranslated).toEqual([
-        'snippet',
-        'studyQuestions',
-        'bibleCitations'
-      ])
+      expect(video.untranslated).toEqual(['studyQuestions', 'bibleCitations'])
       expect(video.title).toBe('El nacimiento de Jesús')
       expect(video.media?.embed.url).toContain('refId=a-v')
     })
@@ -349,7 +345,7 @@ describe('createAgentsService', () => {
       })
       const video = await service(source).getVideo('a', 'es')
       expect(video.parent).toEqual({ id: 'root', title: null })
-      expect(video.snippet).toBeNull()
+      expect(video.snippet).toBe('Descripción')
       expect(getVariant).toHaveBeenCalledWith('a', SPANISH.id)
       expect(getVariant).not.toHaveBeenCalledWith('a', ENGLISH.id)
       const text = JSON.stringify(video)
@@ -411,11 +407,28 @@ describe('createAgentsService', () => {
 
     it('leaves untranslated optional fields null or empty and names them', async () => {
       const video = await service().getVideo('a', 'es')
-      expect(video.snippet).toBeNull()
       expect(video.studyQuestions).toEqual([])
-      expect(video.untranslated).toEqual(
-        expect.arrayContaining(['snippet', 'studyQuestions'])
-      )
+      expect(video.untranslated).toContain('studyQuestions')
+    })
+
+    it('summarizes the same-language description when there is no editorial snippet', async () => {
+      const source = fakeSource({
+        getMedia: async (id) =>
+          id === 'a'
+            ? media({
+                description: [
+                  {
+                    value: 'Primer párrafo.\n\nSegundo párrafo.',
+                    languageId: SPANISH.id
+                  },
+                  { value: 'Description', languageId: ENGLISH.id }
+                ]
+              })
+            : null
+      })
+      const video = await service(source).getVideo('a', 'es')
+      expect(video.snippet).toBe('Primer párrafo.')
+      expect(video.untranslated).not.toContain('snippet')
 
       const english = await service().getVideo('a', 'en')
       expect(english.snippet).toBe('Snippet')

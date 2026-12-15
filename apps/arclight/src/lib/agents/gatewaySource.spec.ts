@@ -89,6 +89,39 @@ describe('gatewaySource', () => {
     )
   })
 
+  it('trims titles and decodes entities in catalog text', async () => {
+    fetchMock.mockImplementation(async () =>
+      Response.json({
+        data: {
+          videos: [
+            {
+              id: '1_jf-0-0',
+              label: 'featureFilm',
+              title: [{ value: 'यीशु ' }],
+              description: [{ value: 'x' }],
+              images: [],
+              variants: []
+            },
+            {
+              id: 'blank',
+              label: 'segment',
+              title: [{ value: '  ' }],
+              description: [],
+              images: [],
+              variants: []
+            }
+          ]
+        }
+      })
+    )
+    const [film, blank] = await gatewaySource.listInLanguage(
+      ['1_jf-0-0', 'blank'],
+      '6464'
+    )
+    expect(film.title).toBe('यीशु')
+    expect(blank.title).toBeNull()
+  })
+
   it('serves a second identical read from the agents cache', async () => {
     fetchMock.mockImplementation(async () =>
       Response.json({ data: { video: { children: [{ id: 'child' }] } } })
