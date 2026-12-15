@@ -201,10 +201,17 @@ jobs:
         env:
           PLAYWRIGHT_BROWSER: ${{ steps.playwright-browser.outputs.name }}
         run: pnpm exec playwright install --with-deps "$PLAYWRIGHT_BROWSER"
-      - name: Install Playwright video support
+      - name: Install Playwright Chrome and video support
         if: ${{ steps.playwright-browser.outputs.name == 'chrome' }}
-        # Chrome is preinstalled on the runner, but retry videos need Playwright's ffmpeg.
-        run: pnpm exec playwright install ffmpeg
+        # Chrome is preinstalled on most jfp-proxmox-core runners but not on the
+        # jfpai01-ci-ai-* ones, so install it only where it is missing (with CI
+        # set, Playwright would otherwise reinstall it every run). Retry videos
+        # need Playwright's ffmpeg either way.
+        run: |
+          if [ ! -x /opt/google/chrome/chrome ]; then
+            pnpm exec playwright install --with-deps chrome
+          fi
+          pnpm exec playwright install ffmpeg
       - name: Run Playwright tests
         if: ${{ steps.playwright-browser.outputs.name != '' }}
         run: pnpm exec nx run ${{ matrix.app }}-e2e:e2e
