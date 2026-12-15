@@ -85,7 +85,7 @@ describe('video', () => {
     vi.mocked(bumpVideoAndAncestorsUpdatedAt).mockClear()
     prismaMock.$transaction.mockImplementation(((
       callback: (tx: typeof prismaMock) => Promise<unknown>
-    ) => callback(prismaMock)) as any)
+    ) => callback(prismaMock)))
   })
 
   const client = getClient()
@@ -4714,12 +4714,12 @@ describe('video', () => {
               order: prismaMock.video.findMany.mock.invocationCallOrder[index]
             }))
             .find(({ args }) => args?.where?.childIds?.hasSome != null)?.order
-          expect(prismaMock.$executeRaw.mock.invocationCallOrder[0]).toBeLessThan(
-            ancestorWalkOrder ?? 0
-          )
-          expect(prismaMock.$executeRaw.mock.invocationCallOrder[0]).toBeLessThan(
-            prismaMock.video.update.mock.invocationCallOrder[0]
-          )
+          expect(
+            prismaMock.$executeRaw.mock.invocationCallOrder[0]
+          ).toBeLessThan(ancestorWalkOrder ?? 0)
+          expect(
+            prismaMock.$executeRaw.mock.invocationCallOrder[0]
+          ).toBeLessThan(prismaMock.video.update.mock.invocationCallOrder[0])
         })
 
         it('does not lock the video graph when no children are added', async () => {
