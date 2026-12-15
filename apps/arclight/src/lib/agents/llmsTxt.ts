@@ -57,16 +57,34 @@ const REFERENCE = `## Reference
 - [Interactive docs](/agents/v1/docs)
 `
 
-function endpointLines(document: LlmsTxtDocument): string[] {
+export interface ListedOperation {
+  operationId: string
+  method: Uppercase<HttpMethod>
+  path: string
+  summary?: string
+}
+
+export function listOperations(document: LlmsTxtDocument): ListedOperation[] {
   return Object.entries(document.paths ?? {}).flatMap(([path, pathItem]) =>
     HTTP_METHODS.flatMap((method) => {
       const operation = pathItem[method]
       if (operation?.operationId == null) return []
-      const summary = operation.summary != null ? `: ${operation.summary}` : ''
       return [
-        `- \`${operation.operationId}\` ${method.toUpperCase()} \`${path}\`${summary}`
+        {
+          operationId: operation.operationId,
+          method: method.toUpperCase() as Uppercase<HttpMethod>,
+          path,
+          ...(operation.summary != null ? { summary: operation.summary } : {})
+        }
       ]
     })
+  )
+}
+
+function endpointLines(document: LlmsTxtDocument): string[] {
+  return listOperations(document).map(
+    ({ operationId, method, path, summary }) =>
+      `- \`${operationId}\` ${method} \`${path}\`${summary != null ? `: ${summary}` : ''}`
   )
 }
 

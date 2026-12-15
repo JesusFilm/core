@@ -6,6 +6,9 @@ import { logger } from '../../logger'
 import { connection } from '../cache'
 
 export const DEMO_API_KEY = 'demo'
+export const ANONYMOUS_LIMIT = 10
+export const DEMO_LIMIT = 60
+const DOCS_PATH = '/agents/v1/llms.txt'
 
 const WINDOW_MS = 60 * 1000
 const WINDOW_SECONDS = WINDOW_MS / 1000
@@ -13,8 +16,8 @@ const REDIS_TIMEOUT_MS = 250
 const KEY_PREFIX = 'agents:rl:'
 
 const PLANS = new Map<string, { limit: number }>([
-  ['anonymous', { limit: 10 }],
-  [DEMO_API_KEY, { limit: 60 }]
+  ['anonymous', { limit: ANONYMOUS_LIMIT }],
+  [DEMO_API_KEY, { limit: DEMO_LIMIT }]
 ])
 
 let client: { redis: Redis; firstConnect: Promise<void> } | undefined
@@ -170,9 +173,21 @@ export function checkApiKey(request: Request): RateLimitResult | undefined {
     headers: {},
     body: {
       error: 'invalid_api_key',
-      message: `Unknown API key. Send "x-api-key: ${DEMO_API_KEY}" or no key at all.`
+      message: `Unknown API key. Send "x-api-key: ${DEMO_API_KEY}" for ${DEMO_LIMIT} requests per minute, or no key at all for ${ANONYMOUS_LIMIT}. Docs: ${DOCS_PATH}`
     }
   }
+}
+
+function rateLimitedMessage(
+  plan: string,
+  limit: number,
+  resetSeconds: number
+): string {
+  const retry = `Retry in ${resetSeconds}s.`
+  if (plan === 'anonymous') {
+    return `Limit is ${limit} requests per minute per IP without a key. Send the header "x-api-key: ${DEMO_API_KEY}" for ${DEMO_LIMIT} per minute. ${retry} Docs: ${DOCS_PATH}`
+  }
+  return `Limit is ${limit} requests per minute per IP for this key. ${retry} Docs: ${DOCS_PATH}`
 }
 
 export async function checkRateLimit(
@@ -211,7 +226,7 @@ export async function checkRateLimit(
       headers: { ...headers, 'Retry-After': String(resetSeconds) },
       body: {
         error: 'rate_limited',
-        message: `Limit is ${limit} requests per minute. Retry in ${resetSeconds}s.`
+        message: rateLimitedMessage(plan, limit, resetSeconds)
       }
     }
   }
