@@ -149,9 +149,7 @@ describe('gatewaySource', () => {
     )
     const media = await gatewaySource.getMedia('media')
     expect(media?.title).toEqual([{ value: 'Magdalena', languageId: '529' }])
-    expect(media?.description).toEqual([
-      { value: 'A\n\nB', languageId: '529' }
-    ])
+    expect(media?.description).toEqual([{ value: 'A\n\nB', languageId: '529' }])
   })
 
   it('serves a second identical read from the agents cache', async () => {
