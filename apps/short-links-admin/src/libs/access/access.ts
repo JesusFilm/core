@@ -53,7 +53,6 @@ export function getAuthorizedRedirectPath(
 
   if (!access.isEditor) {
     if (!access.isSuperAdmin) return UNAUTHORIZED_PAGE
-    // a superAdmin without a media role manages domains and nothing else
     return needsAdmin ? undefined : DOMAINS_PAGE
   }
   if (pathname === '/') return DEFAULT_PAGE
