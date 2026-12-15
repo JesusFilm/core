@@ -3,20 +3,43 @@ import fetch from 'node-fetch'
 import { prisma } from '@core/prisma/media/client'
 
 import { cache } from '../cache'
+import { logger } from '../logger'
 
-async function revalidateWatchApp(url: string): Promise<void> {
+interface WatchVideoRevalidateEntry {
+  slug: string
+  languageSlug?: string
+}
+
+// Contract: https://github.com/JesusFilm/forge/blob/main/apps/web/src/app/api/revalidate/route.ts
+async function revalidateWatchApp(
+  entry: WatchVideoRevalidateEntry
+): Promise<void> {
+  const watchUrl = process.env.WATCH_URL
+  const secret = process.env.WATCH_REVALIDATE_SECRET
+  if (!watchUrl || !secret) return
   try {
-    const watchUrl = process.env.WATCH_URL
-    const secret = process.env.WATCH_REVALIDATE_SECRET
-    if (!watchUrl || !secret) return
-    const endpoint = `${watchUrl}/api/revalidate?secret=${secret}`
-    await fetch(endpoint, {
+    const response = await fetch(`${watchUrl}/api/revalidate`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ url })
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${secret}`
+      },
+      body: JSON.stringify({ model: 'video', entry })
     })
-  } catch {
-    // Fail silently
+    if (response.ok) return
+    logger.warn(
+      {
+        slug: entry.slug,
+        languageSlug: entry.languageSlug,
+        status: response.status
+      },
+      'watch revalidation request failed'
+    )
+  } catch (error) {
+    logger.warn(
+      { slug: entry.slug, languageSlug: entry.languageSlug, error },
+      'watch revalidation request errored'
+    )
   }
 }
 
@@ -33,15 +56,12 @@ async function invalidateYogaCache(
 
 export async function videoCacheReset(videoId: string): Promise<void> {
   try {
-    const slug = await prisma.video.findUnique({
+    const video = await prisma.video.findUnique({
       where: { id: videoId },
       select: { slug: true }
     })
-    if (!slug?.slug) return
-    // only english since crowdin handles others
-    await revalidateWatchApp(
-      `/watch/${encodeURIComponent(slug.slug)}.html/english.html`
-    )
+    if (!video?.slug) return
+    await revalidateWatchApp({ slug: video.slug })
     await invalidateYogaCache('Video', videoId)
   } catch {
     // Fail silently
@@ -58,11 +78,9 @@ export async function videoVariantCacheReset(
     })
     if (!variant?.slug) return
 
-    const slugs = variant.slug.split('/')
+    const [videoSlug, languageSlug] = variant.slug.split('/')
 
-    await revalidateWatchApp(
-      `/watch/${encodeURIComponent(slugs[0])}.html/${encodeURIComponent(slugs[1])}.html`
-    )
+    await revalidateWatchApp({ slug: videoSlug, languageSlug })
     await invalidateYogaCache('VideoVariant', videoVariantId)
   } catch {
     // Fail silently
