@@ -13,6 +13,11 @@ Trap: the object carrying `...prettierConfig` spreads it into the same literal a
 A named composition over the Common Base matched to a workspace type: `next` (Next.js apps), `api` (Yoga subgraph APIs), `yogaWithReactEmail` (APIs whose email templates are React), `prisma` (the `libs/prisma/*` schema libs), `e2e` (Playwright suites), or the Common Base used directly. A workspace picks exactly one.
 _Avoid_: preset, profile
 
+**No-Comments Rule**:
+`core/no-comments`, a local rule in `libs/shared/eslint-rules` (its own Nx project, so its Vitest suite runs under `nx affected test`). It is deliberately absent from the Common Base and every Flavor: a workspace opts in by adding `noCommentsConfig` to its own `eslint.config.mjs`, and an opted-in workspace is a No-Comments Project (see the root `AGENTS.md`). The rule allows license headers, tool directives, doc comments on exported declarations, and links.
+_Avoid_: comment lint
+Trap: a bare `eslint-disable-line` or file-level `/* eslint-disable */` is reported by the rule but suppressed by ESLint's own directive handling, because the directive covers its own line. The bare `eslint-disable-next-line` form is caught.
+
 **Restricted Import**:
 A package that must be imported by submodule, never from its root — `lodash`, `@mui/material`, `@mui/system`, `@mui/icons-material`, and `react-i18next` (use the shared i18n wiring instead). Deep three-level `@mui/*/*/*` paths and `*.mock` imports are equally banned.
 
