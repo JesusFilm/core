@@ -4,6 +4,8 @@ import { prisma } from '@core/prisma/media/client'
 
 import { cache } from '../cache'
 
+const ARCLIGHT_REVALIDATE_TIMEOUT_MS = 5000
+
 async function revalidateWatchApp(url: string): Promise<void> {
   try {
     const watchUrl = process.env.WATCH_URL
@@ -31,7 +33,8 @@ async function revalidateArclight(videoId: string): Promise<void> {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${secret}`
       },
-      body: JSON.stringify({ mediaComponentId: videoId })
+      body: JSON.stringify({ mediaComponentId: videoId }),
+      signal: AbortSignal.timeout(ARCLIGHT_REVALIDATE_TIMEOUT_MS)
     })
   } catch {
     // Fail silently
@@ -49,8 +52,7 @@ async function invalidateYogaCache(
   }
 }
 
-export async function videoCacheReset(videoId: string): Promise<void> {
-  await revalidateArclight(videoId)
+async function revalidateWatchVideo(videoId: string): Promise<void> {
   try {
     const slug = await prisma.video.findUnique({
       where: { id: videoId },
@@ -61,10 +63,19 @@ export async function videoCacheReset(videoId: string): Promise<void> {
     await revalidateWatchApp(
       `/watch/${encodeURIComponent(slug.slug)}.html/english.html`
     )
-    await invalidateYogaCache('Video', videoId)
   } catch {
     // Fail silently
   }
+}
+
+/**
+ * Arclight rebuilds its cache through the gateway, so it is purged only after
+ * this subgraph's Yoga cache stops serving the old Video.
+ */
+export async function videoCacheReset(videoId: string): Promise<void> {
+  await revalidateWatchVideo(videoId)
+  await invalidateYogaCache('Video', videoId)
+  await revalidateArclight(videoId)
 }
 
 export async function videoVariantCacheReset(

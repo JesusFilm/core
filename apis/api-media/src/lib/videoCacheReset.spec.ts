@@ -71,7 +71,7 @@ describe('videoCacheReset', () => {
     ])
   })
 
-  it('should not call fetch or invalidate cache if video not found', async () => {
+  it('should not call fetch but still invalidate cache if video not found', async () => {
     const videoId = 'non-existent-video-id'
 
     vi.mocked(prisma.video.findUnique).mockResolvedValueOnce(null)
@@ -84,7 +84,9 @@ describe('videoCacheReset', () => {
     })
 
     expect(mockFetch).not.toHaveBeenCalled()
-    expect(cache.invalidate).not.toHaveBeenCalled()
+    expect(cache.invalidate).toHaveBeenCalledWith([
+      { typename: 'Video', id: videoId }
+    ])
   })
 
   it('should not call fetch if env vars are not set', async () => {
@@ -172,9 +174,20 @@ describe('videoCacheReset arclight revalidation', () => {
           'Content-Type': 'application/json',
           Authorization: 'Bearer arclight-secret'
         },
-        body: JSON.stringify({ mediaComponentId: '1_jf-0-0' })
+        body: JSON.stringify({ mediaComponentId: '1_jf-0-0' }),
+        signal: expect.any(AbortSignal)
       }
     )
+  })
+
+  it('purges arclight after the yoga cache is invalidated', async () => {
+    vi.mocked(prisma.video.findUnique).mockResolvedValueOnce(null)
+
+    await videoCacheReset('1_jf-0-0')
+
+    expect(
+      vi.mocked(cache.invalidate).mock.invocationCallOrder[0]
+    ).toBeLessThan(mockFetch.mock.invocationCallOrder[0])
   })
 
   it('asks arclight even when the video has no slug', async () => {

@@ -70,12 +70,25 @@ export async function announceVideoVariantChanges(
   )
 
   // Revalidation is not awaited: the caller should not wait on the watch app.
+  // Variants are reset before their Videos so Arclight, purged by
+  // videoCacheReset, never refills from a stale VideoVariant cache entry.
+  void resetCaches(changes, affectedVideoIds)
+}
+
+async function resetCaches(
+  changes: readonly VideoVariantChange[],
+  videoIds: readonly string[]
+): Promise<void> {
   try {
-    for (const { variantId } of changes) {
-      if (variantId != null) void videoVariantCacheReset(variantId)
-    }
-    for (const videoId of affectedVideoIds) void videoCacheReset(videoId)
+    await Promise.all(
+      uniq(changes.flatMap(({ variantId }) => variantId ?? [])).map(
+        async (variantId) => await videoVariantCacheReset(variantId)
+      )
+    )
+    await Promise.all(
+      videoIds.map(async (videoId) => await videoCacheReset(videoId))
+    )
   } catch (error) {
-    logger.error({ error, videoIds: affectedVideoIds }, 'Cache reset error')
+    logger.error({ error, videoIds }, 'Cache reset error')
   }
 }
