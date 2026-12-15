@@ -225,6 +225,20 @@ function languageCode(language: string | undefined): string {
   return code === '' ? DEFAULT_LANGUAGE : code
 }
 
+function canonicalCase(code: string): string {
+  return code
+    .split('-')
+    .map((subtag, index) => {
+      if (index === 0) return subtag
+      if (/^[a-z]{4}$/.test(subtag)) {
+        return subtag.charAt(0).toUpperCase() + subtag.slice(1)
+      }
+      if (/^[a-z]{2}$/.test(subtag)) return subtag.toUpperCase()
+      return subtag
+    })
+    .join('-')
+}
+
 function isPlayable(record: ListingRecord): boolean {
   return record.label !== COLLECTION_TYPE && record.variant != null
 }
@@ -241,8 +255,8 @@ function notOffered(
       catalogName == null
         ? `"${code}" is not offered in Arclight for AI v1. ${retry}`
         : `${catalogName} ("${code}") is in the Jesus Film catalog but is not offered in Arclight for AI v1 yet. ${retry}`,
-    unknown_language: `"${code}" is not a language code in the Jesus Film catalog. Use a lowercase BCP-47 code such as "es". ${retry}`,
-    video_not_in_language: `Video "${videoId}" is not offered in "${code}": it has no ${code} title, description or stream. ${retry}`
+    unknown_language: `"${code}" is not a language code in the Jesus Film catalog. Use a BCP-47 code such as "es". ${retry}`,
+    video_not_in_language: `Video "${videoId}" is not offered in "${code}": it lacks a ${code} stream, title or description. ${retry}`
   }
   return new AgentsError('not_offered', 404, messages[reason], {
     ...(videoId == null ? {} : { videoId }),
@@ -328,7 +342,9 @@ export function createAgentsService(
   ): Promise<AgentsError> {
     let catalogLanguage: LanguageRef | undefined
     try {
-      catalogLanguage = (await source.findLanguages(code))[0]
+      for (const candidate of new Set([code, canonicalCase(code)])) {
+        catalogLanguage ??= (await source.findLanguages(candidate))[0]
+      }
     } catch (error) {
       if (!(error instanceof SourceError)) throw error
       return notOffered(code, languages, 'not_in_v1', { videoId })
