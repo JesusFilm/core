@@ -7,17 +7,17 @@ export const config = {
   ]
 }
 
-const ARCLIGHT_ORIGIN_BY_HOSTNAME: Record<string, string> = {
-  'arc.gt': 'https://api.arclight.org',
-  'core.arc.gt': 'https://api.arclight.org',
-  'stg.arc.gt': 'https://core-stage.arclight.org'
-}
+const ARCLIGHT_ORIGIN_BY_HOSTNAME = new Map<string, string>([
+  ['arc.gt', 'https://api.arclight.org'],
+  ['core.arc.gt', 'https://api.arclight.org'],
+  ['stg.arc.gt', 'https://core-stage.arclight.org']
+])
 
 export function proxy(request: NextRequest) {
   const hostname = request.nextUrl.hostname
   const pathname = request.nextUrl.pathname
 
-  const origin = ARCLIGHT_ORIGIN_BY_HOSTNAME[hostname]
+  const origin = ARCLIGHT_ORIGIN_BY_HOSTNAME.get(hostname)
 
   if (origin != null) {
     const redirectUrl = `${origin}${pathname}${request.nextUrl.search}`

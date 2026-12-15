@@ -43,4 +43,14 @@ describe('proxy', () => {
       '/short.link/abc'
     )
   })
+
+  it.each(['constructor', '__proto__', 'hasownproperty'])(
+    'rewrites the inherited property name %s as an ordinary hostname',
+    (hostname) => {
+      const response = proxy(new NextRequest(`https://${hostname}/abc`))
+      expect(response.headers.get('x-middleware-rewrite')).toContain(
+        `/${hostname}/abc`
+      )
+    }
+  )
 })
