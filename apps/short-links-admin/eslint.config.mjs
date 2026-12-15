@@ -1,7 +1,9 @@
 import nextConfig from '../../libs/shared/eslint/next.mjs'
+import { noCommentsConfig } from '../../libs/shared/eslint-rules/noComments.mjs'
 
 export default [
   ...nextConfig,
+  noCommentsConfig,
   {
     // `**/` so the patterns match whether ESLint's base path is this folder
     // (direct run) or the workspace root (nx lint). next-env.d.ts is a build
