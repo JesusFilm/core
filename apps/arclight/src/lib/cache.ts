@@ -27,6 +27,8 @@ const gunzip = promisify(gunzipCallback)
  * Responses such as media-components with expand=languageIds run to several
  * MB of JSON, so one compressed copy per key keeps Redis well under its
  * memory limit. Keys used to hold plain JSON plus a separate `:stale` copy.
+ * Until those copies expire, a key with no compressed entry still serves its
+ * `:stale` copy, as older releases did.
  */
 
 export const connection = {
@@ -62,26 +64,46 @@ interface CacheEntry<T> {
   data: T
 }
 
-// Every gzip stream starts with these two bytes. A value without them was
-// written before entries were compressed, so it is treated as a miss.
+// Every gzip stream starts with these two bytes. A value without them is
+// plain JSON written before entries were compressed.
 const GZIP_MAGIC = Buffer.from([0x1f, 0x8b])
+
+function isCompressed(value: Buffer): boolean {
+  return value.subarray(0, 2).equals(GZIP_MAGIC)
+}
+
+async function readValue(key: string): Promise<Buffer | null> {
+  return await Promise.race([
+    redis.getBuffer(key),
+    new Promise<null>((_, reject) =>
+      setTimeout(() => reject(new Error('Redis get timeout')), REDIS_OP_TIMEOUT)
+    )
+  ])
+}
 
 async function getFromCache<T>(key: string): Promise<CacheEntry<T> | null> {
   try {
-    const data = await Promise.race([
-      redis.getBuffer(key),
-      new Promise<null>((_, reject) =>
-        setTimeout(
-          () => reject(new Error('Redis get timeout')),
-          REDIS_OP_TIMEOUT
-        )
-      )
-    ])
-    if (data == null) return null
-    if (!data.subarray(0, 2).equals(GZIP_MAGIC)) return null
-    return JSON.parse((await gunzip(data)).toString('utf8'))
+    const value = await readValue(key)
+    if (value == null || !isCompressed(value)) return null
+    return JSON.parse((await gunzip(value)).toString('utf8'))
   } catch (err) {
     logger.error({ error: err, key }, 'Failed to get key from cache')
+    return null
+  }
+}
+
+/**
+ * The plain-JSON `:stale` copy an older release wrote for this key. They are
+ * no longer written, so remove this once STALE_TTL has passed since this
+ * release shipped.
+ */
+async function getLegacyStale<T>(key: string): Promise<T | null> {
+  try {
+    const value = await readValue(`${key}:stale`)
+    if (value == null || isCompressed(value)) return null
+    return JSON.parse(value.toString('utf8'))
+  } catch (err) {
+    logger.error({ error: err, key }, 'Failed to get legacy stale copy')
     return null
   }
 }
@@ -101,11 +123,9 @@ async function writeEntry<T>(
 
 async function setInCache<T>(key: string, data: T): Promise<void> {
   try {
+    // Leave any older `:stale` copy in place: tasks still on the previous
+    // release fall back to it during a rollout, and it expires on its own.
     await writeEntry(key, data, DEFAULT_TTL, STALE_TTL)
-    // Drop the separate stale copy older releases wrote, so its memory is
-    // freed now rather than when it expires. Remove once STALE_TTL has passed
-    // since this shipped.
-    await redis.unlink(`${key}:stale`)
   } catch (error) {
     logger.error({ error, key }, 'Failed to set key in cache')
     throw error // Propagate error for better handling upstream
@@ -182,6 +202,12 @@ export async function getWithStaleCache<T>(
         void refreshCacheInBackground(key, fetchFn)
       }
       return cached.data
+    }
+
+    const legacyStale = await getLegacyStale<T>(key)
+    if (legacyStale != null) {
+      void refreshCacheInBackground(key, fetchFn)
+      return legacyStale
     }
 
     // No cache hit - fetch fresh data

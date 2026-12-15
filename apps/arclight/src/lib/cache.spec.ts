@@ -91,14 +91,31 @@ describe('getWithStaleCache', () => {
     expect(fetchFn).toHaveBeenCalledTimes(1)
   })
 
-  it('treats a plain JSON value from before compression as a miss', async () => {
+  it('serves an older release’s :stale copy and refreshes in the background', async () => {
     store.set('k', JSON.stringify('old'))
     store.set('k:stale', JSON.stringify('old'))
     const fetchFn = vi.fn().mockResolvedValue('new')
 
+    await expect(getWithStaleCache('k', fetchFn)).resolves.toBe('old')
+    await vi.waitFor(() => expect(storedEntry('k').data).toBe('new'))
+    // Left for tasks still on the older release; it expires on its own.
+    expect(store.get('k:stale')).toBe(JSON.stringify('old'))
+  })
+
+  it('still serves an older :stale copy when the refresh fails', async () => {
+    store.set('k:stale', JSON.stringify('old'))
+    const fetchFn = vi.fn().mockRejectedValue(new Error('upstream down'))
+
+    await expect(getWithStaleCache('k', fetchFn)).resolves.toBe('old')
+    await vi.waitFor(() => expect(fetchFn).toHaveBeenCalledTimes(1))
+  })
+
+  it('fetches when only an older plain JSON primary is left', async () => {
+    store.set('k', JSON.stringify('old'))
+    const fetchFn = vi.fn().mockResolvedValue('new')
+
     await expect(getWithStaleCache('k', fetchFn)).resolves.toBe('new')
     expect(storedEntry('k').data).toBe('new')
-    expect(store.has('k:stale')).toBe(false)
   })
 
   it('fetches and caches when bypass is set', async () => {
