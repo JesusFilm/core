@@ -692,7 +692,8 @@ describe('agents v1 Cache-Control', () => {
       query: '',
       total: 0,
       results: [],
-      nextCursor: null
+      nextCursor: null,
+      terms: { attribution: 'Jesus Film Project', url: 'https://example.com' }
     })
     const response = await get('/search?language=en')
     expect(response.status).toBe(200)
