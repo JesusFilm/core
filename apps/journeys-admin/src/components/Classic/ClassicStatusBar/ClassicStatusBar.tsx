@@ -1,6 +1,9 @@
 import { useTheme } from '@mui/material/styles'
+import useMediaQuery from '@mui/material/useMediaQuery'
 import Head from 'next/head'
 import { type ReactElement, useEffect } from 'react'
+
+import { CLASSIC_TOOLBAR_DARK_COLOR } from '../constants'
 
 /**
  * Colours the phone's status bar area (the strip beside the notch with the
@@ -14,7 +17,11 @@ import { type ReactElement, useEffect } from 'react'
  */
 export function ClassicStatusBar(): ReactElement {
   const theme = useTheme()
-  const color = theme.palette.background.paper
+  // the top toolbar is dark when the phone is in dark mode
+  const dark = useMediaQuery('(prefers-color-scheme: dark)')
+  const color = dark
+    ? CLASSIC_TOOLBAR_DARK_COLOR
+    : theme.palette.background.paper
 
   useEffect(() => {
     const html = document.documentElement
@@ -27,6 +34,26 @@ export function ClassicStatusBar(): ReactElement {
       html.style.backgroundColor = previousHtml
       body.style.backgroundColor = previousBody
     }
+  }, [color])
+
+  // Every card that renders writes its own colour into the page's
+  // theme-color tag (journeys-ui Card): put the toolbar's colour back each
+  // time, so the browser's bar keeps matching the toolbar.
+  useEffect(() => {
+    function keepColor(): void {
+      const meta = document.querySelector('meta[name="theme-color"]')
+      if (meta != null && meta.getAttribute('content') !== color)
+        meta.setAttribute('content', color)
+    }
+    keepColor()
+    const observer = new MutationObserver(keepColor)
+    observer.observe(document.head, {
+      subtree: true,
+      childList: true,
+      attributes: true,
+      attributeFilter: ['content']
+    })
+    return () => observer.disconnect()
   }, [color])
 
   return (

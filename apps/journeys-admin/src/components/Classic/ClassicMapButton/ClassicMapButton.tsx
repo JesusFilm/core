@@ -5,6 +5,7 @@ import { type ReactElement } from 'react'
 import { ActiveSlide, useEditor } from '@core/journeys/ui/EditorProvider'
 
 import { type ClassicCardRect } from '../ClassicCardArea/utils/getClassicCardRect'
+import { useClassicOpenMap } from '../ClassicCardViewGuard'
 import {
   CLASSIC_MAP_BUTTON_EDGE_GAP,
   CLASSIC_MAP_BUTTON_GAP,
@@ -34,6 +35,7 @@ export function ClassicMapButton({
     state: { selectedBlock, activeSlide },
     dispatch
   } = useEditor()
+  const openMap = useClassicOpenMap()
 
   // a selected step is the card itself, not one of its blocks
   const blockSelected =
@@ -42,6 +44,10 @@ export function ClassicMapButton({
   if (blockSelected || mapOpen) return <></>
 
   function handleClick(): void {
+    if (openMap != null) {
+      openMap()
+      return
+    }
     dispatch({
       type: 'SetActiveSlideAction',
       activeSlide: ActiveSlide.JourneyFlow

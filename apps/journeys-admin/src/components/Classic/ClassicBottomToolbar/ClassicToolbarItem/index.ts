@@ -1,0 +1,1 @@
+export { ClassicToolbarItem } from './ClassicToolbarItem'

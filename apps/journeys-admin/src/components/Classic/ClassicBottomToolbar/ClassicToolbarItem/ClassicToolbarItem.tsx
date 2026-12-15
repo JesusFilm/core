@@ -1,0 +1,57 @@
+import ButtonBase from '@mui/material/ButtonBase'
+import Typography from '@mui/material/Typography'
+import { type ReactElement } from 'react'
+
+import {
+  CLASSIC_TOOLBAR_ICON_SIZE,
+  CLASSIC_TOOLBAR_ITEM_MIN_WIDTH
+} from '../constants'
+
+interface ClassicToolbarItemProps {
+  icon: ReactElement
+  /** shown under the icon; leave out for an icon-only item */
+  label?: string
+  /** read by screen readers when there is no visible label */
+  ariaLabel?: string
+  selected?: boolean
+  onClick: () => void
+  testId?: string
+}
+
+/** One bottom toolbar item: a small icon above a one-line label. */
+export function ClassicToolbarItem({
+  icon,
+  label,
+  ariaLabel,
+  selected,
+  onClick,
+  testId
+}: ClassicToolbarItemProps): ReactElement {
+  return (
+    <ButtonBase
+      aria-label={ariaLabel}
+      aria-pressed={selected}
+      onClick={onClick}
+      // keep focus (and the keyboard state) where it is
+      onMouseDown={(event) => event.preventDefault()}
+      data-testid={testId}
+      sx={{
+        flexShrink: 0,
+        flexDirection: 'column',
+        gap: 0.5,
+        height: '100%',
+        minWidth: CLASSIC_TOOLBAR_ITEM_MIN_WIDTH,
+        px: 2,
+        color: selected === true ? 'primary.main' : 'secondary.dark',
+        '& .MuiSvgIcon-root': { fontSize: CLASSIC_TOOLBAR_ICON_SIZE }
+      }}
+    >
+      {icon}
+      {label != null && (
+        <Typography variant="caption" noWrap sx={{ lineHeight: '16px' }}>
+          {label}
+        </Typography>
+      )}
+    </ButtonBase>
+  )
+}

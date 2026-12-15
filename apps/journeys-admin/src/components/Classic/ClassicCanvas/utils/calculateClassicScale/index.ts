@@ -1,1 +1,4 @@
-export { calculateClassicScale } from './calculateClassicScale'
+export {
+  calculateClassicScale,
+  calculateClassicZoomScale
+} from './calculateClassicScale'
