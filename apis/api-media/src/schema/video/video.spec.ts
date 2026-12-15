@@ -83,9 +83,10 @@ const mockedUpdateVideoAvailableLanguages = vi.mocked(
 describe('video', () => {
   beforeEach(() => {
     vi.mocked(bumpVideoAndAncestorsUpdatedAt).mockClear()
-    prismaMock.$transaction.mockImplementation(((
-      callback: (tx: typeof prismaMock) => Promise<unknown>
-    ) => callback(prismaMock)))
+    prismaMock.$transaction.mockImplementation(
+      (callback: (tx: typeof prismaMock) => Promise<unknown>) =>
+        callback(prismaMock)
+    )
   })
 
   const client = getClient()
