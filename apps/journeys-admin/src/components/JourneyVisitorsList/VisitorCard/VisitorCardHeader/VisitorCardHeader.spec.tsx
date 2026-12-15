@@ -4,8 +4,6 @@ import { VisitorStatus } from '../../../../../__generated__/globalTypes'
 
 import { VisitorCardHeader } from '.'
 
-const createdAt = new Date(2021, 10, 19, 12, 34, 56, 647).toISOString()
-
 describe('VisitorCardHeader', () => {
   it('should show header', () => {
     const props = {
@@ -13,7 +11,7 @@ describe('VisitorCardHeader', () => {
       name: 'test name',
       location: 'location',
       source: 'source',
-      createdAt,
+      createdAt: '2021-11-19T12:34:56.647Z',
       duration: 75,
       loading: false
     }
@@ -33,7 +31,7 @@ describe('VisitorCardHeader', () => {
       name: 'test name',
       location: null,
       source: null,
-      createdAt,
+      createdAt: '2021-11-19T12:34:56.647Z',
       duration: null,
       loading: false
     }
@@ -51,7 +49,7 @@ describe('VisitorCardHeader', () => {
       name: '12345234',
       location: null,
       source: null,
-      createdAt,
+      createdAt: '2021-11-19T12:34:56.647Z',
       duration: 45,
       loading: false
     }
@@ -66,7 +64,7 @@ describe('VisitorCardHeader', () => {
       name: '12345234',
       location: null,
       source: null,
-      createdAt,
+      createdAt: '2021-11-19T12:34:56.647Z',
       duration: 45,
       loading: true
     }

@@ -11,14 +11,11 @@ import { GET_VISITOR_EVENTS } from '../VisitorJourneysList'
 
 import { JourneyWithEvents, TimelineItem } from '.'
 
-// The visitor timeline renders these events in the browser's time zone.
-const eventCreatedAt = new Date(2022, 10, 2, 3, 20, 26, 368).toISOString()
-
 const journeyView: JourneyViewEvent = {
   __typename: 'JourneyViewEvent',
   id: 'journeyViewEventId',
   journeyId: 'journeyId',
-  createdAt: eventCreatedAt,
+  createdAt: '2022-11-02T03:20:26.368Z',
   label: 'Lord of the Rings',
   language: {
     __typename: 'Language',
@@ -44,7 +41,7 @@ export const chatOpenedEvent: TimelineItem = {
     journeyId: 'journeyId',
     label: null,
     value: 'facebook',
-    createdAt: eventCreatedAt,
+    createdAt: '2022-11-02T03:20:26.368Z',
     messagePlatform: MessagePlatform.facebook
   },
   duration: '0.01'
@@ -58,7 +55,7 @@ export const textResponseSubmissionEvent: TimelineItem = {
     label: 'How do you feel about your adventure?',
     value:
       'It was basically the worst. Stabbed, lost, hungry, betrayed, and I lost a finger.',
-    createdAt: eventCreatedAt
+    createdAt: '2022-11-02T03:20:26.368Z'
   },
   duration: '0.01'
 }
@@ -70,7 +67,7 @@ export const buttonClickNavigateToBlockEvent: TimelineItem = {
     journeyId: 'journeyId',
     label: 'Navigate To Block Action',
     value: 'Write a book',
-    createdAt: eventCreatedAt,
+    createdAt: '2022-11-02T03:20:26.368Z',
     action: ButtonAction.NavigateToBlockAction,
     actionValue: 'Step name'
   },
@@ -84,7 +81,7 @@ export const buttonClickLinkEvent: TimelineItem = {
     journeyId: 'journeyId',
     label: 'Link Action',
     value: 'Write a book',
-    createdAt: eventCreatedAt,
+    createdAt: '2022-11-02T03:20:26.368Z',
     action: ButtonAction.LinkAction,
     actionValue: 'https://google.com'
   },
@@ -98,7 +95,7 @@ export const radioQuestionSubmissionEvent: TimelineItem = {
     journeyId: 'journeyId',
     label: 'How do you feel about your journey?',
     value: '10/10 would do it again',
-    createdAt: eventCreatedAt
+    createdAt: '2022-11-02T03:20:26.368Z'
   },
   duration: '0.01'
 }
@@ -110,7 +107,7 @@ export const multiselectSubmissionEvent: TimelineItem = {
     journeyId: 'journeyId',
     label: 'What did you enjoy most?',
     value: 'Adventure, Friends, Food',
-    createdAt: eventCreatedAt
+    createdAt: '2022-11-02T03:20:26.368Z'
   },
   duration: '0.01'
 }
@@ -123,7 +120,7 @@ export const signUpSubmissionEvent: TimelineItem = {
     label: 'How do you feel at the end of the journey?',
     email: 'bilbo.baggins@example.com',
     value: 'Bilbo Baggins',
-    createdAt: eventCreatedAt
+    createdAt: '2022-11-02T03:20:26.368Z'
   },
   duration: '0.01'
 }
@@ -135,7 +132,7 @@ export const stepNextEvent: TimelineItem = {
     journeyId: 'journeyId',
     label: 'Current step block name',
     value: 'Next StepBlock Name',
-    createdAt: eventCreatedAt
+    createdAt: '2022-11-02T03:20:26.368Z'
   },
   duration: '0.01'
 }
@@ -147,7 +144,7 @@ export const stepViewEvent: TimelineItem = {
     journeyId: 'journeyId',
     label: null,
     value: 'Current StepBlock Name',
-    createdAt: eventCreatedAt
+    createdAt: '2022-11-02T03:20:26.368Z'
   },
   duration: '0.01'
 }
@@ -159,7 +156,7 @@ export const videoStartEvent: TimelineItem = {
     journeyId: 'journeyId',
     label: 'JESUS internal',
     value: 'internal',
-    createdAt: eventCreatedAt,
+    createdAt: '2022-11-02T03:20:26.368Z',
     source: VideoBlockSource.internal,
     position: 0
   },
@@ -173,7 +170,7 @@ export const videoPlayEvent: TimelineItem = {
     journeyId: 'journeyId',
     label: 'JESUS internal',
     value: 'internal',
-    createdAt: eventCreatedAt,
+    createdAt: '2022-11-02T03:20:26.368Z',
     source: VideoBlockSource.internal,
     position: 2.01
   },
@@ -187,7 +184,7 @@ export const videoPauseEvent: TimelineItem = {
     journeyId: 'journeyId',
     label: 'JESUS internal',
     value: 'internal',
-    createdAt: eventCreatedAt,
+    createdAt: '2022-11-02T03:20:26.368Z',
     source: VideoBlockSource.internal,
     position: 2.6
   },
@@ -201,7 +198,7 @@ export const videoProgressEvent: TimelineItem = {
     journeyId: 'journeyId',
     label: 'JESUS youtube',
     value: 'youtube',
-    createdAt: eventCreatedAt,
+    createdAt: '2022-11-02T03:20:26.368Z',
     source: VideoBlockSource.youTube,
     position: 6.11,
     progress: 50
@@ -216,7 +213,7 @@ export const videoExpandEvent: TimelineItem = {
     journeyId: 'journeyId',
     label: 'JESUS youtube',
     value: 'youtube',
-    createdAt: eventCreatedAt,
+    createdAt: '2022-11-02T03:20:26.368Z',
     source: VideoBlockSource.youTube,
     position: 4.77
   },
@@ -230,7 +227,7 @@ export const videoCompleteEvent: TimelineItem = {
     journeyId: 'journeyId',
     label: 'JESUS youtube',
     value: 'youTube',
-    createdAt: eventCreatedAt,
+    createdAt: '2022-11-02T03:20:26.368Z',
     source: VideoBlockSource.youTube
   },
   duration: '0.01'
@@ -243,7 +240,7 @@ const textResponse2Event = {
   label: 'How do you feel at the end of the journey?',
   value:
     "Don't adventures ever have an end? I suppose not. Someone else always has to carry on the story",
-  createdAt: eventCreatedAt
+  createdAt: '2022-11-02T03:20:26.368Z'
 }
 
 const buttonClick2Event = {
@@ -252,7 +249,7 @@ const buttonClick2Event = {
   journeyId: 'journey2.id',
   label: 'Lets recap your journey!',
   value: 'Get started',
-  createdAt: eventCreatedAt
+  createdAt: '2022-11-02T03:20:26.368Z'
 }
 
 const radioSubmission2Event = {
@@ -261,7 +258,7 @@ const radioSubmission2Event = {
   journeyId: 'journey2.id',
   label: 'How do you feel about Sam?',
   value: 'Best friend ever!',
-  createdAt: eventCreatedAt
+  createdAt: '2022-11-02T03:20:26.368Z'
 }
 
 const journey2ViewEvent: JourneyViewEvent = {
@@ -270,7 +267,7 @@ const journey2ViewEvent: JourneyViewEvent = {
   journeyId: 'journey2.id',
   label: 'A Journey: There and Back Again',
   value: '19',
-  createdAt: eventCreatedAt,
+  createdAt: '2022-11-02T03:20:26.368Z',
   language: {
     id: 'languageId',
     __typename: 'Language',

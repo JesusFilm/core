@@ -39,7 +39,7 @@ describe('getVisitorRows', () => {
           __typename: 'Visitor',
           id: 'visitor3.id',
           lastChatPlatform: null,
-          lastStepViewedAt: new Date(2023, 3, 5, 20, 0, 5, 725).toISOString(),
+          lastStepViewedAt: '2023-04-05T20:00:05.725Z',
           lastLinkAction: null,
           lastTextResponse: null,
           lastRadioQuestion: null,

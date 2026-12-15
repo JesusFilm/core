@@ -23,7 +23,7 @@ describe('LastModifiedDate', () => {
   })
 
   it('should show "1 minute ago" for edits 1 minute ago', () => {
-    const modifiedDate = '2021-12-10T23:59:00.000Z'
+    const modifiedDate = '2021-12-10 23:59'
     const { getByText } = render(
       <LastModifiedDate modifiedDate={modifiedDate} />
     )
@@ -31,7 +31,7 @@ describe('LastModifiedDate', () => {
   })
 
   it('should show "3 hours ago" for edits 3 hours ago', () => {
-    const modifiedDate = '2021-12-10T21:00:00.000Z'
+    const modifiedDate = '2021-12-10 21:00'
     const { getByText } = render(
       <LastModifiedDate modifiedDate={modifiedDate} />
     )
