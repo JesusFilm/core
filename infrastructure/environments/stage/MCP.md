@@ -5,11 +5,11 @@ bootstrap, activation and rollback under #10583.
 
 ## Default and bootstrap order
 
-The committed default `mcp_stage = {}` keeps runtime disabled. The inventory
-includes the immutable `jfp-mcp-next-steps-stage` ECR repository with scan-on-push
-and a persistent log group. The default selects no
-MCP Doppler reads, task parameters, tasks, DNS, listener rules or WAF
-association. It adds no participant configuration and has no production consumer.
+The bootstrap inventory includes the immutable `jfp-mcp-next-steps-stage` ECR
+repository with scan-on-push and the persistent log group. While
+`mcp_stage.enabled` is false, the plan selects no MCP Doppler reads, task
+parameters, tasks, DNS, listener rules, WAF association or participant
+configuration. The stage settings have no production consumer.
 
 The unused MCP Doppler provider receives the non-secret `mcp-stage-disabled`
 sentinel while the gate is off, because the locked provider requires a non-null
@@ -241,8 +241,9 @@ For #10926 staging generation, retain the existing Editor generator settings
 `CLOUDFLARE_IMAGES_TOKEN`, `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_IMAGE_ACCOUNT`.
 `MCP_IMAGE_GENERATION_ENABLED` is supplied to both Media and Journeys from the
 same feature input. Leave `CLOUDFLARE_WORKERS_AI_TOKEN` unselected for this rollout.
-Keep the media/upload/video/generation booleans false until their provider and
-shared-flow qualification is complete. Optional unprovisioned Media references are
+Qualify the media, image upload, video upload and generation providers and
+shared flows before enabling the runtime with those features. Optional
+unprovisioned Media references are
 `CLOUDFLARE_WORKERS_AI_TOKEN`, `YOUTUBE_CAPTIONS_CLIENT_ID`,
 `YOUTUBE_CAPTIONS_CLIENT_SECRET`, and `YOUTUBE_CAPTIONS_REFRESH_TOKEN`. Select only
 approved populated names with `mcp_stage.media_provider_variables`; this input
@@ -251,15 +252,13 @@ them to MCP. Media owns its generation polling and observation defaults. File
 uploads use the ordinary provider operations, with no MCP upload limit, staging
 bucket or upload ticket secret setting.
 
-All optional capabilities default off in the single `mcp_stage.features` object:
-`authoring`, `edits`, `media`, `image_uploads`, `video_uploads` and
-`image_generation`. Terraform fans the media flags out to Journeys and Media.
-Authoring also selects MCP's Firebase identity and authority credentials.
-Changing a feature requires a qualified participant image and the corresponding
-manual checks before the operator enables it. The runtime gate remains off by
-default. For example, the reviewed generation mapping for #10583 is
-`features.image_generation` to `MCP_IMAGE_GENERATION_ENABLED` in both owners,
-using their existing credentials and no dedicated Workers AI token.
+The committed staging profile selects `authoring`, `edits`, `media`,
+`image_uploads`, `video_uploads` and `image_generation` in `mcp_stage.features`.
+When the runtime is enabled, Terraform fans the media flags out to Journeys and
+Media. Authoring also selects MCP's Firebase identity and authority credentials.
+The operator qualifies the participant images and runs the corresponding manual
+checks before enabling a feature. Terraform maps `features.image_generation` to
+`MCP_IMAGE_GENERATION_ENABLED` in both owners, using their existing credentials.
 
 MCP uses code defaults for port 4010, admission enabled, request deadline 20000 ms,
 drain 10000 ms, request limit 278528 bytes, response limit 1048576 bytes and
