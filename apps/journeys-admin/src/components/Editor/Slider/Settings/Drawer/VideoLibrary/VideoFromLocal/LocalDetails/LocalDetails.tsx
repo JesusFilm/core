@@ -96,7 +96,7 @@ export function LocalDetails({
   // Apollo Client 4 dropped `variables` from `useLazyQuery` and disallows
   // executing one from an effect, so hold the query with `skipToken` until the
   // drawer opens instead.
-  const { data, loading } = useQuery<GetVideo>(
+  const { data, loading, error } = useQuery<GetVideo>(
     GET_VIDEO,
     open === true ? { variables: { id, languageId } } : skipToken
   )
@@ -115,6 +115,13 @@ export function LocalDetails({
   // describes the language GET_VIDEO was queried with.
   const isSelectionUnpublished =
     selectedLanguage.id === languageId && isUnpublished
+  // Nothing may be committed until the selection's publication status is
+  // known: while GET_VIDEO is loading or has errored, data is undefined and
+  // isUnpublished would otherwise read as "published", skipping the warning.
+  const isSelectionStatusKnown =
+    selectedLanguage.id === languageId
+      ? data?.video?.variant?.published != null
+      : data != null
 
   const handleChange = (selectedLanguage: LanguageOption): void => {
     setSelectedLanguage(selectedLanguage)
@@ -132,6 +139,7 @@ export function LocalDetails({
   }
 
   const attemptSelection = (language: LanguageOption): void => {
+    if (!isSelectionStatusKnown) return
     if (isSelectionUnpublished) {
       setPendingLanguage(language)
     } else {
@@ -236,6 +244,11 @@ export function LocalDetails({
         </>
       ) : (
         <>
+          {error != null && (
+            <Typography variant="body2" color="error">
+              {t('Something went wrong')}
+            </Typography>
+          )}
           {isUnpublished && <UnpublishedVideoBanner />}
           <Box
             sx={{
@@ -311,7 +324,7 @@ export function LocalDetails({
           // lines — visible in CJK locales, where text can break between
           // characters.
           sx={{ backgroundColor: 'secondary.dark', flexShrink: 0 }}
-          disabled={loading && !isPreselected}
+          disabled={!isSelectionStatusKnown}
         >
           {t('Select')}
         </Button>
@@ -324,6 +337,7 @@ export function LocalDetails({
         language={selectedLanguage}
         languages={data?.video?.variantLanguages}
         loading={loading}
+        applyDisabled={!isSelectionStatusKnown}
       />
       <UnpublishedVideoDialog
         open={pendingLanguage != null}

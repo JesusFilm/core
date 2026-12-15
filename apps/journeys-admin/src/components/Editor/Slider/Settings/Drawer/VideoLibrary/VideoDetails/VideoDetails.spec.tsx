@@ -106,7 +106,8 @@ describe('VideoDetails', () => {
           variant: {
             id: 'variantA',
             duration: 144,
-            hls: 'https://arc.gt/opsgn'
+            hls: 'https://arc.gt/opsgn',
+            published: true
           },
           variantLanguages: [
             {

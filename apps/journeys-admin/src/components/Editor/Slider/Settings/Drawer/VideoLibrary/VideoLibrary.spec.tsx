@@ -369,6 +369,7 @@ describe('VideoLibrary', () => {
                 id: 'v1',
                 duration: 0,
                 hls: 'https://example.com/video.m3u8',
+                published: true,
                 __typename: 'VideoVariant'
               },
               variantLanguages: [
@@ -632,6 +633,7 @@ describe('VideoLibrary', () => {
                 id: 'v1',
                 duration: 144,
                 hls: 'https://example.com/video.m3u8',
+                published: true,
                 __typename: 'VideoVariant'
               },
               variantLanguages: [
@@ -754,6 +756,7 @@ describe('VideoLibrary', () => {
                 id: 'v1',
                 duration: 144,
                 hls: 'https://example.com/video.m3u8',
+                published: true,
                 __typename: 'VideoVariant'
               },
               variantLanguages: [
@@ -915,6 +918,7 @@ describe('VideoLibrary', () => {
                 id: 'v1',
                 duration: 144,
                 hls: 'https://example.com/video.m3u8',
+                published: true,
                 __typename: 'VideoVariant'
               },
               variantLanguages: [
@@ -1105,6 +1109,7 @@ describe('VideoLibrary', () => {
                 id: 'v1',
                 duration: 144,
                 hls: 'https://example.com/video.m3u8',
+                published: true,
                 __typename: 'VideoVariant'
               },
               variantLanguages: [

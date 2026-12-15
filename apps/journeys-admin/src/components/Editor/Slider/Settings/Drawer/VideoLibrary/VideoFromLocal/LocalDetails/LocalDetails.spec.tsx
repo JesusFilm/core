@@ -338,7 +338,7 @@ describe('LocalDetails', () => {
   it('should keep startAt and endAt values if already exist on select click', async () => {
     const onSelect = vi.fn()
     const { getByRole } = render(
-      <MockedProvider>
+      <MockedProvider mocks={[getVideoMock]}>
         <EditorProvider
           initialState={{
             selectedBlock: {
@@ -366,7 +366,7 @@ describe('LocalDetails', () => {
     fireEvent.click(getByRole('button', { name: 'Select' }))
     await waitFor(() =>
       expect(onSelect).toHaveBeenCalledWith({
-        duration: 0,
+        duration: 144,
         endAt: 41,
         startAt: 5,
         source: VideoBlockSource.internal,
@@ -374,6 +374,86 @@ describe('LocalDetails', () => {
         videoVariantLanguageId: '529'
       })
     )
+  })
+
+  describe('unresolved publication status', () => {
+    const preselectedVideoBlock = {
+      id: 'videoId',
+      videoId: '2_Acts7302-0-0',
+      source: VideoBlockSource.internal,
+      duration: 144,
+      startAt: 5,
+      endAt: 41,
+      videoVariantLanguageId: '529',
+      mediaVideo: {
+        __typename: 'Video',
+        id: '2_Acts7302-0-0'
+      }
+    } as unknown as TreeBlock<VideoBlock>
+
+    it('should not select a preselected unpublished video during the initial load', async () => {
+      const onSelect = vi.fn()
+      const result = vi.fn().mockReturnValue({
+        data: {
+          video: {
+            ...getVideoMock.result.data.video,
+            variant: {
+              ...getVideoMock.result.data.video.variant,
+              published: false
+            }
+          }
+        }
+      })
+      render(
+        <SnackbarProvider>
+          <MockedProvider mocks={[{ ...getVideoMock, result }]}>
+            <EditorProvider
+              initialState={{ selectedBlock: preselectedVideoBlock }}
+            >
+              <LocalDetails id="2_Acts7302-0-0" open onSelect={onSelect} />
+            </EditorProvider>
+          </MockedProvider>
+        </SnackbarProvider>
+      )
+      const selectButton = screen.getByRole('button', { name: 'Select' })
+      expect(selectButton).toBeDisabled()
+      fireEvent.click(selectButton)
+      expect(onSelect).not.toHaveBeenCalled()
+
+      await waitFor(() =>
+        expect(screen.getByText('Unpublished')).toBeInTheDocument()
+      )
+      fireEvent.click(screen.getByRole('button', { name: 'Select' }))
+      expect(onSelect).not.toHaveBeenCalled()
+      expect(await screen.findByText('Unpublished Video')).toBeInTheDocument()
+    })
+
+    it('should not apply after GET_VIDEO errors', async () => {
+      const onSelect = vi.fn()
+      render(
+        <MockedProvider
+          mocks={[
+            { ...getVideoMock, result: undefined, error: new Error('boom') }
+          ]}
+        >
+          <EditorProvider
+            initialState={{ selectedBlock: preselectedVideoBlock }}
+          >
+            <LocalDetails id="2_Acts7302-0-0" open onSelect={onSelect} />
+          </EditorProvider>
+        </MockedProvider>
+      )
+      await waitFor(() =>
+        expect(screen.getByText('Something went wrong')).toBeInTheDocument()
+      )
+      expect(screen.getByRole('button', { name: 'Select' })).toBeDisabled()
+
+      fireEvent.click(screen.getByRole('button', { name: 'English' }))
+      const applyButton = screen.getByRole('button', { name: 'Apply' })
+      expect(applyButton).toBeDisabled()
+      fireEvent.click(applyButton)
+      expect(onSelect).not.toHaveBeenCalled()
+    })
   })
 
   describe('unpublished variant', () => {

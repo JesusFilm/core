@@ -23,6 +23,8 @@ interface VideoLanguageProps {
    * working.
    */
   onApply?: () => void
+  /** Disables the Apply button, e.g. while the staged selection cannot be committed yet. */
+  applyDisabled?: boolean
   language: LanguageOption
   languages?: Language[]
   loading: boolean
@@ -33,6 +35,7 @@ export function VideoLanguage({
   onClose,
   onChange,
   onApply,
+  applyDisabled = false,
   language,
   languages,
   loading
@@ -58,7 +61,9 @@ export function VideoLanguage({
         />
       </Box>
       <Box sx={{ display: 'flex', justifyContent: 'flex-end', p: 3 }}>
-        <Button onClick={handleApplyClick}>{t('Apply')}</Button>
+        <Button onClick={handleApplyClick} disabled={applyDisabled}>
+          {t('Apply')}
+        </Button>
       </Box>
     </Drawer>
   )
