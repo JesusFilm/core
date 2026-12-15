@@ -9,7 +9,7 @@ const typeField = z
 
 const playableField = z.boolean().openapi({
   description:
-    'true when getVideo returns media for this item in this language; false for collections'
+    'false for collections, which have no video of their own; play their children'
 })
 
 const TermsSchema = z
