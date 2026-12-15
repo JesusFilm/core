@@ -242,10 +242,11 @@ describe('createAgentsService', () => {
       const error = await rejection(service(source).search({ language: 'sw' }))
       expect(error.status).toBe(404)
       expect(error.toJSON()).toMatchObject({
-        reason: 'not_in_v1',
         message:
-          '"sw" is not offered in Arclight for AI v1. Retry with one of languages.'
+          '"sw" is not offered in Arclight for AI v1. Retry with one of languages.',
+        languages: ['en', 'es', 'fr']
       })
+      expect(error.toJSON()).not.toHaveProperty('reason')
     })
 
     it('explains an empty result and counts what the language offers', async () => {
@@ -253,6 +254,18 @@ describe('createAgentsService', () => {
       expect(result.total).toBe(0)
       expect(result.hint).toBe(
         'No Spanish title contains every word of "zzz". Search matches titles in Spanish only, not descriptions or other languages. Try fewer or different words, or omit q to list all 3 titles offered in "es".'
+      )
+    })
+
+    it('explains a collection with nothing offered in the language', async () => {
+      const agents = createAgentsService(fakeSource(), async () => OFFERED, [
+        { id: 'root', collection: 'JESUS' },
+        { id: 'luke', collection: 'LUMO' }
+      ])
+      const result = await agents.search({ language: 'es', collection: 'LUMO' })
+      expect(result.total).toBe(0)
+      expect(result.hint).toBe(
+        'Nothing in LUMO is offered in Spanish ("es"). Try another language from GET /agents/v1/languages or drop collection.'
       )
     })
 
