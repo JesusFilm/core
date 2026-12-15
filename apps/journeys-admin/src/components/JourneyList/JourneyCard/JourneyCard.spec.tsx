@@ -27,6 +27,10 @@ import {
 import { JourneyCard } from './JourneyCard'
 import { JourneyCardVariant } from './journeyCardVariant'
 
+// Load the real menu and dialog before timing interactions in the hover test.
+import '../../Editor/Toolbar/JourneyDetails/JourneyDetailsDialog'
+import './JourneyCardMenu/DefaultMenu'
+
 vi.mock('@core/journeys/ui/useRouteChangeState', () => ({
   useRouteChangeState: vi.fn(() => false)
 }))
@@ -301,21 +305,14 @@ describe('JourneyCard', () => {
 
     fireEvent.click(screen.getByTestId('JourneyCardMenuButton'))
 
-    await waitFor(() => {
-      expect(
-        screen.getByRole('menuitem', { name: 'Edit Details' })
-      ).toBeInTheDocument()
-    })
+    fireEvent.click(
+      await screen.findByRole('menuitem', { name: 'Edit Details' })
+    )
+    expect(
+      await screen.findByTestId('JourneyDetailsDialog')
+    ).toBeInTheDocument()
 
-    const editDetailsMenuItem = screen.getByRole('menuitem', {
-      name: 'Edit Details'
-    })
-    fireEvent.click(editDetailsMenuItem)
-
-    await waitFor(() => {
-      fireEvent.mouseLeave(card)
-    })
-
+    fireEvent.mouseLeave(card)
     fireEvent.mouseEnter(card)
 
     expect(overlay).toHaveStyle({ opacity: '0' })
