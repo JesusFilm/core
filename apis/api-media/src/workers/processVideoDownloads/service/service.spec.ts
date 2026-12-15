@@ -287,6 +287,26 @@ describe('processVideoDownloads service', () => {
         expect(job.moveToDelayed).toHaveBeenCalled()
       })
 
+      it('creates the downloads on a rescheduled run once renditions are ready', async () => {
+        prismaMock.muxVideo.findUnique.mockResolvedValue(mockMuxVideo)
+        prismaMock.muxVideo.update.mockResolvedValue(mockMuxVideo)
+        prismaMock.videoVariant.findMany.mockResolvedValue(mockVideoVariants)
+        prismaMock.videoVariantDownload.create.mockResolvedValue({} as any)
+        ;(getVideo as Mock).mockResolvedValue(mockMuxVideoAsset)
+        const job = jobQueuedAt(Date.now() - 2 * 60 * 60 * 1000, {
+          isRecheck: true
+        })
+
+        await expect(
+          service(job, mockLogger, 'lock-token')
+        ).resolves.toBeUndefined()
+
+        expect(getVideo).toHaveBeenCalledTimes(1)
+        expect(prismaMock.videoVariantDownload.create).toHaveBeenCalledTimes(6)
+        expect(job.moveToDelayed).not.toHaveBeenCalled()
+        expect(job.updateData).not.toHaveBeenCalled()
+      })
+
       it('finishes the job so it is removed once the deadline has passed', async () => {
         prismaMock.muxVideo.findUnique.mockResolvedValue(mockMuxVideo)
         mockRenditionsNeverReady()
