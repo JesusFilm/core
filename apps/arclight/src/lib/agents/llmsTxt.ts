@@ -36,7 +36,7 @@ function preamble({ demoApiKey }: LlmsTxtOptions): string {
 ## Notes for agents
 
 - Languages are BCP-47 codes such as \`en\`, \`es\` or \`fr\`. Omit \`language\` and you get English (\`en\`).
-- The API never falls back to another language. A 404 with \`"error": "not_offered"\` lists the codes to retry with in \`languages\` and says why in \`reason\`: \`not_in_v1\` (a catalog language v1 does not offer yet), \`unknown_language\` or \`video_not_in_language\`.
+- The API never falls back to another language. A 404 with \`"error": "not_offered"\` lists the codes to retry with in \`languages\` and says why in \`reason\`: \`not_in_v1\` (a catalog language v1 does not offer yet), \`unknown_language\` or \`video_not_in_language\`. \`reason\` is absent when the catalog could not be checked.
 - \`/languages\` is every language search accepts. One video may be offered in fewer: its \`languages\` field and \`/videos/{id}/languages\` list them.
 - Search results and children with \`"playable": false\` are collections: they have no video of their own, so play their children. A search with no results carries a \`hint\` saying why.
 - An API key is optional. Send \`x-api-key: ${demoApiKey}\` for 60 requests/min per IP; without a key the limit is 10/min. Unknown keys get a 401.

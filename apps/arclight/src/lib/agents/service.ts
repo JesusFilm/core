@@ -246,22 +246,23 @@ function isPlayable(record: ListingRecord): boolean {
 function notOffered(
   code: string,
   languages: OfferedLanguage[],
-  reason: NotOfferedReason,
+  reason: NotOfferedReason | undefined,
   { videoId, catalogName }: { videoId?: string; catalogName?: string } = {}
 ): AgentsError {
   const retry = 'Retry with one of languages.'
   const messages: Record<NotOfferedReason, string> = {
-    not_in_v1:
-      catalogName == null
-        ? `"${code}" is not offered in Arclight for AI v1. ${retry}`
-        : `${catalogName} ("${code}") is in the Jesus Film catalog but is not offered in Arclight for AI v1 yet. ${retry}`,
+    not_in_v1: `${catalogName ?? code} ("${code}") is in the Jesus Film catalog but is not offered in Arclight for AI v1 yet. ${retry}`,
     unknown_language: `"${code}" is not a language code in the Jesus Film catalog. Use a BCP-47 code such as "es". ${retry}`,
     video_not_in_language: `Video "${videoId}" is not offered in "${code}": it lacks a ${code} stream, title or description. ${retry}`
   }
-  return new AgentsError('not_offered', 404, messages[reason], {
+  const message =
+    reason == null
+      ? `"${code}" is not offered in Arclight for AI v1. ${retry}`
+      : messages[reason]
+  return new AgentsError('not_offered', 404, message, {
     ...(videoId == null ? {} : { videoId }),
     language: code,
-    reason,
+    ...(reason == null ? {} : { reason }),
     languages: languages.map((l) => l.bcp47)
   })
 }
@@ -347,7 +348,7 @@ export function createAgentsService(
       }
     } catch (error) {
       if (!(error instanceof SourceError)) throw error
-      return notOffered(code, languages, 'not_in_v1', { videoId })
+      return notOffered(code, languages, undefined, { videoId })
     }
     if (catalogLanguage == null) {
       return notOffered(code, languages, 'unknown_language', { videoId })

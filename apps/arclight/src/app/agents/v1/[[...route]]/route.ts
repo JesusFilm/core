@@ -154,7 +154,7 @@ const ErrorSchema = z
       .optional()
       .openapi({
         description:
-          'On not_offered: not_in_v1 (a catalog language v1 does not offer yet), unknown_language (no such code in the catalog) or video_not_in_language (offered, but not for this video)'
+          'On not_offered: not_in_v1 (a catalog language v1 does not offer yet), unknown_language (no such code in the catalog) or video_not_in_language (offered, but not for this video). Absent when the catalog could not be checked'
       }),
     languages: z.array(z.string()).optional().openapi({
       description: 'On not_offered: the codes to retry with'
