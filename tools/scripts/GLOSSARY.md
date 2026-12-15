@@ -12,6 +12,10 @@ _Avoid_: changed apps, dirty projects
 An Affected Project that also has a `deploy` target — the intersection CI actually deploys. Affected but non-deployable projects (libs, tools) are filtered out.
 _Avoid_: app (not every app is deployable, not every deployable is an app)
 
+**Test Shard Plan**:
+How the unit tests of a push's Affected Projects are split across CI runners in the Main workflow.
+_Avoid_: test matrix, shard count
+
 **Stage Reset**:
 The maintenance operation that rebuilds the `stage` branch from `main` and re-merges every PR labelled "on stage", auto-resolving conflicts and posting to Slack when it can't. Dry-run by default; `--apply` is the destructive mode.
 _Avoid_: stage rebase, stage sync

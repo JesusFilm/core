@@ -75,20 +75,21 @@ export class Register {
     ).toBeVisible({ timeout: 30000 })
   }
 
-  async enterOTP(otp) {
-    await this.page
+  async enterOTP(otp: string) {
+    const verifyWithCode = this.page
       .locator(
         'form[data-testid="EmailInviteForm"] [data-testid="VerifyCodeAccordionSummary"]'
       )
       .first()
-      .click()
-    await expect(
-      this.page
-        .locator(
-          'form[data-testid="EmailInviteForm"] [data-testid="VerifyCodeAccordionSummary"]'
-        )
-        .first()
-    ).toHaveAttribute('aria-expanded', 'true')
+    // A click that lands before the page hydrates is lost, so click again
+    // until the accordion opens. Check first: a second click would close it.
+    await expect(async () => {
+      if ((await verifyWithCode.getAttribute('aria-expanded')) !== 'true')
+        await verifyWithCode.click()
+      await expect(verifyWithCode).toHaveAttribute('aria-expanded', 'true', {
+        timeout: 5000
+      })
+    }).toPass({ timeout: thirtySecondsTimeout })
     await this.page.locator('div[role="region"]  input[name="token"]').fill(otp)
   }
 
