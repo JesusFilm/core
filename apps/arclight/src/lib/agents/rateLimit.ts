@@ -5,10 +5,11 @@ import { Redis } from 'ioredis'
 import { logger } from '../../logger'
 import { connection } from '../cache'
 
+import { LLMS_TXT_PATH } from './llmsTxt'
+
 export const DEMO_API_KEY = 'demo'
 export const ANONYMOUS_LIMIT = 10
 export const DEMO_LIMIT = 60
-const DOCS_PATH = '/agents/v1/llms.txt'
 
 const WINDOW_MS = 60 * 1000
 const WINDOW_SECONDS = WINDOW_MS / 1000
@@ -173,7 +174,7 @@ export function checkApiKey(request: Request): RateLimitResult | undefined {
     headers: {},
     body: {
       error: 'invalid_api_key',
-      message: `Unknown API key. Send "x-api-key: ${DEMO_API_KEY}" for ${DEMO_LIMIT} requests per minute, or no key at all for ${ANONYMOUS_LIMIT}. Docs: ${DOCS_PATH}`
+      message: `Unknown API key. Send "x-api-key: ${DEMO_API_KEY}" for ${DEMO_LIMIT} requests per minute, or no key at all for ${ANONYMOUS_LIMIT}. Docs: ${LLMS_TXT_PATH}`
     }
   }
 }
@@ -185,9 +186,9 @@ function rateLimitedMessage(
 ): string {
   const retry = `Retry in ${resetSeconds}s.`
   if (plan === 'anonymous') {
-    return `Limit is ${limit} requests per minute per IP without a key. Send the header "x-api-key: ${DEMO_API_KEY}" for ${DEMO_LIMIT} per minute. ${retry} Docs: ${DOCS_PATH}`
+    return `Limit is ${limit} requests per minute per IP without a key. Send the header "x-api-key: ${DEMO_API_KEY}" for ${DEMO_LIMIT} per minute. ${retry} Docs: ${LLMS_TXT_PATH}`
   }
-  return `Limit is ${limit} requests per minute per IP for this key. ${retry} Docs: ${DOCS_PATH}`
+  return `Limit is ${limit} requests per minute per IP for this key. ${retry} Docs: ${LLMS_TXT_PATH}`
 }
 
 export async function checkRateLimit(
