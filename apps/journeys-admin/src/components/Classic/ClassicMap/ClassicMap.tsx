@@ -8,7 +8,7 @@ import {
   useEditor
 } from '@core/journeys/ui/EditorProvider'
 
-import { CLASSIC_TOOLBAR_HEIGHT } from '../constants'
+import { useClassicToolbarHeight } from '../libs/useClassicToolbarHeight'
 
 const JourneyFlow = dynamic(
   async () =>
@@ -35,6 +35,7 @@ export function ClassicMap(): ReactElement {
     state: { activeSlide, activeContent, selectedStep, showAnalytics },
     dispatch
   } = useEditor()
+  const { height: toolbarHeight } = useClassicToolbarHeight()
   const open = activeSlide === ActiveSlide.JourneyFlow
   // the map is heavy: load it on first open, then keep it so it reopens where
   // it was left
@@ -69,14 +70,14 @@ export function ClassicMap(): ReactElement {
       onClickCapture={handleClickCapture}
       sx={{
         position: 'fixed',
-        top: CLASSIC_TOOLBAR_HEIGHT,
+        top: toolbarHeight,
         // closed, the map is moved off screen rather than unmounted, so it
         // keeps its size, pan and zoom. Hiding it with visibility does not
         // work: React Flow sets visibility: visible on every node, which
         // shows them through a hidden parent.
         left: open ? 0 : '-200vw',
         width: '100vw',
-        height: `calc(100svh - ${CLASSIC_TOOLBAR_HEIGHT}px)`,
+        height: `calc(100svh - ${toolbarHeight}px)`,
         // above the map button and anything else floating over the card area
         zIndex: (theme) => theme.zIndex.fab + 1,
         backgroundColor: 'background.default',

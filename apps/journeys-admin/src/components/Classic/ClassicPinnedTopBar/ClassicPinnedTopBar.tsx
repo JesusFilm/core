@@ -3,9 +3,9 @@ import { type ReactElement, type ReactNode } from 'react'
 
 import {
   CLASSIC_DARK_MODE_QUERY,
-  CLASSIC_TOOLBAR_DARK_COLOR,
-  CLASSIC_TOOLBAR_HEIGHT
+  CLASSIC_TOOLBAR_DARK_COLOR
 } from '../constants'
+import { useClassicToolbarHeight } from '../libs/useClassicToolbarHeight'
 
 interface ClassicPinnedTopBarProps {
   children: ReactNode
@@ -24,8 +24,10 @@ interface ClassicPinnedTopBarProps {
 export function ClassicPinnedTopBar({
   children
 }: ClassicPinnedTopBarProps): ReactElement {
+  const { height } = useClassicToolbarHeight()
+
   return (
-    <Box sx={{ flexShrink: 0, height: CLASSIC_TOOLBAR_HEIGHT }}>
+    <Box sx={{ flexShrink: 0, height }}>
       <Box
         data-testid="ClassicPinnedTopBar"
         sx={{

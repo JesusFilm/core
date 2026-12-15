@@ -7,6 +7,9 @@ export const CLASSIC_DARK_MODE_QUERY = '@media (prefers-color-scheme: dark)'
 export const CLASSIC_TOOLBAR_HEIGHT = 48
 // Space kept below the top toolbar's buttons; none is kept above them
 export const CLASSIC_TOOLBAR_BOTTOM_SPACE = 8
+// Extra space above the buttons on Chrome only, whose own bar sits flush
+// against the top of the page (see useClassicToolbarHeight)
+export const CLASSIC_TOOLBAR_CHROME_TOP_SPACE = 8
 
 // Two rows are reserved below the card: the bottom toolbar, the height of
 // today's mobile toolbar, and the slightly shorter secondary toolbar a

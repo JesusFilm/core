@@ -69,7 +69,7 @@ export function ClassicCanvas(): ReactElement {
     state: { selectedStep, selectedBlock, showAnalytics },
     dispatch
   } = useEditor()
-  const { selection, selectCard, selectNone, startEditing } =
+  const { selection, selectCard, selectNone, editingBlockId, startEditing } =
     useClassicSelection()
   const { journey } = useJourney()
   const { rtl, locale } = getJourneyRTL(journey)
@@ -163,7 +163,10 @@ export function ClassicCanvas(): ReactElement {
 
   // Runs before the block's own tap handling, so selectedBlock is still what
   // was selected before this tap: a tap on the block that is already selected
-  // starts editing its text, any other tap only selects.
+  // starts editing its text, any other tap only selects. While a block is
+  // being edited, a tap on another block moves the editing straight to it,
+  // so the keyboard stays up. It holds only if that tap also selects the
+  // block: editing is dropped when it is not on the selected block.
   function handleBlockTapCapture(event: MouseEvent<HTMLElement>): void {
     if (selectedBlock == null) return
     const target = event.target as Partial<Element>
@@ -171,7 +174,9 @@ export function ClassicCanvas(): ReactElement {
       .closest?.('[data-testid^="SelectableWrapper-"]')
       ?.getAttribute('data-testid')
       ?.replace('SelectableWrapper-', '')
-    if (tappedId === selectedBlock.id) startEditing(selectedBlock.id)
+    if (tappedId == null) return
+    if (tappedId === selectedBlock.id || editingBlockId != null)
+      startEditing(tappedId)
   }
 
   const theme =

@@ -51,7 +51,7 @@ function MockButton(props: { editableLabel?: ReactElement }): ReactElement {
 
 function Controls(): ReactElement {
   const { dispatch } = useEditor()
-  const { startEditing } = useClassicSelection()
+  const { editingBlockId, startEditing } = useClassicSelection()
 
   function select(selectedBlock: TreeBlock): void {
     dispatch({ type: 'SetSelectedBlockAction', selectedBlock })
@@ -63,6 +63,16 @@ function Controls(): ReactElement {
       <button onClick={() => select(poll)}>select poll</button>
       <button onClick={() => select(step)}>select card</button>
       <button onClick={() => startEditing(button.id)}>edit button</button>
+      <button
+        onClick={() => {
+          // a tap on the poll while the button is being edited
+          startEditing(poll.id)
+          select(poll)
+        }}
+      >
+        move editing to poll
+      </button>
+      <div data-testid="editing">{editingBlockId}</div>
     </>
   )
 }
@@ -121,5 +131,17 @@ describe('ClassicInlineEditWrapper', () => {
     tap('select poll')
 
     expect(screen.getByTestId('edit-wrapper-poll.id')).toBeInTheDocument()
+  })
+
+  it('moves editing to another block when it is selected in the same tap', () => {
+    renderWrappers()
+
+    tap('select button')
+    tap('edit button')
+    expect(screen.getByTestId('editing')).toHaveTextContent('button.id')
+
+    tap('move editing to poll')
+
+    expect(screen.getByTestId('editing')).toHaveTextContent('poll.id')
   })
 })
