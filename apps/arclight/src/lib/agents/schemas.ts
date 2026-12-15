@@ -1,5 +1,27 @@
 import { z } from '@hono/zod-openapi'
 
+const TYPE_DESCRIPTION =
+  'featureFilm, shortFilm, segment (a chapter or clip), episode, series or collection. Collections have no video of their own; play their children.'
+
+const typeField = z
+  .string()
+  .openapi({ description: TYPE_DESCRIPTION, example: 'segment' })
+
+const playableField = z.boolean().openapi({
+  description:
+    'true when getVideo returns media for this item in this language; false for collections'
+})
+
+const TermsSchema = z
+  .object({
+    attribution: z.string().openapi({
+      description: 'Show this wherever you show a video',
+      example: 'Video from Jesus Film Project® — jesusfilm.org'
+    }),
+    url: z.string()
+  })
+  .openapi('Terms')
+
 export const LanguageSchema = z
   .object({
     bcp47: z.string().openapi({ example: 'es' }),
@@ -21,10 +43,11 @@ const ParentSchema = z
 const SearchResultSchema = z
   .object({
     id: z.string().openapi({ example: '1_jf6102-0-0' }),
-    type: z.string().openapi({ example: 'segment' }),
+    type: typeField,
     collection: z.string().openapi({ example: 'JESUS' }),
     parent: ParentSchema,
     title: z.string(),
+    playable: playableField,
     durationSeconds: z.number().nullable(),
     imageUrl: z.string().nullable()
   })
@@ -34,12 +57,13 @@ const ChildSchema = z
   .object({
     id: z.string().openapi({ example: '1_jf6102-0-0' }),
     title: z.string(),
+    playable: playableField,
     durationSeconds: z.number().nullable(),
     imageUrl: z.string().nullable(),
     order: z
       .number()
       .openapi({ description: 'Position among all children, 1-based' }),
-    type: z.string().openapi({ example: 'segment' })
+    type: typeField
   })
   .openapi('Child')
 
@@ -57,7 +81,10 @@ const MediaSchema = z
   .object({
     durationSeconds: z.number(),
     embed: z.object({
-      url: z.string().openapi({ description: 'Player URL for an iframe src' }),
+      url: z.string().openapi({
+        description:
+          "Player URL for an iframe src. Its refId names this video's rendition in this language, so it differs from the video id and between languages; use the URL as given."
+      }),
       html: z
         .string()
         .openapi({ description: 'Responsive 16:9 iframe, paste as-is' })
@@ -83,7 +110,7 @@ const MediaSchema = z
 export const VideoSchema = z
   .object({
     id: z.string().openapi({ example: '1_jf6102-0-0' }),
-    type: z.string().openapi({ example: 'segment' }),
+    type: typeField,
     collection: z.string().openapi({ example: 'JESUS' }),
     language: LanguageSchema,
     languages: z
@@ -115,7 +142,7 @@ export const VideoSchema = z
       description:
         'Optional fields with no translation in this language. They are null or empty, never another language.'
     }),
-    terms: z.object({ attribution: z.string(), url: z.string() })
+    terms: TermsSchema
   })
   .openapi('Video')
 
@@ -124,7 +151,11 @@ export const SearchResponseSchema = z.object({
   query: z.string(),
   total: z.number(),
   results: z.array(SearchResultSchema),
-  nextCursor: z.string().nullable()
+  nextCursor: z.string().nullable(),
+  hint: z.string().optional().openapi({
+    description: 'Only when there are no results: why, and what to try next'
+  }),
+  terms: TermsSchema
 })
 
 export const VideoChildrenSchema = z.object({

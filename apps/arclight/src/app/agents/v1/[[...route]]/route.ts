@@ -159,6 +159,13 @@ const ErrorSchema = z
     message: z.string(),
     videoId: z.string().optional(),
     language: z.string().optional(),
+    reason: z
+      .enum(['not_in_v1', 'unknown_language', 'video_not_in_language'])
+      .optional()
+      .openapi({
+        description:
+          'On not_offered: not_in_v1 (a catalog language v1 does not offer yet), unknown_language (no such code in the catalog) or video_not_in_language (offered, but not for this video)'
+      }),
     languages: z.array(z.string()).optional().openapi({
       description: 'On not_offered: the codes to retry with'
     })
