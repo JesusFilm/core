@@ -36,7 +36,10 @@ export function cleanText(value: string): string {
  * language: its first paragraph, cut at a sentence or word boundary.
  */
 export function summarize(description: string): string | null {
-  const paragraph = description.split(/\n\s*\n/)[0]?.replace(/\s+/g, ' ').trim()
+  const paragraph = description
+    .split(/\n\s*\n/)[0]
+    ?.replace(/\s+/g, ' ')
+    .trim()
   if (paragraph == null || paragraph === '') return null
   if (paragraph.length <= SNIPPET_MAX) return paragraph
   const head = paragraph.slice(0, SNIPPET_MAX)
