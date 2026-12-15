@@ -216,6 +216,23 @@ describe('createAgentsService', () => {
       })
     })
 
+    it('finds a mixed-case catalog code after lowercasing the request', async () => {
+      const source = fakeSource({
+        findLanguages: async (code) =>
+          code === 'zh-Hans'
+            ? [{ id: '2', code: 'zh-Hans', name: 'Chinese, Simplified' }]
+            : []
+      })
+      const error = await rejection(
+        service(source).search({ language: 'zh-Hans' })
+      )
+      expect(error.toJSON()).toMatchObject({
+        reason: 'not_in_v1',
+        language: 'zh-hans',
+        message: expect.stringContaining('Chinese, Simplified ("zh-hans")')
+      })
+    })
+
     it('still answers not_offered when the catalog lookup fails', async () => {
       const source = fakeSource({
         findLanguages: async () => {
