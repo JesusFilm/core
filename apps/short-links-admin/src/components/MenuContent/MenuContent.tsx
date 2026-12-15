@@ -69,7 +69,6 @@ interface MenuContentProps {
 export function MenuContent({ onNavigate }: MenuContentProps): ReactElement {
   const pathname = usePathname()
   const { isEditor, isAdmin, isSuperAdmin, loading } = useShortLinkAccess()
-  // a superAdmin without a media role only has the domains section
   const showEditorPages = isEditor || loading
 
   const mainListItems: Item[] = [

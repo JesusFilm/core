@@ -47,8 +47,6 @@ function renderForm(
 async function changeDestination(): Promise<void> {
   const destination = screen.getByRole('textbox', { name: 'Destination URL' })
   await userEvent.clear(destination)
-  // paste rather than type: per-keystroke typing through MUI is slow enough
-  // to brush the 5s test timeout on loaded CI runners
   await userEvent.paste('https://www.jesusfilm.org/new')
   await userEvent.click(screen.getByRole('button', { name: 'Save changes' }))
 }

@@ -11,8 +11,14 @@ import {
 } from '../../../../../libs/shortLink'
 import { notify } from '../../../../../libs/toast'
 import { GET_SHORT_LINK_ACCESS } from '../../../../../libs/useShortLinkAccess'
+import { EMPTY_LINK_FORM_VALUES } from '../../_LinkForm'
 
-import { GET_SHORT_LINK, LinkDetail, SHORT_LINK_PUBLISH } from './LinkDetail'
+import {
+  GET_SHORT_LINK,
+  LinkDetail,
+  SHORT_LINK_PUBLISH,
+  toUpdateInput
+} from './LinkDetail'
 
 vi.mock('next/navigation')
 vi.mock('../../../../../libs/toast')
@@ -346,5 +352,23 @@ describe('LinkDetail', () => {
     expect(
       screen.queryByRole('button', { name: 'Delete' })
     ).not.toBeInTheDocument()
+  })
+})
+
+describe('toUpdateInput', () => {
+  it('leaves global out when it is unchanged, so an editor can save the link', () => {
+    expect(
+      toUpdateInput('link-1', { ...EMPTY_LINK_FORM_VALUES, global: true }, true)
+    ).not.toHaveProperty('global')
+  })
+
+  it('sends global when it changes', () => {
+    expect(
+      toUpdateInput(
+        'link-1',
+        { ...EMPTY_LINK_FORM_VALUES, global: false },
+        true
+      )
+    ).toHaveProperty('global', false)
   })
 })
