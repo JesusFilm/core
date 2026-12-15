@@ -96,10 +96,9 @@ run "disabled_bootstrap" {
   assert {
     condition = (
       aws_cloudwatch_log_group.mcp.name == "/ecs/jfp-mcp-next-steps-stage" &&
-      aws_cloudwatch_log_group.mcp.retention_in_days == 14 &&
-      jsondecode(aws_ecr_lifecycle_policy.mcp.policy).rules[0].selection.countNumber == 30
+      aws_cloudwatch_log_group.mcp.retention_in_days == 14
     )
-    error_message = "Keep logs and recent rollback images even while the runtime is disabled."
+    error_message = "Keep logs while the runtime is disabled."
   }
 }
 
@@ -209,6 +208,7 @@ run "enabled_stage" {
       aws_wafv2_web_acl_association.mcp[0].resource_arn == var.ingress.public_alb_arn &&
       length(one(aws_wafv2_web_acl.mcp[0].default_action).allow) == 1 &&
       one(one(aws_wafv2_web_acl.mcp[0].rule).statement).rate_based_statement[0].limit == 300 &&
+      one(one(aws_wafv2_web_acl.mcp[0].rule).statement).rate_based_statement[0].evaluation_window_sec == 300 &&
       one(one(aws_wafv2_web_acl.mcp[0].rule).statement).rate_based_statement[0].aggregate_key_type == "IP"
     )
     error_message = "Apply an IP-based limit for scoped OAuth traffic while allowing unrelated shared-ALB requests."

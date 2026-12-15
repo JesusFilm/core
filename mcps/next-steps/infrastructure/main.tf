@@ -40,22 +40,6 @@ resource "aws_ecr_repository" "mcp" {
   tags = local.tags
 }
 
-resource "aws_ecr_lifecycle_policy" "mcp" {
-  repository = aws_ecr_repository.mcp.name
-  policy = jsonencode({
-    rules = [{
-      rulePriority = 1
-      description  = "Retain the latest 30 images for digest-pinned rollback"
-      selection = {
-        tagStatus   = "any"
-        countType   = "imageCountMoreThan"
-        countNumber = 30
-      }
-      action = { type = "expire" }
-    }]
-  })
-}
-
 resource "aws_ssm_parameter" "runtime" {
   for_each = var.enabled ? local.environment_variables : toset([])
   name     = "/ecs/mcp-nextsteps/${var.env}/${each.key}"

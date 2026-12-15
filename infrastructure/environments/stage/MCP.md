@@ -6,8 +6,8 @@ bootstrap, activation and rollback under #10583.
 ## Default and bootstrap order
 
 The committed default `mcp_stage = {}` keeps runtime disabled. The inventory
-includes the immutable `jfp-mcp-next-steps-stage` ECR repository with scan-on-push,
-its image retention policy and a persistent log group. The default selects no
+includes the immutable `jfp-mcp-next-steps-stage` ECR repository with scan-on-push
+and a persistent log group. The default selects no
 MCP Doppler reads, task parameters, tasks, DNS, listener rules or WAF
 association. It adds no participant configuration and has no production consumer.
 
@@ -38,14 +38,16 @@ Doppler. Enabling the gate replaces it with the declared SSM token.
    ```
 
    Keep the plan private and record only redacted results and the approved
-   revision in #10583. The policy and log group are outside this first target
-   and are included in later rollout plans. A targeted plan gives no assurance
+   revision in #10583. The log group is outside this first target and is included
+   in later rollout plans. A targeted plan gives no assurance
    about other resources in the root.
 
 2. Read `tofu -chdir=infrastructure output -json mcp_stage_repository` after the
-   authorized bootstrap. Keep the digests of qualified images and rollback
-   candidates. The lifecycle policy retains the most recent 30 images and
-   expires older ones. Confirm the rollback digest is still present before use.
+   authorized bootstrap. Record the deployed digest and the approved rollback
+   digests. Keep automatic image expiry disabled until cleanup can enforce
+   protection for both sets of digests. For any manual cleanup, exclude images
+   referenced by running or retained task definitions and the recorded rollback
+   images. Confirm the rollback digest is present before use.
 3. Build and qualify the image from the application feature branch. Its
    `mcps/next-steps/deployment.json` names Nx project
    `mcp-next-steps`, target `mcp-next-steps:build`, bundle
@@ -135,11 +137,19 @@ Before enabling, the #10583 operator confirms the staging public ALB has no
 other Web ACL association. An ALB can have one ACL. If it has one, revise the
 reviewed rule in that ACL before rollout and preserve its protections. With no
 existing association, enabling MCP associates the regional ACL before installing
-the MCP and issuer forwarding rules. The rate rule returns 429 above 300
-matching requests per source IP per five minutes across the two MCP public hosts,
-limited to `/reg`, `/token` and `/auth` (including its supported optional ID).
-Unrelated hosts and routes remain allowed by the ACL. Use the OAuth rule's
-CloudWatch metrics for operator qualification. Request sampling is disabled.
+the MCP and issuer forwarding rules. The staging threshold is 300 matching
+requests per source IP per five minutes across the two MCP public hosts, scoped
+to `/reg`, `/token` and `/auth` (including its supported optional ID). The rule
+returns 429 when it limits requests. Unrelated hosts and routes remain allowed
+by the ACL. Request sampling is disabled.
+
+Hosted clients may share egress IPs across many users. During #10947, exercise
+normal sign-in and token refresh in Claude and ChatGPT. Record CloudWatch
+`BlockedRequests` for rule metric `jfp-mcp-next-steps-stage-oauth-rate-limit` and
+any observed refresh throttling. Before production, use this evidence and
+observed refresh volume to size a separate, higher `/token` limit. The lower
+registration and authorization rule should cover `/reg` and `/auth` only, so
+refresh requests do not also count against it.
 
 ## Configuration and secret references
 
@@ -399,8 +409,8 @@ MCP digest, and reviewed inputs. On failure, stop new test admission and drain M
 under #10583 authorization. Roll back through a dedicated reviewed PR that sets
 the committed root `mcp_stage` default to disabled. Review the fresh plan before
 applying it. Disable removes MCP tasks, public ingress, extra participant
-settings and runtime SSM parameters while preserving ECR, its lifecycle policy,
-logs until normal retention expires, and the private Users port 4002.
+settings and runtime SSM parameters while preserving the ECR repository and
+its images, logs until normal retention expires, and the private Users port 4002.
 
 The public Users target group has a 30-second deregistration delay. Check that
 old Users tasks have stopped and their interfaces are detached before retrying
