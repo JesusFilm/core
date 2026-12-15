@@ -21,7 +21,8 @@ variable "mcp_stage" {
     replicas                 = optional(number, 2)
   })
   default = {
-    enabled = false
+    enabled      = true
+    image_digest = "sha256:0860fb60639a07be96d324dda2270345435654bf1efd8ba748c92c402f986aab"
     features = {
       authoring        = true
       edits            = true
