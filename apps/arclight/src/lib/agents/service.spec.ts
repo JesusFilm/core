@@ -192,6 +192,76 @@ describe('createAgentsService', () => {
       })
     })
 
+    it('explains that a catalog language is not in v1 yet', async () => {
+      const source = fakeSource({
+        findLanguages: async (code) =>
+          code === 'sw' ? [{ id: '1', code: 'sw', name: 'Swahili' }] : []
+      })
+      const error = await rejection(service(source).search({ language: 'sw' }))
+      expect(error.toJSON()).toEqual({
+        error: 'not_offered',
+        message:
+          'Swahili ("sw") is in the Jesus Film catalog but is not offered in Arclight for AI v1 yet. Retry with one of languages.',
+        language: 'sw',
+        reason: 'not_in_v1',
+        languages: ['en', 'es', 'fr']
+      })
+    })
+
+    it('says when a code is not in the catalog at all', async () => {
+      const error = await rejection(service().search({ language: 'sw-ke' }))
+      expect(error.toJSON()).toMatchObject({
+        reason: 'unknown_language',
+        message: expect.stringContaining('"sw-ke" is not a language code')
+      })
+    })
+
+    it('still answers not_offered when the catalog lookup fails', async () => {
+      const source = fakeSource({
+        findLanguages: async () => {
+          throw new SourceError('down')
+        }
+      })
+      const error = await rejection(service(source).search({ language: 'sw' }))
+      expect(error.status).toBe(404)
+      expect(error.toJSON()).toMatchObject({
+        reason: 'not_in_v1',
+        message: '"sw" is not offered in Arclight for AI v1. Retry with one of languages.'
+      })
+    })
+
+    it('explains an empty result and counts what the language offers', async () => {
+      const result = await service().search({ language: 'es', query: 'zzz' })
+      expect(result.total).toBe(0)
+      expect(result.hint).toBe(
+        'No Spanish title contains every word of "zzz". Search matches titles in Spanish only, not descriptions or other languages. Try fewer or different words, or omit q to list all 3 titles offered in "es".'
+      )
+    })
+
+    it('gives no hint when something matches', async () => {
+      const result = await service().search({ language: 'es', query: 'jesus' })
+      expect(result.hint).toBeUndefined()
+    })
+
+    it('marks collections as not playable and carries the terms', async () => {
+      const source = fakeSource({
+        listInLanguage: async (ids) =>
+          ids.map((id) =>
+            id === 'root'
+              ? listing('root', 'Gospels', 'collection')
+              : listing(id, `Clip ${id}`)
+          )
+      })
+      const result = await service(source).search({ language: 'en' })
+      expect(result.results.map((r) => [r.id, r.playable])).toEqual([
+        ['root', false],
+        ['a', true],
+        ['b', true],
+        ['c', true]
+      ])
+      expect(result.terms).toEqual(TERMS)
+    })
+
     it('pages results by cursor', async () => {
       const first = await service().search({ language: 'en', limit: 3 })
       expect(first.total).toBe(4)
@@ -253,6 +323,7 @@ describe('createAgentsService', () => {
       expect(error.toJSON()).toMatchObject({
         error: 'not_offered',
         videoId: 'a',
+        reason: 'video_not_in_language',
         languages: ['en', 'es']
       })
     })

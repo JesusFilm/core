@@ -228,11 +228,13 @@ const SEARCH: SearchResponse = {
       collection: 'JESUS',
       parent: null,
       title: 'El nacimiento de Jesús',
+      playable: true,
       durationSeconds: 61,
       imageUrl: null
     }
   ],
-  nextCursor: null
+  nextCursor: null,
+  terms: { attribution: 'Jesus Film Project', url: 'https://example.com' }
 }
 
 async function loadDocument(): Promise<OpenApiDocument> {

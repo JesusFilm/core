@@ -36,7 +36,9 @@ function preamble({ demoApiKey }: LlmsTxtOptions): string {
 ## Notes for agents
 
 - Languages are BCP-47 codes such as \`en\`, \`es\` or \`fr\`. Omit \`language\` and you get English (\`en\`).
-- The API never falls back to another language. A 404 with \`"error": "not_offered"\` lists the codes to retry with in \`languages\`.
+- The API never falls back to another language. A 404 with \`"error": "not_offered"\` lists the codes to retry with in \`languages\` and says why in \`reason\`: \`not_in_v1\` (a catalog language v1 does not offer yet), \`unknown_language\` or \`video_not_in_language\`.
+- \`/languages\` is every language search accepts. One video may be offered in fewer: its \`languages\` field and \`/videos/{id}/languages\` list them.
+- Search results and children with \`"playable": false\` are collections: they have no video of their own, so play their children. A search with no results carries a \`hint\` saying why.
 - An API key is optional. Send \`x-api-key: ${demoApiKey}\` for 60 requests/min per IP; without a key the limit is 10/min. Unknown keys get a 401.
 - Every rate-limited response carries \`RateLimit-Limit\`, \`RateLimit-Remaining\`, \`RateLimit-Reset\` and \`RateLimit-Policy\` headers. A 429 also sends \`Retry-After\` in seconds.
 - Attribution is required wherever you show a video: "${TERMS.attribution}". See the [terms of use](${TERMS.url}).
@@ -47,7 +49,7 @@ function preamble({ demoApiKey }: LlmsTxtOptions): string {
 - [Get one video in Spanish](/agents/v1/videos/1_jf-0-0?language=es): embed, files and translated text
 - [Page its children](/agents/v1/videos/1_jf-0-0/children?language=es&limit=20): pass \`nextCursor\` as \`cursor\` for the next page
 
-\`media.embed.html\` in a video is a responsive iframe that can be pasted into a page as-is.
+\`media.embed.html\` in a video is a responsive iframe that can be pasted into a page as-is. The \`refId\` in \`media.embed.url\` names the rendition in that language, so it differs from the video id; use the URL as given.
 `
 }
 
