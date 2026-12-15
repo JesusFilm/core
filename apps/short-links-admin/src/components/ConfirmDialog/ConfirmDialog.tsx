@@ -19,7 +19,6 @@ interface ConfirmDialogProps {
   confirmLabel?: string
   confirmColor?: 'primary' | 'error' | 'warning'
   loading?: boolean
-  /** e.g. until the name of what is being removed has been typed */
   confirmDisabled?: boolean
   onConfirm: () => void
   onClose: () => void
