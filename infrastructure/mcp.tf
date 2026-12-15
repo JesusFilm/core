@@ -20,7 +20,18 @@ variable "mcp_stage" {
     image_digest             = optional(string)
     replicas                 = optional(number, 2)
   })
-  default = {}
+  default = {
+    enabled      = true
+    image_digest = "sha256:0860fb60639a07be96d324dda2270345435654bf1efd8ba748c92c402f986aab"
+    features = {
+      authoring        = true
+      edits            = true
+      media            = true
+      image_uploads    = true
+      video_uploads    = true
+      image_generation = true
+    }
+  }
 }
 
 output "mcp_stage_repository" {
