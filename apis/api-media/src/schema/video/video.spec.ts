@@ -83,6 +83,9 @@ const mockedUpdateVideoAvailableLanguages = vi.mocked(
 describe('video', () => {
   beforeEach(() => {
     vi.mocked(bumpVideoAndAncestorsUpdatedAt).mockClear()
+    prismaMock.$transaction.mockImplementation(((
+      callback: (tx: typeof prismaMock) => Promise<unknown>
+    ) => callback(prismaMock)) as any)
   })
 
   const client = getClient()
@@ -4684,6 +4687,57 @@ describe('video', () => {
             'it already contains "id"'
           )
           expect(prismaMock.video.update).not.toHaveBeenCalled()
+        })
+
+        it('locks the video graph before checking ancestors of added children', async () => {
+          mockStoredVideo({
+            label: VideoLabel.collection,
+            childIds: [],
+            playable: false
+          })
+          mockRelatedVideos({ labelsById: { child: VideoLabel.collection } })
+
+          const result = await authClient({
+            document: UPDATE_MUTATION,
+            variables: { input: { id: 'id', childIds: ['child'] } }
+          })
+
+          expect(result).toHaveProperty('data.videoUpdate.id', 'id')
+          expect(prismaMock.$transaction).toHaveBeenCalledTimes(1)
+          const [lockSql] = prismaMock.$executeRaw.mock.calls[0] as unknown as [
+            TemplateStringsArray
+          ]
+          expect(lockSql.join('?')).toContain('pg_advisory_xact_lock')
+          const ancestorWalkOrder = prismaMock.video.findMany.mock.calls
+            .map((call, index) => ({
+              args: call[0] as any,
+              order: prismaMock.video.findMany.mock.invocationCallOrder[index]
+            }))
+            .find(({ args }) => args?.where?.childIds?.hasSome != null)?.order
+          expect(prismaMock.$executeRaw.mock.invocationCallOrder[0]).toBeLessThan(
+            ancestorWalkOrder ?? 0
+          )
+          expect(prismaMock.$executeRaw.mock.invocationCallOrder[0]).toBeLessThan(
+            prismaMock.video.update.mock.invocationCallOrder[0]
+          )
+        })
+
+        it('does not lock the video graph when no children are added', async () => {
+          mockStoredVideo({
+            label: VideoLabel.collection,
+            childIds: ['child'],
+            playable: false
+          })
+          mockRelatedVideos({ labelsById: { child: VideoLabel.collection } })
+
+          const result = await authClient({
+            document: UPDATE_MUTATION,
+            variables: { input: { id: 'id', childIds: [] } }
+          })
+
+          expect(result).toHaveProperty('data.videoUpdate.id', 'id')
+          expect(prismaMock.$transaction).not.toHaveBeenCalled()
+          expect(prismaMock.$executeRaw).not.toHaveBeenCalled()
         })
 
         it('does not re-check children that were already attached', async () => {
