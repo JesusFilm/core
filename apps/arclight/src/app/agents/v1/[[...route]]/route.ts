@@ -356,6 +356,11 @@ app.openAPIRegistry.registerComponent('securitySchemes', API_KEY_SCHEME, {
   description: `Optional. Send ${DEMO_API_KEY} for ${DEMO_LIMIT} requests per minute per IP; without a key the limit is ${ANONYMOUS_LIMIT}. Unknown keys get a 401.`
 })
 
+const OPTIONAL_API_KEY: Array<Record<string, string[]>> = [
+  {},
+  { [API_KEY_SCHEME]: [] }
+]
+
 const openApiConfig = {
   openapi: '3.0.0',
   info: {
@@ -364,7 +369,7 @@ const openApiConfig = {
     description: `Search, then get. Optional header x-api-key: ${DEMO_API_KEY} (${DEMO_LIMIT}/min per IP); without a key ${ANONYMOUS_LIMIT}/min per IP. Agent notes: /agents/v1/llms.txt`
   },
   servers: [{ url: '/' }],
-  security: [{}, { [API_KEY_SCHEME]: [] }]
+  security: OPTIONAL_API_KEY
 }
 
 app.doc('/openapi.json', openApiConfig)
