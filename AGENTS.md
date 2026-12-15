@@ -37,6 +37,12 @@ This is an **Nx monorepo** (TypeScript). Apps live in `apps/`, GraphQL APIs in `
 - Use descriptive variable and function/const names.
 - Define TypeScript types; avoid `any`.
 
+### No-comments projects
+
+A project whose `eslint.config.mjs` includes `noCommentsConfig` (from `libs/shared/eslint-rules/noComments.mjs`) is a no-comments project. Its source and tests may carry only four kinds of comment: a license header, a tool directive (a suppression must name its rule; `@ts-expect-error` needs a reason; no `@ts-ignore`), a `/** … */` doc on an exported declaration or a member of an exported class, interface or type, and a comment with an `http(s)://` link to an outside constraint. The `core/no-comments` rule fails everything else in the `lint` check. Fix the code a comment would excuse instead of explaining it. Tool config files (`*.config.*`) and `__generated__/` are out of scope.
+
+To opt another project in, add `noCommentsConfig` to its `eslint.config.mjs` (one import, one array entry; see `apps/short-links`), one project per PR. The same PR does that project's removal pass: run `pnpm exec nx lint <project>` (`lint:changed` only sees changed files), delete every comment it flags, and list in the PR body the deletion count, a one-line `MUST KILL` for each deleted comment that excused surprising code or each suppression of a correctness rule (with the reshape that would remove the need), each comment kept and its kind, and any constraints reported. After merge, file the `MUST KILL`s as `ready-for-agent` issues titled `No-comments follow-up: <project>`, linking the PR.
+
 ### Lint before push (agents)
 
 **Agents: before every `git push`, run this and push the result as one unit.**

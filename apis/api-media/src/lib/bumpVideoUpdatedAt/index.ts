@@ -1,0 +1,1 @@
+export { bumpVideoAndAncestorsUpdatedAt } from './bumpVideoUpdatedAt'

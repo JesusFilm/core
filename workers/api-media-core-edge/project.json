@@ -1,0 +1,56 @@
+{
+  "name": "api-media-core-edge",
+  "$schema": "../../node_modules/nx/schemas/project-schema.json",
+  "sourceRoot": "workers/api-media-core-edge/src",
+  "projectType": "application",
+  "tags": [],
+  "targets": {
+    "serve": {
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "wrangler dev --port=8789",
+        "cwd": "workers/api-media-core-edge"
+      }
+    },
+    "test": {
+      "executor": "@nx/vitest:test",
+      "outputs": ["{workspaceRoot}/coverage/workers/api-media-core-edge"],
+      "options": {
+        "reportsDirectory": "coverage/workers/api-media-core-edge",
+        "config": "workers/api-media-core-edge/vite.config.ts",
+        "configFile": "workers/api-media-core-edge/vitest.config.mts"
+      }
+    },
+    "lint": {
+      "executor": "@nx/eslint:lint",
+      "outputs": ["{options.outputFile}"],
+      "options": {
+        "cache": true,
+        "cacheLocation": ".cache/api-media-core-edge/eslint",
+        "cacheStrategy": "content"
+      }
+    },
+    "type-check": {
+      "executor": "nx:run-commands",
+      "options": {
+        "commands": [
+          "pnpm exec tsc -p workers/api-media-core-edge/tsconfig.app.json --noEmit",
+          "pnpm exec tsc -p workers/api-media-core-edge/tsconfig.spec.json --noEmit"
+        ],
+        "parallel": false
+      }
+    },
+    "deploy": {
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "echo 'api-media-core-edge has no stage environment; nothing to deploy (see wrangler.toml).'",
+        "cwd": "workers/api-media-core-edge"
+      },
+      "configurations": {
+        "production": {
+          "command": "wrangler deploy --env=prod"
+        }
+      }
+    }
+  }
+}
