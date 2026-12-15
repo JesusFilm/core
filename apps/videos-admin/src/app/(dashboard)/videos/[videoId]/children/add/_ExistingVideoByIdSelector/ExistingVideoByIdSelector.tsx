@@ -10,10 +10,16 @@ import { ReactElement, useState } from 'react'
 
 import { graphql } from '@core/shared/gql'
 
+import {
+  NestedCollectionWarning,
+  isNestedCollection
+} from '../../../../../../../components/NestedCollectionWarning'
+
 const GET_VIDEO_BY_ID = graphql(`
   query GetVideoById($id: ID!) {
     adminVideo(id: $id) {
       id
+      label
       title {
         primary
         value
@@ -23,17 +29,20 @@ const GET_VIDEO_BY_ID = graphql(`
 `)
 
 export interface ExistingVideoByIdSelectorProps {
+  parentLabel?: string
   onSelect: (videoId: string) => Promise<void>
   onCancel?: () => void
 }
 
 export function ExistingVideoByIdSelector({
+  parentLabel,
   onSelect,
   onCancel
 }: ExistingVideoByIdSelectorProps): ReactElement {
   const [videoId, setVideoId] = useState('')
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [warnedVideoId, setWarnedVideoId] = useState<string | null>(null)
 
   const [fetchVideo, { loading, data }] = useLazyQuery(GET_VIDEO_BY_ID)
 
@@ -50,7 +59,15 @@ export function ExistingVideoByIdSelector({
       const result = await fetchVideo({ variables: { id: videoId.trim() } })
 
       if (result.data?.adminVideo) {
-        void onSelect(videoId.trim())
+        const id = videoId.trim()
+        if (
+          isNestedCollection(parentLabel, result.data.adminVideo.label) &&
+          warnedVideoId !== id
+        ) {
+          setWarnedVideoId(id)
+          return
+        }
+        void onSelect(id)
       }
     } catch {
       // Apollo Client 4 removed `useLazyQuery`'s `onError` option; the execute
@@ -78,6 +95,7 @@ export function ExistingVideoByIdSelector({
         onChange={(e) => {
           setVideoId(e.target.value)
           setError(null)
+          setWarnedVideoId(null)
         }}
         error={!!error}
         helperText={error}
@@ -99,6 +117,12 @@ export function ExistingVideoByIdSelector({
         </Box>
       )}
 
+      {warnedVideoId != null && (
+        <NestedCollectionWarning
+          parentLabel={parentLabel}
+          childLabel={data?.adminVideo?.label}
+        />
+      )}
       <Stack direction="row" sx={{ gap: 1, mt: 2 }}>
         <Button
           variant="outlined"
@@ -119,7 +143,9 @@ export function ExistingVideoByIdSelector({
           ) : isSubmitting ? (
             <CircularProgress size={24} color="inherit" />
           ) : (
-            <Typography>Save</Typography>
+            <Typography>
+              {warnedVideoId != null ? 'Add anyway' : 'Save'}
+            </Typography>
           )}
         </Button>
       </Stack>
