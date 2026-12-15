@@ -307,6 +307,22 @@ describe('processVideoDownloads service', () => {
         expect(job.updateData).not.toHaveBeenCalled()
       })
 
+      it('schedules a final check at the deadline when the next recheck would pass it', async () => {
+        prismaMock.muxVideo.findUnique.mockResolvedValue(mockMuxVideo)
+        mockRenditionsNeverReady()
+        const queuedAt = Date.now() - STATIC_RENDITION_DEADLINE_MS + 10 * 60 * 1000
+        const job = jobQueuedAt(queuedAt, { isRecheck: true })
+
+        await expect(service(job, mockLogger, 'lock-token')).rejects.toThrow(
+          DelayedError
+        )
+
+        expect(job.moveToDelayed).toHaveBeenCalledWith(
+          queuedAt + STATIC_RENDITION_DEADLINE_MS,
+          'lock-token'
+        )
+      })
+
       it('finishes the job so it is removed once the deadline has passed', async () => {
         prismaMock.muxVideo.findUnique.mockResolvedValue(mockMuxVideo)
         mockRenditionsNeverReady()

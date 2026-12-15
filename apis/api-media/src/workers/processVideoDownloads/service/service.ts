@@ -54,10 +54,11 @@ async function recheckLaterOrGiveUp(
   logger?: Logger
 ): Promise<void> {
   const { videoId, assetId } = job.data
-  const recheckAt = Date.now() + STATIC_RENDITION_RECHECK_DELAY_MS
+  const now = Date.now()
   const deadline = job.timestamp + STATIC_RENDITION_DEADLINE_MS
+  const recheckAt = Math.min(now + STATIC_RENDITION_RECHECK_DELAY_MS, deadline)
 
-  if (token == null || recheckAt > deadline) {
+  if (token == null || now >= deadline) {
     logger?.error(
       { videoId, assetId, queuedAt: new Date(job.timestamp).toISOString() },
       'Static renditions were not ready before the deadline, no downloads created'
