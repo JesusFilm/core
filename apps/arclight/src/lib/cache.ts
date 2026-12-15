@@ -66,11 +66,74 @@ async function getFromCache<T>(key: string): Promise<T | null> {
   }
 }
 
-async function setInCache<T>(key: string, data: T): Promise<void> {
+const MEDIA_COMPONENT_KEY_PREFIXES = [
+  'media-component',
+  'media-component-language',
+  'media-component-languages'
+]
+
+function mediaComponentGenerationKey(mediaComponentId: string): string {
+  return `cache-generation:media-component:${mediaComponentId}`
+}
+
+function generationKeyFor(key: string): string | null {
+  const [prefix, mediaComponentId] = key.split(':')
+  if (!MEDIA_COMPONENT_KEY_PREFIXES.includes(prefix)) return null
+  if (mediaComponentId == null || mediaComponentId === '') return null
+  return mediaComponentGenerationKey(mediaComponentId)
+}
+
+/**
+ * Generation of a key's Media Component, read before fetching so the write
+ * can be rejected if the component was invalidated while the fetch ran.
+ */
+interface CacheWriteFence {
+  generationKey: string
+  generation: string
+}
+
+async function captureWriteFence(key: string): Promise<CacheWriteFence | null> {
+  const generationKey = generationKeyFor(key)
+  if (generationKey == null) return null
+  const generation = (await redis.get(generationKey)) ?? ''
+  return { generationKey, generation }
+}
+
+// Writes the fresh and stale copies only if the generation is unchanged.
+const FENCED_SET_SCRIPT = `
+if (redis.call('GET', KEYS[3]) or '') ~= ARGV[1] then
+  return 0
+end
+redis.call('SET', KEYS[1], ARGV[2], 'EX', ARGV[3])
+redis.call('SET', KEYS[2], ARGV[2], 'EX', ARGV[4])
+return 1
+`
+
+async function setInCache<T>(
+  key: string,
+  data: T,
+  fence: CacheWriteFence | null
+): Promise<void> {
   try {
-    // Set fresh cache with new TTL
-    await redis.set(key, JSON.stringify(data), 'EX', DEFAULT_TTL)
-    await redis.set(`${key}:stale`, JSON.stringify(data), 'EX', STALE_TTL)
+    const payload = JSON.stringify(data)
+    if (fence == null) {
+      await redis.set(key, payload, 'EX', DEFAULT_TTL)
+      await redis.set(`${key}:stale`, payload, 'EX', STALE_TTL)
+      return
+    }
+    const written = await redis.eval(
+      FENCED_SET_SCRIPT,
+      3,
+      key,
+      `${key}:stale`,
+      fence.generationKey,
+      fence.generation,
+      payload,
+      DEFAULT_TTL,
+      STALE_TTL
+    )
+    if (written === 0)
+      logger.debug({ key }, 'Skipped caching data fetched before invalidation')
   } catch (error) {
     logger.error({ error, key }, 'Failed to set key in cache')
     throw error // Propagate error for better handling upstream
@@ -100,8 +163,9 @@ async function refreshCacheInBackground<T>(
   }
 
   try {
+    const fence = await captureWriteFence(key)
     const newData = await fetchFn()
-    await setInCache(key, newData)
+    await setInCache(key, newData, fence)
     logger.debug({ key }, 'Successfully refreshed cache for key')
   } catch (error) {
     logger.error(
@@ -123,9 +187,11 @@ export async function getWithStaleCache<T>(
 ): Promise<T> {
   if (options?.bypass) {
     logger.debug({ key }, 'Cache bypass enabled, fetching fresh data')
+    const fence = await captureWriteFence(key).catch(() => undefined)
     const fresh = await fetchFn()
+    if (fence === undefined) return fresh
     try {
-      await setInCache(key, fresh)
+      await setInCache(key, fresh, fence)
     } catch (cacheError) {
       logger.error(
         {
@@ -155,9 +221,10 @@ export async function getWithStaleCache<T>(
     }
 
     // No cache hit - fetch fresh data
+    const fence = await captureWriteFence(key)
     const fresh = await fetchFn()
     try {
-      await setInCache(key, fresh)
+      await setInCache(key, fresh, fence)
     } catch (cacheError) {
       logger.error(
         {
@@ -242,20 +309,18 @@ export async function getWithStrictCache<T>(
   }
 }
 
-const MEDIA_COMPONENT_KEY_PREFIXES = [
-  'media-component',
-  'media-component-language',
-  'media-component-languages'
-]
-
 /**
  * Deletes every cached response, fresh and stale, for a single Media
  * Component and its languages so the next request refetches from the gateway.
- * Returns the number of keys deleted.
+ * Advances the component's generation first, so fetches already in flight
+ * cannot write their older data back. Returns the number of keys deleted.
  */
 export async function invalidateMediaComponentCache(
   mediaComponentId: string
 ): Promise<number> {
+  const generationKey = mediaComponentGenerationKey(mediaComponentId)
+  await redis.incr(generationKey)
+  await redis.expire(generationKey, STALE_TTL)
   const keyPrefixes = MEDIA_COMPONENT_KEY_PREFIXES.map(
     (prefix) => `${prefix}:${mediaComponentId}:`
   )

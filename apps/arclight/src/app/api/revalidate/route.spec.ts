@@ -34,6 +34,16 @@ vi.mock('ioredis', async () => {
       async del(...keys: string[]) {
         return keys.filter((key) => store.delete(key)).length
       }
+
+      async incr(key: string) {
+        const value = Number(store.get(key) ?? '0') + 1
+        store.set(key, String(value))
+        return value
+      }
+
+      async expire() {
+        return 1
+      }
     }
   }
 })
@@ -88,6 +98,7 @@ describe('POST /api/revalidate', () => {
       deletedCount: 5
     })
     expect([...store.keys()].sort()).toEqual([
+      'cache-generation:media-component:1_jf-0-0',
       'media-component-language:2_other:529:::web:key',
       'media-component:1_jf-0-0-other:::web:key:en',
       'media-components:1:10:::1_jf-0-0',
@@ -104,7 +115,7 @@ describe('POST /api/revalidate', () => {
   it('matches glob characters in the media component id literally', async () => {
     await POST(revalidateRequest({ mediaComponentId: '1_*' }))
 
-    expect(store.size).toBe(9)
+    expect(store.size).toBe(10)
   })
 
   it('rejects a request with the wrong secret', async () => {
