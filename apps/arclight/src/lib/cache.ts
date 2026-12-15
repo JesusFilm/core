@@ -1,3 +1,6 @@
+import { promisify } from 'node:util'
+import { gunzip as gunzipCallback, gzip as gzipCallback } from 'node:zlib'
+
 import { Redis } from 'ioredis'
 
 import { logger as parentLogger } from '../logger'
@@ -5,17 +8,27 @@ import { logger as parentLogger } from '../logger'
 // Create a Redis-specific child logger
 const logger = parentLogger.child({ module: 'redis' })
 
+const gzip = promisify(gzipCallback)
+const gunzip = promisify(gunzipCallback)
+
 /**
  * Cache Flow
- * 1. Try fresh cache
- * 2. If missing, try stale cache
- * 3. If stale cache hit:
- *    - Return stale data immediately
+ * 1. Read the entry. Each key holds one gzipped copy of the data, with the
+ *    time it stays fresh until, and lives for STALE_TTL.
+ * 2. If it is still fresh, return it.
+ * 3. If it is stale:
+ *    - Return the stale data immediately
  *    - Refresh in background
- * 4. If no cache:
+ * 4. If there is no entry:
  *    - Fetch fresh data
- *    - Cache both fresh and stale copies
+ *    - Cache it
  *    - Return fresh data
+ *
+ * Responses such as media-components with expand=languageIds run to several
+ * MB of JSON, so one compressed copy per key keeps Redis well under its
+ * memory limit. Keys used to hold plain JSON plus a separate `:stale` copy.
+ * Until those copies expire, a key with no compressed entry still serves its
+ * `:stale` copy, as older releases did.
  */
 
 export const connection = {
@@ -45,21 +58,34 @@ const STALE_TTL = 3600 * 72 // 3 days for stale
 const REDIS_OP_TIMEOUT = 3000 // 3 second operation timeout
 const REFRESH_LOCK_TTL = 30 // 30 seconds lock TTL
 
-async function getFromCache<T>(key: string): Promise<T | null> {
+interface CacheEntry<T> {
+  /** Epoch ms after which the data is stale and gets refreshed. */
+  freshUntil: number
+  data: T
+}
+
+// Every gzip stream starts with these two bytes. A value without them is
+// plain JSON written before entries were compressed.
+const GZIP_MAGIC = Buffer.from([0x1f, 0x8b])
+
+function isCompressed(value: Buffer): boolean {
+  return value.subarray(0, 2).equals(GZIP_MAGIC)
+}
+
+async function readValue(key: string): Promise<Buffer | null> {
+  return await Promise.race([
+    redis.getBuffer(key),
+    new Promise<null>((_, reject) =>
+      setTimeout(() => reject(new Error('Redis get timeout')), REDIS_OP_TIMEOUT)
+    )
+  ])
+}
+
+async function getFromCache<T>(key: string): Promise<CacheEntry<T> | null> {
   try {
-    const data = await Promise.race([
-      redis.get(key),
-      new Promise<null>((_, reject) =>
-        setTimeout(
-          () => reject(new Error('Redis get timeout')),
-          REDIS_OP_TIMEOUT
-        )
-      )
-    ])
-    if (!data) {
-      return null
-    }
-    return JSON.parse(data)
+    const value = await readValue(key)
+    if (value == null || !isCompressed(value)) return null
+    return JSON.parse((await gunzip(value)).toString('utf8'))
   } catch (err) {
     logger.error({ error: err, key }, 'Failed to get key from cache')
     return null
@@ -99,15 +125,47 @@ async function captureWriteFence(key: string): Promise<CacheWriteFence | null> {
   return { generationKey, generation }
 }
 
-// Writes the fresh and stale copies only if the generation is unchanged.
+// Writes the entry only if the generation is unchanged.
 const FENCED_SET_SCRIPT = `
-if (redis.call('GET', KEYS[3]) or '') ~= ARGV[1] then
+if (redis.call('GET', KEYS[2]) or '') ~= ARGV[1] then
   return 0
 end
 redis.call('SET', KEYS[1], ARGV[2], 'EX', ARGV[3])
-redis.call('SET', KEYS[2], ARGV[2], 'EX', ARGV[4])
 return 1
 `
+
+/**
+ * The plain-JSON `:stale` copy an older release wrote for this key. They are
+ * no longer written, so remove this once STALE_TTL has passed since this
+ * release shipped.
+ */
+async function getLegacyStale<T>(key: string): Promise<T | null> {
+  try {
+    const value = await readValue(`${key}:stale`)
+    if (value == null || isCompressed(value)) return null
+    return JSON.parse(value.toString('utf8'))
+  } catch (err) {
+    logger.error({ error: err, key }, 'Failed to get legacy stale copy')
+    return null
+  }
+}
+
+async function encodeEntry<T>(data: T, freshSeconds: number): Promise<Buffer> {
+  const entry: CacheEntry<T> = {
+    freshUntil: Date.now() + freshSeconds * 1000,
+    data
+  }
+  return await gzip(JSON.stringify(entry))
+}
+
+async function writeEntry<T>(
+  key: string,
+  data: T,
+  freshSeconds: number,
+  ttlSeconds: number
+): Promise<void> {
+  await redis.set(key, await encodeEntry(data, freshSeconds), 'EX', ttlSeconds)
+}
 
 async function setInCache<T>(
   key: string,
@@ -115,21 +173,19 @@ async function setInCache<T>(
   fence: CacheWriteFence | null
 ): Promise<void> {
   try {
-    const payload = JSON.stringify(data)
+    // Leave any older `:stale` copy in place: tasks still on the previous
+    // release fall back to it during a rollout, and it expires on its own.
     if (fence == null) {
-      await redis.set(key, payload, 'EX', DEFAULT_TTL)
-      await redis.set(`${key}:stale`, payload, 'EX', STALE_TTL)
+      await writeEntry(key, data, DEFAULT_TTL, STALE_TTL)
       return
     }
     const written = await redis.eval(
       FENCED_SET_SCRIPT,
-      3,
+      2,
       key,
-      `${key}:stale`,
       fence.generationKey,
       fence.generation,
-      payload,
-      DEFAULT_TTL,
+      await encodeEntry(data, DEFAULT_TTL),
       STALE_TTL
     )
     if (written === 0)
@@ -206,18 +262,19 @@ export async function getWithStaleCache<T>(
   }
 
   try {
-    // Try fresh cache first
     const cached = await getFromCache<T>(key)
-    if (cached) {
-      return cached
+    if (cached != null) {
+      if (Date.now() >= cached.freshUntil) {
+        // Stale: serve it and refresh in the background without blocking
+        void refreshCacheInBackground(key, fetchFn)
+      }
+      return cached.data
     }
 
-    // Try stale cache
-    const stale = await getFromCache<T>(`${key}:stale`)
-    if (stale) {
-      // Background refresh without blocking
+    const legacyStale = await getLegacyStale<T>(key)
+    if (legacyStale != null) {
       void refreshCacheInBackground(key, fetchFn)
-      return stale
+      return legacyStale
     }
 
     // No cache hit - fetch fresh data
@@ -263,7 +320,7 @@ export async function getWithStrictCache<T>(
     logger.debug({ key }, 'Cache bypass enabled, fetching fresh data (strict)')
     const fresh = await fetchFn()
     try {
-      await redis.set(key, JSON.stringify(fresh), 'EX', ttlSeconds)
+      await writeEntry(key, fresh, ttlSeconds, ttlSeconds)
     } catch (cacheError) {
       logger.error(
         {
@@ -279,12 +336,12 @@ export async function getWithStrictCache<T>(
 
   try {
     const cached = await getFromCache<T>(key)
-    if (cached) {
-      return cached
+    if (cached != null) {
+      return cached.data
     }
     const fresh = await fetchFn()
     try {
-      await redis.set(key, JSON.stringify(fresh), 'EX', ttlSeconds)
+      await writeEntry(key, fresh, ttlSeconds, ttlSeconds)
     } catch (cacheError) {
       logger.error(
         {
