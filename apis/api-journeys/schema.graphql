@@ -7,6 +7,25 @@ interface Action {
   parentBlock: Block!
 }
 
+type AdminJourneyUpdate {
+  revision: String!
+  currentRevision: String!
+  focusStepId: ID
+  agentActive: Boolean!
+}
+
+type AgentEligibleJourney {
+  id: ID!
+  teamId: ID!
+  title: String!
+}
+
+type AgentEligibleJourneyPage {
+  journeys: [AgentEligibleJourney!]!
+  snapshot: String!
+  nextCursor: String
+}
+
 interface Block {
   id: ID!
   journeyId: ID!
@@ -3850,6 +3869,11 @@ type Journey
   template: Boolean
 
   """
+  Saved Allow AI editing setting. Available only through authenticated Admin queries with Journey Update permission.
+  """
+  aiEditingEnabled: Boolean
+
+  """
   Own template display label for custom1. Requires Journey Read permission or a successful Journey update response; never inherited from fromTemplateId.
   """
   custom1Label: String
@@ -3907,6 +3931,22 @@ type Journey
   """
   blockTypenames: [String!]!
   journeyCollections: [JourneyCollection!]!
+}
+
+type JourneyAiEditingState {
+  journeyId: ID!
+  enabled: Boolean!
+  generation: String!
+  revision: String!
+  status: JourneyAiEditingStatus!
+  changeId: String
+}
+
+enum JourneyAiEditingStatus {
+  ON
+  OFF
+  PENDING
+  CONFLICT
 }
 
 input JourneyAiTranslateInput {
@@ -3978,6 +4018,11 @@ input JourneyCreateInput {
   ID should be unique Response UUID (Provided for optimistic mutation result matching)
   """
   id: ID
+
+  """
+  Explicitly create a seeded, published AI-editable onboarding journey. Requires a stable UUID id for retries.
+  """
+  aiStarter: Boolean
   title: String!
   languageId: String!
   themeMode: ThemeMode
@@ -4111,6 +4156,7 @@ type JourneyProfile
   @key(fields: "id")
   @shareable
 {
+  aiSetupBannerDismissed: Boolean
   id: ID!
   userId: ID!
   acceptedTermsAt: DateTime
@@ -4121,6 +4167,7 @@ type JourneyProfile
 }
 
 input JourneyProfileUpdateInput {
+  aiSetupBannerDismissed: Boolean
   lastActiveTeamId: String
   journeyFlowBackButtonClicked: Boolean
   plausibleJourneyFlowViewed: Boolean
@@ -5667,6 +5714,7 @@ type Mutation {
   integrationGoogleCreate(input: IntegrationGoogleCreateInput!): IntegrationGoogle!
   integrationGoogleUpdate(id: ID!, input: IntegrationGoogleUpdateInput!): IntegrationGoogle!
   integrationDelete(id: ID!): Integration!
+  journeyAiEditingSet(id: ID!, enabled: Boolean!, expectedRevision: String!, expectedGeneration: String!, requestId: String!): JourneyAiEditingState!
   journeyCreate(input: JourneyCreateInput!, teamId: ID!): Journey!
   journeyDuplicate(id: ID!, teamId: ID!, forceNonTemplate: Boolean, duplicateAsDraft: Boolean): Journey!
   journeyFeature(id: ID!, feature: Boolean!): Journey
@@ -6334,6 +6382,7 @@ type Query {
   integrations(teamId: ID!): [Integration!]!
   integrationGooglePickerToken(integrationId: ID!): String!
   adminJourney(id: ID!, idType: IdType = slug): Journey!
+  adminJourneyUpdate(journeyId: ID!): AdminJourneyUpdate!
   adminJourneys(
     status: [JourneyStatus!]
     template: Boolean
@@ -6346,6 +6395,8 @@ type Query {
     allAccessible: Boolean
   ): [Journey!]!
   adminJourneysReport(reportType: JourneysReportType!): PowerBiEmbed
+  agentEligibleJourneys(connectionKey: String!, cursor: String): AgentEligibleJourneyPage!
+  journeyAiEditing(id: ID!): JourneyAiEditingState!
   journey(id: ID!, idType: IdType = slug, options: JourneysQueryOptions): Journey!
   journeys(where: JourneysFilter, options: JourneysQueryOptions): [Journey!]!
 
@@ -6367,6 +6418,8 @@ type Query {
   first.
   """
   journeysByVideo(videoId: ID!, languageId: ID): [Journey!]!
+  journeyPreview(id: ID!, expectedRevision: String): Journey!
+  journeyPublishPermission(id: ID!): Boolean!
   journeyTemplateLanguageIds: [String!]!
   journeyCollection(id: ID!): JourneyCollection!
   journeyCollections(teamId: ID!): [JourneyCollection]!
@@ -6880,6 +6933,7 @@ type Subscription {
   - `Translation is temporarily unavailable. Please try again.` (no code): the one-run check could not reach Redis; nothing is translated.
   """
   campaignAiTranslateSubscription(input: CampaignAiTranslateInput!): CampaignAiTranslateProgress!
+  adminJourneyUpdate(journeyId: ID!): AdminJourneyUpdate!
   journeyAiTranslateCreateSubscription(input: JourneyAiTranslateInput!): JourneyAiTranslateProgress!
 }
 

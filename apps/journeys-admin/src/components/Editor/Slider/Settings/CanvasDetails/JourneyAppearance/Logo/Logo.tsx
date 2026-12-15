@@ -107,7 +107,7 @@ export function Logo(): ReactElement {
         undo: newImageBlock,
         redo: newImageBlock
       },
-      execute(block) {
+      execute(block, actionContext?: Record<string, unknown>) {
         void logoBlockCreate({
           variables: {
             id: journey.id,
@@ -124,27 +124,30 @@ export function Logo(): ReactElement {
           },
           update(cache, { data }) {
             blockCreateUpdate(cache, journey.id, data?.imageBlockCreate)
-          }
+          },
+          context: actionContext
         })
       },
-      undo(block) {
+      undo(block, actionContext?: Record<string, unknown>) {
         void imageBlockUpdate({
           variables: {
             id: block.id,
             input: {
               src: null
             }
-          }
+          },
+          context: actionContext
         })
       },
-      redo(block) {
+      redo(block, actionContext?: Record<string, unknown>) {
         void imageBlockUpdate({
           variables: {
             id: block.id,
             input: {
               src: block.src
             }
-          }
+          },
+          context: actionContext
         })
       }
     })
@@ -175,7 +178,7 @@ export function Logo(): ReactElement {
         execute: block,
         undo: undoBlock ?? imageBlock
       },
-      execute(block) {
+      execute(block, actionContext?: Record<string, unknown>) {
         void imageBlockUpdate({
           variables: {
             id: imageBlock.id,
@@ -188,7 +191,8 @@ export function Logo(): ReactElement {
           },
           optimisticResponse: {
             imageBlockUpdate: block
-          }
+          },
+          context: actionContext
         })
       }
     })

@@ -57,6 +57,7 @@ const userJourneys: ApiUser[] = [
 
 export const defaultJourney: Journey = {
   __typename: 'Journey',
+  aiEditingEnabled: false,
   id: 'journey-id',
   title: 'Default Journey Heading',
   description: null,

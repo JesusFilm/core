@@ -113,7 +113,10 @@ export function Label(): ReactElement {
           runDispatch: true
         }
       },
-      execute({ label, context, runDispatch }) {
+      execute(
+        { label, context, runDispatch },
+        actionContext?: Record<string, unknown>
+      ) {
         if (runDispatch)
           dispatch({
             type: 'SetEditorFocusAction',
@@ -135,8 +138,11 @@ export function Label(): ReactElement {
             }
           },
           context: {
-            debounceKey: `TextResponseBlock:${selectedBlock.id}`,
-            ...context
+            ...{
+              debounceKey: `TextResponseBlock:${selectedBlock.id}`,
+              ...context
+            },
+            ...actionContext
           }
         })
       }
@@ -172,7 +178,10 @@ export function Label(): ReactElement {
           runDispatch: true
         }
       },
-      execute({ hideLabel, context, runDispatch }) {
+      execute(
+        { hideLabel, context, runDispatch },
+        actionContext?: Record<string, unknown>
+      ) {
         if (runDispatch)
           dispatch({
             type: 'SetEditorFocusAction',
@@ -194,8 +203,11 @@ export function Label(): ReactElement {
             }
           },
           context: {
-            debounceKey: `TextResponseBlock:${selectedBlock.id}`,
-            ...context
+            ...{
+              debounceKey: `TextResponseBlock:${selectedBlock.id}`,
+              ...context
+            },
+            ...actionContext
           }
         })
       }

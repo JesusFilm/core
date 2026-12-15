@@ -2,6 +2,7 @@ import { GraphQLError } from 'graphql'
 
 import { prisma } from '@core/prisma/journeys/client'
 
+import { saveAdminContent } from '../../lib/adminJourneySaves'
 import { Action, ability, subject } from '../../lib/auth/ability'
 import { builder } from '../builder'
 
@@ -46,10 +47,22 @@ builder.mutationField('journeyThemeDelete', (t) =>
             { extensions: { code: 'FORBIDDEN' } }
           )
 
-        return prisma.journeyTheme.delete({
-          ...query,
-          where: { id: String(args.id) }
-        })
+        return prisma.$transaction(
+          async (tx) =>
+            await saveAdminContent(
+              tx,
+              {
+                journeyId: journeyTheme.journey.id,
+                entity: 'journeyTheme',
+                id: String(args.id)
+              },
+              async () =>
+                await tx.journeyTheme.delete({
+                  ...query,
+                  where: { id: String(args.id) }
+                })
+            )
+        )
       }
     })
 )

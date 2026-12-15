@@ -83,7 +83,7 @@ export function NewVideoButton({
     }
     addBlock({
       block: video,
-      execute() {
+      execute(_parameters?: unknown, actionContext?: Record<string, unknown>) {
         void videoBlockCreate({
           variables: {
             input: {
@@ -100,7 +100,8 @@ export function NewVideoButton({
           },
           update(cache, { data }) {
             blockCreateUpdate(cache, journey?.id, data?.videoBlockCreate)
-          }
+          },
+          context: actionContext
         })
       }
     })

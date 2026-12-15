@@ -58,6 +58,7 @@ describe('getJourneyProfile', () => {
     const profile = {
       id: 'profileId',
       userId: 'userId',
+      aiSetupBannerDismissed: null,
       acceptedTermsAt: new Date('2021-02-18T00:00:00.000Z'),
       lastActiveTeamId: null,
       journeyFlowBackButtonClicked: null,
@@ -91,6 +92,37 @@ describe('getJourneyProfile', () => {
       })
     )
   })
+
+  it.each([null, true])(
+    'reads the current account banner dismissal as %s',
+    async (dismissed) => {
+      prismaMock.journeyProfile.findUnique.mockResolvedValue({
+        id: 'profileId',
+        userId: 'userId',
+        acceptedTermsAt: new Date(),
+        lastActiveTeamId: null,
+        journeyFlowBackButtonClicked: null,
+        plausibleJourneyFlowViewed: null,
+        plausibleDashboardViewed: null,
+        aiSetupBannerDismissed: dismissed
+      })
+      const result = await authClient({
+        document: graphql(`
+          query BannerProfile {
+            getJourneyProfile {
+              aiSetupBannerDismissed
+            }
+          }
+        `)
+      })
+      expect(result).toEqual({
+        data: { getJourneyProfile: { aiSetupBannerDismissed: dismissed } }
+      })
+      expect(prismaMock.journeyProfile.findUnique).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { userId: 'userId' } })
+      )
+    }
+  )
 
   it('should return null when profile does not exist', async () => {
     prismaMock.journeyProfile.findUnique.mockResolvedValue(null)

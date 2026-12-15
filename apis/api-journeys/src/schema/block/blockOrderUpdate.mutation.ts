@@ -43,7 +43,7 @@ builder.mutationField('blockOrderUpdate', (t) =>
       }
 
       return await prisma.$transaction(async (tx) => {
-        const reorderedBlocks = await reorderBlock(block, parentOrder, tx)
+        const reorderedBlocks = await reorderBlock(block, parentOrder, tx, true)
         await tx.journey.update({
           where: { id: block.journeyId },
           data: { updatedAt: new Date().toISOString() }

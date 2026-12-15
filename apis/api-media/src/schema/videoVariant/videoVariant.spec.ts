@@ -3178,7 +3178,8 @@ describe('videoVariant', () => {
           createdAt: new Date(),
           readyToStream: true,
           updatedAt: new Date(),
-          teamId: null
+          teamId: null,
+          mcpUpload: null
         })
 
         prismaMock.videoVariant.delete.mockResolvedValue({
@@ -3477,7 +3478,8 @@ describe('videoVariant', () => {
           createdAt: new Date(),
           readyToStream: false,
           updatedAt: new Date(),
-          teamId: null
+          teamId: null,
+          mcpUpload: null
         })
 
         prismaMock.videoVariant.delete.mockResolvedValue({

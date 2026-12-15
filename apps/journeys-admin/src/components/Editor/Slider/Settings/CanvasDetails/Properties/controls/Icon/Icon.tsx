@@ -273,7 +273,7 @@ export function Icon({ id }: IconProps): ReactElement {
         execute: { name },
         undo: { name: iconName === '' ? null : iconName }
       },
-      execute({ name }) {
+      execute({ name }, actionContext?: Record<string, unknown>) {
         dispatch({
           type: 'SetEditorFocusAction',
           selectedBlock,
@@ -291,7 +291,8 @@ export function Icon({ id }: IconProps): ReactElement {
               id,
               name
             }
-          }
+          },
+          context: actionContext
         })
       }
     })

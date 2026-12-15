@@ -20,6 +20,7 @@ import {
   nodes
 } from '@core/journeys/ui/TemplateView/data'
 import { transformer } from '@core/journeys/ui/transformer'
+import { getJourneyAnalytics } from '@core/journeys/ui/useJourneyAnalyticsQuery/useJourneyAnalyticsQuery.mock'
 import { FlagsProvider } from '@core/shared/ui/FlagsProvider'
 
 import {
@@ -29,10 +30,13 @@ import {
 import { JourneySettingsUpdate } from '../../../../../__generated__/JourneySettingsUpdate'
 import { StepBlockPositionUpdate } from '../../../../../__generated__/StepBlockPositionUpdate'
 import { StepFields as StepBlock } from '../../../../../__generated__/StepFields'
+import createMatchMedia from '../../../../../test/createMatchMedia'
 import { mockReactFlow } from '../../../../../test/mockReactFlow'
 import { useJourneyUpdateMutation } from '../../../../libs/useJourneyUpdateMutation'
 import { useStepBlockPositionUpdateMutation } from '../../../../libs/useStepBlockPositionUpdateMutation'
 import { MuxVideoUploadProvider } from '../../../MuxVideoUploadProvider'
+import { ThemeProvider } from '../../../ThemeProvider'
+import { AgentActivityContext } from '../../AgentActivityContext'
 import { EditorLayoutProvider } from '../../EditorLayoutContext'
 import { CommandRedoItem } from '../../Toolbar/Items/CommandRedoItem'
 import { CommandUndoItem } from '../../Toolbar/Items/CommandUndoItem'
@@ -93,6 +97,7 @@ const mockTransformSteps = transformSteps as MockedFunction<
 describe('JourneyFlow', () => {
   beforeEach(() => {
     mockReactFlow()
+    window.matchMedia = createMatchMedia(1200)
 
     mockedUseRouter.mockReturnValue({
       query: { journeyId: defaultJourney.id }
@@ -118,6 +123,164 @@ describe('JourneyFlow', () => {
 
   const steps = transformer(blocks) as Array<TreeBlock<StepBlock>>
   mockTransformSteps.mockReturnValue({ nodes, edges })
+
+  describe('agent activity controls', () => {
+    function renderActiveMap(width: number) {
+      window.matchMedia = createMatchMedia(width)
+      return render(
+        <MockedProvider
+          mocks={[
+            mockGetStepBlocksWithPosition,
+            {
+              ...getJourneyAnalytics,
+              request: {
+                query: getJourneyAnalytics.request.query,
+                variables: () => true
+              },
+              maxUsageCount: Infinity
+            }
+          ]}
+        >
+          <SnackbarProvider>
+            <ThemeProvider>
+              <FlagsProvider flags={{ editorAnalytics: true }}>
+                <JourneyProvider
+                  value={{
+                    journey: { ...defaultJourney, template: false, team: null }
+                  }}
+                >
+                  <AgentActivityContext.Provider value>
+                    <EditorProvider
+                      initialState={{
+                        steps,
+                        activeSlide: ActiveSlide.JourneyFlow
+                      }}
+                    >
+                      {({ dispatch }) => (
+                        <>
+                          <Box
+                            component="button"
+                            onClick={() =>
+                              dispatch({
+                                type: 'SetActiveSlideAction',
+                                activeSlide: ActiveSlide.Content
+                              })
+                            }
+                          >
+                            Open card
+                          </Box>
+                          <Box
+                            component="button"
+                            onClick={() =>
+                              dispatch({
+                                type: 'SetActiveSlideAction',
+                                activeSlide: ActiveSlide.Drawer
+                              })
+                            }
+                          >
+                            Open settings
+                          </Box>
+                          <Box
+                            component="button"
+                            onClick={() =>
+                              dispatch({
+                                type: 'SetActiveSlideAction',
+                                activeSlide: ActiveSlide.JourneyFlow
+                              })
+                            }
+                          >
+                            Return to map
+                          </Box>
+                          <MuxVideoUploadProvider>
+                            <JourneyFlow />
+                          </MuxVideoUploadProvider>
+                        </>
+                      )}
+                    </EditorProvider>
+                  </AgentActivityContext.Provider>
+                </JourneyProvider>
+              </FlagsProvider>
+            </ThemeProvider>
+          </SnackbarProvider>
+        </MockedProvider>
+      )
+    }
+
+    it.each([1200, 390])(
+      'places one live indicator in the map controls at %ipx',
+      async (width) => {
+        renderActiveMap(width)
+        const controls = screen.getByTestId('JourneyFlowTopControls')
+        const status = screen.getByRole('status')
+        expect(screen.getAllByText('AI agent active')).toHaveLength(1)
+        expect(controls).toContainElement(status)
+        expect(status).toHaveAttribute('aria-live', 'polite')
+        expect(status).toHaveStyle({
+          color: '#166534',
+          backgroundColor: '#F0FDF4',
+          border: '1px solid #4ADE80',
+          gridArea: 'activity'
+        })
+        expect(controls).toHaveStyle({
+          gridTemplateAreas:
+            width >= 900
+              ? '"analytics activity add"'
+              : '"activity activity" "analytics add"',
+          pointerEvents: 'none'
+        })
+        const addStep = screen.getByRole('button', { name: 'Add Step' })
+        if (width < 900) {
+          expect(addStep).toHaveAttribute('aria-label', 'Add Step')
+          expect(addStep).not.toHaveTextContent('Add Step')
+        } else {
+          expect(addStep).toHaveTextContent('Add Step')
+        }
+        await waitFor(() => expect(addStep).not.toBeDisabled())
+
+        fireEvent.click(
+          screen.getByRole('switch', { name: 'Analytics Overlay' })
+        )
+        expect(
+          screen.queryByRole('button', { name: 'Add Step' })
+        ).not.toBeInTheDocument()
+        expect(screen.getByRole('status')).toBeInTheDocument()
+        const preset = screen.getByRole('combobox', {
+          name: 'Date range preset'
+        })
+        expect(preset).toHaveTextContent('All time')
+        fireEvent.mouseDown(preset)
+        fireEvent.click(screen.getByRole('option', { name: 'Custom Range' }))
+        expect(
+          screen.getAllByRole('group', { name: 'From' })[0]
+        ).toBeInTheDocument()
+        expect(
+          screen.getAllByRole('group', { name: 'To' })[0]
+        ).toBeInTheDocument()
+        expect(screen.getAllByRole('status')).toHaveLength(1)
+
+        fireEvent.click(
+          screen.getByRole('switch', { name: 'Analytics Overlay' })
+        )
+        expect(
+          screen.queryByRole('combobox', { name: 'Date range preset' })
+        ).not.toBeInTheDocument()
+        expect(
+          screen.getByRole('button', { name: 'Add Step' })
+        ).toBeInTheDocument()
+      }
+    )
+
+    it.each(['Open card', 'Open settings'])(
+      'restores the indicator when returning from %s on mobile',
+      (destination) => {
+        renderActiveMap(390)
+        fireEvent.click(screen.getByRole('button', { name: destination }))
+        expect(screen.queryByRole('status')).not.toBeInTheDocument()
+        fireEvent.click(screen.getByRole('button', { name: 'Return to map' }))
+        expect(screen.getByRole('status')).toHaveTextContent('AI agent active')
+      }
+    )
+  })
 
   it('should render graph', async () => {
     const result = vi.fn().mockReturnValue(mockGetStepBlocksWithPosition.result)
@@ -249,7 +412,7 @@ describe('JourneyFlow', () => {
           { __typename: 'StepBlock', id: 'step2.id', x: 1200, y: -8 },
           { __typename: 'StepBlock', id: 'step3.id', x: 1800, y: -8 },
           { __typename: 'StepBlock', id: 'step4.id', x: 2400, y: -8 },
-          { __typename: 'StepBlock', id: 'step5.id', x: 2500, y: -8 },
+          { __typename: 'StepBlock', id: 'step5.id', x: 2500, y: 185 },
           { __typename: 'StepBlock', id: 'step6.id', x: 3600, y: -8 }
         ]
       },
@@ -260,13 +423,202 @@ describe('JourneyFlow', () => {
           { id: 'step2.id', x: 1200, y: -8 },
           { id: 'step3.id', x: 1800, y: -8 },
           { id: 'step4.id', x: 2400, y: -8 },
-          { id: 'step5.id', x: 2500, y: -8 },
+          { id: 'step5.id', x: 2500, y: 185 },
           { id: 'step6.id', x: 3600, y: -8 }
         ]
       }
     })
     expect(screen.getByRole('button', { name: 'Undo' })).toBeDisabled()
   })
+
+  it.each([
+    {
+      x: null,
+      y: null,
+      expectedX: 1200,
+      expectedY: 320,
+      socialX: 99,
+      socialY: 101
+    },
+    { x: 0, y: null, expectedX: 0, expectedY: 247, socialX: 99, socialY: 101 },
+    { x: null, y: 0, expectedX: 2057, expectedY: 0, socialX: 99, socialY: 101 },
+    {
+      x: null,
+      y: null,
+      expectedX: 1200,
+      expectedY: 320,
+      socialX: 0,
+      socialY: null
+    },
+    {
+      x: null,
+      y: null,
+      expectedX: 1200,
+      expectedY: 320,
+      socialX: null,
+      socialY: 0
+    },
+    {
+      x: null,
+      y: null,
+      expectedX: 1200,
+      expectedY: 320,
+      socialX: null,
+      socialY: null
+    }
+  ])(
+    'initializes only missing coordinates while preserving an MCP append: %j',
+    async ({ x, y, expectedX, expectedY, socialX, socialY }) => {
+      const positionedBlocks = blocksWithStepBlockPosition.map(
+        (block, index) => {
+          if (index === 0) return { ...block, x: 1000, y: 100 }
+          if (index === 1) return { ...block, x: 1257, y: 100 }
+          if (index === 2) return { ...block, x, y }
+          if (index === 3) return { ...block, x: 0, y: 0 }
+          return block
+        }
+      )
+      const mockUpdate = vi.fn()
+      mockUseStepBlockPositionUpdateMutation.mockReturnValue([
+        mockUpdate,
+        vi.fn() as unknown as useMutation.Result<StepBlockPositionUpdate>
+      ])
+      const mockJourneyUpdate = vi.fn()
+      mockUseJourneyUpdateMutation.mockReturnValue([
+        mockJourneyUpdate,
+        vi.fn() as unknown as useMutation.Result<JourneySettingsUpdate>
+      ])
+
+      render(
+        <MockedProvider
+          mocks={[
+            {
+              ...mockGetStepBlocksWithPosition,
+              result: { data: { blocks: positionedBlocks } }
+            }
+          ]}
+        >
+          <SnackbarProvider>
+            <JourneyProvider
+              value={{
+                journey: {
+                  ...defaultJourney,
+                  socialNodeX: socialX,
+                  socialNodeY: socialY
+                }
+              }}
+            >
+              <EditorProvider
+                initialState={{ steps, activeSlide: ActiveSlide.JourneyFlow }}
+              >
+                <MuxVideoUploadProvider>
+                  <CommandUndoItem variant="button" />
+                  <JourneyFlow />
+                </MuxVideoUploadProvider>
+              </EditorProvider>
+            </JourneyProvider>
+          </SnackbarProvider>
+        </MockedProvider>
+      )
+
+      await waitFor(() => expect(mockUpdate).toHaveBeenCalled())
+      for (const [options] of mockUpdate.mock.calls) {
+        expect(options.variables.input).toEqual([
+          { id: 'step2.id', x: expectedX, y: expectedY }
+        ])
+        expect(options.optimisticResponse.stepBlockPositionUpdate).toEqual([
+          {
+            __typename: 'StepBlock',
+            id: 'step2.id',
+            x: expectedX,
+            y: expectedY
+          }
+        ])
+      }
+      if (socialX == null || socialY == null) {
+        expect(mockJourneyUpdate).toHaveBeenCalledWith(
+          expect.objectContaining({
+            variables: {
+              id: defaultJourney.id,
+              input: {
+                socialNodeX: socialX ?? DEFAULT_SOCIAL_NODE_X,
+                socialNodeY: socialY ?? DEFAULT_SOCIAL_NODE_Y
+              }
+            }
+          })
+        )
+      } else {
+        expect(mockJourneyUpdate).not.toHaveBeenCalled()
+      }
+      expect(screen.getByRole('button', { name: 'Undo' })).toBeDisabled()
+    }
+  )
+
+  it.each([
+    { x: null, y: null, expectedX: 800, expectedY: 185 },
+    { x: 800, y: null, expectedX: 800, expectedY: 185 },
+    { x: null, y: -8, expectedX: 1057, expectedY: -8 }
+  ])(
+    'avoids a saved MCP append when initializing a sibling: %j',
+    async ({ x, y, expectedX, expectedY }) => {
+      const mixedSteps = steps.slice(0, 3).map((step, index) => ({
+        ...step,
+        children: [],
+        nextBlockId: index === 0 ? 'step2.id' : null
+      }))
+      const positionedBlocks = [
+        { __typename: 'StepBlock', id: 'step0.id', x: 543, y: -8 },
+        { __typename: 'StepBlock', id: 'step1.id', x, y },
+        { __typename: 'StepBlock', id: 'step2.id', x: 800, y: -8 }
+      ]
+      const mockUpdate = vi.fn()
+      mockUseStepBlockPositionUpdateMutation.mockReturnValue([
+        mockUpdate,
+        vi.fn() as unknown as useMutation.Result<StepBlockPositionUpdate>
+      ])
+
+      render(
+        <MockedProvider
+          mocks={[
+            {
+              ...mockGetStepBlocksWithPosition,
+              result: { data: { blocks: positionedBlocks } }
+            }
+          ]}
+        >
+          <SnackbarProvider>
+            <JourneyProvider value={{ journey: defaultJourney }}>
+              <EditorProvider
+                initialState={{
+                  steps: mixedSteps,
+                  activeSlide: ActiveSlide.JourneyFlow
+                }}
+              >
+                <MuxVideoUploadProvider>
+                  <JourneyFlow />
+                </MuxVideoUploadProvider>
+              </EditorProvider>
+            </JourneyProvider>
+          </SnackbarProvider>
+        </MockedProvider>
+      )
+
+      await waitFor(() => expect(mockUpdate).toHaveBeenCalled())
+      for (const [options] of mockUpdate.mock.calls) {
+        expect(options.variables.input).toEqual([
+          { id: 'step1.id', x: expectedX, y: expectedY }
+        ])
+        expect(options.optimisticResponse.stepBlockPositionUpdate).toEqual([
+          {
+            __typename: 'StepBlock',
+            id: 'step1.id',
+            x: expectedX,
+            y: expectedY
+          }
+        ])
+      }
+    }
+  )
 
   it('should reorganize graph', async () => {
     const result = vi.fn().mockReturnValue(mockGetStepBlocksWithPosition.result)
@@ -305,6 +657,7 @@ describe('JourneyFlow', () => {
     )
 
     const mockUpdateExecute = {
+      context: { adminActionId: expect.any(String) },
       optimisticResponse: {
         stepBlockPositionUpdate: [
           { __typename: 'StepBlock', id: 'step0.id', x: 0, y: -8 },
@@ -330,6 +683,7 @@ describe('JourneyFlow', () => {
     }
 
     const mockUpdateUndo = {
+      context: { adminActionId: expect.any(String) },
       optimisticResponse: {
         stepBlockPositionUpdate: [
           { __typename: 'StepBlock', id: 'step0.id', x: 0, y: 1 },
@@ -377,6 +731,20 @@ describe('JourneyFlow', () => {
         .fn()
         .mockReturnValue(mockGetStepBlocksWithPosition.result)
 
+      const mockStepUpdate = vi.fn()
+      mockUseStepBlockPositionUpdateMutation.mockReturnValue([
+        mockStepUpdate,
+        vi.fn() as unknown as useMutation.Result<StepBlockPositionUpdate>
+      ])
+      const actionIds: string[] = []
+      function expectSharedAction(): void {
+        const id =
+          mockJourneyUpdate.mock.calls.at(-1)?.[0].context.adminActionId
+        expect(
+          mockStepUpdate.mock.calls.at(-1)?.[0].context.adminActionId
+        ).toBe(id)
+        actionIds.push(id)
+      }
       // Mock for journey update
       const mockJourneyUpdate = vi.fn()
       const mockJourneyResult =
@@ -415,6 +783,7 @@ describe('JourneyFlow', () => {
       )
 
       const mockJourneyUpdateExecute = {
+        context: { adminActionId: expect.any(String) },
         variables: {
           id: defaultJourney.id,
           input: {
@@ -432,6 +801,7 @@ describe('JourneyFlow', () => {
       }
 
       const mockJourneyUpdateUndo = {
+        context: { adminActionId: expect.any(String) },
         variables: {
           id: defaultJourney.id,
           input: {
@@ -452,14 +822,18 @@ describe('JourneyFlow', () => {
 
       fireEvent.click(screen.getByTestId('ArrowRefresh6Icon'))
       expect(mockJourneyUpdate).toHaveBeenCalledWith(mockJourneyUpdateExecute)
+      expectSharedAction()
       mockJourneyUpdate.mockClear()
 
       fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
       expect(mockJourneyUpdate).toHaveBeenCalledWith(mockJourneyUpdateUndo)
+      expectSharedAction()
       mockJourneyUpdate.mockClear()
 
       fireEvent.click(screen.getByRole('button', { name: 'Redo' }))
       expect(mockJourneyUpdate).toHaveBeenCalledWith(mockJourneyUpdateExecute)
+      expectSharedAction()
+      expect(new Set(actionIds).size).toBe(3)
     }
   )
 

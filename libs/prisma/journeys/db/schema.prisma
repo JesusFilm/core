@@ -411,6 +411,8 @@ enum JourneyMenuButtonIcon {
 model Journey {
   id                              String                        @id @default(uuid())
   title                           String
+  aiEditingEnabled                Boolean                       @default(false)
+  aiEditingGeneration             BigInt                        @default(0)
   languageId                      String
   description                     String?
   slug                            String                        @unique
@@ -418,6 +420,7 @@ model Journey {
   createdAt                       DateTime                      @default(now())
   deletedAt                       DateTime?
   publishedAt                     DateTime?
+  firstPublishedAt                DateTime?
   trashedAt                       DateTime?
   featuredAt                      DateTime?
   status                          JourneyStatus
@@ -481,8 +484,43 @@ model Journey {
   googleSheetsSync                GoogleSheetsSync[]
   templateGalleryPageTemplates    TemplateGalleryPageTemplate[] @relation("JourneyTemplateGalleryPageTemplate")
   campaignRegionLanguages         CampaignRegionLanguage[]
+  revision                        JourneyRevision?
+  saveCounts                      JourneySaveCounts?
 
   @@index(title)
+}
+
+// Database triggers advance this once per writing transaction, including old
+// Admin binaries. This is shared content state, not an MCP history counter.
+model JourneyRevision {
+  journeyId         String  @id
+  revision          BigInt  @default(0)
+  lastTransactionId BigInt?
+  lastMcpRevision BigInt?
+  lastMcpFocusStepId String?
+  journey           Journey @relation(fields: [journeyId], references: [id], onDelete: Cascade)
+}
+
+// Lifetime committed saves since rollout. Missing rows read as zero.
+// Kept outside Journey so aggregate updates never advance content revisions.
+model JourneySaveCounts {
+  journeyId         String               @id
+  adminSaveCount    BigInt               @default(0)
+  mcpSaveCount      BigInt               @default(0)
+  lastTransactionId BigInt
+  adminActionCount  BigInt               @default(0)
+  mcpActionCount    BigInt               @default(0)
+  adminActions      JourneyAdminAction[]
+  journey           Journey              @relation(fields: [journeyId], references: [id], onDelete: Cascade)
+}
+
+// Only opaque deduplication keys, with no actor, content or event metadata.
+model JourneyAdminAction {
+  journeyId  String
+  actionHash String
+  counts     JourneySaveCounts @relation(fields: [journeyId], references: [journeyId], onDelete: Cascade)
+
+  @@id([journeyId, actionHash])
 }
 
 enum Role {
@@ -497,6 +535,145 @@ model UserRole {
   @@index(userId)
 }
 
+// Presence is independent of content, revisions and undo history.
+model McpJourneyActivity {
+  connectionId String
+  journeyId String
+  activityId String
+  actorId String
+  clientId String
+  grantVersion Int
+  aiEditingGeneration BigInt
+  expiresAt DateTime
+  finishedAt DateTime?
+
+  @@id([connectionId, journeyId])
+  @@index([journeyId, expiresAt])
+}
+
+// Retain accepted signal keys so delayed retries cannot restart finished work.
+model McpJourneyActivitySignal {
+  connectionId String
+  idempotencyKey String
+  payloadHash String
+  result Json
+
+  @@id([connectionId, idempotencyKey])
+}
+
+model McpReadExecution {
+  id          String   @id
+  executorId  String
+  requestId   String?  @unique
+  failureCode String?
+  responseExpiresAt DateTime?
+  status      String   @default("prepared")
+  createdAt   DateTime @default(now())
+  completedAt DateTime?
+  reportedAt  DateTime?
+
+  @@index([reportedAt, createdAt])
+}
+
+// A retired namespace is permanent even after its private operation data is gone.
+model McpEditNamespace {
+  id         String             @id
+  actorId    String?
+  clientId   String?
+  retiredAt  DateTime?
+  createdAt  DateTime           @default(now())
+  operations McpEditOperation[]
+}
+
+// Minimal accepted-key markers outlive results and inverse payloads.
+model McpEditOperation {
+  id               String           @id @default(uuid())
+  namespaceId      String
+  idempotencyKey   String
+  payloadHash      String
+  journeyId        String
+  grantVersion     Int
+  revision         String
+  completedAt      DateTime
+  resultExpiresAt  DateTime
+  result           Json?
+  namespace        McpEditNamespace @relation(fields: [namespaceId], references: [id], onDelete: Restrict)
+  history          McpEditHistory?
+  effects          McpEditEffect[]
+
+  @@unique([namespaceId, idempotencyKey])
+  @@index([namespaceId, journeyId, completedAt])
+  @@index(resultExpiresAt)
+}
+
+model McpEditHistory {
+  id          String           @id @default(uuid())
+  ordinal     BigInt           @default(autoincrement())
+  operationId String           @unique
+  namespaceId String
+  journeyId   String
+  changes     Json
+  undone      Boolean          @default(false)
+  createdAt   DateTime
+  expiresAt   DateTime
+  historyGeneration Int        @default(0)
+  operation   McpEditOperation @relation(fields: [operationId], references: [id], onDelete: Cascade)
+
+  @@index([namespaceId, journeyId, createdAt])
+}
+
+// Minimal owning-operation audit survives inverse eviction and redo-tail removal.
+// No content, inverse payloads, credentials or provider inputs belong here.
+model McpEditAudit {
+  id          String   @id @default(uuid())
+  namespaceId String
+  journeyId   String
+  operationId String
+  action      String
+  occurredAt  DateTime
+  expiresAt   DateTime
+
+  @@index([namespaceId, journeyId, occurredAt])
+  @@index([expiresAt])
+}
+
+// Typography has a local content-change intent, never a media provider request.
+// Later effect kinds must add their own dispatch/reconciliation participant.
+model McpEditEffect {
+  id          String           @id @default(uuid())
+  operationId String
+  namespaceId String
+  journeyId   String
+  kind        String
+  payload     Json?
+  status      String           @default("pending")
+  createdAt   DateTime
+  completedAt DateTime?
+  operation   McpEditOperation @relation(fields: [operationId], references: [id], onDelete: Restrict)
+
+  @@unique([operationId, kind])
+  @@index([status, createdAt])
+}
+
+// Both execution and recovery lock this row before committing or fencing it.
+model McpEditExecution {
+  id           String    @id
+  executorId   String
+  connectionId String
+  requestId    String?   @unique
+  requestHash  String?
+  status       String    @default("prepared")
+  failureCode  String?
+  responseExpiresAt DateTime?
+  operationId  String?
+  createdAt    DateTime  @default(now())
+  completedAt  DateTime?
+  reportedAt   DateTime?
+
+  @@index([reportedAt, createdAt])
+  @@index(connectionId)
+}
+
 model JourneyProfile {
   id                           String   @id @default(uuid())
   userId                       String   @unique
@@ -505,6 +682,7 @@ model JourneyProfile {
   journeyFlowBackButtonClicked Boolean?
   plausibleJourneyFlowViewed   Boolean?
   plausibleDashboardViewed     Boolean?
+  aiSetupBannerDismissed       Boolean?
 
   @@index(userId)
 }
@@ -653,6 +831,12 @@ model Block {
   @@index(journeyId)
   @@index(parentOrder(sort: Asc))
   @@index(typename)
+  @@index(parentBlockId)
+  @@index(nextBlockId)
+  @@index(startIconId)
+  @@index(endIconId)
+  @@index(submitIconId)
+  @@index(integrationId)
 }
 
 model Action {
@@ -676,6 +860,7 @@ model Action {
 
   @@index(parentBlockId)
   @@index(journeyId)
+  @@index(blockId)
 }
 
 model JourneysEmailPreference {
@@ -1271,4 +1456,20 @@ model CampaignString {
   campaign          Campaign          @relation(fields: [campaignId], references: [id], onDelete: Cascade)
 
   @@unique([campaignId, key])
+}
+
+// The same row lock guards a permission mutation and its terminal recovery fence.
+model McpPermissionExecution {
+  intent      Json
+  actorId     String
+  actorCreatedAt String
+  id          String   @id
+  gateIds     String[]
+  intentHash  String
+  status      String   @default("prepared")
+  createdAt   DateTime @default(now())
+  completedAt DateTime?
+  reportedAt  DateTime?
+
+  @@index([reportedAt, id])
 }

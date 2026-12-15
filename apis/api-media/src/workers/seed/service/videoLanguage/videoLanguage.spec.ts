@@ -67,15 +67,20 @@ function asTransactionResult(
   return Promise.resolve(value)
 }
 
-// `$transaction` is overloaded (an array of queries, or an interactive
-// callback) - this job only ever uses the array form, but a
-// `mockImplementation` callback must satisfy the whole overloaded type,
-// not just the branch under test. Typing the parameter `unknown` (rather
-// than casting the mock itself) accepts either call shape while the cast
-// stays confined to this one, deliberately-narrowed boundary.
+// Run sourceTransaction's interactive callback with the mocked client,
+// while retaining support for Prisma's array transaction overload.
 function givenTransactionPassesThrough(): void {
-  prismaMock.$transaction.mockImplementation((updates: unknown) =>
-    asTransactionResult(Promise.all(updates as Array<Promise<unknown>>))
+  prismaMock.$transaction.mockImplementation(
+    (
+      operation:
+        | ((transaction: Prisma.TransactionClient) => Promise<unknown>)
+        | Array<Promise<unknown>>
+    ) =>
+      asTransactionResult(
+        typeof operation === 'function'
+          ? operation(prismaMock)
+          : Promise.all(operation)
+      )
   )
 }
 

@@ -50,6 +50,7 @@ import { CommandUndoItem } from './Items/CommandUndoItem'
 import { PreviewItem } from './Items/PreviewItem'
 import { JourneyDetails } from './JourneyDetails'
 import { Menu } from './Menu'
+import { PublishButton } from './PublishButton'
 
 const JourneyDetailsDialog = dynamic(
   async () =>
@@ -337,7 +338,7 @@ export function Toolbar({ user }: ToolbarProps): ReactElement {
                     width: '100%'
                   }}
                 >
-                  <JourneyDetails />
+                  <JourneyDetails showAiEditingBadge />
                 </Button>
               </Tooltip>
             </Box>
@@ -386,8 +387,9 @@ export function Toolbar({ user }: ToolbarProps): ReactElement {
       >
         <Items />
         <PreviewItem variant="icon-button" />
+        <PublishButton />
         <Box ref={menuRef}>
-          <Menu user={user} />
+          <Menu user={user} onJourneyDetailsClick={handleDialogOpen} />
         </Box>
         <Box
           ref={helpScoutRef}

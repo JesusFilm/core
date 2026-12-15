@@ -37,7 +37,7 @@ export function MoveBlock(): ReactElement {
         execute: { parentOrder },
         undo: { parentOrder: selectedBlock.parentOrder }
       },
-      execute({ parentOrder }) {
+      execute({ parentOrder }, actionContext?: Record<string, unknown>) {
         dispatch({
           type: 'SetEditorFocusAction',
           selectedStep,
@@ -57,7 +57,8 @@ export function MoveBlock(): ReactElement {
               selectedBlock,
               parentOrder
             )
-          }
+          },
+          context: actionContext
         })
       }
     })

@@ -242,7 +242,7 @@ export function CardQuote(): ReactElement {
 
     add({
       parameters: { execute: {}, undo: {} },
-      execute() {
+      execute(_parameters?: unknown, actionContext?: Record<string, unknown>) {
         void cardQuoteCreate({
           variables: {
             imageInput: {
@@ -320,10 +320,11 @@ export function CardQuote(): ReactElement {
                 }
               })
             }
-          }
+          },
+          context: actionContext
         })
       },
-      undo() {
+      undo(_parameters?: unknown, actionContext?: Record<string, unknown>) {
         void cardQuoteDelete({
           variables: {
             imageId: imageBlock.id,
@@ -363,10 +364,11 @@ export function CardQuote(): ReactElement {
               })
               cache.gc()
             })
-          }
+          },
+          context: actionContext
         })
       },
-      redo() {
+      redo(_parameters?: unknown, actionContext?: Record<string, unknown>) {
         void cardQuoteRestore({
           variables: {
             imageId: imageBlock.id,
@@ -420,7 +422,8 @@ export function CardQuote(): ReactElement {
                 })
               })
             })
-          }
+          },
+          context: actionContext
         })
       }
     })

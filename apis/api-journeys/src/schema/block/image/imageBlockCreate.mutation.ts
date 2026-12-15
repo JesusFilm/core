@@ -3,6 +3,7 @@ import omit from 'lodash/omit'
 
 import { prisma } from '@core/prisma/journeys/client'
 
+import { countJourneySave } from '../../../lib/journeySaveCounts'
 import { recalculateJourneyCustomizable } from '../../../lib/recalculateJourneyCustomizable/recalculateJourneyCustomizable'
 import { builder } from '../../builder'
 import {
@@ -77,6 +78,11 @@ builder.mutationField('imageBlockCreate', (t) =>
           }
         })
         await setJourneyUpdatedAt(tx, created)
+        await countJourneySave(tx, {
+          journeyId: created.journeyId,
+          source: 'admin',
+          contentChanged: true
+        })
         return created
       })
       if (input.customizable != null) {

@@ -105,9 +105,10 @@ export function AnalyticsOverlaySwitch(): ReactElement {
     >
       <Stack
         direction="row"
-        spacing={2}
         sx={{
-          alignItems: 'center'
+          alignItems: 'center',
+          flexWrap: 'wrap',
+          gap: 2
         }}
       >
         <FormControlLabel

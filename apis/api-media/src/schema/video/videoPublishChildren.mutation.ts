@@ -1,6 +1,6 @@
 import { GraphQLError } from 'graphql'
 
-import { prisma } from '@core/prisma/media/client'
+import { prisma, sourceTransaction } from '@core/prisma/media/client'
 
 import { builder } from '../builder'
 import { logger } from '../logger'
@@ -491,7 +491,7 @@ export async function executeVideoPublishChildren(
     }
   }
 
-  await prisma.$transaction(async (tx) => {
+  await sourceTransaction(prisma, async (tx) => {
     if (videoIdsToPublish.length > 0) {
       await tx.video.updateMany({
         where: { id: { in: videoIdsToPublish } },

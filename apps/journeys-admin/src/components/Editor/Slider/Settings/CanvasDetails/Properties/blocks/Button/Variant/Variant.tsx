@@ -44,7 +44,7 @@ export function Variant(): ReactElement {
         execute: { variant },
         undo: { variant: selectedBlock.buttonVariant }
       },
-      execute({ variant }) {
+      execute({ variant }, actionContext?: Record<string, unknown>) {
         dispatch({
           type: 'SetEditorFocusAction',
           selectedBlock,
@@ -61,7 +61,8 @@ export function Variant(): ReactElement {
               variant,
               __typename: 'ButtonBlock'
             }
-          }
+          },
+          context: actionContext
         })
       }
     })

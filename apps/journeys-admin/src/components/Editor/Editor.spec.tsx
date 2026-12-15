@@ -1,7 +1,7 @@
 import { type MockLink } from '@apollo/client/testing'
 import { MockedProvider } from '@apollo/client/testing/react'
 import useMediaQuery from '@mui/material/useMediaQuery'
-import { render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { useRouter } from 'next/compat/router'
 import { NextRouter } from 'next/router'
 import { SnackbarProvider } from 'notistack'
@@ -9,6 +9,7 @@ import { type Mock, type MockedFunction } from 'vitest'
 
 import type { TreeBlock } from '@core/journeys/ui/block'
 import { ActiveSlide } from '@core/journeys/ui/EditorProvider'
+import { FlagsProvider } from '@core/shared/ui/FlagsProvider'
 
 import type { GetJourney_journey as Journey } from '../../../__generated__/GetJourney'
 import type { GetStepBlocksWithPosition } from '../../../__generated__/GetStepBlocksWithPosition'
@@ -18,6 +19,9 @@ import {
   ThemeName
 } from '../../../__generated__/globalTypes'
 import { mockReactFlow } from '../../../test/mockReactFlow'
+import { AuthContext, type User } from '../../libs/auth/authContext'
+import { AI_SETUP_PROFILE } from '../AiSetupBanner/AiSetupBanner'
+import { McpOnboardingProvider } from '../McpOnboarding/McpOnboarding'
 import { ThemeProvider } from '../ThemeProvider'
 
 import { GET_STEP_BLOCKS_WITH_POSITION } from './Slider/JourneyFlow/JourneyFlow'
@@ -119,6 +123,61 @@ describe('Editor', () => {
     } as unknown as NextRouter)
   })
 
+  it('renders the editor overlay after JourneyFlow while keeping editing available', async () => {
+    ;(useMediaQuery as Mock).mockImplementation(() => true)
+    render(
+      <FlagsProvider flags={{ nextstepsMcp: true }}>
+        <McpOnboardingProvider
+          value={{
+            issuer: 'https://auth.example',
+            publicUrl: 'https://mcp.example/mcp'
+          }}
+        >
+          <AuthContext.Provider value={{ user: { id: 'alice' } as User }}>
+            <MockedProvider
+              mocks={[
+                {
+                  request: { query: AI_SETUP_PROFILE },
+                  result: {
+                    data: {
+                      getJourneyProfile: {
+                        __typename: 'JourneyProfile',
+                        id: 'profile',
+                        userId: 'alice',
+                        aiSetupBannerDismissed: null
+                      }
+                    }
+                  }
+                }
+              ]}
+            >
+              <SnackbarProvider>
+                <ThemeProvider>
+                  <Editor journey={journey} />
+                </ThemeProvider>
+              </SnackbarProvider>
+            </MockedProvider>
+          </AuthContext.Provider>
+        </McpOnboardingProvider>
+      </FlagsProvider>
+    )
+    const invitation = await screen.findByText(
+      'Connect an AI agent to help edit your journeys.'
+    )
+    expect(
+      screen.getByTestId('Toolbar').compareDocumentPosition(invitation) &
+        Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy()
+    expect(
+      screen.getByTestId('LayeredView').compareDocumentPosition(invitation) &
+        Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy()
+    expect(screen.getByTestId('LayeredView')).toBeVisible()
+    expect(
+      screen.getByRole('button', { name: 'Connect an agent' })
+    ).toBeEnabled()
+  })
+
   it('should render the Toolbar', () => {
     render(
       <MockedProvider>
@@ -130,6 +189,47 @@ describe('Editor', () => {
       </MockedProvider>
     )
     expect(screen.getByTestId('Toolbar')).toBeInTheDocument()
+  })
+
+  it('shows one generic activity indicator and removes it when work finishes', () => {
+    const view = (active: boolean) => (
+      <MockedProvider>
+        <SnackbarProvider>
+          <ThemeProvider>
+            <Editor journey={journey} agentActive={active} />
+          </ThemeProvider>
+        </SnackbarProvider>
+      </MockedProvider>
+    )
+    const { rerender } = render(view(true))
+    expect(screen.getAllByText('AI agent active')).toHaveLength(1)
+    expect(screen.getByRole('status')).toHaveTextContent('AI agent active')
+    expect(screen.getByRole('status')).toHaveAttribute('aria-live', 'polite')
+    expect(screen.getByTestId('JourneyFlow')).toContainElement(
+      screen.getByRole('status')
+    )
+    expect(screen.getByTestId('Toolbar')).toBeInTheDocument()
+    rerender(view(false))
+    expect(screen.queryByText('AI agent active')).not.toBeInTheDocument()
+  })
+
+  it('shows an in-place retry action only after persistent update failures', () => {
+    const onRetry = vi.fn()
+    render(
+      <MockedProvider>
+        <SnackbarProvider>
+          <ThemeProvider>
+            <Editor journey={journey} refreshFailed onRetry={onRetry} />
+          </ThemeProvider>
+        </SnackbarProvider>
+      </MockedProvider>
+    )
+    expect(screen.getByRole('alert')).toHaveTextContent('This journey changed.')
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    expect(onRetry).toHaveBeenCalledOnce()
+    expect(
+      screen.queryByRole('button', { name: 'Refresh journey' })
+    ).not.toBeInTheDocument()
   })
 
   it('should render the Slider on mobile', async () => {

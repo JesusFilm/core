@@ -39,7 +39,8 @@ export function VideoOptions(): ReactElement {
 
   function handleChange(
     input: VideoBlockUpdateInput,
-    shouldFocus = true
+    shouldFocus = true,
+    initiatingActionContext?: Record<string, unknown>
   ): void {
     if (selectedBlock == null) return
 
@@ -74,46 +75,52 @@ export function VideoOptions(): ReactElement {
       inverseInput.showGeneratedSubtitles = selectedBlock.showGeneratedSubtitles
     if (input.notes !== undefined) inverseInput.notes = selectedBlock.notes
 
-    add({
-      parameters: {
-        execute: {
-          input
-        },
-        undo: {
-          input: inverseInput
-        }
-      },
-      execute({ input }) {
-        // Only dispatch SetEditorFocusAction for user-initiated actions
-        // Skip for background upload completions to avoid unwanted navigation
-        if (shouldFocus) {
-          dispatch({
-            type: 'SetEditorFocusAction',
-            selectedStep,
-            selectedBlock
-          })
-        }
-        void videoBlockUpdate({
-          variables: {
-            id: selectedBlock.id,
+    add(
+      {
+        parameters: {
+          execute: {
             input
           },
-          optimisticResponse: {
-            videoBlockUpdate: {
-              ...selectedBlock,
-              ...input,
-              source: input.source ?? selectedBlock.source
-            }
+          undo: {
+            input: inverseInput
           }
-        })
-      }
-    })
+        },
+        execute({ input }, actionContext?: Record<string, unknown>) {
+          // Only dispatch SetEditorFocusAction for user-initiated actions
+          // Skip for background upload completions to avoid unwanted navigation
+          if (shouldFocus) {
+            dispatch({
+              type: 'SetEditorFocusAction',
+              selectedStep,
+              selectedBlock
+            })
+          }
+          void videoBlockUpdate({
+            variables: {
+              id: selectedBlock.id,
+              input
+            },
+            optimisticResponse: {
+              videoBlockUpdate: {
+                ...selectedBlock,
+                ...input,
+                source: input.source ?? selectedBlock.source
+              }
+            },
+            context: actionContext
+          })
+        }
+      },
+      initiatingActionContext
+    )
   }
 
   return selectedBlock?.__typename === 'VideoBlock' ? (
     <VideoBlockEditor
       selectedBlock={selectedBlock}
-      onChange={async (input, shouldFocus) => handleChange(input, shouldFocus)}
+      onChange={async (input, shouldFocus, actionContext) =>
+        handleChange(input, shouldFocus, actionContext)
+      }
     />
   ) : (
     <></>

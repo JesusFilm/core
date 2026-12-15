@@ -19,6 +19,7 @@ import {
   EDIT_TOOLBAR_HEIGHT
 } from '../../../constants'
 import { useEditorLayout } from '../../../EditorLayoutContext'
+import { useEditorViewport } from '../../../EditorViewport'
 import { LAYERED_DRAWER_HEIGHT } from '../../Content/Canvas/utils/calculateDimensions'
 
 interface DrawerTitleProps {
@@ -101,6 +102,7 @@ export function Drawer({
 }: DrawerProps): ReactElement {
   const mdUp = useMediaQuery((theme: Theme) => theme.breakpoints.up('md'))
   const { isLayered } = useEditorLayout()
+  const viewport = useEditorViewport()
 
   // in the layered desktop view, permanent settings panels render in-flow
   // inside the editor drawer instead of as a fixed-position drawer (fixed
@@ -146,7 +148,11 @@ export function Drawer({
   // LAYERED_PANEL_INSET top and bottom. Mirror that exact rect here (the library
   // is portalled to the body, so it is positioned in viewport coordinates).
   const LAYERED_PANEL_INSET = 8
-  const layeredPaperHeight = `min(${LAYERED_DRAWER_HEIGHT}px, calc(100svh - ${EDIT_TOOLBAR_HEIGHT}px))`
+  const availableHeight = viewport
+    ? `${viewport.height}px`
+    : `calc(100svh - ${EDIT_TOOLBAR_HEIGHT}px)`
+  const viewportTop = viewport?.top ?? EDIT_TOOLBAR_HEIGHT
+  const layeredPaperHeight = `min(${LAYERED_DRAWER_HEIGHT}px, ${availableHeight})`
 
   return (
     // disablePortal makes this an inert pass-through everywhere except the
@@ -172,7 +178,7 @@ export function Drawer({
                   // area below the app bar, inset by LAYERED_PANEL_INSET, and
                   // capped to the available height so it never covers the app
                   // bar or runs off the bottom on shorter laptops
-                  top: `calc(${EDIT_TOOLBAR_HEIGHT + LAYERED_PANEL_INSET}px + (100svh - ${EDIT_TOOLBAR_HEIGHT}px - ${layeredPaperHeight}) / 2)`,
+                  top: `calc(${viewportTop + LAYERED_PANEL_INSET}px + (${availableHeight} - ${layeredPaperHeight}) / 2)`,
                   right: DRAWER_GAP,
                   bottom: 'auto',
                   height: `calc(${layeredPaperHeight} - ${LAYERED_PANEL_INSET * 2}px)`,

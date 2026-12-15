@@ -1398,6 +1398,7 @@ export interface JourneyNotificationUpdateInput {
 }
 
 export interface JourneyProfileUpdateInput {
+  aiSetupBannerDismissed?: boolean | null;
   lastActiveTeamId?: string | null;
   journeyFlowBackButtonClicked?: boolean | null;
   plausibleJourneyFlowViewed?: boolean | null;
@@ -1456,6 +1457,13 @@ export interface JourneyUpdateInput {
   logoImageBlockId?: string | null;
   socialNodeX?: number | null;
   socialNodeY?: number | null;
+}
+
+export interface JourneyViewEventCreateInput {
+  id?: string | null;
+  journeyId: string;
+  label?: string | null;
+  value?: string | null;
 }
 
 export interface JourneyVisitorFilter {

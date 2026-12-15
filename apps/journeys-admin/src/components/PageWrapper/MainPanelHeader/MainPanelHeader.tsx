@@ -12,6 +12,7 @@ import ChevronLeftIcon from '@core/shared/ui/icons/ChevronLeft'
 import { usePageWrapperStyles } from '../utils/usePageWrapperStyles'
 
 export interface MainPanelHeaderProps {
+  banner?: ReactNode
   title?: string
   backHref?: string
   children?: ReactNode
@@ -19,6 +20,7 @@ export interface MainPanelHeaderProps {
 }
 
 export function MainPanelHeader({
+  banner,
   title,
   backHref,
   children,
@@ -38,6 +40,7 @@ export function MainPanelHeader({
         }}
         data-testid="MainPanelHeader"
       >
+        {banner}
         <Toolbar variant={toolbar.variant}>
           {backHrefHistory ? (
             <Box onClick={() => router.back()}>
@@ -74,7 +77,13 @@ export function MainPanelHeader({
         </Toolbar>
       </AppBar>
       {/* Reserves space beneath MainHeader on mobile - allows us to export MainPanel */}
-      <Toolbar variant={toolbar.variant} sx={{ display: { md: 'none' } }} />
+      <Box
+        sx={{
+          height: toolbar.height,
+          flexShrink: 0,
+          display: { md: 'none' }
+        }}
+      />
     </>
   )
 }

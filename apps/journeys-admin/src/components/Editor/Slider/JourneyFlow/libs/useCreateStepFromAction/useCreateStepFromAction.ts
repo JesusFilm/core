@@ -233,7 +233,7 @@ export function useCreateStepFromAction(): (
     }
     add({
       parameters: { execute: {}, undo: { stepBeforeDelete: selectedStep } },
-      execute() {
+      execute(_parameters?: unknown, actionContext?: Record<string, unknown>) {
         dispatch({
           type: 'SetEditorFocusAction',
           selectedStepId: step.id,
@@ -284,10 +284,11 @@ export function useCreateStepFromAction(): (
                 action: () => ({ ...data.blockUpdateAction, blockId: step.id })
               }
             })
-          }
+          },
+          context: actionContext
         })
       },
-      undo({ stepBeforeDelete }) {
+      undo({ stepBeforeDelete }, actionContext?: Record<string, unknown>) {
         dispatch({
           type: 'SetEditorFocusAction',
           selectedStepId: stepBeforeDelete.id,
@@ -344,7 +345,8 @@ export function useCreateStepFromAction(): (
                   })
                 }
               })
-            }
+            },
+            context: actionContext
           })
         } else {
           void stepBlockDeleteFromActionWithoutAction({
@@ -363,11 +365,12 @@ export function useCreateStepFromAction(): (
             },
             update(cache, { data }) {
               blockDeleteUpdate(cache, journey.id, step, data?.blockDelete)
-            }
+            },
+            context: actionContext
           })
         }
       },
-      redo() {
+      redo(_parameters?: unknown, actionContext?: Record<string, unknown>) {
         dispatch({
           type: 'SetEditorFocusAction',
           selectedStepId: step.id,
@@ -410,7 +413,8 @@ export function useCreateStepFromAction(): (
                 action: () => ({ ...data.blockUpdateAction, blockId: step.id })
               }
             })
-          }
+          },
+          context: actionContext
         })
       }
     })

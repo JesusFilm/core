@@ -1,6 +1,7 @@
 import { vi } from 'vitest'
 
 import { getClient } from '../../../test/client'
+import { mockJourneyRead } from '../../../test/journeyReadFixture'
 import { prismaMock } from '../../../test/prismaMock'
 import { graphql } from '../../lib/graphql/subgraphGraphql'
 import { recalculateJourneyCustomizable } from '../../lib/recalculateJourneyCustomizable/recalculateJourneyCustomizable'
@@ -42,11 +43,13 @@ describe('blockDeleteAction mutation', () => {
 
   beforeEach(() => {
     vi.clearAllMocks()
+    mockJourneyRead()
   })
 
   describe('success', () => {
     it('deletes the block action and returns block', async () => {
       prismaMock.block.findUnique.mockResolvedValueOnce(actionableBlock)
+      prismaMock.action.deleteMany.mockResolvedValue({ count: 1 })
 
       const result = await authClient({
         document: MUTATION,
@@ -67,6 +70,7 @@ describe('blockDeleteAction mutation', () => {
     it('does nothing if there is no action and returns block', async () => {
       const noActionBlock = { ...actionableBlock, action: null }
       prismaMock.block.findUnique.mockResolvedValueOnce(noActionBlock)
+      prismaMock.action.deleteMany.mockResolvedValue({ count: 0 })
 
       const result = await authClient({
         document: MUTATION,

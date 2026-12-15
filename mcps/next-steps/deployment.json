@@ -1,0 +1,10 @@
+{
+  "project": "mcp-next-steps",
+  "root": "mcps/next-steps",
+  "buildTarget": "mcp-next-steps:build",
+  "bundle": "dist/mcps/next-steps/main.cjs",
+  "dockerfile": "mcps/next-steps/Dockerfile",
+  "context": ".",
+  "localImageFamily": "journeys-mcp",
+  "graphqlPublication": false
+}

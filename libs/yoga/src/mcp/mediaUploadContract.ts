@@ -1,0 +1,63 @@
+import { z } from 'zod'
+
+import { type ReadRequest, readRequest } from './readContract'
+
+export const mediaUploadTransport = z
+  .object({
+    credential: z.string().max(32768),
+    permitId: z.string().uuid(),
+    request: readRequest,
+    stage: z.enum(['read', 'output'])
+  })
+  .strict()
+
+export function isFileUpload(request: ReadRequest): boolean {
+  return (
+    (request.tool === 'journey_media_start' &&
+      request.input.kind !== 'image_generation') ||
+    (request.tool === 'journey_media_status' &&
+      request.input.kind !== undefined)
+  )
+}
+
+/** The restricted transport accepts MCP inputs, never caller-supplied GraphQL. */
+export function mediaUploadOperation(request: ReadRequest) {
+  if (
+    request.tool === 'journey_media_start' &&
+    request.input.kind !== 'image_generation'
+  ) {
+    if (!request.input.file) throw new Error('VALIDATION_FAILED')
+    return request.input.kind === 'image_upload'
+      ? {
+          field: 'createCloudflareUploadByFile',
+          query:
+            'mutation McpImageUpload($journeyId: ID!) { createCloudflareUploadByFile(journeyId: $journeyId) { id uploadUrl } }',
+          variables: { journeyId: request.input.journeyId }
+        }
+      : {
+          field: 'createMuxVideoUploadByFile',
+          query:
+            'mutation McpVideoUpload($journeyId: ID!, $name: String!) { createMuxVideoUploadByFile(journeyId: $journeyId, name: $name, userGenerated: true, downloadable: false, maxResolution: fhd) { id uploadUrl } }',
+          variables: {
+            journeyId: request.input.journeyId,
+            name: request.input.file.name
+          }
+        }
+  }
+  if (request.tool === 'journey_media_status' && request.input.kind) {
+    return request.input.kind === 'image_upload'
+      ? {
+          field: 'cloudflareUploadComplete',
+          query:
+            'mutation McpImageComplete($id: ID!) { cloudflareUploadComplete(id: $id) }',
+          variables: { id: request.input.jobId }
+        }
+      : {
+          field: 'getMyMuxVideo',
+          query:
+            'query McpVideoStatus($id: ID!) { getMyMuxVideo(id: $id, userGenerated: true) { id readyToStream playbackId duration } }',
+          variables: { id: request.input.jobId }
+        }
+  }
+  throw new Error('ACCESS_DENIED_OR_NOT_FOUND')
+}

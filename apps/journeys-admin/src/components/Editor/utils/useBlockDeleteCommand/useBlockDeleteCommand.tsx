@@ -132,7 +132,7 @@ export function useBlockDeleteCommand(): {
         execute: {},
         undo: {}
       },
-      execute() {
+      execute(_parameters?: unknown, actionContext?: Record<string, unknown>) {
         cancelUploadForBlock(currentBlock)
 
         const nextSelectedStep =
@@ -175,7 +175,8 @@ export function useBlockDeleteCommand(): {
               currentBlock,
               data?.blockDelete
             )
-          }
+          },
+          context: actionContext
         })
 
         // If deleting a Multiselect option, ensure the parent Multiselect max is not above remaining options
@@ -206,7 +207,8 @@ export function useBlockDeleteCommand(): {
                     min: multiselectParent.min ?? null,
                     max: remainingOptions
                   }
-                }
+                },
+                context: actionContext
               })
             }
           }
@@ -225,11 +227,12 @@ export function useBlockDeleteCommand(): {
                 ...journey,
                 menuStepBlock: null
               }
-            }
+            },
+            context: actionContext
           })
         }
       },
-      undo() {
+      undo(_parameters?: unknown, actionContext?: Record<string, unknown>) {
         const flattenedChildren = flatten(currentBlock?.children)
         setBlockRestoreEditorState(currentBlock, selectedStep, dispatch)
         void blockRestore({
@@ -249,7 +252,8 @@ export function useBlockDeleteCommand(): {
                     ...flattenedChildren.map(withCachedPosition),
                     ...canvasSiblingsBeforeDelete.map(withCachedPosition)
                   ]
-                }
+                },
+          context: actionContext
         })
 
         if (isMenuBlock)
@@ -265,7 +269,8 @@ export function useBlockDeleteCommand(): {
                 ...journey,
                 menuStepBlock: currentBlock
               }
-            }
+            },
+            context: actionContext
           })
       }
     })

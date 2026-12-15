@@ -83,7 +83,7 @@ export function NewSignUpButton(): ReactElement {
 
     addBlock({
       block: signUpBlock,
-      execute() {
+      execute(_parameters?: unknown, actionContext?: Record<string, unknown>) {
         void signUpBlockCreate({
           variables: {
             input: {
@@ -112,7 +112,8 @@ export function NewSignUpButton(): ReactElement {
           update(cache, { data }) {
             blockCreateUpdate(cache, journey?.id, data?.submitIcon)
             blockCreateUpdate(cache, journey?.id, data?.signUpBlockUpdate)
-          }
+          },
+          context: actionContext
         })
       }
     })

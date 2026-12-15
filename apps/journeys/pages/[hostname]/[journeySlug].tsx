@@ -16,12 +16,19 @@ import {
 } from '../../__generated__/GetJourney'
 import { IdType } from '../../__generated__/globalTypes'
 import i18nConfig from '../../next-i18next.config'
+import {
+  JourneyCanonicalRedirect,
+  JourneyRedirectProps
+} from '../../src/components/JourneyCanonicalRedirect'
 import { JourneyPageWrapper } from '../../src/components/JourneyPageWrapper'
 import { JourneyRenderer } from '../../src/components/JourneyRenderer'
 import { createApolloClient } from '../../src/libs/apolloClient'
 import { getFlags } from '../../src/libs/getFlags'
 import { isJourneyNotFoundError } from '../../src/libs/isJourneyNotFoundError'
-import { JOURNEY_STATUS_EXCLUDE_DRAFT } from '../../src/libs/journeyQueryOptions'
+import {
+  JOURNEY_STATUS_EXCLUDE_DRAFT,
+  requirePublicJourney
+} from '../../src/libs/journeyQueryOptions'
 import {
   CampaignRouteProps,
   campaignStaticPropsFor,
@@ -105,15 +112,19 @@ export function HostedJourney({
   )
 }
 
-type HostSlugPageProps = HostedJourneyProps | CampaignRouteProps
+type HostSlugPageProps =
+  | HostedJourneyProps
+  | CampaignRouteProps
+  | JourneyRedirectProps
 
 // The route's dynamic segments. Typing them makes a misspelt key (such as
 // `params.host`) fail type-check instead of reading `undefined`.
-type HostSlugParams = { hostname: string; journeySlug: string }
+type HostSlugParams = { hostname: string; journeySlug: string; lang?: string }
 
 // `/<segment>` on a custom domain is a region of its campaign first, then a
 // journey slug (a region outranks a journey with the same spelling).
 function HostSlugPage(props: HostSlugPageProps): ReactElement {
+  if ('journeyRedirect' in props) return <JourneyCanonicalRedirect {...props} />
   if ('kind' in props) return <CampaignRoute {...props} />
   return <HostedJourney {...props} />
 }
@@ -141,6 +152,7 @@ const hostSlugStaticProps: GetStaticProps<
     // policy rejects rather than resolving without data, so this narrows
     // the type rather than guarding a reachable branch.
     if (data == null) throw new Error('GetJourney returned no data')
+    requirePublicJourney(data.journey)
 
     const { rtl, locale } = getJourneyRTL(data.journey)
     return {
@@ -176,14 +188,22 @@ const hostSlugStaticProps: GetStaticProps<
   }
 }
 
-// Also the route of `_lang/[lang]/[journeySlug]`: a journey ignores the tag.
+// Ordinary journey language aliases redirect to the canonical ISR entry.
 export const getStaticProps: GetStaticProps<
   HostSlugPageProps,
   HostSlugParams
 > = async (context) => {
   const result = await readCampaignPage(context)
-  if (result.kind === 'notACampaign') return await hostSlugStaticProps(context)
-  return await campaignStaticPropsFor(result, context.locale)
+  if (result.kind !== 'notACampaign')
+    return await campaignStaticPropsFor(result, context.locale)
+  if (context.params?.lang != null)
+    return {
+      props: {
+        journeyRedirect: `/${encodeURIComponent(context.params?.journeySlug?.toString() ?? '')}`
+      },
+      revalidate: 60
+    }
+  return await hostSlugStaticProps(context)
 }
 
 export const getStaticPaths = getBlockingStaticPaths

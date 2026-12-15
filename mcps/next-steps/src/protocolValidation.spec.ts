@@ -1,0 +1,590 @@
+import {
+  InMemoryTransport,
+  createMcpHandler
+} from '@modelcontextprotocol/server'
+import { z } from 'zod'
+
+import { editInput, operationReceipt } from '@core/yoga/mcp/editContract'
+import {
+  configuredMedia,
+  unavailableMedia
+} from '@core/yoga/mcp/mediaAvailability'
+import { maxToolInputBytes } from '@core/yoga/mcp/readContract'
+
+import { createProtocolServer } from './protocol'
+import type { ReadSession } from './reads'
+
+describe('completion verifier transport', () => {
+  it('serves the completion verifier request as modern JSON without a legacy session', async () => {
+    const read = vi.fn<ReadSession['read']>().mockResolvedValue({
+      contractVersion: '1',
+      journeys: [],
+      nextCursor: null
+    })
+    const handler = createMcpHandler(
+      () =>
+        createProtocolServer({
+          read,
+          authorizeOutput: vi.fn(),
+          settleOutput: vi.fn()
+        }),
+      { responseMode: 'json' }
+    )
+    const response = await handler.fetch(
+      new Request('https://mcp.example/mcp', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json, text/event-stream',
+          'MCP-Protocol-Version': '2026-07-28',
+          'Mcp-Method': 'tools/call',
+          'Mcp-Name': 'journeys_list'
+        },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'tools/call',
+          params: {
+            name: 'journeys_list',
+            arguments: { limit: 1 },
+            _meta: {
+              'io.modelcontextprotocol/protocolVersion': '2026-07-28',
+              'io.modelcontextprotocol/clientCapabilities': {},
+              'io.modelcontextprotocol/clientInfo': {
+                name: 'nextsteps-connection-verifier',
+                version: '1'
+              }
+            }
+          }
+        })
+      })
+    )
+    expect(await response.clone().json()).not.toHaveProperty('error')
+    expect(response.status).toBe(200)
+    expect(response.headers.get('content-type')).toContain('application/json')
+    expect(await response.json()).toMatchObject({
+      id: 1,
+      result: { structuredContent: { journeys: [], nextCursor: null } }
+    })
+    expect(read).toHaveBeenCalledWith({
+      tool: 'journeys_list',
+      input: { limit: 1 }
+    })
+    await handler.close()
+  })
+})
+
+async function withProtocol(
+  read: ReadSession['read'],
+  inspect: (
+    call: (name: string, input: Record<string, unknown>) => Promise<unknown>,
+    listTools: () => Promise<unknown>
+  ) => Promise<void>
+) {
+  const server = createProtocolServer({
+    read,
+    authorizeOutput: vi.fn(),
+    settleOutput: vi.fn(async () => undefined)
+  })
+  const [client, owner] = InMemoryTransport.createLinkedPair()
+  let id = 0
+  let receive: ((message: unknown) => void) | undefined
+  client.onmessage = (message) => {
+    if ('id' in message && message.id === id) receive?.(message)
+  }
+  async function request(method: string, params: Record<string, unknown>) {
+    const response = new Promise<unknown>((resolve) => {
+      receive = resolve
+    })
+    await client.send({ jsonrpc: '2.0', id: ++id, method, params })
+    return response
+  }
+  await server.connect(owner)
+  await client.start()
+  try {
+    await request('initialize', {
+      protocolVersion: '2025-11-25',
+      capabilities: {},
+      clientInfo: { name: 'controlled-validation', version: '1' }
+    })
+    await client.send({ jsonrpc: '2.0', method: 'notifications/initialized' })
+    await inspect(
+      (name, input) => request('tools/call', { name, arguments: input }),
+      () => request('tools/list', {})
+    )
+  } finally {
+    await client.close()
+    await server.close()
+  }
+}
+
+const toolFailure = z.object({
+  result: z.object({
+    isError: z.literal(true),
+    structuredContent: z.object({
+      contractVersion: z.literal('1'),
+      code: z.string()
+    })
+  })
+})
+
+describe('social preview authoring discovery', () => {
+  it('discovers and dispatches explicit activity actions for planning and completion', async () => {
+    const activityId = '11111111-1111-4111-8111-111111111111'
+    const read = vi
+      .fn<ReadSession['read']>()
+      .mockImplementation(async (request) =>
+        request.tool === 'journey_activity'
+          ? {
+              contractVersion: '1',
+              kind: 'journey_activity',
+              journeyId: 'journey',
+              activityId,
+              active: request.input.action !== 'finish',
+              expiresAt:
+                request.input.action === 'finish'
+                  ? null
+                  : '2026-12-04T00:30:00.000Z'
+            }
+          : { contractVersion: '1', journeys: [] }
+      )
+    await withProtocol(read, async (call, listTools) => {
+      const listing = z
+        .object({
+          result: z.object({
+            tools: z.array(
+              z.object({ name: z.string(), description: z.string() })
+            )
+          })
+        })
+        .parse(await listTools())
+      const activity = listing.result.tools.find(
+        ({ name }) => name === 'journey_activity'
+      )
+      expect(activity?.description).toContain('planning without saving')
+      expect(activity?.description).toContain('idle heartbeats')
+      const edit = listing.result.tools.find(
+        ({ name }) => name === 'journey_edit'
+      )
+      expect(edit?.description).toMatch(/^Call journey_activity start/)
+      for (const reminder of [
+        'substantive follow-up',
+        'finish when done',
+        'activity.activityId',
+        'snapshot at commit',
+        'replayed receipt does not mean activity is still live'
+      ])
+        expect(edit?.description).toContain(reminder)
+      for (const action of ['start', 'renew', 'finish']) {
+        const input = {
+          journeyId: 'journey',
+          activityId,
+          action,
+          idempotencyKey: '22222222-2222-4222-8222-222222222222'
+        }
+        const response = await call('journey_activity', input)
+        expect(response).toMatchObject({
+          result: {
+            structuredContent: {
+              kind: 'journey_activity',
+              active: action !== 'finish'
+            }
+          }
+        })
+        expect(read).toHaveBeenLastCalledWith({
+          tool: 'journey_activity',
+          input
+        })
+      }
+    })
+  })
+
+  it.each([false, true])(
+    'returns historical edit receipts with optional activity, included: %s',
+    async (includeActivity) => {
+      const receipt = {
+        contractVersion: '1',
+        status: 'committed',
+        kind: 'historical_receipt',
+        operationId: '11111111-1111-4111-8111-111111111111',
+        journeyId: 'journey',
+        committedRevision: '2',
+        adminLink: 'https://admin.example/journeys/journey',
+        completedAt: '2026-12-04T00:00:00.000Z',
+        historyId: null,
+        changedFields: [],
+        idMap: {},
+        effectIds: [],
+        warnings: [],
+        ...(includeActivity
+          ? {
+              activity: {
+                activityId: '22222222-2222-4222-8222-222222222222',
+                expiresAt: '2026-12-04T00:30:00.000Z',
+                observedAt: 'commit'
+              }
+            }
+          : {})
+      }
+      expect(operationReceipt.parse(receipt)).toEqual(receipt)
+      if (includeActivity) {
+        expect(
+          operationReceipt.safeParse({
+            ...receipt,
+            activity: { ...receipt.activity, expiresAt: 'invalid' }
+          }).success
+        ).toBe(false)
+        expect(
+          operationReceipt.safeParse({
+            ...receipt,
+            activity: { ...receipt.activity, activityId: 'invalid' }
+          }).success
+        ).toBe(false)
+      }
+      const read = vi
+        .fn<ReadSession['read']>()
+        .mockResolvedValue(operationReceipt.parse(receipt))
+      await withProtocol(read, async (call) => {
+        const response = await call('journey_edit', {
+          journeyId: 'journey',
+          expectedRevision: '1',
+          idempotencyKey: 'controlled-edit-operation',
+          commands: [
+            { type: 'typography_set', blockId: 'text', content: 'Changed' }
+          ]
+        })
+        expect(response).toMatchObject({
+          result: { structuredContent: receipt }
+        })
+        expect(JSON.stringify(response)).toContain(
+          'historical operation receipt'
+        )
+      })
+    }
+  )
+
+  it.each([
+    configuredMedia({ MCP_MEDIA_ENABLED: 'true' }),
+    unavailableMedia('disabled')
+  ])(
+    'advertises fill-only-missing guidance with media $state',
+    async (media) => {
+      const read = vi.fn<ReadSession['read']>().mockResolvedValue({
+        contractVersion: '1',
+        journeys: [],
+        mediaAvailability: media
+      })
+      await withProtocol(read, async (_call, listTools) => {
+        const { tools } = z
+          .object({
+            result: z.object({
+              tools: z.array(
+                z.object({ name: z.string(), description: z.string() })
+              )
+            })
+          })
+          .parse(await listTools()).result
+        const description = tools.find(
+          (tool) => tool.name === 'journey_edit'
+        )!.description
+
+        for (const instruction of [
+          'When authoring or making a substantive content update',
+          'journey_read with view: "settings" before saving',
+          'settings.seoTitle, settings.seoDescription and settings.primaryImageBlockId',
+          'not effectiveDisplayTitle or other derived display values',
+          'Null or whitespace-only text is missing',
+          'a null primaryImageBlockId means the social image is missing',
+          'Derive concise, accurate copy from the current journey',
+          '49 characters for seoTitle and 179 for seoDescription',
+          'journey_social_set with only missing text fields',
+          'Omit every existing value, including a partially completed preview',
+          'A complete preview receives no social-preview writes',
+          'same authoring batch when practical',
+          'current permission and expectedRevision checks',
+          'After a revision conflict, re-read current settings and recompute missing fields',
+          'preserve concurrent human updates',
+          'Leave a missing image empty if no suitable authorized image or advertised media command is available',
+          'Never generate an image implicitly'
+        ]) {
+          expect(description).toContain(instruction)
+        }
+        if (media.sources) {
+          expect(description).toContain('journey_media_search')
+          expect(description).toContain('suitable already available image')
+          expect(description).toContain('permitted by this connection')
+          expect(description).toContain(
+            'media_slot_set with target: {slot: "social"}'
+          )
+          expect(description).toContain(
+            'only when settings.primaryImageBlockId is null'
+          )
+        } else {
+          expect(description).not.toContain('media_slot_set')
+          expect(description).not.toContain('journey_media_search')
+        }
+        expect(read).toHaveBeenCalledOnce()
+        expect(read).toHaveBeenCalledWith({
+          tool: 'journeys_list',
+          input: { limit: 1 }
+        })
+      })
+    }
+  )
+})
+
+describe('media placement guidance in tool discovery', () => {
+  it.each([
+    configuredMedia({ MCP_MEDIA_ENABLED: 'true' }),
+    configuredMedia({
+      MCP_MEDIA_ENABLED: 'true',
+      MCP_IMAGE_UPLOADS_ENABLED: 'true',
+      MCP_IMAGE_GENERATION_ENABLED: 'true'
+    }),
+    unavailableMedia('disabled'),
+    unavailableMedia('unavailable')
+  ])('advertises supported placements when media is $state', async (media) => {
+    const read = vi.fn<ReadSession['read']>().mockResolvedValue({
+      contractVersion: '1',
+      journeys: [],
+      mediaAvailability: media
+    })
+    await withProtocol(read, async (_call, listTools) => {
+      const tools = z
+        .object({
+          result: z.object({
+            tools: z.array(
+              z.object({ name: z.string(), description: z.string() })
+            )
+          })
+        })
+        .parse(await listTools()).result.tools
+      expect(read).toHaveBeenCalledWith({
+        tool: 'journeys_list',
+        input: { limit: 1 }
+      })
+      const description = tools.find(
+        (tool) => tool.name === 'journey_edit'
+      )!.description
+      expect(description).toContain(
+        'When creating, editing or rebuilding, never add, move or convert a Card so that video opens the journey unless the user explicitly asks to open with video'
+      )
+      expect(description).toContain(
+        'For all video content, embed a matching library video or another supported playable source. If none can be attached, explain the blocker and get explicit approval before adding an external video button.'
+      )
+      expect(description).toContain('journey_details_set.languageId')
+      if (!media.sources) {
+        expect(description).not.toContain('Media placement:')
+        expect(description).not.toContain('approved-image-id')
+        expect(description).not.toContain('Placement examples')
+        expect(description).not.toContain('```json')
+        expect(description).not.toContain('journey_media_search')
+        return
+      }
+      for (const guidance of [
+        'When planning a new non-video Card, including a question, choice or ending, look for a relevant existing image using journey_media_search',
+        'Use a suitable authorized image as the Card cover by default, even when the user does not mention images',
+        'a single Card or new Cards across a whole journey',
+        'Estimate the full Card height on mobile, including copy, spacing, navigation and controls',
+        'Use Contained up to about one mobile screen, Expanded over one and up to about two, and a plain background beyond that',
+        'Contained uses fullscreen: false and Expanded uses fullscreen: true',
+        'Use plain if no suitable image keeps the content readable',
+        'Both cover layouts use the Card cover slot through media_slot_set',
+        'text and controls readable at narrow and wide widths',
+        'Card layout, not a per-image object-fit switch',
+        'both can crop the cover',
+        'Honor explicit choices and preserve existing covers and layouts during unrelated edits',
+        'standalone image when viewers need to see the whole image or specific details',
+        'useful alt text',
+        'social-share image',
+        'video poster',
+        'Card cover video for short ambient motion',
+        'autoplay: true and muted: true',
+        'subtitleLanguageId: null and showGeneratedSubtitles: false',
+        'without sound or waiting for video completion',
+        'standalone video the only foreground content on a fullscreen Card',
+        'step_default_set to connect its Step to the intended next Step',
+        'defaults playback-end navigation to that successor when no action is set',
+        'An explicit action_set, including a clear, takes precedence',
+        'Preserve existing explicit end actions'
+      ])
+        expect(description).toContain(guidance)
+      const searchDescription = tools.find(
+        (tool) => tool.name === 'journey_media_search'
+      )!.description
+      expect(searchDescription).toContain(
+        'Resolve Jesus Film Watch links with source: "internal" and watchUrl for the exact video and language'
+      )
+      expect(searchDescription).toContain('watchUrl')
+      expect(searchDescription).toContain(
+        'query for Journey language names and codes'
+      )
+      expect(description).not.toContain(
+        'Prefer a Contained image cover on a new Card'
+      )
+      expect(description).not.toContain('text is the main focus')
+      expect(description).not.toContain('Before placing an image')
+      expect(description).not.toContain(
+        'Use approximate content height as the single default for new Cards'
+      )
+      if (media.imageGeneration) {
+        expect(description).toContain(
+          'Generate only when explicitly requested with journey_media_start'
+        )
+        const generationDescription = tools.find(
+          (tool) => tool.name === 'journey_media_start'
+        )!.description
+        expect(generationDescription).toContain(
+          'Generate ONLY when the user requests generation or accepts a generation suggestion'
+        )
+        expect(generationDescription).toContain(
+          'Ordinary text/layout editing, selecting existing media, and an unaccepted suggestion MUST NOT call image_generation'
+        )
+      }
+      for (const example of [
+        'Contained cover for up to one mobile screen',
+        'Expanded cover for over one and up to two mobile screens',
+        'Plain background for over two mobile screens',
+        'no cover write is needed'
+      ])
+        expect(description).toContain(example)
+
+      const examples = [...description.matchAll(/```json\n(.*?)\n```/gs)].map(
+        (match) =>
+          editInput.parse({
+            journeyId: 'controlled-journey',
+            expectedRevision: '1',
+            idempotencyKey: 'controlled-example-key',
+            commands: JSON.parse(match[1])
+          }).commands
+      )
+      expect(examples).toHaveLength(6)
+      expect(examples[0]).toEqual([
+        { type: 'card_set', blockId: 'contained-card-id', fullscreen: false },
+        {
+          type: 'media_slot_set',
+          target: { slot: 'cover', owner: { id: 'contained-card-id' } },
+          media: {
+            kind: 'image',
+            source: { source: 'library', id: 'approved-image-id' }
+          }
+        }
+      ])
+      expect(examples[1]).toEqual([
+        { type: 'card_set', blockId: 'expanded-card-id', fullscreen: true },
+        {
+          ...examples[0][1],
+          target: { slot: 'cover', owner: { id: 'expanded-card-id' } }
+        }
+      ])
+      expect(examples[2]).toEqual([
+        {
+          type: 'card_set',
+          blockId: 'plain-card-id',
+          backgroundColor: '#FFFFFF'
+        }
+      ])
+      expect(examples[3]).toContainEqual({
+        type: 'image_set',
+        block: { id: 'image-block-id' },
+        source: { source: 'library', id: 'approved-image-id' },
+        alt: 'Diagram of the four laws, numbered in reading order'
+      })
+      expect(examples[4]).toContainEqual({
+        type: 'media_slot_set',
+        target: { slot: 'cover', owner: { id: 'ambient-card-id' } },
+        media: {
+          kind: 'video',
+          source: { source: 'internal', videoId: 'clip-id', languageId: '529' },
+          settings: {
+            autoplay: true,
+            muted: true,
+            subtitleLanguageId: null,
+            showGeneratedSubtitles: false
+          }
+        }
+      })
+      expect(examples[5]).toEqual([
+        { type: 'card_set', blockId: 'watch-card-id', fullscreen: true },
+        {
+          type: 'video_source_set',
+          block: { id: 'video-block-id' },
+          source: { source: 'internal', videoId: 'clip-id', languageId: '529' }
+        },
+        {
+          type: 'step_default_set',
+          step: { id: 'watch-step-id' },
+          destination: { id: 'next-step-id' }
+        }
+      ])
+    })
+  })
+})
+
+describe('protocol input validation and denial projection', () => {
+  it.each([
+    { limit: 0 },
+    { query: 'private-input-sentinel', unexpected: true }
+  ])(
+    'rejects invalid list arguments before invoking the reader: %j',
+    async (input) => {
+      const read = vi.fn<ReadSession['read']>()
+      await withProtocol(read, async (call) => {
+        const response = await call('journeys_list', input)
+        expect(toolFailure.parse(response).result.structuredContent.code).toBe(
+          'VALIDATION_FAILED'
+        )
+        expect(read).not.toHaveBeenCalled()
+        expect(JSON.stringify(response)).not.toContain('private-input-sentinel')
+      })
+    }
+  )
+
+  it('rejects oversized valid edit input before invoking the reader without echoing content', async () => {
+    const read = vi.fn<ReadSession['read']>()
+    await withProtocol(read, async (call) => {
+      const response = await call('journey_edit', {
+        journeyId: 'controlled-journey',
+        expectedRevision: '1',
+        idempotencyKey: 'controlled-operation-key',
+        commands: [
+          {
+            type: 'typography_set',
+            blockId: 'controlled-block',
+            content: 'private-input-sentinel'.padEnd(maxToolInputBytes, 'x')
+          }
+        ]
+      })
+      expect(toolFailure.parse(response).result.structuredContent.code).toBe(
+        'LIMIT_EXCEEDED'
+      )
+      expect(read).not.toHaveBeenCalled()
+      expect(JSON.stringify(response)).not.toContain('private-input-sentinel')
+    })
+  })
+
+  it.each([
+    ['ACCESS_DENIED_OR_NOT_FOUND', 'ACCESS_DENIED_OR_NOT_FOUND'],
+    ['RESULT_EXPIRED', 'ACCESS_DENIED_OR_NOT_FOUND'],
+    ['private-backend-sentinel', 'DEPENDENCY_UNAVAILABLE']
+  ])(
+    'maps reader failure %s to the safe code %s',
+    async (failure, expected) => {
+      const read = vi
+        .fn<ReadSession['read']>()
+        .mockRejectedValue(new Error(failure))
+      await withProtocol(read, async (call) => {
+        const response = await call('journeys_list', {})
+        expect(toolFailure.parse(response).result.structuredContent.code).toBe(
+          expected
+        )
+        expect(read).toHaveBeenCalledOnce()
+        expect(JSON.stringify(response)).not.toContain(
+          'private-backend-sentinel'
+        )
+        if (failure === 'RESULT_EXPIRED')
+          expect(JSON.stringify(response)).not.toContain(failure)
+      })
+    }
+  )
+})

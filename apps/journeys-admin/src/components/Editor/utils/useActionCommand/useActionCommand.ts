@@ -65,7 +65,10 @@ export function useActionCommand(): {
             editorFocus: undoEditorFocus ?? editorFocus
           }
         },
-        execute({ action, editorFocus }) {
+        execute(
+          { action, editorFocus },
+          actionContext?: Record<string, unknown>
+        ) {
           const block = {
             id: blockId,
             __typename: blockTypename
@@ -81,7 +84,8 @@ export function useActionCommand(): {
                 block,
                 action.url,
                 action.customizable,
-                action.parentStepId
+                action.parentStepId,
+                { context: actionContext }
               )
               break
             case 'EmailAction':
@@ -89,7 +93,8 @@ export function useActionCommand(): {
                 block,
                 action.email,
                 action.customizable,
-                action.parentStepId
+                action.parentStepId,
+                { context: actionContext }
               )
               break
             case 'ChatAction':
@@ -97,7 +102,8 @@ export function useActionCommand(): {
                 block,
                 action.chatUrl,
                 action.customizable,
-                action.parentStepId
+                action.parentStepId,
+                { context: actionContext }
               )
               break
             case 'PhoneAction':
@@ -107,14 +113,17 @@ export function useActionCommand(): {
                 action.countryCode,
                 action.contactAction,
                 action.customizable,
-                action.parentStepId
+                action.parentStepId,
+                { context: actionContext }
               )
               break
             case 'NavigateToBlockAction':
-              void actionNavigateToBlockUpdate(block, action.blockId)
+              void actionNavigateToBlockUpdate(block, action.blockId, {
+                context: actionContext
+              })
               break
             default:
-              void actionDelete(block)
+              void actionDelete(block, { context: actionContext })
               break
           }
         }

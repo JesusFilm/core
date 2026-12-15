@@ -1,0 +1,533 @@
+import { generateKeyPairSync, randomUUID } from 'node:crypto'
+
+import { mockDeep } from 'vitest-mock-extended'
+
+import type { PrismaClient } from '@core/prisma/journeys/client'
+import { dynamicPolicy } from '@core/yoga/mcp/accessPolicy'
+import {
+  type ReadRequest,
+  fingerprint,
+  internalSignature,
+  postJson,
+  readRequest,
+  readTransportRequest,
+  signEnvelope
+} from '@core/yoga/mcp/readContract'
+
+import { discoveryCursor } from './mcpDiscovery'
+import { createJourneyReadHandler, useJourneyMcpReads } from './mcpReads'
+
+vi.mock('@core/yoga/mcp/mediaAvailability', async (original) => {
+  const actual =
+    await original<typeof import('@core/yoga/mcp/mediaAvailability')>()
+  return {
+    ...actual,
+    probeMediaAvailability: vi.fn(async (config) =>
+      config
+        ? actual.configuredMedia({
+            NODE_ENV: 'test',
+            MCP_MEDIA_ENABLED: 'true',
+            MCP_IMAGE_UPLOADS_ENABLED: 'true'
+          })
+        : actual.unavailableMedia('disabled')
+    )
+  }
+})
+
+const deliveryQueue = vi.hoisted(() => ({ getJob: vi.fn() }))
+vi.mock('../workers/revalidate/queue', () => ({ queue: deliveryQueue }))
+
+vi.mock('@core/yoga/mcp/readContract', async (original) => ({
+  ...(await original<typeof import('@core/yoga/mcp/readContract')>()),
+  postJson: vi.fn()
+}))
+
+const keys = generateKeyPairSync('rsa', { modulusLength: 2048 })
+const config = {
+  issuer: 'https://auth.example',
+  audience: 'https://gateway.example/mcp/reads',
+  environment: 'local',
+  publicKey: keys.publicKey.export({ format: 'jwk' }),
+  internalSecret: 'synthetic-internal-secret-at-least-32',
+  authorityUrl: 'https://auth.example',
+  authoritySecret: 'synthetic-authority-secret-at-least-32',
+  adminOrigin: 'https://admin.example',
+  editsEnabled: true
+}
+const permitId = '11111111-1111-4111-8111-111111111111'
+const input = {
+  tool: 'journey_preview' as const,
+  input: { journeyId: 'journey', expectedRevision: '1' }
+}
+
+function fixture(media = false) {
+  const db = mockDeep<PrismaClient>()
+  const journey = {
+    id: 'journey',
+    teamId: 'team',
+    title: 'private-title',
+    status: 'published',
+    aiEditingEnabled: true,
+    aiEditingGeneration: 1n,
+    revision: { revision: 1n },
+    userJourneys: [],
+    team: { userTeams: [{ userId: 'alice', role: 'member' }] }
+  }
+  db.journey.findMany
+    .mockResolvedValue([journey] as never)
+    .mockResolvedValueOnce([{ id: 'journey', teamId: 'team' }] as never)
+  db.journeyProfile.findUnique.mockResolvedValue({
+    acceptedTermsAt: new Date()
+  } as never)
+  db.block.findMany.mockResolvedValue([])
+  db.mcpReadExecution.findUniqueOrThrow.mockResolvedValue({
+    status: 'prepared'
+  } as never)
+  db.mcpReadExecution.findMany.mockResolvedValue([])
+  db.mcpEditNamespace.findUniqueOrThrow.mockResolvedValue({
+    id: 'connection',
+    actorId: 'alice',
+    clientId: 'client',
+    retiredAt: null
+  } as never)
+  db.$transaction.mockImplementation(async (callback) =>
+    (callback as (tx: PrismaClient) => Promise<unknown>)(db)
+  )
+  vi.mocked(postJson).mockImplementation(async (url) =>
+    url.endsWith('/prepare') ? { permitId } : {}
+  )
+  const claims = {
+    ...dynamicPolicy,
+    ...config,
+    purpose: 'gateway-dynamic-read-v1',
+    executorId: randomUUID(),
+    subject: 'alice',
+    clientId: 'client',
+    connectionId: 'connection',
+    grantVersion: 1,
+    journeyIds: ['journey'],
+    mode: 'view',
+    requestId: randomUUID(),
+    requestHash: fingerprint(input),
+    expiresAt: Date.now() + 60000,
+    consentExpiresAt: Date.now() + 86400000,
+    consentHistoryGeneration: 0,
+    scope: 'journeys:read'
+  }
+  const handler = createJourneyReadHandler(
+    {
+      ...config,
+      ...(media
+        ? {
+            media: {
+              url: 'https://media.example/mcp/media-sources',
+              internalSecret: config.internalSecret
+            }
+          }
+        : {})
+    },
+    db,
+    undefined,
+    { now: () => new Date() }
+  )
+  const invoke = (
+    requestInput: ReadRequest = input,
+    overrides: Record<string, unknown> = {},
+    stage: 'read' | 'output' = 'read',
+    dataHash?: string
+  ) => {
+    const credential = signEnvelope(
+      { ...claims, ...overrides },
+      keys.privateKey.export({ format: 'jwk' })
+    )
+    const body = JSON.stringify(
+      readTransportRequest.parse({
+        stage,
+        request: requestInput,
+        ...(stage === 'output' ? { dataHash, outputHash: 'a'.repeat(64) } : {})
+      })
+    )
+    return handler(
+      new Request('https://journeys.example/mcp/reads', {
+        method: 'POST',
+        headers: {
+          'x-mcp-context': credential,
+          'x-mcp-signature': internalSignature(
+            credential,
+            body,
+            config.internalSecret
+          )
+        },
+        body
+      })
+    )
+  }
+  return { db, journey, invoke }
+}
+
+describe('dynamic private owner release', () => {
+  beforeEach(() => vi.clearAllMocks())
+
+  it('routes file allocation and protected output through Gateway without a source gate or upload job', async () => {
+    const { invoke, db } = fixture(true)
+    const request = readRequest.parse({
+      tool: 'journey_media_start',
+      input: {
+        journeyId: 'journey',
+        kind: 'image_upload',
+        idempotencyKey: 'file',
+        file: {
+          name: 'one.png',
+          mime: 'image/png',
+          size: 100,
+          sha256: 'a'.repeat(64)
+        }
+      }
+    })
+    const overrides = {
+      mode: 'edit',
+      scope: 'journeys:edit',
+      requestHash: fingerprint(request)
+    }
+    vi.mocked(postJson).mockImplementation(async (url) =>
+      url === 'https://gateway.example/mcp/media'
+        ? {
+            data: {
+              createCloudflareUploadByFile: {
+                id: permitId,
+                uploadUrl: 'https://upload.imagedelivery.net/capability'
+              }
+            }
+          }
+        : url.endsWith('/prepare')
+          ? { permitId }
+          : {}
+    )
+    const response = await invoke(request, overrides)
+    expect(response.status).toBe(200)
+    const { data } = await response.json()
+    expect(data).toMatchObject({
+      kind: 'media_upload',
+      jobId: permitId,
+      state: 'provider_allocated'
+    })
+    expect(
+      (await invoke(request, overrides, 'output', fingerprint(data))).status
+    ).toBe(200)
+    expect(postJson).toHaveBeenCalledWith(
+      'https://gateway.example/mcp/media',
+      expect.objectContaining({ request, permitId, stage: 'output' }),
+      expect.stringMatching(/^MCP /),
+      15000
+    )
+    expect(postJson).toHaveBeenCalledWith(
+      'https://auth.example/internal/reads/prepare',
+      expect.objectContaining({ media: false }),
+      expect.any(String)
+    )
+    expect(db.block.update).not.toHaveBeenCalled()
+    expect(db.journeyRevision.update).not.toHaveBeenCalled()
+  })
+
+  it('starts explicitly authorized planning activity without changing journey content', async () => {
+    const { db, invoke } = fixture()
+    const request = {
+      tool: 'journey_activity',
+      input: {
+        journeyId: 'journey',
+        action: 'start',
+        activityId: randomUUID(),
+        idempotencyKey: randomUUID()
+      }
+    } satisfies ReadRequest
+    const response = await invoke(request, {
+      mode: 'edit',
+      scope: 'journeys:edit',
+      requestHash: fingerprint(request)
+    })
+    expect(response.status).toBe(200)
+    expect(await response.json()).toMatchObject({
+      data: {
+        kind: 'journey_activity',
+        active: true,
+        activityId: request.input.activityId
+      }
+    })
+    expect(db.mcpJourneyActivity.upsert).toHaveBeenCalledOnce()
+    expect(db.block.update).not.toHaveBeenCalled()
+    expect(db.journeyRevision.update).not.toHaveBeenCalled()
+  })
+
+  it('releases the stored activity receipt under fresh rights without renewing during output', async () => {
+    const { db, invoke } = fixture()
+    const request = {
+      tool: 'journey_activity',
+      input: {
+        journeyId: 'journey',
+        action: 'start',
+        activityId: randomUUID(),
+        idempotencyKey: randomUUID()
+      }
+    } satisfies ReadRequest
+    const identity = {
+      mode: 'edit',
+      scope: 'journeys:edit',
+      requestHash: fingerprint(request)
+    }
+    const first = await invoke(request, identity)
+    expect(first.status).toBe(200)
+    const { data } = await first.json()
+    const stored = db.mcpJourneyActivitySignal.create.mock.calls[0][0].data
+    db.mcpJourneyActivitySignal.findUnique.mockResolvedValue(stored as never)
+    const output = await invoke(request, identity, 'output', fingerprint(data))
+    expect(output.status).toBe(200)
+    expect(db.mcpJourneyActivity.upsert).toHaveBeenCalledTimes(1)
+    vi.mocked(postJson).mockRejectedValue(new Error('revoked'))
+    expect(
+      (await invoke(request, identity, 'output', fingerprint(data))).status
+    ).toBe(403)
+  })
+
+  it.each(['view', 'wrong-journey', 'no-edit-rights', 'disabled', 'revoked'])(
+    'denies activity for %s before storing presence',
+    async (reason) => {
+      const { db, journey, invoke } = fixture()
+      const request = {
+        tool: 'journey_activity',
+        input: {
+          journeyId: 'journey',
+          action: 'start',
+          activityId: randomUUID(),
+          idempotencyKey: randomUUID()
+        }
+      } satisfies ReadRequest
+      if (reason === 'no-edit-rights') journey.team.userTeams = []
+      if (reason === 'disabled') journey.aiEditingEnabled = false
+      if (reason === 'revoked')
+        vi.mocked(postJson).mockRejectedValue(new Error('Access denied'))
+      const response = await invoke(request, {
+        mode: reason === 'view' ? 'view' : 'edit',
+        scope: 'journeys:edit',
+        journeyIds: reason === 'wrong-journey' ? ['other'] : ['journey'],
+        requestHash: fingerprint(request)
+      })
+      expect(response.status).toBe(403)
+      expect(db.mcpJourneyActivity.upsert).not.toHaveBeenCalled()
+    }
+  )
+
+  it('settles and cleans up accepted work while Redis delivery readiness never resolves', async () => {
+    const { db } = fixture()
+    db.mcpEditExecution.findMany.mockResolvedValue([])
+    db.mcpEditNamespace.findMany.mockResolvedValue([])
+    db.mcpEditEffect.findMany
+      .mockResolvedValueOnce([
+        {
+          id: 'intent',
+          payload: { version: '1', revision: '2', paths: ['/home/live'] }
+        }
+      ] as never)
+      .mockResolvedValue([])
+    deliveryQueue.getJob.mockImplementation(() => new Promise(() => undefined))
+    const handler = createJourneyReadHandler(config, db)
+    const plugin = useJourneyMcpReads(handler)
+    try {
+      ;(plugin.onYogaInit as () => void)()
+      await vi.waitFor(
+        () => expect(db.mcpEditNamespace.findMany).toHaveBeenCalled(),
+        { timeout: 200 }
+      )
+      await handler.reconcile()
+      expect(db.mcpEditExecution.findMany).toHaveBeenCalledTimes(2)
+    } finally {
+      await (plugin.onDispose as () => void)()
+    }
+  })
+
+  it('withholds unconfigured media while advertising content commands for eligible draft and published journeys', async () => {
+    const { invoke, db, journey } = fixture()
+    journey.status = 'draft'
+    db.journey.findMany.mockReset().mockResolvedValue([journey] as never)
+    const request = { tool: 'journeys_list' as const, input: { limit: 50 } }
+    const overrides = {
+      requestHash: fingerprint(request),
+      journeyIds: [],
+      mode: 'edit'
+    }
+    const { data } = await (await invoke(request, overrides)).json()
+    expect(data.journeys[0].allowedOperations).toEqual(
+      expect.arrayContaining([
+        'journey_edit',
+        'journey_history',
+        'journey_undo',
+        'journey_redo',
+        'journey_operation_get'
+      ])
+    )
+    expect(data.journeys[0].commands).toEqual(
+      expect.arrayContaining([
+        'typography_set',
+        'button_set',
+        'step_add',
+        'response_set'
+      ])
+    )
+    expect(data.journeys[0].commands).not.toContain('image_set')
+    expect(
+      (await invoke(request, overrides, 'output', fingerprint(data))).status
+    ).toBe(200)
+    journey.status = 'published'
+    const published = await (await invoke(request, overrides)).json()
+    expect(published.data.journeys[0].allowedOperations).toContain(
+      'journey_edit'
+    )
+    expect(published.data.journeys[0].commands).toContain('step_add')
+    expect(published.data.journeys[0].commands).not.toContain('image_set')
+  })
+
+  it.each(['edit', 'view'])(
+    'discovers configured media only with current %s authority',
+    async (mode) => {
+      const { invoke, db, journey } = fixture(true)
+      db.journey.findMany.mockReset().mockResolvedValue([journey] as never)
+      const request = { tool: 'journeys_list' as const, input: { limit: 50 } }
+      const { data } = await (
+        await invoke(request, {
+          requestHash: fingerprint(request),
+          journeyIds: [],
+          mode
+        })
+      ).json()
+      expect(data.journeys[0].commands.includes('image_set')).toBe(
+        mode === 'edit'
+      )
+      expect(
+        data.journeys[0].allowedOperations.includes('journey_media_start')
+      ).toBe(mode === 'edit')
+      expect(data.mediaAvailability.imageUploads).toBe(mode === 'edit')
+    }
+  )
+
+  it('releases an explicit restart result through normal admission after a snapshot change', async () => {
+    const { invoke, db, journey } = fixture()
+    db.journey.findMany.mockReset().mockImplementation((args) => {
+      const ids = args?.where?.id
+      const selectedIds =
+        typeof ids === 'object' && Array.isArray(ids.in) ? ids.in : undefined
+      const selected = selectedIds
+        ? [journey].filter(({ id }) => selectedIds.includes(id))
+        : [journey]
+      return Promise.resolve(selected) as never
+    })
+    const request = {
+      tool: 'journeys_list' as const,
+      input: {
+        cursor: discoveryCursor('a'.repeat(64), 50, config.internalSecret),
+        limit: 50
+      }
+    }
+    const overrides = { requestHash: fingerprint(request), journeyIds: [] }
+    const response = await invoke(request, overrides)
+    expect(response.status).toBe(200)
+    const { data } = await response.json()
+    expect(data).toEqual({
+      contractVersion: '1',
+      kind: 'read_failure',
+      code: 'REVISION_CONFLICT'
+    })
+    expect(
+      (await invoke(request, overrides, 'output', fingerprint(data))).status
+    ).toBe(200)
+  })
+
+  it('reports Media availability without adding capabilities to dynamic discovery', async () => {
+    const { invoke, db, journey } = fixture()
+    db.journey.findMany.mockReset().mockResolvedValue([journey] as never)
+    const request = { tool: 'journeys_list' as const, input: { limit: 50 } }
+    const overrides = { requestHash: fingerprint(request), journeyIds: [] }
+
+    const response = await invoke(request, overrides)
+    expect(response.status).toBe(200)
+    const { data } = await response.json()
+    expect(data).toMatchObject({
+      mediaAvailability: { state: 'disabled', sources: false },
+      journeys: [
+        {
+          id: journey.id,
+          allowedOperations: ['journey_read', 'journey_preview']
+        }
+      ],
+      nextCursor: null
+    })
+    expect(
+      (await invoke(request, overrides, 'output', fingerprint(data))).status
+    ).toBe(200)
+  })
+
+  it('reads published private preview under current rights with no visitor effects', async () => {
+    const { invoke, db } = fixture()
+    const response = await invoke()
+    expect(response.status).toBe(200)
+    expect(response.headers.get('Cache-Control')).toBe('private, no-store')
+    expect(await response.json()).toMatchObject({
+      data: {
+        journeyId: 'journey',
+        previewLink: expect.stringContaining('/journeys/journey/preview')
+      }
+    })
+    expect(db.journey.findMany).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ aiEditingEnabled: true })
+      })
+    )
+    expect(db.visitor.create).not.toHaveBeenCalled()
+    expect(db.event.create).not.toHaveBeenCalled()
+  })
+
+  it.each(['subject', 'resource', 'payload', 'version', 'team'])(
+    'denies changed %s before private output',
+    async (change) => {
+      const { invoke, journey } = fixture()
+      if (change === 'team') {
+        vi.mocked(postJson).mockImplementation(async (url) => {
+          if (url.endsWith('/prepare')) {
+            journey.teamId = 'forged-team'
+            return { permitId }
+          }
+          return {}
+        })
+      }
+      const response = await invoke(
+        change === 'payload'
+          ? { ...input, input: { ...input.input, expectedRevision: '2' } }
+          : input,
+        change === 'subject'
+          ? { subject: 'bob' }
+          : change === 'resource'
+            ? { journeyIds: ['foreign'] }
+            : change === 'version'
+              ? { policyVersion: 2 }
+              : {}
+      )
+      expect(response.status).toBe(403)
+      expect(await response.text()).not.toContain('private-title')
+    }
+  )
+
+  it('rechecks rights and setting before buffered output and contains stale gate denial', async () => {
+    const { invoke, db } = fixture()
+    const first = await invoke()
+    const { data } = await first.json()
+    db.journey.findMany
+      .mockResolvedValueOnce([{ id: 'journey', teamId: 'team' }] as never)
+      .mockResolvedValueOnce([])
+    const denied = await invoke(input, {}, 'output', fingerprint(data))
+    expect(denied.status).toBe(403)
+    expect(await denied.text()).not.toContain('private-title')
+    vi.mocked(postJson).mockImplementation(async (url) => {
+      if (url.endsWith('/accept')) throw new Error('stale generation')
+      return { permitId }
+    })
+    expect((await invoke()).status).toBe(403)
+  })
+})

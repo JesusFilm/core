@@ -64,7 +64,7 @@ export function MultiselectEdit({
 
     addBlock({
       block: option,
-      execute() {
+      execute(_parameters?: unknown, actionContext?: Record<string, unknown>) {
         dispatch({
           type: 'SetEditorFocusAction',
           selectedBlockId: option.id
@@ -100,7 +100,8 @@ export function MultiselectEdit({
                 }
               })
             }
-          }
+          },
+          context: actionContext
         })
       }
     })

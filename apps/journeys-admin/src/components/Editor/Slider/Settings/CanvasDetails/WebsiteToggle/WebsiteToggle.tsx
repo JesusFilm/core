@@ -24,7 +24,7 @@ export function WebsiteToggle(): ReactElement {
         execute: { currentMode },
         undo: { currentMode: !currentMode }
       },
-      execute({ currentMode }) {
+      execute({ currentMode }, actionContext?: Record<string, unknown>) {
         void journeyUpdate({
           variables: {
             id: journey.id,
@@ -35,7 +35,8 @@ export function WebsiteToggle(): ReactElement {
               ...journey,
               website: currentMode
             }
-          }
+          },
+          context: actionContext
         })
       }
     })

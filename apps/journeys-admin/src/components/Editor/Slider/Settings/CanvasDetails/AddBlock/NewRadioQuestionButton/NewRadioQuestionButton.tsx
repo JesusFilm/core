@@ -97,7 +97,7 @@ export function NewRadioQuestionButton(): ReactElement {
 
     addBlock({
       block: radioQuestionBlock,
-      execute() {
+      execute(_parameters?: unknown, actionContext?: Record<string, unknown>) {
         void radioQuestionBlockCreate({
           variables: {
             input: {
@@ -127,7 +127,8 @@ export function NewRadioQuestionButton(): ReactElement {
             blockCreateUpdate(cache, journey.id, data?.radioQuestionBlockCreate)
             blockCreateUpdate(cache, journey.id, data?.radioOption1)
             blockCreateUpdate(cache, journey.id, data?.radioOption2)
-          }
+          },
+          context: actionContext
         })
       }
     })

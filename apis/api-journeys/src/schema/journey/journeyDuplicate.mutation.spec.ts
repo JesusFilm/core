@@ -64,6 +64,8 @@ describe('journeyDuplicate', () => {
       id: 'journeyId',
       title: 'Embed',
       slug: 'embed-journeyId',
+      aiEditingEnabled: true,
+      aiEditingGeneration: 23n,
       teamId: 'teamId',
       template: false,
       userJourneys: [],
@@ -74,6 +76,7 @@ describe('journeyDuplicate', () => {
       chatButtons: []
     }
     const duplicate = {
+      status: 'published',
       id: 'duplicateJourneyId',
       teamId: 'teamId',
       userJourneys: [],
@@ -95,7 +98,9 @@ describe('journeyDuplicate', () => {
     expect(prismaMock.journey.create).toHaveBeenCalledWith({
       data: expect.objectContaining({
         title: 'Embed',
-        slug: 'embed-duplicatejourneyid'
+        slug: 'embed-duplicatejourneyid',
+        aiEditingEnabled: false,
+        aiEditingGeneration: 0n
       })
     })
   })

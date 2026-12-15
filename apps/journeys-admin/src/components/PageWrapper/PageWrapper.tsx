@@ -26,6 +26,7 @@ interface PageWrapperProps {
   fadeInNavBar?: boolean
   backHref?: string
   backHrefHistory?: boolean
+  mainBodyOverlay?: ReactNode
   mainHeaderChildren?: ReactNode
   mainBodyPadding?: boolean
   children?: ReactNode
@@ -52,6 +53,7 @@ export function PageWrapper({
   fadeInNavBar = false,
   backHref,
   backHrefHistory,
+  mainBodyOverlay,
   mainHeaderChildren,
   mainBodyPadding = true,
   children,
@@ -88,6 +90,7 @@ export function PageWrapper({
           [theme.breakpoints.down('md')]: { overflowY: 'auto' },
           overflow: 'hidden'
         }}
+        data-ai-setup-banner-region
         data-testid="JourneysAdminPageWrapper"
       >
         <Stack direction={{ md: 'row' }} sx={{ height: 'inherit' }}>
@@ -132,7 +135,7 @@ export function PageWrapper({
                 <Box
                   sx={{
                     position: 'fixed',
-                    bottom: 16,
+                    bottom: 'calc(16px + var(--ai-setup-banner-height, 0px))',
                     right: 16,
                     // Below modals (1300) so FAB doesn't overlap dialog buttons (NES-1474)
                     zIndex: (theme) => theme.zIndex.fab
@@ -178,6 +181,8 @@ export function PageWrapper({
                           ? `calc(100vw - ${navbar.width})`
                           : '100vw'
                   },
+                  position: 'relative',
+                  minHeight: 0,
                   height: showMainHeader
                     ? `calc(100% - ${toolbar.height})`
                     : '100%'
@@ -190,6 +195,7 @@ export function PageWrapper({
                 >
                   {children}
                 </MainPanelBody>
+                {mainBodyOverlay}
               </Stack>
             </Stack>
             {sidePanelChildren != null && (

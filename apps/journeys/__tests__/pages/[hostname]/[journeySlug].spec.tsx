@@ -54,12 +54,20 @@ describe('custom domain /<journeySlug>', () => {
     mockQuery.mockResolvedValue({ data: { journey } })
   })
 
-  it('renders og:url with the hostname of the route', async () => {
+  it('renders the custom-domain og:url at the canonical journey route', async () => {
     const result = await getStaticProps(
       routeContext({ hostname: HOSTNAME, journeySlug: journey.slug })
     )
     if (!('props' in result)) throw new Error('expected props')
 
+    expect(mockQuery).toHaveBeenCalledWith(
+      expect.objectContaining({
+        variables: expect.objectContaining({
+          id: journey.slug,
+          options: expect.objectContaining({ hostname: HOSTNAME })
+        })
+      })
+    )
     expect(result.props).toHaveProperty('hostname', HOSTNAME)
     expect(result.props).not.toHaveProperty('host')
     render(<HostSlugPage {...result.props} />)

@@ -45,7 +45,7 @@ export function Color(): ReactElement {
         execute: { color },
         undo: { color: selectedBlock.buttonColor }
       },
-      execute({ color }) {
+      execute({ color }, actionContext?: Record<string, unknown>) {
         dispatch({
           type: 'SetEditorFocusAction',
           selectedBlock,
@@ -62,7 +62,8 @@ export function Color(): ReactElement {
               color,
               __typename: 'ButtonBlock'
             }
-          }
+          },
+          context: actionContext
         })
       }
     })

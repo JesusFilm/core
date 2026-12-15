@@ -222,7 +222,7 @@ function resolveProviderProfile(firebaseUser: UserRecord): {
 }
 
 export async function findOrFetchUser(
-  query: { select?: Prisma.UserSelect; include?: undefined },
+  query: { select?: Prisma.UserSelect; include?: Prisma.UserInclude },
   userId: string,
   redirect: string | undefined = undefined,
   app?: AppType | undefined

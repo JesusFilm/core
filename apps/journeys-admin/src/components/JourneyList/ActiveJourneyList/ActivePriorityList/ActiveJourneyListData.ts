@@ -53,6 +53,7 @@ const newUserJourney: UserJourney = {
 
 export const defaultJourney: Journey = {
   __typename: 'Journey',
+  aiEditingEnabled: false,
   id: 'journey1.id',
   title: 'Default Journey Heading',
   description: null,

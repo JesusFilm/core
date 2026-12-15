@@ -5,7 +5,11 @@
 
 import { Logger } from 'pino'
 
-import { Prisma, prisma } from '@core/prisma/media/client'
+import {
+  Prisma,
+  prisma,
+  rethrowCoordinatedMediaFailure
+} from '@core/prisma/media/client'
 import type { VideoVariant } from '@core/prisma/media/client'
 
 import { ensureLanguageHasVideosTrue } from '../../../lib/languages/ensureLanguageHasVideos'
@@ -433,8 +437,8 @@ export async function saveUploadedVideoVariant({
   return variant
 }
 
-// Removes the files and the Mux asset behind a Variant. Failures are reported
-// and skipped, so they never block the delete itself.
+// Removes a Variant’s files and Mux asset. Cleanup failures are best effort
+// outside a coordinated write. A coordinated write must roll back on failure.
 async function deleteVariantMedia(
   variant: Prisma.VideoVariantGetPayload<{
     include: { downloads: true; muxVideo: true }
@@ -460,6 +464,7 @@ async function deleteVariantMedia(
 
       await prisma.cloudflareR2.delete({ where: { id: assetId } })
     } catch (error) {
+      rethrowCoordinatedMediaFailure(error)
       console.error(`Failed to delete R2 asset ${assetId}:`, error)
       notifyMediaSlackOfOperationFailure({
         operation: 'Video variant R2 cleanup failed',
@@ -479,6 +484,7 @@ async function deleteVariantMedia(
 
     await prisma.muxVideo.delete({ where: { id: muxVideoId } })
   } catch (error) {
+    rethrowCoordinatedMediaFailure(error)
     console.error(`Failed to delete Mux video ${muxVideoId}:`, error)
     notifyMediaSlackOfOperationFailure({
       operation: 'Video variant Mux cleanup failed',

@@ -3,6 +3,7 @@ import { GraphQLError } from 'graphql'
 import { prisma } from '@core/prisma/journeys/client'
 
 import { Action, ability, subject } from '../../lib/auth/ability'
+import { countJourneySave } from '../../lib/journeySaveCounts'
 import { builder } from '../builder'
 
 import { JourneyThemeCreateInput } from './inputs'
@@ -49,7 +50,7 @@ builder.mutationField('journeyThemeCreate', (t) =>
               extensions: { code: 'BAD_USER_INPUT' }
             })
 
-          return tx.journeyTheme.create({
+          const result = await tx.journeyTheme.create({
             ...query,
             data: {
               journeyId: String(input.journeyId),
@@ -59,6 +60,12 @@ builder.mutationField('journeyThemeCreate', (t) =>
               labelFont: input.labelFont ?? null
             }
           })
+          await countJourneySave(tx, {
+            journeyId: journey.id,
+            source: 'admin',
+            contentChanged: true
+          })
+          return result
         })
       }
     })

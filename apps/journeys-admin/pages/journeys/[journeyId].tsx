@@ -1,5 +1,4 @@
 import { NormalizedCacheObject, gql } from '@apollo/client'
-import { useQuery } from '@apollo/client/react'
 import { GetServerSidePropsContext } from 'next'
 import { useRouter } from 'next/router'
 import { useTranslation } from 'next-i18next/pages'
@@ -9,12 +8,7 @@ import { Configure, InstantSearch } from 'react-instantsearch'
 
 import { useInstantSearchClient } from '@core/journeys/ui/algolia/InstantSearchProvider'
 import { ActiveContent } from '@core/journeys/ui/EditorProvider'
-import { JOURNEY_FIELDS } from '@core/journeys/ui/JourneyProvider/journeyFields'
 
-import {
-  GetAdminJourney,
-  GetAdminJourneyVariables
-} from '../../__generated__/GetAdminJourney'
 import {
   GetCustomDomains,
   GetCustomDomainsVariables
@@ -29,6 +23,7 @@ import {
 } from '../../__generated__/UserJourneyOpen'
 import { AccessDenied } from '../../src/components/AccessDenied'
 import { Editor } from '../../src/components/Editor'
+import { agentIssuer } from '../../src/libs/agentIssuer'
 import { useAuth } from '../../src/libs/auth'
 import {
   getAuthTokens,
@@ -36,16 +31,11 @@ import {
   toUser
 } from '../../src/libs/auth/getAuthTokens'
 import { initAndAuthApp } from '../../src/libs/initAndAuthApp'
+import { mcpPublicUrl } from '../../src/libs/mcpPublicUrl'
+import { useAdminJourneyQuery } from '../../src/libs/useAdminJourneyQuery/useAdminJourneyQuery'
 import { GET_CUSTOM_DOMAINS } from '../../src/libs/useCustomDomainsQuery/useCustomDomainsQuery'
 
-export const GET_ADMIN_JOURNEY = gql`
-  ${JOURNEY_FIELDS}
-  query GetAdminJourney($id: ID!) {
-    journey: adminJourney(id: $id, idType: databaseId) {
-      ...JourneyFields
-    }
-  }
-`
+export { GET_ADMIN_JOURNEY } from '../../src/libs/useAdminJourneyQuery/useAdminJourneyQuery'
 
 export const GET_SSR_ADMIN_JOURNEY = gql`
   query GetSSRAdminJourney($id: ID!) {
@@ -75,12 +65,18 @@ function JourneyEditPage({ status }): ReactElement {
   const { t } = useTranslation('apps-journeys-admin')
   const router = useRouter()
   const { user } = useAuth()
-  const { data } = useQuery<GetAdminJourney, GetAdminJourneyVariables>(
-    GET_ADMIN_JOURNEY,
-    {
-      variables: { id: router.query.journeyId as string }
-    }
+  const {
+    data,
+    appliedUpdate,
+    refreshFailed,
+    retry,
+    accessDenied,
+    agentActive
+  } = useAdminJourneyQuery(
+    router.query.journeyId as string,
+    status !== 'noAccess' ? user?.id : undefined
   )
+  const noAccess = status === 'noAccess' || accessDenied
 
   const searchClient = useInstantSearchClient()
 
@@ -97,7 +93,7 @@ function JourneyEditPage({ status }): ReactElement {
       />
       <NextSeo
         title={
-          status === 'noAccess'
+          noAccess
             ? t('Request Access')
             : data?.journey?.title != null
               ? t('Edit {{title}}', { title: data.journey.title })
@@ -105,10 +101,14 @@ function JourneyEditPage({ status }): ReactElement {
         }
         description={data?.journey?.description ?? undefined}
       />
-      {status === 'noAccess' ? (
+      {noAccess ? (
         <AccessDenied />
       ) : (
         <Editor
+          appliedUpdate={appliedUpdate}
+          refreshFailed={refreshFailed}
+          agentActive={agentActive}
+          onRetry={retry}
           journey={data?.journey ?? undefined}
           selectedStepId={router.query.stepId as string | undefined}
           initialState={{
@@ -180,6 +180,10 @@ export const getServerSideProps = async (ctx: GetServerSidePropsContext) => {
     if ((error as Error).message === 'user is not allowed to view journey') {
       return {
         props: {
+          mcpOnboarding: {
+            issuer: agentIssuer(process.env) ?? null,
+            publicUrl: mcpPublicUrl(process.env)
+          },
           status: 'noAccess',
           userSerialized: JSON.stringify(user),
           ...translations,
@@ -195,6 +199,10 @@ export const getServerSideProps = async (ctx: GetServerSidePropsContext) => {
   return {
     props: {
       status: 'success',
+      mcpOnboarding: {
+        issuer: agentIssuer(process.env) ?? null,
+        publicUrl: mcpPublicUrl(process.env)
+      },
       userSerialized: JSON.stringify(user),
       ...translations,
       flags,

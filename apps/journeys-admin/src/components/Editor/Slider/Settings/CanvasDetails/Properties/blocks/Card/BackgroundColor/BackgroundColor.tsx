@@ -232,7 +232,7 @@ export function BackgroundColor({
             color: selectedColor
           }
         },
-        execute: async ({ color }) => {
+        execute: async ({ color }, actionContext?: Record<string, unknown>) => {
           dispatch({
             type: 'SetEditorFocusAction',
             activeSlide: ActiveSlide.Content,
@@ -252,7 +252,8 @@ export function BackgroundColor({
                 __typename: 'CardBlock',
                 backgroundColor: color === 'null' ? null : color
               }
-            }
+            },
+            context: actionContext
           })
         }
       })
@@ -292,7 +293,7 @@ export function BackgroundColor({
             blur: cardBlock.backdropBlur ?? 20
           }
         },
-        execute: async ({ blur }) => {
+        execute: async ({ blur }, actionContext?: Record<string, unknown>) => {
           dispatch({
             type: 'SetEditorFocusAction',
             activeSlide: ActiveSlide.Content,
@@ -312,7 +313,8 @@ export function BackgroundColor({
                 __typename: 'CardBlock',
                 backdropBlur: blur
               }
-            }
+            },
+            context: actionContext
           })
         }
       })

@@ -107,7 +107,10 @@ export function RadioOptionEdit({
           runDispatch: true
         }
       },
-      execute({ label, context, runDispatch }) {
+      execute(
+        { label, context, runDispatch },
+        actionContext?: Record<string, unknown>
+      ) {
         if (runDispatch)
           dispatch({
             type: 'SetEditorFocusAction',
@@ -127,8 +130,11 @@ export function RadioOptionEdit({
             }
           },
           context: {
-            debounceKey: `RadioOptionBlock:${id}`,
-            ...context
+            ...{
+              debounceKey: `RadioOptionBlock:${id}`,
+              ...context
+            },
+            ...actionContext
           }
         })
       }

@@ -51,7 +51,7 @@ export function Spacing({ value, setValue }: SpacingProps): ReactElement {
         execute: { spacing },
         undo: { spacing: selectedBlock?.spacing }
       },
-      execute({ spacing }) {
+      execute({ spacing }, actionContext?: Record<string, unknown>) {
         void spacerSpacingUpdate({
           variables: {
             id: selectedBlock.id,
@@ -63,7 +63,8 @@ export function Spacing({ value, setValue }: SpacingProps): ReactElement {
               spacing,
               __typename: 'SpacerBlock'
             }
-          }
+          },
+          context: actionContext
         }).then(() => {
           setValue(spacing)
         })

@@ -71,7 +71,7 @@ export function NewTypographyButton(): ReactElement {
 
     addBlock({
       block: typographyBlock,
-      execute() {
+      execute(_parameters?: unknown, actionContext?: Record<string, unknown>) {
         void typographyBlockCreate({
           variables: {
             input: {
@@ -85,7 +85,8 @@ export function NewTypographyButton(): ReactElement {
           optimisticResponse: { typographyBlockCreate: typographyBlock },
           update(cache, { data }) {
             blockCreateUpdate(cache, journey?.id, data?.typographyBlockCreate)
-          }
+          },
+          context: actionContext
         })
       }
     })

@@ -78,7 +78,10 @@ export function Hint(): ReactElement {
           runDispatch: true
         }
       },
-      execute({ hint, context, runDispatch }) {
+      execute(
+        { hint, context, runDispatch },
+        actionContext?: Record<string, unknown>
+      ) {
         if (runDispatch)
           dispatch({
             type: 'SetEditorFocusAction',
@@ -100,8 +103,11 @@ export function Hint(): ReactElement {
             }
           },
           context: {
-            debounceKey: `TextResponseBlock:${selectedBlock.id}`,
-            ...context
+            ...{
+              debounceKey: `TextResponseBlock:${selectedBlock.id}`,
+              ...context
+            },
+            ...actionContext
           }
         })
       }

@@ -1,5 +1,6 @@
 import { gql } from '@apollo/client'
 import { useQuery } from '@apollo/client/react'
+import Button from '@mui/material/Button'
 import Divider from '@mui/material/Divider'
 import IconButton from '@mui/material/IconButton'
 import MuiMenu from '@mui/material/Menu'
@@ -39,9 +40,10 @@ export const GET_ROLE = gql`
 
 interface MenuProps {
   user?: User | null
+  onJourneyDetailsClick?: () => void
 }
 
-export function Menu({ user }: MenuProps): ReactElement {
+export function Menu({ user, onJourneyDetailsClick }: MenuProps): ReactElement {
   const { t } = useTranslation('apps-journeys-admin')
   const mdUp = useMediaQuery((theme: Theme) => theme.breakpoints.up('md'))
   const { journey } = useJourney()
@@ -59,6 +61,11 @@ export function Menu({ user }: MenuProps): ReactElement {
   }
   function handleCloseMenu(): void {
     setAnchorEl(null)
+  }
+
+  function handleJourneyDetailsClick(): void {
+    onJourneyDetailsClick?.()
+    handleCloseMenu()
   }
 
   return (
@@ -92,7 +99,18 @@ export function Menu({ user }: MenuProps): ReactElement {
           }
         }}
       >
-        {!mdUp && <JourneyDetails />}
+        {!mdUp &&
+          (onJourneyDetailsClick != null ? (
+            <Button
+              onClick={handleJourneyDetailsClick}
+              color="secondary"
+              aria-label={t('Click to edit')}
+            >
+              <JourneyDetails showAiEditingBadge />
+            </Button>
+          ) : (
+            <JourneyDetails />
+          ))}
         <DetailsItem variant="menu-item" onClose={handleCloseMenu} />
         {!mdUp && <Divider data-testid="details-menu-divider" />}
         {isTemplate && !isLocalTemplate && (

@@ -66,7 +66,11 @@ export function ImageOptions(): ReactElement {
     // A live select from the secondary image drawer skips the refocus so the
     // card does not slide back into view; undo/redo always refocus to show the
     // change, matching the rest of the editor.
-    function update(block: ImageBlock, focus: boolean): void {
+    function update(
+      block: ImageBlock,
+      focus: boolean,
+      actionContext?: Record<string, unknown>
+    ): void {
       if (focus)
         dispatch({
           type: 'SetEditorFocusAction',
@@ -80,7 +84,8 @@ export function ImageOptions(): ReactElement {
         },
         optimisticResponse: {
           imageBlockUpdate: block
-        }
+        },
+        context: actionContext
       })
     }
 
@@ -89,9 +94,12 @@ export function ImageOptions(): ReactElement {
         execute: block,
         undo: undoBlock ?? imageBlock
       },
-      execute: (block) => update(block, shouldFocus),
-      undo: (block) => update(block, true),
-      redo: (block) => update(block, true)
+      execute: (block, actionContext?: Record<string, unknown>) =>
+        update(block, shouldFocus, actionContext),
+      undo: (block, actionContext?: Record<string, unknown>) =>
+        update(block, true, actionContext),
+      redo: (block, actionContext?: Record<string, unknown>) =>
+        update(block, true, actionContext)
     })
   }
 

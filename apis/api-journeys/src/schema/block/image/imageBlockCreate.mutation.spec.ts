@@ -1,7 +1,8 @@
 import { type MockedFunction, vi } from 'vitest'
 
 import { getClient } from '../../../../test/client'
-import { prismaMock } from '../../../../test/prismaMock'
+import { mockJourneyRead } from '../../../../test/journeyReadFixture'
+import { createTransactionMock, prismaMock } from '../../../../test/prismaMock'
 import { Action, ability } from '../../../lib/auth/ability'
 import { fetchJourneyWithAclIncludes } from '../../../lib/auth/fetchJourneyWithAclIncludes'
 import { graphql } from '../../../lib/graphql/subgraphGraphql'
@@ -82,13 +83,14 @@ describe('imageBlockCreate', () => {
 
   beforeEach(() => {
     vi.clearAllMocks()
+    mockJourneyRead()
     ;(fetchJourneyWithAclIncludes as any).mockResolvedValue({ id: 'journeyId' })
     mockAbility.mockReturnValue(true)
     prismaMock.block.findMany.mockResolvedValue([])
   })
 
   it('creates image block when authorized', async () => {
-    const tx = {
+    const tx = createTransactionMock({
       block: {
         create: vi.fn().mockResolvedValue({
           ...mockBlock,
@@ -97,7 +99,7 @@ describe('imageBlockCreate', () => {
         findMany: vi.fn().mockResolvedValue([])
       },
       journey: { update: vi.fn().mockResolvedValue({ id: 'journeyId' }) }
-    }
+    })
     prismaMock.$transaction.mockImplementation(async (cb: any) => await cb(tx))
 
     const result = await authClient({
@@ -159,7 +161,7 @@ describe('imageBlockCreate', () => {
       journeyId: 'journeyId',
       parentBlockId: 'parentId'
     }
-    const tx = {
+    const tx = createTransactionMock({
       block: {
         create: vi.fn().mockResolvedValue({
           ...mockBlock,
@@ -174,7 +176,7 @@ describe('imageBlockCreate', () => {
         update: vi.fn().mockResolvedValue(oldCoverBlock)
       },
       journey: { update: vi.fn().mockResolvedValue({ id: 'journeyId' }) }
-    }
+    })
     prismaMock.$transaction.mockImplementation(async (cb: any) => await cb(tx))
 
     const coverInput = {
@@ -218,7 +220,7 @@ describe('imageBlockCreate', () => {
   })
 
   it('creates image block without parentBlockId', async () => {
-    const tx = {
+    const tx = createTransactionMock({
       block: {
         create: vi.fn().mockResolvedValue({
           ...mockBlock,
@@ -228,7 +230,7 @@ describe('imageBlockCreate', () => {
         findMany: vi.fn().mockResolvedValue([])
       },
       journey: { update: vi.fn().mockResolvedValue({ id: 'journeyId' }) }
-    }
+    })
     prismaMock.$transaction.mockImplementation(async (cb: any) => await cb(tx))
 
     const { parentBlockId, ...inputWithoutParent } = input
@@ -267,7 +269,7 @@ describe('imageBlockCreate', () => {
       customizable: true,
       parentOrder: 2
     }
-    const tx = {
+    const tx = createTransactionMock({
       block: {
         create: vi.fn().mockResolvedValue({
           ...fullBlock,
@@ -276,7 +278,7 @@ describe('imageBlockCreate', () => {
         findMany: vi.fn().mockResolvedValue([{}, {}])
       },
       journey: { update: vi.fn().mockResolvedValue({ id: 'journeyId' }) }
-    }
+    })
     prismaMock.$transaction.mockImplementation(async (cb: any) => await cb(tx))
 
     const fullInput = {

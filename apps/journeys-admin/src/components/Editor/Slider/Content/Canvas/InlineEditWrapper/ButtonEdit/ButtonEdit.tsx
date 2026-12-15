@@ -95,7 +95,10 @@ export function ButtonEdit({
           runDispatch: true
         }
       },
-      execute({ label, context, runDispatch }) {
+      execute(
+        { label, context, runDispatch },
+        actionContext?: Record<string, unknown>
+      ) {
         if (runDispatch)
           dispatch({
             type: 'SetEditorFocusAction',
@@ -115,8 +118,11 @@ export function ButtonEdit({
             }
           },
           context: {
-            debounceKey: `ButtonBlock:${id}`,
-            ...context
+            ...{
+              debounceKey: `ButtonBlock:${id}`,
+              ...context
+            },
+            ...actionContext
           }
         })
       }

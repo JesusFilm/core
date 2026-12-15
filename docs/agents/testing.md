@@ -10,7 +10,7 @@ walk up from the spec to the nearest `vitest.config.mts`:
 | ---------- | ------------------------------------------------------------------------------------------------------------------- |
 | `apps/`    | `arclight`, `journeys`, `journeys-admin`, `player`, `resources`, `short-links`, `short-links-admin`, `videos-admin` |
 | `apis/`    | `api-analytics`, `api-journeys`, `api-languages`, `api-media`, `api-users`                                          |
-| `libs/`    | `journeys/ui`, `shared/ai`, `shared/dev-hosts`, `shared/ui`, `shared/ui-dynamic`, `yoga`                            |
+| `libs/`    | `journeys/ui`, `shared/ai`, `shared/dev-hosts`, `shared/eslint-rules`, `shared/ui`, `shared/ui-dynamic`, `yoga`     |
 | `workers/` | `jf-proxy`, `short-links-redirect` (Cloudflare Workers pool — see [Vitest 4 notes](#vitest-4-notes))                |
 | `tools/`   | `langfuse-export`                                                                                                   |
 
@@ -104,3 +104,13 @@ is configured only by its own `vitest.config.mts`.
 `cloudflareTest()` Vite plugin, and removed `fetchMock` from `cloudflare:test`.
 Upstream now recommends stubbing `globalThis.fetch`; `workers/jf-proxy/test/fetchMock.ts`
 wraps that in the one-shot-interceptor API the spec is written against.
+
+## MCP follow-up command contract
+
+MCP automated verification is unit-only under #10799. Participating owners expose
+`test-unit`; use `pnpm exec nx run-many -t test-unit --projects=<affected-owners>`
+for ready-ticket verification. The explicit inventories, strict execution checks,
+removed suites and mandatory manual branch checks are documented in
+[the MCP testing contract](../../mcps/next-steps/TESTING.md). Do not recreate removed
+browser, listener, database, process or container suites. Unit success does not
+clear behavior, authorization, database, image/startup or rollback observations.

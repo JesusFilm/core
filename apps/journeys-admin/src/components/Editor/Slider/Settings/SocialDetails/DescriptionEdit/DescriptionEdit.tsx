@@ -70,6 +70,7 @@ export function DescriptionEdit({
       {initialValues != null ? (
         <Formik
           initialValues={initialValues}
+          enableReinitialize
           validationSchema={seoDescriptionSchema}
           onSubmit={noop}
         >

@@ -251,6 +251,7 @@ describe('TranslateJourneyDialog', () => {
   it('should render with journey prop when provided', () => {
     const customJourney = {
       ...defaultJourney,
+      aiEditingEnabled: false,
       title: 'Custom Journey Title',
       trashedAt: null
     }
@@ -326,6 +327,7 @@ describe('TranslateJourneyDialog', () => {
   it('should call refetchTemplateStats when translating a journey with fromTemplateId', async () => {
     const journeyWithTemplateId = {
       ...defaultJourney,
+      aiEditingEnabled: false,
       fromTemplateId: 'template-id-123',
       trashedAt: null
     }
