@@ -161,6 +161,20 @@ describe('announceVideoVariantChanges', () => {
     ).resolves.toBeUndefined()
   })
 
+  it('still resets the videos when a variant reset rejects', async () => {
+    vi.mocked(videoVariantCacheReset).mockRejectedValueOnce(
+      new Error('cache down')
+    )
+
+    await announceVideoVariantChanges([
+      { videoId: 'video', variantId: 'variant' }
+    ])
+
+    await vi.waitFor(() =>
+      expect(videoCacheReset).toHaveBeenCalledWith('video')
+    )
+  })
+
   it('does nothing when nothing changed', async () => {
     await announceVideoVariantChanges([])
 

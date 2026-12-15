@@ -4,7 +4,7 @@ import { prisma } from '@core/prisma/media/client'
 
 import { cache } from '../cache'
 
-const ARCLIGHT_REVALIDATE_TIMEOUT_MS = 5000
+const REVALIDATE_TIMEOUT_MS = 5000
 
 async function revalidateWatchApp(url: string): Promise<void> {
   try {
@@ -15,7 +15,8 @@ async function revalidateWatchApp(url: string): Promise<void> {
     await fetch(endpoint, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ url })
+      body: JSON.stringify({ url }),
+      signal: AbortSignal.timeout(REVALIDATE_TIMEOUT_MS)
     })
   } catch {
     // Fail silently
@@ -34,7 +35,7 @@ async function revalidateArclight(videoId: string): Promise<void> {
         Authorization: `Bearer ${secret}`
       },
       body: JSON.stringify({ mediaComponentId: videoId }),
-      signal: AbortSignal.timeout(ARCLIGHT_REVALIDATE_TIMEOUT_MS)
+      signal: AbortSignal.timeout(REVALIDATE_TIMEOUT_MS)
     })
   } catch {
     // Fail silently
@@ -70,7 +71,9 @@ async function revalidateWatchVideo(videoId: string): Promise<void> {
 
 /**
  * Arclight rebuilds its cache through the gateway, so it is purged only after
- * this subgraph's Yoga cache stops serving the old Video.
+ * this instance's Yoga cache stops serving the old Video. The Yoga cache is
+ * in-memory per api-media task, so with several tasks running Arclight can
+ * still refill from another task's stale entry until that entry is evicted.
  */
 export async function videoCacheReset(videoId: string): Promise<void> {
   await revalidateWatchVideo(videoId)

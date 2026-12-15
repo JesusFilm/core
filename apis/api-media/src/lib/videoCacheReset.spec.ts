@@ -62,7 +62,8 @@ describe('videoCacheReset', () => {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           url: `/watch/${encodeURIComponent(slug)}.html/english.html`
-        })
+        }),
+        signal: expect.any(AbortSignal)
       }
     )
 
@@ -267,7 +268,8 @@ describe('videoVariantCacheReset', () => {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           url: `/watch/test-variant-slug.html/english.html`
-        })
+        }),
+        signal: expect.any(AbortSignal)
       }
     )
 
