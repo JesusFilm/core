@@ -1012,11 +1012,6 @@ builder.mutationFields((t) => ({
           : { id: input.id }
 
       const updateVideo = async (client: Prisma.TransactionClient) => {
-        await assertAddedChildrenAreNotAncestors(
-          client,
-          input.id,
-          addedChildIds
-        )
         return await client.video.update({
           ...query,
           where: videoWhere,
@@ -1056,10 +1051,25 @@ builder.mutationFields((t) => ({
 
       let video
       try {
+        // Any non-empty childIds write may add an edge: the list read above
+        // can be stale, so the added set is recomputed from a read taken
+        // under the lock and every edge this write introduces gets walked.
         video =
-          addedChildIds.length > 0
+          nextValidChildIds != null && nextValidChildIds.length > 0
             ? await prisma.$transaction(async (tx) => {
                 await lockVideoGraph(tx)
+                const lockedParent = await tx.video.findUnique({
+                  where: { id: input.id },
+                  select: { childIds: true }
+                })
+                const lockedChildIds = new Set(lockedParent?.childIds ?? [])
+                await assertAddedChildrenAreNotAncestors(
+                  tx,
+                  input.id,
+                  (nextValidChildIds ?? []).filter(
+                    (id) => !lockedChildIds.has(id)
+                  )
+                )
                 return await updateVideo(tx)
               })
             : await updateVideo(prisma)

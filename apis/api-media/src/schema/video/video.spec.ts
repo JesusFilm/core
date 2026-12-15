@@ -83,9 +83,10 @@ const mockedUpdateVideoAvailableLanguages = vi.mocked(
 describe('video', () => {
   beforeEach(() => {
     vi.mocked(bumpVideoAndAncestorsUpdatedAt).mockClear()
-    prismaMock.$transaction.mockImplementation(((
-      callback: (tx: typeof prismaMock) => Promise<unknown>
-    ) => callback(prismaMock)))
+    prismaMock.$transaction.mockImplementation(
+      (callback: (tx: typeof prismaMock) => Promise<unknown>) =>
+        callback(prismaMock)
+    )
   })
 
   const client = getClient()
@@ -4722,7 +4723,49 @@ describe('video', () => {
           ).toBeLessThan(prismaMock.video.update.mock.invocationCallOrder[0])
         })
 
-        it('does not lock the video graph when no children are added', async () => {
+        it('rejects a resent child whose edge was removed before the lock was taken', async () => {
+          mockStoredVideo({
+            label: VideoLabel.collection,
+            childIds: ['child'],
+            playable: false
+          })
+          prismaMock.$executeRaw.mockImplementation((() => {
+            mockStoredVideo({
+              label: VideoLabel.collection,
+              childIds: [],
+              playable: false
+            })
+            return Promise.resolve(1)
+          }) as any)
+          prismaMock.video.findMany.mockImplementation(((args: any) => {
+            const hasSome: string[] | undefined = args?.where?.childIds?.hasSome
+            if (hasSome != null)
+              return Promise.resolve(
+                hasSome.includes('id') ? [{ id: 'child' }] : []
+              )
+            if (args?.where?.id?.in != null)
+              return Promise.resolve(
+                (args.where.id.in as string[]).map((id) => ({
+                  id,
+                  label: VideoLabel.collection
+                }))
+              )
+            return Promise.resolve([{ id: 'id' }, { id: 'child' }])
+          }) as any)
+
+          const result = await authClient({
+            document: UPDATE_MUTATION,
+            variables: { input: { id: 'id', childIds: ['child'] } }
+          })
+
+          expect((result as any).errors[0].message).toContain(
+            'it already contains "id"'
+          )
+          expect(prismaMock.$transaction).toHaveBeenCalledTimes(1)
+          expect(prismaMock.video.update).not.toHaveBeenCalled()
+        })
+
+        it('does not lock the video graph when every child is removed', async () => {
           mockStoredVideo({
             label: VideoLabel.collection,
             childIds: ['child'],
