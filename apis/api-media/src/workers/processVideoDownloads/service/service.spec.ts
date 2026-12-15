@@ -310,7 +310,8 @@ describe('processVideoDownloads service', () => {
       it('schedules a final check at the deadline when the next recheck would pass it', async () => {
         prismaMock.muxVideo.findUnique.mockResolvedValue(mockMuxVideo)
         mockRenditionsNeverReady()
-        const queuedAt = Date.now() - STATIC_RENDITION_DEADLINE_MS + 10 * 60 * 1000
+        const queuedAt =
+          Date.now() - STATIC_RENDITION_DEADLINE_MS + 10 * 60 * 1000
         const job = jobQueuedAt(queuedAt, { isRecheck: true })
 
         await expect(service(job, mockLogger, 'lock-token')).rejects.toThrow(
