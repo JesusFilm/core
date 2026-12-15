@@ -20,7 +20,17 @@ variable "mcp_stage" {
     image_digest             = optional(string)
     replicas                 = optional(number, 2)
   })
-  default = {}
+  default = {
+    enabled = false
+    features = {
+      authoring        = true
+      edits            = true
+      media            = true
+      image_uploads    = true
+      video_uploads    = true
+      image_generation = true
+    }
+  }
 }
 
 output "mcp_stage_repository" {
