@@ -89,7 +89,7 @@ describe('gatewaySource', () => {
     )
   })
 
-  it('trims titles and decodes entities in catalog text', async () => {
+  it('trims titles and nulls blank ones in the listing', async () => {
     fetchMock.mockImplementation(async () =>
       Response.json({
         data: {
@@ -106,7 +106,7 @@ describe('gatewaySource', () => {
               id: 'blank',
               label: 'segment',
               title: [{ value: '  ' }],
-              description: [],
+              description: [{ value: ' &#13;&nbsp; ' }],
               images: [],
               variants: []
             }
@@ -119,7 +119,39 @@ describe('gatewaySource', () => {
       '6464'
     )
     expect(film.title).toBe('यीशु')
+    expect(film.hasDescription).toBe(true)
     expect(blank.title).toBeNull()
+    expect(blank.hasDescription).toBe(false)
+  })
+
+  it('decodes entities in media text and drops blank entries', async () => {
+    const english = { id: '529' }
+    const hindi = { id: '6464' }
+    fetchMock.mockImplementation(async () =>
+      Response.json({
+        data: {
+          video: {
+            id: 'media',
+            label: 'segment',
+            title: [{ value: ' Magdalena ', language: english }],
+            description: [
+              { value: 'A&#13;&#13;B', language: english },
+              { value: ' &#13;&nbsp; ', language: hindi }
+            ],
+            snippet: [],
+            studyQuestions: [],
+            bibleCitations: [],
+            images: [],
+            variants: []
+          }
+        }
+      })
+    )
+    const media = await gatewaySource.getMedia('media')
+    expect(media?.title).toEqual([{ value: 'Magdalena', languageId: '529' }])
+    expect(media?.description).toEqual([
+      { value: 'A\n\nB', languageId: '529' }
+    ])
   })
 
   it('serves a second identical read from the agents cache', async () => {

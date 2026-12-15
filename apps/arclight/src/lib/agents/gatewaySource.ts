@@ -334,7 +334,7 @@ export const gatewaySource: AgentsSource = {
         id: v.id,
         label: v.label,
         title: cleanTitle(v.title[0]?.value),
-        hasDescription: v.description.length > 0,
+        hasDescription: v.description.some((d) => cleanText(d.value) !== ''),
         imageUrl: firstStill(v.images),
         variant:
           v.variants[0] != null
