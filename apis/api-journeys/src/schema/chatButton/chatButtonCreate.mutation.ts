@@ -2,7 +2,6 @@ import { GraphQLError } from 'graphql'
 
 import { prisma } from '@core/prisma/journeys/client'
 
-import { countJourneySave } from '../../lib/journeySaveCounts'
 import { builder } from '../builder'
 
 import { ChatButtonRef } from './chatButton'
@@ -39,11 +38,6 @@ builder.mutationField('chatButtonCreate', (t) =>
               journeyId,
               ...input
             }
-          })
-          await countJourneySave(tx, {
-            journeyId: result.journeyId,
-            source: 'admin',
-            contentChanged: true
           })
           return result
         })

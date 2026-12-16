@@ -17,7 +17,6 @@ import {
 } from '../../lib/auth/ability'
 import { fetchBlockWithJourneyAcl } from '../../lib/auth/fetchBlockWithJourneyAcl'
 import { fetchJourneyWithAclIncludes } from '../../lib/auth/fetchJourneyWithAclIncludes'
-import { countJourneySave } from '../../lib/journeySaveCounts'
 import { recalculateJourneyCustomizable } from '../../lib/recalculateJourneyCustomizable/recalculateJourneyCustomizable'
 
 export const OMITTED_BLOCK_FIELDS = ['__typename', 'journeyId', 'isCover']
@@ -208,11 +207,6 @@ export async function update<T>(
         })
       } else {
         await tx.action.delete({ where: { parentBlockId: id } })
-        await countJourneySave(tx, {
-          journeyId: owner.journeyId,
-          source: 'admin',
-          contentChanged: true
-        })
       }
     }
     const updatedBlock = await saveAdminContent(

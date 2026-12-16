@@ -6,9 +6,8 @@ import { adminActionScope } from './adminActionScope'
 import { saveAdminContent, upsertAdminAction } from './adminJourneySaves'
 
 describe('ordinary Admin save capture', () => {
-  it('captures adding a block and later updating that same block as two actions', async () => {
+  it('saves a block and a later update without writing totals or consuming action keys', async () => {
     const tx = mockDeep<PrismaClient>()
-    tx.journeyAdminAction.createMany.mockResolvedValue({ count: 1 })
     tx.block.findUnique
       .mockResolvedValueOnce(null)
       .mockResolvedValueOnce({ journeyId: 'direct', content: 'new' } as never)
@@ -17,24 +16,21 @@ describe('ordinary Admin save capture', () => {
         journeyId: 'direct',
         content: 'updated'
       } as never)
-    for (const key of ['add', 'update'])
-      await adminActionScope.run(key, () =>
-        saveAdminContent(
-          tx,
-          { entity: 'block', id: 'same-block' },
-          async () => undefined
+    const write = vi.fn(async () => adminActionScope.getStore())
+    for (const key of ['add', 'update']) {
+      await expect(
+        adminActionScope.run(key, () =>
+          saveAdminContent(tx, { entity: 'block', id: 'same-block' }, write)
         )
-      )
-    expect(tx.journeySaveCounts.update).toHaveBeenCalledTimes(2)
-    expect(
-      tx.journeyAdminAction.createMany.mock.calls.map(([args]) => args?.data)
-    ).toEqual([
-      { journeyId: 'direct', actionHash: 'add' },
-      { journeyId: 'direct', actionHash: 'update' }
-    ])
+      ).resolves.toBe(key)
+    }
+    expect(write).toHaveBeenCalledTimes(2)
+    expect(tx.$executeRaw).not.toHaveBeenCalled()
+    expect(tx.journeySaveCounts.update).not.toHaveBeenCalled()
+    expect(tx.journeyAdminAction.createMany).not.toHaveBeenCalled()
   })
 
-  it('counts persisted content on its direct owner and transaction', async () => {
+  it('saves persisted content on its direct owner and transaction', async () => {
     const tx = mockDeep<PrismaClient>()
     tx.block.findUnique
       .mockResolvedValueOnce({
@@ -46,12 +42,12 @@ describe('ordinary Admin save capture', () => {
     await expect(
       saveAdminContent(tx, { entity: 'block', id: 'text' }, write)
     ).resolves.toBe('saved')
-    expect(tx.$executeRaw.mock.calls[0].slice(1)).toEqual(['direct', 1n, 0n])
+    expect(tx.$executeRaw).not.toHaveBeenCalled()
     expect(tx.$queryRaw.mock.invocationCallOrder[0]).toBeLessThan(
       write.mock.invocationCallOrder[0]
     )
     expect(write.mock.invocationCallOrder[0]).toBeLessThan(
-      tx.$executeRaw.mock.invocationCallOrder[0]
+      tx.block.findUnique.mock.invocationCallOrder[1]
     )
     expect(tx.journeyRevision.update).not.toHaveBeenCalled()
   })
@@ -119,11 +115,11 @@ describe('ordinary Admin save capture', () => {
       { journeyId: 'direct', entity: 'journey', id: 'direct' },
       async () => undefined
     )
-    expect(tx.$executeRaw.mock.calls[0].slice(1)).toEqual(['direct', 1n, 0n])
+    expect(tx.$executeRaw).not.toHaveBeenCalled()
   })
 
   it.each(['journeyTheme', 'chatButton'] as const)(
-    'captures %s changes',
+    'saves %s changes without legacy writes',
     async (entity) => {
       const tx = mockDeep<PrismaClient>()
       tx[entity].findUnique
@@ -142,20 +138,20 @@ describe('ordinary Admin save capture', () => {
         { entity, id: 'presentation' },
         async () => undefined
       )
-      expect(tx.$executeRaw.mock.calls[0].slice(1)).toEqual(['direct', 1n, 0n])
+      expect(tx.$executeRaw).not.toHaveBeenCalled()
     }
   )
 
   it.each([
-    ['direct', 'destination', 'same', 'same', ['direct', 'destination']],
-    ['direct', 'destination', 'before', 'after', ['direct', 'destination']],
-    ['direct', 'direct', 'before', 'after', ['direct']],
-    ['direct', 'direct', 'same', 'same', []],
-    [null, 'direct', null, 'new', ['direct']],
-    ['direct', null, 'old', null, ['direct']]
+    ['direct', 'destination', 'same', 'same'],
+    ['direct', 'destination', 'before', 'after'],
+    ['direct', 'direct', 'before', 'after'],
+    ['direct', 'direct', 'same', 'same'],
+    [null, 'direct', null, 'new'],
+    ['direct', null, 'old', null]
   ])(
-    'captures chat owners %s to %s with link %s to %s',
-    async (beforeOwner, afterOwner, beforeLink, afterLink, expectedOwners) => {
+    'saves chat owners %s to %s with link %s to %s',
+    async (beforeOwner, afterOwner, beforeLink, afterLink) => {
       const tx = mockDeep<PrismaClient>()
       tx.chatButton.findUnique
         .mockResolvedValueOnce(
@@ -174,12 +170,9 @@ describe('ordinary Admin save capture', () => {
         saveAdminContent(tx, { entity: 'chatButton', id: 'chat' }, write)
       ).resolves.toBe('saved')
 
-      expect(tx.$executeRaw.mock.calls.map((call) => call.slice(1))).toEqual(
-        expectedOwners.map((journeyId) => [journeyId, 1n, 0n])
-      )
-      for (const captureOrder of tx.$executeRaw.mock.invocationCallOrder) {
-        expect(captureOrder).toBeGreaterThan(write.mock.invocationCallOrder[0])
-      }
+      expect(write).toHaveBeenCalledOnce()
+      expect(tx.chatButton.findUnique).toHaveBeenCalledTimes(2)
+      expect(tx.$executeRaw).not.toHaveBeenCalled()
     }
   )
 
@@ -201,9 +194,7 @@ describe('ordinary Admin save capture', () => {
       async () => undefined
     )
 
-    expect(tx.$executeRaw.mock.calls.map((call) => call.slice(1))).toEqual([
-      ['direct', 1n, 0n]
-    ])
+    expect(tx.$executeRaw).not.toHaveBeenCalled()
   })
 
   it('does not capture a failed write or inherit attribution on a later transaction', async () => {
@@ -230,7 +221,7 @@ describe('ordinary Admin save capture', () => {
     update: { url: 'new' }
   }
 
-  it('counts a first action insert on the source journey rather than its destination', async () => {
+  it('returns a first action insert without touching legacy totals', async () => {
     const tx = mockDeep<PrismaClient>()
     tx.action.createMany.mockResolvedValue({ count: 1 })
     tx.action.findUniqueOrThrow.mockResolvedValue({
@@ -238,8 +229,12 @@ describe('ordinary Admin save capture', () => {
       journeyId: 'destination',
       url: 'new'
     } as never)
-    await upsertAdminAction(tx, 'direct', args)
-    expect(tx.$executeRaw.mock.calls[0].slice(1)).toEqual(['direct', 1n, 0n])
+    await expect(upsertAdminAction(tx, 'direct', args)).resolves.toMatchObject({
+      parentBlockId: 'button',
+      journeyId: 'destination',
+      url: 'new'
+    })
+    expect(tx.$executeRaw).not.toHaveBeenCalled()
     expect(tx.action.upsert).not.toHaveBeenCalled()
   })
 
@@ -273,7 +268,7 @@ describe('ordinary Admin save capture', () => {
     expect(tx.$executeRaw).not.toHaveBeenCalled()
   })
 
-  it('captures authored parent-step changes on link actions', async () => {
+  it('saves authored parent-step changes on link actions', async () => {
     const tx = mockDeep<PrismaClient>()
     tx.action.findUnique
       .mockResolvedValueOnce({
@@ -291,7 +286,7 @@ describe('ordinary Admin save capture', () => {
       { journeyId: 'direct', entity: 'action', id: 'button' },
       async () => undefined
     )
-    expect(tx.$executeRaw.mock.calls[0].slice(1)).toEqual(['direct', 1n, 0n])
+    expect(tx.$executeRaw).not.toHaveBeenCalled()
   })
 
   it('treats the phone call default and its null fallback as equal', async () => {
@@ -314,4 +309,31 @@ describe('ordinary Admin save capture', () => {
     )
     expect(tx.$executeRaw).not.toHaveBeenCalled()
   })
+
+  it.each([false, true])(
+    'retains content change detection when changed=%s',
+    async (changed) => {
+      const tx = mockDeep<PrismaClient>()
+      tx.block.findUnique
+        .mockResolvedValueOnce({
+          content: 'before',
+          updatedAt: new Date(0)
+        } as never)
+        .mockResolvedValueOnce({
+          content: changed ? 'after' : 'before',
+          updatedAt: new Date(1)
+        } as never)
+      const save = saveAdminContent(
+        tx,
+        { entity: 'block', id: 'missing-owner' },
+        async () => 'saved'
+      )
+      if (changed)
+        await expect(save).rejects.toThrow(
+          'Admin content save has no owning journey'
+        )
+      else await expect(save).resolves.toBe('saved')
+      expect(tx.$executeRaw).not.toHaveBeenCalled()
+    }
+  )
 })

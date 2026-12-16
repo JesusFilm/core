@@ -49,7 +49,6 @@ import {
   lockEditableJourneyRevision,
   readJourneyRevision
 } from './journeyRevision/journeyRevision'
-import { countJourneySave } from './journeySaveCounts'
 import {
   canSignalJourneyActivity,
   ensureJourneyActivityAfterEdit,
@@ -843,19 +842,6 @@ export function createJourneyEditHandler(
             const contentChanged =
               plans.some((plan) => plan.create || plan.patch) ||
               (structuralPlan?.objectCount ?? 0) > 0
-            await countJourneySave(tx, {
-              journeyId: journey.id,
-              source: 'mcp',
-              actionCount:
-                operation.tool === 'journey_edit'
-                  ? (structuralPlan?.actionCount ??
-                    plans.reduce(
-                      (sum, plan) => sum + (plan.actionCount ?? 0),
-                      0
-                    ))
-                  : 1,
-              contentChanged
-            })
             await hooks.checkpoint?.('after_content', context)
             const revision = await readJourneyRevision(tx, journey.id)
             let focusStepId: string | null = null
