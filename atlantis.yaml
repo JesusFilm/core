@@ -12,6 +12,8 @@ projects:
           '../apps/*/infrastructure/*.tf',
           '../apis/*/infrastructure/**/*.tf',
           '../apis/*/infrastructure/*.tf',
+          '../mcps/next-steps/infrastructure/**/*.tf',
+          '../mcps/next-steps/infrastructure/*.tf',
           './**/*.tf',
           './*.tf',
           './.terraform.lock.hcl'

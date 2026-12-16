@@ -74,7 +74,9 @@ locals {
 }
 
 module "api-gateway-stage" {
-  source = "../../../apis/api-gateway/infrastructure"
+  additional_environment_variables = var.mcp_stage.enabled ? local.mcp_participant_variables.gateway : []
+  plain_environment                = var.mcp_stage.enabled ? local.mcp_participant_environment.gateway : {}
+  source                           = "../../../apis/api-gateway/infrastructure"
   ecs_config = merge(local.public_ecs_config, {
     alb_target_group = merge(local.alb_target_group, {
       health_check_path = "/readiness"
@@ -101,10 +103,12 @@ module "api-analytics" {
 }
 
 module "api-journeys-modern" {
-  source        = "../../../apis/api-journeys/infrastructure"
-  ecs_config    = local.internal_ecs_config
-  env           = "stage"
-  doppler_token = data.aws_ssm_parameter.doppler_api_journeys_stage_token.value
+  additional_environment_variables = var.mcp_stage.enabled ? local.mcp_participant_variables.journeys : []
+  plain_environment                = var.mcp_stage.enabled ? local.mcp_participant_environment.journeys : {}
+  source                           = "../../../apis/api-journeys/infrastructure"
+  ecs_config                       = local.internal_ecs_config
+  env                              = "stage"
+  doppler_token                    = data.aws_ssm_parameter.doppler_api_journeys_stage_token.value
   alb = {
     arn      = module.stage.internal_alb.arn
     dns_name = module.stage.internal_alb.dns_name
@@ -123,8 +127,23 @@ module "api-languages" {
 }
 
 module "api-users" {
-  source        = "../../../apis/api-users/infrastructure"
-  ecs_config    = local.internal_ecs_config
+  authorization_public_port = var.mcp_stage.enabled ? local.mcp_users_public_port : null
+  additional_target_groups = var.mcp_stage.enabled ? [{
+    arn  = module.mcp_next_steps.users_issuer_target_group_arn
+    port = local.mcp_users_public_port
+  }] : []
+  additional_security_group_ids    = var.mcp_stage.enabled ? [module.mcp_next_steps.users_issuer_security_group_id] : []
+  additional_environment_variables = var.mcp_stage.enabled ? local.mcp_participant_variables.users : []
+  plain_environment                = var.mcp_stage.enabled ? local.mcp_participant_environment.users : {}
+  optional_environment_variables   = var.mcp_stage.enabled ? ["AUTH_CIMD_ORIGINS"] : []
+  source                           = "../../../apis/api-users/infrastructure"
+  ecs_config = merge(local.internal_ecs_config, {
+    security_group_id = var.mcp_stage.enabled ? module.mcp_next_steps.users_private_security_group_id : local.internal_ecs_config.security_group_id
+    alb_target_group = merge(local.alb_target_group, var.mcp_stage.enabled ? {
+      health_check_path = "/.well-known/apollo/server-health"
+      health_check_port = 4002
+    } : {})
+  })
   env           = "stage"
   doppler_token = data.aws_ssm_parameter.doppler_api_users_stage_token.value
   alb = {
@@ -134,10 +153,12 @@ module "api-users" {
 }
 
 module "api-media" {
-  source        = "../../../apis/api-media/infrastructure"
-  ecs_config    = local.internal_ecs_config
-  env           = "stage"
-  doppler_token = data.aws_ssm_parameter.doppler_api_media_stage_token.value
+  additional_environment_variables = var.mcp_stage.enabled ? concat(local.mcp_participant_variables.media, tolist(var.mcp_stage.media_provider_variables)) : []
+  plain_environment                = var.mcp_stage.enabled ? local.mcp_participant_environment.media : {}
+  source                           = "../../../apis/api-media/infrastructure"
+  ecs_config                       = local.internal_ecs_config
+  env                              = "stage"
+  doppler_token                    = data.aws_ssm_parameter.doppler_api_media_stage_token.value
   alb = {
     arn      = module.stage.internal_alb.arn
     dns_name = module.stage.internal_alb.dns_name
