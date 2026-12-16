@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { promisify } from 'node:util'
 import { gunzip as gunzipCallback, gzip as gzipCallback } from 'node:zlib'
 
@@ -116,20 +117,34 @@ export function createRedisResponseCache({
     }
   }
 
+  async function invalidateType(typename: string): Promise<void> {
+    const key = typeKey(typename)
+    // Move the index aside in one atomic step before reading it. A response
+    // cached while this drains then lands in a fresh index that the next
+    // invalidation finds, rather than being added to the snapshot and deleted
+    // with the index while its response survives. RENAME keeps the TTL, so a
+    // drain cut short still expires.
+    const draining = `${key}:draining:${randomUUID()}`
+    try {
+      await redis.rename(key, draining)
+    } catch (error) {
+      if (error instanceof Error && /no such key/i.test(error.message)) return
+      throw error
+    }
+    const ids = await redis.zrange(draining, 0, -1)
+    const keys = [...ids.map(responseKey), draining]
+    for (let start = 0; start < keys.length; start += DEL_BATCH_SIZE) {
+      await redis.del(...keys.slice(start, start + DEL_BATCH_SIZE))
+    }
+  }
+
   async function invalidate(
     entities: Iterable<{ typename: string }>
   ): Promise<void> {
     const typenames = new Set(Array.from(entities, ({ typename }) => typename))
 
     try {
-      for (const typename of typenames) {
-        const key = typeKey(typename)
-        const ids = await redis.zrange(key, 0, -1)
-        const keys = [...ids.map(responseKey), key]
-        for (let start = 0; start < keys.length; start += DEL_BATCH_SIZE) {
-          await redis.del(...keys.slice(start, start + DEL_BATCH_SIZE))
-        }
-      }
+      for (const typename of typenames) await invalidateType(typename)
     } catch (error) {
       logFailure('invalidate', error)
     }
