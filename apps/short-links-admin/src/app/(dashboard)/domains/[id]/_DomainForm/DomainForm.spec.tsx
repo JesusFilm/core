@@ -298,7 +298,6 @@ describe('DomainForm', () => {
       expect(
         screen.getByRole('combobox', { name: 'Redirect status' })
       ).toBeDisabled()
-      // Base UI renders the switch as a span, so it is disabled by aria only
       expect(
         screen.getByRole('switch', {
           name: 'Auto failover on failed health check'

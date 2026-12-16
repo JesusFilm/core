@@ -12,6 +12,31 @@ variable "ecs_config" {
   })
 }
 
+variable "additional_target_groups" {
+  description = "Additional target groups and their application listener ports."
+  type        = list(object({ arn = string, port = number }))
+  default     = []
+}
+
+variable "additional_security_group_ids" {
+  description = "Additional ingress security groups for the application task."
+  type        = list(string)
+  default     = []
+}
+
+variable "additional_container_ports" {
+  description = "Additional TCP listeners on the application container."
+  type        = set(number)
+  default     = []
+
+  validation {
+    condition = alltrue([for port in var.additional_container_ports :
+      port >= 1024 && port <= 65535 && floor(port) == port && port != var.service_config.container_port
+    ])
+    error_message = "Additional listeners require distinct unprivileged TCP ports."
+  }
+}
+
 variable "service_config" {
   type = object({
     name                 = string
@@ -109,6 +134,12 @@ variable "environment_variables" {
   type = list(string)
 }
 
+variable "optional_environment_variables" {
+  description = "Explicit Doppler names to publish and inject only when set to a nonblank value."
+  type        = set(string)
+  default     = []
+}
+
 variable "alb_listener_arn" {
   type = string
 }
@@ -186,5 +217,18 @@ variable "capacity_provider" {
   validation {
     condition     = var.capacity_provider == null || contains(["FARGATE", "FARGATE_SPOT"], var.capacity_provider)
     error_message = "capacity_provider must be FARGATE, FARGATE_SPOT or null."
+  }
+}
+
+variable "plain_environment" {
+  description = "Non-secret application settings, separate from Doppler/SSM credentials."
+  type        = map(string)
+  default     = {}
+
+  validation {
+    condition = alltrue([for name in keys(var.plain_environment) :
+      !contains(concat(var.environment_variables, tolist(var.optional_environment_variables), ["NODE_ENV", "SERVICE_NAME", "SERVICE_ENV", "AWS_REGION", "ECS_CLUSTER"]), name)
+    ])
+    error_message = "Plain environment names must not override built-in settings or Doppler secret names."
   }
 }
