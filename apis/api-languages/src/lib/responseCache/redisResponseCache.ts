@@ -1,3 +1,6 @@
+import { promisify } from 'node:util'
+import { gunzip as gunzipCallback, gzip as gzipCallback } from 'node:zlib'
+
 import type { Cache } from '@graphql-yoga/plugin-response-cache'
 import type { ExecutionResult } from 'graphql'
 import type Redis from 'ioredis'
@@ -7,6 +10,9 @@ export const RESPONSE_CACHE_KEY_PREFIX = 'api-languages:response-cache:'
 
 /** Responses live this long unless a type or coordinate sets its own TTL. */
 export const DEFAULT_RESPONSE_CACHE_TTL_MS = 60 * 60 * 1000
+
+const gzip = promisify(gzipCallback)
+const gunzip = promisify(gunzipCallback)
 
 const DEL_BATCH_SIZE = 500
 const LOG_INTERVAL_MS = 60_000
@@ -34,7 +40,8 @@ interface RedisResponseCacheOptions {
  * without a TTL would grow until Redis ran out of memory.
  *
  * Here every key has a TTL and a prefix:
- * - `response:<id>` holds the serialised result.
+ * - `response:<id>` holds the gzipped JSON result. Responses such as the full
+ *   language list run to hundreds of KB and compress about 5x.
  * - `type:<Typename>` is a sorted set of the response ids that contain that
  *   type, scored by when each one expires. Expired members are trimmed on
  *   every write, and the set itself expires with its longest-lived member.
@@ -77,8 +84,9 @@ export function createRedisResponseCache({
     const typenames = new Set(Array.from(entities, ({ typename }) => typename))
 
     try {
+      const value = await gzip(JSON.stringify(data))
       const pipeline = redis.pipeline()
-      pipeline.set(responseKey(id), JSON.stringify(data), 'PX', ttlMs)
+      pipeline.set(responseKey(id), value, 'PX', ttlMs)
       for (const typename of typenames) {
         const key = typeKey(typename)
         pipeline.zadd(key, expiresAt, id)
@@ -97,9 +105,9 @@ export function createRedisResponseCache({
 
   async function get(id: string): Promise<ExecutionResult | undefined> {
     try {
-      const raw = await redis.get(responseKey(id))
-      if (raw == null) return undefined
-      return JSON.parse(raw) as ExecutionResult
+      const value = await redis.getBuffer(responseKey(id))
+      if (value == null) return undefined
+      return JSON.parse((await gunzip(value)).toString('utf8')) as ExecutionResult
     } catch (error) {
       logFailure('get', error)
       return undefined

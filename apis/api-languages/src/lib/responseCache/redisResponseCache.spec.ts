@@ -1,3 +1,5 @@
+import { gunzipSync } from 'node:zlib'
+
 import type Redis from 'ioredis'
 import type { Logger } from 'pino'
 
@@ -13,7 +15,7 @@ import {
  * with NX/GT, and expiry against Date.now (which the tests fake).
  */
 class FakeRedis {
-  strings = new Map<string, string>()
+  strings = new Map<string, Buffer>()
   sortedSets = new Map<string, Map<string, number>>()
   expiresAt = new Map<string, number>()
 
@@ -30,7 +32,7 @@ class FakeRedis {
     return this.strings.has(key) || this.sortedSets.has(key)
   }
 
-  get = vi.fn(async (key: string): Promise<string | null> => {
+  getBuffer = vi.fn(async (key: string): Promise<Buffer | null> => {
     this.sweep(key)
     return this.strings.get(key) ?? null
   })
@@ -56,7 +58,7 @@ class FakeRedis {
   pipeline = vi.fn(() => {
     const commands: Array<() => void> = []
     const chain = {
-      set: (key: string, value: string, _px: 'PX', ttlMs: number) => {
+      set: (key: string, value: Buffer, _px: 'PX', ttlMs: number) => {
         commands.push(() => {
           this.strings.set(key, value)
           this.expiresAt.set(key, Date.now() + ttlMs)
@@ -131,6 +133,24 @@ describe('createRedisResponseCache', () => {
     await cache.set('op1', result, [{ typename: 'Language', id: '529' }], 1000)
 
     expect(await cache.get('op1')).toEqual(result)
+  })
+
+  it('stores the response gzipped', async () => {
+    const { cache, redis } = setup()
+
+    await cache.set('op1', result, [{ typename: 'Language', id: '529' }], 1000)
+
+    const stored = redis.strings.get(responseKey('op1'))
+    if (stored == null) throw new Error('response was not stored')
+    expect(JSON.parse(gunzipSync(stored).toString('utf8'))).toEqual(result)
+  })
+
+  it('returns undefined for a value that is not gzip', async () => {
+    const { cache, redis, logger } = setup()
+    redis.strings.set(responseKey('op1'), Buffer.from(JSON.stringify(result)))
+
+    expect(await cache.get('op1')).toBeUndefined()
+    expect(logger.warn).toHaveBeenCalledTimes(1)
   })
 
   it('returns undefined on a miss', async () => {
@@ -244,7 +264,7 @@ describe('createRedisResponseCache', () => {
   describe('when redis fails', () => {
     it('treats a failed read as a miss and logs it', async () => {
       const { cache, redis, logger } = setup()
-      redis.get.mockRejectedValue(new Error('Connection is closed.'))
+      redis.getBuffer.mockRejectedValue(new Error('Connection is closed.'))
 
       expect(await cache.get('op1')).toBeUndefined()
       expect(logger.warn).toHaveBeenCalledWith(
@@ -270,7 +290,7 @@ describe('createRedisResponseCache', () => {
 
     it('logs a failing operation at most once a minute', async () => {
       const { cache, redis, logger } = setup()
-      redis.get.mockRejectedValue(new Error('Connection is closed.'))
+      redis.getBuffer.mockRejectedValue(new Error('Connection is closed.'))
 
       await cache.get('a')
       await cache.get('b')
