@@ -1,6 +1,5 @@
 type EnvironmentModule = typeof import('./environment')
 
-/** `env` is read when the module loads, so each case loads it afresh. */
 async function loadWithGateway(url: string): Promise<EnvironmentModule> {
   vi.resetModules()
   vi.stubEnv('NEXT_PUBLIC_GATEWAY_URL', url)

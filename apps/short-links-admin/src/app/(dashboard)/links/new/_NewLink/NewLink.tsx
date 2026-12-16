@@ -70,7 +70,6 @@ export function toCreateInput(values: LinkFormValues) {
     videoId: emptyToNull(values.videoId),
     youtubeVideoId: emptyToNull(values.youtubeVideoId),
     campaignIds: values.campaignIds,
-    // Only admins may set it; leave it out so editors are not refused.
     ...(values.global ? { global: true } : {})
   }
 }
