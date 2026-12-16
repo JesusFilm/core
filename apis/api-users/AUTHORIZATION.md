@@ -58,7 +58,7 @@ absolute-form targets are rejected before dispatch. `Forwarded` and
 | Entry         | Paths                                                                                                                   | Methods               | Authentication / checks                                                                                                                    |
 | ------------- | ----------------------------------------------------------------------------------------------------------------------- | --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
 | Public issuer | `/.well-known/openid-configuration`, `/.well-known/oauth-authorization-server`, `/jwks`                                 | GET                   | Public protocol metadata; configured raw Host and allowed Origin                                                                           |
-| Public issuer | `/auth`, `/auth/:uid`                                                                                                   | GET, POST             | Existing OAuth validation, exact redirect/resource, PKCE and provider cookies                                                              |
+| Public issuer | `/auth`, `/auth/:uid`                                                                                                   | GET, POST             | Registered redirect/resource, PKCE and provider cookies                                                              |
 | Public issuer | `/reg`                                                                                                                  | POST                  | Existing bounded public-client registration policy                                                                                         |
 | Public issuer | `/token`                                                                                                                | POST                  | Authorization code + PKCE or refresh credential, exact client/resource binding                                                             |
 | Public issuer | `/interaction/:uid`                                                                                                     | GET                   | Provider interaction cookie; redirects to configured Admin                                                                                 |
@@ -73,6 +73,23 @@ absolute-form targets are rejected before dispatch. `Forwarded` and
 | Private Users | `/internal/reads/{media-check,purge-complete,connections,exchange,fence,prepare,accept,settle,deny}`                    | POST                  | Existing participant credential and signed/bound request checks; no browser Origin                                                         |
 | Private Users | `/internal/reads/media-jobs/{lifecycle,prepare,settle,accept,deny}`                                                     | POST                  | Existing Media participant credential and authority checks; no browser Origin                                                              |
 | Private Users | `/internal/operations`                                                                                                  | POST                  | Existing operations credential; no browser Origin                                                                                          |
+
+### Native clients and metadata documents
+
+Public native clients can register HTTP callbacks on `127.0.0.1`, `[::1]`,
+or `localhost`. Only the port may vary from the registered HTTP loopback
+redirect at authorization time. Any redirect supplied during token exchange
+must match the original authorization request. Other redirects continue to require exact
+matches, and the provider requires PKCE and the configured resource.
+
+CIMD discovery is enabled only when `AUTH_CIMD_ORIGINS` contains an allowlist.
+In the API Users staging Doppler config (`api-users / stg`), use the
+comma-separated string `https://chatgpt.com,https://claude.ai` for Codex
+and Claude Code. Use origins without trailing slashes or document paths.
+Apply the staging Terraform configuration so ECS receives the optional
+setting from SSM, then deploy or restart API Users with that task definition.
+Verify the issuer can fetch both documents, and complete the regular Admin
+approval from each client before calling `journeys_list`.
 
 Connection list entries include nullable `clientName` and `displayName` fields.
 `clientName` comes from the issuer provider's registered client metadata. Missing,
