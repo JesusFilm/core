@@ -250,7 +250,10 @@ describe('issuer scope and client policy', () => {
     { response_types: 'code' }
   ])('rejects malformed registration metadata %j', (invalid) => {
     expect(() =>
-      validateClient({ ...metadata, ...invalid } as AllClientMetadata, config)
+      validateClient(
+        { ...metadata, ...invalid } as unknown as AllClientMetadata,
+        config
+      )
     ).toThrow('invalid_client_metadata')
   })
 
