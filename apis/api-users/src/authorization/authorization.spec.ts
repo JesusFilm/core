@@ -238,6 +238,33 @@ describe('consent HTTP handler units', () => {
     return ctx
   }
 
+  it.each([
+    '/.well-known/oauth-authorization-server',
+    '/.well-known/openid-configuration'
+  ])('publishes the Admin browser entry point in %s', async (path) => {
+    const req = {
+      url: path,
+      method: 'GET',
+      headers: { host: new URL(config.AUTH_ISSUER).host },
+      socket: {}
+    } as IncomingMessage
+    const ctx = runtime.provider.createContext(req, new ServerResponse(req))
+    const metadata = {
+      issuer: config.AUTH_ISSUER,
+      authorization_endpoint: `${config.AUTH_ISSUER}/auth`,
+      token_endpoint: `${config.AUTH_ISSUER}/token`,
+      registration_endpoint: `${config.AUTH_ISSUER}/reg`,
+      code_challenge_methods_supported: ['S256']
+    }
+    await handler(ctx, async () => {
+      ctx.body = metadata
+    })
+    expect(ctx.body).toEqual({
+      ...metadata,
+      authorization_endpoint: `${config.AUTH_ADMIN_ORIGIN}/api/agent-oauth/auth`
+    })
+  })
+
   const offlineRequest = () =>
     new URLSearchParams({
       client_id: 'client-a',

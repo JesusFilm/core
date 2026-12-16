@@ -381,6 +381,23 @@ export function createAuthorization(
           config.AUTH_AUDIENCE
         )
       await next()
+      if (
+        ctx.method === 'GET' &&
+        (ctx.path === '/.well-known/oauth-authorization-server' ||
+          ctx.path === '/.well-known/openid-configuration') &&
+        ctx.status === 200 &&
+        typeof ctx.body === 'object' &&
+        ctx.body !== null &&
+        'authorization_endpoint' in ctx.body
+      ) {
+        ctx.body = {
+          ...ctx.body,
+          authorization_endpoint: new URL(
+            '/api/agent-oauth/auth',
+            config.AUTH_ADMIN_ORIGIN
+          ).href
+        }
+      }
       const action = securityAction(ctx.path)
       if (action) {
         try {

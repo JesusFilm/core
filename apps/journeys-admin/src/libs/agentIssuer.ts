@@ -1,3 +1,5 @@
+export const agentOAuthPath = '/api/agent-oauth'
+
 /** Public browser endpoint only. Private service addresses never select consent. */
 export function agentIssuer(
   env: Record<string, string | undefined>
