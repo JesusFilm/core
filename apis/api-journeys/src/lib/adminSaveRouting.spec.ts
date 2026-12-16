@@ -183,11 +183,7 @@ describe('ordinary save routing', () => {
           .mockResolvedValueOnce(block as never)
           .mockResolvedValueOnce({ ...block, content: 'after' } as never)
         expect(
-          await client(
-            'mcp',
-            id,
-            kind
-          )({ document: textDocument })
+          await client('mcp', id, kind)({ document: textDocument })
         ).not.toHaveProperty('errors')
       }
       expect(events).toHaveLength(count)
