@@ -198,13 +198,16 @@ jobs:
             ${{ runner.os }}-node-22-playwright-${{ steps.playwright-browser.outputs.name }}-
       - name: Install Playwright browser
         if: ${{ steps.playwright-browser.outputs.name != '' && steps.playwright-browser.outputs.name != 'chrome' }}
-        env:
-          PLAYWRIGHT_BROWSER: ${{ steps.playwright-browser.outputs.name }}
-        run: pnpm exec playwright install --with-deps "$PLAYWRIGHT_BROWSER"
+        uses: ./.github/actions/install-playwright-browsers
+        with:
+          browsers: ${{ steps.playwright-browser.outputs.name }}
       - name: Install Playwright video support
         if: ${{ steps.playwright-browser.outputs.name == 'chrome' }}
         # Chrome is preinstalled on the runner, but retry videos need Playwright's ffmpeg.
-        run: pnpm exec playwright install ffmpeg
+        uses: ./.github/actions/install-playwright-browsers
+        with:
+          browsers: ffmpeg
+          with-deps: 'false'
       - name: Run Playwright tests
         if: ${{ steps.playwright-browser.outputs.name != '' }}
         run: pnpm exec nx run ${{ matrix.app }}-e2e:e2e

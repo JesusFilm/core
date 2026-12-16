@@ -1,0 +1,61 @@
+name: Install Playwright browsers
+description: Install Playwright browsers, retrying the transient apt and download failures that runners hit
+inputs:
+  browsers:
+    description: Space-separated browsers to install (for example "chromium" or "ffmpeg"). Empty installs Playwright's defaults.
+    required: false
+    default: ''
+  with-deps:
+    description: Also install the browsers' system packages with apt.
+    required: false
+    default: 'true'
+  attempts:
+    description: How many times to try the install before failing.
+    required: false
+    default: '4'
+runs:
+  using: composite
+  steps:
+    - name: Install Playwright browsers
+      shell: bash
+      env:
+        BROWSERS: ${{ inputs.browsers }}
+        WITH_DEPS: ${{ inputs.with-deps }}
+        ATTEMPTS: ${{ inputs.attempts }}
+      run: |
+        set -euo pipefail
+
+        read -ra browsers <<< "$BROWSERS"
+        install_args=()
+        if [ "$WITH_DEPS" = "true" ]; then
+          install_args+=(--with-deps)
+
+          # A freshly booted runner VM runs unattended-upgrades, which holds the
+          # dpkg lock while `--with-deps` wants it. Wait for the lock instead of
+          # failing on it, and let apt retry individual downloads itself.
+          if command -v apt-get >/dev/null 2>&1; then
+            sudo_cmd=()
+            if [ "$(id -u)" -ne 0 ]; then
+              sudo_cmd=(sudo)
+            fi
+            printf 'DPkg::Lock::Timeout "600";\nAcquire::Retries "5";\n' \
+              | "${sudo_cmd[@]}" tee /etc/apt/apt.conf.d/99playwright-install >/dev/null
+          fi
+        fi
+
+        # The Ubuntu archive serves a mismatched index while a mirror sync is in
+        # progress ("File has unexpected size ... Mirror sync in progress?"), which
+        # apt's own retries do not outlast. Retry the whole install with backoff.
+        for attempt in $(seq 1 "$ATTEMPTS"); do
+          if pnpm exec playwright install "${install_args[@]}" "${browsers[@]}"; then
+            exit 0
+          fi
+          if [ "$attempt" -lt "$ATTEMPTS" ]; then
+            delay=$((attempt * 30))
+            echo "::warning::Playwright browser install failed (attempt $attempt of $ATTEMPTS); retrying in ${delay}s"
+            sleep "$delay"
+          fi
+        done
+
+        echo "::error::Playwright browser install failed after $ATTEMPTS attempts"
+        exit 1
