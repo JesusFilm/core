@@ -48,7 +48,6 @@ export async function refreshToken(): Promise<string | null> {
     return idToken
   }
 
-  // Fallback for cases where the browser Firebase user is unavailable.
   const refreshResponse = await fetch('/api/refresh-token', {
     method: 'GET',
     headers: {},

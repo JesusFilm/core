@@ -130,7 +130,6 @@ export function QrPanel({
         <div className="grid gap-6 md:grid-cols-3">
           <div className="flex flex-col items-center gap-3">
             {validColors ? (
-              // The QR route renders on demand; next/image would add nothing.
               // eslint-disable-next-line @next/next/no-img-element
               <img
                 src={previewUrl}
