@@ -45,6 +45,7 @@ import {
 
 import { Action, journeyAcl } from '../schema/journey/journey.acl'
 
+import { captureJourneyEdits } from './journeyEditEvents'
 import {
   lockEditableJourneyRevision,
   readJourneyRevision
@@ -842,6 +843,25 @@ export function createJourneyEditHandler(
             const contentChanged =
               plans.some((plan) => plan.create || plan.patch) ||
               (structuralPlan?.objectCount ?? 0) > 0
+            if (contentChanged)
+              await captureJourneyEdits(tx, {
+                creatorId: claims.subject,
+                journeyId: journey.id,
+                source: 'mcp',
+                kind:
+                  operation.tool === 'journey_undo'
+                    ? 'undo'
+                    : operation.tool === 'journey_redo'
+                      ? 'redo'
+                      : 'edit',
+                actionCount: restoredEntry
+                  ? 1
+                  : (structuralPlan?.actionCount ??
+                    plans.reduce(
+                      (count, plan) => count + (plan.actionCount ?? 0),
+                      0
+                    ))
+              })
             await hooks.checkpoint?.('after_content', context)
             const revision = await readJourneyRevision(tx, journey.id)
             let focusStepId: string | null = null
