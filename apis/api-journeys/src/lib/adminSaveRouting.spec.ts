@@ -68,22 +68,10 @@ describe('ordinary save routing', () => {
   afterEach(() => {
     vi.useRealTimers()
     for (const tx of [prismaMock, ...transactions]) {
-      for (const method of [
-        'create',
-        'createMany',
-        'upsert',
-        'update',
-        'updateMany',
-        'delete',
-        'deleteMany',
-        'findUnique'
-      ] as const) {
-        expect(tx.journeySaveCounts[method]).not.toHaveBeenCalled()
-      }
       for (const [statement] of tx.$executeRaw.mock.calls) {
         expect(
           'sql' in statement ? statement.sql : statement.join('')
-        ).not.toMatch(/JourneySaveCounts|JourneyAdminAction/)
+        ).not.toContain('JourneyAdminAction')
       }
     }
   })
@@ -157,7 +145,6 @@ describe('ordinary save routing', () => {
     expect(hashes[2]).not.toBe(hashes[0])
     expect(adminActionScope.getStore()).toBeUndefined()
     expect(tx.$executeRaw).not.toHaveBeenCalled()
-    expect(tx.journeySaveCounts.update).not.toHaveBeenCalled()
     expect(events).toHaveLength(2)
   })
 
@@ -474,7 +461,7 @@ describe('ordinary save routing', () => {
   })
 
   it.each(['journeyTheme', 'chatButton'] as const)(
-    'creates %s without modifying legacy storage',
+    'creates %s with one committed event',
     async (entity) => {
       const tx = transaction()
       prismaMock.$transaction.mockImplementation(async (callback) =>

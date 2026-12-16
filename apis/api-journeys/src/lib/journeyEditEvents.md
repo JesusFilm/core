@@ -33,13 +33,13 @@ The generated #11044 migration replaces only the `JourneyAdminAction.journeyId`
 foreign key, pointing it at `Journey.id` instead of
 `JourneySaveCounts.journeyId`. It preserves every key and the composite primary
 key. New journeys need no counter row. Pre-cutover keys still suppress events.
-No legacy totals are written, reset or backfilled. The old counter table stays
-for #11045's separate receiving-environment and rollback gate.
+No legacy totals are converted into events. Issue #11045 removes the retired
+counter model and table in a separate forward migration after this key migration.
+See the [drop release gate](./journeySaveCounts.md).
 
-This is a foreign-key replacement, not a table/column drop or data rewrite.
-It loosens the old requirement that a counter row exist. The preceding build
-keeps using its old Prisma shape without writing counters or keys. Qualify the
-assembled old/new builds and rollback target before deployment. Run the first
+The key migration loosens the old requirement that a counter row exist. The
+subsequent drop preserves the independent keys and the edit events. Qualify the
+assembled replacement builds and rollback target before deployment. Run the first
 three analytics slices together on staging and record the reviewer, builds and
 comparison under #10953.
 
