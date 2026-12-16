@@ -486,6 +486,7 @@ model Journey {
   campaignRegionLanguages         CampaignRegionLanguage[]
   revision                        JourneyRevision?
   saveCounts                      JourneySaveCounts?
+  adminActions                    JourneyAdminAction[]
 
   @@index(title)
 }
@@ -510,7 +511,6 @@ model JourneySaveCounts {
   lastTransactionId BigInt
   adminActionCount  BigInt               @default(0)
   mcpActionCount    BigInt               @default(0)
-  adminActions      JourneyAdminAction[]
   journey           Journey              @relation(fields: [journeyId], references: [id], onDelete: Cascade)
 }
 
@@ -546,7 +546,7 @@ model JourneyEditEvent {
 model JourneyAdminAction {
   journeyId  String
   actionHash String
-  counts     JourneySaveCounts @relation(fields: [journeyId], references: [journeyId], onDelete: Cascade)
+  journey    Journey @relation(fields: [journeyId], references: [id], onDelete: Cascade)
 
   @@id([journeyId, actionHash])
 }

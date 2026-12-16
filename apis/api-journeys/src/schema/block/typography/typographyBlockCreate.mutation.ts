@@ -1,5 +1,6 @@
 import { Prisma, prisma } from '@core/prisma/journeys/client'
 
+import { captureJourneyEdits } from '../../../lib/journeyEditEvents'
 import { builder } from '../../builder'
 import {
   authorizeBlockCreate,
@@ -45,6 +46,11 @@ builder.mutationField('typographyBlockCreate', (t) =>
         })
 
         await setJourneyUpdatedAt(tx, block)
+        await captureJourneyEdits(tx, {
+          journeyId: input.journeyId,
+          source: 'admin',
+          kind: 'add'
+        })
 
         return block
       })

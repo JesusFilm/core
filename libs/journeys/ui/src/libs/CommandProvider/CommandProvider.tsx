@@ -223,7 +223,7 @@ export function CommandProvider({
 
   function undo(): void {
     if (state.undo == null) return
-    const actionContext = { adminActionId: uuidv4() }
+    const actionContext = { adminActionId: uuidv4(), adminActionKind: 'undo' }
     dispatch({ type: 'UndoCallbackAction' })
     if (state.undo.undo != null) {
       state.undo.undo(state.undo.parameters?.undo, actionContext)
@@ -234,7 +234,7 @@ export function CommandProvider({
 
   function redo(): void {
     if (state.redo == null) return
-    const actionContext = { adminActionId: uuidv4() }
+    const actionContext = { adminActionId: uuidv4(), adminActionKind: 'redo' }
     dispatch({ type: 'RedoCallbackAction' })
     if (state.redo.redo != null) {
       state.redo.redo(

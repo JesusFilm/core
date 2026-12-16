@@ -48,6 +48,9 @@ describe('CommandContext', () => {
     })
     const ids = execute.mock.calls.map(([, context]) => context?.adminActionId)
     expect(new Set(ids).size).toBe(4)
+    expect(
+      execute.mock.calls.map(([, context]) => context?.adminActionKind)
+    ).toEqual([undefined, undefined, 'undo', 'redo'])
     await Promise.all(pending)
   })
 

@@ -3,6 +3,7 @@ import { GraphQLError } from 'graphql'
 import { prisma } from '@core/prisma/journeys/client'
 
 import { Action, ability, subject } from '../../lib/auth/ability'
+import { captureJourneyEdits } from '../../lib/journeyEditEvents'
 import { builder } from '../builder'
 
 import { JourneyThemeCreateInput } from './inputs'
@@ -58,6 +59,11 @@ builder.mutationField('journeyThemeCreate', (t) =>
               bodyFont: input.bodyFont ?? null,
               labelFont: input.labelFont ?? null
             }
+          })
+          await captureJourneyEdits(tx, {
+            journeyId: result.journeyId,
+            source: 'admin',
+            kind: 'add'
           })
           return result
         })

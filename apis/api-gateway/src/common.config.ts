@@ -25,9 +25,12 @@ export const commonConfig = defineConfig({
           request.headers.get('x-graphql-client-name') ?? '',
         'interop-token': request.headers.get('interop-token') ?? ''
       }
-      if (subgraphName === 'api-journeys-modern')
+      if (subgraphName === 'api-journeys-modern') {
         headers['x-journey-admin-action-id'] =
           request.headers.get('x-journey-admin-action-id') ?? ''
+        headers['x-journey-admin-action-kind'] =
+          request.headers.get('x-journey-admin-action-kind') ?? ''
+      }
       if (subgraphName === 'api-analytics')
         headers.authorization = request.headers.get('authorization') ?? ''
       if (subgraphName === 'api-media' && request.headers.has('x-mcp-media'))

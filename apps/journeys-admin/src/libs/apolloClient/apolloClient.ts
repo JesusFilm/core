@@ -174,7 +174,7 @@ export function createApolloClient(token?: string): ApolloClient {
   const sseLink = new SSELink(gatewayUrl)
 
   const authLink = new SetContextLink(
-    async ({ headers, adminActionId, expectedUserId }) => {
+    async ({ headers, adminActionId, adminActionKind, expectedUserId }) => {
       const firebaseUser = ssrMode ? undefined : getFirebaseAuth().currentUser
       if (
         !ssrMode &&
@@ -198,6 +198,9 @@ export function createApolloClient(token?: string): ApolloClient {
           'x-graphql-client-name': 'journeys-admin',
           ...(adminActionId != null
             ? { 'x-journey-admin-action-id': adminActionId }
+            : {}),
+          ...(adminActionKind === 'undo' || adminActionKind === 'redo'
+            ? { 'x-journey-admin-action-kind': adminActionKind }
             : {}),
           'x-graphql-client-version':
             process.env.NEXT_PUBLIC_VERCEL_GIT_COMMIT_SHA ?? '',

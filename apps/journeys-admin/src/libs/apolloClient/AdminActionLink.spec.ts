@@ -25,13 +25,18 @@ describe('Admin action identity', () => {
       firstValueFrom(
         ApolloLink.execute(link, { query: document, context }, { client })
       )
-    await execute({ adminActionId: 'command', debounceKey: 'text' })
+    await execute({
+      adminActionId: 'command',
+      adminActionKind: 'undo',
+      debounceKey: 'text'
+    })
     await execute({ adminActionId: 'command' })
     await execute()
     await execute()
     await execute({}, query)
     expect(contexts[0]).toMatchObject({
       adminActionId: 'command',
+      adminActionKind: 'undo',
       debounceKey: 'text'
     })
     expect(contexts[1].adminActionId).toBe('command')
