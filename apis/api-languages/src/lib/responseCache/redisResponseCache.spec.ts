@@ -37,6 +37,16 @@ class FakeRedis {
     return this.strings.get(key) ?? null
   })
 
+  rename = vi.fn(async (key: string, newKey: string): Promise<'OK'> => {
+    if (!this.exists(key)) throw new Error('ERR no such key')
+    for (const map of [this.strings, this.sortedSets, this.expiresAt]) {
+      const value = map.get(key)
+      map.delete(key)
+      if (value != null) (map as Map<string, unknown>).set(newKey, value)
+    }
+    return 'OK'
+  })
+
   zrange = vi.fn(async (key: string): Promise<string[]> => {
     this.sweep(key)
     const set = this.sortedSets.get(key)
@@ -261,6 +271,37 @@ describe('createRedisResponseCache', () => {
     expect(await cache.get('op1')).toBeUndefined()
   })
 
+  it('does nothing when no response contains the type', async () => {
+    const { cache, redis } = setup()
+
+    await cache.invalidate([{ typename: 'Language' }])
+
+    expect(redis.zrange).not.toHaveBeenCalled()
+    expect(redis.del).not.toHaveBeenCalled()
+  })
+
+  it('keeps a response cached during invalidation invalidatable', async () => {
+    const { cache, redis } = setup()
+    await cache.set('old', result, [{ typename: 'Language' }], 1000)
+    // Another task caches a response after this invalidation has taken its
+    // snapshot of the index, but before the index is deleted.
+    const zrange = redis.zrange.getMockImplementation()
+    if (zrange == null) throw new Error('zrange has no implementation')
+    redis.zrange.mockImplementationOnce(async (key: string) => {
+      const snapshot = await zrange(key)
+      await cache.set('new', result, [{ typename: 'Language' }], 1000)
+      return snapshot
+    })
+
+    await cache.invalidate([{ typename: 'Language' }])
+
+    expect(await cache.get('old')).toBeUndefined()
+    expect(await cache.get('new')).toEqual(result)
+    await cache.invalidate([{ typename: 'Language' }])
+    expect(await cache.get('new')).toBeUndefined()
+    expect([...redis.sortedSets.keys()]).toEqual([])
+  })
+
   describe('when redis fails', () => {
     it('treats a failed read as a miss and logs it', async () => {
       const { cache, redis, logger } = setup()
@@ -278,7 +319,7 @@ describe('createRedisResponseCache', () => {
       redis.pipeline.mockImplementation(() => {
         throw new Error('Connection is closed.')
       })
-      redis.zrange.mockRejectedValue(new Error('Connection is closed.'))
+      redis.rename.mockRejectedValue(new Error('Connection is closed.'))
 
       await expect(
         cache.set('op1', result, [{ typename: 'Language' }], 1000)
