@@ -9,7 +9,6 @@ import {
   subject as abilitySubject
 } from '../../../lib/auth/ability'
 import { fetchJourneyWithAclIncludes } from '../../../lib/auth/fetchJourneyWithAclIncludes'
-import { countJourneySave } from '../../../lib/journeySaveCounts'
 import { builder } from '../../builder'
 import {
   getSiblingsInternal,
@@ -135,11 +134,6 @@ builder.mutationField('videoBlockCreate', (t) =>
           }
         })
         await setJourneyUpdatedAt(tx, block)
-        await countJourneySave(tx, {
-          journeyId: block.journeyId,
-          source: 'admin',
-          contentChanged: true
-        })
 
         // Duplicate guard: only one VideoBlock per parent
         const existingVideoOnParent = await tx.block.findFirst({

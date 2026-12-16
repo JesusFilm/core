@@ -9,7 +9,6 @@ import {
   subject as abilitySubject
 } from '../../../lib/auth/ability'
 import { fetchJourneyWithAclIncludes } from '../../../lib/auth/fetchJourneyWithAclIncludes'
-import { countJourneySave } from '../../../lib/journeySaveCounts'
 import { builder } from '../../builder'
 import { getSiblingsInternal, setJourneyUpdatedAt } from '../service'
 
@@ -62,11 +61,6 @@ builder.mutationField('multiselectOptionBlockCreate', (t) =>
           }
         })
         await setJourneyUpdatedAt(tx, block)
-        await countJourneySave(tx, {
-          journeyId: block.journeyId,
-          source: 'admin',
-          contentChanged: true
-        })
 
         return block
       })

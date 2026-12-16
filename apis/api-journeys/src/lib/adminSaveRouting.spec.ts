@@ -1,10 +1,12 @@
 import { parse } from 'graphql'
-import { mockDeep } from 'vitest-mock-extended'
+import { type DeepMockProxy, mockDeep } from 'vitest-mock-extended'
 
 import type { PrismaClient } from '@core/prisma/journeys/client'
 
 import { getClient } from '../../test/client'
 import { prismaMock } from '../../test/prismaMock'
+
+import { adminActionScope } from './adminActionScope'
 
 vi.mock(
   './recalculateJourneyCustomizable/recalculateJourneyCustomizable',
@@ -14,6 +16,12 @@ vi.mock(
 )
 
 describe('ordinary save routing', () => {
+  const transactions: Array<DeepMockProxy<PrismaClient>> = []
+  function transaction() {
+    const tx = mockDeep<PrismaClient>()
+    transactions.push(tx)
+    return tx
+  }
   const journey = {
     id: 'owner',
     template: false,
@@ -32,11 +40,32 @@ describe('ordinary save routing', () => {
   }
 
   beforeEach(() => {
+    transactions.length = 0
     prismaMock.journey.findUnique.mockResolvedValue(journey as never)
   })
 
   afterEach(() => {
     vi.useRealTimers()
+    for (const tx of [prismaMock, ...transactions]) {
+      for (const method of [
+        'create',
+        'createMany',
+        'upsert',
+        'update',
+        'updateMany',
+        'delete',
+        'deleteMany',
+        'findUnique'
+      ] as const) {
+        expect(tx.journeySaveCounts[method]).not.toHaveBeenCalled()
+        expect(tx.journeyAdminAction[method]).not.toHaveBeenCalled()
+      }
+      for (const [statement] of tx.$executeRaw.mock.calls) {
+        expect(
+          'sql' in statement ? statement.sql : statement.join('')
+        ).not.toMatch(/JourneySaveCounts|JourneyAdminAction/)
+      }
+    }
   })
 
   const textDocument = parse(`mutation {
@@ -58,15 +87,9 @@ describe('ordinary save routing', () => {
     })
   }
 
-  it('deduplicates two separately committed mutations for one authorized action and counts a later update', async () => {
-    const keys = new Set<string>()
-    const tx = mockDeep<PrismaClient>()
-    tx.journeyAdminAction.createMany.mockImplementation((args) => {
-      const { actionHash } = args?.data as { actionHash: string }
-      if (keys.has(actionHash)) return Promise.resolve({ count: 0 }) as never
-      keys.add(actionHash)
-      return Promise.resolve({ count: 1 }) as never
-    })
+  it('saves repeated Admin actions and preserves authenticated action context without legacy writes', async () => {
+    const tx = transaction()
+    const hashes: Array<string | undefined> = []
     prismaMock.$transaction.mockImplementation(async (callback) => callback(tx))
     prismaMock.block.findFirst.mockResolvedValue(block as never)
     for (const _ of [1, 2, 3]) {
@@ -74,52 +97,65 @@ describe('ordinary save routing', () => {
         .mockResolvedValueOnce(block as never)
         .mockResolvedValueOnce({ ...block, content: 'after' } as never)
     }
-    tx.block.update.mockResolvedValue({ ...block, content: 'after' } as never)
+    tx.block.update.mockImplementation(() => {
+      hashes.push(adminActionScope.getStore())
+      return Promise.resolve({ ...block, content: 'after' }) as never
+    })
     const actionId = '8d504d34-0d93-408c-b494-ac49f7e42920'
-    await client('journeys-admin', actionId)({ document: textDocument })
-    await client('journeys-admin', actionId)({ document: textDocument })
-    expect(tx.journeySaveCounts.update).toHaveBeenCalledTimes(1)
-    await client(
-      'journeys-admin',
+    for (const id of [
+      actionId,
+      actionId,
       '36346347-2daf-40e5-8ca7-9b65c4b08769'
-    )({ document: textDocument })
-    expect(tx.journeySaveCounts.update).toHaveBeenCalledTimes(2)
+    ]) {
+      const result = await client(
+        'journeys-admin',
+        id
+      )({ document: textDocument })
+      expect(result).toEqual({
+        data: { typographyBlockUpdate: { content: 'after' } }
+      })
+    }
+    expect(tx.block.update).toHaveBeenCalledTimes(3)
     expect(prismaMock.$transaction).toHaveBeenCalledTimes(3)
-    expect([...keys]).toEqual([
-      expect.stringMatching(/^[a-f0-9]{64}$/),
-      expect.stringMatching(/^[a-f0-9]{64}$/)
-    ])
+    expect(hashes[0]).toMatch(/^[a-f0-9]{64}$/)
+    expect(hashes[1]).toBe(hashes[0])
+    expect(hashes[2]).not.toBe(hashes[0])
+    expect(adminActionScope.getStore()).toBeUndefined()
+    expect(tx.$executeRaw).not.toHaveBeenCalled()
+    expect(tx.journeySaveCounts.update).not.toHaveBeenCalled()
+    expect(tx.journeyAdminAction.createMany).not.toHaveBeenCalled()
   })
 
-  it('counts standalone saves with fresh identities while retaining other client attribution', async () => {
-    const tx = mockDeep<PrismaClient>()
-    tx.journeyAdminAction.createMany.mockResolvedValue({ count: 1 })
+  it('preserves fresh standalone identities for ordinary mutations from either client header', async () => {
+    const tx = transaction()
+    const hashes: Array<string | undefined> = []
     prismaMock.$transaction.mockImplementation(async (callback) => callback(tx))
     prismaMock.block.findFirst.mockResolvedValue(block as never)
-    tx.block.update.mockResolvedValue({ ...block, content: 'after' } as never)
+    tx.block.update.mockImplementation(() => {
+      hashes.push(adminActionScope.getStore())
+      return Promise.resolve({ ...block, content: 'after' }) as never
+    })
     for (const name of ['mcp', 'journeys-admin']) {
       tx.block.findUnique
         .mockResolvedValueOnce(block as never)
         .mockResolvedValueOnce({ ...block, content: 'after' } as never)
-      await client(name)({ document: textDocument })
+      expect(await client(name)({ document: textDocument })).not.toHaveProperty(
+        'errors'
+      )
     }
-    expect(
-      tx.journeySaveCounts.update.mock.calls.map(([args]) => args.data)
-    ).toEqual([
-      { adminActionCount: { increment: 1 } },
-      { adminActionCount: { increment: 1 } }
+    expect(hashes).toEqual([
+      expect.stringMatching(/^[a-f0-9]{64}$/),
+      expect.stringMatching(/^[a-f0-9]{64}$/)
     ])
-    const hashes = tx.journeyAdminAction.createMany.mock.calls.map(
-      ([args]) => (args?.data as { actionHash: string }).actionHash
-    )
     expect(new Set(hashes).size).toBe(2)
+    expect(tx.$executeRaw).not.toHaveBeenCalled()
+    expect(tx.journeyAdminAction.createMany).not.toHaveBeenCalled()
   })
 
   it.each(['journeys-admin', 'automated-caller', 'mcp'])(
-    'routes a shared text save from client header %s to Admin only',
+    'saves shared text from client header %s without legacy writes',
     async (name) => {
-      const tx = mockDeep<PrismaClient>()
-      tx.journeyAdminAction.createMany.mockResolvedValue({ count: 0 })
+      const tx = transaction()
       prismaMock.$transaction.mockImplementation(async (callback) =>
         callback(tx)
       )
@@ -133,17 +169,16 @@ describe('ordinary save routing', () => {
       expect(result).toEqual({
         data: { typographyBlockUpdate: { content: 'after' } }
       })
-      expect(tx.$executeRaw.mock.calls[0].slice(1)).toEqual(['owner', 1n, 0n])
+      expect(tx.$executeRaw).not.toHaveBeenCalled()
       expect(prismaMock.block.update).not.toHaveBeenCalled()
       expect(prismaMock.$executeRaw).not.toHaveBeenCalled()
     }
   )
 
   it.each([true, false])(
-    'captures a direct link mutation only when changed=%s',
+    'saves a direct link mutation when changed=%s without legacy writes',
     async (changed) => {
-      const tx = mockDeep<PrismaClient>()
-      tx.journeyAdminAction.createMany.mockResolvedValue({ count: 0 })
+      const tx = transaction()
       prismaMock.$transaction.mockImplementation(async (callback) =>
         callback(tx)
       )
@@ -167,7 +202,7 @@ describe('ordinary save routing', () => {
       expect(result).toEqual({
         data: { blockUpdateLinkAction: { url: after.url } }
       })
-      expect(tx.$executeRaw).toHaveBeenCalledTimes(changed ? 1 : 0)
+      expect(tx.$executeRaw).not.toHaveBeenCalled()
       expect(prismaMock.action.upsert).not.toHaveBeenCalled()
       expect(prismaMock.$executeRaw).not.toHaveBeenCalled()
     }
@@ -190,7 +225,7 @@ describe('ordinary save routing', () => {
     expect(prismaMock.$executeRaw).not.toHaveBeenCalled()
   })
 
-  it('counts only the live deletion when two requests authorize before either transaction', async () => {
+  it('deletes only the live block when two requests authorize before either transaction', async () => {
     vi.useFakeTimers()
     vi.setSystemTime(new Date('2026-12-02T00:00:00Z'))
     let storedBlock = {
@@ -200,8 +235,7 @@ describe('ordinary save routing', () => {
       deletedAt: null as Date | null
     }
     prismaMock.block.findFirst.mockResolvedValue({ ...storedBlock } as never)
-    const tx = mockDeep<PrismaClient>()
-    tx.journeyAdminAction.createMany.mockResolvedValue({ count: 0 })
+    const tx = transaction()
     tx.block.findUnique.mockImplementation(
       () => Promise.resolve({ ...storedBlock }) as never
     )
@@ -244,8 +278,7 @@ describe('ordinary save routing', () => {
     ])
 
     expect(prismaMock.block.findFirst).toHaveBeenCalledTimes(2)
-    expect(tx.$executeRaw).toHaveBeenCalledTimes(1)
-    expect(tx.$executeRaw.mock.calls[0].slice(1)).toEqual(['owner', 1n, 0n])
+    expect(tx.$executeRaw).not.toHaveBeenCalled()
     expect(tx.block.update).toHaveBeenCalledTimes(1)
     expect(tx.journey.update).toHaveBeenCalledTimes(1)
     expect(storedBlock.deletedAt).toEqual(new Date('2026-12-02T00:00:00Z'))
@@ -259,8 +292,7 @@ describe('ordinary save routing', () => {
   })
 
   it('keeps recursive duplication reads and writes inside the resolver transaction', async () => {
-    const tx = mockDeep<PrismaClient>()
-    tx.journeyAdminAction.createMany.mockResolvedValue({ count: 0 })
+    const tx = transaction()
     const original = {
       ...block,
       id: 'step',
@@ -287,8 +319,103 @@ describe('ordinary save routing', () => {
     expect(result).not.toHaveProperty('errors')
     expect(tx.block.create).toHaveBeenCalledOnce()
     expect(tx.block.update).toHaveBeenCalled()
-    expect(tx.$executeRaw.mock.calls[0].slice(1)).toEqual(['owner', 1n, 0n])
+    expect(tx.$executeRaw).not.toHaveBeenCalled()
     expect(prismaMock.block.create).not.toHaveBeenCalled()
     expect(prismaMock.block.update).not.toHaveBeenCalled()
   })
+
+  it.each([
+    ['button', 'label: "Continue"'],
+    ['card', ''],
+    ['icon', ''],
+    ['image', 'alt: "Synthetic image"'],
+    ['multiselect', ''],
+    ['multiselectOption', 'label: "Option"'],
+    ['radioOption', 'label: "Option"'],
+    ['radioQuestion', ''],
+    ['signUp', 'submitLabel: "Submit"'],
+    ['spacer', ''],
+    ['step', ''],
+    ['textResponse', 'label: "Answer"'],
+    ['typography', 'content: "Created"'],
+    ['video', 'videoId: "video"']
+  ])(
+    'saves %s block creation without touching legacy storage',
+    async (kind, fields) => {
+      const tx = transaction()
+      const typename = kind[0].toUpperCase() + kind.slice(1) + 'Block'
+      prismaMock.$transaction.mockImplementation(async (callback) =>
+        callback(tx)
+      )
+      prismaMock.block.findFirst.mockResolvedValue(block as never)
+      tx.block.findMany.mockResolvedValue([])
+      tx.block.create.mockResolvedValue({
+        ...block,
+        id: 'created',
+        typename
+      } as never)
+      const parent = kind === 'step' ? '' : 'parentBlockId: "parent"'
+      const mutation = kind + 'BlockCreate'
+      const result = await client('journeys-admin')({
+        document: parse(
+          'mutation { ' +
+            mutation +
+            '(input: { journeyId: "owner" ' +
+            parent +
+            ' ' +
+            fields +
+            ' }) { id } }'
+        )
+      })
+      expect(result).toEqual({ data: { [mutation]: { id: 'created' } } })
+      expect(tx.block.create).toHaveBeenCalledOnce()
+      expect(tx.journey.update).toHaveBeenCalledOnce()
+      expect(prismaMock.block.create).not.toHaveBeenCalled()
+      expect(prismaMock.$transaction).toHaveBeenCalledOnce()
+    }
+  )
+
+  it('removes an action without modifying legacy storage', async () => {
+    const tx = transaction()
+    prismaMock.$transaction.mockImplementation(async (callback) => callback(tx))
+    prismaMock.block.findUnique.mockResolvedValue({
+      ...block,
+      typename: 'ButtonBlock'
+    } as never)
+    tx.action.deleteMany.mockResolvedValue({ count: 1 })
+    const result = await client('journeys-admin')({
+      document: parse('mutation { blockDeleteAction(id: "text") { id } }')
+    })
+    expect(result).toEqual({ data: { blockDeleteAction: { id: 'text' } } })
+    expect(tx.action.deleteMany).toHaveBeenCalledWith({
+      where: { parentBlockId: 'text' }
+    })
+  })
+
+  it.each(['journeyTheme', 'chatButton'] as const)(
+    'creates %s without modifying legacy storage',
+    async (entity) => {
+      const tx = transaction()
+      prismaMock.$transaction.mockImplementation(async (callback) =>
+        callback(tx)
+      )
+      tx.journeyTheme.findUnique.mockResolvedValue(null)
+      prismaMock.chatButton.findMany.mockResolvedValue([])
+      tx[entity].create.mockResolvedValue({
+        id: 'created',
+        journeyId: 'owner'
+      } as never)
+      const mutation = entity + 'Create'
+      const args =
+        entity === 'journeyTheme'
+          ? 'input: { journeyId: "owner", headerFont: "Arial" }'
+          : 'journeyId: "owner"'
+      const result = await client('journeys-admin')({
+        document: parse('mutation { ' + mutation + '(' + args + ') { id } }')
+      })
+      expect(result).toEqual({ data: { [mutation]: { id: 'created' } } })
+      expect(tx[entity].create).toHaveBeenCalledOnce()
+      expect(prismaMock.$transaction).toHaveBeenCalledOnce()
+    }
+  )
 })

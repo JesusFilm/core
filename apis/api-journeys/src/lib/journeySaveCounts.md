@@ -1,79 +1,51 @@
-# Committed journey saves
+# Retired journey save and action totals
 
-`JourneySaveCounts` stores the original Admin/MCP save totals and separate
-`adminActionCount`/`mcpActionCount` totals. Each pair begins at its own rollout. A missing
-row reads as zero through `readJourneySaveCounts(tx, journeyId)`. No revision,
-history or receipt backfill is performed. These are internal counts with no
-GraphQL field, MCP tool, account identity or reporting dependency.
+Issue #11042 retires `JourneySaveCounts` under #10953. Admin and MCP saves no
+longer read or write its lifetime save or action totals. The aggregate writer and
+its default-zero read API have been removed. A missing legacy row stays absent
+when content is saved.
 
-## Writer contract
+The Prisma models, relations and migrations remain unchanged. Existing
+`JourneySaveCounts` rows and `JourneyAdminAction` deduplication keys remain on disk.
+Do not clear, backfill or reinterpret these records as edit events. They describe
+historical capture periods and cannot measure current activity.
 
-After normal authorization, persist the intended journey's eligible content in
-the owning database transaction. Then call:
+## Save compatibility
 
-```ts
-await countJourneySave(tx, {
-  journeyId: authorizedJourney.id,
-  source: 'mcp',
-  contentChanged: actualPlanHasWrites,
-  actionCount: meaningfulAuthoredActions
-})
-```
+The authorized Admin save transactions, persisted change comparisons and action
+identity plumbing remain in place. MCP retains its executable plans and meaningful
+action counts, content-change detection, idempotency receipts, history, undo/redo,
+revision updates and editor notices. The counter retirement grants no permission
+and changes no public schema.
 
-The source is a server constant. Admin capture uses `'admin'`
-at its authorized editor save sites. Neither value comes from request arguments,
-headers, caller identity labels or stored journey content. Pass the explicit
-directly edited owner, never a list of journeys invalidated by shared references.
-Call once for each directly edited journey if a transaction edits several.
+New code uses the existing database layout without updating legacy totals. The
+previous build can still use its counter tables and action-key relation after a
+code rollback. This PR does not establish runtime rollback qualification.
 
-The caller establishes actual changes using its content planner or an equivalent
-before/after comparison. MCP uses content create/patch plans and the structural
-plan's changed object count, including theme/chat/customization entities and
-structural undo/redo. Its exact replay returns before this path. The revision
-cannot supply this decision: lifecycle changes and indirect invalidations also
-advance it, and a prior revision advance must not hide a later direct edit.
+## Cutover order
 
-Eligible changes are authored content, structure, navigation, appearance and
-supported content settings. A supported media attachment counts with its content
-save. A media job without attachment, reads, previews, eligibility changes,
-lifecycle-only changes, background work and no-ops do not qualify. Do not call
-with `contentChanged: true` for these operations. This counter grants no editing capability. The owning MCP path applies its
-existing dynamic permission, feature and media checks.
+The replacement event table and MCP capture belong to #11043. Admin capture and
+comparison queries belong to #11044. Promote #11042, #11043 and #11044 together
+to staging after both capture sources are complete, so retirement does not create
+a measurement gap. Removal of the legacy table belongs to #11045 and its separate
+receiving-environment and rollback gate. Do not synthesize events from old totals.
 
-The aggregate upsert uses PostgreSQL's transaction ID independently of
-`JourneyRevision.lastTransactionId`. Repeated capture for one journey in the same
-transaction increments once. Use one source per journey per transaction; the
-first qualifying capture wins if callers mix sources. Rollback removes both the
-content changes and the increment. Undo and redo add saves; they never subtract.
-Failures after commit cannot erase a save.
+## Manual branch verification
 
-## Editor actions
+Use the [authorized local runtime](../../../../mcps/next-steps/LOCAL_AUTHORIZATION.md)
+with an issue-isolated database such as `journeys_issue_11042` and synthetic users.
+Use a signed-in Admin editor and an approved View and Edit agent for the same
+AI-editable fixture journey. Disabled-auth startup proves health only.
 
-Admin action counting uses the authenticated resolver scope described in
-[the Admin save contract](./adminJourneySaves.md#admin-action-identity). The key
-insert and increment share the content transaction. Multiple transactions can add
-several diagnostic saves while adding only one Admin action.
+Before either save, record the four totals and retained action keys for one
+existing counter row, and confirm no counter row exists for a fresh fixture
+journey. Read the rows directly with Prisma or a database client, preserving the
+distinction between an absent row and a row of zeros. Save content from Admin and
+MCP on both journeys, then repeat those observations. Existing rows and keys must
+be unchanged and fresh rows must remain absent. Confirm saved content, Admin
+action context, exact MCP replay receipts, undo/redo and editor notices separately.
+Record the participants, build commits and before/after observations in the PR.
 
-MCP calls the counter once after executing its plan. Each command that changes
-persisted authored state contributes one action. Creating a Step also counts each
-explicitly supplied content block and form option. Default Card wrappers, button
-icons, generated submit controls, revision ticks and sibling-order repairs add
-zero. A Card starter contributes one preset action plus its explicitly supplied
-content overrides; expanded recipe defaults do not add actions. A later update is
-another action. Writing an unchanged value contributes zero even in a mixed batch.
-Undo and redo each contribute one when they save, regardless of restored row count.
-The retained MCP operation receipt handles replay before the counter is called.
-
-Read-only internal observation can select the four totals from
-`prisma.journeySaveCounts.findUnique({ where: { journeyId }, select: {
-  adminSaveCount: true, mcpSaveCount: true,
-  adminActionCount: true, mcpActionCount: true
-} })`. Treat a missing row as four zeros. Action totals are not backfilled from
-save totals, revisions, history or receipts.
-
-No source is installed on a session, pooled connection or global client. Only
-this explicit call can count, so later transactions and older writers without
-capture continue unchanged. Always pass the owning `TransactionClient`, not the
-global client. Aggregate writes touch neither journey content nor its revision.
-The additive table and foreign key can remain installed when rolling back API
-binaries. Deleting a journey cascades its aggregate, without retaining events.
+Verify old/new build compatibility against the unchanged layout in that local
+runtime. These observations remain required even when unit checks pass. Missing
+authorized identities or services must be named in the deferred feature checklist.
