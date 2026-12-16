@@ -284,7 +284,10 @@ describe('issuer scope and client policy', () => {
     }).features!.clientIdMetadataDocument!
     expect(enabled.enabled).toBe(true)
     expect(
-      enabled.allowFetch!({} as never, 'https://chatgpt.com/oauth/codex/client.json')
+      enabled.allowFetch!(
+        {} as never,
+        'https://chatgpt.com/oauth/codex/client.json'
+      )
     ).toBe(true)
     expect(
       enabled.allowFetch!({} as never, 'https://chatgpt.com.example/codex')
@@ -300,8 +303,9 @@ describe('native callbacks with the real issuer client model', () => {
     AUTH_AUDIENCE: 'https://mcp.example/mcp',
     AUTH_CIMD_ORIGINS: ['https://chatgpt.com', 'https://claude.ai']
   }
-  const key = generateKeyPairSync('rsa', { modulusLength: 2048 })
-    .privateKey.export({ format: 'jwk' })
+  const key = generateKeyPairSync('rsa', {
+    modulusLength: 2048
+  }).privateKey.export({ format: 'jwk' })
 
   async function realIssuer(
     authConfig: typeof stageConfig,
@@ -322,9 +326,24 @@ describe('native callbacks with the real issuer client model', () => {
   }
 
   it.each([
-    ['https://chatgpt.com/oauth/codex/client.json', 'native', '127.0.0.1', 'localhost'],
-    ['https://chatgpt.com/oauth/codex/client.json', 'native', '[::1]', 'localhost'],
-    ['https://claude.ai/oauth/claude-code-client-metadata', undefined, 'localhost', '127.0.0.1']
+    [
+      'https://chatgpt.com/oauth/codex/client.json',
+      'native',
+      '127.0.0.1',
+      'localhost'
+    ],
+    [
+      'https://chatgpt.com/oauth/codex/client.json',
+      'native',
+      '[::1]',
+      'localhost'
+    ],
+    [
+      'https://claude.ai/oauth/claude-code-client-metadata',
+      undefined,
+      'localhost',
+      '127.0.0.1'
+    ]
   ] as const)(
     'accepts a dynamic port for metadata client %s (%s, %s)',
     async (clientId, applicationType, host, differentHost) => {
@@ -342,24 +361,35 @@ describe('native callbacks with the real issuer client model', () => {
       expect(client?.applicationType).toBe('native')
       const redirect = (configuration.extraParams as Record<string, unknown>)
         .redirect_uri as (ctx: unknown, value: string, client: unknown) => void
-      const context = { oidc: { params: { resource: stageConfig.AUTH_AUDIENCE } } }
-      expect(() => redirect(context, `http://${host}:23199/callback`, client)).not.toThrow()
+      const context = {
+        oidc: { params: { resource: stageConfig.AUTH_AUDIENCE } }
+      }
+      expect(() =>
+        redirect(context, `http://${host}:23199/callback`, client)
+      ).not.toThrow()
       for (const value of [
         `http://${host}:23199/other`,
         `http://${host}:23199/callback?changed=1`,
         `http://${host}:0/callback`,
         `http://${differentHost}:23199/callback`
       ]) {
-        expect(() => redirect(context, value, client)).toThrow('invalid_request')
+        expect(() => redirect(context, value, client)).toThrow(
+          'invalid_request'
+        )
       }
     }
   )
 
   it('does not fetch metadata when disabled or from an untrusted origin', async () => {
     const fetch = vi.fn()
-    const disabled = await realIssuer({ ...stageConfig, AUTH_CIMD_ORIGINS: [] }, fetch)
+    const disabled = await realIssuer(
+      { ...stageConfig, AUTH_CIMD_ORIGINS: [] },
+      fetch
+    )
     await expect(
-      disabled.provider.Client.find('https://chatgpt.com/oauth/codex/client.json')
+      disabled.provider.Client.find(
+        'https://chatgpt.com/oauth/codex/client.json'
+      )
     ).resolves.toBeUndefined()
     const enabled = await realIssuer(stageConfig, fetch)
     await expect(

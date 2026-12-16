@@ -26,7 +26,10 @@ function isLoopbackCallback(redirect: string): boolean {
   )
 }
 
-function isTrustedMetadataClient(config: AuthConfig, clientId?: string): boolean {
+function isTrustedMetadataClient(
+  config: AuthConfig,
+  clientId?: string
+): boolean {
   const origin = clientId ? URL.parse(clientId)?.origin : undefined
   return origin !== undefined && config.AUTH_CIMD_ORIGINS.includes(origin)
 }
@@ -79,8 +82,10 @@ export function validateClient(
     if (
       url === null ||
       (url.protocol !== 'https:' &&
-        !((native || config.AUTH_ENVIRONMENT === 'local') &&
-          isLoopbackCallback(redirect))) ||
+        !(
+          (native || config.AUTH_ENVIRONMENT === 'local') &&
+          isLoopbackCallback(redirect)
+        )) ||
       url.username ||
       url.password ||
       redirect.includes('#') ||
@@ -197,9 +202,11 @@ export function createProvider(
         if (
           !value ||
           (!client.redirectUris?.includes(value) &&
-            !(client.applicationType === 'native' &&
+            !(
+              client.applicationType === 'native' &&
               isLoopbackCallback(value) &&
-              client.redirectUriAllowed(value)))
+              client.redirectUriAllowed(value)
+            ))
         )
           throw new errors.InvalidRequest('Registered redirect required')
         if (ctx.oidc.params?.resource !== config.AUTH_AUDIENCE)
