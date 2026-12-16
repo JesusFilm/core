@@ -4,8 +4,6 @@ import pick from 'lodash/pick'
 
 import { Action, Prisma } from '@core/prisma/journeys/client'
 
-import { countJourneySave } from './journeySaveCounts'
-
 type ContentEntity =
   | 'block'
   | 'action'
@@ -98,7 +96,7 @@ function contentValue(value: unknown, entity: ContentEntity): unknown {
   return row
 }
 
-/** Capture only at an authorized ordinary save site, never around derived work. */
+/** Preserve persisted change detection at an authorized ordinary save site. */
 export async function saveAdminContent<T>(
   tx: Prisma.TransactionClient,
   owner: { journeyId?: string; entity: ContentEntity; id: string },
@@ -136,13 +134,6 @@ export async function saveAdminContent<T>(
   )
   if (journeyIds.size === 0)
     throw new Error('Admin content save has no owning journey')
-  for (const journeyId of journeyIds) {
-    await countJourneySave(tx, {
-      journeyId,
-      source: 'admin',
-      contentChanged
-    })
-  }
   return result
 }
 
@@ -167,13 +158,7 @@ export async function upsertAdminAction(
     skipDuplicates: true
   })
   if (inserted.count > 0) {
-    const result = await tx.action.findUniqueOrThrow({ where })
-    await countJourneySave(tx, {
-      journeyId,
-      source: 'admin',
-      contentChanged: true
-    })
-    return result
+    return await tx.action.findUniqueOrThrow({ where })
   }
   return await saveAdminContent(
     tx,

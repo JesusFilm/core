@@ -3,7 +3,6 @@ import { GraphQLError } from 'graphql'
 import { prisma } from '@core/prisma/journeys/client'
 
 import { Action, ability, subject } from '../../lib/auth/ability'
-import { countJourneySave } from '../../lib/journeySaveCounts'
 import { recalculateJourneyCustomizable } from '../../lib/recalculateJourneyCustomizable/recalculateJourneyCustomizable'
 import { Block } from '../block'
 import { builder } from '../builder'
@@ -56,13 +55,8 @@ builder.mutationField('blockDeleteAction', (t) =>
 
       // Delete the action if it exists
       await prisma.$transaction(async (tx) => {
-        const deleted = await tx.action.deleteMany({
+        return await tx.action.deleteMany({
           where: { parentBlockId: id }
-        })
-        await countJourneySave(tx, {
-          journeyId: block.journeyId,
-          source: 'admin',
-          contentChanged: deleted.count > 0
         })
       })
 

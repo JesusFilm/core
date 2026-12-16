@@ -352,7 +352,11 @@ function gatedCommand(
       }
 }
 
-function fixture(hooks: JourneyEditHooks = {}, media = false) {
+function fixture(
+  hooks: JourneyEditHooks = {},
+  media = false,
+  legacyCounts = { mcpSaveCount: 0n, mcpActionCount: 0n }
+) {
   const db = mockDeep<PrismaClient>()
   const journey = {
     id: 'journey',
@@ -402,8 +406,8 @@ function fixture(hooks: JourneyEditHooks = {}, media = false) {
     lastMcpRevision: bigint
     lastMcpFocusStepId: string | null
   } | null = null
-  let mcpSaveCount = 0n
-  let mcpActionCount = 0n
+  let mcpSaveCount = legacyCounts.mcpSaveCount
+  let mcpActionCount = legacyCounts.mcpActionCount
   db.$executeRaw.mockImplementation((strings) => {
     const sql = 'sql' in strings ? strings.sql : strings.join('')
     if (sql.includes('INSERT INTO "JourneySaveCounts"')) mcpSaveCount++
@@ -760,7 +764,50 @@ describe('dynamic draft and published edit owner', () => {
 
   afterEach(() => vi.unstubAllGlobals())
 
-  it('counts a multi-block save once and a second commit once more, excluding a no-op', async () => {
+  it.each([false, true])(
+    'leaves legacy storage untouched through a save and exact replay, existing row=%s',
+    async (existing) => {
+      const initial = existing
+        ? { mcpSaveCount: 7n, mcpActionCount: 19n }
+        : { mcpSaveCount: 0n, mcpActionCount: 0n }
+      const { db, invoke, edit, state } = fixture({}, false, initial)
+      const request = edit()
+      const first = await invoke(request)
+      expect(first.status).toBe(200)
+      const receipt = (await first.json()).data
+      expect(state().blocks.find((row) => row.id === 'text')?.content).toBe(
+        'Changed'
+      )
+      const revision = state().revision
+      const replay = await invoke(request)
+      expect(replay.status).toBe(200)
+      expect((await replay.json()).data).toEqual(receipt)
+      expect(state().operations).toHaveLength(1)
+      expect(state().revision).toBe(revision)
+      expect(state().mcpSaveCount).toBe(initial.mcpSaveCount)
+      expect(state().mcpActionCount).toBe(initial.mcpActionCount)
+      for (const method of [
+        'create',
+        'createMany',
+        'upsert',
+        'update',
+        'updateMany',
+        'delete',
+        'deleteMany',
+        'findUnique'
+      ] as const) {
+        expect(db.journeySaveCounts[method]).not.toHaveBeenCalled()
+        expect(db.journeyAdminAction[method]).not.toHaveBeenCalled()
+      }
+      for (const [statement] of db.$executeRaw.mock.calls) {
+        expect(
+          'sql' in statement ? statement.sql : statement.join('')
+        ).not.toContain('JourneySaveCounts')
+      }
+    }
+  )
+
+  it('commits multiple blocks and later saves without changing retired totals', async () => {
     const { invoke, edit, state } = fixture()
     expect(
       (
@@ -772,16 +819,16 @@ describe('dynamic draft and published edit owner', () => {
         )
       ).status
     ).toBe(200)
-    expect(state().mcpSaveCount).toBe(1n)
+    expect(state().mcpSaveCount).toBe(0n)
     expect((await invoke(edit())).status).toBe(200)
-    expect(state().mcpSaveCount).toBe(2n)
+    expect(state().mcpSaveCount).toBe(0n)
     const revision = state().revision
     expect((await invoke(edit())).status).toBe(200)
-    expect(state().mcpSaveCount).toBe(2n)
+    expect(state().mcpSaveCount).toBe(0n)
     expect(state().revision).toBe(revision)
   })
 
-  it('counts three authored blocks in one MCP save and a later update as another action', async () => {
+  it('saves three authored blocks and a later update without changing retired totals', async () => {
     const { invoke, edit, state } = fixture()
     const result = await invoke(
       edit(
@@ -796,16 +843,16 @@ describe('dynamic draft and published edit owner', () => {
     )
     expect(result.status).toBe(200)
     const { data: receipt } = await result.json()
-    expect(state().mcpSaveCount).toBe(1n)
-    expect(state().mcpActionCount).toBe(3n)
+    expect(state().mcpSaveCount).toBe(0n)
+    expect(state().mcpActionCount).toBe(0n)
     const update = edit([
       { type: 'typography_set', blockId: receipt.idMap.one, content: 'Updated' }
     ])
     expect((await invoke(update)).status).toBe(200)
-    expect(state().mcpSaveCount).toBe(2n)
-    expect(state().mcpActionCount).toBe(4n)
+    expect(state().mcpSaveCount).toBe(0n)
+    expect(state().mcpActionCount).toBe(0n)
     await invoke(update)
-    expect(state().mcpActionCount).toBe(4n)
+    expect(state().mcpActionCount).toBe(0n)
     expect(
       (
         await invoke(
@@ -819,10 +866,10 @@ describe('dynamic draft and published edit owner', () => {
         )
       ).status
     ).toBe(200)
-    expect(state().mcpActionCount).toBe(4n)
+    expect(state().mcpActionCount).toBe(0n)
   })
 
-  it('counts authored nested step content and ignores its generated Card wrapper and default icons', async () => {
+  it('saves authored nested step content and supports undo and redo without changing retired totals', async () => {
     const { invoke, edit, state } = fixture()
     const response = await invoke(
       edit([
@@ -842,8 +889,8 @@ describe('dynamic draft and published edit owner', () => {
       ])
     )
     expect(response.status).toBe(200)
-    expect(state().mcpSaveCount).toBe(1n)
-    expect(state().mcpActionCount).toBe(3n)
+    expect(state().mcpSaveCount).toBe(0n)
+    expect(state().mcpActionCount).toBe(0n)
     const { data } = await response.json()
     expect(
       (
@@ -858,7 +905,7 @@ describe('dynamic draft and published edit owner', () => {
         })
       ).status
     ).toBe(200)
-    expect(state().mcpActionCount).toBe(4n)
+    expect(state().mcpActionCount).toBe(0n)
     expect(
       (
         await invoke({
@@ -872,10 +919,10 @@ describe('dynamic draft and published edit owner', () => {
         })
       ).status
     ).toBe(200)
-    expect(state().mcpActionCount).toBe(5n)
+    expect(state().mcpActionCount).toBe(0n)
   })
 
-  it('does not count a no-op command mixed with an authored change', async () => {
+  it('saves a mixed no-op and authored change without legacy increments', async () => {
     const { invoke, edit, state } = fixture()
     expect(
       (
@@ -887,10 +934,10 @@ describe('dynamic draft and published edit owner', () => {
         )
       ).status
     ).toBe(200)
-    expect(state().mcpActionCount).toBe(1n)
+    expect(state().mcpActionCount).toBe(0n)
   })
 
-  it('does not count writing an existing default in a compound creation batch', async () => {
+  it('saves compound creation and an existing default without legacy increments', async () => {
     const { invoke, edit, state } = fixture()
     const response = await invoke(
       edit([
@@ -905,12 +952,12 @@ describe('dynamic draft and published edit owner', () => {
       ])
     )
     expect(response.status).toBe(200)
-    expect(state().mcpSaveCount).toBe(1n)
-    expect(state().mcpActionCount).toBe(1n)
+    expect(state().mcpSaveCount).toBe(0n)
+    expect(state().mcpActionCount).toBe(0n)
   })
 
   it.each([false, true])(
-    'ignores an explicitly blank default icon on the legacy button path, mixed structural batch: %s',
+    'saves an explicitly blank default icon on the legacy button path, mixed structural batch: %s',
     async (mixed) => {
       const { invoke, edit, state } = fixture()
       const commands: EditInput['commands'] = [
@@ -935,11 +982,11 @@ describe('dynamic draft and published edit owner', () => {
         })
       const response = await invoke(edit(commands))
       expect(response.status).toBe(200)
-      expect(state().mcpActionCount).toBe(mixed ? 2n : 1n)
+      expect(state().mcpActionCount).toBe(0n)
     }
   )
 
-  it('does not count denied work as actions', async () => {
+  it('denies read-only work without saving content or legacy totals', async () => {
     const { invoke, edit, state, active } = fixture()
     expect(
       (await invoke(edit(), { mode: 'view', scope: 'journeys:view' })).status
@@ -948,7 +995,7 @@ describe('dynamic draft and published edit owner', () => {
     expect(await active()).toBe(false)
   })
 
-  it('rolls a count back with its content and receipt on failure', async () => {
+  it('rolls back content and receipts on failure without legacy writes', async () => {
     const { invoke, edit, state, active } = fixture({
       checkpoint: async (point) => {
         if (point === 'after_receipt') throw new Error('Controlled failure')
@@ -965,7 +1012,7 @@ describe('dynamic draft and published edit owner', () => {
     )
   })
 
-  it('retains a committed count when response processing later fails', async () => {
+  it('retains a committed save and receipt when response processing later fails', async () => {
     const { invoke, edit, state } = fixture({
       checkpoint: async (point) => {
         if (point === 'after_commit')
@@ -974,10 +1021,10 @@ describe('dynamic draft and published edit owner', () => {
     })
     const request = edit()
     expect((await invoke(request)).status).toBe(403)
-    expect(state().mcpSaveCount).toBe(1n)
+    expect(state().mcpSaveCount).toBe(0n)
     expect(state().operations).toHaveLength(1)
     await invoke(request)
-    expect(state().mcpSaveCount).toBe(1n)
+    expect(state().mcpSaveCount).toBe(0n)
   })
 
   it('inserts non-media content beside an unchanged image and restores its sibling order', async () => {
@@ -1002,7 +1049,7 @@ describe('dynamic draft and published edit owner', () => {
     )
     expect(response.status).toBe(200)
     const { data } = await response.json()
-    expect(state().mcpSaveCount).toBe(1n)
+    expect(state().mcpSaveCount).toBe(0n)
     expect(state().blocks.find((row) => row.id === 'image')).toMatchObject({
       parentOrder: 3,
       src: 'https://example.com/legacy.jpg'
@@ -1024,7 +1071,7 @@ describe('dynamic draft and published edit owner', () => {
       parentOrder: 2,
       src: 'https://example.com/legacy.jpg'
     })
-    expect(state().mcpSaveCount).toBe(2n)
+    expect(state().mcpSaveCount).toBe(0n)
     expect(
       (
         await invoke({
@@ -1038,7 +1085,7 @@ describe('dynamic draft and published edit owner', () => {
         })
       ).status
     ).toBe(200)
-    expect(state().mcpSaveCount).toBe(3n)
+    expect(state().mcpSaveCount).toBe(0n)
   })
 
   it('retains five batches and clears redo on a new edit while keeping saved operations and audit', async () => {
@@ -1475,7 +1522,7 @@ describe('dynamic draft and published edit owner', () => {
         ])
       )
       expect(response.status).toBe(200)
-      expect(state().mcpSaveCount).toBe(1n)
+      expect(state().mcpSaveCount).toBe(0n)
       const entryId = state().history[0].id
       const image = state().blocks.find((block) => block.alt === 'Human alt')!
       expect(image).toMatchObject({
@@ -1495,7 +1542,7 @@ describe('dynamic draft and published edit owner', () => {
           }
         })
         expect(result.status).toBe(200)
-        expect(state().mcpSaveCount).toBe(tool === 'journey_undo' ? 2n : 3n)
+        expect(state().mcpSaveCount).toBe(0n)
       }
       expect(state().history).toHaveLength(1)
       expect(
@@ -1586,7 +1633,7 @@ describe('dynamic draft and published edit owner', () => {
       null
     )
     expect((await (await invoke(request)).json()).data).toEqual(receipt)
-    expect(state().mcpSaveCount).toBe(1n)
+    expect(state().mcpSaveCount).toBe(0n)
     expect(
       (
         await (
@@ -1625,7 +1672,7 @@ describe('dynamic draft and published edit owner', () => {
     )
     expect(state().history).toHaveLength(1)
     expect(state().operations).toHaveLength(3)
-    expect(state().mcpSaveCount).toBe(3n)
+    expect(state().mcpSaveCount).toBe(0n)
   })
 
   it('saves a live published edit and its history with a durable public delivery intent', async () => {
@@ -1673,7 +1720,7 @@ describe('dynamic draft and published edit owner', () => {
     }
     expect(state().operations).toHaveLength(3)
     expect(state().history).toHaveLength(1)
-    expect(state().mcpSaveCount).toBe(3n)
+    expect(state().mcpSaveCount).toBe(0n)
     expect(
       state().effects.filter((effect) => effect.kind === 'public_revalidation')
     ).toHaveLength(3)
