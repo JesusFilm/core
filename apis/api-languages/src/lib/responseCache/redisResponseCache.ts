@@ -107,7 +107,9 @@ export function createRedisResponseCache({
     try {
       const value = await redis.getBuffer(responseKey(id))
       if (value == null) return undefined
-      return JSON.parse((await gunzip(value)).toString('utf8')) as ExecutionResult
+      return JSON.parse(
+        (await gunzip(value)).toString('utf8')
+      ) as ExecutionResult
     } catch (error) {
       logFailure('get', error)
       return undefined
