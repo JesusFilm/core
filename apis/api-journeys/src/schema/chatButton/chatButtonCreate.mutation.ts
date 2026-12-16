@@ -2,6 +2,7 @@ import { GraphQLError } from 'graphql'
 
 import { prisma } from '@core/prisma/journeys/client'
 
+import { captureJourneyEdits } from '../../lib/journeyEditEvents'
 import { builder } from '../builder'
 
 import { ChatButtonRef } from './chatButton'
@@ -38,6 +39,11 @@ builder.mutationField('chatButtonCreate', (t) =>
               journeyId,
               ...input
             }
+          })
+          await captureJourneyEdits(tx, {
+            journeyId: result.journeyId,
+            source: 'admin',
+            kind: 'add'
           })
           return result
         })

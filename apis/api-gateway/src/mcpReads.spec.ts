@@ -63,6 +63,37 @@ describe('MCP gateway relay', () => {
 
   afterEach(() => vi.unstubAllGlobals())
 
+  it('forwards Admin identity and Undo/Redo metadata only to the owning API', async () => {
+    const propagate = commonConfig.propagateHeaders?.fromClientToSubgraphs
+    if (typeof propagate !== 'function') throw new Error('Missing propagation')
+    for (const kind of ['undo', 'redo', 'invalid']) {
+      const request = new Request('http://gateway/', {
+        headers: {
+          'x-journey-admin-action-id': 'unchanged',
+          'x-journey-admin-action-kind': kind
+        }
+      })
+      for (const subgraphName of [
+        'api-journeys-modern',
+        'api-users',
+        'api-media',
+        'api-analytics',
+        'api-languages'
+      ]) {
+        const headers = await propagate({ request, subgraphName })
+        if (subgraphName === 'api-journeys-modern')
+          expect(headers).toMatchObject({
+            'x-journey-admin-action-id': 'unchanged',
+            'x-journey-admin-action-kind': kind
+          })
+        else {
+          expect(headers).not.toHaveProperty('x-journey-admin-action-id')
+          expect(headers).not.toHaveProperty('x-journey-admin-action-kind')
+        }
+      }
+    }
+  })
+
   it('constructs a fixed ordinary Media operation and forwards only its restricted context to federation', async () => {
     const request = readRequest.parse({
       tool: 'journey_media_start',

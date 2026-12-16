@@ -35,7 +35,7 @@ describe('Hotkeys', () => {
     await userEvent.keyboard('{Meta>}Z{/Meta}')
     expect(command0.undo).toHaveBeenCalledWith(
       { arg1: 'undo' },
-      { adminActionId: expect.any(String) }
+      { adminActionId: expect.any(String), adminActionKind: 'undo' }
     )
   })
 
@@ -66,7 +66,7 @@ describe('Hotkeys', () => {
     await userEvent.keyboard('{Meta>}{Shift>}Z{/Shift}{/Meta}')
     expect(command0.redo).toHaveBeenCalledWith(
       { arg1: 'execute' },
-      { adminActionId: expect.any(String) }
+      { adminActionId: expect.any(String), adminActionKind: 'redo' }
     )
   })
 })

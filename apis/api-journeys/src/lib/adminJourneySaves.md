@@ -2,14 +2,17 @@
 
 Issue #11042 retires the lifetime Admin and MCP save/action totals under #10953.
 Ordinary content saves retain their transactions, authorization and persisted
-change detection. They no longer read or write `JourneySaveCounts` or insert
-`JourneyAdminAction` keys. Existing historical rows and keys remain unchanged.
+change detection. They no longer read or write `JourneySaveCounts`. Issue #11044 captures committed
+Admin events through the common `captureJourneyEdits` module, which accepts
+`JourneyAdminAction` keys atomically with events in the content transaction.
+Historical keys remain valid.
 See the [retirement and cutover contract](./journeySaveCounts.md).
 
 ## Admin action identity
 
 `CommandProvider` creates a fresh UUID for each execute, undo and redo invocation,
-including successive commands with the same undo-stack ID. Callbacks pass their
+including successive commands with the same undo-stack ID. Undo and Redo carry
+validated descriptive metadata through the same context. Callbacks pass their
 second argument, `actionContext`, to every mutation's Apollo `context`, including
 calls after an await. The creation and duplication adapters forward that argument.
 Standalone image selection/deletion and bulk goal URL updates explicitly share
@@ -23,12 +26,15 @@ The backend scopes that UUID to the authenticated actor and hashes the pair. A
 missing or invalid UUID gets a fresh server ID per mutation resolver, preserving
 older clients' standalone saves. Existing resolvers still perform authorization.
 The correlation ID cannot authorize a write or choose its analytics source.
-This context remains available for replacement capture in #11044.
+Missing or invalid Undo/Redo metadata preserves the valid action ID and falls
+back to a backend category or generic edit. The common capture module uses this
+authenticated scope for creator attribution and replay acceptance.
 
 `JourneyAdminAction` stores only journey IDs and opaque historical deduplication
-hashes. Keep its relation to the legacy totals intact for compatibility and the
-later cutover. This PR neither inserts nor deletes keys during content saves.
-Existing journey-deletion cascades remain unchanged.
+hashes. Its owning relation now points directly to Journey, preserving the composite
+Journey/action primary key and all historical hashes. A new Journey needs no
+counter row for its first event. Existing journey-deletion cascades for replay
+keys remain unchanged; event snapshots have no cascading relations.
 
 ## Retained save paths
 
@@ -48,10 +54,14 @@ Existing journey-deletion cascades remain unchanged.
 
 `saveAdminContent` locks the row that the existing write would lock, reads its
 content, performs the write, then compares persisted content. It retains direct
-owner validation for a meaningful change. Journey comparisons select content
+owner validation for a meaningful change, then calls the common capture module
+for each directly edited journey. The common module accepts a key and writes one
+Admin event only if that key is new. Journey comparisons select content
 fields explicitly. Timestamps, export order and actor metadata are excluded.
 No-op comparisons return the existing save result. No new journey-wide lock or
-session source is installed.
+session source is installed. Creation, successful duplication, first action
+insertion and actual action deletion use their existing successful write outcomes
+before calling capture. All event/key writes stay in the owning transaction.
 
 Block deletion rechecks the current block after acquiring that row lock. An
 overlapping request that already deleted the block makes the later request fail

@@ -18,7 +18,11 @@ import { getUserFromPayload } from '@core/yoga/firebaseClient'
 import { getInteropContext } from '@core/yoga/interop'
 
 import { env } from './env'
-import { adminActionId, captureAdminActions } from './lib/adminActionScope'
+import {
+  adminActionId,
+  adminActionKind,
+  captureAdminActions
+} from './lib/adminActionScope'
 import {
   coordinateJourneyPermissionMutations,
   createJourneyPermissionCoordinator,
@@ -74,6 +78,7 @@ export const yoga = createYoga<
         ...initContextCache(),
         type: 'authenticated',
         adminActionId: adminActionId(request.headers),
+        adminActionKind: adminActionKind(request.headers),
         user: { ...user, roles: currentRoles },
         currentRoles
       }
