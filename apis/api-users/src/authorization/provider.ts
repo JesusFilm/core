@@ -13,6 +13,27 @@ import type { Identity } from './identity'
 import { createMetadataFetcher } from './metadataFetch'
 import { type Database, adapterFactory, databaseTime } from './store'
 
+function isLoopbackCallback(redirect: string): boolean {
+  if (typeof redirect !== 'string') return false
+  const url = URL.parse(redirect)
+  return (
+    url != null &&
+    /^http:\/\/(?:127\.0\.0\.1|\[::1\]|localhost)(?::\d+)?(?:\/|$)/u.test(
+      redirect
+    ) &&
+    url.port !== '0' &&
+    !/[\s\\#]/u.test(redirect)
+  )
+}
+
+function isTrustedMetadataClient(
+  config: AuthConfig,
+  clientId?: string
+): boolean {
+  const origin = clientId ? URL.parse(clientId)?.origin : undefined
+  return origin !== undefined && config.AUTH_CIMD_ORIGINS.includes(origin)
+}
+
 export function validateClient(
   metadata: AllClientMetadata,
   config: AuthConfig
@@ -25,38 +46,55 @@ export function validateClient(
   )
     return
   if (
-    metadata.scope
-      ?.split(' ')
-      .some((scope) => !supportedScopes.includes(scope)) ||
+    (metadata.scope !== undefined &&
+      (typeof metadata.scope !== 'string' ||
+        metadata.scope
+          .split(' ')
+          .some((scope) => !supportedScopes.includes(scope)))) ||
     metadata.token_endpoint_auth_method !== 'none' ||
-    metadata.application_type === 'native' ||
-    metadata.grant_types?.some(
-      (type) => !['authorization_code', 'refresh_token'].includes(type)
-    ) ||
-    metadata.response_types?.some((type) => type !== 'code') ||
+    (metadata.grant_types !== undefined &&
+      (!Array.isArray(metadata.grant_types) ||
+        metadata.grant_types.some(
+          (type) => !['authorization_code', 'refresh_token'].includes(type)
+        ))) ||
+    (metadata.response_types !== undefined &&
+      (!Array.isArray(metadata.response_types) ||
+        metadata.response_types.some((type) => type !== 'code'))) ||
     metadata.jwks_uri ||
     metadata.sector_identifier_uri ||
     metadata.request_uris ||
-    !metadata.redirect_uris?.length ||
+    !Array.isArray(metadata.redirect_uris) ||
+    !metadata.redirect_uris.length ||
     metadata.redirect_uris.length > 5 ||
     (metadata.client_name?.length ?? 0) > 120
   )
     throw new errors.InvalidClientMetadata('Unsupported client metadata')
+  // Some native CIMD clients omit application_type. Limit the inference to
+  // trusted metadata documents whose registered callbacks are all loopback.
+  const native =
+    metadata.application_type === 'native' ||
+    ((metadata.application_type === undefined ||
+      metadata.application_type === 'web') &&
+      isTrustedMetadataClient(config, metadata.client_id) &&
+      metadata.redirect_uris.every(isLoopbackCallback))
   for (const redirect of metadata.redirect_uris) {
-    const url = new URL(redirect)
-    const local =
-      config.AUTH_ENVIRONMENT === 'local' &&
-      ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)
+    const url = typeof redirect === 'string' ? URL.parse(redirect) : null
     if (
-      (url.protocol !== 'https:' && !(local && url.protocol === 'http:')) ||
+      url === null ||
+      (url.protocol !== 'https:' &&
+        !(
+          (native || config.AUTH_ENVIRONMENT === 'local') &&
+          isLoopbackCallback(redirect)
+        )) ||
       url.username ||
       url.password ||
-      url.hash ||
+      redirect.includes('#') ||
       redirect.length > 2048
     ) {
       throw new errors.InvalidClientMetadata('Unsafe redirect')
     }
   }
+  if (native) metadata.application_type = 'native'
 }
 
 export function createProvider(
@@ -136,12 +174,12 @@ export function createProvider(
           ctx.oidc.client?.clientId === config.AUTH_INTROSPECTION_CLIENT_ID
       },
       clientIdMetadataDocument: {
-        enabled: true,
+        enabled: config.AUTH_CIMD_ORIGINS.length > 0,
         ack: 'draft-03',
         allowFetch: (_ctx, clientId) =>
-          config.AUTH_CIMD_ORIGINS.includes(new URL(clientId).origin),
+          isTrustedMetadataClient(config, clientId),
         allowClient: (_ctx, client) =>
-          config.AUTH_CIMD_ORIGINS.includes(new URL(client.clientId).origin)
+          isTrustedMetadataClient(config, client.clientId)
       },
       resourceIndicators: {
         enabled: true,
@@ -161,8 +199,16 @@ export function createProvider(
     },
     extraParams: {
       redirect_uri(ctx, value, client) {
-        if (!value || !client.redirectUris?.includes(value))
-          throw new errors.InvalidRequest('Exact redirect required')
+        if (
+          !value ||
+          (!client.redirectUris?.includes(value) &&
+            !(
+              client.applicationType === 'native' &&
+              isLoopbackCallback(value) &&
+              client.redirectUriAllowed(value)
+            ))
+        )
+          throw new errors.InvalidRequest('Registered redirect required')
         if (ctx.oidc.params?.resource !== config.AUTH_AUDIENCE)
           throw new errors.InvalidTarget('Explicit resource required')
       }
