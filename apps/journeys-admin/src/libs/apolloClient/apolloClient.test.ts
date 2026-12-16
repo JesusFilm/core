@@ -111,6 +111,41 @@ describe('createApolloClient', () => {
     } as unknown as ReturnType<typeof createClient>)
   })
 
+  it.each(['undo', 'redo', 'invalid', undefined])(
+    'forwards validated action metadata %s with its unchanged ID',
+    async (kind) => {
+      accountSession.uid = 'alice'
+      const fetchMock = vi.fn(
+        async (_input: RequestInfo | URL, _init?: RequestInit) =>
+          new Response(JSON.stringify({ data: { saved: true } }), {
+            headers: { 'Content-Type': 'application/json' }
+          })
+      )
+      vi.stubGlobal('fetch', fetchMock)
+      const client = createApolloClient()
+      await client.mutate({
+        mutation: gql`
+          mutation Save {
+            saved
+          }
+        `,
+        context: {
+          adminActionId: '8d504d34-0d93-408c-b494-ac49f7e42920',
+          adminActionKind: kind
+        }
+      })
+      const init = fetchMock.mock.calls[0][1] as RequestInit
+      const headers = new Headers(init.headers)
+      expect(headers.get('x-journey-admin-action-id')).toBe(
+        '8d504d34-0d93-408c-b494-ac49f7e42920'
+      )
+      expect(headers.get('x-journey-admin-action-kind')).toBe(
+        kind === 'undo' || kind === 'redo' ? kind : null
+      )
+      client.stop()
+    }
+  )
+
   it('should create Apollo client with SSE support', () => {
     const client = createApolloClient()
     expect(client).toBeDefined()

@@ -486,6 +486,7 @@ model Journey {
   campaignRegionLanguages         CampaignRegionLanguage[]
   revision                        JourneyRevision?
   saveCounts                      JourneySaveCounts?
+  adminActions                    JourneyAdminAction[]
 
   @@index(title)
 }
@@ -510,15 +511,42 @@ model JourneySaveCounts {
   lastTransactionId BigInt
   adminActionCount  BigInt               @default(0)
   mcpActionCount    BigInt               @default(0)
-  adminActions      JourneyAdminAction[]
   journey           Journey              @relation(fields: [journeyId], references: [id], onDelete: Cascade)
+}
+
+enum JourneyEditSource {
+  admin
+  mcp
+}
+
+enum JourneyEditKind {
+  edit
+  add
+  update
+  move
+  remove
+  undo
+  redo
+}
+
+model JourneyEditEvent {
+  id         String            @id @default(uuid())
+  creatorId  String
+  journeyId  String
+  teamId     String
+  occurredAt DateTime          @default(now()) @db.Timestamptz(3)
+  source     JourneyEditSource
+  kind       JourneyEditKind
+
+  @@index([occurredAt])
+  @@index([source, creatorId, occurredAt])
 }
 
 // Only opaque deduplication keys, with no actor, content or event metadata.
 model JourneyAdminAction {
   journeyId  String
   actionHash String
-  counts     JourneySaveCounts @relation(fields: [journeyId], references: [journeyId], onDelete: Cascade)
+  journey    Journey @relation(fields: [journeyId], references: [id], onDelete: Cascade)
 
   @@id([journeyId, actionHash])
 }

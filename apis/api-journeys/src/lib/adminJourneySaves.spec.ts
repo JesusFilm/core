@@ -1,80 +1,199 @@
 import { mockDeep } from 'vitest-mock-extended'
 
-import type { PrismaClient } from '@core/prisma/journeys/client'
+import type { Prisma, PrismaClient } from '@core/prisma/journeys/client'
 
 import { adminActionScope } from './adminActionScope'
 import { saveAdminContent, upsertAdminAction } from './adminJourneySaves'
 
-describe('ordinary Admin save capture', () => {
-  it('saves a block and a later update without writing totals or consuming action keys', async () => {
-    const tx = mockDeep<PrismaClient>()
-    tx.block.findUnique
-      .mockResolvedValueOnce(null)
-      .mockResolvedValueOnce({ journeyId: 'direct', content: 'new' } as never)
-      .mockResolvedValueOnce({ journeyId: 'direct', content: 'new' } as never)
-      .mockResolvedValueOnce({
-        journeyId: 'direct',
-        content: 'updated'
-      } as never)
-    const write = vi.fn(async () => adminActionScope.getStore())
-    for (const key of ['add', 'update']) {
-      await expect(
-        adminActionScope.run(key, () =>
-          saveAdminContent(tx, { entity: 'block', id: 'same-block' }, write)
-        )
-      ).resolves.toBe(key)
+function fixture() {
+  const tx = mockDeep<PrismaClient>()
+  const state = {
+    keys: new Set<string>(),
+    events: [] as Prisma.JourneyEditEventCreateManyInput[],
+    block: null as { journeyId: string; content: string } | null,
+    teamId: 'original-team'
+  }
+  tx.block.findUnique.mockImplementation(
+    () => Promise.resolve(state.block) as never
+  )
+  tx.journey.findUniqueOrThrow.mockImplementation(
+    () => Promise.resolve({ teamId: state.teamId }) as never
+  )
+  tx.journeyAdminAction.createMany.mockImplementation((args) => {
+    const row = args!.data as Prisma.JourneyAdminActionCreateManyInput
+    const key = JSON.stringify([row.journeyId, row.actionHash])
+    if (state.keys.has(key)) return Promise.resolve({ count: 0 }) as never
+    state.keys.add(key)
+    return Promise.resolve({ count: 1 }) as never
+  })
+  tx.journeyEditEvent.createMany.mockImplementation((args) => {
+    const rows = Array.isArray(args!.data) ? args!.data : [args!.data]
+    state.events.push(...rows)
+    return Promise.resolve({ count: rows.length }) as never
+  })
+  const action = <T>(
+    actionHash: string,
+    save: () => Promise<T>,
+    kind?: 'undo' | 'redo',
+    creatorId = 'current-creator'
+  ) => adminActionScope.run({ actionHash, creatorId, kind }, save)
+  const save = (content: string, journeyId = 'direct') =>
+    saveAdminContent(tx, { entity: 'block', id: 'block' }, async () => {
+      state.block = { journeyId, content }
+      return content
+    })
+  const transaction = async <T>(write: () => Promise<T>) => {
+    const before = structuredClone(state)
+    try {
+      return await write()
+    } catch (error) {
+      Object.assign(state, before)
+      throw error
     }
-    expect(write).toHaveBeenCalledTimes(2)
-    expect(tx.$executeRaw).not.toHaveBeenCalled()
-    expect(tx.journeySaveCounts.update).not.toHaveBeenCalled()
-    expect(tx.journeyAdminAction.createMany).not.toHaveBeenCalled()
-  })
+  }
+  return { tx, state, action, save, transaction }
+}
 
-  it('saves persisted content on its direct owner and transaction', async () => {
-    const tx = mockDeep<PrismaClient>()
-    tx.block.findUnique
-      .mockResolvedValueOnce({
+describe('ordinary Admin committed saves', () => {
+  it('captures a create and update sequence once per Command without a counter row', async () => {
+    const { tx, state, action, save } = fixture()
+    await action('command-1', async () => {
+      await save('created')
+      await save('updated')
+    })
+    await action('command-2', () => save('later'))
+    expect(state.block?.content).toBe('later')
+    expect(state.keys.size).toBe(2)
+    expect(state.events).toEqual([
+      {
+        creatorId: 'current-creator',
         journeyId: 'direct',
-        content: 'before'
-      } as never)
-      .mockResolvedValueOnce({ journeyId: 'direct', content: 'after' } as never)
-    const write = vi.fn().mockResolvedValue('saved')
-    await expect(
-      saveAdminContent(tx, { entity: 'block', id: 'text' }, write)
-    ).resolves.toBe('saved')
-    expect(tx.$executeRaw).not.toHaveBeenCalled()
-    expect(tx.$queryRaw.mock.invocationCallOrder[0]).toBeLessThan(
-      write.mock.invocationCallOrder[0]
-    )
-    expect(write.mock.invocationCallOrder[0]).toBeLessThan(
-      tx.block.findUnique.mock.invocationCallOrder[1]
-    )
-    expect(tx.journeyRevision.update).not.toHaveBeenCalled()
+        teamId: 'original-team',
+        source: 'admin',
+        kind: 'add'
+      },
+      {
+        creatorId: 'current-creator',
+        journeyId: 'direct',
+        teamId: 'original-team',
+        source: 'admin',
+        kind: 'update'
+      }
+    ])
+    expect(tx.journeySaveCounts.findUnique).not.toHaveBeenCalled()
+    expect(tx.journeySaveCounts.upsert).not.toHaveBeenCalled()
   })
 
-  it('ignores timestamps, export order and structurally equal JSON', async () => {
-    const tx = mockDeep<PrismaClient>()
+  it('keeps pre-cutover keys and suppresses replay even when the replay changes content', async () => {
+    const { state, action, save } = fixture()
+    state.keys.add(JSON.stringify(['direct', 'historical-hash']))
+    await action('historical-hash', () => save('replayed'))
+    expect(state.block?.content).toBe('replayed')
+    expect(state.keys.size).toBe(1)
+    expect(state.events).toEqual([])
+  })
+
+  it('accepts a shared action once for each directly edited journey', async () => {
+    const { state, action, save } = fixture()
+    await action('shared-command', async () => {
+      await save('one', 'first')
+      await save('two', 'second')
+      await save('three', 'first')
+    })
+    expect(state.events.map(({ journeyId }) => journeyId)).toEqual([
+      'first',
+      'second'
+    ])
+  })
+
+  it('retains creator and at-edit team snapshots across later saves', async () => {
+    const { state, action, save } = fixture()
+    await action('first', () => save('one'))
+    state.teamId = 'new-team'
+    await action('second', () => save('two'), undefined, 'next-creator')
+    expect(
+      state.events.map(({ creatorId, teamId }) => ({ creatorId, teamId }))
+    ).toEqual([
+      { creatorId: 'current-creator', teamId: 'original-team' },
+      { creatorId: 'next-creator', teamId: 'new-team' }
+    ])
+  })
+
+  it('classifies successful Undo and Redo and preserves a no-op action for a later changed save', async () => {
+    const { state, action, save } = fixture()
+    await action('initial', () => save('before'))
+    await action('undo', () => save('before'), 'undo')
+    expect(state.keys.size).toBe(1)
+    await action('undo', () => save('undone'), 'undo')
+    await action('redo', () => save('before'), 'redo')
+    expect(state.events.map(({ kind }) => kind)).toEqual([
+      'add',
+      'undo',
+      'redo'
+    ])
+  })
+
+  it.each(['event failure', 'later content failure'])(
+    'rolls back content, accepted key and event together on %s',
+    async (failure) => {
+      const { tx, state, action, save, transaction } = fixture()
+      if (failure === 'event failure')
+        tx.journeyEditEvent.createMany.mockRejectedValueOnce(new Error(failure))
+      await expect(
+        transaction(() =>
+          action('retryable', async () => {
+            await save('failed')
+            if (failure === 'later content failure') throw new Error(failure)
+          })
+        )
+      ).rejects.toThrow(failure)
+      expect(state).toMatchObject({ block: null, keys: new Set(), events: [] })
+      await transaction(() => action('retryable', () => save('successful')))
+      expect(state.keys.size).toBe(1)
+      expect(state.events).toHaveLength(1)
+    }
+  )
+
+  it('does not capture outside authenticated action scope or after a failed write', async () => {
+    const { tx, state, save, action } = fixture()
+    await save('background')
+    await expect(
+      action('failed', () =>
+        saveAdminContent(tx, { entity: 'block', id: 'block' }, async () => {
+          throw new Error('failed save')
+        })
+      )
+    ).rejects.toThrow('failed save')
+    expect(state.keys.size).toBe(0)
+    expect(state.events).toEqual([])
+  })
+
+  it('ignores timestamps, export order, inactive action defaults and structurally equal JSON', async () => {
+    const { tx, state, action } = fixture()
     tx.block.findUnique
       .mockResolvedValueOnce({
         journeyId: 'direct',
         settings: { color: 'red', nested: { x: 1 } },
         updatedAt: new Date(0),
         exportOrder: 1,
-        action: { url: 'same', updatedAt: new Date(0) }
+        action: { url: 'same', contactAction: 'call' }
       } as never)
       .mockResolvedValueOnce({
         journeyId: 'direct',
         settings: { nested: { x: 1 }, color: 'red' },
         updatedAt: new Date(1),
         exportOrder: 2,
-        action: { url: 'same', updatedAt: new Date(1) }
+        action: { url: 'same', contactAction: null }
       } as never)
-    await saveAdminContent(
-      tx,
-      { entity: 'block', id: 'text' },
-      async () => undefined
+    await action('no-op', () =>
+      saveAdminContent(
+        tx,
+        { entity: 'block', id: 'block' },
+        async () => undefined
+      )
     )
-    expect(tx.$executeRaw).not.toHaveBeenCalled()
+    expect(state.keys.size).toBe(0)
+    expect(state.events).toEqual([])
   })
 
   it.each([
@@ -87,16 +206,19 @@ describe('ordinary Admin save capture', () => {
     'updatedAt',
     'strategySlug'
   ])('excludes journey management field %s', async (field) => {
-    const tx = mockDeep<PrismaClient>()
+    const { tx, state, action } = fixture()
     tx.journey.findUnique
       .mockResolvedValueOnce({ title: 'same', [field]: 'before' } as never)
       .mockResolvedValueOnce({ title: 'same', [field]: 'after' } as never)
-    await saveAdminContent(
-      tx,
-      { journeyId: 'direct', entity: 'journey', id: 'direct' },
-      async () => undefined
+    await action('management', () =>
+      saveAdminContent(
+        tx,
+        { journeyId: 'direct', entity: 'journey', id: 'direct' },
+        async () => undefined
+      )
     )
-    expect(tx.$executeRaw).not.toHaveBeenCalled()
+    expect(state.events).toEqual([])
+    expect(state.keys.size).toBe(0)
   })
 
   it.each([
@@ -106,22 +228,26 @@ describe('ordinary Admin save capture', () => {
     'showChatButtons',
     'primaryImageBlockId'
   ])('includes journey content field %s', async (field) => {
-    const tx = mockDeep<PrismaClient>()
+    const { tx, state, action } = fixture()
     tx.journey.findUnique
       .mockResolvedValueOnce({ [field]: 'before' } as never)
       .mockResolvedValueOnce({ [field]: 'after' } as never)
-    await saveAdminContent(
-      tx,
-      { journeyId: 'direct', entity: 'journey', id: 'direct' },
-      async () => undefined
+    await action('content', () =>
+      saveAdminContent(
+        tx,
+        { journeyId: 'direct', entity: 'journey', id: 'direct' },
+        async () => undefined
+      )
     )
-    expect(tx.$executeRaw).not.toHaveBeenCalled()
+    expect(state.events).toEqual([
+      expect.objectContaining({ journeyId: 'direct', kind: 'update' })
+    ])
   })
 
   it.each(['journeyTheme', 'chatButton'] as const)(
-    'saves %s changes without legacy writes',
+    'captures persisted %s changes',
     async (entity) => {
-      const tx = mockDeep<PrismaClient>()
+      const { tx, state, action } = fixture()
       tx[entity].findUnique
         .mockResolvedValueOnce({
           journeyId: 'direct',
@@ -133,12 +259,16 @@ describe('ordinary Admin save capture', () => {
           link: 'after',
           headerFont: 'after'
         } as never)
-      await saveAdminContent(
-        tx,
-        { entity, id: 'presentation' },
-        async () => undefined
+      await action('presentation', () =>
+        saveAdminContent(
+          tx,
+          { entity, id: 'presentation' },
+          async () => undefined
+        )
       )
-      expect(tx.$executeRaw).not.toHaveBeenCalled()
+      expect(state.events).toEqual([
+        expect.objectContaining({ journeyId: 'direct', kind: 'update' })
+      ])
     }
   )
 
@@ -150,9 +280,9 @@ describe('ordinary Admin save capture', () => {
     [null, 'direct', null, 'new'],
     ['direct', null, 'old', null]
   ])(
-    'saves chat owners %s to %s with link %s to %s',
+    'captures direct chat owners %s to %s with link %s to %s',
     async (beforeOwner, afterOwner, beforeLink, afterLink) => {
-      const tx = mockDeep<PrismaClient>()
+      const { tx, state, action } = fixture()
       tx.chatButton.findUnique
         .mockResolvedValueOnce(
           beforeOwner == null
@@ -164,20 +294,25 @@ describe('ordinary Admin save capture', () => {
             ? null
             : ({ journeyId: afterOwner, link: afterLink } as never)
         )
-      const write = vi.fn().mockResolvedValue('saved')
-
-      await expect(
-        saveAdminContent(tx, { entity: 'chatButton', id: 'chat' }, write)
-      ).resolves.toBe('saved')
-
-      expect(write).toHaveBeenCalledOnce()
-      expect(tx.chatButton.findUnique).toHaveBeenCalledTimes(2)
-      expect(tx.$executeRaw).not.toHaveBeenCalled()
+      await action('chat', () =>
+        saveAdminContent(
+          tx,
+          { entity: 'chatButton', id: 'chat' },
+          async () => undefined
+        )
+      )
+      const expectedOwners =
+        beforeOwner === afterOwner && beforeLink === afterLink
+          ? []
+          : [...new Set([beforeOwner, afterOwner].filter(Boolean))]
+      expect(state.events.map(({ journeyId }) => journeyId)).toEqual(
+        expectedOwners
+      )
     }
   )
 
-  it('preserves the explicit action owner when its destination changes', async () => {
-    const tx = mockDeep<PrismaClient>()
+  it('attributes action destination changes only to the authorized parent journey', async () => {
+    const { tx, state, action } = fixture()
     tx.action.findUnique
       .mockResolvedValueOnce({
         journeyId: 'old-destination',
@@ -187,32 +322,16 @@ describe('ordinary Admin save capture', () => {
         journeyId: 'new-destination',
         url: 'after'
       } as never)
-
-    await saveAdminContent(
-      tx,
-      { journeyId: 'direct', entity: 'action', id: 'button' },
-      async () => undefined
+    await action('link', () =>
+      saveAdminContent(
+        tx,
+        { journeyId: 'direct', entity: 'action', id: 'button' },
+        async () => undefined
+      )
     )
-
-    expect(tx.$executeRaw).not.toHaveBeenCalled()
-  })
-
-  it('does not capture a failed write or inherit attribution on a later transaction', async () => {
-    const tx = mockDeep<PrismaClient>()
-    tx.block.findUnique.mockResolvedValue({
-      journeyId: 'direct',
-      content: 'before'
-    } as never)
-    await expect(
-      saveAdminContent(tx, { entity: 'block', id: 'text' }, async () => {
-        throw new Error('rollback')
-      })
-    ).rejects.toThrow('rollback')
-    await tx.block.update({
-      where: { id: 'text' },
-      data: { content: 'background' }
-    })
-    expect(tx.$executeRaw).not.toHaveBeenCalled()
+    expect(state.events).toEqual([
+      expect.objectContaining({ journeyId: 'direct', kind: 'update' })
+    ])
   })
 
   const args = {
@@ -221,119 +340,87 @@ describe('ordinary Admin save capture', () => {
     update: { url: 'new' }
   }
 
-  it('returns a first action insert without touching legacy totals', async () => {
-    const tx = mockDeep<PrismaClient>()
-    tx.action.createMany.mockResolvedValue({ count: 1 })
+  it('captures the first action insert and no event for a concurrent identical upsert', async () => {
+    const { tx, state, action } = fixture()
+    tx.action.createMany
+      .mockResolvedValueOnce({ count: 1 })
+      .mockResolvedValue({ count: 0 })
     tx.action.findUniqueOrThrow.mockResolvedValue({
       parentBlockId: 'button',
-      journeyId: 'destination',
       url: 'new'
     } as never)
-    await expect(upsertAdminAction(tx, 'direct', args)).resolves.toMatchObject({
-      parentBlockId: 'button',
-      journeyId: 'destination',
-      url: 'new'
-    })
-    expect(tx.$executeRaw).not.toHaveBeenCalled()
-    expect(tx.action.upsert).not.toHaveBeenCalled()
-  })
-
-  it('compares the existing action after a concurrent first insert wins the unique key', async () => {
-    const tx = mockDeep<PrismaClient>()
-    tx.action.createMany.mockResolvedValue({ count: 0 })
     tx.action.findUnique.mockResolvedValue({
       parentBlockId: 'button',
       url: 'new'
     } as never)
-    await upsertAdminAction(tx, 'direct', args)
-    expect(tx.action.upsert).toHaveBeenCalledWith(args)
-    expect(tx.$executeRaw).not.toHaveBeenCalled()
+    await action('first', () => upsertAdminAction(tx, 'direct', args))
+    await action('second', () => upsertAdminAction(tx, 'direct', args))
+    expect(state.events).toEqual([
+      expect.objectContaining({ journeyId: 'direct', kind: 'add' })
+    ])
   })
 
-  it('ignores cleanup of inactive action defaults on an identical link save', async () => {
-    const tx = mockDeep<PrismaClient>()
-    tx.action.createMany.mockResolvedValue({ count: 0 })
+  it('captures authored parent-step changes but ignores the phone default fallback', async () => {
+    const { tx, state, action } = fixture()
     tx.action.findUnique
       .mockResolvedValueOnce({
         parentBlockId: 'button',
-        url: 'new',
-        contactAction: 'call'
-      } as never)
-      .mockResolvedValueOnce({
-        parentBlockId: 'button',
-        url: 'new',
-        contactAction: null
-      } as never)
-    await upsertAdminAction(tx, 'direct', args)
-    expect(tx.$executeRaw).not.toHaveBeenCalled()
-  })
-
-  it('saves authored parent-step changes on link actions', async () => {
-    const tx = mockDeep<PrismaClient>()
-    tx.action.findUnique
-      .mockResolvedValueOnce({
-        parentBlockId: 'button',
-        url: 'new',
+        url: 'same',
         parentStepId: 'before'
       } as never)
       .mockResolvedValueOnce({
         parentBlockId: 'button',
-        url: 'new',
+        url: 'same',
         parentStepId: 'after'
       } as never)
-    await saveAdminContent(
-      tx,
-      { journeyId: 'direct', entity: 'action', id: 'button' },
-      async () => undefined
+    await action('step', () =>
+      saveAdminContent(
+        tx,
+        { journeyId: 'direct', entity: 'action', id: 'button' },
+        async () => undefined
+      )
     )
-    expect(tx.$executeRaw).not.toHaveBeenCalled()
-  })
-
-  it('treats the phone call default and its null fallback as equal', async () => {
-    const tx = mockDeep<PrismaClient>()
     tx.action.findUnique
       .mockResolvedValueOnce({
-        parentBlockId: 'button',
         phone: '+1234567890',
         contactAction: 'call'
       } as never)
       .mockResolvedValueOnce({
-        parentBlockId: 'button',
         phone: '+1234567890',
         contactAction: null
       } as never)
-    await saveAdminContent(
-      tx,
-      { journeyId: 'direct', entity: 'action', id: 'button' },
-      async () => undefined
+    await action('phone', () =>
+      saveAdminContent(
+        tx,
+        { journeyId: 'direct', entity: 'action', id: 'button' },
+        async () => undefined
+      )
     )
-    expect(tx.$executeRaw).not.toHaveBeenCalled()
+    expect(state.events).toHaveLength(1)
   })
 
   it.each([false, true])(
-    'retains content change detection when changed=%s',
+    'requires direct ownership only when persisted content changes=%s',
     async (changed) => {
-      const tx = mockDeep<PrismaClient>()
+      const { tx, state, action } = fixture()
       tx.block.findUnique
+        .mockResolvedValueOnce({ content: 'before' } as never)
         .mockResolvedValueOnce({
-          content: 'before',
-          updatedAt: new Date(0)
+          content: changed ? 'after' : 'before'
         } as never)
-        .mockResolvedValueOnce({
-          content: changed ? 'after' : 'before',
-          updatedAt: new Date(1)
-        } as never)
-      const save = saveAdminContent(
-        tx,
-        { entity: 'block', id: 'missing-owner' },
-        async () => 'saved'
+      const save = action('owner', () =>
+        saveAdminContent(
+          tx,
+          { entity: 'block', id: 'missing-owner' },
+          async () => 'saved'
+        )
       )
       if (changed)
         await expect(save).rejects.toThrow(
           'Admin content save has no owning journey'
         )
       else await expect(save).resolves.toBe('saved')
-      expect(tx.$executeRaw).not.toHaveBeenCalled()
+      expect(state.events).toEqual([])
     }
   )
 })

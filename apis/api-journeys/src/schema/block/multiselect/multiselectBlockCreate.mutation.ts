@@ -9,6 +9,7 @@ import {
   subject as abilitySubject
 } from '../../../lib/auth/ability'
 import { fetchJourneyWithAclIncludes } from '../../../lib/auth/fetchJourneyWithAclIncludes'
+import { captureJourneyEdits } from '../../../lib/journeyEditEvents'
 import { builder } from '../../builder'
 import { getSiblingsInternal, setJourneyUpdatedAt } from '../service'
 
@@ -66,6 +67,11 @@ builder.mutationField('multiselectBlockCreate', (t) =>
           }
         })
         await setJourneyUpdatedAt(tx, block)
+        await captureJourneyEdits(tx, {
+          journeyId: input.journeyId,
+          source: 'admin',
+          kind: 'add'
+        })
 
         return block
       })

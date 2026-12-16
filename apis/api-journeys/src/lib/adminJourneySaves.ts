@@ -4,6 +4,8 @@ import pick from 'lodash/pick'
 
 import { Action, Prisma } from '@core/prisma/journeys/client'
 
+import { captureJourneyEdits } from './journeyEditEvents'
+
 type ContentEntity =
   | 'block'
   | 'action'
@@ -134,6 +136,13 @@ export async function saveAdminContent<T>(
   )
   if (journeyIds.size === 0)
     throw new Error('Admin content save has no owning journey')
+  for (const journeyId of journeyIds) {
+    await captureJourneyEdits(tx, {
+      journeyId,
+      source: 'admin',
+      kind: before == null ? 'add' : after == null ? 'remove' : 'update'
+    })
+  }
   return result
 }
 
@@ -158,6 +167,7 @@ export async function upsertAdminAction(
     skipDuplicates: true
   })
   if (inserted.count > 0) {
+    await captureJourneyEdits(tx, { journeyId, source: 'admin', kind: 'add' })
     return await tx.action.findUniqueOrThrow({ where })
   }
   return await saveAdminContent(

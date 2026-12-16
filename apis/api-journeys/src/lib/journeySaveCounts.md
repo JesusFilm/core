@@ -5,9 +5,12 @@ longer read or write its lifetime save or action totals. The aggregate writer an
 its default-zero read API have been removed. A missing legacy row stays absent
 when content is saved.
 
-The Prisma models, relations and migrations remain unchanged. Existing
+The legacy total models remain. Existing
 `JourneySaveCounts` rows and `JourneyAdminAction` deduplication keys remain on disk.
-Do not clear, backfill or reinterpret these records as edit events. They describe
+Issue #11044 moves only the action-key foreign key to Journey and resumes key
+acceptance with committed Admin events. It preserves every stored key and the
+unique Journey/action constraint. Do not clear, backfill or reinterpret old totals
+as edit events. They describe
 historical capture periods and cannot measure current activity.
 
 ## Save compatibility
@@ -19,8 +22,8 @@ revision updates and editor notices. The counter retirement grants no permission
 and changes no public schema.
 
 New code uses the existing database layout without updating legacy totals. The
-previous build can still use its counter tables and action-key relation after a
-code rollback. This PR does not establish runtime rollback qualification.
+previous build can still use its counter tables and action keys after a
+code rollback. The #11044 key relation no longer requires a counter row. This PR does not establish runtime rollback qualification.
 
 ## Cutover order
 
@@ -46,6 +49,6 @@ be unchanged and fresh rows must remain absent. Confirm saved content, Admin
 action context, exact MCP replay receipts, undo/redo and editor notices separately.
 Record the participants, build commits and before/after observations in the PR.
 
-Verify old/new build compatibility against the unchanged layout in that local
+Verify old/new build compatibility against the compatible layout in that local
 runtime. These observations remain required even when unit checks pass. Missing
 authorized identities or services must be named in the deferred feature checklist.
