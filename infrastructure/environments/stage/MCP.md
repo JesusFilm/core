@@ -458,8 +458,14 @@ live steps in the existing stage AWS and Doppler contexts.
 3. **Roll out both approved builds.** The
    [stage API workflow](../../../.github/workflows/api-deploy-stage.yml)
    selects API Users and Gateway after the approved application revision
-   reaches `stage`. Confirm API Users is healthy on its new task definition
-   and report the running image digest. The
+   reaches `stage`. Confirm API Users is healthy on the task revision with
+   the CIMD setting. Compare the app-container digest on every running task
+   with the approved API Users digest published to stage ECR for that
+   application revision. If the workflow skipped API Users or the digests
+   differ, deploy the approved task revision that references the qualified
+   image and CIMD setting. Record the matching digests before testing OAuth.
+
+   The
    [Gateway stage workflow](../../../.github/workflows/api-gateway-stage-worker.yml)
    publishes the commit tag and `:latest`, then forces a deployment of
    the service's current task definition. That restart will use the updated
@@ -489,11 +495,34 @@ live steps in the existing stage AWS and Doppler contexts.
    image digests and results in the stage rollout issue.
 
 If either service fails qualification, stop the rollout and restore its
-last qualified task configuration and immutable digest through the approved
-stage deployment process. Restore the prior Doppler value through a fresh
-scoped plan if the config change must be reversed. Confirm service health and
-normal GraphQL after rollback, record the remaining MCP blocker, and keep
-diagnostic output free of tokens, callback URLs and connection credentials.
+last qualified task configuration with the app image pinned to its immutable
+digest through the approved stage deployment process.
+
+If API Users also needs its previous `AUTH_CIMD_ORIGINS` setting restored,
+review a fresh scoped Terraform plan after restoring the Doppler value.
+The plan must preserve the pinned `aws_ecs_service` revision or select a
+replacement revision pinned to the same qualified digest. Avoid applying a
+plan that would select `:latest` or another unqualified image. If the prior
+setting was unset, the rollback revision must omit the parameter reference
+before replacement tasks start.
+
+ECS injects SSM values at task startup. After applying the restored setting,
+check that every API Users task started after the restore. If any task
+predates it, force a deployment using the qualified pinned revision.
+[Amazon ECS parameter injection](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/secrets-envvar-ssm-paramstore.html)
+
+```sh
+aws ecs update-service --region us-east-2 \
+  --cluster jfp-ecs-cluster-stage --service api-users-stage-service \
+  --task-definition QUALIFIED_USERS_TASK_DEFINITION_ARN --force-new-deployment
+```
+
+Wait for the service to stabilize. Confirm every replacement task uses the
+approved rollback digest and verify the restored allowlist behavior.
+
+Confirm service health and normal GraphQL after rollback, record the remaining
+MCP blocker, and keep diagnostic output free of tokens, callback URLs and
+connection credentials.
 
 ### Rollback sequence
 
