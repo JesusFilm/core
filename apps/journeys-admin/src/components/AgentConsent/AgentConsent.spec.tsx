@@ -682,17 +682,15 @@ describe('AgentConsent', () => {
     }
   )
 
-  it('continues an explicit decision only to the issuer resume for this interaction', async () => {
-    vi.stubGlobal(
-      'fetch',
-      vi
-        .fn()
-        .mockResolvedValueOnce(jsonResponse(consentDetails))
-        .mockResolvedValueOnce(jsonResponse(consentReview))
-        .mockResolvedValueOnce(
-          jsonResponse({ redirectUrl: 'https://auth.example/auth/current' })
-        )
-    )
+  it('keeps each consent step and the verified resume on the Admin origin', async () => {
+    const request = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse(consentDetails))
+      .mockResolvedValueOnce(jsonResponse(consentReview))
+      .mockResolvedValueOnce(
+        jsonResponse({ redirectUrl: 'https://auth.example/auth/current' })
+      )
+    vi.stubGlobal('fetch', request)
     const assign = vi.fn()
     vi.stubGlobal(
       'window',
@@ -708,8 +706,16 @@ describe('AgentConsent', () => {
       await screen.findByRole('button', { name: 'Approve connection' })
     )
     await waitFor(() =>
-      expect(assign).toHaveBeenCalledWith('https://auth.example/auth/current')
+      expect(assign).toHaveBeenCalledWith('/api/agent-oauth/auth/current')
     )
+    expect(request.mock.calls.map(([url]) => url)).toEqual([
+      '/api/agent-oauth/interaction/current/details',
+      '/api/agent-oauth/interaction/current/review',
+      '/api/agent-oauth/interaction/current/decision'
+    ])
+    expect(
+      request.mock.calls.every(([, init]) => init.credentials === 'same-origin')
+    ).toBe(true)
   })
 
   it('waits for Firebase client-session hydration before requesting consent details', async () => {

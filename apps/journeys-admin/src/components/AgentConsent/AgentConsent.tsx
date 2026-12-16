@@ -18,6 +18,7 @@ import { z } from 'zod'
 
 import { dynamicPolicy, isDynamicPolicy } from '@core/yoga/mcp/accessPolicy'
 
+import { agentOAuthPath } from '../../libs/agentIssuer'
 import { useAuth } from '../../libs/auth'
 import { getFirebaseAuth } from '../../libs/auth/firebase'
 
@@ -157,10 +158,10 @@ function ConsentSession({
       assertCurrent(request)
       if (!token) throw new RequestFailure('sign_in_required')
       const response = await fetch(
-        `${issuer}/interaction/${encodeURIComponent(interaction)}/${step}`,
+        `${agentOAuthPath}/interaction/${encodeURIComponent(interaction)}/${step}`,
         {
           method: 'POST',
-          credentials: 'include',
+          credentials: 'same-origin',
           redirect: 'error',
           signal: request.signal,
           headers: {
@@ -335,7 +336,7 @@ function ConsentSession({
         redirect.search
       )
         throw new RequestFailure('interaction_invalid')
-      window.location.assign(redirect.href)
+      window.location.assign(`${agentOAuthPath}${redirect.pathname}`)
     } catch (error) {
       if (isCurrent(request)) {
         setDetails(undefined)

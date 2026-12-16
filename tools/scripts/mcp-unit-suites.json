@@ -124,6 +124,7 @@
   "journeys-admin": {
     "root": "apps/journeys-admin",
     "files": [
+      "apps/journeys-admin/test/pages/agentOAuthRoute.spec.ts",
       "apps/journeys-admin/src/components/AgentConsent/AgentConsent.spec.tsx",
       "apps/journeys-admin/src/components/ConnectedAgents/ConnectedAgents.spec.tsx",
       "apps/journeys-admin/src/components/McpImageUpload/McpImageUpload.spec.tsx",

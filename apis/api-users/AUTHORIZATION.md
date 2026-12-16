@@ -74,6 +74,22 @@ absolute-form targets are rejected before dispatch. `Forwarded` and
 | Private Users | `/internal/reads/media-jobs/{lifecycle,prepare,settle,accept,deny}`                                                     | POST                  | Existing Media participant credential and authority checks; no browser Origin                                                              |
 | Private Users | `/internal/operations`                                                                                                  | POST                  | Existing operations credential; no browser Origin                                                                                          |
 
+### Browser consent
+
+OAuth discovery advertises `AUTH_ADMIN_ORIGIN/api/agent-oauth/auth` for browser
+authorization. Journeys Admin relays the browser's authorization, interaction,
+and resume requests to the existing issuer, so the signed interaction cookies
+are first-party to the consent page. The relay preserves their `SameSite=Lax`,
+HttpOnly and Secure attributes and scopes their paths to the OAuth routes.
+API Users still validates the exact Admin origin, Firebase identity, interaction,
+CSRF token and reviewed decision. The issuer, registration, token and JWKS URLs
+are unchanged.
+
+Deploy Journeys Admin (with its existing `MCP_ISSUER_URL`) and API Users together.
+Make the Admin API routes available before API Users advertises them. After the
+rollout, start a fresh client authorization and verify that review and approval
+return to the native callback, then check `journeys_list` with the selected access.
+
 ### Native clients and metadata documents
 
 Public native clients can register HTTP callbacks on `127.0.0.1`, `[::1]`,
