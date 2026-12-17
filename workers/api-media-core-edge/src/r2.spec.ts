@@ -27,8 +27,6 @@ describe('byteRange', () => {
     })
   })
 
-  // R2 returns ranges whose `suffix` key exists with an undefined value;
-  // testing for the key instead of the value produced `bytes NaN-...`.
   it('ignores a suffix key that is present but undefined', () => {
     expect(byteRange({ offset: 2, length: 4, suffix: undefined }, 26)).toEqual({
       start: 2,
