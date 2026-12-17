@@ -394,7 +394,8 @@
   "pnpm": {
     "overrides": {
       "cross-spawn": "7.1.1",
-      "websocket-driver": "^0.8.2"
+      "websocket-driver": "^0.8.2",
+      "fast-xml-parser@5.2.5": "5.5.6"
     },
     "packageExtensions": {
       "i18next-cli": {

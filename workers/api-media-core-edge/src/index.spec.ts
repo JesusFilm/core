@@ -9,7 +9,6 @@ const bindings = env as unknown as Env
 
 const ORIGIN = 'https://api-media-core.jesusfilm.org'
 
-/** 26 bytes, so range arithmetic is easy to read. */
 const BODY = 'abcdefghijklmnopqrstuvwxyz'
 const SUBTITLE_KEY = 'subtitles/en/1_jf-0-0.srt'
 const VIDEO_KEY = 'videos/1_jf-0-0/1_jf-0-0_529.mp4'
@@ -34,7 +33,6 @@ function expectCors(response: Response): void {
   )
 }
 
-/** The single request the Worker made to the NZ mirror. */
 function nzRequest(): { url: string; init: RequestInit } {
   expect(fetchSpy).toHaveBeenCalledTimes(1)
   const [input, init] = fetchSpy.mock.calls[0]
@@ -42,7 +40,6 @@ function nzRequest(): { url: string; init: RequestInit } {
   return { url, init: init ?? {} }
 }
 
-/** Reads a body as text without the runtime's non-text content-type warning. */
 async function bodyText(response: Response): Promise<string> {
   return new TextDecoder().decode(await response.arrayBuffer())
 }
@@ -72,7 +69,6 @@ describe('api-media-core-edge', () => {
   })
 
   beforeEach(() => {
-    // Nothing may reach the network: every NZ answer is queued per test.
     fetchSpy = vi
       .spyOn(globalThis, 'fetch')
       .mockRejectedValue(new Error('unexpected fetch'))
@@ -202,7 +198,6 @@ describe('api-media-core-edge', () => {
         'content-length': '26',
         'accept-ranges': 'bytes',
         etag: '"nz-etag"',
-        // From x-amz-meta-mtime, not the mirror's copy date.
         'last-modified': new Date(1700000000 * 1000).toUTCString(),
         'cache-control': 'max-age=14400',
         'x-media-source': 'nz',
@@ -436,8 +431,6 @@ describe('api-media-core-edge', () => {
         expectCors(response)
       })
 
-      // Production R2 throws on an unsatisfiable range (verified live: 416);
-      // the local simulator returns the whole object instead, so stub the throw.
       it('answers 416 when R2 rejects the range', async () => {
         vi.spyOn(bindings.MEDIA, 'get').mockRejectedValueOnce(
           new Error('get: The requested range is not satisfiable (10039)')
@@ -452,8 +445,6 @@ describe('api-media-core-edge', () => {
         expectCors(response)
       })
 
-      // Production R2 can return a range whose `suffix` key is present but
-      // undefined; checking for the key gave `bytes NaN-...`.
       it('reads an R2 range whose suffix key is present but undefined', async () => {
         const object = await bindings.MEDIA.get(SUBTITLE_KEY, {
           range: { offset: 2, length: 4 }
@@ -508,8 +499,6 @@ describe('api-media-core-edge', () => {
           () => ({ 'if-unmodified-since': PAST }),
           412
         ],
-        // If-Match is evaluated first: its failure is a 412 even when
-        // If-None-Match is also present (previously answered 304).
         [
           'a failed If-Match with a non-matching If-None-Match',
           () => ({ 'if-match': '"old"', 'if-none-match': '"old"' }),
@@ -520,7 +509,6 @@ describe('api-media-core-edge', () => {
           (e) => ({ 'if-match': e, 'if-none-match': e }),
           304
         ],
-        // A date condition is ignored when its entity-tag counterpart is sent.
         [
           'a passing If-Match with an earlier If-Unmodified-Since',
           (e) => ({ 'if-match': e, 'if-unmodified-since': PAST }),
@@ -541,7 +529,6 @@ describe('api-media-core-edge', () => {
           () => ({ 'if-modified-since': PAST }),
           200
         ],
-        // Not HTTP-dates, so ignored rather than evaluated.
         [
           'an ISO 8601 If-Unmodified-Since',
           () => ({ 'if-unmodified-since': '2001-01-01' }),
@@ -574,7 +561,6 @@ describe('api-media-core-edge', () => {
     })
 
     describe('If-Range', () => {
-      // R2 does not evaluate If-Range, so Range is ignored whenever it is sent.
       it.each([
         ['matching', (e: string) => e],
         ['stale', () => '"stale"']
