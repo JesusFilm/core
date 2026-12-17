@@ -30,8 +30,10 @@ export type DownloadSizeBackfillFilters = {
 export type DownloadSizeBackfillOptions = {
   apply: boolean
   /**
-   * Check every Download against the length its URL reports, not only those
-   * with a null or nonpositive size.
+   * Check every Download, not only those with a null or nonpositive size.
+   * Mux rows are checked against Mux's rendition filesize, the value
+   * createDownloadsFromMuxAsset writes; every other row against the length
+   * its URL reports.
    */
   verify?: boolean
   batchSize?: number
@@ -52,8 +54,9 @@ const DEFAULT_BATCH_SIZE = 500
 const DEFAULT_MUX_CONCURRENCY = 3
 const DEFAULT_R2_CONCURRENCY = 10
 const DEFAULT_LEGACY_CONCURRENCY = 3
-// Verify mode sends only HEAD requests to file hosts, never the rate-limited
-// Mux API, and covers the whole catalog, so it can run wider.
+// Verify mode sends only HEAD requests to the R2 file host and covers the
+// whole catalog, so it can run wider there. Mux rows still query the
+// rate-limited Mux API and keep its default.
 const VERIFY_CONCURRENCY = 20
 
 const MISSING_SIZE_WHERE = {
@@ -221,7 +224,7 @@ async function resolveForProvider(
   provider: BackfillProvider,
   ctx: ProviderResolutionContext
 ): Promise<ResolveSizeResult> {
-  if (ctx.verify) return resolveFromUrl(candidate.url, ctx)
+  if (ctx.verify && provider !== 'mux') return resolveFromUrl(candidate.url, ctx)
   return PROVIDER_RESOLVERS[provider](candidate, ctx)
 }
 
@@ -346,9 +349,7 @@ export async function runDownloadSizeBackfill(
     BackfillProvider,
     ReturnType<typeof createConcurrencyLimiter>
   > = {
-    mux: createConcurrencyLimiter(
-      verify ? VERIFY_CONCURRENCY : DEFAULT_MUX_CONCURRENCY
-    ),
+    mux: createConcurrencyLimiter(DEFAULT_MUX_CONCURRENCY),
     r2: createConcurrencyLimiter(
       verify ? VERIFY_CONCURRENCY : DEFAULT_R2_CONCURRENCY
     ),

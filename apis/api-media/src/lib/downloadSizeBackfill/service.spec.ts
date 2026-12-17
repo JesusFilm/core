@@ -437,6 +437,41 @@ describe('runDownloadSizeBackfill', () => {
       expect(result.records).toEqual([])
     })
 
+    it('checks a Mux row against the rendition filesize Mux reports, not the URL', async () => {
+      prismaMock.videoVariantDownload.findMany.mockResolvedValue([
+        candidate({
+          id: 'd1',
+          url: muxUrl,
+          size: 36617898,
+          videoVariant: {
+            muxVideoId: 'mux-video-1',
+            muxVideo: { assetId: 'mux-asset-1' }
+          }
+        })
+      ] as any)
+      const httpClient = httpClientReturning('36614834')
+      const muxAssetFetcher: MuxAssetFetcher = {
+        getAsset: vi.fn().mockResolvedValue({
+          static_renditions: {
+            files: [
+              { resolution: '270p', filesize: '36617898', status: 'ready' }
+            ]
+          }
+        })
+      }
+
+      const result = await runDownloadSizeBackfill({
+        apply: true,
+        verify: true,
+        httpClient,
+        muxAssetFetcher
+      })
+
+      expect(prismaMock.videoVariantDownload.updateMany).not.toHaveBeenCalled()
+      expect(httpClient.head).not.toHaveBeenCalled()
+      expect(result.summary.unchanged).toBe(1)
+    })
+
     it('trusts the URL over the linked R2 asset and requests a shared URL once', async () => {
       const url = 'https://api-media-core.jesusfilm.org/file_high.mp4'
       const shared = {
