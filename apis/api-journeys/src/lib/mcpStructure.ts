@@ -1359,6 +1359,46 @@ export async function planStructure(
   validateForms(state, changedForms)
   await validateFormIcons(tx, state)
   await validateFormDestinations(tx, journey, state, destinationRoutes)
+  for (const button of state.blocks.values()) {
+    const buttonId = idOf(button)
+    if (
+      !live(button) ||
+      button.typename !== 'ButtonBlock' ||
+      (!state.created.has(buttonId) &&
+        !explicitWrites.has(`${buttonId}\0action`))
+    )
+      continue
+    const destinationId = state.actions.get(buttonId)?.blockId
+    if (typeof destinationId !== 'string') continue
+    const card = state.blocks.get(parentOf(button) ?? '')
+    if (
+      !live(card) ||
+      card.typename !== 'CardBlock' ||
+      button.parentOrder === null
+    )
+      continue
+    const step = stepFor(card)
+    const stepId = idOf(step)
+    if (
+      step.nextBlockId !== null ||
+      explicitWrites.has(`${stepId}\0nextBlockId`) ||
+      destinationId === stepId
+    )
+      continue
+    const destination = state.blocks.get(destinationId)
+    if (!live(destination) || destination.typename !== 'StepBlock') continue
+    stepFor(destination)
+    if (
+      stepActionRows(state, stepId).length !== 1 ||
+      children(state, idOf(card)).some(
+        (block) =>
+          block.typename === 'MultiselectBlock' &&
+          children(state, idOf(block)).length > 0
+      )
+    )
+      continue
+    step.nextBlockId = destinationId
+  }
   const plan = finishStructure(state, now)
   entities.finish(plan)
   plan.requiredFeatures = [...appearancePlan.features]
