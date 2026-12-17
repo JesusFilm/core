@@ -23,11 +23,6 @@ const PASSED_RESPONSE_HEADERS = [
   'content-language'
 ]
 
-/**
- * Statuses the NZ mirror may answer with and still be authoritative. Anything
- * else (403, 404, 5xx, ...) means the mirror cannot serve the key, so the
- * caller falls back to R2.
- */
 const SERVABLE_STATUSES = [200, 206, 304, 412, 416]
 
 /**
@@ -75,8 +70,6 @@ export async function fromNz(
     const value = upstream.headers.get(name)
     if (value !== null) out.set(name, value)
   }
-  // The mirror's Last-Modified is the date it copied the object; the original
-  // modification time (seconds) travels in x-amz-meta-mtime.
   const mtime = Number(upstream.headers.get('x-amz-meta-mtime'))
   if (Number.isFinite(mtime) && mtime > 0) {
     out.set('last-modified', new Date(mtime * 1000).toUTCString())
