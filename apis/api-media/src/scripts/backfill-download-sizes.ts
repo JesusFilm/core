@@ -263,6 +263,17 @@ async function clearArclightCache(): Promise<void> {
 }
 
 /**
+ * api-media keeps its GraphQL responses in each server process's memory, which
+ * this script cannot reach, so Arclight can refill its cache from them with
+ * the old sizes until api-media restarts.
+ */
+function warnApiMediaResponseCache(): void {
+  logger.warn(
+    'api-media can still serve the old sizes from its in-memory response cache: restart api-media, then run this script with --clear-arclight-cache'
+  )
+}
+
+/**
  * The Algolia video record carries the low and high Download sizes that
  * `/v2/resources` serves, so queue a reindex of every video whose sizes
  * changed. Imported here so a run that wrote nothing never connects to the
@@ -331,8 +342,15 @@ async function reindexAlgoliaVideos(
  * of the affected videos. Optional filters
  * (DOWNLOAD_SIZE_BACKFILL_DOWNLOAD_ID, DOWNLOAD_SIZE_BACKFILL_VARIANT_ID,
  * DOWNLOAD_SIZE_BACKFILL_PROVIDER) scope a run for focused validation.
+ * Pass --clear-arclight-cache alone to only clear Arclight's cache, after
+ * api-media has restarted.
  */
 async function main(): Promise<void> {
+  if (hasFlag(process.argv, 'clear-arclight-cache')) {
+    await clearArclightCache()
+    return
+  }
+
   const apply = hasFlag(process.argv, 'apply')
   const verify = hasFlag(process.argv, 'verify')
   const resume = process.env.DOWNLOAD_SIZE_BACKFILL_RESUME === 'true'
@@ -442,6 +460,7 @@ async function main(): Promise<void> {
     ])
     if (state.applied > 0 || changedVideoVariantIds.size > 0) {
       await clearArclightCache()
+      warnApiMediaResponseCache()
     }
     if (changedVideoVariantIds.size > 0) {
       await reindexAlgoliaVideos(changedVideoVariantIds)
