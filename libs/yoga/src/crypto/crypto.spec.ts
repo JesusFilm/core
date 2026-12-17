@@ -19,7 +19,6 @@ describe('crypto', () => {
     teamId: 'teamId',
     type: 'growthSpaces',
     accessId: 'accessId',
-    // decrypted value for accessSecretCipherText should be "plaintext"
     accessSecretPart: 'plaint',
     accessSecretCipherText: 'saeRCBy44pMT',
     accessSecretIv: 'dx+2iBr7yYvilLIC',
