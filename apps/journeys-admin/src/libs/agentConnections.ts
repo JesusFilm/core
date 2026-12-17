@@ -28,6 +28,11 @@ export interface AgentConnectionPage {
 
 type AgentRequest = <T>(path: string, body: unknown) => Promise<T>
 export class AgentSessionChanged extends Error {}
+export class AgentConnectionRequestError extends Error {
+  constructor(readonly status: number) {
+    super('Review current connection')
+  }
+}
 
 export async function loadAgentConnections(
   send: AgentRequest,
@@ -105,7 +110,7 @@ export function useAgentRequest(
           },
           body: JSON.stringify(body)
         })
-        if (!response.ok) throw new Error('Review current connection')
+        if (!response.ok) throw new AgentConnectionRequestError(response.status)
         const result = (await response.json()) as T
         if (auth.currentUser?.uid !== userId)
           throw new AgentSessionChanged('Session changed')

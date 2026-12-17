@@ -1,12 +1,11 @@
 # Admin save boundaries and action identity
 
-Issue #11042 retires the lifetime Admin and MCP save/action totals under #10953.
 Ordinary content saves retain their transactions, authorization and persisted
-change detection. They no longer read or write `JourneySaveCounts`. Issue #11044 captures committed
-Admin events through the common `captureJourneyEdits` module, which accepts
-`JourneyAdminAction` keys atomically with events in the content transaction.
-Historical keys remain valid.
-See the [retirement and cutover contract](./journeySaveCounts.md).
+change detection. They capture committed Admin events through the common
+`captureJourneyEdits` module, which accepts `JourneyAdminAction` keys atomically
+with events in the content transaction. Historical keys remain valid after
+#11045 removes the retired counter table under #10953.
+See the [drop release gate](./journeySaveCounts.md).
 
 ## Admin action identity
 

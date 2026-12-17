@@ -175,7 +175,9 @@ export function createApolloClient(token?: string): ApolloClient {
 
   const authLink = new SetContextLink(
     async ({ headers, adminActionId, adminActionKind, expectedUserId }) => {
-      const firebaseUser = ssrMode ? undefined : getFirebaseAuth().currentUser
+      const auth = ssrMode ? undefined : getFirebaseAuth()
+      if (expectedUserId != null) await auth?.authStateReady()
+      const firebaseUser = auth?.currentUser
       if (
         !ssrMode &&
         expectedUserId != null &&

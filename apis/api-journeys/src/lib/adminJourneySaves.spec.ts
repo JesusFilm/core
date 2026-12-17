@@ -56,7 +56,7 @@ function fixture() {
 
 describe('ordinary Admin committed saves', () => {
   it('captures a create and update sequence once per Command without a counter row', async () => {
-    const { tx, state, action, save } = fixture()
+    const { state, action, save } = fixture()
     await action('command-1', async () => {
       await save('created')
       await save('updated')
@@ -80,8 +80,6 @@ describe('ordinary Admin committed saves', () => {
         kind: 'update'
       }
     ])
-    expect(tx.journeySaveCounts.findUnique).not.toHaveBeenCalled()
-    expect(tx.journeySaveCounts.upsert).not.toHaveBeenCalled()
   })
 
   it('keeps pre-cutover keys and suppresses replay even when the replay changes content', async () => {
