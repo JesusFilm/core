@@ -170,13 +170,36 @@ export function AgentSetup(): ReactElement | null {
                 'Follow the sign-in link and sign in to Next Steps. On Connect an agent, choose View only or View and edit, review the duration, and approve the connection. View and edit is available only when your client requests it. Return to your client and ask it to list the journeys it can see.'
               )}
             </Typography>
-            <Link
-              href="https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt"
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              {t('ChatGPT setup guide')}
-            </Link>
+            <Stack spacing={1} sx={{ alignItems: 'flex-start' }}>
+              <Link
+                href="https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt"
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                {t('ChatGPT setup guide')}
+              </Link>
+              <Link
+                href="https://learn.chatgpt.com/docs/extend/mcp"
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                {t('Codex setup guide')}
+              </Link>
+              <Link
+                href="https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp"
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                {t('Claude setup guide')}
+              </Link>
+              <Link
+                href="https://code.claude.com/docs/en/mcp"
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                {t('Claude Code setup guide')}
+              </Link>
+            </Stack>
             <Typography>
               {t(
                 'After your client finishes connecting and lists your journeys, return to your original Connected agents tab. Use Refresh connections if needed. Some clients keep their own completion page.'
