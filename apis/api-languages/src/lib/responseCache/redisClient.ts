@@ -8,13 +8,19 @@ import { connection } from '@core/yoga/redis/connection'
  * waits on Redis would make requests slower than having no cache at all.
  * With the offline queue off, commands sent while disconnected reject at
  * once, and the cache treats that as a miss.
+ *
+ * Resending unfulfilled commands is off too. A write that timed out stays in
+ * ioredis's queue, and by default it is replayed after a reconnect. If an
+ * invalidation ran in between, the replay would restore the stale response
+ * with a fresh TTL. A cache can always drop a write.
  */
 export function createResponseCacheRedis(logger: Logger): Redis {
   const options = {
     connectTimeout: 5000,
     commandTimeout: 1000,
     maxRetriesPerRequest: 1,
-    enableOfflineQueue: false
+    enableOfflineQueue: false,
+    autoResendUnfulfilledCommands: false
   }
   const client =
     'url' in connection
