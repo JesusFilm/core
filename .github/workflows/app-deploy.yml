@@ -198,20 +198,32 @@ jobs:
             ${{ runner.os }}-node-22-playwright-${{ steps.playwright-browser.outputs.name }}-
       - name: Install Playwright browser
         if: ${{ steps.playwright-browser.outputs.name != '' && steps.playwright-browser.outputs.name != 'chrome' }}
-        env:
-          PLAYWRIGHT_BROWSER: ${{ steps.playwright-browser.outputs.name }}
-        run: pnpm exec playwright install --with-deps "$PLAYWRIGHT_BROWSER"
-      - name: Install Playwright Chrome and video support
+        uses: ./.github/actions/install-playwright-browsers
+        with:
+          browsers: ${{ steps.playwright-browser.outputs.name }}
+      - name: Detect preinstalled Chrome
         if: ${{ steps.playwright-browser.outputs.name == 'chrome' }}
+        id: chrome-present
         # Chrome is preinstalled on most jfp-proxmox-core runners but not on the
-        # jfpai01-ci-ai-* ones, so install it only where it is missing (with CI
-        # set, Playwright would otherwise reinstall it every run). Retry videos
-        # need Playwright's ffmpeg either way.
+        # jfpai01-ci-ai-* ones, so install it only where it is missing.
         run: |
-          if [ ! -x /opt/google/chrome/chrome ]; then
-            pnpm exec playwright install --with-deps chrome
+          if [ -x /opt/google/chrome/chrome ]; then
+            echo "installed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "installed=false" >> "$GITHUB_OUTPUT"
           fi
-          pnpm exec playwright install ffmpeg
+      - name: Install Playwright Chrome
+        if: ${{ steps.playwright-browser.outputs.name == 'chrome' && steps.chrome-present.outputs.installed == 'false' }}
+        uses: ./.github/actions/install-playwright-browsers
+        with:
+          browsers: chrome
+      - name: Install Playwright video support
+        if: ${{ steps.playwright-browser.outputs.name == 'chrome' }}
+        # Retry videos need Playwright's ffmpeg.
+        uses: ./.github/actions/install-playwright-browsers
+        with:
+          browsers: ffmpeg
+          with-deps: 'false'
       - name: Run Playwright tests
         if: ${{ steps.playwright-browser.outputs.name != '' }}
         run: pnpm exec nx run ${{ matrix.app }}-e2e:e2e

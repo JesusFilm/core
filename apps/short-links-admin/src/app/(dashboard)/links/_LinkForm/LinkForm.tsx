@@ -116,13 +116,11 @@ interface LinkFormProps {
   submitting: boolean
   errorMessage?: string
   fieldErrors?: Record<string, string>
-  /** Describes what the link is printed in, for the protection dialog. */
   videoLabel?: string
   onSubmit: (values: LinkFormValues) => Promise<void> | void
   onCancel?: () => void
 }
 
-/** Select values must be non-empty strings; these stand in for "unset". */
 const NONE = 'none'
 const INHERIT = 'inherit'
 

@@ -84,7 +84,6 @@ const PAGE_SIZE_OPTIONS = ['25', '50', '100'].map((value) => ({
   value,
   label: `${value} per page`
 }))
-/** Select values must be non-empty strings; this stands in for "no filter". */
 const ANY = 'any'
 
 const STATUS_FILTER_OPTIONS = [{ value: ANY, label: 'Any' }, ...STATUS_OPTIONS]
@@ -167,7 +166,6 @@ export function LinkList(): ReactElement {
     ]
   )
 
-  // Any filter change restarts cursor pagination from the first page.
   useEffect(() => {
     setPage(0)
     setCursors([undefined])

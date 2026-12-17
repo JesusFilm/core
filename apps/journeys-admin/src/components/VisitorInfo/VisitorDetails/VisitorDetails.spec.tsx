@@ -12,7 +12,7 @@ describe('VisitorDetails', () => {
         visitor: {
           __typename: 'Visitor',
           id: 'visitor.id',
-          lastChatStartedAt: '2023-05-05T02:01:04.825Z',
+          lastChatStartedAt: new Date(2023, 4, 5, 2, 1, 4, 825).toISOString(),
           countryCode: null,
           userAgent: null
         }

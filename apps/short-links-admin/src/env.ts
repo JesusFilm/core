@@ -21,10 +21,6 @@ export const env = createEnv({
     NEXT_PUBLIC_GATEWAY_URL: z.url(),
     NEXT_PUBLIC_VERCEL_GIT_COMMIT_SHA: z.string().optional()
   },
-  /**
-   * `process.env` cannot be destructured in the edge runtime or the browser,
-   * so every variable is listed by hand.
-   */
   runtimeEnv: {
     AUTH_SECRET: process.env['AUTH_SECRET'],
     FIREBASE_CLIENT_EMAIL: process.env['FIREBASE_CLIENT_EMAIL'],

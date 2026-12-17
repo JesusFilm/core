@@ -53,7 +53,7 @@ export default async function proxy(
       httpOnly: true,
       secure: process.env.NODE_ENV === 'production',
       sameSite: 'lax' as const,
-      maxAge: 12 * 60 * 60 * 24 // Twelve days
+      maxAge: 12 * 60 * 60 * 24
     },
     handleValidToken: async ({ token }, headers) => {
       const { data } = await makeClient({
