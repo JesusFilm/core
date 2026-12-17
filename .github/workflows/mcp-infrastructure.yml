@@ -1,0 +1,43 @@
+name: MCP infrastructure
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/mcp-infrastructure.yml'
+      - 'atlantis.yaml'
+      - 'infrastructure/**'
+      - 'apis/*/infrastructure/**'
+      - 'mcps/next-steps/infrastructure/**'
+
+permissions:
+  contents: read
+
+jobs:
+  mcp-infrastructure:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: opentofu/setup-opentofu@9d84900f3238fab8cd84ce47d658d25dd008be2f # v1
+        with:
+          tofu_version: 1.11.8
+          tofu_wrapper: false
+      - name: Check formatting
+        run: |
+          tofu fmt -check -recursive infrastructure apis/api-gateway/infrastructure \
+            apis/api-journeys/infrastructure apis/api-media/infrastructure \
+            apis/api-users/infrastructure mcps/next-steps/infrastructure
+      - name: Validate without accessing remote state
+        working-directory: infrastructure
+        run: |
+          tofu init -backend=false -lockfile=readonly
+          tofu validate
+      - name: Run mocked MCP plans
+        working-directory: infrastructure
+        run: |
+          tofu test \
+            -filter=tests/mcp.tftest.hcl \
+            -filter=tests/mcp-stage.tftest.hcl \
+            -filter=tests/ecs-optional-doppler.tftest.hcl

@@ -145,8 +145,6 @@ describe('createGraphQLClient', () => {
   it('aborts a request that exceeds the timeout', async () => {
     globalThis.fetch = ((_url: string, init?: RequestInit) =>
       new Promise<Response>((_resolve, reject) => {
-        // AbortSignal.timeout() uses an unref'd timer, so hold the event loop
-        // open until the abort fires (or give up if it never does).
         const keepAlive = setTimeout(
           () => reject(new Error('fake fetch was never aborted')),
           5_000

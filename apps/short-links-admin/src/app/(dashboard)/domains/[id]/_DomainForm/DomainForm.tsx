@@ -28,7 +28,8 @@ import {
   formatDateTime,
   formatDomainLabel,
   isMutationError,
-  parseMutationError
+  parseMutationError,
+  wasPublishSkipped
 } from '../../../../../libs/shortLink'
 import { notify, notifyError } from '../../../../../libs/toast'
 import { useShortLinkAccess } from '../../../../../libs/useShortLinkAccess'
@@ -128,7 +129,6 @@ export interface DomainFormValues {
   kvBinding: string
 }
 
-// `KV_*` bindings are the ones api-media owns on the Worker
 export const KV_BINDING_PATTERN = /^KV_[A-Z0-9_]+$/
 
 const URL_PATTERN = /^https?:\/\/[^\s]+$/i
@@ -292,9 +292,6 @@ export const SHORT_LINK_DOMAIN_DELETE = graphql(`
 export function DomainForm(): ReactElement {
   const { id } = useParams<{ id: string }>()
   const router = useRouter()
-  // a shortLinkAdmin or superAdmin changes the settings and republishes, and
-  // only a superAdmin removes the domain (api-media refuses everyone else); a
-  // publisher reads the settings
   const {
     isDomainAdmin,
     isSuperAdmin,
@@ -384,7 +381,7 @@ export function DomainForm(): ReactElement {
         return
       }
       notify(
-        outcome?.data.edgePublishedAt === domain.edgePublishedAt
+        wasPublishSkipped(domain, outcome?.data)
           ? 'Domain saved'
           : 'Domain saved and republished',
         'success'
@@ -406,9 +403,7 @@ export function DomainForm(): ReactElement {
         notify(parseMutationError(outcome).message, 'error')
         return
       }
-      // every publish stamps a new time, so an unchanged one means api-media
-      // skipped it
-      if (outcome?.data.edgePublishedAt === domain.edgePublishedAt) {
+      if (wasPublishSkipped(domain, outcome?.data)) {
         notify(
           'Not published',
           'warning',
