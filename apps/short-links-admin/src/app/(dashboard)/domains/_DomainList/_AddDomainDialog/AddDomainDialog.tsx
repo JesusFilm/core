@@ -64,7 +64,6 @@ const PATH_PREFIX_PATTERN = /^[A-Za-z0-9_-]+(\/[A-Za-z0-9_-]+)*$/
 interface AddDomainDialogProps {
   open: boolean
   onClose: () => void
-  /** called with the new domain's id once it exists */
   onCreated: (id: string) => void
 }
 
@@ -114,7 +113,6 @@ export function AddDomainDialog({
           input: {
             hostname: trimmedHostname,
             pathPrefix: trimmedPrefix,
-            // served by the redirect Worker, never the legacy Vercel app
             vercel: false
           }
         }
