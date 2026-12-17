@@ -10,6 +10,7 @@ import {
   runDownloadSizeBackfill
 } from '../lib/downloadSizeBackfill'
 import { enqueueVideoAlgoliaSync } from '../workers/videoAlgoliaSync'
+import { logger } from '../logger'
 import { queue } from '../workers/videoAlgoliaSync/queue'
 
 // eslint-disable-next-line import/order -- must follow the mocks above
@@ -228,6 +229,42 @@ describe('backfill-download-sizes main (resumability)', () => {
     await expect(main()).rejects.toThrow('database unavailable')
 
     expect(resetArclightMediaCache).toHaveBeenCalledTimes(1)
+  })
+
+  it('tells the operator to restart api-media and clear the Arclight cache again after a run that changed sizes', async () => {
+    const warn = vi.spyOn(logger, 'warn')
+    process.argv.push('--apply')
+    mockedRunDownloadSizeBackfill.mockResolvedValueOnce(
+      batchResult({ summary: { ...emptyBackfillSummary(), applied: 1 } })
+    )
+
+    await main()
+
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining('--clear-arclight-cache')
+    )
+    warn.mockRestore()
+  })
+
+  it('only clears the Arclight cache when passed --clear-arclight-cache', async () => {
+    process.argv.push('--clear-arclight-cache')
+
+    await main()
+
+    expect(resetArclightMediaCache).toHaveBeenCalledTimes(1)
+    expect(mockedRunDownloadSizeBackfill).not.toHaveBeenCalled()
+    expect(process.exitCode).toBeUndefined()
+  })
+
+  it('exits non-zero when --clear-arclight-cache could not clear the cache', async () => {
+    process.argv.push('--clear-arclight-cache')
+    vi.mocked(resetArclightMediaCache).mockRejectedValue(
+      new Error('redis unavailable')
+    )
+
+    await main()
+
+    expect(process.exitCode).toBe(1)
   })
 
   it('leaves the Arclight cache alone when nothing was written', async () => {

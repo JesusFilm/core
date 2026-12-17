@@ -192,6 +192,13 @@ what an apply run wrote, and the variants a batch is about to write before it
 writes them, so resuming a run that was killed before it could clear the cache
 or reindex does both for those rows too.
 
+Clearing Arclight's cache is not enough on its own. api-media keeps its
+GraphQL responses in each server process's memory, without expiry, and this
+script cannot reach them, so Arclight can cache the old sizes again from
+api-media. After a run that wrote anything, restart api-media, then clear
+Arclight's cache again with `--clear-arclight-cache`. Clearing it before the
+restart does not help.
+
 ### Usage
 
 ```bash
@@ -207,12 +214,17 @@ nx run api-media:backfill-download-sizes -- --verify --apply
 
 # Resume a previous run from its saved cursor
 DOWNLOAD_SIZE_BACKFILL_RESUME=true nx run api-media:backfill-download-sizes -- --apply
+
+# After an apply run, once api-media has restarted, clear Arclight's cache again
+nx run api-media:backfill-download-sizes -- --clear-arclight-cache
 ```
 
 ### Flags and Environment Variables
 
 - `--apply`: CLI flag — pass it to write; otherwise dry-run only
 - `--verify`: CLI flag — check all Downloads, not only those without a size
+- `--clear-arclight-cache`: CLI flag — only clear Arclight's cached media
+  responses, without checking or writing any Download
 - `DOWNLOAD_SIZE_BACKFILL_RESUME`: set to `true` to continue from the saved cursor
   instead of starting from the beginning
 - `DOWNLOAD_SIZE_BACKFILL_BATCH_SIZE`: rows fetched per database batch (default: 500)
