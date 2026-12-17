@@ -5,19 +5,10 @@ import { Prisma, VideoLabel, prisma } from '@core/prisma/media/client'
 import { canHavePlaceholderVariant } from '../../../videoVariant/canHavePlaceholderVariant'
 
 // Mirrors the child-label choices in videos-admin VideoCreateForm. Parent
-// labels not listed here (shortFilm, trailer, ...) leave children unrestricted.
+// labels not listed here (collection, shortFilm, trailer, ...) leave children
+// unrestricted.
 const ALLOWED_CHILD_LABELS: Partial<Record<VideoLabel, readonly VideoLabel[]>> =
   {
-    collection: [
-      'collection',
-      'episode',
-      'featureFilm',
-      'segment',
-      'series',
-      'shortFilm',
-      'trailer',
-      'behindTheScenes'
-    ],
     featureFilm: ['segment', 'trailer', 'behindTheScenes'],
     series: ['episode', 'trailer', 'behindTheScenes'],
     episode: ['segment', 'trailer', 'behindTheScenes']
