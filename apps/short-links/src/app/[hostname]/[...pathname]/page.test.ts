@@ -25,7 +25,7 @@ const mockGetApolloClient = getApolloClient as MockedFunction<
   typeof getApolloClient
 >
 
-function createMockClient<
+function clientAnsweringOnce<
   TData extends Record<string, unknown>,
   TVariables extends Record<string, unknown>
 >(
@@ -46,7 +46,7 @@ describe('PathnamePage', () => {
 
   it('should redirect if short link is found', async () => {
     mockGetApolloClient.mockReturnValue(
-      createMockClient(
+      clientAnsweringOnce(
         {
           __typename: 'Query',
           shortLink: {
@@ -73,7 +73,7 @@ describe('PathnamePage', () => {
 
   it('should return not found if short link is not found', async () => {
     mockGetApolloClient.mockReturnValue(
-      createMockClient(
+      clientAnsweringOnce(
         {
           shortLink: {
             __typename: 'NotFoundError'
