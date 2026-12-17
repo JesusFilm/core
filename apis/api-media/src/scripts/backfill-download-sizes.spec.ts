@@ -9,8 +9,8 @@ import {
   emptyBackfillSummary,
   runDownloadSizeBackfill
 } from '../lib/downloadSizeBackfill'
-import { enqueueVideoAlgoliaSync } from '../workers/videoAlgoliaSync'
 import { logger } from '../logger'
+import { enqueueVideoAlgoliaSync } from '../workers/videoAlgoliaSync'
 import { queue } from '../workers/videoAlgoliaSync/queue'
 
 // eslint-disable-next-line import/order -- must follow the mocks above
