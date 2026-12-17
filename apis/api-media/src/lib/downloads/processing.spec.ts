@@ -479,7 +479,10 @@ describe('download processing utilities', () => {
       expect(result).toBe(2)
       expect(prismaMock.videoVariantDownload.create).not.toHaveBeenCalled()
       expect(prismaMock.videoVariantDownload.updateMany).toHaveBeenCalledWith({
-        where: { id: 'existing-high-download', url: 'https://stream.mux.com/test-playback-id/720p.mp4' },
+        where: {
+          id: 'existing-high-download',
+          url: 'https://stream.mux.com/test-playback-id/720p.mp4'
+        },
         data: expect.objectContaining({
           quality: VideoVariantDownloadQuality.high,
           size: 157286400,
@@ -487,7 +490,10 @@ describe('download processing utilities', () => {
         })
       })
       expect(prismaMock.videoVariantDownload.updateMany).toHaveBeenCalledWith({
-        where: { id: 'existing-highest-download', url: 'https://stream.mux.com/test-playback-id/720p.mp4' },
+        where: {
+          id: 'existing-highest-download',
+          url: 'https://stream.mux.com/test-playback-id/720p.mp4'
+        },
         data: expect.objectContaining({
           quality: VideoVariantDownloadQuality.highest,
           size: 157286400,
@@ -550,13 +556,19 @@ describe('download processing utilities', () => {
       })
 
       expect(prismaMock.videoVariantDownload.updateMany).toHaveBeenCalledWith({
-        where: { id: 'existing-high-download', url: 'https://stream.mux.com/test-playback-id/720p.mp4' },
+        where: {
+          id: 'existing-high-download',
+          url: 'https://stream.mux.com/test-playback-id/720p.mp4'
+        },
         data: expect.not.objectContaining({
           version: expect.anything()
         })
       })
       expect(prismaMock.videoVariantDownload.updateMany).toHaveBeenCalledWith({
-        where: { id: 'existing-highest-download', url: 'https://stream.mux.com/test-playback-id/720p.mp4' },
+        where: {
+          id: 'existing-highest-download',
+          url: 'https://stream.mux.com/test-playback-id/720p.mp4'
+        },
         data: expect.not.objectContaining({
           version: expect.anything()
         })
@@ -658,7 +670,10 @@ describe('download processing utilities', () => {
 
       expect(result).toBeGreaterThan(0)
       expect(prismaMock.videoVariantDownload.updateMany).toHaveBeenCalledWith({
-        where: { id: 'existing-low-download', url: 'https://stream.mux.com/test-playback-id/270p.mp4' },
+        where: {
+          id: 'existing-low-download',
+          url: 'https://stream.mux.com/test-playback-id/270p.mp4'
+        },
         data: expect.objectContaining({
           quality: VideoVariantDownloadQuality.low,
           size: 36617898,
@@ -769,14 +784,16 @@ describe('download processing utilities', () => {
         'existing-high-download',
         'existing-highest-download'
       ]) {
-        expect(prismaMock.videoVariantDownload.updateMany).toHaveBeenCalledWith({
-          where: { id, url: previousAssetDownload.url },
-          data: expect.objectContaining({
-            url: 'https://stream.mux.com/new-playback-id/720p.mp4',
-            size: 157286400,
-            bitrate: 2500000
-          })
-        })
+        expect(prismaMock.videoVariantDownload.updateMany).toHaveBeenCalledWith(
+          {
+            where: { id, url: previousAssetDownload.url },
+            data: expect.objectContaining({
+              url: 'https://stream.mux.com/new-playback-id/720p.mp4',
+              size: 157286400,
+              bitrate: 2500000
+            })
+          }
+        )
       }
     })
 
@@ -833,14 +850,16 @@ describe('download processing utilities', () => {
         'existing-high-download',
         'existing-highest-download'
       ]) {
-        expect(prismaMock.videoVariantDownload.updateMany).toHaveBeenCalledWith({
-          where: { id, url: fallbackDownload.url },
-          data: expect.objectContaining({
-            url: 'https://stream.mux.com/test-playback-id/720p.mp4',
-            size: 157286400,
-            bitrate: 2500000
-          })
-        })
+        expect(prismaMock.videoVariantDownload.updateMany).toHaveBeenCalledWith(
+          {
+            where: { id, url: fallbackDownload.url },
+            data: expect.objectContaining({
+              url: 'https://stream.mux.com/test-playback-id/720p.mp4',
+              size: 157286400,
+              bitrate: 2500000
+            })
+          }
+        )
       }
     })
 
@@ -979,7 +998,10 @@ describe('download processing utilities', () => {
 
       expect(result).toBe(2)
       expect(prismaMock.videoVariantDownload.updateMany).toHaveBeenCalledWith({
-        where: { id: 'existing-high-download', url: 'https://api-media-core.jesusfilm.org/download.mp4' },
+        where: {
+          id: 'existing-high-download',
+          url: 'https://api-media-core.jesusfilm.org/download.mp4'
+        },
         data: expect.objectContaining({
           quality: VideoVariantDownloadQuality.high,
           url: 'https://stream.mux.com/test-playback-id/720p.mp4',
