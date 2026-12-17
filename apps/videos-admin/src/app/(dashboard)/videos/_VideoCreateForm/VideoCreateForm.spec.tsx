@@ -377,7 +377,7 @@ describe('VideoCreateForm', () => {
       return screen.getAllByRole('option').map((option) => option.textContent)
     }
 
-    it('offers every label except behind the scenes under a collection', async () => {
+    it('offers every label under a collection', async () => {
       expect(await renderWithParent('collection')).toEqual([
         'Collection',
         'Episode',
@@ -385,7 +385,8 @@ describe('VideoCreateForm', () => {
         'Clip',
         'Series',
         'Short Film',
-        'Trailer/Preview'
+        'Trailer/Preview',
+        'Behind The Scenes'
       ])
     })
 
@@ -426,7 +427,7 @@ describe('VideoCreateForm', () => {
       expect(await screen.findByRole('alert')).toHaveTextContent(/no children/i)
     })
 
-    it('only suggests labels selectable under this parent, omitting Behind The Scenes under a collection', async () => {
+    it('suggests every non-container label selectable under a collection', async () => {
       const user = userEvent.setup()
       await renderWithParent('collection')
 
@@ -434,9 +435,8 @@ describe('VideoCreateForm', () => {
 
       const alert = await screen.findByRole('alert')
       expect(alert).toHaveTextContent(
-        'Episode, Feature Film, Clip, Short Film or Trailer/Preview'
+        'Episode, Feature Film, Clip, Short Film, Trailer/Preview or Behind The Scenes'
       )
-      expect(alert).not.toHaveTextContent('Behind The Scenes')
     })
 
     it('pre-selects clip for a feature film parent', async () => {
