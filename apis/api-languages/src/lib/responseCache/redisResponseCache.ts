@@ -86,17 +86,21 @@ export function createRedisResponseCache({
 
     try {
       const value = await gzip(JSON.stringify(data))
-      const pipeline = redis.pipeline()
-      pipeline.set(responseKey(id), value, 'PX', ttlMs)
+      // One transaction, so the response is never stored without the type
+      // indexes that let invalidation find it. A pipeline cut short by a
+      // timeout or a dropped connection could apply the SET alone; Redis
+      // discards a MULTI that never reaches EXEC.
+      const transaction = redis.multi()
+      transaction.set(responseKey(id), value, 'PX', ttlMs)
       for (const typename of typenames) {
         const key = typeKey(typename)
-        pipeline.zadd(key, expiresAt, id)
-        pipeline.zremrangebyscore(key, '-inf', now)
+        transaction.zadd(key, expiresAt, id)
+        transaction.zremrangebyscore(key, '-inf', now)
         // NX gives a new set its first TTL; GT then only ever extends it.
-        pipeline.pexpire(key, ttlMs, 'NX')
-        pipeline.pexpire(key, ttlMs, 'GT')
+        transaction.pexpire(key, ttlMs, 'NX')
+        transaction.pexpire(key, ttlMs, 'GT')
       }
-      const results = await pipeline.exec()
+      const results = await transaction.exec()
       const failed = results?.find(([error]) => error != null)
       if (failed != null) logFailure('set', failed[0])
     } catch (error) {
