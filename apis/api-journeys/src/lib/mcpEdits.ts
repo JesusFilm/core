@@ -346,10 +346,14 @@ export function createJourneyEditHandler(
               'media' in change &&
               change.media === true
           ))
-      if (needsMedia) {
+      if (
+        needsMedia &&
+        operation.tool !== 'journey_history' &&
+        operation.tool !== 'journey_operation_get'
+      ) {
         if (!config.media) throw new Error('DEPENDENCY_UNAVAILABLE')
         mediaProjection = await resolveEditMedia(
-          config.media,
+          { ...config, media: config.media },
           credential,
           permitId,
           operation,

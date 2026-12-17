@@ -138,8 +138,7 @@ function fixture(): LocalProfiles {
       CLOUDFLARE_ACCOUNT_ID: 'synthetic',
       CLOUDFLARE_IMAGES_TOKEN: secret('cloudflare'),
       UNSPLASH_ACCESS_KEY: secret('unsplash'),
-      GOOGLE_APPLICATION_JSON: '{}',
-      LAUNCH_DARKLY_SDK_KEY: secret('flags')
+      GOOGLE_APPLICATION_JSON: '{}'
     },
     'api-users': {
       ...gatewaySigning,

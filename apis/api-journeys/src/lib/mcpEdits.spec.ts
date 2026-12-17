@@ -1566,7 +1566,6 @@ describe('dynamic draft and published edit owner', () => {
       const source = { source: 'library' as const, id: 'ready-image' }
       vi.mocked(resolveEditMedia).mockResolvedValue({
         website: false,
-        websiteMode: false,
         sources: new Map([
           [
             mediaSourceKey(source),
@@ -1661,7 +1660,6 @@ describe('dynamic draft and published edit owner', () => {
     }
     vi.mocked(resolveEditMedia).mockResolvedValue({
       website: true,
-      websiteMode: true,
       sources: new Map([[mediaSourceKey(source), ready]])
     })
     const authority = featureAuthority()

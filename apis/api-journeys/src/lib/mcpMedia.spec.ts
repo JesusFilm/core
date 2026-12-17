@@ -8,7 +8,7 @@ import { planStructure } from './mcpStructure'
 import { emptyBlock } from './mcpStructureState'
 
 describe('media edits', () => {
-  it('rejects a source replacement targeting an existing logo when website mode is disabled', async () => {
+  it('rejects a source replacement targeting an existing logo on a non-website journey', async () => {
     const tx = mockDeep<Prisma.TransactionClient>()
     tx.block.findMany.mockResolvedValue([
       {
@@ -23,7 +23,7 @@ describe('media edits', () => {
         tx,
         {
           id: 'j',
-          website: true,
+          website: false,
           logoImageBlockId: 'logo',
           menuStepBlockId: null,
           socialNodeX: null,
@@ -31,8 +31,7 @@ describe('media edits', () => {
         },
         [{ type: 'image_set', block: { id: 'logo' }, source }],
         {
-          website: true,
-          websiteMode: false,
+          website: false,
           sources: new Map([
             [
               mediaSourceKey(source),
@@ -111,7 +110,6 @@ describe('media edits', () => {
         commands,
         {
           website: false,
-          websiteMode: true,
           sources: new Map([
             [
               mediaSourceKey({ source: 'existingImage', blockId: 'image' }),

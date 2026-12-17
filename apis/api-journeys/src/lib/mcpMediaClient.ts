@@ -15,7 +15,9 @@ import {
   internalSignature
 } from '@core/yoga/mcp/readContract'
 
+import { mediaLibraryAllowed } from './mcpAuthoringDecision'
 import type { MediaProjection } from './mcpMedia'
+import type { JourneyReadsConfig } from './mcpReads'
 import { structureInverseSchema } from './mcpStructureState'
 
 export interface MediaClientConfig {
@@ -91,10 +93,13 @@ export function hasMediaCommands(request: ReadRequest): boolean {
  * a dependency through final acceptance and the durable executor receipt.
  */
 export async function resolveEditMedia(
-  config: MediaClientConfig,
+  config: JourneyReadsConfig & { media: MediaClientConfig },
   credential: string,
   permitId: string,
-  request: ReadRequest,
+  request: Extract<
+    ReadRequest,
+    { tool: 'journey_edit' | 'journey_undo' | 'journey_redo' }
+  >,
   db: PrismaClient,
   connectionId: string,
   historyGeneration: number,
@@ -228,20 +233,30 @@ export async function resolveEditMedia(
     return {
       sources: new Map(),
       website: journey.website,
-      languageId: journey.languageId,
-      websiteMode: false
+      languageId: journey.languageId
     }
+  const requestedSources = [...sources.values()]
+  const needsLibraryAccess = requestedSources.some(({ source }) =>
+    ['library', 'history', 'existingImage', 'mux'].includes(source)
+  )
+  const allowLibrary =
+    needsLibraryAccess &&
+    (await mediaLibraryAllowed(
+      config,
+      credential,
+      request,
+      request.input.expectedRevision
+    ))
   const response = z
     .object({
-      sources: z.record(z.string(), z.union([readyImage, readyVideo])),
-      flags: z.object({ mediaLibrary: z.boolean(), websiteMode: z.boolean() })
+      sources: z.record(z.string(), z.union([readyImage, readyVideo]))
     })
-    .strict()
     .parse(
-      await mediaRequest(config, credential, {
+      await mediaRequest(config.media, credential, {
         permitId,
         request,
-        sources: [...sources.values()]
+        sources: requestedSources,
+        ...(allowLibrary ? { mediaLibraryAllowed: true } : {})
       })
     )
   const values = new Map<string, ReadyMedia>(Object.entries(response.sources))
@@ -250,7 +265,6 @@ export async function resolveEditMedia(
   return {
     sources: values,
     website: journey.website,
-    languageId: journey.languageId,
-    websiteMode: response.flags.websiteMode
+    languageId: journey.languageId
   }
 }

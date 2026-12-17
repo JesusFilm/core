@@ -18,10 +18,12 @@ variant in the selected language. YouTube IDs are canonical 11-character IDs.
 The media service derives metadata through fixed provider origins and rejects
 unsafe redirects. Catalog HLS resolution follows bounded allowlisted public provider redirects and verifies a playable manifest. Caller-provided URLs and dimensions are not source identities.
 
-`mediaLibrary` and `websiteMode` use the same LaunchDarkly user context as Admin.
-Library/history selection and Mux history follow `mediaLibrary`; Unsplash and
-sparse image presentation edits do not. Logo slots require website mode and its
-flag. Provider, Firebase or flag failures never create broader authority.
+NextSteps MCP evaluates the `mediaLibrary` and `websiteMode` rollout flags.
+Journeys includes verified library access in its signed source request. Library,
+history and Mux listings require that access. Unsplash and ready uploads from the
+requesting connection can be used without it. Journeys checks website mode and
+the MCP authoring decision when changing a logo. Media still checks current
+journey access, ownership and provider readiness.
 
 ## Local services
 
@@ -37,7 +39,7 @@ through the normal local secret/configuration route:
 | api-users    | `AUTH_READ_MEDIA_SECRET`, `AUTH_PERMISSION_MEDIA_SECRET`, distinct from existing service credentials                                                                                                                                                                   |
 | api-journeys | `MCP_MEDIA_OWNER_URL`, the media service's `/mcp/media-sources` endpoint; `MEDIA_MCP_INTERNAL_SECRET`                                                                                                                                                                  |
 | api-media    | Existing MCP read issuer, gateway audience, environment and public key; `MCP_READ_AUTHORITY_URL`; `MEDIA_MCP_INTERNAL_SECRET`; `MEDIA_MCP_AUTHORITY_SECRET`, matching auth's read-media secret; `MCP_PERMISSION_MEDIA_SECRET`, matching auth's permission-media secret |
-| api-media    | Normal journeys/media/languages database URLs, Cloudflare image account, Unsplash and YouTube provider settings, Firebase and LaunchDarkly configuration                                                                                                               |
+| api-media    | Normal journeys/media/languages database URLs, Cloudflare image account, Unsplash and YouTube provider settings and Firebase configuration                                                                                                                             |
 
 The media service owns source validation. The source HTTP route accepts a signed,
 request-bound internal envelope and an existing owning permit, never a public URL

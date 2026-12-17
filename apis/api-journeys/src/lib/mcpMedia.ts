@@ -26,7 +26,6 @@ import {
 export interface MediaProjection {
   sources: ReadonlyMap<string, ReadyMedia>
   website: boolean | null
-  websiteMode: boolean
   languageId?: string
 }
 interface ProjectionContext {
@@ -43,7 +42,7 @@ function denied(): never {
   throw new Error('ACCESS_DENIED_OR_NOT_FOUND')
 }
 function checkLogo(projection?: MediaProjection): void {
-  if (!projection?.websiteMode || projection.website !== true) denied()
+  if (projection?.website !== true) denied()
 }
 
 type PlaybackState = Partial<

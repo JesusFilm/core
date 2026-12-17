@@ -45,6 +45,7 @@ import { structureCommandNames } from '@core/yoga/mcp/structureContract'
 import { Action, type Journey, journeyAcl } from '../schema/journey/journey.acl'
 
 import { canSignalJourneyActivity, signalJourneyActivity } from './mcpActivity'
+import { mediaLibraryAllowed } from './mcpAuthoringDecision'
 import {
   discoverJourneys,
   discoveryCursor,
@@ -396,6 +397,23 @@ export function createJourneyReadHandler(
         })
         readPermit = permitId
       }
+      let allowMediaLibrary = false
+      if (
+        dataRequest.tool === 'journey_media_search' &&
+        config.authoringUrl &&
+        ['library', 'history', 'mux'].includes(dataRequest.input.source)
+      ) {
+        const revision = await db.journeyRevision.findUnique({
+          where: { journeyId: dataRequest.input.journeyId },
+          select: { revision: true }
+        })
+        allowMediaLibrary = await mediaLibraryAllowed(
+          config,
+          credential,
+          dataRequest,
+          (revision?.revision ?? 0n).toString()
+        )
+      }
       const mediaSearch =
         dataRequest.tool === 'journey_media_search' || mediaJob
           ? isFileUpload(dataRequest)
@@ -419,7 +437,12 @@ export function createJourneyReadHandler(
                   request: dataRequest,
                   ...(mediaJob
                     ? { stage: body.stage }
-                    : { search: dataRequest.input })
+                    : {
+                        search: dataRequest.input,
+                        ...(allowMediaLibrary
+                          ? { mediaLibraryAllowed: true }
+                          : {})
+                      })
                 }
               )
           : undefined
