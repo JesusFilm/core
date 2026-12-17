@@ -128,6 +128,11 @@ jobs:
           deployment-id: ${{ steps.deployment.outputs.deployment_id }}
       - name: Install Playwright Browsers
         uses: ./.github/actions/install-playwright-browsers
+      - name: Install Google Chrome when missing
+        uses: ./.github/actions/install-playwright-browsers
+        with:
+          browsers: chrome
+          with-deps: 'false'
       - name: Run Playwright tests
         run: pnpm exec nx run ${{ matrix.app == 'journeys-admin' && 'journeys-admin-e2e:e2e-full' || format('{0}-e2e:e2e', matrix.app) }}
         env:
@@ -209,6 +214,11 @@ jobs:
             ${{ runner.os }}-node-22-playwright-
       - name: Install Playwright Browsers
         uses: ./.github/actions/install-playwright-browsers
+      - name: Install Google Chrome when missing
+        uses: ./.github/actions/install-playwright-browsers
+        with:
+          browsers: chrome
+          with-deps: 'false'
       - name: Set deployment URL for single test run
         run: |
           if [ -z "${{ inputs.TargetAppUrl }}" ]; then
