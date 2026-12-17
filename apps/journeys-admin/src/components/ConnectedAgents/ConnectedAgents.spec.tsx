@@ -2212,9 +2212,9 @@ Once I approve, list the journeys I can access. If setup fails, tell me which co
     )
     expect(screen.getByText('OR')).toBeVisible()
     expect(screen.queryByText('Connection access')).not.toBeInTheDocument()
-    expect(
-      screen.getByText(/Help me connect NextSteps MCP/).textContent
-    ).toBe(expectedPrompt)
+    expect(screen.getByText(/Help me connect NextSteps MCP/).textContent).toBe(
+      expectedPrompt
+    )
     fireEvent.click(promptCopy)
     await waitFor(() =>
       expect(writeText).toHaveBeenLastCalledWith(expectedPrompt)
