@@ -223,6 +223,39 @@ export async function updateHls(mux: Mux): Promise<void> {
   }
 }
 
+/**
+ * The Algolia video record carries the Download sizes `/v2/resources` serves,
+ * so queue a reindex of every video whose downloads changed. Imported here so
+ * a run that changed nothing never connects to the queue.
+ */
+async function reindexAlgoliaVideos(videoIds: Set<string>): Promise<void> {
+  const { enqueueVideoAlgoliaSync, videoOnlyScope } = await import(
+    /* webpackChunkName: 'videoAlgoliaSync' */
+    '../workers/videoAlgoliaSync'
+  )
+  const { queue } = await import(
+    /* webpackChunkName: 'videoAlgoliaSyncQueue' */
+    '../workers/videoAlgoliaSync/queue'
+  )
+  try {
+    const unqueuedVideoIds: string[] = []
+    for (const videoId of videoIds) {
+      const queued = await enqueueVideoAlgoliaSync(videoId, videoOnlyScope)
+      if (!queued) unqueuedVideoIds.push(videoId)
+    }
+    if (unqueuedVideoIds.length > 0) {
+      console.error(
+        `Algolia video reindex was not queued for ${unqueuedVideoIds.length} of ${videoIds.size} videos; /v2/resources serves old sizes until they are reindexed: ${unqueuedVideoIds.join(', ')}`
+      )
+      process.exitCode = 1
+      return
+    }
+    console.log(`Algolia video reindex queued for ${videoIds.size} videos`)
+  } finally {
+    await queue.close()
+  }
+}
+
 export async function processDownloads(): Promise<void> {
   console.log('mux downloads processing started')
 
@@ -279,6 +312,7 @@ export async function processDownloads(): Promise<void> {
   let totalProcessed = 0
   let nextCursor: string | null = null
   let carryoverDownloads: ZeroMetadataDownloadRow[] = []
+  const changedVideoIds = new Set<string>()
 
   const processVariant = async (
     variant: Prisma.VideoVariantGetPayload<{
@@ -353,6 +387,7 @@ export async function processDownloads(): Promise<void> {
 
         if (createdCount > 0) {
           await videoVariantCacheReset(variant.id)
+          changedVideoIds.add(variant.videoId)
         }
       } else {
         console.log(
@@ -506,6 +541,10 @@ export async function processDownloads(): Promise<void> {
   }
 
   console.log(`Processed downloads for ${totalProcessed} variants`)
+
+  if (changedVideoIds.size > 0) {
+    await reindexAlgoliaVideos(changedVideoIds)
+  }
 }
 
 /**

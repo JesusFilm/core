@@ -469,7 +469,7 @@ describe('download processing utilities', () => {
           createdAt: new Date(),
           updatedAt: new Date()
         })
-      prismaMock.videoVariantDownload.update.mockResolvedValue({} as any)
+      prismaMock.videoVariantDownload.updateMany.mockResolvedValue({ count: 1 })
 
       const result = await createDownloadsFromMuxAsset({
         variantId: 'variant-1',
@@ -478,16 +478,16 @@ describe('download processing utilities', () => {
 
       expect(result).toBe(2)
       expect(prismaMock.videoVariantDownload.create).not.toHaveBeenCalled()
-      expect(prismaMock.videoVariantDownload.update).toHaveBeenCalledWith({
-        where: { id: 'existing-high-download' },
+      expect(prismaMock.videoVariantDownload.updateMany).toHaveBeenCalledWith({
+        where: { id: 'existing-high-download', url: 'https://stream.mux.com/test-playback-id/720p.mp4' },
         data: expect.objectContaining({
           quality: VideoVariantDownloadQuality.high,
           size: 157286400,
           bitrate: 2500000
         })
       })
-      expect(prismaMock.videoVariantDownload.update).toHaveBeenCalledWith({
-        where: { id: 'existing-highest-download' },
+      expect(prismaMock.videoVariantDownload.updateMany).toHaveBeenCalledWith({
+        where: { id: 'existing-highest-download', url: 'https://stream.mux.com/test-playback-id/720p.mp4' },
         data: expect.objectContaining({
           quality: VideoVariantDownloadQuality.highest,
           size: 157286400,
@@ -542,21 +542,21 @@ describe('download processing utilities', () => {
           createdAt: new Date(),
           updatedAt: new Date()
         })
-      prismaMock.videoVariantDownload.update.mockResolvedValue({} as any)
+      prismaMock.videoVariantDownload.updateMany.mockResolvedValue({ count: 1 })
 
       await createDownloadsFromMuxAsset({
         variantId: 'variant-1',
         muxVideoAsset
       })
 
-      expect(prismaMock.videoVariantDownload.update).toHaveBeenCalledWith({
-        where: { id: 'existing-high-download' },
+      expect(prismaMock.videoVariantDownload.updateMany).toHaveBeenCalledWith({
+        where: { id: 'existing-high-download', url: 'https://stream.mux.com/test-playback-id/720p.mp4' },
         data: expect.not.objectContaining({
           version: expect.anything()
         })
       })
-      expect(prismaMock.videoVariantDownload.update).toHaveBeenCalledWith({
-        where: { id: 'existing-highest-download' },
+      expect(prismaMock.videoVariantDownload.updateMany).toHaveBeenCalledWith({
+        where: { id: 'existing-highest-download', url: 'https://stream.mux.com/test-playback-id/720p.mp4' },
         data: expect.not.objectContaining({
           version: expect.anything()
         })
@@ -617,7 +617,7 @@ describe('download processing utilities', () => {
 
       expect(result).toBe(0)
       expect(prismaMock.videoVariantDownload.create).not.toHaveBeenCalled()
-      expect(prismaMock.videoVariantDownload.update).not.toHaveBeenCalled()
+      expect(prismaMock.videoVariantDownload.updateMany).not.toHaveBeenCalled()
     })
 
     it('should correct a populated Mux download whose size was copied from another file', async () => {
@@ -635,6 +635,7 @@ describe('download processing utilities', () => {
         createdAt: new Date(),
         updatedAt: new Date()
       })
+      prismaMock.videoVariantDownload.updateMany.mockResolvedValue({ count: 1 })
 
       const result = await createDownloadsFromMuxAsset({
         variantId: 'variant-1',
@@ -656,8 +657,8 @@ describe('download processing utilities', () => {
       })
 
       expect(result).toBeGreaterThan(0)
-      expect(prismaMock.videoVariantDownload.update).toHaveBeenCalledWith({
-        where: { id: 'existing-low-download' },
+      expect(prismaMock.videoVariantDownload.updateMany).toHaveBeenCalledWith({
+        where: { id: 'existing-low-download', url: 'https://stream.mux.com/test-playback-id/270p.mp4' },
         data: expect.objectContaining({
           quality: VideoVariantDownloadQuality.low,
           size: 36617898,
@@ -666,6 +667,53 @@ describe('download processing utilities', () => {
           bitrate: 600184
         })
       })
+    })
+
+    it('should not count a refresh whose row URL was changed after it was read', async () => {
+      prismaMock.videoVariantDownload.findUnique.mockResolvedValue({
+        id: 'existing-low-download',
+        quality: VideoVariantDownloadQuality.low,
+        videoVariantId: 'variant-1',
+        url: 'https://stream.mux.com/test-playback-id/270p.mp4',
+        size: 0,
+        height: 270,
+        width: 480,
+        bitrate: 0,
+        version: 1,
+        assetId: null,
+        createdAt: new Date(),
+        updatedAt: new Date()
+      })
+      prismaMock.videoVariantDownload.updateMany.mockResolvedValue({ count: 0 })
+
+      const result = await createDownloadsFromMuxAsset({
+        variantId: 'variant-1',
+        muxVideoAsset: {
+          playback_ids: [{ id: 'test-playback-id' }],
+          static_renditions: {
+            files: [
+              {
+                resolution: '270p',
+                status: 'ready',
+                filesize: '36617898',
+                height: 270,
+                width: 480,
+                bitrate: 600184
+              }
+            ]
+          }
+        }
+      })
+
+      expect(result).toBe(0)
+      expect(prismaMock.videoVariantDownload.updateMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: {
+            id: 'existing-low-download',
+            url: 'https://stream.mux.com/test-playback-id/270p.mp4'
+          }
+        })
+      )
     })
 
     it('should repoint populated downloads left on a previous Mux asset after a re-upload', async () => {
@@ -708,7 +756,7 @@ describe('download processing utilities', () => {
           id: 'existing-highest-download',
           quality: VideoVariantDownloadQuality.highest
         })
-      prismaMock.videoVariantDownload.update.mockResolvedValue({} as any)
+      prismaMock.videoVariantDownload.updateMany.mockResolvedValue({ count: 1 })
 
       const result = await createDownloadsFromMuxAsset({
         variantId: 'variant-1',
@@ -721,8 +769,8 @@ describe('download processing utilities', () => {
         'existing-high-download',
         'existing-highest-download'
       ]) {
-        expect(prismaMock.videoVariantDownload.update).toHaveBeenCalledWith({
-          where: { id },
+        expect(prismaMock.videoVariantDownload.updateMany).toHaveBeenCalledWith({
+          where: { id, url: previousAssetDownload.url },
           data: expect.objectContaining({
             url: 'https://stream.mux.com/new-playback-id/720p.mp4',
             size: 157286400,
@@ -772,7 +820,7 @@ describe('download processing utilities', () => {
           id: 'existing-highest-download',
           quality: VideoVariantDownloadQuality.highest
         })
-      prismaMock.videoVariantDownload.update.mockResolvedValue({} as any)
+      prismaMock.videoVariantDownload.updateMany.mockResolvedValue({ count: 1 })
 
       const result = await createDownloadsFromMuxAsset({
         variantId: 'variant-1',
@@ -785,8 +833,8 @@ describe('download processing utilities', () => {
         'existing-high-download',
         'existing-highest-download'
       ]) {
-        expect(prismaMock.videoVariantDownload.update).toHaveBeenCalledWith({
-          where: { id },
+        expect(prismaMock.videoVariantDownload.updateMany).toHaveBeenCalledWith({
+          where: { id, url: fallbackDownload.url },
           data: expect.objectContaining({
             url: 'https://stream.mux.com/test-playback-id/720p.mp4',
             size: 157286400,
@@ -921,7 +969,7 @@ describe('download processing utilities', () => {
           updatedAt: new Date()
         })
         .mockResolvedValueOnce(null)
-      prismaMock.videoVariantDownload.update.mockResolvedValue({} as any)
+      prismaMock.videoVariantDownload.updateMany.mockResolvedValue({ count: 1 })
       prismaMock.videoVariantDownload.create.mockResolvedValue({} as any)
 
       const result = await createDownloadsFromMuxAsset({
@@ -930,8 +978,8 @@ describe('download processing utilities', () => {
       })
 
       expect(result).toBe(2)
-      expect(prismaMock.videoVariantDownload.update).toHaveBeenCalledWith({
-        where: { id: 'existing-high-download' },
+      expect(prismaMock.videoVariantDownload.updateMany).toHaveBeenCalledWith({
+        where: { id: 'existing-high-download', url: 'https://api-media-core.jesusfilm.org/download.mp4' },
         data: expect.objectContaining({
           quality: VideoVariantDownloadQuality.high,
           url: 'https://stream.mux.com/test-playback-id/720p.mp4',
@@ -987,7 +1035,7 @@ describe('download processing utilities', () => {
 
       expect(result).toBe(0)
       expect(prismaMock.videoVariantDownload.create).not.toHaveBeenCalled()
-      expect(prismaMock.videoVariantDownload.update).not.toHaveBeenCalled()
+      expect(prismaMock.videoVariantDownload.updateMany).not.toHaveBeenCalled()
     })
 
     it('does not overwrite a complete non-Mux, non-legacy download (e.g. a publisher-curated URL)', async () => {
@@ -1029,7 +1077,7 @@ describe('download processing utilities', () => {
 
       expect(result).toBe(0)
       expect(prismaMock.videoVariantDownload.create).not.toHaveBeenCalled()
-      expect(prismaMock.videoVariantDownload.update).not.toHaveBeenCalled()
+      expect(prismaMock.videoVariantDownload.updateMany).not.toHaveBeenCalled()
     })
 
     it('does not overwrite a complete download whose URL cannot be parsed', async () => {
@@ -1070,7 +1118,7 @@ describe('download processing utilities', () => {
       })
 
       expect(result).toBe(0)
-      expect(prismaMock.videoVariantDownload.update).not.toHaveBeenCalled()
+      expect(prismaMock.videoVariantDownload.updateMany).not.toHaveBeenCalled()
     })
 
     it('should handle other database errors', async () => {
