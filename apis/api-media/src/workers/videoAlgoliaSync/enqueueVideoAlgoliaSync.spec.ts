@@ -23,6 +23,7 @@ const mockLogger = {
 function fakeJob(
   data: VideoAlgoliaSyncJobData,
   state: {
+    isActive?: boolean
     isWaiting?: boolean
     isDelayed?: boolean
     isFailed?: boolean
@@ -30,6 +31,7 @@ function fakeJob(
 ): Job<VideoAlgoliaSyncJobData> {
   return {
     data,
+    isActive: vi.fn().mockResolvedValue(state.isActive ?? false),
     isWaiting: vi.fn().mockResolvedValue(state.isWaiting ?? false),
     isDelayed: vi.fn().mockResolvedValue(state.isDelayed ?? false),
     isFailed: vi.fn().mockResolvedValue(state.isFailed ?? false),
@@ -63,21 +65,23 @@ describe('enqueueVideoAlgoliaSync', () => {
     )
   })
 
-  it('does not mutate an already-active job, falling through to add()', async () => {
+  it('reports an already-active job as not queued, since add() would be a no-op', async () => {
     // An active job has already been read by a worker, so updateData() would
-    // not reach it. BullMQ dedups the add() away while that job's key exists —
-    // the residual window VMT-320's durable dirty-state closes.
-    const activeJob = fakeJob({ videoId: 'video-id', scope: videoOnlyScope })
+    // not reach it, and BullMQ dedups the add() away while that job's key
+    // exists — the residual window VMT-320's durable dirty-state closes.
+    const activeJob = fakeJob(
+      { videoId: 'video-id', scope: videoOnlyScope },
+      { isActive: true }
+    )
     mockedGetJob.mockResolvedValueOnce(activeJob)
 
-    await enqueueVideoAlgoliaSync('video-id', videoOnlyScope)
+    await expect(
+      enqueueVideoAlgoliaSync('video-id', videoOnlyScope, mockLogger)
+    ).resolves.toBe(false)
 
     expect(activeJob.updateData).not.toHaveBeenCalled()
-    expect(mockedQueueAdd).toHaveBeenCalledWith(
-      jobName,
-      { videoId: 'video-id', scope: videoOnlyScope },
-      expect.objectContaining({ jobId: 'algolia:video-id' })
-    )
+    expect(mockedQueueAdd).not.toHaveBeenCalled()
+    expect(mockLogger.warn).toHaveBeenCalled()
   })
 
   it('unions the scope into an already-queued waiting job instead of dropping it', async () => {
