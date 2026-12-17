@@ -18,7 +18,16 @@ const app = new OpenAPIHono().basePath('/v2')
 // Do not compress here: Next drops Content-Encoding from route handler
 // responses, so clients would get gzip bytes they cannot read. Next compresses
 // the response itself.
-app.use('*', etag())
+
+// The iOS and Android apps cached the unreadable gzip responses that Next 16.4
+// caused. The ETag is a digest of the uncompressed body, so it did not change
+// when the responses were fixed: the default SHA-1 digest would answer 304 and
+// the apps would keep the bad copy. SHA-256 changes every ETag once, so they
+// download a good copy.
+app.use(
+  '*',
+  etag({ generateDigest: (body) => crypto.subtle.digest('SHA-256', body) })
+)
 
 app.use('*', async (c, next) => {
   await next()

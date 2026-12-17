@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { createHash } from 'node:crypto'
 import {
   IncomingMessage,
   Server,
@@ -36,7 +37,9 @@ async function serveThroughNext(
   res: ServerResponse
 ): Promise<void> {
   const request = new Request(`http://localhost${req.url}`, {
-    headers: { 'accept-encoding': String(req.headers['accept-encoding']) }
+    headers: Object.entries(req.headers).map(
+      ([name, value]): [string, string] => [name, String(value)]
+    )
   })
   await sendResponse(
     new NodeNextRequest(req),
@@ -94,4 +97,21 @@ describe('GET /v2/*', () => {
       })
     }
   )
+
+  it('changes the ETag so clients drop unreadable copies they cached', async () => {
+    const url = `${baseUrl}/v2/resources?term=united&bulk=true`
+    const response = await fetch(url)
+    const body = Buffer.from(await response.arrayBuffer())
+    const oldETag = `"${createHash('sha1').update(body).digest('hex')}"`
+
+    expect(response.headers.get('etag')).not.toBe(oldETag)
+    expect(response.headers.get('etag')).toBe(
+      `"${createHash('sha256').update(body).digest('hex')}"`
+    )
+
+    const revalidation = await fetch(url, {
+      headers: { 'if-none-match': `W/${oldETag}` }
+    })
+    expect(revalidation.status).toBe(200)
+  })
 })
