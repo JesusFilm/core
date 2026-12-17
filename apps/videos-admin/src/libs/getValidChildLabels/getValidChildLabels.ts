@@ -4,16 +4,7 @@ const validChildLabelValues: Partial<
   Record<string, { values: VideoLabelValue[]; suggested: VideoLabelValue }>
 > = {
   collection: {
-    values: [
-      'collection',
-      'episode',
-      'featureFilm',
-      'segment',
-      'series',
-      'shortFilm',
-      'trailer',
-      'behindTheScenes'
-    ],
+    values: ['collection', 'episode', 'featureFilm', 'shortFilm', 'series'],
     suggested: 'episode'
   },
   featureFilm: {

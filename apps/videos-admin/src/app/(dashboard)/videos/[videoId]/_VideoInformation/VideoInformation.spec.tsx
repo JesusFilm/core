@@ -490,11 +490,7 @@ describe('VideoInformation', () => {
         </MockedProvider>
       )
 
-      expect(await openLabelOptions()).toEqual([
-        'Episode',
-        'Trailer/Preview',
-        'Behind The Scenes'
-      ])
+      expect(await openLabelOptions()).toEqual(['Episode'])
     })
 
     it('keeps a saved label that is not valid under the parent selectable', async () => {
