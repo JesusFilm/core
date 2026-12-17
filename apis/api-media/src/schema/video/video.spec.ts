@@ -4776,12 +4776,12 @@ describe('video', () => {
             playable: false
           })
           mockRelatedVideos({
-            parents: [{ id: 'parent', label: VideoLabel.collection }]
+            parents: [{ id: 'parent', label: VideoLabel.series }]
           })
 
           const result = await authClient({
             document: UPDATE_MUTATION,
-            variables: { input: { id: 'id', label: VideoLabel.series } }
+            variables: { input: { id: 'id', label: VideoLabel.trailer } }
           })
 
           expect(result).toHaveProperty('data.videoUpdate.id', 'id')
