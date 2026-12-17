@@ -18,6 +18,7 @@ import { McpOnboardingProvider } from '../McpOnboarding/McpOnboarding'
 
 import { AgentSetup } from './AgentSetup/AgentSetup'
 import { ConnectedAgents } from './ConnectedAgents'
+import { formatConnectionExpiry } from './formatConnectionExpiry'
 
 const authStateReady = vi.hoisted(() =>
   vi.fn(async (): Promise<void> => undefined)
@@ -55,6 +56,55 @@ const connection: AgentConnection = {
   ]
 }
 
+async function openEdit(id: string) {
+  fireEvent.click(
+    await screen.findByRole('button', { name: `Edit connection ${id}` })
+  )
+  return screen.getByRole('dialog')
+}
+
+function selectEditOption(field: 'Access' | 'Renew for', value: string) {
+  fireEvent.mouseDown(screen.getByRole('combobox', { name: field }))
+  fireEvent.click(screen.getByRole('option', { name: value }))
+}
+
+function saveButton() {
+  return within(screen.getByRole('dialog')).getByRole('button', {
+    name: 'Save'
+  })
+}
+
+function reviewNotice() {
+  return screen.queryByText(
+    /Review the access changes and save to approve them/
+  )
+}
+
+async function findReviewedSave() {
+  await screen.findByText(/Review the access changes and save to approve them/)
+  return saveButton()
+}
+
+async function chooseEditAction(
+  action: 'Rename' | 'Reset name' | 'Change access' | 'Renew',
+  id: string
+) {
+  await openEdit(id)
+  if (action === 'Renew') selectEditOption('Renew for', 'One week')
+  if (action === 'Reset name') {
+    fireEvent.change(screen.getByRole('textbox', { name: 'Connection name' }), {
+      target: { value: '' }
+    })
+    fireEvent.click(saveButton())
+  }
+}
+
+function closeEdit() {
+  fireEvent.click(
+    within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' })
+  )
+}
+
 describe('connection naming', () => {
   beforeEach(() => {
     session.ownerId = 'alice'
@@ -62,7 +112,212 @@ describe('connection naming', () => {
     authStateReady.mockResolvedValue(undefined)
   })
 
-  afterEach(() => vi.unstubAllGlobals())
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    vi.unstubAllEnvs()
+  })
+
+  it('saves a new name, expiry and access from one form with a fresh access review after renewal', async () => {
+    const row: AgentConnection = {
+      ...connection,
+      policy: 'eligible-journeys',
+      policyVersion: 1,
+      journeys: []
+    }
+    const changes: Array<[string, Record<string, unknown>]> = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init: RequestInit) => {
+        const path = new URL(url).pathname.replace('/connections', '')
+        const body = JSON.parse(init.body as string) as Record<string, unknown>
+        if (!path)
+          return Response.json({
+            csrf: 'csrf',
+            connections: [row],
+            nextCursor: null
+          })
+        if (path === '/completion') return Response.json({ connectionIds: [] })
+        changes.push([path, body])
+        if (path.endsWith('/review')) {
+          return Response.json({
+            version: 7,
+            reviewToken: 'renew-review',
+            previousExpiresAt: row.expiresAt,
+            previewExpiresAt: '2028-01-01T10:00:00Z'
+          })
+        }
+        if (path.endsWith('/access-review')) {
+          return Response.json({
+            version: row.version,
+            reviewToken: 'access-' + row.version,
+            mode: 'edit',
+            journeys: []
+          })
+        }
+        if (path.endsWith('/name')) {
+          row.displayName = String(body.name)
+          return Response.json({ id: row.id, displayName: row.displayName })
+        }
+        if (path.endsWith('/approve')) {
+          row.version = 8
+          row.expiresAt = '2028-01-01T10:00:01Z'
+          return Response.json({
+            version: row.version,
+            expiresAt: row.expiresAt
+          })
+        }
+        row.version = 9
+        row.mode = 'edit'
+        return Response.json({ version: row.version, status: 'complete' })
+      })
+    )
+    render(<ConnectedAgents issuer="https://auth.example" />)
+    await openEdit(row.id)
+    fireEvent.change(screen.getByRole('textbox', { name: 'Connection name' }), {
+      target: { value: 'Editing agent' }
+    })
+    selectEditOption('Access', 'View and edit')
+    selectEditOption('Renew for', 'One year')
+    fireEvent.click(saveButton())
+    const confirm = await findReviewedSave()
+    expect(changes.map(([path]) => path)).toEqual([
+      '/connection-a/review',
+      '/connection-a/access-review'
+    ])
+    fireEvent.click(confirm)
+    expect(
+      await screen.findByRole('heading', { name: 'Editing agent' })
+    ).toBeVisible()
+    expect(screen.getByText('View and edit')).toBeVisible()
+    expect(
+      changes.slice(2).map(([path, body]) => [path, body.expectedVersion])
+    ).toEqual([
+      ['/connection-a/name', 7],
+      ['/connection-a/approve', 7],
+      ['/connection-a/access-review', 8],
+      ['/connection-a/access-approve', 8]
+    ])
+  })
+
+  it('saves a fixed-access reduction before offering renewal when the current access cannot renew', async () => {
+    const row = { ...connection, journeys: [...connection.journeys] }
+    const requests: Array<[string, Record<string, unknown>]> = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init: RequestInit) => {
+        const path = new URL(url).pathname.replace('/connections', '')
+        const body = JSON.parse(init.body as string) as Record<string, unknown>
+        switch (path) {
+          case '':
+            return Response.json({
+              csrf: 'csrf',
+              connections: [row],
+              nextCursor: null
+            })
+          case '/completion':
+            return Response.json({ connectionIds: [] })
+          case '/connection-a/access-options':
+            return Response.json({ journeys: [connection.journeys[0]] })
+          case '/connection-a/review':
+            requests.push([path, body])
+            if (row.version === 7) return Response.json({}, { status: 403 })
+            return Response.json({
+              reviewToken: 'renew-review',
+              version: row.version,
+              previousExpiresAt: row.expiresAt,
+              previewExpiresAt: '2028-01-01'
+            })
+          case '/connection-a/access-review':
+            requests.push([path, body])
+            return Response.json({
+              reviewToken: 'access-review',
+              version: row.version,
+              mode: 'view',
+              journeys: [{ id: 'a', title: null }]
+            })
+          case '/connection-a/access-approve':
+            requests.push([path, body])
+            row.version = 8
+            row.status = 'pending'
+            return Response.json({ version: row.version, status: row.status })
+          case '/connection-a/approve':
+            requests.push([path, body])
+            row.version = 9
+            row.expiresAt = '2028-01-01'
+            return Response.json({
+              version: row.version,
+              expiresAt: row.expiresAt
+            })
+          default:
+            throw new Error(`Unexpected connection request: ${path}`)
+        }
+      })
+    )
+    render(<ConnectedAgents issuer="https://auth.example" />)
+    await openEdit(row.id)
+    const inaccessible = screen.getByRole('checkbox', {
+      name: 'Journey b is not currently accessible.'
+    })
+    await waitFor(() => expect(inaccessible).toBeEnabled())
+    fireEvent.click(inaccessible)
+    selectEditOption('Renew for', 'One week')
+    fireEvent.click(saveButton())
+    expect(
+      await screen.findByText(
+        'Save the access changes first. Once the change is complete, reopen Edit to renew.'
+      )
+    ).toBeVisible()
+    expect(requests.map(([path]) => path)).toEqual([
+      '/connection-a/review',
+      '/connection-a/access-review'
+    ])
+    expect(requests[1][1]).toMatchObject({
+      journeyIds: ['a'],
+      expectedVersion: 7
+    })
+    fireEvent.click(saveButton())
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    )
+    expect(
+      await screen.findByRole('button', {
+        name: 'Edit connection connection-a'
+      })
+    ).toBeDisabled()
+    expect(requests[2]).toEqual([
+      '/connection-a/access-approve',
+      expect.objectContaining({
+        expectedVersion: 7,
+        reviewToken: 'access-review'
+      })
+    ])
+    expect(requests).toHaveLength(3)
+
+    row.status = 'active'
+    row.journeys = [connection.journeys[0]]
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh connections' }))
+    const edit = screen.getByRole('button', {
+      name: 'Edit connection connection-a'
+    })
+    await waitFor(() => expect(edit).toBeEnabled())
+    await openEdit(row.id)
+    selectEditOption('Renew for', 'One week')
+    fireEvent.click(saveButton())
+    fireEvent.click(await findReviewedSave())
+    await screen.findByText(
+      `Expires at ${formatConnectionExpiry('2028-01-01')}`
+    )
+    expect(requests.slice(3)).toEqual([
+      ['/connection-a/review', expect.objectContaining({ expectedVersion: 8 })],
+      [
+        '/connection-a/approve',
+        expect.objectContaining({
+          expectedVersion: 8,
+          reviewToken: 'renew-review'
+        })
+      ]
+    ])
+  })
 
   function serveNames({
     delay,
@@ -108,16 +363,39 @@ describe('connection naming', () => {
   }
 
   async function rename(id: string, name: string) {
-    fireEvent.click(
-      await screen.findByRole('button', { name: `Rename connection ${id}` })
-    )
+    await chooseEditAction('Rename', id)
     fireEvent.change(screen.getByRole('textbox', { name: 'Connection name' }), {
       target: { value: name }
     })
-    fireEvent.click(
-      screen.getByRole('button', { name: `Save name for connection ${id}` })
-    )
+    fireEvent.click(saveButton())
   }
+
+  it('offers Edit immediately before Disconnect and puts connection changes in a single form', async () => {
+    serveNames()
+    render(<ConnectedAgents issuer="https://auth.example" />)
+    const edit = await screen.findByRole('button', {
+      name: 'Edit connection connection-a'
+    })
+    expect(edit.nextElementSibling).toBe(
+      screen.getByRole('button', { name: 'Disconnect connection connection-a' })
+    )
+    const dialog = await openEdit(connection.id)
+    expect(
+      within(dialog).getByRole('textbox', { name: 'Connection name' })
+    ).toHaveValue('Codex')
+    expect(
+      within(dialog).getByRole('combobox', { name: 'Access' })
+    ).toBeVisible()
+    expect(
+      within(dialog).getByRole('combobox', { name: 'Renew for' })
+    ).toBeVisible()
+    expect(saveButton()).toBeDisabled()
+    expect(
+      within(dialog)
+        .getAllByRole('button')
+        .map((button) => button.textContent)
+    ).toEqual(['Cancel', 'Save'])
+  })
 
   it('uses the registered name or a short connection ID and keeps full IDs in details', async () => {
     const { rows } = serveNames()
@@ -168,11 +446,7 @@ describe('connection naming', () => {
     view.unmount()
     render(<ConnectedAgents issuer="https://auth.example" />)
     await screen.findByRole('heading', { name: 'Codex on PC' })
-    fireEvent.click(
-      screen.getByRole('button', {
-        name: 'Reset name for connection connection-a'
-      })
-    )
+    await chooseEditAction('Reset name', 'connection-a')
     expect(await screen.findByRole('heading', { name: 'Codex' })).toBeVisible()
     expect(screen.getByRole('heading', { name: 'Codex on PC' })).toBeVisible()
     expect(
@@ -183,32 +457,26 @@ describe('connection naming', () => {
       clientId: 'client-a',
       operation: 'reset'
     })
+    const dialog = await openEdit(connection.id)
     expect(
-      screen.queryByRole('button', {
-        name: 'Reset name for connection connection-a'
-      })
-    ).not.toBeInTheDocument()
+      within(dialog).getByRole('textbox', { name: 'Connection name' })
+    ).toHaveValue('Codex')
+    expect(saveButton()).toBeDisabled()
   })
 
   it('blocks blank and control input, allows cancel and renders owner text literally', async () => {
     const { requests } = serveNames()
     render(<ConnectedAgents issuer="https://auth.example" />)
-    fireEvent.click(
-      await screen.findByRole('button', {
-        name: 'Rename connection connection-a'
-      })
-    )
+    await chooseEditAction('Rename', 'connection-a')
     const input = screen.getByRole('textbox', { name: 'Connection name' })
     expect(input).toHaveAttribute('maxLength', '120')
-    const save = screen.getByRole('button', {
-      name: 'Save name for connection connection-a'
-    })
+    const save = saveButton()
     for (const value of ['   ', 'a\u0000b', 'a'.repeat(121)]) {
       fireEvent.change(input, { target: { value } })
       expect(save).toBeDisabled()
     }
     expect(requests.some(({ url }) => url.endsWith('/name'))).toBe(false)
-    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    closeEdit()
     expect(screen.queryByRole('textbox')).not.toBeInTheDocument()
     await rename(connection.id, '<img src=x onerror=alert(1)>')
     const title = await screen.findByRole('heading', {
@@ -217,7 +485,7 @@ describe('connection naming', () => {
     expect(title.querySelector('img')).toBeNull()
   })
 
-  it('disables repeat actions on the pending row while keeping the other row usable', async () => {
+  it('keeps the edit dialog and disables repeat actions while Save is pending', async () => {
     let finish!: (response: Response) => void
     const delay = new Promise<Response>((resolve) => {
       finish = resolve
@@ -228,34 +496,33 @@ describe('connection naming', () => {
     await waitFor(() =>
       expect(requests.some(({ url }) => url.endsWith('/name'))).toBe(true)
     )
+    const dialog = screen.getByRole('dialog')
+    expect(saveButton()).toBeDisabled()
     expect(
-      screen.getByRole('button', {
-        name: 'Save name for connection connection-a'
-      })
+      within(dialog).getByRole('button', { name: 'Cancel' })
     ).toBeDisabled()
-    for (const action of [
-      'Renew connection',
-      'Disconnect connection',
-      'Change access for connection'
-    ]) {
+    closeEdit()
+    fireEvent.keyDown(dialog, { key: 'Escape' })
+    const dialogContainer = dialog.closest('.MuiDialog-container')!
+    fireEvent.mouseDown(dialogContainer)
+    fireEvent.click(dialogContainer)
+    expect(dialog).toBeVisible()
+    for (const action of ['Edit connection', 'Disconnect connection']) {
       expect(
-        screen.getByRole('button', { name: `${action} connection-a` })
+        screen.getByLabelText(`${action} connection-a`, { selector: 'button' })
       ).toBeDisabled()
       expect(
-        screen.getByRole('button', { name: `${action} second-connection` })
+        screen.getByLabelText(`${action} second-connection`, {
+          selector: 'button'
+        })
       ).toBeEnabled()
     }
-    expect(
-      screen.getByRole('button', {
-        name: 'Rename connection second-connection'
-      })
-    ).toBeEnabled()
     await act(async () =>
       finish(Response.json({ id: connection.id, displayName: 'Mac' }))
     )
     await screen.findByRole('heading', { name: 'Mac' })
     expect(
-      screen.getByRole('button', { name: 'Renew connection connection-a' })
+      screen.getByRole('button', { name: 'Edit connection connection-a' })
     ).toBeEnabled()
   })
 
@@ -264,22 +531,20 @@ describe('connection naming', () => {
     render(<ConnectedAgents issuer="https://auth.example" />)
     await rename(connection.id, 'Mac')
     expect(await screen.findByRole('alert')).toHaveTextContent(
-      'Could not update the connection name.'
+      'Could not save connection changes.'
     )
     expect(
       screen.getByRole('textbox', { name: 'Connection name' })
     ).toHaveValue('Mac')
+    expect(saveButton()).toBeEnabled()
     expect(
-      screen.getByRole('button', {
-        name: 'Save name for connection connection-a'
-      })
-    ).toBeEnabled()
-    const card = screen
-      .getByRole('button', { name: 'Save name for connection connection-a' })
-      .closest('.MuiCard-root')!
-    expect(
-      within(card as HTMLElement).getByRole('heading', { name: 'Codex' })
+      screen.getByRole('dialog', { name: 'Edit connection Codex' })
     ).toBeVisible()
+    closeEdit()
+    const card = screen
+      .getByRole('button', { name: 'Edit connection connection-a' })
+      .closest<HTMLElement>('.MuiCard-root')!
+    expect(within(card).getByRole('heading', { name: 'Codex' })).toBeVisible()
   })
 
   it('discards a naming response after the owner changes', async () => {
@@ -319,6 +584,8 @@ describe('connection naming', () => {
           })
         if (url.endsWith('/completion'))
           return Response.json({ connectionIds: [] })
+        if (url.endsWith('/access-options'))
+          return Response.json({ journeys: connection.journeys })
         lists++
         if (lists === 2)
           return new Promise<Response>((resolve) => {
@@ -332,9 +599,12 @@ describe('connection naming', () => {
       })
     )
     render(<ConnectedAgents issuer="https://auth.example" />)
+    const refresh = await screen.findByRole('button', {
+      name: 'Refresh connections'
+    })
     await rename(connection.id, 'Mac')
     await waitFor(() => expect(finishName).toBeDefined())
-    fireEvent.click(screen.getByRole('button', { name: 'Refresh connections' }))
+    fireEvent.click(refresh)
     await waitFor(() => expect(finishList).toBeDefined())
     await act(async () =>
       finishName(Response.json({ id: connection.id, displayName: 'Mac' }))
@@ -390,16 +660,6 @@ describe('connection naming', () => {
       )
       render(<ConnectedAgents issuer="https://auth.example" />)
       await screen.findByRole('heading', { name: 'Old name' })
-      if (operation === 'rename') {
-        await rename(connection.id, expectedName)
-      } else {
-        fireEvent.click(
-          screen.getByRole('button', {
-            name: 'Reset name for connection connection-a'
-          })
-        )
-      }
-      await waitFor(() => expect(finishName).toBeDefined())
       fireEvent.click(
         screen.getByRole('button', { name: 'Disconnect connection other' })
       )
@@ -410,6 +670,12 @@ describe('connection naming', () => {
       expect(
         screen.getByRole('heading', { name: 'Other connection' })
       ).toBeVisible()
+      if (operation === 'rename') {
+        await rename(connection.id, expectedName)
+      } else {
+        await chooseEditAction('Reset name', 'connection-a')
+      }
+      await waitFor(() => expect(finishName).toBeDefined())
       await act(async () =>
         finishName(
           Response.json({
@@ -435,6 +701,9 @@ describe('connection naming', () => {
           })
           .map((heading) => heading.textContent)
       ).toEqual([expectedName, 'Other connection'])
+      fireEvent.click(
+        screen.getByRole('button', { name: 'Disconnect connection other' })
+      )
       expect(
         screen.getByRole('button', { name: 'Confirm disconnect' })
       ).toBeEnabled()
@@ -446,11 +715,7 @@ describe('connection naming', () => {
     Object.assign(rows[0], { clientName: null, displayName: 'Old setup' })
     render(<ConnectedAgents issuer="https://auth.example" />)
     await screen.findByRole('heading', { name: 'Old setup' })
-    fireEvent.click(
-      screen.getByRole('button', {
-        name: 'Reset name for connection connection-a'
-      })
-    )
+    await chooseEditAction('Reset name', 'connection-a')
     expect(
       await screen.findByRole('heading', { name: 'Agent connection connecti' })
     ).toBeVisible()
@@ -542,7 +807,9 @@ describe('ConnectedAgents', () => {
         )
       )
       expect(
-        await screen.findByText('Expires at 2028-01-01T00:00:00.000Z')
+        await screen.findByText(
+          `Expires at ${formatConnectionExpiry('2028-01-01T00:00:00.000Z')}`
+        )
       ).toBeVisible()
       expect(refresh).toBeEnabled()
       expect(screen.queryByRole('progressbar')).not.toBeInTheDocument()
@@ -592,17 +859,17 @@ describe('ConnectedAgents', () => {
       screen.getAllByText('Journey b is not currently accessible.')
     ).toHaveLength(3)
     expect(
-      screen.getByRole('button', { name: 'Renew connection disconnected' })
+      screen.getByRole('button', { name: 'Edit connection disconnected' })
     ).toBeDisabled()
     expect(
-      screen.getByRole('button', { name: 'Renew connection pending' })
+      screen.getByRole('button', { name: 'Edit connection pending' })
     ).toBeDisabled()
     expect(
       screen.getByRole('button', { name: 'Disconnect connection pending' })
     ).toBeDisabled()
     for (const id of ['pending', 'disconnected']) {
       expect(
-        screen.getByRole('button', { name: `Rename connection ${id}` })
+        screen.getByRole('button', { name: `Edit connection ${id}` })
       ).toBeDisabled()
     }
   })
@@ -947,23 +1214,26 @@ describe('ConnectedAgents', () => {
             return new Promise<Response>((resolve) => {
               finish = resolve
             })
+          if (url.endsWith('/access-options'))
+            return Response.json({ journeys: connection.journeys })
           return fetchPage()
         })
       )
       render(<ConnectedAgents issuer="https://auth.example" />)
-      fireEvent.click(
-        await screen.findByRole('button', {
-          name:
-            action === 'renew'
-              ? 'Renew connection connection-a'
-              : 'Disconnect connection connection-a'
-        })
-      )
-      if (action === 'renew')
-        fireEvent.click(screen.getByRole('button', { name: 'Review renewal' }))
-      const approve = await screen.findByRole('button', {
-        name: action === 'renew' ? 'Approve renewal' : 'Confirm disconnect'
-      })
+      if (action === 'renew') {
+        await chooseEditAction('Renew', connection.id)
+      } else {
+        fireEvent.click(
+          await screen.findByRole('button', {
+            name: 'Disconnect connection connection-a'
+          })
+        )
+      }
+      if (action === 'renew') fireEvent.click(saveButton())
+      const approve =
+        action === 'renew'
+          ? await findReviewedSave()
+          : await screen.findByRole('button', { name: 'Confirm disconnect' })
       fireEvent.click(approve)
       await waitFor(() => expect(finish).toBeDefined())
       expect(approve).toBeDisabled()
@@ -973,9 +1243,7 @@ describe('ConnectedAgents', () => {
       )
       await waitFor(() => expect(reconcile).toBeDefined())
       expect(screen.queryByRole('progressbar')).not.toBeInTheDocument()
-      expect(
-        screen.getByRole('heading', { name: 'Agent connection connecti' })
-      ).toBeVisible()
+      expect(screen.getByText('Agent connection connecti')).toBeVisible()
       await act(async () =>
         reconcile(
           Response.json({
@@ -1027,18 +1295,9 @@ describe('ConnectedAgents', () => {
         name: 'Named agent'
       })
       const actions = [
-        screen.getByRole('button', {
-          name: 'Change access for connection connection-a'
-        }),
-        screen.getByRole('button', { name: 'Renew connection connection-a' }),
+        screen.getByRole('button', { name: 'Edit connection connection-a' }),
         screen.getByRole('button', {
           name: 'Disconnect connection connection-a'
-        }),
-        screen.getByRole('button', {
-          name: 'Rename connection connection-a'
-        }),
-        screen.getByRole('button', {
-          name: 'Reset name for connection connection-a'
         })
       ]
       for (const button of actions) {
@@ -1106,36 +1365,32 @@ describe('ConnectedAgents', () => {
       })
     )
     render(<ConnectedAgents issuer="https://auth.example" />)
-    fireEvent.click(
-      await screen.findByRole('button', {
-        name: 'Renew connection connection-a'
-      })
-    )
-    expect(screen.getByRole('combobox')).toHaveTextContent('One week')
-    fireEvent.click(screen.getByRole('button', { name: 'Review renewal' }))
+    await chooseEditAction('Renew', 'connection-a')
     expect(
-      await screen.findByText(
-        `If approved now, access expires at ${estimatedExpiry}. The chosen duration starts when the server accepts your approval.`
-      )
+      screen.getByRole('combobox', { name: 'Renew for' })
+    ).toHaveTextContent('One week')
+    fireEvent.click(saveButton())
+    expect(
+      await screen.findByText(/If approved now, access expires at/)
     ).toBeVisible()
     expect(
-      screen.getByText(
-        'This duration shortens the current connection lifetime.'
-      )
+      screen.getByText(/This duration shortens the current connection lifetime/)
     ).toBeVisible()
     expect(requests.some((request) => request.url.endsWith('/approve'))).toBe(
       false
     )
-    fireEvent.click(screen.getByRole('button', { name: 'Approve renewal' }))
+    fireEvent.click(saveButton())
+    expect(await screen.findByText(/Connection renewed until/)).toBeVisible()
     expect(
       await screen.findByText(
-        /Connection renewed until 2026-11-23T10:00:30.000Z/
+        `Expires at ${formatConnectionExpiry(finalExpiry)}`
       )
-    ).toBeVisible()
-    expect(await screen.findByText(`Expires at ${finalExpiry}`)).toBeVisible()
+    ).toHaveAttribute('datetime', finalExpiry)
     expect(screen.queryByText(/If approved now/)).not.toBeInTheDocument()
     expect(
-      screen.queryByText(`Expires at ${connection.expiresAt}`)
+      screen.queryByText(
+        `Expires at ${formatConnectionExpiry(connection.expiresAt)}`
+      )
     ).not.toBeInTheDocument()
     expect(
       requests.find((request) => request.url.endsWith('/approve'))?.body
@@ -1168,21 +1423,13 @@ describe('ConnectedAgents', () => {
       )
     )
     render(<ConnectedAgents issuer="https://auth.example" />)
-    fireEvent.click(
-      await screen.findByRole('button', {
-        name: 'Renew connection connection-a'
-      })
-    )
-    fireEvent.click(screen.getByRole('button', { name: 'Review renewal' }))
-    fireEvent.click(
-      await screen.findByRole('button', { name: 'Approve renewal' })
-    )
+    await chooseEditAction('Renew', 'connection-a')
+    fireEvent.click(saveButton())
+    fireEvent.click(await findReviewedSave())
     expect(
-      await screen.findByText(/Connection details changed or are unavailable/)
+      await screen.findByText(/Could not save connection changes/)
     ).toBeVisible()
-    expect(
-      screen.queryByRole('button', { name: 'Approve renewal' })
-    ).not.toBeInTheDocument()
+    expect(reviewNotice()).not.toBeInTheDocument()
   })
 })
 
@@ -1205,7 +1452,7 @@ describe('connection management boundaries', () => {
     })
     expect(fetchPage).not.toHaveBeenCalled()
     expect(
-      screen.queryByRole('button', { name: /Renew connection/ })
+      screen.queryByRole('button', { name: /Edit connection/ })
     ).not.toBeInTheDocument()
   })
 
@@ -1353,27 +1600,15 @@ describe('connection management boundaries', () => {
       })
     )
     render(<ConnectedAgents issuer="https://auth.example" />)
-    fireEvent.click(
-      await screen.findByRole('button', {
-        name: 'Renew connection connection-a'
-      })
-    )
-    fireEvent.click(screen.getByRole('button', { name: 'Review renewal' }))
+    await chooseEditAction('Renew', 'connection-a')
+    fireEvent.click(saveButton())
     expect(await screen.findByRole('alert')).toBeVisible()
-    expect(
-      screen.queryByRole('button', { name: 'Approve renewal' })
-    ).not.toBeInTheDocument()
-    await waitFor(() =>
-      expect(
-        screen.getByRole('button', { name: 'Review renewal' })
-      ).toBeEnabled()
-    )
-    fireEvent.mouseDown(screen.getByRole('combobox'))
+    expect(reviewNotice()).not.toBeInTheDocument()
+    await waitFor(() => expect(saveButton()).toBeEnabled())
+    fireEvent.mouseDown(screen.getByRole('combobox', { name: 'Renew for' }))
     fireEvent.click(await screen.findByRole('option', { name: 'One month' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Review renewal' }))
-    expect(
-      await screen.findByRole('button', { name: 'Approve renewal' })
-    ).toBeVisible()
+    fireEvent.click(saveButton())
+    expect(await findReviewedSave()).toBeVisible()
     expect(requests.at(-1)).toEqual({
       csrf: 'csrf',
       expectedVersion: 7,
@@ -1385,11 +1620,11 @@ describe('connection management boundaries', () => {
         'This duration shortens the current connection lifetime.'
       )
     ).not.toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Change duration' }))
+    selectEditOption('Renew for', 'One day')
+    expect(reviewNotice()).not.toBeInTheDocument()
     expect(
-      screen.queryByRole('button', { name: 'Approve renewal' })
-    ).not.toBeInTheDocument()
-    expect(screen.getByRole('combobox')).toHaveTextContent('One month')
+      screen.getByRole('combobox', { name: 'Renew for' })
+    ).toHaveTextContent('One day')
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
     expect(screen.queryByRole('combobox')).not.toBeInTheDocument()
   })
@@ -1440,23 +1675,15 @@ describe('connection management boundaries', () => {
       })
     )
     render(<ConnectedAgents issuer="https://auth.example" />)
-    fireEvent.click(
-      await screen.findByRole('button', {
-        name: 'Change access for connection connection-a'
-      })
-    )
+    await chooseEditAction('Change access', 'connection-a')
     fireEvent.click(await screen.findByRole('checkbox', { name: 'New C' }))
     fireEvent.click(
       screen.getByRole('checkbox', {
         name: 'Journey b is not currently accessible.'
       })
     )
-    fireEvent.click(
-      screen.getByRole('button', { name: 'Review access change' })
-    )
-    expect(
-      await screen.findByRole('button', { name: 'Approve access change' })
-    ).toBeEnabled()
+    fireEvent.click(saveButton())
+    expect(await findReviewedSave()).toBeEnabled()
     expect(
       requests.find((r) => r.url.endsWith('/access-review'))?.body
     ).toEqual({
@@ -1467,9 +1694,7 @@ describe('connection management boundaries', () => {
       mode: 'view'
     })
     expect(requests.some((r) => r.url.endsWith('/access-approve'))).toBe(false)
-    fireEvent.click(
-      screen.getByRole('button', { name: 'Approve access change' })
-    )
+    fireEvent.click(saveButton())
     expect(
       await screen.findByText(/Pending: new work is blocked/)
     ).toBeVisible()
@@ -1482,9 +1707,13 @@ describe('connection management boundaries', () => {
       reviewToken: 'access-token'
     })
     expect(
-      screen.getByRole('button', { name: 'Renew connection connection-a' })
+      screen.getByRole('button', { name: 'Edit connection connection-a' })
     ).toBeDisabled()
-    expect(screen.getByText('Expires at ' + connection.expiresAt)).toBeVisible()
+    expect(
+      screen.getByText(
+        'Expires at ' + formatConnectionExpiry(connection.expiresAt)
+      )
+    ).toBeVisible()
   })
 
   it('requires explicit disconnect confirmation and removes the confirmed connection', async () => {
@@ -1532,7 +1761,7 @@ describe('connection management boundaries', () => {
     ])
     expect(
       screen.queryByRole('button', {
-        name: 'Change access for connection connection-a'
+        name: 'Edit connection connection-a'
       })
     ).not.toBeInTheDocument()
   })
@@ -1693,18 +1922,17 @@ describe('connection management boundaries', () => {
       })
     )
     render(<ConnectedAgents issuer="https://auth.example" />)
-    fireEvent.click(
-      await screen.findByRole('button', {
-        name: 'Change access for connection connection-a'
-      })
+    await chooseEditAction('Change access', 'connection-a')
+    expect(screen.queryByRole('checkbox')).not.toBeInTheDocument()
+    expect(screen.getByRole('combobox', { name: 'Access' })).toHaveTextContent(
+      'View only'
     )
-    expect(screen.getAllByRole('checkbox')).toHaveLength(1)
-    expect(screen.getByRole('checkbox', { name: 'View only' })).toBeChecked()
-    fireEvent.click(screen.getByRole('checkbox', { name: 'View only' }))
-    fireEvent.click(
-      screen.getByRole('button', { name: 'Review access change' })
-    )
-    expect(await screen.findByText('View and edit')).toBeVisible()
+    selectEditOption('Access', 'View and edit')
+    fireEvent.click(saveButton())
+    await findReviewedSave()
+    expect(
+      within(screen.getByRole('alert')).getByText('View and edit')
+    ).toBeVisible()
     expect(
       requests.find((r) => r.url.endsWith('/access-review'))?.body
     ).toEqual({
@@ -1716,16 +1944,12 @@ describe('connection management boundaries', () => {
     })
     expect(requests.some((r) => r.url.endsWith('/access-options'))).toBe(false)
     expect(requests.some((r) => r.url.endsWith('/access-approve'))).toBe(false)
-    fireEvent.click(
-      screen.getByRole('button', { name: 'Approve access change' })
-    )
-    expect(await screen.findByRole('alert')).toBeVisible()
+    fireEvent.click(saveButton())
     expect(
-      screen.queryByRole('button', { name: 'Approve access change' })
-    ).not.toBeInTheDocument()
-    expect(
-      screen.getByRole('button', { name: 'Review access change' })
-    ).toBeEnabled()
+      await screen.findByText(/Could not save connection changes/)
+    ).toBeVisible()
+    expect(reviewNotice()).not.toBeInTheDocument()
+    expect(saveButton()).toBeEnabled()
   })
 
   it('renews one of two dynamic connections with no members and displays the server-approved shorter date', async () => {
@@ -1768,28 +1992,28 @@ describe('connection management boundaries', () => {
       })
     )
     render(<ConnectedAgents issuer="https://auth.example" />)
-    fireEvent.click(
-      await screen.findByRole('button', {
-        name: 'Renew connection connection-a'
-      })
+    await chooseEditAction('Renew', 'connection-a')
+    expect(screen.getByRole('combobox', { name: 'Access' })).toHaveTextContent(
+      'View only'
     )
-    expect(
-      screen.getByText(/Renewal keeps the dynamic policy and access mode/)
-    ).toBeVisible()
-    fireEvent.mouseDown(screen.getByRole('combobox'))
+    fireEvent.mouseDown(screen.getByRole('combobox', { name: 'Renew for' }))
     fireEvent.click(await screen.findByRole('option', { name: 'One day' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Review renewal' }))
+    fireEvent.click(saveButton())
     expect(
       await screen.findByText(
-        'This duration shortens the current connection lifetime.'
+        /This duration shortens the current connection lifetime/
       )
     ).toBeVisible()
-    fireEvent.click(screen.getByRole('button', { name: 'Approve renewal' }))
+    fireEvent.click(saveButton())
+    expect(await screen.findByText(/Connection renewed until/)).toBeVisible()
     expect(
-      await screen.findByText(/Connection renewed until 2026-12-02T10:00:20/)
+      screen.getByText('Expires at ' + formatConnectionExpiry(expiresAt))
     ).toBeVisible()
-    expect(screen.getByText('Expires at ' + expiresAt)).toBeVisible()
-    expect(screen.getByText('Expires at ' + connection.expiresAt)).toBeVisible()
+    expect(
+      screen.getByText(
+        'Expires at ' + formatConnectionExpiry(connection.expiresAt)
+      )
+    ).toBeVisible()
     expect(requests.find((r) => r.url.endsWith('/review'))).toMatchObject({
       url: 'https://auth.example/connections/connection-a/review',
       body: { duration: 'day', clientId: 'client-a', expectedVersion: 7 }
@@ -2783,7 +3007,7 @@ describe('confirmed disconnect visibility', () => {
         screen.getByRole('heading', { name: 'Agent connection other' })
       ).toBeVisible()
       expect(
-        screen.getByRole('button', { name: 'Renew connection other' })
+        screen.getByRole('button', { name: 'Edit connection other' })
       ).toBeEnabled()
       if (outcome === 'complete') {
         expect(
@@ -2887,7 +3111,7 @@ describe('independent connection actions', () => {
 
   afterEach(() => vi.unstubAllGlobals())
 
-  it('blocks naming on a pending renewal row and keeps its review when another row is renamed', async () => {
+  it('blocks editing a pending renewal row and discards its review after closing the dialog', async () => {
     let finishReview!: (response: Response) => void
     let finishName!: (response: Response) => void
     vi.stubGlobal(
@@ -2911,27 +3135,18 @@ describe('independent connection actions', () => {
       })
     )
     render(<ConnectedAgents issuer="https://auth.example" />)
-    fireEvent.click(
-      await screen.findByRole('button', {
-        name: 'Renew connection connection-a'
-      })
-    )
-    fireEvent.click(screen.getByRole('button', { name: 'Review renewal' }))
+    await chooseEditAction('Renew', 'connection-a')
+    fireEvent.click(saveButton())
     await waitFor(() => expect(finishReview).toBeDefined())
+    closeEdit()
     expect(
-      screen.getByRole('button', { name: 'Rename connection connection-a' })
+      screen.getByRole('button', { name: 'Edit connection connection-a' })
     ).toBeDisabled()
-    fireEvent.click(
-      screen.getByRole('button', { name: 'Rename connection connection-b' })
-    )
+    await chooseEditAction('Rename', 'connection-b')
     fireEvent.change(screen.getByRole('textbox', { name: 'Connection name' }), {
       target: { value: 'Codex on PC' }
     })
-    fireEvent.click(
-      screen.getByRole('button', {
-        name: 'Save name for connection connection-b'
-      })
-    )
+    fireEvent.click(saveButton())
     await waitFor(() => expect(finishName).toBeDefined())
     await act(async () =>
       finishReview(
@@ -2943,9 +3158,7 @@ describe('independent connection actions', () => {
         })
       )
     )
-    expect(
-      screen.getByRole('button', { name: 'Approve renewal' })
-    ).toBeEnabled()
+    expect(reviewNotice()).not.toBeInTheDocument()
     await act(async () =>
       finishName(
         Response.json({ id: 'connection-b', displayName: 'Codex on PC' })
@@ -2954,9 +3167,7 @@ describe('independent connection actions', () => {
     expect(
       await screen.findByRole('heading', { name: 'Codex on PC' })
     ).toBeVisible()
-    expect(
-      screen.getByRole('button', { name: 'Approve renewal' })
-    ).toBeEnabled()
+    expect(reviewNotice()).not.toBeInTheDocument()
   })
 
   it('keeps B usable while A reviews and does not replace B confirmation with A review', async () => {
@@ -2976,15 +3187,12 @@ describe('independent connection actions', () => {
     })
     vi.stubGlobal('fetch', fetchMock)
     render(<ConnectedAgents issuer="https://auth.example" />)
-    fireEvent.click(
-      await screen.findByRole('button', {
-        name: 'Renew connection connection-a'
-      })
-    )
-    fireEvent.click(screen.getByRole('button', { name: 'Review renewal' }))
+    await chooseEditAction('Renew', 'connection-a')
+    fireEvent.click(saveButton())
     await waitFor(() => expect(finishReview).toBeDefined())
+    closeEdit()
     expect(
-      screen.getByRole('button', { name: 'Renew connection connection-a' })
+      screen.getByRole('button', { name: 'Edit connection connection-a' })
     ).toBeDisabled()
     expect(
       screen.getByRole('button', { name: 'Disconnect connection connection-b' })
@@ -3005,11 +3213,9 @@ describe('independent connection actions', () => {
     expect(
       screen.getByRole('button', { name: 'Confirm disconnect' })
     ).toBeEnabled()
+    expect(reviewNotice()).not.toBeInTheDocument()
     expect(
-      screen.queryByRole('button', { name: 'Approve renewal' })
-    ).not.toBeInTheDocument()
-    expect(
-      screen.getByRole('button', { name: 'Renew connection connection-a' })
+      screen.getByRole('button', { name: 'Edit connection connection-a' })
     ).toBeEnabled()
   })
 })
@@ -3090,6 +3296,13 @@ describe('connection mutation reconciliation', () => {
     return view
   }
   function choose(action: 'Disconnect' | 'Renew', id: string): void {
+    if (action === 'Renew') {
+      fireEvent.click(
+        screen.getByRole('button', { name: `Edit connection ${id}` })
+      )
+      selectEditOption('Renew for', 'One week')
+      return
+    }
     fireEvent.click(
       screen.getByRole('button', { name: `${action} connection ${id}` })
     )
@@ -3105,14 +3318,14 @@ describe('connection mutation reconciliation', () => {
   }
   async function renew(id: string): Promise<PendingResponse> {
     choose('Renew', id)
-    fireEvent.click(screen.getByRole('button', { name: 'Review renewal' }))
+    fireEvent.click(saveButton())
     await reply(await next(`/${id}/review`), {
       reviewToken: `review-${id}`,
       version: 7,
       previewExpiresAt: '2028-01-01',
       previousExpiresAt: connection.expiresAt
     })
-    fireEvent.click(screen.getByRole('button', { name: 'Approve renewal' }))
+    fireEvent.click(saveButton())
     return next(`/${id}/approve`)
   }
 
@@ -3123,17 +3336,16 @@ describe('connection mutation reconciliation', () => {
       const user = userEvent.setup({ pointerEventsCheck: 0 })
       function expectCardActions(disabled: boolean): void {
         for (const name of [
-          'Change access for connection connection-a',
-          'Renew connection connection-a',
+          'Edit connection connection-a',
           'Disconnect connection connection-a'
         ]) {
-          const button = screen.getByRole('button', { name })
+          const button = screen.getByLabelText(name, { selector: 'button' })
           if (disabled) expect(button).toBeDisabled()
           else expect(button).toBeEnabled()
         }
         expect(
-          screen.getByRole('button', {
-            name: 'Disconnect connection connection-b'
+          screen.getByLabelText('Disconnect connection connection-b', {
+            selector: 'button'
           })
         ).toBeEnabled()
       }
@@ -3141,47 +3353,36 @@ describe('connection mutation reconciliation', () => {
         if (action === 'Disconnect') return disconnect(connection.id)
         if (action === 'Renew') {
           choose('Renew', connection.id)
-          fireEvent.click(
-            screen.getByRole('button', { name: 'Review renewal' })
-          )
+          fireEvent.click(saveButton())
           const reviewRequest = await next('/connection-a/review')
           expectCardActions(true)
           expect(
-            screen.getByRole('combobox', { name: 'Connection duration' })
+            screen.getByRole('combobox', { name: 'Renew for' })
           ).toHaveAttribute('aria-disabled', 'true')
-          expect(
-            screen.getByRole('button', { name: 'Review renewal' })
-          ).toBeDisabled()
+          expect(saveButton()).toBeDisabled()
           await reply(reviewRequest, {
             reviewToken: 'renew-a',
             version: 7,
             previewExpiresAt: '2028-01-01',
             previousExpiresAt: connection.expiresAt
           })
-          fireEvent.click(
-            screen.getByRole('button', { name: 'Approve renewal' })
-          )
+          fireEvent.click(saveButton())
           return next('/connection-a/approve')
         }
-        fireEvent.click(
-          screen.getByRole('button', {
-            name: 'Change access for connection connection-a'
-          })
-        )
+        await chooseEditAction('Change access', 'connection-a')
         const options = await next('/connection-a/access-options')
-        expectCardActions(true)
+        expect(
+          screen.getByRole('combobox', { name: 'Access' })
+        ).toHaveAttribute('aria-disabled', 'true')
         await reply(options, { journeys: connection.journeys })
-        fireEvent.click(
-          screen.getByRole('button', { name: 'Review access change' })
-        )
+        selectEditOption('Access', 'View and edit drafts')
+        fireEvent.click(saveButton())
         const reviewRequest = await next('/connection-a/access-review')
         expectCardActions(true)
         expect(
-          screen.getByRole('checkbox', { name: 'View only' })
-        ).toBeDisabled()
-        expect(
-          screen.getByRole('button', { name: 'Review access change' })
-        ).toBeDisabled()
+          screen.getByRole('combobox', { name: 'Access' })
+        ).toHaveAttribute('aria-disabled', 'true')
+        expect(saveButton()).toBeDisabled()
         await reply(reviewRequest, {
           reviewToken: 'access-a',
           version: 7,
@@ -3189,27 +3390,20 @@ describe('connection mutation reconciliation', () => {
           journeys: connection.journeys,
           expiresAt: connection.expiresAt
         })
-        fireEvent.click(
-          screen.getByRole('button', { name: 'Approve access change' })
-        )
+        fireEvent.click(saveButton())
         return next('/connection-a/access-approve')
       }
       const failed = await start()
       expectCardActions(true)
       const approvalName =
-        action === 'Disconnect'
-          ? 'Confirm disconnect'
-          : action === 'Renew'
-            ? 'Approve renewal'
-            : 'Approve access change'
+        action === 'Disconnect' ? 'Confirm disconnect' : 'Save'
       const approval = screen.getByRole('button', { name: approvalName })
       expect(approval).toBeDisabled()
-      expect(screen.getByRole('button', { name: 'Cancel' })).toBeDisabled()
-      if (action !== 'Disconnect')
+      if (action === 'Disconnect')
+        expect(screen.getByRole('button', { name: 'Cancel' })).toBeDisabled()
+      else
         expect(
-          screen.getByRole('button', {
-            name: action === 'Renew' ? 'Change duration' : 'Change selection'
-          })
+          screen.getByRole('textbox', { name: 'Connection name' })
         ).toBeDisabled()
       const requestCount = requests.length
       await act(async () => {
@@ -3217,8 +3411,8 @@ describe('connection mutation reconciliation', () => {
         approval.focus()
         await user.keyboard('{Enter} ')
         await user.click(
-          screen.getByRole('button', {
-            name: 'Disconnect connection connection-a'
+          screen.getByLabelText('Disconnect connection connection-a', {
+            selector: 'button'
           })
         )
       })
@@ -3277,7 +3471,7 @@ describe('connection mutation reconciliation', () => {
     })
     expect(requests.filter(({ path }) => path === a.path)).toHaveLength(1)
     expect(
-      screen.getByRole('button', { name: 'Renew connection connection-a' })
+      screen.getByRole('button', { name: 'Edit connection connection-a' })
     ).toBeDisabled()
     expect(
       screen.getByRole('button', { name: 'Disconnect connection connection-b' })
@@ -3293,7 +3487,7 @@ describe('connection mutation reconciliation', () => {
     ).toBeEnabled()
     expect(
       screen
-        .getByRole('button', { name: 'Renew connection connection-a' })
+        .getByRole('button', { name: 'Edit connection connection-a' })
         .closest('[aria-busy]')
     ).toHaveAttribute('aria-busy', 'true')
     await page(reconciliation, [
@@ -3305,7 +3499,7 @@ describe('connection mutation reconciliation', () => {
     ).toBeEnabled()
     expect(
       screen
-        .getByRole('button', { name: 'Renew connection connection-a' })
+        .getByRole('button', { name: 'Edit connection connection-a' })
         .closest('[aria-busy]')
     ).toHaveAttribute('aria-busy', 'false')
   })
@@ -3324,7 +3518,7 @@ describe('connection mutation reconciliation', () => {
     ).toBeDisabled()
     expect(
       screen
-        .getByRole('button', { name: 'Renew connection connection-b' })
+        .getByRole('button', { name: 'Edit connection connection-b' })
         .closest('[aria-busy]')
     ).toHaveAttribute('aria-busy', 'true')
     await reply(b, { status: 'complete' })
@@ -3358,17 +3552,26 @@ describe('connection mutation reconciliation', () => {
       { ...connection, version: 8, status: 'disconnected' },
       second
     ])
-    expect(screen.getByText('Expires at 2028-02-01')).toBeVisible()
+    expect(
+      screen.getByText(`Expires at ${formatConnectionExpiry('2028-02-01')}`)
+    ).toBeVisible()
     choose('Renew', second.id)
-    fireEvent.click(screen.getByRole('button', { name: 'Review renewal' }))
+    fireEvent.click(saveButton())
     expect((await next(`/${second.id}/review`)).body.expectedVersion).toBe(9)
   })
 
   it('keeps a failed renewal error on A while B remains usable, and allows A to review and retry', async () => {
     await mount()
     const a = await renew(connection.id)
-    choose('Disconnect', second.id)
+    expect(
+      screen.getByLabelText('Disconnect connection connection-b', {
+        selector: 'button'
+      })
+    ).toBeEnabled()
     await reply(a, {}, 503)
+    expect(screen.getByText(/Could not save connection changes/)).toBeVisible()
+    closeEdit()
+    choose('Disconnect', second.id)
     expect(
       screen.getByText(/Connection details changed or are unavailable/)
     ).toBeVisible()
@@ -3376,17 +3579,21 @@ describe('connection mutation reconciliation', () => {
       screen.getByRole('button', { name: 'Confirm disconnect' })
     ).toBeEnabled()
     expect(
-      screen.getByRole('button', { name: 'Renew connection connection-a' })
+      screen.getByRole('button', { name: 'Edit connection connection-a' })
     ).toBeEnabled()
     const retry = await renew(connection.id)
     expect(requests.filter(({ path }) => path === a.path)).toHaveLength(2)
-    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(
+      screen.queryByText(/Could not save connection changes/)
+    ).not.toBeInTheDocument()
     await reply(retry, { expiresAt: '2028-03-01' })
     await page(await next(''), [
       { ...connection, version: 8, expiresAt: '2028-03-01' },
       second
     ])
-    expect(screen.getByText('Expires at 2028-03-01')).toBeVisible()
+    expect(
+      screen.getByText(`Expires at ${formatConnectionExpiry('2028-03-01')}`)
+    ).toBeVisible()
   })
 
   it('preserves the loaded pages and next cursor while silently reconciling a later row', async () => {
@@ -3415,7 +3622,7 @@ describe('connection mutation reconciliation', () => {
       'cursor-b'
     )
     expect(
-      screen.getByRole('button', { name: 'Renew connection connection-a' })
+      screen.getByRole('button', { name: 'Edit connection connection-a' })
     ).toBeVisible()
     expect(screen.getByText(/Pending: new work is blocked/)).toBeVisible()
     fireEvent.click(
@@ -3441,7 +3648,7 @@ describe('connection mutation reconciliation', () => {
       screen.getByRole('button', { name: 'Confirm disconnect' })
     ).toBeEnabled()
     expect(
-      screen.getByRole('button', { name: 'Renew connection connection-b' })
+      screen.getByRole('button', { name: 'Edit connection connection-b' })
     ).toBeVisible()
     fireEvent.click(screen.getByRole('button', { name: 'Confirm disconnect' }))
     await reply(await next(a.path), { status: 'complete' })
@@ -3460,30 +3667,25 @@ describe('connection mutation reconciliation', () => {
     await reply(a, { status: 'complete' })
     await page(await next(''), [second])
     expect(
-      screen.queryByRole('button', { name: 'Renew connection connection-a' })
+      screen.queryByRole('button', { name: 'Edit connection connection-a' })
     ).not.toBeInTheDocument()
     await page(staleRefresh)
     expect(
-      screen.queryByRole('button', { name: 'Renew connection connection-a' })
+      screen.queryByRole('button', { name: 'Edit connection connection-a' })
     ).not.toBeInTheDocument()
     expect(
-      screen.getByRole('button', { name: 'Renew connection connection-b' })
+      screen.getByRole('button', { name: 'Edit connection connection-b' })
     ).toBeVisible()
   })
 
-  it('keeps B renewal pending while A access approval reconciles', async () => {
+  it('keeps A locked while access approval reconciles, then lets B renew', async () => {
     await mount()
-    fireEvent.click(
-      screen.getByRole('button', {
-        name: 'Change access for connection connection-a'
-      })
-    )
+    await chooseEditAction('Change access', 'connection-a')
     await reply(await next('/connection-a/access-options'), {
       journeys: [{ id: 'a', title: 'Selected A' }]
     })
-    fireEvent.click(
-      screen.getByRole('button', { name: 'Review access change' })
-    )
+    selectEditOption('Access', 'View and edit drafts')
+    fireEvent.click(saveButton())
     await reply(await next('/connection-a/access-review'), {
       reviewToken: 'access-a',
       version: 7,
@@ -3491,9 +3693,7 @@ describe('connection mutation reconciliation', () => {
       journeys: connection.journeys,
       expiresAt: connection.expiresAt
     })
-    fireEvent.click(
-      screen.getByRole('button', { name: 'Approve access change' })
-    )
+    fireEvent.click(saveButton())
     const approval = await next('/connection-a/access-approve')
     expect(approval.body).toEqual({
       csrf: 'csrf',
@@ -3501,31 +3701,32 @@ describe('connection mutation reconciliation', () => {
       expectedVersion: 7,
       reviewToken: 'access-a'
     })
-    choose('Renew', second.id)
-    fireEvent.click(screen.getByRole('button', { name: 'Review renewal' }))
-    const review = await next('/connection-b/review')
     await reply(approval, { version: 8, status: 'pending' })
+    expect(screen.getByRole('button', { name: 'Cancel' })).toBeDisabled()
     await page(await next(''), [
       { ...connection, version: 8, status: 'pending' },
       second
     ])
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     expect(
-      screen.getByRole('button', { name: 'Review renewal' })
+      screen.getByLabelText('Edit connection connection-a', {
+        selector: 'button'
+      })
     ).toBeDisabled()
-    expect(
-      screen.getByRole('button', { name: 'Renew connection connection-a' })
-    ).toBeDisabled()
+    choose('Renew', second.id)
+    fireEvent.click(saveButton())
+    const review = await next('/connection-b/review')
     await reply(review, {
       reviewToken: 'renew-b',
       version: 7,
       previewExpiresAt: '2028-01-01',
       previousExpiresAt: second.expiresAt
     })
+    expect(saveButton()).toBeEnabled()
     expect(
-      screen.getByRole('button', { name: 'Approve renewal' })
-    ).toBeEnabled()
-    expect(
-      screen.getByRole('button', { name: 'Renew connection connection-b' })
+      screen.getByLabelText('Edit connection connection-b', {
+        selector: 'button'
+      })
     ).toBeEnabled()
   })
 
@@ -3562,6 +3763,8 @@ describe('connection mutation reconciliation', () => {
         renewed = true
         return Response.json({ version: 8, expiresAt: '2028-05-01' })
       }
+      if (url.endsWith('/access-options'))
+        return Response.json({ journeys: second.journeys })
       // Model the browser accepting Set-Cookie only on credentialed list reads.
       if (init.credentials !== 'omit') cookie = `session-${++cookieNumber}`
       return Response.json({
@@ -3591,14 +3794,18 @@ describe('connection mutation reconciliation', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Confirm disconnect' }))
     await waitFor(() => expect(finish).toBeDefined())
     choose('Renew', second.id)
-    fireEvent.click(screen.getByRole('button', { name: 'Review renewal' }))
-    await screen.findByRole('button', { name: 'Approve renewal' })
+    fireEvent.click(saveButton())
+    await findReviewedSave()
     await act(async () =>
       finish(Response.json({ version: 8, status: 'complete' }))
     )
     expect(cookieNumber).toBe(1)
-    fireEvent.click(screen.getByRole('button', { name: 'Approve renewal' }))
-    expect(await screen.findByText('Expires at 2028-05-01')).toBeVisible()
+    fireEvent.click(saveButton())
+    expect(
+      await screen.findByText(
+        `Expires at ${formatConnectionExpiry('2028-05-01')}`
+      )
+    ).toBeVisible()
     expect(fetchMock).toHaveBeenCalledWith(
       'https://auth.example/connections',
       expect.objectContaining({
@@ -3620,20 +3827,27 @@ describe('connection mutation reconciliation', () => {
       second
     ])
     expect(
-      screen.getByText(/Connection details changed or are unavailable/)
+      screen.getByText(
+        /Changes were saved, but the connection details could not be refreshed/
+      )
     ).toBeVisible()
-    expect(screen.queryByText('Expires at 2028-03-01')).not.toBeInTheDocument()
     expect(
-      screen.getByRole('button', { name: 'Renew connection connection-a' })
+      screen.queryByText(`Expires at ${formatConnectionExpiry('2028-03-01')}`)
+    ).not.toBeInTheDocument()
+    closeEdit()
+    expect(
+      screen.getByRole('button', { name: 'Edit connection connection-a' })
     ).toBeEnabled()
     fireEvent.click(screen.getByRole('button', { name: 'Refresh connections' }))
     await page(await next(''), [
       { ...connection, version: 9, expiresAt: '2028-04-01' },
       second
     ])
-    expect(screen.getByText('Expires at 2028-04-01')).toBeVisible()
+    expect(
+      screen.getByText(`Expires at ${formatConnectionExpiry('2028-04-01')}`)
+    ).toBeVisible()
     choose('Renew', connection.id)
-    fireEvent.click(screen.getByRole('button', { name: 'Review renewal' }))
+    fireEvent.click(saveButton())
     expect((await next('/connection-a/review')).body.expectedVersion).toBe(9)
   })
 
@@ -3651,22 +3865,18 @@ describe('connection mutation reconciliation', () => {
       view.rerender(<ConnectedAgents issuer="https://auth.example" />)
       await page(await next(''))
       choose('Renew', connection.id)
-      fireEvent.click(screen.getByRole('button', { name: 'Review renewal' }))
+      fireEvent.click(saveButton())
       const currentReview = await next(`/${connection.id}/review`)
       await reply(old, {}, 503)
       expect(screen.queryByRole('alert')).not.toBeInTheDocument()
-      expect(
-        screen.getByRole('button', { name: 'Review renewal' })
-      ).toBeDisabled()
+      expect(saveButton()).toBeDisabled()
       await reply(currentReview, {
         reviewToken: 'bob',
         version: 7,
         previewExpiresAt: '2028-01-01',
         previousExpiresAt: connection.expiresAt
       })
-      expect(
-        screen.getByRole('button', { name: 'Approve renewal' })
-      ).toBeEnabled()
+      expect(saveButton()).toBeEnabled()
     }
   )
 
@@ -3690,7 +3900,7 @@ describe('connection mutation reconciliation', () => {
       })
       expect(requests).toHaveLength(count)
       expect(
-        screen.queryByText('Expires at 2028-01-01')
+        screen.queryByText(`Expires at ${formatConnectionExpiry('2028-01-01')}`)
       ).not.toBeInTheDocument()
       expect(
         screen.queryByText(/Connection renewed until/)

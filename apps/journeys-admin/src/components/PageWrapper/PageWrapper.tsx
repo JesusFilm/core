@@ -90,7 +90,6 @@ export function PageWrapper({
           [theme.breakpoints.down('md')]: { overflowY: 'auto' },
           overflow: 'hidden'
         }}
-        data-ai-setup-banner-region
         data-testid="JourneysAdminPageWrapper"
       >
         <Stack direction={{ md: 'row' }} sx={{ height: 'inherit' }}>
@@ -115,12 +114,18 @@ export function PageWrapper({
           )}
 
           <Stack
+            data-ai-setup-banner-region
             direction={{ xs: 'column', md: 'row' }}
             sx={{
+              position: 'relative',
               flexGrow: 1,
               backgroundColor: backgroundColor ?? 'background.default',
               ...(background != null && { background }),
-              width: '100%',
+              minWidth: 0,
+              width: {
+                xs: '100%',
+                md: showNavBar ? `calc(100% - ${navbar.width})` : '100%'
+              },
               pt: { xs: showAppHeader ? toolbar.height : 0, md: 0 },
 
               pb: {
@@ -135,7 +140,7 @@ export function PageWrapper({
                 <Box
                   sx={{
                     position: 'fixed',
-                    bottom: 'calc(16px + var(--ai-setup-banner-height, 0px))',
+                    bottom: 'calc(16px + var(--ai-setup-overlay-height, 0px))',
                     right: 16,
                     // Below modals (1300) so FAB doesn't overlap dialog buttons (NES-1474)
                     zIndex: (theme) => theme.zIndex.fab
@@ -195,13 +200,13 @@ export function PageWrapper({
                 >
                   {children}
                 </MainPanelBody>
-                {mainBodyOverlay}
               </Stack>
             </Stack>
             {sidePanelChildren != null && (
               <SidePanel title={sidePanelTitle}>{sidePanelChildren}</SidePanel>
             )}
             {customSidePanel != null && customSidePanel}
+            {mainBodyOverlay}
           </Stack>
         </Stack>
       </Box>

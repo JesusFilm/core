@@ -19,7 +19,7 @@ import {
   AI_SETUP_PROFILE,
   AiSetupBanner,
   CREATE_AI_STARTER,
-  DISMISS_AI_SETUP
+  SET_AI_SETUP_BANNER_STATE
 } from './AiSetupBanner'
 
 const session = vi.hoisted(() => ({
@@ -56,16 +56,29 @@ vi.mock('../../libs/auth/firebase', () => ({
 }))
 
 const invitation = 'Connect an AI agent to help edit your journeys.'
-const profile = {
-  __typename: 'JourneyProfile',
-  id: 'profile-alice',
-  userId: 'alice',
-  aiSetupBannerDismissed: null
+function bannerProfile(collapsed: boolean | null, userId = 'alice') {
+  return {
+    __typename: 'JourneyProfile',
+    id: `profile-${userId}`,
+    userId,
+    aiSetupBannerDismissed: collapsed
+  }
 }
-const read = (value: object = profile) => ({
-  request: { query: AI_SETUP_PROFILE },
-  result: { data: { getJourneyProfile: value } }
-})
+
+function profileRead(collapsed: boolean | null, userId?: string) {
+  return {
+    request: { query: AI_SETUP_PROFILE },
+    result: { data: { getJourneyProfile: bannerProfile(collapsed, userId) } }
+  }
+}
+
+function preferenceSave(collapsed: boolean) {
+  return {
+    request: { query: SET_AI_SETUP_BANNER_STATE, variables: { collapsed } },
+    result: { data: { journeyProfileUpdate: bannerProfile(collapsed) } }
+  }
+}
+
 const grant = {
   id: 'grant',
   mode: 'view',
@@ -149,7 +162,7 @@ function renderBanner({
   currentJourney,
   aiEnabled = false,
   children,
-  dismissed = false,
+  savedCollapse = null,
   mocks = []
 }: {
   flags?: Record<string, boolean>
@@ -159,7 +172,7 @@ function renderBanner({
   currentJourney?: typeof journey
   aiEnabled?: boolean
   children?: ReactElement
-  dismissed?: boolean
+  savedCollapse?: boolean | null
   mocks?: MockedResponse[]
 } = {}) {
   const cache = new InMemoryCache()
@@ -170,21 +183,10 @@ function renderBanner({
           <MockedProvider
             cache={cache}
             mocks={[
-              read({
-                ...profile,
-                aiSetupBannerDismissed: dismissed ? true : null
-              }),
-              {
-                request: { query: DISMISS_AI_SETUP },
-                result: {
-                  data: {
-                    journeyProfileUpdate: {
-                      ...profile,
-                      aiSetupBannerDismissed: true
-                    }
-                  }
-                }
-              },
+              profileRead(savedCollapse),
+              ...mocks,
+              preferenceSave(true),
+              preferenceSave(false),
               {
                 request: {
                   query: ADMIN_JOURNEY_AI_EDITING,
@@ -200,7 +202,6 @@ function renderBanner({
                   }
                 }
               },
-              ...mocks,
               starterAiEditingMock(true),
               domainMock('team'),
               domainMock('journey-team')
@@ -268,7 +269,7 @@ describe('AiSetupBanner', () => {
   })
 
   it.each(['home', 'editor'])(
-    'keeps setup and dismissal keyboard operable on %s',
+    'keeps setup, collapse and reopening keyboard operable on %s',
     async (surface) => {
       const user = userEvent.setup()
       renderBanner({
@@ -276,39 +277,155 @@ describe('AiSetupBanner', () => {
           ? { onJourneyDetails: vi.fn(), currentJourney: journey }
           : {})
       })
+      expect(screen.getByTestId('AiSetupBanner')).toBeVisible()
       const connect = await action('Connect an agent')
       await user.tab()
       expect(connect).toHaveFocus()
       await user.keyboard('{Enter}')
       await waitFor(() => expect(push).toHaveBeenCalledWith('/agents#setup'))
       await user.tab()
-      expect(
-        screen.getByRole('button', { name: 'Dismiss AI setup banner' })
-      ).toHaveFocus()
-      await user.keyboard('{Enter}')
-      await waitFor(() =>
-        expect(screen.queryByTestId('AiSetupBanner')).not.toBeInTheDocument()
-      )
-    }
-  )
-
-  it.each(['home', 'editor'])(
-    'keeps the dismissed banner hidden on %s',
-    async (surface) => {
-      const { cache } = renderBanner({
-        dismissed: true,
-        ...(surface === 'editor'
-          ? { onJourneyDetails: vi.fn(), currentJourney: journey }
-          : {})
+      const toggle = screen.getByRole('button', {
+        name: 'Collapse AI setup banner'
       })
+      expect(toggle).toHaveFocus()
+      expect(toggle).toHaveAttribute('aria-expanded', 'true')
       await waitFor(() =>
-        expect(cache.readQuery({ query: AI_SETUP_PROFILE })).toBeTruthy()
+        expect(toggle).toHaveAttribute('aria-disabled', 'false')
       )
+      await user.keyboard('{Enter}')
       expect(screen.queryByTestId('AiSetupBanner')).not.toBeInTheDocument()
+      expect(
+        screen.getByRole('button', { name: 'Expand AI setup banner' })
+      ).toBe(toggle)
+      expect(toggle).toHaveTextContent('AI')
+      expect(toggle).toHaveFocus()
+      expect(toggle).toHaveAttribute('aria-expanded', 'false')
+      await waitFor(() =>
+        expect(toggle).toHaveAttribute('aria-disabled', 'false')
+      )
+      await user.keyboard('{Enter}')
+      expect(screen.getByTestId('AiSetupBanner')).toBeVisible()
+      expect(
+        screen.getByRole('button', { name: 'Collapse AI setup banner' })
+      ).toBe(toggle)
+      expect(toggle).toHaveFocus()
+      await waitFor(() =>
+        expect(toggle).toHaveAttribute('aria-disabled', 'false')
+      )
     }
   )
 
-  it('updates and clears overlay clearance as the banner wraps and is dismissed', async () => {
+  it('uses the saved collapse state and persists reopening and collapsing', async () => {
+    const { cache } = renderBanner({ savedCollapse: true })
+    const toggle = await screen.findByRole('button', {
+      name: 'Expand AI setup banner'
+    })
+    await waitFor(() =>
+      expect(toggle).toHaveAttribute('aria-disabled', 'false')
+    )
+
+    fireEvent.click(toggle)
+    await waitFor(() =>
+      expect(
+        cache.readQuery({ query: AI_SETUP_PROFILE })?.getJourneyProfile
+          ?.aiSetupBannerDismissed
+      ).toBe(false)
+    )
+    expect(screen.getByTestId('AiSetupBanner')).toBeVisible()
+
+    fireEvent.click(toggle)
+    await waitFor(() =>
+      expect(
+        cache.readQuery({ query: AI_SETUP_PROFILE })?.getJourneyProfile
+          ?.aiSetupBannerDismissed
+      ).toBe(true)
+    )
+    expect(
+      screen.getByRole('button', { name: 'Expand AI setup banner' })
+    ).toBeVisible()
+  })
+
+  it('restores the prior banner state when the preference cannot be saved', async () => {
+    renderBanner({
+      mocks: [
+        {
+          request: preferenceSave(true).request,
+          error: new Error('Save unavailable')
+        }
+      ]
+    })
+    const toggle = screen.getByRole('button', {
+      name: 'Collapse AI setup banner'
+    })
+    await waitFor(() =>
+      expect(toggle).toHaveAttribute('aria-disabled', 'false')
+    )
+    fireEvent.click(toggle)
+    expect(
+      screen.getByRole('button', { name: 'Expand AI setup banner' })
+    ).toBeVisible()
+
+    expect(
+      await screen.findByText(
+        'Could not save the AI banner preference. Try again.'
+      )
+    ).toBeVisible()
+    expect(
+      screen.getByRole('button', { name: 'Collapse AI setup banner' })
+    ).toBeVisible()
+  })
+
+  it('does not replace the new account’s preference when an earlier save finishes', async () => {
+    const finishOldSave = vi.fn(() => preferenceSave(true).result)
+    const { cache, rerenderBanner } = renderBanner({
+      mocks: [
+        { ...preferenceSave(true), delay: 150, result: finishOldSave },
+        profileRead(true, 'bob')
+      ]
+    })
+    const toggle = screen.getByRole('button', {
+      name: 'Collapse AI setup banner'
+    })
+    await waitFor(() =>
+      expect(toggle).toHaveAttribute('aria-disabled', 'false')
+    )
+    fireEvent.click(toggle)
+
+    session.accountId = 'bob'
+    session.firebaseId = 'bob'
+    rerenderBanner()
+    await waitFor(() => {
+      expect(
+        cache.readQuery({ query: AI_SETUP_PROFILE })?.getJourneyProfile?.userId
+      ).toBe('bob')
+    })
+    await waitFor(() => expect(finishOldSave).toHaveBeenCalledOnce())
+
+    expect(
+      cache.readQuery({ query: AI_SETUP_PROFILE })?.getJourneyProfile?.userId
+    ).toBe('bob')
+    expect(
+      screen.getByRole('button', { name: 'Expand AI setup banner' })
+    ).toBeVisible()
+  })
+
+  it('removes the collapsed AI button when the feature flag turns off', async () => {
+    const flags = { nextstepsMcp: true }
+    const { rerenderBanner } = renderBanner({ flags, savedCollapse: true })
+    expect(
+      await screen.findByRole('button', { name: 'Expand AI setup banner' })
+    ).toBeVisible()
+
+    flags.nextstepsMcp = false
+    rerenderBanner()
+
+    expect(
+      screen.queryByRole('button', { name: 'Expand AI setup banner' })
+    ).not.toBeInTheDocument()
+    expect(screen.queryByTestId('AiSetupBanner')).not.toBeInTheDocument()
+  })
+
+  it('leaves content clearance only while the banner is expanded', async () => {
     let resize: () => void = () => undefined
     const disconnect = vi.fn()
     vi.stubGlobal(
@@ -321,7 +438,7 @@ describe('AiSetupBanner', () => {
         disconnect = disconnect
       }
     )
-    renderBanner({
+    const { unmount } = renderBanner({
       children: (
         <Box data-ai-setup-banner-region data-testid="banner-region">
           <AiSetupBanner />
@@ -331,7 +448,7 @@ describe('AiSetupBanner', () => {
     const banner = await screen.findByTestId('AiSetupBanner')
     const region = screen.getByTestId('banner-region')
     let height = 64
-    vi.spyOn(banner, 'getBoundingClientRect').mockImplementation(
+    vi.spyOn(banner.parentElement!, 'getBoundingClientRect').mockImplementation(
       () => ({ height }) as DOMRect
     )
     act(() => resize())
@@ -343,11 +460,35 @@ describe('AiSetupBanner', () => {
     expect(region.style.getPropertyValue('--ai-setup-banner-height')).toBe(
       '144px'
     )
-    fireEvent.click(
-      screen.getByRole('button', { name: 'Dismiss AI setup banner' })
+    const toggle = screen.getByRole('button', {
+      name: 'Collapse AI setup banner'
+    })
+    await waitFor(() =>
+      expect(toggle).toHaveAttribute('aria-disabled', 'false')
     )
-    await waitFor(() => expect(banner).not.toBeInTheDocument())
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Collapse AI setup banner' })
+    )
+    expect(banner).not.toBeVisible()
+    height = 56
+    act(() => resize())
     expect(region.style.getPropertyValue('--ai-setup-banner-height')).toBe('')
+    expect(region.style.getPropertyValue('--ai-setup-overlay-height')).toBe(
+      '56px'
+    )
+    await waitFor(() =>
+      expect(toggle).toHaveAttribute('aria-disabled', 'false')
+    )
+    height = 96
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Expand AI setup banner' })
+    )
+    expect(region.style.getPropertyValue('--ai-setup-banner-height')).toBe(
+      '96px'
+    )
+    unmount()
+    expect(region.style.getPropertyValue('--ai-setup-banner-height')).toBe('')
+    expect(region.style.getPropertyValue('--ai-setup-overlay-height')).toBe('')
     expect(disconnect).toHaveBeenCalled()
   })
 
@@ -361,6 +502,9 @@ describe('AiSetupBanner', () => {
       })
       expect(cache.extract()).toEqual({})
       expect(screen.queryByText(invitation)).not.toBeInTheDocument()
+      expect(
+        screen.queryByRole('button', { name: 'Expand AI setup banner' })
+      ).not.toBeInTheDocument()
     }
   )
 
@@ -399,21 +543,9 @@ describe('AiSetupBanner', () => {
     expect(push).not.toHaveBeenCalled()
   })
 
-  it('rejects dismissal from a stale Firebase account', async () => {
-    renderBanner()
-    const dismiss = await screen.findByRole('button', {
-      name: 'Dismiss AI setup banner'
-    })
-    session.firebaseId = 'bob'
-    fireEvent.click(dismiss)
-    expect(await screen.findByRole('alert')).toHaveTextContent(
-      'Could not dismiss the banner.'
-    )
-  })
-
-  it('keeps a dismissed invitation hidden and Add an agent available without settings', async () => {
-    const { cache } = renderBanner({
-      dismissed: true,
+  it('keeps Add an agent available when the banner is collapsed and settings are missing', async () => {
+    renderBanner({
+      savedCollapse: true,
       issuer: null,
       publicUrl: null,
       children: (
@@ -423,9 +555,7 @@ describe('AiSetupBanner', () => {
         </>
       )
     })
-    await waitFor(() =>
-      expect(cache.readQuery({ query: AI_SETUP_PROFILE })).toBeTruthy()
-    )
+    await screen.findByRole('button', { name: 'Expand AI setup banner' })
     expect(screen.queryByTestId('AiSetupBanner')).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Add an agent' }))
     expect(screen.getByRole('dialog')).toHaveAccessibleName(
@@ -433,7 +563,7 @@ describe('AiSetupBanner', () => {
     )
   })
 
-  it('dismisses both mounted entry points using the keyboard and shared profile', async () => {
+  it('shares the saved collapse state between Home and the editor for one account', async () => {
     const user = userEvent.setup()
     renderBanner({
       children: (
@@ -447,12 +577,13 @@ describe('AiSetupBanner', () => {
     await user.tab()
     await user.tab()
     expect(
-      screen.getAllByRole('button', { name: 'Dismiss AI setup banner' })[0]
+      screen.getAllByRole('button', { name: 'Collapse AI setup banner' })[0]
     ).toHaveFocus()
     await user.keyboard('{Enter}')
-    await waitFor(() =>
-      expect(screen.queryAllByText(invitation)).toHaveLength(0)
-    )
+    expect(
+      await screen.findAllByRole('button', { name: 'Expand AI setup banner' })
+    ).toHaveLength(2)
+    expect(screen.queryByText(invitation)).not.toBeInTheDocument()
   })
 
   it.each([
@@ -820,9 +951,7 @@ describe('AiSetupBanner', () => {
           json: async () => ({ connections: [], nextCursor: null })
         })
     )
-    const view = renderBanner({
-      mocks: [read({ ...profile, id: 'bob-profile', userId: 'bob' })]
-    })
+    const view = renderBanner({ mocks: [profileRead(null, 'bob')] })
     await screen.findByRole('button', { name: 'Loading...' })
     session.accountId = 'bob'
     session.firebaseId = 'bob'
