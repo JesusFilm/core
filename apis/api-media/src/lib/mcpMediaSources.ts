@@ -158,6 +158,11 @@ export function createMediaSourceHandler(
       }
       const journey = await check()
       const mediaLibraryAllowed = body.mediaLibraryAllowed === true
+      let requiresMediaLibrary = false
+      const requireMediaLibrary = () => {
+        if (!mediaLibraryAllowed) denied()
+        requiresMediaLibrary = true
+      }
       const owner = journey.team.userTeams.length
         ? { OR: [{ userId: claims.subject }, { teamId: journey.teamId }] }
         : { userId: claims.subject }
@@ -200,7 +205,7 @@ export function createMediaSourceHandler(
           return providers.image(imageUrl(image.id))
         }
         if (source.source === 'library') {
-          if (!mediaLibraryAllowed) denied()
+          requireMediaLibrary()
           const image = await media.cloudflareImage.findFirst({
             where: { id: source.id, uploaded: true, ...owner }
           })
@@ -256,7 +261,7 @@ export function createMediaSourceHandler(
               })
               .parse(restored)
           } else {
-            if (source.source === 'history' && !mediaLibraryAllowed) denied()
+            if (source.source === 'history') requireMediaLibrary()
             image = await journeys.block.findFirst({
               where: {
                 id: source.blockId,
@@ -281,7 +286,7 @@ export function createMediaSourceHandler(
             })
             if (!asset) denied()
             if (
-              !mediaLibraryAllowed &&
+              !requiresMediaLibrary &&
               !uploadBindingMatches(asset.mcpUpload, {
                 connectionId: claims.connectionId,
                 journeyId
@@ -298,7 +303,7 @@ export function createMediaSourceHandler(
                 select: { id: true }
               }))
             )
-              denied()
+              requireMediaLibrary()
           } else if (url.hostname !== 'images.unsplash.com') denied()
           return providers.image(src)
         }
@@ -339,13 +344,12 @@ export function createMediaSourceHandler(
           )
             denied()
           if (
-            !mediaLibraryAllowed &&
             !uploadBindingMatches(video.mcpUpload, {
               connectionId: claims.connectionId,
               journeyId
             })
           )
-            denied()
+            requireMediaLibrary()
           await providers.catalog(
             `https://stream.mux.com/${video.playbackId}.m3u8`
           )
@@ -416,7 +420,7 @@ export function createMediaSourceHandler(
         const values: Record<string, ReadyMedia> = Object.create(null)
         for (const source of body.sources)
           values[mediaSourceKey(source)] = await resolve(source)
-        data = { sources: values }
+        data = { sources: values, requiresMediaLibrary }
       } else {
         const search = body.search!,
           take = search.limit

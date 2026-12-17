@@ -104,7 +104,7 @@ export async function resolveEditMedia(
   connectionId: string,
   historyGeneration: number,
   journey: { website: boolean | null; languageId: string }
-): Promise<MediaProjection> {
+): Promise<MediaProjection & { requiresMediaLibrary: boolean }> {
   const sources = new Map<string, MediaResolutionSource>()
   const add = (source: MediaResolutionSource) =>
     sources.set(mediaSourceKey(source), source)
@@ -232,6 +232,7 @@ export async function resolveEditMedia(
   )
     return {
       sources: new Map(),
+      requiresMediaLibrary: false,
       website: journey.website,
       languageId: journey.languageId
     }
@@ -249,7 +250,8 @@ export async function resolveEditMedia(
     ))
   const response = z
     .object({
-      sources: z.record(z.string(), z.union([readyImage, readyVideo]))
+      sources: z.record(z.string(), z.union([readyImage, readyVideo])),
+      requiresMediaLibrary: z.boolean()
     })
     .parse(
       await mediaRequest(config.media, credential, {
@@ -264,6 +266,7 @@ export async function resolveEditMedia(
     throw new Error('ACCESS_DENIED_OR_NOT_FOUND')
   return {
     sources: values,
+    requiresMediaLibrary: response.requiresMediaLibrary,
     website: journey.website,
     languageId: journey.languageId
   }

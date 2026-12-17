@@ -93,7 +93,9 @@ describe('owning Media transport failures', () => {
                 )
           }
           expect(body.mediaLibraryAllowed).toBe(allowed ? true : undefined)
-          return Response.json({ data: { sources: {} } })
+          return Response.json({
+            data: { sources: {}, requiresMediaLibrary: false }
+          })
         })
       vi.stubGlobal('fetch', fetch)
       await expect(

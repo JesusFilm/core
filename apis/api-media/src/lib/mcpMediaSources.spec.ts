@@ -233,7 +233,11 @@ describe('media source owner', () => {
       uploaded: true,
       mcpUpload: { connectionId: 'connection', journeyId: 'journey' }
     } as never)
-    expect((await f.invoke({ source: 'upload', jobId: id })).status).toBe(200)
+    const response = await f.invoke({ source: 'upload', jobId: id })
+    expect(response.status).toBe(200)
+    expect(await response.json()).toMatchObject({
+      data: { requiresMediaLibrary: false }
+    })
     expect(f.media.cloudflareImage.findFirst).toHaveBeenCalledWith({
       where: { id, userId: 'alice', uploaded: true }
     })
@@ -269,33 +273,41 @@ describe('media source owner', () => {
     }
   )
 
-  it('resolves a ready file video without the retired video-job ledger', async () => {
-    const f = fixture()
-    f.media.muxVideo.findFirst.mockResolvedValue({
-      id: 'video',
-      readyToStream: true,
-      playbackId: 'playback',
-      duration: 10,
-      name: 'Uploaded',
-      subtitles: [],
-      mcpUpload: { connectionId: 'connection', journeyId: 'journey' }
-    } as never)
-    f.providers.catalog.mockResolvedValue(undefined)
-    f.media.mcpMediaJob.findFirst.mockResolvedValue(null)
-    expect((await f.invoke({ source: 'mux', videoId: 'video' })).status).toBe(
-      200
-    )
-    expect(f.media.mcpMediaJob.findFirst).not.toHaveBeenCalled()
-    expect(f.media.muxVideo.findFirst).toHaveBeenCalledWith(
-      expect.objectContaining({
-        where: expect.objectContaining({
-          readyToStream: true,
-          userId: 'alice',
-          duration: { gte: 3 }
-        })
+  it.each([false, true])(
+    'resolves a ready video from the current connection without depending on library access (%s)',
+    async (allowLibrary) => {
+      const f = fixture()
+      f.media.muxVideo.findFirst.mockResolvedValue({
+        id: 'video',
+        readyToStream: true,
+        playbackId: 'playback',
+        duration: 10,
+        name: 'Uploaded',
+        subtitles: [],
+        mcpUpload: { connectionId: 'connection', journeyId: 'journey' }
+      } as never)
+      f.providers.catalog.mockResolvedValue(undefined)
+      f.media.mcpMediaJob.findFirst.mockResolvedValue(null)
+      const response = await f.invoke(
+        { source: 'mux', videoId: 'video' },
+        allowLibrary
+      )
+      expect(response.status).toBe(200)
+      expect(await response.json()).toMatchObject({
+        data: { requiresMediaLibrary: false }
       })
-    )
-  })
+      expect(f.media.mcpMediaJob.findFirst).not.toHaveBeenCalled()
+      expect(f.media.muxVideo.findFirst).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({
+            readyToStream: true,
+            userId: 'alice',
+            duration: { gte: 3 }
+          })
+        })
+      )
+    }
+  )
 
   it('requires owner readiness and current dynamic eligibility before releasing an image source', async () => {
     const f = fixture()
@@ -304,6 +316,9 @@ describe('media source owner', () => {
     } as never)
     const response = await f.invoke({ source: 'library', id: 'asset' }, true)
     expect(response.status).toBe(200)
+    expect(await response.json()).toMatchObject({
+      data: { requiresMediaLibrary: true }
+    })
     expect(f.media.cloudflareImage.findFirst).toHaveBeenCalledWith({
       where: { id: 'asset', uploaded: true, userId: 'alice' }
     })

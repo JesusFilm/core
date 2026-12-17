@@ -1565,6 +1565,7 @@ describe('dynamic draft and published edit owner', () => {
       journey.status = status
       const source = { source: 'library' as const, id: 'ready-image' }
       vi.mocked(resolveEditMedia).mockResolvedValue({
+        requiresMediaLibrary: false,
         website: false,
         sources: new Map([
           [
@@ -1639,6 +1640,82 @@ describe('dynamic draft and published edit owner', () => {
     }
   )
 
+  it.each([
+    { revokeAt: 'source resolution', phases: ['planning', 'planning'] },
+    { revokeAt: 'commit', phases: ['planning', 'planning', 'commit'] }
+  ])(
+    'denies an attachment when MCP library access is revoked at $revokeAt',
+    async ({ revokeAt, phases }) => {
+      const authority = featureAuthority()
+      const { invoke, edit, state } = fixture(
+        {
+          checkpoint: async (point) => {
+            if (point === 'after_accept' && revokeAt === 'commit')
+              authority.disabled.add('mediaLibrary')
+          }
+        },
+        true
+      )
+      const source = { source: 'library' as const, id: 'ready-image' }
+      const realMedia =
+        await vi.importActual<typeof import('./mcpMediaClient')>(
+          './mcpMediaClient'
+        )
+      vi.mocked(resolveEditMedia).mockImplementationOnce(
+        realMedia.resolveEditMedia
+      )
+
+      const fetch = vi.mocked(globalThis.fetch)
+      const decide = fetch.getMockImplementation()!
+      fetch.mockImplementation(async (url, options) => {
+        if (url === config.authoringUrl) return decide(url, options)
+        if (typeof options?.body !== 'string')
+          throw new Error('Expected a serialized Media request')
+        expect(JSON.parse(options.body)).toMatchObject({
+          mediaLibraryAllowed: true
+        })
+        expect(authority.requests.map(({ phase }) => phase)).toEqual([
+          'planning'
+        ])
+        if (revokeAt === 'source resolution')
+          authority.disabled.add('mediaLibrary')
+        return Response.json({
+          data: {
+            requiresMediaLibrary: true,
+            sources: {
+              [mediaSourceKey(source)]: {
+                kind: 'image',
+                src: 'https://imagedelivery.net/account/ready/public',
+                width: 800,
+                height: 600,
+                blurhash: 'trusted'
+              }
+            }
+          }
+        })
+      })
+
+      const response = await invoke(
+        edit([
+          {
+            type: 'media_slot_set',
+            target: { owner: { id: 'card' }, slot: 'cover' },
+            media: { kind: 'image', source }
+          }
+        ])
+      )
+      expect(response.status).toBe(403)
+      expect(state().revision).toBe(1n)
+      expect(state().history).toHaveLength(0)
+      expect(
+        state().blocks.find(({ id }) => id === 'card')?.coverBlockId
+      ).toBeNull()
+      expect(
+        authority.requests.map(({ phase, features }) => ({ phase, features }))
+      ).toEqual(phases.map((phase) => ({ phase, features: ['mediaLibrary'] })))
+    }
+  )
+
   it('requires the current website rollout for media changes to an existing logo and its undo', async () => {
     const { db, invoke, edit, state, journey } = fixture({}, true)
     journey.website = true
@@ -1659,6 +1736,7 @@ describe('dynamic draft and published edit owner', () => {
       blurhash: 'trusted'
     }
     vi.mocked(resolveEditMedia).mockResolvedValue({
+      requiresMediaLibrary: false,
       website: true,
       sources: new Map([[mediaSourceKey(source), ready]])
     })
