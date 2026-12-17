@@ -270,8 +270,26 @@ async function reindexAlgoliaVideos(
       select: { videoId: true },
       distinct: ['videoId']
     })
+    const unqueuedVideoIds: string[] = []
     for (const { videoId } of variants) {
-      await enqueueVideoAlgoliaSync(videoId, videoOnlyScope, logger)
+      const queued = await enqueueVideoAlgoliaSync(
+        videoId,
+        videoOnlyScope,
+        logger
+      )
+      if (!queued) unqueuedVideoIds.push(videoId)
+    }
+    if (unqueuedVideoIds.length > 0) {
+      logger.error(
+        {
+          videos: variants.length,
+          unqueued: unqueuedVideoIds.length,
+          unqueuedVideoIds
+        },
+        'Algolia video reindex was not queued for some videos; /v2/resources serves old sizes until those videos are reindexed'
+      )
+      process.exitCode = 1
+      return
     }
     logger.info({ videos: variants.length }, 'Algolia video reindex queued')
   } catch (error) {

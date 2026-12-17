@@ -27,7 +27,7 @@ vi.mock('../lib/arclightCacheReset', () => ({
 }))
 
 vi.mock('../workers/videoAlgoliaSync', () => ({
-  enqueueVideoAlgoliaSync: vi.fn().mockResolvedValue(undefined),
+  enqueueVideoAlgoliaSync: vi.fn().mockResolvedValue(true),
   videoOnlyScope: { syncVideoRecord: true }
 }))
 
@@ -342,6 +342,48 @@ describe('backfill-download-sizes main (resumability)', () => {
       { syncVideoRecord: true },
       expect.anything()
     )
+  })
+
+  it('exits non-zero when a video could not be queued for an Algolia reindex', async () => {
+    process.argv.push('--apply')
+    mockedRunDownloadSizeBackfill.mockResolvedValueOnce(
+      batchResult({
+        summary: { ...emptyBackfillSummary(), applied: 2 },
+        records: [
+          {
+            downloadId: 'd1',
+            videoVariantId: 'variant-1',
+            provider: 'mux',
+            priorSize: 13138402,
+            verifiedSize: 36614834,
+            outcome: 'applied',
+            errorCode: null
+          },
+          {
+            downloadId: 'd2',
+            videoVariantId: 'variant-2',
+            provider: 'mux',
+            priorSize: 13138402,
+            verifiedSize: 36614834,
+            outcome: 'applied',
+            errorCode: null
+          }
+        ]
+      })
+    )
+    prismaMock.videoVariant.findMany.mockResolvedValue([
+      { videoId: 'video-1' },
+      { videoId: 'video-2' }
+    ] as any)
+    vi.mocked(enqueueVideoAlgoliaSync)
+      .mockResolvedValueOnce(true)
+      .mockResolvedValueOnce(false)
+
+    await main()
+
+    expect(enqueueVideoAlgoliaSync).toHaveBeenCalledTimes(2)
+    expect(process.exitCode).toBe(1)
+    expect(queue.close).toHaveBeenCalledTimes(1)
   })
 
   it('does not touch the Algolia queue when nothing was written', async () => {
