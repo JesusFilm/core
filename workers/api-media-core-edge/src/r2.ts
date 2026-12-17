@@ -39,7 +39,6 @@ function r2Headers(object: R2Object, key: string): Headers {
   return withCors(headers)
 }
 
-/** R2's error code for a range it cannot satisfy. */
 const INVALID_RANGE = '(10039)'
 
 function storageError(error: unknown, key: string): Response {
@@ -90,9 +89,6 @@ export async function fromR2(
 ): Promise<Response> {
   if (request.method === 'HEAD') return head(request, bucket, key)
 
-  // R2 does not evaluate If-Range, so a resumed download could splice bytes
-  // from a changed object. With If-Range present, ignore Range and send the
-  // whole object, which RFC 9110 always allows.
   const useRange =
     request.headers.has('range') && !request.headers.has('if-range')
 
@@ -108,15 +104,11 @@ export async function fromR2(
   if (object === null) return notFound()
 
   const headers = r2Headers(object, key)
-  // R2 returns the object without a body when an `onlyIf` precondition fails,
-  // without saying which; the RFC order decides between 412 and 304.
   if (!('body' in object)) {
     const status = preconditionStatus(request, object) === 304 ? 304 : 412
     return new Response(null, { status, headers })
   }
 
-  // R2's own public domain ignores Range on objects over 1 GB and answers 200
-  // with the whole file; this always answers a satisfiable Range with a 206.
   if (useRange && object.range != null) {
     const { start, end } = byteRange(object.range, object.size)
     headers.set('content-range', `bytes ${start}-${end}/${object.size}`)
