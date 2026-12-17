@@ -2,7 +2,7 @@ name: Install Playwright browsers
 description: Install Playwright browsers, retrying the transient apt and download failures that runners hit
 inputs:
   browsers:
-    description: Space-separated browsers to install (for example "chromium" or "ffmpeg"). Empty installs Playwright's defaults.
+    description: Space-separated browsers to install (for example "chromium" or "ffmpeg"). Empty installs Playwright's defaults. "chrome" is skipped when Google Chrome is already installed.
     required: false
     default: ''
   with-deps:
@@ -25,22 +25,43 @@ runs:
       run: |
         set -euo pipefail
 
-        read -ra browsers <<< "$BROWSERS"
+        read -ra requested <<< "$BROWSERS"
+        browsers=()
+        uses_apt=false
+        for browser in "${requested[@]}"; do
+          # Google Chrome is a system install, not a Playwright download, and
+          # `playwright install chrome` refuses to run over an existing one.
+          # Some runners in the pool ship it and some do not.
+          if [ "$browser" = "chrome" ]; then
+            if [ -x /opt/google/chrome/chrome ]; then
+              echo "Google Chrome is already installed: $(/opt/google/chrome/chrome --version)"
+              continue
+            fi
+            uses_apt=true
+          fi
+          browsers+=("$browser")
+        done
+        if [ "${#requested[@]}" -gt 0 ] && [ "${#browsers[@]}" -eq 0 ]; then
+          echo "Nothing to install"
+          exit 0
+        fi
+
         install_args=()
         if [ "$WITH_DEPS" = "true" ]; then
           install_args+=(--with-deps)
+          uses_apt=true
+        fi
 
-          # A freshly booted runner VM runs unattended-upgrades, which holds the
-          # dpkg lock while `--with-deps` wants it. Wait for the lock instead of
-          # failing on it, and let apt retry individual downloads itself.
-          if command -v apt-get >/dev/null 2>&1; then
-            sudo_cmd=()
-            if [ "$(id -u)" -ne 0 ]; then
-              sudo_cmd=(sudo)
-            fi
-            printf 'DPkg::Lock::Timeout "600";\nAcquire::Retries "5";\n' \
-              | "${sudo_cmd[@]}" tee /etc/apt/apt.conf.d/99playwright-install >/dev/null
+        # A freshly booted runner VM runs unattended-upgrades, which holds the
+        # dpkg lock while the install wants it. Wait for the lock instead of
+        # failing on it, and let apt retry individual downloads itself.
+        if [ "$uses_apt" = "true" ] && command -v apt-get >/dev/null 2>&1; then
+          sudo_cmd=()
+          if [ "$(id -u)" -ne 0 ]; then
+            sudo_cmd=(sudo)
           fi
+          printf 'DPkg::Lock::Timeout "600";\nAcquire::Retries "5";\n' \
+            | "${sudo_cmd[@]}" tee /etc/apt/apt.conf.d/99playwright-install >/dev/null
         fi
 
         # The Ubuntu archive serves a mismatched index while a mirror sync is in
