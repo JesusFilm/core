@@ -79,7 +79,6 @@ import {
   historyEntries,
   planHistory
 } from './mcpHistory'
-import type { MediaProjection } from './mcpMedia'
 import { classifyMediaPlan, validateMediaPlan } from './mcpMedia'
 import { hasMediaCommands, resolveEditMedia } from './mcpMediaClient'
 import {
@@ -316,7 +315,9 @@ export function createJourneyEditHandler(
         return journey
       }
       const initialJourney = await authorizedJourney(db)
-      let mediaProjection: MediaProjection | undefined
+      let mediaProjection:
+        | Awaited<ReturnType<typeof resolveEditMedia>>
+        | undefined
       const structuralHistory =
         operation.tool === 'journey_undo' || operation.tool === 'journey_redo'
           ? await db.mcpEditHistory.findFirst({
@@ -346,10 +347,14 @@ export function createJourneyEditHandler(
               'media' in change &&
               change.media === true
           ))
-      if (needsMedia) {
+      if (
+        needsMedia &&
+        operation.tool !== 'journey_history' &&
+        operation.tool !== 'journey_operation_get'
+      ) {
         if (!config.media) throw new Error('DEPENDENCY_UNAVAILABLE')
         mediaProjection = await resolveEditMedia(
-          config.media,
+          { ...config, media: config.media },
           credential,
           permitId,
           operation,
@@ -772,6 +777,8 @@ export function createJourneyEditHandler(
               plans.some((plan) => plan.gate === 'aiChatEditor') ||
               (operation.tool === 'journey_edit' && requiresChat)
             if (needsChatGate) classifiedFeatures.add('aiChatEditor')
+            if (mediaProjection?.requiresMediaLibrary)
+              classifiedFeatures.add('mediaLibrary')
             requiredFeatures = [...classifiedFeatures].sort()
             const featurePlan: AuthoringPlan = {
               contractVersion: '1',

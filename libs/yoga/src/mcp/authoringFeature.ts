@@ -4,7 +4,8 @@ import { z } from 'zod'
 export const authoringFeature = z.enum([
   'aiChatEditor',
   'websiteMode',
-  'editJourneyTrackingMetrics'
+  'editJourneyTrackingMetrics',
+  'mediaLibrary'
 ])
 export type AuthoringFeature = z.infer<typeof authoringFeature>
 export const authoringFeatures = z

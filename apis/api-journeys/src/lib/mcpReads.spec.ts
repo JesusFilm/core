@@ -5,13 +5,19 @@ import { mockDeep } from 'vitest-mock-extended'
 import type { PrismaClient } from '@core/prisma/journeys/client'
 import { dynamicPolicy } from '@core/yoga/mcp/accessPolicy'
 import {
+  authoringDecisionWindowMs,
+  authoringPlan,
+  issueAuthoringDecision
+} from '@core/yoga/mcp/authoringContract'
+import {
   type ReadRequest,
   fingerprint,
   internalSignature,
   postJson,
   readRequest,
   readTransportRequest,
-  signEnvelope
+  signEnvelope,
+  verifyReadCredential
 } from '@core/yoga/mcp/readContract'
 
 import { discoveryCursor } from './mcpDiscovery'
@@ -52,6 +58,7 @@ const config = {
   authorityUrl: 'https://auth.example',
   authoritySecret: 'synthetic-authority-secret-at-least-32',
   adminOrigin: 'https://admin.example',
+  authoringUrl: 'https://mcp.example/internal/authoring/decision',
   editsEnabled: true
 }
 const permitId = '11111111-1111-4111-8111-111111111111'
@@ -167,6 +174,108 @@ function fixture(media = false) {
 
 describe('dynamic private owner release', () => {
   beforeEach(() => vi.clearAllMocks())
+
+  it.each(['allowed', 'revoked', 'expired'] as const)(
+    'releases protected library search results only with a fresh decision (%s)',
+    async (access) => {
+      const { invoke } = fixture(true)
+      const request = readRequest.parse({
+        tool: 'journey_media_search',
+        input: { journeyId: 'journey', source: 'library', limit: 20 }
+      })
+      const identity = {
+        mode: 'edit',
+        scope: 'journeys:edit',
+        requestHash: fingerprint(request)
+      }
+      const outputPermit = '22222222-2222-4222-8222-222222222222'
+      let now = Date.now()
+      const clock = vi.spyOn(Date, 'now').mockImplementation(() => now)
+      const phases: string[] = []
+      let searches = 0
+      vi.mocked(postJson).mockImplementation(async (url, body) => {
+        const permit = body as { stage?: string; permitId?: string }
+        if (url.endsWith('/prepare'))
+          return {
+            permitId: permit.stage === 'output' ? outputPermit : permitId
+          }
+        if (
+          url.endsWith('/accept') &&
+          permit.permitId === outputPermit &&
+          access === 'expired'
+        )
+          now += authoringDecisionWindowMs + 1
+        return {}
+      })
+      vi.stubGlobal(
+        'fetch',
+        vi.fn<typeof fetch>(async (url, options) => {
+          if (typeof options?.body !== 'string')
+            throw new Error('Expected serialized request')
+          if (url === config.authoringUrl) {
+            const credential = new Headers(options.headers).get(
+              'x-mcp-context'
+            )!
+            const plan = authoringPlan.parse(JSON.parse(options.body))
+            expect(plan.features).toEqual(['mediaLibrary'])
+            phases.push(plan.phase)
+            if (access === 'revoked' && searches === 2)
+              return Response.json(
+                { error: 'ACCESS_DENIED_OR_NOT_FOUND' },
+                { status: 403 }
+              )
+            return Response.json(
+              issueAuthoringDecision(
+                credential,
+                plan,
+                verifyReadCredential(credential, config),
+                config.internalSecret
+              )
+            )
+          }
+          expect(url).toBe('https://media.example/mcp/media-sources')
+          expect(JSON.parse(options.body)).toMatchObject({
+            mediaLibraryAllowed: true
+          })
+          searches++
+          return Response.json({
+            data: { items: [{ id: 'library-image' }], nextCursor: null }
+          })
+        })
+      )
+
+      try {
+        const preview = await invoke(request, identity)
+        expect(preview.status).toBe(200)
+        const { data } = await preview.json()
+        const output = await invoke(
+          request,
+          identity,
+          'output',
+          fingerprint(data)
+        )
+
+        expect(searches).toBe(2)
+        expect(output.status).toBe(access === 'allowed' ? 200 : 403)
+        expect(phases).toEqual(['planning', 'planning', 'commit'])
+        if (access === 'allowed') {
+          expect(await output.json()).toEqual({ permitId: outputPermit })
+        } else {
+          expect(await output.json()).toEqual({
+            error: 'ACCESS_DENIED_OR_NOT_FOUND'
+          })
+          expect(postJson).toHaveBeenCalledWith(
+            'https://auth.example/internal/reads/deny',
+            expect.objectContaining({ permitId: outputPermit }),
+            expect.any(String)
+          )
+        }
+      } finally {
+        clock.mockRestore()
+        vi.unstubAllGlobals()
+      }
+    }
+  )
 
   it('routes file allocation and protected output through Gateway without a source gate or upload job', async () => {
     const { invoke, db } = fixture(true)

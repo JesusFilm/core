@@ -3,7 +3,12 @@ import {
   type AuthoringPlan,
   verifyAuthoringDecision
 } from '@core/yoga/mcp/authoringContract'
-import { boundedJson, internalSignature } from '@core/yoga/mcp/readContract'
+import {
+  type ReadRequest,
+  boundedJson,
+  fingerprint,
+  internalSignature
+} from '@core/yoga/mcp/readContract'
 
 import type { ContentPlan } from './mcpContent'
 import type { JourneyReadsConfig } from './mcpReads'
@@ -65,4 +70,33 @@ export async function requestAuthoringDecision(
     })
   )
   return verifyAuthoringDecision(value, credential, plan, config.internalSecret)
+}
+
+export async function mediaLibraryAllowed(
+  config: JourneyReadsConfig,
+  credential: string,
+  request: Extract<
+    ReadRequest,
+    {
+      tool:
+        | 'journey_media_search'
+        | 'journey_edit'
+        | 'journey_undo'
+        | 'journey_redo'
+    }
+  >,
+  expectedRevision: string
+): Promise<boolean> {
+  return requestAuthoringDecision(config, credential, {
+    contractVersion: '1',
+    environment: config.environment as AuthoringPlan['environment'],
+    journeyId: request.input.journeyId,
+    expectedRevision,
+    planHash: fingerprint(request),
+    features: ['mediaLibrary'],
+    phase: 'planning'
+  }).then(
+    () => true,
+    () => false
+  )
 }
