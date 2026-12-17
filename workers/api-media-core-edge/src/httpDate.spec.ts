@@ -27,8 +27,6 @@ describe('parseHttpDate', () => {
     )
   })
 
-  // RFC 9110 compares the complete timestamp with now + 50 years, not just
-  // the year. NOW + 50 years is 2076-12-09T00:00:00Z.
   it.each([
     [
       'past the boundary day',
@@ -67,7 +65,6 @@ describe('parseHttpDate', () => {
   })
 
   it('checks the day against the year the 50-year rule picked', () => {
-    // 2100 is past the boundary, and 2000 is a leap year.
     expect(parseHttpDate('Tuesday, 29-Feb-00 00:00:00 GMT', NOW)).toBe(
       Date.UTC(2000, 1, 29)
     )
