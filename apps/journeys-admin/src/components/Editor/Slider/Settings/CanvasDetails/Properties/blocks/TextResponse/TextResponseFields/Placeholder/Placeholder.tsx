@@ -88,7 +88,10 @@ export function Placeholder(): ReactElement {
           runDispatch: true
         }
       },
-      execute({ placeholder, context, runDispatch }) {
+      execute(
+        { placeholder, context, runDispatch },
+        actionContext?: Record<string, unknown>
+      ) {
         if (runDispatch)
           dispatch({
             type: 'SetEditorFocusAction',
@@ -110,8 +113,11 @@ export function Placeholder(): ReactElement {
             }
           },
           context: {
-            debounceKey: `TextResponseBlock:${selectedBlock.id}`,
-            ...context
+            ...{
+              debounceKey: `TextResponseBlock:${selectedBlock.id}`,
+              ...context
+            },
+            ...actionContext
           }
         })
       }

@@ -89,7 +89,10 @@ export function Fab({ variant }: FabProps): ReactElement {
         disabled={disabled}
         sx={{
           position: { xs: 'absolute', md: 'relative' },
-          bottom: { xs: 16, md: 'auto' },
+          bottom: {
+            xs: 'calc(16px + var(--ai-setup-overlay-height, 0px))',
+            md: 'auto'
+          },
           right: { xs: 16, md: 'auto' },
           fontWeight: 'bold'
         }}

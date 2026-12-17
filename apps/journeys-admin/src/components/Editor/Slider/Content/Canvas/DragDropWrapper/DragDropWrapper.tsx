@@ -83,7 +83,7 @@ export function DragDropWrapper({
         execute: { parentOrder },
         undo: { parentOrder: block.parentOrder }
       },
-      execute({ parentOrder }) {
+      execute({ parentOrder }, actionContext?: Record<string, unknown>) {
         void blockOrderUpdate({
           variables: {
             id: block.id,
@@ -95,7 +95,8 @@ export function DragDropWrapper({
               block,
               parentOrder
             )
-          }
+          },
+          context: actionContext
         })
       }
     })

@@ -93,7 +93,8 @@ export function BackgroundMediaVideo({
 
   function createVideoBlock(
     input: VideoBlockUpdateInput,
-    shouldFocus = true
+    shouldFocus = true,
+    initiatingActionContext?: Record<string, unknown>
   ): void {
     if (journey == null || cardBlock == null) return
 
@@ -151,119 +152,129 @@ export function BackgroundMediaVideo({
       notes: null
     }
 
-    add({
-      parameters: {
-        execute: {},
-        undo: {}
-      },
-      execute() {
-        // Skip the canvas refocus when the change originates from the secondary
-        // video drawer, so the card does not shift behind the drawer.
-        if (shouldFocus)
+    add(
+      {
+        parameters: {
+          execute: {},
+          undo: {}
+        },
+        execute(
+          _parameters?: unknown,
+          actionContext?: Record<string, unknown>
+        ) {
+          // Skip the canvas refocus when the change originates from the secondary
+          // video drawer, so the card does not shift behind the drawer.
+          if (shouldFocus)
+            dispatch({
+              type: 'SetEditorFocusAction',
+              activeSlide: ActiveSlide.Content,
+              selectedStep,
+              activeContent: ActiveContent.Canvas
+            })
+          void createBlock({
+            variables: {
+              id: block.id,
+              cardBlockId: cardBlock.id,
+              input: {
+                journeyId: journey.id,
+                isCover: true,
+                id: block.id,
+                ...input,
+                parentBlockId: cardBlock.id
+              }
+            },
+            optimisticResponse: {
+              videoBlockCreate: block,
+              cardBlockUpdate: {
+                __typename: 'CardBlock',
+                id: cardBlock.id,
+                coverBlockId: block.id
+              }
+            },
+            update(cache, { data }) {
+              if (data?.videoBlockCreate != null) {
+                cache.modify({
+                  id: cache.identify({ __typename: 'Journey', id: journey.id }),
+                  fields: {
+                    blocks(existingBlockRefs = []) {
+                      const newBlockRef = cache.writeFragment({
+                        data: data.videoBlockCreate,
+                        fragment: gql`
+                          fragment NewBlock on Block {
+                            id
+                          }
+                        `
+                      })
+                      return [...existingBlockRefs, newBlockRef]
+                    }
+                  }
+                })
+              }
+            },
+            context: actionContext
+          })
+        },
+        undo(_parameters?: unknown, actionContext?: Record<string, unknown>) {
           dispatch({
             type: 'SetEditorFocusAction',
             activeSlide: ActiveSlide.Content,
             selectedStep,
             activeContent: ActiveContent.Canvas
           })
-        void createBlock({
-          variables: {
-            id: block.id,
-            cardBlockId: cardBlock.id,
-            input: {
-              journeyId: journey.id,
-              isCover: true,
+          void deleteBlock({
+            variables: {
               id: block.id,
-              ...input,
-              parentBlockId: cardBlock.id
-            }
-          },
-          optimisticResponse: {
-            videoBlockCreate: block,
-            cardBlockUpdate: {
-              __typename: 'CardBlock',
-              id: cardBlock.id,
-              coverBlockId: block.id
-            }
-          },
-          update(cache, { data }) {
-            if (data?.videoBlockCreate != null) {
-              cache.modify({
-                id: cache.identify({ __typename: 'Journey', id: journey.id }),
-                fields: {
-                  blocks(existingBlockRefs = []) {
-                    const newBlockRef = cache.writeFragment({
-                      data: data.videoBlockCreate,
-                      fragment: gql`
-                        fragment NewBlock on Block {
-                          id
-                        }
-                      `
-                    })
-                    return [...existingBlockRefs, newBlockRef]
-                  }
-                }
-              })
-            }
-          }
-        })
+              cardBlockId: cardBlock.id
+            },
+            optimisticResponse: {
+              blockDelete: [block],
+              cardBlockUpdate: {
+                id: cardBlock.id,
+                coverBlockId: null,
+                __typename: 'CardBlock'
+              }
+            },
+            update(cache, { data }) {
+              blockDeleteUpdate(cache, journey.id, block, data?.blockDelete)
+            },
+            context: actionContext
+          })
+        },
+        redo(_parameters?: unknown, actionContext?: Record<string, unknown>) {
+          dispatch({
+            type: 'SetEditorFocusAction',
+            activeSlide: ActiveSlide.Content,
+            selectedStep,
+            activeContent: ActiveContent.Canvas
+          })
+          void restoreBlock({
+            variables: {
+              id: block.id,
+              cardBlockId: cardBlock.id
+            },
+            optimisticResponse: {
+              blockRestore: [block],
+              cardBlockUpdate: {
+                id: cardBlock.id,
+                coverBlockId: block.id,
+                __typename: 'CardBlock'
+              }
+            },
+            update(cache, { data }) {
+              blockRestoreUpdate(block, data?.blockRestore, cache, journey.id)
+            },
+            context: actionContext
+          })
+        }
       },
-      undo() {
-        dispatch({
-          type: 'SetEditorFocusAction',
-          activeSlide: ActiveSlide.Content,
-          selectedStep,
-          activeContent: ActiveContent.Canvas
-        })
-        void deleteBlock({
-          variables: {
-            id: block.id,
-            cardBlockId: cardBlock.id
-          },
-          optimisticResponse: {
-            blockDelete: [block],
-            cardBlockUpdate: {
-              id: cardBlock.id,
-              coverBlockId: null,
-              __typename: 'CardBlock'
-            }
-          },
-          update(cache, { data }) {
-            blockDeleteUpdate(cache, journey.id, block, data?.blockDelete)
-          }
-        })
-      },
-      redo() {
-        dispatch({
-          type: 'SetEditorFocusAction',
-          activeSlide: ActiveSlide.Content,
-          selectedStep,
-          activeContent: ActiveContent.Canvas
-        })
-        void restoreBlock({
-          variables: {
-            id: block.id,
-            cardBlockId: cardBlock.id
-          },
-          optimisticResponse: {
-            blockRestore: [block],
-            cardBlockUpdate: {
-              id: cardBlock.id,
-              coverBlockId: block.id,
-              __typename: 'CardBlock'
-            }
-          },
-          update(cache, { data }) {
-            blockRestoreUpdate(block, data?.blockRestore, cache, journey.id)
-          }
-        })
-      }
-    })
+      initiatingActionContext
+    )
   }
 
   function updateVideoBlock(
     input: VideoBlockUpdateInput,
-    shouldFocus = true
+    shouldFocus = true,
+    initiatingActionContext?: Record<string, unknown>
   ): void {
     if (
       journey == null ||
@@ -281,7 +292,11 @@ export function BackgroundMediaVideo({
     // A live select from the secondary video drawer skips the canvas refocus so
     // the card does not shift behind the drawer; undo/redo always refocus to
     // show the change, matching the rest of the editor.
-    function update(block: VideoBlock, focus: boolean): void {
+    function update(
+      block: VideoBlock,
+      focus: boolean,
+      actionContext?: Record<string, unknown>
+    ): void {
       if (focus)
         dispatch({
           type: 'SetEditorFocusAction',
@@ -296,22 +311,31 @@ export function BackgroundMediaVideo({
         },
         optimisticResponse: {
           videoBlockUpdate: block
-        }
+        },
+        context: actionContext
       })
     }
 
-    add({
-      parameters: {
-        execute: block,
-        undo: coverBlock
+    add(
+      {
+        parameters: {
+          execute: block,
+          undo: coverBlock
+        },
+        execute: (block, actionContext?: Record<string, unknown>) =>
+          update(block, shouldFocus, actionContext),
+        undo: (block, actionContext?: Record<string, unknown>) =>
+          update(block, true, actionContext),
+        redo: (block, actionContext?: Record<string, unknown>) =>
+          update(block, true, actionContext)
       },
-      execute: (block) => update(block, shouldFocus),
-      undo: (block) => update(block, true),
-      redo: (block) => update(block, true)
-    })
+      initiatingActionContext
+    )
   }
 
-  function deleteVideoBlock(): void {
+  function deleteVideoBlock(
+    initiatingActionContext?: Record<string, unknown>
+  ): void {
     if (
       journey == null ||
       coverBlock == null ||
@@ -320,79 +344,93 @@ export function BackgroundMediaVideo({
     )
       return
 
-    add({
-      parameters: {
-        execute: {},
-        undo: {}
+    add(
+      {
+        parameters: {
+          execute: {},
+          undo: {}
+        },
+        execute(
+          _parameters?: unknown,
+          actionContext?: Record<string, unknown>
+        ) {
+          dispatch({
+            type: 'SetEditorFocusAction',
+            activeSlide: ActiveSlide.Content,
+            selectedStep,
+            activeContent: ActiveContent.Canvas
+          })
+          void deleteBlock({
+            variables: {
+              id: coverBlock.id,
+              cardBlockId: cardBlock.id
+            },
+            optimisticResponse: {
+              blockDelete: [coverBlock],
+              cardBlockUpdate: {
+                id: cardBlock.id,
+                coverBlockId: null,
+                __typename: 'CardBlock'
+              }
+            },
+            update(cache, { data }) {
+              blockDeleteUpdate(
+                cache,
+                journey.id,
+                coverBlock,
+                data?.blockDelete
+              )
+            },
+            context: actionContext
+          })
+        },
+        undo(_parameters?: unknown, actionContext?: Record<string, unknown>) {
+          dispatch({
+            type: 'SetEditorFocusAction',
+            activeSlide: ActiveSlide.Content,
+            selectedStep,
+            activeContent: ActiveContent.Canvas
+          })
+          void restoreBlock({
+            variables: {
+              id: coverBlock.id,
+              cardBlockId: cardBlock.id
+            },
+            optimisticResponse: {
+              blockRestore: [coverBlock],
+              cardBlockUpdate: {
+                id: cardBlock.id,
+                coverBlockId: coverBlock.id,
+                __typename: 'CardBlock'
+              }
+            },
+            update(cache, { data }) {
+              blockRestoreUpdate(
+                coverBlock,
+                data?.blockRestore,
+                cache,
+                journey.id
+              )
+            },
+            context: actionContext
+          })
+        }
       },
-      execute() {
-        dispatch({
-          type: 'SetEditorFocusAction',
-          activeSlide: ActiveSlide.Content,
-          selectedStep,
-          activeContent: ActiveContent.Canvas
-        })
-        void deleteBlock({
-          variables: {
-            id: coverBlock.id,
-            cardBlockId: cardBlock.id
-          },
-          optimisticResponse: {
-            blockDelete: [coverBlock],
-            cardBlockUpdate: {
-              id: cardBlock.id,
-              coverBlockId: null,
-              __typename: 'CardBlock'
-            }
-          },
-          update(cache, { data }) {
-            blockDeleteUpdate(cache, journey.id, coverBlock, data?.blockDelete)
-          }
-        })
-      },
-      undo() {
-        dispatch({
-          type: 'SetEditorFocusAction',
-          activeSlide: ActiveSlide.Content,
-          selectedStep,
-          activeContent: ActiveContent.Canvas
-        })
-        void restoreBlock({
-          variables: {
-            id: coverBlock.id,
-            cardBlockId: cardBlock.id
-          },
-          optimisticResponse: {
-            blockRestore: [coverBlock],
-            cardBlockUpdate: {
-              id: cardBlock.id,
-              coverBlockId: coverBlock.id,
-              __typename: 'CardBlock'
-            }
-          },
-          update(cache, { data }) {
-            blockRestoreUpdate(
-              coverBlock,
-              data?.blockRestore,
-              cache,
-              journey.id
-            )
-          }
-        })
-      }
-    })
+      initiatingActionContext
+    )
   }
 
   async function handleChange(
     input: VideoBlockUpdateInput,
-    shouldFocus = true
+    shouldFocus = true,
+    initiatingActionContext?: Record<string, unknown>
   ): Promise<void> {
     if (input.videoId === null) {
-      await deleteVideoBlock()
+      await deleteVideoBlock(initiatingActionContext)
     } else if (coverBlock == null) {
-      await createVideoBlock(input, shouldFocus)
+      await createVideoBlock(input, shouldFocus, initiatingActionContext)
     } else {
-      await updateVideoBlock(input, shouldFocus)
+      await updateVideoBlock(input, shouldFocus, initiatingActionContext)
     }
   }
 

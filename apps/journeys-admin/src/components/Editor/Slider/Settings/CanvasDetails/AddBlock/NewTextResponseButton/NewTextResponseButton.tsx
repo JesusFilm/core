@@ -122,35 +122,41 @@ export function NewTextResponseButton(): ReactElement {
           undo: { previousBlockId },
           redo: { textResponseId: textResponseBlock.id }
         },
-        execute() {
+        execute(
+          _parameters?: unknown,
+          actionContext?: Record<string, unknown>
+        ) {
           dispatch({
             type: 'SetEditorFocusAction',
             selectedBlockId: textResponseBlock.id,
             activeSlide: ActiveSlide.Content
           })
-          createTextResponseWithButton(blocks, journey.id)
+          createTextResponseWithButton(blocks, journey.id, actionContext)
         },
-        undo({ previousBlockId }) {
+        undo({ previousBlockId }, actionContext?: Record<string, unknown>) {
           dispatch({
             type: 'SetEditorFocusAction',
             selectedBlockId: previousBlockId,
             activeSlide: ActiveSlide.Content
           })
-          removeTextResponseWithButton(blocks, journey.id)
+          removeTextResponseWithButton(blocks, journey.id, actionContext)
         },
-        redo({ textResponseId }) {
+        redo({ textResponseId }, actionContext?: Record<string, unknown>) {
           dispatch({
             type: 'SetEditorFocusAction',
             selectedBlockId: textResponseId,
             activeSlide: ActiveSlide.Content
           })
-          restoreTextResponseWithButton(blocks, journey.id)
+          restoreTextResponseWithButton(blocks, journey.id, actionContext)
         }
       })
     } else {
       addBlock({
         block: textResponseBlock,
-        execute() {
+        execute(
+          _parameters?: unknown,
+          actionContext?: Record<string, unknown>
+        ) {
           void textResponseBlockCreate({
             variables: {
               input: {
@@ -169,7 +175,8 @@ export function NewTextResponseButton(): ReactElement {
                 journey.id,
                 data?.textResponseBlockCreate
               )
-            }
+            },
+            context: actionContext
           })
         }
       })

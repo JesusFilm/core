@@ -2,6 +2,7 @@ import omit from 'lodash/omit'
 
 import { prisma } from '@core/prisma/journeys/client'
 
+import { captureJourneyEdits } from '../../../lib/journeyEditEvents'
 import { builder } from '../../builder'
 import {
   authorizeBlockCreate,
@@ -26,6 +27,11 @@ builder.mutationField('stepBlockCreate', (t) =>
       await authorizeBlockCreate(input.journeyId, context.user)
 
       return await prisma.$transaction(async (tx) => {
+        const siblings = await getSiblingsInternal(input.journeyId, null, tx)
+        const lastOrder = siblings.reduce(
+          (maximum, sibling) => Math.max(maximum, sibling.parentOrder ?? -1),
+          -1
+        )
         const block = await tx.block.create({
           data: {
             ...omit(input, 'journeyId', 'nextBlockId'),
@@ -36,11 +42,15 @@ builder.mutationField('stepBlockCreate', (t) =>
               input.nextBlockId != null
                 ? { connect: { id: input.nextBlockId } }
                 : undefined,
-            parentOrder: (await getSiblingsInternal(input.journeyId, null, tx))
-              .length
+            parentOrder: lastOrder + 1
           }
         })
         await setJourneyUpdatedAt(tx, block)
+        await captureJourneyEdits(tx, {
+          journeyId: input.journeyId,
+          source: 'admin',
+          kind: 'add'
+        })
         return block
       })
     }

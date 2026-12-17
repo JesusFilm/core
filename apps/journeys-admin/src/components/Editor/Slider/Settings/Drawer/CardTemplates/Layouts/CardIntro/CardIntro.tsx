@@ -355,7 +355,7 @@ export function CardIntro(): ReactElement {
 
     add({
       parameters: { execute: {}, undo: {} },
-      execute() {
+      execute(_parameters?: unknown, actionContext?: Record<string, unknown>) {
         void cardIntroCreate({
           variables: {
             journeyId: journey.id,
@@ -468,10 +468,11 @@ export function CardIntro(): ReactElement {
                 }
               })
             }
-          }
+          },
+          context: actionContext
         })
       },
-      undo() {
+      undo(_parameters?: unknown, actionContext?: Record<string, unknown>) {
         void cardIntroDelete({
           variables: {
             subtitleId: subtitle.id,
@@ -512,10 +513,11 @@ export function CardIntro(): ReactElement {
               })
               cache.gc()
             })
-          }
+          },
+          context: actionContext
         })
       },
-      redo() {
+      redo(_parameters?: unknown, actionContext?: Record<string, unknown>) {
         void cardIntroRestore({
           variables: {
             subtitleId: subtitle.id,
@@ -577,7 +579,8 @@ export function CardIntro(): ReactElement {
                 coverBlockId: () => videoBlock.id
               }
             })
-          }
+          },
+          context: actionContext
         })
       }
     })

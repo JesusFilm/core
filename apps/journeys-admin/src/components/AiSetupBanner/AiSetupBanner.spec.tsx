@@ -1,0 +1,1044 @@
+import { InMemoryCache } from '@apollo/client'
+import type { MockedResponse } from '@apollo/client/testing'
+import { MockedProvider } from '@apollo/client/testing/react'
+import Box from '@mui/material/Box'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { SnackbarProvider } from 'notistack'
+import type { ReactElement } from 'react'
+
+import { FlagsProvider } from '@core/shared/ui/FlagsProvider'
+
+import { ADMIN_JOURNEY_AI_EDITING } from '../../libs/useAdminJourneyAiEditingQuery'
+import { GET_CUSTOM_DOMAINS } from '../../libs/useCustomDomainsQuery/useCustomDomainsQuery'
+import { AgentPromptProvider } from '../AgentPrompt/AgentPrompt'
+import { AgentSetup } from '../ConnectedAgents/AgentSetup/AgentSetup'
+import { McpOnboardingProvider } from '../McpOnboarding/McpOnboarding'
+
+import {
+  AI_SETUP_PROFILE,
+  AiSetupBanner,
+  CREATE_AI_STARTER,
+  SET_AI_SETUP_BANNER_STATE
+} from './AiSetupBanner'
+
+const session = vi.hoisted(() => ({
+  accountId: 'alice',
+  firebaseId: 'alice',
+  anonymous: false,
+  signedIn: true,
+  teamId: 'team'
+}))
+const push = vi.hoisted(() => vi.fn(async () => true))
+vi.mock('next/router', () => ({ useRouter: () => ({ push, query: {} }) }))
+vi.mock('@core/journeys/ui/TeamProvider', () => ({
+  useTeam: () => ({
+    activeTeam: session.teamId ? { id: session.teamId } : undefined
+  })
+}))
+vi.mock('../../libs/auth', () => ({
+  useAuth: () => ({
+    user: session.signedIn
+      ? { id: session.accountId, isAnonymous: session.anonymous }
+      : null
+  })
+}))
+vi.mock('../../libs/auth/firebase', () => ({
+  getFirebaseAuth: () => ({
+    authStateReady: async () => undefined,
+    currentUser: {
+      get uid() {
+        return session.firebaseId
+      },
+      getIdToken: async () => 'token'
+    }
+  })
+}))
+
+const invitation = 'Connect an AI agent to help edit your journeys.'
+function bannerProfile(collapsed: boolean | null, userId = 'alice') {
+  return {
+    __typename: 'JourneyProfile',
+    id: `profile-${userId}`,
+    userId,
+    aiSetupBannerDismissed: collapsed
+  }
+}
+
+function profileRead(collapsed: boolean | null, userId?: string) {
+  return {
+    request: { query: AI_SETUP_PROFILE },
+    result: { data: { getJourneyProfile: bannerProfile(collapsed, userId) } }
+  }
+}
+
+function preferenceSave(collapsed: boolean) {
+  return {
+    request: { query: SET_AI_SETUP_BANNER_STATE, variables: { collapsed } },
+    result: { data: { journeyProfileUpdate: bannerProfile(collapsed) } }
+  }
+}
+
+const grant = {
+  id: 'grant',
+  mode: 'view',
+  status: 'active',
+  expiresAt: '2099-01-01T00:00:00Z'
+}
+const journey = {
+  id: 'current',
+  slug: 'current-journey',
+  team: { id: 'journey-team' }
+}
+const gospelPrompt =
+  'Use NextSteps MCP to update the journey at https://your.nextstep.is/untitled-journey-actual-link. Make it a short, welcoming introduction to the Christian gospel for someone exploring faith.\n\nHelp the reader understand that God loves them and wants them to know him. Explain how sin separates us from God and how Jesus’ death and resurrection make it possible to be reconciled to God. Show what it means to respond by trusting Jesus as Savior and Lord. End with a gentle invitation to respond in faith or keep exploring.\n\nDecide how to split the story across cards so it flows naturally. Give readers meaningful choices they can tap, such as exploring a question, taking a moment to reflect, or continuing to the next part. Use relevant images where they help communicate the point of the card, and keep the text and buttons easy to read.\n\nWhichever path a reader takes, add further-reading links to the final card they land on. Choose resources that fit that ending and use link labels that tell readers what they’ll find.'
+const copied = 'Prompt copied. Paste it into your AI agent to try it out.'
+const starter = {
+  __typename: 'Journey',
+  id: 'created',
+  slug: 'untitled-journey-actual-link',
+  status: 'published',
+  team: { __typename: 'Team', id: 'team' }
+}
+function domainMock(teamId: string, hostname?: string) {
+  return {
+    request: { query: GET_CUSTOM_DOMAINS, variables: { teamId } },
+    maxUsageCount: 10,
+    result: {
+      data: {
+        customDomains: hostname
+          ? [
+              {
+                __typename: 'CustomDomain',
+                id: teamId + '-domain',
+                apexName: hostname,
+                name: hostname,
+                routeAllTeamJourneys: true,
+                journeyCollection: null
+              }
+            ]
+          : []
+      }
+    }
+  }
+}
+function starterMock(
+  result = vi.fn((_variables: Record<string, unknown>) => ({
+    data: { journeyCreate: starter }
+  })),
+  delay = 0
+): MockedResponse {
+  return {
+    request: { query: CREATE_AI_STARTER, variables: () => true },
+    result,
+    delay
+  }
+}
+
+function starterAiEditingMock(aiEditingEnabled: boolean): MockedResponse {
+  return {
+    request: {
+      query: ADMIN_JOURNEY_AI_EDITING,
+      variables: { id: starter.id }
+    },
+    maxUsageCount: 10,
+    result: {
+      data: {
+        adminJourney: {
+          __typename: 'Journey',
+          id: starter.id,
+          aiEditingEnabled
+        }
+      }
+    }
+  }
+}
+
+function renderBanner({
+  flags = { nextstepsMcp: true },
+  publicUrl = 'https://mcp.example/mcp',
+  issuer = 'https://auth.example',
+  onJourneyDetails,
+  currentJourney,
+  aiEnabled = false,
+  children,
+  savedCollapse = null,
+  mocks = []
+}: {
+  flags?: Record<string, boolean>
+  publicUrl?: string | null
+  issuer?: string | null
+  onJourneyDetails?: () => void
+  currentJourney?: typeof journey
+  aiEnabled?: boolean
+  children?: ReactElement
+  savedCollapse?: boolean | null
+  mocks?: MockedResponse[]
+} = {}) {
+  const cache = new InMemoryCache()
+  const content = () => (
+    <SnackbarProvider>
+      <FlagsProvider flags={flags}>
+        <McpOnboardingProvider value={{ issuer, publicUrl }}>
+          <MockedProvider
+            cache={cache}
+            mocks={[
+              profileRead(savedCollapse),
+              ...mocks,
+              preferenceSave(true),
+              preferenceSave(false),
+              {
+                request: {
+                  query: ADMIN_JOURNEY_AI_EDITING,
+                  variables: { id: journey.id }
+                },
+                result: {
+                  data: {
+                    adminJourney: {
+                      __typename: 'Journey',
+                      id: journey.id,
+                      aiEditingEnabled: aiEnabled
+                    }
+                  }
+                }
+              },
+              starterAiEditingMock(true),
+              domainMock('team'),
+              domainMock('journey-team')
+            ]}
+          >
+            <AgentPromptProvider>
+              {children ?? (
+                <AiSetupBanner
+                  onJourneyDetails={onJourneyDetails}
+                  journey={currentJourney}
+                />
+              )}
+            </AgentPromptProvider>
+          </MockedProvider>
+        </McpOnboardingProvider>
+      </FlagsProvider>
+    </SnackbarProvider>
+  )
+  const result = render(content())
+  return { ...result, cache, rerenderBanner: () => result.rerender(content()) }
+}
+function connections(
+  pages: Array<{ connections: object[]; nextCursor: string | null }> = [
+    { connections: [], nextCursor: null }
+  ]
+) {
+  const fetchMock = vi.fn()
+  for (const page of pages)
+    fetchMock.mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({ csrf: 'csrf', ...page })
+    })
+  fetchMock.mockResolvedValue({
+    ok: true,
+    json: async () => ({ csrf: 'csrf', connections: [], nextCursor: null })
+  })
+  vi.stubGlobal('fetch', fetchMock)
+  return fetchMock
+}
+async function action(name: string) {
+  const button = await screen.findByRole('button', { name })
+  await waitFor(() => expect(button).toBeEnabled())
+  return button
+}
+
+describe('AiSetupBanner', () => {
+  const writeText = vi.fn(async () => undefined)
+
+  beforeEach(() => {
+    Object.assign(session, {
+      accountId: 'alice',
+      firebaseId: 'alice',
+      anonymous: false,
+      signedIn: true,
+      teamId: 'team'
+    })
+    sessionStorage.clear()
+    push.mockClear()
+    writeText.mockReset().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText }
+    })
+    connections()
+  })
+
+  it.each(['home', 'editor'])(
+    'keeps setup, collapse and reopening keyboard operable on %s',
+    async (surface) => {
+      const user = userEvent.setup()
+      renderBanner({
+        ...(surface === 'editor'
+          ? { onJourneyDetails: vi.fn(), currentJourney: journey }
+          : {})
+      })
+      expect(screen.getByTestId('AiSetupBanner')).toBeVisible()
+      const connect = await action('Connect an agent')
+      await user.tab()
+      expect(connect).toHaveFocus()
+      await user.keyboard('{Enter}')
+      await waitFor(() => expect(push).toHaveBeenCalledWith('/agents#setup'))
+      await user.tab()
+      const toggle = screen.getByRole('button', {
+        name: 'Collapse AI setup banner'
+      })
+      expect(toggle).toHaveFocus()
+      expect(toggle).toHaveAttribute('aria-expanded', 'true')
+      await waitFor(() =>
+        expect(toggle).toHaveAttribute('aria-disabled', 'false')
+      )
+      await user.keyboard('{Enter}')
+      expect(screen.queryByTestId('AiSetupBanner')).not.toBeInTheDocument()
+      expect(
+        screen.getByRole('button', { name: 'Expand AI setup banner' })
+      ).toBe(toggle)
+      expect(toggle).toHaveTextContent('AI')
+      expect(toggle).toHaveFocus()
+      expect(toggle).toHaveAttribute('aria-expanded', 'false')
+      await waitFor(() =>
+        expect(toggle).toHaveAttribute('aria-disabled', 'false')
+      )
+      await user.keyboard('{Enter}')
+      expect(screen.getByTestId('AiSetupBanner')).toBeVisible()
+      expect(
+        screen.getByRole('button', { name: 'Collapse AI setup banner' })
+      ).toBe(toggle)
+      expect(toggle).toHaveFocus()
+      await waitFor(() =>
+        expect(toggle).toHaveAttribute('aria-disabled', 'false')
+      )
+    }
+  )
+
+  it('uses the saved collapse state and persists reopening and collapsing', async () => {
+    const { cache } = renderBanner({ savedCollapse: true })
+    const toggle = await screen.findByRole('button', {
+      name: 'Expand AI setup banner'
+    })
+    await waitFor(() =>
+      expect(toggle).toHaveAttribute('aria-disabled', 'false')
+    )
+
+    fireEvent.click(toggle)
+    await waitFor(() =>
+      expect(
+        cache.readQuery({ query: AI_SETUP_PROFILE })?.getJourneyProfile
+          ?.aiSetupBannerDismissed
+      ).toBe(false)
+    )
+    expect(screen.getByTestId('AiSetupBanner')).toBeVisible()
+
+    fireEvent.click(toggle)
+    await waitFor(() =>
+      expect(
+        cache.readQuery({ query: AI_SETUP_PROFILE })?.getJourneyProfile
+          ?.aiSetupBannerDismissed
+      ).toBe(true)
+    )
+    expect(
+      screen.getByRole('button', { name: 'Expand AI setup banner' })
+    ).toBeVisible()
+  })
+
+  it('restores the prior banner state when the preference cannot be saved', async () => {
+    renderBanner({
+      mocks: [
+        {
+          request: preferenceSave(true).request,
+          error: new Error('Save unavailable')
+        }
+      ]
+    })
+    const toggle = screen.getByRole('button', {
+      name: 'Collapse AI setup banner'
+    })
+    await waitFor(() =>
+      expect(toggle).toHaveAttribute('aria-disabled', 'false')
+    )
+    fireEvent.click(toggle)
+    expect(
+      screen.getByRole('button', { name: 'Expand AI setup banner' })
+    ).toBeVisible()
+
+    expect(
+      await screen.findByText(
+        'Could not save the AI banner preference. Try again.'
+      )
+    ).toBeVisible()
+    expect(
+      screen.getByRole('button', { name: 'Collapse AI setup banner' })
+    ).toBeVisible()
+  })
+
+  it('does not replace the new account’s preference when an earlier save finishes', async () => {
+    const finishOldSave = vi.fn(() => preferenceSave(true).result)
+    const { cache, rerenderBanner } = renderBanner({
+      mocks: [
+        { ...preferenceSave(true), delay: 150, result: finishOldSave },
+        profileRead(true, 'bob')
+      ]
+    })
+    const toggle = screen.getByRole('button', {
+      name: 'Collapse AI setup banner'
+    })
+    await waitFor(() =>
+      expect(toggle).toHaveAttribute('aria-disabled', 'false')
+    )
+    fireEvent.click(toggle)
+
+    session.accountId = 'bob'
+    session.firebaseId = 'bob'
+    rerenderBanner()
+    await waitFor(() => {
+      expect(
+        cache.readQuery({ query: AI_SETUP_PROFILE })?.getJourneyProfile?.userId
+      ).toBe('bob')
+    })
+    await waitFor(() => expect(finishOldSave).toHaveBeenCalledOnce())
+
+    expect(
+      cache.readQuery({ query: AI_SETUP_PROFILE })?.getJourneyProfile?.userId
+    ).toBe('bob')
+    expect(
+      screen.getByRole('button', { name: 'Expand AI setup banner' })
+    ).toBeVisible()
+  })
+
+  it('removes the collapsed AI button when the feature flag turns off', async () => {
+    const flags = { nextstepsMcp: true }
+    const { rerenderBanner } = renderBanner({ flags, savedCollapse: true })
+    expect(
+      await screen.findByRole('button', { name: 'Expand AI setup banner' })
+    ).toBeVisible()
+
+    flags.nextstepsMcp = false
+    rerenderBanner()
+
+    expect(
+      screen.queryByRole('button', { name: 'Expand AI setup banner' })
+    ).not.toBeInTheDocument()
+    expect(screen.queryByTestId('AiSetupBanner')).not.toBeInTheDocument()
+  })
+
+  it('leaves content clearance only while the banner is expanded', async () => {
+    let resize: () => void = () => undefined
+    const disconnect = vi.fn()
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        constructor(callback: () => void) {
+          resize = callback
+        }
+        observe = vi.fn()
+        disconnect = disconnect
+      }
+    )
+    const { unmount } = renderBanner({
+      children: (
+        <Box data-ai-setup-banner-region data-testid="banner-region">
+          <AiSetupBanner />
+        </Box>
+      )
+    })
+    const banner = await screen.findByTestId('AiSetupBanner')
+    const region = screen.getByTestId('banner-region')
+    let height = 64
+    vi.spyOn(banner.parentElement!, 'getBoundingClientRect').mockImplementation(
+      () => ({ height }) as DOMRect
+    )
+    act(() => resize())
+    expect(region.style.getPropertyValue('--ai-setup-banner-height')).toBe(
+      '64px'
+    )
+    height = 144
+    act(() => resize())
+    expect(region.style.getPropertyValue('--ai-setup-banner-height')).toBe(
+      '144px'
+    )
+    const toggle = screen.getByRole('button', {
+      name: 'Collapse AI setup banner'
+    })
+    await waitFor(() =>
+      expect(toggle).toHaveAttribute('aria-disabled', 'false')
+    )
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Collapse AI setup banner' })
+    )
+    expect(banner).not.toBeVisible()
+    height = 56
+    act(() => resize())
+    expect(region.style.getPropertyValue('--ai-setup-banner-height')).toBe('')
+    expect(region.style.getPropertyValue('--ai-setup-overlay-height')).toBe(
+      '56px'
+    )
+    await waitFor(() =>
+      expect(toggle).toHaveAttribute('aria-disabled', 'false')
+    )
+    height = 96
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Expand AI setup banner' })
+    )
+    expect(region.style.getPropertyValue('--ai-setup-banner-height')).toBe(
+      '96px'
+    )
+    unmount()
+    expect(region.style.getPropertyValue('--ai-setup-banner-height')).toBe('')
+    expect(region.style.getPropertyValue('--ai-setup-overlay-height')).toBe('')
+    expect(disconnect).toHaveBeenCalled()
+  })
+
+  afterEach(() => vi.unstubAllGlobals())
+
+  it.each([false, undefined])(
+    'withholds onboarding when the flag is %s',
+    (flag) => {
+      const { cache } = renderBanner({
+        flags: flag === undefined ? {} : { nextstepsMcp: flag }
+      })
+      expect(cache.extract()).toEqual({})
+      expect(screen.queryByText(invitation)).not.toBeInTheDocument()
+      expect(
+        screen.queryByRole('button', { name: 'Expand AI setup banner' })
+      ).not.toBeInTheDocument()
+    }
+  )
+
+  it.each(['anonymous', 'signed-out'])(
+    'withholds onboarding for %s accounts',
+    (state) => {
+      session.anonymous = state === 'anonymous'
+      session.signedIn = state !== 'signed-out'
+      renderBanner()
+      expect(screen.queryByTestId('AiSetupBanner')).not.toBeInTheDocument()
+    }
+  )
+
+  it.each([
+    { issuer: null },
+    { publicUrl: null },
+    { issuer: null, publicUrl: null },
+    { issuer: 'invalid' }
+  ])('keeps setup reachable with unavailable settings: %j', async (config) => {
+    const request = connections()
+    renderBanner(config)
+    fireEvent.click(await action('Connect an agent'))
+    await waitFor(() => expect(push).toHaveBeenCalledWith('/agents#setup'))
+    if ('issuer' in config) expect(request).not.toHaveBeenCalled()
+  })
+
+  it('disables the action while checking connections', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() => new Promise(() => undefined))
+    )
+    renderBanner()
+    expect(
+      await screen.findByRole('button', { name: 'Loading...' })
+    ).toBeDisabled()
+    expect(push).not.toHaveBeenCalled()
+  })
+
+  it('keeps Add an agent available when the banner is collapsed and settings are missing', async () => {
+    renderBanner({
+      savedCollapse: true,
+      issuer: null,
+      publicUrl: null,
+      children: (
+        <>
+          <AiSetupBanner />
+          <AgentSetup />
+        </>
+      )
+    })
+    await screen.findByRole('button', { name: 'Expand AI setup banner' })
+    expect(screen.queryByTestId('AiSetupBanner')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Add an agent' }))
+    expect(screen.getByRole('dialog')).toHaveAccessibleName(
+      'Set up your AI agent'
+    )
+  })
+
+  it('shares the saved collapse state between Home and the editor for one account', async () => {
+    const user = userEvent.setup()
+    renderBanner({
+      children: (
+        <>
+          <AiSetupBanner />
+          <AiSetupBanner onJourneyDetails={vi.fn()} />
+        </>
+      )
+    })
+    await screen.findAllByRole('button', { name: 'Connect an agent' })
+    await user.tab()
+    await user.tab()
+    expect(
+      screen.getAllByRole('button', { name: 'Collapse AI setup banner' })[0]
+    ).toHaveFocus()
+    await user.keyboard('{Enter}')
+    expect(
+      await screen.findAllByRole('button', { name: 'Expand AI setup banner' })
+    ).toHaveLength(2)
+    expect(screen.queryByText(invitation)).not.toBeInTheDocument()
+  })
+
+  it.each([
+    {
+      name: 'no connections',
+      grants: [],
+      label: 'Connect an agent',
+      destination: '/agents#setup'
+    },
+    {
+      name: 'expired or pending connections',
+      grants: [
+        { ...grant, status: 'pending' },
+        { ...grant, status: 'disconnected' },
+        { ...grant, status: 'expired' },
+        { ...grant, expiresAt: '2000-01-01T00:00:00Z' }
+      ],
+      label: 'Connect an agent',
+      destination: '/agents#setup'
+    },
+    {
+      name: 'view access',
+      grants: [grant],
+      label: 'Get edit access',
+      destination: '/agents?help=access#setup'
+    }
+  ])(
+    'routes $name to help and records an account-owned setup attempt',
+    async ({ grants, label, destination }) => {
+      const request = connections([{ connections: grants, nextCursor: null }])
+      renderBanner()
+      fireEvent.click(await action(label))
+      await waitFor(() => expect(push).toHaveBeenCalledWith(destination))
+      expect(
+        request.mock.calls.some(([url]) => url.endsWith('/banner-start'))
+      ).toBe(true)
+      expect(
+        JSON.parse(sessionStorage.getItem('nextsteps.bannerSetup') ?? '{}')
+      ).toMatchObject({ accountId: 'alice', attemptId: expect.any(String) })
+    }
+  )
+
+  it('opens current Journey Details for edit access on a later page when AI editing is off', async () => {
+    connections([
+      { connections: [grant], nextCursor: 'next' },
+      { connections: [{ ...grant, mode: 'edit' }], nextCursor: null }
+    ])
+    const onJourneyDetails = vi.fn()
+    renderBanner({ onJourneyDetails, currentJourney: journey })
+    fireEvent.click(await action('Open Journey Details'))
+    expect(onJourneyDetails).toHaveBeenCalledOnce()
+    expect(push).not.toHaveBeenCalled()
+    expect(writeText).not.toHaveBeenCalled()
+  })
+
+  it('copies the same gospel prompt for the current AI-enabled journey without creating another', async () => {
+    connections([
+      { connections: [{ ...grant, mode: 'edit' }], nextCursor: null }
+    ])
+    const onJourneyDetails = vi.fn()
+    renderBanner({ onJourneyDetails, currentJourney: journey, aiEnabled: true })
+    fireEvent.click(await action('Try now'))
+    expect(await screen.findByText(copied)).toBeVisible()
+    expect(writeText).toHaveBeenCalledWith(
+      gospelPrompt.replace('/untitled-journey-actual-link', '/current-journey')
+    )
+    expect(onJourneyDetails).not.toHaveBeenCalled()
+    expect(push).not.toHaveBeenCalled()
+  })
+
+  it('confirms AI editing through the Admin query after creating a published starter, then opens it and copies its link', async () => {
+    connections([
+      { connections: [{ ...grant, mode: 'edit' }], nextCursor: null }
+    ])
+    const result = vi.fn((_variables: Record<string, unknown>) => ({
+      data: { journeyCreate: starter }
+    }))
+    renderBanner({ mocks: [starterMock(result, 50)] })
+    const button = await action('Try now')
+    fireEvent.click(button)
+    fireEvent.click(button)
+    expect(await screen.findByText(copied)).toBeVisible()
+    expect(result).toHaveBeenCalledOnce()
+    expect(result.mock.calls[0][0]).toMatchObject({
+      teamId: 'team',
+      id: expect.any(String)
+    })
+    expect(push).toHaveBeenCalledWith('/journeys/created')
+    expect(writeText).toHaveBeenCalledWith(gospelPrompt)
+    expect(push.mock.invocationCallOrder[0]).toBeLessThan(
+      writeText.mock.invocationCallOrder[0]
+    )
+  })
+
+  it.each(['home', 'editor'])(
+    'copies the owning team custom domain from %s',
+    async (surface) => {
+      connections([
+        { connections: [{ ...grant, mode: 'edit' }], nextCursor: null }
+      ])
+      renderBanner({
+        ...(surface === 'editor'
+          ? {
+              onJourneyDetails: vi.fn(),
+              currentJourney: journey,
+              aiEnabled: true
+            }
+          : {}),
+        mocks: [
+          starterMock(),
+          domainMock(
+            surface === 'editor' ? 'journey-team' : 'team',
+            'hope.example.org'
+          )
+        ]
+      })
+      fireEvent.click(await action('Try now'))
+      await screen.findByText(copied)
+      expect(writeText).toHaveBeenCalledWith(
+        expect.stringContaining(
+          'https://hope.example.org/' +
+            (surface === 'editor' ? journey.slug : starter.slug)
+        )
+      )
+      expect(writeText).not.toHaveBeenCalledWith(
+        expect.stringContaining('https://your.nextstep.is')
+      )
+    }
+  )
+
+  it('recovers the same starter after a failed domain lookup without copying an unverified root link', async () => {
+    connections([
+      { connections: [{ ...grant, mode: 'edit' }], nextCursor: null }
+    ])
+    const result = vi.fn((_variables: Record<string, unknown>) => ({
+      data: { journeyCreate: starter }
+    }))
+    renderBanner({
+      mocks: [
+        starterMock(result),
+        starterMock(result),
+        {
+          request: { query: GET_CUSTOM_DOMAINS, variables: { teamId: 'team' } },
+          error: new Error('lookup unavailable')
+        },
+        domainMock('team', 'hope.example.org')
+      ]
+    })
+    fireEvent.click(await action('Try now'))
+    await screen.findByRole('alert')
+    expect(writeText).not.toHaveBeenCalled()
+    expect(push).not.toHaveBeenCalled()
+    fireEvent.click(await action('Try now'))
+    await screen.findByText(copied)
+    expect(result.mock.calls[0]).toEqual(result.mock.calls[1])
+    expect(writeText).toHaveBeenCalledWith(
+      expect.stringContaining('https://hope.example.org/')
+    )
+  })
+
+  it.each([
+    ['home', 'team'],
+    ['editor', 'team'],
+    ['home', 'account'],
+    ['editor', 'account']
+  ])(
+    'discards a delayed %s hostname result after the %s changes',
+    async (surface, change) => {
+      connections([
+        { connections: [{ ...grant, mode: 'edit' }], nextCursor: null }
+      ])
+      const lookup = domainMock(
+        surface === 'editor' ? 'journey-team' : 'team',
+        'hope.example.org'
+      )
+      const requested = vi.fn(() => true)
+      const resolved = vi.fn(() => lookup.result)
+      const view = renderBanner({
+        ...(surface === 'editor'
+          ? {
+              onJourneyDetails: vi.fn(),
+              currentJourney: journey,
+              aiEnabled: true
+            }
+          : {}),
+        mocks: [
+          starterMock(),
+          {
+            ...lookup,
+            request: { ...lookup.request, variables: requested },
+            result: resolved,
+            delay: 100
+          }
+        ]
+      })
+      fireEvent.click(await action('Try now'))
+      await waitFor(() => expect(requested).toHaveBeenCalledOnce())
+      if (change === 'team') {
+        session.teamId = 'other-team'
+        view.rerenderBanner()
+      } else {
+        session.firebaseId = 'bob'
+      }
+      await waitFor(() => expect(resolved).toHaveBeenCalledOnce())
+      expect(writeText).not.toHaveBeenCalled()
+      expect(push).not.toHaveBeenCalled()
+    }
+  )
+
+  it.each(['unrouted', 'collection', 'route-all'])(
+    'chooses a serving hostname for %s domain configuration',
+    async (configuration) => {
+      connections([
+        { connections: [{ ...grant, mode: 'edit' }], nextCursor: null }
+      ])
+      const domain = domainMock('team', 'hope.example.org').result.data
+        .customDomains[0]
+      renderBanner({
+        mocks: [
+          starterMock(),
+          {
+            request: {
+              query: GET_CUSTOM_DOMAINS,
+              variables: { teamId: 'team' }
+            },
+            result: {
+              data: {
+                customDomains: [
+                  {
+                    ...domain,
+                    routeAllTeamJourneys: false,
+                    journeyCollection:
+                      configuration === 'collection'
+                        ? {
+                            __typename: 'JourneyCollection',
+                            id: 'collection',
+                            journeys: [
+                              {
+                                __typename: 'Journey',
+                                id: starter.id,
+                                title: 'Hope'
+                              }
+                            ]
+                          }
+                        : null
+                  },
+                  ...(configuration === 'route-all'
+                    ? [{ ...domain, id: 'route-all', name: 'all.example.org' }]
+                    : [])
+                ]
+              }
+            }
+          }
+        ]
+      })
+      fireEvent.click(await action('Try now'))
+      await screen.findByText(copied)
+      expect(writeText).toHaveBeenCalledWith(
+        expect.stringContaining(
+          configuration === 'unrouted'
+            ? 'https://your.nextstep.is/'
+            : configuration === 'collection'
+              ? 'https://hope.example.org/'
+              : 'https://all.example.org/'
+        )
+      )
+    }
+  )
+
+  it('keeps the attempt ID after an uncertain creation and recovers the same starter on retry', async () => {
+    connections([
+      { connections: [{ ...grant, mode: 'edit' }], nextCursor: null }
+    ])
+    const ids: unknown[] = []
+    const match = (variables: object) => {
+      ids.push(variables)
+      return true
+    }
+    renderBanner({
+      mocks: [
+        {
+          request: { query: CREATE_AI_STARTER, variables: match },
+          error: new Error('response lost')
+        },
+        {
+          ...starterMock(),
+          request: { query: CREATE_AI_STARTER, variables: match }
+        }
+      ]
+    })
+    fireEvent.click(await action('Try now'))
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Could not confirm the starter.'
+    )
+    expect(writeText).not.toHaveBeenCalled()
+    fireEvent.click(await action('Try now'))
+    expect(await screen.findByText(copied)).toBeVisible()
+    expect(ids).toHaveLength(2)
+    expect(ids[0]).toEqual(ids[1])
+  })
+
+  it('prepares the prompt on refused clipboard access and retries copying without creating another journey', async () => {
+    connections([
+      { connections: [{ ...grant, mode: 'edit' }], nextCursor: null }
+    ])
+    writeText.mockRejectedValueOnce(new Error('denied'))
+    const result = vi.fn((_variables: Record<string, unknown>) => ({
+      data: { journeyCreate: starter }
+    }))
+    renderBanner({ mocks: [starterMock(result)] })
+    fireEvent.click(await action('Try now'))
+    expect(await screen.findByRole('dialog')).toHaveTextContent(
+      'untitled-journey-actual-link'
+    )
+    expect(screen.queryByText(copied)).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Copy prompt' }))
+    expect(await screen.findByText(copied)).toBeVisible()
+    expect(result).toHaveBeenCalledOnce()
+  })
+
+  it('allows a new starter for a deliberate click after a completed attempt', async () => {
+    connections([
+      { connections: [{ ...grant, mode: 'edit' }], nextCursor: null }
+    ])
+    const result = vi.fn((_variables: Record<string, unknown>) => ({
+      data: { journeyCreate: starter }
+    }))
+    renderBanner({ mocks: [starterMock(result), starterMock(result)] })
+    fireEvent.click(await action('Try now'))
+    await screen.findByText(copied)
+    fireEvent.click(await action('Try now'))
+    await waitFor(() => expect(result).toHaveBeenCalledTimes(2))
+    expect(result.mock.calls[0][0]).not.toEqual(result.mock.calls[1][0])
+  })
+
+  it('does not navigate or copy when the account changes while creation is in flight', async () => {
+    connections([
+      { connections: [{ ...grant, mode: 'edit' }], nextCursor: null }
+    ])
+    const result = vi.fn((_variables: Record<string, unknown>) => ({
+      data: { journeyCreate: starter }
+    }))
+    renderBanner({ mocks: [starterMock(result, 50)] })
+    fireEvent.click(await action('Try now'))
+    session.firebaseId = 'bob'
+    await waitFor(() => expect(result).toHaveBeenCalledOnce())
+    expect(writeText).not.toHaveBeenCalled()
+    expect(push).not.toHaveBeenCalled()
+  })
+
+  it('discards an old account lookup and does not show its edit access to the next account', async () => {
+    let resolve: (value: unknown) => void = () => undefined
+    vi.stubGlobal(
+      'fetch',
+      vi
+        .fn()
+        .mockImplementationOnce(
+          () =>
+            new Promise((done) => {
+              resolve = done
+            })
+        )
+        .mockResolvedValue({
+          ok: true,
+          json: async () => ({ connections: [], nextCursor: null })
+        })
+    )
+    const view = renderBanner({ mocks: [profileRead(null, 'bob')] })
+    await screen.findByRole('button', { name: 'Loading...' })
+    session.accountId = 'bob'
+    session.firebaseId = 'bob'
+    view.rerenderBanner()
+    resolve({
+      ok: true,
+      json: async () => ({
+        connections: [{ ...grant, mode: 'edit' }],
+        nextCursor: null
+      })
+    })
+    expect(await action('Connect an agent')).toBeVisible()
+    expect(
+      screen.queryByRole('button', { name: 'Try now' })
+    ).not.toBeInTheDocument()
+  })
+
+  it('opens setup after a failed connection lookup', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('unavailable')))
+    renderBanner()
+    fireEvent.click(await action('Connect an agent'))
+    await waitFor(() => expect(push).toHaveBeenCalledWith('/agents#setup'))
+  })
+
+  it('keeps a prepared editor prompt available when copying is refused', async () => {
+    connections([
+      { connections: [{ ...grant, mode: 'edit' }], nextCursor: null }
+    ])
+    writeText.mockRejectedValueOnce(new Error('denied'))
+    renderBanner({
+      onJourneyDetails: vi.fn(),
+      currentJourney: journey,
+      aiEnabled: true
+    })
+    fireEvent.click(await action('Try now'))
+    expect(await screen.findByRole('dialog')).toHaveTextContent(
+      'current-journey'
+    )
+    expect(screen.queryByText(copied)).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Copy prompt' }))
+    expect(await screen.findByText(copied)).toBeVisible()
+    expect(push).not.toHaveBeenCalled()
+  })
+
+  it('does not expose a prompt when Admin reports that AI editing is off', async () => {
+    connections([
+      { connections: [{ ...grant, mode: 'edit' }], nextCursor: null }
+    ])
+    renderBanner({ mocks: [starterMock(), starterAiEditingMock(false)] })
+    fireEvent.click(await action('Try now'))
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Could not confirm the starter.'
+    )
+    expect(writeText).not.toHaveBeenCalled()
+    expect(push).not.toHaveBeenCalled()
+  })
+
+  it('does not navigate or copy for a different team after a create started', async () => {
+    connections([
+      { connections: [{ ...grant, mode: 'edit' }], nextCursor: null }
+    ])
+    const result = vi.fn((_variables: Record<string, unknown>) => ({
+      data: { journeyCreate: starter }
+    }))
+    const view = renderBanner({ mocks: [starterMock(result, 50)] })
+    fireEvent.click(await action('Try now'))
+    session.teamId = 'other-team'
+    view.rerenderBanner()
+    await waitFor(() => expect(result).toHaveBeenCalledOnce())
+    expect(writeText).not.toHaveBeenCalled()
+    expect(push).not.toHaveBeenCalled()
+  })
+
+  it('keeps the same attempt when opening the confirmed starter is interrupted', async () => {
+    connections([
+      { connections: [{ ...grant, mode: 'edit' }], nextCursor: null }
+    ])
+    const result = vi.fn((_variables: Record<string, unknown>) => ({
+      data: { journeyCreate: starter }
+    }))
+    push.mockResolvedValueOnce(false)
+    renderBanner({ mocks: [starterMock(result), starterMock(result)] })
+    fireEvent.click(await action('Try now'))
+    await screen.findByRole('alert')
+    expect(writeText).not.toHaveBeenCalled()
+    fireEvent.click(await action('Try now'))
+    expect(await screen.findByText(copied)).toBeVisible()
+    expect(result.mock.calls[0][0]).toEqual(result.mock.calls[1][0])
+  })
+})

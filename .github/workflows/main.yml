@@ -3,7 +3,7 @@ on:
   push:
     branches: [main]
   pull_request:
-    branches: [main, feature/*]
+    branches: [main, feature/*, phoebe/*]
   merge_group:
     branches: [main]
 concurrency:
@@ -11,6 +11,8 @@ concurrency:
   cancel-in-progress: true
 env:
   PUPPETEER_SKIP_DOWNLOAD: 'true'
+  # Journeys MCP publishes complete coverage for each feature-branch revision.
+  FULL_TEST_COVERAGE: ${{ github.head_ref == 'feature/11-12-SC-journeys-mcp' || github.base_ref == 'feature/11-12-SC-journeys-mcp' }}
 jobs:
   build:
     runs-on: jfp-proxmox-core
@@ -204,6 +206,10 @@ jobs:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
           HEAD: ${{ github.event.pull_request.head.sha || github.event.after }}
         run: |
+          if [ "$FULL_TEST_COVERAGE" = "true" ]; then
+            echo 'shards=["1/3","2/3","3/3"]' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           base="${BASE:-$(git rev-parse HEAD~1)}"
           head="${HEAD:-$(git rev-parse HEAD)}"
           shards=$(pnpm -s exec tsx tools/scripts/test-shards.ts --base="$base" --head="$head")
@@ -256,11 +262,12 @@ jobs:
         uses: mansagroup/nrwl-nx-action@v3
         with:
           targets: test
+          all: ${{ env.FULL_TEST_COVERAGE }}
           # jf-proxy and api-media-core-edge have fewer Vitest test files than
           # the shard count, and Vitest errors when a project does (still true
           # on Vitest 4). Exclude them from the sharded run and execute them
           # unsharded in the step below.
-          args: --ci --max-workers ${{ steps.cpu-cores.outputs.count }} ${{ matrix.shard != '1/1' && format('--shard={0}', matrix.shard) || '' }} --exclude=jf-proxy,api-media-core-edge
+          args: --ci --max-workers ${{ steps.cpu-cores.outputs.count }} ${{ matrix.shard != '1/1' && format('--shard={0}', matrix.shard) || '' }} --exclude=jf-proxy,api-media-core-edge ${{ env.FULL_TEST_COVERAGE == 'true' && '--skip-nx-cache' || '' }}
           parallel: 1
       - name: run worker tests (too few files to shard)
         if: ${{ startsWith(matrix.shard, '1/') }}
@@ -268,18 +275,27 @@ jobs:
         with:
           targets: test
           projects: jf-proxy,api-media-core-edge
-          args: --ci --max-workers ${{ steps.cpu-cores.outputs.count }}
+          args: --ci --max-workers ${{ steps.cpu-cores.outputs.count }} ${{ env.FULL_TEST_COVERAGE == 'true' && '--skip-nx-cache' || '' }}
           parallel: 1
       - name: download codecov
         run: |
           sudo curl --fail --location -o /usr/local/bin/codecov https://uploader.codecov.io/latest/linux/codecov
           sudo chmod +x /usr/local/bin/codecov
+      - name: Preserve coverage reports for this shard
+        if: ${{ always() && env.FULL_TEST_COVERAGE == 'true' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: unit-coverage-${{ strategy.job-index }}
+          path: coverage/**/cobertura-coverage.xml
+          if-no-files-found: error
       - name: upload coverage to codecov
         uses: mansagroup/nrwl-nx-action@v3
         env:
           CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
         with:
           targets: codecov
+          all: ${{ env.FULL_TEST_COVERAGE }}
+          args: ${{ env.FULL_TEST_COVERAGE == 'true' && !startsWith(matrix.shard, '1/') && '--exclude=jf-proxy,api-media-core-edge' || '' }}
 
   # Required-check wrapper. The branch rulesets require `test (1/3)`,
   # `test (2/3)` and `test (3/3)`, so those three names have to report whatever

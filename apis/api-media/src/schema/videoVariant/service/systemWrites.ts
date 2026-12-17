@@ -3,7 +3,7 @@
 // Kept apart from them because reconciliation imports this file and ./service
 // imports reconciliation.
 
-import { Prisma, prisma } from '@core/prisma/media/client'
+import { Prisma, prisma, sourceTransaction } from '@core/prisma/media/client'
 import type { VideoVariant } from '@core/prisma/media/client'
 
 import { withAvailableLanguagesRecompute } from '../../video/lib/updateAvailableLanguages'
@@ -90,7 +90,7 @@ export async function createPlaceholderVariantWith(
 ): Promise<void> {
   const data = placeholderData(placeholder, published)
   const variantId = data.id
-  await prisma.$transaction(async (tx) => {
+  await sourceTransaction(prisma, async (tx) => {
     await tx.videoVariant.create({ data })
     await alsoWrite(tx, variantId)
   })

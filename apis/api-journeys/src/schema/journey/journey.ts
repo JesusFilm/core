@@ -5,6 +5,7 @@ import {
 } from '@core/prisma/journeys/client'
 import { journeySimpleSchema } from '@core/shared/ai/journeySimpleTypes'
 
+import { canReadJourneyAiEditing } from '../../lib/journeyAiEditing'
 import { Context } from '../authScopes'
 import { Block } from '../block/block'
 import { ThemeMode } from '../block/card/enums/themeMode'
@@ -17,6 +18,11 @@ import { UserJourneyRef } from '../userJourney/userJourney'
 
 import { JourneyMenuButtonIcon } from './enums'
 import { Action, Journey, journeyAcl } from './journey.acl'
+import {
+  canReadJourney,
+  isJourneyPublic,
+  requireJourneyRead
+} from './journeyReadAccess'
 import { getSimpleJourney, updateSimpleJourney } from './simple'
 
 const Tag = builder.externalRef('Tag', builder.selection<{ id: string }>('id'))
@@ -44,6 +50,8 @@ const customTrackingLabelReadOptions = {
 
 export const JourneyRef = builder.prismaObject('Journey', {
   shareable: true,
+  authScopes: (journey, context) =>
+    isJourneyPublic(journey) || canReadJourney(journey.id, context),
   fields: (t) => ({
     id: t.exposeID('id', { shareable: true, nullable: false }),
     title: t.exposeString('title', {
@@ -158,6 +166,23 @@ export const JourneyRef = builder.prismaObject('Journey', {
     }),
     template: t.exposeBoolean('template', {
       nullable: true
+    }),
+
+    aiEditingEnabled: t.boolean({
+      nullable: true,
+      description:
+        'Saved Allow AI editing setting. Available only through authenticated Admin queries with Journey Update permission.',
+      authScopes: { $granted: 'journey:admin' },
+      unauthorizedResolver: () => null,
+      select: {
+        aiEditingEnabled: true,
+        userJourneys: true,
+        team: { include: { userTeams: true } }
+      },
+      resolve: (journey, _args, context) =>
+        canReadJourneyAiEditing(journey, context)
+          ? journey.aiEditingEnabled
+          : null
     }),
 
     custom1Label: t.string({
@@ -397,7 +422,8 @@ export const JourneyRef = builder.prismaObject('Journey', {
 // Register as a federated entity
 builder.asEntity(JourneyRef, {
   key: builder.selection<{ id: string }>('id'),
-  resolveReference: async (ref) => {
+  resolveReference: async (ref, context) => {
+    await requireJourneyRead(ref.id, context)
     return prisma.journey.findUnique({
       where: { id: ref.id }
     })
@@ -410,7 +436,10 @@ builder.queryField('journeySimpleGet', (t) =>
     args: {
       id: t.arg({ type: 'ID', required: true })
     },
-    resolve: async (_parent, { id }) => getSimpleJourney(id)
+    resolve: async (_parent, { id }, context) => {
+      await requireJourneyRead(id, context)
+      return getSimpleJourney(id)
+    }
   })
 )
 

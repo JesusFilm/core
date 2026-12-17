@@ -120,7 +120,7 @@ export function DuplicateStep({
 
     addBlockDuplicate({
       block: stepBlock,
-      execute() {
+      execute(_parameters?: unknown, actionContext?: Record<string, unknown>) {
         dispatch({
           type: 'SetEditorFocusAction',
           selectedStepId: stepBlock.id,
@@ -200,7 +200,8 @@ export function DuplicateStep({
               variant: 'success',
               preventDuplicate: true
             })
-          }
+          },
+          context: actionContext
         })
         handleClick?.()
       }

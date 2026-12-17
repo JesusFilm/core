@@ -149,5 +149,8 @@ export default async function proxy(
     return rewriteToLanguage(req, `/${hostname}`, segments, languageTag)
 
   // rewrite everything else to `/[hostname]/[slug] dynamic route
-  return NextResponse.rewrite(new URL(`/${hostname}${path}`, req.url))
+  // Avoid a trailing slash on the internal root, which Next would redirect
+  // to the hostname path instead of letting the root loader answer `/`.
+  const hostnamePath = url.pathname === '/' ? url.search : path
+  return NextResponse.rewrite(new URL(`/${hostname}${hostnamePath}`, req.url))
 }

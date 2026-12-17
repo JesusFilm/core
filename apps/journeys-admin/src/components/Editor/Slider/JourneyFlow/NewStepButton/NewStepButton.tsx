@@ -14,9 +14,13 @@ import {
 
 interface NewStepButtonProps {
   disabled?: boolean
+  iconOnly?: boolean
 }
 
-export function NewStepButton({ disabled }: NewStepButtonProps): ReactElement {
+export function NewStepButton({
+  disabled,
+  iconOnly = false
+}: NewStepButtonProps): ReactElement {
   const { t } = useTranslation('apps-journeys-admin')
   const { journey } = useJourney()
   const createStep = useCreateStep()
@@ -37,7 +41,7 @@ export function NewStepButton({ disabled }: NewStepButtonProps): ReactElement {
 
   return (
     <Item
-      variant="button"
+      variant={iconOnly ? 'icon-button' : 'button'}
       label={t('Add Step')}
       icon={<Plus3Icon />}
       onClick={handleClick}

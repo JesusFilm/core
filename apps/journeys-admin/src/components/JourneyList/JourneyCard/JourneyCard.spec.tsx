@@ -11,7 +11,7 @@ import {
   GetTemplateFamilyStatsAggregate,
   GetTemplateFamilyStatsAggregateVariables
 } from '../../../../__generated__/GetTemplateFamilyStatsAggregate'
-import { IdType } from '../../../../__generated__/globalTypes'
+import { IdType, JourneyStatus } from '../../../../__generated__/globalTypes'
 import { GET_TEMPLATE_FAMILY_STATS_AGGREGATE } from '../../../libs/useTemplateFamilyStatsAggregateLazyQuery'
 import { ThemeProvider } from '../../ThemeProvider'
 import {
@@ -27,6 +27,10 @@ import {
 import { JourneyCard } from './JourneyCard'
 import { JourneyCardVariant } from './journeyCardVariant'
 
+// Load the real menu and dialog before timing interactions in the hover test.
+import '../../Editor/Toolbar/JourneyDetails/JourneyDetailsDialog'
+import './JourneyCardMenu/DefaultMenu'
+
 vi.mock('@core/journeys/ui/useRouteChangeState', () => ({
   useRouteChangeState: vi.fn(() => false)
 }))
@@ -36,6 +40,62 @@ const mockUseRouteChangeState = useRouteChangeState as MockedFunction<
 >
 
 describe('JourneyCard', () => {
+  it.each([JourneyStatus.draft, JourneyStatus.published])(
+    'shows AI first and expands its accessible label on a %s card with all badges',
+    (status) => {
+      render(
+        <SnackbarProvider>
+          <MockedProvider>
+            <ThemeProvider>
+              <JourneyCard
+                journey={{
+                  ...defaultJourney,
+                  status,
+                  aiEditingEnabled: true,
+                  customizable: true,
+                  website: true
+                }}
+              />
+            </ThemeProvider>
+          </MockedProvider>
+        </SnackbarProvider>
+      )
+
+      const badge = screen.getByLabelText('AI editing enabled')
+      expect(badge).toHaveTextContent('AI')
+      expect(Array.from(badge.parentElement!.children)).toEqual([
+        badge,
+        screen.getByTestId('JourneyCardQuickStartBadge'),
+        screen.getByTestId('JourneyCardWebsiteBadge')
+      ])
+      expect(screen.getByText('editing enabled')).toHaveStyle({ opacity: 0 })
+      fireEvent.mouseEnter(
+        screen.getByTestId(`JourneyCard-${defaultJourney.id}`)
+      )
+      expect(screen.getByText('editing enabled')).toHaveStyle({ opacity: 1 })
+      expect(badge).toHaveTextContent(/^AIediting enabled$/)
+    }
+  )
+
+  it.each([
+    { aiEditingEnabled: false, template: false },
+    { aiEditingEnabled: null, template: false },
+    { aiEditingEnabled: true, template: true }
+  ])('hides AI for disabled, read-only and template cards: %j', (overrides) => {
+    render(
+      <SnackbarProvider>
+        <MockedProvider>
+          <ThemeProvider>
+            <JourneyCard journey={{ ...defaultJourney, ...overrides }} />
+          </ThemeProvider>
+        </MockedProvider>
+      </SnackbarProvider>
+    )
+    expect(
+      screen.queryByLabelText('AI editing enabled')
+    ).not.toBeInTheDocument()
+  })
+
   beforeAll(() => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
     vi.setSystemTime(new Date(fakeDate))
@@ -245,21 +305,14 @@ describe('JourneyCard', () => {
 
     fireEvent.click(screen.getByTestId('JourneyCardMenuButton'))
 
-    await waitFor(() => {
-      expect(
-        screen.getByRole('menuitem', { name: 'Edit Details' })
-      ).toBeInTheDocument()
-    })
+    fireEvent.click(
+      await screen.findByRole('menuitem', { name: 'Edit Details' })
+    )
+    expect(
+      await screen.findByTestId('JourneyDetailsDialog')
+    ).toBeInTheDocument()
 
-    const editDetailsMenuItem = screen.getByRole('menuitem', {
-      name: 'Edit Details'
-    })
-    fireEvent.click(editDetailsMenuItem)
-
-    await waitFor(() => {
-      fireEvent.mouseLeave(card)
-    })
-
+    fireEvent.mouseLeave(card)
     fireEvent.mouseEnter(card)
 
     expect(overlay).toHaveStyle({ opacity: '0' })

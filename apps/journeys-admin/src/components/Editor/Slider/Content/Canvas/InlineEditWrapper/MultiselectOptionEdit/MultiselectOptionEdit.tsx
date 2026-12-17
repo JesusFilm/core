@@ -87,7 +87,10 @@ export function MultiselectOptionEdit({
           runDispatch: true
         }
       },
-      execute({ label, context, runDispatch }) {
+      execute(
+        { label, context, runDispatch },
+        actionContext?: Record<string, unknown>
+      ) {
         if (runDispatch)
           dispatch({
             type: 'SetEditorFocusAction',
@@ -104,8 +107,11 @@ export function MultiselectOptionEdit({
             }
           },
           context: {
-            debounceKey: `MultiselectOptionBlock:${id}`,
-            ...context
+            ...{
+              debounceKey: `MultiselectOptionBlock:${id}`,
+              ...context
+            },
+            ...actionContext
           }
         })
       }

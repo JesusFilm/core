@@ -96,7 +96,7 @@ export function MenuIconSelect(): ReactElement {
         execute: { icon },
         undo: { icon: undoIcon }
       },
-      execute({ icon }) {
+      execute({ icon }, actionContext?: Record<string, unknown>) {
         void journeyUpdate({
           variables: {
             id: journey.id,
@@ -110,7 +110,8 @@ export function MenuIconSelect(): ReactElement {
               tags: [],
               menuButtonIcon: icon
             }
-          }
+          },
+          context: actionContext
         })
       }
     })

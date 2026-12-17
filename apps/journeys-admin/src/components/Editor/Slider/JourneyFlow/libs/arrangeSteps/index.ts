@@ -1,1 +1,5 @@
-export { arrangeSteps, type PositionMap } from './arrangeSteps'
+export {
+  arrangeSteps,
+  initializeStepPositions,
+  type PositionMap
+} from './arrangeSteps'

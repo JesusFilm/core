@@ -18,13 +18,22 @@ import { isDevHost } from '@core/shared/dev-hosts'
 
 import { getFirebaseAuth, logout } from '../auth/firebase'
 
+import { AdminActionLink } from './AdminActionLink'
 import { cache } from './cache'
 import { DebounceLink } from './DebounceLink'
+import { EditorSnapshotLink, editorDispatchLink } from './EditorSnapshotLink'
+import { MutationActivityLink } from './MutationActivityLink/MutationActivityLink'
 import { MutationQueueLink } from './MutationQueueLink'
 
 const ssrMode = typeof window === 'undefined'
 let apolloClient: ApolloClient
 let browserDebounceLink: DebounceLink | undefined
+let browserMutationActivityLink: MutationActivityLink | undefined
+let browserEditorSnapshotLink: EditorSnapshotLink | undefined
+
+export function getEditorSnapshotLink(): EditorSnapshotLink | undefined {
+  return browserEditorSnapshotLink
+}
 
 const DEFAULT_DEBOUNCE_TIMEOUT = 500
 
@@ -164,28 +173,55 @@ export function createApolloClient(token?: string): ApolloClient {
   // Create SSE link for subscriptions using graphql-sse
   const sseLink = new SSELink(gatewayUrl)
 
-  const authLink = new SetContextLink(async ({ headers }) => {
-    const firebaseToken = ssrMode
-      ? token
-      : ((await getFirebaseAuth().currentUser?.getIdToken()) ?? token)
+  const authLink = new SetContextLink(
+    async ({ headers, adminActionId, adminActionKind, expectedUserId }) => {
+      const auth = ssrMode ? undefined : getFirebaseAuth()
+      if (expectedUserId != null) await auth?.authStateReady()
+      const firebaseUser = auth?.currentUser
+      if (
+        !ssrMode &&
+        expectedUserId != null &&
+        firebaseUser?.uid !== expectedUserId
+      )
+        throw new Error('Session changed')
+      const firebaseToken = ssrMode
+        ? token
+        : ((await firebaseUser?.getIdToken()) ?? token)
+      if (
+        !ssrMode &&
+        expectedUserId != null &&
+        getFirebaseAuth().currentUser?.uid !== expectedUserId
+      )
+        throw new Error('Session changed')
 
-    return {
-      headers: {
-        ...(!ssrMode ? headers : []),
-        'x-graphql-client-name': 'journeys-admin',
-        'x-graphql-client-version':
-          process.env.NEXT_PUBLIC_VERCEL_GIT_COMMIT_SHA ?? '',
-        Authorization:
-          firebaseToken != null ? `JWT ${firebaseToken}` : undefined
+      return {
+        headers: {
+          ...(!ssrMode ? headers : []),
+          'x-graphql-client-name': 'journeys-admin',
+          ...(adminActionId != null
+            ? { 'x-journey-admin-action-id': adminActionId }
+            : {}),
+          ...(adminActionKind === 'undo' || adminActionKind === 'redo'
+            ? { 'x-journey-admin-action-kind': adminActionKind }
+            : {}),
+          'x-graphql-client-version':
+            process.env.NEXT_PUBLIC_VERCEL_GIT_COMMIT_SHA ?? '',
+          Authorization:
+            firebaseToken != null ? `JWT ${firebaseToken}` : undefined
+        }
       }
     }
-  })
+  )
 
   const errorLink = createErrorLink()
 
   const mutationQueueLink = new MutationQueueLink()
+  const mutationActivityLink = new MutationActivityLink()
   const debounceLink = new DebounceLink(DEFAULT_DEBOUNCE_TIMEOUT)
+  const editorSnapshotLink = new EditorSnapshotLink()
+  if (!ssrMode) browserEditorSnapshotLink = editorSnapshotLink
   if (!ssrMode) browserDebounceLink = debounceLink
+  if (!ssrMode) browserMutationActivityLink = mutationActivityLink
 
   // Split link: use SSE for subscriptions, HTTP for queries/mutations
   const splitLink = ApolloLink.split(
@@ -202,8 +238,12 @@ export function createApolloClient(token?: string): ApolloClient {
 
   const link = ApolloLink.from([
     errorLink,
+    editorSnapshotLink,
+    mutationActivityLink,
+    new AdminActionLink(),
     debounceLink,
     mutationQueueLink,
+    editorDispatchLink,
     authLink,
     splitLink
   ])
@@ -225,6 +265,20 @@ export function createApolloClient(token?: string): ApolloClient {
  */
 export function hasPendingDebouncedWrites(): boolean {
   return browserDebounceLink?.hasPending() ?? false
+}
+
+export function getMutationActivity(): {
+  pending: number
+  revision: number
+  settled: number
+} {
+  return (
+    browserMutationActivityLink?.snapshot() ?? {
+      pending: 0,
+      revision: 0,
+      settled: 0
+    }
+  )
 }
 
 interface InitializeApolloOptions {

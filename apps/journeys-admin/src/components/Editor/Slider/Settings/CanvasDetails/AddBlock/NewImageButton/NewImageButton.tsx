@@ -65,7 +65,7 @@ export function NewImageButton(): ReactElement {
     }
     addBlock({
       block: imageBlock,
-      execute() {
+      execute(_parameters?: unknown, actionContext?: Record<string, unknown>) {
         void imageBlockCreate({
           variables: {
             input: {
@@ -79,7 +79,8 @@ export function NewImageButton(): ReactElement {
           optimisticResponse: { imageBlockCreate: imageBlock },
           update(cache, { data }) {
             blockCreateUpdate(cache, journey?.id, data?.imageBlockCreate)
-          }
+          },
+          context: actionContext
         })
       }
     })

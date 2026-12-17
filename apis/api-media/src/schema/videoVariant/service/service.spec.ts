@@ -1,10 +1,15 @@
 import { vi } from 'vitest'
 
-import type { VideoVariant } from '@core/prisma/media/client'
+import {
+  type VideoVariant,
+  mediaTransactionScope
+} from '@core/prisma/media/client'
 
 import { prismaMock } from '../../../../test/prismaMock'
 import { bumpVideoAndAncestorsUpdatedAt } from '../../../lib/bumpVideoUpdatedAt'
 import { enqueueVideoAlgoliaSync } from '../../../workers/videoAlgoliaSync'
+import { deleteR2File } from '../../cloudflare/r2/asset'
+import { deleteVideo } from '../../mux/video/service'
 import {
   addLanguageToVideo,
   updateParentCollectionLanguages
@@ -37,6 +42,14 @@ vi.mock('../../../lib/languages/ensureLanguageHasVideos', () => ({
 
 vi.mock('../../../workers/videoAlgoliaSync', () => ({
   enqueueVideoAlgoliaSync: vi.fn()
+}))
+
+vi.mock('../../cloudflare/r2/asset', () => ({
+  deleteR2File: vi.fn()
+}))
+
+vi.mock('../../mux/video/service', () => ({
+  deleteVideo: vi.fn()
 }))
 
 vi.mock('../../video/lib/updateAvailableLanguages', () => ({
@@ -152,6 +165,36 @@ describe('videoVariant service', () => {
       expect(mockedBump).toHaveBeenCalledWith(['other', 'video'])
       expect(reindexedVideoIds()).toEqual(['other', 'video'])
     })
+  })
+
+  describe('deleteVideoVariant', () => {
+    it.each(['R2', 'Mux'])(
+      'stops a coordinated deletion when %s cleanup fails',
+      async (provider) => {
+        const failure = new Error('provider cleanup failed')
+        prismaMock.videoVariant.findUnique.mockResolvedValue({
+          ...variant,
+          assetId: 'asset',
+          muxVideoId: 'mux',
+          muxVideo: { assetId: 'mux-asset' }
+        } as VideoVariant)
+        prismaMock.cloudflareR2.findUnique.mockResolvedValue({
+          fileName: 'media.mp4'
+        } as Awaited<ReturnType<typeof prismaMock.cloudflareR2.findUnique>>)
+        const cleanup = provider === 'R2' ? deleteR2File : deleteVideo
+        vi.mocked(cleanup).mockRejectedValueOnce(failure)
+
+        await expect(
+          mediaTransactionScope.run(prismaMock, () =>
+            deleteVideoVariant('variant')
+          )
+        ).rejects.toThrow(failure)
+
+        expect(cleanup).toHaveBeenCalledOnce()
+        expect(requestVideoVariantReconciliation).not.toHaveBeenCalled()
+        expect(prismaMock.videoVariant.delete).not.toHaveBeenCalled()
+      }
+    )
   })
 
   describe('saveUploadedVideoVariant', () => {

@@ -6,7 +6,8 @@ import orderBy from 'lodash/orderBy'
 import {
   Prisma,
   Platform as PrismaPlatform,
-  prisma
+  prisma,
+  rethrowCoordinatedMediaFailure
 } from '@core/prisma/media/client'
 
 import { bumpVideoAndAncestorsUpdatedAt } from '../../lib/bumpVideoUpdatedAt'
@@ -66,7 +67,7 @@ function isValidClientName(clientName?: string): boolean {
   return (
     clientName != null &&
     clientName !== '' &&
-    Object.values(PrismaPlatform).includes(clientName as PrismaPlatform)
+    Object.values(PrismaPlatform).includes(clientName as PrismaPlatform) // eslint-disable-line @typescript-eslint/no-unnecessary-type-assertion -- Required by TypeScript 7.
   )
 }
 
@@ -1278,6 +1279,7 @@ builder.mutationFields((t) => ({
           })
         } catch (error) {
           // Log error but continue with other deletions
+          rethrowCoordinatedMediaFailure(error)
           console.error(`Failed to delete R2 asset ${asset.id}:`, error)
         }
       }
@@ -1295,6 +1297,7 @@ builder.mutationFields((t) => ({
             })
           } catch (error) {
             // Log error but continue with deletion
+            rethrowCoordinatedMediaFailure(error)
             console.error(
               `Failed to delete Mux video ${variant.muxVideoId}:`,
               error

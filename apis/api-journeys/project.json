@@ -120,6 +120,13 @@
       "options": {
         "command": "pnpm exec tsx --tsconfig apis/api-journeys/tsconfig.app.json -r tsconfig-paths/register apis/api-journeys/src/scripts/fix-cross-team-visitors.ts"
       }
+    },
+    "test-unit": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "options": {
+        "command": "node tools/scripts/test-mcp-unit.mjs api-journeys"
+      }
     }
   }
 }

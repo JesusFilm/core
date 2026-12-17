@@ -18,11 +18,42 @@ import { getUserFromPayload } from '@core/yoga/firebaseClient'
 import { getInteropContext } from '@core/yoga/interop'
 
 import { env } from './env'
+import {
+  adminActionId,
+  adminActionKind,
+  captureAdminActions
+} from './lib/adminActionScope'
+import {
+  coordinateJourneyPermissionMutations,
+  createJourneyPermissionCoordinator,
+  journeyPermissionsEnvironment,
+  useJourneyMcpPermissions
+} from './lib/mcpPermissions'
+import {
+  createJourneyReadHandler,
+  journeyReadsEnvironment,
+  useJourneyMcpReads
+} from './lib/mcpReads'
+import {
+  privatePreviewCachePolicy,
+  usePrivatePreview
+} from './lib/privatePreview'
 import { logger } from './logger'
 import { schema } from './schema'
 import { Context } from './schema/authScopes'
+import { connectionMembershipCachePolicy } from './schema/journey/agentEligibleJourneys.query'
+
+captureAdminActions(schema)
 
 export const cache = createInMemoryCache()
+
+const readConfig = journeyReadsEnvironment(process.env, env.JOURNEYS_ADMIN_URL)
+const permissionConfig = journeyPermissionsEnvironment(process.env)
+const permissionCoordinator = permissionConfig
+  ? createJourneyPermissionCoordinator(permissionConfig, prisma, logger)
+  : undefined
+if (permissionCoordinator)
+  coordinateJourneyPermissionMutations(schema, permissionCoordinator)
 
 export const yoga = createYoga<
   Record<string, unknown>,
@@ -46,6 +77,8 @@ export const yoga = createYoga<
       return {
         ...initContextCache(),
         type: 'authenticated',
+        adminActionId: adminActionId(request.headers),
+        adminActionKind: adminActionKind(request.headers),
         user: { ...user, roles: currentRoles },
         currentRoles
       }
@@ -66,7 +99,19 @@ export const yoga = createYoga<
     }
   },
   plugins: [
+    useJourneyMcpPermissions(permissionCoordinator),
+    useJourneyMcpReads(
+      readConfig
+        ? createJourneyReadHandler(readConfig, prisma, logger)
+        : undefined
+    ),
     tracingPlugin,
+    usePrivatePreview(prisma),
+    {
+      onResponse: ({ response }) => {
+        response.headers.set('Cache-Control', 'private, no-store')
+      }
+    },
     useForwardedJWT({}),
     process.env.NODE_ENV !== 'test'
       ? useHmacSignatureValidation({
@@ -84,8 +129,15 @@ export const yoga = createYoga<
           session: () => null,
           cache,
           ttlPerSchemaCoordinate: {
+            Journey: 0,
+            'Query._entities': 0,
+            'Query.journeySimpleGet': 0,
             'Journey.blockTypenames': 0,
             'Query.adminJourney': 0,
+            'Query.adminJourneyUpdate': 0,
+            'Query.journeyAiEditing': 0,
+            ...connectionMembershipCachePolicy,
+            ...privatePreviewCachePolicy,
             'Query.adminJourneys': 0,
             'Query.customDomain': 0,
             'Query.customDomains': 0,

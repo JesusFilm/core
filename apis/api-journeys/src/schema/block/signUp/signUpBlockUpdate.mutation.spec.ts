@@ -1,7 +1,8 @@
 import { type MockedFunction, vi } from 'vitest'
 
 import { getClient } from '../../../../test/client'
-import { prismaMock } from '../../../../test/prismaMock'
+import { mockJourneyRead } from '../../../../test/journeyReadFixture'
+import { createTransactionMock, prismaMock } from '../../../../test/prismaMock'
 import { Action, ability } from '../../../lib/auth/ability'
 import { fetchBlockWithJourneyAcl } from '../../../lib/auth/fetchBlockWithJourneyAcl'
 import { graphql } from '../../../lib/graphql/subgraphGraphql'
@@ -41,6 +42,7 @@ describe('signUpBlockUpdate', () => {
 
   beforeEach(() => {
     vi.clearAllMocks()
+    mockJourneyRead()
   })
 
   it('updates sign up block when authorized', async () => {
@@ -51,7 +53,7 @@ describe('signUpBlockUpdate', () => {
     })
     mockAbility.mockReturnValue(true)
 
-    const tx = {
+    const tx = createTransactionMock({
       block: {
         update: vi.fn().mockResolvedValue({
           id,
@@ -65,7 +67,7 @@ describe('signUpBlockUpdate', () => {
       },
       action: { upsert: vi.fn(), delete: vi.fn() },
       journey: { update: vi.fn().mockResolvedValue({ id: 'journeyId' }) }
-    }
+    })
     prismaMock.$transaction.mockImplementation(async (cb: any) => await cb(tx))
 
     const result = await authClient({
@@ -137,7 +139,7 @@ describe('signUpBlockUpdate', () => {
       typename: 'IconBlock'
     } as any)
 
-    const tx = {
+    const tx = createTransactionMock({
       block: {
         update: vi.fn().mockResolvedValue({
           id,
@@ -151,7 +153,7 @@ describe('signUpBlockUpdate', () => {
       },
       action: { upsert: vi.fn(), delete: vi.fn() },
       journey: { update: vi.fn().mockResolvedValue({ id: 'journeyId' }) }
-    }
+    })
     prismaMock.$transaction.mockImplementation(async (cb: any) => await cb(tx))
 
     const result = await authClient({

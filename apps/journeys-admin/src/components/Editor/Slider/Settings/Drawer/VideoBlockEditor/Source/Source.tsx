@@ -58,7 +58,8 @@ interface SourceProps {
   selectedBlock: TreeBlock<VideoBlock> | null
   onChange: (
     block: VideoBlockUpdateInput,
-    shouldFocus?: boolean
+    shouldFocus?: boolean,
+    actionContext?: Record<string, unknown>
   ) => Promise<void>
 }
 

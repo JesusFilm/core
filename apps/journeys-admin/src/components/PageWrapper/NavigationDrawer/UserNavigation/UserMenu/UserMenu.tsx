@@ -19,6 +19,7 @@ import Mail1 from '@core/shared/ui/icons/Mail1'
 import { GetMe_me_AuthenticatedUser as ApiUser } from '../../../../../../__generated__/GetMe'
 import { User } from '../../../../../libs/auth'
 import { logout } from '../../../../../libs/auth/firebase'
+import { JourneyAiEditingBadge } from '../../../../JourneyAiEditingBadge'
 import { LanguageSwitcher } from '../../../../LanguageSwitcher'
 import { MenuItem } from '../../../../MenuItem'
 
@@ -94,6 +95,15 @@ export function UserMenu({
             await router.push(`/email-preferences/${apiUser.email}`)
           }
           testId="EmailPreferences"
+        />
+        <MenuItem
+          label={t('Connected agents')}
+          icon={<JourneyAiEditingBadge variant="icon" />}
+          onClick={async () => {
+            handleProfileClose()
+            await router.push('/agents')
+          }}
+          testId="ConnectedAgents"
         />
         <MenuItem
           label={t('Language')}

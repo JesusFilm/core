@@ -25,9 +25,17 @@ vi.mock('graphql-sse', () => ({
 }))
 
 vi.mock('../auth/firebase', () => ({
-  logout: vi.fn().mockResolvedValue(undefined)
+  logout: vi.fn().mockResolvedValue(undefined),
+  getFirebaseAuth: () => ({
+    authStateReady: async () => undefined,
+    currentUser: {
+      uid: accountSession.uid,
+      getIdToken: async () => 'account-token'
+    }
+  })
 }))
 
+const accountSession = vi.hoisted(() => ({ uid: 'alice' }))
 const mockCreateClient = createClient as MockedFunction<typeof createClient>
 const mockLogout = logout as MockedFunction<typeof logout>
 
@@ -54,11 +62,90 @@ function mockOperation(
 }
 
 describe('createApolloClient', () => {
+  afterEach(() => vi.unstubAllGlobals())
+  it('rejects a queued account-scoped dismissal after Firebase switches accounts', async () => {
+    accountSession.uid = 'alice'
+    let release!: (response: Response) => void
+    const fetchMock = vi.fn().mockImplementationOnce(
+      () =>
+        new Promise<Response>((resolve) => {
+          release = resolve
+        })
+    )
+    vi.stubGlobal('fetch', fetchMock)
+    const client = createApolloClient()
+    const first = client.mutate({
+      mutation: gql`
+        mutation First {
+          first
+        }
+      `
+    })
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledOnce())
+    const dismissal = client
+      .mutate({
+        mutation: gql`
+          mutation Dismiss {
+            dismissed
+          }
+        `,
+        context: { expectedUserId: 'alice' }
+      })
+      .then(
+        () => undefined,
+        (error: Error) => error
+      )
+    accountSession.uid = 'bob'
+    release(
+      new Response(JSON.stringify({ data: { first: true } }), {
+        headers: { 'Content-Type': 'application/json' }
+      })
+    )
+    await first
+    expect(await dismissal).toEqual(new Error('Session changed'))
+    expect(fetchMock).toHaveBeenCalledOnce()
+    client.stop()
+  })
   beforeEach(() => {
     mockCreateClient.mockReturnValue({
       subscribe: vi.fn()
     } as unknown as ReturnType<typeof createClient>)
   })
+
+  it.each(['undo', 'redo', 'invalid', undefined])(
+    'forwards validated action metadata %s with its unchanged ID',
+    async (kind) => {
+      accountSession.uid = 'alice'
+      const fetchMock = vi.fn(
+        async (_input: RequestInfo | URL, _init?: RequestInit) =>
+          new Response(JSON.stringify({ data: { saved: true } }), {
+            headers: { 'Content-Type': 'application/json' }
+          })
+      )
+      vi.stubGlobal('fetch', fetchMock)
+      const client = createApolloClient()
+      await client.mutate({
+        mutation: gql`
+          mutation Save {
+            saved
+          }
+        `,
+        context: {
+          adminActionId: '8d504d34-0d93-408c-b494-ac49f7e42920',
+          adminActionKind: kind
+        }
+      })
+      const init = fetchMock.mock.calls[0][1] as RequestInit
+      const headers = new Headers(init.headers)
+      expect(headers.get('x-journey-admin-action-id')).toBe(
+        '8d504d34-0d93-408c-b494-ac49f7e42920'
+      )
+      expect(headers.get('x-journey-admin-action-kind')).toBe(
+        kind === 'undo' || kind === 'redo' ? kind : null
+      )
+      client.stop()
+    }
+  )
 
   it('should create Apollo client with SSE support', () => {
     const client = createApolloClient()

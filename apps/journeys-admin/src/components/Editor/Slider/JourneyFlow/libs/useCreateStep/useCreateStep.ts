@@ -66,7 +66,7 @@ export function useCreateStep(): (input: CreateStepInput) => void {
         execute: {},
         undo: { stepBeforeDelete: selectedStep }
       },
-      execute() {
+      execute(_parameters?: unknown, actionContext?: Record<string, unknown>) {
         dispatch({
           type: 'SetEditorFocusAction',
           selectedStepId: step.id,
@@ -91,10 +91,11 @@ export function useCreateStep(): (input: CreateStepInput) => void {
           optimisticResponse: {
             stepBlockCreate: step,
             cardBlockCreate: card
-          }
+          },
+          context: actionContext
         })
       },
-      undo({ stepBeforeDelete }) {
+      undo({ stepBeforeDelete }, actionContext?: Record<string, unknown>) {
         dispatch({
           type: 'SetEditorFocusAction',
           selectedStepId: stepBeforeDelete?.id,
@@ -103,10 +104,11 @@ export function useCreateStep(): (input: CreateStepInput) => void {
         void blockDelete(step, {
           optimisticResponse: {
             blockDelete: [step]
-          }
+          },
+          context: actionContext
         })
       },
-      redo() {
+      redo(_parameters?: unknown, actionContext?: Record<string, unknown>) {
         dispatch({
           type: 'SetEditorFocusAction',
           selectedStepId: step.id,
@@ -116,7 +118,8 @@ export function useCreateStep(): (input: CreateStepInput) => void {
           variables: { id: step.id },
           optimisticResponse: {
             blockRestore: [step, card]
-          }
+          },
+          context: actionContext
         })
       }
     })

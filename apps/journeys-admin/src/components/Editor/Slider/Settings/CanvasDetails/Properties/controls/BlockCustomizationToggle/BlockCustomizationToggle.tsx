@@ -87,7 +87,10 @@ export function BlockCustomizationToggle({
         execute: { customizable: newCustomizable },
         undo: { customizable: undoCustomizable }
       },
-      execute({ customizable: value }) {
+      execute(
+        { customizable: value },
+        actionContext?: Record<string, unknown>
+      ) {
         if (targetBlock.__typename === 'ImageBlock') {
           const input: ImageBlockUpdateInput = {
             customizable: value,
@@ -100,7 +103,8 @@ export function BlockCustomizationToggle({
             variables: { id: targetBlock.id, input },
             optimisticResponse: {
               imageBlockUpdate: { ...targetBlock, customizable: value }
-            }
+            },
+            context: actionContext
           })
           return
         }
@@ -110,7 +114,8 @@ export function BlockCustomizationToggle({
             variables: { id: targetBlock.id, input },
             optimisticResponse: {
               videoBlockUpdate: { ...targetBlock, customizable: value }
-            }
+            },
+            context: actionContext
           })
         }
       }

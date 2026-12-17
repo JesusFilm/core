@@ -34,7 +34,10 @@ export function useDeleteEdge(): (rawEdgeSource: RawEdgeSource) => void {
               selectedStepId: step.nextBlockId
             }
           },
-          execute({ nextBlockId, selectedStepId }) {
+          execute(
+            { nextBlockId, selectedStepId },
+            actionContext?: Record<string, unknown>
+          ) {
             dispatch({
               type: 'SetEditorFocusAction',
               selectedStepId,
@@ -51,7 +54,8 @@ export function useDeleteEdge(): (rawEdgeSource: RawEdgeSource) => void {
                   __typename: 'StepBlock',
                   nextBlockId
                 }
-              }
+              },
+              context: actionContext
             })
           }
         })

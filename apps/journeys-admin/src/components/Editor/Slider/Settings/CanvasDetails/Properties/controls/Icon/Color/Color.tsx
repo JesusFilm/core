@@ -50,7 +50,7 @@ export function Color({ id, iconColor }: ColorProps): ReactElement {
             color: iconColor
           }
         },
-        execute({ color }) {
+        execute({ color }, actionContext?: Record<string, unknown>) {
           dispatch({
             type: 'SetEditorFocusAction',
             selectedBlock,
@@ -67,7 +67,8 @@ export function Color({ id, iconColor }: ColorProps): ReactElement {
                 id,
                 color
               }
-            }
+            },
+            context: actionContext
           })
         }
       })

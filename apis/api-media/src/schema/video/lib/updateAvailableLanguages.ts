@@ -4,7 +4,12 @@
 // Used by video.ts, videoVariant.ts, videoPublishChildren.mutation.ts, the
 // variant reconciliation / upload workers, and the seedVideoLanguages worker
 
-import { Prisma, type VideoLabel, prisma } from '@core/prisma/media/client'
+import {
+  Prisma,
+  type VideoLabel,
+  prisma,
+  sourceTransaction
+} from '@core/prisma/media/client'
 
 import { videoCacheReset } from '../../../lib/videoCacheReset'
 import {
@@ -213,7 +218,7 @@ export async function updateVideoAvailableLanguages(
   videoId: string,
   options: AvailableLanguagesSyncOptions = {}
 ): Promise<{ before: string[]; after: string[] }> {
-  const result = await prisma.$transaction(async (tx) => {
+  const result = await sourceTransaction(prisma, async (tx) => {
     await lockVideoRow(tx, videoId)
     return await recomputeAvailableLanguages(tx, videoId)
   })
@@ -241,7 +246,7 @@ export async function withAvailableLanguagesRecompute<T>(
   write: (tx: Prisma.TransactionClient) => Promise<T>,
   options: AvailableLanguagesSyncOptions = {}
 ): Promise<{ value: T; changed: boolean }> {
-  const result = await prisma.$transaction(async (tx) => {
+  const result = await sourceTransaction(prisma, async (tx) => {
     await lockVideoRow(tx, videoId)
     const value = await write(tx)
     const { before, after } = await recomputeAvailableLanguages(tx, videoId)
@@ -302,7 +307,7 @@ export async function removeLanguageFromVideoIfUnused(
   videoId: string,
   languageId: string
 ): Promise<void> {
-  await prisma.$transaction(async (tx) => {
+  await sourceTransaction(prisma, async (tx) => {
     await lockVideoRow(tx, videoId)
 
     const video = await tx.video.findUnique({

@@ -4,6 +4,7 @@ import { z } from 'zod'
 
 import { Block, Prisma, prisma } from '@core/prisma/journeys/client'
 
+import { upsertAdminAction } from '../../lib/adminJourneySaves'
 import { Action, ability, subject } from '../../lib/auth/ability'
 import { recalculateJourneyCustomizable } from '../../lib/recalculateJourneyCustomizable/recalculateJourneyCustomizable'
 import { builder } from '../builder'
@@ -138,17 +139,20 @@ builder.mutationField('blockUpdateAction', (t) =>
           })
         }
 
-        const emailAction = await prisma.action.upsert({
-          where: { parentBlockId: id },
-          create: {
-            ...emailInput,
-            parentBlock: { connect: { id: block.id } }
-          },
-          update: {
-            ...ACTION_UPDATE_RESET,
-            ...emailInput
-          }
-        })
+        const emailAction = await prisma.$transaction(
+          async (tx) =>
+            await upsertAdminAction(tx, block.journeyId, {
+              where: { parentBlockId: id },
+              create: {
+                ...emailInput,
+                parentBlock: { connect: { id: block.id } }
+              },
+              update: {
+                ...ACTION_UPDATE_RESET,
+                ...emailInput
+              }
+            })
+        )
         await recalculateJourneyCustomizable(block.journeyId)
         return emailAction
       }
@@ -172,65 +176,77 @@ builder.mutationField('blockUpdateAction', (t) =>
           ...omit(navigateToBlockInput, 'blockId'),
           block: { connect: { id: input.blockId } }
         }
-        const navigateAction = await prisma.action.upsert({
-          where: { parentBlockId: id },
-          create: {
-            ...inputWithBlockConnection,
-            parentBlock: { connect: { id: block.id } }
-          },
-          update: {
-            ...ACTION_UPDATE_RESET,
-            ...inputWithBlockConnection
-          }
-        })
+        const navigateAction = await prisma.$transaction(
+          async (tx) =>
+            await upsertAdminAction(tx, block.journeyId, {
+              where: { parentBlockId: id },
+              create: {
+                ...inputWithBlockConnection,
+                parentBlock: { connect: { id: block.id } }
+              },
+              update: {
+                ...ACTION_UPDATE_RESET,
+                ...inputWithBlockConnection
+              }
+            })
+        )
         await recalculateJourneyCustomizable(block.journeyId)
         return navigateAction
       }
 
       if (isLink) {
-        const linkAction = await prisma.action.upsert({
-          where: { parentBlockId: id },
-          create: {
-            ...linkInput,
-            parentBlock: { connect: { id: block.id } }
-          },
-          update: {
-            ...ACTION_UPDATE_RESET,
-            ...linkInput
-          }
-        })
+        const linkAction = await prisma.$transaction(
+          async (tx) =>
+            await upsertAdminAction(tx, block.journeyId, {
+              where: { parentBlockId: id },
+              create: {
+                ...linkInput,
+                parentBlock: { connect: { id: block.id } }
+              },
+              update: {
+                ...ACTION_UPDATE_RESET,
+                ...linkInput
+              }
+            })
+        )
         await recalculateJourneyCustomizable(block.journeyId)
         return linkAction
       }
 
       if (isPhone) {
-        const phoneAction = await prisma.action.upsert({
-          where: { parentBlockId: id },
-          create: {
-            ...phoneInput,
-            parentBlock: { connect: { id: block.id } }
-          },
-          update: {
-            ...ACTION_UPDATE_RESET,
-            ...phoneInput
-          }
-        })
+        const phoneAction = await prisma.$transaction(
+          async (tx) =>
+            await upsertAdminAction(tx, block.journeyId, {
+              where: { parentBlockId: id },
+              create: {
+                ...phoneInput,
+                parentBlock: { connect: { id: block.id } }
+              },
+              update: {
+                ...ACTION_UPDATE_RESET,
+                ...phoneInput
+              }
+            })
+        )
         await recalculateJourneyCustomizable(block.journeyId)
         return phoneAction
       }
 
       if (isChat) {
-        const chatAction = await prisma.action.upsert({
-          where: { parentBlockId: id },
-          create: {
-            ...chatInput,
-            parentBlock: { connect: { id: block.id } }
-          },
-          update: {
-            ...ACTION_UPDATE_RESET,
-            ...chatInput
-          }
-        })
+        const chatAction = await prisma.$transaction(
+          async (tx) =>
+            await upsertAdminAction(tx, block.journeyId, {
+              where: { parentBlockId: id },
+              create: {
+                ...chatInput,
+                parentBlock: { connect: { id: block.id } }
+              },
+              update: {
+                ...ACTION_UPDATE_RESET,
+                ...chatInput
+              }
+            })
+        )
         await recalculateJourneyCustomizable(block.journeyId)
         return chatAction
       }

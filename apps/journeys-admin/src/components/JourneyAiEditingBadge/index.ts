@@ -1,0 +1,1 @@
+export { JourneyAiEditingBadge } from './JourneyAiEditingBadge'

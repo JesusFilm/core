@@ -35,6 +35,8 @@
     "prepare": "husky install",
     "setup:local": "tools/scripts/setup-local.sh",
     "dev:api": "nf start",
+    "dev:mcp": "nf --procfile Procfile.mcp start",
+    "mcp:local": "tsx tools/scripts/mcp-local.ts",
     "services:up": "docker compose -f docker-compose.services.yml --profile analytics up -d --wait",
     "services:up:base": "docker compose -f docker-compose.services.yml up -d --wait",
     "services:stop": "docker compose -f docker-compose.services.yml --profile analytics stop"
@@ -52,6 +54,7 @@
     "@apollo/client": "^4.2.12",
     "@apollo/client-integration-nextjs": "^0.14.5",
     "@apollo/subgraph": "~2.14.4",
+    "@aws-crypto/sha256-js": "5.2.0",
     "@aws-sdk/client-ecs": "^3.752.0",
     "@aws-sdk/client-s3": "^3.679.0",
     "@aws-sdk/lib-storage": "^3.825.0",

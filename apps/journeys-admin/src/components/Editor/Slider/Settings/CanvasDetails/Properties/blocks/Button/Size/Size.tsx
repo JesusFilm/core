@@ -44,7 +44,7 @@ export function Size(): ReactElement {
         execute: { size },
         undo: { size: selectedBlock.size }
       },
-      execute({ size }) {
+      execute({ size }, actionContext?: Record<string, unknown>) {
         dispatch({
           type: 'SetEditorFocusAction',
           selectedBlock,
@@ -61,7 +61,8 @@ export function Size(): ReactElement {
               size,
               __typename: 'ButtonBlock'
             }
-          }
+          },
+          context: actionContext
         })
       }
     })

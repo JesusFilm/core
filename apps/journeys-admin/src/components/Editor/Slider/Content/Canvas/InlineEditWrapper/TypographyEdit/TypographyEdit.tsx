@@ -93,7 +93,10 @@ export function TypographyEdit({
           runDispatch: true
         }
       },
-      execute({ content, context, runDispatch }) {
+      execute(
+        { content, context, runDispatch },
+        actionContext?: Record<string, unknown>
+      ) {
         if (runDispatch)
           dispatch({
             type: 'SetEditorFocusAction',
@@ -113,8 +116,11 @@ export function TypographyEdit({
             }
           },
           context: {
-            debounceKey: `TypographyBlock:${id}`,
-            ...context
+            ...{
+              debounceKey: `TypographyBlock:${id}`,
+              ...context
+            },
+            ...actionContext
           }
         })
       }

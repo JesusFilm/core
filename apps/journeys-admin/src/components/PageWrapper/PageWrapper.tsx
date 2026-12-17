@@ -26,6 +26,7 @@ interface PageWrapperProps {
   fadeInNavBar?: boolean
   backHref?: string
   backHrefHistory?: boolean
+  mainBodyOverlay?: ReactNode
   mainHeaderChildren?: ReactNode
   mainBodyPadding?: boolean
   children?: ReactNode
@@ -52,6 +53,7 @@ export function PageWrapper({
   fadeInNavBar = false,
   backHref,
   backHrefHistory,
+  mainBodyOverlay,
   mainHeaderChildren,
   mainBodyPadding = true,
   children,
@@ -112,12 +114,18 @@ export function PageWrapper({
           )}
 
           <Stack
+            data-ai-setup-banner-region
             direction={{ xs: 'column', md: 'row' }}
             sx={{
+              position: 'relative',
               flexGrow: 1,
               backgroundColor: backgroundColor ?? 'background.default',
               ...(background != null && { background }),
-              width: '100%',
+              minWidth: 0,
+              width: {
+                xs: '100%',
+                md: showNavBar ? `calc(100% - ${navbar.width})` : '100%'
+              },
               pt: { xs: showAppHeader ? toolbar.height : 0, md: 0 },
 
               pb: {
@@ -132,7 +140,7 @@ export function PageWrapper({
                 <Box
                   sx={{
                     position: 'fixed',
-                    bottom: 16,
+                    bottom: 'calc(16px + var(--ai-setup-overlay-height, 0px))',
                     right: 16,
                     // Below modals (1300) so FAB doesn't overlap dialog buttons (NES-1474)
                     zIndex: (theme) => theme.zIndex.fab
@@ -178,6 +186,8 @@ export function PageWrapper({
                           ? `calc(100vw - ${navbar.width})`
                           : '100vw'
                   },
+                  position: 'relative',
+                  minHeight: 0,
                   height: showMainHeader
                     ? `calc(100% - ${toolbar.height})`
                     : '100%'
@@ -196,6 +206,7 @@ export function PageWrapper({
               <SidePanel title={sidePanelTitle}>{sidePanelChildren}</SidePanel>
             )}
             {customSidePanel != null && customSidePanel}
+            {mainBodyOverlay}
           </Stack>
         </Stack>
       </Box>

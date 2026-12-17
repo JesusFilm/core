@@ -3,6 +3,7 @@ import omit from 'lodash/omit'
 
 import { prisma } from '@core/prisma/journeys/client'
 
+import { upsertAdminAction } from '../../../lib/adminJourneySaves'
 import { Action, ability, subject } from '../../../lib/auth/ability'
 import { recalculateJourneyCustomizable } from '../../../lib/recalculateJourneyCustomizable/recalculateJourneyCustomizable'
 import { builder } from '../../builder'
@@ -69,19 +70,22 @@ builder.mutationField('blockUpdateNavigateToBlockAction', (t) =>
       }
 
       // Create or update the action
-      const action = await prisma.action.upsert({
-        where: { parentBlockId: id },
-        create: {
-          ...omit(input, 'blockId'),
-          parentBlock: { connect: { id: block.id } },
-          block: { connect: { id: input.blockId } }
-        },
-        update: {
-          ...ACTION_UPDATE_RESET,
-          ...omit(input, 'blockId'),
-          block: { connect: { id: input.blockId } }
-        }
-      })
+      const action = await prisma.$transaction(
+        async (tx) =>
+          await upsertAdminAction(tx, block.journeyId, {
+            where: { parentBlockId: id },
+            create: {
+              ...omit(input, 'blockId'),
+              parentBlock: { connect: { id: block.id } },
+              block: { connect: { id: input.blockId } }
+            },
+            update: {
+              ...ACTION_UPDATE_RESET,
+              ...omit(input, 'blockId'),
+              block: { connect: { id: input.blockId } }
+            }
+          })
+      )
 
       await recalculateJourneyCustomizable(block.journeyId)
 

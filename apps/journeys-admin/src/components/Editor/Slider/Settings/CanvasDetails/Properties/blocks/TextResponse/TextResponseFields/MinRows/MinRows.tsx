@@ -45,7 +45,7 @@ export function MinRows(): ReactElement {
           minRows: selectedBlock.minRows
         }
       },
-      execute({ minRows }) {
+      execute({ minRows }, actionContext?: Record<string, unknown>) {
         dispatch({
           type: 'SetEditorFocusAction',
           selectedBlock,
@@ -63,7 +63,8 @@ export function MinRows(): ReactElement {
               minRows,
               __typename: 'TextResponseBlock'
             }
-          }
+          },
+          context: actionContext
         })
       }
     })

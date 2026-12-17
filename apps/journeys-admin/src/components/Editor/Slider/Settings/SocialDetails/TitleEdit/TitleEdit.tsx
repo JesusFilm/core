@@ -70,6 +70,7 @@ export function TitleEdit({
       {initialValues != null ? (
         <Formik
           initialValues={initialValues}
+          enableReinitialize
           validationSchema={seoTitleSchema}
           onSubmit={noop}
         >

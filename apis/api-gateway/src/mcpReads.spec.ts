@@ -1,0 +1,301 @@
+import { generateKeyPairSync, randomUUID } from 'node:crypto'
+
+import {
+  fingerprint,
+  readRequest,
+  signEnvelope
+} from '@core/yoga/mcp/readContract'
+
+import { commonConfig } from './common.config'
+import { useMcpReads } from './mcpReads'
+
+const keys = generateKeyPairSync('rsa', { modulusLength: 2048 })
+const config = {
+  issuer: 'http://127.0.0.1:4011',
+  audience: 'http://127.0.0.1:4000/mcp/reads',
+  environment: 'local',
+  publicKey: keys.publicKey.export({ format: 'jwk' }),
+  ownerUrl: 'http://127.0.0.1:4004/internal/mcp/reads',
+  internalSecret: 'controlled-gateway-secret-at-least-32'
+}
+const input = { tool: 'journeys_list', input: { limit: 20 } }
+const credential = (
+  request: unknown = input,
+  overrides: Record<string, unknown> = {}
+) =>
+  signEnvelope(
+    {
+      purpose: 'gateway-dynamic-read-v1',
+      ...config,
+      executorId: randomUUID(),
+      subject: 'alice',
+      clientId: 'client',
+      connectionId: 'connection',
+      grantVersion: 1,
+      journeyIds: ['journey'],
+      mode: 'view',
+      requestId: randomUUID(),
+      requestHash: fingerprint(request),
+      expiresAt: Date.now() + 60000,
+      consentExpiresAt: Date.now() + 60000,
+      consentHistoryGeneration: 0,
+      scope: 'journeys:read',
+      ...overrides
+    },
+    keys.privateKey.export({ format: 'jwk' })
+  )
+
+async function invoke(request: Request, configured = true) {
+  const endResponse = vi.fn()
+  const hook = useMcpReads(configured ? config : undefined).onRequest
+  if (typeof hook !== 'function') throw new Error('Missing request hook')
+  await hook({ request, endResponse } as unknown as Parameters<typeof hook>[0])
+  return endResponse.mock.calls[0]?.[0] as Response | undefined
+}
+
+describe('MCP gateway relay', () => {
+  const fetchOwner = vi.fn()
+
+  beforeEach(() => {
+    fetchOwner.mockReset()
+    vi.stubGlobal('fetch', fetchOwner)
+  })
+
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('forwards Admin identity and Undo/Redo metadata only to the owning API', async () => {
+    const propagate = commonConfig.propagateHeaders?.fromClientToSubgraphs
+    if (typeof propagate !== 'function') throw new Error('Missing propagation')
+    for (const kind of ['undo', 'redo', 'invalid']) {
+      const request = new Request('http://gateway/', {
+        headers: {
+          'x-journey-admin-action-id': 'unchanged',
+          'x-journey-admin-action-kind': kind
+        }
+      })
+      for (const subgraphName of [
+        'api-journeys-modern',
+        'api-users',
+        'api-media',
+        'api-analytics',
+        'api-languages'
+      ]) {
+        const headers = await propagate({ request, subgraphName })
+        if (subgraphName === 'api-journeys-modern')
+          expect(headers).toMatchObject({
+            'x-journey-admin-action-id': 'unchanged',
+            'x-journey-admin-action-kind': kind
+          })
+        else {
+          expect(headers).not.toHaveProperty('x-journey-admin-action-id')
+          expect(headers).not.toHaveProperty('x-journey-admin-action-kind')
+        }
+      }
+    }
+  })
+
+  it('constructs a fixed ordinary Media operation and forwards only its restricted context to federation', async () => {
+    const request = readRequest.parse({
+      tool: 'journey_media_start',
+      input: {
+        journeyId: 'journey',
+        kind: 'image_upload',
+        idempotencyKey: 'file',
+        file: {
+          name: 'one.png',
+          mime: 'image/png',
+          size: 100,
+          sha256: 'a'.repeat(64)
+        }
+      }
+    })
+    const token = credential(request, {
+      mode: 'edit',
+      scope: 'journeys:edit',
+      policy: 'eligible-journeys',
+      policyVersion: 1
+    })
+    const hook = useMcpReads(config).onRequest
+    if (typeof hook !== 'function') throw new Error('Missing hook')
+    const setRequest = vi.fn(),
+      endResponse = vi.fn()
+    const permitId = randomUUID()
+    await hook({
+      request: new Request('http://gateway/mcp/media', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `MCP ${token}`
+        },
+        body: JSON.stringify({ request, stage: 'read', permitId })
+      }),
+      setRequest,
+      endResponse
+    } as never)
+    expect(endResponse).not.toHaveBeenCalled()
+    const forwarded = setRequest.mock.calls[0][0] as Request
+    expect(new URL(forwarded.url).pathname).toBe('/')
+    expect(forwarded.headers.has('authorization')).toBe(false)
+    const propagate = commonConfig.propagateHeaders?.fromClientToSubgraphs
+    if (typeof propagate !== 'function') throw new Error('Missing propagation')
+    const subgraphHeaders = await propagate({
+      request: forwarded,
+      subgraphName: 'api-media'
+    })
+    expect(subgraphHeaders).toMatchObject({
+      'interop-token': '',
+      'x-mcp-media': forwarded.headers.get('x-mcp-media')
+    })
+    expect(subgraphHeaders).not.toHaveProperty('authorization')
+    expect(await forwarded.json()).toMatchObject({
+      query: expect.stringContaining('createCloudflareUploadByFile'),
+      variables: { journeyId: 'journey' }
+    })
+    expect(
+      JSON.parse(
+        Buffer.from(
+          forwarded.headers.get('x-mcp-media')!,
+          'base64url'
+        ).toString('utf8')
+      )
+    ).toEqual({ request, credential: token, stage: 'read', permitId })
+    expect(fetchOwner).not.toHaveBeenCalled()
+  })
+
+  it('accepts only bound file operations on the restricted GraphQL entry point', async () => {
+    const request = {
+      tool: 'journey_media_start',
+      input: {
+        journeyId: 'journey',
+        kind: 'image_upload',
+        idempotencyKey: 'file',
+        file: {
+          name: 'one.png',
+          mime: 'image/png',
+          size: 100,
+          sha256: 'a'.repeat(64)
+        }
+      }
+    }
+    const token = credential(request, {
+      mode: 'edit',
+      scope: 'journeys:edit',
+      policy: 'eligible-journeys',
+      policyVersion: 1
+    })
+    const hook = useMcpReads(config).onRequest
+    if (typeof hook !== 'function') throw new Error('Missing hook')
+    for (const extra of [
+      { query: 'mutation { deleteCloudflareImage(id: "foreign") }' },
+      { variables: { journeyId: 'foreign' } }
+    ]) {
+      const endResponse = vi.fn(),
+        setRequest = vi.fn()
+      await hook({
+        request: new Request('http://gateway/mcp/media', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `MCP ${token}`
+          },
+          body: JSON.stringify({
+            request,
+            stage: 'read',
+            permitId: randomUUID(),
+            ...extra
+          })
+        }),
+        endResponse,
+        setRequest
+      } as never)
+      expect((endResponse.mock.calls[0][0] as Response).status).toBe(403)
+      expect(setRequest).not.toHaveBeenCalled()
+    }
+    expect(fetchOwner).not.toHaveBeenCalled()
+  })
+
+  it('denies a forged Media context on ordinary GraphQL and preserves the Firebase path', async () => {
+    expect(
+      (
+        await invoke(
+          new Request('http://gateway/', {
+            headers: { 'x-mcp-media': 'forged' }
+          })
+        )
+      )?.status
+    ).toBe(403)
+    expect(
+      await invoke(
+        new Request('http://gateway/', {
+          headers: { Authorization: 'JWT ordinary-firebase-token' }
+        })
+      )
+    ).toBeUndefined()
+  })
+
+  it('leaves ordinary GraphQL to federation and denies restricted credentials there', async () => {
+    expect(await invoke(new Request('http://gateway/graphql'))).toBeUndefined()
+    expect(
+      (
+        await invoke(
+          new Request('http://gateway/graphql', {
+            headers: { Authorization: 'MCP private-token' }
+          })
+        )
+      )?.status
+    ).toBe(403)
+    expect(fetchOwner).not.toHaveBeenCalled()
+  })
+
+  it('denies missing configuration, malformed credentials and forged internal headers before forwarding', async () => {
+    const invalidHeaders: Record<string, string>[] = [
+      {},
+      { Authorization: 'MCP invalid' },
+      { 'x-mcp-context': 'forged' }
+    ]
+    for (const headers of invalidHeaders) {
+      const response = await invoke(
+        new Request('http://gateway/mcp/reads', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', ...headers },
+          body: '{}'
+        })
+      )
+      expect(response?.status).toBe(403)
+      expect(await response?.text()).not.toContain('forged')
+    }
+    expect(
+      (await invoke(new Request('http://gateway/mcp/reads'), false))?.status
+    ).toBe(403)
+    expect(fetchOwner).not.toHaveBeenCalled()
+  })
+
+  it('forwards a bound read only to its owner and contains dependency failures', async () => {
+    const token = credential()
+    const request = () =>
+      new Request('http://gateway/mcp/reads', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `MCP ${token}`
+        },
+        body: JSON.stringify({ request: input, stage: 'read' })
+      })
+    fetchOwner.mockResolvedValueOnce(Response.json({ data: { journeys: [] } }))
+    const response = await invoke(request())
+    expect(response?.status).toBe(200)
+    expect(await response?.json()).toEqual({ data: { journeys: [] } })
+    expect(response?.headers.get('Cache-Control')).toBe('private, no-store')
+    expect(fetchOwner).toHaveBeenCalledWith(
+      config.ownerUrl,
+      expect.objectContaining({
+        redirect: 'error',
+        headers: expect.objectContaining({ 'x-mcp-context': token })
+      })
+    )
+    fetchOwner.mockRejectedValueOnce(new Error('private-provider-secret'))
+    const failed = await invoke(request())
+    expect(failed?.status).toBe(403)
+    expect(await failed?.text()).not.toContain('private-provider-secret')
+  })
+})

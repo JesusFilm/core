@@ -47,7 +47,7 @@ export function Required(): ReactElement {
           required: selectedBlock.required
         }
       },
-      execute({ required }) {
+      execute({ required }, actionContext?: Record<string, unknown>) {
         void textResponseRequiredUpdate({
           variables: {
             id: selectedBlock.id,
@@ -59,7 +59,8 @@ export function Required(): ReactElement {
               required,
               __typename: 'TextResponseBlock'
             }
-          }
+          },
+          context: actionContext
         })
       }
     })

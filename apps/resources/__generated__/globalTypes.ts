@@ -416,6 +416,19 @@ export enum VideoVariantDownloadQuality {
   uhd = "uhd",
 }
 
+export enum VisitorStatus {
+  checkMarkSymbol = "checkMarkSymbol",
+  partyPopper = "partyPopper",
+  prohibited = "prohibited",
+  redExclamationMark = "redExclamationMark",
+  redQuestionMark = "redQuestionMark",
+  robotFace = "robotFace",
+  star = "star",
+  thumbsDown = "thumbsDown",
+  thumbsUp = "thumbsUp",
+  warning = "warning",
+}
+
 export interface ButtonClickEventCreateInput {
   id?: string | null;
   blockId: string;
@@ -487,10 +500,18 @@ export interface JourneyCustomizationDescriptionTranslateInput {
 }
 
 export interface JourneyProfileUpdateInput {
+  aiSetupBannerDismissed?: boolean | null;
   lastActiveTeamId?: string | null;
   journeyFlowBackButtonClicked?: boolean | null;
   plausibleJourneyFlowViewed?: boolean | null;
   plausibleDashboardViewed?: boolean | null;
+}
+
+export interface JourneyViewEventCreateInput {
+  id?: string | null;
+  journeyId: string;
+  label?: string | null;
+  value?: string | null;
 }
 
 export interface JourneysFilter {
@@ -676,6 +697,18 @@ export interface VideosFilter {
   published?: boolean | null;
   locked?: boolean | null;
   updatedAt?: DateTimeFilter | null;
+}
+
+export interface VisitorUpdateInput {
+  email?: string | null;
+  name?: string | null;
+  messagePlatform?: MessagePlatform | null;
+  messagePlatformId?: string | null;
+  notes?: string | null;
+  status?: VisitorStatus | null;
+  countryCode?: string | null;
+  referrer?: string | null;
+  phone?: string | null;
 }
 
 //==============================================================

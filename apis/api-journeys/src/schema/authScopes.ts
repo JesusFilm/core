@@ -15,6 +15,8 @@ interface PublicContext extends BaseContext {
 
 export interface AuthenticatedContext extends BaseContext {
   type: 'authenticated'
+  adminActionId?: string
+  adminActionKind?: 'undo' | 'redo'
   user: User
   currentRoles: Role[]
 }

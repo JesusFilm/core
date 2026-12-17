@@ -108,7 +108,7 @@ export function Color(): ReactElement {
           color: selectedBlock.settings?.color
         }
       },
-      execute({ color }) {
+      execute({ color }, actionContext?: Record<string, unknown>) {
         dispatch({
           type: 'SetEditorFocusAction',
           selectedStep,
@@ -128,7 +128,8 @@ export function Color(): ReactElement {
               },
               __typename: 'TypographyBlock'
             }
-          }
+          },
+          context: actionContext
         })
       }
     })

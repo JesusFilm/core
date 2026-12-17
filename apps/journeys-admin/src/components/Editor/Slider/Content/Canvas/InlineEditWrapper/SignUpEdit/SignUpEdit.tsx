@@ -79,7 +79,10 @@ export function SignUpEdit({
           runDispatch: true
         }
       },
-      execute({ submitLabel, context, runDispatch }) {
+      execute(
+        { submitLabel, context, runDispatch },
+        actionContext?: Record<string, unknown>
+      ) {
         if (runDispatch)
           dispatch({
             type: 'SetEditorFocusAction',
@@ -99,8 +102,11 @@ export function SignUpEdit({
             }
           },
           context: {
-            debounceKey: `SignUpBlock:${id}`,
-            ...context
+            ...{
+              debounceKey: `SignUpBlock:${id}`,
+              ...context
+            },
+            ...actionContext
           }
         })
       }

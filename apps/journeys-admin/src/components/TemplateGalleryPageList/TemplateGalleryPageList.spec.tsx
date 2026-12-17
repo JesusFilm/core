@@ -105,6 +105,7 @@ const journeysMock: MockLink.MockedResponse<GetAdminJourneys> = {
         {
           __typename: 'Journey',
           id: 'journey-1',
+          aiEditingEnabled: null,
           title: 'Welcome Tour',
           createdAt: '2026-04-30T00:00:00.000Z',
           publishedAt: '2026-05-01T00:00:00.000Z',

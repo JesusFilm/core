@@ -357,7 +357,7 @@ export function CardPoll(): ReactElement {
 
     add({
       parameters: { execute: {}, undo: {} },
-      execute() {
+      execute(_parameters?: unknown, actionContext?: Record<string, unknown>) {
         void cardPollCreate({
           variables: {
             imageInput: {
@@ -481,10 +481,11 @@ export function CardPoll(): ReactElement {
                 }
               }
             })
-          }
+          },
+          context: actionContext
         })
       },
-      undo() {
+      undo(_parameters?: unknown, actionContext?: Record<string, unknown>) {
         void cardPollDelete({
           variables: {
             imageId: imageBlock.id,
@@ -529,10 +530,11 @@ export function CardPoll(): ReactElement {
               })
               cache.gc()
             })
-          }
+          },
+          context: actionContext
         })
       },
-      redo() {
+      redo(_parameters?: unknown, actionContext?: Record<string, unknown>) {
         void cardPollRestore({
           variables: {
             imageId: imageBlock.id,
@@ -589,7 +591,8 @@ export function CardPoll(): ReactElement {
                 })
               })
             })
-          }
+          },
+          context: actionContext
         })
       }
     })

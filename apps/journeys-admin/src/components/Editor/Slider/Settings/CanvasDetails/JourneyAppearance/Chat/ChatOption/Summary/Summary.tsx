@@ -71,7 +71,7 @@ export function Summary({
           execute: { link: currentLink, platform: currentPlatform },
           undo: {}
         },
-        execute({ link, platform }) {
+        execute({ link, platform }, actionContext?: Record<string, unknown>) {
           void journeyChatButtonCreate({
             variables: {
               journeyId,
@@ -100,10 +100,11 @@ export function Summary({
                   }
                 })
               }
-            }
+            },
+            context: actionContext
           })
         },
-        undo() {
+        undo(_parameters?: unknown, actionContext?: Record<string, unknown>) {
           if (createdButtonId == null) return
           const idToRemove = createdButtonId
           void journeyChatButtonRemove({
@@ -125,7 +126,8 @@ export function Summary({
                 })
                 cache.evict({ id: `ChatButton:${idToRemove}` })
               }
-            }
+            },
+            context: actionContext
           })
         }
       })
@@ -138,7 +140,10 @@ export function Summary({
           execute: {},
           undo: { link: currentLink, platform: currentPlatform }
         },
-        execute() {
+        execute(
+          _parameters?: unknown,
+          actionContext?: Record<string, unknown>
+        ) {
           const idToRemove = currentButtonId
           void journeyChatButtonRemove({
             variables: { chatButtonRemoveId: idToRemove },
@@ -159,10 +164,11 @@ export function Summary({
                 })
                 cache.evict({ id: `ChatButton:${idToRemove}` })
               }
-            }
+            },
+            context: actionContext
           })
         },
-        undo({ link, platform }) {
+        undo({ link, platform }, actionContext?: Record<string, unknown>) {
           void journeyChatButtonCreate({
             variables: {
               journeyId,
@@ -191,7 +197,8 @@ export function Summary({
                   }
                 })
               }
-            }
+            },
+            context: actionContext
           })
         }
       })

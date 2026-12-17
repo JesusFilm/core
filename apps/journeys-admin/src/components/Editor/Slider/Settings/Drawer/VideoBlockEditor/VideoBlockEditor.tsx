@@ -31,7 +31,8 @@ interface VideoBlockEditorProps {
   selectedBlock: TreeBlock<VideoBlock> | null
   onChange: (
     input: VideoBlockUpdateInput,
-    shouldFocus?: boolean
+    shouldFocus?: boolean,
+    actionContext?: Record<string, unknown>
   ) => Promise<void>
 }
 

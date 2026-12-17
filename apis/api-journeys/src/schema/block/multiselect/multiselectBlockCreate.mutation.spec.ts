@@ -1,7 +1,8 @@
 import { type MockedFunction, vi } from 'vitest'
 
 import { getClient } from '../../../../test/client'
-import { prismaMock } from '../../../../test/prismaMock'
+import { mockJourneyRead } from '../../../../test/journeyReadFixture'
+import { createTransactionMock, prismaMock } from '../../../../test/prismaMock'
 import { Action, ability } from '../../../lib/auth/ability'
 import { fetchJourneyWithAclIncludes } from '../../../lib/auth/fetchJourneyWithAclIncludes'
 import { graphql } from '../../../lib/graphql/subgraphGraphql'
@@ -44,6 +45,7 @@ describe('multiselectBlockCreate', () => {
 
   beforeEach(() => {
     vi.clearAllMocks()
+    mockJourneyRead()
     prismaMock.block.findMany.mockResolvedValue([])
     // Prevent Pothos Prisma plugin from attempting to call unmocked prisma methods
     prismaMock.block.findUnique.mockResolvedValue({
@@ -61,7 +63,7 @@ describe('multiselectBlockCreate', () => {
     ;(fetchJourneyWithAclIncludes as any).mockResolvedValue({ id: 'journeyId' })
     mockAbility.mockReturnValue(true)
 
-    const tx = {
+    const tx = createTransactionMock({
       block: {
         create: vi.fn().mockResolvedValue({
           id: 'blockId',
@@ -77,7 +79,7 @@ describe('multiselectBlockCreate', () => {
         findMany: vi.fn().mockResolvedValue([])
       },
       journey: { update: vi.fn().mockResolvedValue({ id: 'journeyId' }) }
-    }
+    })
     prismaMock.$transaction.mockImplementation(async (cb: any) => await cb(tx))
 
     const result = await authClient({
@@ -138,7 +140,7 @@ describe('multiselectBlockCreate', () => {
   // min/max removed from create input; defaults to null
 
   it('starts with min & max null on create', async () => {
-    const tx = {
+    const tx = createTransactionMock({
       block: {
         create: vi.fn().mockImplementation(async (args) => ({
           id: 'blockId',
@@ -154,7 +156,7 @@ describe('multiselectBlockCreate', () => {
         findMany: vi.fn().mockResolvedValue([])
       },
       journey: { update: vi.fn().mockResolvedValue({ id: 'journeyId' }) }
-    }
+    })
     ;(fetchJourneyWithAclIncludes as any).mockResolvedValue({ id: 'journeyId' })
     mockAbility.mockReturnValue(true)
     prismaMock.$transaction.mockImplementation(async (cb: any) => await cb(tx))

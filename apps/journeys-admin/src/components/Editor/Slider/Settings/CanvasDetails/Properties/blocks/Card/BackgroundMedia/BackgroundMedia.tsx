@@ -114,7 +114,10 @@ export function BackgroundMedia(): ReactElement {
           execute: {},
           undo: {}
         },
-        execute() {
+        execute(
+          _parameters?: unknown,
+          actionContext?: Record<string, unknown>
+        ) {
           void deleteBlock({
             variables: {
               id: coverBlock.id,
@@ -135,10 +138,11 @@ export function BackgroundMedia(): ReactElement {
                 coverBlock,
                 data?.blockDelete
               )
-            }
+            },
+            context: actionContext
           })
         },
-        undo() {
+        undo(_parameters?: unknown, actionContext?: Record<string, unknown>) {
           void restoreBlock({
             variables: {
               id: coverBlock.id,
@@ -159,7 +163,8 @@ export function BackgroundMedia(): ReactElement {
                 cache,
                 journey.id
               )
-            }
+            },
+            context: actionContext
           })
         }
       })

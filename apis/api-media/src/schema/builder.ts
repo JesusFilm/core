@@ -21,6 +21,7 @@ import { MediaRole, prisma } from '@core/prisma/media/client'
 import { User } from '@core/yoga/firebaseClient'
 import { InteropContext } from '@core/yoga/interop'
 
+import type { McpUploadContext } from '../lib/mcpMediaUpload'
 import { contextIsSuperAdmin } from '../lib/superAdmin'
 
 const PrismaPlugin = pluginName
@@ -38,6 +39,7 @@ interface AuthenticatedContext extends BaseContext {
   type: 'authenticated'
   user: User
   currentRoles: MediaRole[]
+  mcpUpload?: McpUploadContext
 }
 
 interface LocalInteropContext extends BaseContext, InteropContext {
@@ -126,7 +128,8 @@ export const builder = new SchemaBuilder<{
       switch (context.type) {
         case 'authenticated':
           return {
-            isAuthenticated: context.user.email != null,
+            isAuthenticated:
+              context.user.email != null || context.mcpUpload != null,
             isAnonymous: context.user.email == null,
             isPublisher: context.currentRoles.includes('publisher'),
             isYoutubeAdmin: context.currentRoles.includes('youtubeAdmin'),

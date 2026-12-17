@@ -152,6 +152,7 @@ describe('adminJourneys', () => {
       acceptedTermsAt: new Date(),
       journeyFlowBackButtonClicked: null,
       plausibleJourneyFlowViewed: null,
+      aiSetupBannerDismissed: null,
       plausibleDashboardViewed: null
     })
     prismaMock.journey.findMany.mockResolvedValue([mockJourney as any])
@@ -181,6 +182,7 @@ describe('adminJourneys', () => {
       acceptedTermsAt: new Date(),
       journeyFlowBackButtonClicked: null,
       plausibleJourneyFlowViewed: null,
+      aiSetupBannerDismissed: null,
       plausibleDashboardViewed: null
     })
     prismaMock.journey.findMany.mockResolvedValue([mockJourney as any])

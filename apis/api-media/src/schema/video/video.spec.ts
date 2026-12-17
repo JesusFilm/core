@@ -404,6 +404,7 @@ describe('video', () => {
           blurhash: null,
           blurhashAttemptedAt: null,
           teamId: null,
+          mcpUpload: null,
           isAi: null
         }
       ],

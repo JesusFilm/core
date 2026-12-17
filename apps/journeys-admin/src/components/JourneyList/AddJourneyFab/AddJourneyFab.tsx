@@ -33,7 +33,7 @@ export function AddJourneyFab(): ReactElement {
       }}
       sx={{
         position: 'fixed',
-        bottom: MOBILE_FAB_BOTTOM_OFFSET,
+        bottom: `calc(${MOBILE_FAB_BOTTOM_OFFSET}px + var(--ai-setup-overlay-height, 0px))`,
         right:
           MOBILE_FAB_RIGHT_OFFSET +
           MOBILE_HELPSCOUT_FAB_WIDTH +

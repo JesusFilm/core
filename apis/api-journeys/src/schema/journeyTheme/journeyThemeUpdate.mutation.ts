@@ -2,6 +2,7 @@ import { GraphQLError } from 'graphql'
 
 import { prisma } from '@core/prisma/journeys/client'
 
+import { saveAdminContent } from '../../lib/adminJourneySaves'
 import { Action, ability, subject } from '../../lib/auth/ability'
 import { builder } from '../builder'
 
@@ -50,15 +51,27 @@ builder.mutationField('journeyThemeUpdate', (t) =>
             { extensions: { code: 'FORBIDDEN' } }
           )
 
-        return prisma.journeyTheme.update({
-          ...query,
-          where: { id: String(id) },
-          data: {
-            headerFont: input.headerFont ?? undefined,
-            bodyFont: input.bodyFont ?? undefined,
-            labelFont: input.labelFont ?? undefined
-          }
-        })
+        return prisma.$transaction(
+          async (tx) =>
+            await saveAdminContent(
+              tx,
+              {
+                journeyId: journeyTheme.journey.id,
+                entity: 'journeyTheme',
+                id: String(id)
+              },
+              async () =>
+                await tx.journeyTheme.update({
+                  ...query,
+                  where: { id: String(id) },
+                  data: {
+                    headerFont: input.headerFont ?? undefined,
+                    bodyFont: input.bodyFont ?? undefined,
+                    labelFont: input.labelFont ?? undefined
+                  }
+                })
+            )
+        )
       }
     })
 )

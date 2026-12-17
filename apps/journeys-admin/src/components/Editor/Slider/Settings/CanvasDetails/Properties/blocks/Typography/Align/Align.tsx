@@ -64,7 +64,7 @@ export function Align(): ReactElement {
           align: selectedBlock.align
         }
       },
-      execute({ align }) {
+      execute({ align }, actionContext?: Record<string, unknown>) {
         dispatch({
           type: 'SetEditorFocusAction',
           selectedStep,
@@ -81,7 +81,8 @@ export function Align(): ReactElement {
               align,
               __typename: 'TypographyBlock'
             }
-          }
+          },
+          context: actionContext
         })
       }
     })

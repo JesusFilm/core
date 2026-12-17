@@ -1,8 +1,9 @@
-import { gql } from '@apollo/client'
 import { useQuery } from '@apollo/client/react'
 import Box from '@mui/material/Box'
+import Chip from '@mui/material/Chip'
 import Fade from '@mui/material/Fade'
 import { useTheme } from '@mui/material/styles'
+import useMediaQuery from '@mui/material/useMediaQuery'
 import {
   Background,
   type Edge,
@@ -23,6 +24,7 @@ import {
   useNodesState
 } from '@xyflow/react'
 import { useRouter } from 'next/compat/router'
+import { useTranslation } from 'next-i18next/pages'
 import {
   type MouseEvent,
   type ReactElement,
@@ -45,17 +47,25 @@ import type {
   GetStepBlocksWithPositionVariables,
   GetStepBlocksWithPosition_blocks_StepBlock
 } from '../../../../../__generated__/GetStepBlocksWithPosition'
+import { GET_STEP_BLOCKS_WITH_POSITION } from '../../../../libs/useAdminJourneyQuery/useAdminJourneyQuery'
 import { useJourneyUpdateMutation } from '../../../../libs/useJourneyUpdateMutation'
 import { useStepBlockPositionUpdateMutation } from '../../../../libs/useStepBlockPositionUpdateMutation'
+import { useAgentActivity } from '../../AgentActivityContext'
 import { useEditorLayout } from '../../EditorLayoutContext'
+import { useJourneyUpdate } from '../../JourneyUpdateContext'
 
 import { AnalyticsOverlaySwitch } from './AnalyticsOverlaySwitch'
+import { CommittedJourneyFocus } from './CommittedJourneyFocus'
 import { Controls } from './Controls'
 import { CustomEdge } from './edges/CustomEdge'
 import { ReferrerEdge } from './edges/ReferrerEdge'
 import { StartEdge } from './edges/StartEdge'
 import { JourneyAnalyticsCard } from './JourneyAnalyticsCard'
-import { type PositionMap, arrangeSteps } from './libs/arrangeSteps'
+import {
+  type PositionMap,
+  arrangeSteps,
+  initializeStepPositions
+} from './libs/arrangeSteps'
 import { convertToEdgeSource } from './libs/convertToEdgeSource'
 import { transformSteps } from './libs/transformSteps'
 import { useCreateStepFromAction } from './libs/useCreateStepFromAction'
@@ -91,22 +101,16 @@ const analyticEdgeStyles = {
   }
 }
 
-export const GET_STEP_BLOCKS_WITH_POSITION = gql`
-  query GetStepBlocksWithPosition($journeyIds: [ID!]) {
-    blocks(where: { journeyIds: $journeyIds, typenames: ["StepBlock"] }) {
-      ... on StepBlock {
-        id
-        x
-        y
-      }
-    }
-  }
-`
+export { GET_STEP_BLOCKS_WITH_POSITION } from '../../../../libs/useAdminJourneyQuery/useAdminJourneyQuery'
 
 export function JourneyFlow(): ReactElement {
+  const agentActive = useAgentActivity()
+  const { t } = useTranslation('apps-journeys-admin')
+  const committedUpdate = useJourneyUpdate()
   const router = useRouter()
   const { editorAnalytics, teamTemplateCollection } = useFlags()
   const theme = useTheme()
+  const mdUp = useMediaQuery(theme.breakpoints.up('md'), { noSsr: true })
   const {
     state: { steps, activeSlide, showAnalytics, analytics },
     dispatch
@@ -174,7 +178,10 @@ export function JourneyFlow(): ReactElement {
   })
 
   const blockPositionUpdate = useCallback(
-    (input: Array<{ id: string; x: number; y: number }>): void => {
+    (
+      input: Array<{ id: string; x: number; y: number }>,
+      actionContext?: Record<string, unknown>
+    ): void => {
       // check if first element is social preview node
       const socialPreview = input[0]?.id === 'SocialPreview' ? input[0] : null
       // Filter the remaining blocks as step blocks
@@ -196,7 +203,8 @@ export function JourneyFlow(): ReactElement {
               socialNodeX: socialPreview.x,
               socialNodeY: socialPreview.y
             }
-          }
+          },
+          context: actionContext
         })
       }
 
@@ -210,7 +218,8 @@ export function JourneyFlow(): ReactElement {
               ...step,
               __typename: 'StepBlock'
             }))
-          }
+          },
+          context: actionContext
         })
       }
     },
@@ -236,10 +245,24 @@ export function JourneyFlow(): ReactElement {
       const input = [socialPreviewNodeInput, ...stepBlockInputs]
 
       if (onload) {
+        const missingStepPositions = initializeStepPositions(
+          steps,
+          data.blocks as GetStepBlocksWithPosition_blocks_StepBlock[]
+        )
+        const missingSocialPosition =
+          journey.socialNodeX == null || journey.socialNodeY == null
+            ? [
+                {
+                  id: 'SocialPreview',
+                  x: journey.socialNodeX ?? DEFAULT_SOCIAL_NODE_X,
+                  y: journey.socialNodeY ?? DEFAULT_SOCIAL_NODE_Y
+                }
+              ]
+            : []
         // Finish publishing the position query before its optimistic mutations
         // write back to the cache. Reentrant writes can leave useQuery stale.
         await Promise.resolve()
-        blockPositionUpdate(input)
+        blockPositionUpdate([...missingSocialPosition, ...missingStepPositions])
       } else {
         add({
           parameters: {
@@ -265,12 +288,12 @@ export function JourneyFlow(): ReactElement {
               ]
             }
           },
-          execute({ input }) {
+          execute({ input }, actionContext?: Record<string, unknown>) {
             dispatch({
               type: 'SetEditorFocusAction',
               activeSlide: ActiveSlide.JourneyFlow
             })
-            blockPositionUpdate(input)
+            blockPositionUpdate(input, actionContext)
           }
         })
       }
@@ -487,12 +510,12 @@ export function JourneyFlow(): ReactElement {
           y
         }
       },
-      execute({ x, y }) {
+      execute({ x, y }, actionContext?: Record<string, unknown>) {
         dispatch({
           type: 'SetEditorFocusAction',
           activeSlide: ActiveSlide.JourneyFlow
         })
-        blockPositionUpdate([{ id: node.id, x, y }])
+        blockPositionUpdate([{ id: node.id, x, y }], actionContext)
       }
     })
   }
@@ -520,8 +543,8 @@ export function JourneyFlow(): ReactElement {
           }))
         }
       },
-      execute({ input }) {
-        blockPositionUpdate(input)
+      execute({ input }, actionContext?: Record<string, unknown>) {
+        blockPositionUpdate(input, actionContext)
       }
     })
   }
@@ -645,44 +668,94 @@ export function JourneyFlow(): ReactElement {
       >
         {(isLayered || activeSlide === ActiveSlide.JourneyFlow) && (
           <>
-            <Panel position="top-right">
+            <Panel
+              position="top-left"
+              data-testid="JourneyFlowTopControls"
+              style={{
+                right: 0,
+                display: 'grid',
+                gridTemplateColumns: mdUp
+                  ? 'minmax(0, 1fr) auto minmax(0, 1fr)'
+                  : 'minmax(0, 1fr) auto',
+                gridTemplateAreas: mdUp
+                  ? '"analytics activity add"'
+                  : agentActive
+                    ? '"activity activity" "analytics add"'
+                    : '"analytics add"',
+                gap: 12,
+                alignItems: 'start',
+                pointerEvents: 'none'
+              }}
+            >
+              {agentActive && (
+                <Chip
+                  role="status"
+                  aria-live="polite"
+                  size="small"
+                  label={t('AI agent active')}
+                  sx={{
+                    gridArea: 'activity',
+                    justifySelf: 'center',
+                    mt: mdUp ? 1 : 0,
+                    color: '#166534',
+                    border: '1px solid #4ADE80',
+                    bgcolor: '#F0FDF4',
+                    height: 'auto',
+                    minHeight: 24,
+                    maxWidth: '100%',
+                    '& .MuiChip-label': {
+                      whiteSpace: 'normal',
+                      textAlign: 'center'
+                    }
+                  }}
+                />
+              )}
               {showAnalytics !== true && (
-                <NewStepButton disabled={steps == null || loading} />
+                <Box
+                  sx={{
+                    gridArea: 'add',
+                    justifySelf: 'end',
+                    pointerEvents: 'auto'
+                  }}
+                >
+                  <NewStepButton
+                    disabled={steps == null || loading}
+                    iconOnly={!mdUp}
+                  />
+                </Box>
               )}
+              {journey != null &&
+                ((isTemplate && teamTemplateCollection === true) ||
+                  (!isTemplate && editorAnalytics === true)) && (
+                  <Box
+                    sx={{
+                      gridArea: 'analytics',
+                      minWidth: 0,
+                      pointerEvents: 'auto'
+                    }}
+                  >
+                    {isTemplate ? (
+                      <TemplateInfoHelper />
+                    ) : (
+                      <>
+                        <AnalyticsOverlaySwitch />
+                        <Fade in={showAnalytics} unmountOnExit>
+                          <Box>
+                            <JourneyAnalyticsCard />
+                          </Box>
+                        </Fade>
+                      </>
+                    )}
+                  </Box>
+                )}
             </Panel>
-            {/*
-             * Top-left Panel slot is shared between two affordances, gated by
-             * the journey type:
-             *   - Templates → floating tutorial-info helper (NES-1642), gated
-             *     by `teamTemplateCollection` (same flag the templates-tab
-             *     side panel ships behind, NES-1538).
-             *   - Regular journeys → analytics-overlay switch + card, gated
-             *     by `editorAnalytics`.
-             * Only one branch can match at a time; the Panel itself only
-             * mounts when the active branch's flag is on, preserving the
-             * existing "no Panel when off" behaviour callers rely on.
-             */}
-            {journey != null &&
-              ((isTemplate && teamTemplateCollection === true) ||
-                (!isTemplate && editorAnalytics === true)) && (
-                <Panel position="top-left">
-                  {isTemplate ? (
-                    <TemplateInfoHelper />
-                  ) : (
-                    <>
-                      <AnalyticsOverlaySwitch />
-                      <Fade in={showAnalytics} unmountOnExit>
-                        <Box>
-                          <JourneyAnalyticsCard />
-                        </Box>
-                      </Fade>
-                    </>
-                  )}
-                </Panel>
-              )}
             <Controls handleReset={allBlockPositionUpdate} />
           </>
         )}
+        <CommittedJourneyFocus
+          update={committedUpdate}
+          positions={data?.blocks}
+        />
         <Background
           color="#aaa"
           gap={16}
