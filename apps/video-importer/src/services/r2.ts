@@ -110,7 +110,6 @@ export async function uploadToR2({
 
   console.log(`[R2 Service] Upload completed (${contentLength} bytes written)`)
 
-  // Verify R2 has the exact object before handing the public URL to downstream consumers.
   await verifyFileUpload(r2BucketClient, bucket, key, contentLength)
   console.log('[R2 Service] File verification completed')
 }

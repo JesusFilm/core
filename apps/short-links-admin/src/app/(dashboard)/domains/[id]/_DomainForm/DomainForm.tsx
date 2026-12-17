@@ -28,7 +28,8 @@ import {
   formatDateTime,
   formatDomainLabel,
   isMutationError,
-  parseMutationError
+  parseMutationError,
+  wasPublishSkipped
 } from '../../../../../libs/shortLink'
 import { notify, notifyError } from '../../../../../libs/toast'
 import { useShortLinkAccess } from '../../../../../libs/useShortLinkAccess'
@@ -380,7 +381,7 @@ export function DomainForm(): ReactElement {
         return
       }
       notify(
-        outcome?.data.edgePublishedAt === domain.edgePublishedAt
+        wasPublishSkipped(domain, outcome?.data)
           ? 'Domain saved'
           : 'Domain saved and republished',
         'success'
@@ -402,7 +403,7 @@ export function DomainForm(): ReactElement {
         notify(parseMutationError(outcome).message, 'error')
         return
       }
-      if (outcome?.data.edgePublishedAt === domain.edgePublishedAt) {
+      if (wasPublishSkipped(domain, outcome?.data)) {
         notify(
           'Not published',
           'warning',
