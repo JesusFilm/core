@@ -12,12 +12,14 @@ import {
 
 /**
  * Just enough of Redis for the cache: strings with PX, sorted sets, PEXPIRE
- * with NX/GT, and expiry against Date.now (which the tests fake).
+ * with NX/GT, all-or-nothing MULTI, and expiry against Date.now (which the
+ * tests fake).
  */
 class FakeRedis {
   strings = new Map<string, Buffer>()
   sortedSets = new Map<string, Map<string, number>>()
   expiresAt = new Map<string, number>()
+  execError: Error | null = null
 
   private sweep(key: string): void {
     const expiry = this.expiresAt.get(key)
@@ -65,7 +67,7 @@ class FakeRedis {
     return removed
   })
 
-  pipeline = vi.fn(() => {
+  multi = vi.fn(() => {
     const commands: Array<() => void> = []
     const chain = {
       set: (key: string, value: Buffer, _px: 'PX', ttlMs: number) => {
@@ -107,6 +109,8 @@ class FakeRedis {
         return chain
       },
       exec: async () => {
+        // A MULTI that fails to commit applies none of its commands.
+        if (this.execError != null) throw this.execError
         commands.forEach((command) => command())
         return commands.map(() => [null, 'OK'])
       }
@@ -236,7 +240,21 @@ describe('createRedisResponseCache', () => {
 
     await cache.set('op1', result, [{ typename: 'Language' }], 0)
 
-    expect(redis.pipeline).not.toHaveBeenCalled()
+    expect(redis.multi).not.toHaveBeenCalled()
+  })
+
+  it('stores neither the response nor its index when the write fails', async () => {
+    const { cache, redis, logger } = setup()
+    redis.execError = new Error('Command timed out')
+
+    await cache.set('op1', result, [{ typename: 'Language' }], 1000)
+
+    expect(redis.strings.size).toBe(0)
+    expect(redis.sortedSets.size).toBe(0)
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.objectContaining({ operation: 'set' }),
+      'response cache redis operation failed'
+    )
   })
 
   it('invalidates every response containing a type', async () => {
@@ -316,7 +334,7 @@ describe('createRedisResponseCache', () => {
 
     it('does not throw from set or invalidate', async () => {
       const { cache, redis } = setup()
-      redis.pipeline.mockImplementation(() => {
+      redis.multi.mockImplementation(() => {
         throw new Error('Connection is closed.')
       })
       redis.rename.mockRejectedValue(new Error('Connection is closed.'))
