@@ -1,6 +1,5 @@
 import { swaggerUI } from '@hono/swagger-ui'
 import { OpenAPIHono } from '@hono/zod-openapi'
-import { compress } from 'hono/compress'
 import { etag } from 'hono/etag'
 import { HTTPException } from 'hono/http-exception'
 import { handle } from 'hono/vercel'
@@ -16,13 +15,9 @@ import { taxonomies } from './_taxonomies'
 
 const app = new OpenAPIHono().basePath('/v2')
 
-app.use(
-  '*',
-  compress({
-    threshold: 1024
-  })
-)
-
+// Do not compress here: Next drops Content-Encoding from route handler
+// responses, so clients would get gzip bytes they cannot read. Next compresses
+// the response itself.
 app.use('*', etag())
 
 app.use('*', async (c, next) => {
