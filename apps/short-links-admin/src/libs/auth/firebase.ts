@@ -7,7 +7,7 @@ import {
   inMemoryPersistence,
   initializeAuth,
   signInWithPopup,
-  useDeviceLanguage
+  useDeviceLanguage as applyDeviceLanguage
 } from 'firebase/auth'
 
 import { clientConfig } from './config'
@@ -45,8 +45,7 @@ function getGoogleProvider(auth: Auth): GoogleAuthProvider {
   const provider = new GoogleAuthProvider()
   provider.addScope('profile')
   provider.addScope('email')
-  // eslint-disable-next-line react-hooks/rules-of-hooks
-  useDeviceLanguage(auth)
+  applyDeviceLanguage(auth)
   provider.setCustomParameters({
     display: 'popup'
   })
