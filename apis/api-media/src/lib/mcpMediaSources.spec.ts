@@ -61,8 +61,7 @@ function fixture() {
     internalSecret: 'synthetic-internal-at-least-32-characters',
     authorityUrl: 'https://auth.example',
     authoritySecret: 'synthetic-authority-at-least-32-characters',
-    imageAccount: 'account',
-    flags: async () => ({ mediaLibrary: true, websiteMode: false })
+    imageAccount: 'account'
   }
   const handler = createMediaSourceHandler(
     config,
@@ -91,13 +90,21 @@ function fixture() {
       })
     )
   }
-  const invoke = (source: Record<string, unknown>) =>
-    post({ request, sources: [source] })
-  const search = (source: Record<string, unknown>) => {
+  const invoke = (source: Record<string, unknown>, allowLibrary = false) =>
+    post({
+      request,
+      sources: [source],
+      ...(allowLibrary ? { mediaLibraryAllowed: true } : {})
+    })
+  const search = (source: Record<string, unknown>, allowLibrary = false) => {
     const input = { journeyId: 'journey', ...source }
     const request = readRequest.parse({ tool: 'journey_media_search', input })
     claims.requestHash = fingerprint(request)
-    return post({ request, search: request.input })
+    return post({
+      request,
+      search: request.input,
+      ...(allowLibrary ? { mediaLibraryAllowed: true } : {})
+    })
   }
   providers.image.mockResolvedValue({
     kind: 'image',
@@ -113,13 +120,21 @@ function fixture() {
     providers,
     claims,
     invoke,
-    search,
-    config
+    search
   }
 }
 
 describe('media source owner', () => {
   beforeEach(() => vi.clearAllMocks())
+
+  it('requires library authorization in the signed source request', async () => {
+    const f = fixture()
+    f.media.cloudflareImage.findMany.mockResolvedValue([])
+    expect((await f.search({ source: 'library' })).status).toBe(403)
+    expect(f.media.cloudflareImage.findMany).not.toHaveBeenCalled()
+    expect((await f.search({ source: 'library' }, true)).status).toBe(200)
+    expect(f.media.cloudflareImage.findMany).toHaveBeenCalledOnce()
+  })
 
   it('resolves a Watch URL by exact variant, in Watch candidate order', async () => {
     const f = fixture()
@@ -212,14 +227,17 @@ describe('media source owner', () => {
   it('resolves a confirmed ordinary file image under its originating connection without a generation job', async () => {
     const f = fixture()
     const id = '11111111-1111-4111-8111-111111111111'
-    f.config.flags = async () => ({ mediaLibrary: false, websiteMode: false })
     f.media.cloudflareImage.findFirst.mockResolvedValue({
       id,
       teamId: 'team',
       uploaded: true,
       mcpUpload: { connectionId: 'connection', journeyId: 'journey' }
     } as never)
-    expect((await f.invoke({ source: 'upload', jobId: id })).status).toBe(200)
+    const response = await f.invoke({ source: 'upload', jobId: id })
+    expect(response.status).toBe(200)
+    expect(await response.json()).toMatchObject({
+      data: { requiresMediaLibrary: false }
+    })
     expect(f.media.cloudflareImage.findFirst).toHaveBeenCalledWith({
       where: { id, userId: 'alice', uploaded: true }
     })
@@ -255,42 +273,52 @@ describe('media source owner', () => {
     }
   )
 
-  it('resolves a ready file video without the retired video-job ledger', async () => {
-    const f = fixture()
-    f.config.flags = async () => ({ mediaLibrary: false, websiteMode: false })
-    f.media.muxVideo.findFirst.mockResolvedValue({
-      id: 'video',
-      readyToStream: true,
-      playbackId: 'playback',
-      duration: 10,
-      name: 'Uploaded',
-      subtitles: [],
-      mcpUpload: { connectionId: 'connection', journeyId: 'journey' }
-    } as never)
-    f.providers.catalog.mockResolvedValue(undefined)
-    f.media.mcpMediaJob.findFirst.mockResolvedValue(null)
-    expect((await f.invoke({ source: 'mux', videoId: 'video' })).status).toBe(
-      200
-    )
-    expect(f.media.mcpMediaJob.findFirst).not.toHaveBeenCalled()
-    expect(f.media.muxVideo.findFirst).toHaveBeenCalledWith(
-      expect.objectContaining({
-        where: expect.objectContaining({
-          readyToStream: true,
-          userId: 'alice',
-          duration: { gte: 3 }
-        })
+  it.each([false, true])(
+    'resolves a ready video from the current connection without depending on library access (%s)',
+    async (allowLibrary) => {
+      const f = fixture()
+      f.media.muxVideo.findFirst.mockResolvedValue({
+        id: 'video',
+        readyToStream: true,
+        playbackId: 'playback',
+        duration: 10,
+        name: 'Uploaded',
+        subtitles: [],
+        mcpUpload: { connectionId: 'connection', journeyId: 'journey' }
+      } as never)
+      f.providers.catalog.mockResolvedValue(undefined)
+      f.media.mcpMediaJob.findFirst.mockResolvedValue(null)
+      const response = await f.invoke(
+        { source: 'mux', videoId: 'video' },
+        allowLibrary
+      )
+      expect(response.status).toBe(200)
+      expect(await response.json()).toMatchObject({
+        data: { requiresMediaLibrary: false }
       })
-    )
-  })
+      expect(f.media.mcpMediaJob.findFirst).not.toHaveBeenCalled()
+      expect(f.media.muxVideo.findFirst).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({
+            readyToStream: true,
+            userId: 'alice',
+            duration: { gte: 3 }
+          })
+        })
+      )
+    }
+  )
 
   it('requires owner readiness and current dynamic eligibility before releasing an image source', async () => {
     const f = fixture()
     f.media.cloudflareImage.findFirst.mockResolvedValue({
       id: 'asset'
     } as never)
-    const response = await f.invoke({ source: 'library', id: 'asset' })
+    const response = await f.invoke({ source: 'library', id: 'asset' }, true)
     expect(response.status).toBe(200)
+    expect(await response.json()).toMatchObject({
+      data: { requiresMediaLibrary: true }
+    })
     expect(f.media.cloudflareImage.findFirst).toHaveBeenCalledWith({
       where: { id: 'asset', uploaded: true, userId: 'alice' }
     })
@@ -323,7 +351,7 @@ describe('media source owner', () => {
         vi.mocked(postJson)
           .mockResolvedValueOnce({ generation: 4 })
           .mockRejectedValueOnce(new Error('ACCESS_DENIED_OR_NOT_FOUND'))
-      const response = await f.invoke({ source: 'library', id: 'asset' })
+      const response = await f.invoke({ source: 'library', id: 'asset' }, true)
       expect(response.status).toBe(403)
       expect(await response.json()).not.toHaveProperty('data')
     }
@@ -336,7 +364,8 @@ describe('media source owner', () => {
       if (kind === 'view') f.claims.mode = 'view'
       f.media.muxVideo.findFirst.mockResolvedValue(null)
       expect(
-        (await f.invoke({ source: 'mux', videoId: 'private-video' })).status
+        (await f.invoke({ source: 'mux', videoId: 'private-video' }, true))
+          .status
       ).toBe(403)
       if (kind === 'view')
         expect(f.media.muxVideo.findFirst).not.toHaveBeenCalled()

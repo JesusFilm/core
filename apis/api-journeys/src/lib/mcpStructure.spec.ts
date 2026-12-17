@@ -581,7 +581,6 @@ describe('owning structure planner', () => {
         ],
         {
           website: false,
-          websiteMode: false,
           sources: new Map([
             [
               mediaSourceKey(source),
@@ -762,7 +761,6 @@ describe('owning structure planner', () => {
     } as const
     const media = {
       website: false,
-      websiteMode: false,
       sources: new Map<string, ReadyMedia>([
         [
           mediaSourceKey(imageSource),
@@ -995,7 +993,6 @@ describe('owning structure planner', () => {
     })
     const result = await planStructure(tx, journey, commands, {
       website: false,
-      websiteMode: false,
       sources: new Map([
         [
           mediaSourceKey(source),

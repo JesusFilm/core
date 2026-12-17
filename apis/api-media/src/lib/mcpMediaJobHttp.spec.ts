@@ -41,7 +41,6 @@ function fixture() {
     authorityUrl: 'https://auth.example',
     authoritySecret: 'synthetic-secret-at-least-32-characters',
     imageAccount: 'account',
-    flags: async () => ({ mediaLibrary: false, websiteMode: false }),
     adminOrigin: 'https://admin.example',
     internalSecret: 'synthetic-internal-secret-at-least-32'
   }

@@ -8,8 +8,6 @@ import {
   mediaRootClient,
   prisma
 } from '@core/prisma/media/client'
-import { getLaunchDarklyClient } from '@core/shared/ui/getLaunchDarklyClient'
-import { auth } from '@core/yoga/firebaseClient'
 import { createMediaAvailabilityHandler } from '@core/yoga/mcp/mediaAvailability'
 import { readTrustSchema, serviceUrl } from '@core/yoga/mcp/readContract'
 
@@ -22,11 +20,7 @@ import { mediaJobHttp } from './mcpMediaJobHttp'
 import { createMediaJobs } from './mcpMediaJobs'
 import { createMediaMutationGuard } from './mcpMediaMutations'
 import { mediaProviders } from './mcpMediaProviders'
-import {
-  type MediaSourcesConfig,
-  createMediaSourceHandler,
-  useMcpMediaSources
-} from './mcpMediaSources'
+import { createMediaSourceHandler, useMcpMediaSources } from './mcpMediaSources'
 import { createUploadContext } from './mcpMediaUpload'
 import { createUploadExecutor } from './mcpMediaUploadExecution'
 
@@ -37,7 +31,6 @@ export function mediaRuntime(
     journeys?: Parameters<typeof createMediaSourceHandler>[2]
     languages?: Parameters<typeof createMediaSourceHandler>[3]
     providers?: Parameters<typeof createMediaSourceHandler>[4]
-    flags?: MediaSourcesConfig['flags']
     scheduleBackgroundWork?: (work: () => void) => void
     generation?: {
       provider: ImageGenerationProvider
@@ -85,28 +78,7 @@ export function mediaRuntime(
     mutations.run(intent, operation, false, options)
   )
   const handler = createMediaSourceHandler(
-    {
-      ...config,
-      flags:
-        dependencies.flags ??
-        async function flags(userId) {
-          const client = await getLaunchDarklyClient()
-          if (typeof client.variation !== 'function')
-            return { mediaLibrary: false, websiteMode: false }
-          const user = await auth.getUser(userId)
-          const context = {
-            key: userId,
-            firstName: user.displayName,
-            email: user.email
-          }
-          return {
-            mediaLibrary:
-              (await client.variation('mediaLibrary', context, false)) === true,
-            websiteMode:
-              (await client.variation('websiteMode', context, false)) === true
-          }
-        }
-    },
+    config,
     dependencies.media ?? prisma,
     dependencies.journeys ?? journeys,
     dependencies.languages ?? languages,

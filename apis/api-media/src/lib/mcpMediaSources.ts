@@ -45,9 +45,6 @@ export interface MediaSourcesConfig extends ReadTrust {
   authorityUrl: string
   authoritySecret: string
   imageAccount: string
-  flags: (
-    userId: string
-  ) => Promise<{ mediaLibrary: boolean; websiteMode: boolean }>
 }
 export const mediaSourceRequest = z
   .object({
@@ -55,7 +52,8 @@ export const mediaSourceRequest = z
     permitId: z.string().uuid(),
     request: readRequest,
     sources: z.array(mediaResolutionSource).max(200).optional(),
-    search: mediaSearchInput.optional()
+    search: mediaSearchInput.optional(),
+    mediaLibraryAllowed: z.literal(true).optional()
   })
   .strict()
   .refine((value) => Boolean(value.sources) !== Boolean(value.search))
@@ -159,7 +157,12 @@ export function createMediaSourceHandler(
         return journey
       }
       const journey = await check()
-      const flags = await config.flags(claims.subject)
+      const mediaLibraryAllowed = body.mediaLibraryAllowed === true
+      let requiresMediaLibrary = false
+      const requireMediaLibrary = () => {
+        if (!mediaLibraryAllowed) denied()
+        requiresMediaLibrary = true
+      }
       const owner = journey.team.userTeams.length
         ? { OR: [{ userId: claims.subject }, { teamId: journey.teamId }] }
         : { userId: claims.subject }
@@ -202,7 +205,7 @@ export function createMediaSourceHandler(
           return providers.image(imageUrl(image.id))
         }
         if (source.source === 'library') {
-          if (!flags.mediaLibrary) denied()
+          requireMediaLibrary()
           const image = await media.cloudflareImage.findFirst({
             where: { id: source.id, uploaded: true, ...owner }
           })
@@ -258,7 +261,7 @@ export function createMediaSourceHandler(
               })
               .parse(restored)
           } else {
-            if (source.source === 'history' && !flags.mediaLibrary) denied()
+            if (source.source === 'history') requireMediaLibrary()
             image = await journeys.block.findFirst({
               where: {
                 id: source.blockId,
@@ -283,7 +286,7 @@ export function createMediaSourceHandler(
             })
             if (!asset) denied()
             if (
-              !flags.mediaLibrary &&
+              !requiresMediaLibrary &&
               !uploadBindingMatches(asset.mcpUpload, {
                 connectionId: claims.connectionId,
                 journeyId
@@ -300,7 +303,7 @@ export function createMediaSourceHandler(
                 select: { id: true }
               }))
             )
-              denied()
+              requireMediaLibrary()
           } else if (url.hostname !== 'images.unsplash.com') denied()
           return providers.image(src)
         }
@@ -341,13 +344,12 @@ export function createMediaSourceHandler(
           )
             denied()
           if (
-            !flags.mediaLibrary &&
             !uploadBindingMatches(video.mcpUpload, {
               connectionId: claims.connectionId,
               journeyId
             })
           )
-            denied()
+            requireMediaLibrary()
           await providers.catalog(
             `https://stream.mux.com/${video.playbackId}.m3u8`
           )
@@ -418,7 +420,7 @@ export function createMediaSourceHandler(
         const values: Record<string, ReadyMedia> = Object.create(null)
         for (const source of body.sources)
           values[mediaSourceKey(source)] = await resolve(source)
-        data = { sources: values, flags }
+        data = { sources: values, requiresMediaLibrary }
       } else {
         const search = body.search!,
           take = search.limit
@@ -429,6 +431,7 @@ export function createMediaSourceHandler(
           journeyId,
           journey.revision?.revision.toString(),
           sourceGeneration,
+          mediaLibraryAllowed,
           { ...search, cursor: undefined }
         ])
         let skip = 0
@@ -461,7 +464,7 @@ export function createMediaSourceHandler(
         const query = 'query' in search ? search.query?.trim() : undefined
         if (
           ['library', 'history', 'mux'].includes(search.source) &&
-          !flags.mediaLibrary
+          !mediaLibraryAllowed
         )
           denied()
         if (search.source === 'library') {
@@ -763,10 +766,6 @@ export function createMediaSourceHandler(
       if (current.teamId !== journey.teamId) denied()
       if (current.revision?.revision !== journey.revision?.revision)
         throw new Error('REVISION_CONFLICT')
-      if (
-        fingerprint(await config.flags(claims.subject)) !== fingerprint(flags)
-      )
-        denied()
       return Response.json(
         { data },
         { headers: { 'Cache-Control': 'private, no-store' } }

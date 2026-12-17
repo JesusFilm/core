@@ -408,9 +408,7 @@ export function validateLocalProfiles(profiles: LocalProfiles): Diagnostic[] {
         throw new Error()
     if (
       enabled &&
-      (!media.CLOUDFLARE_IMAGE_ACCOUNT ||
-        !media.GOOGLE_APPLICATION_JSON ||
-        !media.LAUNCH_DARKLY_SDK_KEY)
+      (!media.CLOUDFLARE_IMAGE_ACCOUNT || !media.GOOGLE_APPLICATION_JSON)
     )
       throw new Error()
     if (

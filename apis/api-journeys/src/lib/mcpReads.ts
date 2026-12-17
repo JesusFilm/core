@@ -10,6 +10,11 @@ import {
   assertDynamicRead,
   assertDynamicRequest
 } from '@core/yoga/mcp/accessPolicy'
+import {
+  type AuthoringDecision,
+  type AuthoringPlan,
+  verifyAuthoringDecision
+} from '@core/yoga/mcp/authoringContract'
 import { commandRegistry } from '@core/yoga/mcp/editContract'
 import { formCommandNames } from '@core/yoga/mcp/formContract'
 import {
@@ -45,6 +50,10 @@ import { structureCommandNames } from '@core/yoga/mcp/structureContract'
 import { Action, type Journey, journeyAcl } from '../schema/journey/journey.acl'
 
 import { canSignalJourneyActivity, signalJourneyActivity } from './mcpActivity'
+import {
+  mediaLibraryAllowed,
+  requestAuthoringDecision
+} from './mcpAuthoringDecision'
 import {
   discoverJourneys,
   discoveryCursor,
@@ -396,6 +405,22 @@ export function createJourneyReadHandler(
         })
         readPermit = permitId
       }
+      const librarySearch =
+        dataRequest.tool === 'journey_media_search' &&
+        ['library', 'history', 'mux'].includes(dataRequest.input.source)
+      let allowMediaLibrary = false
+      if (librarySearch && config.authoringUrl) {
+        const revision = await db.journeyRevision.findUnique({
+          where: { journeyId: dataRequest.input.journeyId },
+          select: { revision: true }
+        })
+        allowMediaLibrary = await mediaLibraryAllowed(
+          config,
+          credential,
+          dataRequest,
+          (revision?.revision ?? 0n).toString()
+        )
+      }
       const mediaSearch =
         dataRequest.tool === 'journey_media_search' || mediaJob
           ? isFileUpload(dataRequest)
@@ -419,7 +444,12 @@ export function createJourneyReadHandler(
                   request: dataRequest,
                   ...(mediaJob
                     ? { stage: body.stage }
-                    : { search: dataRequest.input })
+                    : {
+                        search: dataRequest.input,
+                        ...(allowMediaLibrary
+                          ? { mediaLibraryAllowed: true }
+                          : {})
+                      })
                 }
               )
           : undefined
@@ -432,6 +462,9 @@ export function createJourneyReadHandler(
           : claims.mode === 'edit' && config.editsEnabled
             ? await probeMediaAvailability(config.media, config)
             : unavailableMedia('disabled')
+      let libraryRelease:
+        | { plan: AuthoringPlan; decision: AuthoringDecision }
+        | undefined
       const result = await db.$transaction(
         async (tx) => {
           if (readPermit) {
@@ -595,8 +628,35 @@ export function createJourneyReadHandler(
               }
             }
           }
-          if (body.stage === 'output' && fingerprint(data) !== body.dataHash)
-            throw new Error('Access denied')
+          if (body.stage === 'output') {
+            if (fingerprint(data) !== body.dataHash)
+              throw new Error('Access denied')
+            if (librarySearch) {
+              const plan: AuthoringPlan = {
+                contractVersion: '1',
+                environment: config.environment as AuthoringPlan['environment'],
+                journeyId: dataRequest.input.journeyId,
+                expectedRevision: (
+                  allowed[0]?.revision?.revision ?? 0n
+                ).toString(),
+                planHash: fingerprint([
+                  permitId,
+                  body.dataHash,
+                  body.outputHash
+                ]),
+                features: ['mediaLibrary'],
+                phase: 'commit'
+              }
+              libraryRelease = {
+                plan,
+                decision: await requestAuthoringDecision(
+                  config,
+                  credential,
+                  plan
+                )
+              }
+            }
+          }
           if (dataRequest.tool !== 'journey_activity')
             await authority('accept', { credential, permitId })
           if (readPermit)
@@ -613,11 +673,19 @@ export function createJourneyReadHandler(
         },
         { isolationLevel: 'RepeatableRead', timeout: 20000 }
       )
-      if (body.stage === 'output')
+      if (body.stage === 'output') {
+        if (libraryRelease)
+          verifyAuthoringDecision(
+            libraryRelease.decision,
+            credential,
+            libraryRelease.plan,
+            config.internalSecret
+          )
         return Response.json(
           { permitId },
           { headers: { 'Cache-Control': 'private, no-store' } }
         )
+      }
       // A successful transaction is positive evidence the bounded read settled.
       // If either response is lost, leave the durable permit unresolved.
       await reconcileJourneyReads(db, config, permitId)
