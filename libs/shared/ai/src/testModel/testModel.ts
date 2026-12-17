@@ -2,28 +2,8 @@ import { MockLanguageModelV4 } from 'ai/test'
 
 import type { OpenrouterFallbackSession } from '../openrouterModel'
 
-/**
- * Test-only helpers for driving the real AI SDK against a stub model.
- *
- * Specs that mock the whole `ai` module never exercise the SDK's own prompt
- * handling — validation, content-part normalisation, structured-output
- * parsing. Those are exactly where a major SDK upgrade breaks us, and they
- * break at runtime rather than at compile time. Building a `MockLanguageModelV4`
- * here keeps the SDK's provider-level result shape (which is versioned and has
- * changed between majors) in one place, so the next upgrade is one edit.
- */
-
 interface CreateStubModelOptions {
-  /**
-   * Text the model returns. Pass a JSON string for structured-output calls.
-   * Pass an array to script one answer per call, in call order; the last
-   * entry repeats once the array runs out.
-   */
   text: string | string[]
-  /**
-   * URL patterns the model accepts by media type. Real vision providers
-   * declare these; without them the SDK downloads the asset itself.
-   */
   supportedUrls?: Record<string, RegExp[]>
 }
 

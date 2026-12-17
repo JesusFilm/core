@@ -168,9 +168,7 @@ describe('geminiModel', () => {
         .mockResolvedValueOnce('retry-ok')
 
       const promise = withGeminiFallback(operation)
-      // Attempt 1 delay: 1000ms (2^0 * BACKOFF_BASE_MS)
       await vi.advanceTimersByTimeAsync(1000)
-      // Attempt 2 delay: 2000ms (2^1 * BACKOFF_BASE_MS)
       await vi.advanceTimersByTimeAsync(2000)
       const result = await promise
 
@@ -195,7 +193,6 @@ describe('geminiModel', () => {
         .mockResolvedValueOnce('fallback-ok')
 
       const promise = withGeminiFallback(operation)
-      // Only one retry delay: 1000ms (2^0 * BACKOFF_BASE_MS)
       await vi.advanceTimersByTimeAsync(1000)
       const result = await promise
 
@@ -375,7 +372,6 @@ describe('geminiModel', () => {
       })
       const session = createGeminiFallbackSession()
 
-      // First call: primary 429 → useFallback flips → fallback succeeds
       const op1 = vi
         .fn()
         .mockRejectedValueOnce(rateLimitError)
@@ -390,7 +386,6 @@ describe('geminiModel', () => {
         expect.objectContaining({ modelId: 'gemini-2.0-flash' })
       )
 
-      // Second call: goes straight to fallback, primary never called
       const op2 = vi.fn().mockResolvedValue('second-fallback')
       const result2 = await session.execute(op2)
 
@@ -400,7 +395,6 @@ describe('geminiModel', () => {
         expect.objectContaining({ modelId: 'gemini-2.0-flash' })
       )
 
-      // Third call: still fallback
       const op3 = vi.fn().mockResolvedValue('third-fallback')
       await session.execute(op3)
       expect(op3.mock.calls[0][0]).toEqual(
@@ -415,7 +409,6 @@ describe('geminiModel', () => {
       })
       const session = createGeminiFallbackSession()
 
-      // First call: exhaust primary (2 attempts) → useFallback flips → fallback succeeds
       const op1 = vi
         .fn()
         .mockRejectedValueOnce(rateLimitError)
@@ -426,7 +419,6 @@ describe('geminiModel', () => {
       await vi.advanceTimersByTimeAsync(1000)
       await p1
 
-      // Second call: fallback with its own backoff (429 then success)
       const op2 = vi
         .fn()
         .mockRejectedValueOnce(rateLimitError)
@@ -474,29 +466,25 @@ describe('geminiModel', () => {
       })
       const session = createGeminiFallbackSession()
 
-      // First call: exhaust primary (2 attempts) → useFallback flips → fallback succeeds
       const op1 = vi
         .fn()
-        .mockRejectedValueOnce(rateLimitError) // primary 0
-        .mockRejectedValueOnce(rateLimitError) // primary 1
-        .mockResolvedValueOnce('ok') // fallback 0
+        .mockRejectedValueOnce(rateLimitError)
+        .mockRejectedValueOnce(rateLimitError)
+        .mockResolvedValueOnce('ok')
 
       const p1 = session.execute(op1)
       await vi.advanceTimersByTimeAsync(1000)
       await p1
 
-      // Second call: useFallback=true, fallback 429s on both attempts → throws.
-      // Attach the rejection handler BEFORE advancing timers to avoid an unhandled
-      // rejection between timer advancement and the assertion.
       const op2 = vi
         .fn()
-        .mockRejectedValueOnce(rateLimitError) // fallback 0
-        .mockRejectedValueOnce(rateLimitError) // fallback 1
+        .mockRejectedValueOnce(rateLimitError)
+        .mockRejectedValueOnce(rateLimitError)
 
       const rejectExpectation = expect(session.execute(op2)).rejects.toThrow(
         'rate limited'
       )
-      await vi.advanceTimersByTimeAsync(1000) // fallback retry delay
+      await vi.advanceTimersByTimeAsync(1000)
       await rejectExpectation
 
       expect(op2).toHaveBeenCalledTimes(2)
@@ -514,14 +502,12 @@ describe('geminiModel', () => {
       })
       const session = createGeminiFallbackSession()
 
-      // First call: exhaust primary (0 retries) → fallback succeeds → useFallback=true
       const op1 = vi
         .fn()
         .mockRejectedValueOnce(rateLimitError)
         .mockResolvedValueOnce('ok')
       await session.execute(op1)
 
-      // Second call: useFallback=true, fallback throws a non-429 error immediately
       const nonRateLimitError = new Error('bad request')
       const op2 = vi.fn().mockRejectedValue(nonRateLimitError)
 
@@ -539,29 +525,20 @@ describe('geminiModel', () => {
       })
       const session = createGeminiFallbackSession()
 
-      // opA exhausts primary on both retries then succeeds on fallback.
-      // A registers its 1s retry timer first, so its timer fires first.
       const opA = vi
         .fn()
-        .mockRejectedValueOnce(rateLimitError) // primary 0
-        .mockRejectedValueOnce(rateLimitError) // primary 1 (A exhausts, sets useFallback=true)
-        .mockResolvedValueOnce('A-fallback') // fallback 0
+        .mockRejectedValueOnce(rateLimitError)
+        .mockRejectedValueOnce(rateLimitError)
+        .mockResolvedValueOnce('A-fallback')
 
-      // opB fails on primary 0 and then should bail — it must NOT make a primary 1 attempt
-      // because A will have set useFallback=true by the time B wakes from its 1s sleep.
       const opB = vi
         .fn()
-        .mockRejectedValueOnce(rateLimitError) // primary 0
-        .mockResolvedValueOnce('B-fallback') // fallback 0 (after bail-out)
+        .mockRejectedValueOnce(rateLimitError)
+        .mockResolvedValueOnce('B-fallback')
 
-      // Start both concurrently. A registers its sleep timer before B does.
       const promiseA = session.execute(opA)
       const promiseB = session.execute(opB)
 
-      // Advancing 1s fires A's timer first (earlier registration). A wakes, exhausts
-      // primary, sets useFallback=true, calls fallback and resolves — all before B's
-      // timer fires. B then wakes, sees shouldAbort()=true, bails without a second
-      // primary attempt, and goes straight to fallback.
       await vi.advanceTimersByTimeAsync(1000)
 
       const [resultA, resultB] = await Promise.all([promiseA, promiseB])
@@ -569,9 +546,7 @@ describe('geminiModel', () => {
       expect(resultA).toBe('A-fallback')
       expect(resultB).toBe('B-fallback')
 
-      // A: primary 0, primary 1, fallback 0 = 3 calls
       expect(opA).toHaveBeenCalledTimes(3)
-      // B: primary 0, fallback 0 = 2 calls — primary 1 was skipped due to bail-out
       expect(opB).toHaveBeenCalledTimes(2)
       expect(opB.mock.calls[0][0]).toEqual(
         expect.objectContaining({ modelId: 'gemini-2.5-flash' })
