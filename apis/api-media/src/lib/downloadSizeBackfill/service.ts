@@ -332,8 +332,9 @@ async function processCandidate(
 /**
  * Finds every Download with a null or nonpositive size, resolves an
  * authoritative byte length per provider, and conditionally repairs it.
- * With `verify`, checks every Download against the length its own URL
- * reports and corrects any that disagree; matches are only counted.
+ * With `verify`, checks every Download (Mux rows against Mux's rendition
+ * filesize, the rest against their URL's length) and corrects any that
+ * disagree; matches are only counted.
  * Defaults to dry-run (apply: false). Processes one bounded, resumable
  * batch per call — pass the previous result's lastProcessedId back in as
  * startAfterId to continue. A single row's failure never aborts the batch.

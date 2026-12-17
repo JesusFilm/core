@@ -28,7 +28,26 @@ type SavedCursor = {
   apply: boolean
   verify?: boolean
   filters: DownloadSizeBackfillFilters
+  applied?: number
+  appliedVideoVariantIds?: string[]
 }
+
+/**
+ * What earlier runs of a resumed backfill wrote. A run killed before its
+ * `finally` never cleared the cache or reindexed, and the rows it fixed now
+ * count as unchanged, so the resumed run has to refresh them too.
+ */
+type ResumeState = {
+  lastProcessedId: string | null
+  applied: number
+  appliedVideoVariantIds: Set<string>
+}
+
+const freshResumeState = (): ResumeState => ({
+  lastProcessedId: null,
+  applied: 0,
+  appliedVideoVariantIds: new Set()
+})
 
 function parseProviderFilter(
   value: string | undefined
@@ -71,7 +90,13 @@ function isSavedCursor(value: unknown): value is SavedCursor {
       : false) &&
     typeof candidate.apply === 'boolean' &&
     typeof candidate.filters === 'object' &&
-    candidate.filters != null
+    candidate.filters != null &&
+    (candidate.applied == null || typeof candidate.applied === 'number') &&
+    (candidate.appliedVideoVariantIds == null ||
+      (Array.isArray(candidate.appliedVideoVariantIds) &&
+        candidate.appliedVideoVariantIds.every(
+          (id) => typeof id === 'string'
+        )))
   )
 }
 
@@ -86,19 +111,19 @@ async function loadCursor(
   apply: boolean,
   verify: boolean,
   filters: DownloadSizeBackfillFilters
-): Promise<string | null> {
+): Promise<ResumeState> {
   let raw: string
   try {
     raw = await readFile(CURSOR_PATH, 'utf-8')
   } catch {
-    return null
+    return freshResumeState()
   }
 
   let parsed: unknown
   try {
     parsed = JSON.parse(raw)
   } catch {
-    return null
+    return freshResumeState()
   }
 
   if (!isSavedCursor(parsed)) {
@@ -106,7 +131,7 @@ async function loadCursor(
       { cursorPath: CURSOR_PATH },
       'Saved cursor has an unrecognized shape; starting from the beginning'
     )
-    return null
+    return freshResumeState()
   }
 
   if (
@@ -126,14 +151,18 @@ async function loadCursor(
       },
       'Saved cursor was produced by a run with a different apply mode, verify mode or filters; starting from the beginning'
     )
-    return null
+    return freshResumeState()
   }
 
-  return parsed.lastProcessedId
+  return {
+    lastProcessedId: parsed.lastProcessedId,
+    applied: parsed.applied ?? 0,
+    appliedVideoVariantIds: new Set(parsed.appliedVideoVariantIds ?? [])
+  }
 }
 
 async function saveCursor(
-  lastProcessedId: string | null,
+  state: ResumeState,
   apply: boolean,
   verify: boolean,
   filters: DownloadSizeBackfillFilters
@@ -141,7 +170,14 @@ async function saveCursor(
   if (!fs.existsSync(REPORT_DIR)) {
     await mkdir(REPORT_DIR, { recursive: true })
   }
-  const cursor: SavedCursor = { lastProcessedId, apply, verify, filters }
+  const cursor: SavedCursor = {
+    lastProcessedId: state.lastProcessedId,
+    apply,
+    verify,
+    filters,
+    applied: state.applied,
+    appliedVideoVariantIds: [...state.appliedVideoVariantIds]
+  }
   await writeFile(CURSOR_PATH, JSON.stringify(cursor, null, 2), 'utf-8')
 }
 
@@ -311,10 +347,11 @@ async function main(): Promise<void> {
   })
 
   const totalSummary = emptyBackfillSummary()
-  let startAfterId = resume ? await loadCursor(apply, verify, filters) : null
+  const state = resume
+    ? await loadCursor(apply, verify, filters)
+    : freshResumeState()
   let hasMore = true
   let batchNumber = 0
-  const appliedVideoVariantIds = new Set<string>()
 
   try {
     while (hasMore) {
@@ -323,7 +360,7 @@ async function main(): Promise<void> {
         apply,
         verify,
         batchSize,
-        startAfterId,
+        startAfterId: state.lastProcessedId,
         filters
       })
 
@@ -332,13 +369,14 @@ async function main(): Promise<void> {
       // ahead of unflushed audit lines.
       mergeSummary(totalSummary, result.summary)
       await writeRecords(reportStream, result.records)
+      state.applied += result.summary.applied
       for (const record of result.records) {
         if (record.outcome === 'applied' && record.videoVariantId != null) {
-          appliedVideoVariantIds.add(record.videoVariantId)
+          state.appliedVideoVariantIds.add(record.videoVariantId)
         }
       }
 
-      startAfterId = result.lastProcessedId
+      state.lastProcessedId = result.lastProcessedId
       hasMore = result.hasMore
 
       logger.info(
@@ -355,12 +393,12 @@ async function main(): Promise<void> {
         `Batch ${batchNumber} processed`
       )
 
-      await saveCursor(startAfterId, apply, verify, filters)
+      await saveCursor(state, apply, verify, filters)
     }
   } finally {
-    if (totalSummary.applied > 0) await clearArclightCache()
-    if (appliedVideoVariantIds.size > 0) {
-      await reindexAlgoliaVideos(appliedVideoVariantIds)
+    if (state.applied > 0) await clearArclightCache()
+    if (state.appliedVideoVariantIds.size > 0) {
+      await reindexAlgoliaVideos(state.appliedVideoVariantIds)
     }
     await closeReportStream(reportStream)
   }

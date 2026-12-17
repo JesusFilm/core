@@ -1,3 +1,5 @@
+import path from 'path'
+
 import { type Mock, vi } from 'vitest'
 
 import { prismaMock } from '../../test/prismaMock'
@@ -296,6 +298,50 @@ describe('backfill-download-sizes main (resumability)', () => {
       expect.anything()
     )
     expect(queue.close).toHaveBeenCalledTimes(1)
+  })
+
+  it('refreshes rows an interrupted apply run wrote when that run is resumed', async () => {
+    process.argv.push('--apply', '--verify')
+    process.env.DOWNLOAD_SIZE_BACKFILL_RESUME = 'true'
+    const cursorPath = path.join(
+      path.resolve('.cache/api-media'),
+      'download-size-backfill-cursor.json'
+    )
+    files.set(
+      cursorPath,
+      JSON.stringify({
+        lastProcessedId: 'd5',
+        apply: true,
+        verify: true,
+        filters: {},
+        applied: 1,
+        appliedVideoVariantIds: ['variant-1']
+      })
+    )
+    mockedRunDownloadSizeBackfill.mockResolvedValueOnce(
+      batchResult({
+        summary: { ...emptyBackfillSummary(), unchanged: 4 },
+        lastProcessedId: 'd9'
+      })
+    )
+    prismaMock.videoVariant.findMany.mockResolvedValue([
+      { videoId: 'video-1' }
+    ] as any)
+
+    await main()
+
+    expect(mockedRunDownloadSizeBackfill).toHaveBeenCalledWith(
+      expect.objectContaining({ startAfterId: 'd5' })
+    )
+    expect(resetArclightMediaCache).toHaveBeenCalledTimes(1)
+    expect(prismaMock.videoVariant.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { id: { in: ['variant-1'] } } })
+    )
+    expect(enqueueVideoAlgoliaSync).toHaveBeenCalledWith(
+      'video-1',
+      { syncVideoRecord: true },
+      expect.anything()
+    )
   })
 
   it('does not touch the Algolia queue when nothing was written', async () => {
