@@ -55,7 +55,7 @@ export function AgentSetup(): ReactElement | null {
 
   const setupPrompt = serverUrl
     ? t(
-        "Help me connect NextSteps MCP to this client at {{url}}. Start the connection if you can, or show me where to add it. If this client supports scope options, request journeys:read and journeys:edit so both access choices are available. I'll choose View only or View and edit and approve the connection on the Next Steps Connect an agent page. Do not ask me to choose access in chat. Once I approve, list the journeys I can access.",
+        "Help me connect NextSteps MCP to the AI client I’m using at {{url}}.\n\nFor a publicly reachable URL, prefer the client’s hosted connector setup. Use the official NextSteps connector if it points to this environment, or add the URL as a custom hosted connector. If hosted setup is unavailable or fails, try the client’s native Streamable HTTP MCP setup. For a localhost or private network URL, start with native setup.\n\nIf you can start the connection, go ahead. Otherwise, show me the exact settings or commands to use. If the client supports choosing scopes, request journeys:read and journeys:edit. I’ll choose View only or View and edit and approve on the Next Steps Connect an agent page.\n\nOnce I approve, list the journeys I can access. If setup fails, tell me which connection path you tried, where it stopped, and the exact error.",
         { url: serverUrl }
       )
     : null
@@ -133,6 +133,28 @@ export function AgentSetup(): ReactElement | null {
             )}
             <Stack spacing={1}>
               <Typography component="h3" variant="h5">
+                {t('Agent setup')}
+              </Typography>
+              <Typography>
+                {t('Copy the following prompt into your agent of choice.')}
+              </Typography>
+              <CopyBox variant="outlined">
+                {setupPrompt && (
+                  <Typography sx={{ whiteSpace: 'pre-line' }}>
+                    {setupPrompt}
+                  </Typography>
+                )}
+                <Button
+                  onClick={() => handleCopy('prompt')}
+                  disabled={!setupPrompt}
+                >
+                  {t('Copy setup prompt')}
+                </Button>
+              </CopyBox>
+            </Stack>
+            <Divider>{t('OR')}</Divider>
+            <Stack spacing={1}>
+              <Typography component="h3" variant="h5">
                 {t('Manual setup')}
               </Typography>
               <Typography>
@@ -144,24 +166,6 @@ export function AgentSetup(): ReactElement | null {
                 {serverUrl && <Typography>{serverUrl}</Typography>}
                 <Button onClick={() => handleCopy('url')} disabled={!serverUrl}>
                   {t('Copy MCP URL')}
-                </Button>
-              </CopyBox>
-            </Stack>
-            <Divider>{t('OR')}</Divider>
-            <Stack spacing={1}>
-              <Typography component="h3" variant="h5">
-                {t('Agent setup')}
-              </Typography>
-              <Typography>
-                {t('Copy the following prompt into your agent of choice.')}
-              </Typography>
-              <CopyBox variant="outlined">
-                {setupPrompt && <Typography>{setupPrompt}</Typography>}
-                <Button
-                  onClick={() => handleCopy('prompt')}
-                  disabled={!setupPrompt}
-                >
-                  {t('Copy setup prompt')}
                 </Button>
               </CopyBox>
             </Stack>

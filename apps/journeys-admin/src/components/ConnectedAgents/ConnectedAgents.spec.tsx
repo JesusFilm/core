@@ -2159,6 +2159,13 @@ describe('ConnectedAgents onboarding', () => {
   )
 
   it('opens focused setup over the connections and restores focus when closed', async () => {
+    const expectedPrompt = `Help me connect NextSteps MCP to the AI client I’m using at https://mcp.example/mcp.
+
+For a publicly reachable URL, prefer the client’s hosted connector setup. Use the official NextSteps connector if it points to this environment, or add the URL as a custom hosted connector. If hosted setup is unavailable or fails, try the client’s native Streamable HTTP MCP setup. For a localhost or private network URL, start with native setup.
+
+If you can start the connection, go ahead. Otherwise, show me the exact settings or commands to use. If the client supports choosing scopes, request journeys:read and journeys:edit. I’ll choose View only or View and edit and approve on the Next Steps Connect an agent page.
+
+Once I approve, list the journeys I can access. If setup fails, tell me which connection path you tried, where it stopped, and the exact error.`
     const user = userEvent.setup()
     const writeText = vi.fn(async () => undefined)
     Object.defineProperty(navigator, 'clipboard', {
@@ -2193,26 +2200,32 @@ describe('ConnectedAgents onboarding', () => {
     ).toBeVisible()
     expect(screen.getByRole('heading', { name: 'Manual setup' })).toBeVisible()
     expect(screen.getByRole('heading', { name: 'Agent setup' })).toBeVisible()
+    expect(
+      within(screen.getByRole('dialog'))
+        .getAllByRole('heading', { level: 3 })
+        .map((heading) => heading.textContent)
+    ).toEqual(['Agent setup', 'Manual setup'])
+    const promptCopy = screen.getByRole('button', { name: 'Copy setup prompt' })
+    const urlCopy = screen.getByRole('button', { name: 'Copy MCP URL' })
+    expect(promptCopy.compareDocumentPosition(urlCopy)).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING
+    )
     expect(screen.getByText('OR')).toBeVisible()
     expect(screen.queryByText('Connection access')).not.toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Copy MCP URL' }))
-    await waitFor(() =>
-      expect(writeText).toHaveBeenCalledWith('https://mcp.example/mcp')
-    )
-    expect(await screen.findByText('Link copied')).toBeVisible()
-    expect(screen.getByRole('dialog')).toBeVisible()
     expect(
-      screen.getByText(
-        "Help me connect NextSteps MCP to this client at https://mcp.example/mcp. Start the connection if you can, or show me where to add it. If this client supports scope options, request journeys:read and journeys:edit so both access choices are available. I'll choose View only or View and edit and approve the connection on the Next Steps Connect an agent page. Do not ask me to choose access in chat. Once I approve, list the journeys I can access."
-      )
-    ).toBeVisible()
-    fireEvent.click(screen.getByRole('button', { name: 'Copy setup prompt' }))
+      screen.getByText(/Help me connect NextSteps MCP/).textContent
+    ).toBe(expectedPrompt)
+    fireEvent.click(promptCopy)
     await waitFor(() =>
-      expect(writeText).toHaveBeenLastCalledWith(
-        "Help me connect NextSteps MCP to this client at https://mcp.example/mcp. Start the connection if you can, or show me where to add it. If this client supports scope options, request journeys:read and journeys:edit so both access choices are available. I'll choose View only or View and edit and approve the connection on the Next Steps Connect an agent page. Do not ask me to choose access in chat. Once I approve, list the journeys I can access."
-      )
+      expect(writeText).toHaveBeenLastCalledWith(expectedPrompt)
     )
     expect(await screen.findByText('Prompt copied')).toBeVisible()
+    expect(screen.getByRole('dialog')).toBeVisible()
+    fireEvent.click(urlCopy)
+    await waitFor(() =>
+      expect(writeText).toHaveBeenLastCalledWith('https://mcp.example/mcp')
+    )
+    expect(await screen.findByText('Link copied')).toBeVisible()
     expect(screen.getByRole('dialog')).toBeVisible()
     expect(
       screen.getByRole('link', { name: 'ChatGPT setup guide' })
