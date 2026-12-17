@@ -1,43 +1,36 @@
-type EnvironmentModule = typeof import('./environment')
-
-async function loadWithGateway(url: string): Promise<EnvironmentModule> {
-  vi.resetModules()
-  vi.stubEnv('NEXT_PUBLIC_GATEWAY_URL', url)
-  return await import(/* webpackChunkName: "environment" */ './environment')
-}
+import {
+  ENVIRONMENT_BANNER_HEIGHT,
+  getEnvironmentBannerHeight,
+  isProductionEnvironment,
+  isStagingEnvironment,
+  shouldShowEnvironmentBanner
+} from './environment'
 
 describe('environment', () => {
-  afterEach(() => {
-    vi.unstubAllEnvs()
-  })
+  it('recognises the stage gateway by hostname', () => {
+    const gatewayUrl = 'https://api-gateway.stage.central.jesusfilm.org/'
 
-  it('recognises the stage gateway by hostname', async () => {
-    const environment = await loadWithGateway(
-      'https://api-gateway.stage.central.jesusfilm.org/'
+    expect(isStagingEnvironment(gatewayUrl)).toBe(true)
+    expect(isProductionEnvironment(gatewayUrl)).toBe(false)
+    expect(shouldShowEnvironmentBanner(gatewayUrl)).toBe(true)
+    expect(getEnvironmentBannerHeight(gatewayUrl)).toBe(
+      ENVIRONMENT_BANNER_HEIGHT
     )
-
-    expect(environment.isStagingEnvironment()).toBe(true)
-    expect(environment.isProductionEnvironment()).toBe(false)
-    expect(environment.shouldShowEnvironmentBanner()).toBe(true)
-    expect(environment.getEnvironmentBannerHeight()).toBe(38)
   })
 
-  it('does not treat a stage hostname elsewhere in the URL as stage', async () => {
-    const environment = await loadWithGateway(
+  it('does not treat a stage hostname elsewhere in the URL as stage', () => {
+    const gatewayUrl =
       'https://evil.example.com/?next=https://api-gateway.stage.central.jesusfilm.org/'
-    )
 
-    expect(environment.isStagingEnvironment()).toBe(false)
-    expect(environment.getEnvironmentBannerHeight()).toBe(0)
+    expect(isStagingEnvironment(gatewayUrl)).toBe(false)
+    expect(getEnvironmentBannerHeight(gatewayUrl)).toBe(0)
   })
 
-  it('recognises production and shows no banner', async () => {
-    const environment = await loadWithGateway(
-      'https://api-gateway.central.jesusfilm.org/'
-    )
+  it('recognises production and shows no banner', () => {
+    const gatewayUrl = 'https://api-gateway.central.jesusfilm.org/'
 
-    expect(environment.isProductionEnvironment()).toBe(true)
-    expect(environment.isStagingEnvironment()).toBe(false)
-    expect(environment.shouldShowEnvironmentBanner()).toBe(false)
+    expect(isProductionEnvironment(gatewayUrl)).toBe(true)
+    expect(isStagingEnvironment(gatewayUrl)).toBe(false)
+    expect(shouldShowEnvironmentBanner(gatewayUrl)).toBe(false)
   })
 })

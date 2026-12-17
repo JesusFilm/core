@@ -142,7 +142,8 @@ export const getStaticProps: GetStaticProps<JourneyPageProps> = async (
             i18nConfig
           ))
         },
-        notFound: true
+        notFound: true,
+        revalidate: 1
       }
     }
     throw e
