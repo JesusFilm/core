@@ -45,7 +45,9 @@ describe('enqueueVideoAlgoliaSync', () => {
   })
 
   it('enqueues a durable, per-video-deduped job when none is pending', async () => {
-    await enqueueVideoAlgoliaSync('video-id', videoOnlyScope)
+    await expect(
+      enqueueVideoAlgoliaSync('video-id', videoOnlyScope)
+    ).resolves.toBe(true)
 
     expect(mockedGetJob).toHaveBeenCalledWith('algolia:video-id')
     expect(mockedQueueAdd).toHaveBeenCalledWith(
@@ -194,7 +196,7 @@ describe('enqueueVideoAlgoliaSync', () => {
 
     await expect(
       enqueueVideoAlgoliaSync('video-id', videoOnlyScope, mockLogger)
-    ).resolves.toBeUndefined()
+    ).resolves.toBe(false)
 
     expect(mockLogger.error).toHaveBeenCalledWith(
       expect.any(Error),
@@ -214,7 +216,7 @@ describe('enqueueVideoAlgoliaSync', () => {
 
     await expect(
       enqueueVideoAlgoliaSync('video-id', videoOnlyScope, mockLogger)
-    ).resolves.toBeUndefined()
+    ).resolves.toBe(false)
 
     expect(mockLogger.error).toHaveBeenCalledWith(
       expect.any(Error),

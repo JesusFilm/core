@@ -66,11 +66,13 @@ export function mergeScope(
 // transaction as the mutation (a transactional outbox), which is the durable
 // dirty-state VMT-320 introduces; a rethrow here would only fail the mutation
 // after its data has already been committed, without making the sync durable.
+// The resolved boolean reports whether the work was queued, for callers such as
+// one-off scripts that must surface a lost sync through their exit code.
 export async function enqueueVideoAlgoliaSync(
   videoId: string,
   scope: VideoAlgoliaSyncScope,
   logger?: Logger
-): Promise<void> {
+): Promise<boolean> {
   const jobId = `algolia:${videoId}`
 
   try {
@@ -92,7 +94,7 @@ export async function enqueueVideoAlgoliaSync(
           videoId,
           scope: mergeScope(existingJob.data.scope, scope)
         } satisfies VideoAlgoliaSyncJobData)
-        return
+        return true
       }
 
       if (isFailed) {
@@ -112,7 +114,9 @@ export async function enqueueVideoAlgoliaSync(
         removeOnFail: { age: FIVE_DAYS, count: 50 }
       }
     )
+    return true
   } catch (error) {
     logger?.error(error, `failed to enqueue algolia sync for video ${videoId}`)
+    return false
   }
 }
