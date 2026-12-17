@@ -30,8 +30,6 @@ program
 
 const options = program.opts()
 
-// Regex patterns are imported from the respective importers
-
 function getDefaultFolderPath(): string {
   const packagedAppDir = getPackagedAppDir()
 
@@ -180,7 +178,6 @@ async function main() {
     }
   }
 
-  // === Audio Preview Processing ===
   for (const file of audioPreviewFiles) {
     const match = file.match(AUDIO_PREVIEW_FILENAME_REGEX)
     if (!match) continue
@@ -206,7 +203,6 @@ async function main() {
     }
   }
 
-  // Print summary
   console.log('\n=== Processing Summary ===')
   console.log(`Total files: ${summary.total}`)
   console.log(`Successfully processed: ${summary.successful}`)
@@ -244,8 +240,6 @@ async function main() {
       console.error('[video-importer] Slack notification failed:', err)
     }
   }
-
-  // Errors are logged inline where they occur
 }
 
 main().catch((err) => {
