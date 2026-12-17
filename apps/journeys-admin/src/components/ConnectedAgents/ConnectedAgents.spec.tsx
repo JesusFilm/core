@@ -199,6 +199,90 @@ describe('connection naming', () => {
     ])
   })
 
+  it.each(['edit', 'view'] as const)(
+    'saves a reduction from existing %s access when journey discovery fails',
+    async (mode) => {
+      const row = { ...connection, mode, journeys: [...connection.journeys] }
+      const review = vi.fn()
+      const approve = vi.fn()
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (url: string, init: RequestInit) => {
+          const path = new URL(url).pathname.replace('/connections', '')
+          const body = JSON.parse(init.body as string) as Record<
+            string,
+            unknown
+          >
+          switch (path) {
+            case '':
+              return Response.json({
+                csrf: 'csrf',
+                connections: [row],
+                nextCursor: null
+              })
+            case '/completion':
+              return Response.json({ connectionIds: [] })
+            case '/connection-a/access-options':
+              return Response.json({}, { status: 503 })
+            case '/connection-a/access-review':
+              review(body)
+              return Response.json({
+                reviewToken: 'access-review',
+                version: 7,
+                mode: 'view',
+                journeys: [connection.journeys[0]]
+              })
+            case '/connection-a/access-approve':
+              approve(body)
+              row.mode = 'view'
+              row.version = 8
+              row.journeys = [connection.journeys[0]]
+              return Response.json({ version: 8, status: 'active' })
+            default:
+              throw new Error(`Unexpected connection request: ${path}`)
+          }
+        })
+      )
+      render(<ConnectedAgents issuer="https://auth.example" />)
+      await openEdit(row.id)
+      await screen.findByText(/Journey options are unavailable/)
+      const existingJourney = screen.getByRole('checkbox', {
+        name: 'Journey b is not currently accessible.'
+      })
+      expect(existingJourney).toBeEnabled()
+
+      if (mode === 'edit') {
+        selectEditOption('Access', 'View only')
+      } else {
+        fireEvent.mouseDown(screen.getByRole('combobox', { name: 'Access' }))
+        expect(
+          screen.getByRole('option', { name: 'View and edit drafts' })
+        ).toHaveAttribute('aria-disabled', 'true')
+        fireEvent.click(screen.getByRole('option', { name: 'View only' }))
+      }
+      fireEvent.click(existingJourney)
+      fireEvent.click(saveButton())
+      const confirm = await findReviewedSave()
+      expect(review).toHaveBeenCalledWith({
+        csrf: 'csrf',
+        clientId: row.clientId,
+        expectedVersion: 7,
+        mode: 'view',
+        journeyIds: ['a']
+      })
+      fireEvent.click(confirm)
+      await waitFor(() =>
+        expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+      )
+      expect(approve).toHaveBeenCalledWith({
+        csrf: 'csrf',
+        clientId: row.clientId,
+        expectedVersion: 7,
+        reviewToken: 'access-review'
+      })
+    }
+  )
+
   it('saves a fixed-access reduction before offering renewal when the current access cannot renew', async () => {
     const row = { ...connection, journeys: [...connection.journeys] }
     const requests: Array<[string, Record<string, unknown>]> = []

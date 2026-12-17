@@ -135,10 +135,11 @@ export function ConnectionEdit({
     normalizedName && normalizedName !== defaultLabel.normalize('NFC').trim()
       ? normalizedName
       : null
+  const existingJourneyIds = new Set(connection.journeys.map(({ id }) => id))
+  const addsJourney = journeyIds.some((id) => !existingJourneyIds.has(id))
+  const changesToEdit = mode === 'edit' && connection.mode === 'view'
   const changedJourneys =
-    !dynamic &&
-    (journeyIds.length !== connection.journeys.length ||
-      connection.journeys.some(({ id }) => !journeyIds.includes(id)))
+    !dynamic && (journeyIds.length !== existingJourneyIds.size || addsJourney)
   const changes: ConnectionChanges = {
     displayName:
       normalizedName === label.normalize('NFC').trim() ||
@@ -155,7 +156,9 @@ export function ConnectionEdit({
   const invalidAccess =
     changes.access != null &&
     !dynamic &&
-    (loadingOptions || optionsUnavailable || journeyIds.length === 0)
+    (loadingOptions ||
+      journeyIds.length === 0 ||
+      (optionsUnavailable && (addsJourney || changesToEdit)))
   const invalidName =
     changes.displayName != null &&
     (normalizedName.length > 120 || /[\p{Cc}\p{Cf}]/u.test(normalizedName))
@@ -258,14 +261,17 @@ export function ConnectionEdit({
               select
               label={t('Access')}
               value={mode}
-              disabled={saving || loadingOptions || optionsUnavailable}
+              disabled={saving || loadingOptions}
               onChange={(event) => {
                 setMode(event.target.value === 'edit' ? 'edit' : 'view')
                 setReview(undefined)
               }}
             >
               <MenuItem value="view">{t('View only')}</MenuItem>
-              <MenuItem value="edit">
+              <MenuItem
+                value="edit"
+                disabled={optionsUnavailable && connection.mode === 'view'}
+              >
                 {dynamic ? t('View and edit') : t('View and edit drafts')}
               </MenuItem>
             </TextField>
@@ -283,7 +289,11 @@ export function ConnectionEdit({
                       <Checkbox
                         checked={journeyIds.includes(id)}
                         disabled={
-                          saving || loadingOptions || optionsUnavailable
+                          saving ||
+                          loadingOptions ||
+                          (optionsUnavailable &&
+                            !existingJourneyIds.has(id) &&
+                            !journeyIds.includes(id))
                         }
                         onChange={(_event, checked) => {
                           setJourneyIds((current) =>
@@ -300,7 +310,7 @@ export function ConnectionEdit({
                 {optionsUnavailable && (
                   <Typography color="text.secondary">
                     {t(
-                      'Journey options are unavailable. Refresh connections to change access.'
+                      'Journey options are unavailable. You can still reduce existing access.'
                     )}
                   </Typography>
                 )}

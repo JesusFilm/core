@@ -981,7 +981,7 @@
   "Some changes were saved. Review the remaining changes and try again.": "Some changes were saved. Review the remaining changes and try again.",
   "Could not save connection changes. Review your entries and try again.": "Could not save connection changes. Review your entries and try again.",
   "Leave blank to use the default name.": "Leave blank to use the default name.",
-  "Journey options are unavailable. Refresh connections to change access.": "Journey options are unavailable. Refresh connections to change access.",
+  "Journey options are unavailable. You can still reduce existing access.": "Journey options are unavailable. You can still reduce existing access.",
   "Renew for": "Renew for",
   "Keep current expiry": "Keep current expiry",
   "Review the access changes and save to approve them. Your agent will need to reconnect.": "Review the access changes and save to approve them. Your agent will need to reconnect.",
