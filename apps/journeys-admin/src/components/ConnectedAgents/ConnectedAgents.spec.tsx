@@ -2227,8 +2227,14 @@ describe('ConnectedAgents onboarding', () => {
       screen.getByRole('link', { name: 'ChatGPT setup guide' })
     ).toHaveAttribute('rel', 'noopener noreferrer')
     expect(
-      screen.queryByRole('link', { name: 'Claude setup guide' })
-    ).not.toBeInTheDocument()
+      screen.getByRole('link', { name: 'Claude setup guide' })
+    ).toBeVisible()
+    expect(
+      screen.getByRole('link', { name: 'Claude Code setup guide' })
+    ).toBeVisible()
+    expect(
+      screen.getByRole('link', { name: 'Codex setup guide' })
+    ).toBeVisible()
     expect(screen.getByText(/original Connected agents tab/)).toBeVisible()
     await user.keyboard('{Escape}')
     await waitFor(() =>

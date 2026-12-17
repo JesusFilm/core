@@ -395,7 +395,15 @@ export function createAuthorization(
           authorization_endpoint: new URL(
             '/api/agent-oauth/auth',
             config.AUTH_ADMIN_ORIGIN
-          ).href
+          ).href,
+          // Basic auth is reserved for the private introspection client.
+          ...('token_endpoint_auth_methods_supported' in ctx.body &&
+            Array.isArray(ctx.body.token_endpoint_auth_methods_supported) && {
+              token_endpoint_auth_methods_supported:
+                ctx.body.token_endpoint_auth_methods_supported.filter(
+                  (method: unknown) => method !== 'client_secret_basic'
+                )
+            })
         }
       }
       const action = securityAction(ctx.path)

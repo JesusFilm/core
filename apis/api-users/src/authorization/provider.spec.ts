@@ -1,4 +1,6 @@
-import { generateKeyPairSync } from 'node:crypto'
+import { createHash, generateKeyPairSync, randomUUID, sign } from 'node:crypto'
+import { type IncomingMessage, ServerResponse } from 'node:http'
+import { Readable } from 'node:stream'
 
 import {
   type OAuthClientProvider,
@@ -53,6 +55,21 @@ const metadata: AllClientMetadata = {
   token_endpoint_auth_method: 'none',
   grant_types: ['authorization_code', 'refresh_token'],
   response_types: ['code']
+}
+const chatGptClientId = 'https://chatgpt.com/oauth/client.json'
+const chatGptCallback = 'https://chatgpt.com/connector_platform_oauth_redirect'
+const claudeCallback = 'https://claude.ai/api/mcp/auth_callback'
+const jwtBearerGrant = 'urn:ietf:params:oauth:grant-type:jwt-bearer'
+const hostedGrants = ['authorization_code', 'refresh_token', jwtBearerGrant]
+const chatGptMetadata = {
+  ...metadata,
+  client_id: chatGptClientId,
+  redirect_uris: [chatGptCallback],
+  grant_types: hostedGrants,
+  token_endpoint_auth_method: 'private_key_jwt' as const,
+  token_endpoint_auth_methods_supported: ['none', 'private_key_jwt'] as const,
+  token_endpoint_auth_signing_alg: 'RS256' as const,
+  jwks_uri: 'https://chatgpt.com/oauth/jwks.json'
 }
 
 function settings(
@@ -296,9 +313,30 @@ describe('issuer scope and client policy', () => {
       enabled.allowFetch!({} as never, 'https://chatgpt.com.example/codex')
     ).toBe(false)
   })
+
+  it.each([
+    { client_id: 'https://chatgpt.com/oauth/another-client.json' },
+    { jwks_uri: 'https://chatgpt.com/oauth/other-keys.json' },
+    { redirect_uris: ['https://chatgpt.com/other-callback'] },
+    { token_endpoint_auth_signing_alg: 'RS512' as const },
+    { token_endpoint_auth_method: 'none' as const }
+  ])('rejects mismatched signed metadata %j', (change) => {
+    expect(() =>
+      validateClient(
+        { ...chatGptMetadata, ...change },
+        { ...config, AUTH_CIMD_ORIGINS: ['https://chatgpt.com'] }
+      )
+    ).toThrow('invalid_client_metadata')
+  })
+
+  it('keeps the additional JWT bearer grant unavailable to dynamic clients', () => {
+    expect(() =>
+      validateClient({ ...metadata, grant_types: hostedGrants }, config)
+    ).toThrow('invalid_client_metadata')
+  })
 })
 
-describe('native callbacks with the real issuer client model', () => {
+describe('connector OAuth with the real issuer', () => {
   const stageConfig = {
     ...config,
     AUTH_ENVIRONMENT: 'stage' as const,
@@ -323,7 +361,8 @@ describe('native callbacks with the real issuer client model', () => {
         ...configuration,
         adapter: undefined,
         jwks: { keys: [{ ...key, kid: 'test', use: 'sig' }] },
-        fetch
+        fetch,
+        extraTokenClaims: undefined
       })
     }
   }
@@ -382,6 +421,165 @@ describe('native callbacks with the real issuer client model', () => {
       }
     }
   )
+
+  it.each([
+    ['https://chatgpt.com/oauth/public-client.json', chatGptCallback],
+    ['https://claude.ai/oauth/mcp-oauth-client-metadata', claudeCallback]
+  ])(
+    'loads the hosted public client %s for user OAuth',
+    async (id, callback) => {
+      const { provider } = await realIssuer(
+        stageConfig,
+        vi.fn(async () =>
+          Response.json({
+            ...metadata,
+            client_id: id,
+            redirect_uris: [callback],
+            grant_types: hostedGrants
+          })
+        )
+      )
+      const client = await provider.Client.find(id)
+      expect(client?.redirectUriAllowed(callback)).toBe(true)
+      expect(client?.grantTypeAllowed('authorization_code')).toBe(true)
+      expect(client?.grantTypeAllowed('refresh_token')).toBe(true)
+      expect(client?.grantTypeAllowed(jwtBearerGrant)).toBe(false)
+    }
+  )
+
+  it('exchanges and refreshes ChatGPT tokens with a verified client assertion', async () => {
+    const { publicKey, privateKey } = generateKeyPairSync('rsa', {
+      modulusLength: 2048
+    })
+    const fetchMetadata = vi.fn(async (url) => {
+      if (String(url) === chatGptClientId) return Response.json(chatGptMetadata)
+      if (String(url) === chatGptMetadata.jwks_uri)
+        return Response.json({
+          keys: [
+            { ...publicKey.export({ format: 'jwk' }), kid: 'chatgpt-test' }
+          ]
+        })
+      throw new Error('Unexpected metadata or signing-key URL')
+    })
+    const { provider } = await realIssuer(stageConfig, fetchMetadata)
+    provider.proxy = true
+    const grantError = vi.fn()
+    provider.on('grant.error', grantError)
+    const client = await provider.Client.find(chatGptClientId)
+    if (!client) throw new Error('Missing ChatGPT client')
+    expect(client.redirectUriAllowed(chatGptCallback)).toBe(true)
+    expect(client.grantTypeAllowed(jwtBearerGrant)).toBe(false)
+
+    const handleRequest = provider.callback()
+    const verifier = 'a'.repeat(43)
+    const grant = new provider.Grant({
+      accountId: 'user',
+      clientId: chatGptClientId
+    })
+    grant.addOIDCScope('openid offline_access')
+    grant.addResourceScope(stageConfig.AUTH_AUDIENCE, 'journeys:read')
+    const code = await new provider.AuthorizationCode({
+      accountId: 'user',
+      client,
+      gty: 'authorization_code',
+      grantId: await grant.save(),
+      redirectUri: chatGptCallback,
+      scope: 'openid offline_access journeys:read',
+      resource: stageConfig.AUTH_AUDIENCE,
+      codeChallenge: createHash('sha256').update(verifier).digest('base64url'),
+      codeChallengeMethod: 'S256',
+      expiresWithSession: false
+    }).save()
+    const encode = (value: object) =>
+      Buffer.from(JSON.stringify(value)).toString('base64url')
+    const assertion = () => {
+      const unsigned = [
+        encode({ alg: 'RS256', kid: 'chatgpt-test' }),
+        encode({
+          iss: chatGptClientId,
+          sub: chatGptClientId,
+          aud: `${stageConfig.AUTH_ISSUER}/token`,
+          exp: Math.floor(Date.now() / 1000) + 60,
+          jti: randomUUID()
+        })
+      ].join('.')
+      return `${unsigned}.${sign('RSA-SHA256', Buffer.from(unsigned), privateKey).toString('base64url')}`
+    }
+    const tokenRequest = async (
+      params: Record<string, string>,
+      proof = assertion()
+    ) => {
+      const body = Buffer.from(
+        new URLSearchParams({
+          client_id: chatGptClientId,
+          client_assertion_type:
+            'urn:ietf:params:oauth:client-assertion-type:jwt-bearer',
+          client_assertion: proof,
+          resource: stageConfig.AUTH_AUDIENCE,
+          ...params
+        }).toString()
+      )
+      // Exercise the provider with controlled transport and no listener.
+      const request = Object.assign(Readable.from([body]), {
+        url: '/token',
+        method: 'POST',
+        httpVersionMajor: 1,
+        httpVersionMinor: 1,
+        socket: {},
+        headers: {
+          host: new URL(stageConfig.AUTH_ISSUER).host,
+          'x-forwarded-proto': 'https',
+          'content-type': 'application/x-www-form-urlencoded',
+          'content-length': String(body.length)
+        }
+      }) as unknown as IncomingMessage
+      const response = new ServerResponse(request)
+      const end = vi.spyOn(response, 'end').mockReturnValue(response)
+      await Promise.resolve(handleRequest(request, response))
+      expect(end).toHaveBeenCalledOnce()
+      const payload = end.mock.calls[0][0]
+      expect(typeof payload).toBe('string')
+      return new Response(String(payload), { status: response.statusCode })
+    }
+
+    const exchange = {
+      grant_type: 'authorization_code',
+      code,
+      redirect_uri: chatGptCallback,
+      code_verifier: verifier
+    }
+    const [header, claims, signature] = assertion().split('.')
+    const changedSignature = `${signature[0] === 'A' ? 'B' : 'A'}${signature.slice(1)}`
+    const rejected = await tokenRequest(
+      exchange,
+      [header, claims, changedSignature].join('.')
+    )
+    expect(await rejected.json()).toMatchObject({ error: 'invalid_client' })
+
+    const response = await tokenRequest(exchange)
+    const tokens = await response.json()
+    if (!response.ok) {
+      const error = grantError.mock.calls.at(-1)?.[1]
+      throw new Error('The signed OAuth exchange failed', { cause: error })
+    }
+    expect(tokens).toMatchObject({
+      access_token: expect.any(String),
+      refresh_token: expect.any(String),
+      scope: 'journeys:read'
+    })
+    const refreshed = await tokenRequest({
+      grant_type: 'refresh_token',
+      refresh_token: tokens.refresh_token
+    })
+    expect(await refreshed.json()).toMatchObject({
+      access_token: expect.any(String),
+      refresh_token: expect.any(String),
+      scope: 'journeys:read'
+    })
+    expect(fetchMetadata.mock.calls.map(([url]) => String(url))).toContain(
+      chatGptMetadata.jwks_uri
+    )
+  })
 
   it('does not fetch metadata when disabled or from an untrusted origin', async () => {
     const fetch = vi.fn()
