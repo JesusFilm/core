@@ -344,6 +344,71 @@ describe('backfill-download-sizes main (resumability)', () => {
     )
   })
 
+  it('saves the variants a batch may write before it writes them, so a killed run is refreshed on resume', async () => {
+    process.argv.push('--apply', '--verify')
+    process.env.DOWNLOAD_SIZE_BACKFILL_RESUME = 'true'
+    const cursorPath = path.join(
+      path.resolve('.cache/api-media'),
+      'download-size-backfill-cursor.json'
+    )
+    let cursorAtWriteTime: unknown = null
+    mockedRunDownloadSizeBackfill.mockImplementationOnce(
+      async ({ beforeApply }) => {
+        await beforeApply([
+          { id: 'd1', videoVariantId: 'variant-1' },
+          { id: 'd2', videoVariantId: null }
+        ])
+        cursorAtWriteTime = JSON.parse(files.get(cursorPath) as string)
+        return batchResult({ lastProcessedId: 'd2' })
+      }
+    )
+
+    await main()
+
+    expect(cursorAtWriteTime).toMatchObject({
+      lastProcessedId: null,
+      pendingVideoVariantIds: ['variant-1']
+    })
+
+    files.set(cursorPath, JSON.stringify(cursorAtWriteTime))
+    vi.mocked(resetArclightMediaCache).mockClear()
+    mockedRunDownloadSizeBackfill.mockResolvedValueOnce(
+      batchResult({ summary: { ...emptyBackfillSummary(), unchanged: 2 } })
+    )
+    prismaMock.videoVariant.findMany.mockResolvedValue([
+      { videoId: 'video-1' }
+    ] as any)
+
+    await main()
+
+    expect(resetArclightMediaCache).toHaveBeenCalledTimes(1)
+    expect(prismaMock.videoVariant.findMany).toHaveBeenLastCalledWith(
+      expect.objectContaining({ where: { id: { in: ['variant-1'] } } })
+    )
+  })
+
+  it('refreshes the variants of a batch that throws after it started writing', async () => {
+    process.argv.push('--apply')
+    mockedRunDownloadSizeBackfill.mockImplementationOnce(
+      async ({ beforeApply }) => {
+        await beforeApply([{ id: 'd1', videoVariantId: 'variant-1' }])
+        throw new Error('connection lost')
+      }
+    )
+    prismaMock.videoVariant.findMany.mockResolvedValue([
+      { videoId: 'video-1' }
+    ] as any)
+
+    await expect(main()).rejects.toThrow('connection lost')
+
+    expect(resetArclightMediaCache).toHaveBeenCalledTimes(1)
+    expect(enqueueVideoAlgoliaSync).toHaveBeenCalledWith(
+      'video-1',
+      { syncVideoRecord: true },
+      expect.anything()
+    )
+  })
+
   it('exits non-zero when a video could not be queued for an Algolia reindex', async () => {
     process.argv.push('--apply')
     mockedRunDownloadSizeBackfill.mockResolvedValueOnce(

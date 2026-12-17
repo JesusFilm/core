@@ -41,6 +41,11 @@ export type DownloadSizeBackfillOptions = {
   filters?: DownloadSizeBackfillFilters
   httpClient?: HttpSizeClient
   muxAssetFetcher?: MuxAssetFetcher
+  /**
+   * In apply mode, awaited with the batch's candidates before any of them is
+   * written, so a caller can durably record work a write will leave behind.
+   */
+  beforeApply?: (candidates: DownloadCandidate[]) => Promise<void>
 }
 
 export type DownloadSizeBackfillResult = {
@@ -393,6 +398,10 @@ export async function runDownloadSizeBackfill(
     }
   })
   const candidates: DownloadCandidate[] = rows.map(toDownloadCandidate)
+
+  if (options.apply && candidates.length > 0) {
+    await options.beforeApply?.(candidates)
+  }
 
   const summary = emptyBackfillSummary()
   const records: BackfillAuditRecord[] = []
