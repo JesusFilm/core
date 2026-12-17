@@ -52,10 +52,10 @@ export function mergeScope(
 //     carry the failed job's scope forward, drop the stale job, and re-add
 //     with a full attempt budget.
 //   active — a worker already holds the job and has read its data. add() is a
-//     no-op here too, so a scope requested during that window is still lost.
-//     The window is one job execution rather than days, and closing it
-//     properly needs a source of truth that outlives the queue: VMT-320
-//     tracks that as a durable dirty-state table.
+//     no-op here too, so a scope requested during that window is still lost,
+//     and this resolves false to say so. The window is one job execution
+//     rather than days, and closing it properly needs a source of truth that
+//     outlives the queue: VMT-320 tracks that as a durable dirty-state table.
 //
 // Errors anywhere in this (e.g. Redis unavailable) are logged and swallowed
 // rather than propagated, so a queueing blip never fails the publish mutation
@@ -83,11 +83,19 @@ export async function enqueueVideoAlgoliaSync(
     let scopeToEnqueue = scope
 
     if (existingJob != null) {
-      const [isWaiting, isDelayed, isFailed] = await Promise.all([
+      const [isActive, isWaiting, isDelayed, isFailed] = await Promise.all([
+        existingJob.isActive(),
         existingJob.isWaiting(),
         existingJob.isDelayed(),
         existingJob.isFailed()
       ])
+
+      if (isActive) {
+        logger?.warn(
+          `algolia sync for video ${videoId} is already running; the new scope was not queued`
+        )
+        return false
+      }
 
       if (isWaiting || isDelayed) {
         await existingJob.updateData({
