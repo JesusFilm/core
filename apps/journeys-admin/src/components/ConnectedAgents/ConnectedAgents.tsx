@@ -7,11 +7,7 @@ import Card from '@mui/material/Card'
 import CardContent from '@mui/material/CardContent'
 import Chip from '@mui/material/Chip'
 import CircularProgress from '@mui/material/CircularProgress'
-import FormControl from '@mui/material/FormControl'
 import IconButton from '@mui/material/IconButton'
-import InputLabel from '@mui/material/InputLabel'
-import MenuItem from '@mui/material/MenuItem'
-import Select from '@mui/material/Select'
 import Stack from '@mui/material/Stack'
 import { styled } from '@mui/material/styles'
 import Typography from '@mui/material/Typography'
@@ -25,6 +21,7 @@ import ChevronDownIcon from '@core/shared/ui/icons/ChevronDown'
 import { isDynamicPolicy } from '@core/yoga/mcp/accessPolicy'
 
 import {
+  AgentConnectionRequestError,
   AgentSessionChanged,
   type AgentConnection as Connection,
   type AgentConnectionPage as ConnectionPage,
@@ -38,15 +35,14 @@ import {
 } from '../../libs/bannerSetupIntent'
 
 import { ConnectionAccess } from './ConnectionAccess'
-import { ConnectionName, type ConnectionNameChange } from './ConnectionName'
-
-interface RenewalReview {
-  reviewToken: string
-  duration: string
-  previewExpiresAt: string
-  previousExpiresAt: string
-  version: number
-}
+import {
+  type AccessReview,
+  type ConnectionChanges,
+  ConnectionEdit,
+  type EditReview,
+  type SaveResult
+} from './ConnectionEdit/ConnectionEdit'
+import { formatConnectionExpiry } from './formatConnectionExpiry'
 
 const RefreshButton = styled(IconButton)({
   width: 40,
@@ -79,11 +75,7 @@ export function ConnectedAgents({
   const [page, setPage] = useState<ConnectionPage>()
   const [owner, setOwner] = useState<string>()
   const [selected, setSelected] = useState<Connection>()
-  const [action, setAction] = useState<'renew' | 'access' | 'disconnect'>(
-    'renew'
-  )
-  const [duration, setDuration] = useState('week')
-  const [review, setReview] = useState<RenewalReview>()
+  const [action, setAction] = useState<'edit' | 'disconnect'>('edit')
   const [listBusy, setListBusy] = useState(false)
   const [refreshing, setRefreshing] = useState(false)
   const [error, setError] = useState(false)
@@ -194,7 +186,6 @@ export function ConnectedAgents({
       lifecycle.current === generation &&
       currentOwner.current === userId
     setSelected(undefined)
-    setReview(undefined)
     setRenewedExpiries({})
     currentSelection.current = undefined
     pendingRequests.current.clear()
@@ -243,7 +234,6 @@ export function ConnectedAgents({
       pendingRequests.current.clear()
       setPendingIds(new Set())
       setSelected(undefined)
-      setReview(undefined)
       setListBusy(false)
       setRefreshing(false)
     }
@@ -355,13 +345,11 @@ export function ConnectedAgents({
         >(path, body)
         if (!isCurrent()) throw new Error('Connection request superseded')
         const { status, version, changeId } = result
-        const disconnect = path.endsWith('/disconnect')
         const pendingChange =
           status === 'pending' && changeId !== undefined
             ? ({ id: changeId, kind: 'disconnect', status: 'pending' } as const)
             : undefined
         if (
-          disconnect &&
           version !== undefined &&
           (status === 'complete' || pendingChange !== undefined)
         ) {
@@ -389,7 +377,7 @@ export function ConnectedAgents({
               })
             }
           })
-        } else if (disconnect || path.endsWith('/access-approve')) {
+        } else {
           await reconcileConnection(selected, isCurrent, result.version)
         }
         if (!isCurrent()) throw new Error('Connection request superseded')
@@ -403,7 +391,6 @@ export function ConnectedAgents({
     if (currentSelection.current !== connection) return
     currentSelection.current = undefined
     setSelected(undefined)
-    setReview(undefined)
   }
 
   async function handleRefresh(after?: string): Promise<void> {
@@ -416,7 +403,6 @@ export function ConnectedAgents({
     setError(false)
     currentSelection.current = undefined
     setSelected(undefined)
-    setReview(undefined)
     try {
       const { page: result, completed } = await loadAgentConnections(
         send,
@@ -480,126 +466,211 @@ export function ConnectedAgents({
       }
     }
   }
-  async function handleName(
+  async function reviewChanges(
     connection: Connection,
-    change: ConnectionNameChange
-  ): Promise<boolean> {
-    if (
-      !page ||
-      listBusy ||
-      connection.status === 'disconnected' ||
-      hasPendingChange(connection) ||
-      pendingRequests.current.has(connection.id)
-    )
-      return false
-    if (selected?.id === connection.id) closeSelection(selected)
-    try {
-      return await runRowRequest(connection, async (isCurrent) => {
+    csrf: string,
+    changes: ConnectionChanges
+  ): Promise<EditReview> {
+    return runRowRequest(connection, async (isCurrent) => {
+      const path = `/${encodeURIComponent(connection.id)}`
+      const binding = {
+        csrf,
+        expectedVersion: connection.version,
+        clientId: connection.clientId
+      }
+      let renewal: EditReview['renewal']
+      let renewalDeferred = false
+      if (changes.duration) {
         try {
-          const result = await send<{ id: string; displayName: string | null }>(
-            '/' + encodeURIComponent(connection.id) + '/name',
+          renewal = await send<NonNullable<EditReview['renewal']>>(
+            `${path}/review`,
             {
-              csrf: page.csrf,
-              expectedVersion: connection.version,
-              clientId: connection.clientId,
-              ...change
+              ...binding,
+              duration: changes.duration
             }
           )
-          if (!isCurrent()) return false
-          setPage(
-            (current) =>
-              current && {
-                ...current,
-                connections: current.connections.map((row) =>
-                  row.id === connection.id
-                    ? { ...row, displayName: result.displayName }
-                    : row
-                )
-              }
+        } catch (error) {
+          const access = changes.access
+          const reducesFixedAccess =
+            !isDynamicPolicy(connection) &&
+            access != null &&
+            (access.mode === 'view' || connection.mode === 'edit') &&
+            access.journeyIds.every((id) =>
+              connection.journeys.some((journey) => journey.id === id)
+            )
+          if (
+            !(error instanceof AgentConnectionRequestError) ||
+            error.status !== 403 ||
+            !reducesFixedAccess
           )
-          return true
-        } catch {
-          // ConnectionName keeps the entered value and reports naming failures.
-          return false
+            throw error
+          // A fixed connection with stale permissions can reduce access before
+          // it can be renewed. The access change may still be pending on Save.
+          renewalDeferred = true
         }
-      })
-    } catch {
-      return false
-    }
+      }
+      if (!isCurrent() || currentSelection.current?.id !== connection.id)
+        throw new Error('Connection request superseded')
+      const access = changes.access
+        ? await send<AccessReview>(`${path}/access-review`, {
+            ...binding,
+            ...changes.access
+          })
+        : undefined
+      if (!isCurrent() || currentSelection.current?.id !== connection.id)
+        throw new Error('Connection request superseded')
+      return { access, renewal, renewalDeferred }
+    })
   }
 
-  async function handleReview(): Promise<void> {
-    if (
-      !selected ||
-      !page ||
-      listBusy ||
-      selectedPending ||
-      pendingRequests.current.has(selected.id)
-    )
-      return
-    const connection = selected
+  async function saveChanges(
+    connection: Connection,
+    csrf: string,
+    changes: ConnectionChanges,
+    review: EditReview
+  ): Promise<SaveResult> {
+    const saved: SaveResult = {}
+    let version = connection.version
+    let renewedUntil: string | undefined
+    const path = `/${encodeURIComponent(connection.id)}`
+    const binding = { csrf, clientId: connection.clientId }
     try {
       await runRowRequest(connection, async (isCurrent) => {
-        const result = await send<RenewalReview>(
-          '/' + encodeURIComponent(connection.id) + '/review',
-          {
-            csrf: page.csrf,
-            expectedVersion: connection.version,
-            clientId: connection.clientId,
-            duration
-          }
+        if (
+          (changes.duration &&
+            !review.renewalDeferred &&
+            review.renewal?.version !== version) ||
+          (changes.access && review.access?.version !== version)
         )
-        if (isCurrent() && currentSelection.current === connection)
-          setReview(result)
-      })
-    } catch {
-      if (currentSelection.current === connection) setReview(undefined)
-    }
-  }
-  async function handleApprove(): Promise<void> {
-    if (
-      !selected ||
-      !review ||
-      !page ||
-      listBusy ||
-      selectedPending ||
-      pendingRequests.current.has(selected.id)
-    )
-      return
-    const connection = selected
-    try {
-      await runRowRequest(connection, async (isCurrent) => {
-        const result = await send<{ expiresAt: string; version?: number }>(
-          '/' + encodeURIComponent(connection.id) + '/approve',
-          {
-            csrf: page.csrf,
-            expectedVersion: review.version,
-            clientId: connection.clientId,
-            reviewToken: review.reviewToken
+          throw new Error('Connection review changed')
+        try {
+          if (changes.displayName !== undefined) {
+            const name = await send<{ displayName: string | null }>(
+              `${path}/name`,
+              {
+                ...binding,
+                expectedVersion: version,
+                ...(changes.displayName === null
+                  ? { operation: 'reset' }
+                  : { operation: 'rename', name: changes.displayName })
+              }
+            )
+            if (!isCurrent()) return
+            saved.nameSaved = true
+            setPage(
+              (current) =>
+                current && {
+                  ...current,
+                  connections: current.connections.map((row) =>
+                    row.id === connection.id
+                      ? { ...row, displayName: name.displayName }
+                      : row
+                  )
+                }
+            )
           }
-        )
-        if (!isCurrent()) return
-        await reconcileConnection(connection, isCurrent, result.version)
-        if (!isCurrent()) return
-        setRenewedExpiries((current) => ({
-          ...current,
-          [connection.id]: result.expiresAt
-        }))
-        closeSelection(connection)
+          if (changes.duration && review.renewal) {
+            const renewal = await send<{ expiresAt: string; version: number }>(
+              `${path}/approve`,
+              {
+                ...binding,
+                expectedVersion: version,
+                reviewToken: review.renewal.reviewToken
+              }
+            )
+            if (!isCurrent()) return
+            saved.renewed = true
+            version = renewal.version ?? version
+            renewedUntil = renewal.expiresAt
+          }
+          if (changes.access && review.access) {
+            // Renewal changes the version that binds an access review. Reissue
+            // the review and approve only the same scope the owner saw.
+            let access = review.access
+            if (version !== access.version) {
+              access = await send<AccessReview>(`${path}/access-review`, {
+                ...binding,
+                expectedVersion: version,
+                ...changes.access
+              })
+              if (!isCurrent()) return
+              const previousIds = review.access.journeys
+                .map(({ id }) => id)
+                .sort()
+              const freshIds = access.journeys.map(({ id }) => id).sort()
+              if (
+                access.mode !== review.access.mode ||
+                access.version !== version ||
+                JSON.stringify(freshIds) !== JSON.stringify(previousIds)
+              )
+                throw new Error('Connection review changed')
+            }
+            const approval = await send<{ version: number }>(
+              `${path}/access-approve`,
+              {
+                ...binding,
+                expectedVersion: access.version,
+                reviewToken: access.reviewToken
+              }
+            )
+            if (!isCurrent()) return
+            saved.accessSaved = true
+            version = approval.version ?? version
+          }
+        } finally {
+          if (isCurrent() && (saved.renewed || saved.accessSaved)) {
+            await reconcileConnection(connection, isCurrent, version)
+            if (isCurrent() && renewedUntil) {
+              const expiry = renewedUntil
+              setRenewedExpiries((current) => ({
+                ...current,
+                [connection.id]: expiry
+              }))
+            }
+          }
+        }
+        if (isCurrent() && currentSelection.current?.id === connection.id)
+          closeSelection(currentSelection.current)
       })
+      return saved
     } catch {
-      if (currentSelection.current === connection) setReview(undefined)
+      return { ...saved, failed: true }
     }
   }
 
   function isConnectionPending(connection: Connection): boolean {
     return pendingIds.has(connection.id) || hasPendingChange(connection)
   }
-  const selectedPending = selected
-    ? isConnectionPending(
-        page?.connections.find(({ id }) => id === selected.id) ?? selected
-      )
-    : false
+  const selectedRow =
+    page?.connections.find(({ id }) => id === selected?.id) ?? selected
+  const selectedPending = selectedRow ? isConnectionPending(selectedRow) : false
+
+  function defaultConnectionLabel(connection: Connection): string {
+    return (
+      connection.clientName ??
+      t('Agent connection {{id}}', { id: connection.id.slice(0, 8) })
+    )
+  }
+
+  function formatExpiry(expiry: string): string {
+    return formatConnectionExpiry(expiry, router.locale)
+  }
+
+  function selectConnection(
+    connection: Connection,
+    nextAction: 'edit' | 'disconnect'
+  ): void {
+    if (
+      listBusy ||
+      hasPendingChange(connection) ||
+      connection.status === 'disconnected' ||
+      pendingRequests.current.has(connection.id)
+    )
+      return
+    currentSelection.current = connection
+    setSelected(connection)
+    setAction(nextAction)
+  }
 
   const statuses = {
     active: t('Active'),
@@ -608,7 +679,7 @@ export function ConnectedAgents({
     disconnected: t('Disconnected')
   }
   return (
-    <Stack spacing={3} sx={{ maxWidth: 800 }}>
+    <Stack spacing={3} sx={{ px: '24px', py: 6 }}>
       <Typography>
         {t(
           'These connections belong to your account. Existing Admin permissions always apply.'
@@ -662,15 +733,14 @@ export function ConnectedAgents({
                       justifyContent: 'space-between'
                     }}
                   >
-                    <ConnectionName
-                      connection={connection}
-                      disabled={
-                        listBusy ||
-                        isConnectionPending(connection) ||
-                        connection.status === 'disconnected'
-                      }
-                      onSave={(change) => handleName(connection, change)}
-                    />
+                    <Typography
+                      variant="h6"
+                      component="h3"
+                      sx={{ minWidth: 0, overflowWrap: 'anywhere' }}
+                    >
+                      {connection.displayName ??
+                        defaultConnectionLabel(connection)}
+                    </Typography>
                     <Chip
                       label={statuses[connection.status]}
                       size="small"
@@ -681,7 +751,7 @@ export function ConnectedAgents({
                   </Stack>
                   {rowErrors[connection.id] &&
                     connection.status !== 'disconnected' &&
-                    (selected?.id !== connection.id || action === 'renew') && (
+                    selected?.id !== connection.id && (
                       <Alert severity="error">
                         {t(
                           'Connection details changed or are unavailable. Refresh and review again before approving.'
@@ -692,7 +762,7 @@ export function ConnectedAgents({
                     <Alert severity="success">
                       {t(
                         'Connection renewed until {{expiry}}. Reconnect from your agent and choose this renewed connection to get new credentials.',
-                        { expiry: renewedExpiries[connection.id] }
+                        { expiry: formatExpiry(renewedExpiries[connection.id]) }
                       )}
                     </Alert>
                   )}
@@ -703,20 +773,24 @@ export function ConnectedAgents({
                         ? t('View and edit')
                         : t('View and edit drafts')}
                   </Typography>
-                  <Typography>
+                  <Typography component="time" dateTime={connection.expiresAt}>
                     {t('Expires at {{expiry}}', {
-                      expiry: connection.expiresAt
+                      expiry: formatExpiry(connection.expiresAt)
                     })}
                   </Typography>
                   <Accordion disableGutters elevation={0}>
                     <AccordionSummary
                       expandIcon={<ChevronDownIcon />}
+                      sx={{ px: 0 }}
                       aria-controls={connection.id + '-details'}
                       id={connection.id + '-summary'}
                     >
                       <Typography>{t('Connection details')}</Typography>
                     </AccordionSummary>
-                    <AccordionDetails id={connection.id + '-details'}>
+                    <AccordionDetails
+                      id={connection.id + '-details'}
+                      sx={{ px: 0 }}
+                    >
                       <Stack spacing={1} sx={{ overflowWrap: 'anywhere' }}>
                         <Typography>
                           {t('Client: {{clientId}}', {
@@ -768,61 +842,43 @@ export function ConnectedAgents({
                     spacing={1}
                     sx={{ flexWrap: 'wrap', alignItems: 'flex-start' }}
                   >
-                    {(['access', 'renew', 'disconnect'] as const).map(
-                      (nextAction) => (
-                        <Button
-                          key={nextAction}
-                          color={
-                            nextAction === 'disconnect' ? 'error' : 'primary'
-                          }
-                          disabled={
-                            listBusy ||
-                            isConnectionPending(connection) ||
-                            connection.status === 'disconnected'
-                          }
-                          aria-label={
-                            nextAction === 'access'
-                              ? t('Change access for connection {{id}}', {
-                                  id: connection.id
-                                })
-                              : nextAction === 'renew'
-                                ? t('Renew connection {{id}}', {
-                                    id: connection.id
-                                  })
-                                : t('Disconnect connection {{id}}', {
-                                    id: connection.id
-                                  })
-                          }
-                          onClick={() => {
-                            if (
-                              listBusy ||
-                              hasPendingChange(connection) ||
-                              connection.status === 'disconnected' ||
-                              pendingRequests.current.has(connection.id)
-                            )
-                              return
-                            currentSelection.current = connection
-                            setSelected(connection)
-                            setAction(nextAction)
-                            setReview(undefined)
-                            if (nextAction === 'renew') {
-                              setDuration('week')
-                              setRenewedExpiries((current) => {
-                                const next = { ...current }
-                                delete next[connection.id]
-                                return next
+                    {(['edit', 'disconnect'] as const).map((nextAction) => (
+                      <Button
+                        key={nextAction}
+                        sx={
+                          nextAction === 'edit'
+                            ? {
+                                justifyContent: 'flex-start',
+                                minWidth: 44,
+                                px: 0
+                              }
+                            : undefined
+                        }
+                        aria-haspopup={
+                          nextAction === 'edit' ? 'dialog' : undefined
+                        }
+                        color={
+                          nextAction === 'disconnect' ? 'error' : 'primary'
+                        }
+                        disabled={
+                          listBusy ||
+                          isConnectionPending(connection) ||
+                          connection.status === 'disconnected'
+                        }
+                        aria-label={
+                          nextAction === 'edit'
+                            ? t('Edit connection {{id}}', {
+                                id: connection.id
                               })
-                            }
-                          }}
-                        >
-                          {nextAction === 'access'
-                            ? t('Change access')
-                            : nextAction === 'renew'
-                              ? t('Renew')
-                              : t('Disconnect')}
-                        </Button>
-                      )
-                    )}
+                            : t('Disconnect connection {{id}}', {
+                                id: connection.id
+                              })
+                        }
+                        onClick={() => selectConnection(connection, nextAction)}
+                      >
+                        {nextAction === 'edit' ? t('Edit') : t('Disconnect')}
+                      </Button>
+                    ))}
                   </Stack>
                 </Stack>
               </CardContent>
@@ -836,102 +892,33 @@ export function ConnectedAgents({
               {t('Load more connections')}
             </Button>
           )}
-          {selected && action !== 'renew' && (
+          {selected && action === 'disconnect' && (
             <ConnectionAccess
               key={selected.id + page.csrf + action}
               connection={selected}
               csrf={page.csrf}
-              disconnect={action === 'disconnect'}
               pending={selectedPending}
               send={sendSelected}
               onClose={() => closeSelection(selected)}
-              onComplete={async () => closeSelection(selected)}
+              onComplete={() => closeSelection(selected)}
             />
           )}
-          {selected && action === 'renew' && (
-            <Stack spacing={2}>
-              <Typography variant="h5">
-                {t('Renew connection {{id}}', { id: selected.id })}
-              </Typography>
-              <Typography>
-                {isDynamicPolicy(selected)
-                  ? t(
-                      'Renewal keeps the dynamic policy and access mode, including when no journeys are currently eligible. It does not reset retention or restart jobs.'
-                    )
-                  : t(
-                      'Renewal keeps the selected journeys and access. It does not reset usage or retention, restore disconnected access or start unfinished jobs.'
-                    )}
-              </Typography>
-              {!review ? (
-                <>
-                  <FormControl>
-                    <InputLabel id="renewal-duration">
-                      {t('Connection duration')}
-                    </InputLabel>
-                    <Select
-                      labelId="renewal-duration"
-                      label={t('Connection duration')}
-                      value={duration}
-                      disabled={listBusy || selectedPending}
-                      onChange={(event) => setDuration(event.target.value)}
-                    >
-                      <MenuItem value="day">{t('One day')}</MenuItem>
-                      <MenuItem value="week">{t('One week')}</MenuItem>
-                      <MenuItem value="month">{t('One month')}</MenuItem>
-                      <MenuItem value="year">{t('One year')}</MenuItem>
-                    </Select>
-                  </FormControl>
-                  <Button
-                    disabled={listBusy || selectedPending}
-                    onClick={handleReview}
-                  >
-                    {t('Review renewal')}
-                  </Button>
-                </>
-              ) : (
-                <>
-                  <Typography>
-                    {t(
-                      'If approved now, access expires at {{expiry}}. The chosen duration starts when the server accepts your approval.',
-                      { expiry: review.previewExpiresAt }
-                    )}
-                  </Typography>
-                  {review.previewExpiresAt < review.previousExpiresAt && (
-                    <Alert severity="warning">
-                      {t(
-                        'This duration shortens the current connection lifetime.'
-                      )}
-                    </Alert>
-                  )}
-                  <Typography>
-                    {t(
-                      'Approval retires the old credentials. Using or refreshing a connection never renews consent.'
-                    )}
-                  </Typography>
-                  <Button
-                    variant="contained"
-                    disabled={listBusy || selectedPending}
-                    onClick={handleApprove}
-                  >
-                    {t('Approve renewal')}
-                  </Button>
-                  <Button
-                    disabled={listBusy || selectedPending}
-                    onClick={() => setReview(undefined)}
-                  >
-                    {t('Change duration')}
-                  </Button>
-                </>
-              )}
-              <Button
-                disabled={listBusy || selectedPending}
-                onClick={() => {
-                  closeSelection(selected)
-                }}
-              >
-                {t('Cancel')}
-              </Button>
-            </Stack>
+          {selected && selectedRow && action === 'edit' && (
+            <ConnectionEdit
+              key={selected.id + page.csrf}
+              connection={selectedRow}
+              defaultLabel={defaultConnectionLabel(selectedRow)}
+              busy={listBusy || selectedPending}
+              send={send}
+              csrf={page.csrf}
+              onReview={(changes) =>
+                reviewChanges(selectedRow, page.csrf, changes)
+              }
+              onSave={(changes, review) =>
+                saveChanges(selectedRow, page.csrf, changes, review)
+              }
+              onClose={() => closeSelection(selected)}
+            />
           )}
         </>
       )}

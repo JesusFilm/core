@@ -26,6 +26,7 @@ export default function ConnectedAgentsPage({
     <PageWrapper
       title={t('Connected agents')}
       user={user}
+      mainBodyPadding={false}
       mainHeaderChildren={<AgentSetup />}
     >
       <ConnectedAgents issuer={issuer} />

@@ -27,6 +27,7 @@ vi.mock('graphql-sse', () => ({
 vi.mock('../auth/firebase', () => ({
   logout: vi.fn().mockResolvedValue(undefined),
   getFirebaseAuth: () => ({
+    authStateReady: async () => undefined,
     currentUser: {
       uid: accountSession.uid,
       getIdToken: async () => 'account-token'

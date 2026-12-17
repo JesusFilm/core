@@ -2,12 +2,13 @@ import { useLazyQuery, useMutation, useQuery } from '@apollo/client/react'
 import Alert from '@mui/material/Alert'
 import Box from '@mui/material/Box'
 import Button from '@mui/material/Button'
-import IconButton from '@mui/material/IconButton'
+import Fab from '@mui/material/Fab'
 import Stack from '@mui/material/Stack'
 import Typography from '@mui/material/Typography'
 import { useRouter } from 'next/router'
 import { useTranslation } from 'next-i18next/pages'
-import { type ReactElement, useEffect, useRef, useState } from 'react'
+import { useSnackbar } from 'notistack'
+import { type ReactElement, useEffect, useId, useRef, useState } from 'react'
 import { v4 as uuidv4 } from 'uuid'
 
 import { useTeam } from '@core/journeys/ui/TeamProvider'
@@ -44,9 +45,10 @@ export const AI_SETUP_PROFILE = graphql(`
     }
   }
 `)
-export const DISMISS_AI_SETUP = graphql(`
-  mutation DismissAiSetup {
-    journeyProfileUpdate(input: { aiSetupBannerDismissed: true }) {
+
+export const SET_AI_SETUP_BANNER_STATE = graphql(`
+  mutation SetAiSetupBannerState($collapsed: Boolean!) {
+    journeyProfileUpdate(input: { aiSetupBannerDismissed: $collapsed }) {
       id
       userId
       aiSetupBannerDismissed
@@ -104,45 +106,59 @@ function AccountBanner({
   issuer,
   onJourneyDetails,
   journey
-}: AccountBannerProps): ReactElement | null {
+}: AccountBannerProps): ReactElement {
   const { t } = useTranslation('apps-journeys-admin')
+  const { enqueueSnackbar } = useSnackbar()
+  const bannerId = useId()
+  const [pendingCollapse, setPendingCollapse] = useState<boolean>()
+  const togglePending = useRef(false)
+  const { data: profileData, loading: loadingPreference } = useQuery(
+    AI_SETUP_PROFILE,
+    {
+      fetchPolicy: 'cache-and-network',
+      context: { expectedUserId: accountId }
+    }
+  )
+  const [saveBannerState] = useMutation(SET_AI_SETUP_BANNER_STATE)
+  const profile = profileData?.getJourneyProfile
+  const collapsed =
+    pendingCollapse ??
+    (profile?.userId === accountId && profile.aiSetupBannerDismissed === true)
   const [bannerElement, setBannerElement] = useState<HTMLDivElement | null>(
     null
   )
   useEffect(() => {
-    const region = bannerElement?.closest<HTMLElement>(
-      '[data-ai-setup-banner-region]'
-    )
-    if (!bannerElement || !region) return
+    if (!bannerElement) return
+    const overlay = bannerElement
+    const region = overlay.closest<HTMLElement>('[data-ai-setup-banner-region]')
+    if (!region) return
+    const regionStyle = region.style
 
-    // Share the wrapped height, including the safe area and errors, without
-    // reserving space in the viewport. Scroll tails and floating controls use it.
+    // Keep other floating buttons clear of the AI toggle. Only the expanded
+    // banner needs room at the end of scrolling content.
     function handleResize(): void {
-      region?.style.setProperty(
-        '--ai-setup-banner-height',
-        `${bannerElement?.getBoundingClientRect().height ?? 0}px`
-      )
+      const height = `${overlay.getBoundingClientRect().height}px`
+      regionStyle.setProperty('--ai-setup-overlay-height', height)
+      if (!collapsed)
+        regionStyle.setProperty('--ai-setup-banner-height', height)
     }
     handleResize()
     const observer =
       typeof ResizeObserver !== 'undefined'
         ? new ResizeObserver(handleResize)
         : undefined
-    observer?.observe(bannerElement)
+    observer?.observe(overlay)
     window.addEventListener('resize', handleResize)
     return () => {
       observer?.disconnect()
       window.removeEventListener('resize', handleResize)
-      region.style.removeProperty('--ai-setup-banner-height')
+      regionStyle.removeProperty('--ai-setup-banner-height')
+      regionStyle.removeProperty('--ai-setup-overlay-height')
     }
-  }, [bannerElement])
+  }, [bannerElement, collapsed])
   const router = useRouter()
   const { activeTeam } = useTeam()
   const copyPrompt = useAgentPrompt()
-  const { data, error: profileError } = useQuery(AI_SETUP_PROFILE, {
-    fetchPolicy: 'network-only',
-    context: { expectedUserId: accountId }
-  })
   const { data: aiState } = useQuery(ADMIN_JOURNEY_AI_EDITING, {
     variables: { id: journey?.id ?? '' },
     skip: !journey
@@ -150,7 +166,6 @@ function AccountBanner({
   const [checkStarterAiEditing] = useLazyQuery(ADMIN_JOURNEY_AI_EDITING, {
     fetchPolicy: 'network-only'
   })
-  const [dismiss, { loading: dismissing }] = useMutation(DISMISS_AI_SETUP)
   const [createStarter] = useMutation(CREATE_AI_STARTER)
   const [getCustomDomains] = useLazyQuery<
     GetCustomDomains,
@@ -186,15 +201,6 @@ function AccountBanner({
       mounted.current = false
     }
   }, [send, accountId])
-  const profile = data?.getJourneyProfile
-  if (
-    !data ||
-    profileError ||
-    (profile && profile.userId !== accountId) ||
-    profile?.aiSetupBannerDismissed === true
-  )
-    return null
-
   const aiEnabled = aiState?.adminJourney.aiEditingEnabled === true
   const editor = Boolean(onJourneyDetails)
   const isCurrent = (): boolean =>
@@ -226,13 +232,46 @@ function AccountBanner({
     )
   }
 
-  async function handleDismiss(): Promise<void> {
-    setError(undefined)
+  async function handleToggleBanner(): Promise<void> {
+    if (togglePending.current || loadingPreference) return
+    const next = !collapsed
+    togglePending.current = true
+    setPendingCollapse(next)
     try {
-      if (!isCurrent()) throw new Error('Session changed')
-      await dismiss({ context: { expectedUserId: accountId } })
+      const { data } = await saveBannerState({
+        variables: { collapsed: next },
+        context: { expectedUserId: accountId },
+        update(cache, result) {
+          const updated = result.data?.journeyProfileUpdate
+          if (
+            updated?.userId === accountId &&
+            updated.aiSetupBannerDismissed === next &&
+            getFirebaseAuth().currentUser?.uid === accountId
+          ) {
+            cache.writeQuery({
+              query: AI_SETUP_PROFILE,
+              data: { getJourneyProfile: updated }
+            })
+          }
+        }
+      })
+      if (
+        data?.journeyProfileUpdate?.userId !== accountId ||
+        data.journeyProfileUpdate.aiSetupBannerDismissed !== next
+      )
+        throw new Error('Banner preference not saved')
     } catch {
-      setError(t('Could not dismiss the banner. Try again.'))
+      if (mounted.current) {
+        enqueueSnackbar(
+          t('Could not save the AI banner preference. Try again.'),
+          {
+            variant: 'error'
+          }
+        )
+      }
+    } finally {
+      togglePending.current = false
+      if (mounted.current) setPendingCollapse(undefined)
     }
   }
 
@@ -369,83 +408,116 @@ function AccountBanner({
   return (
     <Box
       ref={setBannerElement}
-      data-testid="AiSetupBanner"
       sx={{
         position: 'absolute',
         bottom: 0,
         left: 0,
         right: 0,
         maxHeight: '100%',
-        overflowY: 'auto',
-        bgcolor: 'primary.main',
-        pb: 'env(safe-area-inset-bottom, 0px)',
+        display: 'grid',
+        gridTemplateColumns: 'minmax(0, 1fr) auto',
+        gridTemplateRows: 'minmax(0, 1fr)',
+        alignItems: 'end',
+        columnGap: 1,
+        bgcolor: collapsed ? 'transparent' : 'primary.main',
+        color: 'primary.contrastText',
+        pointerEvents: collapsed ? 'none' : 'auto',
+        pt: 1,
+        pb: (theme) =>
+          `calc(${theme.spacing(1)} + env(safe-area-inset-bottom, 0px))`,
+        pl: (theme) =>
+          `max(${theme.spacing(2)}, env(safe-area-inset-left, 0px))`,
+        pr: (theme) =>
+          `max(${theme.spacing(2)}, env(safe-area-inset-right, 0px))`,
         zIndex: (theme) => theme.zIndex.modal - 1
       }}
     >
-      <Stack
-        direction="row"
-        spacing={1}
+      <Box
+        id={bannerId}
+        hidden={collapsed}
+        data-testid={collapsed ? undefined : 'AiSetupBanner'}
         sx={{
-          alignItems: 'flex-start',
-          bgcolor: 'primary.main',
-          color: 'primary.contrastText',
-          pl: (theme) =>
-            `max(${theme.spacing(2)}, env(safe-area-inset-left, 0px))`,
-          pr: (theme) =>
-            `max(${theme.spacing(2)}, env(safe-area-inset-right, 0px))`,
-          py: 1
+          gridColumn: 1,
+          gridRow: 1,
+          alignSelf: 'center',
+          minHeight: 0,
+          overflowY: 'auto'
         }}
       >
-        <Stack
-          direction={{ xs: 'column', sm: 'row' }}
-          spacing={1}
-          sx={{
-            alignItems: { xs: 'flex-start', sm: 'center' },
-            flex: 1,
-            minWidth: 0
-          }}
-        >
-          <Typography
-            variant="body2"
-            sx={{ flex: 1, overflowWrap: 'anywhere' }}
-          >
-            {text}
-          </Typography>
-          <Button
-            variant="contained"
-            size="small"
-            disabled={
-              busy || loading || (mode === 'edit' && !editor && !activeTeam)
-            }
-            aria-busy={busy || loading}
-            onClick={handleAction}
-            sx={{
-              flexShrink: 0,
-              bgcolor: 'common.white',
-              color: 'primary.main',
-              '&:hover': { bgcolor: 'grey.100' },
-              '&.Mui-focusVisible': {
-                outline: '2px solid',
-                outlineColor: 'primary.contrastText',
-                outlineOffset: 3
-              },
-              '&.Mui-disabled': { bgcolor: 'grey.200', color: 'grey.600' }
-            }}
-          >
-            {busy || loading ? t('Loading...') : action}
-          </Button>
-        </Stack>
-        <IconButton
-          color="inherit"
-          size="small"
-          aria-label={t('Dismiss AI setup banner')}
-          disabled={dismissing}
-          onClick={handleDismiss}
-        >
-          <CloseIcon fontSize="small" />
-        </IconButton>
-      </Stack>
-      {error && <Alert severity="error">{error}</Alert>}
+        {!collapsed && (
+          <>
+            <Stack
+              direction={{ xs: 'column', sm: 'row' }}
+              spacing={1}
+              sx={{
+                alignItems: { xs: 'flex-start', sm: 'center' },
+                flex: 1,
+                minWidth: 0
+              }}
+            >
+              <Typography
+                variant="body2"
+                sx={{ flex: 1, overflowWrap: 'anywhere' }}
+              >
+                {text}
+              </Typography>
+              <Button
+                variant="contained"
+                size="small"
+                disabled={
+                  busy || loading || (mode === 'edit' && !editor && !activeTeam)
+                }
+                aria-busy={busy || loading}
+                onClick={handleAction}
+                sx={{
+                  flexShrink: 0,
+                  bgcolor: 'common.white',
+                  color: 'primary.main',
+                  '&:hover': { bgcolor: 'grey.100' },
+                  '&.Mui-focusVisible': {
+                    outline: '2px solid',
+                    outlineColor: 'primary.contrastText',
+                    outlineOffset: 3
+                  },
+                  '&.Mui-disabled': { bgcolor: 'grey.200', color: 'grey.600' }
+                }}
+              >
+                {busy || loading ? t('Loading...') : action}
+              </Button>
+            </Stack>
+            {error && <Alert severity="error">{error}</Alert>}
+          </>
+        )}
+      </Box>
+      <Fab
+        variant="circular"
+        size="small"
+        color="primary"
+        aria-label={
+          collapsed
+            ? t('Expand AI setup banner')
+            : t('Collapse AI setup banner')
+        }
+        aria-expanded={!collapsed}
+        aria-controls={bannerId}
+        aria-disabled={loadingPreference || pendingCollapse !== undefined}
+        aria-busy={pendingCollapse !== undefined}
+        onClick={handleToggleBanner}
+        sx={{
+          gridColumn: 2,
+          gridRow: 1,
+          pointerEvents: 'auto',
+          fontWeight: 'bold',
+          boxShadow: collapsed ? undefined : 'none',
+          '&.Mui-focusVisible': {
+            outline: '2px solid',
+            outlineColor: collapsed ? 'primary.dark' : 'primary.contrastText',
+            outlineOffset: 2
+          }
+        }}
+      >
+        {collapsed ? 'AI' : <CloseIcon fontSize="small" />}
+      </Fab>
     </Box>
   )
 }

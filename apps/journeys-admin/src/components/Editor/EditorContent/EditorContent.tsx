@@ -116,7 +116,7 @@ export const EditorContent = memo(function EditorContent({
                         flexDirection: 'column',
                         overflow: 'hidden',
                         '& .react-flow__controls': {
-                          bottom: 'var(--ai-setup-banner-height, 0px)'
+                          bottom: 'var(--ai-setup-overlay-height, 0px)'
                         },
                         '& [data-testid="SettingsDrawerContent"]': {
                           pb: 'var(--ai-setup-banner-height, 0px)',

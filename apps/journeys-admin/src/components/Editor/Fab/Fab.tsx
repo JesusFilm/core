@@ -90,7 +90,7 @@ export function Fab({ variant }: FabProps): ReactElement {
         sx={{
           position: { xs: 'absolute', md: 'relative' },
           bottom: {
-            xs: 'calc(16px + var(--ai-setup-banner-height, 0px))',
+            xs: 'calc(16px + var(--ai-setup-overlay-height, 0px))',
             md: 'auto'
           },
           right: { xs: 16, md: 'auto' },
