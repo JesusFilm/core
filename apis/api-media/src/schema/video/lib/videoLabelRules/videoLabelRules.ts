@@ -15,7 +15,8 @@ const ALLOWED_CHILD_LABELS: Partial<Record<VideoLabel, readonly VideoLabel[]>> =
       'segment',
       'series',
       'shortFilm',
-      'trailer'
+      'trailer',
+      'behindTheScenes'
     ],
     featureFilm: ['segment', 'trailer', 'behindTheScenes'],
     series: ['episode', 'trailer', 'behindTheScenes'],

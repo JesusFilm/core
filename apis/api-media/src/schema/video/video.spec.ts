@@ -4555,7 +4555,8 @@ describe('video', () => {
 
         it.each([
           ['Trailer/Preview', VideoLabel.trailer],
-          ['Clip', VideoLabel.segment]
+          ['Clip', VideoLabel.segment],
+          ['Behind The Scenes', VideoLabel.behindTheScenes]
         ])('allows adding a %s to a collection', async (_name, label) => {
           mockStoredVideo({
             label: VideoLabel.collection,
@@ -4752,18 +4753,18 @@ describe('video', () => {
             playable: false
           })
           mockRelatedVideos({
-            parents: [{ id: 'parent', label: VideoLabel.collection }]
+            parents: [{ id: 'parent', label: VideoLabel.series }]
           })
 
           const result = await authClient({
             document: UPDATE_MUTATION,
             variables: {
-              input: { id: 'id', label: VideoLabel.behindTheScenes }
+              input: { id: 'id', label: VideoLabel.segment }
             }
           })
 
           expect((result as any).errors[0].message).toContain(
-            '"id" is labelled Behind The Scenes and cannot be a child of a video labelled Collection'
+            '"id" is labelled Clip and cannot be a child of a video labelled Series'
           )
           expect(prismaMock.video.update).not.toHaveBeenCalled()
         })
