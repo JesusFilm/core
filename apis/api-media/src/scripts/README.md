@@ -187,7 +187,9 @@ Redis and queues an Algolia reindex of the affected videos, whose records hold
 the sizes `/v2/resources` serves. `REDIS_URL` and `REDIS_PORT` must point at
 the cluster Arclight and the api-media workers use. If either step fails, the
 run exits non-zero: Arclight can serve the old sizes for up to 72 hours, and
-`/v2/resources` until those videos are reindexed.
+`/v2/resources` until those videos are reindexed. The saved cursor remembers
+what an apply run wrote, so resuming a run that was killed before it could
+clear the cache or reindex does both for those rows too.
 
 ### Usage
 
