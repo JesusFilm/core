@@ -11,7 +11,8 @@ const validChildLabelValues: Partial<
       'segment',
       'series',
       'shortFilm',
-      'trailer'
+      'trailer',
+      'behindTheScenes'
     ],
     suggested: 'episode'
   },
