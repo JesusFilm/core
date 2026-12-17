@@ -201,28 +201,14 @@ jobs:
         uses: ./.github/actions/install-playwright-browsers
         with:
           browsers: ${{ steps.playwright-browser.outputs.name }}
-      - name: Detect preinstalled Chrome
+      - name: Install Google Chrome and Playwright video support
         if: ${{ steps.playwright-browser.outputs.name == 'chrome' }}
-        id: chrome-present
-        # Chrome is preinstalled on most jfp-proxmox-core runners but not on the
-        # jfpai01-ci-ai-* ones, so install it only where it is missing.
-        run: |
-          if [ -x /opt/google/chrome/chrome ]; then
-            echo "installed=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "installed=false" >> "$GITHUB_OUTPUT"
-          fi
-      - name: Install Playwright Chrome
-        if: ${{ steps.playwright-browser.outputs.name == 'chrome' && steps.chrome-present.outputs.installed == 'false' }}
+        # Some runners in the pool ship Google Chrome and some do not; the action
+        # skips it where it is already installed. Retry videos need Playwright's
+        # ffmpeg either way.
         uses: ./.github/actions/install-playwright-browsers
         with:
-          browsers: chrome
-      - name: Install Playwright video support
-        if: ${{ steps.playwright-browser.outputs.name == 'chrome' }}
-        # Retry videos need Playwright's ffmpeg.
-        uses: ./.github/actions/install-playwright-browsers
-        with:
-          browsers: ffmpeg
+          browsers: chrome ffmpeg
           with-deps: 'false'
       - name: Run Playwright tests
         if: ${{ steps.playwright-browser.outputs.name != '' }}
