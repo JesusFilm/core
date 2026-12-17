@@ -188,8 +188,9 @@ the sizes `/v2/resources` serves. `REDIS_URL` and `REDIS_PORT` must point at
 the cluster Arclight and the api-media workers use. If either step fails, the
 run exits non-zero: Arclight can serve the old sizes for up to 72 hours, and
 `/v2/resources` until those videos are reindexed. The saved cursor remembers
-what an apply run wrote, so resuming a run that was killed before it could
-clear the cache or reindex does both for those rows too.
+what an apply run wrote, and the variants a batch is about to write before it
+writes them, so resuming a run that was killed before it could clear the cache
+or reindex does both for those rows too.
 
 ### Usage
 
@@ -266,6 +267,7 @@ The script will:
    - Processes variants that either have no downloads or have non-Mux downloads
    - Excludes distro downloads (distroLow, distroSd, distroHigh) from replacement
    - Creates new Mux-based downloads when static renditions are ready
+   - Queues an Algolia reindex of every video whose downloads changed, so `/v2/resources` serves the new sizes; the script exits non-zero if any video could not be queued
 
 ### Rate Limiting
 

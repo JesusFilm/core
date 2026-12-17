@@ -429,8 +429,10 @@ export async function createDownloadsFromMuxAsset({
             hasStaleDownloadMetadata(existingDownload, download) ||
             existingDownload.url !== download.url))
       ) {
-        await prisma.videoVariantDownload.update({
-          where: { id: existingDownload.id },
+        // Matching the URL read above keeps a publisher URL edit committed
+        // since then from being overwritten.
+        const { count } = await prisma.videoVariantDownload.updateMany({
+          where: { id: existingDownload.id, url: existingDownload.url },
           data: {
             quality: download.quality,
             size: download.size,
@@ -447,7 +449,7 @@ export async function createDownloadsFromMuxAsset({
             assetId: null
           }
         })
-        changedCount++
+        changedCount += count
         continue
       }
 

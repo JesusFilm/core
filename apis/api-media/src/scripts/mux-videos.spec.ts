@@ -9,6 +9,8 @@ import {
 } from '../lib/downloads'
 import { videoVariantCacheReset } from '../lib/videoCacheReset'
 import { getVideo } from '../schema/mux/video/service'
+import { enqueueVideoAlgoliaSync } from '../workers/videoAlgoliaSync'
+import { queue } from '../workers/videoAlgoliaSync/queue'
 
 import { processDownloads } from './mux-videos'
 
@@ -28,6 +30,15 @@ vi.mock('../lib/downloads', async () => {
 
 vi.mock('../lib/videoCacheReset', () => ({
   videoVariantCacheReset: vi.fn()
+}))
+
+vi.mock('../workers/videoAlgoliaSync', () => ({
+  enqueueVideoAlgoliaSync: vi.fn(),
+  videoOnlyScope: { syncVideoRecord: true }
+}))
+
+vi.mock('../workers/videoAlgoliaSync/queue', () => ({
+  queue: { close: vi.fn() }
 }))
 
 const mockedGetVideo = getVideo as unknown as Mock
@@ -57,6 +68,7 @@ function download(
     url: 'https://stream.mux.com/playbackId/720p.mp4',
     videoVariant: {
       id: videoVariantId,
+      videoId: `video-${videoVariantId}`,
       muxVideo:
         overrides.muxVideoAssetId === null
           ? null
@@ -90,6 +102,9 @@ describe('processDownloads', () => {
 
   beforeEach(() => {
     vi.clearAllMocks()
+    vi.mocked(enqueueVideoAlgoliaSync).mockResolvedValue(true)
+    vi.mocked(queue.close).mockResolvedValue(undefined)
+    process.exitCode = undefined
     vi.useFakeTimers({ toFake: ['setTimeout'] })
     delete process.env.MUX_DOWNLOAD_BACKFILL_APPLY
     delete process.env.MUX_DOWNLOAD_BACKFILL_SAMPLE_SIZE
@@ -101,6 +116,7 @@ describe('processDownloads', () => {
   })
 
   afterAll(() => {
+    process.exitCode = undefined
     if (originalApply == null) delete process.env.MUX_DOWNLOAD_BACKFILL_APPLY
     else process.env.MUX_DOWNLOAD_BACKFILL_APPLY = originalApply
     if (originalSampleSize == null)
@@ -207,6 +223,25 @@ describe('processDownloads', () => {
     })
     expect(mockedPreviewMuxDownloadsFromAsset).not.toHaveBeenCalled()
     expect(mockedVideoVariantCacheReset).toHaveBeenCalledWith('variant-1')
+    expect(enqueueVideoAlgoliaSync).toHaveBeenCalledWith('video-variant-1', {
+      syncVideoRecord: true
+    })
+    expect(queue.close).toHaveBeenCalledTimes(1)
+  })
+
+  it('exits non-zero when a changed video could not be queued for an Algolia reindex', async () => {
+    process.env.MUX_DOWNLOAD_BACKFILL_APPLY = 'true'
+    ;(prismaMock.videoVariantDownload.findMany as Mock).mockResolvedValueOnce([
+      download()
+    ])
+    mockedGetVideo.mockResolvedValue(readyMuxVideoAsset)
+    mockedCreateDownloadsFromMuxAsset.mockResolvedValue(1)
+    vi.mocked(enqueueVideoAlgoliaSync).mockResolvedValue(false)
+
+    await runProcessDownloads()
+
+    expect(process.exitCode).toBe(1)
+    expect(queue.close).toHaveBeenCalledTimes(1)
   })
 
   it('does not reset the cache when apply mode writes no download rows', async () => {
@@ -220,6 +255,8 @@ describe('processDownloads', () => {
     await runProcessDownloads()
 
     expect(mockedVideoVariantCacheReset).not.toHaveBeenCalled()
+    expect(enqueueVideoAlgoliaSync).not.toHaveBeenCalled()
+    expect(queue.close).not.toHaveBeenCalled()
   })
 
   it('does not reset the cache in preview mode', async () => {
