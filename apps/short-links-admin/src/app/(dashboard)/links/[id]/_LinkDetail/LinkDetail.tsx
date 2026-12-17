@@ -28,7 +28,8 @@ import {
   emptyToNull,
   formatDateTime,
   isMutationError,
-  parseMutationError
+  parseMutationError,
+  wasPublishSkipped
 } from '../../../../../libs/shortLink'
 import { notify, notifyError } from '../../../../../libs/toast'
 import { useShortLinkAccess } from '../../../../../libs/useShortLinkAccess'
@@ -296,7 +297,7 @@ export function LinkDetail(): ReactElement {
         notify(parseMutationError(outcome).message, 'error')
         return
       }
-      if (outcome?.data.edgePublishedAt === link.edgePublishedAt) {
+      if (wasPublishSkipped(link, outcome?.data)) {
         notify(
           'Not published',
           'warning',

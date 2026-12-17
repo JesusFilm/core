@@ -23,7 +23,7 @@ describe('GenericEvent', () => {
   it('should show createdAt date for position start', () => {
     const { getByText, queryByText } = render(
       <GenericEvent
-        createdAt="2021-02-18T00:00:00.000Z"
+        createdAt={new Date(2021, 1, 18).toISOString()}
         duration="0.10"
         variant={EventVariant.start}
       />
