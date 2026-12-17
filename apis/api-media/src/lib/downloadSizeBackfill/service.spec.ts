@@ -112,6 +112,31 @@ describe('runDownloadSizeBackfill', () => {
     expect(result.summary.applied).toBe(1)
   })
 
+  it('hands the batch to beforeApply before writing any of it, and only in apply mode', async () => {
+    prismaMock.videoVariantDownload.findMany.mockResolvedValue([
+      candidate({ id: 'd1' })
+    ] as any)
+    prismaMock.videoVariantDownload.updateMany.mockResolvedValue({
+      count: 1
+    })
+    const httpClient = unreachableHttpClient()
+    httpClient.head = vi
+      .fn()
+      .mockResolvedValue(makeHeaders({ contentLength: '500' }))
+    const beforeApply = vi.fn(async () => {
+      expect(prismaMock.videoVariantDownload.updateMany).not.toHaveBeenCalled()
+    })
+
+    await runDownloadSizeBackfill({ apply: false, httpClient, beforeApply })
+    expect(beforeApply).not.toHaveBeenCalled()
+
+    await runDownloadSizeBackfill({ apply: true, httpClient, beforeApply })
+    expect(beforeApply).toHaveBeenCalledWith([
+      expect.objectContaining({ id: 'd1', videoVariantId: 'variant-1' })
+    ])
+    expect(prismaMock.videoVariantDownload.updateMany).toHaveBeenCalled()
+  })
+
   it('performs no additional writes when apply runs a second time against the same row', async () => {
     // Models the row's real size in a mutable fixture rather than
     // pre-scripting mock return values, so findMany and updateMany stay
@@ -240,6 +265,7 @@ describe('runDownloadSizeBackfill', () => {
 
     const muxAssetFetcher: MuxAssetFetcher = {
       getAsset: vi.fn().mockResolvedValue({
+        playback_ids: [{ id: 'playback1' }],
         static_renditions: {
           files: [
             { resolution: '720p', filesize: '1296505318', status: 'ready' }
@@ -452,6 +478,7 @@ describe('runDownloadSizeBackfill', () => {
       const httpClient = httpClientReturning('36614834')
       const muxAssetFetcher: MuxAssetFetcher = {
         getAsset: vi.fn().mockResolvedValue({
+          playback_ids: [{ id: 'playback1' }],
           static_renditions: {
             files: [
               { resolution: '270p', filesize: '36617898', status: 'ready' }

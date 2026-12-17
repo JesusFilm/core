@@ -30,24 +30,33 @@ type SavedCursor = {
   filters: DownloadSizeBackfillFilters
   applied?: number
   appliedVideoVariantIds?: string[]
+  pendingVideoVariantIds?: string[]
 }
 
 /**
  * What earlier runs of a resumed backfill wrote. A run killed before its
  * `finally` never cleared the cache or reindexed, and the rows it fixed now
  * count as unchanged, so the resumed run has to refresh them too.
+ * `pendingVideoVariantIds` is saved before a batch writes, so a run killed
+ * mid-batch still leaves behind every variant that batch may have changed.
  */
 type ResumeState = {
   lastProcessedId: string | null
   applied: number
   appliedVideoVariantIds: Set<string>
+  pendingVideoVariantIds: Set<string>
 }
 
 const freshResumeState = (): ResumeState => ({
   lastProcessedId: null,
   applied: 0,
-  appliedVideoVariantIds: new Set()
+  appliedVideoVariantIds: new Set(),
+  pendingVideoVariantIds: new Set()
 })
+
+function isStringArray(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every((id) => typeof id === 'string')
+}
 
 function parseProviderFilter(
   value: string | undefined
@@ -93,8 +102,9 @@ function isSavedCursor(value: unknown): value is SavedCursor {
     candidate.filters != null &&
     (candidate.applied == null || typeof candidate.applied === 'number') &&
     (candidate.appliedVideoVariantIds == null ||
-      (Array.isArray(candidate.appliedVideoVariantIds) &&
-        candidate.appliedVideoVariantIds.every((id) => typeof id === 'string')))
+      isStringArray(candidate.appliedVideoVariantIds)) &&
+    (candidate.pendingVideoVariantIds == null ||
+      isStringArray(candidate.pendingVideoVariantIds))
   )
 }
 
@@ -155,7 +165,11 @@ async function loadCursor(
   return {
     lastProcessedId: parsed.lastProcessedId,
     applied: parsed.applied ?? 0,
-    appliedVideoVariantIds: new Set(parsed.appliedVideoVariantIds ?? [])
+    appliedVideoVariantIds: new Set([
+      ...(parsed.appliedVideoVariantIds ?? []),
+      ...(parsed.pendingVideoVariantIds ?? [])
+    ]),
+    pendingVideoVariantIds: new Set()
   }
 }
 
@@ -174,7 +188,8 @@ async function saveCursor(
     verify,
     filters,
     applied: state.applied,
-    appliedVideoVariantIds: [...state.appliedVideoVariantIds]
+    appliedVideoVariantIds: [...state.appliedVideoVariantIds],
+    pendingVideoVariantIds: [...state.pendingVideoVariantIds]
   }
   await writeFile(CURSOR_PATH, JSON.stringify(cursor, null, 2), 'utf-8')
 }
@@ -377,21 +392,30 @@ async function main(): Promise<void> {
         verify,
         batchSize,
         startAfterId: state.lastProcessedId,
-        filters
+        filters,
+        beforeApply: async (candidates) => {
+          state.pendingVideoVariantIds = new Set(
+            candidates.flatMap(({ videoVariantId }) =>
+              videoVariantId != null ? [videoVariantId] : []
+            )
+          )
+          await saveCursor(state, apply, verify, filters)
+        }
       })
 
-      // Write this batch's records — and let the cursor move past them —
-      // before starting the next batch, so a crash never leaves the cursor
-      // ahead of unflushed audit lines.
       mergeSummary(totalSummary, result.summary)
-      await writeRecords(reportStream, result.records)
       state.applied += result.summary.applied
       for (const record of result.records) {
         if (record.outcome === 'applied' && record.videoVariantId != null) {
           state.appliedVideoVariantIds.add(record.videoVariantId)
         }
       }
+      state.pendingVideoVariantIds.clear()
 
+      // Write this batch's records — and let the cursor move past them —
+      // before starting the next batch, so a crash never leaves the cursor
+      // ahead of unflushed audit lines.
+      await writeRecords(reportStream, result.records)
       state.lastProcessedId = result.lastProcessedId
       hasMore = result.hasMore
 
@@ -412,9 +436,15 @@ async function main(): Promise<void> {
       await saveCursor(state, apply, verify, filters)
     }
   } finally {
-    if (state.applied > 0) await clearArclightCache()
-    if (state.appliedVideoVariantIds.size > 0) {
-      await reindexAlgoliaVideos(state.appliedVideoVariantIds)
+    const changedVideoVariantIds = new Set([
+      ...state.appliedVideoVariantIds,
+      ...state.pendingVideoVariantIds
+    ])
+    if (state.applied > 0 || changedVideoVariantIds.size > 0) {
+      await clearArclightCache()
+    }
+    if (changedVideoVariantIds.size > 0) {
+      await reindexAlgoliaVideos(changedVideoVariantIds)
     }
     await closeReportStream(reportStream)
   }
