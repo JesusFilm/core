@@ -68,7 +68,6 @@ export async function getAudioMetadata(
   filePath: string
 ): Promise<AudioMetadata> {
   const { stdout } = await execAsync(
-    // eslint-disable-next-line max-len
     `ffprobe -v error -select_streams a:0 -show_entries stream=codec_name,bit_rate -show_entries format=duration -of json "${filePath}"`
   )
 

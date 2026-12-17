@@ -25,13 +25,11 @@ export async function processSubtitleFile(
   const match = file.match(SUBTITLE_FILENAME_REGEX)
   if (!match) return
 
-  // Parse file properly - extension is captured in match[5], extraFields in match[4]
   const [, videoId, editionName, rawLanguageId, extraField, fileExtension] =
     match
   const languageId = rawLanguageId.trim()
   const edition = editionName.toLowerCase()
 
-  // Filter out the extension and empty values from extraFields
   const extraFields = extraField ? [extraField] : []
 
   console.log(

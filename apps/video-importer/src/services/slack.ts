@@ -3,7 +3,6 @@ import { parseImporterFilenameForTable } from '../utils/importerFilenameDisplay'
 
 const SLACK_CHAT_POST_MESSAGE = 'https://slack.com/api/chat.postMessage'
 
-/** Slack Block Kit payloads (subset we use). */
 type SlackMrkdwn = { type: 'mrkdwn'; text: string }
 
 type SlackBlock =
@@ -24,8 +23,6 @@ type SlackBlock =
 
 const MRKDWN_SECTION_BUDGET = 2800
 const FOLDER_PATH_MAX = 200
-// Slack messages are capped at 50 blocks. Reserve room for header, summary,
-// context, and the truncation notice; cap table sections accordingly.
 const MAX_TABLE_SECTIONS = 45
 const SLACK_REQUEST_TIMEOUT_MS = 5000
 
@@ -223,7 +220,6 @@ function pushRunLogTable(blocks: SlackBlock[], rows: TableRow[]): void {
     return
   }
 
-  // Paginate rows so each fenced block stays under Slack's section limit.
   const staticOverhead = 12 + '```\n\n```'.length
   let currentStart = 0
   let attempted = rows.length

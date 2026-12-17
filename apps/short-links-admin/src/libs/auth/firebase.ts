@@ -3,11 +3,11 @@ import {
   Auth,
   GoogleAuthProvider,
   UserCredential,
+  useDeviceLanguage as applyDeviceLanguage,
   browserPopupRedirectResolver,
   inMemoryPersistence,
   initializeAuth,
-  signInWithPopup,
-  useDeviceLanguage
+  signInWithPopup
 } from 'firebase/auth'
 
 import { clientConfig } from './config'
@@ -32,8 +32,6 @@ export function getFirebaseAuth(): Auth {
   // @firebase/auth 1.13.4 closes the database while the sign-in popup has
   // focus and fails sign-in with "Database is closing/hidden".
   // See: https://github.com/firebase/firebase-js-sdk/issues/10264
-  // On the server browserPopupRedirectResolver is a non-class stub and
-  // initializeAuth rejects it ("Expected a class definition").
   auth = initializeAuth(getFirebaseApp(), {
     persistence: inMemoryPersistence,
     ...(typeof window === 'undefined'
@@ -47,8 +45,7 @@ function getGoogleProvider(auth: Auth): GoogleAuthProvider {
   const provider = new GoogleAuthProvider()
   provider.addScope('profile')
   provider.addScope('email')
-  // eslint-disable-next-line react-hooks/rules-of-hooks
-  useDeviceLanguage(auth)
+  applyDeviceLanguage(auth)
   provider.setCustomParameters({
     display: 'popup'
   })

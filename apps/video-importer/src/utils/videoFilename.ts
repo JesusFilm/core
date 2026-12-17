@@ -1,27 +1,3 @@
-/**
- * Video importer filename parser.
- *
- * Two shapes are supported:
- *
- *   1. Classic (4 segments):
- *        <videoId>---<edition>---<languageId>---<version>.mp4
- *
- *      The video variant's `languageId` / `version` come straight from the
- *      filename. Backwards-compatible with every file the importer accepted
- *      before burned-in support.
- *
- *   2. Burned-in-aware (6 segments):
- *        <videoId>---<edition>---<audioLanguageId>---<audioVersion>---<burnedLanguageId>---<burnedVersion>.mp4
- *
- *      * When `burnedLanguageId` and `burnedVersion` are both non-zero, the
- *        file represents a *burned-in* variant. The video variant's
- *        `languageId` / `version` are the burned-in pair (what the viewer
- *        actually sees on screen), and the audio pair is kept for logging.
- *      * When both trailing segments are "0" (or blank), the file has no
- *        burned-in subtitles; the audio pair is used as the variant's
- *        language/version.
- */
-
 export interface ParsedVideoFilename {
   videoId: string
   /** Edition lowercased for GraphQL (matches prior importer behaviour). */

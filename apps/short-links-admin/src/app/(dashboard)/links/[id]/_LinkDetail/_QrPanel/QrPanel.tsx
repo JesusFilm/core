@@ -1,6 +1,7 @@
 'use client'
 
 import { DownloadIcon } from 'lucide-react'
+import Image from 'next/image'
 import { ReactElement, useState } from 'react'
 
 import {
@@ -130,9 +131,8 @@ export function QrPanel({
         <div className="grid gap-6 md:grid-cols-3">
           <div className="flex flex-col items-center gap-3">
             {validColors ? (
-              // The QR route renders on demand; next/image would add nothing.
-              // eslint-disable-next-line @next/next/no-img-element
-              <img
+              <Image
+                unoptimized
                 src={previewUrl}
                 alt={`QR code for ${qrUrl}`}
                 width={200}

@@ -28,7 +28,8 @@ import {
   emptyToNull,
   formatDateTime,
   isMutationError,
-  parseMutationError
+  parseMutationError,
+  wasPublishSkipped
 } from '../../../../../libs/shortLink'
 import { notify, notifyError } from '../../../../../libs/toast'
 import { useShortLinkAccess } from '../../../../../libs/useShortLinkAccess'
@@ -187,7 +188,6 @@ export function toUpdateInput(
     videoId: emptyToNull(values.videoId),
     youtubeVideoId: emptyToNull(values.youtubeVideoId),
     campaignIds: values.campaignIds,
-    // Toggling needs an admin; omit when unchanged so editors are not refused.
     ...(values.global !== currentGlobal ? { global: values.global } : {}),
     note: emptyToNull(values.note)
   }
@@ -297,9 +297,7 @@ export function LinkDetail(): ReactElement {
         notify(parseMutationError(outcome).message, 'error')
         return
       }
-      // every publish stamps a new time, so an unchanged one means api-media
-      // skipped it
-      if (outcome?.data.edgePublishedAt === link.edgePublishedAt) {
+      if (wasPublishSkipped(link, outcome?.data)) {
         notify(
           'Not published',
           'warning',
