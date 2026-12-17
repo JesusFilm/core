@@ -11,6 +11,7 @@ import {
   previewMuxDownloadsFromAsset
 } from '../lib/downloads'
 import { videoVariantCacheReset } from '../lib/videoCacheReset'
+import { logger } from '../logger'
 import { getVideo } from '../schema/mux/video/service'
 
 const MUX_STREAM_BASE_URL = 'https://stream.mux.com'
@@ -240,17 +241,26 @@ async function reindexAlgoliaVideos(videoIds: Set<string>): Promise<void> {
   try {
     const unqueuedVideoIds: string[] = []
     for (const videoId of videoIds) {
-      const queued = await enqueueVideoAlgoliaSync(videoId, videoOnlyScope)
+      const queued = await enqueueVideoAlgoliaSync(
+        videoId,
+        videoOnlyScope,
+        logger
+      )
       if (!queued) unqueuedVideoIds.push(videoId)
     }
     if (unqueuedVideoIds.length > 0) {
-      console.error(
-        `Algolia video reindex was not queued for ${unqueuedVideoIds.length} of ${videoIds.size} videos; /v2/resources serves old sizes until they are reindexed: ${unqueuedVideoIds.join(', ')}`
+      logger.error(
+        {
+          videoIds: unqueuedVideoIds,
+          unqueued: unqueuedVideoIds.length,
+          total: videoIds.size
+        },
+        'Algolia video reindex was not queued; /v2/resources serves old sizes until these videos are reindexed'
       )
       process.exitCode = 1
       return
     }
-    console.log(`Algolia video reindex queued for ${videoIds.size} videos`)
+    logger.info({ videos: videoIds.size }, 'Algolia video reindex queued')
   } finally {
     await queue.close()
   }
@@ -402,148 +412,160 @@ export async function processDownloads(): Promise<void> {
     }
   }
 
-  while (hasMore) {
-    const remainingSampleSize =
-      sampleSize == null ? null : sampleSize - totalProcessed
-    if (remainingSampleSize != null && remainingSampleSize <= 0) {
-      break
-    }
-
-    const take =
-      remainingSampleSize == null ? 500 : Math.max(100, remainingSampleSize * 5)
-    const zeroMetadataDownloads: ZeroMetadataDownloadRow[] =
-      await prisma.videoVariantDownload.findMany({
-        where: zeroMetadataWhere,
-        include: {
-          videoVariant: {
-            include: {
-              muxVideo: true
-            }
-          }
-        },
-        orderBy: [{ videoVariantId: 'asc' }, { id: 'asc' }],
-        ...(nextCursor == null
-          ? {}
-          : {
-              cursor: {
-                id: nextCursor
-              },
-              skip: 1
-            }),
-        take
-      })
-
-    const downloadsWithCarryover = [
-      ...carryoverDownloads,
-      ...zeroMetadataDownloads
-    ]
-    carryoverDownloads = []
-
-    let completeDownloads = downloadsWithCarryover
-    const lastDownload = downloadsWithCarryover.at(-1)
-    if (
-      zeroMetadataDownloads.length === take &&
-      lastDownload?.videoVariantId != null
-    ) {
-      let trailingIndex = downloadsWithCarryover.length - 1
-      while (
-        trailingIndex >= 0 &&
-        downloadsWithCarryover[trailingIndex]?.videoVariantId ===
-          lastDownload.videoVariantId
-      ) {
-        trailingIndex--
-      }
-      carryoverDownloads = downloadsWithCarryover.slice(trailingIndex + 1)
-      completeDownloads = downloadsWithCarryover.slice(0, trailingIndex + 1)
-    }
-
-    const downloadsByVariant = new Map<string, ZeroMetadataDownloadRow[]>()
-    for (const download of completeDownloads) {
-      const variantId = download.videoVariantId
-      if (variantId == null) continue
-
-      const downloadsForVariant = downloadsByVariant.get(variantId)
-      if (downloadsForVariant == null) {
-        downloadsByVariant.set(variantId, [download])
-      } else {
-        downloadsForVariant.push(download)
-      }
-    }
-
-    const variants = Array.from(downloadsByVariant.values())
-      .map((downloads) => downloads[0]?.videoVariant)
-      .filter(
-        (
-          variant
-        ): variant is Prisma.VideoVariantGetPayload<{
-          include: {
-            muxVideo: true
-          }
-        }> => variant != null
-      )
-
-    const variantsToProcess =
-      remainingSampleSize == null
-        ? variants
-        : variants.slice(0, remainingSampleSize)
-
-    console.log(
-      `Found ${variantsToProcess.length} variants with zero-metadata download rows to process in this batch`
-    )
-
-    for (const variant of variantsToProcess) {
-      const variantZeroMetadataDownloads =
-        downloadsByVariant.get(variant.id) ?? []
-      await processVariant(variant, variantZeroMetadataDownloads)
-      totalProcessed++
-    }
-
-    nextCursor = zeroMetadataDownloads.at(-1)?.id ?? null
-
-    if (zeroMetadataDownloads.length < take || nextCursor == null) {
-      hasMore = false
-    }
-  }
-
-  if (
-    carryoverDownloads.length > 0 &&
-    (sampleSize == null || totalProcessed < sampleSize)
-  ) {
-    const downloadsByVariant = new Map<string, ZeroMetadataDownloadRow[]>()
-    for (const download of carryoverDownloads) {
-      const variantId = download.videoVariantId
-      if (variantId == null) continue
-
-      const downloadsForVariant = downloadsByVariant.get(variantId)
-      if (downloadsForVariant == null) {
-        downloadsByVariant.set(variantId, [download])
-      } else {
-        downloadsForVariant.push(download)
-      }
-    }
-
-    for (const [variantId, variantDownloads] of downloadsByVariant) {
-      if (sampleSize != null && totalProcessed >= sampleSize) {
+  let processingFailed = true
+  try {
+    while (hasMore) {
+      const remainingSampleSize =
+        sampleSize == null ? null : sampleSize - totalProcessed
+      if (remainingSampleSize != null && remainingSampleSize <= 0) {
         break
       }
 
-      const variant = variantDownloads[0]?.videoVariant
-      if (variant == null) {
-        continue
+      const take =
+        remainingSampleSize == null
+          ? 500
+          : Math.max(100, remainingSampleSize * 5)
+      const zeroMetadataDownloads: ZeroMetadataDownloadRow[] =
+        await prisma.videoVariantDownload.findMany({
+          where: zeroMetadataWhere,
+          include: {
+            videoVariant: {
+              include: {
+                muxVideo: true
+              }
+            }
+          },
+          orderBy: [{ videoVariantId: 'asc' }, { id: 'asc' }],
+          ...(nextCursor == null
+            ? {}
+            : {
+                cursor: {
+                  id: nextCursor
+                },
+                skip: 1
+              }),
+          take
+        })
+
+      const downloadsWithCarryover = [
+        ...carryoverDownloads,
+        ...zeroMetadataDownloads
+      ]
+      carryoverDownloads = []
+
+      let completeDownloads = downloadsWithCarryover
+      const lastDownload = downloadsWithCarryover.at(-1)
+      if (
+        zeroMetadataDownloads.length === take &&
+        lastDownload?.videoVariantId != null
+      ) {
+        let trailingIndex = downloadsWithCarryover.length - 1
+        while (
+          trailingIndex >= 0 &&
+          downloadsWithCarryover[trailingIndex]?.videoVariantId ===
+            lastDownload.videoVariantId
+        ) {
+          trailingIndex--
+        }
+        carryoverDownloads = downloadsWithCarryover.slice(trailingIndex + 1)
+        completeDownloads = downloadsWithCarryover.slice(0, trailingIndex + 1)
       }
 
+      const downloadsByVariant = new Map<string, ZeroMetadataDownloadRow[]>()
+      for (const download of completeDownloads) {
+        const variantId = download.videoVariantId
+        if (variantId == null) continue
+
+        const downloadsForVariant = downloadsByVariant.get(variantId)
+        if (downloadsForVariant == null) {
+          downloadsByVariant.set(variantId, [download])
+        } else {
+          downloadsForVariant.push(download)
+        }
+      }
+
+      const variants = Array.from(downloadsByVariant.values())
+        .map((downloads) => downloads[0]?.videoVariant)
+        .filter(
+          (
+            variant
+          ): variant is Prisma.VideoVariantGetPayload<{
+            include: {
+              muxVideo: true
+            }
+          }> => variant != null
+        )
+
+      const variantsToProcess =
+        remainingSampleSize == null
+          ? variants
+          : variants.slice(0, remainingSampleSize)
+
       console.log(
-        `Found final carryover variant ${variantId} with ${variantDownloads.length} zero-metadata download rows`
+        `Found ${variantsToProcess.length} variants with zero-metadata download rows to process in this batch`
       )
-      await processVariant(variant, variantDownloads)
-      totalProcessed++
+
+      for (const variant of variantsToProcess) {
+        const variantZeroMetadataDownloads =
+          downloadsByVariant.get(variant.id) ?? []
+        await processVariant(variant, variantZeroMetadataDownloads)
+        totalProcessed++
+      }
+
+      nextCursor = zeroMetadataDownloads.at(-1)?.id ?? null
+
+      if (zeroMetadataDownloads.length < take || nextCursor == null) {
+        hasMore = false
+      }
     }
-  }
 
-  console.log(`Processed downloads for ${totalProcessed} variants`)
+    if (
+      carryoverDownloads.length > 0 &&
+      (sampleSize == null || totalProcessed < sampleSize)
+    ) {
+      const downloadsByVariant = new Map<string, ZeroMetadataDownloadRow[]>()
+      for (const download of carryoverDownloads) {
+        const variantId = download.videoVariantId
+        if (variantId == null) continue
 
-  if (changedVideoIds.size > 0) {
-    await reindexAlgoliaVideos(changedVideoIds)
+        const downloadsForVariant = downloadsByVariant.get(variantId)
+        if (downloadsForVariant == null) {
+          downloadsByVariant.set(variantId, [download])
+        } else {
+          downloadsForVariant.push(download)
+        }
+      }
+
+      for (const [variantId, variantDownloads] of downloadsByVariant) {
+        if (sampleSize != null && totalProcessed >= sampleSize) {
+          break
+        }
+
+        const variant = variantDownloads[0]?.videoVariant
+        if (variant == null) {
+          continue
+        }
+
+        console.log(
+          `Found final carryover variant ${variantId} with ${variantDownloads.length} zero-metadata download rows`
+        )
+        await processVariant(variant, variantDownloads)
+        totalProcessed++
+      }
+    }
+
+    console.log(`Processed downloads for ${totalProcessed} variants`)
+    processingFailed = false
+  } finally {
+    if (changedVideoIds.size > 0) {
+      await reindexAlgoliaVideos(changedVideoIds).catch((error: unknown) => {
+        if (!processingFailed) throw error
+        logger.error(
+          { error, videoIds: [...changedVideoIds] },
+          'Algolia video reindex failed after download processing failed'
+        )
+      })
+    }
   }
 }
 
