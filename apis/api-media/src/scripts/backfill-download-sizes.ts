@@ -219,11 +219,17 @@ async function clearArclightCache(): Promise<void> {
  * changed. Imported here so a run that wrote nothing never connects to the
  * queue.
  */
-async function reindexAlgoliaVideos(videoVariantIds: Set<string>): Promise<void> {
+async function reindexAlgoliaVideos(
+  videoVariantIds: Set<string>
+): Promise<void> {
   const { enqueueVideoAlgoliaSync, videoOnlyScope } = await import(
+    /* webpackChunkName: 'videoAlgoliaSync' */
     '../workers/videoAlgoliaSync'
   )
-  const { queue } = await import('../workers/videoAlgoliaSync/queue')
+  const { queue } = await import(
+    /* webpackChunkName: 'videoAlgoliaSyncQueue' */
+    '../workers/videoAlgoliaSync/queue'
+  )
   try {
     const variants = await prisma.videoVariant.findMany({
       where: { id: { in: [...videoVariantIds] } },
