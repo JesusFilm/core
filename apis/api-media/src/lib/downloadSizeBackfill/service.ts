@@ -224,7 +224,8 @@ async function resolveForProvider(
   provider: BackfillProvider,
   ctx: ProviderResolutionContext
 ): Promise<ResolveSizeResult> {
-  if (ctx.verify && provider !== 'mux') return resolveFromUrl(candidate.url, ctx)
+  if (ctx.verify && provider !== 'mux')
+    return resolveFromUrl(candidate.url, ctx)
   return PROVIDER_RESOLVERS[provider](candidate, ctx)
 }
 
