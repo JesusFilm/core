@@ -468,12 +468,20 @@ live steps in the existing stage AWS and Doppler contexts.
    The
    [Gateway stage workflow](../../../.github/workflows/api-gateway-stage-worker.yml)
    publishes the commit tag and `:latest`, then forces a deployment of
-   the service's current task definition. That restart will use the updated
-   tag when the definition points to `:latest`. If the service still uses a
-   pinned digest or older tag, explicitly deploy the approved task revision
-   that points to the qualified new image. A restart alone would retain the
-   pin. Verify the new running Gateway digest, `/readiness`, normal GraphQL,
-   and MCP reads after the rollout stabilizes.
+   the service's current task definition. When the service is pinned, confirm
+   `:latest` resolves to the qualified image. Find the active unpinned task
+   definition that Terraform expects and point the service at that revision:
+
+   ```sh
+   aws ecs update-service --region us-east-2 \
+     --cluster jfp-ecs-cluster-stage --service api-gateway-stage-service \
+     --task-definition ACTIVE_UNPINNED_GATEWAY_TASK_DEFINITION_ARN
+   ```
+
+   The December recovery reused `jfp-api-gateway-stage:86` and retained the
+   pinned `:87` for rollback. Check the current revision and image before
+   following that example. Verify the running Gateway digest, `/readiness`,
+   normal GraphQL, and MCP reads after the rollout stabilizes.
 
 4. **Verify discovery and the two clients.** The
    [OAuth discovery endpoint](https://auth-nextsteps.stage.central.jesusfilm.org/.well-known/oauth-authorization-server)
@@ -498,17 +506,19 @@ If either service fails qualification, stop the rollout and restore its
 last qualified task configuration with the app image pinned to its immutable
 digest through the approved stage deployment process.
 
-If API Users also needs its previous `AUTH_CIMD_ORIGINS` setting restored,
-review a fresh scoped Terraform plan after restoring the Doppler value.
-The plan must preserve the pinned `aws_ecs_service` revision or select a
-replacement revision pinned to the same qualified digest. Avoid applying a
-plan that would select `:latest` or another unqualified image. If the prior
-setting was unset, the rollback revision must omit the parameter reference
-before replacement tasks start.
+For API Users, register a copy of the qualified task definition with the app
+container's image set to the approved ECR `repository@sha256:digest`. Point the
+staging service at that revision. Terraform manages the service's task definition
+and uses `jfp-api-users-stage:latest` for the app image. Hold Terraform applies
+that update the service until `:latest` is qualified for use again. The next
+apply that reconciles the service will return it to `:latest`.
 
-ECS injects SSM values at task startup. After applying the restored setting,
-check that every API Users task started after the restore. If any task
-predates it, force a deployment using the qualified pinned revision.
+If the allowlist also needs rollback, restore the previous Doppler setting and
+review a fresh plan scoped to the staging SSM parameter. Review the plan for
+parameter changes only. If the previous setting was absent, deploy a pinned
+revision that omits the parameter reference and wait for it to stabilize before
+removing the parameter. If restoring a value, deploy the pinned revision after
+the parameter update so the new tasks read the restored value at startup.
 [Amazon ECS parameter injection](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/secrets-envvar-ssm-paramstore.html)
 
 ```sh
