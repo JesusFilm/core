@@ -3,11 +3,11 @@ import {
   Auth,
   GoogleAuthProvider,
   UserCredential,
+  useDeviceLanguage as applyDeviceLanguage,
   browserPopupRedirectResolver,
   inMemoryPersistence,
   initializeAuth,
-  signInWithPopup,
-  useDeviceLanguage as applyDeviceLanguage
+  signInWithPopup
 } from 'firebase/auth'
 
 import { clientConfig } from './config'
