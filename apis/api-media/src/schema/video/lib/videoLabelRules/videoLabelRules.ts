@@ -8,7 +8,15 @@ import { canHavePlaceholderVariant } from '../../../videoVariant/canHavePlacehol
 // labels not listed here (shortFilm, trailer, ...) leave children unrestricted.
 const ALLOWED_CHILD_LABELS: Partial<Record<VideoLabel, readonly VideoLabel[]>> =
   {
-    collection: ['collection', 'episode', 'featureFilm', 'shortFilm', 'series'],
+    collection: [
+      'collection',
+      'episode',
+      'featureFilm',
+      'segment',
+      'series',
+      'shortFilm',
+      'trailer'
+    ],
     featureFilm: ['segment', 'trailer', 'behindTheScenes'],
     series: ['episode', 'trailer', 'behindTheScenes'],
     episode: ['segment', 'trailer', 'behindTheScenes']
