@@ -5,7 +5,7 @@ import { getVideo } from '../../schema/mux/video/service'
 import { createConcurrencyLimiter } from '../concurrencyLimiter'
 
 import { MUX_STREAM_BASE_URL, classifyProvider } from './classifyProvider'
-import { createFetchHttpSizeClient } from './httpSize'
+import { createFetchHttpSizeClient, resolveHttpSize } from './httpSize'
 import { resolveLegacySize } from './resolveLegacySize'
 import { resolveMuxSize } from './resolveMuxSize'
 import { resolveR2Size } from './resolveR2Size'
@@ -29,6 +29,11 @@ export type DownloadSizeBackfillFilters = {
 
 export type DownloadSizeBackfillOptions = {
   apply: boolean
+  /**
+   * Check every Download against the length its URL reports, not only those
+   * with a null or nonpositive size.
+   */
+  verify?: boolean
   batchSize?: number
   startAfterId?: string | null
   filters?: DownloadSizeBackfillFilters
@@ -47,6 +52,13 @@ const DEFAULT_BATCH_SIZE = 500
 const DEFAULT_MUX_CONCURRENCY = 3
 const DEFAULT_R2_CONCURRENCY = 10
 const DEFAULT_LEGACY_CONCURRENCY = 3
+// Verify mode sends only HEAD requests to file hosts, never the rate-limited
+// Mux API, and covers the whole catalog, so it can run wider.
+const VERIFY_CONCURRENCY = 20
+
+const MISSING_SIZE_WHERE = {
+  OR: [{ size: null }, { size: { lte: 0 } }]
+} satisfies Prisma.VideoVariantDownloadWhereInput
 
 /**
  * Rejects an invalid batch size before it can reach the Prisma query. A
@@ -92,6 +104,7 @@ function emptyProviderSummary(): BackfillProviderSummary {
     repairable: 0,
     applied: 0,
     alreadyCorrected: 0,
+    unchanged: 0,
     skipped: 0,
     failed: 0
   }
@@ -157,6 +170,20 @@ type ProviderResolutionContext = {
   httpClient: HttpSizeClient
   muxAssetFetcher: MuxAssetFetcher
   muxAssetCache: Map<string, Promise<MuxAssetLike | null>>
+  verify: boolean
+  httpSizeCache: Map<string, Promise<ResolveSizeResult>>
+}
+
+async function resolveFromUrl(
+  url: string,
+  ctx: ProviderResolutionContext
+): Promise<ResolveSizeResult> {
+  let pending = ctx.httpSizeCache.get(url)
+  if (pending == null) {
+    pending = resolveHttpSize(url, ctx.httpClient)
+    ctx.httpSizeCache.set(url, pending)
+  }
+  return await pending
 }
 
 async function resolveMux(
@@ -194,6 +221,7 @@ async function resolveForProvider(
   provider: BackfillProvider,
   ctx: ProviderResolutionContext
 ): Promise<ResolveSizeResult> {
+  if (ctx.verify) return resolveFromUrl(candidate.url, ctx)
   return PROVIDER_RESOLVERS[provider](candidate, ctx)
 }
 
@@ -235,6 +263,15 @@ async function processCandidate(
     }
   }
 
+  if (ctx.verify && resolved.size === candidate.size) {
+    return {
+      ...base,
+      verifiedSize: resolved.size,
+      outcome: 'unchanged',
+      errorCode: null
+    }
+  }
+
   if (!apply) {
     return {
       ...base,
@@ -245,13 +282,16 @@ async function processCandidate(
   }
 
   try {
-    // Conditional, size-only write: only rows still null/nonpositive at
+    // Conditional, size-only write: only rows still null/nonpositive (or, in
+    // verify mode, still holding the URL and size that were checked) at
     // write time are touched, so a concurrent correction is never
     // overwritten. URL, quality, provider, and asset links are untouched.
     const updateResult = await prisma.videoVariantDownload.updateMany({
       where: {
         id: candidate.id,
-        OR: [{ size: null }, { size: { lte: 0 } }]
+        ...(ctx.verify
+          ? { url: candidate.url, size: candidate.size }
+          : MISSING_SIZE_WHERE)
       },
       data: { size: resolved.size }
     })
@@ -288,6 +328,8 @@ async function processCandidate(
 /**
  * Finds every Download with a null or nonpositive size, resolves an
  * authoritative byte length per provider, and conditionally repairs it.
+ * With `verify`, checks every Download against the length its own URL
+ * reports and corrects any that disagree; matches are only counted.
  * Defaults to dry-run (apply: false). Processes one bounded, resumable
  * batch per call — pass the previous result's lastProcessedId back in as
  * startAfterId to continue. A single row's failure never aborts the batch.
@@ -296,6 +338,7 @@ export async function runDownloadSizeBackfill(
   options: DownloadSizeBackfillOptions
 ): Promise<DownloadSizeBackfillResult> {
   const batchSize = assertValidBatchSize(options.batchSize)
+  const verify = options.verify ?? false
   const httpClient = options.httpClient ?? createFetchHttpSizeClient()
   const muxAssetFetcher =
     options.muxAssetFetcher ?? createDefaultMuxAssetFetcher()
@@ -303,8 +346,12 @@ export async function runDownloadSizeBackfill(
     BackfillProvider,
     ReturnType<typeof createConcurrencyLimiter>
   > = {
-    mux: createConcurrencyLimiter(DEFAULT_MUX_CONCURRENCY),
-    r2: createConcurrencyLimiter(DEFAULT_R2_CONCURRENCY),
+    mux: createConcurrencyLimiter(
+      verify ? VERIFY_CONCURRENCY : DEFAULT_MUX_CONCURRENCY
+    ),
+    r2: createConcurrencyLimiter(
+      verify ? VERIFY_CONCURRENCY : DEFAULT_R2_CONCURRENCY
+    ),
     legacy: createConcurrencyLimiter(DEFAULT_LEGACY_CONCURRENCY)
   }
 
@@ -312,7 +359,7 @@ export async function runDownloadSizeBackfill(
   const providerWhere = buildProviderWhere(filters.provider)
 
   const where: Prisma.VideoVariantDownloadWhereInput = {
-    OR: [{ size: null }, { size: { lte: 0 } }],
+    ...(verify ? {} : MISSING_SIZE_WHERE),
     ...(filters.downloadId != null ? { id: filters.downloadId } : {}),
     ...(filters.videoVariantId != null
       ? { videoVariantId: filters.videoVariantId }
@@ -346,7 +393,13 @@ export async function runDownloadSizeBackfill(
 
   const summary = emptyBackfillSummary()
   const records: BackfillAuditRecord[] = []
-  const muxAssetCache = new Map<string, Promise<MuxAssetLike | null>>()
+  const ctx: ProviderResolutionContext = {
+    httpClient,
+    muxAssetFetcher,
+    muxAssetCache: new Map(),
+    verify,
+    httpSizeCache: new Map()
+  }
 
   await Promise.all(
     candidates.map((candidate) => {
@@ -357,9 +410,9 @@ export async function runDownloadSizeBackfill(
           candidate,
           provider,
           options.apply,
-          { httpClient, muxAssetFetcher, muxAssetCache }
+          ctx
         )
-        records.push(record)
+        if (record.outcome !== 'unchanged') records.push(record)
         accumulate(summary, record)
       })
     })

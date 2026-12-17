@@ -4,6 +4,7 @@ export type BackfillOutcome =
   | 'repairable'
   | 'applied'
   | 'alreadyCorrected'
+  | 'unchanged'
   | 'skipped'
   | 'failed'
 
@@ -31,6 +32,7 @@ export type BackfillProviderSummary = {
   repairable: number
   applied: number
   alreadyCorrected: number
+  unchanged: number
   skipped: number
   failed: number
 }
@@ -40,6 +42,7 @@ export type BackfillSummary = {
   repairable: number
   applied: number
   alreadyCorrected: number
+  unchanged: number
   skipped: number
   failed: number
   byProvider: Record<BackfillProvider, BackfillProviderSummary>
