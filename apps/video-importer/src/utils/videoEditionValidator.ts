@@ -19,13 +19,6 @@ interface VideoWithEditionsResponse {
   language?: LanguageValidationResponse['language']
 }
 
-/**
- * Extract a useful message plus a hint about whether the failure was a
- * transport-level issue (connection refused / DNS / TLS / timeout) as opposed
- * to a GraphQL response error. Transport errors get a clearer prefix that
- * points at `GRAPHQL_ENDPOINT`, since the generic `graphql-request` message
- * ("Unable to connect…") hides the actual URL that was unreachable.
- */
 function describeGraphQLError(error: unknown): string {
   const gqlErrors = (
     error as { response?: { errors?: Array<{ message?: string }> } }
