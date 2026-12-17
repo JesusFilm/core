@@ -94,9 +94,7 @@ function isSavedCursor(value: unknown): value is SavedCursor {
     (candidate.applied == null || typeof candidate.applied === 'number') &&
     (candidate.appliedVideoVariantIds == null ||
       (Array.isArray(candidate.appliedVideoVariantIds) &&
-        candidate.appliedVideoVariantIds.every(
-          (id) => typeof id === 'string'
-        )))
+        candidate.appliedVideoVariantIds.every((id) => typeof id === 'string')))
   )
 }
 
