@@ -174,15 +174,20 @@ byte length, and conditionally repairs only the `size` column. Defaults to
 dry-run, processes all eligible rows globally in resumable batches, and never
 overwrites a row that was corrected concurrently.
 
-With `--verify` it instead checks every Download against the `Content-Length`
-its own URL reports (HEAD, falling back to a one-byte Range request) and
-corrects any size that disagrees, including plausible-looking positive ones.
-A URL that cannot be measured keeps its stored size.
+With `--verify` it instead checks every Download and corrects any size that
+disagrees, including plausible-looking positive ones. A Mux row is checked
+against the filesize Mux reports for its static rendition, the same value the
+Mux download processing writes, so the two never undo each other; it falls
+back to the URL when Mux has no ready rendition for it. Every other row is
+checked against the `Content-Length` its own URL reports (HEAD, falling back
+to a one-byte Range request). A size that cannot be measured is kept.
 
 A run that wrote anything then clears Arclight's cached media responses from
-Redis, so `REDIS_URL` and `REDIS_PORT` must point at the cluster Arclight uses.
-If that fails, the run exits non-zero and Arclight can serve the old sizes for
-up to 72 hours.
+Redis and queues an Algolia reindex of the affected videos, whose records hold
+the sizes `/v2/resources` serves. `REDIS_URL` and `REDIS_PORT` must point at
+the cluster Arclight and the api-media workers use. If either step fails, the
+run exits non-zero: Arclight can serve the old sizes for up to 72 hours, and
+`/v2/resources` until those videos are reindexed.
 
 ### Usage
 
@@ -193,7 +198,7 @@ nx run api-media:backfill-download-sizes
 # Apply writes
 nx run api-media:backfill-download-sizes -- --apply
 
-# Check every Download against its URL, then correct the wrong ones
+# Check every Download, then correct the wrong ones
 nx run api-media:backfill-download-sizes -- --verify
 nx run api-media:backfill-download-sizes -- --verify --apply
 

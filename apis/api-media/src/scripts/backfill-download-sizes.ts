@@ -214,14 +214,48 @@ async function clearArclightCache(): Promise<void> {
 }
 
 /**
+ * The Algolia video record carries the low and high Download sizes that
+ * `/v2/resources` serves, so queue a reindex of every video whose sizes
+ * changed. Imported here so a run that wrote nothing never connects to the
+ * queue.
+ */
+async function reindexAlgoliaVideos(videoVariantIds: Set<string>): Promise<void> {
+  const { enqueueVideoAlgoliaSync, videoOnlyScope } = await import(
+    '../workers/videoAlgoliaSync'
+  )
+  const { queue } = await import('../workers/videoAlgoliaSync/queue')
+  try {
+    const variants = await prisma.videoVariant.findMany({
+      where: { id: { in: [...videoVariantIds] } },
+      select: { videoId: true },
+      distinct: ['videoId']
+    })
+    for (const { videoId } of variants) {
+      await enqueueVideoAlgoliaSync(videoId, videoOnlyScope, logger)
+    }
+    logger.info({ videos: variants.length }, 'Algolia video reindex queued')
+  } catch (error) {
+    logger.error(
+      { error },
+      'Algolia video reindex was not queued; /v2/resources serves old sizes until those videos are reindexed'
+    )
+    process.exitCode = 1
+  } finally {
+    await queue.close()
+  }
+}
+
+/**
  * Standalone Download-size backfill command. Repairs null/nonpositive
  * `size` values on existing Downloads from authoritative Mux, R2, and
  * legacy-URL provider data.
  *
  * Defaults to dry-run and processes all eligible rows globally in
  * resumable batches. Pass --apply to write, and --verify to check every
- * Download against its URL's Content-Length instead of only those without a
- * size. A run that wrote anything clears Arclight's cache. Optional filters
+ * Download instead of only those without a size: Mux rows against Mux's
+ * rendition filesize, the rest against their URL's Content-Length. A run
+ * that wrote anything clears Arclight's cache and queues an Algolia reindex
+ * of the affected videos. Optional filters
  * (DOWNLOAD_SIZE_BACKFILL_DOWNLOAD_ID, DOWNLOAD_SIZE_BACKFILL_VARIANT_ID,
  * DOWNLOAD_SIZE_BACKFILL_PROVIDER) scope a run for focused validation.
  */
@@ -274,6 +308,7 @@ async function main(): Promise<void> {
   let startAfterId = resume ? await loadCursor(apply, verify, filters) : null
   let hasMore = true
   let batchNumber = 0
+  const appliedVideoVariantIds = new Set<string>()
 
   try {
     while (hasMore) {
@@ -291,6 +326,11 @@ async function main(): Promise<void> {
       // ahead of unflushed audit lines.
       mergeSummary(totalSummary, result.summary)
       await writeRecords(reportStream, result.records)
+      for (const record of result.records) {
+        if (record.outcome === 'applied' && record.videoVariantId != null) {
+          appliedVideoVariantIds.add(record.videoVariantId)
+        }
+      }
 
       startAfterId = result.lastProcessedId
       hasMore = result.hasMore
@@ -313,6 +353,9 @@ async function main(): Promise<void> {
     }
   } finally {
     if (totalSummary.applied > 0) await clearArclightCache()
+    if (appliedVideoVariantIds.size > 0) {
+      await reindexAlgoliaVideos(appliedVideoVariantIds)
+    }
     await closeReportStream(reportStream)
   }
 
