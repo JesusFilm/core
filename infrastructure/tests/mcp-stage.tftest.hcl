@@ -226,6 +226,10 @@ run "enabled_stage_configuration" {
     error_message = "Enabled stage must select its configuration and hand the dedicated public listener, private Gateway host and authority secret to Users."
   }
   assert {
+    condition     = local.mcp_participant_environment.users.AUTH_GATEWAY_URL == local.mcp_gateway_origin
+    error_message = "API Users must send the stage consent profile query to the Gateway root."
+  }
+  assert {
     condition = (
       module.api-users.target_group_arn == "arn:aws:elasticloadbalancing:us-east-2:123456789012:targetgroup/users-private/1234567890123456" &&
       module.mcp_next_steps.users_issuer_target_group_arn == "arn:aws:elasticloadbalancing:us-east-2:123456789012:targetgroup/users-issuer/1234567890123456"
