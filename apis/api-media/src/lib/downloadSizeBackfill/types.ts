@@ -71,6 +71,7 @@ export type MuxStaticRenditionFile = {
 }
 
 export type MuxAssetLike = {
+  playback_ids?: Array<{ id?: string | null } | null> | null
   static_renditions?: {
     files?: Array<MuxStaticRenditionFile | null> | null
   } | null

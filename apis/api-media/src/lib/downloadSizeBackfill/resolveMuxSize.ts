@@ -4,6 +4,7 @@ import type { HttpSizeClient, MuxAssetLike, ResolveSizeResult } from './types'
 // Mux static rendition download URLs look like
 // https://stream.mux.com/{playbackId}/{resolution}.mp4
 const MUX_RENDITION_URL_PATTERN = /\/([0-9]+p)\.mp4(?:$|\?)/
+const MUX_PLAYBACK_ID_URL_PATTERN = /^https:\/\/stream\.mux\.com\/([^/?#]+)\//
 
 // Mux's filesize field is a decimal-string byte count. Only accept a
 // strictly digit string — parseInt/Number would also accept trailing
@@ -21,10 +22,27 @@ export function extractMuxResolutionFromUrl(url: string): string | null {
   return match?.[1] ?? null
 }
 
+function extractMuxPlaybackIdFromUrl(url: string): string | null {
+  const match = MUX_PLAYBACK_ID_URL_PATTERN.exec(url)
+  return match?.[1] ?? null
+}
+
+// A Download can still point at a previous asset after its variant is
+// relinked, and that asset's renditions say nothing about this file.
+function isUrlOnAsset(url: string, muxAsset: MuxAssetLike | null): boolean {
+  const playbackId = extractMuxPlaybackIdFromUrl(url)
+  if (playbackId == null) return false
+  return (muxAsset?.playback_ids ?? []).some(
+    (assetPlaybackId) => assetPlaybackId?.id === playbackId
+  )
+}
+
 function resolveFromRenditionMetadata(
   url: string,
   muxAsset: MuxAssetLike | null
 ): ResolveSizeResult | null {
+  if (!isUrlOnAsset(url, muxAsset)) return null
+
   const resolution = extractMuxResolutionFromUrl(url)
   if (resolution == null) return null
 
@@ -61,8 +79,9 @@ function resolveFromRenditionMetadata(
 
 /**
  * Mux is the primary provider. Prefer the matching static rendition's
- * filesize; if the rendition is missing, unmatched, or reports an invalid
- * size, verify the final Mux URL directly over HTTP.
+ * filesize when the URL is on that asset's playback ID; if the URL is on
+ * another asset, or the rendition is missing, unmatched, or reports an
+ * invalid size, verify the final Mux URL directly over HTTP.
  */
 export async function resolveMuxSize(
   url: string,
