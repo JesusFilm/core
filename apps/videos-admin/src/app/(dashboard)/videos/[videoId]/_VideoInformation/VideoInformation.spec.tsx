@@ -490,7 +490,7 @@ describe('VideoInformation', () => {
         </MockedProvider>
       )
 
-      expect(await openLabelOptions()).toEqual(['Episode'])
+      expect(await openLabelOptions()).toEqual(['Episode', 'Trailer/Preview'])
     })
 
     it('keeps a saved label that is not valid under the parent selectable', async () => {
@@ -859,7 +859,9 @@ describe('VideoInformation', () => {
 
       const user = userEvent.setup()
       await user.click(await screen.findByLabelText('Label'))
-      await user.click(screen.getByRole('option', { name: 'Trailer/Preview' }))
+      await user.click(
+        screen.getByRole('option', { name: 'Behind The Scenes' })
+      )
 
       // Select "Published" to trigger the publish-validation refetch.
       fireEvent.mouseDown(screen.getByLabelText('Status'))
@@ -869,10 +871,10 @@ describe('VideoInformation', () => {
       await waitFor(() => expect(refetch).toHaveBeenCalled())
 
       expect(screen.getByRole('combobox', { name: 'Label' })).toHaveTextContent(
-        'Trailer/Preview'
+        'Behind The Scenes'
       )
       expect(await openLabelOptions()).toEqual(
-        expect.arrayContaining(['Trailer/Preview'])
+        expect.arrayContaining(['Behind The Scenes'])
       )
     })
 
