@@ -174,6 +174,16 @@ byte length, and conditionally repairs only the `size` column. Defaults to
 dry-run, processes all eligible rows globally in resumable batches, and never
 overwrites a row that was corrected concurrently.
 
+With `--verify` it instead checks every Download against the `Content-Length`
+its own URL reports (HEAD, falling back to a one-byte Range request) and
+corrects any size that disagrees, including plausible-looking positive ones.
+A URL that cannot be measured keeps its stored size.
+
+A run that wrote anything then clears Arclight's cached media responses from
+Redis, so `REDIS_URL` and `REDIS_PORT` must point at the cluster Arclight uses.
+If that fails, the run exits non-zero and Arclight can serve the old sizes for
+up to 72 hours.
+
 ### Usage
 
 ```bash
@@ -183,6 +193,10 @@ nx run api-media:backfill-download-sizes
 # Apply writes
 nx run api-media:backfill-download-sizes -- --apply
 
+# Check every Download against its URL, then correct the wrong ones
+nx run api-media:backfill-download-sizes -- --verify
+nx run api-media:backfill-download-sizes -- --verify --apply
+
 # Resume a previous run from its saved cursor
 DOWNLOAD_SIZE_BACKFILL_RESUME=true nx run api-media:backfill-download-sizes -- --apply
 ```
@@ -190,6 +204,7 @@ DOWNLOAD_SIZE_BACKFILL_RESUME=true nx run api-media:backfill-download-sizes -- -
 ### Flags and Environment Variables
 
 - `--apply`: CLI flag — pass it to write; otherwise dry-run only
+- `--verify`: CLI flag — check all Downloads, not only those without a size
 - `DOWNLOAD_SIZE_BACKFILL_RESUME`: set to `true` to continue from the saved cursor
   instead of starting from the beginning
 - `DOWNLOAD_SIZE_BACKFILL_BATCH_SIZE`: rows fetched per database batch (default: 500)
@@ -202,11 +217,12 @@ DOWNLOAD_SIZE_BACKFILL_RESUME=true nx run api-media:backfill-download-sizes -- -
 - A redacted, append-friendly JSONL audit report at
   `.cache/api-media/download-size-backfill-report.jsonl` — one record per
   candidate Download with its ID, Variant ID, provider, prior size, verified
-  size, outcome, and normalized error code. No credentials, signed query
+  size, outcome, and normalized error code. Sizes `--verify` found correct are
+  only counted in the summary. No credentials, signed query
   strings, or full URLs are included.
 - A resumable cursor at `.cache/api-media/download-size-backfill-cursor.json`.
 - A final summary grouped by provider and outcome (total candidates,
-  repairable, applied, already-corrected, skipped, failed) printed to stdout.
+  repairable, applied, already-corrected, unchanged, skipped, failed) printed to stdout.
 
 ## Mux Videos Script
 

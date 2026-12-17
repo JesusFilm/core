@@ -377,6 +377,110 @@ describe('runDownloadSizeBackfill', () => {
     }
   )
 
+  describe('verify mode', () => {
+    const muxUrl = 'https://stream.mux.com/playback1/270p.mp4'
+
+    function httpClientReturning(contentLength: string): HttpSizeClient {
+      return {
+        head: vi.fn().mockResolvedValue(makeHeaders({ contentLength })),
+        rangeGet: vi.fn()
+      }
+    }
+
+    it('selects Downloads whatever their stored size', async () => {
+      prismaMock.videoVariantDownload.findMany.mockResolvedValue([])
+
+      await runDownloadSizeBackfill({ apply: false, verify: true })
+
+      expect(prismaMock.videoVariantDownload.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({ where: {} })
+      )
+    })
+
+    it('replaces a wrong positive size with the length the URL reports', async () => {
+      prismaMock.videoVariantDownload.findMany.mockResolvedValue([
+        candidate({ id: 'd1', url: muxUrl, size: 13138402 })
+      ] as any)
+      prismaMock.videoVariantDownload.updateMany.mockResolvedValue({ count: 1 })
+
+      const result = await runDownloadSizeBackfill({
+        apply: true,
+        verify: true,
+        httpClient: httpClientReturning('36614834')
+      })
+
+      expect(prismaMock.videoVariantDownload.updateMany).toHaveBeenCalledWith({
+        where: { id: 'd1', url: muxUrl, size: 13138402 },
+        data: { size: 36614834 }
+      })
+      expect(result.summary.applied).toBe(1)
+      expect(result.records[0]).toMatchObject({
+        priorSize: 13138402,
+        verifiedSize: 36614834,
+        outcome: 'applied'
+      })
+    })
+
+    it('counts a correct size as unchanged without writing or auditing it', async () => {
+      prismaMock.videoVariantDownload.findMany.mockResolvedValue([
+        candidate({ id: 'd1', url: muxUrl, size: 36614834 })
+      ] as any)
+
+      const result = await runDownloadSizeBackfill({
+        apply: true,
+        verify: true,
+        httpClient: httpClientReturning('36614834')
+      })
+
+      expect(prismaMock.videoVariantDownload.updateMany).not.toHaveBeenCalled()
+      expect(result.summary.unchanged).toBe(1)
+      expect(result.records).toEqual([])
+    })
+
+    it('trusts the URL over the linked R2 asset and requests a shared URL once', async () => {
+      const url = 'https://api-media-core.jesusfilm.org/file_high.mp4'
+      const shared = {
+        url,
+        size: 100,
+        assetId: 'asset-1',
+        asset: { contentLength: BigInt(100) }
+      }
+      prismaMock.videoVariantDownload.findMany.mockResolvedValue([
+        candidate({ id: 'd1', ...shared }),
+        candidate({ id: 'd2', ...shared })
+      ] as any)
+      const httpClient = httpClientReturning('90')
+
+      const result = await runDownloadSizeBackfill({
+        apply: false,
+        verify: true,
+        httpClient
+      })
+
+      expect(result.records.map((r) => r.verifiedSize)).toEqual([90, 90])
+      expect(result.summary.repairable).toBe(2)
+      expect(httpClient.head).toHaveBeenCalledTimes(1)
+    })
+
+    it('leaves the stored size alone when the URL cannot be measured', async () => {
+      prismaMock.videoVariantDownload.findMany.mockResolvedValue([
+        candidate({ id: 'd1', url: muxUrl, size: 13138402 })
+      ] as any)
+
+      const result = await runDownloadSizeBackfill({
+        apply: true,
+        verify: true,
+        httpClient: unreachableHttpClient()
+      })
+
+      expect(prismaMock.videoVariantDownload.updateMany).not.toHaveBeenCalled()
+      expect(result.records[0]).toMatchObject({
+        outcome: 'skipped',
+        errorCode: 'httpUnreachable'
+      })
+    })
+  })
+
   it('applies optional filters for focused validation', async () => {
     prismaMock.videoVariantDownload.findMany.mockResolvedValue([])
 

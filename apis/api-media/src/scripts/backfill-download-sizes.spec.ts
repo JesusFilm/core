@@ -2,6 +2,7 @@ import { type Mock, vi } from 'vitest'
 
 import '../../test/prismaMock'
 
+import { resetArclightMediaCache } from '../lib/arclightCacheReset'
 import {
   type DownloadSizeBackfillResult,
   emptyBackfillSummary,
@@ -17,6 +18,10 @@ vi.mock('../lib/downloadSizeBackfill', async () => {
   >('../lib/downloadSizeBackfill')
   return { ...actual, runDownloadSizeBackfill: vi.fn() }
 })
+
+vi.mock('../lib/arclightCacheReset', () => ({
+  resetArclightMediaCache: vi.fn().mockResolvedValue(0)
+}))
 
 const files = new Map<string, string>()
 
@@ -69,6 +74,8 @@ describe('backfill-download-sizes main (resumability)', () => {
   beforeEach(() => {
     files.clear()
     mockedRunDownloadSizeBackfill.mockReset()
+    vi.mocked(resetArclightMediaCache).mockReset().mockResolvedValue(0)
+    process.exitCode = undefined
     process.env = { ...ORIGINAL_ENV }
     delete process.env.DOWNLOAD_SIZE_BACKFILL_RESUME
     delete process.env.DOWNLOAD_SIZE_BACKFILL_BATCH_SIZE
@@ -79,6 +86,7 @@ describe('backfill-download-sizes main (resumability)', () => {
   })
 
   afterAll(() => {
+    process.exitCode = undefined
     process.argv = ORIGINAL_ARGV
     process.env = ORIGINAL_ENV
   })
@@ -155,5 +163,80 @@ describe('backfill-download-sizes main (resumability)', () => {
     expect(mockedRunDownloadSizeBackfill).toHaveBeenLastCalledWith(
       expect.objectContaining({ startAfterId: null })
     )
+  })
+
+  it('passes --verify through and does not resume a cursor from a run without it', async () => {
+    process.argv.push('--apply')
+    process.env.DOWNLOAD_SIZE_BACKFILL_RESUME = 'true'
+    mockedRunDownloadSizeBackfill.mockResolvedValueOnce(
+      batchResult({ lastProcessedId: 'd5' })
+    )
+    await main()
+
+    process.argv.push('--verify')
+    mockedRunDownloadSizeBackfill.mockResolvedValueOnce(batchResult())
+    await main()
+
+    expect(mockedRunDownloadSizeBackfill).toHaveBeenLastCalledWith(
+      expect.objectContaining({ verify: true, startAfterId: null })
+    )
+  })
+
+  it('clears the Arclight cache once after a run that changed sizes', async () => {
+    process.argv.push('--apply')
+    mockedRunDownloadSizeBackfill
+      .mockResolvedValueOnce(
+        batchResult({
+          summary: { ...emptyBackfillSummary(), applied: 2 },
+          lastProcessedId: 'd5',
+          hasMore: true
+        })
+      )
+      .mockResolvedValueOnce(batchResult({ lastProcessedId: 'd9' }))
+
+    await main()
+
+    expect(resetArclightMediaCache).toHaveBeenCalledTimes(1)
+  })
+
+  it('clears the Arclight cache for batches already written when a later batch throws', async () => {
+    process.argv.push('--apply')
+    mockedRunDownloadSizeBackfill
+      .mockResolvedValueOnce(
+        batchResult({
+          summary: { ...emptyBackfillSummary(), applied: 1 },
+          lastProcessedId: 'd5',
+          hasMore: true
+        })
+      )
+      .mockRejectedValueOnce(new Error('database unavailable'))
+
+    await expect(main()).rejects.toThrow('database unavailable')
+
+    expect(resetArclightMediaCache).toHaveBeenCalledTimes(1)
+  })
+
+  it('leaves the Arclight cache alone when nothing was written', async () => {
+    mockedRunDownloadSizeBackfill.mockResolvedValueOnce(
+      batchResult({ summary: { ...emptyBackfillSummary(), repairable: 3 } })
+    )
+
+    await main()
+
+    expect(resetArclightMediaCache).not.toHaveBeenCalled()
+  })
+
+  it('exits non-zero when the Arclight cache could not be cleared', async () => {
+    process.argv.push('--apply')
+    vi.mocked(resetArclightMediaCache).mockRejectedValue(
+      new Error('redis unavailable')
+    )
+    mockedRunDownloadSizeBackfill.mockResolvedValueOnce(
+      batchResult({ summary: { ...emptyBackfillSummary(), applied: 1 } })
+    )
+
+    await main()
+
+    expect(process.exitCode).toBe(1)
   })
 })

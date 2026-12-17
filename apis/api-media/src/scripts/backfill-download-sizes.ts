@@ -5,6 +5,7 @@ import path from 'path'
 
 import { prisma } from '@core/prisma/media/client'
 
+import { resetArclightMediaCache } from '../lib/arclightCacheReset'
 import {
   type BackfillAuditRecord,
   type BackfillProvider,
@@ -25,6 +26,7 @@ const CURSOR_PATH = path.join(REPORT_DIR, 'download-size-backfill-cursor.json')
 type SavedCursor = {
   lastProcessedId: string | null
   apply: boolean
+  verify?: boolean
   filters: DownloadSizeBackfillFilters
 }
 
@@ -75,13 +77,14 @@ function isSavedCursor(value: unknown): value is SavedCursor {
 
 /**
  * Loads a saved cursor only when it was produced by a run with the same
- * apply mode and filters. A cursor bound to a different configuration is
+ * apply mode, verify mode and filters. A cursor bound to a different configuration is
  * discarded (resume starts from the beginning) instead of silently
  * skipping every row at or before it — e.g. a dry-run cursor accepted by
  * an apply run would leave everything up to that point unrepaired.
  */
 async function loadCursor(
   apply: boolean,
+  verify: boolean,
   filters: DownloadSizeBackfillFilters
 ): Promise<string | null> {
   let raw: string
@@ -106,16 +109,22 @@ async function loadCursor(
     return null
   }
 
-  if (parsed.apply !== apply || !filtersEqual(parsed.filters, filters)) {
+  if (
+    parsed.apply !== apply ||
+    (parsed.verify ?? false) !== verify ||
+    !filtersEqual(parsed.filters, filters)
+  ) {
     logger.warn(
       {
         cursorPath: CURSOR_PATH,
         savedApply: parsed.apply,
+        savedVerify: parsed.verify ?? false,
         savedFilters: parsed.filters,
         requestedApply: apply,
+        requestedVerify: verify,
         requestedFilters: filters
       },
-      'Saved cursor was produced by a run with a different apply mode or filters; starting from the beginning'
+      'Saved cursor was produced by a run with a different apply mode, verify mode or filters; starting from the beginning'
     )
     return null
   }
@@ -126,12 +135,13 @@ async function loadCursor(
 async function saveCursor(
   lastProcessedId: string | null,
   apply: boolean,
+  verify: boolean,
   filters: DownloadSizeBackfillFilters
 ): Promise<void> {
   if (!fs.existsSync(REPORT_DIR)) {
     await mkdir(REPORT_DIR, { recursive: true })
   }
-  const cursor: SavedCursor = { lastProcessedId, apply, filters }
+  const cursor: SavedCursor = { lastProcessedId, apply, verify, filters }
   await writeFile(CURSOR_PATH, JSON.stringify(cursor, null, 2), 'utf-8')
 }
 
@@ -169,6 +179,7 @@ function mergeSummary(target: BackfillSummary, batch: BackfillSummary): void {
   target.repairable += batch.repairable
   target.applied += batch.applied
   target.alreadyCorrected += batch.alreadyCorrected
+  target.unchanged += batch.unchanged
   target.skipped += batch.skipped
   target.failed += batch.failed
 
@@ -179,8 +190,26 @@ function mergeSummary(target: BackfillSummary, batch: BackfillSummary): void {
     targetProvider.applied += batchProvider.applied
     targetProvider.repairable += batchProvider.repairable
     targetProvider.alreadyCorrected += batchProvider.alreadyCorrected
+    targetProvider.unchanged += batchProvider.unchanged
     targetProvider.skipped += batchProvider.skipped
     targetProvider.failed += batchProvider.failed
+  }
+}
+
+/**
+ * Sizes already written stay correct if this fails, so report it through the
+ * exit code instead of throwing away the run's summary.
+ */
+async function clearArclightCache(): Promise<void> {
+  try {
+    const removed = await resetArclightMediaCache()
+    logger.info({ removed }, 'Arclight media cache cleared')
+  } catch (error) {
+    logger.error(
+      { error },
+      'Arclight media cache was not cleared; it can serve old sizes for up to 72 hours'
+    )
+    process.exitCode = 1
   }
 }
 
@@ -190,12 +219,15 @@ function mergeSummary(target: BackfillSummary, batch: BackfillSummary): void {
  * legacy-URL provider data.
  *
  * Defaults to dry-run and processes all eligible rows globally in
- * resumable batches. Pass --apply to write. Optional filters
+ * resumable batches. Pass --apply to write, and --verify to check every
+ * Download against its URL's Content-Length instead of only those without a
+ * size. A run that wrote anything clears Arclight's cache. Optional filters
  * (DOWNLOAD_SIZE_BACKFILL_DOWNLOAD_ID, DOWNLOAD_SIZE_BACKFILL_VARIANT_ID,
  * DOWNLOAD_SIZE_BACKFILL_PROVIDER) scope a run for focused validation.
  */
 async function main(): Promise<void> {
   const apply = hasFlag(process.argv, 'apply')
+  const verify = hasFlag(process.argv, 'verify')
   const resume = process.env.DOWNLOAD_SIZE_BACKFILL_RESUME === 'true'
   // Validate at the command boundary, before any I/O — an invalid batch
   // size must never reach the query loop, where it can return zero rows
@@ -215,7 +247,7 @@ async function main(): Promise<void> {
   }
 
   logger.info(
-    { apply, resume, filters },
+    { apply, verify, resume, filters },
     `Download size backfill starting (${apply ? 'apply' : 'dry-run'} mode)`
   )
 
@@ -239,7 +271,7 @@ async function main(): Promise<void> {
   })
 
   const totalSummary = emptyBackfillSummary()
-  let startAfterId = resume ? await loadCursor(apply, filters) : null
+  let startAfterId = resume ? await loadCursor(apply, verify, filters) : null
   let hasMore = true
   let batchNumber = 0
 
@@ -248,6 +280,7 @@ async function main(): Promise<void> {
       batchNumber++
       const result = await runDownloadSizeBackfill({
         apply,
+        verify,
         batchSize,
         startAfterId,
         filters
@@ -256,9 +289,9 @@ async function main(): Promise<void> {
       // Write this batch's records — and let the cursor move past them —
       // before starting the next batch, so a crash never leaves the cursor
       // ahead of unflushed audit lines.
+      mergeSummary(totalSummary, result.summary)
       await writeRecords(reportStream, result.records)
 
-      mergeSummary(totalSummary, result.summary)
       startAfterId = result.lastProcessedId
       hasMore = result.hasMore
 
@@ -269,15 +302,17 @@ async function main(): Promise<void> {
           repairable: result.summary.repairable,
           applied: result.summary.applied,
           alreadyCorrected: result.summary.alreadyCorrected,
+          unchanged: result.summary.unchanged,
           skipped: result.summary.skipped,
           failed: result.summary.failed
         },
         `Batch ${batchNumber} processed`
       )
 
-      await saveCursor(startAfterId, apply, filters)
+      await saveCursor(startAfterId, apply, verify, filters)
     }
   } finally {
+    if (totalSummary.applied > 0) await clearArclightCache()
     await closeReportStream(reportStream)
   }
 
