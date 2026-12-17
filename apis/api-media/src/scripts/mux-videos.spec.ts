@@ -8,6 +8,7 @@ import {
   previewMuxDownloadsFromAsset
 } from '../lib/downloads'
 import { videoVariantCacheReset } from '../lib/videoCacheReset'
+import { logger } from '../logger'
 import { getVideo } from '../schema/mux/video/service'
 import { enqueueVideoAlgoliaSync } from '../workers/videoAlgoliaSync'
 import { queue } from '../workers/videoAlgoliaSync/queue'
@@ -223,9 +224,42 @@ describe('processDownloads', () => {
     })
     expect(mockedPreviewMuxDownloadsFromAsset).not.toHaveBeenCalled()
     expect(mockedVideoVariantCacheReset).toHaveBeenCalledWith('variant-1')
-    expect(enqueueVideoAlgoliaSync).toHaveBeenCalledWith('video-variant-1', {
-      syncVideoRecord: true
-    })
+    expect(enqueueVideoAlgoliaSync).toHaveBeenCalledWith(
+      'video-variant-1',
+      { syncVideoRecord: true },
+      logger
+    )
+    expect(queue.close).toHaveBeenCalledTimes(1)
+  })
+
+  it('still reindexes repaired videos when a later batch fails', async () => {
+    process.env.MUX_DOWNLOAD_BACKFILL_APPLY = 'true'
+    const fullPage = [
+      ...Array.from({ length: 250 }, (_, i) =>
+        download({ id: `v1-${i}`, videoVariantId: 'variant-1' })
+      ),
+      ...Array.from({ length: 250 }, (_, i) =>
+        download({ id: `v2-${i}`, videoVariantId: 'variant-2' })
+      )
+    ]
+    const batchError = new Error('database unavailable')
+    ;(prismaMock.videoVariantDownload.findMany as Mock)
+      .mockResolvedValueOnce(fullPage)
+      .mockRejectedValueOnce(batchError)
+    mockedGetVideo.mockResolvedValue(readyMuxVideoAsset)
+    mockedCreateDownloadsFromMuxAsset.mockResolvedValue(1)
+
+    const result = processDownloads()
+    const assertion = expect(result).rejects.toBe(batchError)
+    await vi.runAllTimersAsync()
+    await assertion
+
+    expect(enqueueVideoAlgoliaSync).toHaveBeenCalledTimes(1)
+    expect(enqueueVideoAlgoliaSync).toHaveBeenCalledWith(
+      'video-variant-1',
+      { syncVideoRecord: true },
+      logger
+    )
     expect(queue.close).toHaveBeenCalledTimes(1)
   })
 
