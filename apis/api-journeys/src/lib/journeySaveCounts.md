@@ -49,6 +49,38 @@ Use the existing release-owner staged migration path only after that evidence is
 accepted. This branch authorizes no staging/main/production promotion or live
 migration.
 
+### Read-only foreign-key check
+
+Run this against the receiving Journeys database before applying the drop, using
+an approved read-only connection. Record the environment, deployed revision, and
+result with the release evidence.
+
+```sql
+BEGIN READ ONLY;
+
+SELECT
+  to_regclass('public."JourneySaveCounts"') IS NOT NULL AS legacy_table_present,
+  (
+    SELECT count(*)
+    FROM pg_catalog.pg_constraint
+    WHERE contype = 'f'
+      AND confrelid = to_regclass('public."JourneySaveCounts"')
+  ) AS foreign_keys_to_legacy_table,
+  EXISTS (
+    SELECT 1
+    FROM pg_catalog.pg_constraint
+    WHERE contype = 'f'
+      AND conname = 'JourneyAdminAction_journeyId_fkey'
+      AND convalidated
+      AND conrelid = to_regclass('public."JourneyAdminAction"')
+      AND confrelid = to_regclass('public."Journey"')
+  ) AS admin_replay_key_references_journey;
+
+ROLLBACK;
+```
+
+Before the drop, expect `true`, `0`, and `true` in that order.
+
 ## Disposable branch verification
 
 Use only a new issue-specific local database and synthetic data. Apply the
@@ -73,6 +105,12 @@ table. Verify historical and same-action Admin replay add zero events, a new
 Admin action adds one, and a five-action MCP save adds five. Exact MCP payload/key
 replay must retain its original receipt and add zero events. Check rollback of
 content, keys and events together on failure.
+
+On a separate disposable database, add a synthetic foreign key pointing to
+`JourneySaveCounts` and run the drop migration. Expect PostgreSQL to reject it.
+Confirm the table, its original foreign key, the synthetic reference, and the
+seeded rows survive the failed migration. The single `DROP TABLE` statement
+removes the table's own constraints only when the drop succeeds.
 
 Record direct database/writer observations separately from signed-in Admin and
 approved MCP runtime checks. Use the
