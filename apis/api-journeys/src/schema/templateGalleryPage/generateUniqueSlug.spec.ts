@@ -56,6 +56,12 @@ describe('generateUniqueSlug', () => {
     await expect(generateUniqueSlug('!!!')).rejects.toThrow(SlugReservedError)
   })
 
+  it('falls back to a page-xxxxxx slug for a title slugify cannot transliterate', async () => {
+    prismaMock.templateGalleryPage.findMany.mockResolvedValue([])
+    const slug = await generateUniqueSlug('한국어 제목')
+    expect(slug).toMatch(/^page-[a-z0-9]{6}$/)
+  })
+
   it('throws SlugReservedError when base collides with a reserved slug', async () => {
     await expect(generateUniqueSlug('Admin')).rejects.toThrow(SlugReservedError)
   })

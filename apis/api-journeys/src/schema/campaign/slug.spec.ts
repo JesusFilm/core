@@ -59,6 +59,32 @@ describe('slug', () => {
       expect(SLUG_PATTERN.test(slug)).toBe(true)
     })
 
+    it.each([
+      ['Chinese', '耶稣的故事'],
+      ['Japanese', '日本語のタイトル'],
+      ['Korean', '한국어 제목'],
+      ['Hindi', 'हिंदी कहानी'],
+      ['Kannada', 'ಯೇಸುವಿನ ಕಥೆ']
+    ])(
+      'falls back to a campaign-xxxxxx slug for a %s-only title slugify cannot transliterate',
+      async (_script, title) => {
+        const slug = await generateUniqueCampaignSlug(title)
+        expect(slug).toMatch(/^campaign-[a-z0-9]{6}$/)
+        expect(SLUG_PATTERN.test(slug)).toBe(true)
+        expect(prismaMock.campaign.findMany).toHaveBeenCalledWith({
+          where: { slug: { startsWith: slug } },
+          select: { slug: true }
+        })
+      }
+    )
+
+    it('still rejects a title with nothing slugifiable behind it', async () => {
+      await expectBadUserInputAsync(
+        generateUniqueCampaignSlug('!!! ???'),
+        'slug'
+      )
+    })
+
     it('uses the gallery SLUG_PATTERN and SLUG_MAX_LENGTH of 200', async () => {
       expect(SLUG_MAX_LENGTH).toBe(200)
       expect(SLUG_PATTERN.test('eur-2026')).toBe(true)
@@ -131,6 +157,12 @@ describe('slug', () => {
         where: { campaignId: 'campaignId', slug: { startsWith: 'eur' } },
         select: { slug: true }
       })
+    })
+
+    it('falls back to a region-xxxxxx slug for a name slugify cannot transliterate', async () => {
+      const slug = await generateUniqueRegionSlug(campaign, '한국어 지역')
+      expect(slug).toMatch(/^region-[a-z0-9]{6}$/)
+      expect(SLUG_PATTERN.test(slug)).toBe(true)
     })
 
     it('skips the slugs of the team’s live journeys', async () => {
