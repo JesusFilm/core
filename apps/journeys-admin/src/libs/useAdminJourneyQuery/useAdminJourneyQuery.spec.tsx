@@ -48,11 +48,11 @@ import { getMutationActivity } from '../apolloClient'
 import { getEditorSnapshotLink } from '../apolloClient/apolloClient'
 import { cache as createCache } from '../apolloClient/cache'
 import { DebounceLink } from '../apolloClient/DebounceLink'
-import { MutationActivityLink } from '../apolloClient/MutationActivityLink/MutationActivityLink'
 import {
   EditorSnapshotLink,
   editorDispatchLink
 } from '../apolloClient/EditorSnapshotLink'
+import { MutationActivityLink } from '../apolloClient/MutationActivityLink/MutationActivityLink'
 
 import { cancelEditorDrafts, hasUnsavedEditorDraft } from './editorSnapshot'
 import {
