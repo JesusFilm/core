@@ -39,7 +39,7 @@ locals {
       AUTH_ENVIRONMENT                   = "stage"
       AUTH_ISSUER                        = "https://${local.mcp_hosts.issuer}"
       AUTH_AUDIENCE                      = "https://${local.mcp_hosts.public}/mcp"
-      AUTH_GATEWAY_URL                   = "${local.mcp_gateway_origin}/graphql"
+      AUTH_GATEWAY_URL                   = local.mcp_gateway_origin
       AUTH_READ_GATEWAY_AUDIENCE         = "${local.mcp_gateway_origin}/mcp/reads"
       AUTH_CLIENTS                       = jsonencode(var.mcp_stage.auth_clients)
       AUTH_INTROSPECTION_CLIENT_ID       = var.mcp_stage.introspection_client_id

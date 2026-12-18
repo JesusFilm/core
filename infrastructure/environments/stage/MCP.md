@@ -188,7 +188,7 @@ when configured. Dynamic client registration can use an empty origins list.
 | `MCP_AUTHORITY_URL`, owning APIs' `MCP_READ_AUTHORITY_URL`, Users `USERS_AUTHORIZATION_PRIVATE_ORIGIN`                           | `https://users-mcp-private.stage.central.jesusfilm.org`                                                                          |
 | `MCP_GATEWAY_URL`                                                                                                                | `https://api-gateway.stage.central.jesusfilm.org`                                                                                |
 | All `MCP_READ_GATEWAY_AUDIENCE`, Users `AUTH_READ_GATEWAY_AUDIENCE`                                                              | `https://api-gateway.stage.central.jesusfilm.org/mcp/reads`                                                                      |
-| Users `AUTH_GATEWAY_URL`                                                                                                         | `https://api-gateway.stage.central.jesusfilm.org/graphql`                                                                        |
+| Users `AUTH_GATEWAY_URL`                                                                                                         | `https://api-gateway.stage.central.jesusfilm.org`                                                                                |
 | Gateway `MCP_READ_OWNER_URL`                                                                                                     | `https://journeys-mcp-private.stage.central.jesusfilm.org/mcp/reads`                                                             |
 | Journeys `MCP_MEDIA_OWNER_URL`                                                                                                   | `https://media-mcp-private.stage.central.jesusfilm.org/mcp/media-sources`                                                        |
 | MCP `MCP_AUTHORING_INTERNAL_URL`, Journeys `MCP_AUTHORING_AUTHORITY_URL`                                                         | `https://mcp-private.stage.central.jesusfilm.org/internal/authoring/decision`                                                    |
@@ -400,6 +400,139 @@ operator; the mocked plans do not start listeners.
 
 Retain source revisions, exact image digests, expected and observed results, and
 redacted logs under #10583. No live ingress qualification is implied by this PR.
+
+### Stage native OAuth and Gateway rollout
+
+The [stage rollout issue](https://github.com/JesusFilm/core/issues/11058) owns
+this sequence. Use the approved API Users and Gateway builds from the
+[application fix](https://github.com/JesusFilm/core/issues/11057). The Gateway
+candidate must load its production config and pass a container health check
+with its runtime dependencies before promotion. The release owner runs the
+live steps in the existing stage AWS and Doppler contexts.
+
+1. **Record the rollback points.** In `us-east-2`, identify the current
+   task-definition ARN and running app-container image digest for both stage
+   services. Save the last qualified rollback revision and immutable image
+   digest for each and make sure those digests are still available in ECR.
+   A task definition that uses `:latest` cannot reproduce a rollback by
+   itself. Keep any known-good Gateway pin until the replacement is qualified.
+
+   Use the service task-definition ARN and the active task ARNs in these
+   read-only checks:
+
+   ```sh
+   aws ecs describe-services --region us-east-2 \
+     --cluster jfp-ecs-cluster-stage \
+     --services api-users-stage-service api-gateway-stage-service \
+     --query 'services[].{service:serviceName,taskDefinition:taskDefinition}'
+   aws ecs describe-task-definition --region us-east-2 \
+     --task-definition TASK_DEFINITION_ARN \
+     --query 'taskDefinition.containerDefinitions[?essential].{name:name,image:image}'
+   aws ecs describe-tasks --region us-east-2 \
+     --cluster jfp-ecs-cluster-stage --tasks RUNNING_TASK_ARN \
+     --query 'tasks[].containers[?imageDigest!=null].{name:name,digest:imageDigest}'
+   ```
+
+   Get running task ARNs from ECS or `aws ecs list-tasks` for each service.
+   Compare the app containers `jfp-api-users-stage-app` and
+   `jfp-api-gateway-stage-app`, and check all active replicas. Record the
+   inputs and digests that explain any difference between the task definition
+   and the running image. The checked-in Gateway task definition selects its
+   ECR `:latest`; the December 11 hold must be confirmed against live state.
+
+2. **Configure API Users.** In Doppler project `api-users`, config `stg`, set
+   `AUTH_CIMD_ORIGINS` to the comma-separated text
+   `https://chatgpt.com,https://claude.ai`. Use the origins as shown. The
+   existing `DOPPLER_API_USERS_STAGE_TOKEN` must select this config. Leave
+   development and production unchanged.
+
+   From the reviewed `main` revision and existing backend, review a fresh
+   stage plan scoped to API Users. Expect the optional SecureString at
+   `/ecs/api-users/stage/AUTH_CIMD_ORIGINS` and one matching ECS secret
+   reference in a new API Users task revision. The apply can start an API
+   Users deployment. Verify the image it will pull and resolve unrelated
+   plan changes before applying the approved saved plan. Keep the plan
+   and full task configuration private. Record the reference, task revision
+   and image digest without credential values.
+
+3. **Roll out both approved builds.** The
+   [stage API workflow](../../../.github/workflows/api-deploy-stage.yml)
+   selects API Users and Gateway after the approved application revision
+   reaches `stage`. Confirm API Users is healthy on the task revision with
+   the CIMD setting. Compare the app-container digest on every running task
+   with the approved API Users digest published to stage ECR for that
+   application revision. If the workflow skipped API Users or the digests
+   differ, deploy the approved task revision that references the qualified
+   image and CIMD setting. Record the matching digests before testing OAuth.
+
+   The
+   [Gateway stage workflow](../../../.github/workflows/api-gateway-stage-worker.yml)
+   publishes the commit tag and `:latest`, then forces a deployment of
+   the service's current task definition. When the service is pinned, confirm
+   `:latest` resolves to the qualified image. Find the active unpinned task
+   definition that Terraform expects and point the service at that revision:
+
+   ```sh
+   aws ecs update-service --region us-east-2 \
+     --cluster jfp-ecs-cluster-stage --service api-gateway-stage-service \
+     --task-definition ACTIVE_UNPINNED_GATEWAY_TASK_DEFINITION_ARN
+   ```
+
+   The December recovery reused `jfp-api-gateway-stage:86` and retained the
+   pinned `:87` for rollback. Check the current revision and image before
+   following that example. Verify the running Gateway digest, `/readiness`,
+   normal GraphQL, and MCP reads after the rollout stabilizes.
+
+4. **Verify discovery and the two clients.** The
+   [OAuth discovery endpoint](https://auth-nextsteps.stage.central.jesusfilm.org/.well-known/oauth-authorization-server)
+   should advertise `client_id_metadata_document_supported: true`,
+   registration and `S256`. From the deployed API Users network, verify a
+   successful HTTPS JSON response with the matching `client_id` from each
+   document. Use the existing approved ECS Exec or equivalent network probe
+   and record status and document identity only.
+   - [Codex metadata](https://chatgpt.com/oauth/codex/client.json)
+   - [Claude Code metadata](https://claude.ai/oauth/claude-code-client-metadata)
+
+   Connect Codex and Claude Code fresh to
+   `https://mcp-nextsteps.stage.central.jesusfilm.org/mcp`. For each client,
+   request `journeys:read` and `journeys:edit`. Test both access modes using
+   an approved test account and a disposable journey. Choose and approve access
+   on the Next Steps Connect an agent page. Confirm `journeys_list` only
+   returns accessible journeys, an edit succeeds with View and edit, and an
+   edit is denied with View only. Record the client version, access mode,
+   image digests and results in the stage rollout issue.
+
+If either service fails qualification, stop the rollout and restore its
+last qualified task configuration with the app image pinned to its immutable
+digest through the approved stage deployment process.
+
+For API Users, register a copy of the qualified task definition with the app
+container's image set to the approved ECR `repository@sha256:digest`. Point the
+staging service at that revision. Terraform manages the service's task definition
+and uses `jfp-api-users-stage:latest` for the app image. Hold Terraform applies
+that update the service until `:latest` is qualified for use again. The next
+apply that reconciles the service will return it to `:latest`.
+
+If the allowlist also needs rollback, restore the previous Doppler setting and
+review a fresh plan scoped to the staging SSM parameter. Review the plan for
+parameter changes only. If the previous setting was absent, deploy a pinned
+revision that omits the parameter reference and wait for it to stabilize before
+removing the parameter. If restoring a value, deploy the pinned revision after
+the parameter update so the new tasks read the restored value at startup.
+[Amazon ECS parameter injection](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/secrets-envvar-ssm-paramstore.html)
+
+```sh
+aws ecs update-service --region us-east-2 \
+  --cluster jfp-ecs-cluster-stage --service api-users-stage-service \
+  --task-definition QUALIFIED_USERS_TASK_DEFINITION_ARN --force-new-deployment
+```
+
+Wait for the service to stabilize. Confirm every replacement task uses the
+approved rollback digest and verify the restored allowlist behavior.
+
+Confirm service health and normal GraphQL after rollback, record the remaining
+MCP blocker, and keep diagnostic output free of tokens, callback URLs and
+connection credentials.
 
 ### Rollback sequence
 
