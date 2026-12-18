@@ -522,6 +522,7 @@ export async function checkCardLayout(
         journeyId,
         parentBlockId: cardId,
         typename: 'VideoBlock',
+        parentOrder: null,
         deletedAt: null
       }
     }))

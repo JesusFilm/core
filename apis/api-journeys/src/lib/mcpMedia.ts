@@ -109,7 +109,6 @@ function validatePlayback(
       row.showGeneratedSubtitles === true)
   )
     invalid()
-  if (!facts.fullscreen) invalid()
 }
 
 /** Applies complete media gestures to the same projected graph as other edits.

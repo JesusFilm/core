@@ -743,6 +743,61 @@ describe('owning structure planner', () => {
   })
 
   describe('foreground video Cards', () => {
+    it.each([undefined, true, false])(
+      'creates a video-only Card with fullscreen %s',
+      async (fullscreen) => {
+        const result = await plan([
+          {
+            type: 'step_add',
+            key: 'new',
+            cardKey: 'card',
+            placement: end,
+            card: fullscreen === undefined ? undefined : { fullscreen },
+            content: [{ key: 'video', content: { kind: 'video' } }]
+          }
+        ])
+        expect(
+          result.blockWrites.find(({ id }) => id === result.idMap.card)?.create
+        ).toMatchObject({ fullscreen: fullscreen ?? true })
+        expect(
+          result.blockWrites.find(({ id }) => id === result.idMap.video)?.create
+        ).toMatchObject({ typename: 'VideoBlock' })
+      }
+    )
+
+    it.each([true, false])(
+      'adds a video to an empty Contained Card with the layout command first: %s',
+      async (layoutFirst) => {
+        readRows(
+          base().map((block) =>
+            block.id === 'cc' ? { ...block, fullscreen: false } : block
+          )
+        )
+        const layout = {
+          type: 'card_set' as const,
+          blockId: 'cc',
+          fullscreen: true
+        }
+        const add = {
+          type: 'block_add' as const,
+          key: 'video',
+          card: { id: 'cc' },
+          placement: end,
+          content: { kind: 'video' as const }
+        }
+        const contained = await plan([add])
+        expect(
+          contained.blockWrites.find(({ id }) => id === contained.idMap.video)
+            ?.create
+        ).toMatchObject({ typename: 'VideoBlock' })
+        expect(contained.blockWrites.some(({ id }) => id === 'cc')).toBe(false)
+        const expanded = await plan(layoutFirst ? [layout, add] : [add, layout])
+        expect(
+          expanded.blockWrites.find(({ id }) => id === 'cc')?.patch
+        ).toMatchObject({ fullscreen: true })
+      }
+    )
+
     const videoRows = () => [
       row('a', 'StepBlock', null, 0, { nextBlockId: 'b' }),
       row('ac', 'CardBlock', 'a', 0),
@@ -947,6 +1002,22 @@ describe('owning structure planner', () => {
         }
       ])
       expect(result.actionWrites).toEqual([])
+    })
+
+    it('preserves the Expanded layout guard for cover videos', async () => {
+      readRows([
+        ...videoRows()
+          .filter((block) => block.id !== 'video')
+          .map((block) =>
+            block.id === 'ac'
+              ? { ...block, fullscreen: false, coverBlockId: 'cover' }
+              : block
+          ),
+        row('cover', 'VideoBlock', 'ac', null)
+      ])
+      await expect(
+        plan([{ type: 'card_set', blockId: 'ac', fullscreen: true }])
+      ).rejects.toThrow('VALIDATION_FAILED')
     })
 
     it('resolves forward Steps and videos created and linked in one batch', async () => {
@@ -1198,66 +1269,73 @@ describe('owning structure planner', () => {
       expect(result.changes).toEqual([])
     })
 
-    it('attaches a trimmed ready source and defaults its end navigation in the same save', async () => {
-      const source = {
-        source: 'internal',
-        videoId: 'film',
-        languageId: '529'
-      } as const
-      const result = await planStructure(
-        tx,
-        journey,
-        [
+    it.each([undefined, true, false])(
+      'attaches a trimmed ready source and defaults its end navigation with fullscreen %s',
+      async (fullscreen) => {
+        const source = {
+          source: 'internal',
+          videoId: 'film',
+          languageId: '529'
+        } as const
+        const result = await planStructure(
+          tx,
+          journey,
+          [
+            {
+              type: 'step_add',
+              key: 'new',
+              cardKey: 'card',
+              placement: end,
+              card: fullscreen === undefined ? undefined : { fullscreen },
+              content: [{ key: 'video', content: { kind: 'video' } }]
+            },
+            {
+              type: 'video_source_set',
+              block: { local: 'video' },
+              source,
+              settings: { startAt: 10, endAt: 15 }
+            },
+            {
+              type: 'step_default_set',
+              step: { local: 'new' },
+              destination: { id: 'b' }
+            }
+          ],
           {
-            type: 'step_add',
-            key: 'new',
-            cardKey: 'card',
-            placement: end,
-            content: [{ key: 'video', content: { kind: 'video' } }]
-          },
-          {
-            type: 'video_source_set',
-            block: { local: 'video' },
-            source,
-            settings: { startAt: 10, endAt: 15 }
-          },
-          {
-            type: 'step_default_set',
-            step: { local: 'new' },
-            destination: { id: 'b' }
+            website: false,
+            sources: new Map([
+              [
+                mediaSourceKey(source),
+                {
+                  kind: 'video',
+                  source: 'internal',
+                  videoId: 'film',
+                  videoVariantLanguageId: '529',
+                  title: 'Fixture',
+                  description: null,
+                  image: null,
+                  duration: 60,
+                  subtitleLanguageIds: [],
+                  subtitleStatus: 'ready'
+                }
+              ]
+            ])
           }
-        ],
-        {
-          website: false,
-          sources: new Map([
-            [
-              mediaSourceKey(source),
-              {
-                kind: 'video',
-                source: 'internal',
-                videoId: 'film',
-                videoVariantLanguageId: '529',
-                title: 'Fixture',
-                description: null,
-                image: null,
-                duration: 60,
-                subtitleLanguageIds: [],
-                subtitleStatus: 'ready'
-              }
-            ]
-          ])
-        }
-      )
-      expect(
-        result.blockWrites.find(({ id }) => id === result.idMap.video)?.create
-      ).toMatchObject({ videoId: 'film', startAt: 10, endAt: 15 })
-      expect(result.actionWrites).toMatchObject([
-        {
-          id: result.idMap.video,
-          value: { blockId: 'b', parentStepId: result.idMap.new }
-        }
-      ])
-    })
+        )
+        expect(
+          result.blockWrites.find(({ id }) => id === result.idMap.video)?.create
+        ).toMatchObject({ videoId: 'film', startAt: 10, endAt: 15 })
+        expect(
+          result.blockWrites.find(({ id }) => id === result.idMap.card)?.create
+        ).toMatchObject({ fullscreen: fullscreen ?? true })
+        expect(result.actionWrites).toMatchObject([
+          {
+            id: result.idMap.video,
+            value: { blockId: 'b', parentStepId: result.idMap.new }
+          }
+        ])
+      }
+    )
 
     it('defaults a new foreground video to the existing Step successor', async () => {
       readRows([

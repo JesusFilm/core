@@ -297,7 +297,7 @@ const config = {
   authoringUrl: 'https://mcp.example/internal/authoring/decision',
   editsEnabled: true
 }
-type Block = Prisma.BlockGetPayload<Record<string, never>>
+type Block = Prisma.BlockGetPayload<{ include: { action: true } }>
 type Operation = Prisma.McpEditOperationGetPayload<Record<string, never>>
 type History = Prisma.McpEditHistoryGetPayload<Record<string, never>>
 
@@ -502,7 +502,15 @@ function fixture(hooks: JourneyEditHooks = {}, media = false) {
     clientId: 'client',
     retiredAt: null
   } as never)
-  db.block.count.mockResolvedValue(1)
+  db.block.count.mockImplementation(({ where } = {}) =>
+    resolved(
+      blocks.filter((block) =>
+        Object.entries(where ?? {}).every(
+          ([field, value]) => block[field as keyof Block] === value
+        )
+      ).length
+    )
+  )
   db.block.findUnique.mockImplementation((args) =>
     resolved(blocks.find((row) => row.id === args.where.id))
   )
@@ -542,7 +550,26 @@ function fixture(hooks: JourneyEditHooks = {}, media = false) {
     return resolved(row)
   })
   db.customDomain.findMany.mockResolvedValue([])
-  db.action.findMany.mockResolvedValue([])
+  db.action.findMany.mockImplementation(() =>
+    resolved(blocks.flatMap((block) => (block.action ? [block.action] : [])))
+  )
+  db.action.upsert.mockImplementation(({ where, create, update }) => {
+    const block = blocks.find((block) => block.id === where.parentBlockId)!
+    block.action = {
+      ...(block.action ?? create),
+      ...(block.action ? update : {}),
+      updatedAt: new Date()
+    } as NonNullable<Block['action']>
+    revision++
+    return resolved(block.action)
+  })
+  db.action.deleteMany.mockImplementation(({ where } = {}) => {
+    const block = blocks.find((block) => block.id === where?.parentBlockId)
+    if (!block?.action) return resolved({ count: 0 })
+    block.action = null
+    revision++
+    return resolved({ count: 1 })
+  })
   db.mcpEditOperation.findFirst.mockImplementation((args) =>
     resolved(
       operations.find(
@@ -2245,38 +2272,324 @@ describe('dynamic draft and published edit owner', () => {
     ).toBe(403)
   })
 
-  it('rejects mixed video Cards without changing content, revision or history', async () => {
-    const { invoke, edit, state } = fixture()
-    const before = structuredClone(state())
-    const response = await invoke(
-      edit([
-        {
-          type: 'typography_set',
-          blockId: 'text',
-          content: 'Must not persist'
-        },
-        {
-          type: 'step_add',
-          key: 'new',
-          cardKey: 'new_card',
-          placement: { position: 'end' },
-          content: [
-            { key: 'video', content: { kind: 'video' } },
-            { key: 'text', content: { kind: 'typography' } },
-            { key: 'continue', content: { kind: 'button' } }
+  describe('video-only Card layouts', () => {
+    const source = {
+      source: 'internal',
+      videoId: 'film',
+      languageId: '529'
+    } as const
+    const settings = {
+      startAt: 10,
+      endAt: 30,
+      autoplay: false,
+      muted: true,
+      objectFit: 'fit'
+    } as const
+
+    function videoFixture() {
+      const current = fixture({}, true)
+      vi.mocked(resolveEditMedia).mockResolvedValue({
+        requiresMediaLibrary: false,
+        website: false,
+        sources: new Map([
+          [
+            mediaSourceKey(source),
+            {
+              kind: 'video',
+              source: 'internal',
+              videoId: 'film',
+              videoVariantLanguageId: '529',
+              title: 'Controlled video',
+              description: null,
+              image: null,
+              duration: 60,
+              subtitleLanguageIds: [],
+              subtitleStatus: 'ready'
+            }
           ]
-        },
-        {
-          type: 'step_default_set',
-          step: { local: 'new' },
-          destination: { id: 'step' }
+        ])
+      })
+      return current
+    }
+
+    it.each(
+      [undefined, true, false].flatMap((fullscreen) =>
+        [false, true].map((structural) => ({ fullscreen, structural }))
+      )
+    )(
+      'preserves video playback and routes through fullscreen $fullscreen changes and history, structural: $structural',
+      async ({ fullscreen, structural }) => {
+        const { invoke, edit, state, db } = videoFixture()
+        const created = await invoke(
+          edit([
+            {
+              type: 'step_add',
+              key: 'video_step',
+              cardKey: 'video_card',
+              placement: { position: 'end' },
+              card: fullscreen === undefined ? undefined : { fullscreen },
+              content: [{ key: 'video', content: { kind: 'video' } }]
+            },
+            {
+              type: 'video_source_set',
+              block: { local: 'video' },
+              source,
+              settings
+            },
+            {
+              type: 'step_default_set',
+              step: { local: 'video_step' },
+              destination: { id: 'step' }
+            }
+          ])
+        )
+        expect(created.status).toBe(200)
+        const { data: receipt } = await created.json()
+        const readCard = () =>
+          db.block.findUnique({ where: { id: receipt.idMap.video_card } })
+        const readVideo = () =>
+          db.block.findUnique({
+            where: { id: receipt.idMap.video },
+            include: { action: true }
+          })
+        expect(await readCard()).toMatchObject({
+          fullscreen: fullscreen ?? true
+        })
+        const savedVideo = structuredClone(await readVideo())
+        expect(savedVideo).toMatchObject({
+          ...settings,
+          videoId: 'film',
+          videoVariantLanguageId: '529',
+          action: { blockId: 'step', parentStepId: receipt.idMap.video_step }
+        })
+        for (const nextLayout of [!(fullscreen ?? true), fullscreen ?? true]) {
+          const changed = await invoke(
+            edit([
+              {
+                type: 'card_set',
+                blockId: receipt.idMap.video_card,
+                fullscreen: nextLayout
+              },
+              ...(structural
+                ? [
+                    {
+                      type: 'step_position_set' as const,
+                      step: { id: receipt.idMap.video_step },
+                      x: nextLayout ? 1000 : 2000,
+                      y: 0
+                    }
+                  ]
+                : [])
+            ])
+          )
+          expect(changed.status).toBe(200)
+          const { data: saved } = await changed.json()
+          expect(await readCard()).toMatchObject({ fullscreen: nextLayout })
+          expect(await readVideo()).toEqual(savedVideo)
+          for (const tool of ['journey_undo', 'journey_redo'] as const) {
+            const restored = await invoke({
+              tool,
+              input: {
+                journeyId: 'journey',
+                expectedRevision: state().revision.toString(),
+                idempotencyKey: randomUUID(),
+                entryId: saved.historyId
+              }
+            })
+            expect(restored.status).toBe(200)
+            expect(await readCard()).toMatchObject({
+              fullscreen: tool === 'journey_undo' ? !nextLayout : nextLayout
+            })
+            expect(await readVideo()).toEqual(savedVideo)
+            expect(
+              state().blocks.find(
+                (block) => block.id === receipt.idMap.video_step
+              )
+            ).toMatchObject({ nextBlockId: 'step' })
+          }
         }
-      ])
+      }
     )
-    expect(response.status).toBe(403)
-    expect(await response.json()).toMatchObject({ error: 'VALIDATION_FAILED' })
-    expect(state()).toEqual(before)
+
+    it('adds a ready video to a previously saved empty Contained Card', async () => {
+      const { invoke, edit, state, db } = videoFixture()
+      const created = await invoke(
+        edit([
+          {
+            type: 'step_add',
+            key: 'video_step',
+            cardKey: 'video_card',
+            placement: { position: 'end' },
+            card: { fullscreen: false },
+            content: []
+          }
+        ])
+      )
+      expect(created.status).toBe(200)
+      const { data: receipt } = await created.json()
+      const added = await invoke(
+        edit([
+          {
+            type: 'block_add',
+            key: 'video',
+            card: { id: receipt.idMap.video_card },
+            placement: { position: 'end' },
+            content: { kind: 'video' }
+          },
+          {
+            type: 'video_source_set',
+            block: { local: 'video' },
+            source,
+            settings
+          },
+          {
+            type: 'step_default_set',
+            step: { id: receipt.idMap.video_step },
+            destination: { id: 'step' }
+          }
+        ])
+      )
+      expect(added.status).toBe(200)
+      const { data: saved } = await added.json()
+      expect(
+        await db.block.findUnique({ where: { id: receipt.idMap.video_card } })
+      ).toMatchObject({ fullscreen: false })
+      expect(
+        await db.block.findUnique({
+          where: { id: saved.idMap.video },
+          include: { action: true }
+        })
+      ).toMatchObject({
+        ...settings,
+        videoId: 'film',
+        action: { blockId: 'step' }
+      })
+      expect(state().history).toHaveLength(2)
+      const savedVideo = structuredClone(
+        state().blocks.find((block) => block.id === saved.idMap.video)
+      )
+      for (const tool of ['journey_undo', 'journey_redo'] as const) {
+        const restored = await invoke({
+          tool,
+          input: {
+            journeyId: 'journey',
+            expectedRevision: state().revision.toString(),
+            idempotencyKey: randomUUID(),
+            entryId: saved.historyId
+          }
+        })
+        expect(restored.status).toBe(200)
+        expect(
+          await db.block.findUnique({ where: { id: receipt.idMap.video_card } })
+        ).toMatchObject({ fullscreen: false })
+        if (tool === 'journey_redo')
+          expect(
+            state().blocks.find((block) => block.id === saved.idMap.video)
+          ).toMatchObject({
+            ...savedVideo,
+            action: { ...savedVideo!.action, updatedAt: expect.any(Date) }
+          })
+      }
+    })
+
+    it.each([
+      { fullscreen: false, settings: {}, accepted: false },
+      { fullscreen: true, settings: {}, accepted: true },
+      { fullscreen: true, settings: { autoplay: false }, accepted: false },
+      { fullscreen: true, settings: { muted: false }, accepted: false }
+    ])(
+      'retains video-cover playback constraints: %j',
+      async ({ fullscreen, settings: coverSettings, accepted }) => {
+        const { invoke, edit, state } = videoFixture()
+        const created = await invoke(
+          edit([
+            {
+              type: 'step_add',
+              key: 'cover_step',
+              cardKey: 'cover_card',
+              placement: { position: 'end' },
+              card: { fullscreen },
+              content: []
+            }
+          ])
+        )
+        expect(created.status).toBe(200)
+        const { data: receipt } = await created.json()
+        const before = structuredClone(state())
+        const attached = await invoke(
+          edit([
+            {
+              type: 'media_slot_set',
+              target: {
+                owner: { id: receipt.idMap.cover_card },
+                slot: 'cover'
+              },
+              media: { kind: 'video', source, settings: coverSettings }
+            }
+          ])
+        )
+        expect(attached.status).toBe(accepted ? 200 : 403)
+        if (!accepted) {
+          expect(await attached.json()).toMatchObject({
+            error: 'VALIDATION_FAILED'
+          })
+          expect(state()).toEqual(before)
+          return
+        }
+        const coverId = state().blocks.find(
+          (block) => block.id === receipt.idMap.cover_card
+        )!.coverBlockId
+        expect(
+          state().blocks.find((block) => block.id === coverId)
+        ).toMatchObject({
+          typename: 'VideoBlock',
+          videoId: 'film',
+          parentOrder: null,
+          autoplay: true,
+          muted: true
+        })
+      }
+    )
   })
+
+  it.each([undefined, true, false])(
+    'rejects mixed video Cards with fullscreen %s without changing content, revision or history',
+    async (fullscreen) => {
+      const { invoke, edit, state } = fixture()
+      const before = structuredClone(state())
+      const response = await invoke(
+        edit([
+          {
+            type: 'typography_set',
+            blockId: 'text',
+            content: 'Must not persist'
+          },
+          {
+            type: 'step_add',
+            key: 'new',
+            cardKey: 'new_card',
+            card: fullscreen === undefined ? undefined : { fullscreen },
+            placement: { position: 'end' },
+            content: [
+              { key: 'video', content: { kind: 'video' } },
+              { key: 'text', content: { kind: 'typography' } },
+              { key: 'continue', content: { kind: 'button' } }
+            ]
+          },
+          {
+            type: 'step_default_set',
+            step: { local: 'new' },
+            destination: { id: 'step' }
+          }
+        ])
+      )
+      expect(response.status).toBe(403)
+      expect(await response.json()).toMatchObject({
+        error: 'VALIDATION_FAILED'
+      })
+      expect(state()).toEqual(before)
+    }
+  )
 
   it('rejects stale revisions, mixed invalid batches and reused keys without partial saves', async () => {
     const { invoke, edit, state } = fixture()

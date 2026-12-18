@@ -458,7 +458,6 @@ export async function planStructure(
       row.muted = false
       row.fullsize = true
     }
-    if (content.kind === 'video' && card.fullscreen === false) fail()
     if (content.kind === 'button')
       recordPresentation(row, [
         'label',
@@ -1343,7 +1342,8 @@ export async function planStructure(
       row.fullscreen === true &&
       explicitWrites.has(`${idOf(row)}\0fullscreen`) &&
       children(state, idOf(row)).some(
-        (child) => child.typename === 'VideoBlock'
+        (child) =>
+          child.typename === 'VideoBlock' && child.id === row.coverBlockId
       )
     )
       fail()
