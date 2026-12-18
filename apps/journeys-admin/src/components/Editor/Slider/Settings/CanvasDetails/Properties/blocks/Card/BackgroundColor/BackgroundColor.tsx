@@ -167,7 +167,14 @@ export function BackgroundColor({
     setInputValue(`${percentageValue}%`)
   }, [cardBlock?.backdropBlur, snapshotGeneration])
 
+  const [pendingBlurGesture, setPendingBlurGesture] = useState(false)
+
+  useEffect(() => {
+    setPendingBlurGesture(false)
+  }, [cardBlock?.id, snapshotGeneration])
+
   function handleBlurSliderChange(_: Event, newValue: number): void {
+    setPendingBlurGesture(true)
     setBlurPercentage(newValue)
     setInputValue(`${newValue}%`) // Update input field to match slider
 
@@ -194,7 +201,9 @@ export function BackgroundColor({
     const pixelValue = Math.round((newValue / 100) * 25)
     // Only trigger command for undo/redo functionality
     // The visual update was already handled in handleBlurSliderChange
-    await handleBlurChange(pixelValue)
+    const save = handleBlurChange(pixelValue)
+    setPendingBlurGesture(false)
+    await save
   }
 
   async function handleColorChange(color: string): Promise<void> {
@@ -391,7 +400,11 @@ export function BackgroundColor({
       {cardBlock?.fullscreen && !disableExpanded && (
         <>
           <Divider />
-          <Stack sx={{ p: 4, pt: 2 }} data-testid="BackdropBlurSlider">
+          <Stack
+            sx={{ p: 4, pt: 2 }}
+            data-testid="BackdropBlurSlider"
+            data-editor-dirty={pendingBlurGesture}
+          >
             <Stack
               direction="row"
               spacing={3}
@@ -418,6 +431,7 @@ export function BackgroundColor({
                 />
               </Tooltip>
               <PropertiesSlider
+                key={`${cardBlock.id}:${snapshotGeneration}`}
                 value={blurPercentage}
                 min={0}
                 max={100}

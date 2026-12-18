@@ -34,7 +34,10 @@ import {
   JourneyUpdateContext
 } from '../../components/Editor/JourneyUpdateContext'
 import { InlineEditWrapper } from '../../components/Editor/Slider/Content/Canvas/InlineEditWrapper/InlineEditWrapper'
-import { BackgroundColor } from '../../components/Editor/Slider/Settings/CanvasDetails/Properties/blocks/Card/BackgroundColor/BackgroundColor'
+import {
+  BackgroundColor,
+  CARD_BLOCK_BACKDROP_BLUR_UPDATE
+} from '../../components/Editor/Slider/Settings/CanvasDetails/Properties/blocks/Card/BackgroundColor/BackgroundColor'
 import { ColorOpacityField } from '../../components/Editor/Slider/Settings/CanvasDetails/Properties/blocks/Card/BackgroundColor/ColorOpacityField/ColorOpacityField'
 import { DebouncedHexColorPicker } from '../../components/Editor/Slider/Settings/CanvasDetails/Properties/blocks/Card/BackgroundColor/DebouncedHexColorPicker'
 import {
@@ -214,6 +217,59 @@ function withCardColor(
           : block
       ) ?? null
   }
+}
+
+function withCardBlur(
+  journey: GetAdminJourney['journey'],
+  blur = 20
+): GetAdminJourney['journey'] {
+  return {
+    ...journey,
+    blocks:
+      journey.blocks?.map((block) =>
+        block.__typename === 'CardBlock'
+          ? { ...block, fullscreen: true, backdropBlur: blur }
+          : block
+      ) ?? null
+  }
+}
+
+function startBlurDrag(): void {
+  const slider = screen
+    .getByRole('slider', { name: 'Backdrop blur slider' })
+    .closest('.MuiSlider-root')!
+  vi.spyOn(slider, 'getBoundingClientRect').mockReturnValue({
+    left: 0,
+    right: 100,
+    top: 0,
+    bottom: 10,
+    width: 100,
+    height: 10,
+    x: 0,
+    y: 0,
+    toJSON: () => ({})
+  })
+  fireEvent(
+    slider,
+    new MouseEvent('pointerdown', {
+      bubbles: true,
+      button: 0,
+      clientX: 40,
+      clientY: 5
+    })
+  )
+}
+
+function endBlurDrag(): void {
+  fireEvent(
+    document,
+    new MouseEvent('pointerup', {
+      bubbles: true,
+      button: 0,
+      clientX: 40,
+      clientY: 5
+    })
+  )
 }
 
 const pickerChange = vi.fn()
@@ -465,30 +521,172 @@ function setup(
 }
 
 describe('automatic Admin snapshot application', () => {
+  it('preserves a Backdrop blur drag until release and save settlement', async () => {
+    const adminSave = {
+      revision: '0',
+      currentRevision: '1',
+      focusStepId: null,
+      agentActive: false
+    }
+    const saved = vi.fn(() => ({
+      data: {
+        cardBlockUpdate: {
+          __typename: 'CardBlock',
+          id: 'card-a',
+          backdropBlur: 10
+        }
+      }
+    }))
+    const view = setup(
+      [
+        revisionMock(adminSave),
+        journeyMock(withCardBlur(pollJourney('Admin label'), 10)),
+        positionsMock(),
+        {
+          request: {
+            query: CARD_BLOCK_BACKDROP_BLUR_UPDATE,
+            variables: { id: 'card-a', input: { backdropBlur: 10 } }
+          },
+          result: saved,
+          delay: 400
+        }
+      ],
+      withCardBlur(initialJourney)
+    )
+    vi.mocked(getMutationActivity).mockImplementation(() =>
+      view.activity.snapshot()
+    )
+    try {
+      startBlurDrag()
+      expect(
+        screen.getByRole('slider', { name: 'Backdrop blur slider' })
+      ).toHaveValue('40')
+      await view.notify(adminSave)
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 100))
+      })
+      expect(
+        screen.getByRole('slider', { name: 'Backdrop blur slider' })
+      ).toHaveValue('40')
+      expect(view.operations).not.toContain('GetAdminJourney')
+      expect(hasUnsavedEditorDraft()).toBe(true)
+      expect(view.operations).not.toContain('CardBlockBackdropBlurUpdate')
+
+      endBlurDrag()
+      expect(view.activity.snapshot().pending).toBe(1)
+      expect(hasUnsavedEditorDraft()).toBe(false)
+      await view.notify(adminSave)
+      expect(view.operations).not.toContain('GetAdminJourney')
+      await waitFor(() => expect(saved).toHaveBeenCalledOnce())
+      expect(
+        await screen.findByText('Admin label', { exact: true })
+      ).toBeInTheDocument()
+      expect(
+        screen.getByRole('slider', { name: 'Backdrop blur slider' })
+      ).toHaveValue('40')
+      expect(hasUnsavedEditorDraft()).toBe(false)
+    } finally {
+      view.unmount()
+      vi.mocked(getMutationActivity).mockReturnValue({
+        pending: 0,
+        revision: 0,
+        settled: 0
+      })
+    }
+  })
+
+  it('defers an Admin snapshot when a Backdrop blur drag starts during its read', async () => {
+    const adminSave = {
+      revision: '0',
+      currentRevision: '1',
+      focusStepId: null,
+      agentActive: false
+    }
+    const read = vi.fn(() => ({
+      data: { journey: withCardBlur(freshJourney) }
+    }))
+    const view = setup(
+      [
+        revisionMock(adminSave),
+        { ...journeyMock(withCardBlur(freshJourney), 200), result: read },
+        positionsMock()
+      ],
+      withCardBlur(initialJourney)
+    )
+    await view.notify(adminSave)
+    await waitFor(() => expect(view.operations).toContain('GetAdminJourney'))
+    startBlurDrag()
+    await waitFor(() => expect(read).toHaveBeenCalledOnce())
+    await waitFor(() =>
+      expect(
+        view.operations.filter((name) => name === 'AdminJourneyUpdate')
+      ).toHaveLength(2)
+    )
+    expect(screen.getByTestId('graph')).toHaveTextContent('Original heading')
+    expect(
+      screen.getByRole('slider', { name: 'Backdrop blur slider' })
+    ).toHaveValue('40')
+    expect(hasUnsavedEditorDraft()).toBe(true)
+    expect(view.operations).not.toContain('CardBlockBackdropBlurUpdate')
+  })
+
+  it('cancels an unfinished Backdrop blur drag on MCP refresh without saving on release', async () => {
+    const adminSave = { ...notice, currentRevision: '3' }
+    const view = setup(
+      [
+        { ...revisionMock(), maxUsageCount: 2 },
+        journeyMock(withCardBlur(freshJourney)),
+        positionsMock(),
+        revisionMock(adminSave),
+        journeyMock(withCardBlur(pollJourney('Admin label')))
+      ],
+      withCardBlur(initialJourney)
+    )
+    startBlurDrag()
+    await view.notify()
+    await waitFor(() =>
+      expect(screen.getByTestId('graph')).toHaveTextContent('MCP heading')
+    )
+    await waitFor(() =>
+      expect(
+        screen.getByRole('slider', { name: 'Backdrop blur slider' })
+      ).toHaveValue('80')
+    )
+    expect(hasUnsavedEditorDraft()).toBe(false)
+    fireEvent(
+      document,
+      new MouseEvent('pointermove', {
+        bubbles: true,
+        buttons: 1,
+        clientX: 60,
+        clientY: 5
+      })
+    )
+    endBlurDrag()
+    expect(
+      screen.getByRole('slider', { name: 'Backdrop blur slider' })
+    ).toHaveValue('80')
+    expect(view.operations).not.toContain('CardBlockBackdropBlurUpdate')
+    await view.notify(adminSave)
+    expect(
+      await screen.findByText('Admin label', { exact: true })
+    ).toBeInTheDocument()
+    expect(view.operations).not.toContain('CardBlockBackdropBlurUpdate')
+  })
+
   it.each(['Backdrop blur', 'Headline', 'Secondary Text'])(
     'cancels an unchanged %s draft on MCP refresh and allows later Admin refreshes',
     async (label) => {
-      const withBlur = (
-        journey: GetAdminJourney['journey']
-      ): GetAdminJourney['journey'] => ({
-        ...journey,
-        blocks:
-          journey.blocks?.map((block) =>
-            block.__typename === 'CardBlock'
-              ? { ...block, fullscreen: true, backdropBlur: 20 }
-              : block
-          ) ?? null
-      })
       const adminSave = { ...notice, currentRevision: '3' }
       const view = setup(
         [
           { ...revisionMock(), maxUsageCount: 2 },
-          journeyMock(withBlur(freshJourney)),
+          journeyMock(withCardBlur(freshJourney)),
           positionsMock(),
           revisionMock(adminSave),
-          journeyMock(withBlur(pollJourney('Admin label')))
+          journeyMock(withCardBlur(pollJourney('Admin label')))
         ],
-        withBlur(initialJourney)
+        withCardBlur(initialJourney)
       )
       const getInput = (): HTMLInputElement | HTMLTextAreaElement =>
         label === 'Backdrop blur'
@@ -802,20 +1000,24 @@ describe('automatic Admin snapshot application', () => {
       const withColor = (
         journey: GetAdminJourney['journey'],
         color: string
-      ): GetAdminJourney['journey'] => ({
-        ...journey,
-        blocks:
-          journey.blocks?.map((block) => {
-            if (kind === 'card' && block.__typename === 'CardBlock')
-              return { ...block, backgroundColor: color }
-            if (kind === 'typography' && block.__typename === 'TypographyBlock')
-              return {
-                ...block,
-                settings: { __typename: 'TypographyBlockSettings', color }
-              }
-            return block
-          }) ?? null
-      })
+      ): GetAdminJourney['journey'] =>
+        kind === 'card'
+          ? withCardColor(journey, color)
+          : {
+              ...journey,
+              blocks:
+                journey.blocks?.map((block) => {
+                  if (
+                    kind === 'typography' &&
+                    block.__typename === 'TypographyBlock'
+                  )
+                    return {
+                      ...block,
+                      settings: { __typename: 'TypographyBlockSettings', color }
+                    }
+                  return block
+                }) ?? null
+            }
       pickerChange.mockImplementation(() => {
         vi.mocked(getMutationActivity).mockReturnValue({
           pending: 1,
