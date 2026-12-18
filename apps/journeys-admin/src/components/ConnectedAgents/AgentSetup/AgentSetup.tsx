@@ -24,6 +24,7 @@ import {
   readBannerSetupIntent
 } from '../../../libs/bannerSetupIntent'
 import { mcpPublicUrl } from '../../../libs/mcpPublicUrl'
+import { AiButton } from '../../AiButton'
 import { useMcpOnboarding } from '../../McpOnboarding/McpOnboarding'
 
 const CopyBox = styled(Paper)(({ theme }) => ({
@@ -94,7 +95,7 @@ export function AgentSetup(): ReactElement | null {
 
   return (
     <>
-      <Button
+      <AiButton
         ref={trigger}
         startIcon={<PlusIcon />}
         variant="contained"
@@ -102,7 +103,7 @@ export function AgentSetup(): ReactElement | null {
         sx={{ ml: 'auto', flexShrink: 0 }}
       >
         {t('Add an agent')}
-      </Button>
+      </AiButton>
       <Dialog
         open={open}
         onClose={handleClose}

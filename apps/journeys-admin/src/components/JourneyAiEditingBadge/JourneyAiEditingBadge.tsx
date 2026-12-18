@@ -4,6 +4,8 @@ import Typography from '@mui/material/Typography'
 import { useTranslation } from 'next-i18next/pages'
 import { ReactElement } from 'react'
 
+import { AI_ACCENT_COLOR } from '../../libs/aiColor'
+
 interface JourneyAiEditingBadgeProps {
   variant?: 'card' | 'label' | 'icon'
   hovered?: boolean
@@ -16,7 +18,7 @@ const Badge = styled(Box, {
   ({ theme, isCard, isIcon, hovered }) => ({
     display: 'inline-flex',
     alignItems: 'center',
-    backgroundColor: '#202020',
+    backgroundColor: AI_ACCENT_COLOR,
     color: theme.palette.common.white,
     borderRadius: isCard ? theme.spacing(11) : theme.shape.borderRadius,
     padding: theme.spacing(isCard ? 1 : 0.5),

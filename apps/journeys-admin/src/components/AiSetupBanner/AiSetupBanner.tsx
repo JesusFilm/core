@@ -4,6 +4,7 @@ import Box from '@mui/material/Box'
 import Button from '@mui/material/Button'
 import Fab from '@mui/material/Fab'
 import Stack from '@mui/material/Stack'
+import { darken, styled } from '@mui/material/styles'
 import Typography from '@mui/material/Typography'
 import { useRouter } from 'next/router'
 import { useTranslation } from 'next-i18next/pages'
@@ -25,6 +26,7 @@ import {
   activeAgentGrant,
   useAgentRequest
 } from '../../libs/agentConnections'
+import { AI_ACCENT_COLOR } from '../../libs/aiColor'
 import { useAuth } from '../../libs/auth'
 import { getFirebaseAuth } from '../../libs/auth/firebase'
 import {
@@ -35,6 +37,42 @@ import { ADMIN_JOURNEY_AI_EDITING } from '../../libs/useAdminJourneyAiEditingQue
 import { GET_CUSTOM_DOMAINS } from '../../libs/useCustomDomainsQuery/useCustomDomainsQuery'
 import { useAgentPrompt } from '../AgentPrompt/AgentPrompt'
 import { useMcpOnboarding } from '../McpOnboarding/McpOnboarding'
+
+const Banner = styled(Box, {
+  shouldForwardProp: (prop) => prop !== 'collapsed'
+})<{ collapsed: boolean }>(({ theme, collapsed }) => ({
+  backgroundColor: collapsed ? 'transparent' : AI_ACCENT_COLOR,
+  color: theme.palette.common.white
+}))
+
+const BannerAction = styled(Button)(({ theme }) => ({
+  flexShrink: 0,
+  backgroundColor: theme.palette.common.white,
+  color: AI_ACCENT_COLOR,
+  '&:hover': { backgroundColor: theme.palette.grey[100] },
+  '&.Mui-focusVisible': {
+    outline: '2px solid',
+    outlineColor: theme.palette.common.white,
+    outlineOffset: 3
+  },
+  '&.Mui-disabled': {
+    backgroundColor: theme.palette.grey[200],
+    color: theme.palette.grey[600]
+  }
+}))
+
+const BannerToggle = styled(Fab, {
+  shouldForwardProp: (prop) => prop !== 'collapsed'
+})<{ collapsed: boolean }>(({ theme, collapsed }) => ({
+  backgroundColor: AI_ACCENT_COLOR,
+  color: theme.palette.common.white,
+  '&:hover': { backgroundColor: darken(AI_ACCENT_COLOR, 0.2) },
+  '&.Mui-focusVisible': {
+    outline: '2px solid',
+    outlineColor: collapsed ? AI_ACCENT_COLOR : theme.palette.common.white,
+    outlineOffset: 2
+  }
+}))
 
 export const AI_SETUP_PROFILE = graphql(`
   query AiSetupProfile {
@@ -406,7 +444,8 @@ function AccountBanner({
           ? t('Open Journey Details')
           : t('Try now')
   return (
-    <Box
+    <Banner
+      collapsed={collapsed}
       ref={setBannerElement}
       sx={{
         position: 'absolute',
@@ -419,8 +458,6 @@ function AccountBanner({
         gridTemplateRows: 'minmax(0, 1fr)',
         alignItems: 'end',
         columnGap: 1,
-        bgcolor: collapsed ? 'transparent' : 'primary.main',
-        color: 'primary.contrastText',
         pointerEvents: collapsed ? 'none' : 'auto',
         pt: 1,
         pb: (theme) =>
@@ -461,7 +498,7 @@ function AccountBanner({
               >
                 {text}
               </Typography>
-              <Button
+              <BannerAction
                 variant="contained"
                 size="small"
                 disabled={
@@ -469,27 +506,16 @@ function AccountBanner({
                 }
                 aria-busy={busy || loading}
                 onClick={handleAction}
-                sx={{
-                  flexShrink: 0,
-                  bgcolor: 'common.white',
-                  color: 'primary.main',
-                  '&:hover': { bgcolor: 'grey.100' },
-                  '&.Mui-focusVisible': {
-                    outline: '2px solid',
-                    outlineColor: 'primary.contrastText',
-                    outlineOffset: 3
-                  },
-                  '&.Mui-disabled': { bgcolor: 'grey.200', color: 'grey.600' }
-                }}
               >
                 {busy || loading ? t('Loading...') : action}
-              </Button>
+              </BannerAction>
             </Stack>
             {error && <Alert severity="error">{error}</Alert>}
           </>
         )}
       </Box>
-      <Fab
+      <BannerToggle
+        collapsed={collapsed}
         variant="circular"
         size="small"
         color="primary"
@@ -508,16 +534,11 @@ function AccountBanner({
           gridRow: 1,
           pointerEvents: 'auto',
           fontWeight: 'bold',
-          boxShadow: collapsed ? undefined : 'none',
-          '&.Mui-focusVisible': {
-            outline: '2px solid',
-            outlineColor: collapsed ? 'primary.dark' : 'primary.contrastText',
-            outlineOffset: 2
-          }
+          boxShadow: collapsed ? undefined : 'none'
         }}
       >
         {collapsed ? 'AI' : <CloseIcon fontSize="small" />}
-      </Fab>
-    </Box>
+      </BannerToggle>
+    </Banner>
   )
 }

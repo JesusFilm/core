@@ -33,6 +33,7 @@ import {
   clearBannerSetupIntent,
   readBannerSetupIntent
 } from '../../libs/bannerSetupIntent'
+import { AiButton } from '../AiButton'
 
 import { ConnectionAccess } from './ConnectionAccess'
 import {
@@ -850,22 +851,17 @@ export function ConnectedAgents({
                     sx={{ flexWrap: 'wrap', alignItems: 'flex-start' }}
                   >
                     {(['edit', 'disconnect'] as const).map((nextAction) => (
-                      <Button
+                      <AiButton
                         key={nextAction}
-                        sx={
-                          nextAction === 'edit'
-                            ? {
-                                justifyContent: 'flex-start',
-                                minWidth: 44,
-                                px: 0
-                              }
-                            : undefined
-                        }
+                        sx={{
+                          ...(nextAction === 'edit' && {
+                            justifyContent: 'flex-start',
+                            minWidth: 44,
+                            px: 0
+                          })
+                        }}
                         aria-haspopup={
                           nextAction === 'edit' ? 'dialog' : undefined
-                        }
-                        color={
-                          nextAction === 'disconnect' ? 'error' : 'primary'
                         }
                         disabled={
                           listBusy ||
@@ -884,7 +880,7 @@ export function ConnectedAgents({
                         onClick={() => selectConnection(connection, nextAction)}
                       >
                         {nextAction === 'edit' ? t('Edit') : t('Disconnect')}
-                      </Button>
+                      </AiButton>
                     ))}
                   </Stack>
                 </Stack>
