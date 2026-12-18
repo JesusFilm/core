@@ -234,14 +234,20 @@ export const structureCommand = z.discriminatedUnion('type', [
     .object({
       type: z.literal('step_default_set'),
       step: blockReference,
-      destination: blockReference.nullable()
+      destination: blockReference
+        .nullable()
+        .describe(
+          'Explicit Default Next Step. Use null in the same edit as creating or rerouting a Button to keep the default disconnected for click-to-continue. Explicit destinations, including null, override sole-Button default inference.'
+        )
     })
     .strict(),
   z
     .object({
       type: z.literal('action_set'),
       block: blockReference,
-      action: actionValue
+      action: actionValue.describe(
+        'Creating or setting the action of a sole navigation Button also fills an empty Default Next Step with its live destination in this journey. Existing defaults and explicit step_default_set commands win. Other Button or poll choices prevent inference. Include step_default_set with destination null in this edit to require clicking an existing or new Button to continue.'
+      )
     })
     .strict(),
   z
@@ -448,15 +454,22 @@ const sourceChecks: Record<StructureCommand['type'], readonly string[]> = {
 }
 const writeSets: Record<StructureCommand['type'], readonly ChangedField[]> = {
   step_add: ['created', 'parentOrder', 'x', 'y', 'nextBlockId', 'action'],
-  block_add: ['created', 'parentOrder', 'startIconId', 'endIconId', 'action'],
-  step_duplicate: ['created', 'parentOrder'],
-  block_duplicate: ['created', 'parentOrder', 'submitEnabled'],
+  block_add: [
+    'created',
+    'parentOrder',
+    'startIconId',
+    'endIconId',
+    'action',
+    'nextBlockId'
+  ],
+  step_duplicate: ['created', 'parentOrder', 'nextBlockId'],
+  block_duplicate: ['created', 'parentOrder', 'submitEnabled', 'nextBlockId'],
   step_remove: ['deletedAt', 'parentOrder', 'menuStepBlockId'],
   block_remove: ['deletedAt', 'parentOrder', 'min', 'max'],
   steps_reorder: ['parentOrder'],
   content_reorder: ['parentOrder'],
   step_default_set: ['nextBlockId', 'action'],
-  action_set: ['action'],
+  action_set: ['action', 'nextBlockId'],
   step_position_set: ['x', 'y'],
   social_position_set: ['socialNodeX', 'socialNodeY'],
   graph_auto_arrange: ['x', 'y', 'socialNodeX', 'socialNodeY'],
