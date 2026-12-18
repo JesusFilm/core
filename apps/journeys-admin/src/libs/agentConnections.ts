@@ -1,6 +1,6 @@
 import { useCallback } from 'react'
 
-import { agentIssuer } from './agentIssuer'
+import { agentIssuer, agentOAuthPath } from './agentIssuer'
 import { useAuth } from './auth'
 import { getFirebaseAuth } from './auth/firebase'
 
@@ -100,7 +100,7 @@ export function useAgentRequest(
         if (!userId || auth.currentUser?.uid !== userId)
           throw new AgentSessionChanged('Sign in required')
         const token = await auth.currentUser.getIdToken()
-        const response = await fetch(`${origin}/connections${path}`, {
+        const response = await fetch(`${agentOAuthPath}/connections${path}`, {
           method: 'POST',
           credentials,
           redirect: 'error',

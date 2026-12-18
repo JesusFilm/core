@@ -903,6 +903,7 @@ export function ConnectedAgents({
             <ConnectionAccess
               key={selected.id + page.csrf + action}
               connection={selected}
+              defaultLabel={defaultConnectionLabel(selected)}
               csrf={page.csrf}
               pending={selectedPending}
               send={sendSelected}
