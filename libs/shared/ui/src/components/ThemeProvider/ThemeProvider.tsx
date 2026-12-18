@@ -18,7 +18,6 @@ interface ThemeProviderProps {
   rtl?: boolean
   locale?: string
   fontFamilies?: FontFamilies
-  /** if nested ThemeProvider then CssBaseline should not be inserted */
   nested?: boolean
 }
 
