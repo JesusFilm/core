@@ -34,8 +34,8 @@ import {
   JourneyUpdateContext
 } from '../../components/Editor/JourneyUpdateContext'
 import { InlineEditWrapper } from '../../components/Editor/Slider/Content/Canvas/InlineEditWrapper/InlineEditWrapper'
-import { DebouncedHexColorPicker } from '../../components/Editor/Slider/Settings/CanvasDetails/Properties/blocks/Card/BackgroundColor/DebouncedHexColorPicker'
 import { ColorOpacityField } from '../../components/Editor/Slider/Settings/CanvasDetails/Properties/blocks/Card/BackgroundColor/ColorOpacityField/ColorOpacityField'
+import { DebouncedHexColorPicker } from '../../components/Editor/Slider/Settings/CanvasDetails/Properties/blocks/Card/BackgroundColor/DebouncedHexColorPicker'
 import { DescriptionEdit } from '../../components/Editor/Slider/Settings/SocialDetails/DescriptionEdit/DescriptionEdit'
 import { TitleEdit } from '../../components/Editor/Slider/Settings/SocialDetails/TitleEdit/TitleEdit'
 import { TextFieldForm } from '../../components/TextFieldForm'
