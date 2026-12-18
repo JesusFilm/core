@@ -4787,6 +4787,28 @@ describe('video', () => {
           expect(result).toHaveProperty('data.videoUpdate.id', 'id')
         })
 
+        it.each([
+          VideoLabel.segment,
+          VideoLabel.trailer,
+          VideoLabel.behindTheScenes
+        ])('allows relabelling a collection child as %s', async (label) => {
+          mockStoredVideo({
+            label: VideoLabel.episode,
+            childIds: [],
+            playable: false
+          })
+          mockRelatedVideos({
+            parents: [{ id: 'parent', label: VideoLabel.collection }]
+          })
+
+          const result = await authClient({
+            document: UPDATE_MUTATION,
+            variables: { input: { id: 'id', label } }
+          })
+
+          expect(result).toHaveProperty('data.videoUpdate.id', 'id')
+        })
+
         it('does not restrict children of labels the create form leaves open', async () => {
           mockStoredVideo({
             label: VideoLabel.shortFilm,
