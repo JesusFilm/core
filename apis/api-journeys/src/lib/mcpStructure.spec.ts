@@ -3,6 +3,7 @@ import { mockDeep } from 'vitest-mock-extended'
 import { Prisma } from '@core/prisma/journeys/client'
 import type { CardStarterCommand } from '@core/yoga/mcp/cardStarterContract'
 import { editInput } from '@core/yoga/mcp/editContract'
+import { editInput } from '@core/yoga/mcp/editContract'
 import { type ReadyMedia, mediaSourceKey } from '@core/yoga/mcp/mediaContract'
 import { findStepPosition } from '@core/yoga/mcp/stepNodePlacement'
 import type { ContentCreate } from '@core/yoga/mcp/structureContract'
@@ -410,6 +411,335 @@ describe('owning structure planner', () => {
           }
         ])
       )
+    })
+  })
+
+  describe('sole navigation Button defaults', () => {
+    const navigate: StructureCommands[number] = {
+      type: 'action_set',
+      block: { id: 'button' },
+      action: { kind: 'step', destination: { id: 'c' } }
+    }
+    const disconnect: StructureCommands[number] = {
+      type: 'step_default_set',
+      step: { id: 'b' },
+      destination: null
+    }
+
+    it('creates a Button and persists its default and action in one edit', async () => {
+      const result = await plan([
+        {
+          type: 'action_set',
+          block: { local: 'continue' },
+          action: { kind: 'step', destination: { local: 'target' } }
+        },
+        {
+          type: 'step_add',
+          key: 'source',
+          cardKey: 'source_card',
+          placement: end,
+          content: [{ key: 'continue', content: { kind: 'button' } }]
+        },
+        {
+          type: 'step_add',
+          key: 'target',
+          cardKey: 'target_card',
+          placement: end
+        }
+      ])
+      await executeStructure(tx, result)
+      expect(tx.block.update).toHaveBeenCalledWith({
+        where: { id: result.idMap.source },
+        data: expect.objectContaining({ nextBlockId: result.idMap.target })
+      })
+      expect(tx.action.upsert).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { parentBlockId: result.idMap.continue },
+          create: expect.objectContaining({ blockId: result.idMap.target })
+        })
+      )
+    })
+
+    it('infers a default when editing an existing destination', async () => {
+      readRows(base(), [action('button', 'a')])
+      const result = await plan([navigate])
+      expect(result.blockWrites).toMatchObject([
+        { id: 'b', patch: { nextBlockId: 'c' } }
+      ])
+      expect(result.actionWrites).toMatchObject([
+        { id: 'button', value: { blockId: 'c', parentStepId: 'b' } }
+      ])
+    })
+
+    it('infers a default when adding a Button to an existing Card', async () => {
+      const result = await plan([
+        {
+          type: 'block_add',
+          key: 'continue',
+          card: { id: 'cc' },
+          placement: end,
+          content: { kind: 'button' }
+        },
+        {
+          type: 'action_set',
+          block: { local: 'continue' },
+          action: { kind: 'step', destination: { id: 'b' } }
+        }
+      ])
+      expect(result.blockWrites).toContainEqual({
+        id: 'c',
+        patch: { nextBlockId: 'b' }
+      })
+    })
+
+    it('fills an empty default even when the requested action is already connected', async () => {
+      readRows(base(), [{ ...action('button', 'c'), parentStepId: 'b' }])
+      const result = await plan([navigate])
+      expect(result.blockWrites).toEqual([
+        { id: 'b', patch: { nextBlockId: 'c' } }
+      ])
+      expect(result.actionWrites).toEqual([])
+    })
+
+    it('preserves an existing default', async () => {
+      readRows(
+        base().map((block) =>
+          block.id === 'b' ? { ...block, nextBlockId: 'a' } : block
+        )
+      )
+      const result = await plan([navigate])
+      expect(result.blockWrites).toEqual([])
+    })
+
+    it('preserves copying legacy nested Buttons outside the mounted action controls', async () => {
+      readRows(
+        [
+          ...base().map((block) =>
+            block.id === 'button' ? { ...block, parentBlockId: 'item' } : block
+          ),
+          row('grid', 'GridContainerBlock', 'bc', 0),
+          row('item', 'GridItemBlock', 'grid', 0)
+        ],
+        [{ ...action('button', 'c'), parentStepId: 'b' }]
+      )
+      const result = await plan([
+        {
+          type: 'step_duplicate',
+          source: { id: 'b' },
+          key: 'copy',
+          placement: end
+        }
+      ])
+      expect(
+        result.blockWrites.find((write) => write.id === result.idMap.copy)
+          ?.create?.nextBlockId
+      ).toBeNull()
+    })
+
+    it('does not count a background Video cover as another choice', async () => {
+      readRows([
+        ...base().map((block) =>
+          block.id === 'bc' ? { ...block, coverBlockId: 'cover' } : block
+        ),
+        row('cover', 'VideoBlock', 'bc', null)
+      ])
+      const result = await plan([navigate])
+      expect(result.blockWrites).toContainEqual({
+        id: 'b',
+        patch: { nextBlockId: 'c' }
+      })
+    })
+
+    it.each([true, false])(
+      'preserves explicit click-to-continue, default first: %s',
+      async (defaultFirst) => {
+        const result = await plan(
+          defaultFirst ? [disconnect, navigate] : [navigate, disconnect]
+        )
+        expect(result.blockWrites).toEqual([])
+        expect(result.actionWrites[0].value?.blockId).toBe('c')
+      }
+    )
+
+    it('preserves an explicit route to a different Step', async () => {
+      const result = await plan([
+        navigate,
+        { ...disconnect, destination: { id: 'a' } }
+      ])
+      expect(result.blockWrites).toMatchObject([
+        { id: 'b', patch: { nextBlockId: 'a' } }
+      ])
+    })
+
+    it('preserves explicit disconnect on a newly created Button card', async () => {
+      const result = await plan([
+        {
+          type: 'step_add',
+          key: 'source',
+          cardKey: 'card',
+          placement: end,
+          content: [{ key: 'continue', content: { kind: 'button' } }]
+        },
+        {
+          type: 'action_set',
+          block: { local: 'continue' },
+          action: { kind: 'step', destination: { id: 'c' } }
+        },
+        {
+          type: 'step_default_set',
+          step: { local: 'source' },
+          destination: null
+        }
+      ])
+      expect(
+        result.blockWrites.find((write) => write.id === result.idMap.source)
+          ?.create?.nextBlockId
+      ).toBeNull()
+    })
+
+    it.each(['ButtonBlock', 'RadioOptionBlock', 'MultiselectOptionBlock'])(
+      'leaves the default empty with another %s choice, even disconnected',
+      async (typename) => {
+        const parent = typename === 'ButtonBlock' ? 'bc' : 'question'
+        readRows([
+          ...base(),
+          ...(parent === 'bc'
+            ? []
+            : [
+                row(
+                  'question',
+                  typename === 'RadioOptionBlock'
+                    ? 'RadioQuestionBlock'
+                    : 'MultiselectBlock',
+                  'bc',
+                  1
+                )
+              ]),
+          row('choice', typename, parent, 0)
+        ])
+        const result = await plan([navigate])
+        expect(result.blockWrites.some((write) => write.id === 'b')).toBe(false)
+      }
+    )
+
+    it.each([true, false])(
+      'uses final choices after removing a second Button, removal first: %s',
+      async (removeFirst) => {
+        readRows([...base(), row('other', 'ButtonBlock', 'bc', 1)])
+        const remove: StructureCommands[number] = {
+          type: 'block_remove',
+          block: { id: 'other' }
+        }
+        const result = await plan(
+          removeFirst ? [remove, navigate] : [navigate, remove]
+        )
+        expect(result.blockWrites).toContainEqual(
+          expect.objectContaining({ id: 'b', patch: { nextBlockId: 'c' } })
+        )
+      }
+    )
+
+    it('uses a later added branching choice before inferring a default', async () => {
+      const result = await plan([
+        navigate,
+        {
+          type: 'block_add',
+          key: 'other',
+          card: { id: 'bc' },
+          placement: end,
+          content: { kind: 'button' }
+        }
+      ])
+      expect(result.blockWrites.some((write) => write.id === 'b')).toBe(false)
+    })
+
+    it('leaves untouched cards and removed Buttons unchanged', async () => {
+      readRows(base(), [{ ...action('button', 'c'), parentStepId: 'b' }])
+      for (const command of [
+        { type: 'step_position_set', step: { id: 'c' }, x: 1, y: 2 },
+        { type: 'block_remove', block: { id: 'button' } }
+      ] satisfies StructureCommands) {
+        const result = await plan([command])
+        expect(result.blockWrites.some((write) => write.id === 'b')).toBe(false)
+      }
+    })
+
+    it.each([
+      { kind: 'none' },
+      { kind: 'link', url: 'https://example.com' },
+      { kind: 'email', email: 'hello@example.com' },
+      { kind: 'step', destination: { id: 'b' } }
+    ] as const)(
+      'does not infer from $kind actions without a different Step destination',
+      async (actionValue) => {
+        const result = await plan([
+          { type: 'action_set', block: { id: 'button' }, action: actionValue }
+        ])
+        expect(result.blockWrites).toEqual([])
+      }
+    )
+
+    it.each(['missing', 'text'])(
+      'rejects invalid or inaccessible destination %s',
+      async (id) => {
+        await expect(
+          plan([
+            {
+              type: 'action_set',
+              block: { id: 'button' },
+              action: { kind: 'step', destination: { id } }
+            }
+          ])
+        ).rejects.toThrow('ACCESS_DENIED_OR_NOT_FOUND')
+      }
+    )
+
+    it('rejects a destination removed later in the batch', async () => {
+      await expect(
+        plan([navigate, { type: 'step_remove', step: { id: 'c' } }])
+      ).rejects.toThrow('ACCESS_DENIED_OR_NOT_FOUND')
+    })
+
+    it('restores the default with undo and redo and makes repeated edits a no-op', async () => {
+      const result = await plan([navigate])
+      const saved = base().map((block) =>
+        block.id === 'b' ? { ...block, nextBlockId: 'c' } : block
+      )
+      readRows(saved, [{ ...action('button', 'c'), parentStepId: 'b' }])
+      const undo = await planStructureHistory(
+        tx,
+        journey,
+        result.changes,
+        'undo'
+      )
+      expect(undo.blockWrites).toMatchObject([
+        { id: 'b', patch: { nextBlockId: null } }
+      ])
+      expect(undo.actionWrites).toMatchObject([{ id: 'button', value: null }])
+      const repeated = await plan([navigate])
+      expect(repeated.changes).toEqual([])
+      readRows(base())
+      const redo = await planStructureHistory(
+        tx,
+        journey,
+        result.changes,
+        'redo'
+      )
+      expect(redo.blockWrites).toMatchObject([
+        { id: 'b', patch: { nextBlockId: 'c' } }
+      ])
+      expect(redo.actionWrites).toMatchObject([
+        { id: 'button', value: { blockId: 'c' } }
+      ])
+      readRows(
+        saved.map((block) =>
+          block.id === 'b' ? { ...block, nextBlockId: 'a' } : block
+        ),
+        [{ ...action('button', 'c'), parentStepId: 'b' }]
+      )
+      await expect(
+        planStructureHistory(tx, journey, result.changes, 'undo')
+      ).rejects.toThrow('HISTORY_CONFLICT')
     })
   })
 

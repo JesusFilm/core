@@ -883,6 +883,45 @@ describe('dynamic draft and published edit owner', () => {
     expect(db.journeyAdminAction.createMany).not.toHaveBeenCalled()
   })
 
+  it('replays a sole Button edit without writing its inferred default again', async () => {
+    const { db, invoke, edit, state } = fixture()
+    const request = edit([
+      {
+        type: 'step_add',
+        key: 'source',
+        cardKey: 'source_card',
+        placement: { position: 'end' },
+        content: [{ key: 'continue', content: { kind: 'button' } }]
+      },
+      {
+        type: 'action_set',
+        block: { local: 'continue' },
+        action: { kind: 'step', destination: { id: 'step' } }
+      }
+    ])
+    const first = await invoke(request)
+    expect(first.status).toBe(200)
+    const receipt = (await first.json()).data
+    expect(
+      state().blocks.find((block) => block.id === receipt.idMap.source)
+        ?.nextBlockId
+    ).toBe('step')
+    expect(db.action.upsert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { parentBlockId: receipt.idMap.continue },
+        create: expect.objectContaining({ blockId: 'step' })
+      })
+    )
+    const committed = structuredClone(state())
+    const writes = db.block.update.mock.calls.length
+    const replay = await invoke(request)
+    expect(replay.status).toBe(200)
+    expect((await replay.json()).data).toEqual(receipt)
+    expect(state()).toEqual(committed)
+    expect(db.block.update).toHaveBeenCalledTimes(writes)
+    expect(db.action.upsert).toHaveBeenCalledTimes(1)
+  })
+
   it('captures changed commands across saves and excludes a new no-op', async () => {
     const { invoke, edit, state } = fixture()
     expect(
