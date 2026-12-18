@@ -201,6 +201,7 @@ function multiselectJourney(
 }
 
 const pickerChange = vi.fn()
+const colorChange = vi.fn()
 const submit = vi.fn()
 function View(): ReactElement {
   const { state } = useEditor()
@@ -244,7 +245,7 @@ function View(): ReactElement {
       {card?.__typename === 'CardBlock' && card.backgroundColor != null && (
         <ColorOpacityField
           color={card.backgroundColor}
-          onColorChange={async () => undefined}
+          onColorChange={colorChange}
         />
       )}
       {card?.__typename === 'CardBlock' && card.backgroundColor != null && (
@@ -441,6 +442,60 @@ function setup(
 }
 
 describe('automatic Admin snapshot application', () => {
+  it.each([
+    ['bgColorTextField', '#123456'],
+    ['bgOpacityTextField', '75']
+  ])(
+    'cancels a typed Card Filter %s draft on MCP refresh and allows later Admin refreshes',
+    async (field, draft) => {
+      const withColor = (
+        journey: GetAdminJourney['journey']
+      ): GetAdminJourney['journey'] => ({
+        ...journey,
+        blocks:
+          journey.blocks?.map((block) =>
+            block.__typename === 'CardBlock'
+              ? { ...block, backgroundColor: '#FFFFFF80' }
+              : block
+          ) ?? null
+      })
+      const adminSave = { ...notice, currentRevision: '3' }
+      const view = setup(
+        [
+          { ...revisionMock(), maxUsageCount: 2 },
+          journeyMock(withColor(freshJourney)),
+          positionsMock(),
+          revisionMock(adminSave),
+          journeyMock(withColor(pollJourney('Admin label')))
+        ],
+        withColor(initialJourney)
+      )
+      const input = screen.getByTestId(field).querySelector('input')!
+      const savedValue = input.value
+      act(() => input.focus())
+      fireEvent.change(input, { target: { value: draft } })
+      expect(hasUnsavedEditorDraft()).toBe(true)
+
+      await view.notify()
+      await waitFor(() =>
+        expect(screen.getByTestId('graph')).toHaveTextContent('MCP heading')
+      )
+      expect(input).not.toHaveFocus()
+      expect(screen.getByTestId(field).querySelector('input')).toHaveValue(
+        savedValue
+      )
+      expect(hasUnsavedEditorDraft()).toBe(false)
+      expect(colorChange).not.toHaveBeenCalled()
+
+      await view.notify(adminSave)
+      expect(
+        await screen.findByText('Admin label', { exact: true })
+      ).toBeInTheDocument()
+      expect(screen.getByTestId('graph')).toHaveTextContent('Admin label')
+      expect(colorChange).not.toHaveBeenCalled()
+    }
+  )
+
   it.each(['Min', 'Max'] as const)(
     'preserves an uncommitted Multiselect %s until blur and save settlement',
     async (bound) => {

@@ -12,6 +12,8 @@ import {
 } from '@core/journeys/ui/Card/utils/colorOpacityUtils'
 import Edit2Icon from '@core/shared/ui/icons/Edit2'
 
+import { useEditorSnapshotGeneration } from '../../../../../../../../../../libs/useAdminJourneyQuery/editorSnapshot'
+
 interface ColorOpacityFieldProps {
   color: string
   onColorChange: (color: string) => Promise<void>
@@ -33,6 +35,7 @@ export function ColorOpacityField({
   onColorChange,
   isContained = false
 }: ColorOpacityFieldProps): ReactElement {
+  const snapshotGeneration = useEditorSnapshotGeneration()
   const initialColorValue = stripAlphaFromHex(color)
   const initialOpacityValue = getOpacityFromHex(color)
 
@@ -128,6 +131,7 @@ export function ColorOpacityField({
 
   return (
     <Formik
+      key={snapshotGeneration}
       initialValues={{
         color: initialColorValue,
         opacity: initialOpacityValue
