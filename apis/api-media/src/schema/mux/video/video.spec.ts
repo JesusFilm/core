@@ -10,10 +10,7 @@ import { readRequest } from '@core/yoga/mcp/readContract'
 import { getClient } from '../../../../test/client'
 import { journeysPrismaMock } from '../../../../test/journeysPrismaMock'
 import { prismaMock } from '../../../../test/prismaMock'
-import {
-  type McpUploadContext,
-  reserveMcpUpload
-} from '../../../lib/mcpMediaUpload'
+import type { McpUploadContext } from '../../../lib/mcpMediaUpload'
 import { notifyMediaSlackOfOperationFailure } from '../../../lib/slack'
 import { schema } from '../../index'
 
@@ -1374,9 +1371,8 @@ describe('mux/video', () => {
 })
 
 describe('MCP ordinary video resolvers with controlled authorization', () => {
-  const id = '11111111-1111-4111-8111-111111111111'
+  const id = 'd88b28b3-4464-4a6a-a2fc-e6ecbe34a61c'
   function fixture() {
-    const allocate = vi.fn()
     const mcpUpload: McpUploadContext = {
       userId: 'alice',
       connectionId: 'connection',
@@ -1399,10 +1395,7 @@ describe('MCP ordinary video resolvers with controlled authorization', () => {
       }),
       stage: 'read',
       check: vi.fn(() => Promise.resolve()),
-      allocate: <T>(operation: () => Promise<T>) => {
-        allocate()
-        return operation()
-      }
+      allocate: (operation) => operation()
     }
     const context = {
       ...initContextCache(),
@@ -1413,14 +1406,18 @@ describe('MCP ordinary video resolvers with controlled authorization', () => {
     }
     const request = (source: string) =>
       executeGraphQL({ schema, source, contextValue: context })
-    return { request, mcpUpload, allocate }
+    return { request, mcpUpload }
   }
 
   beforeEach(() => vi.clearAllMocks())
 
-  it('uses the accepted allocation executor inside the existing video mutation', async () => {
+  it('returns the allocated upload through the ordinary video mutation', async () => {
     const f = fixture()
-    vi.mocked(reserveMcpUpload).mockResolvedValue({ id, created: true })
+    prismaMock.muxVideo.findUnique.mockResolvedValue(null)
+    journeysPrismaMock.journey.findUnique.mockResolvedValue({
+      teamId: 'team',
+      team: { userTeams: [{ id: 'membership' }] }
+    } as never)
     vi.mocked(createVideoByDirectUpload).mockResolvedValue({
       id: 'upload',
       uploadUrl: 'https://storage.googleapis.com/capability'
@@ -1433,8 +1430,14 @@ describe('MCP ordinary video resolvers with controlled authorization', () => {
       await f.request(
         'mutation { createMuxVideoUploadByFile(journeyId:"journey",name:"one.mp4") { id uploadUrl } }'
       )
-    ).toMatchObject({ data: { createMuxVideoUploadByFile: { id } } })
-    expect(f.allocate).toHaveBeenCalledOnce()
+    ).toMatchObject({
+      data: {
+        createMuxVideoUploadByFile: {
+          id,
+          uploadUrl: 'https://storage.googleapis.com/capability'
+        }
+      }
+    })
     expect(createVideoByDirectUpload).toHaveBeenCalledWith(
       true,
       '1080p',
@@ -1482,11 +1485,6 @@ describe('MCP ordinary video resolvers with controlled authorization', () => {
     }
   )
 })
-
-vi.mock('../../../lib/mcpMediaUpload', async (original) => ({
-  ...(await original<typeof import('../../../lib/mcpMediaUpload')>()),
-  reserveMcpUpload: vi.fn()
-}))
 
 const { graphql: executeGraphQL } = createRequire(import.meta.url)(
   'graphql'

@@ -11,10 +11,7 @@ import { getClient } from '../../../../test/client'
 import { journeysPrismaMock } from '../../../../test/journeysPrismaMock'
 import { prismaMock } from '../../../../test/prismaMock'
 import { cloudflareUploadProvider } from '../../../lib/mcpImageProvider'
-import {
-  type McpUploadContext,
-  reserveMcpUpload
-} from '../../../lib/mcpMediaUpload'
+import type { McpUploadContext } from '../../../lib/mcpMediaUpload'
 import { queue } from '../../../workers/processImageBlurhash/queue'
 import { schema } from '../../index'
 
@@ -1115,9 +1112,8 @@ describe('cloudflareImage', () => {
 })
 
 describe('MCP ordinary image resolvers with controlled authorization', () => {
-  const id = 'mcp-11111111-1111-4111-8111-111111111111'
+  const id = 'mcp-d88b28b3-4464-4a6a-a2fc-e6ecbe34a61c'
   function fixture() {
-    const allocate = vi.fn()
     const mcpUpload: McpUploadContext = {
       userId: 'alice',
       connectionId: 'connection',
@@ -1140,10 +1136,7 @@ describe('MCP ordinary image resolvers with controlled authorization', () => {
       }),
       stage: 'read',
       check: vi.fn(() => Promise.resolve()),
-      allocate: <T>(operation: () => Promise<T>) => {
-        allocate()
-        return operation()
-      }
+      allocate: (operation) => operation()
     }
     const context = {
       ...initContextCache(),
@@ -1154,14 +1147,18 @@ describe('MCP ordinary image resolvers with controlled authorization', () => {
     }
     const request = (source: string) =>
       executeGraphQL({ schema, source, contextValue: context })
-    return { request, mcpUpload, allocate }
+    return { request, mcpUpload }
   }
 
   beforeEach(() => vi.clearAllMocks())
 
-  it('uses the accepted allocation executor inside the existing image mutation', async () => {
+  it('returns the allocated upload through the ordinary image mutation', async () => {
     const f = fixture()
-    vi.mocked(reserveMcpUpload).mockResolvedValue({ id, created: true })
+    prismaMock.cloudflareImage.findUnique.mockResolvedValue(null)
+    journeysPrismaMock.journey.findUnique.mockResolvedValue({
+      teamId: 'team',
+      team: { userTeams: [{ id: 'membership' }] }
+    } as never)
     mockCreateImageByDirectUpload.mockResolvedValue({
       id,
       uploadURL: 'https://upload.imagedelivery.net/capability'
@@ -1174,8 +1171,14 @@ describe('MCP ordinary image resolvers with controlled authorization', () => {
       await f.request(
         'mutation { createCloudflareUploadByFile(journeyId:"journey") { id uploadUrl } }'
       )
-    ).toMatchObject({ data: { createCloudflareUploadByFile: { id } } })
-    expect(f.allocate).toHaveBeenCalledOnce()
+    ).toMatchObject({
+      data: {
+        createCloudflareUploadByFile: {
+          id,
+          uploadUrl: 'https://upload.imagedelivery.net/capability'
+        }
+      }
+    })
     expect(mockCreateImageByDirectUpload).toHaveBeenCalledWith(id)
   })
 
@@ -1204,10 +1207,6 @@ describe('MCP ordinary image resolvers with controlled authorization', () => {
   )
 })
 
-vi.mock('../../../lib/mcpMediaUpload', async (original) => ({
-  ...(await original<typeof import('../../../lib/mcpMediaUpload')>()),
-  reserveMcpUpload: vi.fn()
-}))
 vi.mock('../../../lib/mcpImageProvider', () => ({
   cloudflareUploadProvider: vi.fn()
 }))
