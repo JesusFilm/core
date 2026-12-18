@@ -165,3 +165,96 @@ PARENT_VARIANT_RECOVERY_ID=some_other_series nx run api-media:recover-parent-var
 
 - `--apply`: CLI flag — pass it to write; otherwise dry-run only
 - `PARENT_VARIANT_RECOVERY_ID`: parent Video ID to audit/recover (default: `6_Acts`)
+
+## Download Size Backfill Script
+
+Finds every Download whose `size` is null, zero, or negative, classifies its
+authoritative provider (Mux, R2, or a legacy URL), resolves a verified positive
+byte length, and conditionally repairs only the `size` column. Defaults to
+dry-run, processes all eligible rows globally in resumable batches, and never
+overwrites a row that was corrected concurrently.
+
+### Usage
+
+```bash
+# Dry run (default) across the full backlog
+nx run api-media:backfill-download-sizes
+
+# Apply writes
+nx run api-media:backfill-download-sizes -- --apply
+
+# Resume a previous run from its saved cursor
+DOWNLOAD_SIZE_BACKFILL_RESUME=true nx run api-media:backfill-download-sizes -- --apply
+```
+
+### Flags and Environment Variables
+
+- `--apply`: CLI flag — pass it to write; otherwise dry-run only
+- `DOWNLOAD_SIZE_BACKFILL_RESUME`: set to `true` to continue from the saved cursor
+  instead of starting from the beginning
+- `DOWNLOAD_SIZE_BACKFILL_BATCH_SIZE`: rows fetched per database batch (default: 500)
+- `DOWNLOAD_SIZE_BACKFILL_DOWNLOAD_ID` / `DOWNLOAD_SIZE_BACKFILL_VARIANT_ID` /
+  `DOWNLOAD_SIZE_BACKFILL_PROVIDER`: optional filters (`mux`, `r2`, or `legacy`)
+  for focused validation runs — global processing is the default when unset
+
+### Output
+
+- A redacted, append-friendly JSONL audit report at
+  `.cache/api-media/download-size-backfill-report.jsonl` — one record per
+  candidate Download with its ID, Variant ID, provider, prior size, verified
+  size, outcome, and normalized error code. No credentials, signed query
+  strings, or full URLs are included.
+- A resumable cursor at `.cache/api-media/download-size-backfill-cursor.json`.
+- A final summary grouped by provider and outcome (total candidates,
+  repairable, applied, already-corrected, skipped, failed) printed to stdout.
+
+## Mux Videos Script
+
+The mux videos script processes video variants to create and manage Mux video assets, update HLS URLs, and process downloads. This script performs the same functions as the mux-videos worker but can be run on-demand.
+
+### Usage
+
+```bash
+nx run api-media:mux-videos
+```
+
+### Environment Variables
+
+The script requires the following environment variables:
+
+- `MUX_ACCESS_TOKEN_ID`: Your Mux access token ID (required)
+- `MUX_SECRET_KEY`: Your Mux secret key (required)
+
+### Process
+
+The script will:
+
+1. **Import Mux Videos**: Create Mux assets for video variants that don't have them yet
+   - Processes variants with masterHeight > 720p or originId != '1'
+   - Creates Mux assets with appropriate resolution tiers (1080p, 1440p, 2160p)
+   - Links the created assets to video variants
+
+2. **Update HLS URLs**: Update streaming URLs for variants with Mux videos
+   - Finds variants with Mux videos but non-Mux HLS URLs
+   - Updates HLS URLs to use Mux streaming endpoints
+   - Updates playback IDs in the database
+
+3. **Process Downloads**: Create or update downloads for variants with Mux videos
+   - Processes variants that either have no downloads or have non-Mux downloads
+   - Excludes distro downloads (distroLow, distroSd, distroHigh) from replacement
+   - Creates new Mux-based downloads when static renditions are ready
+
+### Rate Limiting
+
+The script includes rate limiting with 1.5-second delays between API requests to avoid hitting Mux API limits.
+
+### Error Handling
+
+The script includes comprehensive error handling for:
+
+- Missing environment variables
+- Mux API failures
+- Database operation failures
+- Network connectivity issues
+
+If any error occurs, the script will log the error and continue processing other items when possible.

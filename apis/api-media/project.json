@@ -155,6 +155,12 @@
         "command": "pnpm exec tsx apis/api-media/src/scripts/update-arcgt-urls.ts"
       }
     },
+    "mux-videos": {
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "pnpm exec tsx apis/api-media/src/scripts/mux-videos.ts"
+      }
+    },
     "reindex-languages-algolia": {
       "executor": "nx:run-commands",
       "dependsOn": [
@@ -184,6 +190,13 @@
       "dependsOn": ["prisma-media:prisma-generate"],
       "options": {
         "command": "pnpm exec tsx --tsconfig apis/api-media/tsconfig.app.json apis/api-media/src/scripts/recover-parent-variants.ts"
+      }
+    },
+    "backfill-download-sizes": {
+      "executor": "nx:run-commands",
+      "dependsOn": ["prisma-media:prisma-generate"],
+      "options": {
+        "command": "pnpm exec tsx --tsconfig apis/api-media/tsconfig.app.json apis/api-media/src/scripts/backfill-download-sizes.ts"
       }
     },
     "refresh-previous-asset-downloads": {
