@@ -1,6 +1,7 @@
 import { createExecutionContext, waitOnExecutionContext } from 'cloudflare:test'
 
-import { fetchMock } from '../test/fetchMock'
+import { fetchMock } from '@core/shared/worker-test'
+
 import { domainRecord, routingRecord } from '../test/fixtures'
 import {
   bindings,
@@ -131,7 +132,6 @@ describe('two-tier namespaces', () => {
       'domain:jesus.film': jesusFilm,
       'domain:nons.example': noNamespace,
       'domain:unbound.example': unbound,
-      // Global links live in the global namespace under `link:<slug>`.
       'link:everywhere': routingRecord({
         id: 'link-global',
         to: 'https://example.com/global',
@@ -164,7 +164,6 @@ describe('two-tier namespaces', () => {
         hostname: 'jesus.film'
       })
     })
-    // A slug that only exists in another domain's namespace must not leak.
     await seedDomainLinks('KV_NXSTP_IS', {
       elsewhere: routingRecord({
         id: 'link-elsewhere',
@@ -496,20 +495,18 @@ describe('two-tier namespaces', () => {
     })
 
     it('remembers an api-media answer per isolate for a short while', async () => {
-      const error = vi
-        .spyOn(console, 'error')
-        .mockImplementation(() => undefined)
+      const fetchSpy = vi.spyOn(globalThis, 'fetch')
+      fetchSpy.mockClear()
       const ctx = createExecutionContext()
       const env: Env = { ...bindings, CORE_GRAPHQL_ENDPOINT: graphQlEndpoint }
       const now = Date.now()
       graphQlReply(null)
 
       expect(await lookupLink(env, ctx, jesusFilm, 'nothing', now)).toBeNull()
-      // no interceptor is registered now: a second fetch would fail and log
       expect(
         await lookupLink(env, ctx, jesusFilm, 'nothing', now + 1000)
       ).toBeNull()
-      expect(error).not.toHaveBeenCalled()
+      expect(fetchSpy).toHaveBeenCalledTimes(1)
 
       graphQlReply(apiLink({ id: 'link-later' }))
       expect(
@@ -521,8 +518,8 @@ describe('two-tier namespaces', () => {
           now + LINK_API_CACHE_TTL_MS + 1
         )
       ).toMatchObject({ record: { id: 'link-later' } })
+      expect(fetchSpy).toHaveBeenCalledTimes(2)
       await waitOnExecutionContext(ctx)
-      error.mockRestore()
     })
   })
 

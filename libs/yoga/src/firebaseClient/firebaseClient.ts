@@ -17,8 +17,6 @@ export interface User {
 const DISPLAY_NAME_MAX_LENGTH = 100
 const PHOTO_URL_MAX_LENGTH = 2048
 
-// Strips control characters (category C in Unicode) that hostile IdPs can use
-// for homoglyph/RTL-override impersonation, trims whitespace, and caps length.
 export function sanitizeDisplayName(
   raw: string | null | undefined
 ): string | null {
@@ -28,8 +26,6 @@ export function sanitizeDisplayName(
   return cleaned.slice(0, DISPLAY_NAME_MAX_LENGTH)
 }
 
-// Only accepts https URLs and caps length. Anything else becomes null so the
-// DB never persists an attacker-controlled data:/http: URL.
 export function sanitizePhotoURL(
   raw: string | null | undefined
 ): string | null {
@@ -44,10 +40,6 @@ export function sanitizePhotoURL(
   }
 }
 
-// Splits a displayName into {firstName, lastName}. Returns null if the input
-// has no usable content — callers that need a non-null firstName (e.g. DB
-// create paths constrained by NOT NULL) fall back to 'Unknown User' themselves,
-// while update paths leave the existing value alone.
 export function splitDisplayName(raw: string | null | undefined): {
   firstName: string
   lastName: string

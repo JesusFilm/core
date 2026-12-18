@@ -18,15 +18,12 @@ const LONG_DAY_NAME =
   '(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)'
 const TIME = '(\\d{2}):(\\d{2}):(\\d{2})'
 
-/** `Sun, 06 Nov 1994 08:49:37 GMT` */
 const IMF_FIXDATE = new RegExp(
   `^${DAY_NAME}, (\\d{2}) ${MONTH} (\\d{4}) ${TIME} GMT$`
 )
-/** `Sunday, 06-Nov-94 08:49:37 GMT` (obsolete RFC 850) */
 const RFC850_DATE = new RegExp(
   `^${LONG_DAY_NAME}, (\\d{2})-${MONTH}-(\\d{2}) ${TIME} GMT$`
 )
-/** `Sun Nov  6 08:49:37 1994` (obsolete asctime) */
 const ASCTIME_DATE = new RegExp(
   `^${DAY_NAME} ${MONTH} ([ \\d]\\d) ${TIME} (\\d{4})$`
 )
@@ -34,7 +31,6 @@ const ASCTIME_DATE = new RegExp(
 interface DateParts {
   day: string
   month: string
-  /** Four digits, or two for an RFC 850 date (see `parseHttpDate`). */
   year: string
   hour: string
   minute: string
@@ -69,8 +65,11 @@ interface Timestamp {
   second: number
 }
 
-/** Epoch milliseconds. Unlike `Date.UTC`, years 0-99 are taken literally. */
-function rawUtc(time: Timestamp): number {
+function clampLeapSecond(second: number): number {
+  return Math.min(second, 59)
+}
+
+function utcWithLiteralYear(time: Timestamp): number {
   const date = new Date(
     Date.UTC(2000, time.month, time.day, time.hour, time.minute, time.second)
   )
@@ -78,13 +77,11 @@ function rawUtc(time: Timestamp): number {
   return date.getTime()
 }
 
-/** Like `rawUtc`, but `null` for a day the month does not have (`31 Feb`). */
-function utc(time: Timestamp): number | null {
-  const result = rawUtc(time)
+function utcIfDayExists(time: Timestamp): number | null {
+  const result = utcWithLiteralYear(time)
   return new Date(result).getUTCDate() === time.day ? result : null
 }
 
-/** `now` plus 50 calendar years, the RFC 850 two-digit-year boundary. */
 function fiftyYearsAfter(now: Date): number {
   const boundary = new Date(now.getTime())
   boundary.setUTCFullYear(now.getUTCFullYear() + 50)
@@ -120,15 +117,12 @@ export function parseHttpDate(
     day: Number(parts.day),
     hour,
     minute,
-    // A leap second (:60) is the last moment of its minute.
-    second: Math.min(second, 59)
+    second: clampLeapSecond(second)
   }
-  if (parts.year.length === 4) return utc(timestamp)
+  if (parts.year.length === 4) return utcIfDayExists(timestamp)
 
-  // Two-digit year: start a century ahead and step back until the complete
-  // timestamp is no more than 50 years after `now`.
   const boundary = fiftyYearsAfter(now)
   let year = (Math.floor(now.getUTCFullYear() / 100) + 1) * 100 + timestamp.year
-  while (rawUtc({ ...timestamp, year }) > boundary) year -= 100
-  return utc({ ...timestamp, year })
+  while (utcWithLiteralYear({ ...timestamp, year }) > boundary) year -= 100
+  return utcIfDayExists({ ...timestamp, year })
 }

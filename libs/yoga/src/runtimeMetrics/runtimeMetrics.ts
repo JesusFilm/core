@@ -8,20 +8,6 @@ import {
 
 import type { Logger } from 'pino'
 
-// Logs what the Node runtime is doing so latency spikes in traces can be
-// matched to their cause. api-languages traces show multi-second gaps inside
-// the process (Prisma ops started, no SQL sent, nothing else in flight) that
-// per-minute CPU and memory averages cannot explain. These logs answer the
-// open question: was the event loop blocked, and was it garbage collection?
-//
-// Three kinds of log line, all under the `runtime` key:
-// - 'event loop stalled' (warn) as soon as a stall ends, with its start time,
-//   so it can be lined up against trace timestamps.
-// - 'long garbage collection pause' (warn) for each GC pause over the
-//   threshold, also with its start time.
-// - 'runtime metrics' (info) once per summary interval: event loop delay
-//   percentiles, utilization, stall and GC totals, and memory.
-
 export interface RuntimeMetricsOptions {
   logger: Pick<Logger, 'info' | 'warn'>
   /** How often to log the summary line. */
@@ -97,9 +83,6 @@ export function startRuntimeMetrics({
   let gc = emptyTotals()
   let majorGc = emptyTotals()
 
-  // Stall detector: a timer that should fire every stallCheckIntervalMs. If
-  // it fires late, the loop was blocked for the difference. This catches
-  // single long stalls that a sampled histogram's p99 hides.
   let expectedAt = now() + stallCheckIntervalMs
   const stallTimer = setInterval(() => {
     const firedAt = now()
@@ -149,8 +132,6 @@ export function startRuntimeMetrics({
   })
   delayHistogram.enable()
 
-  // The histogram records the full gap between its samples, so an idle loop
-  // reads the sampling interval itself. Subtract it to report pure delay.
   function delayMs(nanoseconds: number): number {
     if (delayHistogram.count === 0) return 0
     return Math.max(0, Math.round(nanoseconds / 1e6 - HISTOGRAM_RESOLUTION_MS))

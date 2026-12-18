@@ -4,6 +4,7 @@ import { print } from 'graphql'
 
 import { env } from '../env'
 import { getFirebaseClient } from '../services/firebase'
+import { toErrorMessage } from '../utils/errorMessage'
 
 interface GraphQLResponseError {
   message: string
@@ -16,6 +17,22 @@ export class GraphQLClientError extends Error {
   ) {
     super(message)
     this.name = 'GraphQLClientError'
+  }
+}
+
+export class GraphQLTransportError extends Error {
+  constructor(
+    message: string,
+    readonly endpoint: string,
+    cause: unknown
+  ) {
+    super(message, { cause })
+    this.name = 'GraphQLTransportError'
+  }
+
+  get causeCode(): string | undefined {
+    const code = (this.cause as { code?: unknown } | null | undefined)?.code
+    return typeof code === 'string' ? code : undefined
   }
 }
 
@@ -87,13 +104,15 @@ export function createGraphQLClient(
           signal: AbortSignal.timeout(timeoutMs)
         })
       } catch (error) {
-        if (error instanceof Error && error.name === 'TimeoutError') {
-          throw new Error(
-            `GraphQL request to ${endpoint} timed out after ${timeoutMs}ms`,
-            { cause: error }
-          )
-        }
-        throw error
+        const isTimeout =
+          error instanceof Error && error.name === 'TimeoutError'
+        throw new GraphQLTransportError(
+          isTimeout
+            ? `GraphQL request to ${endpoint} timed out after ${timeoutMs}ms`
+            : `GraphQL request to ${endpoint} failed: ${toErrorMessage(error)}`,
+          endpoint,
+          error
+        )
       }
       const body = await parseResponseBody(response)
       const errors = body?.errors
