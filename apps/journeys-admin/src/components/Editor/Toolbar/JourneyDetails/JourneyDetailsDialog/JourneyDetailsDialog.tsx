@@ -162,7 +162,8 @@ export function JourneyDetailsDialog({
             handleChange,
             handleSubmit,
             resetForm,
-            setFieldValue
+            setFieldValue,
+            dirty
           }) => (
             <Dialog
               open={open}
@@ -175,7 +176,7 @@ export function JourneyDetailsDialog({
               testId="JourneyDetailsDialog"
               fullscreen={!smUp}
             >
-              <Form>
+              <Form data-editor-dirty={open && dirty}>
                 <Stack spacing={6}>
                   <TextField
                     id="title"

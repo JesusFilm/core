@@ -136,7 +136,13 @@ export function ColorOpacityField({
       onSubmit={validateAndSubmit}
     >
       {({ values, handleSubmit, handleChange, setFieldValue }) => (
-        <Form onSubmit={handleSubmit}>
+        <Form
+          onSubmit={handleSubmit}
+          data-editor-dirty={
+            values.color.toUpperCase() !== initialColorValue.toUpperCase() ||
+            Number(values.opacity) !== initialOpacityValue
+          }
+        >
           <Stack
             direction="row"
             sx={{ height: 56 }}

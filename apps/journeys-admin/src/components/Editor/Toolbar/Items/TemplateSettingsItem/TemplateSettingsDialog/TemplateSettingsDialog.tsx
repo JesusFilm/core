@@ -168,8 +168,8 @@ export function TemplateSettingsDialog({
       onSubmit={handleSubmit}
       enableReinitialize
     >
-      {({ handleSubmit, isSubmitting, resetForm }) => (
-        <Form>
+      {({ handleSubmit, isSubmitting, resetForm, dirty }) => (
+        <Form data-editor-dirty={open && dirty}>
           <Dialog
             data-testid="TemplateSettingsDialog"
             open={open}

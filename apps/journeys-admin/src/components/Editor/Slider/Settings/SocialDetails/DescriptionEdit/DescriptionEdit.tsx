@@ -74,8 +74,8 @@ export function DescriptionEdit({
           validationSchema={seoDescriptionSchema}
           onSubmit={noop}
         >
-          {({ values, touched, errors, handleChange, handleBlur }) => (
-            <Form style={{ width: '100%' }}>
+          {({ values, touched, errors, handleChange, handleBlur, dirty }) => (
+            <Form style={{ width: '100%' }} data-editor-dirty={dirty}>
               <TextField
                 id="seoDescription"
                 name="seoDescription"

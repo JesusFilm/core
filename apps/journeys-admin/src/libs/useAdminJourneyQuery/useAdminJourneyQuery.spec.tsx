@@ -34,6 +34,9 @@ import {
   JourneyUpdateContext
 } from '../../components/Editor/JourneyUpdateContext'
 import { InlineEditWrapper } from '../../components/Editor/Slider/Content/Canvas/InlineEditWrapper/InlineEditWrapper'
+import { ColorOpacityField } from '../../components/Editor/Slider/Settings/CanvasDetails/Properties/blocks/Card/BackgroundColor/ColorOpacityField/ColorOpacityField'
+import { DescriptionEdit } from '../../components/Editor/Slider/Settings/SocialDetails/DescriptionEdit/DescriptionEdit'
+import { TitleEdit } from '../../components/Editor/Slider/Settings/SocialDetails/TitleEdit/TitleEdit'
 import { TextFieldForm } from '../../components/TextFieldForm'
 import { ThemeProvider } from '../../components/ThemeProvider'
 import { getMutationActivity } from '../apolloClient'
@@ -146,6 +149,7 @@ const submit = vi.fn()
 function View(): ReactElement {
   const { state } = useEditor()
   const { state: commands, add } = useCommand()
+  const card = state.steps?.[0]?.children[0]
   const heading = state.steps?.[0]?.children[0]?.children.find(
     (block) => block.__typename === 'TypographyBlock'
   )
@@ -173,6 +177,14 @@ function View(): ReactElement {
         initialValue="Saved"
         onSubmit={submit}
       />
+      <TitleEdit />
+      <DescriptionEdit />
+      {card?.__typename === 'CardBlock' && card.backgroundColor != null && (
+        <ColorOpacityField
+          color={card.backgroundColor}
+          onColorChange={async () => undefined}
+        />
+      )}
       {heading?.__typename === 'TypographyBlock' && (
         <InlineEditWrapper block={heading}>
           <Typography>{heading.content}</Typography>
@@ -344,6 +356,89 @@ function setup(
 }
 
 describe('automatic Admin snapshot application', () => {
+  it('defers Admin snapshots while a card color draft is unsaved', async () => {
+    const adminSave = {
+      revision: '0',
+      currentRevision: '1',
+      focusStepId: null,
+      agentActive: false
+    }
+    const withColor = (
+      journey: GetAdminJourney['journey'],
+      color: string
+    ): GetAdminJourney['journey'] => ({
+      ...journey,
+      blocks:
+        journey.blocks?.map((block) =>
+          block.__typename === 'CardBlock'
+            ? { ...block, backgroundColor: color }
+            : block
+        ) ?? null
+    })
+    const view = setup(
+      [
+        revisionMock(adminSave),
+        journeyMock(withColor(freshJourney, '#000000')),
+        positionsMock()
+      ],
+      withColor(initialJourney, '#FFFFFF')
+    )
+    const input = screen.getByDisplayValue('#FFFFFF')
+    act(() => input.focus())
+    fireEvent.change(input, { target: { value: '#123456' } })
+    await view.notify(adminSave)
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 100))
+    })
+
+    expect(input).toHaveValue('#123456')
+    expect(input).toHaveFocus()
+    expect(view.operations).not.toContain('GetAdminJourney')
+
+    fireEvent.change(input, { target: { value: '#FFFFFF' } })
+    await waitFor(() => expect(input).toHaveValue('#000000'))
+  })
+
+  it.each([
+    ['Headline', 'seoTitle'],
+    ['Secondary Text', 'seoDescription']
+  ] as const)(
+    'defers Admin snapshots while the %s has an unsaved draft',
+    async (label, field) => {
+      const adminSave = {
+        revision: '0',
+        currentRevision: '1',
+        focusStepId: null,
+        agentActive: false
+      }
+      const view = setup(
+        [
+          revisionMock(adminSave),
+          journeyMock({ ...freshJourney, [field]: 'Remote value' }),
+          positionsMock()
+        ],
+        { ...initialJourney, [field]: 'Saved value' }
+      )
+      const input = screen.getByRole('textbox', { name: label })
+      act(() => input.focus())
+      fireEvent.change(input, { target: { value: 'My unsaved draft' } })
+
+      await view.notify(adminSave)
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 100))
+      })
+
+      expect(input).toHaveValue('My unsaved draft')
+      expect(input).toHaveFocus()
+      expect(screen.getByTestId('graph')).toHaveTextContent('Original heading')
+      expect(view.operations).not.toContain('GetAdminJourney')
+
+      fireEvent.change(input, { target: { value: 'Saved value' } })
+      await waitFor(() => expect(input).toHaveValue('Remote value'))
+      expect(screen.getByTestId('graph')).toHaveTextContent('MCP heading')
+    }
+  )
+
   it('refreshes Admin-only revisions without resetting history or closing an active input', async () => {
     const adminSave = {
       revision: '0',
@@ -377,6 +472,45 @@ describe('automatic Admin snapshot application', () => {
     expect(
       view.operations.filter((name) => name === 'GetAdminJourney')
     ).toHaveLength(1)
+  })
+
+  it('defers an Admin snapshot when a draft starts during its read', async () => {
+    const adminSave = {
+      revision: '0',
+      currentRevision: '1',
+      focusStepId: null,
+      agentActive: false
+    }
+    const remoteJourney = { ...freshJourney, seoTitle: 'Remote headline' }
+    const view = setup(
+      [
+        revisionMock(adminSave),
+        journeyMock(remoteJourney, 150),
+        positionsMock(),
+        journeyMock(remoteJourney)
+      ],
+      { ...initialJourney, seoTitle: 'Saved headline' }
+    )
+    await view.notify(adminSave)
+    await waitFor(() => expect(view.operations).toContain('GetAdminJourney'))
+    const input = screen.getByRole('textbox', { name: 'Headline' })
+    act(() => input.focus())
+    fireEvent.change(input, { target: { value: 'Draft started during read' } })
+    await waitFor(() =>
+      expect(
+        view.operations.filter((name) => name === 'AdminJourneyUpdate')
+      ).toHaveLength(2)
+    )
+
+    expect(input).toHaveValue('Draft started during read')
+    expect(input).toHaveFocus()
+    expect(screen.getByTestId('graph')).toHaveTextContent('Original heading')
+
+    fireEvent.change(input, { target: { value: 'Saved headline' } })
+    await waitFor(() => expect(input).toHaveValue('Remote headline'))
+    expect(
+      view.operations.filter((name) => name === 'GetAdminJourney')
+    ).toHaveLength(2)
   })
 
   it('keeps an Admin snapshot off the cache until an open draft and its save finish', async () => {

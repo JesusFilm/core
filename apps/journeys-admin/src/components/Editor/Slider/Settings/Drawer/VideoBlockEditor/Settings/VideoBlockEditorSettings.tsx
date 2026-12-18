@@ -156,7 +156,14 @@ export function VideoBlockEditorSettings({
     : undefined
 
   return (
-    <Box sx={{ px: 4, width: '100%' }} data-testid="VideoBlockEditorSettings">
+    <Box
+      sx={{ px: 4, width: '100%' }}
+      data-testid="VideoBlockEditorSettings"
+      data-editor-dirty={
+        values.startAt !== initialValues.startAt ||
+        values.endAt !== initialValues.endAt
+      }
+    >
       <Stack direction="column" spacing={6}>
         {/* Youtube Subtitles */}
         {selectedBlock?.source === VideoBlockSource.youTube && (

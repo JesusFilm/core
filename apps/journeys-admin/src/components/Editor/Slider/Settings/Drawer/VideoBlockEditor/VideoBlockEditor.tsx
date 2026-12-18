@@ -91,6 +91,9 @@ export function VideoBlockEditor({
                 label={t('Template Adapter Notes (opt.)')}
                 placeholder={t('e.g. trailer, intro')}
                 value={notesInputValue}
+                data-editor-dirty={
+                  notesInputValue.trim() !== (videoBlock?.notes ?? '').trim()
+                }
                 onChange={(e) => setNotesInputValue(e.target.value)}
                 onBlur={handleNotesBlur}
                 helperText={

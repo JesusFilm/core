@@ -426,6 +426,7 @@ export function BackgroundColor({
               />
               <TextField
                 value={inputValue}
+                data-editor-dirty={inputValue !== `${blurPercentage}%`}
                 onChange={handleInputChange}
                 onBlur={handleInputBlur}
                 onKeyDown={handleInputKeyDown}
