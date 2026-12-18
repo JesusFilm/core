@@ -680,11 +680,18 @@ export function ConnectedAgents({
   }
   return (
     <Stack spacing={3} sx={{ px: '24px', py: 6 }}>
-      <Typography>
-        {t(
-          'These connections belong to your account. Existing Admin permissions always apply.'
-        )}
-      </Typography>
+      <Stack spacing={1}>
+        <Typography>
+          {t(
+            'These connections belong to your account. Existing Admin permissions always apply.'
+          )}
+        </Typography>
+        <Typography>
+          {t(
+            'Officially supported connectors are ChatGPT (web and desktop), Codex (CLI and desktop), Claude (web, desktop and mobile), and Claude Code.'
+          )}
+        </Typography>
+      </Stack>
       <Stack
         direction="row"
         spacing={1}

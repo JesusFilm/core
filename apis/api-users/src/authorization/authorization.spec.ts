@@ -254,14 +254,20 @@ describe('consent HTTP handler units', () => {
       authorization_endpoint: `${config.AUTH_ISSUER}/auth`,
       token_endpoint: `${config.AUTH_ISSUER}/token`,
       registration_endpoint: `${config.AUTH_ISSUER}/reg`,
-      code_challenge_methods_supported: ['S256']
+      code_challenge_methods_supported: ['S256'],
+      token_endpoint_auth_methods_supported: [
+        'none',
+        'private_key_jwt',
+        'client_secret_basic'
+      ]
     }
     await handler(ctx, async () => {
       ctx.body = metadata
     })
     expect(ctx.body).toEqual({
       ...metadata,
-      authorization_endpoint: `${config.AUTH_ADMIN_ORIGIN}/api/agent-oauth/auth`
+      authorization_endpoint: `${config.AUTH_ADMIN_ORIGIN}/api/agent-oauth/auth`,
+      token_endpoint_auth_methods_supported: ['none', 'private_key_jwt']
     })
   })
 

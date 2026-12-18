@@ -13,6 +13,20 @@ import type { Identity } from './identity'
 import { createMetadataFetcher } from './metadataFetch'
 import { type Database, adapterFactory, databaseTime } from './store'
 
+const chatGptOrigin = 'https://chatgpt.com'
+const chatGptClientId = `${chatGptOrigin}/oauth/client.json`
+const chatGptJwks = `${chatGptOrigin}/oauth/jwks.json`
+const chatGptCallback = `${chatGptOrigin}/connector_platform_oauth_redirect`
+const hostedClientCallbacks = new Map([
+  [chatGptClientId, chatGptCallback],
+  [`${chatGptOrigin}/oauth/public-client.json`, chatGptCallback],
+  [
+    'https://claude.ai/oauth/mcp-oauth-client-metadata',
+    'https://claude.ai/api/mcp/auth_callback'
+  ]
+])
+const jwtBearerGrant = 'urn:ietf:params:oauth:grant-type:jwt-bearer'
+
 function isLoopbackCallback(redirect: string): boolean {
   if (typeof redirect !== 'string') return false
   const url = URL.parse(redirect)
@@ -45,13 +59,49 @@ export function validateClient(
     metadata.redirect_uris?.length === 0
   )
     return
+  const hostedCallback = hostedClientCallbacks.get(metadata.client_id ?? '')
+  const hosted = hostedCallback !== undefined
+  if (
+    hosted &&
+    (!isTrustedMetadataClient(config, metadata.client_id) ||
+      metadata.redirect_uris?.length !== 1 ||
+      metadata.redirect_uris[0] !== hostedCallback)
+  )
+    throw new errors.InvalidClientMetadata('Unsupported hosted client callback')
+
+  const signedChatGpt =
+    metadata.client_id === chatGptClientId &&
+    metadata.token_endpoint_auth_method === 'private_key_jwt' &&
+    metadata.token_endpoint_auth_signing_alg === 'RS256' &&
+    metadata.jwks_uri === chatGptJwks
+  const authMethods = metadata.token_endpoint_auth_methods_supported
+  if (
+    authMethods !== undefined &&
+    (!Array.isArray(authMethods) ||
+      !authMethods.length ||
+      authMethods.some(
+        (method) =>
+          method !== 'none' && !(signedChatGpt && method === 'private_key_jwt')
+      ) ||
+      (signedChatGpt && !authMethods.includes('private_key_jwt')))
+  )
+    throw new errors.InvalidClientMetadata('Unsupported client authentication')
+
+  // Hosted clients also publish grants for managed authorization. Only use
+  // their authorization-code and refresh-token grants in NextSteps.
+  if (hosted && Array.isArray(metadata.grant_types)) {
+    metadata.grant_types = metadata.grant_types.filter(
+      (grant) => grant !== jwtBearerGrant
+    )
+  }
+
   if (
     (metadata.scope !== undefined &&
       (typeof metadata.scope !== 'string' ||
         metadata.scope
           .split(' ')
           .some((scope) => !supportedScopes.includes(scope)))) ||
-    metadata.token_endpoint_auth_method !== 'none' ||
+    (!signedChatGpt && metadata.token_endpoint_auth_method !== 'none') ||
     (metadata.grant_types !== undefined &&
       (!Array.isArray(metadata.grant_types) ||
         metadata.grant_types.some(
@@ -60,7 +110,8 @@ export function validateClient(
     (metadata.response_types !== undefined &&
       (!Array.isArray(metadata.response_types) ||
         metadata.response_types.some((type) => type !== 'code'))) ||
-    metadata.jwks_uri ||
+    (!signedChatGpt && metadata.jwks_uri) ||
+    metadata.jwks ||
     metadata.sector_identifier_uri ||
     metadata.request_uris ||
     !Array.isArray(metadata.redirect_uris) ||
@@ -150,6 +201,9 @@ export function createProvider(
       grant_types: ['authorization_code', 'refresh_token'],
       response_types: ['code']
     },
+    clientAuthMethods: config.AUTH_CIMD_ORIGINS.includes(chatGptOrigin)
+      ? ['none', 'private_key_jwt', 'client_secret_basic']
+      : ['none', 'client_secret_basic'],
     extraClientMetadata: {
       properties: ['journeys_policy'],
       validator(_ctx, _key, _value, metadata) {
