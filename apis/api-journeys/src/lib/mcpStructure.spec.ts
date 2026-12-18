@@ -95,6 +95,324 @@ describe('owning structure planner', () => {
     readRows(base(), [action('yes', 'b'), action('no', 'c')])
   })
 
+  describe('poll option limit', () => {
+    const options = (count: number) =>
+      Array.from({ length: count }, (_, index) => ({
+        key: `choice_${index}`,
+        label: `Choice ${index + 1}`
+      }))
+
+    async function save(commands: StructureCommands) {
+      const input = editInput.parse({
+        journeyId: journey.id,
+        expectedRevision: '0',
+        idempotencyKey: 'poll-option-limit-edit',
+        commands
+      })
+      const result = await plan(input.commands)
+      await executeStructure(tx, result)
+      return result
+    }
+
+    async function rejectBeforeWrites(saving: Promise<unknown>) {
+      await expect(saving).rejects.toThrow('LIMIT_EXCEEDED')
+      expect(tx.block.create).not.toHaveBeenCalled()
+      expect(tx.block.update).not.toHaveBeenCalled()
+      expect(tx.action.upsert).not.toHaveBeenCalled()
+      expect((await plan([])).blockWrites).toEqual([])
+    }
+
+    const fixture = (count: number) => [
+      ...base().filter(({ parentBlockId }) => parentBlockId !== 'poll'),
+      ...options(count).map(({ key, label }, index) =>
+        row(key, 'RadioOptionBlock', 'poll', index, { label })
+      )
+    ]
+
+    it.each(
+      ['block_add', 'step_add'].flatMap((path) =>
+        [12, 13, 16].map((count) => ({ path, count }))
+      )
+    )(
+      'creates $count initial poll options through $path or rejects before batch writes',
+      async ({ path, count }) => {
+        const saving = save([
+          { type: 'typography_set', blockId: 'text', content: 'Batch edit' },
+          ...(path === 'block_add'
+            ? [
+                {
+                  type: 'block_add' as const,
+                  key: 'new_poll',
+                  card: { id: 'cc' },
+                  placement: end,
+                  content: { kind: 'poll' as const, options: options(count) }
+                }
+              ]
+            : [
+                {
+                  type: 'step_add' as const,
+                  key: 'new_step',
+                  cardKey: 'new_card',
+                  placement: end,
+                  content: [
+                    {
+                      key: 'new_poll',
+                      content: {
+                        kind: 'poll' as const,
+                        options: options(count)
+                      }
+                    }
+                  ]
+                }
+              ])
+        ])
+        if (count > 12) {
+          await rejectBeforeWrites(saving)
+          return
+        }
+        const result = await saving
+        expect(
+          result.blockWrites.filter(
+            ({ create }) => create?.parentBlockId === result.idMap.new_poll
+          )
+        ).toHaveLength(12)
+        expect(tx.block.create).toHaveBeenCalledTimes(
+          path === 'block_add' ? 13 : 15
+        )
+      }
+    )
+
+    it.each([
+      { existing: 11, added: 1, accepted: true },
+      { existing: 10, added: 2, accepted: true },
+      { existing: 11, added: 2, accepted: false },
+      { existing: 12, added: 1, accepted: false },
+      { existing: 15, added: 1, accepted: false }
+    ])(
+      'adds $added options to $existing saved options, accepted: $accepted',
+      async ({ existing, added, accepted }) => {
+        readRows(fixture(existing))
+        const saving = save([
+          { type: 'typography_set', blockId: 'text', content: 'Batch edit' },
+          ...Array.from({ length: added }, (_, index) => ({
+            type: 'poll_option_add' as const,
+            question: { id: 'poll' },
+            key: `added_${index}`,
+            label: `Added ${index + 1}`,
+            placement: end
+          }))
+        ])
+        if (!accepted) {
+          await rejectBeforeWrites(saving)
+          return
+        }
+        const result = await saving
+        const created = result.blockWrites.filter(
+          ({ create }) => create?.parentBlockId === 'poll'
+        )
+        expect(created).toHaveLength(added)
+        expect(created.at(-1)?.create).toMatchObject({ parentOrder: 11 })
+        expect(tx.block.create).toHaveBeenCalledTimes(added)
+      }
+    )
+
+    it.each(['block_duplicate', 'step_duplicate'] as const)(
+      'enforces the creation cap through %s without changing the source poll',
+      async (type) => {
+        for (const count of [12, 13]) {
+          vi.clearAllMocks()
+          readRows(fixture(count))
+          const saving = save([
+            {
+              type,
+              key: 'copy',
+              source: { id: type === 'block_duplicate' ? 'poll' : 'a' },
+              placement: end
+            }
+          ])
+          if (count > 12) {
+            await rejectBeforeWrites(saving)
+            continue
+          }
+          const result = await saving
+          expect(
+            result.blockWrites.filter(
+              ({ create }) => create?.typename === 'RadioOptionBlock'
+            )
+          ).toHaveLength(12)
+          expect(result.blockWrites.some(({ id }) => id === 'poll')).toBe(false)
+        }
+      }
+    )
+
+    it.each([
+      { existing: 11, copies: 1, accepted: true },
+      { existing: 10, copies: 2, accepted: true },
+      { existing: 11, copies: 2, accepted: false },
+      { existing: 12, copies: 1, accepted: false },
+      { existing: 15, copies: 1, accepted: false }
+    ])(
+      'duplicates $copies options in a poll with $existing options, accepted: $accepted',
+      async ({ existing, copies, accepted }) => {
+        readRows(fixture(existing))
+        const saving = save(
+          Array.from({ length: copies }, (_, index) => ({
+            type: 'block_duplicate' as const,
+            key: `copy_${index}`,
+            source: { id: 'choice_0' },
+            placement: end
+          }))
+        )
+        if (!accepted) {
+          await rejectBeforeWrites(saving)
+          return
+        }
+        const result = await saving
+        expect(
+          result.blockWrites.filter(
+            ({ create }) => create?.parentBlockId === 'poll'
+          )
+        ).toHaveLength(copies)
+        expect(tx.block.create).toHaveBeenCalledTimes(copies)
+      }
+    )
+
+    it('keeps all legacy options when editing labels, layout and order', async () => {
+      const original = fixture(15)
+      readRows(original)
+      expect((await plan([])).blockWrites).toEqual([])
+      const result = await save([
+        { type: 'poll_set', block: { id: 'poll' }, gridView: true },
+        {
+          type: 'poll_option_set',
+          block: { id: 'choice_14' },
+          label: 'Last choice'
+        },
+        {
+          type: 'options_reorder',
+          question: { id: 'poll' },
+          options: options(15)
+            .map(({ key }) => ({ id: key }))
+            .reverse()
+        }
+      ])
+      expect(tx.block.create).not.toHaveBeenCalled()
+      expect(result.blockWrites.some(({ patch }) => 'deletedAt' in patch)).toBe(
+        false
+      )
+      expect(
+        result.blockWrites.find(({ id }) => id === 'choice_14')?.patch
+      ).toMatchObject({ label: 'Last choice', parentOrder: 0 })
+      const projected = original.map((block) => ({
+        ...block,
+        ...result.blockWrites.find(({ id }) => id === block.id)?.patch
+      }))
+      expect(
+        projected.filter(
+          ({ parentBlockId, deletedAt }) =>
+            parentBlockId === 'poll' && deletedAt === null
+        )
+      ).toHaveLength(15)
+    })
+
+    it.each([1, 3, 15])(
+      'removes only the %s requested legacy options',
+      async (count) => {
+        readRows(fixture(15))
+        const result = await save(
+          options(count).map(({ key }) => ({
+            type: 'poll_option_remove',
+            block: { id: key }
+          }))
+        )
+        expect(
+          result.blockWrites.filter(({ patch }) => patch.deletedAt)
+        ).toHaveLength(count)
+        expect(tx.block.create).not.toHaveBeenCalled()
+        expect(result.warnings).toEqual(
+          count === 15
+            ? ['An edited question has no options. Add options when ready.']
+            : []
+        )
+      }
+    )
+
+    it('preserves empty polls and duplicate option labels', async () => {
+      const empty = await save([
+        {
+          type: 'block_add',
+          key: 'empty_poll',
+          card: { id: 'cc' },
+          placement: end,
+          content: { kind: 'poll', options: [] }
+        }
+      ])
+      expect(empty.warnings).toContain(
+        'An edited question has no options. Add options when ready.'
+      )
+      const duplicateLabels = await save([
+        {
+          type: 'block_add',
+          key: 'duplicate_labels',
+          card: { id: 'cc' },
+          placement: end,
+          content: {
+            kind: 'poll',
+            options: options(12).map((option) => ({
+              ...option,
+              label: 'Same label'
+            }))
+          }
+        }
+      ])
+      expect(
+        duplicateLabels.blockWrites.filter(
+          ({ create }) => create?.label === 'Same label'
+        )
+      ).toHaveLength(12)
+    })
+
+    it('preserves multiselect creation and its existing addition limit', async () => {
+      const created = await save([
+        {
+          type: 'block_add',
+          key: 'multiselect',
+          card: { id: 'cc' },
+          placement: end,
+          content: { kind: 'multiselect', options: options(13) }
+        }
+      ])
+      expect(
+        created.blockWrites.filter(
+          ({ create }) => create?.typename === 'MultiselectOptionBlock'
+        )
+      ).toHaveLength(13)
+      vi.clearAllMocks()
+      readRows(
+        fixture(12).map((block) => ({
+          ...block,
+          typename:
+            block.typename === 'RadioQuestionBlock'
+              ? 'MultiselectBlock'
+              : block.typename === 'RadioOptionBlock'
+                ? 'MultiselectOptionBlock'
+                : block.typename
+        }))
+      )
+      await rejectBeforeWrites(
+        save([
+          {
+            type: 'multiselect_option_add',
+            question: { id: 'poll' },
+            key: 'extra',
+            label: 'Extra',
+            placement: end
+          }
+        ])
+      )
+    })
+  })
+
   describe('sole navigation Button defaults', () => {
     const navigate: StructureCommands[number] = {
       type: 'action_set',
