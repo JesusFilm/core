@@ -10,6 +10,7 @@ import { object, string } from 'yup'
 import { useJourney } from '@core/journeys/ui/JourneyProvider'
 
 import { JourneySeoTitleUpdate } from '../../../../../../../__generated__/JourneySeoTitleUpdate'
+import { useEditorSnapshotGeneration } from '../../../../../../libs/useAdminJourneyQuery/editorSnapshot'
 
 export const JOURNEY_SEO_TITLE_UPDATE = gql`
   mutation JourneySeoTitleUpdate($id: ID!, $input: JourneyUpdateInput!) {
@@ -28,6 +29,7 @@ export function TitleEdit({
   hideHelperText = false
 }: TitleEditProps): ReactElement {
   const { t } = useTranslation('apps-journeys-admin')
+  const snapshotGeneration = useEditorSnapshotGeneration()
   const [journeyUpdate] = useMutation<JourneySeoTitleUpdate>(
     JOURNEY_SEO_TITLE_UPDATE
   )
@@ -69,13 +71,14 @@ export function TitleEdit({
     <>
       {initialValues != null ? (
         <Formik
+          key={snapshotGeneration}
           initialValues={initialValues}
           enableReinitialize
           validationSchema={seoTitleSchema}
           onSubmit={noop}
         >
-          {({ values, touched, errors, handleChange, handleBlur }) => (
-            <Form style={{ width: '100%' }}>
+          {({ values, touched, errors, handleChange, handleBlur, dirty }) => (
+            <Form style={{ width: '100%' }} data-editor-dirty={dirty}>
               <TextField
                 id="seoTitle"
                 name="seoTitle"

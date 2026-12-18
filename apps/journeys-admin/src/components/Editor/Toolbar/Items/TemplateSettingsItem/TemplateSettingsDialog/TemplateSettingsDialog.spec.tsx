@@ -1,6 +1,6 @@
 import { InMemoryCache } from '@apollo/client'
 import { MockedProvider } from '@apollo/client/testing/react'
-import { fireEvent, render, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, waitFor, within } from '@testing-library/react'
 import { GraphQLError } from 'graphql'
 import { SnackbarProvider } from 'notistack'
 import { ReactElement } from 'react'
@@ -13,6 +13,10 @@ import {
 import { GET_LANGUAGES } from '@core/journeys/ui/useLanguagesQuery'
 import { GET_TAGS } from '@core/journeys/ui/useTagsQuery'
 
+import {
+  cancelEditorDrafts,
+  hasUnsavedEditorDraft
+} from '../../../../../../libs/useAdminJourneyQuery/editorSnapshot'
 import { JOURNEY_SETTINGS_UPDATE } from '../../../../../../libs/useJourneyUpdateMutation/useJourneyUpdateMutation'
 
 import {
@@ -27,6 +31,45 @@ vi.mock('@mui/material/useMediaQuery', () => ({
 }))
 
 describe('TemplateSettingsDialog', () => {
+  it('discards unchanged template details drafts on MCP cancellation without submitting', async () => {
+    const result = vi.fn(() => ({ data: { journeyUpdate: defaultJourney } }))
+    const { getByRole } = render(
+      <MockedProvider
+        mocks={[
+          {
+            request: {
+              query: JOURNEY_SETTINGS_UPDATE,
+              variables: {
+                id: defaultJourney.id,
+                input: { title: 'Uncommitted title' }
+              }
+            },
+            result
+          }
+        ]}
+      >
+        <SnackbarProvider>
+          <JourneyProvider
+            value={{ journey: defaultJourney, renderMode: 'admin' }}
+          >
+            <TemplateSettingsDialog open onClose={onClose} />
+          </JourneyProvider>
+        </SnackbarProvider>
+      </MockedProvider>
+    )
+    const input = getByRole('textbox', { name: 'Title' })
+    fireEvent.change(input, { target: { value: 'Uncommitted title' } })
+    expect(hasUnsavedEditorDraft()).toBe(true)
+    act(() => cancelEditorDrafts())
+    await waitFor(() =>
+      expect(getByRole('textbox', { name: 'Title' })).toHaveValue(
+        defaultJourney.title
+      )
+    )
+    expect(hasUnsavedEditorDraft()).toBe(false)
+    expect(result).not.toHaveBeenCalled()
+  })
+
   const onClose = vi.fn()
 
   beforeEach(() => vi.clearAllMocks())

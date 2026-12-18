@@ -1,5 +1,5 @@
 import { MockedProvider } from '@apollo/client/testing/react'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { userEvent } from '@testing-library/user-event'
 import { SnackbarProvider } from 'notistack'
 
@@ -7,6 +7,10 @@ import { JourneyProvider } from '@core/journeys/ui/JourneyProvider'
 import { defaultJourney } from '@core/journeys/ui/TemplateView/data'
 import { getLanguagesMock } from '@core/journeys/ui/useLanguagesQuery/useLanguagesQuery.mock'
 
+import {
+  cancelEditorDrafts,
+  hasUnsavedEditorDraft
+} from '../../../../../libs/useAdminJourneyQuery/editorSnapshot'
 import { getTitleDescLanguageUpdateMock } from '../../../../../libs/useTitleDescLanguageUpdateMutation/useTitleDescLanguageUpdateMutation.mock'
 import { journey } from '../../../../JourneyList/ActiveJourneyList/ActivePriorityList/ActiveJourneyListData'
 
@@ -17,6 +21,38 @@ const onClose = vi.fn()
 vi.mock('@mui/material/useMediaQuery')
 
 describe('JourneyDetailsDialog', () => {
+  it('discards unchanged details drafts on MCP cancellation without submitting', async () => {
+    const mock = getTitleDescLanguageUpdateMock({
+      title: 'Uncommitted title',
+      description: defaultJourney.description,
+      languageId: '529'
+    })
+    const result = vi.fn(() => ({ data: { journeyUpdate: defaultJourney } }))
+    render(
+      <MockedProvider mocks={[{ ...mock, result }, getLanguagesMock]}>
+        <SnackbarProvider>
+          <JourneyProvider
+            value={{ journey: defaultJourney, renderMode: 'admin' }}
+          >
+            <JourneyDetailsDialog open onClose={onClose} />
+          </JourneyProvider>
+        </SnackbarProvider>
+      </MockedProvider>
+    )
+    const input = screen.getByRole('textbox', { name: 'Title' })
+    act(() => input.focus())
+    fireEvent.change(input, { target: { value: 'Uncommitted title' } })
+    expect(hasUnsavedEditorDraft()).toBe(true)
+    act(() => cancelEditorDrafts())
+    await waitFor(() =>
+      expect(screen.getByRole('textbox', { name: 'Title' })).toHaveValue(
+        defaultJourney.title
+      )
+    )
+    expect(hasUnsavedEditorDraft()).toBe(false)
+    expect(result).not.toHaveBeenCalled()
+  })
+
   it('should not set journey title on close', async () => {
     const mock = getTitleDescLanguageUpdateMock({
       title: 'New Journey',

@@ -1,6 +1,6 @@
 import { MockLink } from '@apollo/client/testing'
 import { MockedProvider } from '@apollo/client/testing/react'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { SnackbarProvider } from 'notistack'
 import { type Mock, type MockedFunction } from 'vitest'
@@ -16,6 +16,10 @@ import {
   VideoBlockObjectFit as ObjectFit,
   VideoBlockSource
 } from '../../../../../../../../__generated__/globalTypes'
+import {
+  cancelEditorDrafts,
+  hasUnsavedEditorDraft
+} from '../../../../../../../libs/useAdminJourneyQuery/editorSnapshot'
 import { ThemeProvider } from '../../../../../../ThemeProvider'
 
 import { GET_MY_GENERATED_MUX_SUBTITLE_TRACK } from './MuxSubtitles/MuxSubtitleSwitch'
@@ -149,6 +153,41 @@ const video: TreeBlock<VideoBlock> = {
 }
 
 describe('VideoBlockEditorSettings', () => {
+  it.each(['Starts At', 'Ends At'])(
+    'resets unchanged %s after MCP cancellation without dispatching another save',
+    async (label) => {
+      const onChange = vi.fn().mockResolvedValue(undefined)
+      render(
+        <ThemeProvider>
+          <MockedProvider>
+            <SnackbarProvider>
+              <VideoBlockEditorSettings
+                selectedBlock={video}
+                posterBlock={null}
+                onChange={onChange}
+              />
+            </SnackbarProvider>
+          </MockedProvider>
+        </ThemeProvider>
+      )
+      const input = screen.getByRole('textbox', { name: label })
+      const savedValue = (input as HTMLInputElement).value
+      act(() => input.focus())
+      fireEvent.change(input, { target: { value: '00:00:11' } })
+      await waitFor(() => expect(onChange).toHaveBeenCalledTimes(1))
+      expect(hasUnsavedEditorDraft()).toBe(true)
+      act(() => cancelEditorDrafts())
+      await waitFor(() =>
+        expect(screen.getByRole('textbox', { name: label })).toHaveValue(
+          savedValue
+        )
+      )
+      expect(hasUnsavedEditorDraft()).toBe(false)
+      expect(input).not.toHaveFocus()
+      expect(onChange).toHaveBeenCalledTimes(1)
+    }
+  )
+
   beforeEach(() => {
     mockUseYouTubeClosedCaptions.mockReturnValue({
       languages: [],
