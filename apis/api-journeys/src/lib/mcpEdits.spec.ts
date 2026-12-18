@@ -1034,6 +1034,86 @@ describe('dynamic draft and published edit owner', () => {
     expect(state().events).toHaveLength(5)
   })
 
+  it('saves five authored actions with child options and icons, replays without events and restores the same IDs', async () => {
+    const { invoke, edit, state } = fixture()
+    const request = edit([
+      { type: 'typography_set', blockId: 'text', content: 'Original' },
+      {
+        type: 'block_add',
+        key: 'poll',
+        card: { id: 'card' },
+        placement: { position: 'end' },
+        content: {
+          kind: 'poll',
+          options: [
+            { key: 'yes', label: 'Yes' },
+            { key: 'no', label: 'No' }
+          ]
+        }
+      },
+      {
+        type: 'block_add',
+        key: 'button',
+        cardId: 'card',
+        placement: { position: 'end' },
+        block: {
+          kind: 'button',
+          label: 'Continue',
+          startIcon: { name: 'ArrowForwardRounded' }
+        }
+      }
+    ])
+    const response = await invoke(request)
+    expect(response.status).toBe(200)
+    const receipt = (await response.json()).data
+    expect(state().events).toHaveLength(5)
+    expect(
+      receipt.changedFields.map(({ blockId }: { blockId: string }) => blockId)
+    ).not.toContain('text')
+    const ids = [
+      'poll',
+      'yes',
+      'no',
+      'button',
+      'button.startIcon',
+      'button.endIcon'
+    ].map((key) => receipt.idMap[key])
+    expect(new Set(ids).size).toBe(6)
+    expect(
+      state().blocks.find(({ id }) => id === receipt.idMap.yes)
+    ).toMatchObject({ label: 'Yes', parentBlockId: receipt.idMap.poll })
+    expect(
+      state().blocks.find(({ id }) => id === receipt.idMap['button.startIcon'])
+    ).toMatchObject({ name: 'ArrowForwardRounded' })
+    expect(
+      state().blocks.find(({ id }) => id === receipt.idMap['button.endIcon'])
+    ).toMatchObject({ name: null })
+    expect((await (await invoke(request)).json()).data).toEqual(receipt)
+    expect(state().events).toHaveLength(5)
+    expect(state().operations).toHaveLength(1)
+    expect(state().history).toHaveLength(1)
+    for (const tool of ['journey_undo', 'journey_redo'] as const) {
+      const restoration: ReadRequest = {
+        tool,
+        input: {
+          journeyId: 'journey',
+          entryId: receipt.historyId,
+          expectedRevision: state().revision.toString(),
+          idempotencyKey: randomUUID()
+        }
+      }
+      expect((await invoke(restoration)).status).toBe(200)
+      expect(
+        state().blocks.filter(
+          ({ id, deletedAt }) => ids.includes(id) && deletedAt === null
+        )
+      ).toHaveLength(tool === 'journey_undo' ? 0 : 6)
+      expect(state().events).toHaveLength(tool === 'journey_undo' ? 6 : 7)
+      expect((await invoke(restoration)).status).toBe(200)
+      expect(state().events).toHaveLength(tool === 'journey_undo' ? 6 : 7)
+    }
+  })
+
   it('saves a mixed no-op and authored change without legacy increments', async () => {
     const { invoke, edit, state } = fixture()
     expect(
@@ -1135,6 +1215,85 @@ describe('dynamic draft and published edit owner', () => {
       'Original'
     )
   })
+
+  it.each(
+    (['after_child', 'after_history', 'before_commit'] as const).flatMap(
+      (checkpoint) => [false, true].map((mixed) => ({ checkpoint, mixed }))
+    )
+  )(
+    'rolls back created children and every saved outcome at $checkpoint, mixed batch: $mixed',
+    async ({ checkpoint, mixed }) => {
+      const { journey, invoke, edit, state, active } = fixture({
+        now: () => new Date('2026-12-18T00:00:00Z'),
+        checkpoint: async (point) => {
+          if (point === checkpoint) throw new Error('Controlled child rollback')
+        }
+      })
+      journey.status = 'published'
+      const before = structuredClone(state())
+      const commands: EditInput['commands'] = [
+        {
+          type: 'block_add',
+          key: 'button',
+          cardId: 'card',
+          placement: { position: 'end' },
+          block: {
+            kind: 'button',
+            label: 'Continue',
+            startIcon: { name: 'ArrowForwardRounded' }
+          }
+        }
+      ]
+      if (mixed)
+        commands.push({
+          type: 'step_add',
+          key: 'new_step',
+          cardKey: 'new_card',
+          placement: { position: 'end' }
+        })
+      expect((await invoke(edit(commands))).status).toBe(403)
+      expect(state()).toEqual(before)
+      expect(await active()).toBe(false)
+    }
+  )
+
+  it.each([false, true])(
+    'rolls back a history restoration and its event and receipt, structural: %s',
+    async (structural) => {
+      let fail = false
+      const { journey, invoke, edit, state } = fixture({
+        checkpoint: async (point) => {
+          if (fail && point === 'before_commit')
+            throw new Error('Controlled history rollback')
+        }
+      })
+      journey.status = 'published'
+      const request = structural
+        ? edit([
+            { type: 'step_position_set', step: { id: 'step' }, x: 100, y: 200 }
+          ])
+        : edit()
+      const response = await invoke(request)
+      expect(response.status).toBe(200)
+      const receipt = (await response.json()).data
+      const before = structuredClone(state())
+      fail = true
+      expect(
+        (
+          await invoke({
+            tool: 'journey_undo',
+            input: {
+              journeyId: 'journey',
+              expectedRevision: state().revision.toString(),
+              entryId: receipt.historyId,
+              idempotencyKey: randomUUID()
+            }
+          })
+        ).status
+      ).toBe(403)
+      expect(state()).toEqual(before)
+    }
+  )
 
   it('retains a committed save and receipt when response processing later fails', async () => {
     const { invoke, edit, state } = fixture({
