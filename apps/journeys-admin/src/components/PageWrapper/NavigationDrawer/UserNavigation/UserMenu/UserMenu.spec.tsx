@@ -99,7 +99,7 @@ describe('UserMenu', () => {
       width: '24px',
       height: '24px',
       paddingRight: '0px',
-      backgroundColor: '#202020',
+      backgroundColor: '#075985',
       color: '#fff'
     })
     expect(
