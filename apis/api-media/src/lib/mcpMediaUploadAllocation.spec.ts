@@ -475,7 +475,11 @@ describe('Media upload allocation lifecycle', () => {
       const f = fixture(kind)
       f.context.input = readRequest.parse({
         tool: 'journey_media_status',
-        input: { kind, journeyId: 'journey', jobId: 'd88b28b3-4464-4a6a-a2fc-e6ecbe34a61c' }
+        input: {
+          kind,
+          journeyId: 'journey',
+          jobId: 'd88b28b3-4464-4a6a-a2fc-e6ecbe34a61c'
+        }
       })
       await expect(f.allocate()).rejects.toThrow('ACCESS_DENIED_OR_NOT_FOUND')
       expect(f.provider).not.toHaveBeenCalled()
