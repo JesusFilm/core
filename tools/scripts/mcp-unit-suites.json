@@ -146,6 +146,7 @@
       "apps/journeys-admin/src/components/PageWrapper/NavigationDrawer/UserNavigation/UserNavigation.spec.tsx",
       "apps/journeys-admin/src/libs/useJourneyCreateMutation/useJourneyCreateMutation.spec.tsx",
       "apps/journeys-admin/src/libs/apolloClient/AdminActionLink.spec.ts",
+      "apps/journeys-admin/src/libs/useAdminJourneyQuery/useAdminJourneyQuery.spec.tsx",
       "apps/journeys-admin/src/components/Editor/Hotkeys/Hotkeys.spec.tsx",
       "apps/journeys-admin/src/components/Editor/Slider/JourneyFlow/JourneyFlow.spec.tsx"
     ]

@@ -12,7 +12,7 @@ import {
   waitFor
 } from '@testing-library/react'
 import { GraphQLError } from 'graphql'
-import { ReactElement, memo, useMemo } from 'react'
+import { ComponentProps, ReactElement, memo, useMemo } from 'react'
 import { Observable, Observer } from 'rxjs'
 
 import { TreeBlock } from '@core/journeys/ui/block'
@@ -34,6 +34,7 @@ import {
   JourneyUpdateContext
 } from '../../components/Editor/JourneyUpdateContext'
 import { InlineEditWrapper } from '../../components/Editor/Slider/Content/Canvas/InlineEditWrapper/InlineEditWrapper'
+import { DebouncedHexColorPicker } from '../../components/Editor/Slider/Settings/CanvasDetails/Properties/blocks/Card/BackgroundColor/DebouncedHexColorPicker'
 import { ColorOpacityField } from '../../components/Editor/Slider/Settings/CanvasDetails/Properties/blocks/Card/BackgroundColor/ColorOpacityField/ColorOpacityField'
 import { DescriptionEdit } from '../../components/Editor/Slider/Settings/SocialDetails/DescriptionEdit/DescriptionEdit'
 import { TitleEdit } from '../../components/Editor/Slider/Settings/SocialDetails/TitleEdit/TitleEdit'
@@ -48,7 +49,7 @@ import {
   editorDispatchLink
 } from '../apolloClient/EditorSnapshotLink'
 
-import { cancelEditorDrafts } from './editorSnapshot'
+import { cancelEditorDrafts, hasUnsavedEditorDraft } from './editorSnapshot'
 import {
   ADMIN_JOURNEY_UPDATE,
   GET_ADMIN_JOURNEY,
@@ -56,6 +57,27 @@ import {
   JourneyUpdateNotice,
   useAdminJourneyQuery
 } from './useAdminJourneyQuery'
+
+vi.mock('react-colorful', () => ({
+  HexColorPicker: ({
+    color,
+    onChange,
+    ...props
+  }: ComponentProps<typeof DebouncedHexColorPicker>) => (
+    <Button component="div" {...props} onClick={() => onChange?.('#123456')}>
+      {color}
+    </Button>
+  ),
+  HexAlphaColorPicker: ({
+    color,
+    onChange,
+    ...props
+  }: ComponentProps<typeof DebouncedHexColorPicker>) => (
+    <Button component="div" {...props} onClick={() => onChange?.('#12345678')}>
+      {color}
+    </Button>
+  )
+}))
 
 vi.mock('../apolloClient', () => ({
   getMutationActivity: vi.fn(() => ({ pending: 0, revision: 0, settled: 0 }))
@@ -145,6 +167,7 @@ function pollJourney(label: string): GetAdminJourney['journey'] {
   }
 }
 
+const pickerChange = vi.fn()
 const submit = vi.fn()
 function View(): ReactElement {
   const { state } = useEditor()
@@ -185,6 +208,22 @@ function View(): ReactElement {
           onColorChange={async () => undefined}
         />
       )}
+      {card?.__typename === 'CardBlock' && card.backgroundColor != null && (
+        <DebouncedHexColorPicker
+          color={card.backgroundColor}
+          enableAlpha
+          onChange={(color) => pickerChange(color)}
+          data-testid="card-picker"
+        />
+      )}
+      {heading?.__typename === 'TypographyBlock' &&
+        heading.settings?.color != null && (
+          <DebouncedHexColorPicker
+            color={heading.settings.color}
+            onChange={(color) => pickerChange(color)}
+            data-testid="typography-picker"
+          />
+        )}
       {heading?.__typename === 'TypographyBlock' && (
         <InlineEditWrapper block={heading}>
           <Typography>{heading.content}</Typography>
@@ -344,6 +383,10 @@ function setup(
     disposed,
     operations,
     ...view,
+    notifyNow: (value: JourneyUpdateNotice) => {
+      expect(observer).toBeDefined()
+      act(() => observer?.next({ data: { adminJourneyUpdate: value } }))
+    },
     notify: async (value = notice) => {
       await waitFor(() => expect(observer).toBeDefined())
       act(() => observer?.next({ data: { adminJourneyUpdate: value } }))
@@ -356,6 +399,171 @@ function setup(
 }
 
 describe('automatic Admin snapshot application', () => {
+  it.each([
+    ['card', '#12345678'],
+    ['typography', '#123456']
+  ])(
+    'preserves a queued %s picker edit until its save finishes',
+    async (kind, localColor) => {
+      vi.useFakeTimers()
+      const adminSave = {
+        revision: '0',
+        currentRevision: '1',
+        focusStepId: null,
+        agentActive: false
+      }
+      const withColor = (
+        journey: GetAdminJourney['journey'],
+        color: string
+      ): GetAdminJourney['journey'] => ({
+        ...journey,
+        blocks:
+          journey.blocks?.map((block) => {
+            if (kind === 'card' && block.__typename === 'CardBlock')
+              return { ...block, backgroundColor: color }
+            if (kind === 'typography' && block.__typename === 'TypographyBlock')
+              return {
+                ...block,
+                settings: { __typename: 'TypographyBlockSettings', color }
+              }
+            return block
+          }) ?? null
+      })
+      pickerChange.mockImplementation(() => {
+        vi.mocked(getMutationActivity).mockReturnValue({
+          pending: 1,
+          revision: 0,
+          settled: 0
+        })
+      })
+      const view = setup(
+        [
+          revisionMock(adminSave),
+          journeyMock(withColor(freshJourney, '#000000')),
+          positionsMock()
+        ],
+        withColor(initialJourney, '#FFFFFF')
+      )
+      try {
+        const picker = screen.getByTestId(kind + '-picker')
+        fireEvent.click(picker)
+        view.notifyNow(adminSave)
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(50)
+        })
+
+        expect(picker).toHaveTextContent(localColor)
+        expect(pickerChange).not.toHaveBeenCalled()
+        expect(view.operations).not.toContain('GetAdminJourney')
+
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(50)
+        })
+        expect(pickerChange).toHaveBeenCalledExactlyOnceWith(localColor)
+        expect(hasUnsavedEditorDraft()).toBe(false)
+
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(250)
+        })
+        expect(view.operations).not.toContain('GetAdminJourney')
+
+        vi.mocked(getMutationActivity).mockReturnValue({
+          pending: 0,
+          revision: 1,
+          settled: 1
+        })
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(500)
+        })
+        expect(screen.getByTestId(kind + '-picker')).toHaveTextContent(
+          '#000000'
+        )
+        expect(screen.getByTestId('graph')).toHaveTextContent('MCP heading')
+      } finally {
+        view.unmount()
+        vi.useRealTimers()
+        pickerChange.mockReset()
+        vi.mocked(getMutationActivity).mockReturnValue({
+          pending: 0,
+          revision: 0,
+          settled: 0
+        })
+      }
+    }
+  )
+
+  it('cancels a queued picker edit when editor drafts are deliberately discarded', async () => {
+    vi.useFakeTimers()
+    const onChange = vi.fn()
+    const view = render(
+      <DebouncedHexColorPicker color="#FFFFFF" onChange={onChange} />
+    )
+    try {
+      fireEvent.click(screen.getByTestId('HexColorPicker'))
+      expect(hasUnsavedEditorDraft()).toBe(true)
+      act(() => cancelEditorDrafts())
+      expect(hasUnsavedEditorDraft()).toBe(false)
+      expect(screen.getByTestId('HexColorPicker')).toHaveTextContent('#FFFFFF')
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(150)
+      })
+      expect(onChange).not.toHaveBeenCalled()
+    } finally {
+      view.unmount()
+      vi.useRealTimers()
+    }
+  })
+
+  it('clears and cancels a queued picker edit on unmount', async () => {
+    vi.useFakeTimers()
+    const onChange = vi.fn()
+    const view = render(
+      <DebouncedHexColorPicker color="#FFFFFF" onChange={onChange} />
+    )
+    try {
+      fireEvent.click(screen.getByTestId('HexColorPicker'))
+      expect(hasUnsavedEditorDraft()).toBe(true)
+      view.unmount()
+      expect(hasUnsavedEditorDraft()).toBe(false)
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(150)
+      })
+      expect(onChange).not.toHaveBeenCalled()
+    } finally {
+      view.unmount()
+      vi.useRealTimers()
+    }
+  })
+
+  it('clears a canceled picker draft when its parent replaces the callback', async () => {
+    vi.useFakeTimers()
+    const onChange = vi.fn()
+    const replacementOnChange = vi.fn()
+    const view = render(
+      <DebouncedHexColorPicker color="#FFFFFF" onChange={onChange} />
+    )
+    try {
+      fireEvent.click(screen.getByTestId('HexColorPicker'))
+      expect(hasUnsavedEditorDraft()).toBe(true)
+      view.rerender(
+        <DebouncedHexColorPicker
+          color="#000000"
+          onChange={replacementOnChange}
+        />
+      )
+      expect(hasUnsavedEditorDraft()).toBe(false)
+      expect(screen.getByTestId('HexColorPicker')).toHaveTextContent('#000000')
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(150)
+      })
+      expect(onChange).not.toHaveBeenCalled()
+      expect(replacementOnChange).not.toHaveBeenCalled()
+    } finally {
+      view.unmount()
+      vi.useRealTimers()
+    }
+  })
+
   it('defers Admin snapshots while a card color draft is unsaved', async () => {
     const adminSave = {
       revision: '0',
