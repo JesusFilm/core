@@ -131,7 +131,7 @@ describe('connection naming', () => {
     vi.stubGlobal(
       'fetch',
       vi.fn(async (url: string, init: RequestInit) => {
-        const path = new URL(url).pathname.replace('/connections', '')
+        const path = url.replace('/api/agent-oauth/connections', '')
         const body = JSON.parse(init.body as string) as Record<string, unknown>
         if (!path)
           return Response.json({
@@ -211,7 +211,7 @@ describe('connection naming', () => {
       vi.stubGlobal(
         'fetch',
         vi.fn(async (url: string, init: RequestInit) => {
-          const path = new URL(url).pathname.replace('/connections', '')
+          const path = url.replace('/api/agent-oauth/connections', '')
           const body = JSON.parse(init.body as string) as Record<
             string,
             unknown
@@ -292,7 +292,7 @@ describe('connection naming', () => {
     vi.stubGlobal(
       'fetch',
       vi.fn(async (url: string, init: RequestInit) => {
-        const path = new URL(url).pathname.replace('/connections', '')
+        const path = url.replace('/api/agent-oauth/connections', '')
         const body = JSON.parse(init.body as string) as Record<string, unknown>
         switch (path) {
           case '':
@@ -1640,7 +1640,7 @@ describe('connection management boundaries', () => {
       )
     ).toBeVisible()
     expect(fetchPage.mock.calls[1]).toEqual([
-      'https://auth.example/connections',
+      '/api/agent-oauth/connections',
       expect.objectContaining({
         credentials: 'include',
         redirect: 'error',
@@ -2109,7 +2109,7 @@ describe('connection management boundaries', () => {
       )
     ).toBeVisible()
     expect(requests.find((r) => r.url.endsWith('/review'))).toMatchObject({
-      url: 'https://auth.example/connections/connection-a/review',
+      url: '/api/agent-oauth/connections/connection-a/review',
       body: { duration: 'day', clientId: 'client-a', expectedVersion: 7 }
     })
     expect(
@@ -2169,6 +2169,15 @@ describe('ConnectedAgents onboarding', () => {
   )
 
   it('opens focused setup over the connections and restores focus when closed', async () => {
+    const expectedPrompt = `Help me connect NextSteps MCP to the AI client I’m using at https://mcp.example/mcp.
+
+For a publicly reachable URL, prefer the client’s hosted connector setup. Use the official NextSteps connector if it points to this environment, or add the URL as a custom hosted connector. If hosted setup is unavailable or fails, try the client’s native Streamable HTTP MCP setup. For a localhost or private network URL, start with native setup.
+
+If you can start the connection, go ahead. Otherwise, show me the exact settings or commands to use. If the client supports choosing scopes, request journeys:read and journeys:edit. I’ll choose View only or View and edit and approve on the Next Steps Connect an agent page.
+
+Once I approve, list the journeys I can access. If setup fails, tell me which connection path you tried, where it stopped, and the exact error.
+
+If the list is empty, tell me that no journeys are available to this connection yet. Ask me to check Allow AI editing in the settings for each existing journey I want you to edit in NextSteps and turn it on where needed. Once I confirm, retry listing the journeys I can access.`
     const user = userEvent.setup()
     const writeText = vi.fn(async () => undefined)
     Object.defineProperty(navigator, 'clipboard', {
@@ -2203,26 +2212,32 @@ describe('ConnectedAgents onboarding', () => {
     ).toBeVisible()
     expect(screen.getByRole('heading', { name: 'Manual setup' })).toBeVisible()
     expect(screen.getByRole('heading', { name: 'Agent setup' })).toBeVisible()
+    expect(
+      within(screen.getByRole('dialog'))
+        .getAllByRole('heading', { level: 3 })
+        .map((heading) => heading.textContent)
+    ).toEqual(['Agent setup', 'Manual setup'])
+    const promptCopy = screen.getByRole('button', { name: 'Copy setup prompt' })
+    const urlCopy = screen.getByRole('button', { name: 'Copy MCP URL' })
+    expect(promptCopy.compareDocumentPosition(urlCopy)).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING
+    )
     expect(screen.getByText('OR')).toBeVisible()
     expect(screen.queryByText('Connection access')).not.toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Copy MCP URL' }))
-    await waitFor(() =>
-      expect(writeText).toHaveBeenCalledWith('https://mcp.example/mcp')
+    expect(screen.getByText(/Help me connect NextSteps MCP/).textContent).toBe(
+      expectedPrompt
     )
-    expect(await screen.findByText('Link copied')).toBeVisible()
-    expect(screen.getByRole('dialog')).toBeVisible()
-    expect(
-      screen.getByText(
-        "Help me connect NextSteps MCP to this client at https://mcp.example/mcp. Start the connection if you can, or show me where to add it. If this client supports scope options, request journeys:read and journeys:edit so both access choices are available. I'll choose View only or View and edit and approve the connection on the Next Steps Connect an agent page. Do not ask me to choose access in chat. Once I approve, list the journeys I can access."
-      )
-    ).toBeVisible()
-    fireEvent.click(screen.getByRole('button', { name: 'Copy setup prompt' }))
+    fireEvent.click(promptCopy)
     await waitFor(() =>
-      expect(writeText).toHaveBeenLastCalledWith(
-        "Help me connect NextSteps MCP to this client at https://mcp.example/mcp. Start the connection if you can, or show me where to add it. If this client supports scope options, request journeys:read and journeys:edit so both access choices are available. I'll choose View only or View and edit and approve the connection on the Next Steps Connect an agent page. Do not ask me to choose access in chat. Once I approve, list the journeys I can access."
-      )
+      expect(writeText).toHaveBeenLastCalledWith(expectedPrompt)
     )
     expect(await screen.findByText('Prompt copied')).toBeVisible()
+    expect(screen.getByRole('dialog')).toBeVisible()
+    fireEvent.click(urlCopy)
+    await waitFor(() =>
+      expect(writeText).toHaveBeenLastCalledWith('https://mcp.example/mcp')
+    )
+    expect(await screen.findByText('Link copied')).toBeVisible()
     expect(screen.getByRole('dialog')).toBeVisible()
     expect(
       screen.getByRole('link', { name: 'ChatGPT setup guide' })
@@ -3535,7 +3550,7 @@ describe('connection mutation reconciliation', () => {
     vi.stubGlobal(
       'fetch',
       vi.fn((url: string, init: RequestInit) => {
-        const path = url.replace('https://auth.example/connections', '')
+        const path = url.replace('/api/agent-oauth/connections', '')
         if (path === '/completion')
           return Promise.resolve(Response.json({ connectionIds: [] }))
         return new Promise<Response>((respond) => {
@@ -4147,7 +4162,7 @@ describe('connection mutation reconciliation', () => {
       )
     ).toBeVisible()
     expect(fetchMock).toHaveBeenCalledWith(
-      'https://auth.example/connections',
+      '/api/agent-oauth/connections',
       expect.objectContaining({
         credentials: 'omit',
         headers: expect.objectContaining({
