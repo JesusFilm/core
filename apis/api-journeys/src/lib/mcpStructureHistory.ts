@@ -296,6 +296,7 @@ export async function planStructureHistory(
         (child) =>
           live(child) &&
           child.parentBlockId === row.id &&
+          child.id === row.coverBlockId &&
           child.typename === 'VideoBlock'
       )
     )
