@@ -1,4 +1,5 @@
-import { fetchMock } from '../test/fetchMock'
+import { fetchMock } from '@core/shared/worker-test'
+
 import { domainRecord, routingRecord } from '../test/fixtures'
 import {
   graphQlEndpoint,
@@ -72,7 +73,10 @@ describe('resolve with a path prefix', () => {
       'jesus.film',
       'abc'
     )
-    expect(resolution).toMatchObject({ kind: 'redirect', pathname: 'abc' })
+    expect(resolution).toMatchObject({
+      kind: 'redirect',
+      scan: { pathname: 'abc' }
+    })
   })
 
   it('never looks up a path outside the prefix', async () => {

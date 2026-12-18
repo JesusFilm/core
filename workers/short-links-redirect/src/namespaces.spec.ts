@@ -1,6 +1,7 @@
 import { createExecutionContext, waitOnExecutionContext } from 'cloudflare:test'
 
-import { fetchMock } from '../test/fetchMock'
+import { fetchMock } from '@core/shared/worker-test'
+
 import { domainRecord, routingRecord } from '../test/fixtures'
 import {
   bindings,
@@ -494,9 +495,8 @@ describe('two-tier namespaces', () => {
     })
 
     it('remembers an api-media answer per isolate for a short while', async () => {
-      const error = vi
-        .spyOn(console, 'error')
-        .mockImplementation(() => undefined)
+      const fetchSpy = vi.spyOn(globalThis, 'fetch')
+      fetchSpy.mockClear()
       const ctx = createExecutionContext()
       const env: Env = { ...bindings, CORE_GRAPHQL_ENDPOINT: graphQlEndpoint }
       const now = Date.now()
@@ -506,7 +506,7 @@ describe('two-tier namespaces', () => {
       expect(
         await lookupLink(env, ctx, jesusFilm, 'nothing', now + 1000)
       ).toBeNull()
-      expect(error).not.toHaveBeenCalled()
+      expect(fetchSpy).toHaveBeenCalledTimes(1)
 
       graphQlReply(apiLink({ id: 'link-later' }))
       expect(
@@ -518,8 +518,8 @@ describe('two-tier namespaces', () => {
           now + LINK_API_CACHE_TTL_MS + 1
         )
       ).toMatchObject({ record: { id: 'link-later' } })
+      expect(fetchSpy).toHaveBeenCalledTimes(2)
       await waitOnExecutionContext(ctx)
-      error.mockRestore()
     })
   })
 

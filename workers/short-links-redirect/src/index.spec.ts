@@ -4,13 +4,15 @@ import {
   waitOnExecutionContext
 } from 'cloudflare:test'
 
-import { fetchMock } from '../test/fetchMock'
+import { fetchMock } from '@core/shared/worker-test'
+
 import { domainRecord, routingRecord } from '../test/fixtures'
 
 import type { Env } from './env'
 import type { RedirectEvent } from './event'
 import { LOST_PAGE_TITLE } from './lostPage'
 import type { DomainRecord, RoutingRecord } from './records'
+import { isCandidateSlug } from './resolve'
 import { clearDomainCache } from './store'
 
 import worker from '.'
@@ -795,11 +797,6 @@ describe('short-links-redirect worker', () => {
 
 function graphQlMissIfCandidate(url: string): void {
   const path = new URL(url).pathname.slice(1)
-  if (
-    path === '' ||
-    path.includes('/') ||
-    !/^[A-Za-z0-9_.~-]{1,64}$/.test(path)
-  )
-    return
+  if (!isCandidateSlug(domains['nxstp.is'], path)) return
   graphQlReply(null)
 }

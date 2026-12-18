@@ -22,17 +22,21 @@ export type LinkLookup = (
   pathname: string
 ) => Promise<LinkLookupHit | null>
 
+/** Present when a routing record was scanned, whichever fallback answered. */
+export interface RedirectScan {
+  record: RoutingRecord
+  /** The pathname the record was looked up under (lower-cased when the domain is case-insensitive). */
+  pathname: string
+  resolvedFrom: ResolvedFrom
+}
+
 export type Resolution =
   | {
       kind: 'redirect'
       location: string
       status: number
       source: RedirectSource
-      /** Present when a routing record was scanned, whichever fallback answered. */
-      record?: RoutingRecord
-      /** The pathname the record was looked up under (lower-cased when the domain is case-insensitive). */
-      pathname?: string
-      resolvedFrom?: ResolvedFrom
+      scan?: RedirectScan
     }
   | { kind: 'lostPage' }
   | { kind: 'passthrough'; location: string }
@@ -70,6 +74,7 @@ export async function resolve({
   if (hit == null) return notFoundBehaviour(domain, pathname, search)
 
   const { record, resolvedFrom } = hit
+  const scan: RedirectScan = { record, pathname: slug, resolvedFrom }
   const status =
     record.status ?? domain.redirectStatus ?? DEFAULT_REDIRECT_STATUS
 
@@ -80,9 +85,7 @@ export async function resolve({
         location: record.fallbackTo,
         status,
         source: 'linkFallback',
-        record,
-        pathname: slug,
-        resolvedFrom
+        scan
       }
     }
     if (domain.fallbackTo != null && domain.fallbackTo !== '') {
@@ -91,9 +94,7 @@ export async function resolve({
         location: domain.fallbackTo,
         status: domain.redirectStatus ?? DEFAULT_REDIRECT_STATUS,
         source: 'domainFallback',
-        record,
-        pathname: slug,
-        resolvedFrom
+        scan
       }
     }
     return notFoundBehaviour(domain, pathname, search)
@@ -115,9 +116,7 @@ export async function resolve({
     location,
     status,
     source: 'link',
-    record,
-    pathname: slug,
-    resolvedFrom
+    scan
   }
 }
 
