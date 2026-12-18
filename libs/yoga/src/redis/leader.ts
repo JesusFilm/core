@@ -211,7 +211,7 @@ export async function runIfLeader(
     )
     startRenewal()
     await runTaskOnce(generation)
-    resolveLeaderTaskRan()
+    if (taskHasRun || generation === leaseGeneration) resolveLeaderTaskRan()
   }
 
   const tryAcquire = async (): Promise<void> => {
