@@ -86,7 +86,6 @@ export async function resolve({
       }
     }
     if (domain.fallbackTo != null && domain.fallbackTo !== '') {
-      // still a scan of this link: keep the record so the event is recorded
       return {
         kind: 'redirect',
         location: domain.fallbackTo,

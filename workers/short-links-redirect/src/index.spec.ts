@@ -58,7 +58,6 @@ const domains: Record<string, DomainRecord> = {
   })
 }
 
-/** Routing records per domain, keyed by bare slug (they live in the domain's namespace). */
 const links: Record<string, Record<string, RoutingRecord>> = {
   'nxstp.is': {
     jesus: routingRecord({ id: 'link-jesus', hostname: 'nxstp.is' }),
@@ -165,13 +164,11 @@ function graphQlReply(shortLink: unknown): void {
     }))
 }
 
-/** Replies to the api-media domain lookup; null is the NotFoundError member. */
 function domainReply(domain: DomainRecord | null): void {
   fetchMock
     .get(graphQlEndpoint)
     .intercept({ path: '/', method: 'POST' })
     .reply(() => {
-      // api-media returns the fields of a domain record without its version
       const data =
         domain == null
           ? null
@@ -374,7 +371,6 @@ describe('short-links-redirect worker', () => {
       expect(response.headers.get('location')).toBe(
         'https://www.jesusfilm.org/'
       )
-      // still a scan of the link, recorded against the fallback destination
       expect(sent).toHaveLength(1)
       expect(sent[0]).toMatchObject({
         hostname: 'fallback.example',
@@ -797,10 +793,6 @@ describe('short-links-redirect worker', () => {
   })
 })
 
-/**
- * A lostPage-domain URL whose path passes the slug grammar reaches api-media;
- * register a miss so the mock does not throw on the unmatched request.
- */
 function graphQlMissIfCandidate(url: string): void {
   const path = new URL(url).pathname.slice(1)
   if (
