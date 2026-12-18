@@ -412,7 +412,7 @@ describe('JourneyFlow', () => {
           { __typename: 'StepBlock', id: 'step2.id', x: 1200, y: -8 },
           { __typename: 'StepBlock', id: 'step3.id', x: 1800, y: -8 },
           { __typename: 'StepBlock', id: 'step4.id', x: 2400, y: -8 },
-          { __typename: 'StepBlock', id: 'step5.id', x: 2500, y: 185 },
+          { __typename: 'StepBlock', id: 'step5.id', x: 2500, y: 152 },
           { __typename: 'StepBlock', id: 'step6.id', x: 3600, y: -8 }
         ]
       },
@@ -423,7 +423,7 @@ describe('JourneyFlow', () => {
           { id: 'step2.id', x: 1200, y: -8 },
           { id: 'step3.id', x: 1800, y: -8 },
           { id: 'step4.id', x: 2400, y: -8 },
-          { id: 'step5.id', x: 2500, y: 185 },
+          { id: 'step5.id', x: 2500, y: 152 },
           { id: 'step6.id', x: 3600, y: -8 }
         ]
       }
@@ -436,17 +436,17 @@ describe('JourneyFlow', () => {
       x: null,
       y: null,
       expectedX: 1200,
-      expectedY: 320,
+      expectedY: 287,
       socialX: 99,
       socialY: 101
     },
-    { x: 0, y: null, expectedX: 0, expectedY: 247, socialX: 99, socialY: 101 },
+    { x: 0, y: null, expectedX: 0, expectedY: 214, socialX: 99, socialY: 101 },
     { x: null, y: 0, expectedX: 2057, expectedY: 0, socialX: 99, socialY: 101 },
     {
       x: null,
       y: null,
       expectedX: 1200,
-      expectedY: 320,
+      expectedY: 287,
       socialX: 0,
       socialY: null
     },
@@ -454,7 +454,7 @@ describe('JourneyFlow', () => {
       x: null,
       y: null,
       expectedX: 1200,
-      expectedY: 320,
+      expectedY: 287,
       socialX: null,
       socialY: 0
     },
@@ -462,7 +462,7 @@ describe('JourneyFlow', () => {
       x: null,
       y: null,
       expectedX: 1200,
-      expectedY: 320,
+      expectedY: 287,
       socialX: null,
       socialY: null
     }
@@ -555,8 +555,8 @@ describe('JourneyFlow', () => {
   )
 
   it.each([
-    { x: null, y: null, expectedX: 800, expectedY: 185 },
-    { x: 800, y: null, expectedX: 800, expectedY: 185 },
+    { x: null, y: null, expectedX: 800, expectedY: 152 },
+    { x: 800, y: null, expectedX: 800, expectedY: 152 },
     { x: null, y: -8, expectedX: 1057, expectedY: -8 }
   ])(
     'avoids a saved MCP append when initializing a sibling: %j',
