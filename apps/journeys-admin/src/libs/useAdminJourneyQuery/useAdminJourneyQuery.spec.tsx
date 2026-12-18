@@ -24,6 +24,7 @@ import {
   useEditor
 } from '@core/journeys/ui/EditorProvider'
 import { JourneyProvider } from '@core/journeys/ui/JourneyProvider'
+import { RadioOption } from '@core/journeys/ui/RadioOption'
 import { defaultJourney } from '@core/journeys/ui/TemplateView/data'
 import { transformer } from '@core/journeys/ui/transformer'
 
@@ -115,6 +116,32 @@ const freshJourney: GetAdminJourney['journey'] = {
   ]
 }
 
+function pollJourney(label: string): GetAdminJourney['journey'] {
+  return {
+    ...initialJourney,
+    blocks: [
+      ...initialJourney.blocks!,
+      {
+        __typename: 'RadioQuestionBlock',
+        id: 'poll',
+        parentBlockId: 'card-a',
+        parentOrder: 1,
+        gridView: false
+      },
+      {
+        __typename: 'RadioOptionBlock',
+        id: 'option',
+        parentBlockId: 'poll',
+        parentOrder: 0,
+        label,
+        action: null,
+        pollOptionImageBlockId: null,
+        eventLabel: null
+      }
+    ]
+  }
+}
+
 const submit = vi.fn()
 function View(): ReactElement {
   const { state } = useEditor()
@@ -122,6 +149,9 @@ function View(): ReactElement {
   const heading = state.steps?.[0]?.children[0]?.children.find(
     (block) => block.__typename === 'TypographyBlock'
   )
+  const option = state.steps?.[0]?.children[0]?.children.find(
+    (block) => block.__typename === 'RadioQuestionBlock'
+  )?.children[0]
   return (
     <>
       <Typography data-testid="selection">{`${state.selectedStep?.id} ${state.selectedBlock?.id} ${state.activeSlide} ${state.activeContent}`}</Typography>
@@ -148,6 +178,7 @@ function View(): ReactElement {
           <Typography>{heading.content}</Typography>
         </InlineEditWrapper>
       )}
+      {option?.__typename === 'RadioOptionBlock' && <RadioOption {...option} />}
     </>
   )
 }
@@ -255,13 +286,14 @@ function setup(
     revisionMock(),
     journeyMock(),
     positionsMock()
-  ]
+  ],
+  seededJourney = initialJourney
 ) {
   const cache = createCache()
   cache.writeQuery({
     query: GET_ADMIN_JOURNEY,
     variables: { id: defaultJourney.id },
-    data: { journey: initialJourney }
+    data: { journey: seededJourney }
   })
   const snapshots = new EditorSnapshotLink()
   vi.mocked(getEditorSnapshotLink).mockReturnValue(snapshots)
@@ -312,11 +344,86 @@ function setup(
 }
 
 describe('automatic Admin snapshot application', () => {
+  it('refreshes Admin-only revisions without resetting history or closing an active input', async () => {
+    const adminSave = {
+      revision: '0',
+      currentRevision: '1',
+      focusStepId: null,
+      agentActive: false
+    }
+    const view = setup(
+      [
+        revisionMock(adminSave),
+        journeyMock(pollJourney('Amigos')),
+        positionsMock()
+      ],
+      pollJourney('Familia')
+    )
+    expect(screen.getByText('Familia', { exact: true })).toBeInTheDocument()
+    const input = screen.getByLabelText('Local input')
+    fireEvent.click(screen.getByRole('button', { name: 'Local command' }))
+    act(() => input.focus())
+
+    await view.notify(adminSave)
+
+    expect(
+      await screen.findByText('Amigos', { exact: true })
+    ).toBeInTheDocument()
+    expect(screen.getByTestId('graph')).toHaveTextContent('Amigos')
+    expect(input).toHaveFocus()
+    expect(screen.getByRole('button', { name: 'Undo' })).toBeEnabled()
+    await view.notify({ ...adminSave, agentActive: true })
+    expect(screen.getByRole('status')).toHaveTextContent('AI agent active')
+    expect(
+      view.operations.filter((name) => name === 'GetAdminJourney')
+    ).toHaveLength(1)
+  })
+
+  it('keeps an Admin snapshot off the cache until an open draft and its save finish', async () => {
+    const adminSave = {
+      revision: '0',
+      currentRevision: '1',
+      focusStepId: null,
+      agentActive: false
+    }
+    const view = setup([
+      revisionMock(adminSave),
+      journeyMock(),
+      positionsMock()
+    ])
+    const input = screen.getByLabelText('Local input')
+    act(() => input.focus())
+    fireEvent.change(input, { target: { value: 'My draft' } })
+    await view.notify(adminSave)
+    expect(input).toHaveFocus()
+    expect(input).toHaveValue('My draft')
+    expect(view.operations).not.toContain('GetAdminJourney')
+
+    vi.mocked(getMutationActivity).mockReturnValue({
+      pending: 1,
+      revision: 1,
+      settled: 0
+    })
+    act(() => input.blur())
+    await waitFor(() => expect(submit).toHaveBeenCalledWith('My draft'))
+    await view.notify(adminSave)
+    expect(view.operations).not.toContain('GetAdminJourney')
+
+    vi.mocked(getMutationActivity).mockReturnValue({
+      pending: 0,
+      revision: 1,
+      settled: 1
+    })
+    await waitFor(() =>
+      expect(screen.getByTestId('graph')).toHaveTextContent('MCP heading')
+    )
+  })
+
   it('updates presence without content reload, history reset or draft cancellation and recovers on reconnect', async () => {
     const view = setup([])
     const presence = {
       revision: '0',
-      currentRevision: '1',
+      currentRevision: '0',
       focusStepId: null,
       agentActive: true
     }
@@ -568,13 +675,17 @@ describe('automatic Admin snapshot application', () => {
   })
 
   it('refetches when an Admin save is settled during the snapshot read', async () => {
+    const first = { ...notice, revision: '0', focusStepId: null }
+    const second = { ...first, currentRevision: '3' }
     const view = setup([
-      revisionMock(),
+      { ...revisionMock(first), maxUsageCount: 1 },
       journeyMock(freshJourney, 80),
       positionsMock(),
+      revisionMock(second),
       journeyMock({ ...freshJourney, title: 'Later Admin save' })
     ])
-    await view.notify()
+    fireEvent.click(screen.getByRole('button', { name: 'Local command' }))
+    await view.notify(first)
     await waitFor(() => expect(view.operations).toContain('GetAdminJourney'))
     vi.mocked(getMutationActivity).mockReturnValue({
       pending: 0,
@@ -595,6 +706,7 @@ describe('automatic Admin snapshot application', () => {
         variables: { id: defaultJourney.id }
       })
     ).toMatchObject({ journey: { title: 'Later Admin save' } })
+    expect(screen.getByRole('button', { name: 'Undo' })).toBeEnabled()
   })
 
   it('reconnects and catches up from the latest recovered notice', async () => {

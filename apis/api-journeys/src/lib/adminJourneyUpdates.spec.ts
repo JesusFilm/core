@@ -100,6 +100,28 @@ describe('authorized Admin revision delivery', () => {
     await reconnect.return?.()
   })
 
+  it('delivers an Admin-only commit while the MCP revision and presence stay the same', async () => {
+    vi.useFakeTimers()
+    const db = fixture()
+    const stream = subscribeAdminJourneyUpdates(db, 'journey', 'alice')
+    const initial = (await stream.next()).value
+    db.journeyRevision.findUnique.mockResolvedValue({
+      journeyId: 'journey',
+      revision: 8n,
+      lastMcpRevision: 6n,
+      lastMcpFocusStepId: 'step',
+      lastTransactionId: null
+    })
+
+    const next = stream.next()
+    await vi.advanceTimersByTimeAsync(1000)
+    await stream.return?.()
+    expect(await next).toEqual({
+      done: false,
+      value: { ...initial, currentRevision: '8' }
+    })
+  })
+
   it('delivers a later database marker once, skipping unchanged marker reads', async () => {
     vi.useFakeTimers()
     const db = fixture()

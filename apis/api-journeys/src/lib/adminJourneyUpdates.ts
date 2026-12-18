@@ -88,7 +88,7 @@ export function subscribeAdminJourneyUpdates(
         activityAuthority
       )
       if (stopped) return
-      const displayState = `${notice.revision}:${notice.agentActive}`
+      const displayState = `${notice.currentRevision}:${notice.revision}:${notice.agentActive}`
       if (displayState !== delivered) {
         delivered = displayState
         yield notice

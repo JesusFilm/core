@@ -123,9 +123,7 @@ export function SignUpEdit({
           name="submitLabel"
           fullWidth
           multiline
-          inputRef={(ref) => {
-            if (ref != null) ref.focus()
-          }}
+          autoFocus
           onFocus={(e) =>
             e.currentTarget.setSelectionRange(
               e.currentTarget.value.length,
