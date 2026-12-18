@@ -7,7 +7,6 @@ import type {
 import { parameters as rootParameters } from '../../../../../../.storybook/preview'
 import { ThemeDecorator } from '../../components/ThemeDecorator'
 
-// Must set parameters at component level for shared-storybook stories to work
 export const sharedUiConfig = {
   decorators: [
     (Story: Parameters<Decorator>[0], context: StoryContext) => (

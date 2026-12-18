@@ -2,7 +2,6 @@ import { ThemeOptions } from '@mui/material/styles'
 
 import { FontFamilies } from '../..'
 
-// Update the Typography's variant prop options
 declare module '@mui/material/styles' {
   interface TypographyPropsVariantOverrides {
     button: false
@@ -229,7 +228,6 @@ export const baseTypographyArabic: Pick<ThemeOptions, 'typography'> = {
       fontSize: 16,
       fontWeight: 700,
       lineHeight: '24px'
-      // marginBottom: '4px'
     },
     caption: {
       fontSize: 12,
