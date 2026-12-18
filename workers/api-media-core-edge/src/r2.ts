@@ -42,7 +42,10 @@ function r2Headers(object: R2Object, key: string): Headers {
 const R2_INVALID_RANGE_ERROR_CODE = 10039
 
 function isR2InvalidRangeError(error: unknown): boolean {
-  return String(error).includes(`(${R2_INVALID_RANGE_ERROR_CODE})`)
+  return (
+    error instanceof Error &&
+    error.message.endsWith(`(${R2_INVALID_RANGE_ERROR_CODE})`)
+  )
 }
 
 function storageError(error: unknown, key: string): Response {
