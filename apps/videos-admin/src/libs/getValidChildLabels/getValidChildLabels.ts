@@ -1,19 +1,14 @@
-import { VideoLabelValue, videoLabels } from '../../constants'
+import {
+  VideoLabelValue,
+  videoLabelValues,
+  videoLabels
+} from '../../constants'
 
 const validChildLabelValues: Partial<
   Record<string, { values: VideoLabelValue[]; suggested: VideoLabelValue }>
 > = {
   collection: {
-    values: [
-      'collection',
-      'episode',
-      'featureFilm',
-      'segment',
-      'series',
-      'shortFilm',
-      'trailer',
-      'behindTheScenes'
-    ],
+    values: videoLabelValues,
     suggested: 'episode'
   },
   featureFilm: {
