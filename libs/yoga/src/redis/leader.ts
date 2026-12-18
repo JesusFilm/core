@@ -172,14 +172,20 @@ export async function runIfLeader(
     }
   }
 
-  const runTaskOnce = async (): Promise<void> => {
-    if (taskHasRun) return
-    try {
-      await task()
-      taskHasRun = true
-    } catch (error) {
-      logger?.error({ error }, 'leader task execution failed')
-    }
+  let inFlightTaskRun: Promise<void> | undefined
+  const runTaskOnce = (): Promise<void> => {
+    if (taskHasRun) return Promise.resolve()
+    inFlightTaskRun ??= (async () => {
+      try {
+        await task()
+        taskHasRun = true
+      } catch (error) {
+        logger?.error({ error }, 'leader task execution failed')
+      } finally {
+        inFlightTaskRun = undefined
+      }
+    })()
+    return inFlightTaskRun
   }
 
   const becomeLeader = async (): Promise<void> => {
