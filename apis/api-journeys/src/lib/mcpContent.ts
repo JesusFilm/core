@@ -515,17 +515,22 @@ export async function checkCardLayout(
   cardId: string,
   fullscreen: unknown
 ) {
+  if (fullscreen !== true) return
+  const card = await tx.block.findUnique({
+    where: { id: cardId, journeyId, typename: 'CardBlock', deletedAt: null },
+    select: { coverBlockId: true }
+  })
+  if (!card?.coverBlockId) return
   if (
-    fullscreen === true &&
-    (await tx.block.count({
+    await tx.block.count({
       where: {
+        id: card.coverBlockId,
         journeyId,
         parentBlockId: cardId,
         typename: 'VideoBlock',
-        parentOrder: null,
         deletedAt: null
       }
-    }))
+    })
   )
     throw new Error('VALIDATION_FAILED')
 }

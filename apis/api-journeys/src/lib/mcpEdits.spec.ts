@@ -2411,6 +2411,122 @@ describe('dynamic draft and published edit owner', () => {
       }
     )
 
+    async function placedVideoFixture(fullscreen: boolean) {
+      const current = videoFixture()
+      const created = await current.invoke(
+        current.edit([
+          {
+            type: 'step_add',
+            key: 'video_step',
+            cardKey: 'video_card',
+            placement: { position: 'end' },
+            card: { fullscreen },
+            content: [{ key: 'video', content: { kind: 'video' } }]
+          }
+        ])
+      )
+      expect(created.status).toBe(200)
+      const { data: receipt } = await created.json()
+      return { ...current, ids: receipt.idMap as Record<string, string> }
+    }
+
+    it.each(
+      [null, 0].flatMap((parentOrder) =>
+        [false, true].map((structural) => ({ parentOrder, structural }))
+      )
+    )(
+      'rejects Expanded for a referenced video cover with order $parentOrder, structural: $structural',
+      async ({ parentOrder, structural }) => {
+        const { invoke, edit, state, db, ids } = await placedVideoFixture(false)
+        await db.block.update({
+          where: { id: ids.video_card },
+          data: { coverBlockId: ids.video }
+        })
+        await db.block.update({
+          where: { id: ids.video },
+          data: { parentOrder }
+        })
+        const before = structuredClone(state())
+        const changed = await invoke(
+          edit([
+            { type: 'card_set', blockId: ids.video_card, fullscreen: true },
+            ...(structural
+              ? [
+                  {
+                    type: 'step_position_set' as const,
+                    step: { id: ids.video_step },
+                    x: 1000,
+                    y: 0
+                  }
+                ]
+              : [])
+          ])
+        )
+        expect(changed.status).toBe(403)
+        expect(await changed.json()).toMatchObject({
+          error: 'VALIDATION_FAILED'
+        })
+        expect(state()).toEqual(before)
+      }
+    )
+
+    it.each(
+      [null, 0].flatMap((parentOrder) =>
+        (['journey_undo', 'journey_redo'] as const).map((tool) => ({
+          parentOrder,
+          tool
+        }))
+      )
+    )(
+      'rejects $tool restoring Expanded after a video becomes the cover with order $parentOrder',
+      async ({ parentOrder, tool }) => {
+        const { invoke, edit, state, db, ids } = await placedVideoFixture(
+          tool === 'journey_undo'
+        )
+        const changed = await invoke(
+          edit([
+            {
+              type: 'card_set',
+              blockId: ids.video_card,
+              fullscreen: tool === 'journey_redo'
+            }
+          ])
+        )
+        expect(changed.status).toBe(200)
+        const { data: saved } = await changed.json()
+        const historyRequest = (
+          historyTool: 'journey_undo' | 'journey_redo'
+        ): ReadRequest => ({
+          tool: historyTool,
+          input: {
+            journeyId: 'journey',
+            expectedRevision: state().revision.toString(),
+            idempotencyKey: randomUUID(),
+            entryId: saved.historyId
+          }
+        })
+        if (tool === 'journey_redo')
+          expect((await invoke(historyRequest('journey_undo'))).status).toBe(
+            200
+          )
+        await db.block.update({
+          where: { id: ids.video_card },
+          data: { coverBlockId: ids.video }
+        })
+        await db.block.update({
+          where: { id: ids.video },
+          data: { parentOrder }
+        })
+        const before = structuredClone(state())
+        const restored = await invoke(historyRequest(tool))
+        expect(restored.status).toBe(403)
+        expect(await restored.json()).toMatchObject({
+          error: 'VALIDATION_FAILED'
+        })
+        expect(state()).toEqual(before)
+      }
+    )
+
     it('adds a ready video to a previously saved empty Contained Card', async () => {
       const { invoke, edit, state, db } = videoFixture()
       const created = await invoke(
