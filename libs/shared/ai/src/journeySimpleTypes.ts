@@ -1,6 +1,5 @@
 import { z } from 'zod'
 
-// --- Poll Option Schemas ---
 export const journeySimplePollOptionSchema = z.object({
   text: z.string().describe('The text label for the poll option.'),
   nextCard: z
@@ -36,7 +35,6 @@ export type JourneySimplePollOptionUpdate = z.infer<
   typeof journeySimplePollOptionSchemaUpdate
 >
 
-// --- Button Schemas ---
 export const journeySimpleButtonSchema = z.object({
   text: z.string().describe('The text label displayed on the button.'),
   nextCard: z
@@ -70,7 +68,6 @@ export type JourneySimpleButtonUpdate = z.infer<
   typeof journeySimpleButtonSchemaUpdate
 >
 
-// --- Image Schema (shared, no update/default distinction needed) ---
 export const journeySimpleImageSchema = z.object({
   src: z.string().describe('A URL for the image.'),
   alt: z.string().describe('Alt text for the image for accessibility.'),
@@ -82,7 +79,6 @@ export const journeySimpleImageSchema = z.object({
 })
 export type JourneySimpleImage = z.infer<typeof journeySimpleImageSchema>
 
-// --- Video Schema ---
 export const journeySimpleVideoSchema = z.object({
   url: z.string().describe('The YouTube video URL.'),
   startAt: z
@@ -100,7 +96,6 @@ export const journeySimpleVideoSchema = z.object({
 })
 export type JourneySimpleVideo = z.infer<typeof journeySimpleVideoSchema>
 
-// --- Video Update Schema (with stricter validation) ---
 export const journeySimpleVideoSchemaUpdate =
   journeySimpleVideoSchema.superRefine((data, ctx) => {
     if (
@@ -118,7 +113,6 @@ export type JourneySimpleVideoUpdate = z.infer<
   typeof journeySimpleVideoSchemaUpdate
 >
 
-// --- Card Schemas ---
 export const journeySimpleCardSchema = z.object({
   id: z
     .string()
@@ -156,6 +150,15 @@ export const journeySimpleCardSchema = z.object({
     )
 })
 
+const VIDEO_CARD_FORBIDDEN_FIELDS: (keyof JourneySimpleCardUpdate)[] = [
+  'heading',
+  'text',
+  'button',
+  'poll',
+  'image',
+  'backgroundImage'
+]
+
 export const journeySimpleCardSchemaUpdate = journeySimpleCardSchema
   .extend({
     button: journeySimpleButtonSchemaUpdate.optional(),
@@ -164,24 +167,14 @@ export const journeySimpleCardSchemaUpdate = journeySimpleCardSchema
   })
   .superRefine((data, ctx) => {
     if (data.video !== undefined) {
-      // Enforce only id, video, and defaultNextCard are present
-      const forbiddenFields = [
-        'heading',
-        'text',
-        'button',
-        'poll',
-        'image',
-        'backgroundImage'
-      ]
-      for (const field of forbiddenFields) {
-        if ((data as Record<string, unknown>)[field] !== undefined) {
+      for (const field of VIDEO_CARD_FORBIDDEN_FIELDS) {
+        if (data[field] !== undefined) {
           ctx.addIssue({
             code: 'custom',
             message: `If video is present, ${field} must not be set.`
           })
         }
       }
-      // Enforce defaultNextCard is required for video cards
       if (data.defaultNextCard === undefined) {
         ctx.addIssue({
           code: 'custom',
@@ -189,7 +182,6 @@ export const journeySimpleCardSchemaUpdate = journeySimpleCardSchema
         })
       }
     } else {
-      // For non-video cards, require at least one navigation option
       const hasButton = !!data.button
       const hasPoll = Array.isArray(data.poll) && data.poll.length > 0
       const hasDefaultNextCard = !!data.defaultNextCard
@@ -208,7 +200,6 @@ export type JourneySimpleCardUpdate = z.infer<
   typeof journeySimpleCardSchemaUpdate
 >
 
-// --- Journey Schemas ---
 export const journeySimpleSchema = z.object({
   title: z.string().describe('The title of the journey.'),
   description: z.string().describe('A description of the journey.'),

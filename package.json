@@ -392,7 +392,10 @@
     }
   },
   "pnpm": {
-    "overrides": {},
+    "overrides": {
+      "cross-spawn": "7.1.1",
+      "fast-xml-parser@5.2.5": "5.5.6"
+    },
     "packageExtensions": {
       "i18next-cli": {
         "dependencies": {

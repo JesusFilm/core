@@ -173,7 +173,7 @@ is ever stored.
 | `src/queue.ts`        | `handleQueueBatch(batch, env)`: row mapping and the ClickHouse insert                                                      |
 | `src/lostPage.ts`     | The inline 404 HTML                                                                                                        |
 | `clickhouse/…`        | The ClickHouse database and table                                                                                          |
-| `test/`               | `fetchMock` (outbound fetch stubbing), fixtures and request helpers                                                        |
+| `test/`               | fixtures and request helpers (`fetchMock` lives in `libs/shared/worker-test/`)                                             |
 
 ## Bindings and configuration
 
@@ -363,7 +363,7 @@ too, so api-media fails loudly instead of publishing nowhere.
 
 Vitest with `@cloudflare/vitest-pool-workers`: specs run inside workerd with
 real (local) KV and Queue bindings from `cloudflare:test`. Outbound `fetch`
-(api-media, ClickHouse) is stubbed with `test/fetchMock.ts`.
+(api-media, ClickHouse) is stubbed with `fetchMock` from `@core/shared/worker-test` (`libs/shared/worker-test/src/fetchMock.ts`).
 
 ```bash
 # from the repo root; --config must be absolute because it is resolved relative to --root

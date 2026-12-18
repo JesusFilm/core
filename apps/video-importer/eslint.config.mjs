@@ -10,14 +10,26 @@ export default [
   ...commonConfig,
   noCommentsConfig,
   {
-    ignores: ['apps/video-importer/src/**/*.spec.ts']
-  },
-  {
     files: ['**/*.ts', '**/*.tsx'],
     languageOptions: {
       parserOptions: {
         tsconfigRootDir
       }
+    }
+  },
+  {
+    files: ['**/*.spec.ts'],
+    languageOptions: {
+      parserOptions: {
+        projectService: false,
+        project: ['./tsconfig.spec.json'],
+        tsconfigRootDir
+      }
+    },
+    rules: {
+      '@typescript-eslint/no-floating-promises': 'off',
+      '@typescript-eslint/no-empty-function': 'off',
+      'import/dynamic-import-chunkname': 'off'
     }
   }
 ]

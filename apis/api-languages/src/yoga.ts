@@ -6,6 +6,7 @@ import {
   useHmacSignatureValidation
 } from '@graphql-hive/gateway'
 import {
+  type Cache,
   createInMemoryCache,
   useResponseCache
 } from '@graphql-yoga/plugin-response-cache'
@@ -17,11 +18,24 @@ import { prisma } from '@core/prisma/languages/client'
 import { getUserFromPayload } from '@core/yoga/firebaseClient'
 import { getInteropContext } from '@core/yoga/interop'
 
+import {
+  DEFAULT_RESPONSE_CACHE_TTL_MS,
+  createRedisResponseCache,
+  createResponseCacheRedis
+} from './lib/responseCache'
 import { logger } from './logger'
 import { schema } from './schema'
 import type { Context } from './schema/builder'
 
-export const cache = createInMemoryCache()
+// Redis, so cached responses survive task replacements and deploys and are
+// shared across tasks. Tests stay in memory and never touch Redis.
+export const cache: Cache =
+  process.env.NODE_ENV === 'test'
+    ? createInMemoryCache()
+    : createRedisResponseCache({
+        redis: createResponseCacheRedis(logger),
+        logger
+      })
 
 export const yoga = createYoga<
   Record<string, unknown>,
@@ -91,6 +105,11 @@ export const yoga = createYoga<
             request.headers.get('interop-token') ??
             null,
           cache,
+          // Bounds staleness from writes that bypass this API's mutations
+          // (api-media setting hasVideos, the WESS import), which never
+          // invalidate. The in-memory cache had no TTL and only emptied when
+          // the task restarted.
+          ttl: DEFAULT_RESPONSE_CACHE_TTL_MS,
           scopePerSchemaCoordinate: {
             User: 'PRIVATE'
           },
