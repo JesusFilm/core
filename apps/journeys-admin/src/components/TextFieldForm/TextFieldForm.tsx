@@ -70,6 +70,7 @@ export function TextFieldForm({
     typeof slotProps?.input === 'object' ? slotProps.input : undefined
   const textFieldRef = useRef<HTMLInputElement>(null)
   const formikRef = useRef<any>(null)
+  const submissionRef = useRef(0)
 
   useImperativeHandle(ref, () => ({
     focus: () => textFieldRef.current?.focus(),
@@ -97,8 +98,11 @@ export function TextFieldForm({
         [id]: initialValue
       }}
       validationSchema={validationSchema}
-      onSubmit={async (values): Promise<void> => {
+      onSubmit={async (values, { setStatus }): Promise<void> => {
+        const submission = ++submissionRef.current
         await onSubmit(values[id])
+        // The parent may keep the same initial value after a successful save.
+        if (submission === submissionRef.current) setStatus(values)
       }}
       enableReinitialize
     >
@@ -113,9 +117,14 @@ export function TextFieldForm({
       }) => {
         // Store formik instance in ref for external access
         formikRef.current = { handleSubmit, ...formikProps }
+        const savedValue =
+          formikProps.status != null ? formikProps.status[id] : initialValue
 
         return (
-          <Form style={{ width: '100%' }} data-editor-dirty={formikProps.dirty}>
+          <Form
+            style={{ width: '100%' }}
+            data-editor-dirty={values[id] !== savedValue}
+          >
             <TextField
               {...muiFieldProps}
               id={id}

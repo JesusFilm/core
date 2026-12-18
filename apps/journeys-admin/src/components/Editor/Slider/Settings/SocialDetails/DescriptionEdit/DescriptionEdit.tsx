@@ -10,6 +10,7 @@ import { object, string } from 'yup'
 import { useJourney } from '@core/journeys/ui/JourneyProvider'
 
 import { JourneySeoDescriptionUpdate } from '../../../../../../../__generated__/JourneySeoDescriptionUpdate'
+import { useEditorSnapshotGeneration } from '../../../../../../libs/useAdminJourneyQuery/editorSnapshot'
 
 export const JOURNEY_SEO_DESCRIPTION_UPDATE = gql`
   mutation JourneySeoDescriptionUpdate($id: ID!, $input: JourneyUpdateInput!) {
@@ -28,6 +29,7 @@ export function DescriptionEdit({
   hideHelperText = false
 }: DescriptionEditProps): ReactElement {
   const { t } = useTranslation('apps-journeys-admin')
+  const snapshotGeneration = useEditorSnapshotGeneration()
   const [journeyUpdate] = useMutation<JourneySeoDescriptionUpdate>(
     JOURNEY_SEO_DESCRIPTION_UPDATE
   )
@@ -69,13 +71,14 @@ export function DescriptionEdit({
     <>
       {initialValues != null ? (
         <Formik
+          key={snapshotGeneration}
           initialValues={initialValues}
           enableReinitialize
           validationSchema={seoDescriptionSchema}
           onSubmit={noop}
         >
-          {({ values, touched, errors, handleChange, handleBlur }) => (
-            <Form style={{ width: '100%' }}>
+          {({ values, touched, errors, handleChange, handleBlur, dirty }) => (
+            <Form style={{ width: '100%' }} data-editor-dirty={dirty}>
               <TextField
                 id="seoDescription"
                 name="seoDescription"

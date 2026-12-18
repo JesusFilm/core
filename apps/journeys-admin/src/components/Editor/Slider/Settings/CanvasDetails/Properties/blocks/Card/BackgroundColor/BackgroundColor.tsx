@@ -5,7 +5,7 @@ import Stack from '@mui/material/Stack'
 import TextField from '@mui/material/TextField'
 import Tooltip from '@mui/material/Tooltip'
 import { useTranslation } from 'next-i18next/pages'
-import { ReactElement, useEffect, useState } from 'react'
+import { ReactElement, useEffect, useRef, useState } from 'react'
 
 import type { TreeBlock } from '@core/journeys/ui/block'
 import {
@@ -25,6 +25,7 @@ import { ThemeMode, ThemeName, getTheme } from '@core/shared/ui/themes'
 
 import { CardBlockBackgroundColorUpdate } from '../../../../../../../../../../__generated__/CardBlockBackgroundColorUpdate'
 import { CardFields } from '../../../../../../../../../../__generated__/CardFields'
+import { useEditorSnapshotGeneration } from '../../../../../../../../../libs/useAdminJourneyQuery/editorSnapshot'
 import { PropertiesSlider } from '../BackgroundMedia/Image/controls/PropertiesSlider'
 
 import { ColorOpacityField } from './ColorOpacityField'
@@ -104,6 +105,7 @@ export function BackgroundColor({
     dispatch
   } = useEditor()
   const { journey } = useJourney()
+  const snapshotGeneration = useEditorSnapshotGeneration()
   const { rtl, locale } = getJourneyRTL(journey)
   const { add } = useCommand()
   const client = useApolloClient()
@@ -163,9 +165,21 @@ export function BackgroundColor({
     const percentageValue = Math.round((pixelValue / 25) * 100)
     setBlurPercentage(percentageValue)
     setInputValue(`${percentageValue}%`)
-  }, [cardBlock?.backdropBlur])
+  }, [cardBlock?.backdropBlur, snapshotGeneration])
+
+  const [pendingBlurGesture, setPendingBlurGesture] = useState(false)
+  const savedGestureBlur = useRef<number | null | undefined>(undefined)
+
+  useEffect(() => {
+    setPendingBlurGesture(false)
+    savedGestureBlur.current = undefined
+  }, [cardBlock?.id, snapshotGeneration])
 
   function handleBlurSliderChange(_: Event, newValue: number): void {
+    if (savedGestureBlur.current === undefined) {
+      savedGestureBlur.current = cardBlock?.backdropBlur ?? null
+    }
+    setPendingBlurGesture(true)
     setBlurPercentage(newValue)
     setInputValue(`${newValue}%`) // Update input field to match slider
 
@@ -184,6 +198,28 @@ export function BackgroundColor({
     }
   }
 
+  function handleBlurGestureCancel(): void {
+    const blur =
+      savedGestureBlur.current === undefined
+        ? (cardBlock?.backdropBlur ?? null)
+        : savedGestureBlur.current
+    savedGestureBlur.current = undefined
+    const percentage = Math.round(((blur ?? 20) / 25) * 100)
+    setBlurPercentage(percentage)
+    setInputValue(`${percentage}%`)
+    if (cardBlock != null) {
+      client.writeFragment({
+        id: client.cache.identify({
+          __typename: cardBlock.__typename,
+          id: cardBlock.id
+        }),
+        fragment: UPDATE_BACKDROP_BLUR_FRAGMENT,
+        data: { backdropBlur: blur }
+      })
+    }
+    setPendingBlurGesture(false)
+  }
+
   async function handleBlurSliderCommitted(
     _: Event,
     newValue: number
@@ -192,7 +228,10 @@ export function BackgroundColor({
     const pixelValue = Math.round((newValue / 100) * 25)
     // Only trigger command for undo/redo functionality
     // The visual update was already handled in handleBlurSliderChange
-    await handleBlurChange(pixelValue)
+    const save = handleBlurChange(pixelValue)
+    setPendingBlurGesture(false)
+    savedGestureBlur.current = undefined
+    await save
   }
 
   async function handleColorChange(color: string): Promise<void> {
@@ -389,7 +428,11 @@ export function BackgroundColor({
       {cardBlock?.fullscreen && !disableExpanded && (
         <>
           <Divider />
-          <Stack sx={{ p: 4, pt: 2 }} data-testid="BackdropBlurSlider">
+          <Stack
+            sx={{ p: 4, pt: 2 }}
+            data-testid="BackdropBlurSlider"
+            data-editor-dirty={pendingBlurGesture}
+          >
             <Stack
               direction="row"
               spacing={3}
@@ -416,16 +459,19 @@ export function BackgroundColor({
                 />
               </Tooltip>
               <PropertiesSlider
+                key={`${cardBlock.id}:${snapshotGeneration}`}
                 value={blurPercentage}
                 min={0}
                 max={100}
                 step={1}
+                onGestureCancel={handleBlurGestureCancel}
                 onChange={handleBlurSliderChange}
                 onChangeCommitted={handleBlurSliderCommitted}
                 ariaLabel="Backdrop blur slider"
               />
               <TextField
                 value={inputValue}
+                data-editor-dirty={inputValue !== `${blurPercentage}%`}
                 onChange={handleInputChange}
                 onBlur={handleInputBlur}
                 onKeyDown={handleInputKeyDown}
