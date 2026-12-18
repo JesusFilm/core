@@ -6,15 +6,22 @@ import type { Logger } from 'pino'
 import { connection } from './connection'
 import type { RedisConnectionConfig } from './connection'
 
-type RunIfLeaderOptions = {
+type RunIfLeaderBaseOptions = {
   lockKey: string
   lockTtlMs?: number
   contend?: boolean
   contendDelayMs?: number
   logger?: Logger
-  onLeadershipLoss?: 'contend' | 'exit' | 'shutdown'
-  onLeadershipLossShutdown?: () => Promise<void> | void
 }
+
+export type RunIfLeaderOptions = RunIfLeaderBaseOptions &
+  (
+    | {
+        onLeadershipLoss: 'shutdown'
+        onLeadershipLossShutdown: () => Promise<void> | void
+      }
+    | { onLeadershipLoss?: 'contend' | 'exit' }
+  )
 
 const DEFAULT_LOCK_TTL_MS = 60_000
 const DEFAULT_CONTEND = true
@@ -81,6 +88,11 @@ export async function runIfLeader(
     .toString(36)
     .slice(2)}`
 
+  let resolveLeaderTaskRan: () => void = () => undefined
+  const leaderTaskRan = new Promise<void>((resolve) => {
+    resolveLeaderTaskRan = resolve
+  })
+
   let isLeader = false
   let taskHasRun = false
   let renewInterval: NodeJS.Timeout | undefined
@@ -140,13 +152,13 @@ export async function runIfLeader(
         process.exit()
       }
 
-      if (onLeadershipLoss === 'shutdown') {
+      if (options.onLeadershipLoss === 'shutdown') {
         logger?.info(
           { lockKey },
           'running shutdown hook due to leadership loss'
         )
         try {
-          await options.onLeadershipLossShutdown?.()
+          await options.onLeadershipLossShutdown()
         } catch (error) {
           logger?.error({ error }, 'shutdown hook failed after leadership loss')
         }
@@ -181,6 +193,7 @@ export async function runIfLeader(
     )
     startRenewal()
     await runTaskOnce()
+    resolveLeaderTaskRan()
   }
 
   const tryAcquire = async (): Promise<void> => {
@@ -244,8 +257,7 @@ export async function runIfLeader(
 
   if (contend) {
     startContending()
-    // eslint-disable-next-line @typescript-eslint/no-empty-function
-    return new Promise<void>(() => {})
+    return leaderTaskRan
   }
 
   logger?.info(
