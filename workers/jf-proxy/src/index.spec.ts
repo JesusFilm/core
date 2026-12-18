@@ -1,4 +1,4 @@
-import { fetchMock } from '../test/fetchMock'
+import { fetchMock } from '@core/shared/worker-test'
 
 import app from '.'
 

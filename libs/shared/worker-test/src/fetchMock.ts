@@ -1,14 +1,5 @@
 import { type MockInstance, vi } from 'vitest'
 
-/**
- * Stand-in for the `fetchMock` that `@cloudflare/vitest-pool-workers` used to
- * export from `cloudflare:test`. That export was removed in 0.13 (the release
- * that added Vitest 4 support); Cloudflare now points at stubbing
- * `globalThis.fetch` directly. This keeps the undici MockAgent surface the
- * jf-proxy spec is written against — origin, one-shot interceptors, and the
- * pending-interceptor assertion — on top of a `vi.spyOn(globalThis, 'fetch')`.
- */
-
 interface InterceptOptions {
   path: string
   method?: string
@@ -18,8 +9,7 @@ interface ReplyOptions {
   headers?: Record<string, string>
 }
 
-/** The subset of undici's reply-callback argument the jf-proxy spec reads. */
-interface InterceptedRequest {
+export interface InterceptedRequest {
   headers: Headers
   body: string | undefined
 }
@@ -48,11 +38,6 @@ interface InterceptorBuilder {
   replyWithError: (error: Error) => void
 }
 
-/**
- * Mirrors undici's `safeUrl`: query params are compared order-insensitively, so
- * an interceptor registered for `?b=2&a=1` still matches a request for
- * `?a=1&b=2`.
- */
 function normalizePath(path: string): string {
   const [pathname, ...rest] = path.split('?')
   if (rest.length !== 1) return path
@@ -117,7 +102,6 @@ class FetchMock {
     }
   }
 
-  /** Installs the `globalThis.fetch` spy. Safe to call more than once. */
   activate(): void {
     if (this.spy != null) return
     this.spy = vi
@@ -151,13 +135,11 @@ class FetchMock {
       })
   }
 
-  /** Restores the real `globalThis.fetch`. */
   deactivate(): void {
     this.spy?.mockRestore()
     this.spy = undefined
   }
 
-  /** Throws if any registered interceptor went unused, then clears the queue. */
   assertNoPendingInterceptors(): void {
     const pending = this.interceptors.filter(
       (interceptor) => !interceptor.consumed
