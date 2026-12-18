@@ -415,7 +415,7 @@ describe('media placement guidance in tool discovery', () => {
         'Use a suitable authorized image as the Card cover by default, even when the user does not mention images',
         'a single Card or new Cards across a whole journey',
         'Estimate the full Card height on mobile, including copy, spacing, navigation and controls',
-        'Use Contained up to about one mobile screen, Expanded over one and up to about two, and a plain background beyond that',
+        'Use Contained for a recognizable cover up to about one mobile screen, Expanded for a blurred backdrop on taller cards up to about two screens, and a plain background beyond that',
         'Contained uses fullscreen: false and Expanded uses fullscreen: true',
         'Use plain if no suitable image keeps the content readable',
         'Both cover layouts use the Card cover slot through media_slot_set',
@@ -423,7 +423,7 @@ describe('media placement guidance in tool discovery', () => {
         'Card layout, not a per-image object-fit switch',
         'both can crop the cover',
         'Honor explicit choices and preserve existing covers and layouts during unrelated edits',
-        'standalone image when viewers need to see the whole image or specific details',
+        'Use a standalone image when a cover would blur or crop details viewers need to see, such as a face or diagram',
         'useful alt text',
         'social-share image',
         'video poster',
@@ -472,7 +472,7 @@ describe('media placement guidance in tool discovery', () => {
       }
       for (const example of [
         'Contained cover for up to one mobile screen',
-        'Expanded cover for over one and up to two mobile screens',
+        'Expanded cover for one to two mobile screens, with a blurred image behind the content:',
         'Plain background for over two mobile screens',
         'no cover write is needed'
       ])
