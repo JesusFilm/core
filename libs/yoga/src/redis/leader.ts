@@ -120,18 +120,21 @@ export async function runIfLeader(
     renewInterval = undefined
   }
 
+  const renewLock = async (): Promise<number> =>
+    (await redis.eval(
+      renewScript,
+      1,
+      lockKey,
+      instanceId,
+      String(lockTtlMs)
+    )) as number
+
   const startRenewal = (): void => {
     const renewIntervalMs = Math.floor(lockTtlMs / 2)
     renewInterval = setInterval(() => {
       void (async () => {
         try {
-          const result = (await redis.eval(
-            renewScript,
-            1,
-            lockKey,
-            instanceId,
-            String(lockTtlMs)
-          )) as number
+          const result = await renewLock()
           if (result === 0) {
             if (isLeader) logger?.warn({ lockKey }, 'lost leader lock')
             isLeader = false
@@ -195,6 +198,14 @@ export async function runIfLeader(
     if (earlierRun == null) return startTaskRun()
     await earlierRun
     if (taskHasRun || !isLeader || generation !== leaseGeneration) return
+    const stillOwnsLock = await renewLock().then(
+      (result) => result !== 0,
+      (error) => {
+        logger?.error({ error }, 'failed to verify leader lock before retry')
+        return false
+      }
+    )
+    if (!stillOwnsLock || !isLeader || generation !== leaseGeneration) return
     return runTaskOnce(generation)
   }
 
