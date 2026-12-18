@@ -1,7 +1,10 @@
+import { createHash } from 'node:crypto'
+import { readFileSync } from 'node:fs'
+
 import tsParser from '@typescript-eslint/parser'
 import { Linter, RuleTester } from 'eslint'
 
-import { noCommentsConfig, noCommentsRule } from './noComments.mjs'
+import { corePlugin, noCommentsConfig, noCommentsRule } from './noComments.mjs'
 
 type MessageId = 'notAllowed' | 'tsIgnore' | 'bareExpectError' | 'bareDisable'
 
@@ -325,5 +328,17 @@ describe('noCommentsConfig', () => {
     expect(
       lint('// narration\nexport {}', 'src/__generated__/globalTypes.ts')
     ).toEqual([])
+  })
+})
+
+describe('corePlugin', () => {
+  it('versions the plugin by the rule source so lint caches miss when the rule changes', () => {
+    const source = readFileSync(new URL('./noComments.mjs', import.meta.url))
+    const sourceHash = createHash('sha256')
+      .update(source)
+      .digest('hex')
+      .slice(0, 12)
+
+    expect(corePlugin.meta?.version).toBe(`0.0.0-${sourceHash}`)
   })
 })

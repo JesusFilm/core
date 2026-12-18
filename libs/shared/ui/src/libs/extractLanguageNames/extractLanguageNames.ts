@@ -50,7 +50,6 @@ export function extractLanguageNames(name: Translation[]): LanguageNames {
   }
 
   if (localName == null && nativeName == null && name.length >= 2) {
-    // All names are non-primary: fall back to positional assignment
     localName = name[1].value
     nativeName = name[0].value
   } else if (localName == null && nativeName == null) {
@@ -58,7 +57,6 @@ export function extractLanguageNames(name: Translation[]): LanguageNames {
   }
 
   if (localName == null && nativeName != null && name.length >= 2) {
-    // Only a native name found but multiple entries exist — use the other as local
     localName = name.find(({ value }) => value !== nativeName)?.value
     const isSwapped =
       localName != null &&
