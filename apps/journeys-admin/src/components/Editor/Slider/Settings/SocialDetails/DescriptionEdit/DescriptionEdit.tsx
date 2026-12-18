@@ -7,6 +7,8 @@ import { useTranslation } from 'next-i18next/pages'
 import { ReactElement } from 'react'
 import { object, string } from 'yup'
 
+import { useEditorSnapshotGeneration } from '../../../../../../libs/useAdminJourneyQuery/editorSnapshot'
+
 import { useJourney } from '@core/journeys/ui/JourneyProvider'
 
 import { JourneySeoDescriptionUpdate } from '../../../../../../../__generated__/JourneySeoDescriptionUpdate'
@@ -28,6 +30,7 @@ export function DescriptionEdit({
   hideHelperText = false
 }: DescriptionEditProps): ReactElement {
   const { t } = useTranslation('apps-journeys-admin')
+  const snapshotGeneration = useEditorSnapshotGeneration()
   const [journeyUpdate] = useMutation<JourneySeoDescriptionUpdate>(
     JOURNEY_SEO_DESCRIPTION_UPDATE
   )
@@ -69,6 +72,7 @@ export function DescriptionEdit({
     <>
       {initialValues != null ? (
         <Formik
+          key={snapshotGeneration}
           initialValues={initialValues}
           enableReinitialize
           validationSchema={seoDescriptionSchema}

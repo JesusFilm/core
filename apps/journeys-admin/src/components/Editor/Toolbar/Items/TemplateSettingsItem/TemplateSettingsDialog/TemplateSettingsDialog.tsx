@@ -12,6 +12,8 @@ import { useTranslation } from 'next-i18next/pages'
 import { useSnackbar } from 'notistack'
 import { ReactElement, useState } from 'react'
 
+import { useEditorSnapshotGeneration } from '../../../../../../libs/useAdminJourneyQuery/editorSnapshot'
+
 import { useJourney } from '@core/journeys/ui/JourneyProvider'
 import { Dialog } from '@core/shared/ui/Dialog'
 import { TabPanel, tabA11yProps } from '@core/shared/ui/TabPanel'
@@ -50,6 +52,7 @@ export function TemplateSettingsDialog({
 }: TemplateSettingsFormProp): ReactElement {
   const [tab, setTab] = useState(0)
   const { t } = useTranslation('apps-journeys-admin')
+  const snapshotGeneration = useEditorSnapshotGeneration()
   const smUp = useMediaQuery((theme: Theme) => theme.breakpoints.up('sm'))
   const { journey } = useJourney()
   const [journeySettingsUpdate] = useJourneyUpdateMutation()
@@ -164,6 +167,7 @@ export function TemplateSettingsDialog({
 
   return (
     <Formik
+      key={snapshotGeneration}
       initialValues={initialValues}
       onSubmit={handleSubmit}
       enableReinitialize

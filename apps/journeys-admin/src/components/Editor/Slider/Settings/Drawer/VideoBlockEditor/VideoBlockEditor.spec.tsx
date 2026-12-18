@@ -1,5 +1,9 @@
+import {
+  cancelEditorDrafts,
+  hasUnsavedEditorDraft
+} from '../../../../../../libs/useAdminJourneyQuery/editorSnapshot'
 import { MockedProvider } from '@apollo/client/testing/react'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { SnackbarProvider } from 'notistack'
 
 import type { TreeBlock } from '@core/journeys/ui/block'
@@ -141,6 +145,52 @@ const videoYouTube: TreeBlock<VideoBlock> = {
 }
 
 describe('VideoBlockEditor', () => {
+  it('cancels unchanged template notes on an MCP snapshot without saving', async () => {
+    const onChange = vi.fn().mockResolvedValue(undefined)
+    render(
+      <ThemeProvider>
+        <MockedProvider mocks={mocks}>
+          <SnackbarProvider>
+            <FlagsProvider flags={{ customizableMedia: true }}>
+              <JourneyProvider
+                value={{
+                  journey: { template: true } as JourneyFields,
+                  renderMode: 'admin'
+                }}
+              >
+                <CommandProvider>
+                  <EditorProvider>
+                    <VideoBlockEditor
+                      selectedBlock={{
+                        ...videoInternal,
+                        customizable: true,
+                        notes: 'Saved notes'
+                      }}
+                      onChange={onChange}
+                    />
+                  </EditorProvider>
+                </CommandProvider>
+              </JourneyProvider>
+            </FlagsProvider>
+          </SnackbarProvider>
+        </MockedProvider>
+      </ThemeProvider>
+    )
+    const input = screen.getByLabelText('Template Adapter Notes')
+    act(() => input.focus())
+    fireEvent.change(input, { target: { value: 'Uncommitted notes' } })
+    expect(hasUnsavedEditorDraft()).toBe(true)
+    act(() => cancelEditorDrafts())
+    await waitFor(() =>
+      expect(screen.getByLabelText('Template Adapter Notes')).toHaveValue(
+        'Saved notes'
+      )
+    )
+    expect(input).not.toHaveFocus()
+    expect(hasUnsavedEditorDraft()).toBe(false)
+    expect(onChange).not.toHaveBeenCalled()
+  })
+
   describe('no existing block', () => {
     it('shows placeholders on null', async () => {
       const { getByText } = render(

@@ -9,6 +9,8 @@ import { useSnackbar } from 'notistack'
 import { ReactElement } from 'react'
 import { object, string } from 'yup'
 
+import { useEditorSnapshotGeneration } from '../../../../../libs/useAdminJourneyQuery/editorSnapshot'
+
 import { useJourney } from '@core/journeys/ui/JourneyProvider'
 import { useLanguagesQuery } from '@core/journeys/ui/useLanguagesQuery'
 import { Dialog } from '@core/shared/ui/Dialog'
@@ -47,6 +49,7 @@ export function JourneyDetailsDialog({
   journey
 }: JourneyDetailsDialogProps): ReactElement {
   const { t } = useTranslation('apps-journeys-admin')
+  const snapshotGeneration = useEditorSnapshotGeneration()
   const smUp = useMediaQuery((theme: Theme) => theme.breakpoints.up('sm'))
   const [titleDescLanguageUpdate] = useTitleDescLanguageUpdateMutation()
   const { journey: journeyFromContext } = useJourney()
@@ -147,6 +150,7 @@ export function JourneyDetailsDialog({
     <>
       {journeyData != null && (
         <Formik
+          key={snapshotGeneration}
           initialValues={{
             title: journeyData.title,
             description: journeyData.description,

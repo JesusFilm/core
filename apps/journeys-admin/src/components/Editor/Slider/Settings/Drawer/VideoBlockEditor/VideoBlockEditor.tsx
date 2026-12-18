@@ -6,6 +6,8 @@ import dynamic from 'next/dynamic'
 import { useTranslation } from 'next-i18next/pages'
 import { ReactElement, useEffect, useState } from 'react'
 
+import { useEditorSnapshotGeneration } from '../../../../../../libs/useAdminJourneyQuery/editorSnapshot'
+
 import type { TreeBlock } from '@core/journeys/ui/block'
 import { useJourney } from '@core/journeys/ui/JourneyProvider'
 import { useFlags } from '@core/shared/ui/FlagsProvider'
@@ -43,6 +45,7 @@ export function VideoBlockEditor({
   const { t } = useTranslation('apps-journeys-admin')
   const { customizableMedia } = useFlags()
   const { journey } = useJourney()
+  const snapshotGeneration = useEditorSnapshotGeneration()
   const posterBlock = selectedBlock?.children.find(
     (child) => child.id === (selectedBlock as VideoBlock).posterBlockId
   ) as ImageBlock | null
@@ -54,7 +57,7 @@ export function VideoBlockEditor({
 
   useEffect(() => {
     setNotesInputValue(videoBlock?.notes ?? '')
-  }, [videoBlock?.notes])
+  }, [videoBlock?.notes, snapshotGeneration])
 
   function handleNotesBlur(): void {
     const trimmed = notesInputValue.trim()

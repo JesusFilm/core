@@ -148,7 +148,11 @@
       "apps/journeys-admin/src/libs/apolloClient/AdminActionLink.spec.ts",
       "apps/journeys-admin/src/libs/useAdminJourneyQuery/useAdminJourneyQuery.spec.tsx",
       "apps/journeys-admin/src/components/Editor/Hotkeys/Hotkeys.spec.tsx",
-      "apps/journeys-admin/src/components/Editor/Slider/JourneyFlow/JourneyFlow.spec.tsx"
+      "apps/journeys-admin/src/components/Editor/Slider/JourneyFlow/JourneyFlow.spec.tsx",
+      "apps/journeys-admin/src/components/Editor/Slider/Settings/Drawer/VideoBlockEditor/Settings/VideoBlockEditorSettings.spec.tsx",
+      "apps/journeys-admin/src/components/Editor/Slider/Settings/Drawer/VideoBlockEditor/VideoBlockEditor.spec.tsx",
+      "apps/journeys-admin/src/components/Editor/Toolbar/Items/TemplateSettingsItem/TemplateSettingsDialog/TemplateSettingsDialog.spec.tsx",
+      "apps/journeys-admin/src/components/Editor/Toolbar/JourneyDetails/JourneyDetailsDialog/JourneyDetailsDialog.spec.tsx"
     ]
   }
 }

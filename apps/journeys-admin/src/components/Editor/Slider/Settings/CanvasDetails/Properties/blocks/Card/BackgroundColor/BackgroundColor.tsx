@@ -7,6 +7,8 @@ import Tooltip from '@mui/material/Tooltip'
 import { useTranslation } from 'next-i18next/pages'
 import { ReactElement, useEffect, useState } from 'react'
 
+import { useEditorSnapshotGeneration } from '../../../../../../../../../libs/useAdminJourneyQuery/editorSnapshot'
+
 import type { TreeBlock } from '@core/journeys/ui/block'
 import {
   applyDefaultAlpha,
@@ -104,6 +106,7 @@ export function BackgroundColor({
     dispatch
   } = useEditor()
   const { journey } = useJourney()
+  const snapshotGeneration = useEditorSnapshotGeneration()
   const { rtl, locale } = getJourneyRTL(journey)
   const { add } = useCommand()
   const client = useApolloClient()
@@ -163,7 +166,7 @@ export function BackgroundColor({
     const percentageValue = Math.round((pixelValue / 25) * 100)
     setBlurPercentage(percentageValue)
     setInputValue(`${percentageValue}%`)
-  }, [cardBlock?.backdropBlur])
+  }, [cardBlock?.backdropBlur, snapshotGeneration])
 
   function handleBlurSliderChange(_: Event, newValue: number): void {
     setBlurPercentage(newValue)

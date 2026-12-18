@@ -34,6 +34,7 @@ import {
   JourneyUpdateContext
 } from '../../components/Editor/JourneyUpdateContext'
 import { InlineEditWrapper } from '../../components/Editor/Slider/Content/Canvas/InlineEditWrapper/InlineEditWrapper'
+import { BackgroundColor } from '../../components/Editor/Slider/Settings/CanvasDetails/Properties/blocks/Card/BackgroundColor/BackgroundColor'
 import { ColorOpacityField } from '../../components/Editor/Slider/Settings/CanvasDetails/Properties/blocks/Card/BackgroundColor/ColorOpacityField/ColorOpacityField'
 import { DebouncedHexColorPicker } from '../../components/Editor/Slider/Settings/CanvasDetails/Properties/blocks/Card/BackgroundColor/DebouncedHexColorPicker'
 import {
@@ -200,6 +201,21 @@ function multiselectJourney(
   }
 }
 
+function withCardColor(
+  journey: GetAdminJourney['journey'],
+  color = '#FFFFFF80'
+): GetAdminJourney['journey'] {
+  return {
+    ...journey,
+    blocks:
+      journey.blocks?.map((block) =>
+        block.__typename === 'CardBlock'
+          ? { ...block, backgroundColor: color }
+          : block
+      ) ?? null
+  }
+}
+
 const pickerChange = vi.fn()
 const colorChange = vi.fn()
 const submit = vi.fn()
@@ -240,6 +256,9 @@ function View(): ReactElement {
         initialValue="Saved"
         onSubmit={submit}
       />
+      {card?.__typename === 'CardBlock' && card.fullscreen === true && (
+        <BackgroundColor />
+      )}
       <TitleEdit />
       <DescriptionEdit />
       {card?.__typename === 'CardBlock' && card.backgroundColor != null && (
@@ -316,7 +335,11 @@ const SnapshotEditor = memo(function SnapshotEditor({
         initialState={{
           steps,
           selectedStep: steps[0],
-          selectedBlock: steps[0]?.children[0]?.children[0],
+          selectedBlock:
+            steps[0]?.children[0]?.__typename === 'CardBlock' &&
+            steps[0].children[0].fullscreen === true
+              ? steps[0].children[0]
+              : steps[0]?.children[0]?.children[0],
           activeSlide: ActiveSlide.Content,
           activeContent: ActiveContent.Canvas
         }}
@@ -442,20 +465,17 @@ function setup(
 }
 
 describe('automatic Admin snapshot application', () => {
-  it.each([
-    ['bgColorTextField', '#123456'],
-    ['bgOpacityTextField', '75']
-  ])(
-    'cancels a typed Card Filter %s draft on MCP refresh and allows later Admin refreshes',
-    async (field, draft) => {
-      const withColor = (
+  it.each(['Backdrop blur', 'Headline', 'Secondary Text'])(
+    'cancels an unchanged %s draft on MCP refresh and allows later Admin refreshes',
+    async (label) => {
+      const withBlur = (
         journey: GetAdminJourney['journey']
       ): GetAdminJourney['journey'] => ({
         ...journey,
         blocks:
           journey.blocks?.map((block) =>
             block.__typename === 'CardBlock'
-              ? { ...block, backgroundColor: '#FFFFFF80' }
+              ? { ...block, fullscreen: true, backdropBlur: 20 }
               : block
           ) ?? null
       })
@@ -463,12 +483,76 @@ describe('automatic Admin snapshot application', () => {
       const view = setup(
         [
           { ...revisionMock(), maxUsageCount: 2 },
-          journeyMock(withColor(freshJourney)),
+          journeyMock(withBlur(freshJourney)),
           positionsMock(),
           revisionMock(adminSave),
-          journeyMock(withColor(pollJourney('Admin label')))
+          journeyMock(withBlur(pollJourney('Admin label')))
         ],
-        withColor(initialJourney)
+        withBlur(initialJourney)
+      )
+      const getInput = (): HTMLInputElement | HTMLTextAreaElement =>
+        label === 'Backdrop blur'
+          ? screen
+              .getByTestId('BackdropBlurSlider')
+              .querySelector('input:not([type="range"])')!
+          : screen.getByRole('textbox', { name: label })
+      const input = getInput()
+      const savedValue = input.value
+      act(() => input.focus())
+      fireEvent.change(input, {
+        target: {
+          value: label === 'Backdrop blur' ? '45' : 'Uncommitted draft'
+        }
+      })
+      expect(hasUnsavedEditorDraft()).toBe(true)
+      await view.notify({
+        revision: '0',
+        currentRevision: '1',
+        focusStepId: null,
+        agentActive: false
+      })
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 100))
+      })
+      expect(input).toHaveValue(
+        label === 'Backdrop blur' ? '45' : 'Uncommitted draft'
+      )
+      expect(input).toHaveFocus()
+      expect(view.operations).not.toContain('GetAdminJourney')
+      await view.notify()
+      await waitFor(() =>
+        expect(screen.getByTestId('graph')).toHaveTextContent('MCP heading')
+      )
+      expect(input).not.toHaveFocus()
+      expect(getInput()).toHaveValue(savedValue)
+      expect(hasUnsavedEditorDraft()).toBe(false)
+      expect(view.operations).not.toContain('CardBlockBackdropBlurUpdate')
+      expect(view.operations).not.toContain('JourneySeoTitleUpdate')
+      expect(view.operations).not.toContain('JourneySeoDescriptionUpdate')
+      await view.notify(adminSave)
+      expect(
+        await screen.findByText('Admin label', { exact: true })
+      ).toBeInTheDocument()
+      expect(screen.getByTestId('graph')).toHaveTextContent('Admin label')
+    }
+  )
+
+  it.each([
+    ['bgColorTextField', '#123456'],
+    ['bgOpacityTextField', '75']
+  ])(
+    'cancels a typed Card Filter %s draft on MCP refresh and allows later Admin refreshes',
+    async (field, draft) => {
+      const adminSave = { ...notice, currentRevision: '3' }
+      const view = setup(
+        [
+          { ...revisionMock(), maxUsageCount: 2 },
+          journeyMock(withCardColor(freshJourney)),
+          positionsMock(),
+          revisionMock(adminSave),
+          journeyMock(withCardColor(pollJourney('Admin label')))
+        ],
+        withCardColor(initialJourney)
       )
       const input = screen.getByTestId(field).querySelector('input')!
       const savedValue = input.value
@@ -874,25 +958,13 @@ describe('automatic Admin snapshot application', () => {
       focusStepId: null,
       agentActive: false
     }
-    const withColor = (
-      journey: GetAdminJourney['journey'],
-      color: string
-    ): GetAdminJourney['journey'] => ({
-      ...journey,
-      blocks:
-        journey.blocks?.map((block) =>
-          block.__typename === 'CardBlock'
-            ? { ...block, backgroundColor: color }
-            : block
-        ) ?? null
-    })
     const view = setup(
       [
         revisionMock(adminSave),
-        journeyMock(withColor(freshJourney, '#000000')),
+        journeyMock(withCardColor(freshJourney, '#000000')),
         positionsMock()
       ],
-      withColor(initialJourney, '#FFFFFF')
+      withCardColor(initialJourney, '#FFFFFF')
     )
     const input = screen.getByDisplayValue('#FFFFFF')
     act(() => input.focus())

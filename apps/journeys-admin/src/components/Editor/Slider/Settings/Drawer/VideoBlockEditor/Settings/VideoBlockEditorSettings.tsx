@@ -11,8 +11,10 @@ import { FormikValues, useFormik } from 'formik'
 import noop from 'lodash/noop'
 import { useTranslation } from 'next-i18next/pages'
 import { useSnackbar } from 'notistack'
-import { ReactElement } from 'react'
+import { ReactElement, useEffect } from 'react'
 import TimeField from 'react-simple-timefield'
+
+import { useEditorSnapshotGeneration } from '../../../../../../../libs/useAdminJourneyQuery/editorSnapshot'
 
 import type { TreeBlock } from '@core/journeys/ui/block'
 import { useJourney } from '@core/journeys/ui/JourneyProvider'
@@ -69,6 +71,7 @@ export function VideoBlockEditorSettings({
 }: VideoBlockEditorSettingsProps): ReactElement {
   const { t } = useTranslation('apps-journeys-admin')
   const { journey } = useJourney()
+  const snapshotGeneration = useEditorSnapshotGeneration()
   const isWebsite = journey?.website === true
   // A card's background video has no parent order. Its player always mutes,
   // autoplays and hides captions, so those settings are locked here.
@@ -93,7 +96,7 @@ export function VideoBlockEditorSettings({
     objectFit: selectedBlock?.objectFit ?? ObjectFit.fill,
     subtitleLanguageId: selectedBlock?.subtitleLanguage?.id ?? null
   }
-  const { values, errors, handleChange, setFieldValue, setValues } =
+  const { values, errors, handleChange, setFieldValue, setValues, resetForm } =
     useFormik<Values>({
       initialValues,
       enableReinitialize: true,
@@ -149,6 +152,10 @@ export function VideoBlockEditorSettings({
       },
       onSubmit: noop
     })
+
+  useEffect(() => {
+    resetForm()
+  }, [resetForm, snapshotGeneration])
 
   // Shown under the Subtitles title, whichever control the source uses
   const backgroundVideoSubtitlesHint = isBackgroundVideo

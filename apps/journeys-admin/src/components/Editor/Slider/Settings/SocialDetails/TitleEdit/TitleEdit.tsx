@@ -7,6 +7,8 @@ import { useTranslation } from 'next-i18next/pages'
 import { ReactElement } from 'react'
 import { object, string } from 'yup'
 
+import { useEditorSnapshotGeneration } from '../../../../../../libs/useAdminJourneyQuery/editorSnapshot'
+
 import { useJourney } from '@core/journeys/ui/JourneyProvider'
 
 import { JourneySeoTitleUpdate } from '../../../../../../../__generated__/JourneySeoTitleUpdate'
@@ -28,6 +30,7 @@ export function TitleEdit({
   hideHelperText = false
 }: TitleEditProps): ReactElement {
   const { t } = useTranslation('apps-journeys-admin')
+  const snapshotGeneration = useEditorSnapshotGeneration()
   const [journeyUpdate] = useMutation<JourneySeoTitleUpdate>(
     JOURNEY_SEO_TITLE_UPDATE
   )
@@ -69,6 +72,7 @@ export function TitleEdit({
     <>
       {initialValues != null ? (
         <Formik
+          key={snapshotGeneration}
           initialValues={initialValues}
           enableReinitialize
           validationSchema={seoTitleSchema}
