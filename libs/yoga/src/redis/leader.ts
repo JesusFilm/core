@@ -173,9 +173,8 @@ export async function runIfLeader(
   }
 
   let inFlightTaskRun: Promise<void> | undefined
-  const runTaskOnce = (): Promise<void> => {
-    if (taskHasRun) return Promise.resolve()
-    inFlightTaskRun ??= (async () => {
+  const startTaskRun = (): Promise<void> => {
+    const run = (async () => {
       try {
         await Promise.resolve()
         await task()
@@ -186,7 +185,16 @@ export async function runIfLeader(
         inFlightTaskRun = undefined
       }
     })()
-    return inFlightTaskRun
+    inFlightTaskRun = run
+    return run
+  }
+  const runTaskOnce = async (): Promise<void> => {
+    if (taskHasRun) return
+    const earlierRun = inFlightTaskRun
+    if (earlierRun == null) return startTaskRun()
+    await earlierRun
+    if (taskHasRun || !isLeader) return
+    return runTaskOnce()
   }
 
   const becomeLeader = async (): Promise<void> => {
