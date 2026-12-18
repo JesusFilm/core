@@ -128,7 +128,7 @@ describe('connection naming', () => {
     vi.stubGlobal(
       'fetch',
       vi.fn(async (url: string, init: RequestInit) => {
-        const path = new URL(url).pathname.replace('/connections', '')
+        const path = url.replace('/api/agent-oauth/connections', '')
         const body = JSON.parse(init.body as string) as Record<string, unknown>
         if (!path)
           return Response.json({
@@ -208,7 +208,7 @@ describe('connection naming', () => {
       vi.stubGlobal(
         'fetch',
         vi.fn(async (url: string, init: RequestInit) => {
-          const path = new URL(url).pathname.replace('/connections', '')
+          const path = url.replace('/api/agent-oauth/connections', '')
           const body = JSON.parse(init.body as string) as Record<
             string,
             unknown
@@ -289,7 +289,7 @@ describe('connection naming', () => {
     vi.stubGlobal(
       'fetch',
       vi.fn(async (url: string, init: RequestInit) => {
-        const path = new URL(url).pathname.replace('/connections', '')
+        const path = url.replace('/api/agent-oauth/connections', '')
         const body = JSON.parse(init.body as string) as Record<string, unknown>
         switch (path) {
           case '':
@@ -1630,7 +1630,7 @@ describe('connection management boundaries', () => {
       )
     ).toBeVisible()
     expect(fetchPage.mock.calls[1]).toEqual([
-      'https://auth.example/connections',
+      '/api/agent-oauth/connections',
       expect.objectContaining({
         credentials: 'include',
         redirect: 'error',
@@ -2099,7 +2099,7 @@ describe('connection management boundaries', () => {
       )
     ).toBeVisible()
     expect(requests.find((r) => r.url.endsWith('/review'))).toMatchObject({
-      url: 'https://auth.example/connections/connection-a/review',
+      url: '/api/agent-oauth/connections/connection-a/review',
       body: { duration: 'day', clientId: 'client-a', expectedVersion: 7 }
     })
     expect(
@@ -3323,7 +3323,7 @@ describe('connection mutation reconciliation', () => {
     vi.stubGlobal(
       'fetch',
       vi.fn((url: string, init: RequestInit) => {
-        const path = url.replace('https://auth.example/connections', '')
+        const path = url.replace('/api/agent-oauth/connections', '')
         if (path === '/completion')
           return Promise.resolve(Response.json({ connectionIds: [] }))
         return new Promise<Response>((respond) => {
@@ -3891,7 +3891,7 @@ describe('connection mutation reconciliation', () => {
       )
     ).toBeVisible()
     expect(fetchMock).toHaveBeenCalledWith(
-      'https://auth.example/connections',
+      '/api/agent-oauth/connections',
       expect.objectContaining({
         credentials: 'omit',
         headers: expect.objectContaining({

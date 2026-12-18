@@ -5,7 +5,10 @@ import { agentIssuer, agentOAuthPath } from '../../../src/libs/agentIssuer'
 const navigationPath =
   /^\/(?:auth(?:\/[\w-]{1,128})?|interaction\/[\w-]{1,128})$/
 const consentPath = /^\/interaction\/[\w-]{1,128}\/(?:details|review|decision)$/
+const managementPath =
+  /^\/connections(?:\/(?:completion|banner-start|banner-completion)|\/[A-Za-z0-9-]{1,128}\/(?:name|members|access-options|access-review|access-approve|review|approve|disconnect))?$/
 const issuerCookie = /^_(?:session|interaction(?:_resume)?)(?:\.sig)?=/
+const managementCookie = /^agent_management=/
 const cookiePath = /;\s*path=(\/[^;]*)/i
 
 export const config = {
@@ -13,9 +16,17 @@ export const config = {
 }
 
 /** Preserve provider signatures and constrain their cookies to the Admin OAuth routes. */
-function browserCookie(cookie: string): string | undefined {
-  if (!issuerCookie.test(cookie) || /;\s*domain=/i.test(cookie)) return
+function browserCookie(
+  cookie: string,
+  management: boolean
+): string | undefined {
+  const allowedCookie = management ? managementCookie : issuerCookie
+  if (!allowedCookie.test(cookie) || /;\s*domain=/i.test(cookie)) return
   const path = cookiePath.exec(cookie)?.[1]
+  if (management) {
+    if (path !== '/connections') return
+    return cookie.replace(cookiePath, `; Path=${agentOAuthPath}/connections`)
+  }
   if (path !== '/' && (!path || !navigationPath.test(path))) return
   return cookie.replace(
     cookiePath,
@@ -59,7 +70,9 @@ export default async function handler(
   const path = target.split('?')[0]
   const navigation = navigationPath.test(path)
   const consent = consentPath.test(path)
-  if (!navigation && !consent) {
+  const management = managementPath.test(target)
+  const submission = consent || management
+  if (!navigation && !submission) {
     res.status(404).end()
     return
   }
@@ -71,13 +84,14 @@ export default async function handler(
   }
 
   const headers = new Headers()
+  const allowedCookie = management ? managementCookie : issuerCookie
   const cookie = req.headers.cookie
     ?.split(';')
     .map((entry) => entry.trim())
-    .filter((entry) => issuerCookie.test(entry))
+    .filter((entry) => allowedCookie.test(entry))
     .join('; ')
   if (cookie) headers.set('Cookie', cookie)
-  if (consent) {
+  if (submission) {
     const origin = req.headers.origin
     const originUrl = origin ? URL.parse(origin) : null
     if (
@@ -117,14 +131,14 @@ export default async function handler(
     const response = await fetch(url, {
       method,
       headers,
-      body: consent ? JSON.stringify(req.body) : undefined,
+      body: submission ? JSON.stringify(req.body) : undefined,
       redirect: 'manual',
       signal: AbortSignal.timeout(15000)
     })
     const location = navigation ? response.headers.get('Location') : null
     const redirect = location ? browserLocation(location, url) : undefined
     const cookies = response.headers.getSetCookie().flatMap((cookie) => {
-      const value = browserCookie(cookie)
+      const value = browserCookie(cookie, management)
       return value ? [value] : []
     })
     res.setHeader(
