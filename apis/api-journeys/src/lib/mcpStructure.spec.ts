@@ -4,9 +4,10 @@ import { Prisma } from '@core/prisma/journeys/client'
 import type { CardStarterCommand } from '@core/yoga/mcp/cardStarterContract'
 import { editInput } from '@core/yoga/mcp/editContract'
 import { type ReadyMedia, mediaSourceKey } from '@core/yoga/mcp/mediaContract'
+import { findStepPosition } from '@core/yoga/mcp/stepNodePlacement'
 import type { ContentCreate } from '@core/yoga/mcp/structureContract'
 
-import { planStructure } from './mcpStructure'
+import { executeStructure, planStructure } from './mcpStructure'
 import { planStructureHistory } from './mcpStructureHistory'
 import {
   type ActionState,
@@ -633,6 +634,18 @@ describe('owning structure planner', () => {
     })
   })
 
+  it.each([1, 3, 6])(
+    'requires 41 px clearance below a non-overlapping node with %s action rows',
+    (actionRows) => {
+      const height = 119 + actionRows * 27
+      expect(
+        findStepPosition({ x: 0, y: height + 1 }, { x: false, y: false }, 152, [
+          { x: 0, y: 0, height }
+        ])
+      ).toEqual({ x: 0, y: height + 41 })
+    }
+  )
+
   describe('new Step placement bounds', () => {
     const add = (extra: Record<string, unknown> = {}) =>
       editInput.parse({
@@ -652,8 +665,8 @@ describe('owning structure planner', () => {
 
     it.each([
       { x: null, y: -8, expectedX: 257, expectedY: -8 },
-      { x: null, y: null, expectedX: 0, expectedY: 185 },
-      { x: 0, y: null, expectedX: 0, expectedY: 185 }
+      { x: null, y: null, expectedX: 0, expectedY: 152 },
+      { x: 0, y: null, expectedX: 0, expectedY: 152 }
     ])(
       'pins an unset predecessor at its collision-free Admin position: $x, $y',
       async ({ x, y, expectedX, expectedY }) => {
@@ -1287,7 +1300,250 @@ describe('owning structure planner', () => {
     ).toBeNull()
   })
 
-  it('matches mounted graph layout and resets only persisted social coordinates', async () => {
+  describe('main path arrangement', () => {
+    const fixture = (optionCount: number) => [
+      row('a', 'StepBlock', null, 0, { nextBlockId: 'b', x: 0, y: -8 }),
+      row('ac', 'CardBlock', 'a', 0),
+      row('watch', 'ButtonBlock', 'ac', 0),
+      row('b', 'StepBlock', null, 1, { nextBlockId: 'c', x: 0, y: 300 }),
+      row('bc', 'CardBlock', 'b', 0),
+      row('video', 'VideoBlock', 'bc', 0),
+      row('c', 'StepBlock', null, 2, { x: 600, y: -8 }),
+      row('cc', 'CardBlock', 'c', 0),
+      row('question', 'RadioQuestionBlock', 'cc', 0),
+      ...Array.from({ length: optionCount }, (_, index) =>
+        row('choice_' + index, 'RadioOptionBlock', 'question', index)
+      ),
+      row('d', 'StepBlock', null, 3, { x: 600, y: 200 }),
+      row('dc', 'CardBlock', 'd', 0)
+    ]
+    const routes = () => [
+      action('watch', 'b'),
+      { ...action('video', 'c'), parentStepId: 'b' },
+      { ...action('choice_0', 'd'), parentStepId: 'c' }
+    ]
+
+    it.each([
+      { coordinates: {}, expected: { x: 600, y: 233 } },
+      { coordinates: { x: 600, y: 193 }, expected: { x: 600, y: 193 } }
+    ])(
+      'places a new reflection with automatic clearance or deliberate coordinates: $coordinates',
+      async ({ coordinates, expected }) => {
+        const blocks = fixture(3).filter(({ id }) => id !== 'd' && id !== 'dc')
+        readRows(
+          blocks,
+          routes().filter(({ parentBlockId }) => parentBlockId !== 'choice_0')
+        )
+        const result = await plan([
+          {
+            type: 'step_add',
+            key: 'reflection',
+            cardKey: 'reflection_card',
+            connection: 'none',
+            ...coordinates,
+            placement: { position: 'after', anchor: { id: 'c' } }
+          },
+          {
+            type: 'action_set',
+            block: { id: 'choice_0' },
+            action: { kind: 'step', destination: { local: 'reflection' } }
+          }
+        ])
+        expect(
+          result.blockWrites.find(({ id }) => id === result.idMap.reflection)
+            ?.create
+        ).toMatchObject(expected)
+        expect(
+          result.blockWrites.filter(({ id }) => ['a', 'b', 'c'].includes(id))
+        ).toEqual([])
+      }
+    )
+
+    it('automatically places a video to the right when its predecessor default and button share the target', async () => {
+      const blocks = fixture(3)
+        .filter(({ id }) => id !== 'b' && id !== 'bc' && id !== 'video')
+        .map((block) =>
+          block.id === 'a' ? { ...block, nextBlockId: 'c' } : block
+        )
+      readRows(blocks, [action('watch', 'c'), routes()[2]])
+      const result = await plan([
+        {
+          type: 'step_add',
+          key: 'video_step',
+          cardKey: 'video_card',
+          placement: { position: 'after', anchor: { id: 'a' } },
+          connection: { predecessor: { id: 'a' }, successor: { id: 'c' } },
+          content: [{ key: 'new_video', content: { kind: 'video' } }]
+        },
+        {
+          type: 'action_set',
+          block: { id: 'watch' },
+          action: { kind: 'step', destination: { local: 'video_step' } }
+        }
+      ])
+      expect(
+        result.blockWrites.find(({ id }) => id === result.idMap.video_step)
+          ?.create
+      ).toMatchObject({ x: 257, y: -8, nextBlockId: 'c' })
+      expect(result.blockWrites.find(({ id }) => id === 'a')?.patch).toEqual({
+        nextBlockId: result.idMap.video_step
+      })
+    })
+
+    it('persists arrangement, repeats without changes, and restores saved positions through undo and redo', async () => {
+      const original = fixture(3)
+      readRows(original, routes())
+      const result = await plan([{ type: 'graph_auto_arrange' }])
+      await executeStructure(tx, result)
+      expect(tx.block.update).toHaveBeenCalledWith({
+        where: { id: 'b' },
+        data: { x: 257, y: -8 }
+      })
+      const arranged = original.map((block) => ({
+        ...block,
+        ...result.blockWrites.find(({ id }) => id === block.id)?.patch
+      }))
+      expect(result.journeyPatch).toEqual({
+        socialNodeX: -240,
+        socialNodeY: -46
+      })
+      const arrangedJourney = {
+        ...journey,
+        socialNodeX: -240,
+        socialNodeY: -46
+      }
+      readRows(arranged, routes())
+      const repeated = await planStructure(tx, arrangedJourney, [
+        { type: 'graph_auto_arrange' }
+      ])
+      expect(repeated.blockWrites).toEqual([])
+      expect(repeated.changes).toEqual([])
+      const undo = await planStructureHistory(
+        tx,
+        arrangedJourney,
+        result.changes,
+        'undo'
+      )
+      expect(undo.blockWrites.find(({ id }) => id === 'b')?.patch).toEqual({
+        x: 0,
+        y: 300
+      })
+      const restored = arranged.map((block) => ({
+        ...block,
+        ...undo.blockWrites.find(({ id }) => id === block.id)?.patch
+      }))
+      expect(restored).toEqual(original)
+      readRows(restored, routes())
+      const redo = await planStructureHistory(
+        tx,
+        journey,
+        result.changes,
+        'redo'
+      )
+      expect(
+        restored.map((block) => ({
+          ...block,
+          ...redo.blockWrites.find(({ id }) => id === block.id)?.patch
+        }))
+      ).toEqual(arranged)
+      expect(undo.actionWrites).toEqual([])
+      expect(redo.actionWrites).toEqual([])
+    })
+
+    it('reserves the full primary path before placing multiple branches and their shared join', async () => {
+      const blocks = fixture(3).map((block) =>
+        block.id === 'c' || block.id === 'd'
+          ? { ...block, nextBlockId: 'f' }
+          : block
+      )
+      blocks.push(
+        row('e', 'StepBlock', null, 4, { nextBlockId: 'f' }),
+        row('ec', 'CardBlock', 'e', 0),
+        row('f', 'StepBlock', null, 5),
+        row('fc', 'CardBlock', 'f', 0)
+      )
+      readRows(blocks, [
+        ...routes(),
+        { ...action('choice_1', 'e'), parentStepId: 'c' }
+      ])
+      const result = await plan([{ type: 'graph_auto_arrange' }])
+      expect(result.blockWrites.find(({ id }) => id === 'f')?.patch).toEqual({
+        x: 771,
+        y: -8
+      })
+      expect(result.blockWrites.find(({ id }) => id === 'd')?.patch).toEqual({
+        x: 514,
+        y: 233
+      })
+      expect(result.blockWrites.find(({ id }) => id === 'e')?.patch).toEqual({
+        x: 514,
+        y: 393
+      })
+      expect(result.actionWrites).toEqual([])
+    })
+
+    it('keeps text edits and explicit position commands independent of automatic arrangement', async () => {
+      readRows(
+        [
+          ...fixture(3),
+          row('text', 'TypographyBlock', 'ac', 1, { content: 'Before' })
+        ],
+        routes()
+      )
+      const text = await plan([
+        { type: 'typography_set', blockId: 'text', content: 'After' }
+      ])
+      expect(text.blockWrites).toMatchObject([
+        { id: 'text', patch: { content: 'After' } }
+      ])
+      expect(text.blockWrites).toHaveLength(1)
+      const move = await plan([
+        { type: 'step_position_set', step: { id: 'b' }, x: 1, y: 2 }
+      ])
+      expect(move.blockWrites).toMatchObject([
+        { id: 'b', patch: { x: 1, y: 2 } }
+      ])
+      expect(move.blockWrites).toHaveLength(1)
+      readRows(
+        fixture(3).map((block) =>
+          block.id === 'b' ? { ...block, x: 1, y: 2 } : block
+        ),
+        routes()
+      )
+      const undo = await planStructureHistory(tx, journey, move.changes, 'undo')
+      expect(undo.blockWrites.find(({ id }) => id === 'b')?.patch).toEqual({
+        x: 0,
+        y: 300
+      })
+    })
+
+    it.each([3, 6])(
+      'rearranges saved video coordinates onto the main row with %s question rows',
+      async (optionCount) => {
+        readRows(fixture(optionCount), routes())
+        const result = await plan([{ type: 'graph_auto_arrange' }])
+        expect(result.blockWrites.find(({ id }) => id === 'b')?.patch).toEqual({
+          x: 257,
+          y: -8
+        })
+        expect(result.blockWrites.find(({ id }) => id === 'c')?.patch).toEqual({
+          x: 514
+        })
+        expect(result.blockWrites.find(({ id }) => id === 'd')?.patch).toEqual({
+          x: 514,
+          y: -8 + 119 + optionCount * 27 + 41
+        })
+        expect(result.actionWrites).toEqual([])
+        expect(
+          result.blockWrites.every(({ patch }) =>
+            Object.keys(patch).every((field) => field === 'x' || field === 'y')
+          )
+        ).toBe(true)
+      }
+    )
+  })
+
+  it('arranges with shared bounds and resets only persisted social coordinates', async () => {
     const result = await plan([{ type: 'graph_auto_arrange' }])
     expect(result.journeyPatch).toEqual({ socialNodeX: -240, socialNodeY: -46 })
     expect(result.blockWrites.find((write) => write.id === 'a')?.patch).toEqual(
@@ -1298,7 +1554,7 @@ describe('owning structure planner', () => {
     )
     expect(result.blockWrites.find((write) => write.id === 'b')?.patch).toEqual(
       {
-        x: 600,
+        x: 257,
         y: -8
       }
     )
