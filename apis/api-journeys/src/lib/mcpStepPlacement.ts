@@ -67,7 +67,7 @@ export function stepActionRows(
     )
 }
 
-function stepHeight(state: StructureState, step: BlockState): number {
+export function stepHeight(state: StructureState, step: BlockState): number {
   return (
     STEP_NODE_HEIGHT +
     stepActionRows(state, idOf(step)).length * ACTION_BUTTON_HEIGHT
@@ -94,4 +94,33 @@ export function initializeStructurePositions(
   for (const { id, x, y } of initializeMissingStepPositions(steps, fallback))
     positions.set(id, { x, y })
   return positions
+}
+
+export function stepRoutes(
+  state: StructureState,
+  id: string
+): {
+  continuation: string | undefined
+  secondary: string[]
+  targets: string[]
+} {
+  const steps = siblingsFrom(state.blocks, null)
+  const step = state.blocks.get(id)!
+  const actions = stepActionRows(state, id).flatMap((owner) => {
+    const target = state.actions.get(idOf(owner))?.blockId
+    return typeof target === 'string' && target !== id && steps.includes(target)
+      ? [{ target, choice: owner.typename === 'RadioOptionBlock' }]
+      : []
+  })
+  const targets = [...new Set(actions.map(({ target }) => target))]
+  let continuation: string | undefined
+  if (typeof step.nextBlockId === 'string') continuation = step.nextBlockId
+  else if (targets.length === 0) continuation = steps[steps.indexOf(id) + 1]
+  else if (targets.length === 1 && actions.every(({ choice }) => !choice))
+    continuation = targets[0]
+  return {
+    continuation,
+    targets,
+    secondary: targets.filter((target) => target !== continuation)
+  }
 }

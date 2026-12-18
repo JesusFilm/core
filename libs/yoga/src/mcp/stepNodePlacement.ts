@@ -12,6 +12,7 @@ export function findStepPosition(
   const obstacles = [...occupied].sort(
     (a, b) => a.y - b.y || a.x - b.x || a.height - b.height
   )
+  const clearance = fixed.x && fixed.y ? 0 : CONNECTED_STEP_GAP
   let { x, y } = preferred
   for (;;) {
     if (
@@ -24,10 +25,10 @@ export function findStepPosition(
     const candidate = { x, y }
     const collision = obstacles.find(
       (other) =>
-        candidate.x < other.x + STEP_NODE_WIDTH &&
-        candidate.x + STEP_NODE_WIDTH > other.x &&
-        candidate.y < other.y + other.height &&
-        candidate.y + height > other.y
+        candidate.x < other.x + STEP_NODE_WIDTH + clearance &&
+        candidate.x + STEP_NODE_WIDTH + clearance > other.x &&
+        candidate.y < other.y + other.height + clearance &&
+        candidate.y + height + clearance > other.y
     )
     if (!collision) return { x, y }
     if (fixed.x && fixed.y) throw new Error('VALIDATION_FAILED')

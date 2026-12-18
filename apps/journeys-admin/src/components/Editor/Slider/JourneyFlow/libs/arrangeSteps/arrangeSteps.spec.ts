@@ -136,8 +136,8 @@ describe('arrangeSteps', () => {
 describe('initializeStepPositions', () => {
   it.each([
     { x: null, y: -8, anchorX: 257, anchorY: -8 },
-    { x: null, y: null, anchorX: 0, anchorY: 185 },
-    { x: 0, y: null, anchorX: 0, anchorY: 185 }
+    { x: null, y: null, anchorX: 0, anchorY: 152 },
+    { x: 0, y: null, anchorX: 0, anchorY: 152 }
   ])(
     'keeps a pinned MCP append at its occupied fallback initialization: $x, $y',
     ({ x, y, anchorX, anchorY }) => {
@@ -178,19 +178,19 @@ describe('initializeStepPositions', () => {
     const original = structuredClone(savedPositions)
 
     expect(initializeStepPositions(mixedSteps, savedPositions)).toEqual([
-      { id: 'step0.id', x: 400, y: 212 },
-      { id: 'step1.id', x: 400, y: 405 }
+      { id: 'step0.id', x: 400, y: 179 },
+      { id: 'step1.id', x: 400, y: 339 }
     ])
     expect(
       initializeStepPositions(mixedSteps, [...savedPositions].reverse())
     ).toEqual([
-      { id: 'step0.id', x: 400, y: 212 },
-      { id: 'step1.id', x: 400, y: 405 }
+      { id: 'step0.id', x: 400, y: 179 },
+      { id: 'step1.id', x: 400, y: 339 }
     ])
     expect(savedPositions).toEqual(original)
   })
 
-  it('allows touching bounds and preserves zero axes', () => {
+  it('requires clearance when filling a missing axis and preserves zero axes', () => {
     expect(
       initializeStepPositions(steps.slice(0, 3), [
         { id: 'step0.id', x: 0, y: 0 },
@@ -198,7 +198,7 @@ describe('initializeStepPositions', () => {
         { id: 'step2.id', x: null, y: 0 }
       ])
     ).toEqual([
-      { id: 'step1.id', x: 216, y: -8 },
+      { id: 'step1.id', x: 216, y: 160 },
       { id: 'step2.id', x: 800, y: 0 }
     ])
   })
