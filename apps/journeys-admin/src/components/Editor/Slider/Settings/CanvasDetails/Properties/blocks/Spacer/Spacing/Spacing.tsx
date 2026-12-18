@@ -2,7 +2,13 @@ import { gql } from '@apollo/client'
 import { useMutation } from '@apollo/client/react'
 import Slider from '@mui/material/Slider'
 import Stack from '@mui/material/Stack'
-import { Dispatch, ReactElement, SetStateAction } from 'react'
+import {
+  Dispatch,
+  ReactElement,
+  SetStateAction,
+  useEffect,
+  useState
+} from 'react'
 
 import type { TreeBlock } from '@core/journeys/ui/block'
 import { useCommand } from '@core/journeys/ui/CommandProvider'
@@ -13,6 +19,7 @@ import {
   SpacerSpacingUpdate,
   SpacerSpacingUpdateVariables
 } from '../../../../../../../../../../__generated__/SpacerSpacingUpdate'
+import { useEditorSnapshotGeneration } from '../../../../../../../../../libs/useAdminJourneyQuery/editorSnapshot'
 
 export const SPACER_SPACING_UPDATE = gql`
   mutation SpacerSpacingUpdate($id: ID!, $spacing: Int!) {
@@ -35,17 +42,27 @@ export function Spacing({ value, setValue }: SpacingProps): ReactElement {
   >(SPACER_SPACING_UPDATE)
   const { state } = useEditor()
   const { add } = useCommand()
+  const snapshotGeneration = useEditorSnapshotGeneration()
+  const [pendingGesture, setPendingGesture] = useState(false)
 
   const selectedBlock = state.selectedBlock as
     | TreeBlock<SpacerBlock>
     | undefined
 
-  function handleChange(_event, spacing: number): void {
+  useEffect(() => {
+    setPendingGesture(false)
+  }, [selectedBlock?.id, snapshotGeneration])
+
+  function handleChange(_event: Event, spacing: number): void {
+    setPendingGesture(true)
     setValue(spacing)
   }
 
-  function handleSpacingChange(_event, spacing: number): void {
-    if (selectedBlock == null) return
+  function handleSpacingChange(_event: Event, spacing: number): void {
+    if (selectedBlock == null) {
+      setPendingGesture(false)
+      return
+    }
     add({
       parameters: {
         execute: { spacing },
@@ -70,10 +87,16 @@ export function Spacing({ value, setValue }: SpacingProps): ReactElement {
         })
       }
     })
+    setPendingGesture(false)
   }
   return (
-    <Stack sx={{ p: 4, pt: 0 }} data-testid="Label">
+    <Stack
+      sx={{ p: 4, pt: 0 }}
+      data-testid="Label"
+      data-editor-dirty={pendingGesture}
+    >
       <Slider
+        key={`${selectedBlock?.id}:${snapshotGeneration}`}
         sx={{ width: '100%' }}
         min={20}
         max={400}

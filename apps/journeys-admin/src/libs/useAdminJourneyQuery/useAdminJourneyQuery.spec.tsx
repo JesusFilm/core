@@ -41,9 +41,15 @@ import {
 import { ColorOpacityField } from '../../components/Editor/Slider/Settings/CanvasDetails/Properties/blocks/Card/BackgroundColor/ColorOpacityField/ColorOpacityField'
 import { DebouncedHexColorPicker } from '../../components/Editor/Slider/Settings/CanvasDetails/Properties/blocks/Card/BackgroundColor/DebouncedHexColorPicker'
 import {
+  BackgroundMediaImage,
+  COVER_IMAGE_BLOCK_UPDATE
+} from '../../components/Editor/Slider/Settings/CanvasDetails/Properties/blocks/Card/BackgroundMedia/Image/BackgroundMediaImage'
+import {
   MULTISELECT_BLOCK_UPDATE,
   Multiselect
 } from '../../components/Editor/Slider/Settings/CanvasDetails/Properties/blocks/Multiselect/Multiselect'
+import { Spacer } from '../../components/Editor/Slider/Settings/CanvasDetails/Properties/blocks/Spacer/Spacer'
+import { SPACER_SPACING_UPDATE } from '../../components/Editor/Slider/Settings/CanvasDetails/Properties/blocks/Spacer/Spacing/Spacing'
 import { DescriptionEdit } from '../../components/Editor/Slider/Settings/SocialDetails/DescriptionEdit/DescriptionEdit'
 import { TitleEdit } from '../../components/Editor/Slider/Settings/SocialDetails/TitleEdit/TitleEdit'
 import { TextFieldForm } from '../../components/TextFieldForm'
@@ -234,10 +240,47 @@ function withCardBlur(
   }
 }
 
-function startBlurDrag(): void {
-  const slider = screen
-    .getByRole('slider', { name: 'Backdrop blur slider' })
-    .closest('.MuiSlider-root')!
+function withSliderBlock(
+  journey: GetAdminJourney['journey'],
+  control: 'Spacer Height' | 'Image Zoom',
+  value = 100
+): GetAdminJourney['journey'] {
+  return {
+    ...journey,
+    blocks: [
+      ...journey.blocks!.map((block) =>
+        block.__typename === 'CardBlock' && control === 'Image Zoom'
+          ? { ...block, coverBlockId: 'image' }
+          : block
+      ),
+      control === 'Spacer Height'
+        ? {
+            __typename: 'SpacerBlock',
+            id: 'spacer',
+            parentBlockId: 'card-a',
+            parentOrder: 1,
+            spacing: value
+          }
+        : {
+            __typename: 'ImageBlock',
+            id: 'image',
+            parentBlockId: 'card-a',
+            parentOrder: null,
+            src: 'https://example.com/image.jpg',
+            alt: 'Background',
+            width: 1920,
+            height: 1080,
+            blurhash: '',
+            scale: value,
+            focalLeft: 50,
+            focalTop: 50,
+            customizable: null
+          }
+    ]
+  }
+}
+
+function startSliderDrag(slider: Element, clientX: number): void {
   vi.spyOn(slider, 'getBoundingClientRect').mockReturnValue({
     left: 0,
     right: 100,
@@ -254,9 +297,18 @@ function startBlurDrag(): void {
     new MouseEvent('pointerdown', {
       bubbles: true,
       button: 0,
-      clientX: 40,
+      clientX,
       clientY: 5
     })
+  )
+}
+
+function startBlurDrag(): void {
+  startSliderDrag(
+    screen
+      .getByRole('slider', { name: 'Backdrop blur slider' })
+      .closest('.MuiSlider-root')!,
+    40
   )
 }
 
@@ -288,8 +340,15 @@ function View(): ReactElement {
   const multiselect = card?.children.find(
     (block) => block.__typename === 'MultiselectBlock'
   )
+  const spacer = card?.children.find(
+    (block) => block.__typename === 'SpacerBlock'
+  )
   return (
     <>
+      {spacer?.__typename === 'SpacerBlock' && <Spacer {...spacer} />}
+      {card?.__typename === 'CardBlock' && card.coverBlockId != null && (
+        <BackgroundMediaImage cardBlock={card} />
+      )}
       {multiselect?.__typename === 'MultiselectBlock' && (
         <Multiselect {...multiselect} />
       )}
@@ -395,7 +454,9 @@ const SnapshotEditor = memo(function SnapshotEditor({
             steps[0]?.children[0]?.__typename === 'CardBlock' &&
             steps[0].children[0].fullscreen === true
               ? steps[0].children[0]
-              : steps[0]?.children[0]?.children[0],
+              : (steps[0]?.children[0]?.children.find(
+                  (block) => block.__typename === 'SpacerBlock'
+                ) ?? steps[0]?.children[0]?.children[0]),
           activeSlide: ActiveSlide.Content,
           activeContent: ActiveContent.Canvas
         }}
@@ -521,6 +582,190 @@ function setup(
 }
 
 describe('automatic Admin snapshot application', () => {
+  describe.each(['Spacer Height', 'Image Zoom'] as const)(
+    '%s gesture',
+    (control) => {
+      const isSpacer = control === 'Spacer Height'
+      const sliderValue = isSpacer ? '200' : '1.5'
+      const savedValue = isSpacer ? '100' : '1'
+      const dragX = isSpacer ? 47 : 50
+      const operation = isSpacer
+        ? 'SpacerSpacingUpdate'
+        : 'CoverImageBlockUpdate'
+      const adminSave = {
+        revision: '0',
+        currentRevision: '1',
+        focusStepId: null,
+        agentActive: false
+      }
+      const getSlider = () => screen.getByRole('slider')
+      const startDrag = () =>
+        startSliderDrag(getSlider().closest('.MuiSlider-root')!, dragX)
+      const endDrag = () =>
+        fireEvent(
+          document,
+          new MouseEvent('pointerup', {
+            bubbles: true,
+            button: 0,
+            clientX: dragX,
+            clientY: 5
+          })
+        )
+
+      it('preserves a held draft through a remote save until local save settlement', async () => {
+        const savedJourney = withSliderBlock(
+          pollJourney('Admin label'),
+          control,
+          isSpacer ? 300 : 180
+        )
+        const savedBlock = withSliderBlock(
+          initialJourney,
+          control,
+          isSpacer ? 200 : 150
+        ).blocks!.at(-1)!
+        const saved = vi.fn(() => ({
+          data: isSpacer
+            ? { spacerBlockUpdate: savedBlock }
+            : { imageBlockUpdate: savedBlock }
+        }))
+        const view = setup(
+          [
+            revisionMock(adminSave),
+            journeyMock(savedJourney),
+            positionsMock(),
+            {
+              request: isSpacer
+                ? {
+                    query: SPACER_SPACING_UPDATE,
+                    variables: { id: 'spacer', spacing: 200 }
+                  }
+                : {
+                    query: COVER_IMAGE_BLOCK_UPDATE,
+                    variables: {
+                      id: 'image',
+                      input: {
+                        src: 'https://example.com/image.jpg',
+                        scale: 150
+                      }
+                    }
+                  },
+              result: saved,
+              delay: 400
+            }
+          ],
+          withSliderBlock(initialJourney, control)
+        )
+        vi.mocked(getMutationActivity).mockImplementation(() =>
+          view.activity.snapshot()
+        )
+        try {
+          startDrag()
+          expect(getSlider()).toHaveValue(sliderValue)
+          await view.notify(adminSave)
+          await act(async () => {
+            await new Promise((resolve) => setTimeout(resolve, 100))
+          })
+          expect(getSlider()).toHaveValue(sliderValue)
+          expect(view.operations).not.toContain('GetAdminJourney')
+          expect(hasUnsavedEditorDraft()).toBe(true)
+          expect(view.operations).not.toContain(operation)
+          endDrag()
+          expect(view.activity.snapshot().pending).toBe(1)
+          expect(hasUnsavedEditorDraft()).toBe(false)
+          await view.notify(adminSave)
+          expect(view.operations).not.toContain('GetAdminJourney')
+          await waitFor(() => expect(saved).toHaveBeenCalledOnce())
+          expect(
+            await screen.findByText('Admin label', { exact: true })
+          ).toBeInTheDocument()
+          await waitFor(() =>
+            expect(getSlider()).toHaveValue(isSpacer ? '300' : '1.8')
+          )
+          expect(hasUnsavedEditorDraft()).toBe(false)
+        } finally {
+          view.unmount()
+          vi.mocked(getMutationActivity).mockReturnValue({
+            pending: 0,
+            revision: 0,
+            settled: 0
+          })
+        }
+      })
+
+      it('defers a snapshot when the drag starts during its read', async () => {
+        const journey = withSliderBlock(
+          freshJourney,
+          control,
+          isSpacer ? 300 : 180
+        )
+        const read = vi.fn(() => ({ data: { journey } }))
+        const view = setup(
+          [
+            revisionMock(adminSave),
+            { ...journeyMock(journey, 200), result: read },
+            positionsMock()
+          ],
+          withSliderBlock(initialJourney, control)
+        )
+        await view.notify(adminSave)
+        await waitFor(() =>
+          expect(view.operations).toContain('GetAdminJourney')
+        )
+        startDrag()
+        await waitFor(() => expect(read).toHaveBeenCalledOnce())
+        await waitFor(() =>
+          expect(
+            view.operations.filter((name) => name === 'AdminJourneyUpdate')
+          ).toHaveLength(2)
+        )
+        expect(screen.getByTestId('graph')).toHaveTextContent(
+          'Original heading'
+        )
+        expect(getSlider()).toHaveValue(sliderValue)
+        expect(hasUnsavedEditorDraft()).toBe(true)
+        expect(view.operations).not.toContain(operation)
+      })
+
+      it('cancels an unchanged draft on MCP refresh without saving on pointer release', async () => {
+        const laterAdminSave = { ...notice, currentRevision: '3' }
+        const view = setup(
+          [
+            { ...revisionMock(), maxUsageCount: 2 },
+            journeyMock(withSliderBlock(freshJourney, control)),
+            positionsMock(),
+            revisionMock(laterAdminSave),
+            journeyMock(withSliderBlock(pollJourney('Admin label'), control))
+          ],
+          withSliderBlock(initialJourney, control)
+        )
+        startDrag()
+        await view.notify()
+        await waitFor(() =>
+          expect(screen.getByTestId('graph')).toHaveTextContent('MCP heading')
+        )
+        await waitFor(() => expect(getSlider()).toHaveValue(savedValue))
+        expect(hasUnsavedEditorDraft()).toBe(false)
+        fireEvent(
+          document,
+          new MouseEvent('pointermove', {
+            bubbles: true,
+            buttons: 1,
+            clientX: 60,
+            clientY: 5
+          })
+        )
+        endDrag()
+        expect(getSlider()).toHaveValue(savedValue)
+        expect(view.operations).not.toContain(operation)
+        await view.notify(laterAdminSave)
+        expect(
+          await screen.findByText('Admin label', { exact: true })
+        ).toBeInTheDocument()
+        expect(view.operations).not.toContain(operation)
+      })
+    }
+  )
+
   it('preserves a Backdrop blur drag until release and save settlement', async () => {
     const adminSave = {
       revision: '0',
