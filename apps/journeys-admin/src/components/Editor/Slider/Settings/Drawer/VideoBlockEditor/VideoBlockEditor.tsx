@@ -15,6 +15,7 @@ import {
   BlockFields_VideoBlock as VideoBlock
 } from '../../../../../../../__generated__/BlockFields'
 import { VideoBlockUpdateInput } from '../../../../../../../__generated__/globalTypes'
+import { useEditorSnapshotGeneration } from '../../../../../../libs/useAdminJourneyQuery/editorSnapshot'
 import { BlockCustomizationToggle } from '../../CanvasDetails/Properties/controls/BlockCustomizationToggle'
 
 import { Source } from './Source'
@@ -43,6 +44,7 @@ export function VideoBlockEditor({
   const { t } = useTranslation('apps-journeys-admin')
   const { customizableMedia } = useFlags()
   const { journey } = useJourney()
+  const snapshotGeneration = useEditorSnapshotGeneration()
   const posterBlock = selectedBlock?.children.find(
     (child) => child.id === (selectedBlock as VideoBlock).posterBlockId
   ) as ImageBlock | null
@@ -54,7 +56,7 @@ export function VideoBlockEditor({
 
   useEffect(() => {
     setNotesInputValue(videoBlock?.notes ?? '')
-  }, [videoBlock?.notes])
+  }, [videoBlock?.notes, snapshotGeneration])
 
   function handleNotesBlur(): void {
     const trimmed = notesInputValue.trim()
@@ -91,6 +93,9 @@ export function VideoBlockEditor({
                 label={t('Template Adapter Notes (opt.)')}
                 placeholder={t('e.g. trailer, intro')}
                 value={notesInputValue}
+                data-editor-dirty={
+                  notesInputValue.trim() !== (videoBlock?.notes ?? '').trim()
+                }
                 onChange={(e) => setNotesInputValue(e.target.value)}
                 onBlur={handleNotesBlur}
                 helperText={

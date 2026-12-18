@@ -17,6 +17,7 @@ import { Dialog } from '@core/shared/ui/Dialog'
 import { TabPanel, tabA11yProps } from '@core/shared/ui/TabPanel'
 
 import { JourneyFeature } from '../../../../../../../__generated__/JourneyFeature'
+import { useEditorSnapshotGeneration } from '../../../../../../libs/useAdminJourneyQuery/editorSnapshot'
 import { useJourneyCustomizationDescriptionUpdateMutation } from '../../../../../../libs/useJourneyCustomizationDescriptionUpdateMutation'
 import { useJourneyUpdateMutation } from '../../../../../../libs/useJourneyUpdateMutation'
 
@@ -50,6 +51,7 @@ export function TemplateSettingsDialog({
 }: TemplateSettingsFormProp): ReactElement {
   const [tab, setTab] = useState(0)
   const { t } = useTranslation('apps-journeys-admin')
+  const snapshotGeneration = useEditorSnapshotGeneration()
   const smUp = useMediaQuery((theme: Theme) => theme.breakpoints.up('sm'))
   const { journey } = useJourney()
   const [journeySettingsUpdate] = useJourneyUpdateMutation()
@@ -164,12 +166,13 @@ export function TemplateSettingsDialog({
 
   return (
     <Formik
+      key={snapshotGeneration}
       initialValues={initialValues}
       onSubmit={handleSubmit}
       enableReinitialize
     >
-      {({ handleSubmit, isSubmitting, resetForm }) => (
-        <Form>
+      {({ handleSubmit, isSubmitting, resetForm, dirty }) => (
+        <Form data-editor-dirty={open && dirty}>
           <Dialog
             data-testid="TemplateSettingsDialog"
             open={open}

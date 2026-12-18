@@ -12,7 +12,7 @@ import {
   waitFor
 } from '@testing-library/react'
 import { GraphQLError } from 'graphql'
-import { ReactElement, memo, useMemo } from 'react'
+import { ComponentProps, ReactElement, memo, useMemo } from 'react'
 import { Observable, Observer } from 'rxjs'
 
 import { TreeBlock } from '@core/journeys/ui/block'
@@ -24,6 +24,7 @@ import {
   useEditor
 } from '@core/journeys/ui/EditorProvider'
 import { JourneyProvider } from '@core/journeys/ui/JourneyProvider'
+import { RadioOption } from '@core/journeys/ui/RadioOption'
 import { defaultJourney } from '@core/journeys/ui/TemplateView/data'
 import { transformer } from '@core/journeys/ui/transformer'
 
@@ -33,6 +34,24 @@ import {
   JourneyUpdateContext
 } from '../../components/Editor/JourneyUpdateContext'
 import { InlineEditWrapper } from '../../components/Editor/Slider/Content/Canvas/InlineEditWrapper/InlineEditWrapper'
+import {
+  BackgroundColor,
+  CARD_BLOCK_BACKDROP_BLUR_UPDATE
+} from '../../components/Editor/Slider/Settings/CanvasDetails/Properties/blocks/Card/BackgroundColor/BackgroundColor'
+import { ColorOpacityField } from '../../components/Editor/Slider/Settings/CanvasDetails/Properties/blocks/Card/BackgroundColor/ColorOpacityField/ColorOpacityField'
+import { DebouncedHexColorPicker } from '../../components/Editor/Slider/Settings/CanvasDetails/Properties/blocks/Card/BackgroundColor/DebouncedHexColorPicker'
+import {
+  BackgroundMediaImage,
+  COVER_IMAGE_BLOCK_UPDATE
+} from '../../components/Editor/Slider/Settings/CanvasDetails/Properties/blocks/Card/BackgroundMedia/Image/BackgroundMediaImage'
+import {
+  MULTISELECT_BLOCK_UPDATE,
+  Multiselect
+} from '../../components/Editor/Slider/Settings/CanvasDetails/Properties/blocks/Multiselect/Multiselect'
+import { Spacer } from '../../components/Editor/Slider/Settings/CanvasDetails/Properties/blocks/Spacer/Spacer'
+import { SPACER_SPACING_UPDATE } from '../../components/Editor/Slider/Settings/CanvasDetails/Properties/blocks/Spacer/Spacing/Spacing'
+import { DescriptionEdit } from '../../components/Editor/Slider/Settings/SocialDetails/DescriptionEdit/DescriptionEdit'
+import { TitleEdit } from '../../components/Editor/Slider/Settings/SocialDetails/TitleEdit/TitleEdit'
 import { TextFieldForm } from '../../components/TextFieldForm'
 import { ThemeProvider } from '../../components/ThemeProvider'
 import { getMutationActivity } from '../apolloClient'
@@ -43,8 +62,9 @@ import {
   EditorSnapshotLink,
   editorDispatchLink
 } from '../apolloClient/EditorSnapshotLink'
+import { MutationActivityLink } from '../apolloClient/MutationActivityLink/MutationActivityLink'
 
-import { cancelEditorDrafts } from './editorSnapshot'
+import { cancelEditorDrafts, hasUnsavedEditorDraft } from './editorSnapshot'
 import {
   ADMIN_JOURNEY_UPDATE,
   GET_ADMIN_JOURNEY,
@@ -52,6 +72,27 @@ import {
   JourneyUpdateNotice,
   useAdminJourneyQuery
 } from './useAdminJourneyQuery'
+
+vi.mock('react-colorful', () => ({
+  HexColorPicker: ({
+    color,
+    onChange,
+    ...props
+  }: ComponentProps<typeof DebouncedHexColorPicker>) => (
+    <Button component="div" {...props} onClick={() => onChange?.('#123456')}>
+      {color}
+    </Button>
+  ),
+  HexAlphaColorPicker: ({
+    color,
+    onChange,
+    ...props
+  }: ComponentProps<typeof DebouncedHexColorPicker>) => (
+    <Button component="div" {...props} onClick={() => onChange?.('#12345678')}>
+      {color}
+    </Button>
+  )
+}))
 
 vi.mock('../apolloClient', () => ({
   getMutationActivity: vi.fn(() => ({ pending: 0, revision: 0, settled: 0 }))
@@ -115,15 +156,202 @@ const freshJourney: GetAdminJourney['journey'] = {
   ]
 }
 
+function pollJourney(label: string): GetAdminJourney['journey'] {
+  return {
+    ...initialJourney,
+    blocks: [
+      ...initialJourney.blocks!,
+      {
+        __typename: 'RadioQuestionBlock',
+        id: 'poll',
+        parentBlockId: 'card-a',
+        parentOrder: 1,
+        gridView: false
+      },
+      {
+        __typename: 'RadioOptionBlock',
+        id: 'option',
+        parentBlockId: 'poll',
+        parentOrder: 0,
+        label,
+        action: null,
+        pollOptionImageBlockId: null,
+        eventLabel: null
+      }
+    ]
+  }
+}
+
+function multiselectJourney(
+  journey: GetAdminJourney['journey'],
+  min: number | null,
+  max: number | null
+): GetAdminJourney['journey'] {
+  return {
+    ...journey,
+    blocks: [
+      ...journey.blocks!,
+      {
+        __typename: 'MultiselectBlock',
+        id: 'multiselect',
+        parentBlockId: 'card-a',
+        parentOrder: 1,
+        min,
+        max
+      },
+      ...[0, 1, 2].map((index) => ({
+        __typename: 'MultiselectOptionBlock' as const,
+        id: 'multiselect-option-' + index,
+        parentBlockId: 'multiselect',
+        parentOrder: index,
+        label: 'Option ' + index
+      }))
+    ]
+  }
+}
+
+function withCardColor(
+  journey: GetAdminJourney['journey'],
+  color = '#FFFFFF80'
+): GetAdminJourney['journey'] {
+  return {
+    ...journey,
+    blocks:
+      journey.blocks?.map((block) =>
+        block.__typename === 'CardBlock'
+          ? { ...block, backgroundColor: color }
+          : block
+      ) ?? null
+  }
+}
+
+function withCardBlur(
+  journey: GetAdminJourney['journey'],
+  blur: number | null = 20
+): GetAdminJourney['journey'] {
+  return {
+    ...journey,
+    blocks:
+      journey.blocks?.map((block) =>
+        block.__typename === 'CardBlock'
+          ? { ...block, fullscreen: true, backdropBlur: blur }
+          : block
+      ) ?? null
+  }
+}
+
+function withSliderBlock(
+  journey: GetAdminJourney['journey'],
+  control: 'Spacer Height' | 'Image Zoom',
+  value = 100
+): GetAdminJourney['journey'] {
+  return {
+    ...journey,
+    blocks: [
+      ...journey.blocks!.map((block) =>
+        block.__typename === 'CardBlock' && control === 'Image Zoom'
+          ? { ...block, coverBlockId: 'image' }
+          : block
+      ),
+      control === 'Spacer Height'
+        ? {
+            __typename: 'SpacerBlock',
+            id: 'spacer',
+            parentBlockId: 'card-a',
+            parentOrder: 1,
+            spacing: value
+          }
+        : {
+            __typename: 'ImageBlock',
+            id: 'image',
+            parentBlockId: 'card-a',
+            parentOrder: null,
+            src: 'https://example.com/image.jpg',
+            alt: 'Background',
+            width: 1920,
+            height: 1080,
+            blurhash: '',
+            scale: value,
+            focalLeft: 50,
+            focalTop: 50,
+            customizable: null
+          }
+    ]
+  }
+}
+
+function startSliderDrag(slider: Element, clientX: number): void {
+  vi.spyOn(slider, 'getBoundingClientRect').mockReturnValue({
+    left: 0,
+    right: 100,
+    top: 0,
+    bottom: 10,
+    width: 100,
+    height: 10,
+    x: 0,
+    y: 0,
+    toJSON: () => ({})
+  })
+  fireEvent(
+    slider,
+    new MouseEvent('pointerdown', {
+      bubbles: true,
+      button: 0,
+      clientX,
+      clientY: 5
+    })
+  )
+}
+
+function startBlurDrag(): void {
+  startSliderDrag(
+    screen
+      .getByRole('slider', { name: 'Backdrop blur slider' })
+      .closest('.MuiSlider-root')!,
+    40
+  )
+}
+
+function endBlurDrag(): void {
+  fireEvent(
+    document,
+    new MouseEvent('pointerup', {
+      bubbles: true,
+      button: 0,
+      clientX: 40,
+      clientY: 5
+    })
+  )
+}
+
+const pickerChange = vi.fn()
+const colorChange = vi.fn()
 const submit = vi.fn()
 function View(): ReactElement {
   const { state } = useEditor()
   const { state: commands, add } = useCommand()
+  const card = state.steps?.[0]?.children[0]
   const heading = state.steps?.[0]?.children[0]?.children.find(
     (block) => block.__typename === 'TypographyBlock'
   )
+  const option = state.steps?.[0]?.children[0]?.children.find(
+    (block) => block.__typename === 'RadioQuestionBlock'
+  )?.children[0]
+  const multiselect = card?.children.find(
+    (block) => block.__typename === 'MultiselectBlock'
+  )
+  const spacer = card?.children.find(
+    (block) => block.__typename === 'SpacerBlock'
+  )
   return (
     <>
+      {spacer?.__typename === 'SpacerBlock' && <Spacer {...spacer} />}
+      {card?.__typename === 'CardBlock' && card.coverBlockId != null && (
+        <BackgroundMediaImage cardBlock={card} />
+      )}
+      {multiselect?.__typename === 'MultiselectBlock' && (
+        <Multiselect {...multiselect} />
+      )}
       <Typography data-testid="selection">{`${state.selectedStep?.id} ${state.selectedBlock?.id} ${state.activeSlide} ${state.activeContent}`}</Typography>
       <Typography data-testid="graph">{JSON.stringify(state.steps)}</Typography>
       <Button
@@ -143,11 +371,39 @@ function View(): ReactElement {
         initialValue="Saved"
         onSubmit={submit}
       />
+      {card?.__typename === 'CardBlock' && card.fullscreen === true && (
+        <BackgroundColor />
+      )}
+      <TitleEdit />
+      <DescriptionEdit />
+      {card?.__typename === 'CardBlock' && card.backgroundColor != null && (
+        <ColorOpacityField
+          color={card.backgroundColor}
+          onColorChange={colorChange}
+        />
+      )}
+      {card?.__typename === 'CardBlock' && card.backgroundColor != null && (
+        <DebouncedHexColorPicker
+          color={card.backgroundColor}
+          enableAlpha
+          onChange={(color) => pickerChange(color)}
+          data-testid="card-picker"
+        />
+      )}
+      {heading?.__typename === 'TypographyBlock' &&
+        heading.settings?.color != null && (
+          <DebouncedHexColorPicker
+            color={heading.settings.color}
+            onChange={(color) => pickerChange(color)}
+            data-testid="typography-picker"
+          />
+        )}
       {heading?.__typename === 'TypographyBlock' && (
         <InlineEditWrapper block={heading}>
           <Typography>{heading.content}</Typography>
         </InlineEditWrapper>
       )}
+      {option?.__typename === 'RadioOptionBlock' && <RadioOption {...option} />}
     </>
   )
 }
@@ -194,7 +450,13 @@ const SnapshotEditor = memo(function SnapshotEditor({
         initialState={{
           steps,
           selectedStep: steps[0],
-          selectedBlock: steps[0]?.children[0]?.children[0],
+          selectedBlock:
+            steps[0]?.children[0]?.__typename === 'CardBlock' &&
+            steps[0].children[0].fullscreen === true
+              ? steps[0].children[0]
+              : (steps[0]?.children[0]?.children.find(
+                  (block) => block.__typename === 'SpacerBlock'
+                ) ?? steps[0]?.children[0]?.children[0]),
           activeSlide: ActiveSlide.Content,
           activeContent: ActiveContent.Canvas
         }}
@@ -255,20 +517,23 @@ function setup(
     revisionMock(),
     journeyMock(),
     positionsMock()
-  ]
+  ],
+  seededJourney = initialJourney
 ) {
   const cache = createCache()
   cache.writeQuery({
     query: GET_ADMIN_JOURNEY,
     variables: { id: defaultJourney.id },
-    data: { journey: initialJourney }
+    data: { journey: seededJourney }
   })
   const snapshots = new EditorSnapshotLink()
   vi.mocked(getEditorSnapshotLink).mockReturnValue(snapshots)
   let observer: Observer<ApolloLink.Result> | undefined
   const disposed = vi.fn()
   const operations: string[] = []
+  const activity = new MutationActivityLink()
   const link = ApolloLink.from([
+    activity,
     snapshots,
     new DebounceLink(500),
     editorDispatchLink,
@@ -297,9 +562,14 @@ function setup(
   )
   return {
     cache,
+    activity,
     disposed,
     operations,
     ...view,
+    notifyNow: (value: JourneyUpdateNotice) => {
+      expect(observer).toBeDefined()
+      act(() => observer?.next({ data: { adminJourneyUpdate: value } }))
+    },
     notify: async (value = notice) => {
       await waitFor(() => expect(observer).toBeDefined())
       act(() => observer?.next({ data: { adminJourneyUpdate: value } }))
@@ -312,11 +582,1423 @@ function setup(
 }
 
 describe('automatic Admin snapshot application', () => {
+  describe.each([
+    {
+      control: 'Spacer Height',
+      dragX: 47,
+      savedValue: '100',
+      heldValue: '200',
+      blur: 20
+    },
+    {
+      control: 'Image Zoom',
+      dragX: 40,
+      savedValue: '1',
+      heldValue: '1.4',
+      blur: 20
+    },
+    {
+      control: 'Backdrop blur',
+      dragX: 40,
+      savedValue: '80',
+      heldValue: '40',
+      blur: 20
+    },
+    {
+      control: 'Backdrop blur',
+      dragX: 40,
+      savedValue: '80',
+      heldValue: '40',
+      blur: null
+    },
+    {
+      control: 'Multiselect',
+      dragX: 0,
+      savedValue: '1',
+      heldValue: '0',
+      blur: 20
+    }
+  ] as const)(
+    '$control canceled gesture with saved blur $blur',
+    ({ control, dragX, savedValue, heldValue, blur }) => {
+      it.each(['touchcancel', 'pointercancel'] as const)(
+        'restores saved values after %s and permits a later Admin refresh without saving',
+        async (cancelEvent) => {
+          const seed = (journey: GetAdminJourney['journey']) => {
+            if (control === 'Backdrop blur') return withCardBlur(journey, blur)
+            if (control === 'Multiselect')
+              return multiselectJourney(journey, 1, 3)
+            return withSliderBlock(journey, control)
+          }
+          const adminSave = {
+            revision: '0',
+            currentRevision: '1',
+            focusStepId: null,
+            agentActive: false
+          }
+          const view = setup(
+            [
+              revisionMock(adminSave),
+              journeyMock(seed(pollJourney('Admin label'))),
+              positionsMock()
+            ],
+            seed(initialJourney)
+          )
+          const getSlider = () =>
+            control === 'Multiselect'
+              ? screen.getByRole('slider', { name: 'Min selections' })
+              : screen.getByRole('slider')
+          const slider = getSlider().closest('.MuiSlider-root')!
+          if (cancelEvent === 'pointercancel') {
+            startSliderDrag(slider, dragX)
+          } else {
+            vi.spyOn(slider, 'getBoundingClientRect').mockReturnValue({
+              left: 0,
+              right: 100,
+              top: 0,
+              bottom: 10,
+              width: 100,
+              height: 10,
+              x: 0,
+              y: 0,
+              toJSON: () => ({})
+            })
+            fireEvent.touchStart(slider, {
+              changedTouches: [{ identifier: 1, clientX: dragX, clientY: 5 }]
+            })
+          }
+          expect(getSlider()).toHaveValue(heldValue)
+          expect(hasUnsavedEditorDraft()).toBe(true)
+          if (cancelEvent === 'touchcancel') {
+            fireEvent.touchCancel(slider, {
+              changedTouches: [{ identifier: 1, clientX: dragX, clientY: 5 }]
+            })
+          } else {
+            fireEvent(
+              slider,
+              new MouseEvent('pointercancel', { bubbles: true })
+            )
+          }
+          expect(getSlider()).toHaveValue(savedValue)
+          expect(hasUnsavedEditorDraft()).toBe(false)
+          fireEvent.touchMove(document, {
+            changedTouches: [{ identifier: 1, clientX: 70, clientY: 5 }]
+          })
+          fireEvent.touchEnd(document, {
+            changedTouches: [{ identifier: 1, clientX: 70, clientY: 5 }]
+          })
+          fireEvent(
+            document,
+            new MouseEvent('pointermove', {
+              bubbles: true,
+              buttons: 1,
+              clientX: 70,
+              clientY: 5
+            })
+          )
+          fireEvent(
+            document,
+            new MouseEvent('pointerup', {
+              bubbles: true,
+              button: 0,
+              clientX: 70,
+              clientY: 5
+            })
+          )
+          expect(getSlider()).toHaveValue(savedValue)
+          expect(hasUnsavedEditorDraft()).toBe(false)
+          if (control === 'Backdrop blur') {
+            expect(
+              view.cache
+                .readQuery<GetAdminJourney>({
+                  query: GET_ADMIN_JOURNEY,
+                  variables: { id: defaultJourney.id }
+                })
+                ?.journey.blocks?.find(
+                  (block) => block.__typename === 'CardBlock'
+                )
+            ).toMatchObject({
+              backdropBlur: blur
+            })
+          }
+          expect(view.activity.snapshot().pending).toBe(0)
+          expect(screen.getByRole('button', { name: 'Undo' })).toBeDisabled()
+          await view.notify(adminSave)
+          expect(
+            await screen.findByText('Admin label', { exact: true })
+          ).toBeInTheDocument()
+          expect(
+            view.operations.filter((name) =>
+              [
+                'SpacerSpacingUpdate',
+                'CoverImageBlockUpdate',
+                'CardBlockBackdropBlurUpdate',
+                'MultiselectBlockUpdate_SettingsPanel'
+              ].includes(name)
+            )
+          ).toEqual([])
+          expect(hasUnsavedEditorDraft()).toBe(false)
+        }
+      )
+    }
+  )
+
+  describe('Adjust View gesture', () => {
+    const adminSave = {
+      revision: '0',
+      currentRevision: '1',
+      focusStepId: null,
+      agentActive: false
+    }
+    const getPoint = () => screen.getByTestId('focal-point-dot')
+    const getImage = () => getPoint().parentElement!
+    const cachedPoint = (view: ReturnType<typeof setup>, optimistic = true) => {
+      const image = view.cache.extract(optimistic)['ImageBlock:image']
+      return { focalLeft: image?.focalLeft, focalTop: image?.focalTop }
+    }
+    const startDrag = () => {
+      const image = getImage()
+      image.setPointerCapture = vi.fn()
+      vi.spyOn(image, 'getBoundingClientRect').mockReturnValue({
+        left: 0,
+        right: 100,
+        top: 0,
+        bottom: 100,
+        width: 100,
+        height: 100,
+        x: 0,
+        y: 0,
+        toJSON: () => ({})
+      })
+      fireEvent(
+        image,
+        new MouseEvent('pointerdown', {
+          bubbles: true,
+          button: 0,
+          clientX: 80,
+          clientY: 20
+        })
+      )
+      return image
+    }
+    const endDrag = (image: Element) =>
+      fireEvent(
+        image,
+        new MouseEvent('pointerup', { bubbles: true, button: 0 })
+      )
+
+    it('preserves a held preview through cover removal until local save settlement', async () => {
+      const saved = vi.fn(() => ({
+        data: {
+          imageBlockUpdate: {
+            ...withSliderBlock(initialJourney, 'Image Zoom').blocks!.at(-1),
+            focalLeft: 80,
+            focalTop: 20
+          }
+        }
+      }))
+      const view = setup(
+        [
+          revisionMock(adminSave),
+          journeyMock(pollJourney('Admin label')),
+          positionsMock(),
+          {
+            request: {
+              query: COVER_IMAGE_BLOCK_UPDATE,
+              variables: {
+                id: 'image',
+                input: {
+                  src: 'https://example.com/image.jpg',
+                  alt: 'Background',
+                  blurhash: '',
+                  width: 1920,
+                  height: 1080,
+                  focalLeft: 80,
+                  focalTop: 20
+                }
+              }
+            },
+            result: saved,
+            delay: 400
+          }
+        ],
+        withSliderBlock(initialJourney, 'Image Zoom')
+      )
+      vi.mocked(getMutationActivity).mockImplementation(() =>
+        view.activity.snapshot()
+      )
+      try {
+        const image = startDrag()
+        await waitFor(() =>
+          expect(cachedPoint(view)).toEqual({ focalLeft: 80, focalTop: 20 })
+        )
+        expect(cachedPoint(view, false)).toEqual({
+          focalLeft: 50,
+          focalTop: 50
+        })
+        await view.notify(adminSave)
+        await act(async () => {
+          await new Promise((resolve) => setTimeout(resolve, 100))
+        })
+        expect(getPoint()).toHaveStyle({ left: '80%', top: '20%' })
+        expect(view.operations).not.toContain('GetAdminJourney')
+        expect(hasUnsavedEditorDraft()).toBe(true)
+        expect(view.operations).not.toContain('CoverImageBlockUpdate')
+        endDrag(image)
+        expect(view.activity.snapshot().pending).toBe(1)
+        expect(hasUnsavedEditorDraft()).toBe(false)
+        await view.notify(adminSave)
+        expect(view.operations).not.toContain('GetAdminJourney')
+        await waitFor(() => expect(saved).toHaveBeenCalledOnce())
+        expect(
+          await screen.findByText('Admin label', { exact: true })
+        ).toBeInTheDocument()
+        expect(screen.queryByTestId('focal-point-dot')).not.toBeInTheDocument()
+      } finally {
+        view.unmount()
+        vi.mocked(getMutationActivity).mockReturnValue({
+          pending: 0,
+          revision: 0,
+          settled: 0
+        })
+      }
+    })
+
+    it('defers cover removal when a drag starts during the snapshot read', async () => {
+      const read = vi.fn(() => ({ data: { journey: freshJourney } }))
+      const view = setup(
+        [
+          revisionMock(adminSave),
+          { ...journeyMock(freshJourney, 200), result: read },
+          positionsMock()
+        ],
+        withSliderBlock(initialJourney, 'Image Zoom')
+      )
+      await view.notify(adminSave)
+      await waitFor(() => expect(view.operations).toContain('GetAdminJourney'))
+      startDrag()
+      await waitFor(() => expect(read).toHaveBeenCalledOnce())
+      await waitFor(() =>
+        expect(
+          view.operations.filter((name) => name === 'AdminJourneyUpdate')
+        ).toHaveLength(2)
+      )
+      expect(screen.getByTestId('graph')).toHaveTextContent('Original heading')
+      expect(getPoint()).toHaveStyle({ left: '80%', top: '20%' })
+      expect(hasUnsavedEditorDraft()).toBe(true)
+      expect(view.operations).not.toContain('CoverImageBlockUpdate')
+    })
+
+    it.each([
+      { focalLeft: 50, focalTop: 50 },
+      { focalLeft: 80, focalTop: 20 },
+      { focalLeft: 30, focalTop: 70 },
+      { focalLeft: null, focalTop: null }
+    ])(
+      'cancels the held preview and shows the committed MCP point $focalLeft, $focalTop without saving',
+      async (committedPoint) => {
+        const laterAdminSave = { ...notice, currentRevision: '3' }
+        const committedJourney = withSliderBlock(freshJourney, 'Image Zoom')
+        const view = setup(
+          [
+            { ...revisionMock(), maxUsageCount: 2 },
+            journeyMock({
+              ...committedJourney,
+              blocks: committedJourney.blocks!.map((block) =>
+                block.__typename === 'ImageBlock'
+                  ? { ...block, ...committedPoint }
+                  : block
+              )
+            }),
+            positionsMock(),
+            revisionMock(laterAdminSave),
+            journeyMock(pollJourney('Admin label'))
+          ],
+          withSliderBlock(initialJourney, 'Image Zoom')
+        )
+        const image = startDrag()
+        await waitFor(() =>
+          expect(cachedPoint(view)).toEqual({ focalLeft: 80, focalTop: 20 })
+        )
+        await view.notify()
+        await waitFor(() =>
+          expect(screen.getByTestId('graph')).toHaveTextContent('MCP heading')
+        )
+        await waitFor(() =>
+          expect(getPoint()).toHaveStyle({
+            left: `${committedPoint.focalLeft ?? 50}%`,
+            top: `${committedPoint.focalTop ?? 50}%`
+          })
+        )
+        expect(cachedPoint(view)).toEqual(committedPoint)
+        expect(hasUnsavedEditorDraft()).toBe(false)
+        fireEvent(
+          image,
+          new MouseEvent('pointermove', {
+            bubbles: true,
+            buttons: 1,
+            clientX: 90,
+            clientY: 10
+          })
+        )
+        endDrag(image)
+        expect(getPoint()).toHaveStyle({
+          left: `${committedPoint.focalLeft ?? 50}%`,
+          top: `${committedPoint.focalTop ?? 50}%`
+        })
+        expect(view.operations).not.toContain('CoverImageBlockUpdate')
+        await view.notify(laterAdminSave)
+        expect(
+          await screen.findByText('Admin label', { exact: true })
+        ).toBeInTheDocument()
+        expect(view.operations).not.toContain('CoverImageBlockUpdate')
+      }
+    )
+
+    it.each(['Escape', 'pointercancel', 'no-op release'])(
+      'clears the held marker on %s and allows a later Admin refresh',
+      async (cancel) => {
+        const view = setup(
+          [
+            revisionMock(adminSave),
+            journeyMock(pollJourney('Admin label')),
+            positionsMock()
+          ],
+          withSliderBlock(initialJourney, 'Image Zoom')
+        )
+        const image = startDrag()
+        expect(hasUnsavedEditorDraft()).toBe(true)
+        if (cancel === 'Escape') fireEvent.keyDown(window, { key: 'Escape' })
+        else if (cancel === 'pointercancel')
+          fireEvent(image, new MouseEvent('pointercancel', { bubbles: true }))
+        else {
+          fireEvent(
+            image,
+            new MouseEvent('pointermove', {
+              bubbles: true,
+              clientX: 50,
+              clientY: 50
+            })
+          )
+          endDrag(image)
+        }
+        expect(hasUnsavedEditorDraft()).toBe(false)
+        endDrag(image)
+        expect(view.operations).not.toContain('CoverImageBlockUpdate')
+        await view.notify(adminSave)
+        expect(
+          await screen.findByText('Admin label', { exact: true })
+        ).toBeInTheDocument()
+      }
+    )
+  })
+
+  describe.each(['Spacer Height', 'Image Zoom'] as const)(
+    '%s gesture',
+    (control) => {
+      const isSpacer = control === 'Spacer Height'
+      const sliderValue = isSpacer ? '200' : '1.5'
+      const savedValue = isSpacer ? '100' : '1'
+      const dragX = isSpacer ? 47 : 50
+      const operation = isSpacer
+        ? 'SpacerSpacingUpdate'
+        : 'CoverImageBlockUpdate'
+      const adminSave = {
+        revision: '0',
+        currentRevision: '1',
+        focusStepId: null,
+        agentActive: false
+      }
+      const getSlider = () => screen.getByRole('slider')
+      const startDrag = () =>
+        startSliderDrag(getSlider().closest('.MuiSlider-root')!, dragX)
+      const endDrag = () =>
+        fireEvent(
+          document,
+          new MouseEvent('pointerup', {
+            bubbles: true,
+            button: 0,
+            clientX: dragX,
+            clientY: 5
+          })
+        )
+
+      it('preserves a held draft through a remote save until local save settlement', async () => {
+        const savedJourney = withSliderBlock(
+          pollJourney('Admin label'),
+          control,
+          isSpacer ? 300 : 180
+        )
+        const savedBlock = withSliderBlock(
+          initialJourney,
+          control,
+          isSpacer ? 200 : 150
+        ).blocks!.at(-1)!
+        const saved = vi.fn(() => ({
+          data: isSpacer
+            ? { spacerBlockUpdate: savedBlock }
+            : { imageBlockUpdate: savedBlock }
+        }))
+        const view = setup(
+          [
+            revisionMock(adminSave),
+            journeyMock(savedJourney),
+            positionsMock(),
+            {
+              request: isSpacer
+                ? {
+                    query: SPACER_SPACING_UPDATE,
+                    variables: { id: 'spacer', spacing: 200 }
+                  }
+                : {
+                    query: COVER_IMAGE_BLOCK_UPDATE,
+                    variables: {
+                      id: 'image',
+                      input: {
+                        src: 'https://example.com/image.jpg',
+                        scale: 150
+                      }
+                    }
+                  },
+              result: saved,
+              delay: 400
+            }
+          ],
+          withSliderBlock(initialJourney, control)
+        )
+        vi.mocked(getMutationActivity).mockImplementation(() =>
+          view.activity.snapshot()
+        )
+        try {
+          startDrag()
+          expect(getSlider()).toHaveValue(sliderValue)
+          await view.notify(adminSave)
+          await act(async () => {
+            await new Promise((resolve) => setTimeout(resolve, 100))
+          })
+          expect(getSlider()).toHaveValue(sliderValue)
+          expect(view.operations).not.toContain('GetAdminJourney')
+          expect(hasUnsavedEditorDraft()).toBe(true)
+          expect(view.operations).not.toContain(operation)
+          endDrag()
+          expect(view.activity.snapshot().pending).toBe(1)
+          expect(hasUnsavedEditorDraft()).toBe(false)
+          await view.notify(adminSave)
+          expect(view.operations).not.toContain('GetAdminJourney')
+          await waitFor(() => expect(saved).toHaveBeenCalledOnce())
+          expect(
+            await screen.findByText('Admin label', { exact: true })
+          ).toBeInTheDocument()
+          await waitFor(() =>
+            expect(getSlider()).toHaveValue(isSpacer ? '300' : '1.8')
+          )
+          expect(hasUnsavedEditorDraft()).toBe(false)
+        } finally {
+          view.unmount()
+          vi.mocked(getMutationActivity).mockReturnValue({
+            pending: 0,
+            revision: 0,
+            settled: 0
+          })
+        }
+      })
+
+      it('defers a snapshot when the drag starts during its read', async () => {
+        const journey = withSliderBlock(
+          freshJourney,
+          control,
+          isSpacer ? 300 : 180
+        )
+        const read = vi.fn(() => ({ data: { journey } }))
+        const view = setup(
+          [
+            revisionMock(adminSave),
+            { ...journeyMock(journey, 200), result: read },
+            positionsMock()
+          ],
+          withSliderBlock(initialJourney, control)
+        )
+        await view.notify(adminSave)
+        await waitFor(() =>
+          expect(view.operations).toContain('GetAdminJourney')
+        )
+        startDrag()
+        await waitFor(() => expect(read).toHaveBeenCalledOnce())
+        await waitFor(() =>
+          expect(
+            view.operations.filter((name) => name === 'AdminJourneyUpdate')
+          ).toHaveLength(2)
+        )
+        expect(screen.getByTestId('graph')).toHaveTextContent(
+          'Original heading'
+        )
+        expect(getSlider()).toHaveValue(sliderValue)
+        expect(hasUnsavedEditorDraft()).toBe(true)
+        expect(view.operations).not.toContain(operation)
+      })
+
+      it('cancels an unchanged draft on MCP refresh without saving on pointer release', async () => {
+        const laterAdminSave = { ...notice, currentRevision: '3' }
+        const view = setup(
+          [
+            { ...revisionMock(), maxUsageCount: 2 },
+            journeyMock(withSliderBlock(freshJourney, control)),
+            positionsMock(),
+            revisionMock(laterAdminSave),
+            journeyMock(withSliderBlock(pollJourney('Admin label'), control))
+          ],
+          withSliderBlock(initialJourney, control)
+        )
+        startDrag()
+        await view.notify()
+        await waitFor(() =>
+          expect(screen.getByTestId('graph')).toHaveTextContent('MCP heading')
+        )
+        await waitFor(() => expect(getSlider()).toHaveValue(savedValue))
+        expect(hasUnsavedEditorDraft()).toBe(false)
+        fireEvent(
+          document,
+          new MouseEvent('pointermove', {
+            bubbles: true,
+            buttons: 1,
+            clientX: 60,
+            clientY: 5
+          })
+        )
+        endDrag()
+        expect(getSlider()).toHaveValue(savedValue)
+        expect(view.operations).not.toContain(operation)
+        await view.notify(laterAdminSave)
+        expect(
+          await screen.findByText('Admin label', { exact: true })
+        ).toBeInTheDocument()
+        expect(view.operations).not.toContain(operation)
+      })
+    }
+  )
+
+  it('preserves a Backdrop blur drag until release and save settlement', async () => {
+    const adminSave = {
+      revision: '0',
+      currentRevision: '1',
+      focusStepId: null,
+      agentActive: false
+    }
+    const saved = vi.fn(() => ({
+      data: {
+        cardBlockUpdate: {
+          __typename: 'CardBlock',
+          id: 'card-a',
+          backdropBlur: 10
+        }
+      }
+    }))
+    const view = setup(
+      [
+        revisionMock(adminSave),
+        journeyMock(withCardBlur(pollJourney('Admin label'), 10)),
+        positionsMock(),
+        {
+          request: {
+            query: CARD_BLOCK_BACKDROP_BLUR_UPDATE,
+            variables: { id: 'card-a', input: { backdropBlur: 10 } }
+          },
+          result: saved,
+          delay: 400
+        }
+      ],
+      withCardBlur(initialJourney)
+    )
+    vi.mocked(getMutationActivity).mockImplementation(() =>
+      view.activity.snapshot()
+    )
+    try {
+      startBlurDrag()
+      expect(
+        screen.getByRole('slider', { name: 'Backdrop blur slider' })
+      ).toHaveValue('40')
+      await view.notify(adminSave)
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 100))
+      })
+      expect(
+        screen.getByRole('slider', { name: 'Backdrop blur slider' })
+      ).toHaveValue('40')
+      expect(view.operations).not.toContain('GetAdminJourney')
+      expect(hasUnsavedEditorDraft()).toBe(true)
+      expect(view.operations).not.toContain('CardBlockBackdropBlurUpdate')
+
+      endBlurDrag()
+      expect(view.activity.snapshot().pending).toBe(1)
+      expect(hasUnsavedEditorDraft()).toBe(false)
+      await view.notify(adminSave)
+      expect(view.operations).not.toContain('GetAdminJourney')
+      await waitFor(() => expect(saved).toHaveBeenCalledOnce())
+      expect(
+        await screen.findByText('Admin label', { exact: true })
+      ).toBeInTheDocument()
+      expect(
+        screen.getByRole('slider', { name: 'Backdrop blur slider' })
+      ).toHaveValue('40')
+      expect(hasUnsavedEditorDraft()).toBe(false)
+    } finally {
+      view.unmount()
+      vi.mocked(getMutationActivity).mockReturnValue({
+        pending: 0,
+        revision: 0,
+        settled: 0
+      })
+    }
+  })
+
+  it('defers an Admin snapshot when a Backdrop blur drag starts during its read', async () => {
+    const adminSave = {
+      revision: '0',
+      currentRevision: '1',
+      focusStepId: null,
+      agentActive: false
+    }
+    const read = vi.fn(() => ({
+      data: { journey: withCardBlur(freshJourney) }
+    }))
+    const view = setup(
+      [
+        revisionMock(adminSave),
+        { ...journeyMock(withCardBlur(freshJourney), 200), result: read },
+        positionsMock()
+      ],
+      withCardBlur(initialJourney)
+    )
+    await view.notify(adminSave)
+    await waitFor(() => expect(view.operations).toContain('GetAdminJourney'))
+    startBlurDrag()
+    await waitFor(() => expect(read).toHaveBeenCalledOnce())
+    await waitFor(() =>
+      expect(
+        view.operations.filter((name) => name === 'AdminJourneyUpdate')
+      ).toHaveLength(2)
+    )
+    expect(screen.getByTestId('graph')).toHaveTextContent('Original heading')
+    expect(
+      screen.getByRole('slider', { name: 'Backdrop blur slider' })
+    ).toHaveValue('40')
+    expect(hasUnsavedEditorDraft()).toBe(true)
+    expect(view.operations).not.toContain('CardBlockBackdropBlurUpdate')
+  })
+
+  it('cancels an unfinished Backdrop blur drag on MCP refresh without saving on release', async () => {
+    const adminSave = { ...notice, currentRevision: '3' }
+    const view = setup(
+      [
+        { ...revisionMock(), maxUsageCount: 2 },
+        journeyMock(withCardBlur(freshJourney)),
+        positionsMock(),
+        revisionMock(adminSave),
+        journeyMock(withCardBlur(pollJourney('Admin label')))
+      ],
+      withCardBlur(initialJourney)
+    )
+    startBlurDrag()
+    await view.notify()
+    await waitFor(() =>
+      expect(screen.getByTestId('graph')).toHaveTextContent('MCP heading')
+    )
+    await waitFor(() =>
+      expect(
+        screen.getByRole('slider', { name: 'Backdrop blur slider' })
+      ).toHaveValue('80')
+    )
+    expect(hasUnsavedEditorDraft()).toBe(false)
+    fireEvent(
+      document,
+      new MouseEvent('pointermove', {
+        bubbles: true,
+        buttons: 1,
+        clientX: 60,
+        clientY: 5
+      })
+    )
+    endBlurDrag()
+    expect(
+      screen.getByRole('slider', { name: 'Backdrop blur slider' })
+    ).toHaveValue('80')
+    expect(view.operations).not.toContain('CardBlockBackdropBlurUpdate')
+    await view.notify(adminSave)
+    expect(
+      await screen.findByText('Admin label', { exact: true })
+    ).toBeInTheDocument()
+    expect(view.operations).not.toContain('CardBlockBackdropBlurUpdate')
+  })
+
+  it.each(['Backdrop blur', 'Headline', 'Secondary Text'])(
+    'cancels an unchanged %s draft on MCP refresh and allows later Admin refreshes',
+    async (label) => {
+      const adminSave = { ...notice, currentRevision: '3' }
+      const view = setup(
+        [
+          { ...revisionMock(), maxUsageCount: 2 },
+          journeyMock(withCardBlur(freshJourney)),
+          positionsMock(),
+          revisionMock(adminSave),
+          journeyMock(withCardBlur(pollJourney('Admin label')))
+        ],
+        withCardBlur(initialJourney)
+      )
+      const getInput = (): HTMLInputElement | HTMLTextAreaElement =>
+        label === 'Backdrop blur'
+          ? screen
+              .getByTestId('BackdropBlurSlider')
+              .querySelector('input:not([type="range"])')!
+          : screen.getByRole('textbox', { name: label })
+      const input = getInput()
+      const savedValue = input.value
+      act(() => input.focus())
+      fireEvent.change(input, {
+        target: {
+          value: label === 'Backdrop blur' ? '45' : 'Uncommitted draft'
+        }
+      })
+      expect(hasUnsavedEditorDraft()).toBe(true)
+      await view.notify({
+        revision: '0',
+        currentRevision: '1',
+        focusStepId: null,
+        agentActive: false
+      })
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 100))
+      })
+      expect(input).toHaveValue(
+        label === 'Backdrop blur' ? '45' : 'Uncommitted draft'
+      )
+      expect(input).toHaveFocus()
+      expect(view.operations).not.toContain('GetAdminJourney')
+      await view.notify()
+      await waitFor(() =>
+        expect(screen.getByTestId('graph')).toHaveTextContent('MCP heading')
+      )
+      expect(input).not.toHaveFocus()
+      expect(getInput()).toHaveValue(savedValue)
+      expect(hasUnsavedEditorDraft()).toBe(false)
+      expect(view.operations).not.toContain('CardBlockBackdropBlurUpdate')
+      expect(view.operations).not.toContain('JourneySeoTitleUpdate')
+      expect(view.operations).not.toContain('JourneySeoDescriptionUpdate')
+      await view.notify(adminSave)
+      expect(
+        await screen.findByText('Admin label', { exact: true })
+      ).toBeInTheDocument()
+      expect(screen.getByTestId('graph')).toHaveTextContent('Admin label')
+    }
+  )
+
+  it.each([
+    ['bgColorTextField', '#123456'],
+    ['bgOpacityTextField', '75']
+  ])(
+    'cancels a typed Card Filter %s draft on MCP refresh and allows later Admin refreshes',
+    async (field, draft) => {
+      const adminSave = { ...notice, currentRevision: '3' }
+      const view = setup(
+        [
+          { ...revisionMock(), maxUsageCount: 2 },
+          journeyMock(withCardColor(freshJourney)),
+          positionsMock(),
+          revisionMock(adminSave),
+          journeyMock(withCardColor(pollJourney('Admin label')))
+        ],
+        withCardColor(initialJourney)
+      )
+      const input = screen.getByTestId(field).querySelector('input')!
+      const savedValue = input.value
+      act(() => input.focus())
+      fireEvent.change(input, { target: { value: draft } })
+      expect(hasUnsavedEditorDraft()).toBe(true)
+
+      await view.notify()
+      await waitFor(() =>
+        expect(screen.getByTestId('graph')).toHaveTextContent('MCP heading')
+      )
+      expect(input).not.toHaveFocus()
+      expect(screen.getByTestId(field).querySelector('input')).toHaveValue(
+        savedValue
+      )
+      expect(hasUnsavedEditorDraft()).toBe(false)
+      expect(colorChange).not.toHaveBeenCalled()
+
+      await view.notify(adminSave)
+      expect(
+        await screen.findByText('Admin label', { exact: true })
+      ).toBeInTheDocument()
+      expect(screen.getByTestId('graph')).toHaveTextContent('Admin label')
+      expect(colorChange).not.toHaveBeenCalled()
+    }
+  )
+
+  it.each(['Min', 'Max'] as const)(
+    'preserves an uncommitted Multiselect %s until blur and save settlement',
+    async (bound) => {
+      const adminSave = {
+        revision: '0',
+        currentRevision: '1',
+        focusStepId: null,
+        agentActive: false
+      }
+      const clearedMin = bound === 'Min' ? null : 1
+      const clearedMax = bound === 'Max' ? null : 3
+      const mutationResult = vi.fn(() => ({
+        data: {
+          multiselectBlockUpdate: {
+            __typename: 'MultiselectBlock',
+            id: 'multiselect',
+            parentBlockId: 'card-a',
+            parentOrder: 1,
+            min: clearedMin,
+            max: clearedMax
+          }
+        }
+      }))
+      const view = setup(
+        [
+          revisionMock(adminSave),
+          {
+            ...journeyMock(),
+            result: () => ({
+              data: {
+                journey: multiselectJourney(
+                  freshJourney,
+                  mutationResult.mock.calls.length
+                    ? clearedMin
+                    : bound === 'Min'
+                      ? 1
+                      : 0,
+                  mutationResult.mock.calls.length
+                    ? bound === 'Min'
+                      ? 2
+                      : null
+                    : bound === 'Min'
+                      ? 2
+                      : 3
+                )
+              }
+            })
+          },
+          positionsMock(),
+          {
+            request: {
+              query: MULTISELECT_BLOCK_UPDATE,
+              variables: {
+                id: 'multiselect',
+                input: { min: clearedMin, max: clearedMax }
+              }
+            },
+            result: mutationResult,
+            delay: 400
+          }
+        ],
+        multiselectJourney(initialJourney, 1, 3)
+      )
+      vi.mocked(getMutationActivity).mockImplementation(() =>
+        view.activity.snapshot()
+      )
+      try {
+        const input = screen.getByRole('spinbutton', {
+          name: bound + ' selections'
+        })
+        act(() => input.focus())
+        fireEvent.change(input, { target: { value: '' } })
+        await view.notify(adminSave)
+        await act(async () => {
+          await new Promise((resolve) => setTimeout(resolve, 100))
+        })
+        expect(input).toHaveValue(null)
+        expect(input).toHaveFocus()
+        expect(view.operations).not.toContain('GetAdminJourney')
+        expect(hasUnsavedEditorDraft()).toBe(true)
+
+        act(() => input.blur())
+        expect(view.activity.snapshot().pending).toBe(1)
+        expect(hasUnsavedEditorDraft()).toBe(false)
+        await view.notify(adminSave)
+        expect(view.operations).not.toContain('GetAdminJourney')
+
+        await waitFor(() => expect(mutationResult).toHaveBeenCalledOnce())
+        await waitFor(() =>
+          expect(screen.getByTestId('graph')).toHaveTextContent('MCP heading')
+        )
+        const applied = view.cache.readQuery<GetAdminJourney>({
+          query: GET_ADMIN_JOURNEY,
+          variables: { id: defaultJourney.id }
+        })
+        expect(
+          applied?.journey.blocks?.find((block) => block.id === 'multiselect')
+        ).toMatchObject({ [bound === 'Min' ? 'min' : 'max']: null })
+      } finally {
+        view.unmount()
+        vi.mocked(getMutationActivity).mockReturnValue({
+          pending: 0,
+          revision: 0,
+          settled: 0
+        })
+      }
+    }
+  )
+
+  it('defers Admin refreshes during a Multiselect range gesture and resumes after a no-op release', async () => {
+    const adminSave = {
+      revision: '0',
+      currentRevision: '1',
+      focusStepId: null,
+      agentActive: false
+    }
+    const view = setup(
+      [
+        revisionMock(adminSave),
+        journeyMock(multiselectJourney(freshJourney, 1, 2)),
+        positionsMock()
+      ],
+      multiselectJourney(initialJourney, 1, 3)
+    )
+    const slider = screen
+      .getByRole('slider', { name: 'Min selections' })
+      .closest('.MuiSlider-root')!
+    vi.spyOn(slider, 'getBoundingClientRect').mockReturnValue({
+      left: 0,
+      right: 300,
+      top: 0,
+      bottom: 10,
+      width: 300,
+      height: 10,
+      x: 0,
+      y: 0,
+      toJSON: () => ({})
+    })
+    fireEvent(
+      slider,
+      new MouseEvent('pointerdown', {
+        bubbles: true,
+        button: 0,
+        clientX: 0,
+        clientY: 5
+      })
+    )
+    expect(
+      screen.getByRole('spinbutton', { name: 'Min selections' })
+    ).toHaveValue(0)
+    expect(hasUnsavedEditorDraft()).toBe(true)
+    await view.notify(adminSave)
+    expect(view.operations).not.toContain('GetAdminJourney')
+    fireEvent(
+      document,
+      new MouseEvent('pointermove', {
+        bubbles: true,
+        buttons: 1,
+        clientX: 100,
+        clientY: 5
+      })
+    )
+    fireEvent(
+      document,
+      new MouseEvent('pointerup', {
+        bubbles: true,
+        button: 0,
+        clientX: 100,
+        clientY: 5
+      })
+    )
+    expect(hasUnsavedEditorDraft()).toBe(false)
+    await waitFor(() =>
+      expect(screen.getByTestId('graph')).toHaveTextContent('MCP heading')
+    )
+    expect(view.operations).not.toContain(
+      'MultiselectBlockUpdate_SettingsPanel'
+    )
+  })
+
+  it('cancels a Multiselect bound draft on an MCP refresh even when the bounds are unchanged', async () => {
+    const view = setup(
+      [
+        revisionMock(),
+        journeyMock(multiselectJourney(freshJourney, 1, 3)),
+        positionsMock()
+      ],
+      multiselectJourney(initialJourney, 1, 3)
+    )
+    const input = screen.getByRole('spinbutton', { name: 'Min selections' })
+    act(() => input.focus())
+    fireEvent.change(input, { target: { value: '' } })
+    expect(hasUnsavedEditorDraft()).toBe(true)
+    await view.notify()
+    await waitFor(() =>
+      expect(screen.getByTestId('graph')).toHaveTextContent('MCP heading')
+    )
+    expect(
+      screen.getByRole('spinbutton', { name: 'Min selections' })
+    ).toHaveValue(1)
+    expect(hasUnsavedEditorDraft()).toBe(false)
+    expect(view.operations).not.toContain(
+      'MultiselectBlockUpdate_SettingsPanel'
+    )
+  })
+
+  it.each([
+    ['card', '#12345678'],
+    ['typography', '#123456']
+  ])(
+    'preserves a queued %s picker edit until its save finishes',
+    async (kind, localColor) => {
+      vi.useFakeTimers()
+      const adminSave = {
+        revision: '0',
+        currentRevision: '1',
+        focusStepId: null,
+        agentActive: false
+      }
+      const withColor = (
+        journey: GetAdminJourney['journey'],
+        color: string
+      ): GetAdminJourney['journey'] =>
+        kind === 'card'
+          ? withCardColor(journey, color)
+          : {
+              ...journey,
+              blocks:
+                journey.blocks?.map((block) => {
+                  if (
+                    kind === 'typography' &&
+                    block.__typename === 'TypographyBlock'
+                  )
+                    return {
+                      ...block,
+                      settings: { __typename: 'TypographyBlockSettings', color }
+                    }
+                  return block
+                }) ?? null
+            }
+      pickerChange.mockImplementation(() => {
+        vi.mocked(getMutationActivity).mockReturnValue({
+          pending: 1,
+          revision: 0,
+          settled: 0
+        })
+      })
+      const view = setup(
+        [
+          revisionMock(adminSave),
+          journeyMock(withColor(freshJourney, '#000000')),
+          positionsMock()
+        ],
+        withColor(initialJourney, '#FFFFFF')
+      )
+      try {
+        const picker = screen.getByTestId(kind + '-picker')
+        fireEvent.click(picker)
+        view.notifyNow(adminSave)
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(50)
+        })
+
+        expect(picker).toHaveTextContent(localColor)
+        expect(pickerChange).not.toHaveBeenCalled()
+        expect(view.operations).not.toContain('GetAdminJourney')
+
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(50)
+        })
+        expect(pickerChange).toHaveBeenCalledExactlyOnceWith(localColor)
+        expect(hasUnsavedEditorDraft()).toBe(false)
+
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(250)
+        })
+        expect(view.operations).not.toContain('GetAdminJourney')
+
+        vi.mocked(getMutationActivity).mockReturnValue({
+          pending: 0,
+          revision: 1,
+          settled: 1
+        })
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(500)
+        })
+        expect(screen.getByTestId(kind + '-picker')).toHaveTextContent(
+          '#000000'
+        )
+        expect(screen.getByTestId('graph')).toHaveTextContent('MCP heading')
+      } finally {
+        view.unmount()
+        vi.useRealTimers()
+        pickerChange.mockReset()
+        vi.mocked(getMutationActivity).mockReturnValue({
+          pending: 0,
+          revision: 0,
+          settled: 0
+        })
+      }
+    }
+  )
+
+  it('cancels a queued picker edit when editor drafts are deliberately discarded', async () => {
+    vi.useFakeTimers()
+    const onChange = vi.fn()
+    const view = render(
+      <DebouncedHexColorPicker color="#FFFFFF" onChange={onChange} />
+    )
+    try {
+      fireEvent.click(screen.getByTestId('HexColorPicker'))
+      expect(hasUnsavedEditorDraft()).toBe(true)
+      act(() => cancelEditorDrafts())
+      expect(hasUnsavedEditorDraft()).toBe(false)
+      expect(screen.getByTestId('HexColorPicker')).toHaveTextContent('#FFFFFF')
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(150)
+      })
+      expect(onChange).not.toHaveBeenCalled()
+    } finally {
+      view.unmount()
+      vi.useRealTimers()
+    }
+  })
+
+  it('clears and cancels a queued picker edit on unmount', async () => {
+    vi.useFakeTimers()
+    const onChange = vi.fn()
+    const view = render(
+      <DebouncedHexColorPicker color="#FFFFFF" onChange={onChange} />
+    )
+    try {
+      fireEvent.click(screen.getByTestId('HexColorPicker'))
+      expect(hasUnsavedEditorDraft()).toBe(true)
+      view.unmount()
+      expect(hasUnsavedEditorDraft()).toBe(false)
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(150)
+      })
+      expect(onChange).not.toHaveBeenCalled()
+    } finally {
+      view.unmount()
+      vi.useRealTimers()
+    }
+  })
+
+  it('clears a canceled picker draft when its parent replaces the callback', async () => {
+    vi.useFakeTimers()
+    const onChange = vi.fn()
+    const replacementOnChange = vi.fn()
+    const view = render(
+      <DebouncedHexColorPicker color="#FFFFFF" onChange={onChange} />
+    )
+    try {
+      fireEvent.click(screen.getByTestId('HexColorPicker'))
+      expect(hasUnsavedEditorDraft()).toBe(true)
+      view.rerender(
+        <DebouncedHexColorPicker
+          color="#000000"
+          onChange={replacementOnChange}
+        />
+      )
+      expect(hasUnsavedEditorDraft()).toBe(false)
+      expect(screen.getByTestId('HexColorPicker')).toHaveTextContent('#000000')
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(150)
+      })
+      expect(onChange).not.toHaveBeenCalled()
+      expect(replacementOnChange).not.toHaveBeenCalled()
+    } finally {
+      view.unmount()
+      vi.useRealTimers()
+    }
+  })
+
+  it('defers Admin snapshots while a card color draft is unsaved', async () => {
+    const adminSave = {
+      revision: '0',
+      currentRevision: '1',
+      focusStepId: null,
+      agentActive: false
+    }
+    const view = setup(
+      [
+        revisionMock(adminSave),
+        journeyMock(withCardColor(freshJourney, '#000000')),
+        positionsMock()
+      ],
+      withCardColor(initialJourney, '#FFFFFF')
+    )
+    const input = screen.getByDisplayValue('#FFFFFF')
+    act(() => input.focus())
+    fireEvent.change(input, { target: { value: '#123456' } })
+    await view.notify(adminSave)
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 100))
+    })
+
+    expect(input).toHaveValue('#123456')
+    expect(input).toHaveFocus()
+    expect(view.operations).not.toContain('GetAdminJourney')
+
+    fireEvent.change(input, { target: { value: '#FFFFFF' } })
+    await waitFor(() => expect(input).toHaveValue('#000000'))
+  })
+
+  it.each([
+    ['Headline', 'seoTitle'],
+    ['Secondary Text', 'seoDescription']
+  ] as const)(
+    'defers Admin snapshots while the %s has an unsaved draft',
+    async (label, field) => {
+      const adminSave = {
+        revision: '0',
+        currentRevision: '1',
+        focusStepId: null,
+        agentActive: false
+      }
+      const view = setup(
+        [
+          revisionMock(adminSave),
+          journeyMock({ ...freshJourney, [field]: 'Remote value' }),
+          positionsMock()
+        ],
+        { ...initialJourney, [field]: 'Saved value' }
+      )
+      const input = screen.getByRole('textbox', { name: label })
+      act(() => input.focus())
+      fireEvent.change(input, { target: { value: 'My unsaved draft' } })
+
+      await view.notify(adminSave)
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 100))
+      })
+
+      expect(input).toHaveValue('My unsaved draft')
+      expect(input).toHaveFocus()
+      expect(screen.getByTestId('graph')).toHaveTextContent('Original heading')
+      expect(view.operations).not.toContain('GetAdminJourney')
+
+      fireEvent.change(input, { target: { value: 'Saved value' } })
+      await waitFor(() => expect(input).toHaveValue('Remote value'))
+      expect(screen.getByTestId('graph')).toHaveTextContent('MCP heading')
+    }
+  )
+
+  it('refreshes Admin-only revisions without resetting history or closing an active input', async () => {
+    const adminSave = {
+      revision: '0',
+      currentRevision: '1',
+      focusStepId: null,
+      agentActive: false
+    }
+    const view = setup(
+      [
+        revisionMock(adminSave),
+        journeyMock(pollJourney('Amigos')),
+        positionsMock()
+      ],
+      pollJourney('Familia')
+    )
+    expect(screen.getByText('Familia', { exact: true })).toBeInTheDocument()
+    const input = screen.getByLabelText('Local input')
+    fireEvent.click(screen.getByRole('button', { name: 'Local command' }))
+    act(() => input.focus())
+
+    await view.notify(adminSave)
+
+    expect(
+      await screen.findByText('Amigos', { exact: true })
+    ).toBeInTheDocument()
+    expect(screen.getByTestId('graph')).toHaveTextContent('Amigos')
+    expect(input).toHaveFocus()
+    expect(screen.getByRole('button', { name: 'Undo' })).toBeEnabled()
+    await view.notify({ ...adminSave, agentActive: true })
+    expect(screen.getByRole('status')).toHaveTextContent('AI agent active')
+    expect(
+      view.operations.filter((name) => name === 'GetAdminJourney')
+    ).toHaveLength(1)
+  })
+
+  it('defers an Admin snapshot when a draft starts during its read', async () => {
+    const adminSave = {
+      revision: '0',
+      currentRevision: '1',
+      focusStepId: null,
+      agentActive: false
+    }
+    const remoteJourney = { ...freshJourney, seoTitle: 'Remote headline' }
+    const view = setup(
+      [
+        revisionMock(adminSave),
+        journeyMock(remoteJourney, 150),
+        positionsMock(),
+        journeyMock(remoteJourney)
+      ],
+      { ...initialJourney, seoTitle: 'Saved headline' }
+    )
+    await view.notify(adminSave)
+    await waitFor(() => expect(view.operations).toContain('GetAdminJourney'))
+    const input = screen.getByRole('textbox', { name: 'Headline' })
+    act(() => input.focus())
+    fireEvent.change(input, { target: { value: 'Draft started during read' } })
+    await waitFor(() =>
+      expect(
+        view.operations.filter((name) => name === 'AdminJourneyUpdate')
+      ).toHaveLength(2)
+    )
+
+    expect(input).toHaveValue('Draft started during read')
+    expect(input).toHaveFocus()
+    expect(screen.getByTestId('graph')).toHaveTextContent('Original heading')
+
+    fireEvent.change(input, { target: { value: 'Saved headline' } })
+    await waitFor(() => expect(input).toHaveValue('Remote headline'))
+    expect(
+      view.operations.filter((name) => name === 'GetAdminJourney')
+    ).toHaveLength(2)
+  })
+
+  it('keeps an Admin snapshot off the cache until an open draft and its save finish', async () => {
+    const adminSave = {
+      revision: '0',
+      currentRevision: '1',
+      focusStepId: null,
+      agentActive: false
+    }
+    const view = setup([
+      revisionMock(adminSave),
+      journeyMock(),
+      positionsMock()
+    ])
+    const input = screen.getByLabelText('Local input')
+    act(() => input.focus())
+    fireEvent.change(input, { target: { value: 'My draft' } })
+    await view.notify(adminSave)
+    expect(input).toHaveFocus()
+    expect(input).toHaveValue('My draft')
+    expect(view.operations).not.toContain('GetAdminJourney')
+
+    vi.mocked(getMutationActivity).mockReturnValue({
+      pending: 1,
+      revision: 1,
+      settled: 0
+    })
+    act(() => input.blur())
+    await waitFor(() => expect(submit).toHaveBeenCalledWith('My draft'))
+    await view.notify(adminSave)
+    expect(view.operations).not.toContain('GetAdminJourney')
+
+    vi.mocked(getMutationActivity).mockReturnValue({
+      pending: 0,
+      revision: 1,
+      settled: 1
+    })
+    await waitFor(() =>
+      expect(screen.getByTestId('graph')).toHaveTextContent('MCP heading')
+    )
+  })
+
   it('updates presence without content reload, history reset or draft cancellation and recovers on reconnect', async () => {
     const view = setup([])
     const presence = {
       revision: '0',
-      currentRevision: '1',
+      currentRevision: '0',
       focusStepId: null,
       agentActive: true
     }
@@ -568,13 +2250,17 @@ describe('automatic Admin snapshot application', () => {
   })
 
   it('refetches when an Admin save is settled during the snapshot read', async () => {
+    const first = { ...notice, revision: '0', focusStepId: null }
+    const second = { ...first, currentRevision: '3' }
     const view = setup([
-      revisionMock(),
+      { ...revisionMock(first), maxUsageCount: 1 },
       journeyMock(freshJourney, 80),
       positionsMock(),
+      revisionMock(second),
       journeyMock({ ...freshJourney, title: 'Later Admin save' })
     ])
-    await view.notify()
+    fireEvent.click(screen.getByRole('button', { name: 'Local command' }))
+    await view.notify(first)
     await waitFor(() => expect(view.operations).toContain('GetAdminJourney'))
     vi.mocked(getMutationActivity).mockReturnValue({
       pending: 0,
@@ -595,6 +2281,7 @@ describe('automatic Admin snapshot application', () => {
         variables: { id: defaultJourney.id }
       })
     ).toMatchObject({ journey: { title: 'Later Admin save' } })
+    expect(screen.getByRole('button', { name: 'Undo' })).toBeEnabled()
   })
 
   it('reconnects and catches up from the latest recovered notice', async () => {
