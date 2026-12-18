@@ -39,14 +39,17 @@ function r2Headers(object: R2Object, key: string): Headers {
   return withCors(headers)
 }
 
-const INVALID_RANGE = '(10039)'
+const R2_INVALID_RANGE_ERROR_CODE = 10039
+
+function isR2InvalidRangeError(error: unknown): boolean {
+  return String(error).includes(`(${R2_INVALID_RANGE_ERROR_CODE})`)
+}
 
 function storageError(error: unknown, key: string): Response {
-  const message = String(error)
-  if (message.includes(INVALID_RANGE)) {
+  if (isR2InvalidRangeError(error)) {
     return new Response(null, { status: 416, headers: withCors(new Headers()) })
   }
-  console.log({ source: 'r2', outcome: 'error', key, error: message })
+  console.log({ source: 'r2', outcome: 'error', key, error: String(error) })
   return new Response('Internal Server Error', {
     status: 500,
     headers: withCors(new Headers({ 'content-type': 'text/plain' }))

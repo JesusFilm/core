@@ -76,6 +76,12 @@ describe('parseHttpDate', () => {
     expect(time === null ? null : new Date(time).getUTCFullYear()).toBe(50)
   })
 
+  it('clamps a leap second to the end of its minute', () => {
+    expect(parseHttpDate('Sun, 06 Nov 1994 08:49:60 GMT', NOW)).toBe(
+      Date.UTC(1994, 10, 6, 8, 49, 59)
+    )
+  })
+
   it.each([
     ['null', null],
     ['ISO 8601 date', '2026-12-04'],
