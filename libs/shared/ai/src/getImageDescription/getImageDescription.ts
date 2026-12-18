@@ -29,9 +29,10 @@ export async function getImageDescription({
 
   try {
     const { text } = await withOpenrouterFallback(
-      (model) =>
+      (model, abortSignal) =>
         generateText({
           model,
+          abortSignal,
           maxRetries: 0,
           messages: [
             {
