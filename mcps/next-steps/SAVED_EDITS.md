@@ -311,16 +311,16 @@ one revision, receipt and reversible history entry. Local references, overlap
 checks, current feature gates and the combined 200-object limit apply to the
 whole batch. Undo and redo preserve later unrelated presentation and settings.
 
-| Command                                                          | Saved gesture                                                                 |
-| ---------------------------------------------------------------- | ----------------------------------------------------------------------------- |
-| `step_add`                                                       | One Step, its Card and ordered typed content, with required Button icons      |
-| `block_add`                                                      | Typography, Button, Spacer or empty Image/Video inside an owned Card          |
-| `step_duplicate`, `block_duplicate`                              | Copy descendants with new owned IDs and complete reference mapping            |
-| `step_remove`, `block_remove`                                    | Soft-delete the requested subtree and record its inverse                      |
-| `steps_reorder`, `content_reorder`                               | Validate and order the complete live sibling set; Step order determines start |
-| `step_default_set`, `action_set`                                 | Change only the specified continuation or action                              |
-| `step_position_set`, `social_position_set`, `graph_auto_arrange` | Persist graph coordinates, using Admin layout behavior for arrangement        |
-| `card_slug_set`                                                  | Normalize or clear a Step's website Card slug and enforce uniqueness          |
+| Command                                                          | Saved gesture                                                                    |
+| ---------------------------------------------------------------- | -------------------------------------------------------------------------------- |
+| `step_add`                                                       | One Step, its Card and ordered typed content, with required Button icons         |
+| `block_add`                                                      | Typography, Button, Spacer or empty Image/Video inside an owned Card             |
+| `step_duplicate`, `block_duplicate`                              | Copy descendants with new owned IDs and complete reference mapping               |
+| `step_remove`, `block_remove`                                    | Soft-delete the requested subtree and record its inverse                         |
+| `steps_reorder`, `content_reorder`                               | Validate and order the complete live sibling set; Step order determines start    |
+| `step_default_set`, `action_set`                                 | Set a continuation or action, including sole navigation Button default inference |
+| `step_position_set`, `social_position_set`, `graph_auto_arrange` | Persist graph coordinates, using Admin layout behavior for arrangement           |
+| `card_slug_set`                                                  | Normalize or clear a Step's website Card slug and enforce uniqueness             |
 
 References are exactly `{id}` or `{local}`. Creation keys are unique lowercase
 letters, digits and underscores, up to 32 characters. The reserved object key
@@ -359,8 +359,44 @@ unset until Admin initializes them. Creation, placement and connections
 share one revision/history entry; undo/redo restores exact IDs, positions and
 links under the existing conflict checks.
 
+Creating a sole navigation Button or setting its action fills an empty Default
+Next Step with the Button's live destination in the same journey. The final
+validated batch must contain no other Button, poll option or action choice on
+that Card. Existing defaults remain unchanged. An explicit `step_default_set`
+destination, including `null`, takes precedence regardless of command order.
+Untouched Cards, removed or disconnected Buttons, external actions and actions
+that loop to their own Step do not infer a default.
+
+To require visitors to click to continue, include `step_default_set` with
+`destination: null` in the same `journey_edit` as the Button action. This also
+applies when changing an existing Button whose Step already has an empty default.
+For example, these commands change an existing Button while preserving
+click-to-continue:
+
+```json
+[
+  {
+    "type": "action_set",
+    "block": { "id": "button-id" },
+    "action": { "kind": "step", "destination": { "id": "target-step-id" } }
+  },
+  {
+    "type": "step_default_set",
+    "step": { "id": "source-step-id" },
+    "destination": null
+  }
+]
+```
+
+For new content, use `{ "local": "button_key" }` and
+`{ "local": "source_step_key" }` instead of existing IDs. The inferred default
+and Button action share the edit transaction, receipt and history entry. Undo
+restores the previous default, redo restores the inferred route, and exact replay
+returns the saved receipt without another write.
+
 Step copies clear their default continuation and retain authorized action
-destinations according to Admin's source rules. Standalone Video duplication is
+destinations according to Admin's source rules. A copied sole navigation Button
+can infer a new default under the same rules above. Standalone Video duplication is
 unavailable; a whole-Step copy may include Video and preserved legacy descendants.
 Standalone submit Button copies become ordinary Buttons. Host state is preserved.
 This slice does not create poll/response families or acquire/attach media sources;
