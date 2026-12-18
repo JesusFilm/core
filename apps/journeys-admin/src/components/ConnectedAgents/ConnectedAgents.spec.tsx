@@ -2165,7 +2165,9 @@ For a publicly reachable URL, prefer the client’s hosted connector setup. Use 
 
 If you can start the connection, go ahead. Otherwise, show me the exact settings or commands to use. If the client supports choosing scopes, request journeys:read and journeys:edit. I’ll choose View only or View and edit and approve on the Next Steps Connect an agent page.
 
-Once I approve, list the journeys I can access. If setup fails, tell me which connection path you tried, where it stopped, and the exact error.`
+Once I approve, list the journeys I can access. If setup fails, tell me which connection path you tried, where it stopped, and the exact error.
+
+If the list is empty, tell me that no journeys are available to this connection yet. Ask me to check Allow AI editing in the settings for each existing journey I want you to edit in NextSteps and turn it on where needed. Once I confirm, retry listing the journeys I can access.`
     const user = userEvent.setup()
     const writeText = vi.fn(async () => undefined)
     Object.defineProperty(navigator, 'clipboard', {
