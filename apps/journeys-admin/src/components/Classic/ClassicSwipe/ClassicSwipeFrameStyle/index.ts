@@ -1,0 +1,1 @@
+export { ClassicSwipeFrameStyle } from './ClassicSwipeFrameStyle'
