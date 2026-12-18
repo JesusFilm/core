@@ -18,6 +18,9 @@ import {
   verifyReadCredential
 } from '@core/yoga/mcp/readContract'
 
+import type { createImageByDirectUpload } from '../schema/cloudflare/image/service'
+import type { createVideoByDirectUpload } from '../schema/mux/video/service'
+
 import { resolveJourneyUploadTeamId } from './journeysAccess/journeysAccess'
 import { mediaJourneyWhere } from './mcpMediaAccess'
 import type { UploadExecutor } from './mcpMediaUploadExecution'
@@ -309,4 +312,72 @@ export async function reserveMcpUpload(context: McpUploadContext) {
   }
   await context.check()
   return { id, created: true }
+}
+
+async function allocateMcpUpload<T>(
+  context: McpUploadContext,
+  create: (id: string) => Promise<T>,
+  replay: (id: string) => Promise<T>
+): Promise<T> {
+  await context.check()
+  const reservation = await reserveMcpUpload(context)
+  const result = reservation.created
+    ? await context.allocate(() => create(reservation.id))
+    : await replay(reservation.id)
+  await context.check()
+  return result
+}
+
+export async function allocateMcpImageUpload(
+  context: McpUploadContext,
+  query: Prisma.CloudflareImageDefaultArgs,
+  create: (identity: string) => ReturnType<typeof createImageByDirectUpload>
+) {
+  if (
+    context.input.tool !== 'journey_media_start' ||
+    context.input.input.kind !== 'image_upload'
+  )
+    denied()
+  return allocateMcpUpload(
+    context,
+    async (identity) => {
+      const { id, uploadURL } = await create(identity)
+      if (id !== identity) throw new Error('DEPENDENCY_UNAVAILABLE')
+      return prisma.cloudflareImage.update({
+        ...query,
+        where: { id: identity },
+        data: { uploadUrl: uploadURL }
+      })
+    },
+    (id) =>
+      prisma.cloudflareImage.findUniqueOrThrow({ ...query, where: { id } })
+  )
+}
+
+export async function allocateMcpVideoUpload(
+  context: McpUploadContext,
+  query: Prisma.MuxVideoDefaultArgs,
+  create: (identity: string) => ReturnType<typeof createVideoByDirectUpload>
+) {
+  if (
+    context.input.tool !== 'journey_media_start' ||
+    context.input.input.kind !== 'video_upload'
+  )
+    denied()
+  return allocateMcpUpload(
+    context,
+    async (id) => {
+      try {
+        const { id: uploadId, uploadUrl } = await create(id)
+        return await prisma.muxVideo.update({
+          ...query,
+          where: { id },
+          data: { uploadId, uploadUrl }
+        })
+      } catch (error) {
+        throw new Error('DEPENDENCY_UNAVAILABLE', { cause: error })
+      }
+    },
+    (id) => prisma.muxVideo.findUniqueOrThrow({ ...query, where: { id } })
+  )
 }

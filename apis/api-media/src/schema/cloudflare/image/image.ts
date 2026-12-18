@@ -8,7 +8,7 @@ import {
   resolveUploadTeamId
 } from '../../../lib/journeysAccess/journeysAccess'
 import { cloudflareUploadProvider } from '../../../lib/mcpImageProvider'
-import { reserveMcpUpload } from '../../../lib/mcpMediaUpload'
+import { allocateMcpImageUpload } from '../../../lib/mcpMediaUpload'
 import { jobName as processImageBlurhashJobName } from '../../../workers/processImageBlurhash/config'
 import { queue as processImageBlurhashQueue } from '../../../workers/processImageBlurhash/queue'
 import { builder, toPrismaDateTimeFilter } from '../../builder'
@@ -203,40 +203,19 @@ builder.mutationFields((t) => ({
         { input, journeyId, teamId: requestedTeamId },
         { user, mcpUpload }
       ) => {
-        const reserved = mcpUpload
-          ? await reserveMcpUpload(mcpUpload)
-          : undefined
-        if (reserved && !reserved.created) {
-          await mcpUpload!.check()
-          return prisma.cloudflareImage.findUniqueOrThrow({
-            ...query,
-            where: { id: reserved.id }
-          })
-        }
-        const teamId = reserved
-          ? null
-          : await resolveUploadTeamId({
-              journeyId,
-              teamId: requestedTeamId,
-              userId: user.id
-            })
+        if (mcpUpload)
+          return allocateMcpImageUpload(
+            mcpUpload,
+            query,
+            createImageByDirectUpload
+          )
 
-        const { id, uploadURL } = reserved
-          ? await mcpUpload!.allocate(() =>
-              createImageByDirectUpload(reserved.id)
-            )
-          : await createImageByDirectUpload()
-        if (reserved && id !== reserved.id)
-          throw new Error('DEPENDENCY_UNAVAILABLE')
-        if (reserved) {
-          const image = await prisma.cloudflareImage.update({
-            ...query,
-            where: { id },
-            data: { uploadUrl: uploadURL }
-          })
-          await mcpUpload!.check()
-          return image
-        }
+        const teamId = await resolveUploadTeamId({
+          journeyId,
+          teamId: requestedTeamId,
+          userId: user.id
+        })
+        const { id, uploadURL } = await createImageByDirectUpload()
 
         return await prisma.cloudflareImage.create({
           ...query,
