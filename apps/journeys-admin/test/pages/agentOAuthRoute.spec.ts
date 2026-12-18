@@ -188,7 +188,195 @@ describe('agent OAuth browser routes', () => {
     }
   )
 
+  it('establishes a host-only strict management session on the Admin path', async () => {
+    const headers = new Headers()
+    const attributes = 'HttpOnly; Secure; SameSite=Strict; Max-Age=600'
+    headers.append(
+      'Set-Cookie',
+      `agent_management=proof; Path=/connections; ${attributes}`
+    )
+    headers.append('Set-Cookie', 'agent_management=wrong; Path=/')
+    headers.append(
+      'Set-Cookie',
+      'agent_management=wrong; Path=/connections; Domain=jesusfilm.org'
+    )
+    headers.append('Set-Cookie', '_session=oauth; Path=/')
+    headers.append('Set-Cookie', 'AdminSession=private; Path=/')
+    upstream.mockResolvedValue(
+      Response.json({ csrf: 'csrf', connections: [] }, { headers })
+    )
+    const result = response()
+    await handler(
+      request('/connections', {
+        method: 'POST',
+        body: {},
+        headers: consentHeaders
+      }),
+      result.res
+    )
+    expect(upstream).toHaveBeenCalledWith(
+      new URL('/connections', issuer),
+      expect.objectContaining({
+        method: 'POST',
+        body: '{}',
+        redirect: 'manual'
+      })
+    )
+    expect(result.setHeader).toHaveBeenCalledWith('Set-Cookie', [
+      `agent_management=proof; Path=${prefix}/connections; ${attributes}`
+    ])
+    expect(result.status).toHaveBeenCalledWith(200)
+  })
+
   it.each([
+    '/connections',
+    '/connections/completion',
+    '/connections/banner-start',
+    '/connections/banner-completion',
+    ...[
+      'name',
+      'members',
+      'access-options',
+      'access-review',
+      'access-approve',
+      'review',
+      'approve',
+      'disconnect'
+    ].map((action) => `/connections/connection-a/${action}`)
+  ])(
+    'forwards only management proof and preserves issuer denials for %s',
+    async (path) => {
+      upstream.mockResolvedValue(
+        Response.json({ error: 'review_again' }, { status: 409 })
+      )
+      const result = response()
+      const body = { csrf: 'csrf', clientId: 'client-a', expectedVersion: 7 }
+      await handler(
+        request(path, {
+          method: 'POST',
+          body,
+          headers: {
+            ...consentHeaders,
+            cookie:
+              'AdminSession=private; agent_management=proof; _session=oauth; _interaction=other; NEXT_LOCALE=en',
+            'x-forwarded-host': 'untrusted.example'
+          }
+        }),
+        result.res
+      )
+      expect(upstream.mock.calls[0][0]).toEqual(new URL(path, issuer))
+      const init = upstream.mock.calls[0][1]
+      expect(init).toMatchObject({
+        method: 'POST',
+        body: JSON.stringify(body),
+        redirect: 'manual'
+      })
+      expect(Object.fromEntries(new Headers(init?.headers))).toEqual({
+        authorization: 'Bearer firebase-id-token',
+        'content-type': 'application/json',
+        origin: admin,
+        cookie: 'agent_management=proof'
+      })
+      expect(result.status).toHaveBeenCalledWith(409)
+      expect(result.send).toHaveBeenCalledWith(
+        Buffer.from('{"error":"review_again"}')
+      )
+    }
+  )
+
+  it.each([
+    [{ ...consentHeaders, origin: undefined }, 403],
+    [{ ...consentHeaders, origin: 'https://other.example' }, 403],
+    [{ ...consentHeaders, origin: admin + '/' }, 403],
+    [{ ...consentHeaders, 'sec-fetch-site': 'cross-site' }, 403],
+    [{ ...consentHeaders, 'sec-fetch-site': 'same-site' }, 403],
+    [{ ...consentHeaders, authorization: undefined }, 401],
+    [{ ...consentHeaders, authorization: 'Bearer token extra' }, 401],
+    [{ ...consentHeaders, 'content-type': 'text/plain' }, 400]
+  ] as const)(
+    'rejects invalid management origins, identity and content types',
+    async (headers, status) => {
+      const result = response()
+      await handler(
+        request('/connections/connection-a/disconnect', {
+          method: 'POST',
+          headers,
+          body: {}
+        }),
+        result.res
+      )
+      expect(result.status).toHaveBeenCalledWith(status)
+      expect(upstream).not.toHaveBeenCalled()
+    }
+  )
+
+  it.each([undefined, null, [], 'body'])(
+    'rejects invalid management JSON bodies',
+    async (body) => {
+      const result = response()
+      await handler(
+        request('/connections', {
+          method: 'POST',
+          headers: consentHeaders,
+          body
+        }),
+        result.res
+      )
+      expect(result.status).toHaveBeenCalledWith(400)
+      expect(upstream).not.toHaveBeenCalled()
+    }
+  )
+
+  it.each(['/connections', '/connections/connection-a/name'])(
+    'requires POST for %s',
+    async (path) => {
+      const result = response()
+      await handler(request(path), result.res)
+      expect(result.status).toHaveBeenCalledWith(405)
+      expect(result.setHeader).toHaveBeenCalledWith('Allow', 'POST')
+      expect(upstream).not.toHaveBeenCalled()
+    }
+  )
+
+  it('fails closed when the configured issuer does not match', async () => {
+    vi.stubEnv('AUTH_ISSUER', 'https://other.example')
+    const result = response()
+    await handler(
+      request('/connections', {
+        method: 'POST',
+        headers: consentHeaders,
+        body: {}
+      }),
+      result.res
+    )
+    expect(result.status).toHaveBeenCalledWith(404)
+    expect(upstream).not.toHaveBeenCalled()
+  })
+
+  it('returns a safe retry response when management forwarding fails', async () => {
+    upstream.mockRejectedValue(new Error('private upstream details'))
+    const result = response()
+    await handler(
+      request('/connections', {
+        method: 'POST',
+        headers: consentHeaders,
+        body: {}
+      }),
+      result.res
+    )
+    expect(result.status).toHaveBeenCalledWith(502)
+    expect(result.json).toHaveBeenCalledWith({
+      error: 'request_denied',
+      recovery: 'retry'
+    })
+  })
+
+  it.each([
+    '/connections/connection-a/unknown',
+    '/connections/../token',
+    '/connections/%61bc/name',
+    '/connections?issuer=https://other.example',
+    '/connections/connection-a/name/extra',
     '/token',
     '/reg',
     '/internal/operations',
