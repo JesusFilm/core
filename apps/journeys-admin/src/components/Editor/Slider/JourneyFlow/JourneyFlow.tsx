@@ -2,7 +2,7 @@ import { useQuery } from '@apollo/client/react'
 import Box from '@mui/material/Box'
 import Chip from '@mui/material/Chip'
 import Fade from '@mui/material/Fade'
-import { useTheme } from '@mui/material/styles'
+import { styled, useTheme } from '@mui/material/styles'
 import useMediaQuery from '@mui/material/useMediaQuery'
 import {
   Background,
@@ -47,6 +47,7 @@ import type {
   GetStepBlocksWithPositionVariables,
   GetStepBlocksWithPosition_blocks_StepBlock
 } from '../../../../../__generated__/GetStepBlocksWithPosition'
+import { AI_ACCENT_COLOR } from '../../../../libs/aiColor'
 import { GET_STEP_BLOCKS_WITH_POSITION } from '../../../../libs/useAdminJourneyQuery/useAdminJourneyQuery'
 import { useJourneyUpdateMutation } from '../../../../libs/useJourneyUpdateMutation'
 import { useStepBlockPositionUpdateMutation } from '../../../../libs/useStepBlockPositionUpdateMutation'
@@ -100,6 +101,12 @@ const analyticEdgeStyles = {
     'pointer-events': 'none'
   }
 }
+
+const AgentActivityChip = styled(Chip)({
+  color: AI_ACCENT_COLOR,
+  border: '1px solid #0284C7',
+  backgroundColor: '#E0F2FE'
+})
 
 export { GET_STEP_BLOCKS_WITH_POSITION } from '../../../../libs/useAdminJourneyQuery/useAdminJourneyQuery'
 
@@ -688,7 +695,7 @@ export function JourneyFlow(): ReactElement {
               }}
             >
               {agentActive && (
-                <Chip
+                <AgentActivityChip
                   role="status"
                   aria-live="polite"
                   size="small"
@@ -697,9 +704,6 @@ export function JourneyFlow(): ReactElement {
                     gridArea: 'activity',
                     justifySelf: 'center',
                     mt: mdUp ? 1 : 0,
-                    color: '#166534',
-                    border: '1px solid #4ADE80',
-                    bgcolor: '#F0FDF4',
                     height: 'auto',
                     minHeight: 24,
                     maxWidth: '100%',

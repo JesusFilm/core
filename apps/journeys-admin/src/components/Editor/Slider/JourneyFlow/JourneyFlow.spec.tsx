@@ -216,9 +216,9 @@ describe('JourneyFlow', () => {
         expect(controls).toContainElement(status)
         expect(status).toHaveAttribute('aria-live', 'polite')
         expect(status).toHaveStyle({
-          color: '#166534',
-          backgroundColor: '#F0FDF4',
-          border: '1px solid #4ADE80',
+          color: '#075985',
+          backgroundColor: '#E0F2FE',
+          border: '1px solid #0284C7',
           gridArea: 'activity'
         })
         expect(controls).toHaveStyle({
