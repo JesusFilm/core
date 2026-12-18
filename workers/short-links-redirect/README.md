@@ -173,7 +173,7 @@ is ever stored.
 | `src/queue.ts`        | `handleQueueBatch(batch, env)`: row mapping and the ClickHouse insert                                                      |
 | `src/lostPage.ts`     | The inline 404 HTML                                                                                                        |
 | `clickhouse/…`        | The ClickHouse database and table                                                                                          |
-| `test/`               | fixtures and request helpers (`fetchMock` lives in `libs/shared/worker-test/`)                                              |
+| `test/`               | fixtures and request helpers (`fetchMock` lives in `libs/shared/worker-test/`)                                             |
 
 ## Bindings and configuration
 
