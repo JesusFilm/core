@@ -177,6 +177,7 @@ export async function runIfLeader(
     if (taskHasRun) return Promise.resolve()
     inFlightTaskRun ??= (async () => {
       try {
+        await Promise.resolve()
         await task()
         taskHasRun = true
       } catch (error) {
