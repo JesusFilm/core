@@ -150,6 +150,15 @@ export const journeySimpleCardSchema = z.object({
     )
 })
 
+const VIDEO_CARD_FORBIDDEN_FIELDS: (keyof JourneySimpleCardUpdate)[] = [
+  'heading',
+  'text',
+  'button',
+  'poll',
+  'image',
+  'backgroundImage'
+]
+
 export const journeySimpleCardSchemaUpdate = journeySimpleCardSchema
   .extend({
     button: journeySimpleButtonSchemaUpdate.optional(),
@@ -158,16 +167,8 @@ export const journeySimpleCardSchemaUpdate = journeySimpleCardSchema
   })
   .superRefine((data, ctx) => {
     if (data.video !== undefined) {
-      const forbiddenFields = [
-        'heading',
-        'text',
-        'button',
-        'poll',
-        'image',
-        'backgroundImage'
-      ]
-      for (const field of forbiddenFields) {
-        if ((data as Record<string, unknown>)[field] !== undefined) {
+      for (const field of VIDEO_CARD_FORBIDDEN_FIELDS) {
+        if (data[field] !== undefined) {
           ctx.addIssue({
             code: 'custom',
             message: `If video is present, ${field} must not be set.`
