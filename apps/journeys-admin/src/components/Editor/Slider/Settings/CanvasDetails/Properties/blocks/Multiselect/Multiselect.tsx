@@ -16,6 +16,7 @@ import { useEditor } from '@core/journeys/ui/EditorProvider'
 import { MULTISELECT_FIELDS } from '@core/journeys/ui/Multiselect/multiselectFields'
 
 import { BlockFields_MultiselectBlock as MultiselectBlock } from '../../../../../../../../../__generated__/BlockFields'
+import { useEditorSnapshotGeneration } from '../../../../../../../../libs/useAdminJourneyQuery/editorSnapshot'
 
 export const MULTISELECT_BLOCK_UPDATE = gql`
   ${MULTISELECT_FIELDS}
@@ -29,7 +30,14 @@ export const MULTISELECT_BLOCK_UPDATE = gql`
   }
 `
 
-export function Multiselect({
+export function Multiselect(block: TreeBlock<MultiselectBlock>): ReactElement {
+  const snapshotGeneration = useEditorSnapshotGeneration()
+  return (
+    <MultiselectSettings key={block.id + ':' + snapshotGeneration} {...block} />
+  )
+}
+
+function MultiselectSettings({
   id,
   min,
   max,
@@ -56,10 +64,16 @@ export function Multiselect({
     min != null || max != null
   )
 
+  const [pendingMin, setPendingMin] = useState(false)
+  const [pendingMax, setPendingMax] = useState(false)
+
   useEffect(() => {
-    setLocalMin(min ?? 0)
-    setLocalMax(max ?? (optionCount > 0 ? optionCount : 0))
-  }, [min, max, optionCount])
+    if (!pendingMin) setLocalMin(min ?? 0)
+  }, [min, pendingMin])
+
+  useEffect(() => {
+    if (!pendingMax) setLocalMax(max ?? (optionCount > 0 ? optionCount : 0))
+  }, [max, optionCount, pendingMax])
 
   const commitUpdate = useCallback(
     (next: { min?: number | null; max?: number | null }) => {
@@ -102,6 +116,8 @@ export function Multiselect({
           })
         }
       })
+      if ('min' in next) setPendingMin(false)
+      if ('max' in next) setPendingMax(false)
     },
     [add, dispatch, id, min, max, selectedBlock, selectedStep, updateBlock]
   )
@@ -110,6 +126,7 @@ export function Multiselect({
     const parsed = value === '' ? '' : Number(value)
     if (parsed === '' || Number.isNaN(parsed)) {
       setLocalMin('')
+      setPendingMin(true)
       return
     }
     const optionMax = optionCount > 0 ? optionCount : 0
@@ -131,6 +148,7 @@ export function Multiselect({
     const parsed = value === '' ? '' : Number(value)
     if (parsed === '' || Number.isNaN(parsed)) {
       setLocalMax('')
+      setPendingMax(true)
       return
     }
     const optionMax = optionCount > 0 ? optionCount : 0
@@ -183,7 +201,11 @@ export function Multiselect({
       normalizedMin = normalizedMax
     }
 
-    if (normalizedMin === min && normalizedMax === max) return
+    if (normalizedMin === min && normalizedMax === max) {
+      setPendingMin(false)
+      setPendingMax(false)
+      return
+    }
 
     // keep local state in a consistent, non-overlapping configuration
     setLocalMin(normalizedMin ?? '')
@@ -198,8 +220,10 @@ export function Multiselect({
       const [newMin, newMax] = newValue
       setLocalMin(newMin)
       setLocalMax(newMax)
+      setPendingMin(newMin !== min)
+      setPendingMax(newMax !== max)
     },
-    []
+    [min, max]
   )
 
   const handleRangeCommit = useCallback(
@@ -210,14 +234,21 @@ export function Multiselect({
       const lowerBound = optionCount > 0 ? 1 : 0
       newMax = Math.max(lowerBound, Math.min(optionMax, newMax))
       if (newMin > newMax) newMin = newMax
-      if (newMin === min && newMax === max) return
+      if (newMin === min && newMax === max) {
+        setPendingMin(false)
+        setPendingMax(false)
+        return
+      }
       commitUpdate({ min: newMin, max: newMax })
     },
     [commitUpdate, min, max, optionCount]
   )
 
   return (
-    <Box data-testid="MultiselectProperties">
+    <Box
+      data-testid="MultiselectProperties"
+      data-editor-dirty={pendingMin || pendingMax}
+    >
       <Box sx={{ p: 4 }}>
         <Typography>
           {t('To edit multiselect content, choose each option individually')}

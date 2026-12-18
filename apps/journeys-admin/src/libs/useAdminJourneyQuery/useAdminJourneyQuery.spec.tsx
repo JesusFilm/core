@@ -36,6 +36,10 @@ import {
 import { InlineEditWrapper } from '../../components/Editor/Slider/Content/Canvas/InlineEditWrapper/InlineEditWrapper'
 import { ColorOpacityField } from '../../components/Editor/Slider/Settings/CanvasDetails/Properties/blocks/Card/BackgroundColor/ColorOpacityField/ColorOpacityField'
 import { DebouncedHexColorPicker } from '../../components/Editor/Slider/Settings/CanvasDetails/Properties/blocks/Card/BackgroundColor/DebouncedHexColorPicker'
+import {
+  MULTISELECT_BLOCK_UPDATE,
+  Multiselect
+} from '../../components/Editor/Slider/Settings/CanvasDetails/Properties/blocks/Multiselect/Multiselect'
 import { DescriptionEdit } from '../../components/Editor/Slider/Settings/SocialDetails/DescriptionEdit/DescriptionEdit'
 import { TitleEdit } from '../../components/Editor/Slider/Settings/SocialDetails/TitleEdit/TitleEdit'
 import { TextFieldForm } from '../../components/TextFieldForm'
@@ -44,6 +48,7 @@ import { getMutationActivity } from '../apolloClient'
 import { getEditorSnapshotLink } from '../apolloClient/apolloClient'
 import { cache as createCache } from '../apolloClient/cache'
 import { DebounceLink } from '../apolloClient/DebounceLink'
+import { MutationActivityLink } from '../apolloClient/MutationActivityLink/MutationActivityLink'
 import {
   EditorSnapshotLink,
   editorDispatchLink
@@ -167,6 +172,34 @@ function pollJourney(label: string): GetAdminJourney['journey'] {
   }
 }
 
+function multiselectJourney(
+  journey: GetAdminJourney['journey'],
+  min: number | null,
+  max: number | null
+): GetAdminJourney['journey'] {
+  return {
+    ...journey,
+    blocks: [
+      ...journey.blocks!,
+      {
+        __typename: 'MultiselectBlock',
+        id: 'multiselect',
+        parentBlockId: 'card-a',
+        parentOrder: 1,
+        min,
+        max
+      },
+      ...[0, 1, 2].map((index) => ({
+        __typename: 'MultiselectOptionBlock' as const,
+        id: 'multiselect-option-' + index,
+        parentBlockId: 'multiselect',
+        parentOrder: index,
+        label: 'Option ' + index
+      }))
+    ]
+  }
+}
+
 const pickerChange = vi.fn()
 const submit = vi.fn()
 function View(): ReactElement {
@@ -179,8 +212,14 @@ function View(): ReactElement {
   const option = state.steps?.[0]?.children[0]?.children.find(
     (block) => block.__typename === 'RadioQuestionBlock'
   )?.children[0]
+  const multiselect = card?.children.find(
+    (block) => block.__typename === 'MultiselectBlock'
+  )
   return (
     <>
+      {multiselect?.__typename === 'MultiselectBlock' && (
+        <Multiselect {...multiselect} />
+      )}
       <Typography data-testid="selection">{`${state.selectedStep?.id} ${state.selectedBlock?.id} ${state.activeSlide} ${state.activeContent}`}</Typography>
       <Typography data-testid="graph">{JSON.stringify(state.steps)}</Typography>
       <Button
@@ -351,7 +390,9 @@ function setup(
   let observer: Observer<ApolloLink.Result> | undefined
   const disposed = vi.fn()
   const operations: string[] = []
+  const activity = new MutationActivityLink()
   const link = ApolloLink.from([
+    activity,
     snapshots,
     new DebounceLink(500),
     editorDispatchLink,
@@ -380,6 +421,7 @@ function setup(
   )
   return {
     cache,
+    activity,
     disposed,
     operations,
     ...view,
@@ -399,6 +441,212 @@ function setup(
 }
 
 describe('automatic Admin snapshot application', () => {
+  it.each(['Min', 'Max'] as const)(
+    'preserves an uncommitted Multiselect %s until blur and save settlement',
+    async (bound) => {
+      const adminSave = {
+        revision: '0',
+        currentRevision: '1',
+        focusStepId: null,
+        agentActive: false
+      }
+      const clearedMin = bound === 'Min' ? null : 1
+      const clearedMax = bound === 'Max' ? null : 3
+      const mutationResult = vi.fn(() => ({
+        data: {
+          multiselectBlockUpdate: {
+            __typename: 'MultiselectBlock',
+            id: 'multiselect',
+            parentBlockId: 'card-a',
+            parentOrder: 1,
+            min: clearedMin,
+            max: clearedMax
+          }
+        }
+      }))
+      const view = setup(
+        [
+          revisionMock(adminSave),
+          {
+            ...journeyMock(),
+            result: () => ({
+              data: {
+                journey: multiselectJourney(
+                  freshJourney,
+                  mutationResult.mock.calls.length
+                    ? clearedMin
+                    : bound === 'Min'
+                      ? 1
+                      : 0,
+                  mutationResult.mock.calls.length
+                    ? bound === 'Min'
+                      ? 2
+                      : null
+                    : bound === 'Min'
+                      ? 2
+                      : 3
+                )
+              }
+            })
+          },
+          positionsMock(),
+          {
+            request: {
+              query: MULTISELECT_BLOCK_UPDATE,
+              variables: {
+                id: 'multiselect',
+                input: { min: clearedMin, max: clearedMax }
+              }
+            },
+            result: mutationResult,
+            delay: 400
+          }
+        ],
+        multiselectJourney(initialJourney, 1, 3)
+      )
+      vi.mocked(getMutationActivity).mockImplementation(() =>
+        view.activity.snapshot()
+      )
+      try {
+        const input = screen.getByRole('spinbutton', {
+          name: bound + ' selections'
+        })
+        act(() => input.focus())
+        fireEvent.change(input, { target: { value: '' } })
+        await view.notify(adminSave)
+        await act(async () => {
+          await new Promise((resolve) => setTimeout(resolve, 100))
+        })
+        expect(input).toHaveValue(null)
+        expect(input).toHaveFocus()
+        expect(view.operations).not.toContain('GetAdminJourney')
+        expect(hasUnsavedEditorDraft()).toBe(true)
+
+        act(() => input.blur())
+        expect(view.activity.snapshot().pending).toBe(1)
+        expect(hasUnsavedEditorDraft()).toBe(false)
+        await view.notify(adminSave)
+        expect(view.operations).not.toContain('GetAdminJourney')
+
+        await waitFor(() => expect(mutationResult).toHaveBeenCalledOnce())
+        await waitFor(() =>
+          expect(screen.getByTestId('graph')).toHaveTextContent('MCP heading')
+        )
+        const applied = view.cache.readQuery<GetAdminJourney>({
+          query: GET_ADMIN_JOURNEY,
+          variables: { id: defaultJourney.id }
+        })
+        expect(
+          applied?.journey.blocks?.find((block) => block.id === 'multiselect')
+        ).toMatchObject({ [bound === 'Min' ? 'min' : 'max']: null })
+      } finally {
+        view.unmount()
+        vi.mocked(getMutationActivity).mockReturnValue({
+          pending: 0,
+          revision: 0,
+          settled: 0
+        })
+      }
+    }
+  )
+
+  it('defers Admin refreshes during a Multiselect range gesture and resumes after a no-op release', async () => {
+    const adminSave = {
+      revision: '0',
+      currentRevision: '1',
+      focusStepId: null,
+      agentActive: false
+    }
+    const view = setup(
+      [
+        revisionMock(adminSave),
+        journeyMock(multiselectJourney(freshJourney, 1, 2)),
+        positionsMock()
+      ],
+      multiselectJourney(initialJourney, 1, 3)
+    )
+    const slider = screen
+      .getByRole('slider', { name: 'Min selections' })
+      .closest('.MuiSlider-root')!
+    vi.spyOn(slider, 'getBoundingClientRect').mockReturnValue({
+      left: 0,
+      right: 300,
+      top: 0,
+      bottom: 10,
+      width: 300,
+      height: 10,
+      x: 0,
+      y: 0,
+      toJSON: () => ({})
+    })
+    fireEvent(
+      slider,
+      new MouseEvent('pointerdown', {
+        bubbles: true,
+        button: 0,
+        clientX: 0,
+        clientY: 5
+      })
+    )
+    expect(
+      screen.getByRole('spinbutton', { name: 'Min selections' })
+    ).toHaveValue(0)
+    expect(hasUnsavedEditorDraft()).toBe(true)
+    await view.notify(adminSave)
+    expect(view.operations).not.toContain('GetAdminJourney')
+    fireEvent(
+      document,
+      new MouseEvent('pointermove', {
+        bubbles: true,
+        buttons: 1,
+        clientX: 100,
+        clientY: 5
+      })
+    )
+    fireEvent(
+      document,
+      new MouseEvent('pointerup', {
+        bubbles: true,
+        button: 0,
+        clientX: 100,
+        clientY: 5
+      })
+    )
+    expect(hasUnsavedEditorDraft()).toBe(false)
+    await waitFor(() =>
+      expect(screen.getByTestId('graph')).toHaveTextContent('MCP heading')
+    )
+    expect(view.operations).not.toContain(
+      'MultiselectBlockUpdate_SettingsPanel'
+    )
+  })
+
+  it('cancels a Multiselect bound draft on an MCP refresh even when the bounds are unchanged', async () => {
+    const view = setup(
+      [
+        revisionMock(),
+        journeyMock(multiselectJourney(freshJourney, 1, 3)),
+        positionsMock()
+      ],
+      multiselectJourney(initialJourney, 1, 3)
+    )
+    const input = screen.getByRole('spinbutton', { name: 'Min selections' })
+    act(() => input.focus())
+    fireEvent.change(input, { target: { value: '' } })
+    expect(hasUnsavedEditorDraft()).toBe(true)
+    await view.notify()
+    await waitFor(() =>
+      expect(screen.getByTestId('graph')).toHaveTextContent('MCP heading')
+    )
+    expect(
+      screen.getByRole('spinbutton', { name: 'Min selections' })
+    ).toHaveValue(1)
+    expect(hasUnsavedEditorDraft()).toBe(false)
+    expect(view.operations).not.toContain(
+      'MultiselectBlockUpdate_SettingsPanel'
+    )
+  })
+
   it.each([
     ['card', '#12345678'],
     ['typography', '#123456']
