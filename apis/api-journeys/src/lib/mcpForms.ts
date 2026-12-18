@@ -259,7 +259,17 @@ export function validateForms(
   changed: Set<string>,
   legacyBounds = new Set<string>()
 ) {
-  const questions = new Set([...state.boundChecks, ...state.optionAddChecks])
+  const optionLimitChecks = new Set(state.optionAddChecks)
+  for (const id of state.created) {
+    const row = state.blocks.get(id)
+    if (row?.typename === 'RadioQuestionBlock') optionLimitChecks.add(id)
+    if (
+      row?.typename === 'RadioOptionBlock' &&
+      typeof row.parentBlockId === 'string'
+    )
+      optionLimitChecks.add(row.parentBlockId)
+  }
+  const questions = new Set([...state.boundChecks, ...optionLimitChecks])
   for (const id of changed) {
     const row = state.blocks.get(id),
       before = state.originalBlocks.get(id)
@@ -292,7 +302,7 @@ export function validateForms(
             ? 'MultiselectOptionBlock'
             : 'RadioOptionBlock')
       ).length
-      if (state.optionAddChecks.has(id) && count > 12)
+      if (optionLimitChecks.has(id) && count > 12)
         throw new Error('LIMIT_EXCEEDED')
       if (row.typename === 'MultiselectBlock' && !legacyBounds.has(id))
         validateBounds(row, count)

@@ -128,6 +128,35 @@ const toolFailure = z.object({
   })
 })
 
+describe('poll option guidance in tool discovery', () => {
+  it('advertises the creation and resulting-total cap once in the form guidance', async () => {
+    const read = vi.fn<ReadSession['read']>().mockResolvedValue({
+      contractVersion: '1',
+      journeys: []
+    })
+    await withProtocol(read, async (_call, listTools) => {
+      const listing = z
+        .object({
+          result: z.object({
+            tools: z.array(
+              z.object({ name: z.string(), description: z.string() })
+            )
+          })
+        })
+        .parse(await listTools())
+      const description = listing.result.tools.find(
+        ({ name }) => name === 'journey_edit'
+      )!.description
+      const instruction =
+        'Use at most 12 options when creating a poll. Add options only if the resulting total is at most 12.'
+      expect(description.split(instruction)).toHaveLength(2)
+      expect(description).toContain(
+        'Form content kinds are poll, multiselect and response. ' + instruction
+      )
+    })
+  })
+})
+
 describe('social preview authoring discovery', () => {
   it('discovers and dispatches explicit activity actions for planning and completion', async () => {
     const activityId = '11111111-1111-4111-8111-111111111111'
