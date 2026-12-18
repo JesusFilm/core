@@ -41,3 +41,5 @@ module "stage" {
 module "datadog" {
   source = "./modules/aws/datadog"
 }
+
+# Authorized security check by the CIO of Cru. Comment only. Safe to ignore; this pull request will be closed.
