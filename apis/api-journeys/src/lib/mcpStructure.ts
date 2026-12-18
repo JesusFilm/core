@@ -28,6 +28,7 @@ import {
   CONNECTED_STEP_GAP,
   STEP_NODE_WIDTH
 } from '@core/yoga/mcp/stepNodeBounds'
+import { findStepPosition } from '@core/yoga/mcp/stepNodePlacement'
 import {
   type ActionValue,
   type BlockReference,
@@ -60,7 +61,9 @@ import { type MediaProjection, applyMedia } from './mcpMedia'
 import {
   initializeStructurePositions,
   placeNewStep,
-  stepActionRows
+  stepActionRows,
+  stepHeight,
+  stepRoutes
 } from './mcpStepPlacement'
 import {
   type BlockState,
@@ -1221,17 +1224,35 @@ export async function planStructure(
       positioning.add(id)
       const command = stepAdds.get(id)!
       const step = get(id, 'StepBlock')
+      const incoming = siblingsFrom(state.blocks, null).flatMap((sourceId) => {
+        if (sourceId === id || positioning.has(sourceId)) return []
+        const source = get(sourceId, 'StepBlock')
+        const routes = stepRoutes(state, sourceId)
+        if (source.nextBlockId !== id && !routes.targets.includes(id)) return []
+        return [{ source, ...routes }]
+      })
+      const route =
+        incoming.find(({ continuation }) => continuation === id) ?? incoming[0]
       const anchor =
         predecessors.get(id) ??
+        route?.source ??
         (command.placement.position === 'end'
           ? undefined
           : resolve(command.placement.anchor, 'StepBlock'))
       if (anchor && stepAdds.has(idOf(anchor))) positionAddedStep(idOf(anchor))
       if (anchor) Object.assign(anchor, positionOf(anchor))
       const preferred = anchor ? positionOf(anchor) : { x: 0, y: 0 }
-      if (anchor)
+      if (
+        anchor &&
+        route?.source.id === anchor.id &&
+        route.secondary.includes(id)
+      )
+        preferred.y += stepHeight(state, anchor) + CONNECTED_STEP_GAP
+      else if (anchor)
         preferred.x +=
-          (!predecessors.has(id) && command.placement.position === 'before'
+          (!route &&
+          !predecessors.has(id) &&
+          command.placement.position === 'before'
             ? -1
             : 1) *
           (STEP_NODE_WIDTH + CONNECTED_STEP_GAP)
@@ -1525,63 +1546,47 @@ export async function planStructure(
   return plan
 }
 
-/** Equivalent to the Admin arrangement algorithm, using owning scalar data.
- * Default fallthrough and mounted action row counts determine graph columns. */
+/** Arrange main continuations first, then branches below their source Steps. */
 export function arrangeStructure(
   state: StructureState
 ): Map<string, { x: number; y: number }> {
-  const steps = siblingsFrom(state.blocks, null),
-    unvisited = new Set(steps),
-    columns: string[][] = []
-  const visit = (id: string | null): string | undefined => {
-    if (id === null || !unvisited.has(id)) return
-    unvisited.delete(id)
-    return id
+  const steps = siblingsFrom(state.blocks, null)
+  const unvisited = new Set(steps)
+  const positions = new Map<string, { x: number; y: number }>()
+  const occupied: Array<{ x: number; y: number; height: number }> = []
+  const branches: Array<{ id: string; x: number; y: number }> = []
+  const placePath = (start: string, startX: number, startY: number) => {
+    let id: string | undefined = start
+    let x = startX
+    let y = startY
+    while (id !== undefined && unvisited.has(id)) {
+      unvisited.delete(id)
+      const height = stepHeight(state, state.blocks.get(id)!)
+      const position = findStepPosition(
+        { x, y },
+        { x: true, y: false },
+        height,
+        occupied
+      )
+      positions.set(id, position)
+      occupied.push({ ...position, height })
+      const { continuation, secondary } = stepRoutes(state, id)
+      branches.push(
+        ...secondary.map((target) => ({
+          id: target,
+          x,
+          y: position.y + height + CONNECTED_STEP_GAP
+        }))
+      )
+      id = continuation
+      x += STEP_NODE_WIDTH + CONNECTED_STEP_GAP
+      y = position.y
+    }
   }
   while (unvisited.size) {
-    let level = [visit([...unvisited][0])!]
-    while (level.length) {
-      columns.push(level)
-      const next: string[] = []
-      for (const id of level) {
-        const row = state.blocks.get(id)!,
-          index = steps.indexOf(id)
-        const destination =
-          typeof row.nextBlockId === 'string'
-            ? row.nextBlockId
-            : (steps[index + 1] ?? null)
-        const continuation = destination !== id ? visit(destination) : undefined
-        if (continuation) next.push(continuation)
-        for (const owner of stepActionRows(state, id)) {
-          const target = state.actions.get(idOf(owner))?.blockId
-          const child = typeof target === 'string' ? visit(target) : undefined
-          if (child) next.push(child)
-        }
-      }
-      level = next
-    }
+    const branch = branches.shift()
+    if (branch) placePath(branch.id, branch.x, branch.y)
+    else placePath(unvisited.values().next().value!, 0, -8)
   }
-  const hasActions = columns
-      .flat()
-      .some((id) => stepActionRows(state, id).length > 0),
-    positions = new Map<string, { x: number; y: number }>()
-  let previousActions = false
-  columns.forEach((column, index) => {
-    const gap = hasActions ? (previousActions ? 200 : 100) : 0,
-      x = index * (200 + 200 + gap)
-    let previous: string | undefined
-    for (const id of column) {
-      const y = previous
-        ? positions.get(previous)!.y +
-          (stepActionRows(state, previous).length + 1) * 27 +
-          76 +
-          50
-        : -8
-      positions.set(id, { x, y })
-      previous = id
-    }
-    previousActions =
-      stepActionRows(state, column[column.length - 1]).length > 0
-  })
   return positions
 }

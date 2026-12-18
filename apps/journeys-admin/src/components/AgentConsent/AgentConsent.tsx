@@ -440,7 +440,7 @@ function ConsentSession({
           {isDynamicPolicy(details) && (
             <Alert severity="info">
               {t(
-                'This includes current and future ordinary journeys with Allow AI editing enabled that you can access in Admin, including teams you join later. You can approve with no eligible journeys. Supported edits to published journeys change live content. Existing Admin permissions always apply. This version supports reads and private previews; content and media changes are unavailable.'
+                'This includes current and future ordinary journeys with Allow AI editing enabled that you can access in Admin, including teams you join later. You can approve with no eligible journeys. Supported edits to published journeys change live content. Existing Admin permissions always apply.'
               )}
             </Alert>
           )}
