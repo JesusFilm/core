@@ -11,7 +11,7 @@ import { FormikValues, useFormik } from 'formik'
 import noop from 'lodash/noop'
 import { useTranslation } from 'next-i18next/pages'
 import { useSnackbar } from 'notistack'
-import { ReactElement } from 'react'
+import { ReactElement, useEffect } from 'react'
 import TimeField from 'react-simple-timefield'
 
 import type { TreeBlock } from '@core/journeys/ui/block'
@@ -37,6 +37,7 @@ import {
   VideoBlockSource,
   VideoBlockUpdateInput
 } from '../../../../../../../../__generated__/globalTypes'
+import { useEditorSnapshotGeneration } from '../../../../../../../libs/useAdminJourneyQuery/editorSnapshot'
 
 import { MuxSubtitleSwitch } from './MuxSubtitles'
 import { VideoBlockEditorSettingsPoster } from './Poster/VideoBlockEditorSettingsPoster'
@@ -69,6 +70,7 @@ export function VideoBlockEditorSettings({
 }: VideoBlockEditorSettingsProps): ReactElement {
   const { t } = useTranslation('apps-journeys-admin')
   const { journey } = useJourney()
+  const snapshotGeneration = useEditorSnapshotGeneration()
   const isWebsite = journey?.website === true
   // A card's background video has no parent order. Its player always mutes,
   // autoplays and hides captions, so those settings are locked here.
@@ -93,7 +95,7 @@ export function VideoBlockEditorSettings({
     objectFit: selectedBlock?.objectFit ?? ObjectFit.fill,
     subtitleLanguageId: selectedBlock?.subtitleLanguage?.id ?? null
   }
-  const { values, errors, handleChange, setFieldValue, setValues } =
+  const { values, errors, handleChange, setFieldValue, setValues, resetForm } =
     useFormik<Values>({
       initialValues,
       enableReinitialize: true,
@@ -150,13 +152,24 @@ export function VideoBlockEditorSettings({
       onSubmit: noop
     })
 
+  useEffect(() => {
+    resetForm()
+  }, [resetForm, snapshotGeneration])
+
   // Shown under the Subtitles title, whichever control the source uses
   const backgroundVideoSubtitlesHint = isBackgroundVideo
     ? t('Always turned off for background videos')
     : undefined
 
   return (
-    <Box sx={{ px: 4, width: '100%' }} data-testid="VideoBlockEditorSettings">
+    <Box
+      sx={{ px: 4, width: '100%' }}
+      data-testid="VideoBlockEditorSettings"
+      data-editor-dirty={
+        values.startAt !== initialValues.startAt ||
+        values.endAt !== initialValues.endAt
+      }
+    >
       <Stack direction="column" spacing={6}>
         {/* Youtube Subtitles */}
         {selectedBlock?.source === VideoBlockSource.youTube && (

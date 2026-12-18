@@ -7,6 +7,7 @@ import { useEditor } from '@core/journeys/ui/EditorProvider'
 import Crop169Icon from '@core/shared/ui/icons/Crop169'
 
 import { BlockFields_SpacerBlock as SpacerBlock } from '../../../../../../../../../__generated__/BlockFields'
+import { useEditorSnapshotGeneration } from '../../../../../../../../libs/useAdminJourneyQuery/editorSnapshot'
 import { Accordion } from '../../Accordion'
 
 import { Spacing } from './Spacing'
@@ -14,11 +15,12 @@ import { Spacing } from './Spacing'
 export function Spacer({ id, spacing }: TreeBlock<SpacerBlock>): ReactElement {
   const { t } = useTranslation('apps-journeys-admin')
   const { dispatch } = useEditor()
+  const snapshotGeneration = useEditorSnapshotGeneration()
   const [value, setValue] = useState(spacing ?? 100)
 
   useEffect(() => {
     setValue(spacing ?? 100)
-  }, [spacing])
+  }, [id, spacing, snapshotGeneration])
 
   useEffect(() => {
     dispatch({

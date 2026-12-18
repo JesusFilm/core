@@ -1,10 +1,11 @@
 import ZoomInIcon from '@mui/icons-material/ZoomIn'
 import Stack from '@mui/material/Stack'
 import Typography from '@mui/material/Typography'
-import { useEffect, useState } from 'react'
+import { ReactElement, useEffect, useState } from 'react'
 
 import { BlockFields_ImageBlock as ImageBlock } from '../../../../../../../../../../../../__generated__/BlockFields'
 import { ImageBlockUpdateInput } from '../../../../../../../../../../../../__generated__/globalTypes'
+import { useEditorSnapshotGeneration } from '../../../../../../../../../../../libs/useAdminJourneyQuery/editorSnapshot'
 import { PropertiesSlider } from '../controls'
 
 interface ZoomImageProps {
@@ -12,16 +13,31 @@ interface ZoomImageProps {
   updateImageBlock: (input: ImageBlockUpdateInput) => void
 }
 
-export function ZoomImage({ imageBlock, updateImageBlock }: ZoomImageProps) {
+export function ZoomImage({
+  imageBlock,
+  updateImageBlock
+}: ZoomImageProps): ReactElement {
+  const snapshotGeneration = useEditorSnapshotGeneration()
+  const [pendingGesture, setPendingGesture] = useState(false)
   const [zoom, setZoom] = useState<number>(
     imageBlock?.scale == null ? 1.0 : imageBlock.scale / 100
   )
 
   useEffect(() => {
     setZoom(imageBlock?.scale == null ? 1.0 : imageBlock.scale / 100)
-  }, [imageBlock?.id, imageBlock?.scale])
+  }, [imageBlock?.id, imageBlock?.scale, snapshotGeneration])
+
+  useEffect(() => {
+    setPendingGesture(false)
+  }, [imageBlock?.id, snapshotGeneration])
+
+  function handleGestureCancel(): void {
+    setZoom(imageBlock?.scale == null ? 1.0 : imageBlock.scale / 100)
+    setPendingGesture(false)
+  }
 
   const handleSliderChange = (_: Event, newValue: number) => {
+    setPendingGesture(true)
     const zoomFactorRounded = Math.round(newValue * 10) / 10
     setZoom(zoomFactorRounded)
   }
@@ -33,12 +49,14 @@ export function ZoomImage({ imageBlock, updateImageBlock }: ZoomImageProps) {
       src: imageBlock?.src,
       scale: zoomPercentage
     })
+    setPendingGesture(false)
   }
 
   return (
     <>
       {imageBlock?.src != null && (
         <Stack
+          data-editor-dirty={pendingGesture}
           direction="row"
           spacing={3}
           sx={{
@@ -50,10 +68,12 @@ export function ZoomImage({ imageBlock, updateImageBlock }: ZoomImageProps) {
             aria-label="Zoom in"
           />
           <PropertiesSlider
+            key={`${imageBlock.id}:${snapshotGeneration}`}
             value={zoom}
             min={1.0}
             max={2.0}
             step={0.1}
+            onGestureCancel={handleGestureCancel}
             onChange={handleSliderChange}
             onChangeCommitted={handleSliderChangeCommitted}
             ariaLabel="Zoom slider"

@@ -5,6 +5,13 @@ import { getEditorDocuments } from '../../components/Editor/utils/getEditorDocum
 let generation = 0
 const listeners = new Set<() => void>()
 
+export function hasUnsavedEditorDraft(): boolean {
+  return getEditorDocuments().some(
+    (editorDocument) =>
+      editorDocument.querySelector('[data-editor-dirty="true"]') != null
+  )
+}
+
 /** Blur under capture suppression, so abandoning a draft never invokes blur-save. */
 export function cancelEditorDrafts(): void {
   const editorDocuments = getEditorDocuments()

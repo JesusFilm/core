@@ -15,6 +15,7 @@ import { Dialog } from '@core/shared/ui/Dialog'
 import { LanguageAutocomplete } from '@core/shared/ui/LanguageAutocomplete'
 
 import { GetAdminJourneys_journeys as Journey } from '../../../../../../__generated__/GetAdminJourneys'
+import { useEditorSnapshotGeneration } from '../../../../../libs/useAdminJourneyQuery/editorSnapshot'
 import { useJourneyAiEditingBadgeSync } from '../../../../../libs/useJourneyAiEditingBadgeSync'
 import { useTitleDescLanguageUpdateMutation } from '../../../../../libs/useTitleDescLanguageUpdateMutation'
 import { JourneyAiEditing } from '../../../../JourneyAiEditing'
@@ -47,6 +48,7 @@ export function JourneyDetailsDialog({
   journey
 }: JourneyDetailsDialogProps): ReactElement {
   const { t } = useTranslation('apps-journeys-admin')
+  const snapshotGeneration = useEditorSnapshotGeneration()
   const smUp = useMediaQuery((theme: Theme) => theme.breakpoints.up('sm'))
   const [titleDescLanguageUpdate] = useTitleDescLanguageUpdateMutation()
   const { journey: journeyFromContext } = useJourney()
@@ -147,6 +149,7 @@ export function JourneyDetailsDialog({
     <>
       {journeyData != null && (
         <Formik
+          key={snapshotGeneration}
           initialValues={{
             title: journeyData.title,
             description: journeyData.description,
@@ -162,7 +165,8 @@ export function JourneyDetailsDialog({
             handleChange,
             handleSubmit,
             resetForm,
-            setFieldValue
+            setFieldValue,
+            dirty
           }) => (
             <Dialog
               open={open}
@@ -175,7 +179,7 @@ export function JourneyDetailsDialog({
               testId="JourneyDetailsDialog"
               fullscreen={!smUp}
             >
-              <Form>
+              <Form data-editor-dirty={open && dirty}>
                 <Stack spacing={6}>
                   <TextField
                     id="title"

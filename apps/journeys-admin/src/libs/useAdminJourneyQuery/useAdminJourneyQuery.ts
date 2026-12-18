@@ -15,7 +15,7 @@ import {
 import { getMutationActivity } from '../apolloClient'
 import { getEditorSnapshotLink } from '../apolloClient/apolloClient'
 
-import { cancelEditorDrafts } from './editorSnapshot'
+import { cancelEditorDrafts, hasUnsavedEditorDraft } from './editorSnapshot'
 
 export const GET_ADMIN_JOURNEY = gql`
   ${JOURNEY_FIELDS}
@@ -90,8 +90,10 @@ export function useAdminJourneyQuery(id: string, signedInUserId?: string) {
     const activityUserId = signedInUserId
     let stopped = false
     let running = false
-    let target = 0n
-    let applied = 0n
+    let targetRevision = 0n
+    let appliedRevision = 0n
+    let targetMcpRevision = 0n
+    let appliedMcpRevision = 0n
     let failures = 0
     let catchUp = false
     let timer: ReturnType<typeof setTimeout> | undefined
@@ -120,16 +122,31 @@ export function useAdminJourneyQuery(id: string, signedInUserId?: string) {
       if (!result.data) throw new Error('revision unavailable')
       return result.data.adminJourneyUpdate
     }
+    const recordTarget = (notice: JourneyUpdateNotice): void => {
+      const revision = BigInt(notice.currentRevision)
+      const mcpRevision = BigInt(notice.revision)
+      if (revision > targetRevision) targetRevision = revision
+      if (mcpRevision > targetMcpRevision) targetMcpRevision = mcpRevision
+    }
     async function reload(): Promise<void> {
-      if (stopped || running || (target <= applied && !catchUp)) return
+      if (stopped || running || (targetRevision <= appliedRevision && !catchUp))
+        return
       running = true
       catchUp = false
       if (timer) clearTimeout(timer)
+      let waitingForEdits = false
       try {
-        const before = await readNotice()
-        target =
-          BigInt(before.revision) > target ? BigInt(before.revision) : target
         const activity = getMutationActivity()
+        if (
+          targetMcpRevision <= appliedMcpRevision &&
+          (activity.pending > 0 || hasUnsavedEditorDraft())
+        ) {
+          waitingForEdits = true
+          catchUp = true
+          return
+        }
+        const before = await readNotice()
+        recordTarget(before)
         const [content, positions] = await Promise.all([
           client.query<GetAdminJourney, GetAdminJourneyVariables>({
             query: GET_ADMIN_JOURNEY,
@@ -149,15 +166,26 @@ export function useAdminJourneyQuery(id: string, signedInUserId?: string) {
         ])
         const after = await readNotice()
         if (stopped) return
-        target =
-          BigInt(after.revision) > target ? BigInt(after.revision) : target
+        recordTarget(after)
+        const revision = BigInt(after.currentRevision)
+        const mcpRevision = BigInt(after.revision)
+        const hasNewMcpEdit = mcpRevision > appliedMcpRevision
+        const latestActivity = getMutationActivity()
         // Bracket both payloads with the shared revision. Never combine reads
         // across a commit, or overwrite a save settled during these reads.
         if (
           before.currentRevision !== after.currentRevision ||
-          BigInt(after.revision) < target ||
-          activity.settled !== getMutationActivity().settled
+          revision < targetRevision ||
+          activity.settled !== latestActivity.settled
         ) {
+          catchUp = true
+          return
+        }
+        if (
+          !hasNewMcpEdit &&
+          (latestActivity.pending > 0 || hasUnsavedEditorDraft())
+        ) {
+          waitingForEdits = true
           catchUp = true
           return
         }
@@ -173,7 +201,7 @@ export function useAdminJourneyQuery(id: string, signedInUserId?: string) {
             })?.journey?.blocks ?? []
           ).map((block) => block.id)
         ])
-        cancelEditorDrafts()
+        if (hasNewMcpEdit) cancelEditorDrafts()
         const apply = (): void => {
           client.cache.batch({
             update(cache) {
@@ -192,8 +220,9 @@ export function useAdminJourneyQuery(id: string, signedInUserId?: string) {
         }
         if (snapshotLink) snapshotLink.replace(id, ids, apply, client.cache)
         else apply()
-        if (BigInt(after.revision) > applied) {
-          applied = BigInt(after.revision)
+        appliedRevision = revision
+        if (hasNewMcpEdit) {
+          appliedMcpRevision = mcpRevision
           setAppliedUpdate(after)
         }
         failures = 0
@@ -211,13 +240,17 @@ export function useAdminJourneyQuery(id: string, signedInUserId?: string) {
         catchUp = true
       } finally {
         running = false
-        if (!stopped && (target > applied || catchUp))
-          timer = setTimeout(
-            () => {
-              void reload()
-            },
-            failures ? Math.min(1000 * 2 ** failures, 10000) : 0
-          )
+        if (!stopped && (targetRevision > appliedRevision || catchUp)) {
+          // Recheck local edits without fetching another snapshot while blocked.
+          const delay = waitingForEdits
+            ? 250
+            : failures
+              ? Math.min(1000 * 2 ** failures, 10000)
+              : 0
+          timer = setTimeout(() => {
+            void reload()
+          }, delay)
+        }
       }
     }
     retryRef.current = () => {
@@ -250,8 +283,7 @@ export function useAdminJourneyQuery(id: string, signedInUserId?: string) {
                 return previous
               return { id, userId: activityUserId, active }
             })
-            const revision = BigInt(data.adminJourneyUpdate.revision)
-            if (revision > target) target = revision
+            recordTarget(data.adminJourneyUpdate)
             void reload()
           },
           error: (error) => {

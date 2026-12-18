@@ -84,6 +84,7 @@
       "apis/api-journeys/src/lib/mcpReads.spec.ts",
       "apis/api-journeys/src/lib/mcpActivity.spec.ts",
       "apis/api-journeys/src/lib/mcpEdits.spec.ts",
+      "apis/api-journeys/src/lib/mcpJourneyPlanning.spec.ts",
       "apis/api-journeys/src/lib/journeyEditEvents.spec.ts",
       "apis/api-journeys/src/lib/adminJourneySaves.spec.ts",
       "apis/api-journeys/src/lib/adminSaveRouting.spec.ts",
@@ -147,8 +148,13 @@
       "apps/journeys-admin/src/components/PageWrapper/NavigationDrawer/UserNavigation/UserNavigation.spec.tsx",
       "apps/journeys-admin/src/libs/useJourneyCreateMutation/useJourneyCreateMutation.spec.tsx",
       "apps/journeys-admin/src/libs/apolloClient/AdminActionLink.spec.ts",
+      "apps/journeys-admin/src/libs/useAdminJourneyQuery/useAdminJourneyQuery.spec.tsx",
       "apps/journeys-admin/src/components/Editor/Hotkeys/Hotkeys.spec.tsx",
-      "apps/journeys-admin/src/components/Editor/Slider/JourneyFlow/JourneyFlow.spec.tsx"
+      "apps/journeys-admin/src/components/Editor/Slider/JourneyFlow/JourneyFlow.spec.tsx",
+      "apps/journeys-admin/src/components/Editor/Slider/Settings/Drawer/VideoBlockEditor/Settings/VideoBlockEditorSettings.spec.tsx",
+      "apps/journeys-admin/src/components/Editor/Slider/Settings/Drawer/VideoBlockEditor/VideoBlockEditor.spec.tsx",
+      "apps/journeys-admin/src/components/Editor/Toolbar/Items/TemplateSettingsItem/TemplateSettingsDialog/TemplateSettingsDialog.spec.tsx",
+      "apps/journeys-admin/src/components/Editor/Toolbar/JourneyDetails/JourneyDetailsDialog/JourneyDetailsDialog.spec.tsx"
     ]
   }
 }

@@ -15,19 +15,12 @@ import {
   type HistoryResult,
   type OperationReceipt,
   type OperationResult,
-  type TypographyCommand,
   canonicalFingerprint,
-  isStructureCommand,
   operationFailure,
   operationReceipt,
   operationResult,
   privateOperationErrorCodes
 } from '@core/yoga/mcp/editContract'
-import { isFormCommand } from '@core/yoga/mcp/formContract'
-import {
-  type PresentationCommand,
-  createdInverse
-} from '@core/yoga/mcp/presentationContract'
 import {
   assertRequestInputSize,
   assertStructuredResultSize,
@@ -56,16 +49,7 @@ import {
   renewJourneyActivityAfterSave
 } from './mcpActivity'
 import { type FeatureCheck } from './mcpAppearance'
-import {
-  plannedAuthoringRequirements,
-  requestAuthoringDecision
-} from './mcpAuthoringDecision'
-import {
-  type ContentInverse,
-  type ContentPlan,
-  createdState,
-  planContent
-} from './mcpContent'
+import { requestAuthoringDecision } from './mcpAuthoringDecision'
 import {
   cleanupJourneyEdits,
   editDatabaseTime,
@@ -73,13 +57,13 @@ import {
 } from './mcpEditsStore'
 import { mcpFocusStep } from './mcpFocus'
 import type { DestinationRoutes } from './mcpFormDestinations'
+import { describeHistory, historyEntries } from './mcpHistory'
 import {
-  describeHistory,
-  hasStructureHistory,
-  historyEntries,
-  planHistory
-} from './mcpHistory'
-import { classifyMediaPlan, validateMediaPlan } from './mcpMedia'
+  type JourneyEditPlan,
+  JourneyPlanRejection,
+  journeyHistoryRequirements,
+  planJourneyEdit
+} from './mcpJourneyPlanning'
 import { hasMediaCommands, resolveEditMedia } from './mcpMediaClient'
 import {
   dispatchPublicRevalidations,
@@ -87,9 +71,6 @@ import {
   publicJourneyPaths
 } from './mcpPublicDelivery'
 import type { JourneyReadsConfig } from './mcpReads'
-import { executeStructure, planStructure } from './mcpStructure'
-import { planStructureHistory } from './mcpStructureHistory'
-import type { StructureInverse, StructurePlan } from './mcpStructureState'
 
 export type EditCheckpoint =
   | 'execution_prepared'
@@ -494,36 +475,21 @@ export function createJourneyEditHandler(
                     requirements.add(feature)
                     return true
                   }
-                  if (hasStructureHistory(retainedEntry.changes)) {
-                    const plan = await planStructureHistory(
-                      tx,
-                      journey,
-                      retainedEntry.changes,
-                      entry.state,
-                      chat,
-                      {
+                  for (const feature of await journeyHistoryRequirements(
+                    tx,
+                    journey,
+                    retainedEntry.changes,
+                    entry.state,
+                    {
+                      canEditChat: chat,
+                      destinationAccess: {
                         userId: claims.subject,
                         routes: hooks.destinationRoutes
                       },
-                      check
-                    )
-                    await classifyMediaPlan(tx, plan)
-                    for (const feature of plannedAuthoringRequirements(plan))
-                      requirements.add(feature)
-                  } else {
-                    const plans = await planHistory(
-                      tx,
-                      journey.id,
-                      retainedEntry.changes,
-                      entry.state,
-                      chat
-                    )
-                    for (const feature of plannedAuthoringRequirements(
-                      undefined,
-                      plans
-                    ))
-                      requirements.add(feature)
-                  }
+                      checkFeature: check
+                    }
+                  ))
+                    requirements.add(feature)
                   entry.eligible = true
                   entry.requiredFeatures = [...requirements].sort()
                 } catch {
@@ -618,10 +584,6 @@ export function createJourneyEditHandler(
               return reject(failure.data)
             }
             classifiedFeatures.clear()
-            const changes: Array<ContentInverse | StructureInverse> = []
-            let structuralPlan: StructurePlan | undefined
-            const plans: ContentPlan[] = []
-            let idMap: Record<string, string> = {}
             let restoredEntry:
               | Awaited<ReturnType<typeof historyEntries>>[number]
               | undefined
@@ -648,133 +610,43 @@ export function createJourneyEditHandler(
                 return reject('HISTORY_UNAVAILABLE')
               if (restoredEntry.id !== operation.input.entryId)
                 return reject('HISTORY_CONFLICT')
-
-              try {
-                if (hasStructureHistory(restoredEntry.changes)) {
-                  structuralPlan = await planStructureHistory(
-                    tx,
-                    journey,
-                    restoredEntry.changes,
-                    direction,
-                    canEditChat,
-                    { userId: claims.subject, routes: hooks.destinationRoutes },
-                    canUseFeature
-                  )
-                } else {
-                  plans.push(
-                    ...(await planHistory(
-                      tx,
-                      journey.id,
-                      restoredEntry.changes,
-                      direction,
-                      canEditChat
-                    ))
-                  )
-                }
-              } catch (error) {
-                if (
-                  error instanceof Error &&
-                  (error.message === 'HISTORY_CONFLICT' ||
-                    error.message === 'HISTORY_UNAVAILABLE')
-                )
-                  return reject(error.message)
-                throw error
-              }
             }
-            if (operation.tool === 'journey_edit') {
-              const commands = operation.input.commands
-              if (
-                commands.every(
-                  (
-                    command
-                  ): command is PresentationCommand | TypographyCommand =>
-                    !isStructureCommand(command) && !isFormCommand(command)
-                )
-              ) {
-                const planned = await planContent(
-                  tx,
-                  journey.id,
-                  commands,
-                  canEditChat
-                )
-                plans.push(...planned.plans)
-                idMap = planned.idMap
-              } else {
-                try {
-                  structuralPlan = await planStructure(
-                    tx,
-                    journey,
-                    commands,
-                    mediaProjection,
-                    canEditChat,
-                    { userId: claims.subject, routes: hooks.destinationRoutes },
-                    { actorId: claims.subject, check: canUseFeature }
-                  )
-                } catch (error) {
-                  if (
-                    error instanceof Error &&
-                    (error.message === 'LIMIT_EXCEEDED' ||
-                      error.message === 'AMBIGUOUS_INSERTION')
-                  )
-                    return reject(error.message)
-                  throw error
-                }
-              }
-            }
-            if (structuralPlan) {
-              await validateMediaPlan(
+            let plan: JourneyEditPlan
+            try {
+              plan = await planJourneyEdit(
                 tx,
-                structuralPlan,
-                mediaProjection,
-                journey.website === true
+                journey,
+                operation.tool === 'journey_edit'
+                  ? { commands: operation.input.commands }
+                  : {
+                      entry: restoredEntry!,
+                      direction:
+                        operation.tool === 'journey_undo' ? 'undo' : 'redo'
+                    },
+                {
+                  media: mediaProjection,
+                  canEditChat,
+                  destinationAccess: {
+                    userId: claims.subject,
+                    routes: hooks.destinationRoutes
+                  },
+                  actorId: claims.subject,
+                  checkFeature: canUseFeature
+                }
               )
-              // Make room for the fixed receipt envelope before accepting a
-              // plan that may report many incoming links and copied IDs.
-              try {
-                assertStructuredResultSize({
-                  changedFields: structuralPlan.changedFields,
-                  idMap: structuralPlan.idMap,
-                  duplicateIdMap: structuralPlan.duplicateIdMap,
-                  duplicateMaps: structuralPlan.duplicateMaps,
-                  affectedLinks: structuralPlan.affectedLinks,
-                  warnings: structuralPlan.warnings,
-                  receiptEnvelope: ' '.repeat(4096)
-                })
-              } catch (error) {
-                if (
-                  error instanceof Error &&
-                  error.message === 'LIMIT_EXCEEDED'
-                )
-                  return reject('LIMIT_EXCEEDED')
-                throw error
-              }
+            } catch (error) {
+              if (error instanceof JourneyPlanRejection)
+                return reject(error.code)
+              throw error
             }
-            for (const feature of plannedAuthoringRequirements(
-              structuralPlan,
-              plans
-            ))
+            for (const feature of plan.requiredFeatures)
               classifiedFeatures.add(feature)
-            const requestedLanguage =
-              operation.tool === 'journey_edit'
-                ? operation.input.commands.find(
-                    (command) =>
-                      command.type === 'journey_details_set' &&
-                      command.languageId !== undefined
-                  )
-                : undefined
-            const languageId =
-              structuralPlan?.journeyPatch.languageId ??
-              (requestedLanguage?.type === 'journey_details_set'
-                ? requestedLanguage.languageId
-                : undefined)
-            if (languageId !== undefined && typeof languageId !== 'string')
-              throw new Error('VALIDATION_FAILED')
+            const languageId = plan.languageId
             if (preflight) requiredLanguageId = languageId
             else if (languageId !== validatedLanguageId)
               throw new Error('VALIDATION_FAILED')
             needsChatGate =
-              structuralPlan?.requiresChat === true ||
-              plans.some((plan) => plan.gate === 'aiChatEditor') ||
+              plan.requiresChat ||
               (operation.tool === 'journey_edit' && requiresChat)
             if (needsChatGate) classifiedFeatures.add('aiChatEditor')
             if (mediaProjection?.requiresMediaLibrary)
@@ -785,20 +657,7 @@ export function createJourneyEditHandler(
               environment: config.environment as AuthoringPlan['environment'],
               journeyId: journey.id,
               expectedRevision: operation.input.expectedRevision,
-              planHash: canonicalFingerprint({
-                structuralPlan,
-                plans,
-                history: restoredEntry
-                  ? {
-                      entryId: restoredEntry.id,
-                      operationId: restoredEntry.operationId,
-                      changes: restoredEntry.changes,
-                      undone: restoredEntry.undone,
-                      historyGeneration: restoredEntry.historyGeneration,
-                      expiresAt: restoredEntry.expiresAt.toISOString()
-                    }
-                  : undefined
-              }),
+              planHash: plan.hash,
               features: requiredFeatures,
               phase: preflight ? 'planning' : 'commit'
             }
@@ -812,44 +671,10 @@ export function createJourneyEditHandler(
               journey.status === 'published'
                 ? await publicJourneyPaths(tx, journey)
                 : []
-            if (structuralPlan) {
-              await executeStructure(tx, structuralPlan, async () => {
-                await hooks.checkpoint?.('after_child', context)
-              })
-              changes.push(...structuralPlan.changes)
-            }
-            for (const plan of plans) {
-              if (plan.create) {
-                await tx.block.create({ data: plan.create })
-                if (plan.create.typename === 'IconBlock')
-                  await hooks.checkpoint?.('after_child', context)
-              } else if (plan.patch) {
-                await tx.block.update({
-                  where: { id: plan.blockId },
-                  data: plan.patch
-                })
-              }
-              if (plan.inverse) changes.push(plan.inverse)
-              if (plan.captureCreated) {
-                const blocks = []
-                for (const id of plan.captureCreated.ids) {
-                  const block = await tx.block.findUniqueOrThrow({
-                    where: { id, journeyId: journey.id }
-                  })
-                  blocks.push({ id, state: createdState(block) })
-                }
-                changes.push(
-                  createdInverse.parse({
-                    type: 'content_created',
-                    parent: plan.captureCreated.parent,
-                    blocks
-                  })
-                )
-              }
-            }
-            const contentChanged =
-              plans.some((plan) => plan.create || plan.patch) ||
-              (structuralPlan?.objectCount ?? 0) > 0
+            const saved = await plan.execute(async () => {
+              await hooks.checkpoint?.('after_child', context)
+            })
+            const { contentChanged, changes } = saved
             if (contentChanged)
               await captureJourneyEdits(tx, {
                 creatorId: claims.subject,
@@ -861,13 +686,7 @@ export function createJourneyEditHandler(
                     : operation.tool === 'journey_redo'
                       ? 'redo'
                       : 'edit',
-                actionCount: restoredEntry
-                  ? 1
-                  : (structuralPlan?.actionCount ??
-                    plans.reduce(
-                      (count, plan) => count + (plan.actionCount ?? 0),
-                      0
-                    ))
+                actionCount: saved.actionCount
               })
             await hooks.checkpoint?.('after_content', context)
             const revision = await readJourneyRevision(tx, journey.id)
@@ -896,7 +715,7 @@ export function createJourneyEditHandler(
                       tx,
                       journey.id,
                       operation.input.commands,
-                      structuralPlan?.idMap ?? idMap
+                      saved.receiptFields.idMap
                     )
                   : null
               if (restoredEntry) {
@@ -936,17 +755,7 @@ export function createJourneyEditHandler(
             const completedAt = await editDatabaseTime(tx, hooks.now)
             const historyId =
               restoredEntry?.id ?? (changes.length ? randomUUID() : null)
-            const effectIds =
-              plans.length || structuralPlan?.objectCount ? [randomUUID()] : []
-            const changedFields = new Map<
-              string,
-              Set<OperationReceipt['changedFields'][number]['fields'][number]>
-            >()
-            for (const plan of plans) {
-              const fields = changedFields.get(plan.blockId) ?? new Set()
-              plan.fields.forEach((field) => fields.add(field))
-              changedFields.set(plan.blockId, fields)
-            }
+            const effectIds = saved.hasContentEffect ? [randomUUID()] : []
             const deliveryId =
               journey.status === 'published' &&
               (changes.length || restoredEntry)
@@ -983,28 +792,8 @@ export function createJourneyEditHandler(
                         : ('redo' as const)
                   }
                 : {}),
-              changedFields:
-                structuralPlan?.changedFields ??
-                [...changedFields].map(([blockId, fields]) => ({
-                  blockId,
-                  fields: [...fields]
-                })),
-              idMap: structuralPlan?.idMap ?? idMap,
-              ...(structuralPlan
-                ? {
-                    duplicateIdMap: structuralPlan.duplicateIdMap,
-                    duplicateMaps: structuralPlan.duplicateMaps,
-                    affectedLinks: structuralPlan.affectedLinks
-                  }
-                : {}),
-              effectIds,
-              warnings:
-                structuralPlan?.warnings ??
-                (restoredEntry
-                  ? [
-                      'Restored recorded content and presentation. This batch has no upload, generation or provider effects.'
-                    ]
-                  : [])
+              ...saved.receiptFields,
+              effectIds
             }
             assertStructuredResultSize(receipt)
             const storedOperation = await tx.mcpEditOperation.create({
