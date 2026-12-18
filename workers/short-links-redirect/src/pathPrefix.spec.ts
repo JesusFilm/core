@@ -189,7 +189,6 @@ describe('worker with a path prefix', () => {
     await seedDomainLinks('KV_ARC_GT', {
       abc: routingRecord({ id: 'link-multi', to: 'https://example.com/multi' })
     })
-    // legacy.example has no namespace; its link is reached as a global link.
     await seedRecords({
       'link:abc': routingRecord({
         id: 'link-legacy',

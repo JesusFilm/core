@@ -42,24 +42,19 @@ export type BackgroundContext = Pick<ExecutionContext, 'waitUntil'>
 export const GLOBAL_BINDING = 'SHORT_LINKS_KV'
 
 interface CachedDomain {
-  /** null: neither KV nor api-media knows the host */
   record: DomainRecord | null
   expiresAt: number
 }
 
-/** Per-isolate domain cache: one KV read per host per minute at most. */
 const domainCache = new Map<string, CachedDomain>()
 
 interface CachedLinkLookup {
-  /** null: api-media has no such link */
   hit: LinkLookupHit | null
   expiresAt: number
 }
 
-/** Per-isolate cache of api-media link answers (see `LINK_API_CACHE_TTL_MS`). */
 const linkApiCache = new Map<string, CachedLinkLookup>()
 
-/** Bindings already reported as missing, so each is logged once per isolate. */
 const reportedMissingBindings = new Set<string>()
 
 /** Test and local edge API hook; production never needs it. */
@@ -113,15 +108,9 @@ export function domainNamespace(
   return null
 }
 
-/** A KV read that failed, as opposed to one that found nothing. */
 const KV_READ_FAILED = Symbol('kv-read-failed')
 type KvReadFailed = typeof KV_READ_FAILED
 
-/**
- * null: KV has no such key. `KV_READ_FAILED`: KV could not be read, which must
- * not be mistaken for a miss: an api-media answer fetched on a read failure
- * is served but never written back over a record that may well be there.
- */
 async function readKv<T>(
   namespace: KVNamespace,
   key: string,
@@ -245,8 +234,6 @@ async function lookupLinkFromApi(
   const record = toRoutingRecord(link, domain, slug)
   if (record == null) return null
 
-  // A KV outage is not a publish gap: the record may well be there, so it is
-  // served from api-media but not written back over it.
   if (kvReadFailed) return { record, resolvedFrom: 'api' }
 
   const target = writeBackTarget(env, domain, record, slug, ownNamespace)

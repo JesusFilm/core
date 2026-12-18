@@ -1,13 +1,5 @@
 import { type MockInstance, vi } from 'vitest'
 
-/**
- * Stand-in for the `fetchMock` that `@cloudflare/vitest-pool-workers` used to
- * export from `cloudflare:test` (removed in 0.13). Same shape as
- * `workers/jf-proxy/test/fetchMock.ts`: origin, one-shot interceptors, and the
- * pending-interceptor assertion on top of `vi.spyOn(globalThis, 'fetch')`.
- * Anything no interceptor matches throws, so no request escapes to the network.
- */
-
 interface InterceptOptions {
   path: string
   method?: string

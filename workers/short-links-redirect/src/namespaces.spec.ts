@@ -131,7 +131,6 @@ describe('two-tier namespaces', () => {
       'domain:jesus.film': jesusFilm,
       'domain:nons.example': noNamespace,
       'domain:unbound.example': unbound,
-      // Global links live in the global namespace under `link:<slug>`.
       'link:everywhere': routingRecord({
         id: 'link-global',
         to: 'https://example.com/global',
@@ -164,7 +163,6 @@ describe('two-tier namespaces', () => {
         hostname: 'jesus.film'
       })
     })
-    // A slug that only exists in another domain's namespace must not leak.
     await seedDomainLinks('KV_NXSTP_IS', {
       elsewhere: routingRecord({
         id: 'link-elsewhere',
@@ -505,7 +503,6 @@ describe('two-tier namespaces', () => {
       graphQlReply(null)
 
       expect(await lookupLink(env, ctx, jesusFilm, 'nothing', now)).toBeNull()
-      // no interceptor is registered now: a second fetch would fail and log
       expect(
         await lookupLink(env, ctx, jesusFilm, 'nothing', now + 1000)
       ).toBeNull()
