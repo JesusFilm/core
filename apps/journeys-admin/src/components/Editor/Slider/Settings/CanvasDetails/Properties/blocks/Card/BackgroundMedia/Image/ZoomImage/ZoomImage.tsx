@@ -31,6 +31,11 @@ export function ZoomImage({
     setPendingGesture(false)
   }, [imageBlock?.id, snapshotGeneration])
 
+  function handleGestureCancel(): void {
+    setZoom(imageBlock?.scale == null ? 1.0 : imageBlock.scale / 100)
+    setPendingGesture(false)
+  }
+
   const handleSliderChange = (_: Event, newValue: number) => {
     setPendingGesture(true)
     const zoomFactorRounded = Math.round(newValue * 10) / 10
@@ -68,6 +73,7 @@ export function ZoomImage({
             min={1.0}
             max={2.0}
             step={0.1}
+            onGestureCancel={handleGestureCancel}
             onChange={handleSliderChange}
             onChangeCommitted={handleSliderChangeCommitted}
             ariaLabel="Zoom slider"

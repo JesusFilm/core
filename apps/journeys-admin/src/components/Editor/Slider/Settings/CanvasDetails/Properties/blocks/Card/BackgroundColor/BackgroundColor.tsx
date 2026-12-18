@@ -5,7 +5,7 @@ import Stack from '@mui/material/Stack'
 import TextField from '@mui/material/TextField'
 import Tooltip from '@mui/material/Tooltip'
 import { useTranslation } from 'next-i18next/pages'
-import { ReactElement, useEffect, useState } from 'react'
+import { ReactElement, useEffect, useRef, useState } from 'react'
 
 import type { TreeBlock } from '@core/journeys/ui/block'
 import {
@@ -168,12 +168,17 @@ export function BackgroundColor({
   }, [cardBlock?.backdropBlur, snapshotGeneration])
 
   const [pendingBlurGesture, setPendingBlurGesture] = useState(false)
+  const savedGestureBlur = useRef<number | null | undefined>(undefined)
 
   useEffect(() => {
     setPendingBlurGesture(false)
+    savedGestureBlur.current = undefined
   }, [cardBlock?.id, snapshotGeneration])
 
   function handleBlurSliderChange(_: Event, newValue: number): void {
+    if (savedGestureBlur.current === undefined) {
+      savedGestureBlur.current = cardBlock?.backdropBlur ?? null
+    }
     setPendingBlurGesture(true)
     setBlurPercentage(newValue)
     setInputValue(`${newValue}%`) // Update input field to match slider
@@ -193,6 +198,28 @@ export function BackgroundColor({
     }
   }
 
+  function handleBlurGestureCancel(): void {
+    const blur =
+      savedGestureBlur.current === undefined
+        ? (cardBlock?.backdropBlur ?? null)
+        : savedGestureBlur.current
+    savedGestureBlur.current = undefined
+    const percentage = Math.round(((blur ?? 20) / 25) * 100)
+    setBlurPercentage(percentage)
+    setInputValue(`${percentage}%`)
+    if (cardBlock != null) {
+      client.writeFragment({
+        id: client.cache.identify({
+          __typename: cardBlock.__typename,
+          id: cardBlock.id
+        }),
+        fragment: UPDATE_BACKDROP_BLUR_FRAGMENT,
+        data: { backdropBlur: blur }
+      })
+    }
+    setPendingBlurGesture(false)
+  }
+
   async function handleBlurSliderCommitted(
     _: Event,
     newValue: number
@@ -203,6 +230,7 @@ export function BackgroundColor({
     // The visual update was already handled in handleBlurSliderChange
     const save = handleBlurChange(pixelValue)
     setPendingBlurGesture(false)
+    savedGestureBlur.current = undefined
     await save
   }
 
@@ -436,6 +464,7 @@ export function BackgroundColor({
                 min={0}
                 max={100}
                 step={1}
+                onGestureCancel={handleBlurGestureCancel}
                 onChange={handleBlurSliderChange}
                 onChangeCommitted={handleBlurSliderCommitted}
                 ariaLabel="Backdrop blur slider"

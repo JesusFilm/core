@@ -17,6 +17,7 @@ import { MULTISELECT_FIELDS } from '@core/journeys/ui/Multiselect/multiselectFie
 
 import { BlockFields_MultiselectBlock as MultiselectBlock } from '../../../../../../../../../__generated__/BlockFields'
 import { useEditorSnapshotGeneration } from '../../../../../../../../libs/useAdminJourneyQuery/editorSnapshot'
+import { useSliderCancellation } from '../../../../../../../../libs/useSliderCancellation'
 
 export const MULTISELECT_BLOCK_UPDATE = gql`
   ${MULTISELECT_FIELDS}
@@ -74,6 +75,15 @@ function MultiselectSettings({
   useEffect(() => {
     if (!pendingMax) setLocalMax(max ?? (optionCount > 0 ? optionCount : 0))
   }, [max, optionCount, pendingMax])
+
+  const { gestureGeneration, handleGestureCancel } = useSliderCancellation(
+    () => {
+      setLocalMin(min ?? 0)
+      setLocalMax(max ?? (optionCount > 0 ? optionCount : 0))
+      setPendingMin(false)
+      setPendingMax(false)
+    }
+  )
 
   const commitUpdate = useCallback(
     (next: { min?: number | null; max?: number | null }) => {
@@ -307,6 +317,9 @@ function MultiselectSettings({
         {limitEnabled && (
           <Box sx={{ px: 2 }}>
             <Slider
+              key={gestureGeneration}
+              onTouchCancel={handleGestureCancel}
+              onPointerCancel={handleGestureCancel}
               value={(() => {
                 const optionMax = optionCount > 0 ? optionCount : 0
                 const minValue = typeof localMin === 'number' ? localMin : 0

@@ -227,7 +227,7 @@ function withCardColor(
 
 function withCardBlur(
   journey: GetAdminJourney['journey'],
-  blur = 20
+  blur: number | null = 20
 ): GetAdminJourney['journey'] {
   return {
     ...journey,
@@ -582,6 +582,167 @@ function setup(
 }
 
 describe('automatic Admin snapshot application', () => {
+  describe.each([
+    {
+      control: 'Spacer Height',
+      dragX: 47,
+      savedValue: '100',
+      heldValue: '200',
+      blur: 20
+    },
+    {
+      control: 'Image Zoom',
+      dragX: 40,
+      savedValue: '1',
+      heldValue: '1.4',
+      blur: 20
+    },
+    {
+      control: 'Backdrop blur',
+      dragX: 40,
+      savedValue: '80',
+      heldValue: '40',
+      blur: 20
+    },
+    {
+      control: 'Backdrop blur',
+      dragX: 40,
+      savedValue: '80',
+      heldValue: '40',
+      blur: null
+    },
+    {
+      control: 'Multiselect',
+      dragX: 0,
+      savedValue: '1',
+      heldValue: '0',
+      blur: 20
+    }
+  ] as const)(
+    '$control canceled gesture with saved blur $blur',
+    ({ control, dragX, savedValue, heldValue, blur }) => {
+      it.each(['touchcancel', 'pointercancel'] as const)(
+        'restores saved values after %s and permits a later Admin refresh without saving',
+        async (cancelEvent) => {
+          const seed = (journey: GetAdminJourney['journey']) => {
+            if (control === 'Backdrop blur') return withCardBlur(journey, blur)
+            if (control === 'Multiselect')
+              return multiselectJourney(journey, 1, 3)
+            return withSliderBlock(journey, control)
+          }
+          const adminSave = {
+            revision: '0',
+            currentRevision: '1',
+            focusStepId: null,
+            agentActive: false
+          }
+          const view = setup(
+            [
+              revisionMock(adminSave),
+              journeyMock(seed(pollJourney('Admin label'))),
+              positionsMock()
+            ],
+            seed(initialJourney)
+          )
+          const getSlider = () =>
+            control === 'Multiselect'
+              ? screen.getByRole('slider', { name: 'Min selections' })
+              : screen.getByRole('slider')
+          const slider = getSlider().closest('.MuiSlider-root')!
+          if (cancelEvent === 'pointercancel') {
+            startSliderDrag(slider, dragX)
+          } else {
+            vi.spyOn(slider, 'getBoundingClientRect').mockReturnValue({
+              left: 0,
+              right: 100,
+              top: 0,
+              bottom: 10,
+              width: 100,
+              height: 10,
+              x: 0,
+              y: 0,
+              toJSON: () => ({})
+            })
+            fireEvent.touchStart(slider, {
+              changedTouches: [{ identifier: 1, clientX: dragX, clientY: 5 }]
+            })
+          }
+          expect(getSlider()).toHaveValue(heldValue)
+          expect(hasUnsavedEditorDraft()).toBe(true)
+          if (cancelEvent === 'touchcancel') {
+            fireEvent.touchCancel(slider, {
+              changedTouches: [{ identifier: 1, clientX: dragX, clientY: 5 }]
+            })
+          } else {
+            fireEvent(
+              slider,
+              new MouseEvent('pointercancel', { bubbles: true })
+            )
+          }
+          expect(getSlider()).toHaveValue(savedValue)
+          expect(hasUnsavedEditorDraft()).toBe(false)
+          fireEvent.touchMove(document, {
+            changedTouches: [{ identifier: 1, clientX: 70, clientY: 5 }]
+          })
+          fireEvent.touchEnd(document, {
+            changedTouches: [{ identifier: 1, clientX: 70, clientY: 5 }]
+          })
+          fireEvent(
+            document,
+            new MouseEvent('pointermove', {
+              bubbles: true,
+              buttons: 1,
+              clientX: 70,
+              clientY: 5
+            })
+          )
+          fireEvent(
+            document,
+            new MouseEvent('pointerup', {
+              bubbles: true,
+              button: 0,
+              clientX: 70,
+              clientY: 5
+            })
+          )
+          expect(getSlider()).toHaveValue(savedValue)
+          expect(hasUnsavedEditorDraft()).toBe(false)
+          if (control === 'Backdrop blur') {
+            expect(
+              view.cache
+                .readQuery<GetAdminJourney>({
+                  query: GET_ADMIN_JOURNEY,
+                  variables: { id: defaultJourney.id }
+                })
+                ?.journey.blocks?.find(
+                  (block) => block.__typename === 'CardBlock'
+                )
+            ).toMatchObject({
+              backdropBlur: blur
+            })
+          }
+          expect(view.activity.snapshot().pending).toBe(0)
+          expect(screen.getByRole('button', { name: 'Undo' })).toBeDisabled()
+          await view.notify(adminSave)
+          expect(
+            await screen.findByText('Admin label', { exact: true })
+          ).toBeInTheDocument()
+          expect(
+            view.operations.filter((name) =>
+              [
+                'SpacerSpacingUpdate',
+                'CoverImageBlockUpdate',
+                'CardBlockBackdropBlurUpdate',
+                'MultiselectBlockUpdate_SettingsPanel'
+              ].includes(name)
+            )
+          ).toEqual([])
+          expect(hasUnsavedEditorDraft()).toBe(false)
+        }
+      )
+    }
+  )
+
   describe('Adjust View gesture', () => {
     const adminSave = {
       revision: '0',

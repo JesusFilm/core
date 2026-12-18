@@ -20,6 +20,7 @@ import {
   SpacerSpacingUpdateVariables
 } from '../../../../../../../../../../__generated__/SpacerSpacingUpdate'
 import { useEditorSnapshotGeneration } from '../../../../../../../../../libs/useAdminJourneyQuery/editorSnapshot'
+import { useSliderCancellation } from '../../../../../../../../../libs/useSliderCancellation'
 
 export const SPACER_SPACING_UPDATE = gql`
   mutation SpacerSpacingUpdate($id: ID!, $spacing: Int!) {
@@ -52,6 +53,13 @@ export function Spacing({ value, setValue }: SpacingProps): ReactElement {
   useEffect(() => {
     setPendingGesture(false)
   }, [selectedBlock?.id, snapshotGeneration])
+
+  const { gestureGeneration, handleGestureCancel } = useSliderCancellation(
+    () => {
+      setValue(selectedBlock?.spacing ?? 100)
+      setPendingGesture(false)
+    }
+  )
 
   function handleChange(_event: Event, spacing: number): void {
     setPendingGesture(true)
@@ -96,12 +104,14 @@ export function Spacing({ value, setValue }: SpacingProps): ReactElement {
       data-editor-dirty={pendingGesture}
     >
       <Slider
-        key={`${selectedBlock?.id}:${snapshotGeneration}`}
+        key={`${selectedBlock?.id}:${snapshotGeneration}:${gestureGeneration}`}
         sx={{ width: '100%' }}
         min={20}
         max={400}
         step={10}
         value={value}
+        onTouchCancel={handleGestureCancel}
+        onPointerCancel={handleGestureCancel}
         onChange={handleChange}
         onChangeCommitted={handleSpacingChange}
       />
