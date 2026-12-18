@@ -582,6 +582,234 @@ function setup(
 }
 
 describe('automatic Admin snapshot application', () => {
+  describe('Adjust View gesture', () => {
+    const adminSave = {
+      revision: '0',
+      currentRevision: '1',
+      focusStepId: null,
+      agentActive: false
+    }
+    const getPoint = () => screen.getByTestId('focal-point-dot')
+    const getImage = () => getPoint().parentElement!
+    const cachedPoint = (view: ReturnType<typeof setup>, optimistic = true) => {
+      const image = view.cache.extract(optimistic)['ImageBlock:image']
+      return { focalLeft: image?.focalLeft, focalTop: image?.focalTop }
+    }
+    const startDrag = () => {
+      const image = getImage()
+      image.setPointerCapture = vi.fn()
+      vi.spyOn(image, 'getBoundingClientRect').mockReturnValue({
+        left: 0,
+        right: 100,
+        top: 0,
+        bottom: 100,
+        width: 100,
+        height: 100,
+        x: 0,
+        y: 0,
+        toJSON: () => ({})
+      })
+      fireEvent(
+        image,
+        new MouseEvent('pointerdown', {
+          bubbles: true,
+          button: 0,
+          clientX: 80,
+          clientY: 20
+        })
+      )
+      return image
+    }
+    const endDrag = (image: Element) =>
+      fireEvent(
+        image,
+        new MouseEvent('pointerup', { bubbles: true, button: 0 })
+      )
+
+    it('preserves a held preview through cover removal until local save settlement', async () => {
+      const saved = vi.fn(() => ({
+        data: {
+          imageBlockUpdate: {
+            ...withSliderBlock(initialJourney, 'Image Zoom').blocks!.at(-1),
+            focalLeft: 80,
+            focalTop: 20
+          }
+        }
+      }))
+      const view = setup(
+        [
+          revisionMock(adminSave),
+          journeyMock(pollJourney('Admin label')),
+          positionsMock(),
+          {
+            request: {
+              query: COVER_IMAGE_BLOCK_UPDATE,
+              variables: {
+                id: 'image',
+                input: {
+                  src: 'https://example.com/image.jpg',
+                  alt: 'Background',
+                  blurhash: '',
+                  width: 1920,
+                  height: 1080,
+                  focalLeft: 80,
+                  focalTop: 20
+                }
+              }
+            },
+            result: saved,
+            delay: 400
+          }
+        ],
+        withSliderBlock(initialJourney, 'Image Zoom')
+      )
+      vi.mocked(getMutationActivity).mockImplementation(() =>
+        view.activity.snapshot()
+      )
+      try {
+        const image = startDrag()
+        await waitFor(() =>
+          expect(cachedPoint(view)).toEqual({ focalLeft: 80, focalTop: 20 })
+        )
+        expect(cachedPoint(view, false)).toEqual({
+          focalLeft: 50,
+          focalTop: 50
+        })
+        await view.notify(adminSave)
+        await act(async () => {
+          await new Promise((resolve) => setTimeout(resolve, 100))
+        })
+        expect(getPoint()).toHaveStyle({ left: '80%', top: '20%' })
+        expect(view.operations).not.toContain('GetAdminJourney')
+        expect(hasUnsavedEditorDraft()).toBe(true)
+        expect(view.operations).not.toContain('CoverImageBlockUpdate')
+        endDrag(image)
+        expect(view.activity.snapshot().pending).toBe(1)
+        expect(hasUnsavedEditorDraft()).toBe(false)
+        await view.notify(adminSave)
+        expect(view.operations).not.toContain('GetAdminJourney')
+        await waitFor(() => expect(saved).toHaveBeenCalledOnce())
+        expect(
+          await screen.findByText('Admin label', { exact: true })
+        ).toBeInTheDocument()
+        expect(screen.queryByTestId('focal-point-dot')).not.toBeInTheDocument()
+      } finally {
+        view.unmount()
+        vi.mocked(getMutationActivity).mockReturnValue({
+          pending: 0,
+          revision: 0,
+          settled: 0
+        })
+      }
+    })
+
+    it('defers cover removal when a drag starts during the snapshot read', async () => {
+      const read = vi.fn(() => ({ data: { journey: freshJourney } }))
+      const view = setup(
+        [
+          revisionMock(adminSave),
+          { ...journeyMock(freshJourney, 200), result: read },
+          positionsMock()
+        ],
+        withSliderBlock(initialJourney, 'Image Zoom')
+      )
+      await view.notify(adminSave)
+      await waitFor(() => expect(view.operations).toContain('GetAdminJourney'))
+      startDrag()
+      await waitFor(() => expect(read).toHaveBeenCalledOnce())
+      await waitFor(() =>
+        expect(
+          view.operations.filter((name) => name === 'AdminJourneyUpdate')
+        ).toHaveLength(2)
+      )
+      expect(screen.getByTestId('graph')).toHaveTextContent('Original heading')
+      expect(getPoint()).toHaveStyle({ left: '80%', top: '20%' })
+      expect(hasUnsavedEditorDraft()).toBe(true)
+      expect(view.operations).not.toContain('CoverImageBlockUpdate')
+    })
+
+    it('cancels the held preview on an unchanged MCP snapshot without saving on release', async () => {
+      const laterAdminSave = { ...notice, currentRevision: '3' }
+      const view = setup(
+        [
+          { ...revisionMock(), maxUsageCount: 2 },
+          journeyMock(withSliderBlock(freshJourney, 'Image Zoom')),
+          positionsMock(),
+          revisionMock(laterAdminSave),
+          journeyMock(pollJourney('Admin label'))
+        ],
+        withSliderBlock(initialJourney, 'Image Zoom')
+      )
+      const image = startDrag()
+      await waitFor(() =>
+        expect(cachedPoint(view)).toEqual({ focalLeft: 80, focalTop: 20 })
+      )
+      await view.notify()
+      await waitFor(() =>
+        expect(screen.getByTestId('graph')).toHaveTextContent('MCP heading')
+      )
+      await waitFor(() =>
+        expect(getPoint()).toHaveStyle({ left: '50%', top: '50%' })
+      )
+      expect(cachedPoint(view)).toEqual({ focalLeft: 50, focalTop: 50 })
+      expect(hasUnsavedEditorDraft()).toBe(false)
+      fireEvent(
+        image,
+        new MouseEvent('pointermove', {
+          bubbles: true,
+          buttons: 1,
+          clientX: 90,
+          clientY: 10
+        })
+      )
+      endDrag(image)
+      expect(getPoint()).toHaveStyle({ left: '50%', top: '50%' })
+      expect(view.operations).not.toContain('CoverImageBlockUpdate')
+      await view.notify(laterAdminSave)
+      expect(
+        await screen.findByText('Admin label', { exact: true })
+      ).toBeInTheDocument()
+      expect(view.operations).not.toContain('CoverImageBlockUpdate')
+    })
+
+    it.each(['Escape', 'pointercancel', 'no-op release'])(
+      'clears the held marker on %s and allows a later Admin refresh',
+      async (cancel) => {
+        const view = setup(
+          [
+            revisionMock(adminSave),
+            journeyMock(pollJourney('Admin label')),
+            positionsMock()
+          ],
+          withSliderBlock(initialJourney, 'Image Zoom')
+        )
+        const image = startDrag()
+        expect(hasUnsavedEditorDraft()).toBe(true)
+        if (cancel === 'Escape') fireEvent.keyDown(window, { key: 'Escape' })
+        else if (cancel === 'pointercancel')
+          fireEvent(image, new MouseEvent('pointercancel', { bubbles: true }))
+        else {
+          fireEvent(
+            image,
+            new MouseEvent('pointermove', {
+              bubbles: true,
+              clientX: 50,
+              clientY: 50
+            })
+          )
+          endDrag(image)
+        }
+        expect(hasUnsavedEditorDraft()).toBe(false)
+        endDrag(image)
+        expect(view.operations).not.toContain('CoverImageBlockUpdate')
+        await view.notify(adminSave)
+        expect(
+          await screen.findByText('Admin label', { exact: true })
+        ).toBeInTheDocument()
+      }
+    )
+  })
+
   describe.each(['Spacer Height', 'Image Zoom'] as const)(
     '%s gesture',
     (control) => {

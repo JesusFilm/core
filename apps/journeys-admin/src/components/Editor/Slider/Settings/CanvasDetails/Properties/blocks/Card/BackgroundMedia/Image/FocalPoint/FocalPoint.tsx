@@ -16,6 +16,7 @@ import {
 
 import { BlockFields_ImageBlock as ImageBlock } from '../../../../../../../../../../../../__generated__/BlockFields'
 import { ImageBlockUpdateInput } from '../../../../../../../../../../../../__generated__/globalTypes'
+import { useEditorSnapshotGeneration } from '../../../../../../../../../../../libs/useAdminJourneyQuery/editorSnapshot'
 
 import { calculatePoint } from './utils/calculatePoint'
 import { clampPosition } from './utils/clampPosition'
@@ -48,6 +49,8 @@ export function FocalPoint({
   const { t } = useTranslation('apps-journeys-admin')
   const client = useApolloClient()
   const previewId = `focal-point-preview${useId()}`
+  const snapshotGeneration = useEditorSnapshotGeneration()
+  const [pendingGesture, setPendingGesture] = useState(false)
 
   const imageRef = useRef<HTMLDivElement>(null)
   // the block as it was when the drag started; null when not dragging
@@ -75,6 +78,10 @@ export function FocalPoint({
     setLocalPosition(position)
   }, [imageBlock?.id, imageBlock?.focalLeft, imageBlock?.focalTop])
 
+  useEffect(() => {
+    revertFromEffect()
+  }, [snapshotGeneration])
+
   // The preview lives in its own optimistic cache layer, so the canvas shows
   // it while the cache's saved data stays untouched. Dropping the layer
   // reveals whatever is saved underneath: the value before the drag, a
@@ -95,6 +102,7 @@ export function FocalPoint({
 
   function clearPreview(): void {
     client.cache.removeOptimistic(previewId)
+    setPendingGesture(false)
   }
 
   function cancelPreviewFrame(): void {
@@ -212,6 +220,7 @@ export function FocalPoint({
     e.currentTarget.setPointerCapture(e.pointerId)
     pointerIdRef.current = e.pointerId
     startBlockRef.current = imageBlock
+    setPendingGesture(true)
     movePoint(e)
   }
 
@@ -232,6 +241,7 @@ export function FocalPoint({
     <>
       {imageBlock?.src != null && (
         <Stack
+          data-editor-dirty={pendingGesture}
           sx={{
             gap: 4
           }}
