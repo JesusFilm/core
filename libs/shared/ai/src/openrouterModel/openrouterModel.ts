@@ -2,14 +2,6 @@ import { openrouter } from '@openrouter/ai-sdk-provider'
 
 type AIModel = ReturnType<typeof openrouter.chat>
 
-/**
- * An AI operation receives the resolved model and an {@link AbortSignal}.
- *
- * Operations should forward the signal to the underlying AI SDK call
- * (e.g. `generateText({ abortSignal })`) so a hung request can be
- * cancelled when the per-request timeout elapses. Operations that ignore
- * the signal still run, but will not be cancellable on timeout.
- */
 type AIOperation<T> = (model: AIModel, abortSignal: AbortSignal) => Promise<T>
 
 const DEFAULT_MAX_RETRIES = 3
@@ -68,11 +60,6 @@ function isFallbackEligible(error: unknown): boolean {
   return code === 429 || code === 403
 }
 
-/**
- * Runs a single operation attempt, aborting it if it does not settle within
- * `timeoutMs`. A timed-out attempt rejects with {@link AiRequestTimeoutError}
- * regardless of how the underlying SDK surfaces the abort.
- */
 async function runWithTimeout<T>(
   model: AIModel,
   operation: AIOperation<T>,

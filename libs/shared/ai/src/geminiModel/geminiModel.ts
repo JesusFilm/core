@@ -31,15 +31,6 @@ export function isRateLimitError(error: unknown): boolean {
   return lastError?.statusCode === 429
 }
 
-/**
- * Retries `operation` with exponential backoff on 429s.
- *
- * @param shouldAbort - Optional callback checked after each retry delay. If it
- *   returns true the current iteration is skipped and the last 429 is thrown so
- *   the caller can route to a fallback immediately. This lets a concurrent
- *   session call that already switched to fallback short-circuit in-progress
- *   primary retries.
- */
 async function retryWithBackoff<T>(
   model: ReturnType<typeof google>,
   operation: (model: ReturnType<typeof google>) => Promise<T>,
@@ -52,8 +43,6 @@ async function retryWithBackoff<T>(
     if (attempt > 0) {
       const delayMs = BACKOFF_BASE_MS * Math.pow(2, attempt - 1)
       await new Promise((resolve) => setTimeout(resolve, delayMs))
-      // After sleeping, check whether a concurrent call already switched to
-      // fallback. If so, bail early so this call also routes to fallback.
       if (shouldAbort?.()) break
     }
     try {
@@ -104,8 +93,6 @@ export function createGeminiFallbackSession(): GeminiFallbackSession {
         )
       } catch (error) {
         if (!isRateLimitError(error)) throw error
-        // Primary exhausted all retries (or aborted early due to a concurrent
-        // call); switch to fallback permanently for this session.
         useFallback = true
         return retryWithBackoff(fallbackModel, operation, maxRetries)
       }
