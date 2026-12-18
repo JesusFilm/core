@@ -1,5 +1,4 @@
 import {
-  type AuthoringFeature,
   type AuthoringPlan,
   verifyAuthoringDecision
 } from '@core/yoga/mcp/authoringContract'
@@ -10,39 +9,7 @@ import {
   internalSignature
 } from '@core/yoga/mcp/readContract'
 
-import type { ContentPlan } from './mcpContent'
 import type { JourneyReadsConfig } from './mcpReads'
-import type { StructurePlan } from './mcpStructureState'
-
-/** Classify concrete writes, including the fields of newly copied descendants. */
-export function plannedAuthoringRequirements(
-  structure: StructurePlan | undefined,
-  content: ContentPlan[] = []
-): AuthoringFeature[] {
-  const features = new Set<AuthoringFeature>(structure?.requiredFeatures ?? [])
-  // Structure requirements compare original and final liveness/settings. A raw
-  // create/patch alone cannot distinguish removal from restoration, or disabled
-  // copies from enabled ones. Content presentation plans retain their own gate.
-  if (
-    structure?.requiresChat ||
-    content.some((plan) => plan.gate === 'aiChatEditor')
-  )
-    features.add('aiChatEditor')
-  for (const write of [...(structure?.blockWrites ?? []), ...content]) {
-    const fields: Record<string, unknown> | undefined =
-      write.create ?? write.patch
-    if (!fields) continue
-    const changes = (name: string) =>
-      Object.prototype.hasOwnProperty.call(fields, name) &&
-      (write.create
-        ? fields[name] !== null && fields[name] !== undefined
-        : fields[name] !== undefined)
-    if (changes('eventLabel') || changes('endEventLabel'))
-      features.add('editJourneyTrackingMetrics')
-    if (changes('slug')) features.add('websiteMode')
-  }
-  return [...features].sort()
-}
 
 /** The owner reports requirements; only MCP evaluates rollout targeting. */
 export async function requestAuthoringDecision(
