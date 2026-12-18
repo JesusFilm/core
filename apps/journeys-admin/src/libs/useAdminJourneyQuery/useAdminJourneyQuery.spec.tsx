@@ -728,49 +728,71 @@ describe('automatic Admin snapshot application', () => {
       expect(view.operations).not.toContain('CoverImageBlockUpdate')
     })
 
-    it('cancels the held preview on an unchanged MCP snapshot without saving on release', async () => {
-      const laterAdminSave = { ...notice, currentRevision: '3' }
-      const view = setup(
-        [
-          { ...revisionMock(), maxUsageCount: 2 },
-          journeyMock(withSliderBlock(freshJourney, 'Image Zoom')),
-          positionsMock(),
-          revisionMock(laterAdminSave),
-          journeyMock(pollJourney('Admin label'))
-        ],
-        withSliderBlock(initialJourney, 'Image Zoom')
-      )
-      const image = startDrag()
-      await waitFor(() =>
-        expect(cachedPoint(view)).toEqual({ focalLeft: 80, focalTop: 20 })
-      )
-      await view.notify()
-      await waitFor(() =>
-        expect(screen.getByTestId('graph')).toHaveTextContent('MCP heading')
-      )
-      await waitFor(() =>
-        expect(getPoint()).toHaveStyle({ left: '50%', top: '50%' })
-      )
-      expect(cachedPoint(view)).toEqual({ focalLeft: 50, focalTop: 50 })
-      expect(hasUnsavedEditorDraft()).toBe(false)
-      fireEvent(
-        image,
-        new MouseEvent('pointermove', {
-          bubbles: true,
-          buttons: 1,
-          clientX: 90,
-          clientY: 10
+    it.each([
+      { focalLeft: 50, focalTop: 50 },
+      { focalLeft: 80, focalTop: 20 },
+      { focalLeft: 30, focalTop: 70 },
+      { focalLeft: null, focalTop: null }
+    ])(
+      'cancels the held preview and shows the committed MCP point $focalLeft, $focalTop without saving',
+      async (committedPoint) => {
+        const laterAdminSave = { ...notice, currentRevision: '3' }
+        const committedJourney = withSliderBlock(freshJourney, 'Image Zoom')
+        const view = setup(
+          [
+            { ...revisionMock(), maxUsageCount: 2 },
+            journeyMock({
+              ...committedJourney,
+              blocks: committedJourney.blocks!.map((block) =>
+                block.__typename === 'ImageBlock'
+                  ? { ...block, ...committedPoint }
+                  : block
+              )
+            }),
+            positionsMock(),
+            revisionMock(laterAdminSave),
+            journeyMock(pollJourney('Admin label'))
+          ],
+          withSliderBlock(initialJourney, 'Image Zoom')
+        )
+        const image = startDrag()
+        await waitFor(() =>
+          expect(cachedPoint(view)).toEqual({ focalLeft: 80, focalTop: 20 })
+        )
+        await view.notify()
+        await waitFor(() =>
+          expect(screen.getByTestId('graph')).toHaveTextContent('MCP heading')
+        )
+        await waitFor(() =>
+          expect(getPoint()).toHaveStyle({
+            left: `${committedPoint.focalLeft ?? 50}%`,
+            top: `${committedPoint.focalTop ?? 50}%`
+          })
+        )
+        expect(cachedPoint(view)).toEqual(committedPoint)
+        expect(hasUnsavedEditorDraft()).toBe(false)
+        fireEvent(
+          image,
+          new MouseEvent('pointermove', {
+            bubbles: true,
+            buttons: 1,
+            clientX: 90,
+            clientY: 10
+          })
+        )
+        endDrag(image)
+        expect(getPoint()).toHaveStyle({
+          left: `${committedPoint.focalLeft ?? 50}%`,
+          top: `${committedPoint.focalTop ?? 50}%`
         })
-      )
-      endDrag(image)
-      expect(getPoint()).toHaveStyle({ left: '50%', top: '50%' })
-      expect(view.operations).not.toContain('CoverImageBlockUpdate')
-      await view.notify(laterAdminSave)
-      expect(
-        await screen.findByText('Admin label', { exact: true })
-      ).toBeInTheDocument()
-      expect(view.operations).not.toContain('CoverImageBlockUpdate')
-    })
+        expect(view.operations).not.toContain('CoverImageBlockUpdate')
+        await view.notify(laterAdminSave)
+        expect(
+          await screen.findByText('Admin label', { exact: true })
+        ).toBeInTheDocument()
+        expect(view.operations).not.toContain('CoverImageBlockUpdate')
+      }
+    )
 
     it.each(['Escape', 'pointercancel', 'no-op release'])(
       'clears the held marker on %s and allows a later Admin refresh',

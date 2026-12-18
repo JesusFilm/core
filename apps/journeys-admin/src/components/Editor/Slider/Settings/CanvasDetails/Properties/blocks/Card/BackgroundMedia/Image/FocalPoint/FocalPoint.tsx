@@ -79,7 +79,7 @@ export function FocalPoint({
   }, [imageBlock?.id, imageBlock?.focalLeft, imageBlock?.focalTop])
 
   useEffect(() => {
-    revertFromEffect()
+    resetFromSnapshot()
   }, [snapshotGeneration])
 
   // The preview lives in its own optimistic cache layer, so the canvas shows
@@ -192,6 +192,29 @@ export function FocalPoint({
   // use them without re-subscribing or depending on them.
   const handleWindowKeyDownFromEffect = useEffectEvent(handleWindowKeyDown)
   const revertFromEffect = useEffectEvent(revert)
+  const resetFromSnapshot = useEffectEvent(() => {
+    revert()
+    const committedImage =
+      imageBlock == null
+        ? null
+        : client.cache.readFragment<Pick<ImageBlock, 'focalLeft' | 'focalTop'>>(
+            {
+              id: client.cache.identify({
+                __typename: imageBlock.__typename,
+                id: imageBlock.id
+              }),
+              fragment: IMAGE_FOCAL_POINT_FRAGMENT,
+              optimistic: false
+            }
+          )
+    const savedImage = committedImage ?? imageBlock
+    const position = {
+      x: savedImage?.focalLeft ?? 50,
+      y: savedImage?.focalTop ?? 50
+    }
+    positionRef.current = position
+    setLocalPosition(position)
+  })
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent): void =>
