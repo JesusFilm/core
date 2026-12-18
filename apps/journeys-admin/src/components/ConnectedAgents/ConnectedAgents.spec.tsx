@@ -58,7 +58,10 @@ const connection: AgentConnection = {
 
 async function openEdit(id: string) {
   fireEvent.click(
-    await screen.findByRole('button', { name: `Edit connection ${id}` })
+    await screen.findByRole('button', {
+      name: `Edit connection ${id}`,
+      hidden: true
+    })
   )
   return screen.getByRole('dialog')
 }
@@ -743,16 +746,19 @@ describe('connection naming', () => {
         })
       )
       render(<ConnectedAgents issuer="https://auth.example" />)
-      await screen.findByRole('heading', { name: 'Old name' })
+      await screen.findByRole('heading', { hidden: true, name: 'Old name' })
       fireEvent.click(
-        screen.getByRole('button', { name: 'Disconnect connection other' })
+        screen.getByRole('button', {
+          hidden: true,
+          name: 'Disconnect connection other'
+        })
       )
       fireEvent.click(
         screen.getByRole('button', { name: 'Confirm disconnect' })
       )
       await waitFor(() => expect(finishDisconnect).toBeDefined())
       expect(
-        screen.getByRole('heading', { name: 'Other connection' })
+        screen.getByRole('heading', { hidden: true, name: 'Other connection' })
       ).toBeVisible()
       if (operation === 'rename') {
         await rename(connection.id, expectedName)
@@ -768,7 +774,7 @@ describe('connection naming', () => {
           })
         )
       )
-      await screen.findByRole('heading', { name: expectedName })
+      await screen.findByRole('heading', { hidden: true, name: expectedName })
       await act(async () =>
         finishDisconnect(new Response('{}', { status: 503 }))
       )
@@ -780,13 +786,17 @@ describe('connection naming', () => {
       expect(
         screen
           .getAllByRole('heading', {
+            hidden: true,
             level: 3,
             name: /^(?!Connection details$)/
           })
           .map((heading) => heading.textContent)
       ).toEqual([expectedName, 'Other connection'])
       fireEvent.click(
-        screen.getByRole('button', { name: 'Disconnect connection other' })
+        screen.getByRole('button', {
+          hidden: true,
+          name: 'Disconnect connection other'
+        })
       )
       expect(
         screen.getByRole('button', { name: 'Confirm disconnect' })
@@ -3037,6 +3047,157 @@ describe('banner setup return to Home', () => {
   })
 })
 
+describe('disconnect dialog', () => {
+  beforeEach(() => {
+    session.ownerId = 'alice'
+    session.firebaseId = 'alice'
+    authStateReady.mockResolvedValue(undefined)
+  })
+
+  afterEach(() => vi.unstubAllGlobals())
+
+  it.each(['Cancel', 'Escape', 'backdrop'])(
+    'dismisses with %s without sending a request and restores row focus',
+    async (dismissal) => {
+      const fetchMock = vi.fn(async (url: string) =>
+        Response.json(
+          url.endsWith('/completion')
+            ? { connectionIds: [] }
+            : {
+                csrf: 'csrf',
+                connections: [
+                  { ...connection, displayName: 'My agent' },
+                  { ...connection, id: 'other', displayName: 'My agent' }
+                ],
+                nextCursor: null
+              }
+        )
+      )
+      vi.stubGlobal('fetch', fetchMock)
+      const user = userEvent.setup()
+      render(<ConnectedAgents issuer="https://auth.example" />)
+      const trigger = await screen.findByRole('button', {
+        name: 'Disconnect connection other'
+      })
+      await user.click(trigger)
+      const dialog = screen.getByRole('dialog', {
+        name: 'Disconnect connection My agent'
+      })
+      expect(within(dialog).getByText('Connection: other')).toBeVisible()
+      expect(within(dialog).getByText('Client: client-a')).toBeVisible()
+      expect(dialog).toHaveAccessibleDescription(
+        'Disconnect stops new work immediately. The change stays Pending until accepted work settles. Reversible history will be discarded. Saved journeys and successful media are kept.'
+      )
+      expect(dialog).toContainElement(document.activeElement as HTMLElement)
+      await user.tab()
+      expect(
+        within(dialog).getByRole('button', { name: 'Cancel' })
+      ).toHaveFocus()
+      await user.tab()
+      expect(
+        within(dialog).getByRole('button', { name: 'Confirm disconnect' })
+      ).toHaveFocus()
+      await user.tab()
+      expect(
+        within(dialog).getByRole('button', { name: 'Cancel' })
+      ).toHaveFocus()
+      if (dismissal === 'Cancel') await user.keyboard('{Enter}')
+      if (dismissal === 'Escape') await user.keyboard('{Escape}')
+      if (dismissal === 'backdrop') {
+        fireEvent.mouseDown(dialog.parentElement!)
+        fireEvent.click(dialog.parentElement!)
+      }
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+      expect(trigger).toHaveFocus()
+      expect(screen.getAllByRole('heading', { name: 'My agent' })).toHaveLength(
+        2
+      )
+      expect(
+        fetchMock.mock.calls.some(([url]) => url.endsWith('/disconnect'))
+      ).toBe(false)
+    }
+  )
+
+  it.each([
+    ['Codex', 'Codex'],
+    [null, 'Agent connection connecti']
+  ])('uses the default label for client name %s', async (clientName, label) => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        Response.json({
+          csrf: 'csrf',
+          connections: [{ ...connection, clientName }],
+          nextCursor: null
+        })
+      )
+    )
+    render(<ConnectedAgents issuer="https://auth.example" />)
+    fireEvent.click(
+      await screen.findByRole('button', {
+        name: 'Disconnect connection connection-a'
+      })
+    )
+    expect(
+      screen.getByRole('dialog', { name: `Disconnect connection ${label}` })
+    ).toBeVisible()
+  })
+
+  it('confirms only the selected connection when names and clients match', async () => {
+    const other = {
+      ...connection,
+      id: 'other',
+      version: 9,
+      displayName: 'My agent'
+    }
+    const fetchMock = vi.fn(async (url: string, _init: RequestInit) => {
+      if (url.endsWith('/disconnect'))
+        return Response.json({ status: 'complete', version: 10 })
+      return Response.json({
+        csrf: 'csrf',
+        connections: [{ ...connection, displayName: 'My agent' }, other],
+        nextCursor: null
+      })
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    render(<ConnectedAgents issuer="https://auth.example" />)
+    fireEvent.click(
+      await screen.findByRole('button', {
+        name: 'Disconnect connection other'
+      })
+    )
+    const dialog = screen.getByRole('dialog', {
+      name: 'Disconnect connection My agent'
+    })
+    expect(within(dialog).getByText('Connection: other')).toBeVisible()
+    expect(
+      fetchMock.mock.calls.filter(([url]) => url.endsWith('/disconnect'))
+    ).toHaveLength(0)
+    fireEvent.click(
+      within(dialog).getByRole('button', { name: 'Confirm disconnect' })
+    )
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    )
+    const disconnects = fetchMock.mock.calls.filter(([url]) =>
+      url.endsWith('/disconnect')
+    )
+    expect(disconnects).toHaveLength(1)
+    expect(disconnects[0][0]).toMatch(/\/other\/disconnect$/)
+    expect(JSON.parse(disconnects[0][1].body as string)).toEqual({
+      csrf: 'csrf',
+      expectedVersion: 9,
+      clientId: 'client-a'
+    })
+    expect(
+      screen.getByRole('button', { name: 'Disconnect connection connection-a' })
+    ).toBeEnabled()
+    expect(
+      screen.queryByRole('button', { name: 'Disconnect connection other' })
+    ).not.toBeInTheDocument()
+  })
+})
+
 describe('confirmed disconnect visibility', () => {
   beforeEach(() => {
     session.ownerId = 'alice'
@@ -3070,6 +3231,7 @@ describe('confirmed disconnect visibility', () => {
       render(<ConnectedAgents issuer="https://auth.example" />)
       fireEvent.click(
         await screen.findByRole('button', {
+          hidden: true,
           name: 'Disconnect connection connection-a'
         })
       )
@@ -3080,8 +3242,28 @@ describe('confirmed disconnect visibility', () => {
         screen.getByRole('button', { name: 'Confirm disconnect' })
       )
       await waitFor(() => expect(finish).toBeDefined())
+      const dialog = screen.getByRole('dialog', {
+        name: 'Disconnect connection Agent connection connecti'
+      })
+      const confirm = within(dialog).getByRole('button', {
+        name: 'Confirm disconnect'
+      })
       expect(
-        screen.getByRole('heading', { name: 'Agent connection connecti' })
+        within(dialog).getByRole('button', { name: 'Cancel' })
+      ).toBeDisabled()
+      fireEvent.click(confirm)
+      fireEvent.keyDown(dialog, { key: 'Escape', code: 'Escape' })
+      fireEvent.mouseDown(dialog.parentElement!)
+      fireEvent.click(dialog.parentElement!)
+      expect(screen.getByRole('dialog')).toBe(dialog)
+      expect(
+        fetchMock.mock.calls.filter(([url]) => url.endsWith('/disconnect'))
+      ).toHaveLength(1)
+      expect(
+        screen.getByRole('heading', {
+          hidden: true,
+          name: 'Agent connection connecti'
+        })
       ).toBeVisible()
       expect(
         screen.getByRole('button', { name: 'Confirm disconnect' })
@@ -3094,26 +3276,37 @@ describe('confirmed disconnect visibility', () => {
         )
       )
       expect(
-        screen.getByRole('heading', { name: 'Agent connection other' })
+        screen.getByRole('heading', {
+          hidden: true,
+          name: 'Agent connection other'
+        })
       ).toBeVisible()
       expect(
-        screen.getByRole('button', { name: 'Edit connection other' })
+        screen.getByRole('button', {
+          hidden: true,
+          name: 'Edit connection other'
+        })
       ).toBeEnabled()
       if (outcome === 'complete') {
+        expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
         expect(
           screen.queryByRole('heading', {
+            hidden: true,
             name: 'Agent connection connecti'
           })
         ).not.toBeInTheDocument()
       } else if (outcome === 'pending') {
+        expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
         expect(screen.getByText('Change pending')).toBeVisible()
         expect(screen.getByText(/Pending: new work is blocked/)).toBeVisible()
         expect(
           screen.getByRole('button', {
+            hidden: true,
             name: 'Disconnect connection connection-a'
           })
         ).toBeDisabled()
       } else {
+        expect(screen.getByRole('dialog')).toBe(dialog)
         expect(
           screen.getAllByText(
             'Connection details changed or are unavailable. Refresh and review again before approving.'
@@ -3141,6 +3334,7 @@ describe('confirmed disconnect visibility', () => {
         )
         expect(
           screen.queryByRole('heading', {
+            hidden: true,
             name: 'Agent connection connecti'
           })
         ).not.toBeInTheDocument()
@@ -3282,13 +3476,22 @@ describe('independent connection actions', () => {
     await waitFor(() => expect(finishReview).toBeDefined())
     closeEdit()
     expect(
-      screen.getByRole('button', { name: 'Edit connection connection-a' })
+      screen.getByRole('button', {
+        hidden: true,
+        name: 'Edit connection connection-a'
+      })
     ).toBeDisabled()
     expect(
-      screen.getByRole('button', { name: 'Disconnect connection connection-b' })
+      screen.getByRole('button', {
+        hidden: true,
+        name: 'Disconnect connection connection-b'
+      })
     ).toBeEnabled()
     fireEvent.click(
-      screen.getByRole('button', { name: 'Disconnect connection connection-b' })
+      screen.getByRole('button', {
+        hidden: true,
+        name: 'Disconnect connection connection-b'
+      })
     )
     await act(async () =>
       finishReview(
@@ -3305,7 +3508,10 @@ describe('independent connection actions', () => {
     ).toBeEnabled()
     expect(reviewNotice()).not.toBeInTheDocument()
     expect(
-      screen.getByRole('button', { name: 'Edit connection connection-a' })
+      screen.getByRole('button', {
+        hidden: true,
+        name: 'Edit connection connection-a'
+      })
     ).toBeEnabled()
   })
 })
@@ -3380,7 +3586,10 @@ describe('connection mutation reconciliation', () => {
     )
     await waitFor(() =>
       expect(
-        screen.getByRole('button', { name: 'Refresh connections' })
+        screen.getByRole('button', {
+          hidden: true,
+          name: 'Refresh connections'
+        })
       ).toBeEnabled()
     )
     return view
@@ -3388,13 +3597,19 @@ describe('connection mutation reconciliation', () => {
   function choose(action: 'Disconnect' | 'Renew', id: string): void {
     if (action === 'Renew') {
       fireEvent.click(
-        screen.getByRole('button', { name: `Edit connection ${id}` })
+        screen.getByRole('button', {
+          hidden: true,
+          name: `Edit connection ${id}`
+        })
       )
       selectEditOption('Renew for', 'One week')
       return
     }
     fireEvent.click(
-      screen.getByRole('button', { name: `${action} connection ${id}` })
+      screen.getByRole('button', {
+        hidden: true,
+        name: `${action} connection ${id}`
+      })
     )
   }
   async function disconnect(id: string): Promise<PendingResponse> {
@@ -3561,23 +3776,32 @@ describe('connection mutation reconciliation', () => {
     })
     expect(requests.filter(({ path }) => path === a.path)).toHaveLength(1)
     expect(
-      screen.getByRole('button', { name: 'Edit connection connection-a' })
+      screen.getByRole('button', {
+        hidden: true,
+        name: 'Edit connection connection-a'
+      })
     ).toBeDisabled()
     expect(
-      screen.getByRole('button', { name: 'Disconnect connection connection-b' })
+      screen.getByRole('button', {
+        hidden: true,
+        name: 'Disconnect connection connection-b'
+      })
     ).toBeEnabled()
     choose('Disconnect', second.id)
     await reply(a, { status: 'complete' })
     const reconciliation = await next('')
     expect(
-      screen.getByRole('button', { name: 'Refresh connections' })
+      screen.getByRole('button', { hidden: true, name: 'Refresh connections' })
     ).toBeEnabled()
     expect(
       screen.getByRole('button', { name: 'Confirm disconnect' })
     ).toBeEnabled()
     expect(
       screen
-        .getByRole('button', { name: 'Edit connection connection-a' })
+        .getByRole('button', {
+          hidden: true,
+          name: 'Edit connection connection-a'
+        })
         .closest('[aria-busy]')
     ).toHaveAttribute('aria-busy', 'true')
     await page(reconciliation, [
@@ -3589,7 +3813,10 @@ describe('connection mutation reconciliation', () => {
     ).toBeEnabled()
     expect(
       screen
-        .getByRole('button', { name: 'Edit connection connection-a' })
+        .getByRole('button', {
+          hidden: true,
+          name: 'Edit connection connection-a'
+        })
         .closest('[aria-busy]')
     ).toHaveAttribute('aria-busy', 'false')
   })
@@ -3608,7 +3835,10 @@ describe('connection mutation reconciliation', () => {
     ).toBeDisabled()
     expect(
       screen
-        .getByRole('button', { name: 'Edit connection connection-b' })
+        .getByRole('button', {
+          hidden: true,
+          name: 'Edit connection connection-b'
+        })
         .closest('[aria-busy]')
     ).toHaveAttribute('aria-busy', 'true')
     await reply(b, { status: 'complete' })
@@ -3620,7 +3850,9 @@ describe('connection mutation reconciliation', () => {
     expect(
       screen.queryByRole('button', { name: 'Confirm disconnect' })
     ).not.toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Refresh connections' }))
+    fireEvent.click(
+      screen.getByRole('button', { hidden: true, name: 'Refresh connections' })
+    )
     await page(await next(''), [
       { ...connection, version: 8, status: 'disconnected' },
       { ...second, version: 8, status: 'disconnected' }
@@ -3669,7 +3901,10 @@ describe('connection mutation reconciliation', () => {
       screen.getByRole('button', { name: 'Confirm disconnect' })
     ).toBeEnabled()
     expect(
-      screen.getByRole('button', { name: 'Edit connection connection-a' })
+      screen.getByRole('button', {
+        hidden: true,
+        name: 'Edit connection connection-a'
+      })
     ).toBeEnabled()
     const retry = await renew(connection.id)
     expect(requests.filter(({ path }) => path === a.path)).toHaveLength(2)
@@ -3738,7 +3973,10 @@ describe('connection mutation reconciliation', () => {
       screen.getByRole('button', { name: 'Confirm disconnect' })
     ).toBeEnabled()
     expect(
-      screen.getByRole('button', { name: 'Edit connection connection-b' })
+      screen.getByRole('button', {
+        hidden: true,
+        name: 'Edit connection connection-b'
+      })
     ).toBeVisible()
     fireEvent.click(screen.getByRole('button', { name: 'Confirm disconnect' }))
     await reply(await next(a.path), { status: 'complete' })
@@ -3752,19 +3990,30 @@ describe('connection mutation reconciliation', () => {
   it('does not resurrect a removed row when a full refresh started before reconciliation finishes', async () => {
     await mount()
     const a = await disconnect(connection.id)
-    fireEvent.click(screen.getByRole('button', { name: 'Refresh connections' }))
+    fireEvent.click(
+      screen.getByRole('button', { hidden: true, name: 'Refresh connections' })
+    )
     const staleRefresh = await next('')
     await reply(a, { status: 'complete' })
     await page(await next(''), [second])
     expect(
-      screen.queryByRole('button', { name: 'Edit connection connection-a' })
+      screen.queryByRole('button', {
+        hidden: true,
+        name: 'Edit connection connection-a'
+      })
     ).not.toBeInTheDocument()
     await page(staleRefresh)
     expect(
-      screen.queryByRole('button', { name: 'Edit connection connection-a' })
+      screen.queryByRole('button', {
+        hidden: true,
+        name: 'Edit connection connection-a'
+      })
     ).not.toBeInTheDocument()
     expect(
-      screen.getByRole('button', { name: 'Edit connection connection-b' })
+      screen.getByRole('button', {
+        hidden: true,
+        name: 'Edit connection connection-b'
+      })
     ).toBeVisible()
   })
 
@@ -3878,6 +4127,7 @@ describe('connection mutation reconciliation', () => {
     render(<ConnectedAgents issuer="https://auth.example" />)
     fireEvent.click(
       await screen.findByRole('button', {
+        hidden: true,
         name: 'Disconnect connection connection-a'
       })
     )
