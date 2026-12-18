@@ -162,7 +162,7 @@ describe('videoPublishChildren', () => {
     prismaMock.$transaction.mockImplementation(async (callback: any) =>
       callback(prismaMock)
     )
-    mockedEnqueueVideoAlgoliaSync.mockReset().mockResolvedValue(true)
+    mockedEnqueueVideoAlgoliaSync.mockReset().mockResolvedValue(undefined)
     mockedHandleParentVariantCreation.mockReset().mockResolvedValue(undefined)
     mockedHandleParentVariantCreationForChildren
       .mockReset()

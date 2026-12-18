@@ -52,10 +52,10 @@ export function mergeScope(
 //     carry the failed job's scope forward, drop the stale job, and re-add
 //     with a full attempt budget.
 //   active — a worker already holds the job and has read its data. add() is a
-//     no-op here too, so a scope requested during that window is still lost,
-//     and this resolves false to say so. The window is one job execution
-//     rather than days, and closing it properly needs a source of truth that
-//     outlives the queue: VMT-320 tracks that as a durable dirty-state table.
+//     no-op here too, so a scope requested during that window is still lost.
+//     The window is one job execution rather than days, and closing it
+//     properly needs a source of truth that outlives the queue: VMT-320
+//     tracks that as a durable dirty-state table.
 //
 // Errors anywhere in this (e.g. Redis unavailable) are logged and swallowed
 // rather than propagated, so a queueing blip never fails the publish mutation
@@ -66,13 +66,11 @@ export function mergeScope(
 // transaction as the mutation (a transactional outbox), which is the durable
 // dirty-state VMT-320 introduces; a rethrow here would only fail the mutation
 // after its data has already been committed, without making the sync durable.
-// The resolved boolean reports whether the work was queued, for callers such as
-// one-off scripts that must surface a lost sync through their exit code.
 export async function enqueueVideoAlgoliaSync(
   videoId: string,
   scope: VideoAlgoliaSyncScope,
   logger?: Logger
-): Promise<boolean> {
+): Promise<void> {
   const jobId = `algolia:${videoId}`
 
   try {
@@ -83,26 +81,18 @@ export async function enqueueVideoAlgoliaSync(
     let scopeToEnqueue = scope
 
     if (existingJob != null) {
-      const [isActive, isWaiting, isDelayed, isFailed] = await Promise.all([
-        existingJob.isActive(),
+      const [isWaiting, isDelayed, isFailed] = await Promise.all([
         existingJob.isWaiting(),
         existingJob.isDelayed(),
         existingJob.isFailed()
       ])
-
-      if (isActive) {
-        logger?.warn(
-          `algolia sync for video ${videoId} is already running; the new scope was not queued`
-        )
-        return false
-      }
 
       if (isWaiting || isDelayed) {
         await existingJob.updateData({
           videoId,
           scope: mergeScope(existingJob.data.scope, scope)
         } satisfies VideoAlgoliaSyncJobData)
-        return true
+        return
       }
 
       if (isFailed) {
@@ -122,9 +112,7 @@ export async function enqueueVideoAlgoliaSync(
         removeOnFail: { age: FIVE_DAYS, count: 50 }
       }
     )
-    return true
   } catch (error) {
     logger?.error(error, `failed to enqueue algolia sync for video ${videoId}`)
-    return false
   }
 }

@@ -23,7 +23,6 @@ const mockLogger = {
 function fakeJob(
   data: VideoAlgoliaSyncJobData,
   state: {
-    isActive?: boolean
     isWaiting?: boolean
     isDelayed?: boolean
     isFailed?: boolean
@@ -31,7 +30,6 @@ function fakeJob(
 ): Job<VideoAlgoliaSyncJobData> {
   return {
     data,
-    isActive: vi.fn().mockResolvedValue(state.isActive ?? false),
     isWaiting: vi.fn().mockResolvedValue(state.isWaiting ?? false),
     isDelayed: vi.fn().mockResolvedValue(state.isDelayed ?? false),
     isFailed: vi.fn().mockResolvedValue(state.isFailed ?? false),
@@ -47,9 +45,7 @@ describe('enqueueVideoAlgoliaSync', () => {
   })
 
   it('enqueues a durable, per-video-deduped job when none is pending', async () => {
-    await expect(
-      enqueueVideoAlgoliaSync('video-id', videoOnlyScope)
-    ).resolves.toBe(true)
+    await enqueueVideoAlgoliaSync('video-id', videoOnlyScope)
 
     expect(mockedGetJob).toHaveBeenCalledWith('algolia:video-id')
     expect(mockedQueueAdd).toHaveBeenCalledWith(
@@ -65,23 +61,21 @@ describe('enqueueVideoAlgoliaSync', () => {
     )
   })
 
-  it('reports an already-active job as not queued, since add() would be a no-op', async () => {
+  it('does not mutate an already-active job, falling through to add()', async () => {
     // An active job has already been read by a worker, so updateData() would
-    // not reach it, and BullMQ dedups the add() away while that job's key
-    // exists — the residual window VMT-320's durable dirty-state closes.
-    const activeJob = fakeJob(
-      { videoId: 'video-id', scope: videoOnlyScope },
-      { isActive: true }
-    )
+    // not reach it. BullMQ dedups the add() away while that job's key exists —
+    // the residual window VMT-320's durable dirty-state closes.
+    const activeJob = fakeJob({ videoId: 'video-id', scope: videoOnlyScope })
     mockedGetJob.mockResolvedValueOnce(activeJob)
 
-    await expect(
-      enqueueVideoAlgoliaSync('video-id', videoOnlyScope, mockLogger)
-    ).resolves.toBe(false)
+    await enqueueVideoAlgoliaSync('video-id', videoOnlyScope)
 
     expect(activeJob.updateData).not.toHaveBeenCalled()
-    expect(mockedQueueAdd).not.toHaveBeenCalled()
-    expect(mockLogger.warn).toHaveBeenCalled()
+    expect(mockedQueueAdd).toHaveBeenCalledWith(
+      jobName,
+      { videoId: 'video-id', scope: videoOnlyScope },
+      expect.objectContaining({ jobId: 'algolia:video-id' })
+    )
   })
 
   it('unions the scope into an already-queued waiting job instead of dropping it', async () => {
@@ -200,7 +194,7 @@ describe('enqueueVideoAlgoliaSync', () => {
 
     await expect(
       enqueueVideoAlgoliaSync('video-id', videoOnlyScope, mockLogger)
-    ).resolves.toBe(false)
+    ).resolves.toBeUndefined()
 
     expect(mockLogger.error).toHaveBeenCalledWith(
       expect.any(Error),
@@ -220,7 +214,7 @@ describe('enqueueVideoAlgoliaSync', () => {
 
     await expect(
       enqueueVideoAlgoliaSync('video-id', videoOnlyScope, mockLogger)
-    ).resolves.toBe(false)
+    ).resolves.toBeUndefined()
 
     expect(mockLogger.error).toHaveBeenCalledWith(
       expect.any(Error),
