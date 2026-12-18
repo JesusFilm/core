@@ -108,20 +108,23 @@ export function domainNamespace(
   return null
 }
 
-const KV_READ_FAILED = Symbol('kv-read-failed')
-type KvReadFailed = typeof KV_READ_FAILED
+type KvRead<T> =
+  | { kind: 'hit'; record: T }
+  | { kind: 'miss' }
+  | { kind: 'failed' }
 
 async function readKv<T>(
   namespace: KVNamespace,
   key: string,
   validate: (value: unknown) => value is T
-): Promise<T | null | KvReadFailed> {
+): Promise<KvRead<T>> {
   try {
     const value: unknown = await namespace.get(key, 'json')
-    return parseRecord(value, validate)
+    const record = parseRecord(value, validate)
+    return record == null ? { kind: 'miss' } : { kind: 'hit', record }
   } catch (error) {
     console.error(JSON.stringify({ event: 'kv_read_failed', key }), error)
-    return KV_READ_FAILED
+    return { kind: 'failed' }
   }
 }
 
@@ -142,13 +145,13 @@ export async function loadDomain(
 
   const key = `domain:${host}`
   const fromKv = await readKv(env.SHORT_LINKS_KV, key, isDomainRecord)
-  let record = fromKv === KV_READ_FAILED ? null : fromKv
+  let record = fromKv.kind === 'hit' ? fromKv.record : null
   if (record == null) {
     record = await fetchDomainRecord({
       endpoint: env.CORE_GRAPHQL_ENDPOINT,
       hostname: host
     })
-    if (record != null && fromKv !== KV_READ_FAILED) {
+    if (record != null && fromKv.kind !== 'failed') {
       writeBack(ctx, env.SHORT_LINKS_KV, key, record)
       console.log(
         JSON.stringify({ event: 'publish_gap', key, target: GLOBAL_BINDING })
@@ -184,10 +187,10 @@ export async function lookupLink(
   const ownNamespace = domainNamespace(env, domain)
   if (ownNamespace != null) {
     const fromDomainKv = await readKv(ownNamespace, slug, isRoutingRecord)
-    if (fromDomainKv === KV_READ_FAILED) kvReadFailed = true
-    else if (fromDomainKv != null) {
-      return { record: fromDomainKv, resolvedFrom: 'kv' }
+    if (fromDomainKv.kind === 'hit') {
+      return { record: fromDomainKv.record, resolvedFrom: 'kv' }
     }
+    if (fromDomainKv.kind === 'failed') kvReadFailed = true
   }
 
   const fromGlobalKv = await readKv(
@@ -195,47 +198,47 @@ export async function lookupLink(
     globalLinkKey(slug),
     isRoutingRecord
   )
-  if (fromGlobalKv === KV_READ_FAILED) kvReadFailed = true
-  else if (fromGlobalKv != null) {
-    return { record: fromGlobalKv, resolvedFrom: 'kv-global' }
+  if (fromGlobalKv.kind === 'hit') {
+    return { record: fromGlobalKv.record, resolvedFrom: 'kv-global' }
   }
+  if (fromGlobalKv.kind === 'failed') kvReadFailed = true
 
   const cacheKey = domainLinkKey(domain.hostname, slug)
   const cached = linkApiCache.get(cacheKey)
   if (cached != null && cached.expiresAt > now) return cached.hit
 
-  const hit = await lookupLinkFromApi(
-    env,
-    ctx,
-    domain,
-    slug,
-    ownNamespace,
-    kvReadFailed
-  )
+  const apiRecord = await fetchRoutingRecord(env, domain, slug)
+  if (apiRecord != null && !kvReadFailed) {
+    recordPublishGap(env, ctx, domain, apiRecord, slug, ownNamespace)
+  }
+  const hit: LinkLookupHit | null =
+    apiRecord == null ? null : { record: apiRecord, resolvedFrom: 'api' }
   linkApiCache.set(cacheKey, { hit, expiresAt: now + LINK_API_CACHE_TTL_MS })
   return hit
 }
 
-async function lookupLinkFromApi(
+async function fetchRoutingRecord(
   env: Env,
-  ctx: BackgroundContext,
   domain: DomainRecord,
-  slug: string,
-  ownNamespace: KVNamespace | null,
-  kvReadFailed: boolean
-): Promise<LinkLookupHit | null> {
+  slug: string
+): Promise<RoutingRecord | null> {
   const link = await fetchShortLinkByPath({
     endpoint: env.CORE_GRAPHQL_ENDPOINT,
     hostname: domain.hostname,
     pathname: slug
   })
   if (link == null) return null
+  return toRoutingRecord(link, domain, slug)
+}
 
-  const record = toRoutingRecord(link, domain, slug)
-  if (record == null) return null
-
-  if (kvReadFailed) return { record, resolvedFrom: 'api' }
-
+function recordPublishGap(
+  env: Env,
+  ctx: BackgroundContext,
+  domain: DomainRecord,
+  record: RoutingRecord,
+  slug: string,
+  ownNamespace: KVNamespace | null
+): void {
   const target = writeBackTarget(env, domain, record, slug, ownNamespace)
   if (target != null) writeBack(ctx, target.namespace, target.key, record)
   console.log(
@@ -245,8 +248,6 @@ async function lookupLinkFromApi(
       target: target?.binding ?? null
     })
   )
-
-  return { record, resolvedFrom: 'api' }
 }
 
 interface WriteBackTarget {

@@ -62,20 +62,18 @@ app.get('*', async (c) => {
 
   const response = redirectResponse(resolution.location, resolution.status)
 
-  const { record, pathname, resolvedFrom } = resolution
-  if (record == null || pathname == null || resolvedFrom == null) {
-    return response
-  }
+  const { scan } = resolution
+  if (scan == null) return response
 
   try {
     const cf = c.req.raw.cf as IncomingRequestCfProperties | undefined
     const event = buildRedirectEvent({
       hostname: domain.hostname,
-      pathname,
-      record,
+      pathname: scan.pathname,
+      record: scan.record,
       destination: resolution.location,
       status: resolution.status,
-      resolvedFrom,
+      resolvedFrom: scan.resolvedFrom,
       searchParams: url.searchParams,
       headers: c.req.raw.headers,
       country: typeof cf?.country === 'string' ? cf.country : null

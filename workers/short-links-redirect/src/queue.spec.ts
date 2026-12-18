@@ -5,7 +5,7 @@ import {
   getQueueResult
 } from 'cloudflare:test'
 
-import { fetchMock } from '../test/fetchMock'
+import { fetchMock } from '@core/shared/worker-test'
 
 import type { Env } from './env'
 import type { RedirectEvent } from './event'
