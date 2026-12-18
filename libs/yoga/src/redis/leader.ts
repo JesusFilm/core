@@ -94,6 +94,7 @@ export async function runIfLeader(
   })
 
   let isLeader = false
+  let leaseGeneration = 0
   let taskHasRun = false
   let renewInterval: NodeJS.Timeout | undefined
   let contendInterval: NodeJS.Timeout | undefined
@@ -188,18 +189,20 @@ export async function runIfLeader(
     inFlightTaskRun = run
     return run
   }
-  const runTaskOnce = async (): Promise<void> => {
+  const runTaskOnce = async (generation: number): Promise<void> => {
     if (taskHasRun) return
     const earlierRun = inFlightTaskRun
     if (earlierRun == null) return startTaskRun()
     await earlierRun
-    if (taskHasRun || !isLeader) return
-    return runTaskOnce()
+    if (taskHasRun || !isLeader || generation !== leaseGeneration) return
+    return runTaskOnce(generation)
   }
 
   const becomeLeader = async (): Promise<void> => {
     if (isLeader) return
     isLeader = true
+    leaseGeneration += 1
+    const generation = leaseGeneration
     if (contendInterval != null) clearInterval(contendInterval)
     contendInterval = undefined
     logger?.info(
@@ -207,7 +210,7 @@ export async function runIfLeader(
       'acquired leader lock; initializing workers'
     )
     startRenewal()
-    await runTaskOnce()
+    await runTaskOnce(generation)
     resolveLeaderTaskRan()
   }
 
