@@ -1,7 +1,3 @@
-import {
-  cancelEditorDrafts,
-  hasUnsavedEditorDraft
-} from '../../../../../../libs/useAdminJourneyQuery/editorSnapshot'
 import { InMemoryCache } from '@apollo/client'
 import { MockedProvider } from '@apollo/client/testing/react'
 import { act, fireEvent, render, waitFor, within } from '@testing-library/react'
@@ -17,6 +13,10 @@ import {
 import { GET_LANGUAGES } from '@core/journeys/ui/useLanguagesQuery'
 import { GET_TAGS } from '@core/journeys/ui/useTagsQuery'
 
+import {
+  cancelEditorDrafts,
+  hasUnsavedEditorDraft
+} from '../../../../../../libs/useAdminJourneyQuery/editorSnapshot'
 import { JOURNEY_SETTINGS_UPDATE } from '../../../../../../libs/useJourneyUpdateMutation/useJourneyUpdateMutation'
 
 import {

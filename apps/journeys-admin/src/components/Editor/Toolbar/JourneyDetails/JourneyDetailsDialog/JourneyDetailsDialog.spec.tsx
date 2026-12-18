@@ -1,7 +1,3 @@
-import {
-  cancelEditorDrafts,
-  hasUnsavedEditorDraft
-} from '../../../../../libs/useAdminJourneyQuery/editorSnapshot'
 import { MockedProvider } from '@apollo/client/testing/react'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { userEvent } from '@testing-library/user-event'
@@ -11,6 +7,10 @@ import { JourneyProvider } from '@core/journeys/ui/JourneyProvider'
 import { defaultJourney } from '@core/journeys/ui/TemplateView/data'
 import { getLanguagesMock } from '@core/journeys/ui/useLanguagesQuery/useLanguagesQuery.mock'
 
+import {
+  cancelEditorDrafts,
+  hasUnsavedEditorDraft
+} from '../../../../../libs/useAdminJourneyQuery/editorSnapshot'
 import { getTitleDescLanguageUpdateMock } from '../../../../../libs/useTitleDescLanguageUpdateMutation/useTitleDescLanguageUpdateMutation.mock'
 import { journey } from '../../../../JourneyList/ActiveJourneyList/ActivePriorityList/ActiveJourneyListData'
 

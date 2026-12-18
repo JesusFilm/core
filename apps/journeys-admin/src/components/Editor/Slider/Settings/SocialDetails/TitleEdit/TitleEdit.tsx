@@ -7,11 +7,10 @@ import { useTranslation } from 'next-i18next/pages'
 import { ReactElement } from 'react'
 import { object, string } from 'yup'
 
-import { useEditorSnapshotGeneration } from '../../../../../../libs/useAdminJourneyQuery/editorSnapshot'
-
 import { useJourney } from '@core/journeys/ui/JourneyProvider'
 
 import { JourneySeoTitleUpdate } from '../../../../../../../__generated__/JourneySeoTitleUpdate'
+import { useEditorSnapshotGeneration } from '../../../../../../libs/useAdminJourneyQuery/editorSnapshot'
 
 export const JOURNEY_SEO_TITLE_UPDATE = gql`
   mutation JourneySeoTitleUpdate($id: ID!, $input: JourneyUpdateInput!) {

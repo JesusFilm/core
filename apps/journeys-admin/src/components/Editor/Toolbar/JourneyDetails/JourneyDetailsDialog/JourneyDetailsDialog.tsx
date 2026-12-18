@@ -9,14 +9,13 @@ import { useSnackbar } from 'notistack'
 import { ReactElement } from 'react'
 import { object, string } from 'yup'
 
-import { useEditorSnapshotGeneration } from '../../../../../libs/useAdminJourneyQuery/editorSnapshot'
-
 import { useJourney } from '@core/journeys/ui/JourneyProvider'
 import { useLanguagesQuery } from '@core/journeys/ui/useLanguagesQuery'
 import { Dialog } from '@core/shared/ui/Dialog'
 import { LanguageAutocomplete } from '@core/shared/ui/LanguageAutocomplete'
 
 import { GetAdminJourneys_journeys as Journey } from '../../../../../../__generated__/GetAdminJourneys'
+import { useEditorSnapshotGeneration } from '../../../../../libs/useAdminJourneyQuery/editorSnapshot'
 import { useJourneyAiEditingBadgeSync } from '../../../../../libs/useJourneyAiEditingBadgeSync'
 import { useTitleDescLanguageUpdateMutation } from '../../../../../libs/useTitleDescLanguageUpdateMutation'
 import { JourneyAiEditing } from '../../../../JourneyAiEditing'

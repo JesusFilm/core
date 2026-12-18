@@ -7,8 +7,6 @@ import Tooltip from '@mui/material/Tooltip'
 import { useTranslation } from 'next-i18next/pages'
 import { ReactElement, useEffect, useState } from 'react'
 
-import { useEditorSnapshotGeneration } from '../../../../../../../../../libs/useAdminJourneyQuery/editorSnapshot'
-
 import type { TreeBlock } from '@core/journeys/ui/block'
 import {
   applyDefaultAlpha,
@@ -27,6 +25,7 @@ import { ThemeMode, ThemeName, getTheme } from '@core/shared/ui/themes'
 
 import { CardBlockBackgroundColorUpdate } from '../../../../../../../../../../__generated__/CardBlockBackgroundColorUpdate'
 import { CardFields } from '../../../../../../../../../../__generated__/CardFields'
+import { useEditorSnapshotGeneration } from '../../../../../../../../../libs/useAdminJourneyQuery/editorSnapshot'
 import { PropertiesSlider } from '../BackgroundMedia/Image/controls/PropertiesSlider'
 
 import { ColorOpacityField } from './ColorOpacityField'

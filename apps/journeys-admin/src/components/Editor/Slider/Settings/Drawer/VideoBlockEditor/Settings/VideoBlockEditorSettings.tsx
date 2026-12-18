@@ -14,8 +14,6 @@ import { useSnackbar } from 'notistack'
 import { ReactElement, useEffect } from 'react'
 import TimeField from 'react-simple-timefield'
 
-import { useEditorSnapshotGeneration } from '../../../../../../../libs/useAdminJourneyQuery/editorSnapshot'
-
 import type { TreeBlock } from '@core/journeys/ui/block'
 import { useJourney } from '@core/journeys/ui/JourneyProvider'
 import {
@@ -39,6 +37,7 @@ import {
   VideoBlockSource,
   VideoBlockUpdateInput
 } from '../../../../../../../../__generated__/globalTypes'
+import { useEditorSnapshotGeneration } from '../../../../../../../libs/useAdminJourneyQuery/editorSnapshot'
 
 import { MuxSubtitleSwitch } from './MuxSubtitles'
 import { VideoBlockEditorSettingsPoster } from './Poster/VideoBlockEditorSettingsPoster'

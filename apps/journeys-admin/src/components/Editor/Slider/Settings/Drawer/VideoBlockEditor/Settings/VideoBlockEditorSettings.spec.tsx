@@ -1,7 +1,3 @@
-import {
-  cancelEditorDrafts,
-  hasUnsavedEditorDraft
-} from '../../../../../../../libs/useAdminJourneyQuery/editorSnapshot'
 import { MockLink } from '@apollo/client/testing'
 import { MockedProvider } from '@apollo/client/testing/react'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
@@ -20,6 +16,10 @@ import {
   VideoBlockObjectFit as ObjectFit,
   VideoBlockSource
 } from '../../../../../../../../__generated__/globalTypes'
+import {
+  cancelEditorDrafts,
+  hasUnsavedEditorDraft
+} from '../../../../../../../libs/useAdminJourneyQuery/editorSnapshot'
 import { ThemeProvider } from '../../../../../../ThemeProvider'
 
 import { GET_MY_GENERATED_MUX_SUBTITLE_TRACK } from './MuxSubtitles/MuxSubtitleSwitch'

@@ -1,7 +1,3 @@
-import {
-  cancelEditorDrafts,
-  hasUnsavedEditorDraft
-} from '../../../../../../libs/useAdminJourneyQuery/editorSnapshot'
 import { MockedProvider } from '@apollo/client/testing/react'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { SnackbarProvider } from 'notistack'
@@ -16,6 +12,10 @@ import { BlockFields_VideoBlock as VideoBlock } from '../../../../../../../__gen
 import { GetVideoVariantLanguages_video } from '../../../../../../../__generated__/GetVideoVariantLanguages'
 import { VideoBlockSource } from '../../../../../../../__generated__/globalTypes'
 import { JourneyFields } from '../../../../../../../__generated__/JourneyFields'
+import {
+  cancelEditorDrafts,
+  hasUnsavedEditorDraft
+} from '../../../../../../libs/useAdminJourneyQuery/editorSnapshot'
 import { ThemeProvider } from '../../../../../ThemeProvider'
 
 import { GET_VIDEO_VARIANT_LANGUAGES } from './Source/SourceFromLocal/SourceFromLocal'
