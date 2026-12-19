@@ -71,6 +71,49 @@ describe('videoCacheReset', () => {
     ])
   })
 
+  it('should also revalidate the previous slug when one is given', async () => {
+    const videoId = 'test-video-id'
+    const slug = 'new-video-slug'
+    const previousSlug = 'old-video-slug'
+
+    vi.mocked(prisma.video.findUnique).mockResolvedValueOnce({ slug } as any)
+
+    await videoCacheReset(videoId, previousSlug)
+
+    expect(mockFetch).toHaveBeenCalledWith(
+      'https://watch.example.com/api/revalidate?secret=test-secret',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          url: `/watch/${encodeURIComponent(slug)}.html/english.html`
+        })
+      }
+    )
+    expect(mockFetch).toHaveBeenCalledWith(
+      'https://watch.example.com/api/revalidate?secret=test-secret',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          url: `/watch/${encodeURIComponent(previousSlug)}.html/english.html`
+        })
+      }
+    )
+    expect(mockFetch).toHaveBeenCalledTimes(2)
+  })
+
+  it('should not revalidate again when the previous slug matches the current slug', async () => {
+    const videoId = 'test-video-id'
+    const slug = 'test-video-slug'
+
+    vi.mocked(prisma.video.findUnique).mockResolvedValueOnce({ slug } as any)
+
+    await videoCacheReset(videoId, slug)
+
+    expect(mockFetch).toHaveBeenCalledTimes(1)
+  })
+
   it('should not call fetch or invalidate cache if video not found', async () => {
     const videoId = 'non-existent-video-id'
 

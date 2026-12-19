@@ -57,6 +57,18 @@ const mockJob = {
   }
 } as Job<ProcessVideoUploadJobData>
 
+// The rename lock also goes through $executeRaw; only the availableLanguages
+// append is of interest here.
+function findAvailableLanguageUpdates(): Array<
+  [readonly string[], ...unknown[]]
+> {
+  return (
+    prismaMock.$executeRaw.mock.calls as Array<
+      [readonly string[], ...unknown[]]
+    >
+  ).filter(([sqlParts]) => sqlParts.join(' ').includes('array_append'))
+}
+
 describe('processVideoUploads service', () => {
   beforeEach(() => {
     vi.clearAllMocks()
@@ -134,12 +146,9 @@ describe('processVideoUploads service', () => {
         status: 'processing'
       })
     })
-    expect(prismaMock.$executeRaw).toHaveBeenCalledTimes(1)
-    const [sqlParts, ...values] = prismaMock.$executeRaw.mock.calls[0] as [
-      readonly string[],
-      ...unknown[]
-    ]
-    expect(sqlParts.join(' ')).toContain('array_append')
+    const languageUpdates = findAvailableLanguageUpdates()
+    expect(languageUpdates).toHaveLength(1)
+    const [, ...values] = languageUpdates[0]
     expect(values).toEqual(['529', 'video-id', '529'])
   })
 
@@ -254,7 +263,7 @@ describe('processVideoUploads service', () => {
           })
         }
       )
-      expect(prismaMock.$executeRaw).not.toHaveBeenCalled()
+      expect(findAvailableLanguageUpdates()).toHaveLength(0)
     })
 
     it('requests publication for an upload the uploader chose to publish', async () => {
