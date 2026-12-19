@@ -116,6 +116,8 @@ describe('checkRateLimit', () => {
     const result = await hit('10.0.0.1', 'nope')
     expect(result.status).toBe(401)
     expect(result.body?.error).toBe('invalid_api_key')
+    expect(result.body?.message).toContain('"x-api-key: demo"')
+    expect(result.body?.message).toContain('/agents/v1/llms.txt')
     expect(incr).not.toHaveBeenCalled()
   })
 
@@ -181,9 +183,19 @@ describe('checkRateLimit', () => {
     expect((await hit('10.0.0.3')).ok).toBe(true)
   })
 
+  it('tells anonymous callers over the limit how to raise it', async () => {
+    for (let i = 0; i < 10; i++) await hit('10.0.0.9')
+    const limited = await hit('10.0.0.9')
+    expect(limited.body?.message).toMatch(
+      /^Limit is 10 requests per minute per IP without a key\. Send the header "x-api-key: demo" for 60 per minute\. Retry in \d+s\. Docs: \/agents\/v1\/llms\.txt$/
+    )
+  })
+
   it('buckets demo key callers per IP', async () => {
     for (let i = 0; i < 60; i++) await hit('10.0.0.4', DEMO_API_KEY)
-    expect((await hit('10.0.0.4', DEMO_API_KEY)).status).toBe(429)
+    const limited = await hit('10.0.0.4', DEMO_API_KEY)
+    expect(limited.status).toBe(429)
+    expect(limited.body?.message).not.toContain('x-api-key')
     expect((await hit('10.0.0.5', DEMO_API_KEY)).ok).toBe(true)
   })
 

@@ -5,9 +5,12 @@ import { routePath } from 'hono/route'
 import { handle } from 'hono/vercel'
 
 import { AgentsError, agents } from '../../../../lib/agents'
+import { API_ROOT_PATH, buildApiIndex } from '../../../../lib/agents/apiIndex'
 import { LLMS_TXT_PATH, buildLlmsTxt } from '../../../../lib/agents/llmsTxt'
 import {
+  ANONYMOUS_LIMIT,
   DEMO_API_KEY,
+  DEMO_LIMIT,
   EXPOSED_HEADERS,
   checkRateLimit
 } from '../../../../lib/agents/rateLimit'
@@ -81,6 +84,7 @@ app.use('*', async (c, next) => {
 })
 
 const UNLIMITED_PATHS = new Set([
+  API_ROOT_PATH,
   '/agents/v1/docs',
   '/agents/v1/openapi.json',
   LLMS_TXT_PATH
@@ -140,6 +144,7 @@ const ErrorSchema = z
     error: z.enum([
       'not_offered',
       'video_not_found',
+      'not_found',
       'bad_request',
       'invalid_api_key',
       'rate_limited',
@@ -342,14 +347,29 @@ app.openapi(languagesRoute, async (c) =>
   c.json({ languages: await agents.listLanguages() }, 200)
 )
 
+const API_KEY_SCHEME = 'ApiKey'
+
+app.openAPIRegistry.registerComponent('securitySchemes', API_KEY_SCHEME, {
+  type: 'apiKey',
+  in: 'header',
+  name: 'x-api-key',
+  description: `Optional. Send ${DEMO_API_KEY} for ${DEMO_LIMIT} requests per minute per IP; without a key the limit is ${ANONYMOUS_LIMIT}. Unknown keys get a 401.`
+})
+
+const OPTIONAL_API_KEY: Array<Record<string, string[]>> = [
+  {},
+  { [API_KEY_SCHEME]: [] }
+]
+
 const openApiConfig = {
   openapi: '3.0.0',
   info: {
     version: '1.0.0',
     title: 'Arclight for agents',
-    description: `Search, then get. Optional header x-api-key: ${DEMO_API_KEY} (60/min per IP); without a key 10/min per IP.`
+    description: `Search, then get. Optional header x-api-key: ${DEMO_API_KEY} (${DEMO_LIMIT}/min per IP); without a key ${ANONYMOUS_LIMIT}/min per IP. Agent notes: /agents/v1/llms.txt`
   },
-  servers: [{ url: '/' }]
+  servers: [{ url: '/' }],
+  security: OPTIONAL_API_KEY
 }
 
 app.doc('/openapi.json', openApiConfig)
@@ -358,13 +378,37 @@ let llmsTxt: string | undefined
 
 app.get('/llms.txt', (c) => {
   llmsTxt ??= buildLlmsTxt(app.getOpenAPIDocument(openApiConfig), {
-    demoApiKey: DEMO_API_KEY
+    demoApiKey: DEMO_API_KEY,
+    demoLimit: DEMO_LIMIT,
+    anonymousLimit: ANONYMOUS_LIMIT
   })
   c.header('Cache-Control', 'public, max-age=300')
   return c.text(llmsTxt, 200, { 'Content-Type': 'text/plain; charset=utf-8' })
 })
 
 app.get('/docs', swaggerUI({ url: '/agents/v1/openapi.json' }))
+
+app.get('/', (c) =>
+  c.json(
+    buildApiIndex(app.getOpenAPIDocument(openApiConfig), {
+      demoApiKey: DEMO_API_KEY,
+      demoLimit: DEMO_LIMIT,
+      anonymousLimit: ANONYMOUS_LIMIT
+    }),
+    200
+  )
+)
+
+app.notFound((c) => {
+  c.set('errorCode', 'not_found')
+  return c.json(
+    {
+      error: 'not_found',
+      message: `No endpoint at ${c.req.path}. GET ${API_ROOT_PATH} lists every endpoint; agent notes are at ${LLMS_TXT_PATH}.`
+    },
+    404
+  )
+})
 
 export const GET = handle(app)
 export const OPTIONS = handle(app)
