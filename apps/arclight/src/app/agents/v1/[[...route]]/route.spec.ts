@@ -228,11 +228,13 @@ const SEARCH: SearchResponse = {
       collection: 'JESUS',
       parent: null,
       title: 'El nacimiento de Jesús',
+      playable: true,
       durationSeconds: 61,
       imageUrl: null
     }
   ],
-  nextCursor: null
+  nextCursor: null,
+  terms: { attribution: 'Jesus Film Project', url: 'https://example.com' }
 }
 
 async function loadDocument(): Promise<OpenApiDocument> {
@@ -625,7 +627,8 @@ describe('agents v1 Cache-Control', () => {
       query: '',
       total: 0,
       results: [],
-      nextCursor: null
+      nextCursor: null,
+      terms: { attribution: 'Jesus Film Project', url: 'https://example.com' }
     })
     const response = await get('/search?language=en')
     expect(response.status).toBe(200)
