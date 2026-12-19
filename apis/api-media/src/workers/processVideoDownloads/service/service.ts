@@ -1,5 +1,5 @@
 import Mux from '@mux/mux-node'
-import { Job } from 'bullmq'
+import { DelayedError, Job } from 'bullmq'
 import { Logger } from 'pino'
 
 import { MuxVideo, prisma } from '@core/prisma/media/client'
@@ -10,17 +10,76 @@ import {
 } from '../../../lib/downloads'
 import { getVideo } from '../../../schema/mux/video/service'
 
-interface ProcessVideoDownloadsJobData {
+export interface ProcessVideoDownloadsJobData {
   videoId: string
   assetId: string
   isUserGenerated: boolean
+  /** Set once the job has been rescheduled, so later runs check Mux once. */
+  isRecheck?: boolean
 }
+
+/**
+ * How long after a job was queued it keeps checking Mux for static
+ * renditions. A two-hour feature film's renditions can take well over the
+ * 30-minute in-job polling window, so a job that runs out of that window is
+ * rescheduled until this deadline rather than finishing with no downloads.
+ */
+export const STATIC_RENDITION_DEADLINE_MS = 6 * 60 * 60 * 1000
+
+/**
+ * Delay before a rescheduled job checks Mux again, once, instead of polling
+ * for another in-job window. Renditions that miss the first 30 minutes usually
+ * take about two hours, so checking more often only adds Mux requests and
+ * holds the queue.
+ */
+export const STATIC_RENDITION_RECHECK_DELAY_MS = 30 * 60 * 1000
+
+const IN_JOB_POLLING_ATTEMPTS = 180 // 30 minutes (180 * 10 seconds)
 
 export async function service(
   job: Job<ProcessVideoDownloadsJobData>,
+  logger?: Logger,
+  token?: string
+): Promise<void> {
+  const finalStatus = await monitorAndProcessDownloads(job, logger)
+
+  if (finalStatus !== 'timeout') return
+
+  await recheckLaterOrGiveUp(job, token, logger)
+}
+
+async function recheckLaterOrGiveUp(
+  job: Job<ProcessVideoDownloadsJobData>,
+  token: string | undefined,
   logger?: Logger
 ): Promise<void> {
-  const { videoId, assetId, isUserGenerated } = job.data
+  const { videoId, assetId } = job.data
+  const now = Date.now()
+  const deadline = job.timestamp + STATIC_RENDITION_DEADLINE_MS
+  const recheckAt = Math.min(now + STATIC_RENDITION_RECHECK_DELAY_MS, deadline)
+
+  if (token == null || now >= deadline) {
+    logger?.error(
+      { videoId, assetId, queuedAt: new Date(job.timestamp).toISOString() },
+      'Static renditions were not ready before the deadline, no downloads created'
+    )
+    return
+  }
+
+  logger?.info(
+    { videoId, assetId, recheckAt: new Date(recheckAt).toISOString() },
+    'Static renditions still processing, rescheduling download job'
+  )
+  await job.updateData({ ...job.data, isRecheck: true })
+  await job.moveToDelayed(recheckAt, token)
+  throw new DelayedError()
+}
+
+async function monitorAndProcessDownloads(
+  job: Job<ProcessVideoDownloadsJobData>,
+  logger?: Logger
+): Promise<'ready' | 'timeout' | null> {
+  const { videoId, assetId, isUserGenerated, isRecheck = false } = job.data
 
   logger?.info(
     { videoId, assetId },
@@ -38,18 +97,19 @@ export async function service(
 
     if (!muxVideo) {
       logger?.warn({ videoId }, 'Video not found')
-      return
+      return null
     }
 
     if (!muxVideo.assetId) {
       logger?.warn({ videoId }, 'Video has no asset ID')
-      return
+      return null
     }
 
     // Monitor the static rendition status until it reaches a final state
     const { finalStatus, muxVideoAsset } = await monitorStaticRenditionStatus(
       muxVideo.assetId,
       isUserGenerated,
+      isRecheck ? 1 : IN_JOB_POLLING_ATTEMPTS,
       logger
     )
 
@@ -61,6 +121,7 @@ export async function service(
       { videoId, finalStatus },
       'Static rendition downloads processing completed'
     )
+    return finalStatus
   } catch (error) {
     logger?.error(
       { error, videoId, assetId },
@@ -73,13 +134,13 @@ export async function service(
 async function monitorStaticRenditionStatus(
   assetId: string,
   isUserGenerated: boolean,
+  maxAttempts: number,
   logger?: Logger
 ): Promise<
   | { finalStatus: 'ready'; muxVideoAsset: Mux.Video.Asset }
   | { finalStatus: 'timeout'; muxVideoAsset: null }
 > {
   const monitoringIntervalMs = 10000 // 10 seconds
-  const maxAttempts = 180 // 30 minutes (180 * 10 seconds)
   let attempts = 0
 
   while (attempts < maxAttempts) {

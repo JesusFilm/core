@@ -10,14 +10,14 @@ export const worker = new Worker(queueName, processJob, {
   connection
 })
 
-async function processJob(job: Job): Promise<void> {
+async function processJob(job: Job, token?: string): Promise<void> {
   const childLogger = logger.child({
     queue: queueName,
     jobId: job.id
   })
 
   childLogger.info(`started job: ${job.name}`)
-  await service(job, childLogger)
+  await service(job, childLogger, token)
   childLogger.info(`finished job: ${job.name}`)
 }
 

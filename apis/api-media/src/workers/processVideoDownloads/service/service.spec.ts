@@ -1,5 +1,5 @@
 import { AssetOptions } from '@mux/mux-node/resources/video/assets'
-import { Job } from 'bullmq'
+import { DelayedError, Job } from 'bullmq'
 import { Logger } from 'pino'
 import { type Mock, vi } from 'vitest'
 
@@ -11,7 +11,12 @@ import {
 import { prismaMock } from '../../../../test/prismaMock'
 import { getVideo } from '../../../schema/mux/video/service'
 
-import { service } from './service'
+import {
+  ProcessVideoDownloadsJobData,
+  STATIC_RENDITION_DEADLINE_MS,
+  STATIC_RENDITION_RECHECK_DELAY_MS,
+  service
+} from './service'
 
 // Mock the getVideo function
 vi.mock('../../../schema/mux/video/service', () => ({
@@ -208,30 +213,145 @@ describe('processVideoDownloads service', () => {
       expect(getVideo).not.toHaveBeenCalled()
     })
 
-    it('should handle timeout from static rendition monitoring', async () => {
-      prismaMock.muxVideo.findUnique.mockResolvedValue(mockMuxVideo)
-
-      // Mock getVideo to return asset without static renditions for 180 attempts
-      let callCount = 0
-      ;(getVideo as Mock).mockImplementation(() => {
-        callCount++
-        return Promise.resolve({
-          ...mockMuxVideoAsset,
-          static_renditions: null
+    describe('when static renditions are still processing after the in-job window', () => {
+      function mockRenditionsNeverReady(): { calls: () => number } {
+        let callCount = 0
+        ;(getVideo as Mock).mockImplementation(() => {
+          callCount++
+          return Promise.resolve({
+            ...mockMuxVideoAsset,
+            static_renditions: null
+          })
         })
+        return { calls: () => callCount }
+      }
+
+      type ReschedulableJob = Job<ProcessVideoDownloadsJobData> & {
+        moveToDelayed: Mock
+        updateData: Mock
+      }
+
+      function jobQueuedAt(
+        timestamp: number,
+        data: Partial<ProcessVideoDownloadsJobData> = {}
+      ): ReschedulableJob {
+        return {
+          ...mockJob,
+          data: { ...mockJob.data, ...data },
+          timestamp,
+          moveToDelayed: vi.fn().mockResolvedValue(undefined),
+          updateData: vi.fn().mockResolvedValue(undefined)
+        } as unknown as ReschedulableJob
+      }
+
+      it('reschedules the job to check Mux again instead of finishing without downloads', async () => {
+        prismaMock.muxVideo.findUnique.mockResolvedValue(mockMuxVideo)
+        const renditions = mockRenditionsNeverReady()
+        const job = jobQueuedAt(Date.now())
+        const before = Date.now()
+
+        await expect(service(job, mockLogger, 'lock-token')).rejects.toThrow(
+          DelayedError
+        )
+
+        expect(renditions.calls()).toBe(180)
+        expect(job.updateData).toHaveBeenCalledWith(
+          expect.objectContaining({ isRecheck: true })
+        )
+        expect(job.moveToDelayed).toHaveBeenCalledWith(
+          expect.any(Number),
+          'lock-token'
+        )
+        const [recheckAt] = job.moveToDelayed.mock.calls[0]
+        expect(STATIC_RENDITION_RECHECK_DELAY_MS).toBe(30 * 60 * 1000)
+        expect(recheckAt).toBeGreaterThanOrEqual(
+          before + STATIC_RENDITION_RECHECK_DELAY_MS
+        )
+        expect(prismaMock.videoVariantDownload.create).not.toHaveBeenCalled()
+        expect(mockLogger.error).not.toHaveBeenCalledWith(
+          expect.anything(),
+          'Failed to process video downloads'
+        )
+      }, 10000)
+
+      it('checks Mux once on a rescheduled run before rescheduling again', async () => {
+        prismaMock.muxVideo.findUnique.mockResolvedValue(mockMuxVideo)
+        const renditions = mockRenditionsNeverReady()
+        const job = jobQueuedAt(Date.now(), { isRecheck: true })
+
+        await expect(service(job, mockLogger, 'lock-token')).rejects.toThrow(
+          DelayedError
+        )
+
+        expect(renditions.calls()).toBe(1)
+        expect(job.moveToDelayed).toHaveBeenCalled()
       })
 
-      await service(mockJob, mockLogger)
+      it('creates the downloads on a rescheduled run once renditions are ready', async () => {
+        prismaMock.muxVideo.findUnique.mockResolvedValue(mockMuxVideo)
+        prismaMock.muxVideo.update.mockResolvedValue(mockMuxVideo)
+        prismaMock.videoVariant.findMany.mockResolvedValue(mockVideoVariants)
+        prismaMock.videoVariantDownload.create.mockResolvedValue({} as any)
+        ;(getVideo as Mock).mockResolvedValue(mockMuxVideoAsset)
+        const job = jobQueuedAt(Date.now() - 2 * 60 * 60 * 1000, {
+          isRecheck: true
+        })
 
-      expect(callCount).toBe(180)
-      expect(mockLogger.warn).toHaveBeenCalledWith(
-        expect.objectContaining({
-          assetId: 'test-asset-id',
-          maxAttempts: 180
-        }),
-        'Static rendition monitoring reached maximum attempts without final status'
-      )
-    }, 10000)
+        await expect(
+          service(job, mockLogger, 'lock-token')
+        ).resolves.toBeUndefined()
+
+        expect(getVideo).toHaveBeenCalledTimes(1)
+        expect(prismaMock.videoVariantDownload.create).toHaveBeenCalledTimes(6)
+        expect(job.moveToDelayed).not.toHaveBeenCalled()
+        expect(job.updateData).not.toHaveBeenCalled()
+      })
+
+      it('schedules a final check at the deadline when the next recheck would pass it', async () => {
+        prismaMock.muxVideo.findUnique.mockResolvedValue(mockMuxVideo)
+        mockRenditionsNeverReady()
+        const queuedAt =
+          Date.now() - STATIC_RENDITION_DEADLINE_MS + 10 * 60 * 1000
+        const job = jobQueuedAt(queuedAt, { isRecheck: true })
+
+        await expect(service(job, mockLogger, 'lock-token')).rejects.toThrow(
+          DelayedError
+        )
+
+        expect(job.moveToDelayed).toHaveBeenCalledWith(
+          queuedAt + STATIC_RENDITION_DEADLINE_MS,
+          'lock-token'
+        )
+      })
+
+      it('finishes the job so it is removed once the deadline has passed', async () => {
+        prismaMock.muxVideo.findUnique.mockResolvedValue(mockMuxVideo)
+        mockRenditionsNeverReady()
+        const job = jobQueuedAt(Date.now() - STATIC_RENDITION_DEADLINE_MS, {
+          isRecheck: true
+        })
+
+        await expect(
+          service(job, mockLogger, 'lock-token')
+        ).resolves.toBeUndefined()
+
+        expect(job.moveToDelayed).not.toHaveBeenCalled()
+        expect(mockLogger.error).toHaveBeenCalledWith(
+          expect.objectContaining({ assetId: 'test-asset-id' }),
+          'Static renditions were not ready before the deadline, no downloads created'
+        )
+      }, 10000)
+
+      it('finishes the job when it has no lock token to reschedule with', async () => {
+        prismaMock.muxVideo.findUnique.mockResolvedValue(mockMuxVideo)
+        mockRenditionsNeverReady()
+        const job = jobQueuedAt(Date.now())
+
+        await expect(service(job, mockLogger)).resolves.toBeUndefined()
+
+        expect(job.moveToDelayed).not.toHaveBeenCalled()
+      }, 10000)
+    })
 
     it('should handle errors during processing', async () => {
       prismaMock.muxVideo.findUnique.mockRejectedValue(
