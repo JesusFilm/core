@@ -13,6 +13,13 @@ datasource db {
   provider = "postgresql"
 }
 
+// Plausible Community Edition's own database, not ours: there are no
+// migrations here. Introspected from v2.1.1; the v3 tables and columns
+// api-analytics relies on (teams, team_memberships, sites.team_id,
+// api_keys.team_id, goals.display_name) were added by hand for v3.2.2. To bring
+// in the rest, run `nx prisma-introspect prisma-analytics` against a v3
+// database. Upgrade notes: infrastructure/modules/plausible/UPGRADE-v3.md.
+
 model api_keys {
   id                   BigInt   @id @default(autoincrement())
   user_id              BigInt
@@ -23,9 +30,13 @@ model api_keys {
   updated_at           DateTime @db.Timestamp(0)
   scopes               String[]
   hourly_request_limit Int      @default(1000)
+  team_id              BigInt?
+  teams                teams?   @relation(fields: [team_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
   users                users    @relation(fields: [user_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
 
   @@index([scopes], map: "api_keys_scopes_index", type: Gin)
+  @@index([team_id], map: "api_keys_team_id_index")
+  @@index([user_id], map: "api_keys_user_id_index")
 }
 
 model check_stats_emails {
@@ -126,6 +137,7 @@ model goals {
   updated_at   DateTime       @db.Timestamp(0)
   site_id      BigInt
   currency     String?        @db.VarChar(3)
+  display_name String
   funnel_steps funnel_steps[]
   sites        sites          @relation(fields: [site_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
 }
@@ -417,6 +429,7 @@ model sites {
   funnels_enabled                 Boolean                 @default(true)
   props_enabled                   Boolean                 @default(true)
   accept_traffic_until            DateTime?               @db.Timestamp(0)
+  team_id                         BigInt?
   funnels                         funnels[]
   goals                           goals[]
   google_auth                     google_auth?
@@ -436,9 +449,11 @@ model sites {
   site_memberships                site_memberships[]
   site_user_preferences           site_user_preferences[]
   spike_notifications             spike_notifications?
+  teams                           teams?                  @relation(fields: [team_id], references: [id], onUpdate: NoAction)
   weekly_reports                  weekly_reports?
 
   @@index([domain_changed_at], map: "sites_domain_changed_at_index")
+  @@index([team_id], map: "sites_team_id_index")
   @@index([updated_at], map: "sites_updated_at_index")
 }
 
@@ -515,7 +530,37 @@ model users {
   site_memberships                        site_memberships[]
   site_user_preferences                   site_user_preferences[]
   subscriptions                           subscriptions[]
+  team_memberships                        team_memberships[]
   totp_recovery_codes                     totp_recovery_codes[]
+}
+
+/// Plausible v3 owns sites through teams. Only the columns api-analytics reads;
+/// the table has more, all with defaults. api-analytics never writes it.
+model teams {
+  id               BigInt             @id @default(autoincrement())
+  name             String             @db.VarChar(255)
+  inserted_at      DateTime           @db.Timestamp(0)
+  updated_at       DateTime           @db.Timestamp(0)
+  api_keys         api_keys[]
+  sites            sites[]
+  team_memberships team_memberships[]
+}
+
+/// A user's role in a team: owner, admin, editor, viewer, billing or guest.
+/// Only the columns api-analytics reads; it never writes the table.
+model team_memberships {
+  id          BigInt   @id @default(autoincrement())
+  role        String   @db.VarChar(255)
+  user_id     BigInt
+  team_id     BigInt
+  inserted_at DateTime @db.Timestamp(0)
+  updated_at  DateTime @db.Timestamp(0)
+  teams       teams    @relation(fields: [team_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  users       users    @relation(fields: [user_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@unique([team_id, user_id], map: "team_memberships_team_id_user_id_index")
+  @@index([team_id], map: "team_memberships_team_id_index")
+  @@index([user_id], map: "team_memberships_user_id_index")
 }
 
 model weekly_reports {

@@ -7,7 +7,7 @@ import { createYoga, useReadinessCheck } from 'graphql-yoga'
 
 import { prisma } from '@core/prisma/analytics/client'
 
-import { getUserFromApiKey } from './lib/auth'
+import { getApiKeyOwner } from './lib/auth'
 import { logger } from './logger'
 import { schema } from './schema'
 import { Context } from './schema/builder'
@@ -20,9 +20,12 @@ export const yoga = createYoga<Record<string, unknown>, Context>({
       .get('authorization')
       ?.replace(/^Bearer\s/, '')
 
+    const owner = await getApiKeyOwner(apiKey)
+
     return {
       ...initContextCache(),
-      currentUser: await getUserFromApiKey(apiKey),
+      currentUser: owner?.user,
+      apiKeyTeamId: owner?.teamId,
       apiKey
     }
   },

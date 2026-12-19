@@ -1,5 +1,6 @@
 import { prisma } from '@core/prisma/analytics/client'
 
+import { ownedSitesWhere } from '../../lib/team'
 import { builder } from '../builder'
 
 export const MAX_DOMAINS_PER_DELETE = 500
@@ -9,12 +10,6 @@ function checkDomainCount(domains: string[]): void {
     throw new Error(
       `at most ${MAX_DOMAINS_PER_DELETE} domains can be deleted at once`
     )
-}
-
-function ownedBy(userId: bigint): {
-  site_memberships: { some: { role: 'owner'; user_id: bigint } }
-} {
-  return { site_memberships: { some: { role: 'owner', user_id: userId } } }
 }
 
 builder.mutationField('sitesDeletePrepare', (t) =>
@@ -34,7 +29,7 @@ builder.mutationField('sitesDeletePrepare', (t) =>
       if (domains.length === 0) return 0
 
       const sites = await prisma.sites.findMany({
-        where: { domain: { in: domains }, ...ownedBy(context.currentUser.id) },
+        where: { domain: { in: domains }, ...ownedSitesWhere(context) },
         select: { id: true }
       })
       if (sites.length === 0) return 0
@@ -68,7 +63,7 @@ builder.mutationField('sitesDelete', (t) =>
       if (domains.length === 0) return 0
 
       const { count } = await prisma.sites.deleteMany({
-        where: { domain: { in: domains }, ...ownedBy(context.currentUser.id) }
+        where: { domain: { in: domains }, ...ownedSitesWhere(context) }
       })
       return count
     }
