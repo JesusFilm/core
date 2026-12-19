@@ -81,7 +81,20 @@ const mockedUpdateVideoAvailableLanguages = vi.mocked(
 )
 
 describe('video', () => {
+  // Every requested video offers English unless its id says otherwise.
   beforeEach(() => {
+    prismaMock.$queryRaw.mockImplementation(((
+      strings: TemplateStringsArray,
+      ids?: unknown
+    ) => {
+      if (!Array.isArray(ids)) return Promise.resolve([{ id: 'videoId' }])
+      const known = ids.filter((id) => id !== 'child-without-languages')
+      return Promise.resolve(
+        strings[0].includes('RECURSIVE')
+          ? known.map((id) => ({ root: id, id }))
+          : known.map((videoId) => ({ videoId, languageIds: ['529'] }))
+      )
+    }) as never)
     vi.mocked(bumpVideoAndAncestorsUpdatedAt).mockClear()
   })
 
@@ -808,7 +821,7 @@ describe('video', () => {
         take: 100,
         where: {
           published: true,
-          availableLanguages: { isEmpty: false }
+          AND: [{ id: { notIn: expect.any(Array) } }]
         },
         include: {
           _count: {
@@ -872,14 +885,12 @@ describe('video', () => {
           },
           parents: {
             where: {
-              published: true,
-              availableLanguages: { isEmpty: false }
+              published: true
             }
           },
           children: {
             where: {
-              published: true,
-              availableLanguages: { isEmpty: false }
+              published: true
             }
           },
           snippet: {
@@ -1000,7 +1011,7 @@ describe('video', () => {
         take: 20,
         where: {
           published: true,
-          availableLanguages: { isEmpty: false },
+          AND: [{ id: { notIn: expect.any(Array) } }],
           title: {
             some: {
               value: {
@@ -1077,14 +1088,12 @@ describe('video', () => {
           },
           parents: {
             where: {
-              published: true,
-              availableLanguages: { isEmpty: false }
+              published: true
             }
           },
           children: {
             where: {
-              published: true,
-              availableLanguages: { isEmpty: false }
+              published: true
             }
           },
           snippet: {
@@ -1549,6 +1558,9 @@ describe('video', () => {
         }
       ]
 
+      prismaMock.$queryRaw.mockResolvedValueOnce([
+        { id: 'video-without-languages' }
+      ])
       prismaMock.video.findMany.mockResolvedValueOnce([
         videosWithAndWithoutLanguages[0]
       ])
@@ -1569,7 +1581,7 @@ describe('video', () => {
         expect.objectContaining({
           where: expect.objectContaining({
             published: true,
-            availableLanguages: { isEmpty: false }
+            AND: [{ id: { notIn: ['video-without-languages'] } }]
           })
         })
       )
@@ -1578,7 +1590,7 @@ describe('video', () => {
       expect(data).toHaveProperty('data.videos', [
         {
           id: 'video-with-languages',
-          availableLanguages: ['en', 'es']
+          availableLanguages: ['529']
         }
       ])
     })
@@ -1631,14 +1643,12 @@ describe('video', () => {
           include: expect.objectContaining({
             children: {
               where: {
-                published: true,
-                availableLanguages: { isEmpty: false }
+                published: true
               }
             },
             parents: {
               where: {
-                published: true,
-                availableLanguages: { isEmpty: false }
+                published: true
               }
             }
           })
@@ -1686,7 +1696,7 @@ describe('video', () => {
             children: {
               where: expect.not.objectContaining({
                 published: true,
-                availableLanguages: { isEmpty: false }
+                AND: [{ id: { notIn: expect.any(Array) } }]
               })
             }
           })
@@ -1726,7 +1736,7 @@ describe('video', () => {
             parents: {
               where: expect.not.objectContaining({
                 published: true,
-                availableLanguages: { isEmpty: false }
+                AND: [{ id: { notIn: expect.any(Array) } }]
               })
             }
           })
@@ -1757,14 +1767,12 @@ describe('video', () => {
           include: expect.objectContaining({
             children: {
               where: {
-                published: true,
-                availableLanguages: { isEmpty: false }
+                published: true
               }
             },
             parents: {
               where: {
-                published: true,
-                availableLanguages: { isEmpty: false }
+                published: true
               }
             }
           })
@@ -1803,14 +1811,12 @@ describe('video', () => {
           include: expect.objectContaining({
             children: {
               where: {
-                published: true,
-                availableLanguages: { isEmpty: false }
+                published: true
               }
             },
             parents: {
               where: {
-                published: true,
-                availableLanguages: { isEmpty: false }
+                published: true
               }
             }
           })
@@ -1840,8 +1846,7 @@ describe('video', () => {
           include: expect.objectContaining({
             children: {
               where: {
-                published: true,
-                availableLanguages: { isEmpty: false }
+                published: true
               }
             }
           })
@@ -1869,7 +1874,7 @@ describe('video', () => {
         expect.objectContaining({
           where: expect.objectContaining({
             published: true,
-            availableLanguages: { isEmpty: false },
+            AND: [{ id: { notIn: expect.any(Array) } }],
             updatedAt: { gte: new Date('2025-01-01T00:00:00.000Z') }
           })
         })
@@ -1897,8 +1902,7 @@ describe('video', () => {
       expect(prismaMock.video.findUniqueOrThrow).toHaveBeenCalledWith({
         where: {
           id: 'videoId',
-          published: true,
-          availableLanguages: { isEmpty: false }
+          published: true
         }
       })
       expect(data).toHaveProperty('data.video', { id: 'videoId' })
@@ -1916,11 +1920,29 @@ describe('video', () => {
       expect(prismaMock.video.findFirstOrThrow).toHaveBeenCalledWith({
         where: {
           published: true,
-          availableLanguages: { isEmpty: false },
           variants: { some: { slug: 'slug' } }
         }
       })
       expect(data).toHaveProperty('data.video', { id: 'videoId' })
+    })
+
+    it('should throw error when video has no languages', async () => {
+      prismaMock.video.findUniqueOrThrow.mockResolvedValueOnce({
+        ...video,
+        id: 'child-without-languages'
+      })
+      const data = await client({
+        document: VIDEO_QUERY,
+        variables: {
+          id: 'child-without-languages'
+        }
+      })
+
+      expect(data).toHaveProperty('errors', [
+        expect.objectContaining({
+          message: 'Video not found with id databaseId:child-without-languages'
+        })
+      ])
     })
 
     it('should throw error when not found', async () => {
@@ -1964,7 +1986,7 @@ describe('video', () => {
       expect(prismaMock.video.count).toHaveBeenCalledWith({
         where: {
           published: true,
-          availableLanguages: { isEmpty: false },
+          AND: [{ id: { notIn: expect.any(Array) } }],
           id: undefined,
           label: undefined,
           locked: undefined,
@@ -1992,7 +2014,7 @@ describe('video', () => {
           label: undefined,
           locked: undefined,
           published: true,
-          availableLanguages: { isEmpty: false },
+          AND: [{ id: { notIn: expect.any(Array) } }],
           subtitles: undefined,
           title: { some: { value: { search: 'Jesus' } } },
           variants: undefined
@@ -2017,7 +2039,7 @@ describe('video', () => {
           label: undefined,
           locked: undefined,
           published: true,
-          availableLanguages: { isEmpty: false },
+          AND: [{ id: { notIn: expect.any(Array) } }],
           title: undefined,
           variants: undefined,
           updatedAt: { gte: new Date('2025-01-01T00:00:00.000Z') }
@@ -2351,14 +2373,12 @@ describe('video', () => {
           },
           parents: {
             where: {
-              published: true,
-              availableLanguages: { isEmpty: false }
+              published: true
             }
           },
           children: {
             where: {
-              published: true,
-              availableLanguages: { isEmpty: false }
+              published: true
             }
           },
           snippet: {
@@ -2503,14 +2523,12 @@ describe('video', () => {
           },
           children: {
             where: {
-              published: true,
-              availableLanguages: { isEmpty: false }
+              published: true
             }
           },
           parents: {
             where: {
-              published: true,
-              availableLanguages: { isEmpty: false }
+              published: true
             }
           },
           description: {
