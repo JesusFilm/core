@@ -34,6 +34,10 @@ vi.mock('../../../lib/slack', () => ({
   notifyMediaSlackOfOperationFailure: vi.fn()
 }))
 
+vi.mock('../../../lib/languages/ensureLanguageHasVideos', () => ({
+  ensureLanguageHasVideosTrue: vi.fn().mockResolvedValue(undefined)
+}))
+
 const mockLogger = {
   info: vi.fn(),
   warn: vi.fn(),
@@ -63,6 +67,9 @@ describe('processVideoUploads service', () => {
     prismaMock.$transaction.mockImplementation(async (transaction) => {
       return await transaction(prismaMock)
     })
+    prismaMock.videoVariant.findUniqueOrThrow.mockResolvedValue({
+      videoId: 'video-id'
+    } as any)
   })
 
   it('creates or updates variant when mux video is ready', async () => {
@@ -87,7 +94,10 @@ describe('processVideoUploads service', () => {
       slug: 'variant-slug'
     } as any)
     prismaMock.videoVariant.update.mockResolvedValue({
-      id: 'variant-id'
+      id: 'variant-id',
+      videoId: 'video-id',
+      languageId: '529',
+      edition: 'standard'
     } as any)
 
     await service(mockJob, mockLogger)
@@ -170,7 +180,10 @@ describe('processVideoUploads service', () => {
       slug: 'variant-slug'
     } as any)
     prismaMock.videoVariant.update.mockResolvedValue({
-      id: 'variant-id'
+      id: 'variant-id',
+      videoId: 'video-id',
+      languageId: '529',
+      edition: 'standard'
     } as any)
 
     await service(uploadJob, mockLogger)

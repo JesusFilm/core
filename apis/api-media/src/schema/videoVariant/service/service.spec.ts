@@ -4,6 +4,7 @@ import type { VideoVariant } from '@core/prisma/media/client'
 
 import { prismaMock } from '../../../../test/prismaMock'
 import { bumpVideoAndAncestorsUpdatedAt } from '../../../lib/bumpVideoUpdatedAt'
+import { ensureLanguageHasVideosTrue } from '../../../lib/languages/ensureLanguageHasVideos'
 import { enqueueVideoAlgoliaSync } from '../../../workers/videoAlgoliaSync'
 import {
   addLanguageToVideo,
@@ -95,6 +96,7 @@ describe('videoVariant service', () => {
     } as any)
     prismaMock.videoVariant.create.mockResolvedValue(variant)
     prismaMock.videoVariant.update.mockResolvedValue(variant)
+    prismaMock.videoVariant.findUniqueOrThrow.mockResolvedValue(variant)
     prismaMock.videoVariant.delete.mockResolvedValue(variant)
   })
 
@@ -169,6 +171,30 @@ describe('videoVariant service', () => {
       expect(mockedBump).not.toHaveBeenCalled()
     })
 
+    it('checks an existing variant against the video it is on now', async () => {
+      prismaMock.videoVariant.findUniqueOrThrow.mockResolvedValue({
+        ...variant,
+        videoId: 'series'
+      })
+      prismaMock.video.findUnique.mockImplementation(((args: {
+        where: { id: string }
+      }) =>
+        Promise.resolve({
+          label: args.where.id === 'series' ? 'series' : 'episode',
+          childIds: []
+        })) as any)
+
+      await expect(
+        saveUploadedVideoVariant({
+          ...upload,
+          existingVariantId: 'variant',
+          published: true
+        })
+      ).rejects.toThrow('cannot have a playable variant')
+
+      expect(prismaMock.videoVariant.update).not.toHaveBeenCalled()
+    })
+
     it('writes the row unpublished, then languages, follow-up, onSaved and reconciliation', async () => {
       const onSaved = vi.fn()
 
@@ -190,6 +216,87 @@ describe('videoVariant service', () => {
         vi.mocked(requestVideoVariantReconciliation)
       ].map((mock) => mock.mock.invocationCallOrder[0])
       expect(order).toEqual([...order].sort((a, b) => a - b))
+    })
+
+    it('marks the language as having videos on a published upload, even when it already had variants', async () => {
+      prismaMock.videoVariant.findFirst.mockResolvedValue(variant)
+
+      await saveUploadedVideoVariant({
+        ...upload,
+        existingVariantId: 'variant',
+        published: true
+      })
+
+      expect(ensureLanguageHasVideosTrue).toHaveBeenCalledWith('529')
+    })
+
+    it('uses the saved variant language throughout when it differs from the upload', async () => {
+      prismaMock.videoVariant.update.mockResolvedValue({
+        ...variant,
+        languageId: '496'
+      })
+
+      await saveUploadedVideoVariant({
+        ...upload,
+        existingVariantId: 'variant',
+        published: true
+      })
+
+      expect(ensureLanguageHasVideosTrue).toHaveBeenCalledWith('496')
+      expect(ensureLanguageHasVideosTrue).not.toHaveBeenCalledWith('529')
+      expect(addLanguageToVideo).toHaveBeenCalledWith(
+        upload.identity.videoId,
+        '496'
+      )
+      expect(requestVideoVariantReconciliation).toHaveBeenCalledWith(
+        expect.objectContaining({ languageId: '496' })
+      )
+    })
+
+    it('follows up on the saved variant video and edition when it was moved', async () => {
+      prismaMock.videoVariant.update.mockResolvedValue({
+        ...variant,
+        videoId: 'other',
+        languageId: '496',
+        edition: 'directors-cut'
+      })
+
+      await saveUploadedVideoVariant({
+        ...upload,
+        existingVariantId: 'variant',
+        published: true
+      })
+
+      expect(addLanguageToVideo).toHaveBeenCalledWith('other', '496')
+      expect(updateParentCollectionLanguages).toHaveBeenCalledWith('other')
+      expect(mockedBump).toHaveBeenCalledWith(['other'])
+      expect(ensureLanguageHasVideosTrue).toHaveBeenCalledWith('496')
+      expect(requestVideoVariantReconciliation).toHaveBeenCalledWith(
+        expect.objectContaining({
+          videoVariantId: 'variant',
+          videoId: 'other',
+          languageId: '496',
+          edition: 'directors-cut'
+        })
+      )
+    })
+
+    it('does not mark the language for a draft upload', async () => {
+      await saveUploadedVideoVariant({ ...upload, published: false })
+
+      expect(ensureLanguageHasVideosTrue).not.toHaveBeenCalled()
+    })
+
+    it('still saves the upload when marking the language fails', async () => {
+      vi.mocked(ensureLanguageHasVideosTrue).mockRejectedValueOnce(
+        new Error('languages db down')
+      )
+      const onSaved = vi.fn()
+
+      await saveUploadedVideoVariant({ ...upload, published: true, onSaved })
+
+      expect(onSaved).toHaveBeenCalled()
+      expect(requestVideoVariantReconciliation).toHaveBeenCalled()
     })
 
     it('only replaces the media of an existing variant', async () => {
