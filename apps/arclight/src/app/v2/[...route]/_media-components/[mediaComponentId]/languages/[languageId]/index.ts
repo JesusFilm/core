@@ -11,6 +11,7 @@ import {
   getWebEmbedPlayer,
   getWebEmbedSharePlayer
 } from '../../../../../../../lib/stringsForArclight/webEmbedStrings'
+import { visibleToArclight } from '../../../../../../../lib/visibleToArclight'
 
 export const mediaComponentLanguage = new OpenAPIHono()
 
@@ -158,7 +159,7 @@ mediaComponentLanguage.openapi(route, async (c) => {
   const apiSessionId = c.req.query('apiSessionId') ?? '6622f10d2260a8.05128925'
 
   const cacheKey = generateCacheKey([
-    'media-component-language',
+    'media-component-language-v2',
     mediaComponentId ?? '',
     languageId ?? '',
     expand,
@@ -171,7 +172,7 @@ mediaComponentLanguage.openapi(route, async (c) => {
     cacheKey,
     async () => {
       const videoQuery = {
-        where: { id: mediaComponentId },
+        where: { id: mediaComponentId, ...visibleToArclight },
         select: {
           variants: {
             where: { published: true, languageId: languageId },
@@ -206,6 +207,7 @@ mediaComponentLanguage.openapi(route, async (c) => {
           ...(expand.includes('contains') && {
             children: {
               where: {
+                ...visibleToArclight,
                 variants: {
                   some: { published: true, languageId: languageId }
                 }
@@ -249,7 +251,7 @@ mediaComponentLanguage.openapi(route, async (c) => {
 
       let video
       try {
-        video = await mediaPrisma.video.findUnique(videoQuery)
+        video = await mediaPrisma.video.findFirst(videoQuery)
       } catch (error) {
         console.error(
           `Database error fetching video ${mediaComponentId} with language ${languageId}:`,

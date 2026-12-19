@@ -12,6 +12,7 @@ import {
   getWebEmbedPlayer,
   getWebEmbedSharePlayer
 } from '../../../../../../lib/stringsForArclight/webEmbedStrings'
+import { visibleToArclight } from '../../../../../../lib/visibleToArclight'
 
 import { mediaComponentLanguage } from './[languageId]'
 
@@ -86,7 +87,7 @@ mediaComponentLanguages.openapi(route, async (c) => {
   const apiSessionId = c.req.query('apiSessionId') ?? '6622f10d2260a8.05128925'
 
   const cacheKey = generateCacheKey([
-    'media-component-languages',
+    'media-component-languages-v2',
     mediaComponentId ?? '',
     platform,
     apiKey,
@@ -100,8 +101,8 @@ mediaComponentLanguages.openapi(route, async (c) => {
     async () => {
       let video
       try {
-        video = await mediaPrisma.video.findUnique({
-          where: { id: mediaComponentId },
+        video = await mediaPrisma.video.findFirst({
+          where: { id: mediaComponentId, ...visibleToArclight },
           select: {
             id: true,
             variants: {
