@@ -1172,6 +1172,9 @@ builder.mutationFields((t) => ({
             for (const slug of lockKeys) {
               await lockVideoSlug(tx, slug)
             }
+            // After the slug locks, before any variant row: variant writers take
+            // the slug lock first, then Postgres locks the Video row for the FK.
+            await tx.$executeRaw`SELECT id FROM "Video" WHERE id = ${input.id} FOR UPDATE`
             await assertSlugNotAliasOfOtherVideo(newSlug, input.id, tx)
 
             const previousSlug = fresh?.slug
