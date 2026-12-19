@@ -92,7 +92,10 @@ export const VideoSchema = z
     parent: ParentSchema,
     title: z.string(),
     description: z.string(),
-    snippet: z.string().nullable(),
+    snippet: z.string().nullable().openapi({
+      description:
+        'Short summary in this language: the editorial snippet, else the first paragraph of description. Never another language.'
+    }),
     studyQuestions: z.array(z.string()),
     bibleCitations: z.array(
       z.object({
