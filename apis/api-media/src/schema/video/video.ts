@@ -82,7 +82,16 @@ function isVideosAdminContext(context: Context): boolean {
   )
 }
 
+// One lock for the whole parent/child graph: two updates that add A under B
+// and B under A would each pass the ancestor walk against the other's
+// uncommitted state. The walk spans arbitrary rows, so no narrower key is safe.
+async function lockVideoGraph(tx: Prisma.TransactionClient): Promise<void> {
+  // $executeRaw, not $queryRaw: pg_advisory_xact_lock returns void, which Prisma cannot deserialize.
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${'video-graph'}))`
+}
+
 async function assertAddedChildrenAreNotAncestors(
+  client: Prisma.TransactionClient,
   videoId: string,
   addedChildIds: string[]
 ): Promise<void> {
@@ -93,7 +102,7 @@ async function assertAddedChildrenAreNotAncestors(
   let currentLevel = [videoId]
 
   while (currentLevel.length > 0) {
-    const parents = await prisma.video.findMany({
+    const parents = await client.video.findMany({
       where: { childIds: { hasSome: currentLevel } },
       select: { id: true }
     })
@@ -971,7 +980,6 @@ builder.mutationFields((t) => ({
         ]
 
         addedChildIds = validChildIds.filter((id) => !previousChildIds.has(id))
-        await assertAddedChildrenAreNotAncestors(input.id, addedChildIds)
         nextValidChildIds = validChildIds
 
         // Update the children relation, and store only the IDs that
@@ -1003,9 +1011,8 @@ builder.mutationFields((t) => ({
           ? { id: input.id, restrictTranslations: false }
           : { id: input.id }
 
-      let video
-      try {
-        video = await prisma.video.update({
+      const updateVideo = async (client: Prisma.TransactionClient) => {
+        return await client.video.update({
           ...query,
           where: videoWhere,
           data: {
@@ -1040,6 +1047,32 @@ builder.mutationFields((t) => ({
             children: true
           }
         })
+      }
+
+      let video
+      try {
+        // Any non-empty childIds write may add an edge: the list read above
+        // can be stale, so the added set is recomputed from a read taken
+        // under the lock and every edge this write introduces gets walked.
+        video =
+          nextValidChildIds != null && nextValidChildIds.length > 0
+            ? await prisma.$transaction(async (tx) => {
+                await lockVideoGraph(tx)
+                const lockedParent = await tx.video.findUnique({
+                  where: { id: input.id },
+                  select: { childIds: true }
+                })
+                const lockedChildIds = new Set(lockedParent?.childIds ?? [])
+                await assertAddedChildrenAreNotAncestors(
+                  tx,
+                  input.id,
+                  (nextValidChildIds ?? []).filter(
+                    (id) => !lockedChildIds.has(id)
+                  )
+                )
+                return await updateVideo(tx)
+              })
+            : await updateVideo(prisma)
       } catch (e) {
         if (
           input.restrictTranslations === false &&
