@@ -1,7 +1,11 @@
 // @vitest-environment node
 import { gunzipSync } from 'node:zlib'
 
-import { getWithStaleCache, getWithStrictCache } from './cache'
+import {
+  getWithStaleCache,
+  getWithStrictCache,
+  invalidateMediaComponentCache
+} from './cache'
 
 const { store, ttls } = vi.hoisted(() => ({
   store: new Map<string, Buffer | string>(),
@@ -11,6 +15,11 @@ const { store, ttls } = vi.hoisted(() => ({
 vi.mock('ioredis', () => ({
   Redis: class {
     on = vi.fn()
+    async get(key: string): Promise<string | null> {
+      const value = store.get(key)
+      if (value == null) return null
+      return value.toString()
+    }
     async getBuffer(key: string): Promise<Buffer | null> {
       const value = store.get(key)
       if (value == null) return null
@@ -27,6 +36,35 @@ vi.mock('ioredis', () => ({
       store.set(key, value)
       ttls.set(key, ttl)
       return 'OK'
+    }
+    async eval(
+      _script: string,
+      _numKeys: number,
+      key: string,
+      generationKey: string,
+      generation: string,
+      payload: Buffer,
+      ttl: number
+    ): Promise<number> {
+      if ((store.get(generationKey)?.toString() ?? '') !== generation) return 0
+      store.set(key, payload)
+      ttls.set(key, ttl)
+      return 1
+    }
+    async incr(key: string): Promise<number> {
+      const value = Number(store.get(key)?.toString() ?? '0') + 1
+      store.set(key, String(value))
+      return value
+    }
+    async expire(): Promise<number> {
+      return 1
+    }
+    scanStream({ match }: { match: string }): string[][] {
+      const prefix = match.replace(/\*$/, '')
+      return [[...store.keys()].filter((key) => key.startsWith(prefix))]
+    }
+    async del(...keys: string[]): Promise<number> {
+      return keys.filter((key) => store.delete(key)).length
     }
     async unlink(key: string): Promise<number> {
       return store.delete(key) ? 1 : 0
@@ -45,6 +83,8 @@ function storedEntry(key: string): { freshUntil: number; data: unknown } {
   if (!Buffer.isBuffer(value)) throw new Error(`${key} is not a buffer`)
   return JSON.parse(gunzipSync(value).toString('utf8'))
 }
+
+const mediaComponentKey = 'media-component:1_jf-0-0:::web:key:en'
 
 describe('getWithStaleCache', () => {
   beforeEach(() => {
@@ -144,5 +184,56 @@ describe('getWithStrictCache', () => {
     })
     expect(fetchFn).not.toHaveBeenCalled()
     expect(ttls.get('s')).toBe(60)
+  })
+})
+
+describe('media component write fence', () => {
+  beforeEach(() => {
+    store.clear()
+    ttls.clear()
+  })
+
+  it('caches the fetched media component response', async () => {
+    await getWithStaleCache(mediaComponentKey, async () => ({ hls: 'new' }))
+
+    expect(storedEntry(mediaComponentKey).data).toEqual({ hls: 'new' })
+    expect(ttls.get(mediaComponentKey)).toBe(3600 * 72)
+  })
+
+  it('does not cache a response fetched before the media component was invalidated', async () => {
+    const response = await getWithStaleCache(mediaComponentKey, async () => {
+      await invalidateMediaComponentCache('1_jf-0-0')
+      return { hls: 'old' }
+    })
+
+    expect(response).toEqual({ hls: 'old' })
+    expect(store.has(mediaComponentKey)).toBe(false)
+  })
+
+  it('does not cache a bypass response fetched before the media component was invalidated', async () => {
+    await getWithStaleCache(
+      mediaComponentKey,
+      async () => {
+        await invalidateMediaComponentCache('1_jf-0-0')
+        return { hls: 'old' }
+      },
+      { bypass: true }
+    )
+
+    expect(store.has(mediaComponentKey)).toBe(false)
+  })
+
+  it('caches a response fetched after the media component was invalidated', async () => {
+    await invalidateMediaComponentCache('1_jf-0-0')
+
+    await getWithStaleCache(mediaComponentKey, async () => ({ hls: 'new' }))
+
+    expect(storedEntry(mediaComponentKey).data).toEqual({ hls: 'new' })
+  })
+
+  it('caches responses that are not tied to a media component', async () => {
+    await getWithStaleCache('taxonomies:en', async () => ({ id: 'en' }))
+
+    expect(storedEntry('taxonomies:en').data).toEqual({ id: 'en' })
   })
 })

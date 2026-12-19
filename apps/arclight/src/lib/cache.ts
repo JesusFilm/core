@@ -92,6 +92,48 @@ async function getFromCache<T>(key: string): Promise<CacheEntry<T> | null> {
   }
 }
 
+const MEDIA_COMPONENT_KEY_PREFIXES = [
+  'media-component',
+  'media-component-language',
+  'media-component-languages'
+]
+
+function mediaComponentGenerationKey(mediaComponentId: string): string {
+  return `cache-generation:media-component:${mediaComponentId}`
+}
+
+function generationKeyFor(key: string): string | null {
+  const [prefix, mediaComponentId] = key.split(':')
+  if (!MEDIA_COMPONENT_KEY_PREFIXES.includes(prefix)) return null
+  if (mediaComponentId == null || mediaComponentId === '') return null
+  return mediaComponentGenerationKey(mediaComponentId)
+}
+
+/**
+ * Generation of a key's Media Component, read before fetching so the write
+ * can be rejected if the component was invalidated while the fetch ran.
+ */
+interface CacheWriteFence {
+  generationKey: string
+  generation: string
+}
+
+async function captureWriteFence(key: string): Promise<CacheWriteFence | null> {
+  const generationKey = generationKeyFor(key)
+  if (generationKey == null) return null
+  const generation = (await redis.get(generationKey)) ?? ''
+  return { generationKey, generation }
+}
+
+// Writes the entry only if the generation is unchanged.
+const FENCED_SET_SCRIPT = `
+if (redis.call('GET', KEYS[2]) or '') ~= ARGV[1] then
+  return 0
+end
+redis.call('SET', KEYS[1], ARGV[2], 'EX', ARGV[3])
+return 1
+`
+
 /**
  * The plain-JSON `:stale` copy an older release wrote for this key. They are
  * no longer written, so remove this once STALE_TTL has passed since this
@@ -108,24 +150,46 @@ async function getLegacyStale<T>(key: string): Promise<T | null> {
   }
 }
 
+async function encodeEntry<T>(data: T, freshSeconds: number): Promise<Buffer> {
+  const entry: CacheEntry<T> = {
+    freshUntil: Date.now() + freshSeconds * 1000,
+    data
+  }
+  return await gzip(JSON.stringify(entry))
+}
+
 async function writeEntry<T>(
   key: string,
   data: T,
   freshSeconds: number,
   ttlSeconds: number
 ): Promise<void> {
-  const entry: CacheEntry<T> = {
-    freshUntil: Date.now() + freshSeconds * 1000,
-    data
-  }
-  await redis.set(key, await gzip(JSON.stringify(entry)), 'EX', ttlSeconds)
+  await redis.set(key, await encodeEntry(data, freshSeconds), 'EX', ttlSeconds)
 }
 
-async function setInCache<T>(key: string, data: T): Promise<void> {
+async function setInCache<T>(
+  key: string,
+  data: T,
+  fence: CacheWriteFence | null
+): Promise<void> {
   try {
     // Leave any older `:stale` copy in place: tasks still on the previous
     // release fall back to it during a rollout, and it expires on its own.
-    await writeEntry(key, data, DEFAULT_TTL, STALE_TTL)
+    if (fence == null) {
+      await writeEntry(key, data, DEFAULT_TTL, STALE_TTL)
+      return
+    }
+    const written = await redis.eval(
+      FENCED_SET_SCRIPT,
+      2,
+      key,
+      fence.generationKey,
+      fence.generation,
+      await encodeEntry(data, DEFAULT_TTL),
+      STALE_TTL
+    )
+    if (written === 0)
+      logger.debug({ key }, 'Skipped caching data fetched before invalidation')
   } catch (error) {
     logger.error({ error, key }, 'Failed to set key in cache')
     throw error // Propagate error for better handling upstream
@@ -155,8 +219,9 @@ async function refreshCacheInBackground<T>(
   }
 
   try {
+    const fence = await captureWriteFence(key)
     const newData = await fetchFn()
-    await setInCache(key, newData)
+    await setInCache(key, newData, fence)
     logger.debug({ key }, 'Successfully refreshed cache for key')
   } catch (error) {
     logger.error(
@@ -178,9 +243,11 @@ export async function getWithStaleCache<T>(
 ): Promise<T> {
   if (options?.bypass) {
     logger.debug({ key }, 'Cache bypass enabled, fetching fresh data')
+    const fence = await captureWriteFence(key).catch(() => undefined)
     const fresh = await fetchFn()
+    if (fence === undefined) return fresh
     try {
-      await setInCache(key, fresh)
+      await setInCache(key, fresh, fence)
     } catch (cacheError) {
       logger.error(
         {
@@ -211,9 +278,10 @@ export async function getWithStaleCache<T>(
     }
 
     // No cache hit - fetch fresh data
+    const fence = await captureWriteFence(key)
     const fresh = await fetchFn()
     try {
-      await setInCache(key, fresh)
+      await setInCache(key, fresh, fence)
     } catch (cacheError) {
       logger.error(
         {
@@ -296,6 +364,33 @@ export async function getWithStrictCache<T>(
     )
     return await fetchFn()
   }
+}
+
+/**
+ * Deletes every cached response, fresh and stale, for a single Media
+ * Component and its languages so the next request refetches from the gateway.
+ * Advances the component's generation first, so fetches already in flight
+ * cannot write their older data back. Returns the number of keys deleted.
+ */
+export async function invalidateMediaComponentCache(
+  mediaComponentId: string
+): Promise<number> {
+  const generationKey = mediaComponentGenerationKey(mediaComponentId)
+  await redis.incr(generationKey)
+  await redis.expire(generationKey, STALE_TTL)
+  const keyPrefixes = MEDIA_COMPONENT_KEY_PREFIXES.map(
+    (prefix) => `${prefix}:${mediaComponentId}:`
+  )
+  const keyStream = redis.scanStream({ match: 'media-component*', count: 500 })
+  let deletedCount = 0
+  for await (const keys of keyStream as AsyncIterable<string[]>) {
+    const matchingKeys = keys.filter((key) =>
+      keyPrefixes.some((keyPrefix) => key.startsWith(keyPrefix))
+    )
+    if (matchingKeys.length === 0) continue
+    deletedCount += await redis.del(...matchingKeys)
+  }
+  return deletedCount
 }
 
 export function generateCacheKey(parts: (string | number)[]): string {
