@@ -42,8 +42,9 @@ interface ClassicSectionOptions {
  * (Editor/Slider/Settings/CanvasDetails/Properties/blocks/*): same names and
  * same order for every block type. The card is the exception: its order is
  * the classic editor's own (Background, Filter, Style, Layout, then Tracking
- * when it applies), AI chat is left out, and the button's "Button Size" is
- * shortened to "Size".
+ * when it applies), AI chat is left out, the button's "Button Size" is
+ * shortened to "Size", and the text's "Text Variant" and "Text Alignment" to
+ * "Variant" and "Alignment".
  */
 export function getClassicSections(
   block: TreeBlock | undefined,
@@ -96,7 +97,7 @@ export function getClassicSections(
       return [
         {
           id: `${id}-typography-variant`,
-          label: t('Text Variant'),
+          label: t('Variant'),
           icon: <Type2Icon />
         },
         {
@@ -106,7 +107,7 @@ export function getClassicSections(
         },
         {
           id: `${id}-typography-alignment`,
-          label: t('Text Alignment'),
+          label: t('Alignment'),
           icon: <AlignLeftIcon />
         }
       ]

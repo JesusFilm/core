@@ -1,0 +1,1 @@
+export { ClassicDragHandleShape } from './ClassicDragHandleShape'

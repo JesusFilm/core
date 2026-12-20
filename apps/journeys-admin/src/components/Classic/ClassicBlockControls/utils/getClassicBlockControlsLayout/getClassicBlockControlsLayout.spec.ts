@@ -19,7 +19,7 @@ describe('getClassicBlockControlsLayout', () => {
       })
     ).toEqual({
       // block middle: 70 - 50 + (200 + 20) * 0.5 = 130
-      handle: { x: 72 - 8 - 40, y: 110 },
+      handle: { x: 72 - 8 - 32, y: 98 },
       controls: { x: 72 + 162 + 8, y: 90 }
     })
   })
@@ -37,9 +37,20 @@ describe('getClassicBlockControlsLayout', () => {
         controlsHeight: 80
       })
     ).toEqual({
-      handle: { x: -76, y: 140 },
+      handle: { x: -68, y: 128 },
       controls: { x: 142, y: 120 }
     })
+  })
+
+  it("lines the quick controls up with the card's top when the card is selected", () => {
+    const { controls } = getClassicBlockControlsLayout({
+      area,
+      frame,
+      scale,
+      controlsHeight: 100
+    })
+
+    expect(controls).toEqual({ x: 72 + 162 + 8, y: 20 })
   })
 
   it('keeps both inside the card area for a block at its top or bottom', () => {
@@ -60,7 +71,7 @@ describe('getClassicBlockControlsLayout', () => {
       scale,
       controlsHeight: 80
     })
-    expect(bottom.handle.y).toBe(560)
+    expect(bottom.handle.y).toBe(536)
     expect(bottom.controls.y).toBe(520)
   })
 })

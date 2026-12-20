@@ -14,7 +14,10 @@ import {
 } from '../../../../__generated__/BlockFields'
 import { ThemeProvider } from '../../ThemeProvider'
 import { ClassicKeyboardProvider } from '../ClassicKeyboardProvider'
-import { ClassicSelectionProvider } from '../ClassicSelectionProvider'
+import {
+  ClassicSelectionProvider,
+  useClassicSelection
+} from '../ClassicSelectionProvider'
 
 import { ClassicBlockControls } from './ClassicBlockControls'
 
@@ -97,6 +100,7 @@ const BLOCKS: Record<string, DOMRect> = {
 function Harness(): ReactElement {
   const areaRef = useRef<HTMLDivElement>(null)
   const { dispatch } = useEditor()
+  const { selectCard } = useClassicSelection()
 
   function select(selectedBlock: TreeBlock): void {
     dispatch({ type: 'SetSelectedBlockAction', selectedBlock })
@@ -108,7 +112,14 @@ function Harness(): ReactElement {
       <button onClick={() => select(typography)}>text block</button>
       <button onClick={() => select(button)}>button block</button>
       <button onClick={() => select(option)}>poll option</button>
-      <button onClick={() => select(step)}>card</button>
+      <button
+        onClick={() => {
+          selectCard()
+          select(step)
+        }}
+      >
+        card
+      </button>
       <textarea data-testid="field" />
       <ClassicBlockControls areaRef={areaRef} />
     </div>
@@ -194,12 +205,29 @@ describe('ClassicBlockControls', () => {
     vi.useRealTimers()
   })
 
-  it('shows nothing until a block is selected', () => {
+  it('shows nothing until something is selected', () => {
     renderControls()
-    expect(screen.queryByTestId('ClassicBlockControls')).not.toBeInTheDocument()
 
-    tap('card')
     expect(screen.queryByTestId('ClassicBlockControls')).not.toBeInTheDocument()
+  })
+
+  it('shows duplicate card and delete card, and no drag handle, for a selected card', () => {
+    renderControls()
+    tap('card')
+
+    expect(
+      screen.getByRole('menuitem', { name: 'Duplicate Card' })
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: 'Delete Block Actions' })
+    ).toBeInTheDocument()
+    expect(screen.queryByTestId('duplicate-block')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('ClassicDragHandle')).not.toBeInTheDocument()
+    // level with the top of the card, right of it
+    expect(screen.getByTestId('ClassicQuickControls')).toHaveStyle({
+      transform: 'translate(284px, 100px)',
+      visibility: 'visible'
+    })
   })
 
   it('shows the drag handle and only duplicate and delete for a selected block', () => {
@@ -228,7 +256,7 @@ describe('ClassicBlockControls', () => {
 
     // block middle on screen: 100 + (100 + 20) * 0.5 = 160
     expect(screen.getByTestId('ClassicDragHandle')).toHaveStyle({
-      transform: 'translate(66px, 140px)',
+      transform: 'translate(74px, 128px)',
       visibility: 'visible'
     })
     // jsdom gives the quick controls no height
@@ -249,7 +277,7 @@ describe('ClassicBlockControls', () => {
     })
 
     expect(screen.getByTestId('ClassicDragHandle')).toHaveStyle({
-      transform: 'translate(66px, 100px)'
+      transform: 'translate(74px, 88px)'
     })
   })
 

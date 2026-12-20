@@ -12,7 +12,6 @@ import {
 } from 'react'
 
 import { useEditor } from '@core/journeys/ui/EditorProvider'
-import DragIcon from '@core/shared/ui/icons/Drag'
 
 import { DeleteBlock } from '../../Editor/Slider/Content/Canvas/QuickControls/DeleteBlock'
 import { DuplicateBlock } from '../../Editor/Slider/Content/Canvas/QuickControls/DuplicateBlock'
@@ -20,10 +19,16 @@ import { useClassicKeyboard } from '../ClassicKeyboardProvider'
 import { useClassicSelection } from '../ClassicSelectionProvider'
 import { useClassicBlockReorder } from '../libs/useClassicBlockReorder'
 
+import { ClassicCardActions } from './ClassicCardActions'
+import { ClassicDragHandleShape } from './ClassicDragHandleShape'
 import {
-  CLASSIC_BLOCK_CONTROLS_SIZE,
+  CLASSIC_DRAG_HANDLE_HEIGHT,
+  CLASSIC_DRAG_HANDLE_WIDTH,
   CLASSIC_DROP_LINE_INSET,
-  CLASSIC_DROP_LINE_OFFSET
+  CLASSIC_DROP_LINE_OFFSET,
+  CLASSIC_QUICK_CONTROLS_PADDING,
+  CLASSIC_QUICK_CONTROL_GAP,
+  CLASSIC_QUICK_CONTROL_SIZE
 } from './constants'
 import { getClassicBlockControlsLayout } from './utils/getClassicBlockControlsLayout'
 import { getClassicDropIndex } from './utils/getClassicDropIndex'
@@ -78,6 +83,9 @@ interface ClassicBlockControlsProps {
  * it, both level with the block. There are no move up and down buttons:
  * dragging the handle reorders the card's blocks.
  *
+ * With the card itself selected there is no handle, and the quick controls
+ * are Duplicate card and Delete card, level with the card's top edge.
+ *
  * They live in the page, not in the card's iframe, and are placed against
  * the block on every frame, so they follow it while the card scrolls, is
  * swiped or changes size. Hidden while the keyboard is open: the zoomed card
@@ -92,20 +100,19 @@ export function ClassicBlockControls({
   const lineRef = useRef<HTMLDivElement>(null)
   const dragRef = useRef<Drag | null>(null)
   const {
-    state: { selectedBlock, showAnalytics }
+    state: { selectedStep, selectedBlock, showAnalytics }
   } = useEditor()
   const { selection } = useClassicSelection()
   const { keyboardOpen } = useClassicKeyboard()
   const { blockIds, moveBlock } = useClassicBlockReorder()
 
   const blockId = selectedBlock?.id
+  const blockSelected = selection === 'block' && blockId != null
+  const cardSelected = selection === 'card' && selectedStep != null
   const visible =
-    selection === 'block' &&
-    blockId != null &&
-    !keyboardOpen &&
-    showAnalytics !== true
+    (blockSelected || cardSelected) && !keyboardOpen && showAnalytics !== true
   const blockIndex = blockId != null ? blockIds.indexOf(blockId) : -1
-  const reorderable = blockIndex >= 0
+  const reorderable = blockSelected && blockIndex >= 0
 
   function getCardFrame(): CardFrame | null {
     const area = areaRef.current
@@ -123,15 +130,18 @@ export function ClassicBlockControls({
   // Styles are written straight to the elements, so the controls track the
   // block without re-rendering the editor on every frame.
   useEffect(() => {
-    if (!visible || blockId == null) return
+    if (!visible) return
 
     let animationFrame: number
     function follow(): void {
       animationFrame = requestAnimationFrame(follow)
       const card = getCardFrame()
+      // with the card itself selected there is no block to line up with
       const block =
-        card != null ? findBlock(card.frameDocument, blockId as string) : null
-      if (card == null || block == null) {
+        card != null && blockSelected && blockId != null
+          ? findBlock(card.frameDocument, blockId)
+          : null
+      if (card == null || (blockSelected && block == null)) {
         hide(handleRef.current)
         hide(controlsRef.current)
         return
@@ -140,7 +150,7 @@ export function ClassicBlockControls({
       const { handle, controls } = getClassicBlockControlsLayout({
         area: card.area.getBoundingClientRect(),
         frame: card.frame.getBoundingClientRect(),
-        block: block.getBoundingClientRect(),
+        block: block?.getBoundingClientRect(),
         scale: card.scale,
         controlsHeight: controlsRef.current?.offsetHeight ?? 0
       })
@@ -152,7 +162,7 @@ export function ClassicBlockControls({
     return () => cancelAnimationFrame(animationFrame)
     // getCardFrame only reads refs
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [visible, blockId])
+  }, [visible, blockSelected, blockId])
 
   // a drag cut short (the block is no longer selected) leaves nothing behind
   useEffect(() => endDrag, [blockId, visible])
@@ -297,13 +307,12 @@ export function ClassicBlockControls({
         }}
       />
       {reorderable && (
-        <Paper
+        <Box
           ref={handleRef}
           data-testid="ClassicDragHandle"
           role="button"
           tabIndex={0}
           aria-label={t('Drag to reorder')}
-          elevation={2}
           onPointerDown={handlePointerDown}
           onPointerMove={handlePointerMove}
           onPointerUp={handlePointerUp}
@@ -313,13 +322,8 @@ export function ClassicBlockControls({
             position: 'absolute',
             left: 0,
             top: 0,
-            width: CLASSIC_BLOCK_CONTROLS_SIZE,
-            height: CLASSIC_BLOCK_CONTROLS_SIZE,
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            borderRadius: 2,
-            color: 'secondary.dark',
+            width: CLASSIC_DRAG_HANDLE_WIDTH,
+            height: CLASSIC_DRAG_HANDLE_HEIGHT,
             cursor: 'grab',
             pointerEvents: 'auto',
             // the whole gesture is ours: no page scroll, text selection or
@@ -331,8 +335,8 @@ export function ClassicBlockControls({
             visibility: 'hidden'
           }}
         >
-          <DragIcon />
-        </Paper>
+          <ClassicDragHandleShape />
+        </Box>
       )}
       <Paper
         ref={controlsRef}
@@ -342,18 +346,27 @@ export function ClassicBlockControls({
           position: 'absolute',
           left: 0,
           top: 0,
-          width: CLASSIC_BLOCK_CONTROLS_SIZE,
-          borderRadius: 2,
+          p: `${CLASSIC_QUICK_CONTROLS_PADDING}px`,
+          borderRadius: 3,
           pointerEvents: 'auto',
-          visibility: 'hidden'
+          visibility: 'hidden',
+          // the same size for a block's and a card's controls
+          '& .MuiIconButton-root': {
+            width: CLASSIC_QUICK_CONTROL_SIZE,
+            height: CLASSIC_QUICK_CONTROL_SIZE
+          }
         }}
       >
-        <Stack>
-          <DuplicateBlock
-            disabled={selectedBlock?.__typename === 'VideoBlock'}
-          />
-          <DeleteBlock variant="button" />
-        </Stack>
+        {cardSelected && selectedStep != null ? (
+          <ClassicCardActions step={selectedStep} />
+        ) : (
+          <Stack sx={{ gap: `${CLASSIC_QUICK_CONTROL_GAP}px` }}>
+            <DuplicateBlock
+              disabled={selectedBlock?.__typename === 'VideoBlock'}
+            />
+            <DeleteBlock variant="button" />
+          </Stack>
+        )}
       </Paper>
     </Box>
   )
