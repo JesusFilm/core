@@ -41,3 +41,6 @@ export const CLASSIC_STEP_COUNTER_GAP = 16
 // right: its gap from the card, the button, and its gap from the screen edge.
 export const CLASSIC_CARD_HORIZONTAL_GUTTER =
   CLASSIC_MAP_BUTTON_GAP + CLASSIC_MAP_BUTTON_SIZE + CLASSIC_MAP_BUTTON_EDGE_GAP
+
+/** how long the card takes to grow into, and shrink out of, its zoomed size */
+export const CLASSIC_ZOOM_DURATION = 250

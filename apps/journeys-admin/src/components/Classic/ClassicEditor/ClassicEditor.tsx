@@ -24,6 +24,7 @@ import { ClassicPinnedTopBar } from '../ClassicPinnedTopBar'
 import { ClassicSelectionProvider } from '../ClassicSelectionProvider'
 import { ClassicStatusBar } from '../ClassicStatusBar'
 import { ClassicToolbar } from '../ClassicToolbar'
+import { ClassicViewport } from '../ClassicViewport'
 
 interface ClassicEditorProps {
   journey?: Journey
@@ -74,6 +75,7 @@ export function ClassicEditor({
                 />
                 <Hotkeys />
                 <ClassicStatusBar />
+                <ClassicViewport />
                 <ClassicCardViewGuard>
                   <ClassicSelectionProvider>
                     <ClassicKeyboardProvider>

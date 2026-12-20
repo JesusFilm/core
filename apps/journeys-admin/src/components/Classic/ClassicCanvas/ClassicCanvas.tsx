@@ -37,7 +37,7 @@ import { ClassicInlineEditWrapper } from '../ClassicInlineEditWrapper'
 import { useClassicKeyboard } from '../ClassicKeyboardProvider'
 import { useClassicSelection } from '../ClassicSelectionProvider'
 import { ClassicSwipeFrameStyle } from '../ClassicSwipe/ClassicSwipeFrameStyle'
-import { CLASSIC_ZOOM_GUTTER } from '../constants'
+import { CLASSIC_ZOOM_DURATION, CLASSIC_ZOOM_GUTTER } from '../constants'
 
 import {
   calculateClassicScale,
@@ -107,29 +107,46 @@ export function ClassicCanvas(): ReactElement {
     return () => observer.disconnect()
   }, [])
 
-  // Zoomed, the window shows only part of the card: bring the field being
-  // typed in to the middle of it, again whenever the window changes size (the
-  // keyboard arriving). Back to the top when the zoom ends.
+  // Zoomed, the window shows only part of the card: keep the field being
+  // typed in at the middle of it while the card grows, and again whenever the
+  // window changes size (the keyboard arriving). When the zoom ends the
+  // window follows the card back as it shrinks, and is at the top once the
+  // whole card fits again.
   useEffect(() => {
     const container = containerRef.current
     if (container == null) return
     if (!zoomed) {
-      container.scrollTop = 0
-      return
+      const timeout = setTimeout(() => {
+        container.scrollTop = 0
+      }, CLASSIC_ZOOM_DURATION)
+      return () => clearTimeout(timeout)
     }
-    const animationFrame = requestAnimationFrame(() => {
+
+    let animationFrame: number
+    const startedAt = performance.now()
+    function centreField(now: number): void {
       const frame = frameRef.current
       const field = frame?.contentDocument?.activeElement
-      if (frame == null || field == null || field.tagName === 'BODY') return
-      const frameRect = frame.getBoundingClientRect()
-      const fieldRect = field.getBoundingClientRect()
-      const containerRect = container.getBoundingClientRect()
-      // the field's rect is in the iframe's own unscaled coordinates
-      const fieldMiddle =
-        frameRect.top + (fieldRect.top + fieldRect.height / 2) * scale
-      container.scrollTop +=
-        fieldMiddle - (containerRect.top + containerRect.height / 2)
-    })
+      if (container != null && frame != null && field != null) {
+        if (field.tagName !== 'BODY') {
+          const frameRect = frame.getBoundingClientRect()
+          const fieldRect = field.getBoundingClientRect()
+          const containerRect = container.getBoundingClientRect()
+          // the field's rect is in the iframe's own unscaled coordinates,
+          // and the card may be part way through growing
+          const currentScale = frameRect.height / frame.offsetHeight
+          const fieldMiddle =
+            frameRect.top +
+            (fieldRect.top + fieldRect.height / 2) * currentScale
+          container.scrollTop +=
+            fieldMiddle - (containerRect.top + containerRect.height / 2)
+        }
+      }
+      // one more pass after the card has finished growing
+      if (now - startedAt <= CLASSIC_ZOOM_DURATION + 50)
+        animationFrame = requestAnimationFrame(centreField)
+    }
+    animationFrame = requestAnimationFrame(centreField)
     return () => cancelAnimationFrame(animationFrame)
   }, [zoomed, scale, size.height])
 
@@ -206,16 +223,18 @@ export function ClassicCanvas(): ReactElement {
         height: '100%',
         width: '100%',
         alignItems: 'center',
-        justifyContent: zoomed ? 'flex-start' : 'center',
+        justifyContent: 'flex-start',
         overflowX: 'hidden',
         overflowY: zoomed ? 'auto' : 'hidden',
         overscrollBehavior: 'contain',
-        // zoomed: space above and below the card inside the scrolling window
+        // The space above and below the card. It grows to centre a card
+        // that is shorter than the window, and zoomed it is never less than
+        // the gutter, inside the scrolling window. One layout for both, so
+        // the card does not jump as the zoom starts and ends.
         '&::before, &::after': {
           content: '""',
-          display: zoomed ? 'block' : 'none',
-          flexShrink: 0,
-          height: CLASSIC_ZOOM_GUTTER
+          display: 'block',
+          flex: `1 0 ${zoomed ? CLASSIC_ZOOM_GUTTER : 0}px`
         }
       }}
     >
@@ -239,12 +258,20 @@ export function ClassicCanvas(): ReactElement {
             mx: calculateScaledMargin(CARD_WIDTH, scale),
             borderRadius: 8,
             pointerEvents: showAnalytics === true ? 'none' : 'auto',
+            // the card grows into its zoomed size and shrinks back out
             transition: (theme) =>
-              theme.transitions.create('outline', {
-                duration: 200,
-                delay: 100,
-                easing: 'ease-out'
-              }),
+              [
+                theme.transitions.create('outline', {
+                  duration: 200,
+                  delay: 100,
+                  easing: 'ease-out'
+                }),
+                theme.transitions.create(['transform', 'margin'], {
+                  duration: CLASSIC_ZOOM_DURATION,
+                  easing: 'ease-out'
+                })
+              ].join(', '),
+            '@media (prefers-reduced-motion: reduce)': { transition: 'none' },
             outline: (theme) =>
               selection === 'card'
                 ? `2px solid ${theme.palette.primary.main}`
@@ -282,7 +309,12 @@ export function ClassicCanvas(): ReactElement {
                     position: 'relative',
                     width: 'calc(100% - 24px)',
                     height: 'calc(100vh - 24px)',
-                    m: '12px'
+                    m: '12px',
+                    // The current editor's text fields are 16px on iOS
+                    // whatever they edit. Here a field keeps the size of the
+                    // text it replaces (ClassicViewport stops the zoom on
+                    // focus that the 16px was there to prevent).
+                    '& .MuiInputBase-root': { fontSize: 'inherit' }
                   }}
                 >
                   <ThemeProvider
