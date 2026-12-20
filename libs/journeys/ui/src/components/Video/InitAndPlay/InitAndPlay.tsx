@@ -15,7 +15,6 @@ import { defaultVideoJsOptions } from '@core/shared/ui/defaultVideoJsOptions'
 import { VideoBlockSource } from '../../../../__generated__/globalTypes'
 import { TreeBlock, useBlocks } from '../../../libs/block'
 import { useJourney } from '../../../libs/JourneyProvider'
-import { ImageFields } from '../../Image/__generated__/ImageFields'
 import {
   VideoFields_mediaVideo,
   VideoFields_subtitleLanguage
@@ -43,19 +42,16 @@ interface InitAndPlayProps {
   videoRef: RefObject<HTMLVideoElement | null>
   player?: VideoJsPlayer
   setPlayer: Dispatch<SetStateAction<VideoJsPlayer | undefined>>
-  triggerTimes: number[]
-  videoEndTime: number
   selectedBlock?: TreeBlock
   blockId: string
   muted: boolean | null
   startAt: number | null
   endAt: number | null
   autoplay: boolean | null
-  posterBlock: TreeBlock<ImageFields> | undefined
   source: VideoBlockSource
   setLoading: Dispatch<SetStateAction<boolean>>
   setShowPoster: Dispatch<SetStateAction<boolean>>
-  setVideoEndTime: Dispatch<SetStateAction<number>>
+  onDurationChange: (duration: number) => void
   activeStep?: boolean
   title: string | null
   mediaVideo: VideoFields_mediaVideo | null
@@ -64,27 +60,27 @@ interface InitAndPlayProps {
   showGeneratedSubtitles?: boolean | null
   /** Subtitle files added as hidden text tracks beside the stream's own. */
   subtitleTracks?: SubtitleTrack[]
-  /** Re-set a server-rendered source once the player is ready; off for journey videos. */
+  /** Run source handlers if the media element started loading before video.js attached. */
   reapplyServerSource?: boolean
+  /** Keep clipped Mux media hidden and paused until its leading segment padding has been skipped. */
+  waitForInitialSeek?: boolean
+  sourceUrl?: string
 }
 
 export function InitAndPlay({
   videoRef,
   player,
   setPlayer,
-  triggerTimes,
-  videoEndTime,
   selectedBlock,
   blockId,
   muted,
   startAt,
   endAt,
   autoplay,
-  posterBlock,
   source,
   setLoading,
   setShowPoster,
-  setVideoEndTime,
+  onDurationChange,
   activeStep = false,
   title,
   mediaVideo,
@@ -92,18 +88,18 @@ export function InitAndPlay({
   subtitleLanguage,
   showGeneratedSubtitles,
   subtitleTracks,
-  reapplyServerSource = false
+  reapplyServerSource = false,
+  waitForInitialSeek = false,
+  sourceUrl
 }: InitAndPlayProps): ReactElement {
   const { journey, renderMode } = useJourney()
   const { blockHistory } = useBlocks()
   const activeBlock = blockHistory[blockHistory.length - 1]
   const [error, setError] = useState(false)
   const playerInitializedRef = useRef(false)
-
-  const youtubeVideoId =
-    source === VideoBlockSource.youTube && mediaVideo?.__typename === 'YouTube'
-      ? mediaVideo.id
-      : null
+  const seekKey = `${sourceUrl}:${startAt}`
+  const [completedSeek, setCompletedSeek] = useState<string>()
+  const initialSeekComplete = !waitForInitialSeek || completedSeek === seekKey
 
   const muxMetadata = useMemo(() => {
     return journey != null
@@ -155,6 +151,18 @@ export function InitAndPlay({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- should only run once unless videoRef.current is null
   }, [videoRef.current])
 
+  useEffect(() => {
+    // video.js's currentSource() declaration incorrectly returns Tech instead of its source object.
+    const currentSource = player?.currentSource() as
+      | { src?: string }
+      | undefined
+    if (player == null || sourceUrl == null || currentSource?.src === sourceUrl)
+      return
+    setLoading(true)
+    setShowPoster(true)
+    player.src({ src: sourceUrl, type: 'application/x-mpegURL' })
+  }, [player, sourceUrl, setLoading, setShowPoster])
+
   // Initiate video player listeners
   useEffect(() => {
     const startTime = startAt ?? 0
@@ -163,6 +171,12 @@ export function InitAndPlay({
       if (player != null && (player.currentTime() ?? 0) < startTime) {
         player.currentTime(startTime)
       }
+      if (
+        waitForInitialSeek &&
+        (player == null || player.seeking() || player.readyState() < 2)
+      )
+        return
+      setCompletedSeek(seekKey)
       setLoading(false)
     }
     const handleVideoReady = (): void => {
@@ -174,7 +188,17 @@ export function InitAndPlay({
     }
     const handlePlaying = (): void => {
       handleStopLoading()
+      if (
+        waitForInitialSeek &&
+        (player?.seeking() || (player?.currentTime() ?? 0) < startTime)
+      )
+        return
       setShowPoster(false)
+    }
+    // Some iOS playback paths do not emit seeked until playback is initiated.
+    const handleInitialTimeUpdate = (): void => {
+      if (player?.paused()) handleStopLoading()
+      else handlePlaying()
     }
     const handleVideoEnd = (): void => {
       setLoading(false)
@@ -190,21 +214,25 @@ export function InitAndPlay({
     if (player != null) {
       if (selectedBlock === undefined) {
         player.on('ready', handleVideoReady)
+        player.on('loadedmetadata', handleStopLoading)
         // Video jumps to new time and finishes loading - occurs on autoplay
         player.on('seeked', handleStopLoading)
         player.on('canplay', handleStopLoading)
         player.on('playing', handlePlaying)
         player.on('ended', handleVideoEnd)
+        if (waitForInitialSeek) player.on('timeupdate', handleInitialTimeUpdate)
       }
     }
 
     return () => {
       if (player != null) {
         player.off('ready', handleVideoReady)
+        player.off('loadedmetadata', handleStopLoading)
         player.off('seeked', handleStopLoading)
         player.off('canplay', handleStopLoading)
         player.off('playing', handlePlaying)
         player.off('ended', handleVideoEnd)
+        player.off('timeupdate', handleInitialTimeUpdate)
       }
     }
   }, [
@@ -217,7 +245,9 @@ export function InitAndPlay({
     activeStep,
     renderMode,
     setLoading,
-    setShowPoster
+    setShowPoster,
+    waitForInitialSeek,
+    seekKey
   ])
 
   // player.duration() can change after play
@@ -229,7 +259,7 @@ export function InitAndPlay({
             (player.duration() ?? 0) > 0 ? player.duration() : null
 
           if (playerDuration != null) {
-            setVideoEndTime(Math.min(videoEndTime, playerDuration))
+            onDurationChange(playerDuration)
           }
         }
       }
@@ -243,18 +273,11 @@ export function InitAndPlay({
         }
       }
     }
-  }, [
-    endAt,
-    player,
-    selectedBlock,
-    triggerTimes,
-    videoEndTime,
-    setVideoEndTime
-  ])
+  }, [endAt, player, selectedBlock, onDurationChange])
 
   // Play the video when active
   useEffect(() => {
-    if (player == null || autoplay !== true) return
+    if (player == null || autoplay !== true || !initialSeekComplete) return
 
     if (activeStep) {
       const block = activeBlock.children[0]?.children[0] ?? undefined
@@ -277,7 +300,16 @@ export function InitAndPlay({
         void playPromise
       }
     }
-  }, [activeStep, activeBlock, autoplay, blockId, player, setError, error])
+  }, [
+    activeStep,
+    activeBlock,
+    autoplay,
+    blockId,
+    player,
+    setError,
+    error,
+    initialSeekComplete
+  ])
 
   // Pause video when inactive or admin
   useEffect(() => {

@@ -43,6 +43,7 @@ interface VideoControlProps {
   autoplay?: boolean
   muted?: boolean
   activeStep?: boolean
+  disabled?: boolean
 }
 
 const StyledVideoGradient = styled(Box)`
@@ -68,7 +69,8 @@ export function VideoControls({
   source,
   loading = false,
   muted: initialMuted = false,
-  activeStep = false
+  activeStep = false,
+  disabled = false
 }: VideoControlProps): ReactElement {
   const { renderMode } = useJourney()
   const [active, setActive] = useState(true)
@@ -119,13 +121,16 @@ export function VideoControls({
   // Handle play event
   useEffect(() => {
     const handleVideoPlay = (): void => {
+      const currentTime = player.currentTime() ?? 0
+      if (currentTime < startAt || currentTime >= endAt)
+        player.currentTime(startAt)
       // Always mute first video
       if (player.muted() ?? false) {
         dispatch({ type: PlaybackEvent.MUTE })
       }
       dispatch({ type: PlaybackEvent.PLAY })
       if (startAt > 0 && (player.currentTime() ?? 0) < startAt) {
-        setProgress(startAt)
+        setProgress(0)
       }
       if (isYoutube) {
         if (player.hasStarted_) {
@@ -140,7 +145,7 @@ export function VideoControls({
     return () => {
       player.off('play', handleVideoPlay)
     }
-  }, [player, isYoutube, fullscreen, startAt, setShowHeaderFooter])
+  }, [player, isYoutube, fullscreen, startAt, endAt, setShowHeaderFooter])
 
   // Handle pause event
   useEffect(() => {
@@ -161,23 +166,43 @@ export function VideoControls({
   useEffect(() => {
     // Recalculate for startAt/endAt snippet
     const handleVideoTimeChange = (): void => {
-      if (endAt > 0 && (player.currentTime() ?? 0) > endAt) {
+      if (endAt > 0 && (player.currentTime() ?? 0) >= endAt) {
         // 1) Trigger pause, we get an error if trying to update time here
         player.pause()
       }
       if ((player.currentTime() ?? 0) >= startAt) {
         setDisplayTime(
-          secondsToTimeFormat((player.currentTime() ?? 0) - startAt, {
-            trimZeroes: true
-          })
+          secondsToTimeFormat(
+            Math.min(player.currentTime() ?? 0, endAt) - startAt,
+            {
+              trimZeroes: true
+            }
+          )
         )
       }
-      setProgress(player.currentTime() ?? 0)
+      setProgress(
+        Math.max(
+          0,
+          Math.min((player.currentTime() ?? 0) - startAt, endAt - startAt)
+        )
+      )
     }
     player.on('timeupdate', handleVideoTimeChange)
     return () => {
       player.off('timeupdate', handleVideoTimeChange)
     }
+  }, [player, startAt, endAt])
+
+  // Native controls and keyboard shortcuts also seek, bypassing our progress bar.
+  useEffect(() => {
+    const handleSeeking = (): void => {
+      const currentTime = player.currentTime() ?? 0
+      const target = Math.max(startAt, Math.min(currentTime, endAt))
+      if (target !== currentTime) player.currentTime(target)
+      if (currentTime >= endAt) player.pause()
+    }
+    player.on('seeking', handleSeeking)
+    return () => player.off('seeking', handleSeeking)
   }, [player, startAt, endAt])
 
   // Handle user active event
@@ -255,7 +280,14 @@ export function VideoControls({
   ])
 
   function handlePlay(): void {
+    if (disabled) return
     if (!state.playing) {
+      const time = player.currentTime() ?? 0
+      if (time < startAt || time >= endAt) {
+        player.currentTime(startAt)
+        setProgress(0)
+        setDisplayTime('0:00')
+      }
       void player.play()
       // Youtube breaks when this is gone
       dispatch({ type: PlaybackEvent.PLAY })
@@ -304,9 +336,12 @@ export function VideoControls({
   }
 
   function handleSeek(e: Event, value: number | number[]): void {
+    if (disabled) return
     if (!Array.isArray(value)) {
-      setProgress(value)
-      player.currentTime(value)
+      const progress = Math.max(0, Math.min(value, durationSeconds))
+      setProgress(progress)
+      setDisplayTime(secondsToTimeFormat(progress, { trimZeroes: true }))
+      player.currentTime(startAt + progress)
     }
   }
 
@@ -464,8 +499,8 @@ export function VideoControls({
                 showTime={player != null && duration != null}
                 displayTime={displayTime}
                 duration={duration}
-                startAt={startAt}
-                endAt={endAt}
+                startAt={0}
+                endAt={durationSeconds}
                 progress={progress}
                 handleSeek={handleSeek}
                 disableProgress={!player.hasStarted_}
@@ -485,8 +520,8 @@ export function VideoControls({
                 showTime={player != null && duration != null}
                 displayTime={displayTime}
                 duration={duration}
-                startAt={startAt}
-                endAt={endAt}
+                startAt={0}
+                endAt={durationSeconds}
                 progress={progress}
                 handleSeek={handleSeek}
                 volume={volume}
