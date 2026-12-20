@@ -24,10 +24,7 @@ import { ThemeMode, ThemeName } from '@core/shared/ui/themes'
 
 import { Hotkeys } from '../../Editor/Hotkeys'
 import { CardWrapper } from '../../Editor/Slider/Content/Canvas/CardWrapper'
-import { DragDropWrapper } from '../../Editor/Slider/Content/Canvas/DragDropWrapper'
-import { DragItemWrapper } from '../../Editor/Slider/Content/Canvas/DragItemWrapper'
 import { JourneyLocaleProvider } from '../../Editor/Slider/Content/Canvas/JourneyLocaleProvider'
-import { SelectableWrapper } from '../../Editor/Slider/Content/Canvas/SelectableWrapper'
 import {
   CARD_HEIGHT,
   CARD_WIDTH,
@@ -35,6 +32,7 @@ import {
 } from '../../Editor/Slider/Content/Canvas/utils/calculateDimensions'
 import { ClassicInlineEditWrapper } from '../ClassicInlineEditWrapper'
 import { useClassicKeyboard } from '../ClassicKeyboardProvider'
+import { ClassicSelectableWrapper } from '../ClassicSelectableWrapper'
 import { useClassicSelection } from '../ClassicSelectionProvider'
 import { ClassicSwipeFrameStyle } from '../ClassicSwipe/ClassicSwipeFrameStyle'
 import { CLASSIC_ZOOM_DURATION, CLASSIC_ZOOM_GUTTER } from '../constants'
@@ -326,27 +324,24 @@ export function ClassicCanvas(): ReactElement {
                   >
                     <StepHeader sx={{ minHeight: '42px', px: '6px' }} />
                   </ThemeProvider>
-                  <DragDropWrapper>
-                    <JourneyLocaleProvider locale={locale}>
-                      <BlockRenderer
-                        block={selectedStep}
-                        wrappers={{
-                          Wrapper: SelectableWrapper,
-                          TypographyWrapper: ClassicInlineEditWrapper,
-                          ButtonWrapper: ClassicInlineEditWrapper,
-                          RadioQuestionWrapper: ClassicInlineEditWrapper,
-                          RadioOptionWrapper: ClassicInlineEditWrapper,
-                          MultiselectWrapper: ClassicInlineEditWrapper,
-                          MultiselectOptionWrapper: ClassicInlineEditWrapper,
-                          TextResponseWrapper: ClassicInlineEditWrapper,
-                          SignUpWrapper: ClassicInlineEditWrapper,
-                          VideoWrapper,
-                          CardWrapper,
-                          DragItemWrapper
-                        }}
-                      />
-                    </JourneyLocaleProvider>
-                  </DragDropWrapper>
+                  <JourneyLocaleProvider locale={locale}>
+                    <BlockRenderer
+                      block={selectedStep}
+                      wrappers={{
+                        Wrapper: ClassicSelectableWrapper,
+                        TypographyWrapper: ClassicInlineEditWrapper,
+                        ButtonWrapper: ClassicInlineEditWrapper,
+                        RadioQuestionWrapper: ClassicInlineEditWrapper,
+                        RadioOptionWrapper: ClassicInlineEditWrapper,
+                        MultiselectWrapper: ClassicInlineEditWrapper,
+                        MultiselectOptionWrapper: ClassicInlineEditWrapper,
+                        TextResponseWrapper: ClassicInlineEditWrapper,
+                        SignUpWrapper: ClassicInlineEditWrapper,
+                        VideoWrapper,
+                        CardWrapper
+                      }}
+                    />
+                  </JourneyLocaleProvider>
                   <ThemeProvider
                     themeName={ThemeName.journeyUi}
                     themeMode={theme.themeMode}

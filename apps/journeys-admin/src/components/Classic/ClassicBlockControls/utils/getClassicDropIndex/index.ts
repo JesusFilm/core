@@ -1,0 +1,1 @@
+export { getClassicDropIndex } from './getClassicDropIndex'
