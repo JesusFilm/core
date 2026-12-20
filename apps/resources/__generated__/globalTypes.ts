@@ -403,19 +403,6 @@ export enum VideoLabel {
   trailer = "trailer",
 }
 
-export enum VideoVariantDownloadQuality {
-  distroHigh = "distroHigh",
-  distroLow = "distroLow",
-  distroSd = "distroSd",
-  fhd = "fhd",
-  high = "high",
-  highest = "highest",
-  low = "low",
-  qhd = "qhd",
-  sd = "sd",
-  uhd = "uhd",
-}
-
 export interface ButtonClickEventCreateInput {
   id?: string | null;
   blockId: string;
@@ -665,17 +652,6 @@ export interface VideoStartEventCreateInput {
   position?: number | null;
   label?: string | null;
   value?: VideoBlockSource | null;
-}
-
-export interface VideosFilter {
-  availableVariantLanguageIds?: string[] | null;
-  title?: string | null;
-  labels?: VideoLabel[] | null;
-  ids?: string[] | null;
-  subtitleLanguageIds?: string[] | null;
-  published?: boolean | null;
-  locked?: boolean | null;
-  updatedAt?: DateTimeFilter | null;
 }
 
 //==============================================================

@@ -21,7 +21,6 @@ interface PageWrapperProps {
   headerThemeMode?: ThemeMode
   hideFooter?: boolean
   isFullscreen?: boolean
-  showLanguageSwitcher?: boolean
 }
 
 export function PageWrapper({
@@ -33,8 +32,7 @@ export function PageWrapper({
   testId,
   headerThemeMode,
   hideFooter = false,
-  isFullscreen = false,
-  showLanguageSwitcher = false
+  isFullscreen = false
 }: PageWrapperProps): ReactElement {
   return (
     <Div100vh>
@@ -43,7 +41,6 @@ export function PageWrapper({
           themeMode={headerThemeMode}
           hideSpacer={hideHeaderSpacer}
           hideTabButtons={hideHeaderTabButtons}
-          showLanguageSwitcher={showLanguageSwitcher}
         />
       )}
       <Stack

@@ -25,11 +25,10 @@ interface HeaderProps {
   hideBottomAppBar?: boolean
   /** Flag to remove the bottom app bar with the tab buttons. */
   hideTabButtons?: boolean
-  /** Flag to hide the spacer element (only needed on /watch). */
+  /** Flag to hide the spacer element. */
   hideSpacer?: boolean
   /** Theme mode to apply to the header. */
   themeMode?: ThemeMode
-  showLanguageSwitcher?: boolean
 }
 
 /**
@@ -47,8 +46,7 @@ export function Header({
   hideBottomAppBar,
   hideTabButtons,
   hideSpacer,
-  themeMode = ThemeMode.light,
-  showLanguageSwitcher = false
+  themeMode = ThemeMode.light
 }: HeaderProps): ReactElement {
   /** State to control the drawer open/closed state. */
   const [drawerOpen, setDrawerOpen] = useState(false)
@@ -85,7 +83,6 @@ export function Header({
               hideSpacer={hideSpacer}
               onMenuClick={() => setDrawerOpen((prev) => !prev)}
               menuOpen={drawerOpen}
-              showLanguageSwitcher={showLanguageSwitcher}
             />
           </Box>
         )}

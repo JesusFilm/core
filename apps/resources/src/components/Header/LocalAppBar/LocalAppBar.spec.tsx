@@ -1,8 +1,6 @@
 import { MockedProvider } from '@apollo/client/testing/react'
 import { fireEvent, render, screen } from '@testing-library/react'
 
-import { WatchProvider } from '../../../libs/watchContext'
-
 import { LocalAppBar } from './LocalAppBar'
 
 describe('LocalAppBar', () => {
@@ -73,29 +71,5 @@ describe('LocalAppBar', () => {
     const menuButton = screen.getByRole('button', { name: 'open header menu' })
     expect(menuButton).not.toHaveClass('expanded')
     expect(menuButton).toHaveAttribute('aria-expanded', 'false')
-  })
-
-  it('should hide language switcher by default', () => {
-    render(
-      <MockedProvider>
-        <LocalAppBar onMenuClick={vi.fn()} />
-      </MockedProvider>
-    )
-
-    expect(screen.queryByTestId('LanguageRoundedIcon')).not.toBeInTheDocument()
-  })
-
-  it('should open the language switcher dialog when language selector is clicked', async () => {
-    render(
-      <MockedProvider>
-        <WatchProvider>
-          <LocalAppBar onMenuClick={mockOnMenuClick} showLanguageSwitcher />
-        </WatchProvider>
-      </MockedProvider>
-    )
-
-    fireEvent.click(screen.getByTestId('LanguageSelector'))
-    // Adjust the below line if the dialog has a different test id or text
-    expect(await screen.findByRole('dialog')).toBeInTheDocument()
   })
 })

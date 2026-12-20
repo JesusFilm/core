@@ -3,6 +3,7 @@
 ## Context & stack
 
 - **Location:** `apps/resources` in the Nx monorepo (Next.js pages router).
+- **Scope:** `/resources`, `/journeys` and `/journeys/[journeyId]` only. Watch (`/watch`) is not here; it lives in the `forge` repo.
 - **Tech:** React, TypeScript, Apollo Client with generated GraphQL types, `next-i18next` for localization.
 - **Sister project:** E2E coverage lives in `apps/resources-e2e`; reuse its Playwright setup instead of creating new tooling.
 
@@ -10,7 +11,6 @@
 
 1. Install dependencies: `pnpm install` (pnpm is the required package manager).
 2. Install Playwright browsers if missing: `pnpm exec playwright install --with-deps` (local-only; do not commit artifacts).
-3. Optional data prep: `pnpm dlx nx run resources:generate-test-data`.
 
 ### Working directory
 
@@ -38,7 +38,6 @@ A page that compiles can still fail at runtime: confirm it returns HTTP 200 and 
 - `resources:build` – Production bundle.
 - `resources:codegen` – Regenerate GraphQL artifacts after query changes.
 - `resources:extract-translations` – Update locale JSON when strings move.
-- `resources:generate-test-data` – See step 3 above for local fixtures.
 
 ## Quality gates & automated checks
 
@@ -94,8 +93,7 @@ describe('MyComponent', () => {
 - Extend Playwright scenarios when UI behavior shifts, and capture console logs/screenshots for regressions.
 - Note the executed test suite, notable scenarios, and any skipped checks in the PR description.
 - Reuse the shared Vitest setup in `apps/resources/setupTests.tsx`; it already boots MSW, the Next router mock, and a longer async timeout.
-- Wrap component specs with `MockedProvider`, `VideoProvider`, and `WatchProvider` when the unit touches those contexts—`NewVideoContentPage.spec.tsx` shows the expected harness.
-- Enclose SWR-based hooks in `TestSWRConfig` (`apps/resources/test/TestSWRConfig.tsx`) to isolate cache state between assertions.
+- Wrap component specs with `MockedProvider` when the unit touches Apollo.
 
 ## Manual user validation
 
@@ -104,17 +102,9 @@ describe('MyComponent', () => {
 3. Watch the browser console and network panel for errors; capture findings (and relevant log excerpts) in the PR description.
 4. When reproducing bugs, use either Playwright headed mode or targeted scripts (e.g., `pnpm dlx nx run resources-e2e:debug`) to validate fixes against the live dev server.
 
-## State & provider stack
-
-- UI flows are expected to sit inside `VideoProvider`, `WatchProvider`, and `PlayerProvider` (see `apps/resources/src/libs/videoContext`, `watchContext`, and `playerContext`). Mirror that wiring when composing features and when writing tests.
-- `useWatch` dispatches should target only the keys you intend to change (audio language, subtitle language, or `subtitleOn`) so user preferences are preserved across renders.
-- `usePlayer` handles playback state (mute, fullscreen, current time). Keep reducer updates idempotent and avoid mixing DOM mutations with state—hero playback relies on these flags.
-- Components like `VideoContentHero` depend on the full provider stack plus video.js and mux metadata; preserve the existing contracts so autoplay, subtitles, and analytics remain intact.
-
 ## Data fetching & codegen
 
-- Apollo hooks should use generated types alongside colocated documents. `useVideoChildren` (`apps/resources/src/libs/useVideoChildren/useVideoChildren.ts`) is the reference pattern.
-- REST-like endpoints belong in SWR hooks paired with zod guards (for example `useLanguages` and `util/transformData.ts`); parse responses before returning them to callers.
+- Apollo hooks should use generated types alongside colocated documents.
 - After editing GraphQL documents, run `pnpm dlx nx run resources:codegen`. The task clears and regenerates `apps/resources/__generated__`, so stage those artifacts with your changes.
 
 ## Coding standards
