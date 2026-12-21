@@ -1,9 +1,52 @@
 import { EventEmitter } from 'node:events'
+import { readFileSync } from 'node:fs'
 import { type IncomingMessage, Server, type ServerResponse } from 'node:http'
 import { Readable } from 'node:stream'
 
 import { retireMcpAccount } from './schema/userDelete/service/retireMcpAccount'
 import { type UsersHostDependencies, createUsersHost } from './server'
+
+describe('Users authorization proxy fixture', () => {
+  it('forwards credential verification only through the private POST allowlist', () => {
+    const template = readFileSync(
+      new URL('../authorization.nginx.conf.template', import.meta.url),
+      'utf8'
+    )
+    const servers = template.match(/^server \{[\s\S]*?^\}/gm) ?? []
+    const privateServer = servers.find((server) =>
+      server.includes('listen 127.0.0.1:14880;')
+    )
+    const publicServers = servers.filter((server) =>
+      server.includes('listen 127.0.0.1:14879')
+    )
+    const locations = (server: string) =>
+      [...server.matchAll(/^  location ~ (.+) \{\n([\s\S]*?)^  \}/gm)].map(
+        ([, pattern, body]) => ({
+          path: new RegExp(pattern.replace(/^"|"$/g, '')),
+          body
+        })
+      )
+    const path = '/internal/reads/authenticate'
+    expect(privateServer).toBeDefined()
+    const route = locations(privateServer!).find((location) =>
+      location.path.test(path)
+    )
+    expect(route).toBeDefined()
+    expect(route?.body).toContain(
+      'if ($request_method != POST) { return 405; }'
+    )
+    expect(route?.body).toContain(
+      'proxy_pass http://users_authorization_backend;'
+    )
+    expect(publicServers).toHaveLength(2)
+    for (const server of publicServers) {
+      expect(
+        locations(server).some((location) => location.path.test(path))
+      ).toBe(false)
+      expect(server).toMatch(/(?:location \/ \{ )?return 404;/)
+    }
+  })
+})
 
 function fixture() {
   const authorization = {

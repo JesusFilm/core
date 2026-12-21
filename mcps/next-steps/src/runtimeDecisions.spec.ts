@@ -178,27 +178,61 @@ describe('runtime decisions with a controlled HTTP server', () => {
     }
   })
 
-  it('initializes a valid legacy connection through the protocol handler', async () => {
-    const fetchMock = vi
-      .fn<typeof fetch>()
-      .mockImplementation(async () => Response.json({ active: true }))
-    vi.stubGlobal('fetch', fetchMock)
-    const { runtime, probe } = fixture(protectedConfig)
-    try {
-      const response = probe('/mcp', 'POST', initialize, {
-        authorization: 'Bearer controlled-token'
-      })
-      await response.completed
-      expect(response.writeHead).toHaveBeenCalledWith(200, expect.anything())
-      expect(response.setHeader).not.toHaveBeenCalled()
-      expect(String(response.end.mock.calls[0][0])).toContain(
-        '"protocolVersion":"2025-11-25"'
-      )
-      expect(fetchMock).toHaveBeenCalledOnce()
-    } finally {
-      await runtime.shutdown()
+  it.each([initialize, readJourney])(
+    'challenges an overlong bearer for $method without calling the verifier',
+    async (request) => {
+      const fetchMock = vi.fn<typeof fetch>()
+      vi.stubGlobal('fetch', fetchMock)
+      const { runtime, probe } = fixture(protectedConfig)
+      try {
+        const response = probe('/mcp', 'POST', request, {
+          ...protectedHeaders,
+          authorization: `Bearer ${'t'.repeat(4097)}`
+        })
+        await response.completed
+        expect(response.writeHead).toHaveBeenCalledWith(401, expect.anything())
+        expect(response.setHeader).toHaveBeenCalledWith(
+          'WWW-Authenticate',
+          'Bearer resource_metadata="http://127.0.0.1:4010/.well-known/oauth-protected-resource/mcp"'
+        )
+        expect(JSON.parse(response.end.mock.calls[0][0])).toEqual({
+          error: 'AUTHORIZATION_REQUIRED'
+        })
+        expect(fetchMock).not.toHaveBeenCalled()
+      } finally {
+        await runtime.shutdown()
+      }
     }
-  })
+  )
+
+  it.each([16, 4096])(
+    'initializes a valid legacy connection with a %i character bearer through the protocol handler',
+    async (length) => {
+      const token = 't'.repeat(length)
+      const fetchMock = vi
+        .fn<typeof fetch>()
+        .mockImplementation(async () => Response.json({ active: true }))
+      vi.stubGlobal('fetch', fetchMock)
+      const { runtime, probe } = fixture(protectedConfig)
+      try {
+        const response = probe('/mcp', 'POST', initialize, {
+          authorization: `Bearer ${token}`
+        })
+        await response.completed
+        expect(response.writeHead).toHaveBeenCalledWith(200, expect.anything())
+        expect(response.setHeader).not.toHaveBeenCalled()
+        expect(String(response.end.mock.calls[0][0])).toContain(
+          '"protocolVersion":"2025-11-25"'
+        )
+        expect(fetchMock).toHaveBeenCalledExactlyOnceWith(
+          'http://127.0.0.1:4002/internal/reads/authenticate',
+          expect.objectContaining({ body: JSON.stringify({ token }) })
+        )
+      } finally {
+        await runtime.shutdown()
+      }
+    }
+  )
 
   it('keeps the request deadline when verification finishes late', async () => {
     let finishVerification!: (response: Response) => void

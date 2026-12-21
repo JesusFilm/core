@@ -213,7 +213,7 @@ export function createRuntime(
     }
     const abort = new AbortController()
     const token = /^Bearer ([^\s]+)$/.exec(req.headers.authorization ?? '')?.[1]
-    if (config.exchangeSecret && !token) {
+    if (config.exchangeSecret && (!token || token.length > 4096)) {
       challenge(res, config)
       return
     }
