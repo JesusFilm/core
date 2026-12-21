@@ -8,7 +8,6 @@ import {
   assertDynamicRequest,
   dynamicPolicy
 } from '@core/yoga/mcp/accessPolicy'
-
 import { editInput, operationReceipt } from '@core/yoga/mcp/editContract'
 import {
   configuredMedia,
