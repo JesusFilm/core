@@ -303,8 +303,8 @@ describe('AiSetupBanner', () => {
       value: { writeText }
     })
     connections()
-    authStateReady.mockClear()
-    getIdToken.mockClear()
+    authStateReady.mockReset().mockResolvedValue(undefined)
+    getIdToken.mockReset().mockResolvedValue('token')
   })
 
   it.each(['home', 'editor'])(
@@ -1159,11 +1159,11 @@ describe('AiSetupBanner', () => {
   })
 
   it.each(['home', 'editor'])(
-    'retries a failed lookup separately from no edit access on %s',
+    'retries an expired page token with the current same-account token on %s',
     async (surface) => {
       const request = vi
         .fn()
-        .mockRejectedValueOnce(new Error('unavailable'))
+        .mockResolvedValueOnce({ ok: false, status: 401 })
         .mockResolvedValue({
           ok: true,
           json: async () => ({ hasActiveEditConnection: false })
@@ -1181,10 +1181,107 @@ describe('AiSetupBanner', () => {
       expect(
         screen.queryByRole('button', { name: 'Try now' })
       ).not.toBeInTheDocument()
+      expect(authStateReady).not.toHaveBeenCalled()
+      expect(getIdToken).not.toHaveBeenCalled()
+      expect(request.mock.calls[0][1].headers.Authorization).toBe(
+        'Bearer page-token'
+      )
       fireEvent.click(await action('Try again'))
       expect(await action('Set up AI editing')).toBeVisible()
       expect(push).not.toHaveBeenCalled()
       expect(request).toHaveBeenCalledTimes(2)
+      expect(authStateReady).toHaveBeenCalledOnce()
+      expect(getIdToken).toHaveBeenCalledOnce()
+      expect(request.mock.calls[1][1].headers.Authorization).toBe(
+        'Bearer token'
+      )
+    }
+  )
+
+  it('keeps token refresh failures retryable without resending the page token', async () => {
+    const request = vi.fn().mockResolvedValue({ ok: false, status: 401 })
+    vi.stubGlobal('fetch', request)
+    getIdToken.mockRejectedValueOnce(new Error('unavailable'))
+    renderBanner()
+    fireEvent.click(await action('Try again'))
+    await waitFor(() => expect(getIdToken).toHaveBeenCalledOnce())
+    expect(await action('Try again')).toBeVisible()
+    expect(request).toHaveBeenCalledOnce()
+    expect(screen.queryByText(invitation)).not.toBeInTheDocument()
+    request.mockResolvedValue({
+      ok: true,
+      json: async () => ({ hasActiveEditConnection: true })
+    })
+    fireEvent.click(await action('Try again'))
+    expect(await action('Try now')).toBeVisible()
+    expect(request).toHaveBeenCalledTimes(2)
+    expect(request.mock.calls[1][1].headers.Authorization).toBe('Bearer token')
+  })
+
+  it.each([
+    ['restoration', 'sign-out'],
+    ['restoration', 'account change'],
+    ['restoration', 'unmount'],
+    ['token', 'sign-out'],
+    ['token', 'account change'],
+    ['token', 'unmount']
+  ])('aborts retry after %s waits across %s', async (phase, change) => {
+    let finish: () => void = () => undefined
+    if (phase === 'restoration') {
+      authStateReady.mockImplementationOnce(
+        () =>
+          new Promise<void>((resolve) => {
+            finish = resolve
+          })
+      )
+    } else {
+      getIdToken.mockImplementationOnce(
+        () =>
+          new Promise<string>((resolve) => {
+            finish = () => resolve('token')
+          })
+      )
+    }
+    const request = vi.fn().mockResolvedValue({ ok: false, status: 401 })
+    vi.stubGlobal('fetch', request)
+    const view = renderBanner()
+    fireEvent.click(await action('Try again'))
+    await waitFor(() => {
+      expect(
+        phase === 'restoration' ? authStateReady : getIdToken
+      ).toHaveBeenCalledOnce()
+    })
+    await act(async () => {
+      if (change === 'unmount') view.unmount()
+      else {
+        session.firebaseId = change === 'sign-out' ? '' : 'bob'
+        for (const listener of authListeners) {
+          listener(change === 'sign-out' ? null : { uid: 'bob' })
+        }
+      }
+      finish()
+    })
+    expect(request).toHaveBeenCalledOnce()
+    expect(screen.queryByTestId('AiSetupBanner')).not.toBeInTheDocument()
+  })
+
+  it.each(['restoration', 'token'])(
+    'rejects an account mismatch after %s even before the auth observer fires',
+    async (phase) => {
+      const request = vi.fn().mockResolvedValue({ ok: false, status: 401 })
+      vi.stubGlobal('fetch', request)
+      if (phase === 'restoration') session.firebaseId = 'bob'
+      else
+        getIdToken.mockImplementationOnce(async () => {
+          session.firebaseId = 'bob'
+          return 'bob-token'
+        })
+      renderBanner()
+      fireEvent.click(await action('Try again'))
+      await waitFor(() => expect(authStateReady).toHaveBeenCalledOnce())
+      expect(await action('Try again')).toBeVisible()
+      expect(request).toHaveBeenCalledOnce()
+      if (phase === 'restoration') expect(getIdToken).not.toHaveBeenCalled()
     }
   )
 

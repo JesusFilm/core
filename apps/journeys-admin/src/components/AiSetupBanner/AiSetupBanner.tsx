@@ -254,7 +254,27 @@ function AccountBanner({
     setLoading(true)
     setLookupError(false)
     setMode('none')
-    void hasActiveEditConnection(token, controller.signal)
+    async function loadActiveEditConnection(): Promise<boolean> {
+      if (lookupAttempt === 0)
+        return hasActiveEditConnection(token, controller.signal)
+      const auth = getFirebaseAuth()
+      await auth.authStateReady()
+      if (
+        controller.signal.aborted ||
+        invalidSession.current ||
+        auth.currentUser?.uid !== accountId
+      )
+        throw new Error('Session changed')
+      const currentToken = await auth.currentUser.getIdToken()
+      if (
+        controller.signal.aborted ||
+        invalidSession.current ||
+        auth.currentUser?.uid !== accountId
+      )
+        throw new Error('Session changed')
+      return hasActiveEditConnection(currentToken, controller.signal)
+    }
+    void loadActiveEditConnection()
       .then((value) => {
         if (controller.signal.aborted || invalidSession.current) return
         setMode(value ? 'edit' : 'none')
