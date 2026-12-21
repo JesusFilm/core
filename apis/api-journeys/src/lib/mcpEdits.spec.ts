@@ -941,6 +941,39 @@ describe('dynamic draft and published edit owner', () => {
 
   afterEach(() => vi.unstubAllGlobals())
 
+  it('saves the chosen catalog language ID with translated content in one batch', async () => {
+    const { db, journey, invoke, edit, state } = fixture()
+    Object.assign(journey, { languageId: '529' })
+    db.journey.update.mockImplementation(({ data }) => {
+      Object.assign(journey, data)
+      return resolved(journey)
+    })
+    vi.stubGlobal(
+      'fetch',
+      vi.fn<typeof fetch>(async () =>
+        Response.json({ data: { language: { id: '21028', bcp47: 'ar' } } })
+      )
+    )
+
+    const response = await invoke(
+      edit([
+        { type: 'journey_details_set', languageId: '21028' },
+        { type: 'typography_set', blockId: 'text', content: 'مرحبا' }
+      ])
+    )
+
+    expect(response.status).toBe(200)
+    expect(await response.json()).toMatchObject({
+      data: { kind: 'historical_receipt' }
+    })
+    expect(journey).toMatchObject({ languageId: '21028' })
+    expect(state().blocks.find(({ id }) => id === 'text')?.content).toBe(
+      'مرحبا'
+    )
+    expect(state().operations).toHaveLength(1)
+    expect(state().history).toHaveLength(1)
+  })
+
   it('captures one committed edit attributed to the authenticated creator and owning team', async () => {
     const { invoke, edit, state } = fixture()
     expect((await invoke(edit())).status).toBe(200)
