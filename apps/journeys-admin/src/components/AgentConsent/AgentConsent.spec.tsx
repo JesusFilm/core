@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { signOut } from 'firebase/auth'
+import router from 'next-router-mock'
 import type { Mock } from 'vitest'
 
 import { AgentConsent } from './AgentConsent'
@@ -65,6 +66,10 @@ function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status })
 }
 
+function consentDeadline(notice: HTMLElement): string {
+  return notice.textContent!.split('Access expires at ')[1].split('. Using')[0]
+}
+
 describe('AgentConsent', () => {
   it.each([
     ['view', true],
@@ -113,7 +118,10 @@ describe('AgentConsent', () => {
         screen.getByText(mode === 'view' ? 'View only' : 'View and edit')
       ).toBeVisible()
       expect(screen.queryByRole('radio')).not.toBeInTheDocument()
-      expect(screen.getByText(/2027-01-31T14:15:16.000Z/)).toBeVisible()
+      const deadline = consentDeadline(screen.getByText(/Access expires at/))
+      expect(Date.parse(deadline.replace(' at ', ' '))).toBe(
+        Date.parse(consentReview.expiresAt)
+      )
       expect(JSON.parse(request.mock.calls[1][1].body)).toMatchObject({
         ...policy,
         mode,
@@ -121,6 +129,69 @@ describe('AgentConsent', () => {
         duration: 'week'
       })
       expect(request).toHaveBeenCalledTimes(2)
+    }
+  )
+
+  it.each([
+    ['en-US', '2027-01-01T00:15:16.000Z'],
+    ['en-GB', '2027-01-01T00:15:16.000Z'],
+    ['en-US', '2027-07-01T00:15:16.000Z'],
+    ['en-GB', '2027-07-01T00:15:16.000Z']
+  ])(
+    'shows the same approval instant in %s for %s',
+    async (locale, expiresAt) => {
+      const previousLocale = router.locale
+      router.locale = locale
+      try {
+        const policy = { policy: 'eligible-journeys', policyVersion: 1 }
+        vi.stubGlobal(
+          'fetch',
+          vi
+            .fn()
+            .mockResolvedValueOnce(
+              jsonResponse({ ...consentDetails, ...policy })
+            )
+            .mockResolvedValueOnce(
+              jsonResponse({
+                ...consentReview,
+                ...policy,
+                expiresAt,
+                journeyIds: []
+              })
+            )
+        )
+        render(
+          <AgentConsent
+            issuer="https://auth.example"
+            interaction="local-time"
+          />
+        )
+        fireEvent.click(
+          await screen.findByRole('button', { name: 'Review connection' })
+        )
+        const notice = await screen.findByText(/Access expires at/)
+        const deadline = consentDeadline(notice)
+        const date = new Date(expiresAt)
+        expect(deadline).toContain(
+          date.toLocaleDateString(locale, {
+            day: 'numeric',
+            month: 'long',
+            year: 'numeric'
+          })
+        )
+        expect(deadline).toContain(
+          date.toLocaleTimeString(locale, {
+            hour: 'numeric',
+            minute: 'numeric',
+            second: 'numeric',
+            timeZoneName: 'short'
+          })
+        )
+        expect(Date.parse(deadline.replace(' at ', ' '))).toBe(date.getTime())
+        expect(notice).not.toHaveTextContent(expiresAt)
+      } finally {
+        router.locale = previousLocale
+      }
     }
   )
 
@@ -793,7 +864,14 @@ describe('AgentConsent', () => {
     fireEvent.click(await screen.findByRole('checkbox', { name: 'Draft A' }))
     expect(screen.getByRole('combobox')).toHaveTextContent('One week')
     fireEvent.click(screen.getByRole('button', { name: 'Review connection' }))
-    expect(await screen.findByText(/2027-01-31T14:15:16.000Z/)).toBeVisible()
+    expect(
+      Date.parse(
+        consentDeadline(await screen.findByText(/Access expires at/)).replace(
+          ' at ',
+          ' '
+        )
+      )
+    ).toBe(Date.parse(consentReview.expiresAt))
     expect(
       screen.getByRole('button', { name: 'Approve connection' })
     ).toBeEnabled()
@@ -940,7 +1018,14 @@ describe('AgentConsent', () => {
       'true'
     )
     fireEvent.click(screen.getByRole('button', { name: 'Review connection' }))
-    expect(await screen.findByText(/2027-01-01T00:00:00.000Z/)).toBeVisible()
+    expect(
+      Date.parse(
+        consentDeadline(await screen.findByText(/Access expires at/)).replace(
+          ' at ',
+          ' '
+        )
+      )
+    ).toBe(Date.parse('2027-01-01T00:00:00.000Z'))
     expect(requests[1]).toMatchObject({
       connectionId: 'renewed-connection',
       expectedVersion: 4,
