@@ -6,7 +6,7 @@ import useMediaQuery from '@mui/material/useMediaQuery'
 import { Form, Formik, FormikValues } from 'formik'
 import { useTranslation } from 'next-i18next/pages'
 import { useSnackbar } from 'notistack'
-import { ReactElement } from 'react'
+import { ReactElement, useEffect, useRef, useState } from 'react'
 import { object, string } from 'yup'
 
 import { useJourney } from '@core/journeys/ui/JourneyProvider'
@@ -19,6 +19,7 @@ import { useEditorSnapshotGeneration } from '../../../../../libs/useAdminJourney
 import { useJourneyAiEditingBadgeSync } from '../../../../../libs/useJourneyAiEditingBadgeSync'
 import { useTitleDescLanguageUpdateMutation } from '../../../../../libs/useTitleDescLanguageUpdateMutation'
 import { JourneyAiEditing } from '../../../../JourneyAiEditing'
+import { JourneyAiEditingSave } from '../../../../JourneyAiEditing/JourneyAiEditing'
 
 interface JourneyDetailsDialogProps {
   open: boolean
@@ -48,11 +49,24 @@ export function JourneyDetailsDialog({
   journey
 }: JourneyDetailsDialogProps): ReactElement {
   const { t } = useTranslation('apps-journeys-admin')
+  const aiEditingSaveRef = useRef<JourneyAiEditingSave>(null)
+  const [aiEditingDirty, setAiEditingDirty] = useState(false)
+  const [saving, setSaving] = useState(false)
+  const dialogSessionRef = useRef<object | null>(null)
+  const submittingSessionRef = useRef<object | null>(null)
   const snapshotGeneration = useEditorSnapshotGeneration()
   const smUp = useMediaQuery((theme: Theme) => theme.breakpoints.up('sm'))
   const [titleDescLanguageUpdate] = useTitleDescLanguageUpdateMutation()
   const { journey: journeyFromContext } = useJourney()
   const journeyData = journey ?? journeyFromContext
+
+  useEffect(() => {
+    dialogSessionRef.current = open ? {} : null
+    setSaving(false)
+    return () => {
+      dialogSessionRef.current = null
+    }
+  }, [open, journeyData?.id, snapshotGeneration])
   useJourneyAiEditingBadgeSync(
     journeyData?.template !== true ? journeyData?.id : undefined,
     open
@@ -73,64 +87,99 @@ export function JourneyDetailsDialog({
         }
       : undefined
 
-  function handleUpdateJourneyDetails(values: FormikValues): void {
-    if (journeyData == null) return
+  async function handleUpdateJourneyDetails(
+    values: FormikValues
+  ): Promise<void> {
+    const session = dialogSessionRef.current
+    if (
+      journeyData == null ||
+      session == null ||
+      submittingSessionRef.current === session
+    )
+      return
+    const aiEditingSave = aiEditingSaveRef.current
+    submittingSessionRef.current = session
+    setSaving(true)
 
-    void titleDescLanguageUpdate({
-      variables: {
-        id: journeyData.id,
-        input: {
-          title: values.title,
-          description: values.description,
-          languageId: values.language.id
-        }
-      },
-      optimisticResponse: {
-        journeyUpdate: {
-          __typename: 'Journey',
-          id: journeyData.id,
-          title: values.title,
-          description: values.description,
-          language: {
-            __typename: 'Language',
-            id: values.language.id,
-            bcp47: null,
-            iso3: null,
-            name: [
-              {
-                __typename: 'LanguageName',
-                value: values.language.nativeName ?? values.language.localName,
-                primary: values.language.nativeName != null
-              }
-            ]
-          },
-          updatedAt: null
-        }
-      },
-      onError(error) {
-        if (LinkError.is(error)) {
-          enqueueSnackbar(
-            t('Journey details update failed. Reload the page or try again.'),
-            {
-              variant: 'error',
-              preventDuplicate: true
+    try {
+      const detailsChanged =
+        values.title !== journeyData.title ||
+        values.description !== journeyData.description ||
+        values.language.id !== journeyData.language.id
+      if (detailsChanged) {
+        const result = await titleDescLanguageUpdate({
+          variables: {
+            id: journeyData.id,
+            input: {
+              title: values.title,
+              description: values.description,
+              languageId: values.language.id
             }
-          )
-          return
-        }
-        if (error instanceof Error) {
-          enqueueSnackbar(error.message, {
-            variant: 'error',
-            preventDuplicate: true
-          })
-        }
+          },
+          optimisticResponse: {
+            journeyUpdate: {
+              __typename: 'Journey',
+              id: journeyData.id,
+              title: values.title,
+              description: values.description,
+              language: {
+                __typename: 'Language',
+                id: values.language.id,
+                bcp47: null,
+                iso3: null,
+                name: [
+                  {
+                    __typename: 'LanguageName',
+                    value:
+                      values.language.nativeName ?? values.language.localName,
+                    primary: values.language.nativeName != null
+                  }
+                ]
+              },
+              updatedAt: null
+            }
+          },
+          onError(error) {
+            if (LinkError.is(error)) {
+              enqueueSnackbar(
+                t(
+                  'Journey details update failed. Reload the page or try again.'
+                ),
+                {
+                  variant: 'error',
+                  preventDuplicate: true
+                }
+              )
+              return
+            }
+            if (error instanceof Error) {
+              enqueueSnackbar(error.message, {
+                variant: 'error',
+                preventDuplicate: true
+              })
+            }
+          }
+        })
+        if (result.error || !result.data) return
       }
-    })
-    onClose()
+      if (dialogSessionRef.current !== session) return
+      const saved = await aiEditingSave?.save()
+      if (saved === false || dialogSessionRef.current !== session) return
+      onClose()
+    } catch {
+      return
+    } finally {
+      if (submittingSessionRef.current === session) {
+        submittingSessionRef.current = null
+      }
+      if (dialogSessionRef.current === session) setSaving(false)
+    }
   }
 
   function handleClose(resetForm: (values: FormikValues) => void): () => void {
     return () => {
+      if (submittingSessionRef.current === dialogSessionRef.current) return
+      dialogSessionRef.current = null
       onClose()
       // wait for dialog animation to complete
       setTimeout(() =>
@@ -149,7 +198,7 @@ export function JourneyDetailsDialog({
     <>
       {journeyData != null && (
         <Formik
-          key={snapshotGeneration}
+          key={`${journeyData.id}:${snapshotGeneration}:${open}`}
           initialValues={{
             title: journeyData.title,
             description: journeyData.description,
@@ -157,7 +206,6 @@ export function JourneyDetailsDialog({
           }}
           onSubmit={handleUpdateJourneyDetails}
           validationSchema={titleSchema}
-          enableReinitialize
         >
           {({
             values,
@@ -166,11 +214,15 @@ export function JourneyDetailsDialog({
             handleSubmit,
             resetForm,
             setFieldValue,
-            dirty
+            dirty,
+            isSubmitting
           }) => (
             <Dialog
               open={open}
-              onClose={handleClose(resetForm)}
+              onClose={
+                saving || isSubmitting ? undefined : handleClose(resetForm)
+              }
+              loading={saving || isSubmitting}
               dialogAction={{
                 onSubmit: handleSubmit,
                 closeLabel: t('Cancel'),
@@ -179,12 +231,13 @@ export function JourneyDetailsDialog({
               testId="JourneyDetailsDialog"
               fullscreen={!smUp}
             >
-              <Form data-editor-dirty={open && dirty}>
+              <Form data-editor-dirty={open && (dirty || aiEditingDirty)}>
                 <Stack spacing={6}>
                   <TextField
                     id="title"
                     name="title"
                     label={t('Title')}
+                    disabled={saving || isSubmitting}
                     fullWidth
                     value={values.title}
                     variant="filled"
@@ -197,6 +250,7 @@ export function JourneyDetailsDialog({
                     id="description"
                     name="description"
                     label={t('Description')}
+                    disabled={saving || isSubmitting}
                     helperText={t('Only you and other editors can see this')}
                     fullWidth
                     value={values.description}
@@ -206,6 +260,7 @@ export function JourneyDetailsDialog({
                     onChange={handleChange}
                   />
                   <LanguageAutocomplete
+                    disabled={saving || isSubmitting}
                     onChange={async (value) =>
                       await setFieldValue('language', value)
                     }
@@ -229,6 +284,9 @@ export function JourneyDetailsDialog({
                       key={journeyData.id}
                       journeyId={journeyData.id}
                       journeyTitle={journeyData.title ?? undefined}
+                      deferredSaveRef={aiEditingSaveRef}
+                      onDirtyChange={setAiEditingDirty}
+                      disabled={saving || isSubmitting}
                     />
                   )}
                 </Stack>
