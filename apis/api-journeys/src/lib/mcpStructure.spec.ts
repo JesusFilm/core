@@ -193,6 +193,81 @@ describe('owning structure planner', () => {
     expect(tx.action.deleteMany).not.toHaveBeenCalled()
   })
 
+  it.each(['block_duplicate', 'step_duplicate'] as const)(
+    'rejects new invalid phone actions created through %s',
+    async (type) => {
+      readRows(base(), [
+        {
+          ...emptyAction('button'),
+          phone: '+1555555555555555',
+          countryCode: 'ZZ',
+          contactAction: 'text',
+          parentStepId: 'b'
+        }
+      ])
+      await expect(
+        plan([
+          { type: 'typography_set', blockId: 'text', content: 'Batch edit' },
+          {
+            type,
+            source: { id: type === 'block_duplicate' ? 'button' : 'b' },
+            key: 'copy',
+            placement: end
+          }
+        ]).then((result) => executeStructure(tx, result))
+      ).rejects.toThrow('VALIDATION_FAILED')
+      expect(tx.block.update).not.toHaveBeenCalled()
+      expect(tx.block.create).not.toHaveBeenCalled()
+      expect(tx.action.upsert).not.toHaveBeenCalled()
+    }
+  )
+
+  it.each(['phone', 'sms', 'none'] as const)(
+    'allows replacing a copied legacy destination with %s in the same batch',
+    async (kind) => {
+      readRows(base(), [
+        {
+          ...emptyAction('button'),
+          phone: '+1555555555555555',
+          countryCode: 'ZZ',
+          contactAction: 'text',
+          parentStepId: 'b'
+        }
+      ])
+      const result = await plan([
+        {
+          type: 'block_duplicate',
+          source: { id: 'button' },
+          key: 'copy',
+          placement: end
+        },
+        {
+          type: 'action_set',
+          block: { local: 'copy' },
+          action:
+            kind === 'none'
+              ? { kind }
+              : { kind, phone: '+123', countryCode: 'US' }
+        }
+      ])
+      await executeStructure(tx, result)
+      if (kind === 'none') {
+        expect(tx.action.upsert).not.toHaveBeenCalled()
+        return
+      }
+      expect(tx.action.upsert).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { parentBlockId: result.idMap.copy },
+          create: expect.objectContaining({
+            phone: '+123',
+            countryCode: 'US',
+            contactAction: kind === 'sms' ? 'text' : 'call'
+          })
+        })
+      )
+    }
+  )
+
   describe('poll option limit', () => {
     const options = (count: number) =>
       Array.from({ length: count }, (_, index) => ({

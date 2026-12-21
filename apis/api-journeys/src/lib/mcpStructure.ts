@@ -1421,6 +1421,18 @@ export async function planStructure(
       continue
     step.nextBlockId = destinationId
   }
+  for (const [id, action] of state.actions) {
+    if (
+      !state.created.has(id) ||
+      !live(state.blocks.get(id)) ||
+      action.phone === null
+    )
+      continue
+    action.phone = normalizeActionPhone(
+      requiredString(action.phone),
+      requiredString(action.countryCode)
+    )
+  }
   const plan = finishStructure(state, now)
   entities.finish(plan)
   plan.requiredFeatures = [...appearancePlan.features]
