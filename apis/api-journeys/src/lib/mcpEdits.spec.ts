@@ -2608,6 +2608,71 @@ describe('dynamic draft and published edit owner', () => {
       }
     })
 
+    it.each([null, 0])(
+      'allows legacy and typed ordinary content beside a video cover with order %s',
+      async (parentOrder) => {
+        const { invoke, edit, state, db } = videoFixture()
+        expect(
+          (
+            await invoke(
+              edit([{ type: 'card_set', blockId: 'card', fullscreen: false }])
+            )
+          ).status
+        ).toBe(200)
+        const attached = await invoke(
+          edit([
+            {
+              type: 'media_slot_set',
+              target: { owner: { id: 'card' }, slot: 'cover' },
+              media: { kind: 'video', source }
+            }
+          ])
+        )
+        expect(attached.status).toBe(200)
+        const coverId = state().blocks.find(
+          (block) => block.id === 'card'
+        )!.coverBlockId!
+        await db.block.update({ where: { id: coverId }, data: { parentOrder } })
+        for (const legacy of [true, false]) {
+          const added = await invoke(
+            edit([
+              legacy
+                ? {
+                    type: 'block_add',
+                    key: 'copy',
+                    cardId: 'card',
+                    placement: { position: 'end' },
+                    block: { kind: 'typography', content: 'Supporting copy' }
+                  }
+                : {
+                    type: 'block_add',
+                    key: 'copy',
+                    card: { id: 'card' },
+                    placement: { position: 'end' },
+                    content: { kind: 'typography', content: 'More copy' }
+                  }
+            ])
+          )
+          expect(added.status).toBe(200)
+          const { data } = await added.json()
+          expect(
+            state().blocks.find((block) => block.id === data.idMap.copy)
+          ).toMatchObject({
+            typename: 'TypographyBlock',
+            parentBlockId: 'card'
+          })
+          expect(
+            state().blocks.find((block) => block.id === coverId)
+          ).toMatchObject({
+            typename: 'VideoBlock',
+            autoplay: true,
+            muted: true
+          })
+        }
+        expect(state().history).toHaveLength(4)
+      }
+    )
+
     it.each(
       [false, true].flatMap((initialFullscreen) =>
         [false, true].map((coverFirst) => ({ initialFullscreen, coverFirst }))
@@ -2787,6 +2852,133 @@ describe('dynamic draft and published edit owner', () => {
         })
       }
     )
+  })
+
+  it.each(
+    (['typography', 'button', 'spacer'] as const).flatMap((kind) =>
+      (['before', 'after'] as const).flatMap((position) =>
+        [true, false].flatMap((legacy) =>
+          [true, false].map((fullscreen) => ({
+            kind,
+            position,
+            legacy,
+            fullscreen
+          }))
+        )
+      )
+    )
+  )(
+    'rejects $kind insertion $position a standalone video without partial saves, legacy: $legacy, fullscreen: $fullscreen',
+    async ({ kind, position, legacy, fullscreen }) => {
+      const { invoke, edit, state } = fixture()
+      const created = await invoke(
+        edit([
+          {
+            type: 'step_add',
+            key: 'watch',
+            cardKey: 'watch_card',
+            card: { fullscreen },
+            placement: { position: 'end' },
+            content: [{ key: 'video', content: { kind: 'video' } }]
+          }
+        ])
+      )
+      expect(created.status).toBe(200)
+      const { data } = await created.json()
+      const before = structuredClone(state())
+      const response = await invoke(
+        edit([
+          {
+            type: 'typography_set',
+            blockId: 'text',
+            content: 'Must not persist'
+          },
+          legacy
+            ? {
+                type: 'block_add',
+                key: 'sibling',
+                cardId: data.idMap.watch_card,
+                placement:
+                  position === 'before'
+                    ? { position: 'before', blockId: data.idMap.video }
+                    : { position: 'after', blockId: data.idMap.video },
+                block:
+                  kind === 'typography'
+                    ? { kind, content: 'Supporting copy' }
+                    : kind === 'button'
+                      ? { kind, label: 'Continue' }
+                      : { kind: 'spacer' }
+              }
+            : {
+                type: 'block_add',
+                key: 'sibling',
+                card: { id: data.idMap.watch_card },
+                placement: { position, anchor: { id: data.idMap.video } },
+                content: { kind }
+              }
+        ])
+      )
+      expect(response.status).toBe(403)
+      expect(await response.json()).toMatchObject({
+        error: 'VALIDATION_FAILED'
+      })
+      expect(state()).toEqual(before)
+    }
+  )
+
+  it.each([true, false])(
+    'replaces all foreground content with a standalone video in one save, fullscreen: %s',
+    async (fullscreen) => {
+      const { invoke, edit, state } = fixture()
+      const saved = await invoke(
+        edit([
+          { type: 'block_remove', block: { id: 'text' } },
+          { type: 'block_remove', block: { id: 'sibling' } },
+          { type: 'card_set', blockId: 'card', fullscreen },
+          {
+            type: 'block_add',
+            key: 'video',
+            card: { id: 'card' },
+            placement: { position: 'end' },
+            content: { kind: 'video' }
+          }
+        ])
+      )
+      expect(saved.status).toBe(200)
+      const { data } = await saved.json()
+      expect(
+        state().blocks.filter(
+          (block) => block.parentBlockId === 'card' && !block.deletedAt
+        )
+      ).toMatchObject([
+        { id: data.idMap.video, typename: 'VideoBlock', parentOrder: 0 }
+      ])
+      expect(state().history).toHaveLength(1)
+    }
+  )
+
+  it('rejects a video added to existing ordinary content without partial saves', async () => {
+    const { invoke, edit, state } = fixture()
+    const before = structuredClone(state())
+    const response = await invoke(
+      edit([
+        {
+          type: 'typography_set',
+          blockId: 'text',
+          content: 'Must not persist'
+        },
+        {
+          type: 'block_add',
+          key: 'video',
+          card: { id: 'card' },
+          placement: { position: 'end' },
+          content: { kind: 'video' }
+        }
+      ])
+    )
+    expect(response.status).toBe(403)
+    expect(await response.json()).toMatchObject({ error: 'VALIDATION_FAILED' })
+    expect(state()).toEqual(before)
   })
 
   it.each([undefined, true, false])(
