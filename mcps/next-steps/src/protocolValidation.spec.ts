@@ -9,7 +9,7 @@ import {
   configuredMedia,
   unavailableMedia
 } from '@core/yoga/mcp/mediaAvailability'
-import { maxToolInputBytes } from '@core/yoga/mcp/readContract'
+import { maxToolInputBytes, readRequest } from '@core/yoga/mcp/readContract'
 
 import { createProtocolServer } from './protocol'
 import type { ReadSession } from './reads'
@@ -140,6 +140,29 @@ describe('initialization guidance', () => {
       expect(instructions).toContain(
         'Summarize what you found or changed in plain language. Show raw tool data when the user asks for it.'
       )
+    })
+  })
+})
+
+describe('Admin review handoff', () => {
+  it('omits private preview from discovery and rejects calls before dispatch', async () => {
+    const read = vi.fn<ReadSession['read']>().mockResolvedValue({
+      contractVersion: '1',
+      journeys: []
+    })
+    await withProtocol(read, async (call, listTools) => {
+      const listing = await listTools()
+      expect(JSON.stringify(listing).includes('journey_preview')).toBe(false)
+      expect(JSON.stringify(listing)).not.toContain('private playback')
+      read.mockClear()
+      const input = { journeyId: 'journey', expectedRevision: '1' }
+      expect(await call('journey_preview', input)).toMatchObject({
+        error: { code: -32602, message: 'Unknown tool' }
+      })
+      expect(read).not.toHaveBeenCalled()
+      expect(
+        readRequest.safeParse({ tool: 'journey_preview', input }).success
+      ).toBe(false)
     })
   })
 })

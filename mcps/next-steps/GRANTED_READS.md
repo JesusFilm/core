@@ -1,6 +1,6 @@
 # Granted journey reads
 
-Implements #10573 under PRD #10157. This document covers `journeys_list`, `journey_read` and `journey_preview`. Reads support ordinary draft and published journeys under both current Admin rights and the connection's selected resources. The shared relay also supports the [saved Typography edit and operation lookup](SAVED_EDITS.md) from #10553. Source discovery, media and undo/redo use the implemented owning handlers. See [local Media setup](LOCAL_MEDIA.md) for participant configuration and availability checks.
+Implements #10573 under PRD #10157. This document covers `journeys_list` and `journey_read`. Reads support ordinary draft and published journeys under both current Admin rights and the connection's selected resources. The shared relay also supports the [saved Typography edit and operation lookup](SAVED_EDITS.md) from #10553. Source discovery, media and undo/redo use the implemented owning handlers. See [local Media setup](LOCAL_MEDIA.md) for participant configuration and availability checks.
 
 Normal local startup and endpoint bindings are specified in [the API Users cutover workflow](LOCAL_AUTHORIZATION.md). The standalone wrapper remains an explicit rollback route.
 
@@ -57,7 +57,7 @@ Read pages contain at most 100 content objects, explicit Step selection caps at 
 
 ## Local verification
 
-Follow [TESTING.md](TESTING.md) for unit checks. The former full-path coverage runner and Playwright cases were removed under #10799. Manual authorization and preview checks remain required.
+Follow [TESTING.md](TESTING.md) for unit checks. The former full-path coverage runner and Playwright cases were removed under #10799. Manual authorization and editor Preview checks remain required.
 
 Use three distinct approved synthetic identities: a Manager, a journey-only Editor and a stranger. Prepare a never-published ordinary draft and website draft with poll branches, media, forms and external actions. Use an issue-specific local Journeys database and the compatible Admin, gateway, Users, identity and viewer configuration. The existing loopback-only seeding command is available for this manual check:
 
@@ -69,18 +69,16 @@ PRIVATE_PREVIEW_STRANGER_UID=<stranger-firebase-uid> \
   pnpm exec tsx apis/api-journeys/test/seedPrivatePreview.ts
 ```
 
-Record its printed database and journey IDs. Manually play saved branches, verify form/external-effect and visitor/analytics suppression, warm page and serialized data as the Manager, and confirm Editor/stranger restrictions including website routes. Publish through normal Admin with Manage rights; confirm Editor denial and subsequent public playback. Observe delayed edit/history/attachment denial after publication. Check archive, trash and restore for never-published drafts. Retain media-player and identity observations. Dispose only the synthetic fixture database when its services are stopped. Missing local identity/browser setup leaves these checks pending; later staged and real-client qualification remain separate.
+Record its printed database and journey IDs. Manually play saved branches, verify form/external-effect and visitor/analytics suppression, warm page and serialized data as the Manager, and confirm Editor/stranger restrictions including website routes. Publish through normal Admin with Manage rights; confirm Editor denial and subsequent public playback. Confirm MCP edits to published journeys preserve publication state and that undo/redo and media attachment retain their current permission checks. Check archive, trash and restore for never-published drafts. Retain media-player and identity observations. Dispose only the synthetic fixture database when its services are stopped. Missing local identity/browser setup leaves these checks pending; later staged and real-client qualification remain separate.
 
-## Private preview and human publication
+## Review in Admin and human publication
 
-Issue #10563 adds `journey_preview` under the same View or Edit grant as reads.
-Pass an authorized `journeyId`, the saved `expectedRevision` and optionally an
-owned `startStepId`. The bounded route checklist and Admin playback/editor links
-use the real owning read and final MCP output participants. A buffered preview
-result needs fresh rights, matching gate generations, grant state and expiry.
-Withdrawal counts its accepted reader and sender until positive settlement.
-A preview locator carries no credential. Opening it checks the human's current
-Admin session and rights independently of the connection grant.
+Journey reads and saved-operation receipts return `adminLink`, the ordinary
+`/journeys/<id>` editor link. Share it when an author needs to review an edit.
+The author opens Preview from the editor to play the current saved content.
+MCP does not create version-specific playback links or route checklists.
+Opening Admin checks the human's current session and rights independently of
+the connection grant.
 
 Admin serves `/journeys/<id>/preview` through request-time authentication and
 an uncached owning-service check. Page props contain no journey or Apollo cache.
