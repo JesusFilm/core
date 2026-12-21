@@ -177,6 +177,10 @@ export function Video({
     : 0
   const videoControlsStartAt = effectiveStartAt - timelineOffset
   const sourceKey = muxSource ?? videoId ?? ''
+  const [readyFrameSource, setReadyFrameSource] = useState<string>()
+  const handleInitialFrameReady = useCallback(() => {
+    setReadyFrameSource(sourceKey)
+  }, [sourceKey])
   const [videoDuration, setVideoDuration] = useState<{
     source: string
     duration: number
@@ -255,6 +259,7 @@ export function Video({
           subtitleTracks={subtitleTracks}
           reapplyServerSource={reapplyServerSource || isMuxVideo}
           waitForInitialSeek={isMuxVideo}
+          onInitialFrameReady={isMuxVideo ? handleInitialFrameReady : undefined}
           sourceUrl={muxSource}
         />
       )}
@@ -284,7 +289,8 @@ export function Video({
             data-testid="video-container"
             sx={{
               visibility:
-                isMuxVideo && (loading || !muxClip.ready)
+                isMuxVideo &&
+                (loading || !muxClip.ready || readyFrameSource !== sourceKey)
                   ? 'hidden'
                   : undefined,
               height: {

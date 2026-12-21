@@ -288,6 +288,104 @@ describe('InitAndPlay', () => {
     expect(defaultProps.setShowPoster).toHaveBeenCalledWith(false)
   })
 
+  it('keeps the clip covered until a frame from the requested start is presented without blocking autoplay', () => {
+    blockHistoryVar([defaultStepBlock])
+    const video = defaultProps.videoRef.current!
+    const onInitialFrameReady = vi.fn()
+    const play = vi.spyOn(player, 'play').mockResolvedValue(undefined)
+    let frameCallback: VideoFrameRequestCallback | undefined
+    video.requestVideoFrameCallback = vi.fn((callback) => {
+      frameCallback = callback
+      return 1
+    })
+    video.cancelVideoFrameCallback = vi.fn()
+    Object.defineProperty(video, 'readyState', { configurable: true, value: 4 })
+    Object.defineProperty(video, 'seeking', {
+      configurable: true,
+      value: false
+    })
+    const { unmount } = render(
+      <InitAndPlay
+        {...defaultProps}
+        startAt={1}
+        waitForInitialSeek
+        onInitialFrameReady={onInitialFrameReady}
+      />
+    )
+    act(() => {
+      player.currentTime(1)
+      player.trigger('canplay')
+      player.trigger('seeked')
+    })
+    expect(play).toHaveBeenCalled()
+    expect(onInitialFrameReady).not.toHaveBeenCalled()
+
+    act(() =>
+      frameCallback?.(0, { mediaTime: 0.959 } as VideoFrameCallbackMetadata)
+    )
+    expect(onInitialFrameReady).not.toHaveBeenCalled()
+    act(() =>
+      frameCallback?.(0, { mediaTime: 1.001 } as VideoFrameCallbackMetadata)
+    )
+    expect(onInitialFrameReady).toHaveBeenCalledOnce()
+    unmount()
+    expect(video.cancelVideoFrameCallback).toHaveBeenCalled()
+  })
+
+  it('hides a caption carried across the cut while paused at the start and restores it on play', () => {
+    blockHistoryVar([defaultStepBlock])
+    const track = player.addTextTrack('captions', 'English', 'en')!
+    track.mode = 'hidden'
+    track.addCue({
+      startTime: 0,
+      endTime: 1.08,
+      text: '35',
+      id: 'previous'
+    } as VTTCue)
+    track.addCue({
+      startTime: 1.08,
+      endTime: 2.08,
+      text: '36',
+      id: 'next'
+    } as VTTCue)
+    const previousCue = track.cues![0] as VTTCue
+    const nextCue = track.cues![1] as VTTCue
+    const video = defaultProps.videoRef.current!
+    Object.defineProperty(video, 'paused', { configurable: true, value: true })
+    player.currentTime(1)
+    const { unmount } = render(
+      <InitAndPlay
+        {...defaultProps}
+        autoplay={false}
+        startAt={1}
+        waitForInitialSeek
+      />
+    )
+    expect(previousCue.text).toBe('')
+    expect(nextCue.text).toBe('36')
+    expect(track.mode).toBe('hidden')
+
+    Object.defineProperty(video, 'paused', { configurable: true, value: false })
+    act(() => player.trigger('play'))
+    expect(previousCue.text).toBe('35')
+
+    Object.defineProperty(video, 'paused', { configurable: true, value: true })
+    act(() => player.trigger('pause'))
+    expect(previousCue.text).toBe('')
+    act(() => {
+      player.currentTime(1.04)
+      player.trigger('seeked')
+    })
+    expect(previousCue.text).toBe('35')
+    act(() => {
+      player.currentTime(1)
+      player.trigger('seeked')
+    })
+    expect(previousCue.text).toBe('')
+    unmount()
+    expect(previousCue.text).toBe('35')
+  })
+
   it('finishes the initial clip seek on a time update when seeked is not emitted', () => {
     blockHistoryVar([defaultStepBlock])
     const video = defaultProps.videoRef.current!

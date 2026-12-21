@@ -26,6 +26,8 @@ import { reapplyUnhandledSource } from '../utils/reapplyUnhandledSource'
 import { removeAllRemoteTextTracks } from '../utils/removeAllRemoteTextTracks'
 import VideoJsPlayer from '../utils/videoJsTypes'
 
+import { useClipStartCaptions } from './useClipStartCaptions'
+
 import 'videojs-mux'
 
 /** A subtitle file to offer in the player's subtitle menu. */
@@ -64,6 +66,8 @@ interface InitAndPlayProps {
   reapplyServerSource?: boolean
   /** Keep clipped Mux media hidden and paused until its leading segment padding has been skipped. */
   waitForInitialSeek?: boolean
+  /** Reveal clipped media only after a frame at or beyond its start is presented. */
+  onInitialFrameReady?: () => void
   sourceUrl?: string
 }
 
@@ -90,6 +94,7 @@ export function InitAndPlay({
   subtitleTracks,
   reapplyServerSource = false,
   waitForInitialSeek = false,
+  onInitialFrameReady,
   sourceUrl
 }: InitAndPlayProps): ReactElement {
   const { journey, renderMode } = useJourney()
@@ -100,6 +105,7 @@ export function InitAndPlay({
   const seekKey = `${sourceUrl}:${startAt}`
   const [completedSeek, setCompletedSeek] = useState<string>()
   const initialSeekComplete = !waitForInitialSeek || completedSeek === seekKey
+  useClipStartCaptions(player, startAt ?? 0, waitForInitialSeek)
 
   const muxMetadata = useMemo(() => {
     return journey != null
@@ -162,6 +168,58 @@ export function InitAndPlay({
     setShowPoster(true)
     player.src({ src: sourceUrl, type: 'application/x-mpegURL' })
   }, [player, sourceUrl, setLoading, setShowPoster])
+
+  useEffect(() => {
+    const video = videoRef.current
+    if (player == null || video == null || onInitialFrameReady == null) return
+    const startTime = startAt ?? 0
+    let frameRequest: number | undefined
+    let paintRequest: number | undefined
+    let complete = false
+
+    const reveal = (): void => {
+      if (complete) return
+      complete = true
+      onInitialFrameReady()
+    }
+    const hasFrameCallbacks =
+      typeof video.requestVideoFrameCallback === 'function'
+    if (hasFrameCallbacks) {
+      const checkFrame: VideoFrameRequestCallback = (_now, metadata) => {
+        // currentTime/seeked can report the target while an earlier frame is
+        // still on screen. A paused seek can keep that frame until Play.
+        if (!video.seeking && metadata.mediaTime >= startTime) {
+          reveal()
+          return
+        }
+        frameRequest = video.requestVideoFrameCallback(checkFrame)
+      }
+      frameRequest = video.requestVideoFrameCallback(checkFrame)
+    }
+
+    const checkAfterPaint = (): void => {
+      if (hasFrameCallbacks || complete) return
+      if (paintRequest != null) cancelAnimationFrame(paintRequest)
+      paintRequest = requestAnimationFrame(() => {
+        if (
+          !video.seeking &&
+          video.readyState >= 2 &&
+          video.currentTime >= startTime
+        )
+          reveal()
+      })
+    }
+    player.on(['seeked', 'canplay', 'playing', 'timeupdate'], checkAfterPaint)
+    checkAfterPaint()
+    return () => {
+      if (frameRequest != null) video.cancelVideoFrameCallback(frameRequest)
+      if (paintRequest != null) cancelAnimationFrame(paintRequest)
+      player.off(
+        ['seeked', 'canplay', 'playing', 'timeupdate'],
+        checkAfterPaint
+      )
+    }
+  }, [player, videoRef, startAt, sourceUrl, onInitialFrameReady])
 
   // Initiate video player listeners
   useEffect(() => {
