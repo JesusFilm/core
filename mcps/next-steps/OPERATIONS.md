@@ -147,9 +147,9 @@ The second command checks a rollback and prints previous digests while retaining
 Record evidence by tested commit and manifest, date, operator, command/job, pass/fail counts and sanitized receipt/task identifiers. Retain failures and subsequent reruns. The following remain unexecuted until real environment qualification:
 
 - #10583 provisioning/deployment route, actual IAM/SSM/KMS/security groups/egress, DNS/TLS/issuer separation, provider egress/capability handling and recorded registry/task digests.
-- Assembled Admin/gateway/owning-service/database migration compatibility, old reader/writer exclusion, warmed-cache/private-preview checks and normal human Manage-only Publish.
+- Assembled Admin/gateway/owning-service/database migration compatibility, old reader/writer exclusion, warmed-cache/editor Preview checks and normal human Manage-only Publish.
 - Real ingress limits/timers/stream behavior, two ECS replicas, rolling replacement/drain/abrupt stop, dependency/coordination outages and cross-service pending recovery.
 - Live Cloudflare/Mux dispatch, callbacks, provider-unknown escalation and positive stop evidence; reconcile accepted effects across independent stops.
 - All telemetry/audit copies, exact occurrence-based 90-day deletion, retry/restore cleanup, actual alert delivery, key rotation and owner incident response.
 - Deployment of a known digest, previous-digest rollback and authenticated positive/negative smoke through AWS ingress.
-- Complete registry rerun and actual ChatGPT/Claude sessions, including same-job Admin upload, private preview, human Publish and client-fix redeployment, owned by #10565.
+- Complete registry rerun and actual ChatGPT/Claude sessions, including same-job Admin upload, editor Preview, human Publish and client-fix redeployment, owned by #10565.

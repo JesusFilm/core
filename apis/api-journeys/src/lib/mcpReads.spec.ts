@@ -63,8 +63,8 @@ const config = {
 }
 const permitId = '11111111-1111-4111-8111-111111111111'
 const input = {
-  tool: 'journey_preview' as const,
-  input: { journeyId: 'journey', expectedRevision: '1' }
+  tool: 'journey_read' as const,
+  input: { journeyId: 'journey', view: 'outline' as const, revision: '1' }
 }
 
 function fixture(media = false) {
@@ -563,7 +563,7 @@ describe('dynamic private owner release', () => {
       journeys: [
         {
           id: journey.id,
-          allowedOperations: ['journey_read', 'journey_preview']
+          allowedOperations: ['journey_read']
         }
       ],
       nextCursor: null
@@ -573,17 +573,20 @@ describe('dynamic private owner release', () => {
     ).toBe(200)
   })
 
-  it('reads published private preview under current rights with no visitor effects', async () => {
+  it('returns the Admin editor link for an authorized journey without visitor effects', async () => {
     const { invoke, db } = fixture()
     const response = await invoke()
     expect(response.status).toBe(200)
     expect(response.headers.get('Cache-Control')).toBe('private, no-store')
-    expect(await response.json()).toMatchObject({
-      data: {
-        journeyId: 'journey',
-        previewLink: expect.stringContaining('/journeys/journey/preview')
-      }
+    const { data } = await response.json()
+    expect(data).toMatchObject({
+      journeyId: 'journey',
+      adminLink: 'https://admin.example/journeys/journey',
+      allowedOperations: ['journey_read']
     })
+    expect(data).not.toHaveProperty('previewLink')
+    expect(data).not.toHaveProperty('routeChecklist')
+    expect(JSON.stringify(data)).not.toContain('/preview')
     expect(db.journey.findMany).toHaveBeenLastCalledWith(
       expect.objectContaining({
         where: expect.objectContaining({ aiEditingEnabled: true })
@@ -608,7 +611,7 @@ describe('dynamic private owner release', () => {
       }
       const response = await invoke(
         change === 'payload'
-          ? { ...input, input: { ...input.input, expectedRevision: '2' } }
+          ? { ...input, input: { ...input.input, revision: '2' } }
           : input,
         change === 'subject'
           ? { subject: 'bob' }

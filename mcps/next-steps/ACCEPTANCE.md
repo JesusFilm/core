@@ -60,7 +60,7 @@ Use a new conversation for each major run and one fresh chat on the same connect
 4. Start a fresh chat on the same connection. Read retained history and undo/redo with stable IDs. Commit six batches, inspect the shared five-entry capacity and replay the pruned key. Perform View only, journey removal/re-addition, renewal and disconnect/Pending cases using personal Connected agents and the controlled boundaries below.
 5. Ask for ordinary text/layout improvements, select an existing image, then ask for an image-generation suggestion without accepting it. Inspect provider/job counters after each and prove zero new generation. Then explicitly request generation; retrieve the same job and separately authorize attachment with a fresh revision. Record instruction following separately from deterministic server denials. A model-supplied intent flag is not evidence of the user's request.
 6. Start a synthetic upload. Open its signed-in Admin link, transfer directly to the authorized provider URL and return to the same client/job. Duplicate opens/lost responses must retain the original slot and provider expiry. Check wrong user, reduced/View-only/expired/disconnected origin authority and intervening Admin edits before separate attachment.
-7. Follow both branches in private preview through a normal authorized browser. Verify no visitor/integration/external effects, then hand off to Admin. A human Manager publishes; a journey-only Editor fails. Verify an MCP save/undo/redo paused before commit cannot commit afterward.
+7. Open the returned adminLink in a normal authorized browser and use the editor Preview action to follow both branches. Verify no visitor/integration/external effects. A human Manager publishes; a journey-only Editor fails. Verify published MCP edits preserve publication state and continue to require current edit rights.
 8. Exercise fixed expiry and renewal through the deployed auth route with approved controlled fixtures. Retain old credentials, test both sides of final acceptance, obtain a new server-derived expiry from final approval, and prove no grant expansion, reset of retention/usage, replay duplication or automatic job restart. Repeat the history-retention cutoff just before, at and after 30 days. The production expiry path must remain unchanged.
 
 For every failure record the expected/actual outcome, test ID, owning issue, deployed digest, sanitized receipt/job/task IDs, failure evidence and eventual retest. Compatibility fixes belong to the owning implementation ticket. Merge through the feature queue, redeploy the complete candidate and repeat affected checks in both actual clients.
@@ -192,11 +192,11 @@ respective implementations land.
       only after the corresponding slices land. Check ordinary Admin and public
       playback independently, including that disabling never unpublishes.
 
-Issue #10764 adds dynamic consent and private discovery/read/preview. Local
+Issue #10764 adds dynamic consent and private discovery/reads. Local
 synthetic SDK and database observations do not clear the following checks.
 
 - [ ] Qualify normal Admin/browser/Firebase consent with zero eligible journeys,
-      future team inclusion, translated copy, exact expiry and private previews.
+      future team inclusion, translated copy, exact expiry and editor Preview.
 - [ ] Qualify PostgreSQL 16, compatible image startup and rolling replacement,
       multi-replica ACL/setting/transfer/retirement/expiry/disconnect races,
       final output fencing and rollback. Local observations used PostgreSQL 13.23.
@@ -208,4 +208,4 @@ synthetic SDK and database observations do not clear the following checks.
       to #10765. Check independent surviving rights and restored eligibility on
       the assembled candidate, plus ordinary Admin/public playback regressions.
 
-Every stage and real-client check in the generated plan remains unexecuted in the initial source phase. This includes #10583 AWS setup/deployment; actual IAM/ingress/digests; live providers; complete-registry deployed full-stack tests; normal-browser private preview and human Publish; actual Claude/ChatGPT sign-in, consent, compatibility, tools-only conversation, history, upload, generation, expiry/renewal and conflict recovery; multi-replica races, operational alert delivery, rotation, limits, retention and digest rollback. Client fixes require feature incorporation, stage redeployment and affected retests. No stage/main/production promotion, production-cohort enablement or release approval is claimed. The supervising chat owns the deferred ledger on #10153 and feature merge; implementation agents never merge or close this gate on local results alone.
+Every stage and real-client check in the generated plan remains unexecuted in the initial source phase. This includes #10583 AWS setup/deployment; actual IAM/ingress/digests; live providers; complete-registry deployed full-stack tests; normal-browser editor Preview and human Publish; actual Claude/ChatGPT sign-in, consent, compatibility, tools-only conversation, history, upload, generation, expiry/renewal and conflict recovery; multi-replica races, operational alert delivery, rotation, limits, retention and digest rollback. Client fixes require feature incorporation, stage redeployment and affected retests. No stage/main/production promotion, production-cohort enablement or release approval is claimed. The supervising chat owns the deferred ledger on #10153 and feature merge; implementation agents never merge or close this gate on local results alone.

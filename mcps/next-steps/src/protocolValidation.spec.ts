@@ -9,7 +9,7 @@ import {
   configuredMedia,
   unavailableMedia
 } from '@core/yoga/mcp/mediaAvailability'
-import { maxToolInputBytes } from '@core/yoga/mcp/readContract'
+import { maxToolInputBytes, readRequest } from '@core/yoga/mcp/readContract'
 
 import { createProtocolServer } from './protocol'
 import type { ReadSession } from './reads'
@@ -128,6 +128,29 @@ const toolFailure = z.object({
   })
 })
 
+describe('Admin review handoff', () => {
+  it('omits private preview from discovery and rejects calls before dispatch', async () => {
+    const read = vi.fn<ReadSession['read']>().mockResolvedValue({
+      contractVersion: '1',
+      journeys: []
+    })
+    await withProtocol(read, async (call, listTools) => {
+      const listing = await listTools()
+      expect(JSON.stringify(listing).includes('journey_preview')).toBe(false)
+      expect(JSON.stringify(listing)).not.toContain('private playback')
+      read.mockClear()
+      const input = { journeyId: 'journey', expectedRevision: '1' }
+      expect(await call('journey_preview', input)).toMatchObject({
+        error: { code: -32602, message: 'Unknown tool' }
+      })
+      expect(read).not.toHaveBeenCalled()
+      expect(
+        readRequest.safeParse({ tool: 'journey_preview', input }).success
+      ).toBe(false)
+    })
+  })
+})
+
 describe('poll option guidance in tool discovery', () => {
   it('advertises the creation and resulting-total cap once in the form guidance', async () => {
     const read = vi.fn<ReadSession['read']>().mockResolvedValue({
@@ -196,6 +219,7 @@ describe('social preview authoring discovery', () => {
         ({ name }) => name === 'journey_edit'
       )
       expect(edit?.description).toMatch(/^Call journey_activity start/)
+      expect(edit?.description).toContain('Use the returned adminLink')
       for (const reminder of [
         'substantive follow-up',
         'finish when done',
@@ -285,6 +309,8 @@ describe('social preview authoring discovery', () => {
         expect(response).toMatchObject({
           result: { structuredContent: receipt }
         })
+        expect(JSON.stringify(response)).not.toContain('/preview')
+        expect(JSON.stringify(response)).not.toContain('previewLink')
         expect(JSON.stringify(response)).toContain(
           'historical operation receipt'
         )
