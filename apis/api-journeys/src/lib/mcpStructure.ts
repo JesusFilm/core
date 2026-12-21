@@ -18,6 +18,7 @@ import {
   mediaCommandNames,
   mediaSourceKey
 } from '@core/yoga/mcp/mediaContract'
+import { normalizeActionPhone } from '@core/yoga/mcp/phoneAction'
 import {
   type PresentationField,
   type PresentationInverse,
@@ -939,7 +940,7 @@ export async function planStructure(
     else if (action.kind === 'chat')
       next.chatUrl = normalizeActionUrl(action.chatUrl)
     else {
-      next.phone = action.phone
+      next.phone = normalizeActionPhone(action.phone, action.countryCode)
       next.countryCode = action.countryCode
       next.contactAction = action.kind === 'sms' ? 'text' : 'call'
     }

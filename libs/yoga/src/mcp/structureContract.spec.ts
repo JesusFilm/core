@@ -201,6 +201,68 @@ describe('closed structure and navigation contract', () => {
     expect(actionValue.parse(action)).toEqual(action)
   })
 
+  it.each(['phone', 'sms'] as const)(
+    'validates complete %s length boundaries including the selected prefix',
+    (kind) => {
+      for (const phone of [
+        '+123',
+        '+123456789012345',
+        '23',
+        '23456789012345'
+      ]) {
+        const action = { kind, phone, countryCode: 'US' }
+        expect(actionValue.parse(action)).toEqual(action)
+      }
+      for (const phone of [
+        '+12',
+        '+1234567890123456',
+        '2',
+        '234567890123456'
+      ]) {
+        expect(
+          actionValue.safeParse({ kind, phone, countryCode: 'US' }).success
+        ).toBe(false)
+      }
+      expect(
+        actionValue.parse({ kind, phone: '1234567890123', countryCode: 'GB' })
+      ).toEqual({ kind, phone: '1234567890123', countryCode: 'GB' })
+      expect(
+        actionValue.safeParse({
+          kind,
+          phone: '12345678901234',
+          countryCode: 'GB'
+        }).success
+      ).toBe(false)
+      expect(
+        actionValue.parse({
+          kind,
+          phone: '+1 (268) 555-5555',
+          countryCode: 'AG'
+        })
+      ).toEqual({ kind, phone: '+1 (268) 555-5555', countryCode: 'AG' })
+    }
+  )
+
+  it.each(['phone', 'sms'] as const)(
+    'rejects overlong destinations and unknown countries for %s actions',
+    (kind) => {
+      expect(
+        actionValue.safeParse({
+          kind,
+          phone: '+1555555555555555',
+          countryCode: 'US'
+        }).success
+      ).toBe(false)
+      expect(
+        actionValue.safeParse({
+          kind,
+          phone: '+15555555555',
+          countryCode: 'ZZ'
+        }).success
+      ).toBe(false)
+    }
+  )
+
   it.each([
     { kind: 'link', url: 'javascript:alert(1)' },
     { kind: 'link', url: 'data:text/html,script' },

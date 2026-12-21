@@ -551,6 +551,36 @@ describe('media placement guidance in tool discovery', () => {
 })
 
 describe('protocol input validation and denial projection', () => {
+  it.each(['phone', 'sms'] as const)(
+    'rejects invalid %s destinations before invoking the owner',
+    async (kind) => {
+      const read = vi.fn<ReadSession['read']>()
+      await withProtocol(read, async (call) => {
+        for (const destination of [
+          { phone: '+1555555555555555', countryCode: 'US' },
+          { phone: '+15555555555', countryCode: 'ZZ' }
+        ]) {
+          const response = await call('journey_edit', {
+            journeyId: 'journey',
+            expectedRevision: '1',
+            idempotencyKey: 'invalid-phone-destination',
+            commands: [
+              {
+                type: 'action_set',
+                block: { id: 'button' },
+                action: { kind, ...destination }
+              }
+            ]
+          })
+          expect(
+            toolFailure.parse(response).result.structuredContent.code
+          ).toBe('VALIDATION_FAILED')
+          expect(read).not.toHaveBeenCalled()
+        }
+      })
+    }
+  )
+
   it.each([
     { limit: 0 },
     { query: 'private-input-sentinel', unexpected: true }
