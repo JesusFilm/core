@@ -1,5 +1,6 @@
 import { generateKeyPairSync, randomUUID } from 'node:crypto'
 
+import orderBy from 'lodash/orderBy'
 import { mockDeep } from 'vitest-mock-extended'
 
 import type {
@@ -32,6 +33,150 @@ import { readJourneyActivity, signalJourneyActivity } from './mcpActivity'
 import { type JourneyEditHooks, createJourneyEditHandler } from './mcpEdits'
 import { resolveEditMedia } from './mcpMediaClient'
 import { emptyBlock } from './mcpStructureState'
+
+describe('Last modified after MCP saves', () => {
+  it('advances the journey timestamp for a block-only save with one history action', async () => {
+    const now = new Date('2026-12-20T12:00:00Z')
+    const { invoke, edit, journey, state } = fixture({ now: () => now })
+    const otherJourney = {
+      id: 'other',
+      updatedAt: new Date('2026-12-20T00:00:00Z')
+    }
+    const lastModifiedOrder = () =>
+      orderBy([journey, otherJourney], 'updatedAt', 'desc').map(({ id }) => id)
+    expect(lastModifiedOrder()).toEqual(['other', 'journey'])
+
+    const response = await invoke(edit())
+
+    expect(response.status).toBe(200)
+    expect(journey.updatedAt).toEqual(now)
+    expect(lastModifiedOrder()).toEqual(['journey', 'other'])
+    expect(state().blocks.find(({ id }) => id === 'text')?.content).toBe(
+      'Changed'
+    )
+    expect(state().history).toHaveLength(1)
+    expect(state().events).toMatchObject([{ kind: 'edit' }])
+  })
+
+  it('keeps the timestamp for a rejected save', async () => {
+    const { invoke, edit, journey, state } = fixture({
+      now: () => new Date('2026-12-20T12:00:00Z')
+    })
+    const updatedAt = journey.updatedAt
+    const before = structuredClone(state())
+
+    const response = await invoke(edit(undefined, '99'))
+    expect((await response.json()).data.code).toBe('REVISION_CONFLICT')
+    expect(journey.updatedAt).toEqual(updatedAt)
+    expect(state()).toEqual(before)
+  })
+
+  it('keeps the timestamp for a semantic no-op', async () => {
+    const { db, invoke, edit, journey, state } = fixture({
+      now: () => new Date('2026-12-20T12:00:00Z')
+    })
+    const updatedAt = journey.updatedAt
+
+    const response = await invoke(
+      edit([{ type: 'typography_set', blockId: 'text', content: 'Original' }])
+    )
+
+    expect(response.status).toBe(200)
+    expect(journey.updatedAt).toEqual(updatedAt)
+    expect(db.journey.update).not.toHaveBeenCalled()
+    expect(state().revision).toBe(1n)
+    expect(state().history).toHaveLength(0)
+    expect(state().events).toHaveLength(0)
+  })
+
+  it('keeps the timestamp and original receipt on an exact replay at a later time', async () => {
+    let time = new Date('2026-12-20T12:00:00Z')
+    const { invoke, edit, journey, state } = fixture({ now: () => time })
+    const request = edit()
+    const response = await invoke(request)
+    expect(response.status).toBe(200)
+    const receipt = await response.json()
+    const updatedAt = journey.updatedAt
+    const committed = structuredClone(state())
+    time = new Date('2026-12-20T13:00:00Z')
+
+    const replay = await invoke(request)
+
+    expect(replay.status).toBe(200)
+    expect(await replay.json()).toEqual(receipt)
+    expect(journey.updatedAt).toEqual(updatedAt)
+    expect(state()).toEqual(committed)
+  })
+
+  it.each(['after_content', 'after_history', 'before_commit'] as const)(
+    'rolls back the timestamp with the edit on failure at %s',
+    async (failurePoint) => {
+      const now = new Date('2026-12-20T12:00:00Z')
+      let timestampBeforeFailure: Date | undefined
+      const { invoke, edit, journey, state } = fixture({
+        now: () => now,
+        checkpoint: async (point) => {
+          if (point !== failurePoint) return
+          timestampBeforeFailure = journey.updatedAt
+          throw new Error('Controlled rollback')
+        }
+      })
+      const updatedAt = journey.updatedAt
+      const before = structuredClone(state())
+
+      expect((await invoke(edit())).status).not.toBe(200)
+      expect(timestampBeforeFailure).toEqual(now)
+      expect(journey.updatedAt).toEqual(updatedAt)
+      expect(state()).toEqual(before)
+    }
+  )
+
+  it('advances the timestamp for undo and redo without adding history entries or replay actions', async () => {
+    let time = new Date('2026-12-20T12:00:00Z')
+    const { invoke, edit, journey, state } = fixture({ now: () => time })
+    const saved = await invoke(edit())
+    expect(saved.status).toBe(200)
+    const { data: receipt } = await saved.json()
+
+    for (const [tool, content, saveTime] of [
+      ['journey_undo', 'Original', '2026-12-20T13:00:00Z'],
+      ['journey_redo', 'Changed', '2026-12-20T14:00:00Z']
+    ] as const) {
+      time = new Date(saveTime)
+      const request: ReadRequest = {
+        tool,
+        input: {
+          journeyId: 'journey',
+          expectedRevision: state().revision.toString(),
+          entryId: receipt.historyId,
+          idempotencyKey: randomUUID()
+        }
+      }
+      const response = await invoke(request)
+      expect(response.status).toBe(200)
+      const result = await response.json()
+      expect(journey.updatedAt).toEqual(new Date(saveTime))
+      expect(state().blocks.find(({ id }) => id === 'text')?.content).toBe(
+        content
+      )
+      expect(state().history).toHaveLength(1)
+      expect(state().history[0].id).toBe(receipt.historyId)
+      const committed = structuredClone(state())
+      time = new Date(time.getTime() + 60000)
+      const replay = await invoke(request)
+      expect(replay.status).toBe(200)
+      expect(await replay.json()).toEqual(result)
+      expect(journey.updatedAt).toEqual(new Date(saveTime))
+      expect(state()).toEqual(committed)
+    }
+    expect(state().events.map(({ kind }) => kind)).toEqual([
+      'edit',
+      'undo',
+      'redo'
+    ])
+    expect(state().operations).toHaveLength(3)
+  })
+})
 
 describe('committed Admin notices', () => {
   it('starts visible activity on the first content-changing save without an explicit signal', async () => {
@@ -359,6 +504,7 @@ function fixture(hooks: JourneyEditHooks = {}, media = false) {
     id: 'journey',
     slug: 'saved-journey',
     publishedAt: new Date('2026-11-01T00:00:00Z'),
+    updatedAt: new Date('2026-12-19T00:00:00Z'),
     menuStepBlockId: null,
     logoImageBlockId: null as string | null,
     teamId: 'team',
@@ -424,6 +570,10 @@ function fixture(hooks: JourneyEditHooks = {}, media = false) {
   db.journey.findMany.mockResolvedValue([])
   db.journey.findFirst.mockResolvedValue(null)
   db.journey.findUniqueOrThrow.mockImplementation(() => resolved(journey))
+  db.journey.update.mockImplementation(({ data }) => {
+    Object.assign(journey, data)
+    return resolved(journey)
+  })
   db.journeyProfile.findUnique.mockResolvedValue({
     acceptedTermsAt: new Date()
   } as never)
@@ -643,7 +793,8 @@ function fixture(hooks: JourneyEditHooks = {}, media = false) {
       activity,
       revision,
       effects,
-      notice
+      notice,
+      journeyUpdatedAt: journey.updatedAt
     })
     try {
       return await (callback as (tx: PrismaClient) => Promise<unknown>)(db)
@@ -656,6 +807,7 @@ function fixture(hooks: JourneyEditHooks = {}, media = false) {
       activity = saved.activity
       revision = saved.revision
       notice = saved.notice
+      journey.updatedAt = saved.journeyUpdatedAt
       throw error
     }
   })
