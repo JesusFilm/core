@@ -33,7 +33,6 @@ import {
   listInput,
   maxStructuredResultBytes,
   maxToolInputBytes,
-  previewInput,
   readFailure,
   readRequest,
   resultContractVersion,
@@ -245,7 +244,7 @@ export function createProtocolServer(reads?: ReadSession): McpServer {
     {
       name: 'journey_edit',
       description:
-        'Call journey_activity start before discussing, planning or editing. Renew on each substantive follow-up and finish when done. Content-changing saves start or renew activity; use the returned activity.activityId. Its expiry is a snapshot at commit, and a replayed receipt does not mean activity is still live. ' +
+        'Call journey_activity start before discussing, planning or editing. Renew on each substantive follow-up and finish when done. Content-changing saves start or renew activity; use the returned activity.activityId. Its expiry is a snapshot at commit, and a replayed receipt does not mean activity is still live. Use the returned adminLink to review saved changes in the Admin editor, where the author can open Preview. ' +
         'Published edits are live saved changes and preserve publication state. Public cache delivery is durable and retryable. A receipt publicDelivery pending state is a snapshot at commit, not a delivery acknowledgment. Never repeat a saved edit to refresh a page. Save one atomic batch of at most 50 commands and 200 affected objects in an existing AI-enabled ordinary draft or published journey. Combine supported structure, routing, content and presentation commands in one save and one undo entry. Never split a requested atomic gesture across saves. Read affected content and routes first. Supply current expectedRevision. ' +
         revisionConflictGuidance +
         uncertainWriteGuidance +
@@ -339,16 +338,6 @@ export function createProtocolServer(reads?: ReadSession): McpServer {
       },
       outputSchema: {
         ...z.toJSONSchema(operationResult, { io: 'output' }),
-        type: 'object' as const
-      },
-      annotations: { readOnlyHint: true, destructiveHint: false }
-    },
-    {
-      name: 'journey_preview',
-      description:
-        'Get a private playback handoff for the saved revision and a bounded route checklist. Opening the link requires current human Admin access. External actions, visitor events and submissions are disabled. A human with Manage rights publishes in the normal Admin editor.',
-      inputSchema: {
-        ...z.toJSONSchema(previewInput, { io: 'input' }),
         type: 'object' as const
       },
       annotations: { readOnlyHint: true, destructiveHint: false }
@@ -449,9 +438,7 @@ export function createProtocolServer(reads?: ReadSession): McpServer {
                   ? 'Returned retained batches and current undo/redo availability for this connection.'
                   : tool.name === 'journey_read'
                     ? 'Read the authorized journey page. Preserve omitted content and follow nextCursor.'
-                    : tool.name === 'journey_preview'
-                      ? 'Returned the authorized private playback handoff. Open it with your Admin identity. Publish from the normal Admin editor.'
-                      : 'Returned the authorized historical operation receipt. Its revision and optional activity describe the saved operation at commit; replay does not start or renew activity or confirm it is still live.',
+                    : 'Returned the authorized historical operation receipt. Its revision and optional activity describe the saved operation at commit; replay does not start or renew activity or confirm it is still live.',
         tool.inputSchema,
         tool.name
       )

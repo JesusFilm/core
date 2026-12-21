@@ -9,7 +9,7 @@ import {
   configuredMedia,
   unavailableMedia
 } from '@core/yoga/mcp/mediaAvailability'
-import { maxToolInputBytes } from '@core/yoga/mcp/readContract'
+import { maxToolInputBytes, readRequest } from '@core/yoga/mcp/readContract'
 
 import { createProtocolServer } from './protocol'
 import type { ReadSession } from './reads'
@@ -128,154 +128,27 @@ const toolFailure = z.object({
   })
 })
 
-describe('stale edit recovery guidance', () => {
-  it.each(['journey_edit', 'journey_undo', 'journey_redo'])(
-    'guides a confirmed %s conflict through a fresh read and validation before retrying',
-    async (tool) => {
-      const failure = {
-        contractVersion: '1' as const,
-        kind: 'operation_failure' as const,
-        code: 'REVISION_CONFLICT' as const
-      }
-      const read = vi.fn<ReadSession['read']>().mockResolvedValue(failure)
-      await withProtocol(read, async (call) => {
-        const response = await call(tool, {
-          journeyId: 'journey',
-          expectedRevision: '1',
-          idempotencyKey: 'controlled-stale-edit',
-          ...(tool === 'journey_edit'
-            ? {
-                commands: [
-                  {
-                    type: 'typography_set',
-                    blockId: 'text',
-                    content: 'Changed'
-                  }
-                ]
-              }
-            : { entryId: '11111111-1111-4111-8111-111111111111' })
-        })
-        expect(response).toMatchObject({
-          result: { isError: true, structuredContent: failure }
-        })
-        const message = JSON.stringify(response)
-        for (const instruction of [
-          'confirmed rejection',
-          'journey_read',
-          'affected content',
-          'planned operation still applies',
-          'fresh expectedRevision',
-          'new idempotencyKey',
-          'preserve human changes'
-        ])
-          expect(message).toContain(instruction)
-        if (tool !== 'journey_edit') {
-          expect(message).toContain('journey_history')
-          expect(message).toContain('same entryId')
-          expect(message).toContain('eligible under current authorization')
-        }
-        expect(read).toHaveBeenCalledOnce()
-      })
-    }
-  )
-
-  it('advertises distinct confirmed-conflict and uncertain-outcome recovery for edits and history', async () => {
+describe('Admin review handoff', () => {
+  it('omits private preview from discovery and rejects calls before dispatch', async () => {
     const read = vi.fn<ReadSession['read']>().mockResolvedValue({
       contractVersion: '1',
       journeys: []
     })
-    await withProtocol(read, async (_call, listTools) => {
-      const { tools } = z
-        .object({
-          result: z.object({
-            tools: z.array(
-              z.object({ name: z.string(), description: z.string() })
-            )
-          })
-        })
-        .parse(await listTools()).result
-      for (const name of ['journey_edit', 'journey_undo', 'journey_redo']) {
-        const description = tools.find(
-          (tool) => tool.name === name
-        )!.description
-        for (const instruction of [
-          'confirmed rejection',
-          'planned operation still applies',
-          'fresh expectedRevision',
-          'new idempotencyKey',
-          'unconfirmed',
-          'exact idempotencyKey and payload, including the old expectedRevision'
-        ])
-          expect(description).toContain(instruction)
-        if (name !== 'journey_edit') {
-          expect(description).toContain('same entryId')
-          expect(description).toContain('eligible under current authorization')
-        }
-      }
+    await withProtocol(read, async (call, listTools) => {
+      const listing = await listTools()
+      expect(JSON.stringify(listing).includes('journey_preview')).toBe(false)
+      expect(JSON.stringify(listing)).not.toContain('private playback')
+      read.mockClear()
+      const input = { journeyId: 'journey', expectedRevision: '1' }
+      expect(await call('journey_preview', input)).toMatchObject({
+        error: { code: -32602, message: 'Unknown tool' }
+      })
+      expect(read).not.toHaveBeenCalled()
+      expect(
+        readRequest.safeParse({ tool: 'journey_preview', input }).success
+      ).toBe(false)
     })
   })
-
-  it.each(['journey_undo', 'journey_redo'])(
-    'explains a %s history conflict without inviting an overwrite',
-    async (tool) => {
-      const read = vi.fn<ReadSession['read']>().mockResolvedValue({
-        contractVersion: '1',
-        kind: 'operation_failure',
-        code: 'HISTORY_CONFLICT'
-      })
-      await withProtocol(read, async (call) => {
-        const response = await call(tool, {
-          journeyId: 'journey',
-          entryId: '11111111-1111-4111-8111-111111111111',
-          expectedRevision: '3',
-          idempotencyKey: 'controlled-history-conflict'
-        })
-        expect(toolFailure.parse(response).result.structuredContent.code).toBe(
-          'HISTORY_CONFLICT'
-        )
-        expect(JSON.stringify(response)).toContain('preserve human changes')
-        expect(JSON.stringify(response)).toContain(
-          'stop and explain the conflict'
-        )
-        expect(read).toHaveBeenCalledOnce()
-      })
-    }
-  )
-
-  it.each([
-    'DEPENDENCY_UNAVAILABLE',
-    'ACCESS_DENIED_OR_NOT_FOUND',
-    'REVISION_CONFLICT'
-  ])(
-    'does not treat %s as a confirmed version rejection or retry editing',
-    async (code) => {
-      const read = vi
-        .fn<ReadSession['read']>()
-        .mockRejectedValue(new Error(code))
-      await withProtocol(read, async (call) => {
-        const response = await call('journey_edit', {
-          journeyId: 'journey',
-          expectedRevision: '1',
-          idempotencyKey: 'controlled-uncertain-edit',
-          commands: [
-            { type: 'typography_set', blockId: 'text', content: 'Changed' }
-          ]
-        })
-        expect(toolFailure.parse(response).result.structuredContent.code).toBe(
-          code === 'REVISION_CONFLICT' ? 'ACCESS_DENIED_OR_NOT_FOUND' : code
-        )
-        expect(JSON.stringify(response)).not.toContain('new idempotencyKey')
-        expect(JSON.stringify(response)).not.toContain('confirmed rejection')
-        if (code === 'ACCESS_DENIED_OR_NOT_FOUND')
-          expect(JSON.stringify(response)).toContain('Do not retry editing')
-        if (code === 'DEPENDENCY_UNAVAILABLE')
-          expect(JSON.stringify(response)).toContain(
-            'exact idempotencyKey and payload, including the old expectedRevision'
-          )
-        expect(read).toHaveBeenCalledOnce()
-      })
-    }
-  )
 })
 
 describe('reorder guidance in tool discovery', () => {
@@ -913,6 +786,156 @@ describe('protocol input validation and denial projection', () => {
         )
         if (failure === 'RESULT_EXPIRED')
           expect(JSON.stringify(response)).not.toContain(failure)
+      })
+    }
+  )
+})
+
+describe('stale edit recovery guidance', () => {
+  it.each(['journey_edit', 'journey_undo', 'journey_redo'])(
+    'guides a confirmed %s conflict through a fresh read and validation before retrying',
+    async (tool) => {
+      const failure = {
+        contractVersion: '1' as const,
+        kind: 'operation_failure' as const,
+        code: 'REVISION_CONFLICT' as const
+      }
+      const read = vi.fn<ReadSession['read']>().mockResolvedValue(failure)
+      await withProtocol(read, async (call) => {
+        const response = await call(tool, {
+          journeyId: 'journey',
+          expectedRevision: '1',
+          idempotencyKey: 'controlled-stale-edit',
+          ...(tool === 'journey_edit'
+            ? {
+                commands: [
+                  {
+                    type: 'typography_set',
+                    blockId: 'text',
+                    content: 'Changed'
+                  }
+                ]
+              }
+            : { entryId: '11111111-1111-4111-8111-111111111111' })
+        })
+        expect(response).toMatchObject({
+          result: { isError: true, structuredContent: failure }
+        })
+        const message = JSON.stringify(response)
+        for (const instruction of [
+          'confirmed rejection',
+          'journey_read',
+          'affected content',
+          'planned operation still applies',
+          'fresh expectedRevision',
+          'new idempotencyKey',
+          'preserve human changes'
+        ])
+          expect(message).toContain(instruction)
+        if (tool !== 'journey_edit') {
+          expect(message).toContain('journey_history')
+          expect(message).toContain('same entryId')
+          expect(message).toContain('eligible under current authorization')
+        }
+        expect(read).toHaveBeenCalledOnce()
+      })
+    }
+  )
+
+  it('advertises distinct confirmed-conflict and uncertain-outcome recovery for edits and history', async () => {
+    const read = vi.fn<ReadSession['read']>().mockResolvedValue({
+      contractVersion: '1',
+      journeys: []
+    })
+    await withProtocol(read, async (_call, listTools) => {
+      const { tools } = z
+        .object({
+          result: z.object({
+            tools: z.array(
+              z.object({ name: z.string(), description: z.string() })
+            )
+          })
+        })
+        .parse(await listTools()).result
+      for (const name of ['journey_edit', 'journey_undo', 'journey_redo']) {
+        const description = tools.find(
+          (tool) => tool.name === name
+        )!.description
+        for (const instruction of [
+          'confirmed rejection',
+          'planned operation still applies',
+          'fresh expectedRevision',
+          'new idempotencyKey',
+          'unconfirmed',
+          'exact idempotencyKey and payload, including the old expectedRevision'
+        ])
+          expect(description).toContain(instruction)
+        if (name !== 'journey_edit') {
+          expect(description).toContain('same entryId')
+          expect(description).toContain('eligible under current authorization')
+        }
+      }
+    })
+  })
+
+  it.each(['journey_undo', 'journey_redo'])(
+    'explains a %s history conflict without inviting an overwrite',
+    async (tool) => {
+      const read = vi.fn<ReadSession['read']>().mockResolvedValue({
+        contractVersion: '1',
+        kind: 'operation_failure',
+        code: 'HISTORY_CONFLICT'
+      })
+      await withProtocol(read, async (call) => {
+        const response = await call(tool, {
+          journeyId: 'journey',
+          entryId: '11111111-1111-4111-8111-111111111111',
+          expectedRevision: '3',
+          idempotencyKey: 'controlled-history-conflict'
+        })
+        expect(toolFailure.parse(response).result.structuredContent.code).toBe(
+          'HISTORY_CONFLICT'
+        )
+        expect(JSON.stringify(response)).toContain('preserve human changes')
+        expect(JSON.stringify(response)).toContain(
+          'stop and explain the conflict'
+        )
+        expect(read).toHaveBeenCalledOnce()
+      })
+    }
+  )
+
+  it.each([
+    'DEPENDENCY_UNAVAILABLE',
+    'ACCESS_DENIED_OR_NOT_FOUND',
+    'REVISION_CONFLICT'
+  ])(
+    'does not treat %s as a confirmed version rejection or retry editing',
+    async (code) => {
+      const read = vi
+        .fn<ReadSession['read']>()
+        .mockRejectedValue(new Error(code))
+      await withProtocol(read, async (call) => {
+        const response = await call('journey_edit', {
+          journeyId: 'journey',
+          expectedRevision: '1',
+          idempotencyKey: 'controlled-uncertain-edit',
+          commands: [
+            { type: 'typography_set', blockId: 'text', content: 'Changed' }
+          ]
+        })
+        expect(toolFailure.parse(response).result.structuredContent.code).toBe(
+          code === 'REVISION_CONFLICT' ? 'ACCESS_DENIED_OR_NOT_FOUND' : code
+        )
+        expect(JSON.stringify(response)).not.toContain('new idempotencyKey')
+        expect(JSON.stringify(response)).not.toContain('confirmed rejection')
+        if (code === 'ACCESS_DENIED_OR_NOT_FOUND')
+          expect(JSON.stringify(response)).toContain('Do not retry editing')
+        if (code === 'DEPENDENCY_UNAVAILABLE')
+          expect(JSON.stringify(response)).toContain(
+            'exact idempotencyKey and payload, including the old expectedRevision'
+          )
+        expect(read).toHaveBeenCalledOnce()
       })
     }
   )
