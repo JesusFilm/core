@@ -1486,7 +1486,7 @@ describe('ConnectedAgents', () => {
         ).toBeVisible()
         const deadline = screen
           .getByText(/If approved now, access expires at/)
-          .textContent!.split('If approved now, access expires at ')[1]
+          .textContent.split('If approved now, access expires at ')[1]
           .split('. The chosen')[0]
         expect(deadline).toContain(
           new Date(estimatedExpiry).toLocaleTimeString(locale, {

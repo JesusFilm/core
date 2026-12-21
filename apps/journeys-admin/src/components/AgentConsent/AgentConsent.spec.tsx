@@ -67,7 +67,7 @@ function jsonResponse(body: unknown, status = 200): Response {
 }
 
 function consentDeadline(notice: HTMLElement): string {
-  return notice.textContent!.split('Access expires at ')[1].split('. Using')[0]
+  return notice.textContent.split('Access expires at ')[1].split('. Using')[0]
 }
 
 describe('AgentConsent', () => {
