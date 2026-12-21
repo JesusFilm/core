@@ -1,4 +1,5 @@
 import { generateKeyPairSync, randomUUID } from 'node:crypto'
+import { EventEmitter } from 'node:events'
 
 import { createLaunchDarklyClient } from '@core/shared/ui/getLaunchDarklyClient'
 import { auth } from '@core/yoga/firebaseClient'
@@ -171,11 +172,12 @@ describe('versioned owning-service results', () => {
     ).toEqual({ ...data, availableFeatures: [] })
   })
 
-  function authoringSession(
+  function authoringFixture(
     evaluate: AuthoringFeatures['evaluate'] = async () => [],
     deadlineAt?: number,
     mode: 'edit' | 'view' = 'edit',
-    targeting?: unknown
+    targeting?: unknown,
+    logger: Parameters<typeof createReadSession>[5] = { info: discoveryLog }
   ) {
     const keys = generateKeyPairSync('rsa', { modulusLength: 2048 })
     const trust = {
@@ -212,7 +214,7 @@ describe('versioned owning-service results', () => {
     fetchMock
       .mockReset()
       .mockResolvedValueOnce(Response.json({ credential, targeting }))
-    return createReadSession(
+    const reads = createReadSession(
       {
         ...config(),
         issuerUrl: new URL(trust.issuer),
@@ -228,8 +230,13 @@ describe('versioned owning-service results', () => {
         close: vi.fn()
       },
       deadlineAt,
-      { info: discoveryLog }
+      logger
     )
+    return { reads, credential }
+  }
+
+  function authoringSession(...args: Parameters<typeof authoringFixture>) {
+    return authoringFixture(...args).reads
   }
 
   it('keeps both flags discoverable when a duplicate Firebase lookup would take 400 ms', async () => {
@@ -243,13 +250,13 @@ describe('versioned owning-service results', () => {
       valid: true,
       toJSON: () => ({ aiChatEditor: true, websiteMode: true })
     }))
-    vi.mocked(createLaunchDarklyClient).mockReturnValue({
-      waitForInitialization: async () => undefined,
-      initialized: () => true,
-      allFlagsState,
-      close: vi.fn(),
-      on: vi.fn()
-    } as unknown as ReturnType<typeof createLaunchDarklyClient>)
+    vi.mocked(createLaunchDarklyClient).mockReturnValue(
+      Object.assign(new EventEmitter(), {
+        initialized: () => true,
+        allFlagsState,
+        close: vi.fn()
+      }) as unknown as ReturnType<typeof createLaunchDarklyClient>
+    )
     let lookupDelayMs = 0
     vi.mocked(auth.getUser)
       .mockClear()
@@ -398,6 +405,121 @@ describe('versioned owning-service results', () => {
     expect(evaluate).not.toHaveBeenCalled()
   })
 
+  it.each([
+    { snapshotDelayMs: 100, identitySource: 'firebase_fallback' },
+    { snapshotDelayMs: 400, identitySource: 'firebase_fallback' },
+    { snapshotDelayMs: 100, identitySource: 'exchange' },
+    { snapshotDelayMs: 400, identitySource: 'exchange' }
+  ])(
+    'restores commands and tool features after a $snapshotDelayMs ms snapshot delay with $identitySource targeting',
+    async ({ snapshotDelayMs, identitySource }) => {
+      vi.useFakeTimers()
+      let interrupt!: () => void
+      let sdkCount = 0
+      let enabled = true
+      const logger = { info: vi.fn() }
+      vi.mocked(auth.getUser)
+        .mockClear()
+        .mockResolvedValue({ uid: 'alice' } as Awaited<
+          ReturnType<typeof auth.getUser>
+        >)
+      const targeting =
+        identitySource === 'exchange'
+          ? {
+              key: 'alice',
+              email: 'private-targeting-sentinel@synthetic.example'
+            }
+          : undefined
+      vi.mocked(createLaunchDarklyClient).mockImplementation(
+        (_key, options) => {
+          const replacement = sdkCount++ > 0
+          interrupt = () =>
+            options!.logger!.warn('private-provider-warning-sentinel')
+          const events = new EventEmitter()
+          let snapshotReady = !replacement
+          if (replacement) {
+            setTimeout(() => {
+              snapshotReady = true
+              events.emit('ready')
+            }, snapshotDelayMs)
+          }
+          return {
+            initialized: () => snapshotReady,
+            allFlagsState: async () => ({
+              valid: true,
+              toJSON: () => ({ aiChatEditor: enabled, websiteMode: enabled })
+            }),
+            close: vi.fn(),
+            on: events.on.bind(events),
+            removeListener: events.removeListener.bind(events)
+          } as unknown as ReturnType<typeof createLaunchDarklyClient>
+        }
+      )
+      const flags = createAuthoringFeatures('private-sdk-key-sentinel', logger)
+      const { reads, credential } = authoringFixture(
+        flags.evaluate,
+        undefined,
+        'edit',
+        targeting,
+        logger
+      )
+      const owner = {
+        contractVersion: '1',
+        commands: ['card_chat_set', 'card_slug_set', 'typography_set'],
+        content: 'private-content-sentinel'
+      }
+      fetchMock
+        .mockReset()
+        .mockImplementation(async (url) =>
+          url === 'http://127.0.0.1:4002/internal/reads/exchange'
+            ? Response.json({ credential, targeting })
+            : Response.json({ data: owner })
+        )
+      const journey = {
+        tool: 'journey_read' as const,
+        input: { journeyId: 'journey', view: 'settings' as const }
+      }
+      try {
+        expect((await reads.read(journey)).commands).toEqual(owner.commands)
+        expect(await reads.features()).toEqual(['aiChatEditor', 'websiteMode'])
+        interrupt()
+        const recovering = reads.read(journey)
+        await vi.advanceTimersByTimeAsync(Math.min(snapshotDelayMs, 250))
+        const during = await recovering
+        expect(during.content).toBe(owner.content)
+        expect(during.commands).toEqual(
+          snapshotDelayMs > 250 ? ['typography_set'] : owner.commands
+        )
+        if (snapshotDelayMs > 250) {
+          expect(logger.info).toHaveBeenCalledWith(
+            expect.objectContaining({
+              event: 'mcp_discovery',
+              identitySource,
+              operation: 'journey_read',
+              outcome: 'deadline',
+              durationMs: 250,
+              timeoutMs: 250
+            })
+          )
+          await vi.advanceTimersByTimeAsync(snapshotDelayMs - 250)
+          expect(during.commands).toEqual(['typography_set'])
+        }
+        expect((await reads.read(journey)).commands).toEqual(owner.commands)
+        expect(await reads.features()).toEqual(['aiChatEditor', 'websiteMode'])
+        enabled = false
+        expect((await reads.read(journey)).commands).toEqual(['typography_set'])
+        expect(await reads.features()).toEqual([])
+        expect(sdkCount).toBe(2)
+        if (targeting) expect(auth.getUser).not.toHaveBeenCalled()
+        else expect(auth.getUser).toHaveBeenCalledWith('alice')
+        expect(JSON.stringify(logger.info.mock.calls)).not.toContain('sentinel')
+      } finally {
+        await flags.close()
+        vi.useRealTimers()
+      }
+    }
+  )
+
   it.each(['journey_read', 'journey_history', 'journeys_list'] as const)(
     'bounds optional capabilities for %s and discards late approvals',
     async (tool) => {
@@ -471,13 +593,57 @@ describe('versioned owning-service results', () => {
 
   it('skips optional evaluation when the remaining request budget belongs to output authorization', async () => {
     const evaluate = vi.fn<AuthoringFeatures['evaluate']>()
-    const reads = authoringSession(evaluate, Date.now() + 15000)
+    const logger = { info: vi.fn() }
+    const reads = authoringSession(
+      evaluate,
+      Date.now() + 15000,
+      'edit',
+      undefined,
+      logger
+    )
     fetchMock.mockResolvedValueOnce(
       Response.json({ data: { contractVersion: '1', journeys: [] } })
     )
     const page = await reads.read(request)
     expect(page.availableFeatures).toEqual([])
     expect(evaluate).not.toHaveBeenCalled()
+    expect(logger.info).toHaveBeenCalledWith(
+      expect.objectContaining({
+        event: 'mcp_discovery',
+        outcome: 'budget_exhausted',
+        timeoutMs: 0
+      })
+    )
+  })
+
+  it('uses only the remaining discovery budget and preserves the final authorization window', async () => {
+    vi.useFakeTimers()
+    const evaluation =
+      deferred<Awaited<ReturnType<AuthoringFeatures['evaluate']>>>()
+    const logger = { info: vi.fn() }
+    const reads = authoringSession(
+      () => evaluation.promise,
+      Date.now() + 15050,
+      'edit',
+      undefined,
+      logger
+    )
+    try {
+      const pending = reads.features()
+      await vi.advanceTimersByTimeAsync(50)
+      expect(await pending).toEqual([])
+      expect(logger.info).toHaveBeenCalledWith(
+        expect.objectContaining({
+          event: 'mcp_discovery',
+          outcome: 'deadline',
+          durationMs: 50,
+          timeoutMs: 50
+        })
+      )
+    } finally {
+      evaluation.resolve([])
+      vi.useRealTimers()
+    }
   })
 
   it('removes gated capabilities when an evaluator rejects', async () => {
