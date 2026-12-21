@@ -238,6 +238,7 @@ export function JourneyDetailsDialog({
                     id="title"
                     name="title"
                     label={t('Title')}
+                    disabled={saving || isSubmitting}
                     fullWidth
                     value={values.title}
                     variant="filled"
@@ -250,6 +251,7 @@ export function JourneyDetailsDialog({
                     id="description"
                     name="description"
                     label={t('Description')}
+                    disabled={saving || isSubmitting}
                     helperText={t('Only you and other editors can see this')}
                     fullWidth
                     value={values.description}
@@ -259,6 +261,7 @@ export function JourneyDetailsDialog({
                     onChange={handleChange}
                   />
                   <LanguageAutocomplete
+                    disabled={saving || isSubmitting}
                     onChange={async (value) =>
                       await setFieldValue('language', value)
                     }

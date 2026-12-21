@@ -176,15 +176,47 @@ describe('JourneyDetailsDialog', () => {
     }
   }
 
-  it('keeps Save, Cancel and the AI draft locked across optimistic details reinitialization and both writes', async () => {
+  function pendingAiSave() {
+    let complete: (() => void) | undefined
+    const aiLink = new ApolloLink((operation, forward) => {
+      if (operation.operationName !== 'JourneyAiEditingSet')
+        return forward(operation)
+      return new Observable((observer) => {
+        complete = () => {
+          observer.next({
+            data: { journeyAiEditingSet: enabledAiState }
+          })
+          observer.complete()
+        }
+      })
+    })
+    return {
+      aiLink,
+      complete: async () => {
+        expect(complete).toBeDefined()
+        await act(async () => complete?.())
+      }
+    }
+  }
+
+  function expectDetailsDisabled(disabled: boolean) {
+    for (const control of [
+      screen.getByRole('textbox', { name: 'Title' }),
+      screen.getByRole('textbox', { name: 'Description' }),
+      screen.getByRole('combobox', { name: 'Language' })
+    ]) {
+      if (disabled) expect(control).toBeDisabled()
+      else expect(control).toBeEnabled()
+    }
+  }
+
+  it('keeps all fields locked across optimistic details reinitialization and both writes', async () => {
     const details = pendingDetailsSave()
-    const saveAi = vi.fn(() => ({
-      data: { journeyAiEditingSet: enabledAiState }
-    }))
-    const write = renderAiEditingDialog(
-      [aiQuery(), { request: aiMutation, result: saveAi, delay: 80 }],
-      { syncJourneyTitle: true, detailsLink: details.detailsLink }
-    )
+    const ai = pendingAiSave()
+    const write = renderAiEditingDialog([aiQuery()], {
+      syncJourneyTitle: true,
+      detailsLink: ApolloLink.from([details.detailsLink, ai.aiLink])
+    })
     fireEvent.click(await screen.findByRole('switch'))
     fireEvent.change(screen.getByRole('textbox', { name: 'Title' }), {
       target: { value: 'Changed title' }
@@ -198,6 +230,7 @@ describe('JourneyDetailsDialog', () => {
     )
     expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled()
     expect(screen.getByRole('switch')).toBeDisabled()
+    expectDetailsDisabled(true)
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
     expect(onClose).not.toHaveBeenCalled()
     await details.complete()
@@ -205,13 +238,40 @@ describe('JourneyDetailsDialog', () => {
       expect(write).toHaveBeenCalledWith('JourneyAiEditingSet')
     )
     expect(screen.getByRole('button', { name: 'Cancel' })).toBeDisabled()
+    expectDetailsDisabled(true)
     expect(onClose).not.toHaveBeenCalled()
-    await waitFor(() => expect(saveAi).toHaveBeenCalledOnce())
+    await ai.complete()
     await waitFor(() => expect(onClose).toHaveBeenCalledOnce())
     expect(write.mock.calls).toEqual([
       ['TitleDescLanguageUpdate'],
       ['JourneyAiEditingSet']
     ])
+  })
+
+  it('prevents details edits while an AI-only save is pending', async () => {
+    const ai = pendingAiSave()
+    const write = renderAiEditingDialog([aiQuery()], {
+      detailsLink: ai.aiLink
+    })
+    const title = screen.getByRole('textbox', { name: 'Title' })
+    const description = screen.getByRole('textbox', { name: 'Description' })
+    expectDetailsDisabled(false)
+    fireEvent.click(await screen.findByRole('switch'))
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() =>
+      expect(write).toHaveBeenCalledWith('JourneyAiEditingSet')
+    )
+    expectDetailsDisabled(true)
+    await userEvent.type(title, 'Unsubmitted title')
+    await userEvent.type(description, 'Unsubmitted description')
+    expect(title).toHaveValue(defaultJourney.title)
+    expect(description).toHaveValue(defaultJourney.description)
+    expect(onClose).not.toHaveBeenCalled()
+    expect(write.mock.calls).toEqual([['JourneyAiEditingSet']])
+    await ai.complete()
+    await waitFor(() => expect(onClose).toHaveBeenCalledOnce())
+    fireEvent.click(await screen.findByRole('button', { name: 'Reopen details' }))
+    expectDetailsDisabled(false)
   })
 
   it('does not let a pending details save apply or close an externally reopened dialog draft', async () => {
@@ -314,6 +374,7 @@ describe('JourneyDetailsDialog', () => {
     await waitFor(() =>
       expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled()
     )
+    expectDetailsDisabled(false)
     expect(screen.getByRole('switch')).toBeChecked()
   })
 
@@ -481,6 +542,7 @@ describe('JourneyDetailsDialog', () => {
     ).not.toBeInTheDocument()
     const saveButton = screen.getByRole('button', { name: 'Save' })
     await waitFor(() => expect(saveButton).toBeEnabled())
+    expectDetailsDisabled(false)
     fireEvent.click(saveButton)
     await waitFor(() => expect(retry).toHaveBeenCalledOnce())
     await waitFor(() => expect(onClose).toHaveBeenCalledOnce())
