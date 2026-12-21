@@ -11,6 +11,9 @@ import OidcProvider, {
 } from 'oidc-provider'
 import type { MockInstance } from 'vitest'
 
+import type { UserAIAgent } from '@core/prisma/users/authorizationClient'
+import { dynamicPolicy } from '@core/yoga/mcp/accessPolicy'
+
 import { createAuthorization } from './authorization'
 import { environmentBinding, readConfig } from './config'
 import { createAgentGrant } from './consent'
@@ -18,7 +21,7 @@ import { IdentityIneligible } from './identity'
 import { createMetadataFetcher } from './metadataFetch'
 import { retireAccount } from './permissions'
 import { requestGateSnapshots } from './store'
-import { type Database, digest } from './store'
+import { type Database, adapterFactory, digest } from './store'
 
 vi.mock('./metadataFetch', { spy: true })
 vi.mock('./permissions', { spy: true })
@@ -122,8 +125,11 @@ function databaseFixture() {
     },
     agentAccessReview: cleanup(),
     agentRenewalReview: cleanup(),
-    oAuthArtifact: cleanup(),
-    connectionChange: { findMany: vi.fn().mockResolvedValue([]) },
+    oAuthArtifact: { ...cleanup(), findFirst: vi.fn(), upsert: vi.fn() },
+    connectionChange: {
+      findMany: vi.fn().mockResolvedValue([]),
+      findFirst: vi.fn().mockResolvedValue(null)
+    },
     authorizationGate: {
       upsert: vi
         .fn()
@@ -131,7 +137,11 @@ function databaseFixture() {
     },
     userAIAgent: {
       findMany: vi.fn().mockResolvedValue([]),
-      create: vi.fn()
+      findUnique: vi.fn(),
+      findUniqueOrThrow: vi.fn(),
+      create: vi.fn(),
+      update: vi.fn(),
+      updateMany: vi.fn()
     }
   }
   db.$transaction.mockImplementation(
@@ -194,7 +204,9 @@ describe('consent HTTP handler units', () => {
     step = 'details',
     body: unknown = {},
     origin = config.AUTH_ADMIN_ORIGIN,
-    path = `/interaction/interaction-a/${step}`
+    path = `/interaction/interaction-a/${step}`,
+    next: (ctx: Parameters<typeof handler>[0]) => Promise<void> = async () =>
+      undefined
   ) {
     const headers: Record<string, string> = {
       Origin: origin,
@@ -207,15 +219,15 @@ describe('consent HTTP handler units', () => {
         headers: { host: new URL(config.AUTH_ISSUER).host }
       }),
       res: {},
+      cookies: { get: vi.fn(), set: vi.fn() },
       state: {},
       status: 200,
       body: undefined as unknown,
       get: (name: string) => headers[name] ?? '',
       set: vi.fn()
     }
-    await handler(
-      ctx as unknown as Parameters<typeof handler>[0],
-      async () => undefined
+    await handler(ctx as unknown as Parameters<typeof handler>[0], () =>
+      next(ctx as unknown as Parameters<typeof handler>[0])
     )
     return ctx
   }
@@ -237,6 +249,174 @@ describe('consent HTTP handler units', () => {
     expect(next).toHaveBeenCalledOnce()
     return ctx
   }
+
+  it.each([
+    ['fresh', 'abandoned'],
+    ['fresh', 'failed'],
+    ['fresh', 'complete'],
+    ['reconnect', 'abandoned'],
+    ['reconnect', 'failed'],
+    ['reconnect', 'complete']
+  ] as const)(
+    'keeps %s approval pending until successful credential issuance: %s',
+    async (kind, completion) => {
+      const csrf = 'synthetic-csrf-at-least-32-characters'
+      const reviewToken = 'synthetic-review-at-least-32-characters'
+      let connection: UserAIAgent = {
+        ...dynamicPolicy,
+        id: 'connection-a',
+        grantId: 'previous-grant',
+        profileId: 'profile-alice',
+        userId: evidence.userId,
+        clientId: 'client-a',
+        environment: 'local',
+        firebaseCreatedAt: evidence.createdAt,
+        firebaseAuthTime: evidence.authTime,
+        mode: 'edit',
+        journeyIds: [],
+        version: 1,
+        historyGeneration: 0,
+        displayName: null,
+        approvedAt: now,
+        expiresAt: new Date(now.getTime() + 604800000),
+        revokedAt: null,
+        credentialsPending: false
+      }
+      db.userAIAgent.create.mockImplementation(async ({ data }) => {
+        connection = { ...connection, ...data }
+        return { ...connection }
+      })
+      db.userAIAgent.update.mockImplementation(async ({ data }) => {
+        Object.assign(connection, data)
+        return { ...connection }
+      })
+      db.userAIAgent.updateMany.mockImplementation(async ({ where, data }) => {
+        expect(where).toMatchObject({
+          grantId: connection.grantId
+        })
+        Object.assign(connection, data)
+        return { count: 1 }
+      })
+      db.userAIAgent.findUnique.mockImplementation(async () => ({
+        ...connection
+      }))
+      db.userAIAgent.findUniqueOrThrow.mockImplementation(async () => ({
+        ...connection
+      }))
+      db.userAIAgent.findMany.mockImplementation(async () =>
+        connection.revokedAt ? [] : [{ ...connection }]
+      )
+      const review = {
+        ...existing,
+        ...dynamicPolicy,
+        csrfHash: digest(csrf),
+        reviewHash: digest(reviewToken),
+        mode: 'edit',
+        approvedAt: now,
+        expiresAt: connection.expiresAt,
+        connectionId: kind === 'reconnect' ? connection.id : null,
+        connectionVersion: 1
+      }
+      db.consentReview.findUnique.mockResolvedValue(review)
+      db.consentReview.updateMany.mockResolvedValue({ count: 1 })
+      interaction.mockResolvedValue({
+        uid: existing.interactionId,
+        params: { client_id: 'client-a', scope: 'journeys:read journeys:edit' }
+      } as never)
+      vi.spyOn(runtime.provider.Grant.prototype, 'save').mockResolvedValue(
+        'approved-grant'
+      )
+      vi.spyOn(runtime.provider, 'interactionResult').mockResolvedValue(
+        `${config.AUTH_ISSUER}/auth/interaction-a`
+      )
+      expect(
+        await request('decision', { csrf, reviewToken, decision: 'approve' })
+      ).toMatchObject({ status: 200 })
+      const list = () =>
+        request('', {}, config.AUTH_ADMIN_ORIGIN, '/connections')
+      expect((await list()).body).toMatchObject({
+        connections: [
+          {
+            id: connection.id,
+            status: 'pending',
+            credentialsPending: true,
+            mode: 'edit'
+          }
+        ]
+      })
+      if (completion !== 'abandoned') {
+        db.oAuthArtifact.findFirst.mockResolvedValue({ consumedAt: now })
+        const token = {
+          grantId: connection.grantId,
+          accountId: evidence.userId,
+          clientId: connection.clientId,
+          aud: config.AUTH_AUDIENCE,
+          scope: 'journeys:read journeys:edit'
+        }
+        const tokenResponse = await request(
+          '',
+          {},
+          '',
+          '/token',
+          async (ctx) => {
+            await adapterFactory(
+              db as unknown as Database,
+              config,
+              identity.check
+            )('AccessToken').upsert('issued-access-token', token, 300)
+            expect((await list()).body).toMatchObject({
+              connections: [
+                {
+                  id: connection.id,
+                  status: 'pending',
+                  credentialsPending: true
+                }
+              ]
+            })
+            Object.defineProperty(ctx, 'oidc', {
+              value: { entities: { AccessToken: token } }
+            })
+            if (completion === 'failed') {
+              ctx.status = 500
+              ctx.body = { error: 'server_error' }
+              return
+            }
+            ctx.status = 200
+            ctx.body = {
+              access_token: 'issued-access-token',
+              refresh_token: 'issued-refresh-token',
+              token_type: 'Bearer'
+            }
+          }
+        )
+        expect(tokenResponse.status).toBe(completion === 'complete' ? 200 : 500)
+        expect((await list()).body).toMatchObject({
+          connections: [
+            {
+              id: connection.id,
+              status: completion === 'complete' ? 'active' : 'pending',
+              credentialsPending: completion !== 'complete',
+              mode: 'edit'
+            }
+          ]
+        })
+      }
+      db.$queryRaw.mockResolvedValue([
+        { time: connection.expiresAt, generation: 0, open: true }
+      ])
+      expect((await list()).body).toMatchObject({
+        connections: [
+          {
+            id: connection.id,
+            status: 'expired',
+            credentialsPending: completion !== 'complete'
+          }
+        ]
+      })
+      connection.revokedAt = connection.expiresAt
+      expect((await list()).body).toMatchObject({ connections: [] })
+    }
+  )
 
   it.each([
     '/.well-known/oauth-authorization-server',
