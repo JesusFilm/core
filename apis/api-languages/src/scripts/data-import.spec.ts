@@ -164,8 +164,53 @@ describe('data-import script', () => {
     expect(process.exit).toHaveBeenCalledWith(0)
   })
 
-  it('should throw an error if DB_SEED_PATH is not set', async () => {
+  it('should fetch a presigned backup URL from api-gateway when DB_BACKUP_JWT is set', async () => {
     delete process.env.DB_SEED_PATH
+    process.env.DB_BACKUP_JWT = 'test-firebase-jwt'
+    process.env.DB_BACKUP_GATEWAY_URL = 'https://gateway.example.com/'
+
+    const mockFetch = global.fetch as Mock
+    mockFetch.mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      statusText: 'OK',
+      json: vi.fn().mockResolvedValueOnce({
+        data: {
+          languagesDatabaseBackup: {
+            url: 'https://r2.example.com/signed/languages-backup.sql.gz',
+            expiresAt: '2026-12-21T12:00:00.000Z',
+            size: 1000,
+            lastModified: '2026-12-21T00:05:00.000Z'
+          }
+        }
+      })
+    })
+
+    await main()
+
+    expect(mockFetch).toHaveBeenNthCalledWith(
+      1,
+      'https://gateway.example.com/',
+      expect.objectContaining({
+        method: 'POST',
+        headers: expect.objectContaining({
+          Authorization: 'JWT test-firebase-jwt'
+        })
+      })
+    )
+    expect(mockFetch).toHaveBeenNthCalledWith(
+      2,
+      'https://r2.example.com/signed/languages-backup.sql.gz',
+      expect.any(Object)
+    )
+    expect(process.exit).toHaveBeenCalledWith(0)
+  })
+
+  it('should throw an error if neither auth credentials nor DB_SEED_PATH are set', async () => {
+    delete process.env.DB_SEED_PATH
+    delete process.env.DB_BACKUP_JWT
+    delete process.env.DB_BACKUP_EMAIL
+    delete process.env.DB_BACKUP_PASSWORD
 
     await main()
 

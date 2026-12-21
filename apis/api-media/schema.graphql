@@ -254,6 +254,21 @@ input CloudflareR2MultipartUploadedPartInput {
   eTag: String!
 }
 
+"""Presigned download details for a sanitized developer database backup"""
+type DatabaseBackup {
+  """Short-lived presigned URL for downloading the gzipped SQL backup"""
+  url: String!
+
+  """Timestamp when the presigned download URL expires"""
+  expiresAt: DateTime!
+
+  """Compressed backup size in bytes"""
+  size: BigInt!
+
+  """Timestamp when the backup object was last uploaded"""
+  lastModified: DateTime!
+}
+
 """
 A date string, such as 2007-12-03, compliant with the `full-date` format outlined in section 5.6 of the RFC 3339 profile of the ISO 8601 standard for representation of dates and times using the Gregorian calendar.
 """
@@ -370,6 +385,7 @@ enum MediaRole {
   youtubeAdmin
   shortLinkEditor
   shortLinkAdmin
+  developer
 }
 
 type Mutation {
@@ -1175,6 +1191,16 @@ type Query {
   youtubeVideoByVideoId(youtubeVideoId: ID!): YoutubeVideo
   arclightApiKeys: [ArclightApiKey!]!
   arclightApiKeyByKey(key: String!): ArclightApiKey
+
+  """
+  Returns a short-lived presigned download URL for the latest sanitized media database backup (requires the developer media role or superAdmin).
+  """
+  mediaDatabaseBackup: DatabaseBackup!
+
+  """
+  Returns a short-lived presigned download URL for the latest sanitized languages database backup (requires the developer media role or superAdmin).
+  """
+  languagesDatabaseBackup: DatabaseBackup!
 }
 
 union QueryGetMyGeneratedMuxSubtitleTrackResult = Error | QueryGetMyGeneratedMuxSubtitleTrackSuccess

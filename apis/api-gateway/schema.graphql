@@ -2033,6 +2033,14 @@ type Query @join__type(graph: API_ANALYTICS)  @join__type(graph: API_JOURNEYS_MO
   youtubeVideoByVideoId(youtubeVideoId: ID!) : YoutubeVideo @join__field(graph: API_MEDIA) 
   arclightApiKeys: [ArclightApiKey!]! @join__field(graph: API_MEDIA) 
   arclightApiKeyByKey(key: String!) : ArclightApiKey @join__field(graph: API_MEDIA) 
+  """
+  Returns a short-lived presigned download URL for the latest sanitized media database backup (requires the developer media role or superAdmin).
+  """
+  mediaDatabaseBackup: DatabaseBackup! @join__field(graph: API_MEDIA) 
+  """
+  Returns a short-lived presigned download URL for the latest sanitized languages database backup (requires the developer media role or superAdmin).
+  """
+  languagesDatabaseBackup: DatabaseBackup! @join__field(graph: API_MEDIA) 
   me(input: MeInput) : User @join__field(graph: API_USERS) 
   user(id: ID!) : AuthenticatedUser @join__field(graph: API_USERS) 
   userByEmail(email: String!) : AuthenticatedUser @join__field(graph: API_USERS) 
@@ -5327,6 +5335,28 @@ type CloudflareR2MultipartPreparedPart @join__type(graph: API_MEDIA)  {
   partNumber: Int
 }
 
+"""
+Presigned download details for a sanitized developer database backup
+"""
+type DatabaseBackup @join__type(graph: API_MEDIA)  {
+  """
+  Short-lived presigned URL for downloading the gzipped SQL backup
+  """
+  url: String!
+  """
+  Timestamp when the presigned download URL expires
+  """
+  expiresAt: DateTime!
+  """
+  Compressed backup size in bytes
+  """
+  size: BigInt!
+  """
+  Timestamp when the backup object was last uploaded
+  """
+  lastModified: DateTime!
+}
+
 type FixAlgoliaVideoVariantIndexIssuesResult @join__type(graph: API_MEDIA)  {
   fixedCount: Int
   failedCount: Int
@@ -6997,6 +7027,7 @@ enum MediaRole @join__type(graph: API_MEDIA)  {
   youtubeAdmin @join__enumValue(graph: API_MEDIA) 
   shortLinkEditor @join__enumValue(graph: API_MEDIA) 
   shortLinkAdmin @join__enumValue(graph: API_MEDIA) 
+  developer @join__enumValue(graph: API_MEDIA) 
 }
 
 enum ImageAspectRatio @join__type(graph: API_MEDIA)  {

@@ -25,6 +25,7 @@ import './taxonomy'
 import './youtube'
 import './youtubeVideo'
 import './arclightApiKey'
+import './backup'
 
 import { builder } from './builder'
 

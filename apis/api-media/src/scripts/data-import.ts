@@ -14,6 +14,7 @@ import { createGunzip } from 'zlib'
 import { prisma } from '../../../../libs/prisma/media/src/client'
 
 // Constants
+const DEFAULT_GATEWAY_URL = 'https://api-gateway.central.jesusfilm.org/'
 const GZIPPED_BACKUP_FILE_NAME = 'media-backup.sql.gz'
 const BACKUP_FILE_NAME = 'media-backup.sql'
 const PROCESSED_BACKUP_FILE_NAME = 'media-backup-processed.sql'
@@ -21,6 +22,124 @@ const CLOUDFLARE_IMAGES_FILE_NAME = 'cloudflareImage-system-data.sql.gz'
 const CLOUDFLARE_IMAGES_SQL_FILE_NAME = 'cloudflareImage-system-data.sql'
 const PROCESSED_CLOUDFLARE_IMAGES_SQL_FILE_NAME =
   'cloudflareImage-system-data-processed.sql'
+
+const MEDIA_DATABASE_BACKUP_QUERY = `
+  query MediaDatabaseBackup {
+    mediaDatabaseBackup {
+      url
+      expiresAt
+      size
+      lastModified
+    }
+  }
+`
+
+interface MediaDatabaseBackupGraphQLResponse {
+  data?: {
+    mediaDatabaseBackup?: {
+      url: string
+      expiresAt: string
+      size: number | string
+      lastModified: string
+    } | null
+  }
+  errors?: Array<{ message: string }>
+}
+
+async function resolveFirebaseIdToken(): Promise<string | null> {
+  const directToken =
+    process.env.DB_BACKUP_JWT?.trim() || process.env.MEDIA_BACKUP_JWT?.trim()
+  if (directToken != null && directToken !== '') {
+    return directToken
+  }
+
+  const apiKey = process.env.FIREBASE_API_KEY?.trim()
+  const email =
+    process.env.DB_BACKUP_EMAIL?.trim() ||
+    process.env.MEDIA_BACKUP_EMAIL?.trim()
+  const password =
+    process.env.DB_BACKUP_PASSWORD?.trim() ||
+    process.env.MEDIA_BACKUP_PASSWORD?.trim()
+  if (
+    apiKey == null ||
+    apiKey === '' ||
+    email == null ||
+    email === '' ||
+    password == null ||
+    password === ''
+  ) {
+    return null
+  }
+
+  const response = await fetch(
+    `https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=${encodeURIComponent(apiKey)}`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email, password, returnSecureToken: true })
+    }
+  )
+
+  if (!response.ok) {
+    const errorText = await response
+      .text()
+      .catch(() => 'No error text available')
+    throw new Error(
+      `Firebase sign-in failed: ${response.status} ${response.statusText} - ${errorText}`
+    )
+  }
+
+  const payload = (await response.json()) as { idToken?: string }
+  if (payload.idToken == null || payload.idToken === '') {
+    throw new Error('Firebase sign-in response did not include an idToken')
+  }
+
+  return payload.idToken
+}
+
+async function fetchPresignedBackupUrl(token: string): Promise<string> {
+  const gatewayUrl =
+    process.env.DB_BACKUP_GATEWAY_URL?.trim() ||
+    process.env.MEDIA_BACKUP_GATEWAY_URL?.trim() ||
+    process.env.GATEWAY_URL?.trim() ||
+    DEFAULT_GATEWAY_URL
+
+  console.log(`Requesting media database backup URL from ${gatewayUrl}`)
+
+  const response = await fetch(gatewayUrl, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `JWT ${token}`
+    },
+    body: JSON.stringify({
+      query: MEDIA_DATABASE_BACKUP_QUERY
+    })
+  })
+
+  if (!response.ok) {
+    const errorText = await response
+      .text()
+      .catch(() => 'No error text available')
+    throw new Error(
+      `Failed to request media backup URL: ${response.status} ${response.statusText} - ${errorText}`
+    )
+  }
+
+  const payload = (await response.json()) as MediaDatabaseBackupGraphQLResponse
+  if (payload.errors != null && payload.errors.length > 0) {
+    throw new Error(
+      `GraphQL error requesting media backup URL: ${payload.errors.map((e) => e.message).join('; ')}`
+    )
+  }
+
+  const url = payload.data?.mediaDatabaseBackup?.url
+  if (url == null || url === '') {
+    throw new Error('mediaDatabaseBackup query returned no download URL')
+  }
+
+  return url
+}
 
 /**
  * Downloads a file from a URL and saves it locally
@@ -408,40 +527,50 @@ async function main(): Promise<void> {
     console.log('Starting data import script')
 
     // Check required environment variables
-    if (!process.env.DB_SEED_PATH) {
-      throw new Error('DB_SEED_PATH environment variable is not set')
-    }
     if (!process.env.PG_DATABASE_URL_MEDIA) {
       throw new Error('PG_DATABASE_URL_MEDIA environment variable is not set')
     }
 
-    const baseUrl = process.env.DB_SEED_PATH
-    // Ensure the base URL ends with a slash if not already
-    const normalizedBaseUrl = baseUrl.endsWith('/') ? baseUrl : `${baseUrl}/`
-    const mainBackupUrl = `${normalizedBaseUrl}${GZIPPED_BACKUP_FILE_NAME}`
-    const cloudflareImagesUrl = `${normalizedBaseUrl}${CLOUDFLARE_IMAGES_FILE_NAME}`
+    const token = await resolveFirebaseIdToken()
+    let mainBackupUrl: string
+    let cloudflareImagesUrl: string | null = null
+
+    if (token != null) {
+      mainBackupUrl = await fetchPresignedBackupUrl(token)
+    } else if (process.env.DB_SEED_PATH) {
+      const baseUrl = process.env.DB_SEED_PATH
+      const normalizedBaseUrl = baseUrl.endsWith('/') ? baseUrl : `${baseUrl}/`
+      mainBackupUrl = `${normalizedBaseUrl}${GZIPPED_BACKUP_FILE_NAME}`
+      cloudflareImagesUrl = `${normalizedBaseUrl}${CLOUDFLARE_IMAGES_FILE_NAME}`
+    } else {
+      throw new Error(
+        'Set DB_BACKUP_JWT (or FIREBASE_API_KEY + DB_BACKUP_EMAIL + DB_BACKUP_PASSWORD) to fetch from api-media, or set DB_SEED_PATH'
+      )
+    }
 
     try {
       const tempDir = join(process.cwd(), 'imports')
       await fsPromises.mkdir(tempDir, { recursive: true })
 
-      // Step 1: Download both files
+      // Step 1: Download backup file(s)
       console.log('Step 1: Downloading backup files')
 
       // Download main backup
       files.mainGzipped = join(tempDir, GZIPPED_BACKUP_FILE_NAME)
       await downloadFile(mainBackupUrl, files.mainGzipped)
 
-      // Download CloudflareImage data
-      files.cloudflareGzipped = join(tempDir, CLOUDFLARE_IMAGES_FILE_NAME)
-      try {
-        await downloadFile(cloudflareImagesUrl, files.cloudflareGzipped)
-      } catch (error) {
-        const typedError =
-          error instanceof Error ? error : new Error(String(error))
-        console.warn(`CloudflareImage data not found: ${typedError.message}`)
-        console.warn('Will continue with main import only')
-        files.cloudflareGzipped = null
+      // Download legacy separate CloudflareImage data if using DB_SEED_PATH
+      if (cloudflareImagesUrl != null) {
+        files.cloudflareGzipped = join(tempDir, CLOUDFLARE_IMAGES_FILE_NAME)
+        try {
+          await downloadFile(cloudflareImagesUrl, files.cloudflareGzipped)
+        } catch (error) {
+          const typedError =
+            error instanceof Error ? error : new Error(String(error))
+          console.warn(`CloudflareImage data not found: ${typedError.message}`)
+          console.warn('Will continue with main import only')
+          files.cloudflareGzipped = null
+        }
       }
 
       // Step 2: Decompress files

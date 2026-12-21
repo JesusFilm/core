@@ -17,15 +17,17 @@ nx run api-media:data-import
 The script requires the following environment variables:
 
 - `PG_DATABASE_URL_MEDIA`: The connection string to the PostgreSQL database (required)
-- `DB_SEED_PATH`: The path or URL to the SQL backup file's location (required)
-  - Local file: Provide the directory path where the backup is located
-  - Remote URL: Provide a base URL where the backup can be downloaded from
+- Authentication for `api-media`'s `mediaDatabaseBackup` query (requires the `developer` `MediaRole` or `superAdmin`):
+  - `DB_BACKUP_JWT` (or `MEDIA_BACKUP_JWT`): Firebase ID token sent as `Authorization: JWT <token>`, **or**
+  - `FIREBASE_API_KEY`, `DB_BACKUP_EMAIL`, `DB_BACKUP_PASSWORD`: exchanged via Firebase sign-in for an ID token
+  - `DB_BACKUP_GATEWAY_URL` (optional, falls back to `GATEWAY_URL`, then `https://api-gateway.central.jesusfilm.org/`)
+- `DB_SEED_PATH` (optional override): Base URL for a custom/local backup mirror when not fetching via `mediaDatabaseBackup`
 
 ### Example
 
 ```bash
-# Import from a remote URL
-DB_SEED_PATH="https://example.com/backups" \
+# Import via api-gateway using a developer Firebase JWT
+DB_BACKUP_JWT="<firebase-id-token>" \
 PG_DATABASE_URL_MEDIA="postgresql://postgres:postgres@localhost:5432/media" \
 nx run api-media:data-import
 ```
@@ -66,17 +68,15 @@ If any error occurs, the script will exit with a non-zero code and display an ap
 
 ## Using Data Export Files
 
-The data-export BullMQ job exports the api-media database in a format that can be directly imported with psql. The job runs automatically on a daily schedule and uploads the exports to Cloudflare R2 storage.
+The data-export BullMQ job exports a sanitized dump of the api-media database in a format that can be directly imported with psql. The job runs automatically on a daily schedule and uploads `backups/media-backup.sql.gz` to the private backups R2 bucket (`CLOUDFLARE_R2_BACKUPS_BUCKET`).
 
 ### Importing a Data Export
 
-To import a data export file, use one of the following methods:
+Developers with the `developer` `MediaRole` (or `superAdmin`) can fetch a short-lived presigned download URL via `api-media`'s `mediaDatabaseBackup` GraphQL query, or run `nx run api-media:data-import` with `DB_BACKUP_JWT` set.
+
+If you already have the compressed file locally:
 
 ```bash
-# If you have the compressed file locally
-gunzip -c media-backup.sql.gz | psql -U postgres -d media
-
-# Or if you downloaded from R2
 gunzip -c media-backup.sql.gz | psql -U postgres -d media
 ```
 
@@ -84,9 +84,10 @@ gunzip -c media-backup.sql.gz | psql -U postgres -d media
 
 The data export has the following characteristics:
 
-1. Uses PLAIN SQL format with INSERT statements rather than COPY commands
-2. Excludes non-essential tables like CloudflareImage, MuxVideo, CloudflareR2, and UserMediaRole
-3. Removes schema ownership and privileges for compatibility
+1. Assembles `pre-data`, sanitized `data` (`--inserts`), and `post-data` into a single `media-backup.sql.gz` archive
+2. Preserves full table schemas while excluding row data (`--exclude-table-data`) from prod-only asset/role/operational/user tables (`CloudflareImage`, `MuxVideo`, `CloudflareR2`, `UserMediaRole`, `MuxSubtitleTrack`, `VideoVariantUpload`, `VideoVariantReconciliation`, `Playlist`, `PlaylistItem`, `UserMediaProfile`, `_UserMediaProfileToVideo`, `ShortLink`, `ShortLinkCampaign`, `_ShortLinkToShortLinkCampaign`, `ShortLinkGlobalSlug`, `ShortLinkDestinationHistory`, `ShortLinkBlocklistDomain`)
+3. Nulls out nullable `CloudflareR2` and `MuxVideo` foreign keys on `VideoVariant`, `VideoVariantDownload`, and `VideoSubtitle` before foreign-key constraints are restored, and splices back catalog `CloudflareImage` rows (`videoId IS NOT NULL`) with `uploadUrl`, `userId`, and `teamId` scrubbed
+4. Removes schema ownership, privileges, publications, and subscriptions for portability
 
 You can trigger a manual export using:
 

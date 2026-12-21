@@ -17,20 +17,55 @@ import { logger as baseLogger } from '../../../logger'
 const BACKUP_FILE_NAME = 'languages-backup.sql'
 const GZIPPED_BACKUP_FILE_NAME = `${BACKUP_FILE_NAME}.gz`
 
+export const EXCLUDED_DATA_TABLES = ['UserLanguageRole'] as const
+
+export function quoteTablePattern(table: string): string {
+  return `public."${table}"`
+}
+
+function requireNonEmptyEnv(
+  label: string,
+  ...values: Array<string | undefined>
+): string {
+  for (const value of values) {
+    const trimmed = value?.trim()
+    if (trimmed != null && trimmed !== '') {
+      return trimmed
+    }
+  }
+  throw new Error(`Missing ${label}`)
+}
+
+function getBackupsBucket(): string {
+  return requireNonEmptyEnv(
+    'CLOUDFLARE_R2_BACKUPS_BUCKET',
+    process.env.CLOUDFLARE_R2_BACKUPS_BUCKET
+  )
+}
+
 function getS3Client(): S3Client {
-  if (process.env.CLOUDFLARE_R2_ENDPOINT == null)
-    throw new Error('Missing CLOUDFLARE_R2_ENDPOINT')
-  if (process.env.CLOUDFLARE_R2_ACCESS_KEY_ID == null)
-    throw new Error('Missing CLOUDFLARE_R2_ACCESS_KEY_ID')
-  if (process.env.CLOUDFLARE_R2_SECRET == null)
-    throw new Error('Missing CLOUDFLARE_R2_SECRET')
+  const endpoint = requireNonEmptyEnv(
+    'CLOUDFLARE_R2_BACKUPS_ENDPOINT or CLOUDFLARE_R2_ENDPOINT',
+    process.env.CLOUDFLARE_R2_BACKUPS_ENDPOINT,
+    process.env.CLOUDFLARE_R2_ENDPOINT
+  )
+  const accessKeyId = requireNonEmptyEnv(
+    'CLOUDFLARE_R2_BACKUPS_ACCESS_KEY_ID or CLOUDFLARE_R2_ACCESS_KEY_ID',
+    process.env.CLOUDFLARE_R2_BACKUPS_ACCESS_KEY_ID,
+    process.env.CLOUDFLARE_R2_ACCESS_KEY_ID
+  )
+  const secretAccessKey = requireNonEmptyEnv(
+    'CLOUDFLARE_R2_BACKUPS_SECRET or CLOUDFLARE_R2_SECRET',
+    process.env.CLOUDFLARE_R2_BACKUPS_SECRET,
+    process.env.CLOUDFLARE_R2_SECRET
+  )
 
   return new S3Client({
     region: 'auto',
-    endpoint: process.env.CLOUDFLARE_R2_ENDPOINT,
+    endpoint,
     credentials: {
-      accessKeyId: process.env.CLOUDFLARE_R2_ACCESS_KEY_ID,
-      secretAccessKey: process.env.CLOUDFLARE_R2_SECRET
+      accessKeyId,
+      secretAccessKey
     }
   })
 }
@@ -46,7 +81,6 @@ async function backupExistingFile(
   const key = `backups/${GZIPPED_BACKUP_FILE_NAME}`
 
   try {
-    // Check if file exists
     await client.send(
       new HeadObjectCommand({
         Bucket: bucket,
@@ -54,7 +88,6 @@ async function backupExistingFile(
       })
     )
 
-    // If we get here, file exists, so create backup
     logger.info('Creating backup of existing file')
     await client.send(
       new CopyObjectCommand({
@@ -64,8 +97,7 @@ async function backupExistingFile(
       })
     )
     logger.info('Backup created successfully')
-  } catch (error) {
-    // If file doesn't exist, that's fine, just continue
+  } catch {
     logger.info('No existing backup file found')
   }
 }
@@ -95,22 +127,20 @@ async function compressFile(
 }
 
 /**
- * Uploads a file to R2
+ * Uploads a file to the private backups R2 bucket
  */
 async function uploadToR2(filePath: string, logger: Logger): Promise<void> {
-  if (process.env.CLOUDFLARE_R2_BUCKET == null)
-    throw new Error('Missing CLOUDFLARE_R2_BUCKET')
-
+  const bucket = getBackupsBucket()
   const fileContent = await fs.readFile(filePath)
   const client = getS3Client()
 
   logger.info('Checking for existing backup file')
-  await backupExistingFile(client, process.env.CLOUDFLARE_R2_BUCKET, logger)
+  await backupExistingFile(client, bucket, logger)
 
   logger.info('Uploading to R2')
   await client.send(
     new PutObjectCommand({
-      Bucket: process.env.CLOUDFLARE_R2_BUCKET,
+      Bucket: bucket,
       Key: `backups/${GZIPPED_BACKUP_FILE_NAME}`,
       Body: fileContent,
       ContentType: 'application/gzip'
@@ -121,25 +151,34 @@ async function uploadToR2(filePath: string, logger: Logger): Promise<void> {
 }
 
 /**
- * Executes pg_dump command to create a database backup as SQL
+ * Executes pg_dump command to create a sanitized database backup as SQL
  */
 async function executePgDump(
   outputFile: string,
   logger: Logger
 ): Promise<void> {
+  const rawUrl = process.env.PG_DATABASE_URL_LANGUAGES?.trim()
+  if (rawUrl == null || rawUrl === '') {
+    throw new Error('Missing PG_DATABASE_URL_LANGUAGES')
+  }
+
   return new Promise((resolve, reject) => {
-    const databaseUrl = new URL(process.env.PG_DATABASE_URL_LANGUAGES ?? '')
+    const databaseUrl = new URL(rawUrl)
     const host = databaseUrl.hostname
-    const port = databaseUrl.port
+    const port = databaseUrl.port || '5432'
     const database = databaseUrl.pathname.slice(1)
-    const username = databaseUrl.username
+    const username = decodeURIComponent(databaseUrl.username)
 
     const env = {
       ...process.env,
       PGPASSWORD: decodeURIComponent(databaseUrl.password)
     }
 
-    // Use plain SQL format instead of custom format
+    const excludeTableDataArgs = EXCLUDED_DATA_TABLES.flatMap((table) => [
+      '--exclude-table-data',
+      quoteTablePattern(table)
+    ])
+
     const args = [
       '-h',
       host,
@@ -153,6 +192,7 @@ async function executePgDump(
       '--no-privileges',
       '--no-publications',
       '--no-subscriptions',
+      ...excludeTableDataArgs,
       '-f',
       outputFile
     ]
@@ -182,26 +222,30 @@ async function executePgDump(
   })
 }
 
+async function removeIfExists(filePath: string): Promise<void> {
+  try {
+    await fs.unlink(filePath)
+  } catch {
+    // Ignore missing files during cleanup
+  }
+}
+
 /**
- * Exports database to an SQL file, compresses it with gzip, and uploads it to R2
+ * Exports database to a sanitized SQL file, compresses it with gzip, and uploads it to the private backups R2 bucket
  */
 export const service = async (customLogger?: Logger): Promise<void> => {
   const logger = customLogger ?? baseLogger.child({ worker: 'dataExport' })
+  const outputDir = join(process.cwd(), 'exports')
+  const outputFile = join(outputDir, BACKUP_FILE_NAME)
+  const gzippedOutputFile = join(outputDir, GZIPPED_BACKUP_FILE_NAME)
 
   try {
-    const outputDir = join(process.cwd(), 'exports')
+    getBackupsBucket()
     await fs.mkdir(outputDir, { recursive: true })
-
-    const outputFile = join(outputDir, BACKUP_FILE_NAME)
-    const gzippedOutputFile = join(outputDir, GZIPPED_BACKUP_FILE_NAME)
 
     await executePgDump(outputFile, logger)
     await compressFile(outputFile, gzippedOutputFile, logger)
     await uploadToR2(gzippedOutputFile, logger)
-
-    // Clean up local files
-    await fs.unlink(outputFile)
-    await fs.unlink(gzippedOutputFile)
 
     logger.info(
       'Database export, compression, and upload completed successfully'
@@ -209,5 +253,10 @@ export const service = async (customLogger?: Logger): Promise<void> => {
   } catch (error) {
     logger.error({ error }, 'Error during database export')
     throw error
+  } finally {
+    await Promise.all([
+      removeIfExists(outputFile),
+      removeIfExists(gzippedOutputFile)
+    ])
   }
 }

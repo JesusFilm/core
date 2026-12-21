@@ -84,6 +84,7 @@ export const builder = new SchemaBuilder<{
     isShortLinkEditor: boolean
     isShortLinkAdmin: boolean
     isShortLinkDomainAdmin: boolean
+    isDeveloper: boolean
     isSuperAdmin: boolean
   }
   AuthContexts: {
@@ -94,6 +95,7 @@ export const builder = new SchemaBuilder<{
     isShortLinkEditor: Extract<Context, { type: 'authenticated' }>
     isShortLinkAdmin: Extract<Context, { type: 'authenticated' }>
     isShortLinkDomainAdmin: Extract<Context, { type: 'authenticated' }>
+    isDeveloper: Extract<Context, { type: 'authenticated' }>
     isSuperAdmin: Extract<Context, { type: 'authenticated' }>
     isValidInterop: Extract<Context, { type: 'interop' }>
   }
@@ -135,6 +137,7 @@ export const builder = new SchemaBuilder<{
             isShortLinkDomainAdmin: isShortLinkDomainAdmin(
               context.currentRoles
             ),
+            isDeveloper: context.currentRoles.includes('developer'),
             // Lazy: the users database is only queried when a resolver checks
             // this scope, and only after the boolean scopes in an `$any`.
             isSuperAdmin: async () => await contextIsSuperAdmin(context),
@@ -149,6 +152,7 @@ export const builder = new SchemaBuilder<{
             isShortLinkEditor: false,
             isShortLinkAdmin: false,
             isShortLinkDomainAdmin: false,
+            isDeveloper: false,
             isSuperAdmin: false,
             isValidInterop: true
           }
@@ -161,6 +165,7 @@ export const builder = new SchemaBuilder<{
             isShortLinkEditor: false,
             isShortLinkAdmin: false,
             isShortLinkDomainAdmin: false,
+            isDeveloper: false,
             isSuperAdmin: false,
             isValidInterop: false
           }

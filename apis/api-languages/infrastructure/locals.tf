@@ -1,5 +1,13 @@
 locals {
   port = 4003
+
+  optional_environment_variables = [
+    "CLOUDFLARE_R2_BACKUPS_BUCKET",
+    "CLOUDFLARE_R2_BACKUPS_ENDPOINT",
+    "CLOUDFLARE_R2_BACKUPS_ACCESS_KEY_ID",
+    "CLOUDFLARE_R2_BACKUPS_SECRET"
+  ]
+
   environment_variables = [
     "PG_DATABASE_URL_LANGUAGES",
     "ALGOLIA_API_KEY_LANGUAGES",

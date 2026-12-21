@@ -17,18 +17,19 @@ nx run api-languages:data-import
 The script requires the following environment variables:
 
 - `PG_DATABASE_URL_LANGUAGES`: The connection string to the PostgreSQL database (required)
-- `DB_SEED_PATH`: The path or URL to the SQL backup file's location (required)
-  - Local file: Provide the directory path where the backup is located
-  - Remote URL: Provide a base URL where the backup can be downloaded from
+- Authentication for `api-media`'s `languagesDatabaseBackup` query (requires the `developer` `MediaRole` or `superAdmin`):
+  - `DB_BACKUP_JWT`: Firebase ID token sent as `Authorization: JWT <token>`, **or**
+  - `FIREBASE_API_KEY`, `DB_BACKUP_EMAIL`, `DB_BACKUP_PASSWORD`: exchanged via Firebase sign-in for an ID token
+  - `DB_BACKUP_GATEWAY_URL` (optional, falls back to `GATEWAY_URL`, then `https://api-gateway.central.jesusfilm.org/`)
+- `DB_SEED_PATH` (optional override): Base URL for a custom/local backup mirror when not fetching via `languagesDatabaseBackup`
 
 ### Example
 
 ```bash
-# For a local file
-DB_SEED_PATH="/path/to/backup/directory" nx run api-languages:data-import
-
-# For a remote URL
-DB_SEED_PATH="https://example.com/backups" nx run api-languages:data-import
+# Import via api-gateway using a developer Firebase JWT
+DB_BACKUP_JWT="<firebase-id-token>" \
+PG_DATABASE_URL_LANGUAGES="postgresql://postgres:postgres@localhost:5432/languages" \
+nx run api-languages:data-import
 ```
 
 The script will:

@@ -630,6 +630,8 @@ enum MediaRole {
   /// may additionally change domain settings, protected (permanent /
   /// videoEmbedded) links, and republish the edge store
   shortLinkAdmin
+  /// may request download URLs for sanitized media database backups
+  developer
 }
 
 model UserMediaRole {

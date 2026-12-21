@@ -92,7 +92,9 @@ export const yoga = createYoga<
           cache,
           ttlPerSchemaCoordinate: {
             'Query.getMyMuxVideo': 0,
-            'Query.getMuxVideo': 0
+            'Query.getMuxVideo': 0,
+            'Query.mediaDatabaseBackup': 0,
+            'Query.languagesDatabaseBackup': 0
           },
           ttlPerType: {
             User: 1000

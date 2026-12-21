@@ -11,9 +11,8 @@ import {
 import { Logger } from 'pino'
 import { Mock, vi } from 'vitest'
 
-import { service } from './service'
+import { EXCLUDED_DATA_TABLES, quoteTablePattern, service } from './service'
 
-// Mock fs functions
 vi.mock('fs', () => ({
   createReadStream: vi.fn().mockReturnValue({
     pipe: vi.fn().mockReturnThis()
@@ -29,19 +28,16 @@ vi.mock('fs', () => ({
   }
 }))
 
-// Mock zlib
 vi.mock('zlib', () => ({
   createGzip: vi.fn().mockReturnValue({
     pipe: vi.fn().mockReturnThis()
   })
 }))
 
-// Mock stream/promises
 vi.mock('stream/promises', () => ({
   pipeline: vi.fn().mockResolvedValue(undefined)
 }))
 
-// Mock child_process
 vi.mock('child_process', () => ({
   spawn: vi.fn().mockImplementation(() => {
     const mockProcess = {
@@ -50,25 +46,22 @@ vi.mock('child_process', () => ({
       on: vi.fn()
     }
 
-    // Simulate successful completion
     setTimeout(() => {
       const closeHandler = mockProcess.on.mock.calls.find(
         (call) => call[0] === 'close'
       )?.[1]
       if (closeHandler == null)
         throw new Error('close handler was not registered')
-      closeHandler(0) // Call with exit code 0 (success)
+      closeHandler(0)
     }, 10)
 
     return mockProcess
   })
 }))
 
-// Mock S3Client
 vi.mock('@aws-sdk/client-s3', () => {
   const mockSend = vi.fn().mockImplementation((command) => {
     if (command.constructor.name === 'HeadObjectCommand') {
-      // Simulate file not found by default
       throw new Error('NotFound')
     }
     return {}
@@ -91,7 +84,6 @@ vi.mock('@aws-sdk/client-s3', () => {
 })
 
 describe('Database Export Service', () => {
-  // Mock environment variables
   const originalEnv = process.env
 
   beforeEach(() => {
@@ -103,7 +95,8 @@ describe('Database Export Service', () => {
       CLOUDFLARE_R2_ENDPOINT: 'https://test.r2.cloudflarestorage.com',
       CLOUDFLARE_R2_ACCESS_KEY_ID: 'test-key',
       CLOUDFLARE_R2_SECRET: 'test-secret',
-      CLOUDFLARE_R2_BUCKET: 'test-bucket'
+      CLOUDFLARE_R2_BUCKET: 'public-media-bucket',
+      CLOUDFLARE_R2_BACKUPS_BUCKET: 'core-developer'
     }
   })
 
@@ -111,7 +104,7 @@ describe('Database Export Service', () => {
     process.env = originalEnv
   })
 
-  it('should export database and upload to R2', async () => {
+  it('should export database with UserLanguageRole data excluded and upload to the private backups bucket', async () => {
     const mockLogger = {
       info: vi.fn(),
       debug: vi.fn(),
@@ -121,15 +114,16 @@ describe('Database Export Service', () => {
 
     await service(mockLogger)
 
-    // Verify output directory was created
     expect(fsPromises.mkdir).toHaveBeenCalledWith(
       expect.stringContaining('exports'),
-      {
-        recursive: true
-      }
+      { recursive: true }
     )
 
-    // Verify pg_dump command was called with correct parameters
+    const expectedExcludeArgs = EXCLUDED_DATA_TABLES.flatMap((table) => [
+      '--exclude-table-data',
+      quoteTablePattern(table)
+    ])
+
     expect(spawn).toHaveBeenCalledWith(
       'pg_dump',
       expect.arrayContaining([
@@ -145,6 +139,7 @@ describe('Database Export Service', () => {
         '--no-privileges',
         '--no-publications',
         '--no-subscriptions',
+        ...expectedExcludeArgs,
         '-f',
         expect.stringContaining('languages-backup.sql')
       ]),
@@ -155,7 +150,6 @@ describe('Database Export Service', () => {
       })
     )
 
-    // Verify compression was performed
     expect(createReadStream).toHaveBeenCalledWith(
       expect.stringContaining('languages-backup.sql')
     )
@@ -165,7 +159,6 @@ describe('Database Export Service', () => {
     expect(createGzip).toHaveBeenCalled()
     expect(pipeline).toHaveBeenCalled()
 
-    // Verify S3 client was initialized with correct config
     expect(S3Client).toHaveBeenCalledWith({
       region: 'auto',
       endpoint: process.env.CLOUDFLARE_R2_ENDPOINT,
@@ -175,47 +168,28 @@ describe('Database Export Service', () => {
       }
     })
 
-    // Verify compressed file was read and uploaded
     expect(fsPromises.readFile).toHaveBeenCalledWith(
       expect.stringContaining('languages-backup.sql.gz')
     )
     expect(PutObjectCommand).toHaveBeenCalledWith({
-      Bucket: process.env.CLOUDFLARE_R2_BUCKET,
+      Bucket: 'core-developer',
       Key: 'backups/languages-backup.sql.gz',
       Body: expect.any(Buffer),
       ContentType: 'application/gzip'
     })
 
-    // Verify files were cleaned up
     expect(fsPromises.unlink).toHaveBeenCalledWith(
       expect.stringContaining('languages-backup.sql')
     )
     expect(fsPromises.unlink).toHaveBeenCalledWith(
       expect.stringContaining('languages-backup.sql.gz')
     )
-
-    // Verify logger was used
-    expect(mockLogger.info).toHaveBeenCalledWith('Starting database export')
-    expect(mockLogger.info).toHaveBeenCalledWith('Compressing file with gzip')
-    expect(mockLogger.info).toHaveBeenCalledWith('File compression completed')
-    expect(mockLogger.info).toHaveBeenCalledWith(
-      'Checking for existing backup file'
-    )
-    expect(mockLogger.info).toHaveBeenCalledWith(
-      'No existing backup file found'
-    )
-    expect(mockLogger.info).toHaveBeenCalledWith('Uploading to R2')
-    expect(mockLogger.info).toHaveBeenCalledWith('Upload to R2 completed')
-    expect(mockLogger.info).toHaveBeenCalledWith(
-      'Database export, compression, and upload completed successfully'
-    )
   })
 
-  it('should create backup of existing file', async () => {
-    // Mock HeadObjectCommand to indicate file exists
+  it('should create backup of existing file in the private backups bucket', async () => {
     const mockSend = vi.fn().mockImplementation((command) => {
       if (command.constructor.name === 'HeadObjectCommand') {
-        return {} // File exists
+        return {}
       }
       return {}
     })
@@ -232,17 +206,11 @@ describe('Database Export Service', () => {
 
     await service(mockLogger)
 
-    // Verify backup was created
     expect(CopyObjectCommand).toHaveBeenCalledWith({
-      Bucket: process.env.CLOUDFLARE_R2_BUCKET,
-      CopySource: `${process.env.CLOUDFLARE_R2_BUCKET}/backups/languages-backup.sql.gz`,
+      Bucket: 'core-developer',
+      CopySource: 'core-developer/backups/languages-backup.sql.gz',
       Key: 'backups/languages-backup.sql.gz.bak'
     })
-
-    expect(mockLogger.info).toHaveBeenCalledWith(
-      'Creating backup of existing file'
-    )
-    expect(mockLogger.info).toHaveBeenCalledWith('Backup created successfully')
   })
 
   it('should throw an error if database URL is not set', async () => {
@@ -255,7 +223,9 @@ describe('Database Export Service', () => {
       child: vi.fn().mockReturnThis()
     } as unknown as Logger
 
-    await expect(service(mockLogger)).rejects.toThrow()
+    await expect(service(mockLogger)).rejects.toThrow(
+      'Missing PG_DATABASE_URL_LANGUAGES'
+    )
   })
 
   it('should throw an error if R2 credentials are not set', async () => {
@@ -271,12 +241,12 @@ describe('Database Export Service', () => {
     } as unknown as Logger
 
     await expect(service(mockLogger)).rejects.toThrow(
-      'Missing CLOUDFLARE_R2_ENDPOINT'
+      'Missing CLOUDFLARE_R2_BACKUPS_ENDPOINT or CLOUDFLARE_R2_ENDPOINT'
     )
   })
 
-  it('should throw an error if R2 bucket is not set', async () => {
-    delete process.env.CLOUDFLARE_R2_BUCKET
+  it('should throw an error if CLOUDFLARE_R2_BACKUPS_BUCKET is not set instead of falling back to the public bucket', async () => {
+    delete process.env.CLOUDFLARE_R2_BACKUPS_BUCKET
 
     const mockLogger = {
       info: vi.fn(),
@@ -286,7 +256,9 @@ describe('Database Export Service', () => {
     } as unknown as Logger
 
     await expect(service(mockLogger)).rejects.toThrow(
-      'Missing CLOUDFLARE_R2_BUCKET'
+      'Missing CLOUDFLARE_R2_BACKUPS_BUCKET'
     )
+    expect(spawn).not.toHaveBeenCalled()
+    expect(PutObjectCommand).not.toHaveBeenCalled()
   })
 })

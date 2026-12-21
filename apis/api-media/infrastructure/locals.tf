@@ -8,6 +8,17 @@ locals {
   # be non-empty in every environment):
   #   SLACK_SHORT_LINKS_BOT_TOKEN, SLACK_SHORT_LINKS_CHANNEL_ID
   #     -> destination health alerts (logged only until then)
+  #   CLOUDFLARE_R2_BACKUPS_BUCKET (plus optional CLOUDFLARE_R2_BACKUPS_ENDPOINT,
+  #   CLOUDFLARE_R2_BACKUPS_ACCESS_KEY_ID, CLOUDFLARE_R2_BACKUPS_SECRET)
+  #     -> wired via optional_environment_variables in main.tf so the private
+  #        backup bucket activates automatically once populated in Doppler
+  optional_environment_variables = [
+    "CLOUDFLARE_R2_BACKUPS_BUCKET",
+    "CLOUDFLARE_R2_BACKUPS_ENDPOINT",
+    "CLOUDFLARE_R2_BACKUPS_ACCESS_KEY_ID",
+    "CLOUDFLARE_R2_BACKUPS_SECRET"
+  ]
+
   environment_variables = [
     "ARCLIGHT_API_KEY",
     "ARCLIGHT_V3_URL",

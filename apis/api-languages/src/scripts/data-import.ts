@@ -7,9 +7,123 @@ import { createGunzip } from 'zlib'
 
 import { prisma } from '../../../../libs/prisma/languages/src/client'
 
+const DEFAULT_GATEWAY_URL = 'https://api-gateway.central.jesusfilm.org/'
 const GZIPPED_BACKUP_FILE_NAME = 'languages-backup.sql.gz'
 const BACKUP_FILE_NAME = 'languages-backup.sql'
 const PROCESSED_BACKUP_FILE_NAME = 'languages-backup-processed.sql'
+
+const LANGUAGES_DATABASE_BACKUP_QUERY = `
+  query LanguagesDatabaseBackup {
+    languagesDatabaseBackup {
+      url
+      expiresAt
+      size
+      lastModified
+    }
+  }
+`
+
+interface LanguagesDatabaseBackupGraphQLResponse {
+  data?: {
+    languagesDatabaseBackup?: {
+      url: string
+      expiresAt: string
+      size: number | string
+      lastModified: string
+    } | null
+  }
+  errors?: Array<{ message: string }>
+}
+
+async function resolveFirebaseIdToken(): Promise<string | null> {
+  const directToken = process.env.DB_BACKUP_JWT?.trim()
+  if (directToken != null && directToken !== '') {
+    return directToken
+  }
+
+  const apiKey = process.env.FIREBASE_API_KEY?.trim()
+  const email = process.env.DB_BACKUP_EMAIL?.trim()
+  const password = process.env.DB_BACKUP_PASSWORD?.trim()
+  if (
+    apiKey == null ||
+    apiKey === '' ||
+    email == null ||
+    email === '' ||
+    password == null ||
+    password === ''
+  ) {
+    return null
+  }
+
+  const response = await fetch(
+    `https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=${encodeURIComponent(apiKey)}`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email, password, returnSecureToken: true })
+    }
+  )
+
+  if (!response.ok) {
+    const errorText = await response
+      .text()
+      .catch(() => 'No error text available')
+    throw new Error(
+      `Firebase sign-in failed: ${response.status} ${response.statusText} - ${errorText}`
+    )
+  }
+
+  const payload = (await response.json()) as { idToken?: string }
+  if (payload.idToken == null || payload.idToken === '') {
+    throw new Error('Firebase sign-in response did not include an idToken')
+  }
+
+  return payload.idToken
+}
+
+async function fetchPresignedBackupUrl(token: string): Promise<string> {
+  const gatewayUrl =
+    process.env.DB_BACKUP_GATEWAY_URL?.trim() ||
+    process.env.GATEWAY_URL?.trim() ||
+    DEFAULT_GATEWAY_URL
+
+  console.log(`Requesting languages database backup URL from ${gatewayUrl}`)
+
+  const response = await fetch(gatewayUrl, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `JWT ${token}`
+    },
+    body: JSON.stringify({
+      query: LANGUAGES_DATABASE_BACKUP_QUERY
+    })
+  })
+
+  if (!response.ok) {
+    const errorText = await response
+      .text()
+      .catch(() => 'No error text available')
+    throw new Error(
+      `Failed to request languages backup URL: ${response.status} ${response.statusText} - ${errorText}`
+    )
+  }
+
+  const payload =
+    (await response.json()) as LanguagesDatabaseBackupGraphQLResponse
+  if (payload.errors != null && payload.errors.length > 0) {
+    throw new Error(
+      `GraphQL error requesting languages backup URL: ${payload.errors.map((e) => e.message).join('; ')}`
+    )
+  }
+
+  const url = payload.data?.languagesDatabaseBackup?.url
+  if (url == null || url === '') {
+    throw new Error('languagesDatabaseBackup query returned no download URL')
+  }
+
+  return url
+}
 
 /**
  * Downloads a file from a URL and saves it locally
@@ -219,19 +333,26 @@ async function main(): Promise<void> {
     console.log('Starting data import script')
 
     // Check required environment variables
-    if (!process.env.DB_SEED_PATH) {
-      throw new Error('DB_SEED_PATH environment variable is not set')
-    }
     if (!process.env.PG_DATABASE_URL_LANGUAGES) {
       throw new Error(
         'PG_DATABASE_URL_LANGUAGES environment variable is not set'
       )
     }
 
-    const baseUrl = process.env.DB_SEED_PATH
-    // Ensure the base URL ends with a slash if not already
-    const normalizedBaseUrl = baseUrl.endsWith('/') ? baseUrl : `${baseUrl}/`
-    const fullUrl = `${normalizedBaseUrl}${GZIPPED_BACKUP_FILE_NAME}`
+    const token = await resolveFirebaseIdToken()
+    let fullUrl: string
+
+    if (token != null) {
+      fullUrl = await fetchPresignedBackupUrl(token)
+    } else if (process.env.DB_SEED_PATH) {
+      const baseUrl = process.env.DB_SEED_PATH
+      const normalizedBaseUrl = baseUrl.endsWith('/') ? baseUrl : `${baseUrl}/`
+      fullUrl = `${normalizedBaseUrl}${GZIPPED_BACKUP_FILE_NAME}`
+    } else {
+      throw new Error(
+        'Set DB_BACKUP_JWT (or FIREBASE_API_KEY + DB_BACKUP_EMAIL + DB_BACKUP_PASSWORD) to fetch from api-media, or set DB_SEED_PATH'
+      )
+    }
 
     console.log(`Using SQL backup from: ${fullUrl}`)
 

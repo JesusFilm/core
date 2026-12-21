@@ -43,3 +43,9 @@ variable "alb" {
     dns_name = string
   })
 }
+
+variable "optional_environment_variables" {
+  description = "Optional Doppler names to pass to the task when configured."
+  type        = set(string)
+  default     = []
+}

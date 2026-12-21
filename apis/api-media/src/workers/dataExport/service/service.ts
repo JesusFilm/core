@@ -1,6 +1,6 @@
 import { spawn } from 'child_process'
 import fs, { promises as fsPromises } from 'fs'
-import { basename, join } from 'path'
+import { join } from 'path'
 import { pipeline } from 'stream/promises'
 import { createGzip } from 'zlib'
 
@@ -12,6 +12,11 @@ import {
 } from '@aws-sdk/client-s3'
 import { Logger } from 'pino'
 
+import {
+  MEDIA_BACKUP_OBJECT_KEY,
+  getBackupsBucket,
+  getBackupsS3Client
+} from '../../../lib/backup/r2'
 import { logger as baseLogger } from '../../../logger'
 
 /**
@@ -20,38 +25,100 @@ import { logger as baseLogger } from '../../../logger'
  * No manual invocation is needed for this service.
  */
 
-const SQL_BACKUP_FILE_NAME = 'media-backup.sql'
+const PRE_DATA_FILE_NAME = 'media-backup-pre-data.sql'
+const DATA_FILE_NAME = 'media-backup-data.sql'
+const CLOUDFLARE_IMAGES_COPY_FILE_NAME = 'media-backup-cloudflare-images.copy'
+const POST_DATA_FILE_NAME = 'media-backup-post-data.sql'
 const GZIPPED_BACKUP_FILE_NAME = 'media-backup.sql.gz'
-const CLOUDFLARE_IMAGES_FILE_NAME = 'cloudflareImage-system-data.sql.gz'
-// Tables to exclude from the export
-const EXCLUDED_TABLES = [
+
+/**
+ * Tables whose rows are excluded from the sanitized developer backup while
+ * preserving table DDL via `--exclude-table-data`.
+ *
+ * Includes:
+ * - Asset/role tables with prod-only external IDs or permissions
+ *   (CloudflareImage system rows with videoId IS NOT NULL are spliced back in
+ *   scrubbed of uploadUrl/userId/teamId)
+ * - FK-dependent transient ingestion/subtitle tables
+ * - Non-catalog user-owned and short-link operational tables
+ */
+export const EXCLUDED_DATA_TABLES = [
   'CloudflareImage',
   'MuxVideo',
   'CloudflareR2',
-  'UserMediaRole'
-]
+  'UserMediaRole',
+  'MuxSubtitleTrack',
+  'VideoVariantUpload',
+  'VideoVariantReconciliation',
+  'Playlist',
+  'PlaylistItem',
+  'UserMediaProfile',
+  '_UserMediaProfileToVideo',
+  'ShortLink',
+  'ShortLinkCampaign',
+  '_ShortLinkToShortLinkCampaign',
+  'ShortLinkGlobalSlug',
+  'ShortLinkDestinationHistory',
+  'ShortLinkBlocklistDomain'
+] as const
 
-function getS3Client(): S3Client {
-  if (process.env.CLOUDFLARE_R2_ENDPOINT == null)
-    throw new Error('Missing CLOUDFLARE_R2_ENDPOINT')
-  if (process.env.CLOUDFLARE_R2_ACCESS_KEY_ID == null)
-    throw new Error('Missing CLOUDFLARE_R2_ACCESS_KEY_ID')
-  if (process.env.CLOUDFLARE_R2_SECRET == null)
-    throw new Error('Missing CLOUDFLARE_R2_SECRET')
+const CLOUDFLARE_IMAGE_COLUMNS = [
+  '"id"',
+  '"uploadUrl"',
+  '"userId"',
+  '"createdAt"',
+  '"uploaded"',
+  '"updatedAt"',
+  '"aspectRatio"',
+  '"videoId"',
+  '"blurhash"',
+  '"blurhashAttemptedAt"',
+  '"isAi"',
+  '"teamId"'
+].join(', ')
 
-  return new S3Client({
-    region: 'auto',
-    endpoint: process.env.CLOUDFLARE_R2_ENDPOINT,
-    credentials: {
-      accessKeyId: process.env.CLOUDFLARE_R2_ACCESS_KEY_ID,
-      secretAccessKey: process.env.CLOUDFLARE_R2_SECRET
-    }
-  })
+export const SANITIZE_FOREIGN_KEYS_SQL = [
+  'UPDATE public."VideoVariant" SET "assetId" = NULL, "muxVideoId" = NULL WHERE "assetId" IS NOT NULL OR "muxVideoId" IS NOT NULL;',
+  'UPDATE public."VideoVariantDownload" SET "assetId" = NULL WHERE "assetId" IS NOT NULL;',
+  'UPDATE public."VideoSubtitle" SET "srtAssetId" = NULL, "vttAssetId" = NULL WHERE "srtAssetId" IS NOT NULL OR "vttAssetId" IS NOT NULL;'
+].join('\n')
+
+const PRUNE_ORPHAN_CLOUDFLARE_IMAGES_SQL =
+  'DELETE FROM public."CloudflareImage" WHERE "videoId" IS NOT NULL AND NOT EXISTS (SELECT 1 FROM public."Video" WHERE public."Video"."id" = public."CloudflareImage"."videoId");'
+
+export const CLOUDFLARE_IMAGE_COPY_QUERY = `\\copy (SELECT "id", NULL AS "uploadUrl", 'system' AS "userId", "createdAt", "uploaded", "updatedAt", "aspectRatio", "videoId", "blurhash", "blurhashAttemptedAt", "isAi", NULL AS "teamId" FROM public."CloudflareImage" WHERE "videoId" IS NOT NULL) TO STDOUT`
+
+interface DatabaseConnection {
+  host: string
+  port: string
+  database: string
+  username: string
+  env: NodeJS.ProcessEnv
 }
 
-/**
- * Checks if a file exists in R2 and creates a backup if it does
- */
+function parseDatabaseConnection(): DatabaseConnection {
+  const rawUrl = process.env.PG_DATABASE_URL_MEDIA?.trim()
+  if (rawUrl == null || rawUrl === '') {
+    throw new Error('Missing PG_DATABASE_URL_MEDIA')
+  }
+
+  const databaseUrl = new URL(rawUrl)
+  return {
+    host: databaseUrl.hostname,
+    port: databaseUrl.port || '5432',
+    database: databaseUrl.pathname.slice(1),
+    username: decodeURIComponent(databaseUrl.username),
+    env: {
+      ...process.env,
+      PGPASSWORD: decodeURIComponent(databaseUrl.password)
+    }
+  }
+}
+
+export function quoteTablePattern(table: string): string {
+  return `public."${table}"`
+}
+
 async function backupExistingFile(
   client: S3Client,
   bucket: string,
@@ -59,7 +126,6 @@ async function backupExistingFile(
   logger: Logger
 ): Promise<void> {
   try {
-    // Check if file exists
     await client.send(
       new HeadObjectCommand({
         Bucket: bucket,
@@ -67,7 +133,6 @@ async function backupExistingFile(
       })
     )
 
-    // If we get here, file exists, so create backup
     logger.info(`Creating backup of existing file at ${key}`)
     await client.send(
       new CopyObjectCommand({
@@ -77,42 +142,24 @@ async function backupExistingFile(
       })
     )
     logger.info('Backup created successfully')
-  } catch (error) {
-    // If file doesn't exist, that's fine, just continue
+  } catch {
     logger.info(`No existing file found at ${key}`)
   }
 }
 
-/**
- * Uploads a file to R2
- */
-async function uploadToR2(
-  filePath: string,
-  logger: Logger,
-  customKey?: string
-): Promise<void> {
-  if (process.env.CLOUDFLARE_R2_BUCKET == null)
-    throw new Error('Missing CLOUDFLARE_R2_BUCKET')
-
-  const fileContent = await fsPromises.readFile(filePath)
-  const client = getS3Client()
-
-  // Determine the key based on the filename
-  const filename = customKey ?? basename(filePath)
-  const key = `backups/${filename}`
+async function uploadToR2(filePath: string, logger: Logger): Promise<void> {
+  const bucket = getBackupsBucket()
+  const client = getBackupsS3Client()
+  const key = MEDIA_BACKUP_OBJECT_KEY
 
   logger.info(`Checking for existing file at ${key}`)
-  await backupExistingFile(
-    client,
-    process.env.CLOUDFLARE_R2_BUCKET,
-    key,
-    logger
-  )
+  await backupExistingFile(client, bucket, key, logger)
 
-  logger.info(`Uploading to R2 at key: ${key}`)
+  logger.info(`Uploading to private backups R2 bucket at key: ${key}`)
+  const fileContent = await fsPromises.readFile(filePath)
   await client.send(
     new PutObjectCommand({
-      Bucket: process.env.CLOUDFLARE_R2_BUCKET,
+      Bucket: bucket,
       Key: key,
       Body: fileContent,
       ContentType: 'application/gzip'
@@ -122,300 +169,230 @@ async function uploadToR2(
   logger.info('Upload to R2 completed')
 }
 
-/**
- * Executes pg_dump command to create a SQL dump in PLAIN format
- * Uses INSERT statements instead of COPY for better portability
- * Excludes specified tables
- */
-async function executePgDump(
+async function runPgDumpSection(
+  conn: DatabaseConnection,
+  section: 'pre-data' | 'data' | 'post-data',
   outputFile: string,
+  extraArgs: string[],
   logger: Logger
 ): Promise<void> {
   return new Promise((resolve, reject) => {
-    try {
-      const databaseUrl = new URL(process.env.PG_DATABASE_URL_MEDIA ?? '')
-      const host = databaseUrl.hostname
-      const port = databaseUrl.port || '5432'
-      const database = databaseUrl.pathname.slice(1)
-      const username = databaseUrl.username
-
-      const env = {
-        ...process.env,
-        PGPASSWORD: decodeURIComponent(databaseUrl.password)
-      }
-
-      // Generate exclude table arguments
-      const excludeTableArgs = EXCLUDED_TABLES.flatMap((table) => [
-        '--exclude-table',
-        table
-      ])
-
-      const args = [
-        '-h',
-        host,
-        '-p',
-        port,
-        '-U',
-        username,
-        '-d',
-        database,
-        '-F',
-        'p', // PLAIN format (SQL statements) for psql compatibility
-        '--inserts', // Use INSERT instead of COPY to avoid permission issues
-        '--no-owner',
-        '--no-privileges',
-        '--no-publications', // Exclude publications from export
-        '--no-subscriptions', // Exclude subscriptions from export
-        ...excludeTableArgs,
-        '-f',
-        outputFile
-      ]
-
-      logger.info('Starting database export with filters')
-      logger.info(
-        {
-          excludedTables: EXCLUDED_TABLES,
-          format: 'PLAIN SQL with INSERT statements'
-        },
-        'Export filters'
-      )
-
-      const dump = spawn('pg_dump', args, { env })
-
-      let stderrData = ''
-      dump.stderr.on('data', (data) => {
-        const chunk = data.toString()
-        stderrData += chunk
-      })
-
-      dump.on('close', (code) => {
-        if (code === 0) {
-          // Verify the SQL file exists and has content
-          fsPromises.stat(outputFile).then(
-            (stats) => {
-              if (stats.size === 0) {
-                logger.error('SQL file is empty')
-                reject(new Error('SQL file is empty'))
-              } else {
-                logger.info(
-                  `Database export completed: ${outputFile} (${stats.size} bytes)`
-                )
-                resolve()
-              }
-            },
-            (error) => {
-              logger.error({ error }, 'Failed to get SQL file stats')
-              reject(error instanceof Error ? error : new Error(String(error)))
-            }
-          )
-        } else {
-          const error = new Error(`pg_dump process exited with code ${code}`)
-          logger.error({ error }, 'Failed to export database')
-          if (stderrData) {
-            logger.error(`pg_dump stderr: ${stderrData}`)
-          }
-          reject(error)
-        }
-      })
-
-      dump.on('error', (error) => {
-        logger.error({ error }, 'Error spawning pg_dump process')
-        reject(error instanceof Error ? error : new Error(String(error)))
-      })
-    } catch (error) {
-      logger.error({ error }, 'Error in pg_dump execution setup')
-      reject(error instanceof Error ? error : new Error(String(error)))
-    }
-  })
-}
-
-/**
- * Export CloudflareImage data where videoId is not null
- */
-async function exportCloudflareImageData(
-  exportDir: string,
-  logger: Logger
-): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const databaseUrl = new URL(process.env.PG_DATABASE_URL_MEDIA ?? '')
-    const host = databaseUrl.hostname
-    const port = databaseUrl.port
-    const database = databaseUrl.pathname.slice(1)
-    const username = databaseUrl.username
-
-    const env = {
-      ...process.env,
-      PGPASSWORD: decodeURIComponent(databaseUrl.password)
-    }
-
-    logger.info('Starting CloudflareImage data export')
-
-    // Define file paths
-    const sqlFilePath = join(exportDir, 'cloudflareImage-system-data.sql')
-    const gzipFilePath = join(exportDir, CLOUDFLARE_IMAGES_FILE_NAME)
-
-    // Create a temporary SQL file for the export
-    const createViewArgs = [
+    const args = [
       '-h',
-      host,
+      conn.host,
       '-p',
-      port,
+      conn.port,
       '-U',
-      username,
+      conn.username,
       '-d',
-      database,
-      '-c',
-      'CREATE OR REPLACE VIEW temp_cloudflare_export AS SELECT * FROM "CloudflareImage" WHERE "videoId" IS NOT NULL;'
+      conn.database,
+      `--section=${section}`,
+      '-F',
+      'p',
+      '--no-owner',
+      '--no-privileges',
+      '--no-publications',
+      '--no-subscriptions',
+      ...extraArgs,
+      '-f',
+      outputFile
     ]
 
-    // First create a temporary view for our filtered data
-    const createViewProcess = spawn('psql', createViewArgs, { env })
+    const dump = spawn('pg_dump', args, { env: conn.env })
 
-    let createViewError = ''
-    createViewProcess.stderr.on('data', (data) => {
-      const chunk = data.toString()
-      createViewError += chunk
+    let stderrData = ''
+    dump.stderr.on('data', (data) => {
+      stderrData += data.toString()
     })
 
-    createViewProcess.on('close', (createViewCode) => {
-      if (createViewCode !== 0) {
-        logger.error(`Create view failed with code ${createViewCode}`)
-        reject(new Error(`Create view failed: ${createViewError}`))
+    dump.on('close', (code) => {
+      if (code === 0) {
+        fsPromises.stat(outputFile).then(
+          (stats) => {
+            if (stats.size === 0) {
+              logger.error(`pg_dump ${section} SQL file is empty`)
+              reject(new Error(`SQL file is empty (${section})`))
+              return
+            }
+            logger.info(
+              `Database ${section} export completed: ${outputFile} (${stats.size} bytes)`
+            )
+            resolve()
+          },
+          (error) => {
+            logger.error({ error }, 'Failed to get SQL file stats')
+            reject(error instanceof Error ? error : new Error(String(error)))
+          }
+        )
         return
       }
 
-      // Now export the view data
-      const exportArgs = [
-        '-h',
-        host,
-        '-p',
-        port,
-        '-U',
-        username,
-        '-d',
-        database,
-        '-t',
-        'temp_cloudflare_export',
-        '-F',
-        'p',
-        '--inserts',
-        '--no-owner',
-        '--no-privileges',
-        '--no-publications', // Exclude publications from export
-        '--no-subscriptions', // Exclude subscriptions from export
-        '--data-only',
-        '--column-inserts',
-        '-f',
-        sqlFilePath
-      ]
-
-      const exportProcess = spawn('pg_dump', exportArgs, { env })
-
-      let exportError = ''
-      exportProcess.stderr.on('data', (data) => {
-        const chunk = data.toString()
-        exportError += chunk
-      })
-
-      exportProcess.on('close', (exportCode) => {
-        if (exportCode !== 0) {
-          logger.error(`Export failed with code ${exportCode}`)
-          reject(new Error(`Export failed: ${exportError}`))
-          return
-        }
-
-        // Clean up the temporary view
-        const dropViewCmd = `
-          psql -h ${host} -p ${port} -U ${username} -d ${database} -c "DROP VIEW IF EXISTS temp_cloudflare_export;"
-        `
-
-        spawn('sh', ['-c', dropViewCmd], { env })
-
-        // Check if the export worked
-        fs.stat(sqlFilePath, (statErr, stats) => {
-          if (statErr) {
-            logger.error({ error: statErr }, 'Failed to get SQL file stats')
-            reject(
-              statErr instanceof Error ? statErr : new Error(String(statErr))
-            )
-            return
-          }
-
-          if (stats.size === 0) {
-            logger.warn('Generated SQL file is empty')
-            resolve(gzipFilePath) // Return even if empty to continue the process
-            return
-          }
-
-          // Update table name in the SQL file to match the original table
-          const sed = `
-            sed -i 's/temp_cloudflare_export/CloudflareImage/g' ${sqlFilePath}
-          `
-
-          const sedProcess = spawn('sh', ['-c', sed], { env })
-
-          sedProcess.on('close', (sedCode) => {
-            if (sedCode !== 0) {
-              logger.warn('Failed to update table name in SQL file')
-            }
-
-            // Compress the file
-            compressFile(sqlFilePath, gzipFilePath, logger)
-              .then(() => {
-                // Clean up uncompressed file
-                fs.unlink(sqlFilePath, (unlinkErr) => {
-                  if (unlinkErr) {
-                    logger.warn(
-                      { error: unlinkErr },
-                      'Failed to remove uncompressed SQL file'
-                    )
-                  }
-                })
-                resolve(gzipFilePath)
-              })
-              .catch((error) => {
-                logger.error({ error }, 'Failed to compress SQL file')
-                reject(
-                  error instanceof Error ? error : new Error(String(error))
-                )
-              })
-          })
-        })
-      })
-
-      exportProcess.on('error', (error) => {
-        logger.error({ error }, 'Export process error')
-        reject(error instanceof Error ? error : new Error(String(error)))
-      })
+      const error = new Error(`pg_dump process exited with code ${code}`)
+      logger.error({ error, section }, 'Failed to export database')
+      if (stderrData) {
+        logger.error(`pg_dump stderr: ${stderrData}`)
+      }
+      reject(error)
     })
 
-    createViewProcess.on('error', (error) => {
-      logger.error({ error }, 'Create view process error')
+    dump.on('error', (error) => {
+      logger.error({ error, section }, 'Error spawning pg_dump process')
       reject(error instanceof Error ? error : new Error(String(error)))
     })
   })
 }
 
-/**
- * Compresses a file using gzip
- */
-async function compressFile(
-  inputFile: string,
+async function exportSystemCloudflareImages(
+  conn: DatabaseConnection,
+  outputFile: string,
+  logger: Logger
+): Promise<number> {
+  logger.info('Starting scrubbed catalog CloudflareImage data export')
+
+  return new Promise((resolve, reject) => {
+    const args = [
+      '-h',
+      conn.host,
+      '-p',
+      conn.port,
+      '-U',
+      conn.username,
+      '-d',
+      conn.database,
+      '-v',
+      'ON_ERROR_STOP=1',
+      '-c',
+      CLOUDFLARE_IMAGE_COPY_QUERY
+    ]
+
+    const psql = spawn('psql', args, { env: conn.env })
+    const writeStream = fs.createWriteStream(outputFile)
+
+    let stderrData = ''
+    psql.stderr.on('data', (data) => {
+      stderrData += data.toString()
+    })
+
+    psql.stdout.pipe(writeStream)
+
+    let settled = false
+    const fail = (error: Error): void => {
+      if (settled) return
+      settled = true
+      writeStream.destroy()
+      reject(error)
+    }
+
+    writeStream.on('error', (error) => {
+      logger.error({ error }, 'Error writing CloudflareImage export file')
+      fail(error instanceof Error ? error : new Error(String(error)))
+    })
+
+    psql.on('error', (error) => {
+      logger.error({ error }, 'Error spawning psql for CloudflareImage export')
+      fail(error instanceof Error ? error : new Error(String(error)))
+    })
+
+    psql.on('close', (code) => {
+      if (settled) return
+      if (code !== 0) {
+        const error = new Error(
+          `psql CloudflareImage export exited with code ${code}`
+        )
+        logger.error({ error }, 'Failed to export CloudflareImage data')
+        if (stderrData) {
+          logger.error(`psql stderr: ${stderrData}`)
+        }
+        fail(error)
+        return
+      }
+
+      const finish = (): void => {
+        fsPromises.stat(outputFile).then(
+          (stats) => {
+            logger.info(
+              `Catalog CloudflareImage export completed (${stats.size} bytes)`
+            )
+            settled = true
+            resolve(stats.size)
+          },
+          (error) => {
+            fail(error instanceof Error ? error : new Error(String(error)))
+          }
+        )
+      }
+
+      if (writeStream.writableFinished) {
+        finish()
+      } else {
+        writeStream.once('finish', finish)
+      }
+    })
+  })
+}
+
+async function* createAssembledSqlStream(
+  preDataFile: string,
+  dataFile: string,
+  cloudflareImagesCopyFile: string,
+  cloudflareImagesSize: number,
+  postDataFile: string
+): AsyncGenerator<Buffer | string> {
+  for await (const chunk of fs.createReadStream(preDataFile)) {
+    yield chunk as Buffer
+  }
+
+  yield '\n'
+
+  for await (const chunk of fs.createReadStream(dataFile)) {
+    yield chunk as Buffer
+  }
+
+  yield `\n${SANITIZE_FOREIGN_KEYS_SQL}\n`
+
+  if (cloudflareImagesSize > 0) {
+    yield `\nCOPY public."CloudflareImage" (${CLOUDFLARE_IMAGE_COLUMNS}) FROM stdin;\n`
+    for await (const chunk of fs.createReadStream(cloudflareImagesCopyFile)) {
+      yield chunk as Buffer
+    }
+    yield '\\.\n'
+    yield `${PRUNE_ORPHAN_CLOUDFLARE_IMAGES_SQL}\n`
+  }
+
+  yield '\n'
+
+  for await (const chunk of fs.createReadStream(postDataFile)) {
+    yield chunk as Buffer
+  }
+}
+
+async function assembleAndCompressBackup(
+  preDataFile: string,
+  dataFile: string,
+  cloudflareImagesCopyFile: string,
+  cloudflareImagesSize: number,
+  postDataFile: string,
   outputFile: string,
   logger: Logger
 ): Promise<void> {
-  logger.info(`Compressing ${inputFile} to ${outputFile}`)
+  logger.info(`Assembling and compressing backup to ${outputFile}`)
 
   try {
-    // Create read and write streams
-    const source = fs.createReadStream(inputFile)
     const gzip = createGzip()
     const destination = fs.createWriteStream(outputFile)
 
-    // Pipe the file through gzip compression
-    await pipeline(source, gzip, destination)
+    await pipeline(
+      createAssembledSqlStream(
+        preDataFile,
+        dataFile,
+        cloudflareImagesCopyFile,
+        cloudflareImagesSize,
+        postDataFile
+      ),
+      gzip,
+      destination
+    )
 
-    // Verify the compressed file exists and has content
     const stats = await fsPromises.stat(outputFile)
     if (stats.size === 0) {
       throw new Error('Compressed file is empty')
@@ -423,49 +400,92 @@ async function compressFile(
 
     logger.info(`Compression completed: ${outputFile} (${stats.size} bytes)`)
   } catch (error) {
-    logger.error({ error }, 'Error compressing file')
+    logger.error({ error }, 'Error assembling and compressing SQL backup')
     throw error instanceof Error ? error : new Error(String(error))
   }
 }
 
+async function removeIfExists(filePath: string): Promise<void> {
+  try {
+    await fsPromises.unlink(filePath)
+  } catch {
+    // Ignore missing files during cleanup
+  }
+}
+
 /**
- * Export data from the media database to backup files
+ * Export sanitized data from the media database to the private backups R2 bucket
  */
 export const service = async (customLogger?: Logger): Promise<void> => {
   const logger = customLogger ?? baseLogger.child({ worker: 'dataExport' })
+  const outputDir = join(process.cwd(), 'exports')
+  const preDataFile = join(outputDir, PRE_DATA_FILE_NAME)
+  const dataFile = join(outputDir, DATA_FILE_NAME)
+  const cloudflareImagesCopyFile = join(
+    outputDir,
+    CLOUDFLARE_IMAGES_COPY_FILE_NAME
+  )
+  const postDataFile = join(outputDir, POST_DATA_FILE_NAME)
+  const gzippedFile = join(outputDir, GZIPPED_BACKUP_FILE_NAME)
 
   try {
-    const outputDir = join(process.cwd(), 'exports')
+    // Fail fast if backup bucket or DB config is missing before dumping
+    getBackupsBucket()
+    const conn = parseDatabaseConnection()
+
     await fsPromises.mkdir(outputDir, { recursive: true })
 
-    // Define output files
-    const sqlFile = join(outputDir, SQL_BACKUP_FILE_NAME)
-    const gzippedFile = join(outputDir, GZIPPED_BACKUP_FILE_NAME)
+    const excludeTableDataArgs = EXCLUDED_DATA_TABLES.flatMap((table) => [
+      '--exclude-table-data',
+      quoteTablePattern(table)
+    ])
 
-    // Generate database backup in plain SQL format
-    await executePgDump(sqlFile, logger)
+    logger.info(
+      {
+        excludedDataTables: EXCLUDED_DATA_TABLES,
+        format: 'PLAIN SQL (pre-data, sanitized data, post-data)'
+      },
+      'Starting sanitized database export'
+    )
 
-    // Compress the SQL file
-    await compressFile(sqlFile, gzippedFile, logger)
+    await runPgDumpSection(conn, 'pre-data', preDataFile, [], logger)
+    await runPgDumpSection(
+      conn,
+      'data',
+      dataFile,
+      ['--inserts', ...excludeTableDataArgs],
+      logger
+    )
+    const cloudflareImagesSize = await exportSystemCloudflareImages(
+      conn,
+      cloudflareImagesCopyFile,
+      logger
+    )
+    await runPgDumpSection(conn, 'post-data', postDataFile, [], logger)
 
-    // Export CloudflareImage data with videoId not null
-    const cloudflareImageFile = await exportCloudflareImageData(
-      outputDir,
+    await assembleAndCompressBackup(
+      preDataFile,
+      dataFile,
+      cloudflareImagesCopyFile,
+      cloudflareImagesSize,
+      postDataFile,
+      gzippedFile,
       logger
     )
 
-    // Upload to R2
     await uploadToR2(gzippedFile, logger)
-    await uploadToR2(cloudflareImageFile, logger)
-
-    // Clean up local files
-    await fsPromises.unlink(sqlFile)
-    await fsPromises.unlink(gzippedFile)
-    await fsPromises.unlink(cloudflareImageFile)
 
     logger.info('Database export and upload completed successfully')
   } catch (error) {
     logger.error({ error }, 'Error during database export')
     throw error instanceof Error ? error : new Error(String(error))
+  } finally {
+    await Promise.all([
+      removeIfExists(preDataFile),
+      removeIfExists(dataFile),
+      removeIfExists(cloudflareImagesCopyFile),
+      removeIfExists(postDataFile),
+      removeIfExists(gzippedFile)
+    ])
   }
 }
