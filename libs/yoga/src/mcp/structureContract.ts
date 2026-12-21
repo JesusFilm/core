@@ -1,6 +1,7 @@
 import { z } from 'zod'
 
 import { formContent } from './formContent'
+import { normalizeActionPhone } from './phoneAction'
 
 const id = z.string().min(1).max(200)
 export const localKey = z
@@ -152,14 +153,34 @@ const phoneFields = {
     .regex(/^\+?[0-9][0-9 ().-]*$/),
   countryCode: z.string().regex(/^[A-Z]{2}$/)
 }
+const validPhoneAction = (action: { phone: string; countryCode: string }) => {
+  try {
+    normalizeActionPhone(action.phone, action.countryCode)
+    return true
+  } catch {
+    return false
+  }
+}
 export const actionValue = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('none') }).strict(),
   z.object({ kind: z.literal('step'), destination: blockReference }).strict(),
   z.object({ kind: z.literal('link'), url: navigationUrl }).strict(),
   z.object({ kind: z.literal('email'), email: z.email().max(320) }).strict(),
   z.object({ kind: z.literal('chat'), chatUrl: navigationUrl }).strict(),
-  z.object({ kind: z.literal('phone'), ...phoneFields }).strict(),
-  z.object({ kind: z.literal('sms'), ...phoneFields }).strict()
+  z
+    .object({ kind: z.literal('phone'), ...phoneFields })
+    .strict()
+    .refine(
+      validPhoneAction,
+      'Use a supported country and a complete 3–15 digit number'
+    ),
+  z
+    .object({ kind: z.literal('sms'), ...phoneFields })
+    .strict()
+    .refine(
+      validPhoneAction,
+      'Use a supported country and a complete 3–15 digit number'
+    )
 ])
 export type ActionValue = z.infer<typeof actionValue>
 
