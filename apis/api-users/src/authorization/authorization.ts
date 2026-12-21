@@ -751,7 +751,7 @@ export function createAuthorization(
             })
             await transaction.userAIAgent.update({
               where: { id: connection.id },
-              data: { grantId: id, credentialsPending: false }
+              data: { grantId: id, credentialsPending: true }
             })
             await audit(transaction, 'consent', 'allowed', {
               userId: evidence.userId,
@@ -785,6 +785,7 @@ export function createAuthorization(
                 journeyIds: existing.journeyIds,
                 expiresAt,
                 approvedAt: now,
+                credentialsPending: true,
                 firebaseAuthTime: evidence.authTime,
                 firebaseCreatedAt: evidence.createdAt
               }

@@ -289,7 +289,9 @@ export function createConnectionManagement(
                 ? 'pending'
                 : current.expiresAt <= now
                   ? 'expired'
-                  : 'active'
+                  : current.credentialsPending
+                    ? 'pending'
+                    : 'active'
           result.push({
             id: current.id,
             clientId: current.clientId,

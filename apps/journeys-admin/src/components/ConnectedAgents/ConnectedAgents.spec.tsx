@@ -1580,6 +1580,70 @@ describe('connection management boundaries', () => {
     expect(screen.queryByText('Selected A')).not.toBeInTheDocument()
   })
 
+  it('refreshes an unfinished approval as Pending, then shows Active after client completion', async () => {
+    const row: AgentConnection = {
+      ...connection,
+      status: 'pending',
+      credentialsPending: true
+    }
+    const fetchPage = vi.fn(async () =>
+      Response.json({
+        csrf: 'csrf',
+        connections: [row],
+        nextCursor: null
+      })
+    )
+    vi.stubGlobal('fetch', (url: string) => {
+      if (url.endsWith('/completion'))
+        return Response.json({ connectionIds: [] })
+      if (url.endsWith('/access-options'))
+        return Response.json({ journeys: connection.journeys })
+      return fetchPage()
+    })
+    const guidance =
+      'Reconnect from your agent to get new credentials for this connection.'
+    render(<ConnectedAgents issuer="https://auth.example" />)
+    expect(
+      await screen.findByText('Pending', { selector: '.MuiChip-label' })
+    ).toBeVisible()
+    expect(screen.getByText(guidance)).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh connections' }))
+    await waitFor(() => expect(fetchPage).toHaveBeenCalledTimes(2))
+    await waitFor(() =>
+      expect(
+        screen.getByRole('button', { name: 'Refresh connections' })
+      ).toBeEnabled()
+    )
+    expect(
+      screen.getByText('Pending', { selector: '.MuiChip-label' })
+    ).toBeVisible()
+    expect(
+      screen.queryByText('Active', { selector: '.MuiChip-label' })
+    ).not.toBeInTheDocument()
+    expect(screen.getByText(guidance)).toBeVisible()
+    row.status = 'active'
+    row.credentialsPending = false
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh connections' }))
+    expect(
+      await screen.findByText('Active', { selector: '.MuiChip-label' })
+    ).toBeVisible()
+    expect(
+      screen.queryByText('Pending', { selector: '.MuiChip-label' })
+    ).not.toBeInTheDocument()
+    expect(screen.queryByText(guidance)).not.toBeInTheDocument()
+    await openEdit(row.id)
+    await waitFor(() =>
+      expect(
+        screen.getByRole('combobox', { name: 'Access' })
+      ).not.toHaveAttribute('aria-disabled', 'true')
+    )
+    fireEvent.mouseDown(screen.getByRole('combobox', { name: 'Access' }))
+    expect(screen.getByRole('option', { name: 'View only' })).toBeVisible()
+    expect(
+      screen.getByRole('option', { name: 'View and edit drafts' })
+    ).toBeVisible()
+  })
+
   it('appends another page, then replaces the list on refresh and retains it on failure', async () => {
     const fetchPage = vi
       .fn()

@@ -516,6 +516,14 @@ describe('stock client credential exchange evidence', () => {
       f.checkIdentity
     )
     await adapters('AccessToken').upsert('synthetic-token', payload, 300)
+    expect(f.db.userAIAgent.updateMany).toHaveBeenCalledWith({
+      where: {
+        id: 'connection-a',
+        grantId: 'grant-a',
+        credentialsPending: true
+      },
+      data: { credentialsPending: false }
+    })
     expect(f.db.oAuthArtifact.upsert).toHaveBeenCalledWith(
       expect.objectContaining({
         create: {
@@ -576,6 +584,7 @@ describe('stock client credential exchange evidence', () => {
     if (failure === 'failed-token-save')
       await expect(result).rejects.toThrow('failed')
     else await result
+    expect(f.db.userAIAgent.updateMany).not.toHaveBeenCalled()
     expect(
       f.db.oAuthArtifact.upsert.mock.calls.some(
         ([args]) => args.create.model === 'AgentCredentialExchange'

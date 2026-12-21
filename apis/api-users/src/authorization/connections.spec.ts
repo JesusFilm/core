@@ -9,7 +9,13 @@ import { dynamicPolicy } from '@core/yoga/mcp/accessPolicy'
 import type { AuthConfig } from './config'
 import { createConnectionManagement } from './connections'
 import type { Identity } from './identity'
-import { type Database, databaseTime, digest, lockGates } from './store'
+import {
+  type Database,
+  adapterFactory,
+  databaseTime,
+  digest,
+  lockGates
+} from './store'
 
 type UserAIAgent = Prisma.UserAIAgentGetPayload<Record<string, never>>
 type AgentRenewalReview = Prisma.AgentRenewalReviewGetPayload<
@@ -885,6 +891,79 @@ describe('owner connection visibility', () => {
   beforeEach(() => {
     vi.mocked(databaseTime).mockReset().mockResolvedValue(now)
     vi.mocked(lockGates).mockReset().mockResolvedValue(undefined)
+  })
+
+  it('reads the locked credentials state through approval, completion and expiry', async () => {
+    const { manage, db, connection, approve } = fixture()
+    db.userAIAgent.update.mockImplementation(({ data }) => {
+      Object.assign(connection, data, { version: 2 })
+      return Promise.resolve({ ...connection }) as ReturnType<
+        typeof db.userAIAgent.update
+      >
+    })
+    await approve()
+    expect(connection.credentialsPending).toBe(true)
+    const approved = { ...connection, credentialsPending: false }
+    db.userAIAgent.findMany.mockResolvedValue([approved])
+    const list = async () =>
+      (await manage('/connections', 'Bearer synthetic-owner', undefined, {}))
+        .body
+    expect(await list()).toMatchObject({
+      connections: [
+        { id: connection.id, status: 'pending', credentialsPending: true }
+      ]
+    })
+    connection.expiresAt = now
+    expect(await list()).toMatchObject({
+      connections: [
+        { id: connection.id, status: 'expired', credentialsPending: true }
+      ]
+    })
+    connection.expiresAt = approved.expiresAt
+    db.authorizationGate.upsert.mockResolvedValue({
+      id: 'account:owner',
+      generation: 0,
+      open: true
+    } as never)
+    db.$queryRaw.mockResolvedValue([{ time: now, generation: 0, open: true }])
+    Object.assign(db, {
+      userAIAgent: {
+        findMany: db.userAIAgent.findMany,
+        findUniqueOrThrow: db.userAIAgent.findUniqueOrThrow,
+        findUnique: vi.fn().mockResolvedValue(connection),
+        updateMany: vi.fn(
+          async ({ data }: Prisma.UserAIAgentUpdateManyArgs) => {
+            Object.assign(connection, data)
+            return { count: 1 }
+          }
+        )
+      },
+      oAuthArtifact: {
+        findFirst: vi.fn().mockResolvedValue({ consumedAt: now }),
+        upsert: vi.fn()
+      }
+    })
+    await adapterFactory(
+      db,
+      config,
+      async () => undefined
+    )('AccessToken').upsert(
+      'issued-access-token',
+      {
+        grantId: connection.grantId,
+        accountId: connection.userId,
+        clientId: connection.clientId,
+        aud: config.AUTH_AUDIENCE,
+        scope: 'journeys:read'
+      },
+      300
+    )
+    approved.credentialsPending = true
+    expect(await list()).toMatchObject({
+      connections: [
+        { id: connection.id, status: 'active', credentialsPending: false }
+      ]
+    })
   })
 
   it('filters revoked rows before cursor and limit while retaining expired rows and owner/environment scoping', async () => {
