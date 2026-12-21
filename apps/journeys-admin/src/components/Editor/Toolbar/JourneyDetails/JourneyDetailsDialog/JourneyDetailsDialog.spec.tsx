@@ -1,3 +1,5 @@
+import { ApolloLink } from '@apollo/client'
+import { MockLink } from '@apollo/client/testing'
 import { MockedProvider } from '@apollo/client/testing/react'
 import Button from '@mui/material/Button'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
@@ -14,11 +16,11 @@ import {
   hasUnsavedEditorDraft
 } from '../../../../../libs/useAdminJourneyQuery/editorSnapshot'
 import { getTitleDescLanguageUpdateMock } from '../../../../../libs/useTitleDescLanguageUpdateMutation/useTitleDescLanguageUpdateMutation.mock'
-import { journey } from '../../../../JourneyList/ActiveJourneyList/ActivePriorityList/ActiveJourneyListData'
 import {
   JOURNEY_AI_EDITING,
   JOURNEY_AI_EDITING_SET
 } from '../../../../JourneyAiEditing/JourneyAiEditing'
+import { journey } from '../../../../JourneyList/ActiveJourneyList/ActivePriorityList/ActiveJourneyListData'
 
 import { JourneyDetailsDialog } from '.'
 
@@ -556,5 +558,3 @@ describe('JourneyDetailsDialog', () => {
     await waitFor(() => expect(result).not.toHaveBeenCalled())
   })
 })
-import { ApolloLink } from '@apollo/client'
-import { MockLink } from '@apollo/client/testing'
