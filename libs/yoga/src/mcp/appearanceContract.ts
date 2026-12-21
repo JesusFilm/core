@@ -357,8 +357,6 @@ const appearanceRows = {
   }
 >
 
-/** Release rows bind each enabled schema to its actual owner and evidence.
- * Media controls remain registered by their composed owned-slot handlers. */
 function appearanceRow(type: AppearanceCommand['type']) {
   const row = appearanceRows[type]
   return {

@@ -274,7 +274,7 @@ export const presentationInverse = z
           inverse.gate !== 'aiChatEditor'
         )
           return false
-        // Undo may restore legacy JSON; redo must use a valid forward value.
+
         if (field.startsWith('settings.')) return true
         if (['parentOrder', 'spacing', 'backdropBlur'].includes(field))
           return savedPriorInteger.safeParse(before).success

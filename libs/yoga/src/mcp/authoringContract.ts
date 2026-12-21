@@ -34,8 +34,6 @@ export const authoringDecision = z
   .strict()
 export type AuthoringDecision = z.infer<typeof authoringDecision>
 
-// The credential fingerprint binds actor, executor, connection, grant, request,
-// payload, audience and expiry. Only the authenticated owner supplies the plan.
 export function decisionBinding(credential: string, plan: AuthoringPlan) {
   return fingerprint([credential, plan])
 }

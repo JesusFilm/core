@@ -81,8 +81,7 @@ export const mediaStartInput = z.discriminatedUnion('kind', [
 export type MediaStart = z.infer<typeof mediaStartInput>
 export const generationWindowMs = 24 * 60 * 60 * 1000
 export const generationDispatchLimit = 10
-// Retained MCP tool handles identify generation jobs, ordinary Mux records or
-// Images records whose custom provider ID must not be a bare UUID.
+
 export const mediaJobId = z.union([
   z.string().uuid(),
   z

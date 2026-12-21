@@ -23,7 +23,7 @@ export const videoSource = z.discriminatedUnion('source', [
     .strict(),
   z.object({ source: z.literal('mux'), videoId: id }).strict()
 ])
-/** Internal owning-service resolution; unavailable as a user command source. */
+
 const existingImageSource = z
   .object({ source: z.literal('existingImage'), blockId: id })
   .strict()

@@ -29,8 +29,6 @@ export const placement = z.union([
 ])
 export type Placement = z.infer<typeof placement>
 
-// Positions are stored in Prisma Int columns. Do not accept nonfinite values
-// or values the owning database cannot persist.
 const coordinate = z.number().int().min(-2147483648).max(2147483647)
 const hexColor = z.string().regex(/^#[0-9a-f]{6}$/i)
 const typographyVariant = z.enum([

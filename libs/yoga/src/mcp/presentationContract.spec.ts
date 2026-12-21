@@ -372,7 +372,6 @@ describe('stored presentation inverses', () => {
     'validates saved forward $field for $typename while preserving typed legacy before values',
     ({ typename, field, valid, invalid }) => {
       for (const after of [...valid, ...invalid]) {
-        // Persisted legacy values may be outside the current mounted constraints.
         const before = field === 'name' || field === 'color' ? 'legacy' : after
         expect(
           presentationInverse.safeParse({

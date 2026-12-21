@@ -147,7 +147,7 @@ export function assertStructuredResultSize(result: unknown): void {
     throw new Error('LIMIT_EXCEEDED')
 }
 export const maxToolInputBytes = 262144
-// Allow only bounded protocol/credential metadata around the decoded tool input.
+
 export const maxTransportBytes = maxToolInputBytes + 16384
 export class InputLimitExceeded extends Error {
   constructor() {

@@ -98,8 +98,6 @@ export const editInput = z
   })
   .strict()
   .superRefine((input, context) => {
-    // Old content-only receipts can contain repeated assignments. The owner
-    // checks their replay keys before validating new writes.
     if (!input.commands.some(isStructureCommand)) return
     const writes = new Map<string, Set<string>>()
     input.commands.forEach((command, index) => {
