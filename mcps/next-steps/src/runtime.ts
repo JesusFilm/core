@@ -276,8 +276,10 @@ export function createRuntime(
       )
       if (abort.signal.aborted) return
       const response = await handler.fetch(request)
-      const body = await boundedBody(response, config.maxResponseBytes)
-      await reads?.authorizeOutput(body)
+      const buffered = await boundedBody(response, config.maxResponseBytes)
+      const body = reads ? await reads.authorizeOutput(buffered) : buffered
+      if (body.length > config.maxResponseBytes)
+        throw new Error('Response size limit')
       if (abort.signal.aborted || res.writableEnded || res.destroyed) return
       res.writeHead(response.status, {
         'Content-Type':

@@ -8,6 +8,8 @@ import {
 
 import pino from 'pino'
 
+import { fingerprint } from '@core/yoga/mcp/readContract'
+
 import { config } from '../test/helpers'
 
 import type { McpConfig } from './config'
@@ -53,7 +55,43 @@ function fixture(overrides: Partial<McpConfig> = {}) {
     )
     return response
   }
-  return { runtime, server, features, probe }
+  function call(body: unknown) {
+    let complete!: () => void
+    const done = new Promise<void>((resolve) => {
+      complete = resolve
+    })
+    const response = Object.assign(new EventEmitter(), {
+      writeHead: vi.fn(),
+      setHeader: vi.fn(),
+      end: vi.fn<(body: Buffer | string) => void>(() => {
+        complete()
+      }),
+      writableEnded: false,
+      destroyed: false
+    })
+    const request = Object.assign(new EventEmitter(), {
+      url: '/mcp',
+      method: 'POST',
+      headers: {
+        host: '127.0.0.1:4010',
+        authorization: 'Bearer controlled-token',
+        'content-type': 'application/json',
+        accept: 'application/json, text/event-stream',
+        'mcp-protocol-version': '2026-07-28',
+        'mcp-method': 'tools/call',
+        'mcp-name': 'journey_media_report_failure'
+      },
+      iterator: async function* () {
+        yield Buffer.from(JSON.stringify(body))
+      }
+    })
+    handler(
+      request as unknown as IncomingMessage,
+      response as unknown as ServerResponse
+    )
+    return { response, done }
+  }
+  return { runtime, server, features, probe, call }
 }
 
 describe('runtime decisions with a controlled HTTP server', () => {
@@ -63,6 +101,118 @@ describe('runtime decisions with a controlled HTTP server', () => {
     vi.useRealTimers()
     vi.clearAllMocks()
   })
+
+  it.each(['allowed', 'revoked', 'changed-again', 'oversized'] as const)(
+    'releases the refreshed ready report only after bounded authorization with access %s',
+    async (access) => {
+      vi.useRealTimers()
+      const request = {
+        tool: 'journey_media_report_failure',
+        input: {
+          journeyId: 'journey',
+          jobId: '11111111-1111-4111-8111-111111111111',
+          httpStatus: 415
+        }
+      }
+      const failed = {
+        contractVersion: '1',
+        kind: 'media_upload',
+        mediaKind: 'image_upload',
+        journeyId: 'journey',
+        jobId: request.input.jobId,
+        state: 'failed'
+      }
+      const ready = {
+        ...failed,
+        state: 'ready',
+        asset: { source: 'upload', jobId: request.input.jobId },
+        ...(access === 'oversized' ? { attachment: 'x'.repeat(5000) } : {})
+      }
+      const fetchMock = vi
+        .fn<typeof fetch>()
+        .mockImplementation(async () => Response.json({}))
+        .mockResolvedValueOnce(Response.json({ credential: 'signed' }))
+        .mockResolvedValueOnce(Response.json({ data: failed }))
+        .mockResolvedValueOnce(
+          Response.json({ error: 'ACCESS_DENIED_OR_NOT_FOUND' })
+        )
+        .mockResolvedValueOnce(Response.json({ credential: 'fresh-signed' }))
+        .mockResolvedValueOnce(
+          Response.json(
+            access === 'revoked'
+              ? { error: 'ACCESS_DENIED_OR_NOT_FOUND' }
+              : { data: ready }
+          )
+        )
+        .mockResolvedValueOnce(
+          Response.json(
+            access === 'changed-again'
+              ? { error: 'ACCESS_DENIED_OR_NOT_FOUND' }
+              : { permitId: '22222222-2222-4222-8222-222222222222' }
+          )
+        )
+      vi.stubGlobal('fetch', fetchMock)
+      const { runtime, server, call } = fixture({
+        exchangeSecret: 'controlled-exchange-secret-at-least-32',
+        authorityUrl: new URL('http://127.0.0.1:4002'),
+        gatewayUrl: new URL('http://127.0.0.1:4000'),
+        maxResponseBytes: 4096
+      })
+      const { response, done } = call({
+        jsonrpc: '2.0',
+        id: 7,
+        method: 'tools/call',
+        params: {
+          name: request.tool,
+          arguments: request.input,
+          _meta: {
+            'io.modelcontextprotocol/protocolVersion': '2026-07-28',
+            'io.modelcontextprotocol/clientCapabilities': {},
+            'io.modelcontextprotocol/clientInfo': {
+              name: 'controlled-client',
+              version: '1'
+            }
+          }
+        }
+      })
+      try {
+        await done
+        expect(server.listen).not.toHaveBeenCalled()
+        if (access === 'allowed') {
+          expect(response.writeHead).toHaveBeenCalledWith(
+            200,
+            expect.anything()
+          )
+          const body = response.end.mock.calls[0][0] as Buffer
+          expect(JSON.parse(body.toString('utf8'))).toMatchObject({
+            id: 7,
+            result: { structuredContent: ready }
+          })
+          expect(
+            JSON.parse(fetchMock.mock.calls[5][1]?.body as string)
+          ).toMatchObject({
+            stage: 'output',
+            request,
+            dataHash: fingerprint(ready),
+            outputHash: fingerprint(body.toString('utf8'))
+          })
+        } else {
+          expect(response.writeHead).toHaveBeenCalledWith(
+            500,
+            expect.anything()
+          )
+          expect(JSON.parse(response.end.mock.calls[0][0] as string)).toEqual({
+            error: 'Request failed'
+          })
+        }
+        expect(fetchMock).toHaveBeenCalledTimes(access === 'revoked' ? 5 : 6)
+      } finally {
+        response.emit('close')
+        await runtime.shutdown()
+        vi.unstubAllGlobals()
+      }
+    }
+  )
 
   it('reports transport readiness without starting a listener and fences it on drain', async () => {
     const { runtime, server, probe } = fixture()

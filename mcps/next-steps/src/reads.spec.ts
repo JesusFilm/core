@@ -82,6 +82,135 @@ describe('versioned owning-service results', () => {
     })
   })
 
+  it.each(['allowed', 'revoked', 'changed-again'] as const)(
+    'refreshes a failure report that becomes ready during output authorization with current access %s',
+    async (access) => {
+      const reads = session()
+      const request = {
+        tool: 'journey_media_report_failure' as const,
+        input: {
+          journeyId: 'journey',
+          jobId: randomUUID(),
+          httpStatus: 415 as const
+        }
+      }
+      const failed = {
+        contractVersion: '1',
+        kind: 'media_upload',
+        mediaKind: 'image_upload',
+        journeyId: 'journey',
+        jobId: request.input.jobId,
+        state: 'failed',
+        failure: { reason: 'UNSUPPORTED_IMAGE', httpStatus: 415 }
+      }
+      const ready = {
+        ...failed,
+        state: 'ready',
+        failure: undefined,
+        asset: { source: 'upload', jobId: request.input.jobId }
+      }
+      fetchMock.mockResolvedValueOnce(Response.json({ data: failed }))
+      expect(await reads.read(request)).toEqual(failed)
+      const envelope = {
+        jsonrpc: '2.0',
+        id: 7,
+        result: {
+          content: [
+            { type: 'text', text: 'Returned the authorized media job state.' }
+          ],
+          structuredContent: failed
+        }
+      }
+      const body = Buffer.from(JSON.stringify(envelope))
+      fetchMock
+        .mockResolvedValueOnce(
+          Response.json({ error: 'ACCESS_DENIED_OR_NOT_FOUND' })
+        )
+        .mockResolvedValueOnce(Response.json({ credential: 'fresh-signed' }))
+        .mockResolvedValueOnce(
+          access === 'revoked'
+            ? Response.json(
+                { error: 'ACCESS_DENIED_OR_NOT_FOUND' },
+                { status: 403 }
+              )
+            : Response.json({ data: ready })
+        )
+        .mockResolvedValueOnce(
+          access === 'changed-again'
+            ? Response.json({ error: 'ACCESS_DENIED_OR_NOT_FOUND' })
+            : Response.json({ permitId: randomUUID() })
+        )
+      if (access !== 'allowed') {
+        await expect(reads.authorizeOutput(body)).rejects.toThrow()
+        expect(fetchMock).toHaveBeenCalledTimes(access === 'revoked' ? 5 : 6)
+        return
+      }
+      const refreshed = await reads.authorizeOutput(body)
+      const expectedBody = Buffer.from(
+        JSON.stringify({
+          ...envelope,
+          result: { ...envelope.result, structuredContent: ready }
+        })
+      )
+      expect(JSON.parse(refreshed.toString('utf8'))).toEqual(
+        JSON.parse(expectedBody.toString('utf8'))
+      )
+      expect(fetchMock).toHaveBeenCalledTimes(6)
+      expect(
+        JSON.parse(fetchMock.mock.calls[3][1]?.body as string)
+      ).toMatchObject({ request })
+      expect(JSON.parse(fetchMock.mock.calls[4][1]?.body as string)).toEqual({
+        request,
+        stage: 'read'
+      })
+      expect(fetchMock.mock.calls[5][1]?.headers).toMatchObject({
+        Authorization: 'MCP fresh-signed'
+      })
+      expect(JSON.parse(fetchMock.mock.calls[5][1]?.body as string)).toEqual({
+        request,
+        stage: 'output',
+        dataHash: fingerprint(JSON.parse(JSON.stringify(ready))),
+        outputHash: fingerprint(refreshed.toString('utf8'))
+      })
+    }
+  )
+
+  it.each(['malformed', 'mismatched'])(
+    'does not refresh a report with a %s buffered response',
+    async (scenario) => {
+      const reads = session()
+      const request = {
+        tool: 'journey_media_report_failure' as const,
+        input: {
+          journeyId: 'journey',
+          jobId: randomUUID(),
+          httpStatus: 415 as const
+        }
+      }
+      const data = {
+        contractVersion: '1',
+        kind: 'media_upload',
+        state: 'failed'
+      }
+      fetchMock.mockResolvedValueOnce(Response.json({ data }))
+      await reads.read(request)
+      fetchMock.mockResolvedValueOnce(
+        Response.json({ error: 'ACCESS_DENIED_OR_NOT_FOUND' })
+      )
+      const body = Buffer.from(
+        scenario === 'malformed'
+          ? 'invalid JSON'
+          : JSON.stringify({
+              jsonrpc: '2.0',
+              id: 7,
+              result: { structuredContent: { ...data, jobId: 'changed' } }
+            })
+      )
+      await expect(reads.authorizeOutput(body)).rejects.toThrow()
+      expect(fetchMock).toHaveBeenCalledTimes(3)
+    }
+  )
+
   it('sends exchanges to the private authority while retaining the public issuer', async () => {
     const issuerUrl = new URL('https://issuer.example')
     const reads = createReadSession(
