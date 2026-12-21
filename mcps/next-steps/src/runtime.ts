@@ -59,9 +59,10 @@ export function createRuntime(
   const validateHost = hostHeaderValidation([config.publicUrl.hostname])
   let draining = false
   const features =
-    options.features ?? createAuthoringFeatures(config.authoring?.sdkKey)
+    options.features ??
+    createAuthoringFeatures(config.authoring?.sdkKey, logger)
   const authoring = config.authoring
-    ? createAuthoringAuthority(config.authoring, features)
+    ? createAuthoringAuthority(config.authoring, features, logger)
     : undefined
   const validateAuthoringHost = hostHeaderValidation([
     new URL(config.authoring?.internalUrl ?? config.publicUrl).hostname
@@ -216,7 +217,8 @@ export function createRuntime(
           token!,
           requestExecutorId,
           features,
-          startedAt + config.requestDeadlineMs
+          startedAt + config.requestDeadlineMs,
+          logger
         )
       : undefined
     if (reads)

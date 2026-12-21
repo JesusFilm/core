@@ -22,7 +22,10 @@ describe('MCP current actor targeting', () => {
     })
   }))
 
-  beforeEach(() => {
+  beforeEach(async () => {
+    await import(
+      /* webpackChunkName: "mcp-authoring-identity" */ './authoringIdentity'
+    )
     enabled = true
     valid = true
     vi.clearAllMocks()
@@ -43,6 +46,19 @@ describe('MCP current actor targeting', () => {
         providerError = listener
       }
     } as unknown as ReturnType<typeof createLaunchDarklyClient>)
+  })
+
+  it('warms the service SDK before the first actor requests capabilities', async () => {
+    const flags = createAuthoringFeatures('key')
+    try {
+      await vi.waitFor(() =>
+        expect(createLaunchDarklyClient).toHaveBeenCalledOnce()
+      )
+      expect(auth.getUser).not.toHaveBeenCalled()
+      expect(await flags.evaluate('alice')).toContain('aiChatEditor')
+    } finally {
+      await flags.close()
+    }
   })
 
   it('isolates simultaneous actors, uses trusted Admin identity, and refreshes without a new grant', async () => {
@@ -76,6 +92,214 @@ describe('MCP current actor targeting', () => {
     ).toEqual(['one', 'two'])
     await first.close()
     await second.close()
+  })
+
+  it('recovers an unhealthy stream in the background before another request', async () => {
+    vi.useFakeTimers()
+    const flags = createAuthoringFeatures('key')
+    try {
+      expect(await flags.evaluate('alice')).toContain('aiChatEditor')
+      providerError()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(createLaunchDarklyClient).toHaveBeenCalledTimes(2)
+      expect(await flags.evaluate('alice')).toContain('aiChatEditor')
+    } finally {
+      await flags.close()
+      vi.useRealTimers()
+    }
+  })
+
+  it('retries an unavailable first snapshot without an actor request', async () => {
+    vi.useFakeTimers()
+    vi.mocked(createLaunchDarklyClient).mockImplementationOnce(() => {
+      throw new Error('controlled startup failure')
+    })
+    const flags = createAuthoringFeatures('key')
+    try {
+      await vi.advanceTimersByTimeAsync(100)
+      expect(auth.getUser).not.toHaveBeenCalled()
+      expect(createLaunchDarklyClient).toHaveBeenCalledTimes(2)
+      expect(await flags.evaluate('alice')).toContain('aiChatEditor')
+    } finally {
+      await flags.close()
+      vi.useRealTimers()
+    }
+  })
+
+  it('shares one delayed fresh snapshot across concurrent recovering callers', async () => {
+    vi.useFakeTimers()
+    const flags = createAuthoringFeatures('key')
+    let finish!: () => void
+    try {
+      await flags.evaluate('alice')
+      const original = vi.mocked(createLaunchDarklyClient).mock.results[0].value
+      vi.mocked(createLaunchDarklyClient).mockReturnValueOnce({
+        ...original,
+        close: vi.fn(),
+        waitForInitialization: () =>
+          new Promise<void>((resolve) => {
+            finish = resolve
+          })
+      })
+      providerError()
+      const pending = Promise.all(
+        Array.from({ length: 10 }, () => flags.evaluate('alice'))
+      )
+      await vi.advanceTimersByTimeAsync(200)
+      expect(createLaunchDarklyClient).toHaveBeenCalledTimes(2)
+      expect(allFlagsState).toHaveBeenCalledOnce()
+      finish()
+      expect(await pending).toEqual(
+        Array.from({ length: 10 }, () => ['aiChatEditor', 'websiteMode'])
+      )
+    } finally {
+      await flags.close()
+      vi.useRealTimers()
+    }
+  })
+
+  it('rejects an invalid first flag state and recovers to a verified snapshot', async () => {
+    vi.useFakeTimers()
+    const flags = createAuthoringFeatures('key')
+    try {
+      valid = false
+      expect(await flags.evaluate('alice')).toEqual([])
+      valid = true
+      await vi.advanceTimersByTimeAsync(0)
+      expect(await flags.evaluate('alice')).toEqual([
+        'aiChatEditor',
+        'websiteMode'
+      ])
+    } finally {
+      await flags.close()
+      vi.useRealTimers()
+    }
+  })
+
+  it('bounds retry frequency and stops backoff on shutdown without logging provider data', async () => {
+    vi.useFakeTimers()
+    const logger = { info: vi.fn() }
+    vi.mocked(createLaunchDarklyClient).mockImplementation(() => {
+      throw new Error('private-provider-error-sentinel')
+    })
+    const flags = createAuthoringFeatures('private-sdk-key-sentinel', logger)
+    try {
+      await vi.advanceTimersByTimeAsync(100000)
+      const attempts = vi.mocked(createLaunchDarklyClient).mock.calls.length
+      expect(attempts).toBeGreaterThan(2)
+      expect(attempts).toBeLessThan(20)
+      expect(logger.info).toHaveBeenCalledWith({
+        event: 'authoring_sdk_retry',
+        retryMs: 30000
+      })
+      expect(JSON.stringify(logger.info.mock.calls)).not.toContain('sentinel')
+      await flags.close()
+      await vi.advanceTimersByTimeAsync(60000)
+      expect(createLaunchDarklyClient).toHaveBeenCalledTimes(attempts)
+      expect(vi.getTimerCount()).toBe(0)
+    } finally {
+      await flags.close()
+      vi.useRealTimers()
+    }
+  })
+
+  it('bounds stalled initialization and cancels an outstanding replacement at shutdown', async () => {
+    vi.useFakeTimers()
+    let finish!: () => void
+    const sdk = vi.mocked(createLaunchDarklyClient).getMockImplementation()!(
+      'key'
+    )
+    vi.mocked(createLaunchDarklyClient).mockReturnValue({
+      ...sdk,
+      waitForInitialization: () =>
+        new Promise<void>((resolve) => {
+          finish = resolve
+        }).then(() => sdk)
+    })
+    const flags = createAuthoringFeatures('key')
+    try {
+      const first = flags.evaluate('alice')
+      await vi.advanceTimersByTimeAsync(10000)
+      expect(await first).toEqual([])
+      expect(close).toHaveBeenCalledOnce()
+      await vi.advanceTimersByTimeAsync(100)
+      const pending = flags.evaluate('alice')
+      await vi.advanceTimersByTimeAsync(0)
+      await flags.close()
+      expect(await pending).toEqual([])
+      finish()
+      await vi.advanceTimersByTimeAsync(60000)
+      expect(createLaunchDarklyClient).toHaveBeenCalledTimes(2)
+      expect(close).toHaveBeenCalledTimes(2)
+      expect(await flags.evaluate('alice')).toEqual([])
+      expect(vi.getTimerCount()).toBe(0)
+    } finally {
+      await flags.close()
+      vi.useRealTimers()
+    }
+  })
+
+  it('keeps warming a slow first snapshot after an evaluation stops waiting', async () => {
+    vi.useFakeTimers()
+    let finish!: () => void
+    const snapshot = new Promise<void>((resolve) => {
+      finish = resolve
+    })
+    const sdk = vi.mocked(createLaunchDarklyClient).getMockImplementation()!(
+      'key'
+    )
+    vi.mocked(createLaunchDarklyClient).mockReturnValue({
+      ...sdk,
+      waitForInitialization: () => snapshot.then(() => sdk)
+    })
+    const flags = createAuthoringFeatures('key')
+    try {
+      const pending = flags.evaluate('alice')
+      await vi.advanceTimersByTimeAsync(3000)
+      expect(await pending).toEqual([])
+      expect(close).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(2000)
+      finish()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(await flags.evaluate('alice')).toContain('aiChatEditor')
+      expect(createLaunchDarklyClient).toHaveBeenCalledOnce()
+    } finally {
+      await flags.close()
+      vi.useRealTimers()
+    }
+  })
+
+  it('does not trust initialization that warns before the SDK factory returns', async () => {
+    vi.useFakeTimers()
+    const create = vi.mocked(createLaunchDarklyClient).getMockImplementation()!
+    vi.mocked(createLaunchDarklyClient).mockImplementationOnce(
+      (key, options) => {
+        options!.logger!.warn('controlled synchronous initialization failure')
+        return create(key, options)
+      }
+    )
+    const flags = createAuthoringFeatures('key')
+    try {
+      const pending = flags.evaluate('alice')
+      await vi.advanceTimersByTimeAsync(0)
+      expect(allFlagsState).not.toHaveBeenCalled()
+      await flags.close()
+      expect(await pending).toEqual([])
+      expect(vi.getTimerCount()).toBe(0)
+    } finally {
+      await flags.close()
+      vi.useRealTimers()
+    }
+  })
+
+  it('does not start a client when closed before warmup or without configuration', async () => {
+    const configured = createAuthoringFeatures('key')
+    const unconfigured = createAuthoringFeatures()
+    await configured.close()
+    await unconfigured.close()
+    expect(createLaunchDarklyClient).not.toHaveBeenCalled()
+    expect(await configured.evaluate('alice')).toEqual([])
+    expect(await unconfigured.evaluate('alice')).toEqual([])
   })
 
   it('rejects an in-flight cached result and ignores errors from a retired client after recovery', async () => {

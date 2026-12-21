@@ -1,4 +1,5 @@
 import type { LDClient } from '@launchdarkly/node-server-sdk'
+import type { Logger } from 'pino'
 
 import { createLaunchDarklyClient } from '@core/shared/ui/getLaunchDarklyClient'
 import {
@@ -12,88 +13,177 @@ export interface AuthoringFeatures {
 }
 
 /** No actor decisions or identities survive an evaluation. Only SDK state does. */
-export function createAuthoringFeatures(sdkKey?: string): AuthoringFeatures {
+export function createAuthoringFeatures(
+  sdkKey?: string,
+  logger?: Pick<Logger, 'info'>
+): AuthoringFeatures {
   let client: LDClient | undefined
-  let starting: Promise<LDClient> | undefined
-  let providerHealthy = true
-  // Load identity configuration inside the fail-closed boundary too. A broken
-  // credential must not throw during module startup or print its raw value.
-  let identityClient: Promise<typeof import('./authoringIdentity')> | undefined
+  let healthy = false
   let closed = false
-  const getClient = () => {
-    if (client && !providerHealthy) {
-      client.close()
-      client = undefined
-      starting = undefined
-    }
-    starting ??= Promise.resolve().then(async () => {
-      if (!sdkKey || closed) throw new Error('Provider unavailable')
-      let current: LDClient | undefined
-      providerHealthy = true
-      const markUnavailable = () => {
-        if (client === current) providerHealthy = false
-      }
-      try {
-        current = createLaunchDarklyClient(sdkKey, {
-          logger: {
-            // The pinned SDK reports retryable stream loss only as a warning,
-            // while initialized() and cached flag state remain valid. Latch
-            // failures without exposing diagnostics or closing inside its
-            // stream callback. The next evaluation needs a fresh initial put.
-            error: markUnavailable,
-            warn: markUnavailable,
-            info: () => undefined,
-            debug: () => undefined
-          }
-        })
-        client = current
-        current.on('error', markUnavailable)
-        await current.waitForInitialization({ timeout: 3 })
-        if (client !== current || !providerHealthy || closed)
-          throw new Error('Provider unavailable')
-        return current
-      } catch (error) {
-        if (client === current) {
-          current?.close()
-          client = undefined
-          starting = undefined
-        }
-        throw error
-      }
+  let recovery: Promise<LDClient | undefined> | undefined
+  let finishRecovery: ((sdk?: LDClient) => void) | undefined
+  let retryTimer: ReturnType<typeof setTimeout> | undefined
+  let cancelInitialization: (() => void) | undefined
+  let retryMs = 100
+  let hasStartedClient = false
+  let identityClient: Promise<typeof import('./authoringIdentity')> | undefined
+
+  function scheduleRecovery(delayMs: number): void {
+    if (closed || !sdkKey || recovery) return
+    recovery = new Promise((resolve) => {
+      finishRecovery = resolve
     })
-    return starting
+    if (delayMs === 0) {
+      void Promise.resolve().then(startClient)
+      return
+    }
+    logger?.info({ event: 'authoring_sdk_retry', retryMs: delayMs })
+    retryTimer = setTimeout(() => {
+      retryTimer = undefined
+      void startClient()
+    }, delayMs)
+    retryTimer.unref()
   }
+
+  function markUnavailable(current: LDClient): void {
+    if (closed || client !== current) return
+    if (healthy)
+      logger?.info({ event: 'authoring_sdk_stream', outcome: 'unavailable' })
+    healthy = false
+    cancelInitialization?.()
+    scheduleRecovery(0)
+  }
+
+  async function startClient(): Promise<void> {
+    if (closed || !sdkKey) return
+    const startedAt = Date.now()
+    const phase = hasStartedClient ? 'recovery' : 'startup'
+    hasStartedClient = true
+    const finish = finishRecovery!
+    let initializationTimer: ReturnType<typeof setTimeout> | undefined
+    let current: LDClient | undefined
+    let ready = false
+    let initializationInterrupted = false
+    try {
+      client?.close()
+      client = undefined
+      healthy = false
+      const cancelled = new Promise<false>((resolve) => {
+        cancelInitialization = () => {
+          clearTimeout(initializationTimer)
+          resolve(false)
+        }
+        initializationTimer = setTimeout(() => resolve(false), 10000)
+        initializationTimer.unref()
+      })
+      const markCurrentUnavailable = () => {
+        initializationInterrupted = true
+        if (current) markUnavailable(current)
+        else cancelInitialization?.()
+      }
+      current = createLaunchDarklyClient(sdkKey, {
+        logger: {
+          error: markCurrentUnavailable,
+          warn: markCurrentUnavailable,
+          info: () => undefined,
+          debug: () => undefined
+        }
+      })
+      client = current
+      current.on('error', markCurrentUnavailable)
+      ready =
+        (await Promise.race([
+          current.waitForInitialization({ timeout: 10 }).then(() => true),
+          cancelled
+        ])) &&
+        !initializationInterrupted &&
+        !closed
+      healthy = ready
+      if (ready) retryMs = 100
+    } catch {
+      healthy = false
+    } finally {
+      clearTimeout(initializationTimer)
+      cancelInitialization = undefined
+      if (!ready && client === current) {
+        current?.close()
+        client = undefined
+      }
+      logger?.info({
+        event: 'authoring_sdk_initialization',
+        phase,
+        outcome: closed ? 'closed' : ready ? 'ready' : 'unavailable',
+        durationMs: Date.now() - startedAt
+      })
+      recovery = undefined
+      finishRecovery = undefined
+      finish(ready ? current : undefined)
+      if (!ready) {
+        scheduleRecovery(retryMs)
+        retryMs = Math.min(retryMs * 2, 30000)
+      }
+    }
+  }
+
+  scheduleRecovery(0)
   return {
     async evaluate(subject) {
+      let evaluatingClient: LDClient | undefined
+      let timer: ReturnType<typeof setTimeout> | undefined
       try {
         if (closed || !sdkKey) return []
         identityClient ??= import(
           /* webpackChunkName: "mcp-authoring-identity" */ './authoringIdentity'
         )
         const identity = await (await identityClient).auth.getUser(subject)
-        if (identity.uid !== subject || identity.disabled) return []
+        if (identity.uid !== subject || identity.disabled || closed) return []
         const user = {
           key: identity.uid,
           firstName: identity.displayName,
           email: identity.email
         }
-        const sdk = await getClient()
-        if (closed || !providerHealthy || !sdk.initialized()) return []
-        const state = await sdk.allFlagsState(user)
-        if (!state.valid || closed || !providerHealthy || sdk !== client)
+        const sdk = recovery
+          ? await Promise.race([
+              recovery,
+              new Promise<undefined>((resolve) => {
+                timer = setTimeout(() => resolve(undefined), 3000)
+                timer.unref()
+              })
+            ])
+          : client
+        if (!sdk || closed || !healthy) return []
+        evaluatingClient = sdk
+        if (!sdk.initialized()) {
+          markUnavailable(sdk)
           return []
+        }
+        const state = await sdk.allFlagsState(user)
+        if (closed || !healthy || sdk !== client) return []
+        if (!state.valid) {
+          markUnavailable(sdk)
+          return []
+        }
         const flags = state.toJSON() as Record<string, unknown>
         return authoringFeature.options.filter(
           (feature) => flags[feature] === true
         )
       } catch {
+        if (evaluatingClient) markUnavailable(evaluatingClient)
         return []
+      } finally {
+        clearTimeout(timer)
       }
     },
     async close() {
+      if (closed) return
       closed = true
-      await starting?.catch(() => undefined)
-      client?.close()
+      healthy = false
+      clearTimeout(retryTimer)
+      cancelInitialization?.()
+      finishRecovery?.()
+      const current = client
+      client = undefined
+      current?.close()
     }
   }
 }

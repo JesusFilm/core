@@ -1,3 +1,4 @@
+import type { Logger } from 'pino'
 import { z } from 'zod'
 
 import { isDynamicPolicy } from '@core/yoga/mcp/accessPolicy'
@@ -28,7 +29,8 @@ export function createReadSession(
   token: string,
   executorId: string,
   features?: AuthoringFeatures,
-  deadlineAt = Date.now() + config.requestDeadlineMs
+  deadlineAt = Date.now() + config.requestDeadlineMs,
+  logger?: Pick<Logger, 'info'>
 ) {
   const releases: Array<{
     credential: string
@@ -58,25 +60,47 @@ export function createReadSession(
     if (!config.authoring || !features) return []
     const claims = verifyReadCredential(credential, config.authoring)
     if (!isDynamicPolicy(claims) || claims.mode !== 'edit') return []
+    const startedAt = Date.now()
     // Cap optional discovery work and reserve the output recheck's 15s budget.
     // Shorter configured requests reserve three quarters of their total budget.
     const timeoutMs = Math.min(
       250,
       deadlineAt - Date.now() - Math.min(15000, config.requestDeadlineMs * 0.75)
     )
-    if (timeoutMs <= 0) return []
+    if (timeoutMs <= 0) {
+      logger?.info({
+        event: 'authoring_discovery',
+        outcome: 'budget_exhausted',
+        durationMs: 0,
+        budgetMs: 0
+      })
+      return []
+    }
     let timer: ReturnType<typeof setTimeout> | undefined
+    let outcome = 'evaluated'
     try {
       return await Promise.race([
         Promise.resolve()
           .then(() => features.evaluate(claims.subject))
-          .catch(() => []),
+          .catch(() => {
+            outcome = 'unavailable'
+            return []
+          }),
         new Promise<AuthoringFeature[]>((resolve) => {
-          timer = setTimeout(() => resolve([]), timeoutMs)
+          timer = setTimeout(() => {
+            outcome = 'deadline'
+            resolve([])
+          }, timeoutMs)
         })
       ])
     } finally {
       clearTimeout(timer)
+      logger?.info({
+        event: 'authoring_discovery',
+        outcome,
+        durationMs: Date.now() - startedAt,
+        budgetMs: timeoutMs
+      })
     }
   }
   return {
