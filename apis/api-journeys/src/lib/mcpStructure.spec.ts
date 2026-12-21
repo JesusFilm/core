@@ -1623,6 +1623,8 @@ describe('owning structure planner', () => {
             muted: false
           })
         } else {
+          if (starter.kind === 'intro')
+            expect(target).toMatchObject({ fullscreen: false })
           expect(
             created.find((block) => block.id === target?.coverBlockId)
           ).toMatchObject({

@@ -628,7 +628,7 @@ export async function validateMediaPlan(
       isBackground &&
       (card?.typename !== 'CardBlock' ||
         card.coverBlockId !== write.id ||
-        card.fullscreen !== false)
+        card.fullscreen === true)
     )
       invalid()
     validatePlayback(row, source, {

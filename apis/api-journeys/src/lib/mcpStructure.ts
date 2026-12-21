@@ -1339,7 +1339,7 @@ export async function planStructure(
     if (
       live(row) &&
       row.typename === 'CardBlock' &&
-      row.fullscreen !== false &&
+      row.fullscreen === true &&
       (explicitWrites.has(`${idOf(row)}\0fullscreen`) ||
         explicitWrites.has(`${idOf(row)}\0coverBlockId`)) &&
       children(state, idOf(row)).some(
