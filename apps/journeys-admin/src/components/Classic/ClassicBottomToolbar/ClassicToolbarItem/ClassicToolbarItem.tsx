@@ -5,6 +5,9 @@ import { type ReactElement } from 'react'
 import {
   CLASSIC_TOOLBAR_ICON_SIZE,
   CLASSIC_TOOLBAR_ITEM_MIN_WIDTH,
+  CLASSIC_TOOLBAR_LABEL_FONT_SIZE,
+  CLASSIC_TOOLBAR_LABEL_GAP,
+  CLASSIC_TOOLBAR_LABEL_LINE_HEIGHT,
   CLASSIC_TOOLBAR_SECTION_WIDTH
 } from '../constants'
 
@@ -42,7 +45,7 @@ export function ClassicToolbarItem({
       sx={{
         flexShrink: 0,
         flexDirection: 'column',
-        gap: 0.5,
+        gap: `${CLASSIC_TOOLBAR_LABEL_GAP}px`,
         height: '100%',
         ...(fixedWidth
           ? { width: CLASSIC_TOOLBAR_SECTION_WIDTH, px: 0.5 }
@@ -56,7 +59,11 @@ export function ClassicToolbarItem({
         <Typography
           variant="caption"
           noWrap
-          sx={{ maxWidth: '100%', lineHeight: '16px' }}
+          sx={{
+            maxWidth: '100%',
+            fontSize: CLASSIC_TOOLBAR_LABEL_FONT_SIZE,
+            lineHeight: `${CLASSIC_TOOLBAR_LABEL_LINE_HEIGHT}px`
+          }}
         >
           {label}
         </Typography>

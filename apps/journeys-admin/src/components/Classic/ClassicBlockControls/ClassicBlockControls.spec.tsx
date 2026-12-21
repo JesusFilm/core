@@ -256,7 +256,7 @@ describe('ClassicBlockControls', () => {
 
     // block middle on screen: 100 + (100 + 20) * 0.5 = 160
     expect(screen.getByTestId('ClassicDragHandle')).toHaveStyle({
-      transform: 'translate(58px, 124px)',
+      transform: 'translate(62px, 126px)',
       visibility: 'visible'
     })
     // jsdom gives the quick controls no height
@@ -277,7 +277,7 @@ describe('ClassicBlockControls', () => {
     })
 
     expect(screen.getByTestId('ClassicDragHandle')).toHaveStyle({
-      transform: 'translate(58px, 84px)'
+      transform: 'translate(62px, 86px)'
     })
   })
 

@@ -200,7 +200,7 @@ describe('ClassicBottomToolbar', () => {
       screen.getByRole('button', { name: 'Background' })
     ).width
 
-    expect(new Set([...textWidths, cardWidth])).toEqual(new Set(['84px']))
+    expect(new Set([...textWidths, cardWidth])).toEqual(new Set(['72px']))
   })
 
   it('goes back to the default items when the grey area is tapped', () => {

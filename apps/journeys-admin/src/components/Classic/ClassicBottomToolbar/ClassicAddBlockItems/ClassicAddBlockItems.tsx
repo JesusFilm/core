@@ -13,7 +13,10 @@ import { NewTypographyButton } from '../../../Editor/Slider/Settings/CanvasDetai
 import { NewVideoButton } from '../../../Editor/Slider/Settings/CanvasDetails/AddBlock/NewVideoButton'
 import {
   CLASSIC_TOOLBAR_ICON_SIZE,
-  CLASSIC_TOOLBAR_ITEM_MIN_WIDTH
+  CLASSIC_TOOLBAR_ITEM_MIN_WIDTH,
+  CLASSIC_TOOLBAR_LABEL_FONT_SIZE,
+  CLASSIC_TOOLBAR_LABEL_GAP,
+  CLASSIC_TOOLBAR_LABEL_LINE_HEIGHT
 } from '../constants'
 
 /**
@@ -58,12 +61,13 @@ export function ClassicAddBlockItems(): ReactElement {
         },
         '& .MuiCardContent-root > .MuiStack-root': {
           flexDirection: 'column',
-          gap: 0.5,
+          gap: `${CLASSIC_TOOLBAR_LABEL_GAP}px`,
           m: 0
         },
         '& .MuiCardContent-root .MuiTypography-root': {
           typography: 'caption',
-          lineHeight: '16px',
+          fontSize: CLASSIC_TOOLBAR_LABEL_FONT_SIZE,
+          lineHeight: `${CLASSIC_TOOLBAR_LABEL_LINE_HEIGHT}px`,
           whiteSpace: 'nowrap'
         },
         '& .MuiSvgIcon-root': { fontSize: CLASSIC_TOOLBAR_ICON_SIZE },
