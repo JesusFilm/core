@@ -1,5 +1,9 @@
 # Saved draft edits
 
+Saved-operation receipts include `adminLink` for the ordinary journey editor.
+Share this link for review; the author can open Preview from the editor to play
+the current saved content. Publication remains a human action in Admin.
+
 ## Journey metadata, appearance and menus
 
 `appearanceCommandRegistry` in `libs/yoga/src/mcp/appearanceContract.ts` registers

@@ -2267,8 +2267,11 @@ describe('dynamic draft and published edit owner', () => {
     const { data: receipt } = await response.json()
     expect(receipt).toMatchObject({
       kind: 'historical_receipt',
-      committedRevision: '2'
+      committedRevision: '2',
+      adminLink: 'https://admin.example/journeys/journey'
     })
+    expect(receipt).not.toHaveProperty('previewLink')
+    expect(JSON.stringify(receipt)).not.toContain('/preview')
     expect(state().blocks.find((row) => row.id === 'sibling')?.content).toBe(
       null
     )
