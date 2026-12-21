@@ -1358,6 +1358,11 @@ describe('ConnectedAgents', () => {
     {
       status: 'active',
       change: { id: 'change', kind: 'access', status: 'pending' }
+    },
+    {
+      status: 'pending',
+      credentialsPending: true,
+      change: { id: 'change', kind: 'access', status: 'pending' }
     }
   ] as const)(
     'blocks every card action for server pending state %j until settlement',
@@ -1621,6 +1626,21 @@ describe('connection management boundaries', () => {
       screen.queryByText('Active', { selector: '.MuiChip-label' })
     ).not.toBeInTheDocument()
     expect(screen.getByText(guidance)).toBeVisible()
+    expect(
+      screen.getByRole('button', { name: 'Disconnect connection connection-a' })
+    ).toBeEnabled()
+    await openEdit(row.id)
+    await waitFor(() =>
+      expect(
+        screen.getByRole('combobox', { name: 'Access' })
+      ).not.toHaveAttribute('aria-disabled', 'true')
+    )
+    fireEvent.mouseDown(screen.getByRole('combobox', { name: 'Access' }))
+    expect(
+      screen.getByRole('option', { name: 'View and edit drafts' })
+    ).toBeVisible()
+    fireEvent.click(screen.getByRole('option', { name: 'View only' }))
+    closeEdit()
     row.status = 'active'
     row.credentialsPending = false
     fireEvent.click(screen.getByRole('button', { name: 'Refresh connections' }))

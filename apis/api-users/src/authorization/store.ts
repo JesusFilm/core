@@ -250,14 +250,6 @@ export function adapterFactory(
               payload.clientId === connection.clientId &&
               payload.scope?.split(' ').includes('journeys:read')
             ) {
-              await transaction.userAIAgent.updateMany({
-                where: {
-                  id: connection.id,
-                  grantId: connection.grantId,
-                  credentialsPending: true
-                },
-                data: { credentialsPending: false }
-              })
               // Keep only completion metadata beyond the short-lived code's
               // cleanup window. No credentials are returned to the Admin tab.
               const receiptId = digest(

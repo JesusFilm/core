@@ -425,6 +425,31 @@ export function createAuthorization(
             userId: ctx.oidc?.account?.accountId,
             clientId: ctx.oidc?.client?.clientId
           })
+          const token = ctx.oidc?.entities?.AccessToken
+          if (
+            action === 'token' &&
+            outcome === 'allowed' &&
+            ctx.status === 200 &&
+            token?.grantId &&
+            token.aud === config.AUTH_AUDIENCE &&
+            typeof ctx.body === 'object' &&
+            ctx.body !== null &&
+            'access_token' in ctx.body &&
+            typeof ctx.body.access_token === 'string' &&
+            ctx.body.access_token.length > 0
+          )
+            await db.userAIAgent.updateMany({
+              where: {
+                grantId: token.grantId,
+                userId: token.accountId,
+                clientId: token.clientId,
+                environment: config.AUTH_ENVIRONMENT,
+                revokedAt: null,
+                expiresAt: { gt: await databaseTime(db) },
+                credentialsPending: true
+              },
+              data: { credentialsPending: false }
+            })
         } catch {
           ctx.status = 503
           ctx.body = { error: 'temporarily_unavailable' }

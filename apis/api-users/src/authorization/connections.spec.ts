@@ -9,13 +9,7 @@ import { dynamicPolicy } from '@core/yoga/mcp/accessPolicy'
 import type { AuthConfig } from './config'
 import { createConnectionManagement } from './connections'
 import type { Identity } from './identity'
-import {
-  type Database,
-  adapterFactory,
-  databaseTime,
-  digest,
-  lockGates
-} from './store'
+import { type Database, databaseTime, digest, lockGates } from './store'
 
 type UserAIAgent = Prisma.UserAIAgentGetPayload<Record<string, never>>
 type AgentRenewalReview = Prisma.AgentRenewalReviewGetPayload<
@@ -920,44 +914,7 @@ describe('owner connection visibility', () => {
       ]
     })
     connection.expiresAt = approved.expiresAt
-    db.authorizationGate.upsert.mockResolvedValue({
-      id: 'account:owner',
-      generation: 0,
-      open: true
-    } as never)
-    db.$queryRaw.mockResolvedValue([{ time: now, generation: 0, open: true }])
-    Object.assign(db, {
-      userAIAgent: {
-        findMany: db.userAIAgent.findMany,
-        findUniqueOrThrow: db.userAIAgent.findUniqueOrThrow,
-        findUnique: vi.fn().mockResolvedValue(connection),
-        updateMany: vi.fn(
-          async ({ data }: Prisma.UserAIAgentUpdateManyArgs) => {
-            Object.assign(connection, data)
-            return { count: 1 }
-          }
-        )
-      },
-      oAuthArtifact: {
-        findFirst: vi.fn().mockResolvedValue({ consumedAt: now }),
-        upsert: vi.fn()
-      }
-    })
-    await adapterFactory(
-      db,
-      config,
-      async () => undefined
-    )('AccessToken').upsert(
-      'issued-access-token',
-      {
-        grantId: connection.grantId,
-        accountId: connection.userId,
-        clientId: connection.clientId,
-        aud: config.AUTH_AUDIENCE,
-        scope: 'journeys:read'
-      },
-      300
-    )
+    connection.credentialsPending = false
     approved.credentialsPending = true
     expect(await list()).toMatchObject({
       connections: [

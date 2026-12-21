@@ -204,7 +204,9 @@ describe('consent HTTP handler units', () => {
     step = 'details',
     body: unknown = {},
     origin = config.AUTH_ADMIN_ORIGIN,
-    path = `/interaction/interaction-a/${step}`
+    path = `/interaction/interaction-a/${step}`,
+    next: (ctx: Parameters<typeof handler>[0]) => Promise<void> = async () =>
+      undefined
   ) {
     const headers: Record<string, string> = {
       Origin: origin,
@@ -224,9 +226,8 @@ describe('consent HTTP handler units', () => {
       get: (name: string) => headers[name] ?? '',
       set: vi.fn()
     }
-    await handler(
-      ctx as unknown as Parameters<typeof handler>[0],
-      async () => undefined
+    await handler(ctx as unknown as Parameters<typeof handler>[0], () =>
+      next(ctx as unknown as Parameters<typeof handler>[0])
     )
     return ctx
   }
@@ -250,13 +251,15 @@ describe('consent HTTP handler units', () => {
   }
 
   it.each([
-    ['fresh', false],
-    ['fresh', true],
-    ['reconnect', false],
-    ['reconnect', true]
+    ['fresh', 'abandoned'],
+    ['fresh', 'failed'],
+    ['fresh', 'complete'],
+    ['reconnect', 'abandoned'],
+    ['reconnect', 'failed'],
+    ['reconnect', 'complete']
   ] as const)(
-    'keeps %s approval pending until credential issuance, completed=%s',
-    async (kind, complete) => {
+    'keeps %s approval pending until successful credential issuance: %s',
+    async (kind, completion) => {
       const csrf = 'synthetic-csrf-at-least-32-characters'
       const reviewToken = 'synthetic-review-at-least-32-characters'
       let connection: UserAIAgent = {
@@ -289,7 +292,6 @@ describe('consent HTTP handler units', () => {
       })
       db.userAIAgent.updateMany.mockImplementation(async ({ where, data }) => {
         expect(where).toMatchObject({
-          id: connection.id,
           grantId: connection.grantId
         })
         Object.assign(connection, data)
@@ -342,29 +344,58 @@ describe('consent HTTP handler units', () => {
           }
         ]
       })
-      if (complete) {
+      if (completion !== 'abandoned') {
         db.oAuthArtifact.findFirst.mockResolvedValue({ consumedAt: now })
-        await adapterFactory(
-          db as unknown as Database,
-          config,
-          identity.check
-        )('AccessToken').upsert(
-          'issued-access-token',
-          {
-            grantId: connection.grantId,
-            accountId: evidence.userId,
-            clientId: connection.clientId,
-            aud: config.AUTH_AUDIENCE,
-            scope: 'journeys:read journeys:edit'
-          },
-          300
+        const token = {
+          grantId: connection.grantId,
+          accountId: evidence.userId,
+          clientId: connection.clientId,
+          aud: config.AUTH_AUDIENCE,
+          scope: 'journeys:read journeys:edit'
+        }
+        const tokenResponse = await request(
+          '',
+          {},
+          '',
+          '/token',
+          async (ctx) => {
+            await adapterFactory(
+              db as unknown as Database,
+              config,
+              identity.check
+            )('AccessToken').upsert('issued-access-token', token, 300)
+            expect((await list()).body).toMatchObject({
+              connections: [
+                {
+                  id: connection.id,
+                  status: 'pending',
+                  credentialsPending: true
+                }
+              ]
+            })
+            Object.defineProperty(ctx, 'oidc', {
+              value: { entities: { AccessToken: token } }
+            })
+            if (completion === 'failed') {
+              ctx.status = 500
+              ctx.body = { error: 'server_error' }
+              return
+            }
+            ctx.status = 200
+            ctx.body = {
+              access_token: 'issued-access-token',
+              refresh_token: 'issued-refresh-token',
+              token_type: 'Bearer'
+            }
+          }
         )
+        expect(tokenResponse.status).toBe(completion === 'complete' ? 200 : 500)
         expect((await list()).body).toMatchObject({
           connections: [
             {
               id: connection.id,
-              status: 'active',
-              credentialsPending: false,
+              status: completion === 'complete' ? 'active' : 'pending',
+              credentialsPending: completion !== 'complete',
               mode: 'edit'
             }
           ]
@@ -378,7 +409,7 @@ describe('consent HTTP handler units', () => {
           {
             id: connection.id,
             status: 'expired',
-            credentialsPending: !complete
+            credentialsPending: completion !== 'complete'
           }
         ]
       })

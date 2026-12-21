@@ -53,7 +53,8 @@ const RefreshButton = styled(IconButton)({
 
 function hasPendingChange(connection: Connection): boolean {
   return (
-    connection.status === 'pending' || connection.change?.status === 'pending'
+    (connection.status === 'pending' && !connection.credentialsPending) ||
+    connection.change?.status === 'pending'
   )
 }
 
