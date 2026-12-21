@@ -40,6 +40,7 @@ export function useTeam(): Context {
 
 interface TeamProviderProps {
   children: ReactNode
+  skip?: boolean
 }
 
 const SESSION_STORAGE_KEY = 'journeys-admin:activeTeamId'
@@ -126,7 +127,10 @@ export const GET_LAST_ACTIVE_TEAM_ID_AND_TEAMS = gql`
   }
 `
 
-export function TeamProvider({ children }: TeamProviderProps): ReactElement {
+export function TeamProvider({
+  children,
+  skip = false
+}: TeamProviderProps): ReactElement {
   const [activeTeamId, setActiveTeamId] = useState<string | null | undefined>(
     undefined
   )
@@ -200,7 +204,8 @@ export function TeamProvider({ children }: TeamProviderProps): ReactElement {
   }
 
   const query = useQuery<GetLastActiveTeamIdAndTeams>(
-    GET_LAST_ACTIVE_TEAM_ID_AND_TEAMS
+    GET_LAST_ACTIVE_TEAM_ID_AND_TEAMS,
+    { skip }
   )
 
   // Apollo Client 4 removed the `onCompleted` option, so resolve the active
@@ -230,6 +235,7 @@ export function TeamProvider({ children }: TeamProviderProps): ReactElement {
   // query.refetch() does not rerun onCompleted
   // https://github.com/apollographql/apollo-client/issues/11151
   async function refetch(): Promise<void> {
+    if (skip) return
     const { data } = await query.refetch()
     if (data != null) updateActiveTeam(data)
   }
