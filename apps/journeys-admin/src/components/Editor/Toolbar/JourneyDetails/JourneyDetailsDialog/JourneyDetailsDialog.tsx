@@ -6,7 +6,7 @@ import useMediaQuery from '@mui/material/useMediaQuery'
 import { Form, Formik, FormikValues } from 'formik'
 import { useTranslation } from 'next-i18next/pages'
 import { useSnackbar } from 'notistack'
-import { ReactElement } from 'react'
+import { ReactElement, useRef, useState } from 'react'
 import { object, string } from 'yup'
 
 import { useJourney } from '@core/journeys/ui/JourneyProvider'
@@ -19,6 +19,7 @@ import { useEditorSnapshotGeneration } from '../../../../../libs/useAdminJourney
 import { useJourneyAiEditingBadgeSync } from '../../../../../libs/useJourneyAiEditingBadgeSync'
 import { useTitleDescLanguageUpdateMutation } from '../../../../../libs/useTitleDescLanguageUpdateMutation'
 import { JourneyAiEditing } from '../../../../JourneyAiEditing'
+import { JourneyAiEditingSave } from '../../../../JourneyAiEditing/JourneyAiEditing'
 
 interface JourneyDetailsDialogProps {
   open: boolean
@@ -48,6 +49,8 @@ export function JourneyDetailsDialog({
   journey
 }: JourneyDetailsDialogProps): ReactElement {
   const { t } = useTranslation('apps-journeys-admin')
+  const aiEditingSaveRef = useRef<JourneyAiEditingSave>(null)
+  const [aiEditingDirty, setAiEditingDirty] = useState(false)
   const snapshotGeneration = useEditorSnapshotGeneration()
   const smUp = useMediaQuery((theme: Theme) => theme.breakpoints.up('sm'))
   const [titleDescLanguageUpdate] = useTitleDescLanguageUpdateMutation()
@@ -73,60 +76,78 @@ export function JourneyDetailsDialog({
         }
       : undefined
 
-  function handleUpdateJourneyDetails(values: FormikValues): void {
+  async function handleUpdateJourneyDetails(
+    values: FormikValues
+  ): Promise<void> {
     if (journeyData == null) return
 
-    void titleDescLanguageUpdate({
-      variables: {
-        id: journeyData.id,
-        input: {
-          title: values.title,
-          description: values.description,
-          languageId: values.language.id
-        }
-      },
-      optimisticResponse: {
-        journeyUpdate: {
-          __typename: 'Journey',
-          id: journeyData.id,
-          title: values.title,
-          description: values.description,
-          language: {
-            __typename: 'Language',
-            id: values.language.id,
-            bcp47: null,
-            iso3: null,
-            name: [
-              {
-                __typename: 'LanguageName',
-                value: values.language.nativeName ?? values.language.localName,
-                primary: values.language.nativeName != null
-              }
-            ]
-          },
-          updatedAt: null
-        }
-      },
-      onError(error) {
-        if (LinkError.is(error)) {
-          enqueueSnackbar(
-            t('Journey details update failed. Reload the page or try again.'),
-            {
-              variant: 'error',
-              preventDuplicate: true
+    try {
+      const detailsChanged =
+        values.title !== journeyData.title ||
+        values.description !== journeyData.description ||
+        values.language.id !== journeyData.language.id
+      if (detailsChanged) {
+        const result = await titleDescLanguageUpdate({
+          variables: {
+            id: journeyData.id,
+            input: {
+              title: values.title,
+              description: values.description,
+              languageId: values.language.id
             }
-          )
-          return
-        }
-        if (error instanceof Error) {
-          enqueueSnackbar(error.message, {
-            variant: 'error',
-            preventDuplicate: true
-          })
-        }
+          },
+          optimisticResponse: {
+            journeyUpdate: {
+              __typename: 'Journey',
+              id: journeyData.id,
+              title: values.title,
+              description: values.description,
+              language: {
+                __typename: 'Language',
+                id: values.language.id,
+                bcp47: null,
+                iso3: null,
+                name: [
+                  {
+                    __typename: 'LanguageName',
+                    value:
+                      values.language.nativeName ?? values.language.localName,
+                    primary: values.language.nativeName != null
+                  }
+                ]
+              },
+              updatedAt: null
+            }
+          },
+          onError(error) {
+            if (LinkError.is(error)) {
+              enqueueSnackbar(
+                t(
+                  'Journey details update failed. Reload the page or try again.'
+                ),
+                {
+                  variant: 'error',
+                  preventDuplicate: true
+                }
+              )
+              return
+            }
+            if (error instanceof Error) {
+              enqueueSnackbar(error.message, {
+                variant: 'error',
+                preventDuplicate: true
+              })
+            }
+          }
+        })
+        if (result.error || !result.data) return
       }
-    })
-    onClose()
+      const saved = await aiEditingSaveRef.current?.save()
+      if (saved === false) return
+      onClose()
+    } catch {
+      return
+    }
   }
 
   function handleClose(resetForm: (values: FormikValues) => void): () => void {
@@ -166,11 +187,13 @@ export function JourneyDetailsDialog({
             handleSubmit,
             resetForm,
             setFieldValue,
-            dirty
+            dirty,
+            isSubmitting
           }) => (
             <Dialog
               open={open}
-              onClose={handleClose(resetForm)}
+              onClose={isSubmitting ? undefined : handleClose(resetForm)}
+              loading={isSubmitting}
               dialogAction={{
                 onSubmit: handleSubmit,
                 closeLabel: t('Cancel'),
@@ -179,7 +202,7 @@ export function JourneyDetailsDialog({
               testId="JourneyDetailsDialog"
               fullscreen={!smUp}
             >
-              <Form data-editor-dirty={open && dirty}>
+              <Form data-editor-dirty={open && (dirty || aiEditingDirty)}>
                 <Stack spacing={6}>
                   <TextField
                     id="title"
@@ -229,6 +252,9 @@ export function JourneyDetailsDialog({
                       key={journeyData.id}
                       journeyId={journeyData.id}
                       journeyTitle={journeyData.title ?? undefined}
+                      deferredSaveRef={aiEditingSaveRef}
+                      onDirtyChange={setAiEditingDirty}
+                      disabled={isSubmitting}
                     />
                   )}
                 </Stack>
