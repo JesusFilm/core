@@ -124,6 +124,46 @@ export function createReadAuthority(
       authorization,
       `Bearer ${config.AUTH_READ_OWNER_SECRET}`
     )
+    if (path === '/internal/reads/authenticate') {
+      if (!isMcp) throw new Error('Access denied')
+      const input = z
+        .object({ token: z.string().min(1).max(4096) })
+        .strict()
+        .parse(body)
+      const token = await provider.AccessToken.find(input.token)
+      if (
+        !token ||
+        !token.grantId ||
+        !token.exp ||
+        token.aud !== config.AUTH_AUDIENCE
+      )
+        return { active: false }
+      const connection = await db.userAIAgent.findUnique({
+        where: { grantId: token.grantId }
+      })
+      const now = await databaseTime(db)
+      if (
+        !connection ||
+        connection.userId !== token.accountId ||
+        connection.clientId !== token.clientId ||
+        connection.environment !== config.AUTH_ENVIRONMENT ||
+        connection.revokedAt ||
+        connection.expiresAt <= now ||
+        token.exp * 1000 <= now.getTime()
+      )
+        return { active: false }
+      try {
+        await identity.check({
+          userId: connection.userId,
+          authTime: connection.firebaseAuthTime,
+          createdAt: connection.firebaseCreatedAt
+        })
+      } catch (error) {
+        if (error instanceof IdentityIneligible) return { active: false }
+        throw error
+      }
+      return { active: true }
+    }
     if (
       path === '/internal/reads/media-check' ||
       path === '/internal/reads/media-upload-check'
