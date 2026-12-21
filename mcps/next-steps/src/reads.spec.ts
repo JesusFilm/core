@@ -1,4 +1,5 @@
 import { generateKeyPairSync, randomUUID } from 'node:crypto'
+import { EventEmitter } from 'node:events'
 
 import { createLaunchDarklyClient } from '@core/shared/ui/getLaunchDarklyClient'
 import { auth } from '@core/yoga/firebaseClient'
@@ -212,20 +213,23 @@ describe('versioned owning-service results', () => {
           const replacement = sdkCount++ > 0
           interrupt = () =>
             options!.logger!.warn('private-provider-warning-sentinel')
+          const events = new EventEmitter()
+          let snapshotReady = !replacement
+          if (replacement) {
+            setTimeout(() => {
+              snapshotReady = true
+              events.emit('ready')
+            }, snapshotDelayMs)
+          }
           return {
-            waitForInitialization: () =>
-              replacement
-                ? new Promise<void>((resolve) => {
-                    setTimeout(resolve, snapshotDelayMs)
-                  })
-                : Promise.resolve(),
-            initialized: () => true,
+            initialized: () => snapshotReady,
             allFlagsState: async () => ({
               valid: true,
               toJSON: () => ({ aiChatEditor: enabled, websiteMode: enabled })
             }),
             close: vi.fn(),
-            on: vi.fn()
+            on: events.on.bind(events),
+            removeListener: events.removeListener.bind(events)
           } as unknown as ReturnType<typeof createLaunchDarklyClient>
         }
       )

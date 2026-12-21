@@ -145,7 +145,8 @@ describe('runtime decisions with a controlled HTTP server', () => {
         if (retryPending) throw new Error('controlled provider failure')
         return {
           on: vi.fn(),
-          waitForInitialization: async () => undefined,
+          initialized: () => true,
+          removeListener: vi.fn(),
           close: closeSdk
         } as unknown as ReturnType<typeof createLaunchDarklyClient>
       })
@@ -168,4 +169,40 @@ describe('runtime decisions with a controlled HTTP server', () => {
       }
     }
   )
+
+  it('cancels pending SDK readiness when listener startup fails', async () => {
+    const sdk = Object.assign(new EventEmitter(), {
+      initialized: () => false,
+      waitForInitialization: vi.fn(
+        () =>
+          new Promise((_, reject) => {
+            setTimeout(() => reject(new Error('controlled SDK timeout')), 10000)
+          })
+      ),
+      close: vi.fn()
+    })
+    vi.mocked(createLaunchDarklyClient).mockReturnValue(
+      sdk as unknown as ReturnType<typeof createLaunchDarklyClient>
+    )
+    const features = createAuthoringFeatures('controlled-sdk-key')
+    const { runtime, server } = fixture({}, features)
+    await vi.advanceTimersByTimeAsync(0)
+    server.listen.mockImplementation(() => {
+      server.emit('error', new Error('controlled listener failure'))
+    })
+    try {
+      await expect(runtime.listen()).rejects.toThrow(
+        'controlled listener failure'
+      )
+      expect(sdk.close).toHaveBeenCalledOnce()
+      expect(vi.getTimerCount()).toBe(0)
+      expect(sdk.waitForInitialization).not.toHaveBeenCalled()
+      expect(sdk.listenerCount('ready')).toBe(0)
+      expect(sdk.listenerCount('failed')).toBe(0)
+      await vi.advanceTimersByTimeAsync(60000)
+      expect(createLaunchDarklyClient).toHaveBeenCalledOnce()
+    } finally {
+      await runtime.shutdown()
+    }
+  })
 })

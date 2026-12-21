@@ -61,6 +61,7 @@ export function createAuthoringFeatures(
     hasStartedClient = true
     const finish = finishRecovery!
     let initializationTimer: ReturnType<typeof setTimeout> | undefined
+    let removeReadinessListeners: (() => void) | undefined
     let current: LDClient | undefined
     let ready = false
     let initializationInterrupted = false
@@ -91,11 +92,20 @@ export function createAuthoringFeatures(
       })
       client = current
       current.on('error', markCurrentUnavailable)
+      const initializingClient = current
+      const initialized = new Promise<boolean>((resolve) => {
+        const onReady = () => resolve(true)
+        const onFailed = () => resolve(false)
+        removeReadinessListeners = () => {
+          initializingClient.removeListener('ready', onReady)
+          initializingClient.removeListener('failed', onFailed)
+        }
+        initializingClient.on('ready', onReady)
+        initializingClient.on('failed', onFailed)
+        if (initializingClient.initialized()) resolve(true)
+      })
       ready =
-        (await Promise.race([
-          current.waitForInitialization({ timeout: 10 }).then(() => true),
-          cancelled
-        ])) &&
+        (await Promise.race([initialized, cancelled])) &&
         !initializationInterrupted &&
         !closed
       healthy = ready
@@ -104,6 +114,7 @@ export function createAuthoringFeatures(
       healthy = false
     } finally {
       clearTimeout(initializationTimer)
+      removeReadinessListeners?.()
       cancelInitialization = undefined
       if (!ready && client === current) {
         current?.close()

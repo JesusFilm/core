@@ -1,3 +1,5 @@
+import { EventEmitter } from 'node:events'
+
 import { createLaunchDarklyClient } from '@core/shared/ui/getLaunchDarklyClient'
 import { auth } from '@core/yoga/firebaseClient'
 
@@ -37,14 +39,16 @@ describe('MCP current actor targeting', () => {
           email: `${uid}@synthetic.example`
         }) as Awaited<ReturnType<typeof auth.getUser>>
     )
+    const events = new EventEmitter()
     vi.mocked(createLaunchDarklyClient).mockReturnValue({
-      waitForInitialization: async () => undefined,
       initialized: () => true,
       allFlagsState,
       close,
-      on: (_event: string, listener: () => void) => {
-        providerError = listener
-      }
+      on: (event: string, listener: () => void) => {
+        if (event === 'error') providerError = listener
+        return events.on(event, listener)
+      },
+      removeListener: events.removeListener.bind(events)
     } as unknown as ReturnType<typeof createLaunchDarklyClient>)
   })
 
@@ -60,6 +64,50 @@ describe('MCP current actor targeting', () => {
       await flags.close()
     }
   })
+
+  it.each(['ready', 'failed'])(
+    'cleans up the readiness deadline and listeners after the SDK emits %s',
+    async (event) => {
+      vi.useFakeTimers()
+      let snapshotReady = false
+      const sdk = Object.assign(new EventEmitter(), {
+        initialized: () => snapshotReady,
+        allFlagsState,
+        close
+      })
+      vi.mocked(createLaunchDarklyClient).mockReturnValue(
+        sdk as unknown as ReturnType<typeof createLaunchDarklyClient>
+      )
+      const flags = createAuthoringFeatures('key')
+      try {
+        await vi.advanceTimersByTimeAsync(0)
+        expect(sdk.listenerCount('ready')).toBe(1)
+        expect(sdk.listenerCount('failed')).toBe(1)
+        expect(vi.getTimerCount()).toBe(1)
+        snapshotReady = event === 'ready'
+        sdk.emit(event)
+        await vi.advanceTimersByTimeAsync(0)
+        expect(sdk.listenerCount('ready')).toBe(0)
+        expect(sdk.listenerCount('failed')).toBe(0)
+        expect(close).toHaveBeenCalledTimes(snapshotReady ? 0 : 1)
+        expect(vi.getTimerCount()).toBe(snapshotReady ? 0 : 1)
+        if (snapshotReady) {
+          expect(await flags.evaluate('alice')).toContain('aiChatEditor')
+        } else {
+          expect(allFlagsState).not.toHaveBeenCalled()
+          await vi.advanceTimersByTimeAsync(100)
+          expect(createLaunchDarklyClient).toHaveBeenCalledTimes(2)
+        }
+      } finally {
+        await flags.close()
+        await vi.advanceTimersByTimeAsync(0)
+        expect(vi.getTimerCount()).toBe(0)
+        expect(sdk.listenerCount('ready')).toBe(0)
+        expect(sdk.listenerCount('failed')).toBe(0)
+        vi.useRealTimers()
+      }
+    }
+  )
 
   it('isolates simultaneous actors, uses trusted Admin identity, and refreshes without a new grant', async () => {
     const flags = createAuthoringFeatures('environment-one-key')
@@ -133,13 +181,18 @@ describe('MCP current actor targeting', () => {
     try {
       await flags.evaluate('alice')
       const original = vi.mocked(createLaunchDarklyClient).mock.results[0].value
+      const replacement = new EventEmitter()
+      let snapshotReady = false
+      finish = () => {
+        snapshotReady = true
+        replacement.emit('ready')
+      }
       vi.mocked(createLaunchDarklyClient).mockReturnValueOnce({
         ...original,
+        initialized: () => snapshotReady,
         close: vi.fn(),
-        waitForInitialization: () =>
-          new Promise<void>((resolve) => {
-            finish = resolve
-          })
+        on: replacement.on.bind(replacement),
+        removeListener: replacement.removeListener.bind(replacement)
       })
       providerError()
       const pending = Promise.all(
@@ -205,29 +258,32 @@ describe('MCP current actor targeting', () => {
 
   it('bounds stalled initialization and cancels an outstanding replacement at shutdown', async () => {
     vi.useFakeTimers()
-    let finish!: () => void
+    const events = new EventEmitter()
     const sdk = vi.mocked(createLaunchDarklyClient).getMockImplementation()!(
       'key'
     )
     vi.mocked(createLaunchDarklyClient).mockReturnValue({
       ...sdk,
-      waitForInitialization: () =>
-        new Promise<void>((resolve) => {
-          finish = resolve
-        }).then(() => sdk)
-    })
+      initialized: () => false,
+      on: events.on.bind(events),
+      removeListener: events.removeListener.bind(events)
+    } as unknown as ReturnType<typeof createLaunchDarklyClient>)
     const flags = createAuthoringFeatures('key')
     try {
       const first = flags.evaluate('alice')
       await vi.advanceTimersByTimeAsync(10000)
       expect(await first).toEqual([])
       expect(close).toHaveBeenCalledOnce()
+      expect(events.listenerCount('ready')).toBe(0)
+      expect(events.listenerCount('failed')).toBe(0)
       await vi.advanceTimersByTimeAsync(100)
       const pending = flags.evaluate('alice')
       await vi.advanceTimersByTimeAsync(0)
       await flags.close()
       expect(await pending).toEqual([])
-      finish()
+      expect(events.listenerCount('ready')).toBe(0)
+      expect(events.listenerCount('failed')).toBe(0)
+      events.emit('ready')
       await vi.advanceTimersByTimeAsync(60000)
       expect(createLaunchDarklyClient).toHaveBeenCalledTimes(2)
       expect(close).toHaveBeenCalledTimes(2)
@@ -241,17 +297,17 @@ describe('MCP current actor targeting', () => {
 
   it('keeps warming a slow first snapshot after an evaluation stops waiting', async () => {
     vi.useFakeTimers()
-    let finish!: () => void
-    const snapshot = new Promise<void>((resolve) => {
-      finish = resolve
-    })
+    const snapshot = new EventEmitter()
+    let snapshotReady = false
     const sdk = vi.mocked(createLaunchDarklyClient).getMockImplementation()!(
       'key'
     )
     vi.mocked(createLaunchDarklyClient).mockReturnValue({
       ...sdk,
-      waitForInitialization: () => snapshot.then(() => sdk)
-    })
+      initialized: () => snapshotReady,
+      on: snapshot.on.bind(snapshot),
+      removeListener: snapshot.removeListener.bind(snapshot)
+    } as unknown as ReturnType<typeof createLaunchDarklyClient>)
     const flags = createAuthoringFeatures('key')
     try {
       const pending = flags.evaluate('alice')
@@ -259,8 +315,11 @@ describe('MCP current actor targeting', () => {
       expect(await pending).toEqual([])
       expect(close).not.toHaveBeenCalled()
       await vi.advanceTimersByTimeAsync(2000)
-      finish()
+      snapshotReady = true
+      snapshot.emit('ready')
       await vi.advanceTimersByTimeAsync(0)
+      expect(snapshot.listenerCount('ready')).toBe(0)
+      expect(snapshot.listenerCount('failed')).toBe(0)
       expect(await flags.evaluate('alice')).toContain('aiChatEditor')
       expect(createLaunchDarklyClient).toHaveBeenCalledOnce()
     } finally {
@@ -377,9 +436,10 @@ describe('MCP current actor targeting', () => {
     vi.mocked(createLaunchDarklyClient).mockReturnValueOnce({
       on: vi.fn(),
       close,
-      waitForInitialization: async () => {
-        throw new Error('controlled timeout')
-      }
+      initialized: () => {
+        throw new Error('controlled SDK failure')
+      },
+      removeListener: vi.fn()
     } as unknown as ReturnType<typeof createLaunchDarklyClient>)
     expect(await failed.evaluate('alice')).toEqual([])
     await failed.close()

@@ -221,7 +221,6 @@ describe('private MCP authoring decisions', () => {
     vi.mocked(createLaunchDarklyClient).mockImplementation(
       (_key, options) =>
         ({
-          waitForInitialization: async () => undefined,
           initialized: () => true,
           allFlagsState: async () => {
             if (interruptEvaluation)
@@ -229,7 +228,8 @@ describe('private MCP authoring decisions', () => {
             return { valid, toJSON: () => ({ aiChatEditor: true }) }
           },
           close: vi.fn(),
-          on: vi.fn()
+          on: vi.fn(),
+          removeListener: vi.fn()
         }) as unknown as ReturnType<typeof createLaunchDarklyClient>
     )
     const flags = createAuthoringFeatures('private-sdk-sentinel', logger)
