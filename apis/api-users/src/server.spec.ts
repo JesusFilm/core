@@ -20,7 +20,7 @@ describe('Users authorization proxy fixture', () => {
       server.includes('listen 127.0.0.1:14879')
     )
     const locations = (server: string) =>
-      [...server.matchAll(/^  location ~ (.+) \{\n([\s\S]*?)^  \}/gm)].map(
+      [...server.matchAll(/^ {2}location ~ (.+) \{\n([\s\S]*?)^ {2}\}/gm)].map(
         ([, pattern, body]) => ({
           path: new RegExp(pattern.replace(/^"|"$/g, '')),
           body
