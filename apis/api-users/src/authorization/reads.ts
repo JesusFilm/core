@@ -1,6 +1,7 @@
 import { createPublicKey, randomUUID } from 'node:crypto'
 
 import type OidcProvider from 'oidc-provider'
+import pino, { type Logger } from 'pino'
 import { z } from 'zod'
 
 import {
@@ -8,6 +9,10 @@ import {
   isDraftEditTool,
   isDynamicPolicy
 } from '@core/yoga/mcp/accessPolicy'
+import {
+  type AuthoringTargeting,
+  authoringTargeting
+} from '@core/yoga/mcp/authoringContract'
 import { isFileUpload } from '@core/yoga/mcp/mediaUploadContract'
 import {
   assertRequestInputSize,
@@ -62,7 +67,11 @@ export function createReadAuthority(
   config: AuthConfig,
   db: Database,
   identity: Identity,
-  provider: OidcProvider
+  provider: OidcProvider,
+  logger: Pick<Logger, 'info'> = pino({
+    name: 'users-authorization',
+    base: undefined
+  })
 ) {
   const mediaJobs = createMediaJobAuthority(config, db, identity)
   const key = config.AUTH_JWKS.keys.find((key) => key.kty === 'RSA')
@@ -466,11 +475,35 @@ export function createReadAuthority(
         `account:${connection.userId}`,
         `connection:${connection.id}`
       ])
-      await identity.check({
-        userId: connection.userId,
-        authTime: connection.firebaseAuthTime,
-        createdAt: connection.firebaseCreatedAt
-      })
+      const requestId = randomUUID()
+      const identityStartedAt = Date.now()
+      let targeting: AuthoringTargeting | undefined
+      let identityOutcome = 'unavailable'
+      try {
+        const verified = await identity.check({
+          userId: connection.userId,
+          authTime: connection.firebaseAuthTime,
+          createdAt: connection.firebaseCreatedAt
+        })
+        if (verified) {
+          targeting = authoringTargeting.parse(verified)
+          if (targeting.key !== connection.userId)
+            throw new IdentityIneligible('Identity ineligible')
+        }
+        identityOutcome = targeting ? 'verified' : 'targeting_absent'
+      } catch (error) {
+        if (error instanceof IdentityIneligible) identityOutcome = 'ineligible'
+        throw error
+      } finally {
+        logger.info({
+          event: 'mcp_identity_lookup',
+          requestId,
+          timestamp: new Date().toISOString(),
+          operation: input.request.tool,
+          outcome: identityOutcome,
+          durationMs: Date.now() - identityStartedAt
+        })
+      }
       return db.$transaction(async (tx) => {
         await lockGates(tx, gates)
         await tx.$queryRaw`SELECT id FROM "UserAIAgent" WHERE id = ${connection.id} FOR SHARE`
@@ -485,6 +518,8 @@ export function createReadAuthority(
           throw new Error('Sender fenced')
         const now = await databaseTime(tx)
         if (
+          current.userId !== token.accountId ||
+          current.clientId !== token.clientId ||
           current.version !== connection.version ||
           current.revokedAt ||
           current.expiresAt <= now ||
@@ -512,7 +547,7 @@ export function createReadAuthority(
               : [input.request.input.journeyId],
           mode: current.mode,
           scope,
-          requestId: randomUUID(),
+          requestId,
           requestHash: fingerprint(input.request),
           consentExpiresAt: current.expiresAt.getTime(),
           consentHistoryGeneration: current.historyGeneration,
@@ -526,7 +561,10 @@ export function createReadAuthority(
           userId: current.userId,
           clientId: current.clientId
         })
-        return { credential: signEnvelope(claims, key) }
+        return {
+          credential: signEnvelope(claims, key),
+          ...(targeting ? { targeting } : {})
+        }
       })
     }
     if (path === '/internal/reads/fence') {

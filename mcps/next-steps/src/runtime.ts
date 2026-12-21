@@ -224,7 +224,8 @@ export function createRuntime(
           token!,
           requestExecutorId,
           features,
-          startedAt + config.requestDeadlineMs
+          startedAt + config.requestDeadlineMs,
+          logger
         )
       : undefined
     if (reads)

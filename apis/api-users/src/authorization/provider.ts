@@ -165,7 +165,9 @@ export function createProvider(
       )
     )
   const settings: Configuration = {
-    adapter: adapterFactory(db, config, (evidence) => identity.check(evidence)),
+    adapter: adapterFactory(db, config, async (evidence) => {
+      await identity.check(evidence)
+    }),
     jwks: config.AUTH_JWKS,
     cookies: {
       keys: config.AUTH_COOKIE_KEYS,

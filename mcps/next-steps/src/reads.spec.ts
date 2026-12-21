@@ -1,5 +1,7 @@
 import { generateKeyPairSync, randomUUID } from 'node:crypto'
 
+import { createLaunchDarklyClient } from '@core/shared/ui/getLaunchDarklyClient'
+import { auth } from '@core/yoga/firebaseClient'
 import { unavailableMedia } from '@core/yoga/mcp/mediaAvailabilityContract'
 import {
   fingerprint,
@@ -10,8 +12,16 @@ import {
 
 import { config } from '../test/helpers'
 
-import type { AuthoringFeatures } from './authoringFeatures'
+import {
+  type AuthoringFeatures,
+  createAuthoringFeatures
+} from './authoringFeatures'
 import { createReadSession } from './reads'
+
+vi.mock('@core/shared/ui/getLaunchDarklyClient', () => ({
+  createLaunchDarklyClient: vi.fn()
+}))
+vi.mock('@core/yoga/firebaseClient', () => ({ auth: { getUser: vi.fn() } }))
 
 function deferred<T>() {
   let resolve!: (value: T) => void
@@ -25,6 +35,7 @@ function deferred<T>() {
 
 describe('versioned owning-service results', () => {
   const fetchMock = vi.fn<typeof fetch>()
+  const discoveryLog = vi.fn()
   const request = { tool: 'journeys_list' as const, input: { limit: 20 } }
   const session = () =>
     createReadSession(
@@ -41,6 +52,7 @@ describe('versioned owning-service results', () => {
 
   beforeEach(() => {
     fetchMock.mockReset()
+    discoveryLog.mockClear()
     vi.stubGlobal('fetch', fetchMock)
     fetchMock.mockResolvedValueOnce(Response.json({ credential: 'signed' }))
   })
@@ -115,7 +127,8 @@ describe('versioned owning-service results', () => {
   function authoringSession(
     evaluate: AuthoringFeatures['evaluate'] = async () => [],
     deadlineAt?: number,
-    mode: 'edit' | 'view' = 'edit'
+    mode: 'edit' | 'view' = 'edit',
+    targeting?: unknown
   ) {
     const keys = generateKeyPairSync('rsa', { modulusLength: 2048 })
     const trust = {
@@ -149,7 +162,9 @@ describe('versioned owning-service results', () => {
       },
       keys.privateKey.export({ format: 'jwk' })
     )
-    fetchMock.mockReset().mockResolvedValueOnce(Response.json({ credential }))
+    fetchMock
+      .mockReset()
+      .mockResolvedValueOnce(Response.json({ credential, targeting }))
     return createReadSession(
       {
         ...config(),
@@ -165,9 +180,166 @@ describe('versioned owning-service results', () => {
         evaluate,
         close: vi.fn()
       },
-      deadlineAt
+      deadlineAt,
+      { info: discoveryLog }
     )
   }
+
+  it('keeps both flags discoverable when a duplicate Firebase lookup would take 400 ms', async () => {
+    vi.useFakeTimers()
+    const targeting = {
+      key: 'alice',
+      firstName: 'Private Alice',
+      email: 'private@synthetic.example'
+    }
+    const allFlagsState = vi.fn(async () => ({
+      valid: true,
+      toJSON: () => ({ aiChatEditor: true, websiteMode: true })
+    }))
+    vi.mocked(createLaunchDarklyClient).mockReturnValue({
+      waitForInitialization: async () => undefined,
+      initialized: () => true,
+      allFlagsState,
+      close: vi.fn(),
+      on: vi.fn()
+    } as unknown as ReturnType<typeof createLaunchDarklyClient>)
+    let lookupDelayMs = 0
+    vi.mocked(auth.getUser)
+      .mockClear()
+      .mockImplementation(async () => {
+        await new Promise((resolve) => setTimeout(resolve, lookupDelayMs))
+        return { uid: 'alice' } as Awaited<ReturnType<typeof auth.getUser>>
+      })
+    const flags = createAuthoringFeatures('controlled-key')
+    const reads = authoringSession(flags.evaluate, undefined, 'edit', targeting)
+    try {
+      let credential: string | undefined
+      for (const delayMs of [0, 400, 0]) {
+        lookupDelayMs = delayMs
+        if (credential)
+          fetchMock.mockResolvedValueOnce(
+            Response.json({ credential, targeting })
+          )
+        fetchMock.mockResolvedValueOnce(
+          Response.json({ data: { contractVersion: '1', journeys: [] } })
+        )
+        const pending = reads.read(request)
+        await vi.advanceTimersByTimeAsync(250)
+        expect((await pending).availableFeatures).toEqual([
+          'aiChatEditor',
+          'websiteMode'
+        ])
+        const headers = fetchMock.mock.lastCall![1]!.headers as Record<
+          string,
+          string
+        >
+        credential = headers.Authorization.slice('MCP '.length)
+      }
+      expect(auth.getUser).not.toHaveBeenCalled()
+      expect(allFlagsState).toHaveBeenCalledTimes(3)
+      expect(allFlagsState).toHaveBeenLastCalledWith(targeting)
+    } finally {
+      await vi.runAllTimersAsync()
+      await flags.close()
+      vi.useRealTimers()
+    }
+  })
+
+  it('passes verified targeting to direct feature discovery', async () => {
+    const targeting = { key: 'alice' }
+    const evaluate = vi.fn<AuthoringFeatures['evaluate']>(async () => [
+      'aiChatEditor',
+      'websiteMode'
+    ])
+    expect(
+      await authoringSession(evaluate, undefined, 'edit', targeting).features()
+    ).toEqual(['aiChatEditor', 'websiteMode'])
+    expect(evaluate).toHaveBeenCalledExactlyOnceWith('alice', targeting)
+  })
+
+  it('uses targeting only for its exchange and keeps it out of public output and gateway requests', async () => {
+    const targeting = {
+      key: 'alice',
+      firstName: 'Private Alice',
+      email: 'private@synthetic.example'
+    }
+    const evaluate = vi.fn<AuthoringFeatures['evaluate']>(async () => [
+      'aiChatEditor',
+      'websiteMode'
+    ])
+    const reads = authoringSession(evaluate, undefined, 'edit', targeting)
+    const owner = { contractVersion: '1', journeys: [] }
+    fetchMock.mockResolvedValueOnce(Response.json({ data: owner }))
+    const first = await reads.read(request)
+    expect(first.availableFeatures).toEqual(['aiChatEditor', 'websiteMode'])
+    expect(evaluate).toHaveBeenNthCalledWith(1, 'alice', targeting)
+    const gatewayHeaders = fetchMock.mock.calls[1][1]!.headers as Record<
+      string,
+      string
+    >
+    const credential = gatewayHeaders.Authorization.slice('MCP '.length)
+    fetchMock.mockResolvedValueOnce(Response.json({ credential }))
+    fetchMock.mockResolvedValueOnce(Response.json({ data: owner }))
+    const second = await reads.read(request)
+    expect(evaluate).toHaveBeenNthCalledWith(2, 'alice')
+    fetchMock.mockResolvedValueOnce(Response.json({ permitId: randomUUID() }))
+    fetchMock.mockResolvedValueOnce(Response.json({ permitId: randomUUID() }))
+    await reads.authorizeOutput(Buffer.from(JSON.stringify(second)))
+    const publicAndGateway = JSON.stringify([
+      first,
+      second,
+      fetchMock.mock.calls,
+      discoveryLog.mock.calls
+    ])
+    expect(publicAndGateway).not.toMatch(
+      /Private Alice|private@synthetic|firstName|"targeting"/
+    )
+    expect(discoveryLog).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({
+        event: 'mcp_discovery',
+        requestId: expect.any(String),
+        timestamp: expect.any(String),
+        operation: 'journeys_list',
+        identitySource: 'exchange',
+        outcome: 'available'
+      })
+    )
+    expect(discoveryLog).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({ identitySource: 'firebase_fallback' })
+    )
+  })
+
+  it.each([
+    null,
+    {},
+    { key: 'bob' },
+    { key: 'alice', disabled: true },
+    { key: 'alice', email: 42 }
+  ])(
+    'fails closed for invalid or mismatched exchange targeting %j',
+    async (targeting) => {
+      const evaluate = vi.fn<AuthoringFeatures['evaluate']>(async () => [
+        'aiChatEditor'
+      ])
+      expect(
+        await authoringSession(
+          evaluate,
+          undefined,
+          'edit',
+          targeting
+        ).features()
+      ).toEqual([])
+      expect(evaluate).not.toHaveBeenCalled()
+      expect(discoveryLog).toHaveBeenCalledWith(
+        expect.objectContaining({ outcome: 'identity_mismatch' })
+      )
+      expect(JSON.stringify(discoveryLog.mock.calls)).not.toMatch(
+        /alice|bob|"key"|"email"/
+      )
+    }
+  )
 
   it('does not advertise tracking commands to a View only connection with a targeted actor', async () => {
     const evaluate = vi.fn<AuthoringFeatures['evaluate']>(async () => [
@@ -280,6 +452,16 @@ describe('versioned owning-service results', () => {
       const pending = reads.features()
       await vi.advanceTimersByTimeAsync(250)
       expect(await pending).toEqual([])
+      expect(discoveryLog).toHaveBeenCalledWith({
+        event: 'mcp_discovery',
+        requestId: expect.any(String),
+        timestamp: expect.any(String),
+        operation: 'journeys_list',
+        identitySource: 'firebase_fallback',
+        outcome: 'deadline',
+        durationMs: 250,
+        timeoutMs: 250
+      })
       evaluation.reject(new Error('Controlled late provider failure'))
       await vi.advanceTimersByTimeAsync(0)
       expect(vi.getTimerCount()).toBe(0)
