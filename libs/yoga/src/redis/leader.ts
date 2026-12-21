@@ -182,19 +182,37 @@ export async function runIfLeader(
   const isRenewingLease = (generation: number): boolean =>
     isLeader && generation === leaseGeneration && renewInterval != null
 
+  const isBeforeDeadline = (
+    monotonicDeadline: number,
+    wallDeadline: number
+  ): boolean =>
+    performance.now() < monotonicDeadline && Date.now() < wallDeadline
+
   const confirmLeaseOwnership = async (
     generation: number
-  ): Promise<boolean> => {
+  ): Promise<
+    { monotonicDeadline: number; wallDeadline: number } | undefined
+  > => {
     while (isRenewingLease(generation)) {
+      const monotonicDeadline = performance.now() + lockTtlMs
+      const wallDeadline = Date.now() + lockTtlMs
       try {
-        return (await renewLock()) !== 0
+        const renewed = (await renewLock()) !== 0
+        if (!renewed || !isRenewingLease(generation)) return undefined
+        if (isBeforeDeadline(monotonicDeadline, wallDeadline)) {
+          return { monotonicDeadline, wallDeadline }
+        }
+        logger?.warn(
+          { lockKey, lockTtlMs },
+          'leader lock renewal reply arrived after lease deadline; reconfirming'
+        )
       } catch (error) {
         logger?.error({ error }, 'failed to verify leader lock before retry')
-        if (!isRenewingLease(generation)) return false
+        if (!isRenewingLease(generation)) return undefined
         await waitForNextRenewal()
       }
     }
-    return false
+    return undefined
   }
 
   let inFlightTaskRun: Promise<void> | undefined
@@ -218,10 +236,18 @@ export async function runIfLeader(
     const earlierRun = inFlightTaskRun
     if (earlierRun == null) return startTaskRun()
     await earlierRun
-    if (taskHasRun || !isRenewingLease(generation)) return
-    const stillOwnsLock = await confirmLeaseOwnership(generation)
-    if (!stillOwnsLock || !isRenewingLease(generation)) return
-    return runTaskOnce(generation)
+    while (!taskHasRun && isRenewingLease(generation)) {
+      const confirmed = await confirmLeaseOwnership(generation)
+      if (confirmed == null || taskHasRun || !isRenewingLease(generation)) {
+        return
+      }
+      if (
+        !isBeforeDeadline(confirmed.monotonicDeadline, confirmed.wallDeadline)
+      ) {
+        continue
+      }
+      return runTaskOnce(generation)
+    }
   }
 
   const becomeLeader = async (): Promise<void> => {

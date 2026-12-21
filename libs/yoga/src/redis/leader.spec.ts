@@ -152,4 +152,82 @@ describe('runIfLeader', () => {
     await vi.advanceTimersByTimeAsync(RENEW_INTERVAL_MS * 2)
     expect(task).toHaveBeenCalledTimes(1)
   })
+
+  it('cancels the deferred startup when a renewal reply arrives after the lock TTL and reconfirmation sees a successor', async () => {
+    const firstStartup = createDeferred()
+    const staleRenewal = createDeferred<number>()
+    const pendingIntervalRenewals: Array<ReturnType<typeof createDeferred<number>>> =
+      []
+    const task = vi
+      .fn<() => Promise<void>>()
+      .mockReturnValueOnce(firstStartup.promise)
+      .mockResolvedValue(undefined)
+
+    let renewCalls = 0
+    let staleResolved = false
+    redisMock.eval.mockImplementation(async (script: string) => {
+      if (!script.includes('PEXPIRE')) return 1
+      renewCalls += 1
+      if (renewCalls === 1) return 0
+      if (renewCalls === 2) return staleRenewal.promise
+      if (!staleResolved) {
+        const deferred = createDeferred<number>()
+        pendingIntervalRenewals.push(deferred)
+        return deferred.promise
+      }
+      return 0
+    })
+
+    await startupPendingAcrossReacquisition(task)
+    expect(task).toHaveBeenCalledTimes(1)
+
+    firstStartup.reject(new Error('startup failed'))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(renewCalls).toBe(2)
+
+    await vi.advanceTimersByTimeAsync(LOCK_TTL_MS)
+    const callsBeforeStaleReply = renewCalls
+    staleResolved = true
+    staleRenewal.resolve(1)
+    await vi.advanceTimersByTimeAsync(0)
+
+    expect(renewCalls).toBeGreaterThan(callsBeforeStaleReply)
+    expect(task).toHaveBeenCalledTimes(1)
+
+    for (const pending of pendingIntervalRenewals) pending.resolve(0)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(task).toHaveBeenCalledTimes(1)
+  })
+
+  it('retries once when a stale renewal reply triggers a fresh renewal that confirms ownership', async () => {
+    const firstStartup = createDeferred()
+    const staleRenewal = createDeferred<number>()
+    const task = vi
+      .fn<() => Promise<void>>()
+      .mockReturnValueOnce(firstStartup.promise)
+      .mockResolvedValue(undefined)
+
+    let renewCalls = 0
+    redisMock.eval.mockImplementation(async (script: string) => {
+      if (!script.includes('PEXPIRE')) return 1
+      renewCalls += 1
+      if (renewCalls === 1) return 0
+      if (renewCalls === 2) return staleRenewal.promise
+      return 1
+    })
+
+    await startupPendingAcrossReacquisition(task)
+    expect(task).toHaveBeenCalledTimes(1)
+
+    firstStartup.reject(new Error('startup failed'))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(renewCalls).toBe(2)
+
+    vi.setSystemTime(Date.now() + LOCK_TTL_MS)
+    staleRenewal.resolve(1)
+    await vi.advanceTimersByTimeAsync(0)
+
+    expect(renewCalls).toBe(3)
+    expect(task).toHaveBeenCalledTimes(2)
+  })
 })
