@@ -877,6 +877,31 @@ describe('owning structure planner', () => {
       }
     )
 
+    it.each([true, false])(
+      'rejects legacy content alongside a video created in the same structural save, video command first: %s',
+      async (videoFirst) => {
+        const video = {
+          type: 'block_add' as const,
+          key: 'video',
+          card: { id: 'cc' },
+          placement: end,
+          content: { kind: 'video' as const }
+        }
+        const text = {
+          type: 'block_add' as const,
+          key: 'text',
+          cardId: 'cc',
+          placement: end,
+          block: { kind: 'typography' as const, content: 'Supporting copy' }
+        }
+        await expect(
+          plan(videoFirst ? [video, text] : [text, video])
+        ).rejects.toThrow('VALIDATION_FAILED')
+        expect(tx.block.create).not.toHaveBeenCalled()
+        expect(tx.block.update).not.toHaveBeenCalled()
+      }
+    )
+
     it('rejects adding a video to populated Cards and copying mixed Steps or their siblings', async () => {
       await expect(
         plan([
