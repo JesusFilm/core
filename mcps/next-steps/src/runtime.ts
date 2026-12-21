@@ -15,7 +15,11 @@ import {
 } from './authoringFeatures'
 import { type McpConfig } from './config'
 import { createProtocolServer } from './protocol'
-import { type ReadSession, createReadSession } from './reads'
+import {
+  type ReadSession,
+  createReadSession,
+  isConnectionActive
+} from './reads'
 
 function respond(res: ServerResponse, status: number, message: string): void {
   if (res.writableEnded || res.destroyed) return
@@ -25,6 +29,14 @@ function respond(res: ServerResponse, status: number, message: string): void {
     Connection: 'close'
   })
   res.end(JSON.stringify({ error: message }))
+}
+
+function challenge(res: ServerResponse, config: McpConfig): void {
+  res.setHeader(
+    'WWW-Authenticate',
+    `Bearer resource_metadata="${config.publicUrl.origin}/.well-known/oauth-protected-resource${config.publicUrl.pathname}"`
+  )
+  respond(res, 401, 'AUTHORIZATION_REQUIRED')
 }
 
 async function boundedBody(response: Response, limit: number): Promise<Buffer> {
@@ -59,9 +71,10 @@ export function createRuntime(
   const validateHost = hostHeaderValidation([config.publicUrl.hostname])
   let draining = false
   const features =
-    options.features ?? createAuthoringFeatures(config.authoring?.sdkKey)
+    options.features ??
+    createAuthoringFeatures(config.authoring?.sdkKey, logger)
   const authoring = config.authoring
-    ? createAuthoringAuthority(config.authoring, features)
+    ? createAuthoringAuthority(config.authoring, features, logger)
     : undefined
   const validateAuthoringHost = hostHeaderValidation([
     new URL(config.authoring?.internalUrl ?? config.publicUrl).hostname
@@ -201,12 +214,8 @@ export function createRuntime(
     }
     const abort = new AbortController()
     const token = /^Bearer ([^\s]+)$/.exec(req.headers.authorization ?? '')?.[1]
-    if (config.exchangeSecret && !token) {
-      res.setHeader(
-        'WWW-Authenticate',
-        `Bearer resource_metadata="${config.publicUrl.origin}/.well-known/oauth-protected-resource${config.publicUrl.pathname}"`
-      )
-      respond(res, 401, 'AUTHORIZATION_REQUIRED')
+    if (config.exchangeSecret && (!token || token.length > 4096)) {
+      challenge(res, config)
       return
     }
     const requestExecutorId = randomUUID()
@@ -216,7 +225,8 @@ export function createRuntime(
           token!,
           requestExecutorId,
           features,
-          startedAt + config.requestDeadlineMs
+          startedAt + config.requestDeadlineMs,
+          logger
         )
       : undefined
     if (reads)
@@ -259,6 +269,20 @@ export function createRuntime(
     req.once('aborted', () => abort.abort())
 
     const handle = async () => {
+      if (config.exchangeSecret) {
+        let connectionActive: boolean
+        try {
+          connectionActive = await isConnectionActive(config, token!)
+        } catch {
+          if (!abort.signal.aborted) respond(res, 503, 'DEPENDENCY_UNAVAILABLE')
+          return
+        }
+        if (abort.signal.aborted || res.writableEnded || res.destroyed) return
+        if (!connectionActive) {
+          challenge(res, config)
+          return
+        }
+      }
       // Keep the socket writable when the SDK stops reading an oversized
       // chunked body, so it can receive the bounded 413 response.
       const request = await toWebRequest(
@@ -276,8 +300,15 @@ export function createRuntime(
       )
       if (abort.signal.aborted) return
       const response = await handler.fetch(request)
-      const body = await boundedBody(response, config.maxResponseBytes)
-      await reads?.authorizeOutput(body)
+      const buffered = await boundedBody(response, config.maxResponseBytes)
+      const body = reads
+        ? await reads.authorizeOutput(
+            buffered,
+            response.headers.get('content-type') ?? 'application/json'
+          )
+        : buffered
+      if (body.length > config.maxResponseBytes)
+        throw new Error('Response size limit')
       if (abort.signal.aborted || res.writableEnded || res.destroyed) return
       res.writeHead(response.status, {
         'Content-Type':
@@ -309,13 +340,18 @@ export function createRuntime(
   )
 
   async function listen(): Promise<void> {
-    await new Promise<void>((resolve, reject) => {
-      server.once('error', reject)
-      server.listen(config.port, config.host, () => {
-        server.removeListener('error', reject)
-        resolve()
+    try {
+      await new Promise<void>((resolve, reject) => {
+        server.once('error', reject)
+        server.listen(config.port, config.host, () => {
+          server.removeListener('error', reject)
+          resolve()
+        })
       })
-    })
+    } catch (error) {
+      await shutdown()
+      throw error
+    }
     logger.info({
       event: 'listening',
       dataTools: Boolean(config.exchangeSecret),

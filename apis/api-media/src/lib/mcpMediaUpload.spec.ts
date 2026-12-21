@@ -281,6 +281,72 @@ describe('file upload authorization and ordinary record reservations', () => {
     }
   )
 
+  it('requires the original image owner, journey, connection and live edit grant before accepting a failure report', async () => {
+    const f = fixture()
+    const { id } = await reserveMcpUpload(await f.invoke(start()))
+    const record = f.images.get(id)!
+    const report = readRequest.parse({
+      tool: 'journey_media_report_failure',
+      input: { journeyId: 'journey', jobId: id, httpStatus: 415 }
+    })
+    expect(await f.invoke(report)).toMatchObject({
+      userId: 'alice',
+      connectionId: 'connection'
+    })
+    for (const patch of [
+      { userId: 'other' },
+      { teamId: 'other' },
+      { mcpUpload: { connectionId: 'other', journeyId: 'journey' } },
+      { mcpUpload: { connectionId: 'connection', journeyId: 'other' } },
+      { mcpUpload: null }
+    ]) {
+      const original = { ...record }
+      Object.assign(record, patch)
+      await expect(f.invoke(report)).rejects.toThrow(
+        'ACCESS_DENIED_OR_NOT_FOUND'
+      )
+      Object.assign(record, original)
+    }
+    for (const overrides of [
+      { mode: 'view', scope: 'journeys:read' },
+      { subject: 'other' },
+      { connectionId: 'other' },
+      { journeyIds: ['other'] },
+      { expiresAt: Date.now() - 1000 }
+    ])
+      await expect(f.invoke(report, overrides)).rejects.toThrow()
+    const video = await reserveMcpUpload(await f.invoke(start('video_upload')))
+    await expect(
+      f.invoke(
+        readRequest.parse({
+          ...report,
+          input: { ...report.input, jobId: video.id }
+        })
+      )
+    ).rejects.toThrow('ACCESS_DENIED_OR_NOT_FOUND')
+    vi.mocked(postJson).mockRejectedValue(
+      new Error('ACCESS_DENIED_OR_NOT_FOUND')
+    )
+    await expect(f.invoke(report)).rejects.toThrow('ACCESS_DENIED_OR_NOT_FOUND')
+    expect(prismaMock.cloudflareImage.updateMany).not.toHaveBeenCalled()
+  })
+
+  it.each([400, 408, 413, 500])(
+    'rejects unsupported reported HTTP %s in the closed input contract',
+    (httpStatus) => {
+      expect(
+        readRequest.safeParse({
+          tool: 'journey_media_report_failure',
+          input: {
+            journeyId: 'journey',
+            jobId: 'mcp-11111111-1111-4111-8111-111111111111',
+            httpStatus
+          }
+        }).success
+      ).toBe(false)
+    }
+  )
+
   it('checks protected output again after authority withdrawal', async () => {
     const f = fixture(),
       input = start()

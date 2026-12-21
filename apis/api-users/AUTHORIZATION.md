@@ -70,7 +70,7 @@ absolute-form targets are rejected before dispatch. `Forwarded` and
 | Private Users | `/health`, `/.well-known/apollo/server-health`                                                                          | GET                   | Private ingress; liveness / combined readiness                                                                                             |
 | Private Users | `/token/introspection`                                                                                                  | POST                  | Existing dedicated introspection client credential                                                                                         |
 | Private Users | `/internal/permissions/{begin,status,complete,retire-account}`                                                          | POST                  | Existing owner-specific service credential; no browser Origin                                                                              |
-| Private Users | `/internal/reads/{media-check,purge-complete,connections,exchange,fence,prepare,accept,settle,deny}`                    | POST                  | Existing participant credential and signed/bound request checks; no browser Origin                                                         |
+| Private Users | `/internal/reads/{authenticate,media-check,purge-complete,connections,exchange,fence,prepare,accept,settle,deny}`       | POST                  | Existing participant credential and signed/bound request checks; no browser Origin                                                         |
 | Private Users | `/internal/reads/media-jobs/{lifecycle,prepare,settle,accept,deny}`                                                     | POST                  | Existing Media participant credential and authority checks; no browser Origin                                                              |
 | Private Users | `/internal/operations`                                                                                                  | POST                  | Existing operations credential; no browser Origin                                                                                          |
 
@@ -144,7 +144,7 @@ TLS at the trusted ingress, set the forwarded scheme from that listener, and
 apply private network policy. No AWS ingress is applied by this ticket.
 
 MCP uses `MCP_ISSUER_URL` for public discovery and issuer identity, and
-`MCP_AUTHORITY_URL` for private exchange/fence transport. Granted-read configuration requires both settings explicitly. Embedded configuration
+`MCP_AUTHORITY_URL` for private authenticate/exchange/fence transport. Granted-read configuration requires both settings explicitly. Embedded configuration
 uses the private service origin; standalone rollback must explicitly select its
 trusted transport endpoint. No private transport is inferred from discovery. Existing Journeys/Media
 `MCP_READ_AUTHORITY_URL` settings also point there. Their `MCP_READ_ISSUER` remains

@@ -4,12 +4,20 @@ import {
 } from '@modelcontextprotocol/server'
 import { z } from 'zod'
 
+import {
+  assertDynamicRequest,
+  dynamicPolicy
+} from '@core/yoga/mcp/accessPolicy'
 import { editInput, operationReceipt } from '@core/yoga/mcp/editContract'
 import {
   configuredMedia,
   unavailableMedia
 } from '@core/yoga/mcp/mediaAvailability'
-import { maxToolInputBytes } from '@core/yoga/mcp/readContract'
+import {
+  isContentWrite,
+  maxToolInputBytes,
+  readRequest
+} from '@core/yoga/mcp/readContract'
 
 import { createProtocolServer } from './protocol'
 import type { ReadSession } from './reads'
@@ -78,7 +86,8 @@ async function withProtocol(
   read: ReadSession['read'],
   inspect: (
     call: (name: string, input: Record<string, unknown>) => Promise<unknown>,
-    listTools: () => Promise<unknown>
+    listTools: () => Promise<unknown>,
+    initialization: unknown
   ) => Promise<void>
 ) {
   const server = createProtocolServer({
@@ -102,7 +111,7 @@ async function withProtocol(
   await server.connect(owner)
   await client.start()
   try {
-    await request('initialize', {
+    const initialization = await request('initialize', {
       protocolVersion: '2025-11-25',
       capabilities: {},
       clientInfo: { name: 'controlled-validation', version: '1' }
@@ -110,7 +119,8 @@ async function withProtocol(
     await client.send({ jsonrpc: '2.0', method: 'notifications/initialized' })
     await inspect(
       (name, input) => request('tools/call', { name, arguments: input }),
-      () => request('tools/list', {})
+      () => request('tools/list', {}),
+      initialization
     )
   } finally {
     await client.close()
@@ -124,6 +134,72 @@ const toolFailure = z.object({
     structuredContent: z.object({
       contractVersion: z.literal('1'),
       code: z.string()
+    })
+  })
+})
+
+describe('initialization guidance', () => {
+  it('advertises plain language summaries and raw tool data on request', async () => {
+    const read = vi.fn<ReadSession['read']>()
+    await withProtocol(read, async (_call, _listTools, initialization) => {
+      const { instructions } = z
+        .object({ result: z.object({ instructions: z.string() }) })
+        .parse(initialization).result
+      expect(instructions).toContain(
+        'Summarize what you found or changed in plain language. Show raw tool data when the user asks for it.'
+      )
+    })
+  })
+})
+
+describe('Admin review handoff', () => {
+  it('omits private preview from discovery and rejects calls before dispatch', async () => {
+    const read = vi.fn<ReadSession['read']>().mockResolvedValue({
+      contractVersion: '1',
+      journeys: []
+    })
+    await withProtocol(read, async (call, listTools) => {
+      const listing = await listTools()
+      expect(JSON.stringify(listing).includes('journey_preview')).toBe(false)
+      expect(JSON.stringify(listing)).not.toContain('private playback')
+      read.mockClear()
+      const input = { journeyId: 'journey', expectedRevision: '1' }
+      expect(await call('journey_preview', input)).toMatchObject({
+        error: { code: -32602, message: 'Unknown tool' }
+      })
+      expect(read).not.toHaveBeenCalled()
+      expect(
+        readRequest.safeParse({ tool: 'journey_preview', input }).success
+      ).toBe(false)
+    })
+  })
+})
+
+describe('reorder guidance in tool discovery', () => {
+  it('includes generated Submit buttons from a fresh card read in the complete sibling order', async () => {
+    const read = vi.fn<ReadSession['read']>().mockResolvedValue({
+      contractVersion: '1',
+      journeys: []
+    })
+    await withProtocol(read, async (_call, listTools) => {
+      const listing = z
+        .object({
+          result: z.object({
+            tools: z.array(
+              z.object({ name: z.string(), description: z.string() })
+            )
+          })
+        })
+        .parse(await listTools())
+      const description = listing.result.tools.find(
+        ({ name }) => name === 'journey_edit'
+      )!.description
+      expect(description).toContain(
+        'Reorder supplies the complete sibling set with each sibling exactly once; for Card blocks, use a fresh journey_read of the affected Card and include the generated Submit button ID when present; Step order sets the opener.'
+      )
+      expect(description).toContain(
+        'poll_option_add/set/remove, multiselect_set, multiselect_option_add/set/remove and options_reorder edit complete option sets.'
+      )
     })
   })
 })
@@ -362,6 +438,114 @@ describe('social preview authoring discovery', () => {
   )
 })
 
+describe('language choice guidance in tool discovery', () => {
+  const languages = [
+    {
+      languageId: 'regional-eg',
+      name: 'Egyptian Arabic',
+      bcp47: 'arz',
+      iso3: 'arz'
+    },
+    {
+      languageId: 'regional-ma',
+      name: 'Moroccan Arabic',
+      bcp47: 'ary',
+      iso3: 'ary'
+    },
+    {
+      languageId: 'standard',
+      name: 'Modern Standard Arabic',
+      bcp47: 'arb',
+      iso3: 'arb'
+    }
+  ]
+
+  it.each([
+    {
+      requestedLanguage: 'Modern Standard Arabic',
+      instruction:
+        'Select a clear exact name or code match directly, even when it appears below regional variants',
+      example: 'Modern Standard Arabic'
+    },
+    {
+      requestedLanguage: 'Arabic',
+      instruction:
+        'If several results could satisfy the request, show the relevant names, IDs and codes and ask the user to choose before changing the language',
+      example: 'Arabic can refer to Modern Standard Arabic or regional variants'
+    }
+  ])(
+    'publishes guidance for $requestedLanguage and preserves catalog order',
+    async ({ instruction, example }) => {
+      const query = 'Arabic'
+      const read = vi
+        .fn<ReadSession['read']>()
+        .mockImplementation(async (request) =>
+          request.tool === 'journey_media_search'
+            ? {
+                contractVersion: '1',
+                kind: 'media_sources',
+                journeyId: 'journey',
+                items: languages,
+                nextCursor: null
+              }
+            : {
+                contractVersion: '1',
+                journeys: [],
+                mediaAvailability: configuredMedia({
+                  MCP_MEDIA_ENABLED: 'true'
+                })
+              }
+        )
+
+      await withProtocol(read, async (call, listTools) => {
+        const { tools } = z
+          .object({
+            result: z.object({
+              tools: z.array(
+                z.object({ name: z.string(), description: z.string() })
+              )
+            })
+          })
+          .parse(await listTools()).result
+        const description = tools.find(
+          ({ name }) => name === 'journey_edit'
+        )!.description
+        expect(description).toContain(instruction)
+        expect(description).toContain(example)
+        expect(description).toContain(
+          'settings.languageId and settings.languageName'
+        )
+        expect(description).toContain('same batch as the translated content')
+        expect(description).toContain('journey_details_set.languageId')
+        expect(description).toContain(
+          'preserve the language on unrelated edits'
+        )
+
+        const response = await call('journey_media_search', {
+          journeyId: 'journey',
+          source: 'languages',
+          query
+        })
+        expect(response).toMatchObject({
+          result: {
+            structuredContent: {
+              items: [
+                { languageId: 'regional-eg' },
+                { languageId: 'regional-ma' },
+                { languageId: 'standard', name: 'Modern Standard Arabic' }
+              ]
+            }
+          }
+        })
+        expect(read).toHaveBeenLastCalledWith({
+          tool: 'journey_media_search',
+          input: { journeyId: 'journey', source: 'languages', query, limit: 20 }
+        })
+      })
+    }
+  )
+})
+
 describe('media placement guidance in tool discovery', () => {
   it.each([
     configuredMedia({ MCP_MEDIA_ENABLED: 'true' }),
@@ -563,7 +747,101 @@ describe('media placement guidance in tool discovery', () => {
   })
 })
 
+describe('image transfer failure reporting protocol', () => {
+  it('forwards only the validated allocation identity and HTTP 415 as an edit operation', async () => {
+    const read = vi.fn<ReadSession['read']>().mockResolvedValue({
+      contractVersion: '1',
+      state: 'failed',
+      failure: {
+        reason: 'UNSUPPORTED_IMAGE',
+        httpStatus: 415,
+        message: 'Cloudflare rejected the file as an unsupported image (415).'
+      }
+    })
+    const input = {
+      journeyId: 'journey',
+      jobId: 'mcp-11111111-1111-4111-8111-111111111111',
+      httpStatus: 415
+    }
+    await withProtocol(read, async (call) => {
+      expect(await call('journey_media_report_failure', input)).toMatchObject({
+        result: {
+          structuredContent: {
+            state: 'failed',
+            failure: { reason: 'UNSUPPORTED_IMAGE' }
+          }
+        }
+      })
+      expect(read).toHaveBeenCalledWith({
+        tool: 'journey_media_report_failure',
+        input
+      })
+      read.mockClear()
+      for (const invalid of [
+        { ...input, httpStatus: 500 },
+        { ...input, kind: 'video_upload' },
+        { ...input, message: 'raw-provider-response' }
+      ]) {
+        expect(
+          await call('journey_media_report_failure', invalid)
+        ).toMatchObject({
+          result: {
+            isError: true,
+            structuredContent: { code: 'VALIDATION_FAILED' }
+          }
+        })
+      }
+      expect(read).not.toHaveBeenCalled()
+    })
+    const report = readRequest.parse({
+      tool: 'journey_media_report_failure',
+      input
+    })
+    expect(() =>
+      assertDynamicRequest({ ...dynamicPolicy, mode: 'view' }, report)
+    ).toThrow()
+    expect(() =>
+      assertDynamicRequest({ ...dynamicPolicy, mode: 'edit' }, report)
+    ).not.toThrow()
+    expect(
+      isContentWrite(
+        readRequest.parse({ tool: 'journey_media_report_failure', input }).tool
+      )
+    ).toBe(true)
+  })
+})
+
 describe('protocol input validation and denial projection', () => {
+  it.each(['phone', 'sms'] as const)(
+    'rejects invalid %s destinations before invoking the owner',
+    async (kind) => {
+      const read = vi.fn<ReadSession['read']>()
+      await withProtocol(read, async (call) => {
+        for (const destination of [
+          { phone: '+1555555555555555', countryCode: 'US' },
+          { phone: '+15555555555', countryCode: 'ZZ' }
+        ]) {
+          const response = await call('journey_edit', {
+            journeyId: 'journey',
+            expectedRevision: '1',
+            idempotencyKey: 'invalid-phone-destination',
+            commands: [
+              {
+                type: 'action_set',
+                block: { id: 'button' },
+                action: { kind, ...destination }
+              }
+            ]
+          })
+          expect(
+            toolFailure.parse(response).result.structuredContent.code
+          ).toBe('VALIDATION_FAILED')
+          expect(read).not.toHaveBeenCalled()
+        }
+      })
+    }
+  )
+
   it.each([
     { limit: 0 },
     { query: 'private-input-sentinel', unexpected: true }
@@ -626,6 +904,156 @@ describe('protocol input validation and denial projection', () => {
         )
         if (failure === 'RESULT_EXPIRED')
           expect(JSON.stringify(response)).not.toContain(failure)
+      })
+    }
+  )
+})
+
+describe('stale edit recovery guidance', () => {
+  it.each(['journey_edit', 'journey_undo', 'journey_redo'])(
+    'guides a confirmed %s conflict through a fresh read and validation before retrying',
+    async (tool) => {
+      const failure = {
+        contractVersion: '1' as const,
+        kind: 'operation_failure' as const,
+        code: 'REVISION_CONFLICT' as const
+      }
+      const read = vi.fn<ReadSession['read']>().mockResolvedValue(failure)
+      await withProtocol(read, async (call) => {
+        const response = await call(tool, {
+          journeyId: 'journey',
+          expectedRevision: '1',
+          idempotencyKey: 'controlled-stale-edit',
+          ...(tool === 'journey_edit'
+            ? {
+                commands: [
+                  {
+                    type: 'typography_set',
+                    blockId: 'text',
+                    content: 'Changed'
+                  }
+                ]
+              }
+            : { entryId: '11111111-1111-4111-8111-111111111111' })
+        })
+        expect(response).toMatchObject({
+          result: { isError: true, structuredContent: failure }
+        })
+        const message = JSON.stringify(response)
+        for (const instruction of [
+          'confirmed rejection',
+          'journey_read',
+          'affected content',
+          'planned operation still applies',
+          'fresh expectedRevision',
+          'new idempotencyKey',
+          'preserve human changes'
+        ])
+          expect(message).toContain(instruction)
+        if (tool !== 'journey_edit') {
+          expect(message).toContain('journey_history')
+          expect(message).toContain('same entryId')
+          expect(message).toContain('eligible under current authorization')
+        }
+        expect(read).toHaveBeenCalledOnce()
+      })
+    }
+  )
+
+  it('advertises distinct confirmed-conflict and uncertain-outcome recovery for edits and history', async () => {
+    const read = vi.fn<ReadSession['read']>().mockResolvedValue({
+      contractVersion: '1',
+      journeys: []
+    })
+    await withProtocol(read, async (_call, listTools) => {
+      const { tools } = z
+        .object({
+          result: z.object({
+            tools: z.array(
+              z.object({ name: z.string(), description: z.string() })
+            )
+          })
+        })
+        .parse(await listTools()).result
+      for (const name of ['journey_edit', 'journey_undo', 'journey_redo']) {
+        const description = tools.find(
+          (tool) => tool.name === name
+        )!.description
+        for (const instruction of [
+          'confirmed rejection',
+          'planned operation still applies',
+          'fresh expectedRevision',
+          'new idempotencyKey',
+          'unconfirmed',
+          'exact idempotencyKey and payload, including the old expectedRevision'
+        ])
+          expect(description).toContain(instruction)
+        if (name !== 'journey_edit') {
+          expect(description).toContain('same entryId')
+          expect(description).toContain('eligible under current authorization')
+        }
+      }
+    })
+  })
+
+  it.each(['journey_undo', 'journey_redo'])(
+    'explains a %s history conflict without inviting an overwrite',
+    async (tool) => {
+      const read = vi.fn<ReadSession['read']>().mockResolvedValue({
+        contractVersion: '1',
+        kind: 'operation_failure',
+        code: 'HISTORY_CONFLICT'
+      })
+      await withProtocol(read, async (call) => {
+        const response = await call(tool, {
+          journeyId: 'journey',
+          entryId: '11111111-1111-4111-8111-111111111111',
+          expectedRevision: '3',
+          idempotencyKey: 'controlled-history-conflict'
+        })
+        expect(toolFailure.parse(response).result.structuredContent.code).toBe(
+          'HISTORY_CONFLICT'
+        )
+        expect(JSON.stringify(response)).toContain('preserve human changes')
+        expect(JSON.stringify(response)).toContain(
+          'stop and explain the conflict'
+        )
+        expect(read).toHaveBeenCalledOnce()
+      })
+    }
+  )
+
+  it.each([
+    'DEPENDENCY_UNAVAILABLE',
+    'ACCESS_DENIED_OR_NOT_FOUND',
+    'REVISION_CONFLICT'
+  ])(
+    'does not treat %s as a confirmed version rejection or retry editing',
+    async (code) => {
+      const read = vi
+        .fn<ReadSession['read']>()
+        .mockRejectedValue(new Error(code))
+      await withProtocol(read, async (call) => {
+        const response = await call('journey_edit', {
+          journeyId: 'journey',
+          expectedRevision: '1',
+          idempotencyKey: 'controlled-uncertain-edit',
+          commands: [
+            { type: 'typography_set', blockId: 'text', content: 'Changed' }
+          ]
+        })
+        expect(toolFailure.parse(response).result.structuredContent.code).toBe(
+          code === 'REVISION_CONFLICT' ? 'ACCESS_DENIED_OR_NOT_FOUND' : code
+        )
+        expect(JSON.stringify(response)).not.toContain('new idempotencyKey')
+        expect(JSON.stringify(response)).not.toContain('confirmed rejection')
+        if (code === 'ACCESS_DENIED_OR_NOT_FOUND')
+          expect(JSON.stringify(response)).toContain('Do not retry editing')
+        if (code === 'DEPENDENCY_UNAVAILABLE')
+          expect(JSON.stringify(response)).toContain(
+            'exact idempotencyKey and payload, including the old expectedRevision'
+          )
+        expect(read).toHaveBeenCalledOnce()
       })
     }
   )

@@ -1182,6 +1182,417 @@ describe('MCP ordinary image resolvers with controlled authorization', () => {
     expect(mockCreateImageByDirectUpload).toHaveBeenCalledWith(id)
   })
 
+  it('keeps a rejected draft pending until its 415 report, then repeats the sanitized failure', async () => {
+    const f = fixture()
+    const image = {
+      id,
+      userId: 'alice',
+      teamId: 'team',
+      uploaded: false,
+      mcpUpload: {
+        connectionId: 'connection',
+        journeyId: 'journey',
+        payloadHash: 'original-hash'
+      }
+    }
+    prismaMock.cloudflareImage.findUniqueOrThrow.mockImplementation(
+      () => Promise.resolve(image) as never
+    )
+    prismaMock.cloudflareImage.updateMany.mockImplementation(({ data }) => {
+      Object.assign(image, data)
+      return Promise.resolve({ count: 1 }) as never
+    })
+    vi.mocked(cloudflareUploadProvider).mockReturnValue({
+      status: vi.fn().mockResolvedValue('processing')
+    } as never)
+    const poll = () =>
+      f.request(`mutation { cloudflareUploadComplete(id:"${id}") }`)
+    expect(await poll()).toMatchObject({
+      data: { cloudflareUploadComplete: false }
+    })
+    f.mcpUpload.input = readRequest.parse({
+      tool: 'journey_media_report_failure',
+      input: { journeyId: 'journey', jobId: id, httpStatus: 415 }
+    })
+    const report = () =>
+      f.request(
+        `mutation { reportCloudflareUploadFailure(id:"${id}", httpStatus:415) }`
+      )
+    for (const response of [await report(), await poll(), await report()]) {
+      expect(response.errors?.[0]).toMatchObject({
+        message: 'Cloudflare rejected the file as an unsupported image (415).',
+        extensions: {
+          code: 'MEDIA_UPLOAD_FAILED',
+          reason: 'UNSUPPORTED_IMAGE',
+          httpStatus: 415
+        }
+      })
+    }
+    expect(image.mcpUpload).toEqual({
+      connectionId: 'connection',
+      journeyId: 'journey',
+      payloadHash: 'original-hash',
+      failure: {
+        source: 'client_reported',
+        reason: 'UNSUPPORTED_IMAGE',
+        httpStatus: 415
+      }
+    })
+    expect(prismaMock.cloudflareImage.updateMany).toHaveBeenCalledTimes(1)
+    expect(prismaMock.cloudflareImage.update).not.toHaveBeenCalled()
+    expect(queue.add).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    'already ready',
+    'provider completes during report',
+    'completion write races report'
+  ])('keeps provider readiness authoritative when %s', async (scenario) => {
+    const f = fixture()
+    f.mcpUpload.input = readRequest.parse({
+      tool: 'journey_media_report_failure',
+      input: { journeyId: 'journey', jobId: id, httpStatus: 415 }
+    })
+    const image = {
+      id,
+      userId: 'alice',
+      teamId: 'team',
+      uploaded: false,
+      mcpUpload: {
+        connectionId: 'connection',
+        journeyId: 'journey',
+        payloadHash: 'original-hash'
+      }
+    }
+    prismaMock.cloudflareImage.findUniqueOrThrow.mockImplementation(
+      () => Promise.resolve(image) as never
+    )
+    const observe = vi.fn().mockResolvedValue('ready')
+    if (scenario !== 'already ready')
+      observe.mockResolvedValueOnce('processing')
+    vi.mocked(cloudflareUploadProvider).mockReturnValue({
+      status: observe
+    } as never)
+    prismaMock.cloudflareImage.updateMany.mockImplementation(
+      ({ where, data }) => {
+        expect(where).toMatchObject({
+          uploaded: false,
+          mcpUpload: { equals: image.mcpUpload }
+        })
+        if (scenario === 'completion write races report') {
+          image.uploaded = true
+          return Promise.resolve({ count: 0 }) as never
+        }
+        Object.assign(image, data)
+        return Promise.resolve({ count: 1 }) as never
+      }
+    )
+    const response = await f.request(
+      `mutation { reportCloudflareUploadFailure(id:"${id}", httpStatus:415) }`
+    )
+    expect(response).toMatchObject({
+      data: { reportCloudflareUploadFailure: true }
+    })
+    expect(response.errors).toBeUndefined()
+    expect(prismaMock.cloudflareImage.updateMany).toHaveBeenCalledTimes(
+      scenario === 'already ready' ? 0 : 1
+    )
+    if (scenario === 'completion write races report')
+      expect(image.mcpUpload).not.toHaveProperty('failure')
+  })
+
+  it.each(
+    ['poll', 'report'].flatMap((operation) =>
+      ['draft', 'missing', 'inconclusive', 'ready'].map((status) => ({
+        operation,
+        status
+      }))
+    )
+  )(
+    'requires provider readiness despite a local uploaded flag for $operation with $status details',
+    async ({ operation, status }) => {
+      const f = fixture()
+      f.mcpUpload.input = readRequest.parse({
+        tool: 'journey_media_report_failure',
+        input: { journeyId: 'journey', jobId: id, httpStatus: 415 }
+      })
+      prismaMock.cloudflareImage.findUniqueOrThrow.mockResolvedValue({
+        id,
+        userId: 'alice',
+        teamId: 'team',
+        uploaded: true,
+        mcpUpload: {
+          connectionId: 'connection',
+          journeyId: 'journey',
+          payloadHash: 'original-hash'
+        }
+      } as never)
+      const { cloudflareUploadProvider: actualProvider } =
+        await vi.importActual<typeof import('../../../lib/mcpImageProvider')>(
+          '../../../lib/mcpImageProvider'
+        )
+      vi.mocked(cloudflareUploadProvider).mockReturnValue(
+        actualProvider({
+          CLOUDFLARE_ACCOUNT_ID: 'controlled-account',
+          CLOUDFLARE_IMAGES_TOKEN: 'controlled-token'
+        })
+      )
+      vi.stubGlobal('fetch', async () =>
+        status === 'missing'
+          ? new Response(null, { status: 404 })
+          : Response.json({
+              success: true,
+              result: {
+                id,
+                ...(status === 'draft' ? { draft: true } : {}),
+                ...(status === 'ready'
+                  ? { uploaded: '2026-12-21T00:00:00Z' }
+                  : {})
+              }
+            })
+      )
+      try {
+        const field =
+          operation === 'report'
+            ? 'reportCloudflareUploadFailure'
+            : 'cloudflareUploadComplete'
+        const response = await f.request(
+          `mutation { ${field}(id:"${id}"${operation === 'report' ? ', httpStatus:415' : ''}) }`
+        )
+        if (
+          status === 'ready' ||
+          (operation === 'poll' && status === 'draft')
+        ) {
+          expect(response.errors).toBeUndefined()
+          expect(response.data?.[field]).toBe(status === 'ready')
+        } else {
+          expect(response.errors?.[0].extensions.code).toBe(
+            'DEPENDENCY_UNAVAILABLE'
+          )
+        }
+        expect(prismaMock.cloudflareImage.updateMany).not.toHaveBeenCalled()
+        expect(prismaMock.cloudflareImage.update).not.toHaveBeenCalled()
+        expect(queue.add).not.toHaveBeenCalled()
+      } finally {
+        vi.unstubAllGlobals()
+      }
+    }
+  )
+
+  it.each(['processing', 'unknown'] as const)(
+    'rechecks provider status after a racing local completion with %s details',
+    async (status) => {
+      const f = fixture()
+      f.mcpUpload.input = readRequest.parse({
+        tool: 'journey_media_report_failure',
+        input: { journeyId: 'journey', jobId: id, httpStatus: 415 }
+      })
+      const image = {
+        id,
+        userId: 'alice',
+        teamId: 'team',
+        uploaded: false,
+        mcpUpload: {
+          connectionId: 'connection',
+          journeyId: 'journey',
+          payloadHash: 'original-hash'
+        }
+      }
+      prismaMock.cloudflareImage.findUniqueOrThrow.mockImplementation(
+        () => Promise.resolve(image) as never
+      )
+      prismaMock.cloudflareImage.updateMany.mockImplementation(({ where }) => {
+        expect(where).toMatchObject({ uploaded: false })
+        image.uploaded = true
+        return Promise.resolve({ count: 0 }) as never
+      })
+      const observe = vi
+        .fn()
+        .mockResolvedValueOnce('processing')
+        .mockResolvedValue(status)
+      vi.mocked(cloudflareUploadProvider).mockReturnValue({
+        status: observe
+      } as never)
+      const response = await f.request(
+        `mutation { reportCloudflareUploadFailure(id:"${id}", httpStatus:415) }`
+      )
+      expect(response.errors?.[0].extensions.code).toBe(
+        'DEPENDENCY_UNAVAILABLE'
+      )
+      expect(observe).toHaveBeenCalledTimes(2)
+      expect(image.mcpUpload).not.toHaveProperty('failure')
+      expect(prismaMock.cloudflareImage.update).not.toHaveBeenCalled()
+      expect(queue.add).not.toHaveBeenCalled()
+    }
+  )
+
+  it.each([false, true])(
+    'keeps inconclusive image details retryable for reporting and polling, reported=%s',
+    async (reported) => {
+      const f = fixture()
+      f.mcpUpload.input = readRequest.parse({
+        tool: 'journey_media_report_failure',
+        input: { journeyId: 'journey', jobId: id, httpStatus: 415 }
+      })
+      const metadata = {
+        connectionId: 'connection',
+        journeyId: 'journey',
+        payloadHash: 'original-hash',
+        ...(reported
+          ? {
+              failure: {
+                source: 'client_reported',
+                reason: 'UNSUPPORTED_IMAGE',
+                httpStatus: 415
+              }
+            }
+          : {})
+      }
+      const image = {
+        id,
+        userId: 'alice',
+        teamId: 'team',
+        uploaded: false,
+        mcpUpload: metadata
+      }
+      prismaMock.cloudflareImage.findUniqueOrThrow.mockImplementation(
+        () => Promise.resolve(image) as never
+      )
+      prismaMock.cloudflareImage.updateMany.mockImplementation(({ data }) => {
+        Object.assign(image, data)
+        return Promise.resolve({ count: 1 }) as never
+      })
+      const { cloudflareUploadProvider: actualProvider } =
+        await vi.importActual<typeof import('../../../lib/mcpImageProvider')>(
+          '../../../lib/mcpImageProvider'
+        )
+      vi.mocked(cloudflareUploadProvider).mockReturnValue(
+        actualProvider({
+          CLOUDFLARE_ACCOUNT_ID: 'controlled-account',
+          CLOUDFLARE_IMAGES_TOKEN: 'controlled-token'
+        })
+      )
+      vi.stubGlobal('fetch', async () =>
+        Response.json({ success: true, result: { id } })
+      )
+      try {
+        const report = () =>
+          f.request(
+            `mutation { reportCloudflareUploadFailure(id:"${id}", httpStatus:415) }`
+          )
+        const poll = () =>
+          f.request(`mutation { cloudflareUploadComplete(id:"${id}") }`)
+        for (const response of [await report(), await poll(), await report()])
+          expect(response.errors?.[0].extensions.code).toBe(
+            'DEPENDENCY_UNAVAILABLE'
+          )
+        expect(image.mcpUpload).toEqual(metadata)
+        expect(prismaMock.cloudflareImage.updateMany).not.toHaveBeenCalled()
+        expect(prismaMock.cloudflareImage.update).not.toHaveBeenCalled()
+        expect(queue.add).not.toHaveBeenCalled()
+      } finally {
+        vi.unstubAllGlobals()
+      }
+    }
+  )
+
+  it.each(['unknown', 'timeout', 'unsupported response'])(
+    'does not record a failure when provider status is %s',
+    async (scenario) => {
+      const f = fixture()
+      f.mcpUpload.input = readRequest.parse({
+        tool: 'journey_media_report_failure',
+        input: { journeyId: 'journey', jobId: id, httpStatus: 415 }
+      })
+      prismaMock.cloudflareImage.findUniqueOrThrow.mockResolvedValue({
+        userId: 'alice',
+        teamId: 'team',
+        uploaded: false,
+        mcpUpload: {
+          connectionId: 'connection',
+          journeyId: 'journey',
+          payloadHash: 'hash'
+        }
+      } as never)
+      vi.mocked(cloudflareUploadProvider).mockReturnValue({
+        status:
+          scenario === 'unknown'
+            ? vi.fn().mockResolvedValue('unknown')
+            : vi
+                .fn()
+                .mockRejectedValue(new Error('controlled provider unavailable'))
+      } as never)
+      const response = await f.request(
+        `mutation { reportCloudflareUploadFailure(id:"${id}", httpStatus:415) }`
+      )
+      expect(response.errors).toHaveLength(1)
+      expect(response.errors?.[0].extensions.code).not.toBe(
+        'MEDIA_UPLOAD_FAILED'
+      )
+      expect(prismaMock.cloudflareImage.updateMany).not.toHaveBeenCalled()
+      expect(prismaMock.cloudflareImage.update).not.toHaveBeenCalled()
+    }
+  )
+
+  it('rejects unsupported report statuses and ordinary Admin reporting without changing ordinary completion', async () => {
+    const f = fixture()
+    for (const status of [400, 408, 500]) {
+      const response = await f.request(
+        `mutation { reportCloudflareUploadFailure(id:"${id}", httpStatus:${status}) }`
+      )
+      expect(response.errors).toHaveLength(1)
+    }
+    const response = await executeGraphQL({
+      schema,
+      source:
+        'mutation { reportCloudflareUploadFailure(id:"testId", httpStatus:415) }',
+      contextValue: {
+        ...initContextCache(),
+        type: 'authenticated',
+        user: { id: 'alice', emailVerified: true },
+        currentRoles: []
+      }
+    })
+    expect(response.errors).toHaveLength(1)
+    expect(prismaMock.cloudflareImage.updateMany).not.toHaveBeenCalled()
+    expect(prismaMock.cloudflareImage.update).not.toHaveBeenCalled()
+  })
+
+  it.each([false, true])(
+    'keeps unknown provider status retryable during polling, reported=%s',
+    async (reported) => {
+      const f = fixture()
+      prismaMock.cloudflareImage.findUniqueOrThrow.mockResolvedValue({
+        uploaded: false,
+        teamId: 'team',
+        mcpUpload: {
+          connectionId: 'connection',
+          journeyId: 'journey',
+          ...(reported
+            ? {
+                failure: {
+                  source: 'client_reported',
+                  reason: 'UNSUPPORTED_IMAGE',
+                  httpStatus: 415
+                }
+              }
+            : {})
+        }
+      } as never)
+      vi.mocked(cloudflareUploadProvider).mockReturnValue({
+        status: vi.fn().mockResolvedValue('unknown')
+      } as never)
+      const response = await f.request(
+        `mutation { cloudflareUploadComplete(id:"${id}") }`
+      )
+      expect(response.errors?.[0].extensions.code).toBe(
+        'DEPENDENCY_UNAVAILABLE'
+      )
+      expect(prismaMock.cloudflareImage.updateMany).not.toHaveBeenCalled()
+      expect(prismaMock.cloudflareImage.update).not.toHaveBeenCalled()
+    }
+  )
+
   it.each(['processing', 'ready', 'unknown'] as const)(
     'checks provider completion before releasing an image with %s status',
     async (status) => {
@@ -1191,13 +1602,17 @@ describe('MCP ordinary image resolvers with controlled authorization', () => {
         status: observe
       } as never)
       prismaMock.cloudflareImage.findUniqueOrThrow.mockResolvedValue({
-        uploaded: false
+        uploaded: false,
+        teamId: 'team',
+        mcpUpload: { connectionId: 'connection', journeyId: 'journey' }
       } as never)
       const response = await f.request(
         `mutation { cloudflareUploadComplete(id:"${id}") }`
       )
       if (status === 'unknown')
-        expect(response.errors?.[0].extensions.code).toBe('MEDIA_UPLOAD_FAILED')
+        expect(response.errors?.[0].extensions.code).toBe(
+          'DEPENDENCY_UNAVAILABLE'
+        )
       else
         expect(response.data?.cloudflareUploadComplete).toBe(status === 'ready')
       expect(prismaMock.cloudflareImage.update).toHaveBeenCalledTimes(

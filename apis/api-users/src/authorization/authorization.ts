@@ -86,7 +86,8 @@ function securityAction(path: string): AuditAction | undefined {
   if (path.startsWith('/internal/permissions/')) return 'permission_change'
   if (path === '/internal/reads/exchange') return 'read_exchange'
   if (path.startsWith('/internal/reads/')) return 'read_accept'
-  if (path === '/connections') return 'connection_view'
+  if (path === '/connections' || path === '/connections/active-edit')
+    return 'connection_view'
   if (/^\/connections\/[^/]+\/name$/.test(path)) return 'connection_name'
   if (
     path === '/connection-completion' ||
@@ -161,7 +162,13 @@ export function createAuthorization(
     identity
   )
   provider.proxy = config.AUTH_ENVIRONMENT !== 'local'
-  const readAuthority = createReadAuthority(config, db, identity, provider)
+  const readAuthority = createReadAuthority(
+    config,
+    db,
+    identity,
+    provider,
+    logger
+  )
   const permissionAuthority = createPermissionAuthority(config, db)
   const operations = createOperations(config, db)
   const completion = createConnectionCompletion(config, db, identity, provider)

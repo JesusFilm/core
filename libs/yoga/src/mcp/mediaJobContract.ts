@@ -98,6 +98,9 @@ export const mediaJobInput = z
     resume: z.boolean().optional()
   })
   .strict()
+export const mediaReportFailureInput = z
+  .object({ journeyId, jobId: mediaJobId, httpStatus: z.literal(415) })
+  .strict()
 export const mediaCancelInput = mediaJobInput
   .omit({ resume: true, kind: true })
   .extend({ idempotencyKey: z.string().min(1).max(200) })
@@ -120,6 +123,7 @@ export type MediaFile = z.infer<typeof mediaFile>
 export const mediaJobTools = [
   'journey_media_start',
   'journey_media_status',
+  'journey_media_report_failure',
   'journey_media_cancel'
 ] as const
 

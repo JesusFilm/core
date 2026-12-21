@@ -1043,3 +1043,179 @@ describe('owner connection visibility', () => {
     expect(db.connectionChange.create).not.toHaveBeenCalled()
   })
 })
+
+describe('active edit connection hint', () => {
+  beforeEach(() => {
+    vi.mocked(databaseTime).mockResolvedValue(now)
+  })
+
+  function activeEditFixture() {
+    const data = fixture()
+    data.connection.mode = 'edit'
+    data.connection.credentialsPending = false
+    data.connection.expiresAt = new Date(now.getTime() + 60000)
+    data.db.userAIAgent.findMany.mockResolvedValue([data.connection])
+    data.db.authorizationGate.findMany.mockResolvedValue([])
+    const lookup = (body: unknown = {}) =>
+      data.manage(
+        '/connections/active-edit',
+        'Bearer synthetic-owner',
+        undefined,
+        body
+      )
+    return { ...data, lookup }
+  }
+
+  it('returns only the boolean without management writes, reconciliation or enrichment', async () => {
+    const { db, lookup, provider, eligibility, identity } = activeEditFixture()
+    expect(await lookup()).toEqual({ body: { hasActiveEditConnection: true } })
+    expect(db.userAIAgent.findMany).toHaveBeenCalledWith({
+      where: {
+        userId: evidence.userId,
+        firebaseCreatedAt: evidence.createdAt,
+        environment: config.AUTH_ENVIRONMENT,
+        mode: 'edit',
+        revokedAt: null,
+        credentialsPending: false,
+        expiresAt: { gt: now }
+      },
+      select: { id: true, journeyIds: true }
+    })
+    expect(db.authorizationGate.upsert).not.toHaveBeenCalled()
+    expect(db.userAIAgent.update).not.toHaveBeenCalled()
+    expect(db.connectionChange.update).not.toHaveBeenCalled()
+    expect(db.oAuthArtifact.deleteMany).not.toHaveBeenCalled()
+    expect(provider.Client.find).not.toHaveBeenCalled()
+    expect(eligibility).not.toHaveBeenCalled()
+    expect(identity.check).toHaveBeenCalledWith(evidence)
+  })
+
+  it('returns false for an empty eligible set, including view-only, expired, revoked and pending-credentials rows filtered by the database', async () => {
+    const { db, lookup } = activeEditFixture()
+    db.userAIAgent.findMany.mockResolvedValue([])
+    expect(await lookup()).toEqual({ body: { hasActiveEditConnection: false } })
+    expect(db.authorizationGate.findMany).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['view only', { mode: 'view' }],
+    ['expired', { expiresAt: new Date(now.getTime() - 1) }],
+    ['expiry boundary', { expiresAt: now }],
+    ['revoked', { revokedAt: now }],
+    ['pending credentials', { credentialsPending: true }],
+    ['another account', { userId: 'other-account' }],
+    ['another environment', { environment: 'stage' }],
+    ['previous account incarnation', { firebaseCreatedAt: 'old-account' }]
+  ])('filters %s from the active-edit lookup', async (_name, changes) => {
+    const { db, lookup, connection } = activeEditFixture()
+    const row = { ...connection, ...changes }
+    db.userAIAgent.findMany.mockImplementation((args) => {
+      const matches = Object.entries(args?.where ?? {}).every(
+        ([key, criterion]) => {
+          const value = row[key as keyof typeof row]
+          if (
+            typeof criterion === 'object' &&
+            criterion != null &&
+            'gt' in criterion
+          )
+            return (
+              value instanceof Date &&
+              criterion.gt instanceof Date &&
+              value > criterion.gt
+            )
+          return value === criterion
+        }
+      )
+      return Promise.resolve(matches ? [row] : []) as ReturnType<
+        typeof db.userAIAgent.findMany
+      >
+    })
+    expect(await lookup()).toEqual({ body: { hasActiveEditConnection: false } })
+  })
+
+  it('does not truncate eligible connections at the old first-page boundary', async () => {
+    const { db, lookup, connection } = activeEditFixture()
+    const rows = Array.from({ length: 101 }, (_, index) => ({
+      ...connection,
+      id: 'connection-' + index
+    }))
+    db.userAIAgent.findMany.mockResolvedValue(rows)
+    db.connectionChange.findMany.mockResolvedValue(
+      rows.slice(0, 100).map(({ id }) => ({ connectionId: id })) as never
+    )
+    expect(await lookup()).toEqual({ body: { hasActiveEditConnection: true } })
+    expect(db.userAIAgent.findMany.mock.calls[0][0]).not.toHaveProperty('take')
+  })
+
+  it('excludes pending connection changes', async () => {
+    const { db, lookup, connection } = activeEditFixture()
+    db.connectionChange.findMany.mockResolvedValue([
+      { connectionId: connection.id }
+    ] as never)
+    expect(await lookup()).toEqual({ body: { hasActiveEditConnection: false } })
+    expect(db.connectionChange.findMany).toHaveBeenCalledWith({
+      where: { connectionId: { in: [connection.id] }, status: 'pending' },
+      select: { connectionId: true }
+    })
+  })
+
+  it.each([
+    'account:owner',
+    'connection:connection',
+    'journey:draft',
+    'user-journey:owner:draft',
+    'team:team-a',
+    'user-team:owner:team-a'
+  ])('excludes an edit connection behind closed gate %s', async (id) => {
+    const { db, lookup, eligibility } = activeEditFixture()
+    db.authorizationGate.findMany.mockResolvedValue([{ id }] as never)
+    eligibility.mockResolvedValue([{ id: 'draft', teamId: 'team-a' }])
+    expect(await lookup()).toEqual({ body: { hasActiveEditConnection: false } })
+  })
+
+  it('does not let unrelated closed gates hide an active connection', async () => {
+    const { db, lookup, eligibility } = activeEditFixture()
+    db.authorizationGate.findMany.mockResolvedValue([
+      { id: 'team:another-team' }
+    ] as never)
+    eligibility.mockResolvedValue([{ id: 'draft', teamId: 'team-a' }])
+    expect(await lookup()).toEqual({ body: { hasActiveEditConnection: true } })
+  })
+
+  it('keeps dynamic connections independent of fixed-journey team gates', async () => {
+    const { db, lookup, connection, eligibility } = activeEditFixture()
+    connection.journeyIds = []
+    db.authorizationGate.findMany.mockResolvedValue([
+      { id: 'team:team-a' }
+    ] as never)
+    expect(await lookup()).toEqual({ body: { hasActiveEditConnection: true } })
+    expect(eligibility).not.toHaveBeenCalled()
+  })
+
+  it('resolves an eligible dynamic connection without enriching legacy fixed connections', async () => {
+    const { db, lookup, connection, eligibility } = activeEditFixture()
+    db.userAIAgent.findMany.mockResolvedValue([
+      connection,
+      { ...connection, id: 'dynamic', journeyIds: [] }
+    ])
+    db.authorizationGate.findMany.mockResolvedValue([
+      { id: 'team:team-a' }
+    ] as never)
+    expect(await lookup()).toEqual({ body: { hasActiveEditConnection: true } })
+    expect(eligibility).not.toHaveBeenCalled()
+  })
+
+  it('rejects browser-provided identity and invalid authentication', async () => {
+    const { lookup, manage, identity } = activeEditFixture()
+    await expect(
+      lookup({ userId: 'other', environment: 'stage' })
+    ).rejects.toThrow()
+    await expect(
+      manage('/connections/active-edit', '', undefined, {})
+    ).rejects.toMatchObject({ status: 401 })
+    vi.mocked(identity.authenticate).mockRejectedValueOnce(
+      new Error('invalid identity')
+    )
+    await expect(lookup()).rejects.toThrow('invalid identity')
+  })
+})

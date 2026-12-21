@@ -47,6 +47,7 @@ import {
 } from '@core/yoga/mcp/readContract'
 import { structureCommandNames } from '@core/yoga/mcp/structureContract'
 
+import { fetchLanguageDisplayName } from '../schema/campaign/gatewayClient'
 import { Action, type Journey, journeyAcl } from '../schema/journey/journey.acl'
 
 import { canSignalJourneyActivity, signalJourneyActivity } from './mcpActivity'
@@ -367,7 +368,7 @@ export function createJourneyReadHandler(
       // Resolve owning teams before gate capture; never read rights before it.
       const resources = await db.journey.findMany({
         where: { id: { in: ids }, deletedAt: null },
-        select: { id: true, teamId: true }
+        select: { id: true, teamId: true, languageId: true }
       })
       const { permitId } = permitSchema.parse(
         await authority('prepare', {
@@ -465,6 +466,15 @@ export function createJourneyReadHandler(
       let libraryRelease:
         | { plan: AuthoringPlan; decision: AuthoringDecision }
         | undefined
+      const settingsLanguage =
+        dataRequest.tool === 'journey_read' &&
+        dataRequest.input.view === 'settings' &&
+        resources[0]
+          ? {
+              id: resources[0].languageId,
+              name: await fetchLanguageDisplayName(resources[0].languageId)
+            }
+          : undefined
       const result = await db.$transaction(
         async (tx) => {
           if (readPermit) {
@@ -614,7 +624,8 @@ export function createJourneyReadHandler(
                         allowed,
                         config,
                         mediaAvailability,
-                        editHooks?.destinationRoutes
+                        editHooks?.destinationRoutes,
+                        settingsLanguage
                       )
             } catch (error) {
               const failure = z
@@ -755,7 +766,6 @@ function editCapabilities(
   return {
     allowedOperations: [
       'journey_read',
-      'journey_preview',
       ...(editable
         ? [
             'journey_activity',
@@ -770,7 +780,10 @@ function editCapabilities(
             media.imageGeneration
               ? mediaJobTools.filter(
                   (tool) =>
-                    tool !== 'journey_media_cancel' || media.imageGeneration
+                    (tool !== 'journey_media_cancel' ||
+                      media.imageGeneration) &&
+                    (tool !== 'journey_media_report_failure' ||
+                      media.imageUploads)
                 )
               : [])
           ]
@@ -789,15 +802,13 @@ function editCapabilities(
 
 async function snapshot(
   tx: Prisma.TransactionClient,
-  request: Extract<
-    ReadRequest,
-    { tool: 'journey_read' | 'journeys_list' | 'journey_preview' }
-  >,
+  request: Extract<ReadRequest, { tool: 'journey_read' | 'journeys_list' }>,
   claims: ReadCredential,
   journeys: ReadJourney[],
   config: JourneyReadsConfig,
   mediaAvailability: MediaAvailability,
-  destinationRoutes?: DestinationRoutes
+  destinationRoutes?: DestinationRoutes,
+  settingsLanguage?: { id: string; name: string | null }
 ): Promise<ReadResult> {
   const link = (id: string) =>
     new URL(`/journeys/${encodeURIComponent(id)}`, config.adminOrigin).href
@@ -805,70 +816,6 @@ async function snapshot(
   const journey = journeys[0]
   if (!journey.revision) throw new Error('Access denied')
   const revision = journey.revision.revision.toString()
-  if (request.tool === 'journey_preview') {
-    if (request.input.expectedRevision !== revision)
-      throw new Error('REVISION_CONFLICT')
-    const steps = await tx.block.findMany({
-      where: { journeyId: journey.id, deletedAt: null, typename: 'StepBlock' },
-      select: { id: true, nextBlockId: true, slug: true },
-      orderBy: [{ parentOrder: 'asc' }, { id: 'asc' }],
-      take: 100001
-    })
-    if (steps.length > 100000) throw new Error('LIMIT_EXCEEDED')
-    if (
-      request.input.startStepId &&
-      !steps.some(({ id }) => id === request.input.startStepId)
-    )
-      throw new Error('Access denied')
-    const stepIds = new Set(steps.map(({ id }) => id))
-    const routes = await tx.block.findMany({
-      where: {
-        journeyId: journey.id,
-        deletedAt: null,
-        action: { blockId: { in: [...stepIds] } }
-      },
-      select: { id: true, action: { select: { blockId: true } } },
-      orderBy: { id: 'asc' },
-      take: 101
-    })
-    const preview = new URL(
-      `/journeys/${encodeURIComponent(journey.id)}/preview`,
-      config.adminOrigin
-    )
-    preview.searchParams.set('revision', revision)
-    if (request.input.startStepId)
-      preview.searchParams.set('stepId', request.input.startStepId)
-    return boundedResult({
-      journeyId: journey.id,
-      revision,
-      status: journey.status,
-      previewLink: preview.href,
-      adminLink: link(journey.id),
-      routeChecklist: {
-        complete: steps.length <= 100 && routes.length <= 100,
-        steps: steps.slice(0, 100).map((step) => ({
-          ...step,
-          nextBlockId:
-            step.nextBlockId && stepIds.has(step.nextBlockId)
-              ? step.nextBlockId
-              : null
-        })),
-        answers: routes.slice(0, 100).map((block) => ({
-          blockId: block.id,
-          nextStepId: block.action?.blockId
-        }))
-      },
-      warnings: [
-        ...(steps.length > 100 || routes.length > 100
-          ? [
-              'Route checklist is partial. Continue checking the remaining routes in private playback.'
-            ]
-          : []),
-        'Private preview requires current Admin access. The link grants no access.',
-        'Preview disables visitor events, submissions and external actions. Public media URLs remain public. Publish through the Admin editor with current Manage rights.'
-      ]
-    })
-  }
   if (request.input.revision && request.input.revision !== revision)
     throw new Error('REVISION_CONFLICT')
   const binding = fingerprint([
@@ -964,10 +911,13 @@ async function snapshot(
       }
     })
     if (settings.chatButtons.length > 100) throw new Error('LIMIT_EXCEEDED')
+    if (settings.languageId !== settingsLanguage?.id)
+      throw new Error('REVISION_CONFLICT')
     return boundedResult({
       ...base,
       settings: {
         ...settings,
+        languageName: settingsLanguage.name,
         effectiveDisplayTitle: settings.displayTitle ?? settings.seoTitle,
         primaryImageBlockId: safeReference(journey.primaryImageBlockId),
         creatorImageBlockId: safeReference(journey.creatorImageBlockId),

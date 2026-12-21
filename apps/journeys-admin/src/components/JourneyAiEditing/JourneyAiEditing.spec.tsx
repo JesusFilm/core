@@ -43,6 +43,27 @@ describe('JourneyAiEditing', () => {
     vi.useRealTimers()
   })
 
+  it('shows loading instead of an Off switch until the saved value is known', async () => {
+    vi.useFakeTimers()
+    render(
+      <MockedProvider
+        mocks={[
+          { ...query({ ...state, enabled: true, status: 'ON' }), delay: 80 }
+        ]}
+      >
+        <JourneyAiEditing journeyId="journey" />
+      </MockedProvider>
+    )
+    expect(screen.getByRole('status')).toHaveTextContent('Loading')
+    expect(screen.queryByRole('switch')).not.toBeInTheDocument()
+    expect(screen.queryByText('Off')).not.toBeInTheDocument()
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(80)
+    })
+    expect(screen.getByRole('switch')).toBeChecked()
+    expect(screen.getByRole('status')).toHaveTextContent('On')
+  })
+
   it.each([false, undefined])(
     'hides onboarding when the flag is %s',
     (flag) => {
@@ -96,11 +117,11 @@ describe('JourneyAiEditing', () => {
         <JourneyAiEditing journeyId="journey" />
       </MockedProvider>
     )
-    const control = screen.getByRole('switch', { name: 'Allow AI editing' })
-    expect(control).toBeDisabled()
+    expect(screen.queryByRole('switch')).not.toBeInTheDocument()
     await act(async () => {
       await vi.advanceTimersByTimeAsync(0)
     })
+    const control = screen.getByRole('switch', { name: 'Allow AI editing' })
     expect(control).toBeEnabled()
     expect(control).not.toBeChecked()
     fireEvent.click(control)
@@ -150,11 +171,11 @@ describe('JourneyAiEditing', () => {
           <JourneyAiEditing journeyId="journey" />
         </MockedProvider>
       )
-      const control = screen.getByRole('switch', { name: 'Allow AI editing' })
-      expect(control).toBeDisabled()
+      expect(screen.queryByRole('switch')).not.toBeInTheDocument()
       await act(async () => {
         await vi.advanceTimersByTimeAsync(0)
       })
+      const control = screen.getByRole('switch', { name: 'Allow AI editing' })
       expect(control).toBeChecked()
       expect(control).toBeEnabled()
 
@@ -269,7 +290,7 @@ describe('JourneyAiEditing', () => {
       </MockedProvider>
     )
     await screen.findByText('The setting is unavailable. Refresh to try again.')
-    expect(screen.getByRole('switch')).toBeDisabled()
+    expect(screen.queryByRole('switch')).not.toBeInTheDocument()
     expect(screen.getByRole('status')).toHaveTextContent('Setting unavailable')
   })
 })

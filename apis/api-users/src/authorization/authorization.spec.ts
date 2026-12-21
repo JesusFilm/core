@@ -131,6 +131,7 @@ function databaseFixture() {
       findFirst: vi.fn().mockResolvedValue(null)
     },
     authorizationGate: {
+      findMany: vi.fn().mockResolvedValue([]),
       upsert: vi
         .fn()
         .mockResolvedValue({ id: 'account:alice', generation: 0, open: true })
@@ -231,6 +232,70 @@ describe('consent HTTP handler units', () => {
     )
     return ctx
   }
+
+  it.each([true, false])(
+    'returns the read-only active-edit response %s without a management cookie',
+    async (active) => {
+      db.userAIAgent.findMany.mockResolvedValue(
+        active ? [{ id: 'edit-connection', journeyIds: [] }] : []
+      )
+      const result = await request(
+        '',
+        {},
+        config.AUTH_ADMIN_ORIGIN,
+        '/connections/active-edit'
+      )
+      expect(result.status).toBe(200)
+      expect(result.body).toEqual({ hasActiveEditConnection: active })
+      expect(result.cookies.set).not.toHaveBeenCalled()
+      expect(db.authorizationGate.upsert).not.toHaveBeenCalled()
+      expect(db.userAIAgent.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({
+            userId: evidence.userId,
+            environment: config.AUTH_ENVIRONMENT,
+            firebaseCreatedAt: evidence.createdAt
+          })
+        })
+      )
+    }
+  )
+
+  it.each(['', 'https://untrusted.example'])(
+    'denies active-edit requests with origin %j',
+    async (origin) => {
+      const result = await request('', {}, origin, '/connections/active-edit')
+      expect(result.status).toBe(403)
+      expect(db.userAIAgent.findMany).not.toHaveBeenCalled()
+    }
+  )
+
+  it('denies invalid identity and an attempted account override for active-edit', async () => {
+    identity.authenticate.mockRejectedValueOnce(
+      new IdentityIneligible('invalid')
+    )
+    expect(
+      (
+        await request(
+          '',
+          {},
+          config.AUTH_ADMIN_ORIGIN,
+          '/connections/active-edit'
+        )
+      ).status
+    ).not.toBe(200)
+    expect(
+      (
+        await request(
+          '',
+          { userId: 'bob' },
+          config.AUTH_ADMIN_ORIGIN,
+          '/connections/active-edit'
+        )
+      ).status
+    ).toBe(400)
+    expect(db.userAIAgent.findMany).not.toHaveBeenCalled()
+  })
 
   async function authorizationRequest(
     query: string,

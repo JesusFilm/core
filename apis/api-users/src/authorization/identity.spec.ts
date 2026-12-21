@@ -21,6 +21,7 @@ describe('fresh external account eligibility', () => {
     createdAt: '1970-01-01T00:00:00.000Z'
   }
   const account = {
+    uid: 'alice',
     disabled: false,
     email: 'synthetic@example.com',
     emailVerified: true,
@@ -44,6 +45,7 @@ describe('fresh external account eligibility', () => {
   afterEach(() => vi.unstubAllEnvs())
 
   it.each([
+    { uid: 'another-user' },
     { disabled: true },
     { emailVerified: false },
     { email: undefined },
@@ -62,6 +64,28 @@ describe('fresh external account eligibility', () => {
       expect(controlled.getUser).toHaveBeenLastCalledWith('alice')
     }
   )
+
+  it('returns minimal targeting from the single verified Firebase lookup', async () => {
+    const identity = firebaseIdentity({
+      AUTH_FIREBASE_PROJECT_ID: 'controlled'
+    })
+    controlled.getUser.mockResolvedValue({
+      ...account,
+      displayName: 'Private Alice',
+      photoURL: 'private-photo'
+    })
+    expect(await identity.check(evidence)).toEqual({
+      key: 'alice',
+      firstName: 'Private Alice',
+      email: 'synthetic@example.com'
+    })
+    expect(controlled.getUser).toHaveBeenCalledExactlyOnceWith('alice')
+    controlled.getUser.mockResolvedValue(account)
+    expect(await identity.check(evidence)).toEqual({
+      key: 'alice',
+      email: 'synthetic@example.com'
+    })
+  })
 
   it('fails closed on unavailable Firebase without reusing a prior allow', async () => {
     const identity = firebaseIdentity({

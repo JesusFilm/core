@@ -18,6 +18,7 @@ import {
   mediaCommandNames,
   mediaSourceKey
 } from '@core/yoga/mcp/mediaContract'
+import { normalizeActionPhone } from '@core/yoga/mcp/phoneAction'
 import {
   type PresentationField,
   type PresentationInverse,
@@ -61,8 +62,10 @@ import { type MediaProjection, applyMedia } from './mcpMedia'
 import {
   initializeStructurePositions,
   placeNewStep,
+  preserveDuplicateClearance,
   stepActionRows,
   stepHeight,
+  stepLayoutSize,
   stepRoutes
 } from './mcpStepPlacement'
 import {
@@ -176,9 +179,10 @@ export async function planStructure(
       : [command]
   )
   const originalPositions = commands.some(
-    (command) => command.type === 'step_add'
+    (command) =>
+      command.type === 'step_add' || command.type === 'step_duplicate'
   )
-    ? arrangeStructure(state)
+    ? arrangeStructure(state, 'step')
     : new Map<string, { x: number; y: number }>()
   const formLocales = new Map<string, Parameters<typeof formLabel>[1]>()
   const locals = new Map<string, string>()
@@ -729,9 +733,6 @@ export async function planStructure(
             : (mapping.get(parentOf(original)!) ?? fail())
         if (row.typename === 'StepBlock') {
           row.nextBlockId = null
-          const x = typeof row.x === 'number' ? row.x + 225 : null
-          if (x !== null && (x > 2147483647 || x < -2147483648)) fail()
-          row.x = x
         }
         for (const slot of ownedReferences) {
           const ref = original[slot]
@@ -957,7 +958,7 @@ export async function planStructure(
     else if (action.kind === 'chat')
       next.chatUrl = normalizeActionUrl(action.chatUrl)
     else {
-      next.phone = action.phone
+      next.phone = normalizeActionPhone(action.phone, action.countryCode)
       next.countryCode = action.countryCode
       next.contactAction = action.kind === 'sms' ? 'text' : 'call'
     }
@@ -1215,15 +1216,11 @@ export async function planStructure(
     }
   }
   activeCommand = undefined
-  // Resolve missing existing positions with Admin collision rules before the
-  // new nodes participate. Persist only anchors so opening Admin cannot move
-  // an unset predecessor away from its newly connected Step.
   if (!commands.some((command) => command.type === 'graph_auto_arrange')) {
     const initializedPositions = initializeStructurePositions(
       state,
       originalPositions
     )
-    const positioned = new Set<string>()
     const positioning = new Set<string>()
     const positionOf = (row: BlockState) => ({
       x:
@@ -1235,10 +1232,48 @@ export async function planStructure(
           ? row.y
           : (initializedPositions.get(idOf(row))?.y ?? 0)
     })
-    const positionAddedStep = (id: string): void => {
-      if (positioned.has(id)) return
+    const stepDuplicates = new Map(
+      duplicateCommands
+        .filter((command) => command.type === 'step_duplicate')
+        .map((command) => [locals.get(command.key)!, command])
+    )
+    const pending = new Set([...stepAdds.keys(), ...stepDuplicates.keys()])
+    const automaticCopies: BlockState[] = []
+    const positionNewStep = (id: string): void => {
+      if (!pending.has(id)) return
       if (positioning.has(id)) fail()
       positioning.add(id)
+      const duplicate = stepDuplicates.get(id)
+      if (duplicate) {
+        const step = get(id, 'StepBlock')
+        const sourceId = resolveId(duplicate.source)
+        positionNewStep(sourceId)
+        const source = state.blocks.get(sourceId) ?? missing()
+        const sourcePosition = positionOf(source)
+        if (live(source)) Object.assign(source, sourcePosition)
+        const fixed = {
+          x: explicitWrites.has(`${id}\0x`),
+          y: explicitWrites.has(`${id}\0y`)
+        }
+        placeNewStep(
+          state,
+          step,
+          {
+            x: fixed.x
+              ? Number(step.x)
+              : sourcePosition.x + STEP_NODE_WIDTH + CONNECTED_STEP_GAP,
+            y: fixed.y ? Number(step.y) : sourcePosition.y
+          },
+          fixed,
+          initializedPositions,
+          fixed.x && fixed.y ? undefined : (row) => stepLayoutSize(state, row),
+          pending
+        )
+        if (!fixed.x || !fixed.y) automaticCopies.push(step)
+        positioning.delete(id)
+        pending.delete(id)
+        return
+      }
       const command = stepAdds.get(id)!
       const step = get(id, 'StepBlock')
       const incoming = siblingsFrom(state.blocks, null).flatMap((sourceId) => {
@@ -1256,15 +1291,21 @@ export async function planStructure(
         (command.placement.position === 'end'
           ? undefined
           : resolve(command.placement.anchor, 'StepBlock'))
-      if (anchor && stepAdds.has(idOf(anchor))) positionAddedStep(idOf(anchor))
+      if (anchor) positionNewStep(idOf(anchor))
       if (anchor) Object.assign(anchor, positionOf(anchor))
+      const measure =
+        anchor && automaticCopies.includes(anchor)
+          ? (row: BlockState) => stepLayoutSize(state, row)
+          : undefined
       const preferred = anchor ? positionOf(anchor) : { x: 0, y: 0 }
       if (
         anchor &&
         route?.source.id === anchor.id &&
         route.secondary.includes(id)
       )
-        preferred.y += stepHeight(state, anchor) + CONNECTED_STEP_GAP
+        preferred.y +=
+          (measure?.(anchor).height ?? stepHeight(state, anchor)) +
+          CONNECTED_STEP_GAP
       else if (anchor)
         preferred.x +=
           (!route &&
@@ -1272,18 +1313,28 @@ export async function planStructure(
           command.placement.position === 'before'
             ? -1
             : 1) *
-          (STEP_NODE_WIDTH + CONNECTED_STEP_GAP)
+          ((measure?.(anchor).width ?? STEP_NODE_WIDTH) + CONNECTED_STEP_GAP)
       const fixed = {
         x: command.x !== undefined || explicitWrites.has(`${id}\0x`),
         y: command.y !== undefined || explicitWrites.has(`${id}\0y`)
       }
       if (fixed.x) preferred.x = typeof step.x === 'number' ? step.x : fail()
       if (fixed.y) preferred.y = typeof step.y === 'number' ? step.y : fail()
-      placeNewStep(state, step, preferred, fixed, initializedPositions)
+      placeNewStep(
+        state,
+        step,
+        preferred,
+        fixed,
+        initializedPositions,
+        fixed.x && fixed.y ? undefined : measure,
+        pending
+      )
       positioning.delete(id)
-      positioned.add(id)
+      pending.delete(id)
     }
-    for (const id of stepAdds.keys()) positionAddedStep(id)
+    for (const id of [...stepAdds.keys(), ...stepDuplicates.keys()])
+      positionNewStep(id)
+    preserveDuplicateClearance(state, automaticCopies, initializedPositions)
   }
   // Palette defaults belong to these new recipe blocks, never caller fields.
   for (const { secondaryText } of starterPlans.values()) {
@@ -1439,6 +1490,18 @@ export async function planStructure(
       continue
     step.nextBlockId = destinationId
   }
+  for (const [id, action] of state.actions) {
+    if (
+      !state.created.has(id) ||
+      !live(state.blocks.get(id)) ||
+      action.phone === null
+    )
+      continue
+    action.phone = normalizeActionPhone(
+      requiredString(action.phone),
+      requiredString(action.countryCode)
+    )
+  }
   const plan = finishStructure(state, now)
   entities.finish(plan)
   plan.requiredFeatures = [...appearancePlan.features]
@@ -1567,12 +1630,18 @@ export async function planStructure(
 
 /** Arrange main continuations first, then branches below their source Steps. */
 export function arrangeStructure(
-  state: StructureState
+  state: StructureState,
+  bounds: 'step' | 'rendered' = 'rendered'
 ): Map<string, { x: number; y: number }> {
   const steps = siblingsFrom(state.blocks, null)
   const unvisited = new Set(steps)
   const positions = new Map<string, { x: number; y: number }>()
-  const occupied: Array<{ x: number; y: number; height: number }> = []
+  const occupied: Array<{
+    x: number
+    y: number
+    width: number
+    height: number
+  }> = []
   const branches: Array<{ id: string; x: number; y: number }> = []
   const placePath = (start: string, startX: number, startY: number) => {
     let id: string | undefined = start
@@ -1580,15 +1649,20 @@ export function arrangeStructure(
     let y = startY
     while (id !== undefined && unvisited.has(id)) {
       unvisited.delete(id)
-      const height = stepHeight(state, state.blocks.get(id)!)
+      const step = state.blocks.get(id)!
+      const { width, height } =
+        bounds === 'rendered'
+          ? stepLayoutSize(state, step)
+          : { width: STEP_NODE_WIDTH, height: stepHeight(state, step) }
       const position = findStepPosition(
         { x, y },
         { x: true, y: false },
         height,
-        occupied
+        occupied,
+        width
       )
       positions.set(id, position)
-      occupied.push({ ...position, height })
+      occupied.push({ ...position, width, height })
       const { continuation, secondary } = stepRoutes(state, id)
       branches.push(
         ...secondary.map((target) => ({
@@ -1598,7 +1672,7 @@ export function arrangeStructure(
         }))
       )
       id = continuation
-      x += STEP_NODE_WIDTH + CONNECTED_STEP_GAP
+      x += width + CONNECTED_STEP_GAP
       y = position.y
     }
   }

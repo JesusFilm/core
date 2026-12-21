@@ -8,6 +8,7 @@ import type { PrismaClient as JourneysDatabase } from '@core/prisma/journeys/cli
 import { Prisma, prisma } from '@core/prisma/media/client'
 import { assertDynamicRequest } from '@core/yoga/mcp/accessPolicy'
 import {
+  mediaUploadKind,
   mediaUploadOperation,
   mediaUploadTransport
 } from '@core/yoga/mcp/mediaUploadContract'
@@ -176,8 +177,7 @@ export function createUploadContext(
     const journeyId = body.request.input.journeyId
     if (!claims.journeyIds.includes(journeyId)) denied()
     assertUploadOperation(params, body.request)
-    const kind =
-      'kind' in body.request.input ? body.request.input.kind : undefined
+    const kind = mediaUploadKind(body.request)
     if (
       (kind === 'image_upload' && !enabled.imageUploads) ||
       (kind === 'video_upload' && !enabled.videoUploads)
@@ -226,7 +226,10 @@ export function createUploadContext(
       check,
       allocate: (operation) => execution.run(context, operation)
     }
-    if (body.request.tool === 'journey_media_status') {
+    if (
+      body.request.tool === 'journey_media_status' ||
+      body.request.tool === 'journey_media_report_failure'
+    ) {
       const asset =
         kind === 'image_upload'
           ? await prisma.cloudflareImage.findUnique({

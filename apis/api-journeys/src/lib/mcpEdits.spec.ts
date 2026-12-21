@@ -1,5 +1,6 @@
 import { generateKeyPairSync, randomUUID } from 'node:crypto'
 
+import orderBy from 'lodash/orderBy'
 import { mockDeep } from 'vitest-mock-extended'
 
 import type {
@@ -31,7 +32,152 @@ import {
 import { readJourneyActivity, signalJourneyActivity } from './mcpActivity'
 import { type JourneyEditHooks, createJourneyEditHandler } from './mcpEdits'
 import { resolveEditMedia } from './mcpMediaClient'
+import { createJourneyReadHandler } from './mcpReads'
 import { emptyBlock } from './mcpStructureState'
+
+describe('Last modified after MCP saves', () => {
+  it('advances the journey timestamp for a block-only save with one history action', async () => {
+    const now = new Date('2026-12-20T12:00:00Z')
+    const { invoke, edit, journey, state } = fixture({ now: () => now })
+    const otherJourney = {
+      id: 'other',
+      updatedAt: new Date('2026-12-20T00:00:00Z')
+    }
+    const lastModifiedOrder = () =>
+      orderBy([journey, otherJourney], 'updatedAt', 'desc').map(({ id }) => id)
+    expect(lastModifiedOrder()).toEqual(['other', 'journey'])
+
+    const response = await invoke(edit())
+
+    expect(response.status).toBe(200)
+    expect(journey.updatedAt).toEqual(now)
+    expect(lastModifiedOrder()).toEqual(['journey', 'other'])
+    expect(state().blocks.find(({ id }) => id === 'text')?.content).toBe(
+      'Changed'
+    )
+    expect(state().history).toHaveLength(1)
+    expect(state().events).toMatchObject([{ kind: 'edit' }])
+  })
+
+  it('keeps the timestamp for a rejected save', async () => {
+    const { invoke, edit, journey, state } = fixture({
+      now: () => new Date('2026-12-20T12:00:00Z')
+    })
+    const updatedAt = journey.updatedAt
+    const before = structuredClone(state())
+
+    const response = await invoke(edit(undefined, '99'))
+    expect((await response.json()).data.code).toBe('REVISION_CONFLICT')
+    expect(journey.updatedAt).toEqual(updatedAt)
+    expect(state()).toEqual(before)
+  })
+
+  it('keeps the timestamp for a semantic no-op', async () => {
+    const { db, invoke, edit, journey, state } = fixture({
+      now: () => new Date('2026-12-20T12:00:00Z')
+    })
+    const updatedAt = journey.updatedAt
+
+    const response = await invoke(
+      edit([{ type: 'typography_set', blockId: 'text', content: 'Original' }])
+    )
+
+    expect(response.status).toBe(200)
+    expect(journey.updatedAt).toEqual(updatedAt)
+    expect(db.journey.update).not.toHaveBeenCalled()
+    expect(state().revision).toBe(1n)
+    expect(state().history).toHaveLength(0)
+    expect(state().events).toHaveLength(0)
+  })
+
+  it('keeps the timestamp and original receipt on an exact replay at a later time', async () => {
+    let time = new Date('2026-12-20T12:00:00Z')
+    const { invoke, edit, journey, state } = fixture({ now: () => time })
+    const request = edit()
+    const response = await invoke(request)
+    expect(response.status).toBe(200)
+    const receipt = await response.json()
+    const updatedAt = journey.updatedAt
+    const committed = structuredClone(state())
+    time = new Date('2026-12-20T13:00:00Z')
+
+    const replay = await invoke(request)
+
+    expect(replay.status).toBe(200)
+    expect(await replay.json()).toEqual(receipt)
+    expect(journey.updatedAt).toEqual(updatedAt)
+    expect(state()).toEqual(committed)
+  })
+
+  it.each(['after_content', 'after_history', 'before_commit'] as const)(
+    'rolls back the timestamp with the edit on failure at %s',
+    async (failurePoint) => {
+      const now = new Date('2026-12-20T12:00:00Z')
+      let timestampBeforeFailure: Date | undefined
+      const { invoke, edit, journey, state } = fixture({
+        now: () => now,
+        checkpoint: async (point) => {
+          if (point !== failurePoint) return
+          timestampBeforeFailure = journey.updatedAt
+          throw new Error('Controlled rollback')
+        }
+      })
+      const updatedAt = journey.updatedAt
+      const before = structuredClone(state())
+
+      expect((await invoke(edit())).status).not.toBe(200)
+      expect(timestampBeforeFailure).toEqual(now)
+      expect(journey.updatedAt).toEqual(updatedAt)
+      expect(state()).toEqual(before)
+    }
+  )
+
+  it('advances the timestamp for undo and redo without adding history entries or replay actions', async () => {
+    let time = new Date('2026-12-20T12:00:00Z')
+    const { invoke, edit, journey, state } = fixture({ now: () => time })
+    const saved = await invoke(edit())
+    expect(saved.status).toBe(200)
+    const { data: receipt } = await saved.json()
+
+    for (const [tool, content, saveTime] of [
+      ['journey_undo', 'Original', '2026-12-20T13:00:00Z'],
+      ['journey_redo', 'Changed', '2026-12-20T14:00:00Z']
+    ] as const) {
+      time = new Date(saveTime)
+      const request: ReadRequest = {
+        tool,
+        input: {
+          journeyId: 'journey',
+          expectedRevision: state().revision.toString(),
+          entryId: receipt.historyId,
+          idempotencyKey: randomUUID()
+        }
+      }
+      const response = await invoke(request)
+      expect(response.status).toBe(200)
+      const result = await response.json()
+      expect(journey.updatedAt).toEqual(new Date(saveTime))
+      expect(state().blocks.find(({ id }) => id === 'text')?.content).toBe(
+        content
+      )
+      expect(state().history).toHaveLength(1)
+      expect(state().history[0].id).toBe(receipt.historyId)
+      const committed = structuredClone(state())
+      time = new Date(time.getTime() + 60000)
+      const replay = await invoke(request)
+      expect(replay.status).toBe(200)
+      expect(await replay.json()).toEqual(result)
+      expect(journey.updatedAt).toEqual(new Date(saveTime))
+      expect(state()).toEqual(committed)
+    }
+    expect(state().events.map(({ kind }) => kind)).toEqual([
+      'edit',
+      'undo',
+      'redo'
+    ])
+    expect(state().operations).toHaveLength(3)
+  })
+})
 
 describe('committed Admin notices', () => {
   it('starts visible activity on the first content-changing save without an explicit signal', async () => {
@@ -359,6 +505,7 @@ function fixture(hooks: JourneyEditHooks = {}, media = false) {
     id: 'journey',
     slug: 'saved-journey',
     publishedAt: new Date('2026-11-01T00:00:00Z'),
+    updatedAt: new Date('2026-12-19T00:00:00Z'),
     menuStepBlockId: null,
     logoImageBlockId: null as string | null,
     teamId: 'team',
@@ -424,6 +571,10 @@ function fixture(hooks: JourneyEditHooks = {}, media = false) {
   db.journey.findMany.mockResolvedValue([])
   db.journey.findFirst.mockResolvedValue(null)
   db.journey.findUniqueOrThrow.mockImplementation(() => resolved(journey))
+  db.journey.update.mockImplementation(({ data }) => {
+    Object.assign(journey, data)
+    return resolved(journey)
+  })
   db.journeyProfile.findUnique.mockResolvedValue({
     acceptedTermsAt: new Date()
   } as never)
@@ -643,7 +794,8 @@ function fixture(hooks: JourneyEditHooks = {}, media = false) {
       activity,
       revision,
       effects,
-      notice
+      notice,
+      journeyUpdatedAt: journey.updatedAt
     })
     try {
       return await (callback as (tx: PrismaClient) => Promise<unknown>)(db)
@@ -656,6 +808,7 @@ function fixture(hooks: JourneyEditHooks = {}, media = false) {
       activity = saved.activity
       revision = saved.revision
       notice = saved.notice
+      journey.updatedAt = saved.journeyUpdatedAt
       throw error
     }
   })
@@ -682,14 +835,14 @@ function fixture(hooks: JourneyEditHooks = {}, media = false) {
     db,
     hooks
   )
-  const invoke = async (
+  const readHandler = createJourneyReadHandler(config, db)
+  const invokeRaw = async (
     request: ReadRequest,
     overrides: Record<string, unknown> = {},
     stage: 'read' | 'output' | 'authoring' = 'read',
     dataHash?: string,
     writerVersion = '2'
   ) => {
-    request = readRequest.parse(request)
     const credential = signEnvelope(
       {
         ...config,
@@ -717,7 +870,7 @@ function fixture(hooks: JourneyEditHooks = {}, media = false) {
       ...(stage === 'read' ? { authoringContractVersion: writerVersion } : {}),
       ...(stage === 'output' ? { dataHash, outputHash: 'a'.repeat(64) } : {})
     })
-    return handler(
+    return (request.tool === 'journey_read' ? readHandler : handler)(
       new Request('https://journeys.example/mcp/reads', {
         method: 'POST',
         headers: {
@@ -731,6 +884,10 @@ function fixture(hooks: JourneyEditHooks = {}, media = false) {
         body
       })
     )
+  }
+  const invoke = async (...args: Parameters<typeof invokeRaw>) => {
+    args[0] = readRequest.parse(args[0])
+    return invokeRaw(...args)
   }
   const edit = (
     commands: EditInput['commands'] = [
@@ -751,7 +908,27 @@ function fixture(hooks: JourneyEditHooks = {}, media = false) {
     db,
     journey,
     invoke,
+    invokeRaw,
     edit,
+    adminAiEditing: (enabled: boolean) => {
+      journey.aiEditingEnabled = enabled
+      journey.aiEditingGeneration++
+      revision++
+    },
+    reread: async () => {
+      const current = { ...journey, revision: { revision } }
+      db.journey.findMany
+        .mockResolvedValueOnce([current] as never)
+        .mockResolvedValueOnce([current] as never)
+      db.mcpReadExecution.findUniqueOrThrow.mockResolvedValue({
+        status: 'prepared'
+      } as never)
+      db.mcpReadExecution.findMany.mockResolvedValue([])
+      return invoke({
+        tool: 'journey_read',
+        input: { journeyId: 'journey', view: 'steps', stepIds: ['step'] }
+      })
+    },
     active: () => readJourneyActivity(db, 'journey', config, hooks.now),
     signal: (action: 'renew' | 'finish', activityId: string) =>
       signalJourneyActivity(
@@ -784,10 +961,306 @@ function fixture(hooks: JourneyEditHooks = {}, media = false) {
   }
 }
 
+describe('stale edit and undo recovery', () => {
+  it('replays the exact key and old revision after an unconfirmed save despite a later human save', async () => {
+    let loseResponse = true
+    const { db, invoke, edit, state } = fixture({
+      checkpoint: async (point) => {
+        if (point !== 'after_commit' || !loseResponse) return
+        loseResponse = false
+        throw new Error('DEPENDENCY_UNAVAILABLE')
+      }
+    })
+    const request = edit()
+    expect((await invoke(request)).status).toBe(403)
+    expect(state().operations).toHaveLength(1)
+    const receipt = state().operations[0].result
+    await db.block.update({
+      where: { id: 'sibling' },
+      data: { content: 'Human edit' }
+    })
+    const beforeReplay = structuredClone(state())
+    const replayed = await invoke(request)
+    expect(replayed.status).toBe(200)
+    expect((await replayed.json()).data).toEqual(receipt)
+    expect(state()).toEqual(beforeReplay)
+  })
+
+  it('rejects a stale edit after AI editing is turned off and on, then accepts a revalidated fresh retry', async () => {
+    const { db, invoke, edit, state, adminAiEditing, reread } = fixture()
+    const stale = edit()
+    adminAiEditing(false)
+    const disabled = structuredClone(state())
+    expect((await invoke(stale)).status).toBe(403)
+    expect(state()).toEqual(disabled)
+    adminAiEditing(true)
+    const before = structuredClone(state())
+    expect(await (await invoke(stale)).json()).toMatchObject({
+      data: { kind: 'operation_failure', code: 'REVISION_CONFLICT' }
+    })
+    expect(state()).toEqual(before)
+    expect(db.block.update).not.toHaveBeenCalled()
+
+    const response = await reread()
+    expect(response.status).toBe(200)
+    const { data: current } = await response.json()
+    expect(current.revision).toBe('3')
+    expect(current.blocks).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ id: 'text', content: 'Original' })
+      ])
+    )
+    const retry = edit(undefined, current.revision)
+    expect(retry.input).not.toHaveProperty(
+      'idempotencyKey',
+      (stale.input as EditInput).idempotencyKey
+    )
+    const saved = await invoke(retry)
+    expect(saved.status).toBe(200)
+    expect(await saved.json()).toMatchObject({
+      data: { status: 'committed', committedRevision: '4' }
+    })
+    expect(state().blocks.find((row) => row.id === 'text')?.content).toBe(
+      'Changed'
+    )
+    expect(state().history).toHaveLength(1)
+  })
+
+  it.each(['sibling', 'text'])(
+    'recovers Undo after a human save to %s while preserving conflicting fields and history',
+    async (humanBlockId) => {
+      const { db, invoke, edit, state, reread } = fixture()
+      const { data: saved } = await (await invoke(edit())).json()
+      await db.block.update({
+        where: { id: humanBlockId },
+        data: { content: 'Human edit' }
+      })
+      const undo = (expectedRevision: string): ReadRequest => ({
+        tool: 'journey_undo',
+        input: {
+          journeyId: 'journey',
+          entryId: saved.historyId,
+          expectedRevision,
+          idempotencyKey: randomUUID()
+        }
+      })
+      const before = structuredClone(state())
+      expect(
+        await (await invoke(undo(saved.committedRevision))).json()
+      ).toMatchObject({
+        data: { kind: 'operation_failure', code: 'REVISION_CONFLICT' }
+      })
+      expect(state()).toEqual(before)
+      const { data: current } = await (await reread()).json()
+      expect(current.revision).toBe('3')
+      expect(current.blocks).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ id: humanBlockId, content: 'Human edit' })
+        ])
+      )
+      const { data: history } = await (
+        await invoke({
+          tool: 'journey_history',
+          input: { journeyId: 'journey' }
+        })
+      ).json()
+      expect(history.revision).toBe(current.revision)
+      expect(history.undoEntryId).toBe(saved.historyId)
+      expect(history.entries).toEqual([
+        expect.objectContaining({
+          entryId: saved.historyId,
+          eligible: humanBlockId === 'sibling'
+        })
+      ])
+
+      const retried = await invoke(undo(history.revision))
+      if (humanBlockId === 'text') {
+        expect(await retried.json()).toMatchObject({
+          data: { kind: 'operation_failure', code: 'HISTORY_CONFLICT' }
+        })
+        expect(state()).toEqual(before)
+        return
+      }
+      expect(retried.status).toBe(200)
+      expect(await retried.json()).toMatchObject({
+        data: {
+          status: 'committed',
+          historyId: saved.historyId,
+          historyAction: 'undo'
+        }
+      })
+      expect(state().blocks.find((row) => row.id === 'text')?.content).toBe(
+        'Original'
+      )
+      expect(state().blocks.find((row) => row.id === 'sibling')?.content).toBe(
+        'Human edit'
+      )
+      expect(state().history).toEqual([
+        expect.objectContaining({ id: saved.historyId, undone: true })
+      ])
+    }
+  )
+
+  it.each(['permission', 'generation', 'next entry'])(
+    'rechecks %s when retrying a previously eligible Undo',
+    async (change) => {
+      const { journey, invoke, edit, state } = fixture()
+      const { data: saved } = await (await invoke(edit())).json()
+      const historyRequest: ReadRequest = {
+        tool: 'journey_history',
+        input: { journeyId: 'journey' }
+      }
+      const { data: history } = await (await invoke(historyRequest)).json()
+      expect(history.undoEntryId).toBe(saved.historyId)
+      expect(history.entries[0].eligible).toBe(true)
+      if (change === 'permission') journey.team.userTeams = []
+      if (change === 'next entry')
+        await invoke(
+          edit([
+            { type: 'typography_set', blockId: 'sibling', content: 'New batch' }
+          ])
+        )
+      const before = structuredClone(state())
+      const response = await invoke(
+        {
+          tool: 'journey_undo',
+          input: {
+            journeyId: 'journey',
+            entryId: saved.historyId,
+            expectedRevision: state().revision.toString(),
+            idempotencyKey: randomUUID()
+          }
+        },
+        change === 'generation' ? { consentHistoryGeneration: 1 } : {}
+      )
+      if (change === 'permission') {
+        expect(response.status).toBe(403)
+        expect(await response.json()).toEqual({
+          error: 'ACCESS_DENIED_OR_NOT_FOUND'
+        })
+      } else {
+        expect(await response.json()).toMatchObject({
+          data: {
+            kind: 'operation_failure',
+            code:
+              change === 'generation'
+                ? 'HISTORY_UNAVAILABLE'
+                : 'HISTORY_CONFLICT'
+          }
+        })
+      }
+      expect(state()).toEqual(before)
+    }
+  )
+})
+
 describe('dynamic draft and published edit owner', () => {
   beforeEach(() => vi.clearAllMocks())
 
   afterEach(() => vi.unstubAllGlobals())
+
+  it('saves the chosen catalog language ID with translated content in one batch', async () => {
+    const { db, journey, invoke, edit, state } = fixture()
+    Object.assign(journey, { languageId: '529' })
+    db.journey.update.mockImplementation(({ data }) => {
+      Object.assign(journey, data)
+      return resolved(journey)
+    })
+    vi.stubGlobal(
+      'fetch',
+      vi.fn<typeof fetch>(async () =>
+        Response.json({ data: { language: { id: '21028', bcp47: 'ar' } } })
+      )
+    )
+
+    const response = await invoke(
+      edit([
+        { type: 'journey_details_set', languageId: '21028' },
+        { type: 'typography_set', blockId: 'text', content: 'مرحبا' }
+      ])
+    )
+
+    expect(response.status).toBe(200)
+    expect(await response.json()).toMatchObject({
+      data: { kind: 'historical_receipt' }
+    })
+    expect(journey).toMatchObject({ languageId: '21028' })
+    expect(state().blocks.find(({ id }) => id === 'text')?.content).toBe(
+      'مرحبا'
+    )
+    expect(state().operations).toHaveLength(1)
+    expect(state().history).toHaveLength(1)
+  })
+
+  it.each(['phone', 'sms'] as const)(
+    'rejects invalid %s batches without changing journey state or revision',
+    async (kind) => {
+      const { invokeRaw, edit, state } = fixture()
+      state().blocks.find((block) => block.id === 'sibling')!.typename =
+        'ButtonBlock'
+      state().blocks.find((block) => block.id === 'sibling')!.submitEnabled =
+        false
+      const before = structuredClone(state())
+      for (const destination of [
+        { phone: '+1555555555555555', countryCode: 'US' },
+        { phone: '+15555555555', countryCode: 'ZZ' },
+        { phone: '+12', countryCode: 'US' }
+      ]) {
+        const response = await invokeRaw(
+          edit([
+            { type: 'typography_set', blockId: 'text', content: 'Batch edit' },
+            {
+              type: 'action_set',
+              block: { id: 'sibling' },
+              action: { kind, ...destination }
+            }
+          ])
+        )
+        expect(response.status).toBe(403)
+        expect(await response.json()).toEqual({
+          error: 'ACCESS_DENIED_OR_NOT_FOUND'
+        })
+        expect(state()).toEqual(before)
+      }
+    }
+  )
+
+  it.each(['phone', 'sms'] as const)(
+    'commits a valid %s destination and preserves it during unrelated edits',
+    async (kind) => {
+      const { invoke, edit, state } = fixture()
+      state().blocks.find((block) => block.id === 'sibling')!.typename =
+        'ButtonBlock'
+      state().blocks.find((block) => block.id === 'sibling')!.submitEnabled =
+        false
+      const phone = '+1 (555) 555-5555'
+      const response = await invoke(
+        edit([
+          {
+            type: 'action_set',
+            block: { id: 'sibling' },
+            action: { kind, phone, countryCode: 'US' }
+          }
+        ])
+      )
+      expect(response.status).toBe(200)
+      const action = state().blocks.find(
+        (block) => block.id === 'sibling'
+      )!.action
+      expect(action).toMatchObject({
+        phone,
+        countryCode: 'US',
+        contactAction: kind === 'sms' ? 'text' : 'call'
+      })
+      const revision = state().revision
+      expect(revision).toBeGreaterThan(1n)
+      expect((await invoke(edit())).status).toBe(200)
+      expect(
+        state().blocks.find((block) => block.id === 'sibling')!.action
+      ).toEqual(action)
+      expect(state().revision).toBeGreaterThan(revision)
+    }
+  )
 
   it('captures one committed edit attributed to the authenticated creator and owning team', async () => {
     const { invoke, edit, state } = fixture()
@@ -2008,8 +2481,11 @@ describe('dynamic draft and published edit owner', () => {
     const { data: receipt } = await response.json()
     expect(receipt).toMatchObject({
       kind: 'historical_receipt',
-      committedRevision: '2'
+      committedRevision: '2',
+      adminLink: 'https://admin.example/journeys/journey'
     })
+    expect(receipt).not.toHaveProperty('previewLink')
+    expect(JSON.stringify(receipt)).not.toContain('/preview')
     expect(state().blocks.find((row) => row.id === 'sibling')?.content).toBe(
       null
     )

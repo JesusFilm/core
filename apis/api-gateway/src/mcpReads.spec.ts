@@ -94,71 +94,144 @@ describe('MCP gateway relay', () => {
     }
   })
 
-  it('constructs a fixed ordinary Media operation and forwards only its restricted context to federation', async () => {
-    const request = readRequest.parse({
-      tool: 'journey_media_start',
+  it.each(['allocation', 'failure report'] as const)(
+    'constructs a fixed %s Media operation and forwards only its restricted context to federation',
+    async (operation) => {
+      const request = readRequest.parse(
+        operation === 'failure report'
+          ? {
+              tool: 'journey_media_report_failure',
+              input: {
+                journeyId: 'journey',
+                jobId: 'mcp-11111111-1111-4111-8111-111111111111',
+                httpStatus: 415
+              }
+            }
+          : {
+              tool: 'journey_media_start',
+              input: {
+                journeyId: 'journey',
+                kind: 'image_upload',
+                idempotencyKey: 'file',
+                file: {
+                  name: 'one.png',
+                  mime: 'image/png',
+                  size: 100,
+                  sha256: 'a'.repeat(64)
+                }
+              }
+            }
+      )
+      const token = credential(request, {
+        mode: 'edit',
+        scope: 'journeys:edit',
+        policy: 'eligible-journeys',
+        policyVersion: 1
+      })
+      const hook = useMcpReads(config).onRequest
+      if (typeof hook !== 'function') throw new Error('Missing hook')
+      const setRequest = vi.fn(),
+        endResponse = vi.fn()
+      const permitId = randomUUID()
+      await hook({
+        request: new Request('http://gateway/mcp/media', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `MCP ${token}`
+          },
+          body: JSON.stringify({ request, stage: 'read', permitId })
+        }),
+        setRequest,
+        endResponse
+      } as never)
+      expect(endResponse).not.toHaveBeenCalled()
+      const forwarded = setRequest.mock.calls[0][0] as Request
+      expect(new URL(forwarded.url).pathname).toBe('/')
+      expect(forwarded.headers.has('authorization')).toBe(false)
+      const propagate = commonConfig.propagateHeaders?.fromClientToSubgraphs
+      if (typeof propagate !== 'function')
+        throw new Error('Missing propagation')
+      const subgraphHeaders = await propagate({
+        request: forwarded,
+        subgraphName: 'api-media'
+      })
+      expect(subgraphHeaders).toMatchObject({
+        'interop-token': '',
+        'x-mcp-media': forwarded.headers.get('x-mcp-media')
+      })
+      expect(subgraphHeaders).not.toHaveProperty('authorization')
+      expect(await forwarded.json()).toMatchObject({
+        query:
+          operation === 'allocation'
+            ? 'mutation McpImageUpload($journeyId: ID!) { createCloudflareUploadByFile(journeyId: $journeyId) { id uploadUrl } }'
+            : 'mutation McpImageReportFailure($id: ID!, $httpStatus: Int!) { reportCloudflareUploadFailure(id: $id, httpStatus: $httpStatus) }',
+        variables:
+          operation === 'allocation'
+            ? { journeyId: 'journey' }
+            : {
+                id: 'mcp-11111111-1111-4111-8111-111111111111',
+                httpStatus: 415
+              }
+      })
+      expect(
+        JSON.parse(
+          Buffer.from(
+            forwarded.headers.get('x-mcp-media')!,
+            'base64url'
+          ).toString('utf8')
+        )
+      ).toEqual({ request, credential: token, stage: 'read', permitId })
+      expect(fetchOwner).not.toHaveBeenCalled()
+    }
+  )
+
+  it.each([
+    'view',
+    'wrong journey',
+    'changed payload',
+    'unsupported status',
+    'extra text'
+  ])('denies a failure report with %s before federation', async (denial) => {
+    const request = {
+      tool: 'journey_media_report_failure',
       input: {
         journeyId: 'journey',
-        kind: 'image_upload',
-        idempotencyKey: 'file',
-        file: {
-          name: 'one.png',
-          mime: 'image/png',
-          size: 100,
-          sha256: 'a'.repeat(64)
-        }
+        jobId: 'mcp-11111111-1111-4111-8111-111111111111',
+        httpStatus: 415
       }
-    })
+    }
     const token = credential(request, {
-      mode: 'edit',
-      scope: 'journeys:edit',
-      policy: 'eligible-journeys',
-      policyVersion: 1
+      mode: denial === 'view' ? 'view' : 'edit',
+      scope: denial === 'view' ? 'journeys:read' : 'journeys:edit',
+      journeyIds: denial === 'wrong journey' ? ['other'] : ['journey']
     })
-    const hook = useMcpReads(config).onRequest
-    if (typeof hook !== 'function') throw new Error('Missing hook')
-    const setRequest = vi.fn(),
-      endResponse = vi.fn()
-    const permitId = randomUUID()
-    await hook({
-      request: new Request('http://gateway/mcp/media', {
+    const sent = {
+      ...request,
+      input: {
+        ...request.input,
+        ...(denial === 'changed payload'
+          ? { jobId: 'mcp-22222222-2222-4222-8222-222222222222' }
+          : {}),
+        ...(denial === 'unsupported status' ? { httpStatus: 500 } : {}),
+        ...(denial === 'extra text' ? { message: 'private-provider-body' } : {})
+      }
+    }
+    const response = await invoke(
+      new Request('http://gateway/mcp/media', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
           Authorization: `MCP ${token}`
         },
-        body: JSON.stringify({ request, stage: 'read', permitId })
-      }),
-      setRequest,
-      endResponse
-    } as never)
-    expect(endResponse).not.toHaveBeenCalled()
-    const forwarded = setRequest.mock.calls[0][0] as Request
-    expect(new URL(forwarded.url).pathname).toBe('/')
-    expect(forwarded.headers.has('authorization')).toBe(false)
-    const propagate = commonConfig.propagateHeaders?.fromClientToSubgraphs
-    if (typeof propagate !== 'function') throw new Error('Missing propagation')
-    const subgraphHeaders = await propagate({
-      request: forwarded,
-      subgraphName: 'api-media'
-    })
-    expect(subgraphHeaders).toMatchObject({
-      'interop-token': '',
-      'x-mcp-media': forwarded.headers.get('x-mcp-media')
-    })
-    expect(subgraphHeaders).not.toHaveProperty('authorization')
-    expect(await forwarded.json()).toMatchObject({
-      query: expect.stringContaining('createCloudflareUploadByFile'),
-      variables: { journeyId: 'journey' }
-    })
-    expect(
-      JSON.parse(
-        Buffer.from(
-          forwarded.headers.get('x-mcp-media')!,
-          'base64url'
-        ).toString('utf8')
-      )
-    ).toEqual({ request, credential: token, stage: 'read', permitId })
+        body: JSON.stringify({
+          request: sent,
+          stage: 'read',
+          permitId: randomUUID()
+        })
+      })
+    )
+    expect(response?.status).toBe(403)
     expect(fetchOwner).not.toHaveBeenCalled()
   })
 
@@ -296,6 +369,103 @@ describe('MCP gateway relay', () => {
     fetchOwner.mockRejectedValueOnce(new Error('private-provider-secret'))
     const failed = await invoke(request())
     expect(failed?.status).toBe(403)
-    expect(await failed?.text()).not.toContain('private-provider-secret')
+    expect(await failed?.json()).toEqual({ error: 'DEPENDENCY_UNAVAILABLE' })
   })
+
+  it.each(['journey_edit', 'journey_undo', 'journey_redo'])(
+    'preserves an unconfirmed %s outcome across owner transport failures',
+    async (tool) => {
+      const operation = readRequest.parse({
+        tool,
+        input: {
+          journeyId: 'journey',
+          expectedRevision: '1',
+          idempotencyKey: 'unconfirmed-operation',
+          ...(tool === 'journey_edit'
+            ? {
+                commands: [
+                  {
+                    type: 'typography_set',
+                    blockId: 'text',
+                    content: 'Changed'
+                  }
+                ]
+              }
+            : { entryId: '11111111-1111-4111-8111-111111111111' })
+        }
+      })
+      const token = credential(operation, {
+        mode: 'edit',
+        scope: 'journeys:edit',
+        policy: 'eligible-journeys',
+        policyVersion: 1
+      })
+      const body = JSON.stringify({ request: operation, stage: 'read' })
+      const request = (authorization = token, payload = body) =>
+        new Request('http://gateway/mcp/reads', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `MCP ${authorization}`
+          },
+          body: payload
+        })
+
+      fetchOwner.mockRejectedValueOnce(
+        new TypeError('private-connection-reset')
+      )
+      const disconnected = await invoke(request())
+      expect(await disconnected?.json()).toEqual({
+        error: 'DEPENDENCY_UNAVAILABLE'
+      })
+
+      fetchOwner.mockResolvedValueOnce(
+        new Response(
+          new ReadableStream({
+            start(controller) {
+              controller.error(new Error('private-response-reset'))
+            }
+          })
+        )
+      )
+      const interrupted = await invoke(request())
+      expect(await interrupted?.json()).toEqual({
+        error: 'DEPENDENCY_UNAVAILABLE'
+      })
+
+      fetchOwner.mockRejectedValueOnce(
+        new DOMException('private-timeout', 'TimeoutError')
+      )
+      const timedOut = await invoke(request())
+      expect(await timedOut?.json()).toEqual({
+        error: 'DEPENDENCY_UNAVAILABLE'
+      })
+
+      for (const [, options] of fetchOwner.mock.calls)
+        expect(options.body).toBe(body)
+
+      fetchOwner.mockResolvedValueOnce(
+        Response.json({ error: 'ACCESS_DENIED_OR_NOT_FOUND' }, { status: 403 })
+      )
+      const denied = await invoke(request())
+      expect(denied?.status).toBe(403)
+      expect(await denied?.json()).toEqual({
+        error: 'ACCESS_DENIED_OR_NOT_FOUND'
+      })
+
+      fetchOwner.mockClear()
+      for (const invalid of [
+        request('invalid'),
+        request(credential(operation)),
+        request(token, JSON.stringify({ request: input, stage: 'read' }))
+      ]) {
+        const rejected = await invoke(invalid)
+        expect(rejected?.status).toBe(403)
+        expect(await rejected?.json()).toEqual({
+          error: 'ACCESS_DENIED_OR_NOT_FOUND'
+        })
+      }
+      expect(fetchOwner).not.toHaveBeenCalled()
+    }
+  )
 })

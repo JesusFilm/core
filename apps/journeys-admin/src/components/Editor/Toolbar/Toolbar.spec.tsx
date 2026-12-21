@@ -261,6 +261,7 @@ describe('Toolbar', () => {
           {toolbar(defaultJourney, [
             badgeQuery(false),
             settingQuery(false, 'OFF'),
+            settingQuery(false, 'OFF'),
             {
               request: { query: JOURNEY_AI_EDITING_SET, variables: () => true },
               error: new Error('PERMISSION_CHANGE_PENDING')
@@ -277,14 +278,23 @@ describe('Toolbar', () => {
       })
       await waitFor(() => expect(toggle).toBeEnabled())
       fireEvent.click(toggle)
+      expect(screen.getByRole('status')).toHaveTextContent('Unsaved changes')
+      expect(
+        screen.queryByLabelText('AI editing enabled')
+      ).not.toBeInTheDocument()
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }))
       await waitFor(() =>
         expect(screen.getByRole('status')).toHaveTextContent('Pending')
       )
       expect(
         screen.queryByLabelText('AI editing enabled')
       ).not.toBeInTheDocument()
-      if (closeDialog)
+      if (closeDialog) {
+        await waitFor(() =>
+          expect(screen.getByRole('button', { name: 'Cancel' })).toBeEnabled()
+        )
         fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+      }
       await waitFor(
         () =>
           expect(
@@ -368,10 +378,13 @@ describe('Toolbar', () => {
             badgeQuery(false),
             listQuery(false),
             settingQuery(false),
+            settingQuery(false),
             settingMutation(true),
             settingQuery(true),
             badgeQuery(true),
             listQuery(true),
+            settingQuery(true),
+            settingQuery(true),
             settingMutation(false),
             settingQuery(false),
             badgeQuery(false),
@@ -393,17 +406,32 @@ describe('Toolbar', () => {
     ).not.toBeInTheDocument()
 
     fireEvent.click(toggle)
+    expect(
+      screen.queryByLabelText('AI editing enabled')
+    ).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
     await waitFor(() =>
       expect(screen.getAllByLabelText('AI editing enabled')).toHaveLength(2)
     )
-    await waitFor(() => expect(toggle).toBeEnabled())
-    fireEvent.click(toggle)
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    )
+    fireEvent.click(screen.getByText(defaultJourney.journey.title))
+    const reopenedToggle = await screen.findByRole('switch', {
+      name: 'Allow AI editing'
+    })
+    await waitFor(() => expect(reopenedToggle).toBeEnabled())
+    fireEvent.click(reopenedToggle)
+    expect(screen.getAllByLabelText('AI editing enabled')).toHaveLength(2)
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
     await waitFor(() =>
       expect(
         screen.queryByLabelText('AI editing enabled')
       ).not.toBeInTheDocument()
     )
-    expect(toggle).not.toBeChecked()
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    )
   })
 
   it('should render NextSteps logo on Toolbar', () => {
