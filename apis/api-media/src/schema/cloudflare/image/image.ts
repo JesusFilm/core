@@ -8,7 +8,10 @@ import {
   resolveUploadTeamId
 } from '../../../lib/journeysAccess/journeysAccess'
 import { mcpImageUploadComplete } from '../../../lib/mcpImageUploadStatus'
-import { allocateMcpImageUpload } from '../../../lib/mcpMediaUpload'
+import {
+  type McpUploadContext,
+  allocateMcpImageUpload
+} from '../../../lib/mcpMediaUpload'
 import { jobName as processImageBlurhashJobName } from '../../../workers/processImageBlurhash/config'
 import { queue as processImageBlurhashQueue } from '../../../workers/processImageBlurhash/queue'
 import { builder, toPrismaDateTimeFilter } from '../../builder'
@@ -25,6 +28,31 @@ import { baseUrl } from './utils/baseUrl'
 
 const TEAM_ID_ARG_DESCRIPTION =
   'The team the upload belongs to when no journey is given; the caller must be a member. Takes precedence over journeyId.'
+
+async function completeCloudflareImageUpload(
+  id: string,
+  userId: string,
+  mcpUpload?: McpUploadContext
+): Promise<boolean> {
+  if (mcpUpload) {
+    const image = await prisma.cloudflareImage.findUniqueOrThrow({
+      where: { id, userId }
+    })
+    if (image.uploaded) {
+      await mcpUpload.check()
+      return true
+    }
+  }
+  await prisma.cloudflareImage.update({
+    where: { id, userId },
+    data: { uploaded: true }
+  })
+  await processImageBlurhashQueue.add(processImageBlurhashJobName, {
+    imageId: id
+  })
+  await mcpUpload?.check()
+  return true
+}
 
 builder.prismaObject('CloudflareImage', {
   fields: (t) => ({
@@ -352,20 +380,7 @@ builder.mutationFields((t) => ({
         })
       if (!(await mcpImageUploadComplete(mcpUpload, id, httpStatus)))
         return false
-      const image = await prisma.cloudflareImage.findUniqueOrThrow({
-        where: { id, userId: mcpUpload.userId }
-      })
-      if (!image.uploaded) {
-        await prisma.cloudflareImage.update({
-          where: { id, userId: mcpUpload.userId },
-          data: { uploaded: true }
-        })
-        await processImageBlurhashQueue.add(processImageBlurhashJobName, {
-          imageId: id
-        })
-      }
-      await mcpUpload.check()
-      return true
+      return completeCloudflareImageUpload(id, mcpUpload.userId, mcpUpload)
     }
   }),
   cloudflareUploadComplete: t.withAuth({ isAuthenticated: true }).boolean({
@@ -374,28 +389,9 @@ builder.mutationFields((t) => ({
       id: t.arg({ type: 'ID', required: true })
     },
     resolve: async (_root, { id }, { user, mcpUpload }) => {
-      if (mcpUpload) {
-        if (!(await mcpImageUploadComplete(mcpUpload, id))) return false
-        const image = await prisma.cloudflareImage.findUniqueOrThrow({
-          where: { id, userId: user.id }
-        })
-        if (image.uploaded) {
-          await mcpUpload.check()
-          return true
-        }
-      }
-      await prisma.cloudflareImage.update({
-        where: { id, userId: user.id },
-        data: { uploaded: true }
-      })
-
-      await processImageBlurhashQueue.add(processImageBlurhashJobName, {
-        imageId: id
-      })
-
-      await mcpUpload?.check()
-
-      return true
+      if (mcpUpload && !(await mcpImageUploadComplete(mcpUpload, id)))
+        return false
+      return completeCloudflareImageUpload(id, user.id, mcpUpload)
     }
   })
 }))

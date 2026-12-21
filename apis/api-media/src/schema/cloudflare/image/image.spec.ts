@@ -1363,6 +1363,41 @@ describe('MCP ordinary image resolvers with controlled authorization', () => {
     expect(prismaMock.cloudflareImage.update).not.toHaveBeenCalled()
   })
 
+  it.each([false, true])(
+    'keeps unknown provider status retryable during polling, reported=%s',
+    async (reported) => {
+      const f = fixture()
+      prismaMock.cloudflareImage.findUniqueOrThrow.mockResolvedValue({
+        uploaded: false,
+        teamId: 'team',
+        mcpUpload: {
+          connectionId: 'connection',
+          journeyId: 'journey',
+          ...(reported
+            ? {
+                failure: {
+                  source: 'client_reported',
+                  reason: 'UNSUPPORTED_IMAGE',
+                  httpStatus: 415
+                }
+              }
+            : {})
+        }
+      } as never)
+      vi.mocked(cloudflareUploadProvider).mockReturnValue({
+        status: vi.fn().mockResolvedValue('unknown')
+      } as never)
+      const response = await f.request(
+        `mutation { cloudflareUploadComplete(id:"${id}") }`
+      )
+      expect(response.errors?.[0].extensions.code).toBe(
+        'DEPENDENCY_UNAVAILABLE'
+      )
+      expect(prismaMock.cloudflareImage.updateMany).not.toHaveBeenCalled()
+      expect(prismaMock.cloudflareImage.update).not.toHaveBeenCalled()
+    }
+  )
+
   it.each(['processing', 'ready', 'unknown'] as const)(
     'checks provider completion before releasing an image with %s status',
     async (status) => {
@@ -1380,7 +1415,9 @@ describe('MCP ordinary image resolvers with controlled authorization', () => {
         `mutation { cloudflareUploadComplete(id:"${id}") }`
       )
       if (status === 'unknown')
-        expect(response.errors?.[0].extensions.code).toBe('MEDIA_UPLOAD_FAILED')
+        expect(response.errors?.[0].extensions.code).toBe(
+          'DEPENDENCY_UNAVAILABLE'
+        )
       else
         expect(response.data?.cloudflareUploadComplete).toBe(status === 'ready')
       expect(prismaMock.cloudflareImage.update).toHaveBeenCalledTimes(

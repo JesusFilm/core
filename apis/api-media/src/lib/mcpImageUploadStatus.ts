@@ -39,12 +39,7 @@ export async function mcpImageUploadComplete(
   }
   if (status === 'unknown')
     throw new GraphQLError('Upload status unavailable', {
-      extensions: {
-        code:
-          httpStatus === undefined
-            ? 'MEDIA_UPLOAD_FAILED'
-            : 'DEPENDENCY_UNAVAILABLE'
-      }
+      extensions: { code: 'DEPENDENCY_UNAVAILABLE' }
     })
   const metadata = image.mcpUpload as Prisma.JsonObject
   if (

@@ -250,6 +250,27 @@ describe('file upload GraphQL client', () => {
     ).rejects.toThrow('DEPENDENCY_UNAVAILABLE')
   })
 
+  it('keeps unavailable image polling retryable instead of reporting a terminal rejection', async () => {
+    vi.stubGlobal('fetch', async () =>
+      Response.json({
+        errors: [{ extensions: { code: 'DEPENDENCY_UNAVAILABLE' } }]
+      })
+    )
+    const request = readRequest.parse({
+      tool: 'journey_media_status',
+      input: { journeyId: 'journey', jobId: id, kind: 'image_upload' }
+    })
+    await expect(
+      uploadMediaRequest(
+        'https://gateway.example',
+        'grant',
+        id,
+        request,
+        'read'
+      )
+    ).rejects.toThrow('DEPENDENCY_UNAVAILABLE')
+  })
+
   it('contains GraphQL failures and rejects unsafe provider URLs', async () => {
     const fetcher = vi
       .fn()
