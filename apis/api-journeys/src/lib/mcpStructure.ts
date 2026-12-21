@@ -146,8 +146,26 @@ export async function planStructure(
   const starters = requestedCommands.filter(
     (command) => command.type === 'card_starter_apply'
   )
+  const explicitCardLayouts = new Set(
+    requestedCommands.flatMap((command) => {
+      if (command.type === 'card_set' && command.fullscreen !== undefined)
+        return [command.blockId]
+      if (command.type === 'step_add' && command.card?.fullscreen !== undefined)
+        return [`$${command.cardKey}`]
+      return []
+    })
+  )
   const starterPlans = new Map(
-    starters.map((command) => [command, expandCardStarter(command)])
+    starters.map((command) => {
+      const plan = expandCardStarter(command)
+      const cardId =
+        'id' in command.card ? command.card.id : `$${command.card.local}`
+      if (command.starter.kind === 'intro' && explicitCardLayouts.has(cardId))
+        plan.commands = plan.commands.filter(
+          (operation) => operation.type !== 'card_set'
+        )
+      return [command, plan]
+    })
   )
   const generatedStarterCommands = new Set<EditInput['commands'][number]>(
     [...starterPlans.values()].flatMap((plan) => plan.commands)
@@ -1340,7 +1358,8 @@ export async function planStructure(
       live(row) &&
       row.typename === 'CardBlock' &&
       row.fullscreen === true &&
-      explicitWrites.has(`${idOf(row)}\0fullscreen`) &&
+      (explicitWrites.has(`${idOf(row)}\0fullscreen`) ||
+        explicitWrites.has(`${idOf(row)}\0coverBlockId`)) &&
       children(state, idOf(row)).some(
         (child) =>
           child.typename === 'VideoBlock' && child.id === row.coverBlockId

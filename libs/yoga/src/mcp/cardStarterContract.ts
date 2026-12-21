@@ -185,6 +185,11 @@ export function expandCardStarter({
       ])
     case 'intro':
       return recipe([
+        {
+          type: 'card_set',
+          blockId: 'id' in card ? card.id : `$${card.local}`,
+          fullscreen: false
+        },
         ...textPair(
           starter.eyebrow ?? 'Interactive Video',
           starter.title ?? "Jesus: History's Most Influential Figure?",
