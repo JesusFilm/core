@@ -2202,7 +2202,9 @@ describe('ConnectedAgents onboarding', () => {
       )
       const container = document.createElement('div')
       container.innerHTML = renderToString(setup)
-      const add = within(container).getByRole('button', { name: 'Add an agent' })
+      const add = within(container).getByRole('button', {
+        name: 'Add an agent'
+      })
       const label = within(add).getByText('Add an agent')
       const icon = add.querySelector('.MuiButton-startIcon')
       render(setup)
@@ -2217,7 +2219,8 @@ describe('ConnectedAgents onboarding', () => {
           if (rule.type === CSSRule.STYLE_RULE) {
             const styleRule = rule as CSSStyleRule
             if (styleRule.selectorText.includes('::')) continue
-            if (element.matches(styleRule.selectorText)) matchingRules.push(styleRule)
+            if (element.matches(styleRule.selectorText))
+              matchingRules.push(styleRule)
           }
         }
         return matchingRules
