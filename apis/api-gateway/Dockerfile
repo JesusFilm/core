@@ -10,6 +10,7 @@ COPY ./tsconfig.base.json tsconfig.base.json
 COPY ./apis/api-gateway/gateway.prod.config.ts apis/api-gateway/gateway.prod.config.ts
 COPY ./apis/api-gateway/src apis/api-gateway/src
 COPY ./libs/yoga/src/mcp libs/yoga/src/mcp
+COPY ./libs/yoga/src/phoneCountries.ts libs/yoga/src/phoneCountries.ts
 COPY ./libs/shared/ui/src/libs/fontFamilies libs/shared/ui/src/libs/fontFamilies
 RUN npx --yes --package=esbuild@0.19.12 esbuild apis/api-gateway/gateway.prod.config.ts \
     --bundle --platform=node --format=esm --tsconfig=tsconfig.base.json \
