@@ -1,3 +1,5 @@
+import createCache from '@emotion/cache'
+import { CacheProvider } from '@emotion/react'
 import {
   act,
   fireEvent,
@@ -7,14 +9,19 @@ import {
   within
 } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import mediaQuery from 'css-mediaquery'
 import router from 'next-router-mock'
 import { SnackbarProvider } from 'notistack'
 import { StrictMode } from 'react'
+import { renderToString } from 'react-dom/server'
 
 import { FlagsProvider } from '@core/shared/ui/FlagsProvider'
 
+import createMatchMedia from '../../../test/createMatchMedia'
 import type { AgentConnection } from '../../libs/agentConnections'
 import { McpOnboardingProvider } from '../McpOnboarding/McpOnboarding'
+import { MainPanelHeader } from '../PageWrapper/MainPanelHeader/MainPanelHeader'
+import { ThemeProvider } from '../ThemeProvider'
 
 import { AgentSetup } from './AgentSetup/AgentSetup'
 import { ConnectedAgents } from './ConnectedAgents'
@@ -119,6 +126,38 @@ describe('connection naming', () => {
     vi.unstubAllGlobals()
     vi.unstubAllEnvs()
   })
+
+  it.each([
+    ['active', 'Expires at', 'Active'],
+    ['expired', 'Expired at', 'Expired']
+  ] as const)(
+    'labels the expiry for an %s connection without changing its status or date',
+    async (status, prefix, statusLabel) => {
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async () =>
+          Response.json({
+            csrf: 'csrf',
+            connections: [{ ...connection, status }],
+            nextCursor: null
+          })
+        )
+      )
+      render(<ConnectedAgents issuer="https://auth.example" />)
+
+      const expiry = await screen.findByText(
+        `${prefix} ${formatConnectionExpiry(connection.expiresAt)}`
+      )
+      expect(expiry.tagName).toBe('TIME')
+      expect(expiry).toHaveAttribute('dateTime', connection.expiresAt)
+      expect(screen.getByText(statusLabel)).toBeVisible()
+      expect(
+        screen.queryByText(
+          `${status === 'expired' ? 'Expires at' : 'Expired at'} ${formatConnectionExpiry(connection.expiresAt)}`
+        )
+      ).not.toBeInTheDocument()
+    }
+  )
 
   it('saves a new name, expiry and access from one form with a fresh access review after renewal', async () => {
     const row: AgentConnection = {
@@ -1427,79 +1466,123 @@ describe('ConnectedAgents', () => {
     }
   )
 
-  it('previews shortening before an explicit version-bound approval and shows the final expiry', async () => {
-    const requests: Array<{ url: string; body: Record<string, unknown> }> = []
-    const estimatedExpiry = '2026-11-23T10:00:00.000Z'
-    const finalExpiry = '2026-11-23T10:00:30.000Z'
-    let approved = false
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async (url: string, init: RequestInit) => {
-        const body = JSON.parse(init.body as string) as Record<string, unknown>
-        requests.push({ url, body })
-        if (url.endsWith('/approve')) approved = true
-        return new Response(
-          JSON.stringify(
-            url.endsWith('/review')
-              ? {
-                  reviewToken: 'review-token',
-                  duration: 'week',
-                  previewExpiresAt: estimatedExpiry,
-                  previousExpiresAt: connection.expiresAt,
-                  version: 7
-                }
-              : url.endsWith('/approve')
-                ? { expiresAt: finalExpiry }
-                : {
-                    csrf: 'csrf',
-                    connections: [
-                      approved
-                        ? { ...connection, version: 8, expiresAt: finalExpiry }
-                        : connection
-                    ],
-                    nextCursor: null
-                  }
-          )
+  it.each(['en-US', 'en-GB'])(
+    'previews shortening in %s before approval and shows the final expiry',
+    async (locale) => {
+      const previousLocale = router.locale
+      router.locale = locale
+      try {
+        const requests: Array<{ url: string; body: Record<string, unknown> }> =
+          []
+        const estimatedExpiry = '2026-11-23T10:00:00.000Z'
+        const finalExpiry = '2026-11-23T10:00:30.000Z'
+        let approved = false
+        vi.stubGlobal(
+          'fetch',
+          vi.fn(async (url: string, init: RequestInit) => {
+            const body = JSON.parse(init.body as string) as Record<
+              string,
+              unknown
+            >
+            requests.push({ url, body })
+            if (url.endsWith('/approve')) approved = true
+            return new Response(
+              JSON.stringify(
+                url.endsWith('/review')
+                  ? {
+                      reviewToken: 'review-token',
+                      duration: 'week',
+                      previewExpiresAt: estimatedExpiry,
+                      previousExpiresAt: connection.expiresAt,
+                      version: 7
+                    }
+                  : url.endsWith('/approve')
+                    ? { expiresAt: finalExpiry }
+                    : {
+                        csrf: 'csrf',
+                        connections: [
+                          approved
+                            ? {
+                                ...connection,
+                                version: 8,
+                                expiresAt: finalExpiry
+                              }
+                            : connection
+                        ],
+                        nextCursor: null
+                      }
+              )
+            )
+          })
         )
-      })
-    )
-    render(<ConnectedAgents issuer="https://auth.example" />)
-    await chooseEditAction('Renew', 'connection-a')
-    expect(
-      screen.getByRole('combobox', { name: 'Renew for' })
-    ).toHaveTextContent('One week')
-    fireEvent.click(saveButton())
-    expect(
-      await screen.findByText(/If approved now, access expires at/)
-    ).toBeVisible()
-    expect(
-      screen.getByText(/This duration shortens the current connection lifetime/)
-    ).toBeVisible()
-    expect(requests.some((request) => request.url.endsWith('/approve'))).toBe(
-      false
-    )
-    fireEvent.click(saveButton())
-    expect(await screen.findByText(/Connection renewed until/)).toBeVisible()
-    expect(
-      await screen.findByText(
-        `Expires at ${formatConnectionExpiry(finalExpiry)}`
-      )
-    ).toHaveAttribute('datetime', finalExpiry)
-    expect(screen.queryByText(/If approved now/)).not.toBeInTheDocument()
-    expect(
-      screen.queryByText(
-        `Expires at ${formatConnectionExpiry(connection.expiresAt)}`
-      )
-    ).not.toBeInTheDocument()
-    expect(
-      requests.find((request) => request.url.endsWith('/approve'))?.body
-    ).toEqual({
-      csrf: 'csrf',
-      expectedVersion: 7,
-      clientId: 'client-a',
-      reviewToken: 'review-token'
-    })
-  })
+        render(<ConnectedAgents issuer="https://auth.example" />)
+        const listExpiry = await screen.findByText(
+          `Expires at ${formatConnectionExpiry(connection.expiresAt, locale)}`
+        )
+        expect(listExpiry).toHaveAttribute('datetime', connection.expiresAt)
+        await chooseEditAction('Renew', 'connection-a')
+        expect(
+          screen.getByRole('combobox', { name: 'Renew for' })
+        ).toHaveTextContent('One week')
+        fireEvent.click(saveButton())
+        expect(
+          await screen.findByText(/If approved now, access expires at/)
+        ).toBeVisible()
+        const deadline = screen
+          .getByText(/If approved now, access expires at/)
+          .textContent.split('If approved now, access expires at ')[1]
+          .split('. The chosen')[0]
+        expect(deadline).toContain(
+          new Date(estimatedExpiry).toLocaleDateString(locale, {
+            day: 'numeric',
+            month: 'long',
+            year: 'numeric'
+          })
+        )
+        expect(deadline).toContain(
+          new Date(estimatedExpiry).toLocaleTimeString(locale, {
+            hour: 'numeric',
+            minute: 'numeric',
+            second: 'numeric',
+            timeZoneName: 'short'
+          })
+        )
+        expect(
+          screen.getByText(
+            /This duration shortens the current connection lifetime/
+          )
+        ).toBeVisible()
+        expect(
+          requests.some((request) => request.url.endsWith('/approve'))
+        ).toBe(false)
+        fireEvent.click(saveButton())
+        expect(
+          await screen.findByText(/Connection renewed until/)
+        ).toBeVisible()
+        expect(
+          await screen.findByText(
+            `Expires at ${formatConnectionExpiry(finalExpiry, locale)}`
+          )
+        ).toHaveAttribute('datetime', finalExpiry)
+        expect(screen.queryByText(/If approved now/)).not.toBeInTheDocument()
+        expect(
+          screen.queryByText(
+            `Expires at ${formatConnectionExpiry(connection.expiresAt, locale)}`
+          )
+        ).not.toBeInTheDocument()
+        expect(
+          requests.find((request) => request.url.endsWith('/approve'))?.body
+        ).toEqual({
+          csrf: 'csrf',
+          expectedVersion: 7,
+          clientId: 'client-a',
+          reviewToken: 'review-token'
+        })
+      } finally {
+        router.locale = previousLocale
+      }
+    }
+  )
 
   it('requires another review after a stale or denied approval', async () => {
     vi.stubGlobal(
@@ -2225,6 +2308,118 @@ describe('ConnectedAgents onboarding', () => {
     vi.unstubAllGlobals()
     void router.push('/agents')
   })
+
+  it.each([
+    [320, false],
+    [899, false],
+    [900, true],
+    [1200, true]
+  ] as const)(
+    'uses responsive CSS on the server-rendered add action at %ipx',
+    (width, hasVisibleLabel) => {
+      vi.stubGlobal('matchMedia', createMatchMedia(width))
+      const cache = createCache({ key: 'agent-setup-ssr' })
+      const setup = (
+        <CacheProvider value={cache}>
+          <ThemeProvider>
+            <FlagsProvider flags={{ nextstepsMcp: true }}>
+              <AgentSetup />
+            </FlagsProvider>
+          </ThemeProvider>
+        </CacheProvider>
+      )
+      const container = document.createElement('div')
+      container.innerHTML = renderToString(setup)
+      const add = within(container).getByRole('button', {
+        name: 'Add an agent'
+      })
+      const label = within(add).getByText('Add an agent')
+      const icon = add.querySelector('.MuiButton-startIcon')
+      render(setup)
+      function rulesAtWidth(element: Element, rules: CSSRuleList | CSSRule[]) {
+        const matchingRules: CSSStyleRule[] = []
+        for (const rule of Array.from(rules)) {
+          if (rule.type === CSSRule.MEDIA_RULE) {
+            const mediaRule = rule as CSSMediaRule
+            if (mediaQuery.match(mediaRule.conditionText, { width }))
+              matchingRules.push(...rulesAtWidth(element, mediaRule.cssRules))
+          }
+          if (rule.type === CSSRule.STYLE_RULE) {
+            const styleRule = rule as CSSStyleRule
+            if (styleRule.selectorText.includes('::')) continue
+            if (element.matches(styleRule.selectorText))
+              matchingRules.push(styleRule)
+          }
+        }
+        return matchingRules
+      }
+      try {
+        const rules = cache.sheet.tags.flatMap((tag) =>
+          Array.from(tag.sheet!.cssRules)
+        )
+        const stylesAtWidth = (element: Element) =>
+          Object.assign(
+            {},
+            ...rulesAtWidth(element, rules)
+              .sort(
+                (first, second) =>
+                  (first.selectorText.match(/\./g)?.length ?? 0) -
+                  (second.selectorText.match(/\./g)?.length ?? 0)
+              )
+              .map((rule) =>
+                Object.fromEntries(
+                  Array.from(rule.style).map((property) => [
+                    property,
+                    rule.style.getPropertyValue(property)
+                  ])
+                )
+              )
+          ) as Record<string, string>
+        expect(stylesAtWidth(label).display).toBe(
+          hasVisibleLabel ? 'inline' : 'none'
+        )
+        expect(stylesAtWidth(add)['min-width']).toBe(
+          hasVisibleLabel ? '64px' : '44px'
+        )
+        expect(icon).not.toBeNull()
+        expect(stylesAtWidth(icon!)['margin-right']).toBe(
+          hasVisibleLabel ? '8px' : '0'
+        )
+        expect(within(container).getAllByRole('button')).toHaveLength(1)
+      } finally {
+        cache.sheet.flush()
+      }
+    }
+  )
+
+  it.each([320, 899, 900, 1200])(
+    'opens setup by keyboard with an accessible add action at %ipx',
+    async (width) => {
+      vi.stubGlobal('matchMedia', createMatchMedia(width))
+      const user = userEvent.setup()
+      render(
+        <FlagsProvider flags={{ nextstepsMcp: true }}>
+          <MainPanelHeader title="Connected agents">
+            <AgentSetup />
+          </MainPanelHeader>
+        </FlagsProvider>
+      )
+
+      const add = screen.getByRole('button', { name: 'Add an agent' })
+      expect(add).toHaveAccessibleName('Add an agent')
+      expect(screen.getByText('Connected agents')).toBeVisible()
+      await user.tab()
+      expect(add).toHaveFocus()
+      await user.keyboard('{Enter}')
+      expect(
+        screen.getByRole('dialog', { name: 'Set up your AI agent' })
+      ).toBeVisible()
+      await user.keyboard('{Escape}')
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+      expect(add).toHaveFocus()
+      expect(screen.getByText('Connected agents')).toBeVisible()
+    }
+  )
 
   it.each([false, undefined])(
     'keeps management available when the onboarding flag is %s',

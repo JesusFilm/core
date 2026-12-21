@@ -3,11 +3,16 @@ import type { LDClient } from '@launchdarkly/node-server-sdk'
 import { createLaunchDarklyClient } from '@core/shared/ui/getLaunchDarklyClient'
 import {
   type AuthoringFeature,
-  authoringFeature
+  type AuthoringTargeting,
+  authoringFeature,
+  authoringTargeting
 } from '@core/yoga/mcp/authoringContract'
 
 export interface AuthoringFeatures {
-  evaluate: (subject: string) => Promise<AuthoringFeature[]>
+  evaluate: (
+    subject: string,
+    targeting?: AuthoringTargeting
+  ) => Promise<AuthoringFeature[]>
   close: () => Promise<void>
 }
 
@@ -64,18 +69,24 @@ export function createAuthoringFeatures(sdkKey?: string): AuthoringFeatures {
     return starting
   }
   return {
-    async evaluate(subject) {
+    async evaluate(subject, targeting) {
       try {
         if (closed || !sdkKey) return []
-        identityClient ??= import(
-          /* webpackChunkName: "mcp-authoring-identity" */ './authoringIdentity'
-        )
-        const identity = await (await identityClient).auth.getUser(subject)
-        if (identity.uid !== subject || identity.disabled) return []
-        const user = {
-          key: identity.uid,
-          firstName: identity.displayName,
-          email: identity.email
+        let user: AuthoringTargeting
+        if (targeting !== undefined) {
+          user = authoringTargeting.parse(targeting)
+          if (user.key !== subject) return []
+        } else {
+          identityClient ??= import(
+            /* webpackChunkName: "mcp-authoring-identity" */ './authoringIdentity'
+          )
+          const identity = await (await identityClient).auth.getUser(subject)
+          if (identity.uid !== subject || identity.disabled) return []
+          user = {
+            key: identity.uid,
+            firstName: identity.displayName,
+            email: identity.email
+          }
         }
         const sdk = await getClient()
         if (closed || !providerHealthy || !sdk.initialized()) return []

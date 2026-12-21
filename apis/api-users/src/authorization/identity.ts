@@ -2,6 +2,8 @@ import { cert, initializeApp } from 'firebase-admin/app'
 import { getAuth } from 'firebase-admin/auth'
 import { z } from 'zod'
 
+import type { AuthoringTargeting } from '@core/yoga/mcp/authoringContract'
+
 import type { AuthConfig } from './config'
 import type { IdentityEvidence } from './store'
 
@@ -19,7 +21,7 @@ export class IdentityIneligible extends Error {
 
 export interface Identity {
   authenticate(token: string): Promise<IdentityEvidence>
-  check(evidence: IdentityEvidence): Promise<void>
+  check(evidence: IdentityEvidence): Promise<AuthoringTargeting | void>
 }
 
 export function firebaseIdentity(
@@ -45,7 +47,9 @@ export function firebaseIdentity(
     'journeys-users-authorization'
   )
   const auth = getAuth(app)
-  async function check(evidence: IdentityEvidence): Promise<void> {
+  async function check(
+    evidence: IdentityEvidence
+  ): Promise<AuthoringTargeting> {
     const user = await auth.getUser(evidence.userId).catch((error: unknown) => {
       if (
         z.object({ code: z.literal('auth/user-not-found') }).safeParse(error)
@@ -57,6 +61,7 @@ export function firebaseIdentity(
     const revokedAfter =
       Date.parse(user.tokensValidAfterTime ?? user.metadata.creationTime) / 1000
     if (
+      user.uid !== evidence.userId ||
       user.disabled ||
       !user.email ||
       user.metadata.creationTime !== evidence.createdAt ||
@@ -69,6 +74,11 @@ export function firebaseIdentity(
         'Identity ineligible',
         'verification_required'
       )
+    return {
+      key: user.uid,
+      firstName: user.displayName,
+      email: user.email
+    }
   }
   return {
     async authenticate(token) {

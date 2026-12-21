@@ -6,18 +6,13 @@ import { TreeBlock } from '@core/journeys/ui/block'
 import { filterActionBlocks } from '@core/journeys/ui/filterActionBlocks'
 import { JourneyFields } from '@core/journeys/ui/JourneyProvider/__generated__/JourneyFields'
 import { adminLight } from '@core/shared/ui/themes/journeysAdmin/theme'
+import { actionNodePosition } from '@core/yoga/mcp/stepNodeBounds'
 
 import { BlockFields_StepBlock as StepBlock } from '../../../../../../../__generated__/BlockFields'
 import {
   DEFAULT_SOCIAL_NODE_X,
   DEFAULT_SOCIAL_NODE_Y
 } from '../../nodes/SocialPreviewNode/libs/positions'
-import {
-  ACTION_BUTTON_HEIGHT,
-  LINK_NODE_HEIGHT_GAP,
-  LINK_NODE_WIDTH_GAP_LEFT,
-  STEP_NODE_CARD_HEIGHT
-} from '../../nodes/StepBlockNode/libs/sizes'
 import { PositionMap } from '../arrangeSteps'
 
 // Configuration for action types and their positioning
@@ -25,25 +20,21 @@ const ACTION_CONFIG = {
   LinkAction: {
     nodeType: 'Link',
     nodeIdPrefix: 'LinkNode',
-    xPosition: LINK_NODE_WIDTH_GAP_LEFT,
     isPositionedAction: true
   },
   EmailAction: {
     nodeType: 'Link',
     nodeIdPrefix: 'LinkNode',
-    xPosition: LINK_NODE_WIDTH_GAP_LEFT,
     isPositionedAction: true
   },
   PhoneAction: {
     nodeType: 'Phone',
     nodeIdPrefix: 'PhoneNode',
-    xPosition: LINK_NODE_WIDTH_GAP_LEFT,
     isPositionedAction: true
   },
   ChatAction: {
     nodeType: 'Chat',
     nodeIdPrefix: 'ChatNode',
-    xPosition: LINK_NODE_WIDTH_GAP_LEFT,
     isPositionedAction: true
   }
 } as const
@@ -141,7 +132,6 @@ export function transformSteps(
   function processActionBlock(
     block: TreeBlock,
     step: TreeBlock<StepBlock>,
-    priorAction: boolean,
     actionCount: number,
     blockIndex: number
   ): void {
@@ -179,13 +169,7 @@ export function transformSteps(
       })
 
       // Calculate position
-      const position = {
-        x: config.xPosition,
-        y:
-          STEP_NODE_CARD_HEIGHT +
-          ACTION_BUTTON_HEIGHT * (blockIndex + 1) +
-          (priorAction ? LINK_NODE_HEIGHT_GAP * actionCount : 0)
-      }
+      const position = actionNodePosition(blockIndex, actionCount)
 
       // Create node
       nodes.push({
@@ -221,10 +205,9 @@ export function transformSteps(
       // Actions that create separate nodes (positioned actions + chat actions)
       const createsNode = isPositioned || isChat
 
-      const priorAction = actionCount > 0
       const actionIndex = createsNode ? actionCount : 0
 
-      processActionBlock(block, step, priorAction, actionIndex, blockIndex)
+      processActionBlock(block, step, actionIndex, blockIndex)
       return createsNode ? actionCount + 1 : actionCount
     }, 0)
   })
