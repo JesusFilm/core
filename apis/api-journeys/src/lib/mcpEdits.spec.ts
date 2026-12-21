@@ -1,5 +1,6 @@
 import { generateKeyPairSync, randomUUID } from 'node:crypto'
 
+import orderBy from 'lodash/orderBy'
 import { mockDeep } from 'vitest-mock-extended'
 
 import type {
@@ -32,6 +33,150 @@ import { readJourneyActivity, signalJourneyActivity } from './mcpActivity'
 import { type JourneyEditHooks, createJourneyEditHandler } from './mcpEdits'
 import { resolveEditMedia } from './mcpMediaClient'
 import { emptyBlock } from './mcpStructureState'
+
+describe('Last modified after MCP saves', () => {
+  it('advances the journey timestamp for a block-only save with one history action', async () => {
+    const now = new Date('2026-12-20T12:00:00Z')
+    const { invoke, edit, journey, state } = fixture({ now: () => now })
+    const otherJourney = {
+      id: 'other',
+      updatedAt: new Date('2026-12-20T00:00:00Z')
+    }
+    const lastModifiedOrder = () =>
+      orderBy([journey, otherJourney], 'updatedAt', 'desc').map(({ id }) => id)
+    expect(lastModifiedOrder()).toEqual(['other', 'journey'])
+
+    const response = await invoke(edit())
+
+    expect(response.status).toBe(200)
+    expect(journey.updatedAt).toEqual(now)
+    expect(lastModifiedOrder()).toEqual(['journey', 'other'])
+    expect(state().blocks.find(({ id }) => id === 'text')?.content).toBe(
+      'Changed'
+    )
+    expect(state().history).toHaveLength(1)
+    expect(state().events).toMatchObject([{ kind: 'edit' }])
+  })
+
+  it('keeps the timestamp for a rejected save', async () => {
+    const { invoke, edit, journey, state } = fixture({
+      now: () => new Date('2026-12-20T12:00:00Z')
+    })
+    const updatedAt = journey.updatedAt
+    const before = structuredClone(state())
+
+    const response = await invoke(edit(undefined, '99'))
+    expect((await response.json()).data.code).toBe('REVISION_CONFLICT')
+    expect(journey.updatedAt).toEqual(updatedAt)
+    expect(state()).toEqual(before)
+  })
+
+  it('keeps the timestamp for a semantic no-op', async () => {
+    const { db, invoke, edit, journey, state } = fixture({
+      now: () => new Date('2026-12-20T12:00:00Z')
+    })
+    const updatedAt = journey.updatedAt
+
+    const response = await invoke(
+      edit([{ type: 'typography_set', blockId: 'text', content: 'Original' }])
+    )
+
+    expect(response.status).toBe(200)
+    expect(journey.updatedAt).toEqual(updatedAt)
+    expect(db.journey.update).not.toHaveBeenCalled()
+    expect(state().revision).toBe(1n)
+    expect(state().history).toHaveLength(0)
+    expect(state().events).toHaveLength(0)
+  })
+
+  it('keeps the timestamp and original receipt on an exact replay at a later time', async () => {
+    let time = new Date('2026-12-20T12:00:00Z')
+    const { invoke, edit, journey, state } = fixture({ now: () => time })
+    const request = edit()
+    const response = await invoke(request)
+    expect(response.status).toBe(200)
+    const receipt = await response.json()
+    const updatedAt = journey.updatedAt
+    const committed = structuredClone(state())
+    time = new Date('2026-12-20T13:00:00Z')
+
+    const replay = await invoke(request)
+
+    expect(replay.status).toBe(200)
+    expect(await replay.json()).toEqual(receipt)
+    expect(journey.updatedAt).toEqual(updatedAt)
+    expect(state()).toEqual(committed)
+  })
+
+  it.each(['after_content', 'after_history', 'before_commit'] as const)(
+    'rolls back the timestamp with the edit on failure at %s',
+    async (failurePoint) => {
+      const now = new Date('2026-12-20T12:00:00Z')
+      let timestampBeforeFailure: Date | undefined
+      const { invoke, edit, journey, state } = fixture({
+        now: () => now,
+        checkpoint: async (point) => {
+          if (point !== failurePoint) return
+          timestampBeforeFailure = journey.updatedAt
+          throw new Error('Controlled rollback')
+        }
+      })
+      const updatedAt = journey.updatedAt
+      const before = structuredClone(state())
+
+      expect((await invoke(edit())).status).not.toBe(200)
+      expect(timestampBeforeFailure).toEqual(now)
+      expect(journey.updatedAt).toEqual(updatedAt)
+      expect(state()).toEqual(before)
+    }
+  )
+
+  it('advances the timestamp for undo and redo without adding history entries or replay actions', async () => {
+    let time = new Date('2026-12-20T12:00:00Z')
+    const { invoke, edit, journey, state } = fixture({ now: () => time })
+    const saved = await invoke(edit())
+    expect(saved.status).toBe(200)
+    const { data: receipt } = await saved.json()
+
+    for (const [tool, content, saveTime] of [
+      ['journey_undo', 'Original', '2026-12-20T13:00:00Z'],
+      ['journey_redo', 'Changed', '2026-12-20T14:00:00Z']
+    ] as const) {
+      time = new Date(saveTime)
+      const request: ReadRequest = {
+        tool,
+        input: {
+          journeyId: 'journey',
+          expectedRevision: state().revision.toString(),
+          entryId: receipt.historyId,
+          idempotencyKey: randomUUID()
+        }
+      }
+      const response = await invoke(request)
+      expect(response.status).toBe(200)
+      const result = await response.json()
+      expect(journey.updatedAt).toEqual(new Date(saveTime))
+      expect(state().blocks.find(({ id }) => id === 'text')?.content).toBe(
+        content
+      )
+      expect(state().history).toHaveLength(1)
+      expect(state().history[0].id).toBe(receipt.historyId)
+      const committed = structuredClone(state())
+      time = new Date(time.getTime() + 60000)
+      const replay = await invoke(request)
+      expect(replay.status).toBe(200)
+      expect(await replay.json()).toEqual(result)
+      expect(journey.updatedAt).toEqual(new Date(saveTime))
+      expect(state()).toEqual(committed)
+    }
+    expect(state().events.map(({ kind }) => kind)).toEqual([
+      'edit',
+      'undo',
+      'redo'
+    ])
+    expect(state().operations).toHaveLength(3)
+  })
+})
 
 describe('committed Admin notices', () => {
   it('starts visible activity on the first content-changing save without an explicit signal', async () => {
@@ -359,6 +504,7 @@ function fixture(hooks: JourneyEditHooks = {}, media = false) {
     id: 'journey',
     slug: 'saved-journey',
     publishedAt: new Date('2026-11-01T00:00:00Z'),
+    updatedAt: new Date('2026-12-19T00:00:00Z'),
     menuStepBlockId: null,
     logoImageBlockId: null as string | null,
     teamId: 'team',
@@ -424,6 +570,10 @@ function fixture(hooks: JourneyEditHooks = {}, media = false) {
   db.journey.findMany.mockResolvedValue([])
   db.journey.findFirst.mockResolvedValue(null)
   db.journey.findUniqueOrThrow.mockImplementation(() => resolved(journey))
+  db.journey.update.mockImplementation(({ data }) => {
+    Object.assign(journey, data)
+    return resolved(journey)
+  })
   db.journeyProfile.findUnique.mockResolvedValue({
     acceptedTermsAt: new Date()
   } as never)
@@ -643,7 +793,8 @@ function fixture(hooks: JourneyEditHooks = {}, media = false) {
       activity,
       revision,
       effects,
-      notice
+      notice,
+      journeyUpdatedAt: journey.updatedAt
     })
     try {
       return await (callback as (tx: PrismaClient) => Promise<unknown>)(db)
@@ -656,6 +807,7 @@ function fixture(hooks: JourneyEditHooks = {}, media = false) {
       activity = saved.activity
       revision = saved.revision
       notice = saved.notice
+      journey.updatedAt = saved.journeyUpdatedAt
       throw error
     }
   })
@@ -788,6 +940,39 @@ describe('dynamic draft and published edit owner', () => {
   beforeEach(() => vi.clearAllMocks())
 
   afterEach(() => vi.unstubAllGlobals())
+
+  it('saves the chosen catalog language ID with translated content in one batch', async () => {
+    const { db, journey, invoke, edit, state } = fixture()
+    Object.assign(journey, { languageId: '529' })
+    db.journey.update.mockImplementation(({ data }) => {
+      Object.assign(journey, data)
+      return resolved(journey)
+    })
+    vi.stubGlobal(
+      'fetch',
+      vi.fn<typeof fetch>(async () =>
+        Response.json({ data: { language: { id: '21028', bcp47: 'ar' } } })
+      )
+    )
+
+    const response = await invoke(
+      edit([
+        { type: 'journey_details_set', languageId: '21028' },
+        { type: 'typography_set', blockId: 'text', content: 'مرحبا' }
+      ])
+    )
+
+    expect(response.status).toBe(200)
+    expect(await response.json()).toMatchObject({
+      data: { kind: 'historical_receipt' }
+    })
+    expect(journey).toMatchObject({ languageId: '21028' })
+    expect(state().blocks.find(({ id }) => id === 'text')?.content).toBe(
+      'مرحبا'
+    )
+    expect(state().operations).toHaveLength(1)
+    expect(state().history).toHaveLength(1)
+  })
 
   it('captures one committed edit attributed to the authenticated creator and owning team', async () => {
     const { invoke, edit, state } = fixture()
@@ -2008,8 +2193,11 @@ describe('dynamic draft and published edit owner', () => {
     const { data: receipt } = await response.json()
     expect(receipt).toMatchObject({
       kind: 'historical_receipt',
-      committedRevision: '2'
+      committedRevision: '2',
+      adminLink: 'https://admin.example/journeys/journey'
     })
+    expect(receipt).not.toHaveProperty('previewLink')
+    expect(JSON.stringify(receipt)).not.toContain('/preview')
     expect(state().blocks.find((row) => row.id === 'sibling')?.content).toBe(
       null
     )
@@ -2608,11 +2796,197 @@ describe('dynamic draft and published edit owner', () => {
       }
     })
 
+    it.each([null, 0])(
+      'allows legacy and typed ordinary content beside a video cover with order %s',
+      async (parentOrder) => {
+        const { invoke, edit, state, db } = videoFixture()
+        expect(
+          (
+            await invoke(
+              edit([{ type: 'card_set', blockId: 'card', fullscreen: false }])
+            )
+          ).status
+        ).toBe(200)
+        const attached = await invoke(
+          edit([
+            {
+              type: 'media_slot_set',
+              target: { owner: { id: 'card' }, slot: 'cover' },
+              media: { kind: 'video', source }
+            }
+          ])
+        )
+        expect(attached.status).toBe(200)
+        const coverId = state().blocks.find(
+          (block) => block.id === 'card'
+        )!.coverBlockId!
+        await db.block.update({ where: { id: coverId }, data: { parentOrder } })
+        for (const legacy of [true, false]) {
+          const added = await invoke(
+            edit([
+              legacy
+                ? {
+                    type: 'block_add',
+                    key: 'copy',
+                    cardId: 'card',
+                    placement: { position: 'end' },
+                    block: { kind: 'typography', content: 'Supporting copy' }
+                  }
+                : {
+                    type: 'block_add',
+                    key: 'copy',
+                    card: { id: 'card' },
+                    placement: { position: 'end' },
+                    content: { kind: 'typography', content: 'More copy' }
+                  }
+            ])
+          )
+          expect(added.status).toBe(200)
+          const { data } = await added.json()
+          expect(
+            state().blocks.find((block) => block.id === data.idMap.copy)
+          ).toMatchObject({
+            typename: 'TypographyBlock',
+            parentBlockId: 'card'
+          })
+          expect(
+            state().blocks.find((block) => block.id === coverId)
+          ).toMatchObject({
+            typename: 'VideoBlock',
+            autoplay: true,
+            muted: true
+          })
+        }
+        expect(state().history).toHaveLength(4)
+      }
+    )
+
+    it.each(
+      [false, true].flatMap((initialFullscreen) =>
+        [false, true].map((coverFirst) => ({ initialFullscreen, coverFirst }))
+      )
+    )(
+      'saves a Contained video cover with ordinary content from fullscreen $initialFullscreen, cover first: $coverFirst',
+      async ({ initialFullscreen, coverFirst }) => {
+        const { invoke, edit, state } = videoFixture()
+        expect(
+          (
+            await invoke(
+              edit([
+                {
+                  type: 'card_set',
+                  blockId: 'card',
+                  fullscreen: initialFullscreen
+                }
+              ])
+            )
+          ).status
+        ).toBe(200)
+        const ordinaryContent = structuredClone(
+          state().blocks.filter(
+            (block) =>
+              block.parentBlockId === 'card' && block.parentOrder !== null
+          )
+        )
+        const commands: EditInput['commands'] = [
+          { type: 'card_set', blockId: 'card', fullscreen: false },
+          {
+            type: 'media_slot_set',
+            target: { slot: 'cover', owner: { id: 'card' } },
+            media: { kind: 'video', source }
+          }
+        ]
+        const attached = await invoke(
+          edit(coverFirst ? commands.reverse() : commands)
+        )
+        expect(attached.status).toBe(200)
+        const { data: saved } = await attached.json()
+        const card = state().blocks.find((block) => block.id === 'card')!
+        expect(card).toMatchObject({
+          fullscreen: false,
+          coverBlockId: expect.any(String)
+        })
+        const cover = structuredClone(
+          state().blocks.find((block) => block.id === card.coverBlockId)
+        )
+        expect(cover).toMatchObject({
+          typename: 'VideoBlock',
+          parentOrder: null,
+          videoId: 'film',
+          autoplay: true,
+          muted: true,
+          subtitleLanguageId: null,
+          showGeneratedSubtitles: false
+        })
+        expect(
+          state().blocks.filter((block) =>
+            ordinaryContent.some(({ id }) => id === block.id)
+          )
+        ).toEqual(ordinaryContent)
+        for (const structural of [false, true]) {
+          const before = structuredClone(state())
+          const rejected = await invoke(
+            edit([
+              { type: 'card_set', blockId: 'card', fullscreen: true },
+              ...(structural
+                ? [
+                    {
+                      type: 'step_position_set' as const,
+                      step: { id: 'step' },
+                      x: 1000,
+                      y: 0
+                    }
+                  ]
+                : [])
+            ])
+          )
+          expect(rejected.status).toBe(403)
+          expect(await rejected.json()).toMatchObject({
+            error: 'VALIDATION_FAILED'
+          })
+          expect(state()).toEqual(before)
+        }
+        for (const tool of ['journey_undo', 'journey_redo'] as const) {
+          const restored = await invoke({
+            tool,
+            input: {
+              journeyId: 'journey',
+              expectedRevision: state().revision.toString(),
+              idempotencyKey: randomUUID(),
+              entryId: saved.historyId
+            }
+          })
+          expect(restored.status).toBe(200)
+          expect(
+            state().blocks.find((block) => block.id === 'card')
+          ).toMatchObject({
+            fullscreen: tool === 'journey_undo' ? initialFullscreen : false,
+            coverBlockId: tool === 'journey_undo' ? null : cover!.id
+          })
+          expect(
+            state().blocks.filter((block) =>
+              ordinaryContent.some(({ id }) => id === block.id)
+            )
+          ).toEqual(ordinaryContent)
+        }
+      }
+    )
+
     it.each([
-      { fullscreen: false, settings: {}, accepted: false },
-      { fullscreen: true, settings: {}, accepted: true },
-      { fullscreen: true, settings: { autoplay: false }, accepted: false },
-      { fullscreen: true, settings: { muted: false }, accepted: false }
+      { fullscreen: false, settings: {}, accepted: true },
+      { fullscreen: true, settings: {}, accepted: false },
+      { fullscreen: false, settings: { autoplay: false }, accepted: false },
+      { fullscreen: false, settings: { muted: false }, accepted: false },
+      {
+        fullscreen: false,
+        settings: { subtitleLanguageId: '529' },
+        accepted: false
+      },
+      {
+        fullscreen: false,
+        settings: { showGeneratedSubtitles: true },
+        accepted: false
+      }
     ])(
       'retains video-cover playback constraints: %j',
       async ({ fullscreen, settings: coverSettings, accepted }) => {
@@ -2666,6 +3040,133 @@ describe('dynamic draft and published edit owner', () => {
         })
       }
     )
+  })
+
+  it.each(
+    (['typography', 'button', 'spacer'] as const).flatMap((kind) =>
+      (['before', 'after'] as const).flatMap((position) =>
+        [true, false].flatMap((legacy) =>
+          [true, false].map((fullscreen) => ({
+            kind,
+            position,
+            legacy,
+            fullscreen
+          }))
+        )
+      )
+    )
+  )(
+    'rejects $kind insertion $position a standalone video without partial saves, legacy: $legacy, fullscreen: $fullscreen',
+    async ({ kind, position, legacy, fullscreen }) => {
+      const { invoke, edit, state } = fixture()
+      const created = await invoke(
+        edit([
+          {
+            type: 'step_add',
+            key: 'watch',
+            cardKey: 'watch_card',
+            card: { fullscreen },
+            placement: { position: 'end' },
+            content: [{ key: 'video', content: { kind: 'video' } }]
+          }
+        ])
+      )
+      expect(created.status).toBe(200)
+      const { data } = await created.json()
+      const before = structuredClone(state())
+      const response = await invoke(
+        edit([
+          {
+            type: 'typography_set',
+            blockId: 'text',
+            content: 'Must not persist'
+          },
+          legacy
+            ? {
+                type: 'block_add',
+                key: 'sibling',
+                cardId: data.idMap.watch_card,
+                placement:
+                  position === 'before'
+                    ? { position: 'before', blockId: data.idMap.video }
+                    : { position: 'after', blockId: data.idMap.video },
+                block:
+                  kind === 'typography'
+                    ? { kind, content: 'Supporting copy' }
+                    : kind === 'button'
+                      ? { kind, label: 'Continue' }
+                      : { kind: 'spacer' }
+              }
+            : {
+                type: 'block_add',
+                key: 'sibling',
+                card: { id: data.idMap.watch_card },
+                placement: { position, anchor: { id: data.idMap.video } },
+                content: { kind }
+              }
+        ])
+      )
+      expect(response.status).toBe(403)
+      expect(await response.json()).toMatchObject({
+        error: 'VALIDATION_FAILED'
+      })
+      expect(state()).toEqual(before)
+    }
+  )
+
+  it.each([true, false])(
+    'replaces all foreground content with a standalone video in one save, fullscreen: %s',
+    async (fullscreen) => {
+      const { invoke, edit, state } = fixture()
+      const saved = await invoke(
+        edit([
+          { type: 'block_remove', block: { id: 'text' } },
+          { type: 'block_remove', block: { id: 'sibling' } },
+          { type: 'card_set', blockId: 'card', fullscreen },
+          {
+            type: 'block_add',
+            key: 'video',
+            card: { id: 'card' },
+            placement: { position: 'end' },
+            content: { kind: 'video' }
+          }
+        ])
+      )
+      expect(saved.status).toBe(200)
+      const { data } = await saved.json()
+      expect(
+        state().blocks.filter(
+          (block) => block.parentBlockId === 'card' && !block.deletedAt
+        )
+      ).toMatchObject([
+        { id: data.idMap.video, typename: 'VideoBlock', parentOrder: 0 }
+      ])
+      expect(state().history).toHaveLength(1)
+    }
+  )
+
+  it('rejects a video added to existing ordinary content without partial saves', async () => {
+    const { invoke, edit, state } = fixture()
+    const before = structuredClone(state())
+    const response = await invoke(
+      edit([
+        {
+          type: 'typography_set',
+          blockId: 'text',
+          content: 'Must not persist'
+        },
+        {
+          type: 'block_add',
+          key: 'video',
+          card: { id: 'card' },
+          placement: { position: 'end' },
+          content: { kind: 'video' }
+        }
+      ])
+    )
+    expect(response.status).toBe(403)
+    expect(await response.json()).toMatchObject({ error: 'VALIDATION_FAILED' })
+    expect(state()).toEqual(before)
   })
 
   it.each([undefined, true, false])(

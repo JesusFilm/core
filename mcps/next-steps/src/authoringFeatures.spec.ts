@@ -66,6 +66,65 @@ describe('MCP current actor targeting', () => {
     expect(await flags.evaluate('alice')).toEqual([])
   })
 
+  it('uses verified request targeting without a second identity lookup and retains live fallback', async () => {
+    const flags = createAuthoringFeatures('key')
+    const targeting = {
+      key: 'alice',
+      firstName: 'Private Alice',
+      email: 'private@synthetic.example'
+    }
+    try {
+      expect(await flags.evaluate('alice', targeting)).toEqual([
+        'aiChatEditor',
+        'websiteMode'
+      ])
+      expect(auth.getUser).not.toHaveBeenCalled()
+      expect(allFlagsState).toHaveBeenCalledWith(targeting)
+      expect(await flags.evaluate('alice')).toEqual([
+        'aiChatEditor',
+        'websiteMode'
+      ])
+      expect(auth.getUser).toHaveBeenCalledExactlyOnceWith('alice')
+      expect(allFlagsState).toHaveBeenLastCalledWith({
+        key: 'alice',
+        firstName: 'alice',
+        email: 'alice@synthetic.example'
+      })
+    } finally {
+      await flags.close()
+    }
+  })
+
+  it('rejects mismatched verified targeting without falling back or evaluating flags', async () => {
+    const flags = createAuthoringFeatures('key')
+    try {
+      expect(await flags.evaluate('alice', { key: 'bob' })).toEqual([])
+      expect(auth.getUser).not.toHaveBeenCalled()
+      expect(allFlagsState).not.toHaveBeenCalled()
+    } finally {
+      await flags.close()
+    }
+  })
+
+  it('denies disabled live identity even after successful discovery with verified targeting', async () => {
+    const flags = createAuthoringFeatures('key')
+    try {
+      expect(await flags.evaluate('alice', { key: 'alice' })).toContain(
+        'aiChatEditor'
+      )
+      allFlagsState.mockClear()
+      vi.mocked(auth.getUser).mockResolvedValueOnce({
+        uid: 'alice',
+        disabled: true
+      } as Awaited<ReturnType<typeof auth.getUser>>)
+      expect(await flags.evaluate('alice')).toEqual([])
+      expect(auth.getUser).toHaveBeenCalledExactlyOnceWith('alice')
+      expect(allFlagsState).not.toHaveBeenCalled()
+    } finally {
+      await flags.close()
+    }
+  })
+
   it('isolates SDK state between service environments', async () => {
     const first = createAuthoringFeatures('one')
     const second = createAuthoringFeatures('two')

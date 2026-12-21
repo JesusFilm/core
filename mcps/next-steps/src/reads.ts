@@ -1,7 +1,11 @@
+import pino, { type Logger } from 'pino'
 import { z } from 'zod'
 
 import { isDynamicPolicy } from '@core/yoga/mcp/accessPolicy'
-import type { AuthoringFeature } from '@core/yoga/mcp/authoringContract'
+import {
+  type AuthoringFeature,
+  authoringTargeting
+} from '@core/yoga/mcp/authoringContract'
 import { historyResult, operationResult } from '@core/yoga/mcp/editContract'
 import {
   type MediaAvailability,
@@ -23,12 +27,30 @@ import { projectCapabilities } from './authoringCapabilities'
 import type { AuthoringFeatures } from './authoringFeatures'
 import type { McpConfig } from './config'
 
+export async function isConnectionActive(
+  config: McpConfig,
+  token: string
+): Promise<boolean> {
+  return z
+    .object({ active: z.boolean() })
+    .strict()
+    .parse(
+      await postJson(
+        `${config.authorityUrl!.origin}/internal/reads/authenticate`,
+        { token },
+        `Bearer ${config.exchangeSecret!}`,
+        Math.min(5000, config.requestDeadlineMs)
+      )
+    ).active
+}
+
 export function createReadSession(
   config: McpConfig,
   token: string,
   executorId: string,
   features?: AuthoringFeatures,
-  deadlineAt = Date.now() + config.requestDeadlineMs
+  deadlineAt = Date.now() + config.requestDeadlineMs,
+  logger: Pick<Logger, 'info'> = pino({ name: 'api-mcp', base: undefined })
 ) {
   const releases: Array<{
     credential: string
@@ -45,56 +67,96 @@ export function createReadSession(
   const exchange = async (request: ReadRequest) => {
     dataStarted = true
     return z
-      .object({ credential: z.string() })
+      .object({ credential: z.string(), targeting: z.unknown().optional() })
       .parse(
         await postJson(
           `${config.authorityUrl!.origin}/internal/reads/exchange`,
           { token, request, executorId },
           `Bearer ${config.exchangeSecret!}`
         )
-      ).credential
+      )
   }
-  const evaluate = async (credential: string): Promise<AuthoringFeature[]> => {
+  const evaluate = async (
+    exchanged: Awaited<ReturnType<typeof exchange>>,
+    operation: ReadRequest['tool']
+  ): Promise<AuthoringFeature[]> => {
     if (!config.authoring || !features) return []
-    const claims = verifyReadCredential(credential, config.authoring)
+    const claims = verifyReadCredential(exchanged.credential, config.authoring)
     if (!isDynamicPolicy(claims) || claims.mode !== 'edit') return []
+    const startedAt = Date.now()
     // Cap optional discovery work and reserve the output recheck's 15s budget.
     // Shorter configured requests reserve three quarters of their total budget.
     const timeoutMs = Math.min(
       250,
       deadlineAt - Date.now() - Math.min(15000, config.requestDeadlineMs * 0.75)
     )
-    if (timeoutMs <= 0) return []
     let timer: ReturnType<typeof setTimeout> | undefined
+    let outcome = 'budget_exhausted'
     try {
-      return await Promise.race([
+      if (timeoutMs <= 0) return []
+      const targeting = authoringTargeting.safeParse(exchanged.targeting)
+      if (
+        exchanged.targeting !== undefined &&
+        (!targeting.success || targeting.data.key !== claims.subject)
+      ) {
+        outcome = 'identity_mismatch'
+        return []
+      }
+      const result = await Promise.race([
         Promise.resolve()
-          .then(() => features.evaluate(claims.subject))
-          .catch(() => []),
-        new Promise<AuthoringFeature[]>((resolve) => {
-          timer = setTimeout(() => resolve([]), timeoutMs)
-        })
+          .then(() =>
+            targeting.success
+              ? features.evaluate(claims.subject, targeting.data)
+              : features.evaluate(claims.subject)
+          )
+          .then((available) => ({
+            available,
+            outcome: available.length ? 'available' : 'empty'
+          }))
+          .catch(() => ({ available: [], outcome: 'evaluator_error' })),
+        new Promise<{ available: AuthoringFeature[]; outcome: string }>(
+          (resolve) => {
+            timer = setTimeout(
+              () => resolve({ available: [], outcome: 'deadline' }),
+              timeoutMs
+            )
+          }
+        )
       ])
+      outcome = result.outcome
+      return result.available
     } finally {
       clearTimeout(timer)
+      logger.info({
+        event: 'mcp_discovery',
+        requestId: claims.requestId,
+        timestamp: new Date().toISOString(),
+        operation,
+        identitySource:
+          exchanged.targeting === undefined ? 'firebase_fallback' : 'exchange',
+        outcome,
+        durationMs: Date.now() - startedAt,
+        timeoutMs: Math.max(0, timeoutMs)
+      })
     }
   }
   return {
     async features(): Promise<AuthoringFeature[]> {
       if (outputClosed) throw new Error('Sender closed')
       if (!config.authoring || !features) return []
-      const credential = await exchange({
+      const exchanged = await exchange({
         tool: 'journeys_list',
         input: { limit: 20 }
       })
-      const available = await evaluate(credential)
+      const available = await evaluate(exchanged, 'journeys_list')
       if (outputClosed) throw new Error('Sender closed')
       return available
     },
     async read(request: ReadRequest): Promise<ReadResult> {
       if (outputClosed) throw new Error('Sender closed')
       dataStarted = true
-      const credential = await exchange(request)
+      const exchanged = await exchange(request)
+      const { credential } = exchanged
       if (outputClosed) throw new Error('Sender closed')
       if (
         config.authoring &&
@@ -163,7 +225,7 @@ export function createReadSession(
         request.tool === 'journey_history' ||
         request.tool === 'journeys_list'
       ) {
-        const available = await evaluate(credential)
+        const available = await evaluate(exchanged, request.tool)
         if (outputClosed) throw new Error('Sender closed')
         // Project only capabilities after retaining the complete owner hash.
         // authorizeOutput still checks that original payload and the actual wire body.

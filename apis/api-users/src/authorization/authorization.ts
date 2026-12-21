@@ -162,7 +162,13 @@ export function createAuthorization(
     identity
   )
   provider.proxy = config.AUTH_ENVIRONMENT !== 'local'
-  const readAuthority = createReadAuthority(config, db, identity, provider)
+  const readAuthority = createReadAuthority(
+    config,
+    db,
+    identity,
+    provider,
+    logger
+  )
   const permissionAuthority = createPermissionAuthority(config, db)
   const operations = createOperations(config, db)
   const completion = createConnectionCompletion(config, db, identity, provider)
