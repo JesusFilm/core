@@ -4,6 +4,12 @@ import { Prisma } from '@core/prisma/journeys/client'
 import type { CardStarterCommand } from '@core/yoga/mcp/cardStarterContract'
 import { editInput } from '@core/yoga/mcp/editContract'
 import { type ReadyMedia, mediaSourceKey } from '@core/yoga/mcp/mediaContract'
+import {
+  ACTION_BUTTON_HEIGHT,
+  CONNECTED_STEP_GAP,
+  STEP_NODE_HEIGHT,
+  STEP_NODE_WIDTH
+} from '@core/yoga/mcp/stepNodeBounds'
 import { findStepPosition } from '@core/yoga/mcp/stepNodePlacement'
 import type { ContentCreate } from '@core/yoga/mcp/structureContract'
 
@@ -13,7 +19,9 @@ import {
   type ActionState,
   type BlockState,
   emptyAction,
-  emptyBlock
+  emptyBlock,
+  idOf,
+  requiredString
 } from './mcpStructureState'
 
 const journey = {
@@ -1371,6 +1379,27 @@ describe('owning structure planner', () => {
     }
   )
 
+  it('uses both rendered widths when preserving the vertical axis during collision placement', () => {
+    expect(
+      findStepPosition(
+        { x: 257, y: 0 },
+        { x: false, y: true },
+        STEP_NODE_HEIGHT,
+        [{ x: 0, y: 0, width: 516, height: STEP_NODE_HEIGHT }],
+        516
+      )
+    ).toEqual({ x: 557, y: 0 })
+    expect(
+      findStepPosition(
+        { x: 0, y: 0 },
+        { x: true, y: false },
+        STEP_NODE_HEIGHT,
+        [{ x: 400, y: 0, height: STEP_NODE_HEIGHT }],
+        516
+      )
+    ).toEqual({ x: 0, y: STEP_NODE_HEIGHT + CONNECTED_STEP_GAP })
+  })
+
   describe('new Step placement bounds', () => {
     const add = (extra: Record<string, unknown> = {}) =>
       editInput.parse({
@@ -2023,6 +2052,269 @@ describe('owning structure planner', () => {
       result.blockWrites.find((write) => write.id === result.idMap.copy)?.create
         ?.nextBlockId
     ).toBeNull()
+  })
+
+  describe('crowded map clearance', () => {
+    const fixture = () => [
+      row('a', 'StepBlock', null, 0, { nextBlockId: 'b', x: 0, y: -8 }),
+      row('ac', 'CardBlock', 'a', 0),
+      ...['continue', 'link', 'branch', 'chat', 'phone'].map((id, index) =>
+        row(id, 'ButtonBlock', 'ac', index, { submitEnabled: false })
+      ),
+      row('b', 'StepBlock', null, 3, { nextBlockId: 'c', x: 257, y: -8 }),
+      row('bc', 'CardBlock', 'b', 0),
+      row('email', 'ButtonBlock', 'bc', 0, { submitEnabled: false }),
+      row('c', 'StepBlock', null, 4, { x: 514, y: -8 }),
+      row('cc', 'CardBlock', 'c', 0),
+      row('d', 'StepBlock', null, 1, { nextBlockId: 'e', x: 225, y: 180 }),
+      row('dc', 'CardBlock', 'd', 0),
+      row('join', 'ButtonBlock', 'dc', 0, { submitEnabled: false }),
+      row('e', 'StepBlock', null, 2, { x: 225, y: 400 }),
+      row('ec', 'CardBlock', 'e', 0)
+    ]
+    const routes = (): ActionState[] => [
+      { ...emptyAction('link'), parentStepId: 'a', url: 'https://example.com' },
+      {
+        ...emptyAction('chat'),
+        parentStepId: 'a',
+        chatUrl: 'https://wa.me/123'
+      },
+      {
+        ...emptyAction('phone'),
+        parentStepId: 'a',
+        phone: '123',
+        contactAction: 'call'
+      },
+      action('continue', 'b'),
+      action('branch', 'd'),
+      { ...emptyAction('email'), parentStepId: 'b', email: 'test@example.com' },
+      { ...action('join', 'c'), parentStepId: 'd' }
+    ]
+    type Bounds = {
+      id: string
+      owner: string
+      x: number
+      y: number
+      width: number
+      height: number
+    }
+    function renderedBounds(
+      blocks: BlockState[],
+      actions: ActionState[]
+    ): Bounds[] {
+      return blocks
+        .filter(({ typename }) => typename === 'StepBlock')
+        .flatMap((step) => {
+          const card = blocks.find(
+            ({ parentBlockId }) => parentBlockId === step.id
+          )!
+          const rows = blocks
+            .filter(
+              ({ parentBlockId, typename }) =>
+                parentBlockId === card.id && typename === 'ButtonBlock'
+            )
+            .sort((a, b) => Number(a.parentOrder) - Number(b.parentOrder))
+          const x = Number(step.x),
+            y = Number(step.y),
+            owner = idOf(step)
+          let externalIndex = 0
+          return [
+            {
+              id: owner,
+              owner,
+              x,
+              y,
+              width: STEP_NODE_WIDTH,
+              height: STEP_NODE_HEIGHT + rows.length * ACTION_BUTTON_HEIGHT
+            },
+            ...rows.flatMap((block, index) => {
+              const action = actions.find(
+                ({ parentBlockId }) => parentBlockId === block.id
+              )
+              if (
+                !action ||
+                ![action.url, action.email, action.phone, action.chatUrl].some(
+                  (value) => typeof value === 'string'
+                )
+              )
+                return []
+              const bounds = {
+                id: idOf(block),
+                owner,
+                x: x + 300,
+                y:
+                  y +
+                  76 +
+                  ACTION_BUTTON_HEIGHT * (index + 1) +
+                  45 * externalIndex,
+                width: 216,
+                height: 45
+              }
+              externalIndex++
+              return [bounds]
+            })
+          ]
+        })
+    }
+    function expectClearance(bounds: Bounds[], owner?: string) {
+      bounds.forEach((first, index) =>
+        bounds.slice(index + 1).forEach((second) => {
+          if (first.owner === second.owner) return
+          if (owner && first.owner !== owner && second.owner !== owner) return
+          expect({
+            pair: [first.id, second.id],
+            clear:
+              first.x + first.width + CONNECTED_STEP_GAP <= second.x ||
+              second.x + second.width + CONNECTED_STEP_GAP <= first.x ||
+              first.y + first.height + CONNECTED_STEP_GAP <= second.y ||
+              second.y + second.height + CONNECTED_STEP_GAP <= first.y
+          }).toEqual({ pair: [first.id, second.id], clear: true })
+        })
+      )
+    }
+    function savedBlocks(
+      original: BlockState[],
+      result: Awaited<ReturnType<typeof plan>>
+    ) {
+      return [
+        ...original.map((block) => ({
+          ...block,
+          ...result.blockWrites.find(({ id }) => id === block.id)?.patch
+        })),
+        ...result.blockWrites.flatMap(({ create }) => (create ? [create] : []))
+      ]
+    }
+
+    it('places a duplicate clear of a saved main path and branch without moving either', async () => {
+      const original = fixture()
+      readRows(original, routes())
+      const result = await plan([
+        {
+          type: 'step_duplicate',
+          source: { id: 'a' },
+          key: 'copy',
+          placement: end
+        }
+      ])
+      await executeStructure(tx, result)
+      const saved = savedBlocks(original, result)
+      const copied = saved.find(({ id }) => id === result.idMap.copy)!
+      expect(tx.block.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { id: copied.id },
+          data: expect.objectContaining({ x: copied.x, y: copied.y })
+        })
+      )
+      expect(
+        saved.filter(({ id }) => original.some((block) => block.id === id))
+      ).toEqual(original)
+      const savedActions = [
+        ...routes(),
+        ...result.actionWrites.flatMap(({ value }) => (value ? [value] : []))
+      ]
+      const bounds = renderedBounds(saved, savedActions)
+      expectClearance(bounds, idOf(copied))
+      readRows(saved, savedActions)
+      expect((await plan([])).blockWrites).toEqual([])
+      expect(copied.nextBlockId).toBeNull()
+      for (const source of routes().filter(
+        ({ parentStepId }) => parentStepId === 'a'
+      )) {
+        expect(
+          savedActions.find(
+            ({ parentBlockId }) =>
+              parentBlockId ===
+              result.duplicateIdMap[requiredString(source.parentBlockId)]
+          )
+        ).toEqual({
+          ...source,
+          customizable: false,
+          parentBlockId:
+            result.duplicateIdMap[requiredString(source.parentBlockId)],
+          parentStepId: copied.id
+        })
+      }
+      tx.action.findMany.mockResolvedValue([])
+      const undo = await planStructureHistory(
+        tx,
+        journey,
+        result.changes,
+        'undo'
+      )
+      const restored = savedBlocks(saved, undo)
+      expect(restored.filter(({ deletedAt }) => deletedAt === null)).toEqual(
+        original
+      )
+      const restoredActions = savedActions.filter(
+        ({ parentBlockId }) =>
+          !undo.actionWrites.some(
+            ({ id, value }) => id === parentBlockId && value === null
+          )
+      )
+      readRows(restored, restoredActions)
+      const redo = await planStructureHistory(
+        tx,
+        journey,
+        result.changes,
+        'redo'
+      )
+      expect(savedBlocks(restored, redo)).toEqual(saved)
+    })
+
+    it('arranges cards and external action rows with clearance while preserving routes and history', async () => {
+      const original = fixture()
+      readRows(original, routes())
+      const result = await plan([{ type: 'graph_auto_arrange' }])
+      await executeStructure(tx, result)
+      const saved = savedBlocks(original, result)
+      for (const step of saved.filter(
+        ({ typename }) => typename === 'StepBlock'
+      )) {
+        if (!result.blockWrites.some(({ id }) => id === step.id)) continue
+        expect(tx.block.update).toHaveBeenCalledWith({
+          where: { id: step.id },
+          data: result.blockWrites.find(({ id }) => id === step.id)!.patch
+        })
+      }
+      expectClearance(renderedBounds(saved, routes()))
+      expect(result.actionWrites).toEqual([])
+      expect(
+        result.blockWrites.every(({ patch }) =>
+          Object.keys(patch).every((field) => field === 'x' || field === 'y')
+        )
+      ).toBe(true)
+      expect(saved.find(({ id }) => id === 'a')?.y).toEqual(
+        saved.find(({ id }) => id === 'c')?.y
+      )
+      expect(Number(saved.find(({ id }) => id === 'd')?.y)).toBeGreaterThan(
+        Number(saved.find(({ id }) => id === 'a')?.y)
+      )
+      const savedJourney = { ...journey, socialNodeX: -240, socialNodeY: -46 }
+      readRows(saved, routes())
+      expect(
+        (
+          await planStructure(tx, savedJourney, [
+            { type: 'graph_auto_arrange' }
+          ])
+        ).blockWrites
+      ).toEqual([])
+      const undo = await planStructureHistory(
+        tx,
+        savedJourney,
+        result.changes,
+        'undo'
+      )
+      const restored = savedBlocks(saved, undo)
+      expect(restored).toEqual(original)
+      readRows(restored, routes())
+      const redo = await planStructureHistory(
+        tx,
+        journey,
+        result.changes,
+        'redo'
+      )
+      expect(savedBlocks(restored, redo)).toEqual(saved)
+    })
   })
 
   describe('main path arrangement', () => {

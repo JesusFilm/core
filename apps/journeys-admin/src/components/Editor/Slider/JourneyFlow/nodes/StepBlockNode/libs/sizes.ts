@@ -1,7 +1,11 @@
 export const STEP_NODE_CARD_WIDTH = 200
-export const STEP_NODE_CARD_HEIGHT = 76
 export {
   ACTION_BUTTON_HEIGHT,
+  LINK_NODE_HEIGHT,
+  LINK_NODE_HEIGHT_GAP,
+  LINK_NODE_WIDTH,
+  LINK_NODE_WIDTH_GAP_LEFT,
+  STEP_NODE_CARD_HEIGHT,
   STEP_NODE_HEIGHT,
   STEP_NODE_WIDTH
 } from '@core/yoga/mcp/stepNodeBounds'
@@ -13,11 +17,7 @@ export const STEP_NODE_OFFSET = -8
 export const STEP_NODE_DUPLICATE_OFFSET = 225
 export const NODE_EXTRA_DETECTION_WIDTH = 30
 
-export const LINK_NODE_WIDTH = 216
-export const LINK_NODE_HEIGHT = 45
-export const LINK_NODE_WIDTH_GAP_LEFT = 300
 export const LINK_NODE_WIDTH_GAP_RIGHT = 200
-export const LINK_NODE_HEIGHT_GAP = 45
 
 export const HANDLE_DIAMETER = 6
 export const HANDLE_BORDER_WIDTH = 2

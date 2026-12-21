@@ -1,6 +1,10 @@
 import {
   ACTION_BUTTON_HEIGHT,
-  STEP_NODE_HEIGHT
+  LINK_NODE_HEIGHT,
+  LINK_NODE_WIDTH,
+  STEP_NODE_HEIGHT,
+  STEP_NODE_WIDTH,
+  actionNodePosition
 } from '@core/yoga/mcp/stepNodeBounds'
 import {
   findStepPosition,
@@ -26,7 +30,11 @@ export function placeNewStep(
   step: BlockState,
   preferred: Position,
   fixed: { x: boolean; y: boolean },
-  fallback: Map<string, Position>
+  fallback: Map<string, Position>,
+  measure: (step: BlockState) => { width: number; height: number } = (row) => ({
+    width: STEP_NODE_WIDTH,
+    height: stepHeight(state, row)
+  })
 ): void {
   const obstacles = [...state.blocks.values()].flatMap((row) => {
     if (!live(row) || row.typename !== 'StepBlock' || row.id === step.id)
@@ -35,11 +43,12 @@ export function placeNewStep(
     const x = typeof row.x === 'number' ? row.x : position?.x
     const y = typeof row.y === 'number' ? row.y : position?.y
     if (x === undefined || y === undefined) return []
-    return [{ x, y, height: stepHeight(state, row) }]
+    return [{ x, y, ...measure(row) }]
   })
+  const { width, height } = measure(step)
   Object.assign(
     step,
-    findStepPosition(preferred, fixed, stepHeight(state, step), obstacles)
+    findStepPosition(preferred, fixed, height, obstacles, width)
   )
 }
 
@@ -72,6 +81,29 @@ export function stepHeight(state: StructureState, step: BlockState): number {
     STEP_NODE_HEIGHT +
     stepActionRows(state, idOf(step)).length * ACTION_BUTTON_HEIGHT
   )
+}
+
+export function stepLayoutSize(
+  state: StructureState,
+  step: BlockState
+): { width: number; height: number } {
+  let width = STEP_NODE_WIDTH
+  let height = stepHeight(state, step)
+  let actionIndex = 0
+  stepActionRows(state, idOf(step)).forEach((row, blockIndex) => {
+    const action = state.actions.get(idOf(row))
+    if (
+      !action ||
+      ![action.url, action.email, action.phone, action.chatUrl].some(
+        (value) => typeof value === 'string'
+      )
+    )
+      return
+    const position = actionNodePosition(blockIndex, actionIndex++)
+    width = Math.max(width, position.x + LINK_NODE_WIDTH)
+    height = Math.max(height, position.y + LINK_NODE_HEIGHT)
+  })
+  return { width, height }
 }
 
 export function initializeStructurePositions(

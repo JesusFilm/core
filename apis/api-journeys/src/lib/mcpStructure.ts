@@ -63,6 +63,7 @@ import {
   placeNewStep,
   stepActionRows,
   stepHeight,
+  stepLayoutSize,
   stepRoutes
 } from './mcpStepPlacement'
 import {
@@ -158,7 +159,8 @@ export async function planStructure(
       : [command]
   )
   const originalPositions = commands.some(
-    (command) => command.type === 'step_add'
+    (command) =>
+      command.type === 'step_add' || command.type === 'step_duplicate'
   )
     ? arrangeStructure(state)
     : new Map<string, { x: number; y: number }>()
@@ -711,9 +713,6 @@ export async function planStructure(
             : (mapping.get(parentOf(original)!) ?? fail())
         if (row.typename === 'StepBlock') {
           row.nextBlockId = null
-          const x = typeof row.x === 'number' ? row.x + 225 : null
-          if (x !== null && (x > 2147483647 || x < -2147483648)) fail()
-          row.x = x
         }
         for (const slot of ownedReferences) {
           const ref = original[slot]
@@ -1266,6 +1265,30 @@ export async function planStructure(
       positioned.add(id)
     }
     for (const id of stepAdds.keys()) positionAddedStep(id)
+    for (const command of duplicateCommands) {
+      if (command.type !== 'step_duplicate') continue
+      const step = get(locals.get(command.key)!, 'StepBlock')
+      const source = resolve(command.source, 'StepBlock')
+      const sourcePosition = positionOf(source)
+      Object.assign(source, sourcePosition)
+      const fixed = {
+        x: explicitWrites.has(`${idOf(step)}\0x`),
+        y: explicitWrites.has(`${idOf(step)}\0y`)
+      }
+      placeNewStep(
+        state,
+        step,
+        {
+          x: fixed.x
+            ? Number(step.x)
+            : sourcePosition.x + STEP_NODE_WIDTH + CONNECTED_STEP_GAP,
+          y: fixed.y ? Number(step.y) : sourcePosition.y
+        },
+        fixed,
+        initializedPositions,
+        (row) => stepLayoutSize(state, row)
+      )
+    }
   }
   // Palette defaults belong to these new recipe blocks, never caller fields.
   for (const { secondaryText } of starterPlans.values()) {
@@ -1553,7 +1576,12 @@ export function arrangeStructure(
   const steps = siblingsFrom(state.blocks, null)
   const unvisited = new Set(steps)
   const positions = new Map<string, { x: number; y: number }>()
-  const occupied: Array<{ x: number; y: number; height: number }> = []
+  const occupied: Array<{
+    x: number
+    y: number
+    width: number
+    height: number
+  }> = []
   const branches: Array<{ id: string; x: number; y: number }> = []
   const placePath = (start: string, startX: number, startY: number) => {
     let id: string | undefined = start
@@ -1561,15 +1589,16 @@ export function arrangeStructure(
     let y = startY
     while (id !== undefined && unvisited.has(id)) {
       unvisited.delete(id)
-      const height = stepHeight(state, state.blocks.get(id)!)
+      const { width, height } = stepLayoutSize(state, state.blocks.get(id)!)
       const position = findStepPosition(
         { x, y },
         { x: true, y: false },
         height,
-        occupied
+        occupied,
+        width
       )
       positions.set(id, position)
-      occupied.push({ ...position, height })
+      occupied.push({ ...position, width, height })
       const { continuation, secondary } = stepRoutes(state, id)
       branches.push(
         ...secondary.map((target) => ({
@@ -1579,7 +1608,7 @@ export function arrangeStructure(
         }))
       )
       id = continuation
-      x += STEP_NODE_WIDTH + CONNECTED_STEP_GAP
+      x += width + CONNECTED_STEP_GAP
       y = position.y
     }
   }
