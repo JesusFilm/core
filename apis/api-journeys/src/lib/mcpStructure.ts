@@ -1273,9 +1273,9 @@ export async function planStructure(
     for (const command of duplicateCommands) {
       if (command.type !== 'step_duplicate') continue
       const step = get(locals.get(command.key)!, 'StepBlock')
-      const source = resolve(command.source, 'StepBlock')
+      const source = state.blocks.get(resolveId(command.source)) ?? missing()
       const sourcePosition = positionOf(source)
-      Object.assign(source, sourcePosition)
+      if (live(source)) Object.assign(source, sourcePosition)
       const fixed = {
         x: explicitWrites.has(`${idOf(step)}\0x`),
         y: explicitWrites.has(`${idOf(step)}\0y`)

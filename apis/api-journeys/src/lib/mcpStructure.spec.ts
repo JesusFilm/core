@@ -2218,6 +2218,70 @@ describe('owning structure planner', () => {
       ]
     }
 
+    it.each([
+      { x: 0, y: -8 },
+      { x: null, y: null }
+    ])(
+      'places a duplicate after removing its source with coordinates $x, $y',
+      async ({ x, y }) => {
+        const original = [
+          row('a', 'StepBlock', null, 0, { x, y }),
+          row('ac', 'CardBlock', 'a', 0),
+          row('b', 'StepBlock', null, 1, { x: 257, y: -8 }),
+          row('bc', 'CardBlock', 'b', 0)
+        ]
+        readRows(original)
+        const result = await plan([
+          {
+            type: 'step_duplicate',
+            source: { id: 'a' },
+            key: 'copy',
+            placement: end
+          },
+          { type: 'step_remove', step: { id: 'a' } }
+        ])
+        await executeStructure(tx, result)
+        const saved = savedBlocks(original, result)
+        const surviving = saved.filter(({ deletedAt }) => deletedAt === null)
+        expect(surviving.map(({ id }) => id)).toEqual([
+          'b',
+          'bc',
+          result.idMap.copy,
+          result.duplicateIdMap.ac
+        ])
+        expect(surviving.find(({ id }) => id === 'b')).toEqual(original[2])
+        expect(
+          surviving.find(({ id }) => id === result.idMap.copy)
+        ).toMatchObject({
+          x: 257,
+          y: STEP_NODE_HEIGHT + CONNECTED_STEP_GAP - 8,
+          nextBlockId: null
+        })
+        expectClearance(renderedBounds(surviving, []))
+        readRows(saved)
+        expect((await plan([])).blockWrites).toEqual([])
+        tx.action.findMany.mockResolvedValue([])
+        const undo = await planStructureHistory(
+          tx,
+          journey,
+          result.changes,
+          'undo'
+        )
+        const restored = savedBlocks(saved, undo)
+        expect(restored.filter(({ deletedAt }) => deletedAt === null)).toEqual(
+          original
+        )
+        readRows(restored)
+        const redo = await planStructureHistory(
+          tx,
+          journey,
+          result.changes,
+          'redo'
+        )
+        expect(savedBlocks(restored, redo)).toEqual(saved)
+      }
+    )
+
     it('places a duplicate clear of a saved main path and branch without moving either', async () => {
       const original = fixture()
       readRows(original, routes())
