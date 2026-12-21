@@ -836,14 +836,13 @@ function fixture(hooks: JourneyEditHooks = {}, media = false) {
     hooks
   )
   const readHandler = createJourneyReadHandler(config, db)
-  const invoke = async (
+  const invokeRaw = async (
     request: ReadRequest,
     overrides: Record<string, unknown> = {},
     stage: 'read' | 'output' | 'authoring' = 'read',
     dataHash?: string,
     writerVersion = '2'
   ) => {
-    request = readRequest.parse(request)
     const credential = signEnvelope(
       {
         ...config,
@@ -886,6 +885,10 @@ function fixture(hooks: JourneyEditHooks = {}, media = false) {
       })
     )
   }
+  const invoke = async (...args: Parameters<typeof invokeRaw>) => {
+    args[0] = readRequest.parse(args[0])
+    return invokeRaw(...args)
+  }
   const edit = (
     commands: EditInput['commands'] = [
       { type: 'typography_set', blockId: 'text', content: 'Changed' }
@@ -905,6 +908,7 @@ function fixture(hooks: JourneyEditHooks = {}, media = false) {
     db,
     journey,
     invoke,
+    invokeRaw,
     edit,
     adminAiEditing: (enabled: boolean) => {
       journey.aiEditingEnabled = enabled
@@ -1187,6 +1191,76 @@ describe('dynamic draft and published edit owner', () => {
     expect(state().operations).toHaveLength(1)
     expect(state().history).toHaveLength(1)
   })
+
+  it.each(['phone', 'sms'] as const)(
+    'rejects invalid %s batches without changing journey state or revision',
+    async (kind) => {
+      const { invokeRaw, edit, state } = fixture()
+      state().blocks.find((block) => block.id === 'sibling')!.typename =
+        'ButtonBlock'
+      state().blocks.find((block) => block.id === 'sibling')!.submitEnabled =
+        false
+      const before = structuredClone(state())
+      for (const destination of [
+        { phone: '+1555555555555555', countryCode: 'US' },
+        { phone: '+15555555555', countryCode: 'ZZ' },
+        { phone: '+12', countryCode: 'US' }
+      ]) {
+        const response = await invokeRaw(
+          edit([
+            { type: 'typography_set', blockId: 'text', content: 'Batch edit' },
+            {
+              type: 'action_set',
+              block: { id: 'sibling' },
+              action: { kind, ...destination }
+            }
+          ])
+        )
+        expect(response.status).toBe(403)
+        expect(await response.json()).toEqual({
+          error: 'ACCESS_DENIED_OR_NOT_FOUND'
+        })
+        expect(state()).toEqual(before)
+      }
+    }
+  )
+
+  it.each(['phone', 'sms'] as const)(
+    'commits a valid %s destination and preserves it during unrelated edits',
+    async (kind) => {
+      const { invoke, edit, state } = fixture()
+      state().blocks.find((block) => block.id === 'sibling')!.typename =
+        'ButtonBlock'
+      state().blocks.find((block) => block.id === 'sibling')!.submitEnabled =
+        false
+      const phone = '+1 (555) 555-5555'
+      const response = await invoke(
+        edit([
+          {
+            type: 'action_set',
+            block: { id: 'sibling' },
+            action: { kind, phone, countryCode: 'US' }
+          }
+        ])
+      )
+      expect(response.status).toBe(200)
+      const action = state().blocks.find(
+        (block) => block.id === 'sibling'
+      )!.action
+      expect(action).toMatchObject({
+        phone,
+        countryCode: 'US',
+        contactAction: kind === 'sms' ? 'text' : 'call'
+      })
+      const revision = state().revision
+      expect(revision).toBeGreaterThan(1n)
+      expect((await invoke(edit())).status).toBe(200)
+      expect(
+        state().blocks.find((block) => block.id === 'sibling')!.action
+      ).toEqual(action)
+      expect(state().revision).toBeGreaterThan(revision)
+    }
+  )
 
   it('captures one committed edit attributed to the authenticated creator and owning team', async () => {
     const { invoke, edit, state } = fixture()

@@ -107,6 +107,179 @@ describe('owning structure planner', () => {
     readRows(base(), [action('yes', 'b'), action('no', 'c')])
   })
 
+  it.each(['phone', 'sms'] as const)(
+    'rejects invalid %s destinations before writing any part of a batch',
+    async (kind) => {
+      for (const destination of [
+        { phone: '+1555555555555555', countryCode: 'US' },
+        { phone: '+15555555555', countryCode: 'ZZ' }
+      ]) {
+        await expect(
+          plan([
+            { type: 'typography_set', blockId: 'text', content: 'Batch edit' },
+            {
+              type: 'action_set',
+              block: { id: 'button' },
+              action: { kind, ...destination }
+            }
+          ]).then((result) => executeStructure(tx, result))
+        ).rejects.toThrow('VALIDATION_FAILED')
+        expect(tx.block.update).not.toHaveBeenCalled()
+        expect(tx.action.upsert).not.toHaveBeenCalled()
+        expect((await plan([])).blockWrites).toEqual([])
+      }
+    }
+  )
+
+  it.each(['phone', 'sms'] as const)(
+    'saves valid %s destinations and preserves display formatting and action metadata',
+    async (kind) => {
+      const prior = {
+        ...emptyAction('button'),
+        phone: '+15555555555',
+        countryCode: 'US',
+        contactAction: 'text',
+        gtmEventName: 'phone-click',
+        customizable: true,
+        parentStepId: 'b'
+      }
+      readRows(base(), [prior])
+      for (const [phone, countryCode, expectedPhone] of [
+        ['+123', 'US', '+123'],
+        ['+123456789012345', 'US', '+123456789012345'],
+        ['+1 (555) 555-5555', 'US', '+1 (555) 555-5555'],
+        ['555 (555)-5555', 'US', '+1555 (555)-5555'],
+        ['1234567890123', 'GB', '+441234567890123'],
+        ['+1 (268) 555-5555', 'AG', '+1 (268) 555-5555']
+      ]) {
+        const result = await plan([
+          {
+            type: 'action_set',
+            block: { id: 'button' },
+            action: { kind, phone, countryCode }
+          }
+        ])
+        await executeStructure(tx, result)
+        expect(tx.action.upsert).toHaveBeenLastCalledWith({
+          where: { parentBlockId: 'button' },
+          create: expect.objectContaining({
+            phone: expectedPhone,
+            countryCode,
+            contactAction: kind === 'sms' ? 'text' : 'call',
+            gtmEventName: 'phone-click',
+            customizable: true
+          }),
+          update: expect.objectContaining({ phone: expectedPhone })
+        })
+        expect({
+          ...prior,
+          ...tx.action.upsert.mock.lastCall![0].update
+        }).toMatchObject({
+          phone: expectedPhone,
+          countryCode,
+          contactAction: kind === 'sms' ? 'text' : 'call'
+        })
+      }
+    }
+  )
+
+  it('preserves legacy phone actions while saving unrelated edits', async () => {
+    readRows(base(), [
+      {
+        ...emptyAction('button'),
+        phone: '+1555555555555555',
+        countryCode: 'ZZ',
+        contactAction: 'text',
+        parentStepId: 'b'
+      }
+    ])
+    const result = await plan([
+      { type: 'typography_set', blockId: 'text', content: 'Unrelated edit' }
+    ])
+    await executeStructure(tx, result)
+    expect(tx.block.update).toHaveBeenCalledWith({
+      where: { id: 'text' },
+      data: expect.objectContaining({ content: 'Unrelated edit' })
+    })
+    expect(tx.action.upsert).not.toHaveBeenCalled()
+    expect(tx.action.deleteMany).not.toHaveBeenCalled()
+  })
+
+  it.each(['block_duplicate', 'step_duplicate'] as const)(
+    'rejects new invalid phone actions created through %s',
+    async (type) => {
+      readRows(base(), [
+        {
+          ...emptyAction('button'),
+          phone: '+1555555555555555',
+          countryCode: 'ZZ',
+          contactAction: 'text',
+          parentStepId: 'b'
+        }
+      ])
+      await expect(
+        plan([
+          { type: 'typography_set', blockId: 'text', content: 'Batch edit' },
+          {
+            type,
+            source: { id: type === 'block_duplicate' ? 'button' : 'b' },
+            key: 'copy',
+            placement: end
+          }
+        ]).then((result) => executeStructure(tx, result))
+      ).rejects.toThrow('VALIDATION_FAILED')
+      expect(tx.block.update).not.toHaveBeenCalled()
+      expect(tx.block.create).not.toHaveBeenCalled()
+      expect(tx.action.upsert).not.toHaveBeenCalled()
+    }
+  )
+
+  it.each(['phone', 'sms', 'none'] as const)(
+    'allows replacing a copied legacy destination with %s in the same batch',
+    async (kind) => {
+      readRows(base(), [
+        {
+          ...emptyAction('button'),
+          phone: '+1555555555555555',
+          countryCode: 'ZZ',
+          contactAction: 'text',
+          parentStepId: 'b'
+        }
+      ])
+      const result = await plan([
+        {
+          type: 'block_duplicate',
+          source: { id: 'button' },
+          key: 'copy',
+          placement: end
+        },
+        {
+          type: 'action_set',
+          block: { local: 'copy' },
+          action:
+            kind === 'none'
+              ? { kind }
+              : { kind, phone: '+123', countryCode: 'US' }
+        }
+      ])
+      await executeStructure(tx, result)
+      if (kind === 'none') {
+        expect(tx.action.upsert).not.toHaveBeenCalled()
+        return
+      }
+      expect(tx.action.upsert).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { parentBlockId: result.idMap.copy },
+          create: expect.objectContaining({
+            phone: '+123',
+            countryCode: 'US',
+            contactAction: kind === 'sms' ? 'text' : 'call'
+          })
+        })
+      )
+    }
+  )
+
   describe('poll option limit', () => {
     const options = (count: number) =>
       Array.from({ length: count }, (_, index) => ({

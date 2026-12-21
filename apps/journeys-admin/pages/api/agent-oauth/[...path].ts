@@ -6,7 +6,7 @@ const navigationPath =
   /^\/(?:auth(?:\/[\w-]{1,128})?|interaction\/[\w-]{1,128})$/
 const consentPath = /^\/interaction\/[\w-]{1,128}\/(?:details|review|decision)$/
 const managementPath =
-  /^\/connections(?:\/(?:completion|banner-start|banner-completion)|\/[A-Za-z0-9-]{1,128}\/(?:name|members|access-options|access-review|access-approve|review|approve|disconnect))?$/
+  /^\/connections(?:\/(?:active-edit|completion|banner-start|banner-completion)|\/[A-Za-z0-9-]{1,128}\/(?:name|members|access-options|access-review|access-approve|review|approve|disconnect))?$/
 const issuerCookie = /^_(?:session|interaction(?:_resume)?)(?:\.sig)?=/
 const managementCookie = /^agent_management=/
 const cookiePath = /;\s*path=(\/[^;]*)/i
