@@ -198,7 +198,7 @@ export function JourneyDetailsDialog({
     <>
       {journeyData != null && (
         <Formik
-          key={snapshotGeneration}
+          key={`${journeyData.id}:${snapshotGeneration}:${open}`}
           initialValues={{
             title: journeyData.title,
             description: journeyData.description,
@@ -206,7 +206,6 @@ export function JourneyDetailsDialog({
           }}
           onSubmit={handleUpdateJourneyDetails}
           validationSchema={titleSchema}
-          enableReinitialize
         >
           {({
             values,
