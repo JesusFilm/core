@@ -10,7 +10,10 @@ import {
   STEP_NODE_HEIGHT,
   STEP_NODE_WIDTH
 } from '@core/yoga/mcp/stepNodeBounds'
-import { findStepPosition } from '@core/yoga/mcp/stepNodePlacement'
+import {
+  findStepPosition,
+  initializeMissingStepPositions
+} from '@core/yoga/mcp/stepNodePlacement'
 import type { ContentCreate } from '@core/yoga/mcp/structureContract'
 
 import { executeStructure, planStructure } from './mcpStructure'
@@ -1445,6 +1448,36 @@ describe('owning structure planner', () => {
       }
     )
 
+    it('keeps Step-only fallback spacing for an ordinary add after an unset anchor with an upstream Link', async () => {
+      readRows(
+        [
+          row('a', 'StepBlock', null, 0, { nextBlockId: 'c', x: 0, y: -8 }),
+          row('ac', 'CardBlock', 'a', 0),
+          row('link', 'ButtonBlock', 'ac', 0, { submitEnabled: false }),
+          row('c', 'StepBlock', null, 1),
+          row('cc', 'CardBlock', 'c', 0)
+        ],
+        [
+          {
+            ...emptyAction('link'),
+            parentStepId: 'a',
+            url: 'https://example.com'
+          }
+        ]
+      )
+      const result = await plan(add())
+      await executeStructure(tx, result)
+      expect(result.blockWrites.find(({ id }) => id === 'c')?.patch).toEqual({
+        x: 257,
+        y: -8,
+        nextBlockId: result.idMap.new
+      })
+      expect(
+        result.blockWrites.find(({ id }) => id === result.idMap.new)?.create
+      ).toMatchObject({ x: 514, y: -8 })
+      expect(result.blockWrites.find(({ id }) => id === 'a')).toBeUndefined()
+    })
+
     it('uses the predecessor bounds at negative coordinates and skips deleted obstacles', async () => {
       readRows([
         row('c', 'StepBlock', null, 0, { x: -1000, y: -300 }),
@@ -2260,6 +2293,97 @@ describe('owning structure planner', () => {
       )
       expect(savedBlocks(restored, redo)).toEqual(saved)
     })
+
+    it.each([
+      { x: null, y: 292 },
+      { x: 1114, y: null },
+      { x: null, y: null }
+    ])(
+      'keeps duplicate clearance on Admin reload with unset obstacle axes: $x, $y',
+      async ({ x, y }) => {
+        const original = [
+          row('a', 'StepBlock', null, 0, { nextBlockId: 'b', x: 1114, y: 0 }),
+          row('ac', 'CardBlock', 'a', 0),
+          row('link', 'ButtonBlock', 'ac', 0, { submitEnabled: false }),
+          row('b', 'StepBlock', null, 1, { nextBlockId: 'c', x: 3000, y: 0 }),
+          row('bc', 'CardBlock', 'b', 0),
+          row('other_link', 'ButtonBlock', 'bc', 0, { submitEnabled: false }),
+          row('c', 'StepBlock', null, 2, { x, y }),
+          row('cc', 'CardBlock', 'c', 0)
+        ]
+        const actions = ['link', 'other_link'].map((id, index) => ({
+          ...emptyAction(id),
+          parentStepId: index === 0 ? 'a' : 'b',
+          url: 'https://example.com'
+        }))
+        readRows(original, actions)
+        const result = await plan([
+          {
+            type: 'step_duplicate',
+            source: { id: 'a' },
+            key: 'copy',
+            placement: end
+          }
+        ])
+        await executeStructure(tx, result)
+        const saved = savedBlocks(original, result)
+        const savedActions = [
+          ...actions,
+          ...result.actionWrites.flatMap(({ value }) => (value ? [value] : []))
+        ]
+        const steps = saved.filter(({ typename }) => typename === 'StepBlock')
+        const initialized = initializeMissingStepPositions(
+          steps.map((step) => ({
+            id: idOf(step),
+            x: typeof step.x === 'number' ? step.x : null,
+            y: typeof step.y === 'number' ? step.y : null,
+            height: renderedBounds(saved, savedActions).find(
+              ({ id }) => id === step.id
+            )!.height
+          })),
+          new Map(
+            steps.map((step, index) => [idOf(step), { x: index * 600, y: -8 }])
+          )
+        )
+        const reloaded = saved.map((block) => ({
+          ...block,
+          ...initialized.find(({ id }) => id === block.id)
+        }))
+        expectClearance(
+          renderedBounds(reloaded, savedActions),
+          result.idMap.copy
+        )
+        expect(initialized).toEqual([])
+        for (const step of original.filter(
+          ({ typename }) => typename === 'StepBlock'
+        )) {
+          const persisted = saved.find(({ id }) => id === step.id)!
+          if (typeof step.x === 'number') expect(persisted.x).toBe(step.x)
+          if (typeof step.y === 'number') expect(persisted.y).toBe(step.y)
+        }
+        readRows(reloaded, savedActions)
+        expect((await plan([])).blockWrites).toEqual([])
+        tx.action.findMany.mockResolvedValue([])
+        const undo = await planStructureHistory(
+          tx,
+          journey,
+          result.changes,
+          'undo'
+        )
+        const restored = savedBlocks(saved, undo)
+        expect(restored.filter(({ deletedAt }) => deletedAt === null)).toEqual(
+          original
+        )
+        readRows(restored, actions)
+        const redo = await planStructureHistory(
+          tx,
+          journey,
+          result.changes,
+          'redo'
+        )
+        expect(savedBlocks(restored, redo)).toEqual(saved)
+      }
+    )
 
     it('arranges cards and external action rows with clearance while preserving routes and history', async () => {
       const original = fixture()

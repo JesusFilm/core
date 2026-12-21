@@ -162,7 +162,7 @@ export async function planStructure(
     (command) =>
       command.type === 'step_add' || command.type === 'step_duplicate'
   )
-    ? arrangeStructure(state)
+    ? arrangeStructure(state, 'step')
     : new Map<string, { x: number; y: number }>()
   const formLocales = new Map<string, Parameters<typeof formLabel>[1]>()
   const locals = new Map<string, string>()
@@ -1196,9 +1196,8 @@ export async function planStructure(
     }
   }
   activeCommand = undefined
-  // Resolve missing existing positions with Admin collision rules before the
-  // new nodes participate. Persist only anchors so opening Admin cannot move
-  // an unset predecessor away from its newly connected Step.
+  // Resolve missing positions before new nodes participate. Duplicates must
+  // save every projected obstacle so Admin reload preserves their clearance.
   if (!commands.some((command) => command.type === 'graph_auto_arrange')) {
     const initializedPositions = initializeStructurePositions(
       state,
@@ -1216,6 +1215,12 @@ export async function planStructure(
           ? row.y
           : (initializedPositions.get(idOf(row))?.y ?? 0)
     })
+    if (duplicateCommands.some((command) => command.type === 'step_duplicate'))
+      for (const id of initializedPositions.keys()) {
+        const step = state.blocks.get(id)
+        if (!live(step) || step.typename !== 'StepBlock') continue
+        Object.assign(step, positionOf(step))
+      }
     const positionAddedStep = (id: string): void => {
       if (positioned.has(id)) return
       if (positioning.has(id)) fail()
@@ -1571,7 +1576,8 @@ export async function planStructure(
 
 /** Arrange main continuations first, then branches below their source Steps. */
 export function arrangeStructure(
-  state: StructureState
+  state: StructureState,
+  bounds: 'step' | 'rendered' = 'rendered'
 ): Map<string, { x: number; y: number }> {
   const steps = siblingsFrom(state.blocks, null)
   const unvisited = new Set(steps)
@@ -1589,7 +1595,11 @@ export function arrangeStructure(
     let y = startY
     while (id !== undefined && unvisited.has(id)) {
       unvisited.delete(id)
-      const { width, height } = stepLayoutSize(state, state.blocks.get(id)!)
+      const step = state.blocks.get(id)!
+      const { width, height } =
+        bounds === 'rendered'
+          ? stepLayoutSize(state, step)
+          : { width: STEP_NODE_WIDTH, height: stepHeight(state, step) }
       const position = findStepPosition(
         { x, y },
         { x: true, y: false },
