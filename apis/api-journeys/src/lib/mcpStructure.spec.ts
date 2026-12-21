@@ -10,6 +10,7 @@ import {
   STEP_NODE_HEIGHT,
   STEP_NODE_WIDTH
 } from '@core/yoga/mcp/stepNodeBounds'
+import { stepNodeFallbackPositions } from '@core/yoga/mcp/stepNodeFallback'
 import {
   findStepPosition,
   initializeMissingStepPositions
@@ -2218,6 +2219,209 @@ describe('owning structure planner', () => {
       ]
     }
 
+    function reloadBlocks(blocks: BlockState[], actions: ActionState[] = []) {
+      const steps = blocks.filter(
+        ({ typename, deletedAt }) =>
+          typename === 'StepBlock' && deletedAt === null
+      )
+      const fallback = stepNodeFallbackPositions(
+        steps.map((step) => {
+          const card = blocks.find(
+            ({ parentBlockId }) => parentBlockId === step.id
+          )!
+          const rows = blocks.filter(
+            ({ parentBlockId, typename }) =>
+              parentBlockId === card.id && typename === 'ButtonBlock'
+          )
+          return {
+            id: idOf(step),
+            nextBlockId:
+              typeof step.nextBlockId === 'string' ? step.nextBlockId : null,
+            actionCount: rows.length,
+            actionTargets: rows.flatMap((row) => {
+              const target = actions.find(
+                ({ parentBlockId }) => parentBlockId === row.id
+              )?.blockId
+              return typeof target === 'string' ? [target] : []
+            })
+          }
+        })
+      )
+      const initialized = initializeMissingStepPositions(
+        steps.map((step) => ({
+          id: idOf(step),
+          x: typeof step.x === 'number' ? step.x : null,
+          y: typeof step.y === 'number' ? step.y : null,
+          height: renderedBounds(blocks, actions).find(
+            ({ id }) => id === step.id
+          )!.height
+        })),
+        fallback
+      )
+      return blocks.map((block) => ({
+        ...block,
+        ...initialized.find(({ id }) => id === block.id)
+      }))
+    }
+    async function expectHistory(
+      original: BlockState[],
+      result: Awaited<ReturnType<typeof plan>>,
+      actions: ActionState[] = []
+    ) {
+      const saved = savedBlocks(original, result)
+      const savedActions = [
+        ...actions,
+        ...result.actionWrites.flatMap(({ value }) => (value ? [value] : []))
+      ]
+      tx.action.findMany.mockResolvedValue([])
+      readRows(saved, savedActions)
+      const undo = await planStructureHistory(
+        tx,
+        journey,
+        result.changes,
+        'undo'
+      )
+      const restored = savedBlocks(saved, undo)
+      expect(restored.filter(({ deletedAt }) => deletedAt === null)).toEqual(
+        original
+      )
+      readRows(restored, actions)
+      const redo = await planStructureHistory(
+        tx,
+        journey,
+        result.changes,
+        'redo'
+      )
+      expect(savedBlocks(restored, redo)).toEqual(saved)
+    }
+
+    it.each([true, false])(
+      'places an ordinary continuation after its duplicate anchor, duplicate first: %s',
+      async (duplicateFirst) => {
+        const original = [
+          row('a', 'StepBlock', null, 0, { x: 0, y: 0 }),
+          row('ac', 'CardBlock', 'a', 0)
+        ]
+        readRows(original)
+        const commands: StructureCommands = [
+          {
+            type: 'step_duplicate',
+            source: { id: 'a' },
+            key: 'copy',
+            placement: end
+          },
+          {
+            type: 'step_add',
+            key: 'next',
+            cardKey: 'next_card',
+            placement: { position: 'after', anchor: { local: 'copy' } }
+          }
+        ]
+        const result = await plan(
+          duplicateFirst ? commands : commands.reverse()
+        )
+        await executeStructure(tx, result)
+        const saved = savedBlocks(original, result)
+        const copy = saved.find(({ id }) => id === result.idMap.copy)!
+        const next = saved.find(({ id }) => id === result.idMap.next)!
+        expect(copy).toMatchObject({ x: 257, y: 0, nextBlockId: next.id })
+        expect(next).toMatchObject({ x: 514, y: 0 })
+        expectClearance(renderedBounds(reloadBlocks(saved), []))
+        await expectHistory(original, result)
+      }
+    )
+
+    it('preserves an explicit duplicate move that clears rendered nodes inside a rectangular reserve', async () => {
+      const original = [
+        row('a', 'StepBlock', null, 0, { x: 0, y: 0 }),
+        row('ac', 'CardBlock', 'a', 0),
+        row('link', 'ButtonBlock', 'ac', 0, { submitEnabled: false }),
+        row('b', 'StepBlock', null, 1, { x: 1200, y: 0 }),
+        row('bc', 'CardBlock', 'b', 0)
+      ]
+      const actions = [
+        {
+          ...emptyAction('link'),
+          parentStepId: 'a',
+          url: 'https://example.com'
+        }
+      ]
+      readRows(original, actions)
+      const result = await plan([
+        {
+          type: 'step_duplicate',
+          source: { id: 'b' },
+          key: 'copy',
+          placement: end
+        },
+        { type: 'step_position_set', step: { local: 'copy' }, x: 257, y: -100 }
+      ])
+      const saved = savedBlocks(original, result)
+      expect(saved.find(({ id }) => id === result.idMap.copy)).toMatchObject({
+        x: 257,
+        y: -100
+      })
+      expectClearance(
+        renderedBounds(reloadBlocks(saved, actions), actions),
+        result.idMap.copy
+      )
+      await executeStructure(tx, result)
+      await expectHistory(original, result, actions)
+    })
+
+    it.each([false, true])(
+      'duplicates within the edit budget with 199 existing unset Steps, source Link: %s',
+      async (hasLink) => {
+        const original = Array.from({ length: 199 }, (_, index) => [
+          row('step_' + index, 'StepBlock', null, index),
+          row('card_' + index, 'CardBlock', 'step_' + index, 0)
+        ]).flat()
+        const actions = hasLink
+          ? [
+              {
+                ...emptyAction('link'),
+                parentStepId: 'step_0',
+                url: 'https://example.com'
+              }
+            ]
+          : []
+        if (hasLink)
+          original.push(
+            row('link', 'ButtonBlock', 'card_0', 0, { submitEnabled: false })
+          )
+        readRows(original, actions)
+        const result = await plan([
+          {
+            type: 'step_duplicate',
+            source: { id: 'step_0' },
+            key: 'copy',
+            placement: end
+          }
+        ])
+        await executeStructure(tx, result)
+        expect(result.objectCount).toBeLessThanOrEqual(200)
+        const saved = savedBlocks(original, result)
+        const savedActions = [
+          ...actions,
+          ...result.actionWrites.flatMap(({ value }) => (value ? [value] : []))
+        ]
+        const reloaded = reloadBlocks(saved, savedActions)
+        expectClearance(
+          renderedBounds(reloaded, savedActions),
+          result.idMap.copy
+        )
+        expect(
+          saved.filter(
+            ({ typename, x, y }) =>
+              typename === 'StepBlock' && x === null && y === null
+          ).length
+        ).toBeGreaterThan(190)
+        readRows(reloaded, savedActions)
+        expect((await plan([])).blockWrites).toEqual([])
+        await expectHistory(original, result, actions)
+      }
+    )
+
     it.each([
       { x: 0, y: -8 },
       { x: null, y: null }
@@ -2395,29 +2599,11 @@ describe('owning structure planner', () => {
           ...actions,
           ...result.actionWrites.flatMap(({ value }) => (value ? [value] : []))
         ]
-        const steps = saved.filter(({ typename }) => typename === 'StepBlock')
-        const initialized = initializeMissingStepPositions(
-          steps.map((step) => ({
-            id: idOf(step),
-            x: typeof step.x === 'number' ? step.x : null,
-            y: typeof step.y === 'number' ? step.y : null,
-            height: renderedBounds(saved, savedActions).find(
-              ({ id }) => id === step.id
-            )!.height
-          })),
-          new Map(
-            steps.map((step, index) => [idOf(step), { x: index * 600, y: -8 }])
-          )
-        )
-        const reloaded = saved.map((block) => ({
-          ...block,
-          ...initialized.find(({ id }) => id === block.id)
-        }))
+        const reloaded = reloadBlocks(saved, savedActions)
         expectClearance(
           renderedBounds(reloaded, savedActions),
           result.idMap.copy
         )
-        expect(initialized).toEqual([])
         for (const step of original.filter(
           ({ typename }) => typename === 'StepBlock'
         )) {

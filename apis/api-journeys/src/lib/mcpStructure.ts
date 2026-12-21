@@ -61,6 +61,7 @@ import { type MediaProjection, applyMedia } from './mcpMedia'
 import {
   initializeStructurePositions,
   placeNewStep,
+  preserveDuplicateClearance,
   stepActionRows,
   stepHeight,
   stepLayoutSize,
@@ -1196,14 +1197,11 @@ export async function planStructure(
     }
   }
   activeCommand = undefined
-  // Resolve missing positions before new nodes participate. Duplicates must
-  // save every projected obstacle so Admin reload preserves their clearance.
   if (!commands.some((command) => command.type === 'graph_auto_arrange')) {
     const initializedPositions = initializeStructurePositions(
       state,
       originalPositions
     )
-    const positioned = new Set<string>()
     const positioning = new Set<string>()
     const positionOf = (row: BlockState) => ({
       x:
@@ -1215,16 +1213,48 @@ export async function planStructure(
           ? row.y
           : (initializedPositions.get(idOf(row))?.y ?? 0)
     })
-    if (duplicateCommands.some((command) => command.type === 'step_duplicate'))
-      for (const id of initializedPositions.keys()) {
-        const step = state.blocks.get(id)
-        if (!live(step) || step.typename !== 'StepBlock') continue
-        Object.assign(step, positionOf(step))
-      }
-    const positionAddedStep = (id: string): void => {
-      if (positioned.has(id)) return
+    const stepDuplicates = new Map(
+      duplicateCommands
+        .filter((command) => command.type === 'step_duplicate')
+        .map((command) => [locals.get(command.key)!, command])
+    )
+    const pending = new Set([...stepAdds.keys(), ...stepDuplicates.keys()])
+    const automaticCopies: BlockState[] = []
+    const positionNewStep = (id: string): void => {
+      if (!pending.has(id)) return
       if (positioning.has(id)) fail()
       positioning.add(id)
+      const duplicate = stepDuplicates.get(id)
+      if (duplicate) {
+        const step = get(id, 'StepBlock')
+        const sourceId = resolveId(duplicate.source)
+        positionNewStep(sourceId)
+        const source = state.blocks.get(sourceId) ?? missing()
+        const sourcePosition = positionOf(source)
+        if (live(source)) Object.assign(source, sourcePosition)
+        const fixed = {
+          x: explicitWrites.has(`${id}\0x`),
+          y: explicitWrites.has(`${id}\0y`)
+        }
+        placeNewStep(
+          state,
+          step,
+          {
+            x: fixed.x
+              ? Number(step.x)
+              : sourcePosition.x + STEP_NODE_WIDTH + CONNECTED_STEP_GAP,
+            y: fixed.y ? Number(step.y) : sourcePosition.y
+          },
+          fixed,
+          initializedPositions,
+          fixed.x && fixed.y ? undefined : (row) => stepLayoutSize(state, row),
+          pending
+        )
+        if (!fixed.x || !fixed.y) automaticCopies.push(step)
+        positioning.delete(id)
+        pending.delete(id)
+        return
+      }
       const command = stepAdds.get(id)!
       const step = get(id, 'StepBlock')
       const incoming = siblingsFrom(state.blocks, null).flatMap((sourceId) => {
@@ -1242,7 +1272,7 @@ export async function planStructure(
         (command.placement.position === 'end'
           ? undefined
           : resolve(command.placement.anchor, 'StepBlock'))
-      if (anchor && stepAdds.has(idOf(anchor))) positionAddedStep(idOf(anchor))
+      if (anchor) positionNewStep(idOf(anchor))
       if (anchor) Object.assign(anchor, positionOf(anchor))
       const preferred = anchor ? positionOf(anchor) : { x: 0, y: 0 }
       if (
@@ -1265,35 +1295,21 @@ export async function planStructure(
       }
       if (fixed.x) preferred.x = typeof step.x === 'number' ? step.x : fail()
       if (fixed.y) preferred.y = typeof step.y === 'number' ? step.y : fail()
-      placeNewStep(state, step, preferred, fixed, initializedPositions)
-      positioning.delete(id)
-      positioned.add(id)
-    }
-    for (const id of stepAdds.keys()) positionAddedStep(id)
-    for (const command of duplicateCommands) {
-      if (command.type !== 'step_duplicate') continue
-      const step = get(locals.get(command.key)!, 'StepBlock')
-      const source = state.blocks.get(resolveId(command.source)) ?? missing()
-      const sourcePosition = positionOf(source)
-      if (live(source)) Object.assign(source, sourcePosition)
-      const fixed = {
-        x: explicitWrites.has(`${idOf(step)}\0x`),
-        y: explicitWrites.has(`${idOf(step)}\0y`)
-      }
       placeNewStep(
         state,
         step,
-        {
-          x: fixed.x
-            ? Number(step.x)
-            : sourcePosition.x + STEP_NODE_WIDTH + CONNECTED_STEP_GAP,
-          y: fixed.y ? Number(step.y) : sourcePosition.y
-        },
+        preferred,
         fixed,
         initializedPositions,
-        (row) => stepLayoutSize(state, row)
+        undefined,
+        pending
       )
+      positioning.delete(id)
+      pending.delete(id)
     }
+    for (const id of [...stepAdds.keys(), ...stepDuplicates.keys()])
+      positionNewStep(id)
+    preserveDuplicateClearance(state, automaticCopies, initializedPositions)
   }
   // Palette defaults belong to these new recipe blocks, never caller fields.
   for (const { secondaryText } of starterPlans.values()) {
