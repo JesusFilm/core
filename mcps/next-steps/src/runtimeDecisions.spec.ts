@@ -5,6 +5,7 @@ import {
   type ServerResponse,
   createServer
 } from 'node:http'
+import { Readable } from 'node:stream'
 
 import pino from 'pino'
 
@@ -39,21 +40,86 @@ function fixture(overrides: Partial<McpConfig> = {}) {
   const handler = vi
     .mocked(createServer)
     .mock.calls.at(-1)![0] as unknown as RequestListener
-  function probe(url: string, method = 'GET') {
+  function probe(
+    url: string,
+    method = 'GET',
+    body?: unknown,
+    headers: Record<string, string> = {}
+  ) {
+    let complete!: () => void
+    const completed = new Promise<void>((resolve) => {
+      complete = resolve
+    })
     const response = Object.assign(new EventEmitter(), {
       writeHead: vi.fn(),
       setHeader: vi.fn(),
-      end: vi.fn(),
+      end: vi.fn<(body: string) => void>(() => {
+        response.writableEnded = true
+        response.emit('close')
+        complete()
+      }),
       writableEnded: false,
       destroyed: false
     })
     handler(
-      { url, method } as IncomingMessage,
+      Object.assign(
+        Readable.from(body === undefined ? [] : [JSON.stringify(body)]),
+        {
+          url,
+          method,
+          headers: {
+            host: '127.0.0.1:4010',
+            'content-type': 'application/json',
+            accept: 'application/json, text/event-stream',
+            ...headers
+          }
+        }
+      ) as IncomingMessage,
       response as unknown as ServerResponse
     )
-    return response
+    return Object.assign(response, { completed })
   }
   return { runtime, server, features, probe }
+}
+
+const protectedConfig = {
+  exchangeSecret: 'controlled-exchange-secret',
+  issuerUrl: new URL('http://localhost:4002'),
+  authorityUrl: new URL('http://127.0.0.1:4002'),
+  gatewayUrl: new URL('http://127.0.0.1:4000')
+}
+const initialize = {
+  jsonrpc: '2.0',
+  id: 1,
+  method: 'initialize',
+  params: {
+    protocolVersion: '2025-11-25',
+    capabilities: {},
+    clientInfo: { name: 'controlled-client', version: '1' }
+  }
+}
+const readJourney = {
+  jsonrpc: '2.0',
+  id: 1,
+  method: 'tools/call',
+  params: {
+    name: 'journey_read',
+    arguments: { journeyId: 'journey', view: 'outline' },
+    _meta: {
+      'io.modelcontextprotocol/protocolVersion': '2026-07-28',
+      'io.modelcontextprotocol/clientCapabilities': {},
+      'io.modelcontextprotocol/clientInfo': {
+        name: 'controlled-client',
+        version: '1'
+      }
+    }
+  }
+}
+const protectedHeaders = {
+  authorization: 'Bearer controlled-token',
+  'mcp-protocol-version': '2026-07-28',
+  'mcp-method': 'tools/call',
+  'mcp-name': 'journey_read'
 }
 
 describe('runtime decisions with a controlled HTTP server', () => {
@@ -62,7 +128,207 @@ describe('runtime decisions with a controlled HTTP server', () => {
   afterEach(() => {
     vi.useRealTimers()
     vi.clearAllMocks()
+    vi.unstubAllGlobals()
   })
+
+  it.each([initialize, readJourney])(
+    'challenges a definitively invalid credential for $method',
+    async (request) => {
+      const fetchMock = vi
+        .fn<typeof fetch>()
+        .mockImplementation(async () => Response.json({ active: false }))
+      vi.stubGlobal('fetch', fetchMock)
+      const { runtime, probe } = fixture(protectedConfig)
+      try {
+        const response = probe('/mcp', 'POST', request, protectedHeaders)
+        await response.completed
+        expect(response.writeHead).toHaveBeenCalledWith(401, expect.anything())
+        expect(response.setHeader).toHaveBeenCalledWith(
+          'WWW-Authenticate',
+          'Bearer resource_metadata="http://127.0.0.1:4010/.well-known/oauth-protected-resource/mcp"'
+        )
+        expect(JSON.parse(response.end.mock.calls[0][0])).toEqual({
+          error: 'AUTHORIZATION_REQUIRED'
+        })
+        expect(fetchMock).toHaveBeenCalledExactlyOnceWith(
+          'http://127.0.0.1:4002/internal/reads/authenticate',
+          expect.objectContaining({ body: '{"token":"controlled-token"}' })
+        )
+      } finally {
+        await runtime.shutdown()
+      }
+    }
+  )
+
+  it('keeps the missing bearer challenge without calling the verifier', async () => {
+    const fetchMock = vi.fn<typeof fetch>()
+    vi.stubGlobal('fetch', fetchMock)
+    const { runtime, probe } = fixture(protectedConfig)
+    try {
+      const response = probe('/mcp', 'POST', initialize)
+      await response.completed
+      expect(response.writeHead).toHaveBeenCalledWith(401, expect.anything())
+      expect(response.setHeader).toHaveBeenCalledWith(
+        'WWW-Authenticate',
+        expect.stringContaining('resource_metadata=')
+      )
+      expect(fetchMock).not.toHaveBeenCalled()
+    } finally {
+      await runtime.shutdown()
+    }
+  })
+
+  it('initializes a valid legacy connection through the protocol handler', async () => {
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockImplementation(async () => Response.json({ active: true }))
+    vi.stubGlobal('fetch', fetchMock)
+    const { runtime, probe } = fixture(protectedConfig)
+    try {
+      const response = probe('/mcp', 'POST', initialize, {
+        authorization: 'Bearer controlled-token'
+      })
+      await response.completed
+      expect(response.writeHead).toHaveBeenCalledWith(200, expect.anything())
+      expect(response.setHeader).not.toHaveBeenCalled()
+      expect(String(response.end.mock.calls[0][0])).toContain(
+        '"protocolVersion":"2025-11-25"'
+      )
+      expect(fetchMock).toHaveBeenCalledOnce()
+    } finally {
+      await runtime.shutdown()
+    }
+  })
+
+  it('keeps the request deadline when verification finishes late', async () => {
+    let finishVerification!: (response: Response) => void
+    vi.stubGlobal(
+      'fetch',
+      vi.fn<typeof fetch>().mockImplementation(
+        () =>
+          new Promise((resolve) => {
+            finishVerification = resolve
+          })
+      )
+    )
+    const { runtime, probe } = fixture(protectedConfig)
+    try {
+      const response = probe('/mcp', 'POST', initialize, protectedHeaders)
+      await vi.advanceTimersByTimeAsync(config().requestDeadlineMs)
+      await response.completed
+      expect(response.writeHead).toHaveBeenCalledWith(504, expect.anything())
+      finishVerification(Response.json({ active: false }))
+      await vi.advanceTimersByTimeAsync(0)
+      expect(response.writeHead).toHaveBeenCalledOnce()
+      expect(response.setHeader).not.toHaveBeenCalled()
+    } finally {
+      await runtime.shutdown()
+    }
+  })
+
+  it.each(['offline', 'denied', 'malformed'])(
+    'does not challenge when credential verification is %s',
+    async (failure) => {
+      vi.stubGlobal(
+        'fetch',
+        vi.fn<typeof fetch>().mockImplementation(async () => {
+          if (failure === 'offline') throw new Error('private-network-detail')
+          return failure === 'denied'
+            ? Response.json(
+                { error: 'ACCESS_DENIED_OR_NOT_FOUND' },
+                { status: 403 }
+              )
+            : Response.json({
+                active: 'false',
+                privateDetail: 'private-sentinel'
+              })
+        })
+      )
+      const { runtime, probe } = fixture(protectedConfig)
+      try {
+        const response = probe('/mcp', 'POST', initialize, protectedHeaders)
+        await response.completed
+        expect(response.writeHead).toHaveBeenCalledWith(503, expect.anything())
+        expect(response.setHeader).not.toHaveBeenCalled()
+        expect(JSON.parse(response.end.mock.calls[0][0])).toEqual({
+          error: 'DEPENDENCY_UNAVAILABLE'
+        })
+      } finally {
+        await runtime.shutdown()
+      }
+    }
+  )
+
+  it.each(['denied', 'unavailable', 'authorized'])(
+    'preserves a valid connection read that is %s',
+    async (outcome) => {
+      const data = {
+        contractVersion: '1',
+        journeyId: 'journey',
+        content: 'controlled-content'
+      }
+      const fetchMock = vi
+        .fn<typeof fetch>()
+        .mockImplementation(async (url, init) => {
+          const href =
+            typeof url === 'string'
+              ? url
+              : url instanceof URL
+                ? url.href
+                : url.url
+          if (href.endsWith('/authenticate'))
+            return Response.json({ active: true })
+          if (href.endsWith('/exchange'))
+            return Response.json({ credential: 'signed' })
+          if (href.endsWith('/fence')) return Response.json({ fenced: true })
+          const input = JSON.parse(init?.body as string)
+          if (input.stage === 'output')
+            return Response.json({
+              permitId: '11111111-1111-4111-8111-111111111111'
+            })
+          if (outcome === 'authorized') return Response.json({ data })
+          return Response.json(
+            {
+              error:
+                outcome === 'denied'
+                  ? 'ACCESS_DENIED_OR_NOT_FOUND'
+                  : 'DEPENDENCY_UNAVAILABLE',
+              privateDetail: 'private-sentinel'
+            },
+            { status: outcome === 'denied' ? 403 : 503 }
+          )
+        })
+      vi.stubGlobal('fetch', fetchMock)
+      const { runtime, probe } = fixture(protectedConfig)
+      try {
+        const response = probe('/mcp', 'POST', readJourney, protectedHeaders)
+        await response.completed
+        expect(response.writeHead).toHaveBeenCalledWith(200, expect.anything())
+        expect(response.setHeader).not.toHaveBeenCalled()
+        const wire = String(response.end.mock.calls[0][0])
+        expect(wire).not.toContain('private-sentinel')
+        const result = JSON.parse(wire).result
+        if (outcome === 'authorized') {
+          expect(result.structuredContent).toMatchObject(data)
+          expect(result.isError).not.toBe(true)
+          expect(
+            fetchMock.mock.calls.some(
+              ([, init]) => JSON.parse(init?.body as string).stage === 'output'
+            )
+          ).toBe(true)
+        } else {
+          expect(result.isError).toBe(true)
+          expect(result.structuredContent.code).toBe(
+            outcome === 'denied'
+              ? 'ACCESS_DENIED_OR_NOT_FOUND'
+              : 'DEPENDENCY_UNAVAILABLE'
+          )
+        }
+      } finally {
+        await runtime.shutdown()
+      }
+    }
+  )
 
   it('reports transport readiness without starting a listener and fences it on drain', async () => {
     const { runtime, server, probe } = fixture()

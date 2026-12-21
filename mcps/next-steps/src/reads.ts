@@ -23,6 +23,23 @@ import { projectCapabilities } from './authoringCapabilities'
 import type { AuthoringFeatures } from './authoringFeatures'
 import type { McpConfig } from './config'
 
+export async function isConnectionActive(
+  config: McpConfig,
+  token: string
+): Promise<boolean> {
+  return z
+    .object({ active: z.boolean() })
+    .strict()
+    .parse(
+      await postJson(
+        `${config.authorityUrl!.origin}/internal/reads/authenticate`,
+        { token },
+        `Bearer ${config.exchangeSecret!}`,
+        Math.min(5000, config.requestDeadlineMs)
+      )
+    ).active
+}
+
 export function createReadSession(
   config: McpConfig,
   token: string,

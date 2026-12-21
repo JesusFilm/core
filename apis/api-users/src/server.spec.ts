@@ -106,6 +106,7 @@ describe('composed Users host', () => {
   it.each([
     '/graphql',
     '/internal/permissions/retire-account',
+    '/internal/reads/authenticate',
     '/internal/reads/exchange',
     '/internal/operations',
     '/token/introspection',
@@ -149,6 +150,7 @@ describe('composed Users host', () => {
   })
 
   it.each([
+    '/internal/reads/authenticate',
     '/internal/reads/exchange',
     '/internal/reads/media-jobs/prepare',
     '/internal/permissions/begin',

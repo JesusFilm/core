@@ -104,6 +104,117 @@ const requests: ReadRequest[] = [
   }
 ]
 
+describe('MCP connection credential verification', () => {
+  const now = new Date('2026-12-21T00:00:00Z')
+  function fixture() {
+    const db = mockDeep<Database>()
+    const connection = {
+      ...dynamicPolicy,
+      id: 'connection',
+      userId: 'alice',
+      clientId: 'client',
+      grantId: 'grant',
+      mode: 'view',
+      journeyIds: [],
+      environment: 'local',
+      expiresAt: new Date(now.getTime() + 60000),
+      revokedAt: null,
+      firebaseAuthTime: 123,
+      firebaseCreatedAt: 'created'
+    }
+    const token = {
+      grantId: 'grant',
+      accountId: 'alice',
+      clientId: 'client',
+      aud: config.AUTH_AUDIENCE,
+      exp: now.getTime() / 1000 + 300,
+      scope: 'journeys:read'
+    }
+    const find = vi.fn().mockResolvedValue(token)
+    const identity = mockDeep<Identity>()
+    db.userAIAgent.findUnique.mockResolvedValue(connection as never)
+    vi.mocked(databaseTime).mockResolvedValue(now)
+    const authority = createReadAuthority(config, db, identity, {
+      AccessToken: { find }
+    } as unknown as OidcProvider)
+    const authenticate = (secret = config.AUTH_EXCHANGE_CLIENT_SECRET) =>
+      authority('/internal/reads/authenticate', `Bearer ${secret}`, {
+        token: 'controlled-access-token'
+      })
+    return { db, connection, token, find, identity, authenticate }
+  }
+
+  it('authenticates a read-only connection without granting journey access or creating an executor', async () => {
+    const { db, identity, authenticate } = fixture()
+    expect(await authenticate()).toEqual({ active: true })
+    expect(identity.check).toHaveBeenCalledExactlyOnceWith({
+      userId: 'alice',
+      authTime: 123,
+      createdAt: 'created'
+    })
+    expect(db.readExecutor.upsert).not.toHaveBeenCalled()
+    expect(db.$transaction).not.toHaveBeenCalled()
+  })
+
+  it('requires the MCP exchange credential before looking up a bearer token', async () => {
+    const { find, authenticate } = fixture()
+    await expect(authenticate('wrong-secret')).rejects.toThrow('Access denied')
+    expect(find).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    undefined,
+    { grantId: undefined },
+    { exp: undefined },
+    { exp: now.getTime() / 1000 },
+    { aud: 'https://other.example/mcp' }
+  ])(
+    'returns only an inactive outcome for an invalid token: %j',
+    async (patch) => {
+      const { token, find, authenticate } = fixture()
+      find.mockResolvedValue(
+        patch === undefined ? undefined : { ...token, ...patch }
+      )
+      expect(await authenticate()).toEqual({ active: false })
+    }
+  )
+
+  it.each([
+    { revokedAt: now },
+    { expiresAt: now },
+    { userId: 'bob' },
+    { clientId: 'other-client' },
+    { environment: 'stage' }
+  ])(
+    'returns only an inactive outcome for an invalid connection: %j',
+    async (patch) => {
+      const { connection, authenticate } = fixture()
+      Object.assign(connection, patch)
+      expect(await authenticate()).toEqual({ active: false })
+    }
+  )
+
+  it('returns inactive for a missing connection or a definitively ineligible identity', async () => {
+    const { db, identity, authenticate } = fixture()
+    db.userAIAgent.findUnique.mockResolvedValueOnce(null)
+    expect(await authenticate()).toEqual({ active: false })
+    identity.check.mockRejectedValueOnce(new IdentityIneligible('disabled'))
+    expect(await authenticate()).toEqual({ active: false })
+  })
+
+  it('propagates verifier failures without declaring the connection invalid', async () => {
+    const { db, find, identity, authenticate } = fixture()
+    find.mockRejectedValueOnce(new Error('provider unavailable'))
+    await expect(authenticate()).rejects.toThrow('provider unavailable')
+    db.userAIAgent.findUnique.mockRejectedValueOnce(
+      new Error('database unavailable')
+    )
+    await expect(authenticate()).rejects.toThrow('database unavailable')
+    identity.check.mockRejectedValueOnce(new Error('identity unavailable'))
+    await expect(authenticate()).rejects.toThrow('identity unavailable')
+  })
+})
+
 describe('current connection activity eligibility', () => {
   const now = new Date('2026-12-04T00:00:00Z')
   function fixture() {
