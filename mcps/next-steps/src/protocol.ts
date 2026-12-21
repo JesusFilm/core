@@ -11,6 +11,7 @@ import {
   historyActionInput,
   historyInput,
   historyResult,
+  operationFailure,
   operationInput,
   operationResult,
   privateOperationErrorCodes
@@ -46,6 +47,43 @@ import type { ReadSession } from './reads'
 
 export const protocolVersions = ['2026-07-28', '2025-11-25']
 
+const revisionConflictGuidance =
+  'A REVISION_CONFLICT is a confirmed rejection before writing. Use journey_read to reread affected content, routes, dependencies and the current revision. Compare with the content used to plan the operation; preserve human changes and revalidate the intended changes. Retry only if the planned operation still applies, using the fresh expectedRevision and a new idempotencyKey.'
+
+const historyRevisionGuidance =
+  ' Reread journey_history and confirm the same entryId is still next and eligible under current authorization before retrying. If the entry changed or is unavailable, stop and explain the conflict. Unrelated human saves can coexist with undo; changes to affected fields or required parents must be preserved.'
+
+const uncertainWriteGuidance =
+  ' If an outcome is unconfirmed, retry the exact idempotencyKey and payload, including the old expectedRevision. Never use a new key or revision while the outcome remains uncertain.'
+
+function failureMessage(code: string, toolName: string): string {
+  const contentWrite = [
+    'journey_edit',
+    'journey_undo',
+    'journey_redo'
+  ].includes(toolName)
+  if (code === 'REVISION_CONFLICT' && contentWrite)
+    return (
+      revisionConflictGuidance +
+      (toolName === 'journey_undo' || toolName === 'journey_redo'
+        ? historyRevisionGuidance
+        : '')
+    )
+  if (code === 'DEPENDENCY_UNAVAILABLE' && contentWrite)
+    return code + uncertainWriteGuidance
+  if (code === 'HISTORY_CONFLICT' || code === 'HISTORY_UNAVAILABLE')
+    return (
+      code +
+      ': The retained batch or its affected fields or required parents can no longer be restored safely. Reread journey_history and affected content; preserve human changes, stop and explain the conflict. Do not force the restore or replace it with an overwriting edit.'
+    )
+  if (code === 'ACCESS_DENIED_OR_NOT_FOUND')
+    return (
+      code +
+      ': Do not retry editing while access is denied. Refresh tools/list and journey_read to check current feature availability and access. This is not a confirmed revision conflict.'
+    )
+  return code
+}
+
 function parseReadRequest(value: unknown): ReadRequest {
   try {
     const request = readRequest.parse(value)
@@ -73,18 +111,24 @@ export function createProtocolServer(reads?: ReadSession): McpServer {
   const result = async (
     read: () => Promise<ReadResult>,
     summary: string,
-    fieldRules: Record<string, unknown>
+    fieldRules: Record<string, unknown>,
+    toolName: string
   ) => {
     try {
       const data = await read()
       if (data.kind === 'operation_failure' || data.kind === 'read_failure') {
         const failure =
           data.kind === 'operation_failure'
-            ? operationResult.parse(data)
+            ? operationFailure.parse(data)
             : readFailure.parse(data)
         return {
           isError: true,
-          content: [{ type: 'text' as const, text: String(data.code) }],
+          content: [
+            {
+              type: 'text' as const,
+              text: failureMessage(failure.code, toolName)
+            }
+          ],
           structuredContent: failure
         }
       }
@@ -113,10 +157,7 @@ export function createProtocolServer(reads?: ReadSession): McpServer {
             text:
               code === 'LIMIT_EXCEEDED'
                 ? 'LIMIT_EXCEEDED: saves allow 50 commands, 200 changed/new objects and 256 KiB of input; structured results allow 512 KiB and read pages contain at most 100 objects.'
-                : code === 'ACCESS_DENIED_OR_NOT_FOUND'
-                  ? code +
-                    ': Refresh tools/list and journey_read to check current feature availability and access before retrying.'
-                  : code
+                : failureMessage(code, toolName)
           }
         ],
         structuredContent: {
@@ -205,7 +246,10 @@ export function createProtocolServer(reads?: ReadSession): McpServer {
       name: 'journey_edit',
       description:
         'Call journey_activity start before discussing, planning or editing. Renew on each substantive follow-up and finish when done. Content-changing saves start or renew activity; use the returned activity.activityId. Its expiry is a snapshot at commit, and a replayed receipt does not mean activity is still live. ' +
-        'Published edits are live saved changes and preserve publication state. Public cache delivery is durable and retryable. A receipt publicDelivery pending state is a snapshot at commit, not a delivery acknowledgment. Never repeat a saved edit to refresh a page. Save one atomic batch of at most 50 commands and 200 affected objects in an existing AI-enabled ordinary draft or published journey. Combine supported structure, routing, content and presentation commands in one save and one undo entry. Never split a requested atomic gesture across saves. Read affected content and routes first. Supply current expectedRevision. Retry the exact idempotencyKey and payload after uncertain responses. Request each persisted field at most once, including no-op values and local/slot aliases; disjoint fields are allowed. ' +
+        'Published edits are live saved changes and preserve publication state. Public cache delivery is durable and retryable. A receipt publicDelivery pending state is a snapshot at commit, not a delivery acknowledgment. Never repeat a saved edit to refresh a page. Save one atomic batch of at most 50 commands and 200 affected objects in an existing AI-enabled ordinary draft or published journey. Combine supported structure, routing, content and presentation commands in one save and one undo entry. Never split a requested atomic gesture across saves. Read affected content and routes first. Supply current expectedRevision. ' +
+        revisionConflictGuidance +
+        uncertainWriteGuidance +
+        ' Request each persisted field at most once, including no-op values and local/slot aliases; disjoint fields are allowed. ' +
         'typography_set edits plain multiline content, whole-block variant, alignment and hex RGB color using existing journey fonts. button_set edits label, variant, size, enum color and alignment. button_icon_set edits an owned start/end icon name or null and mounted color. spacer_set uses 20–400 in steps of 10. card_set edits layout, hex background including alpha, blur 0–25 and themeMode, with null resetting the theme. card_chat_set requires the current aiChatEditor gate and explicit enabled/collapse booleans. ' +
         'For presentation block_add, supply cardId, block and before/after/end placement. It creates Typography, Button or Spacer; Buttons include both owned Icons and derive submit role. Use $key in blockId or placement to reference a preceding created key. ' +
         'Structure commands: ' +
@@ -266,7 +310,11 @@ export function createProtocolServer(reads?: ReadSession): McpServer {
       name: 'journey_' + direction,
       description:
         direction +
-        ' the next retained batch in this same connection and AI-enabled ordinary draft or published journey. Supply entryId from journey_history, the current expectedRevision and a new idempotencyKey. After an uncertain response retry the exact key and payload, including the old expectedRevision. The whole saved batch changes atomically. Refresh after revision conflicts; affected-field or required-parent conflicts cannot overwrite human work. Delete-only undo restores the same Step and descendant IDs without changing incoming routes. A combined delete and repair restores only its recorded changes and refuses conflicting human route edits. New committed edits clear redo; rejection and exact replay do not. These structure, content and presentation batches have no external provider effects. Host changes are excluded.',
+        ' the next retained batch in this same connection and AI-enabled ordinary draft or published journey. Supply entryId from journey_history, the current expectedRevision and a new idempotencyKey. ' +
+        revisionConflictGuidance +
+        historyRevisionGuidance +
+        uncertainWriteGuidance +
+        ' The whole saved batch changes atomically. Affected-field or required-parent conflicts cannot overwrite human work; stop and explain the conflict. Delete-only undo restores the same Step and descendant IDs without changing incoming routes. A combined delete and repair restores only its recorded changes and refuses conflicting human route edits. New committed edits clear redo; rejection and exact replay do not. These structure, content and presentation batches have no external provider effects. Host changes are excluded.',
       inputSchema: {
         ...z.toJSONSchema(historyActionInput, { io: 'input' }),
         type: 'object' as const
@@ -404,7 +452,8 @@ export function createProtocolServer(reads?: ReadSession): McpServer {
                     : tool.name === 'journey_preview'
                       ? 'Returned the authorized private playback handoff. Open it with your Admin identity. Publish from the normal Admin editor.'
                       : 'Returned the authorized historical operation receipt. Its revision and optional activity describe the saved operation at commit; replay does not start or renew activity or confirm it is still live.',
-        tool.inputSchema
+        tool.inputSchema,
+        tool.name
       )
       return server.server.projectCallToolResult(response, undefined)
     } finally {
