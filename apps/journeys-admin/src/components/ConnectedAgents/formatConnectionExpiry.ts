@@ -1,6 +1,7 @@
 export function formatConnectionExpiry(
   expiry: string,
-  locale?: string
+  locale?: string,
+  { includeTime = false }: { includeTime?: boolean } = {}
 ): string {
   const date = new Date(expiry)
   if (Number.isNaN(date.getTime())) return expiry
@@ -9,6 +10,14 @@ export function formatConnectionExpiry(
     day: 'numeric',
     month: 'long',
     year:
-      date.getFullYear() === new Date().getFullYear() ? undefined : 'numeric'
+      !includeTime && date.getFullYear() === new Date().getFullYear()
+        ? undefined
+        : 'numeric',
+    ...(includeTime && {
+      hour: 'numeric',
+      minute: 'numeric',
+      second: 'numeric',
+      timeZoneName: 'short'
+    })
   }).format(date)
 }
