@@ -91,6 +91,9 @@ function mediaToolDescription(name: string, media: MediaAvailability): string {
         media.imageGeneration
           ? 'Generate ONLY when the user requests generation or accepts a generation suggestion. Ordinary text/layout editing, selecting existing media, and an unaccepted suggestion MUST NOT call image_generation. A model intent flag is not human consent. Generation takes a prompt, allows ten new dispatches per user per rolling 24 hours and one active generation across connections.'
           : '',
+        media.imageUploads
+          ? 'If the Cloudflare direct image transfer returns HTTP 415, immediately call journey_media_report_failure with this journeyId, jobId and httpStatus: 415, then stop polling that rejected attempt. Retry with a valid image and a new allocation. Do not report uncertain transfers or other statuses.'
+          : '',
         media.imageUploads || media.videoUploads
           ? 'Supply a file manifest. Allocation uses the ordinary Admin Media GraphQL operations through Gateway. Send bytes directly to the returned provider upload URL, using multipart field file for Images or UpChunk/PUT for Mux. Keep the capability URL out of chat and logs. Poll journey_media_status with the returned jobId and mediaKind as kind for provider-confirmed readiness, then attach separately. Provider defaults govern expiry and client transfer retry. File manifest limits are client input validation, not server byte enforcement.'
           : ''
@@ -162,6 +165,8 @@ export function projectMediaTools<
   return tools
     .filter((tool) => {
       if (tool.name === 'journey_media_search') return media.sources
+      if (tool.name === 'journey_media_report_failure')
+        return media.imageUploads
       if (tool.name === 'journey_media_cancel') return media.imageGeneration
       if (tool.name.startsWith('journey_media_')) return jobs
       return true

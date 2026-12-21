@@ -46,6 +46,7 @@ export function isDraftEditTool(tool: string): boolean {
     'journey_media_search',
     'journey_media_start',
     'journey_media_status',
+    'journey_media_report_failure',
     'journey_media_cancel'
   ].includes(tool)
 }

@@ -1450,6 +1450,7 @@ type Mutation @join__type(graph: API_ANALYTICS)  @join__type(graph: API_JOURNEYS
   ): CloudflareImage! @join__field(graph: API_MEDIA) 
   createCloudflareImageFromPrompt(prompt: String!, input: ImageInput, journeyId: ID) : CloudflareImage! @join__field(graph: API_MEDIA) 
   deleteCloudflareImage(id: ID!) : Boolean! @join__field(graph: API_MEDIA) 
+  reportCloudflareUploadFailure(id: ID!, httpStatus: Int!) : Boolean! @join__field(graph: API_MEDIA)
   cloudflareUploadComplete(id: ID!) : Boolean! @join__field(graph: API_MEDIA) 
   """
   The endpoint to upload a file to Cloudflare R2

@@ -446,6 +446,60 @@ describe('dynamic private owner release', () => {
     }
   )
 
+  it('requires a fresh report result hash and current journey rights when a rejection becomes ready during output', async () => {
+    const { invoke, journey } = fixture(true)
+    const request = readRequest.parse({
+      tool: 'journey_media_report_failure',
+      input: { journeyId: 'journey', jobId: permitId, httpStatus: 415 }
+    })
+    const identity = {
+      mode: 'edit',
+      scope: 'journeys:edit',
+      requestHash: fingerprint(request)
+    }
+    let ready = false
+    vi.mocked(postJson).mockImplementation(async (url) => {
+      if (url === 'https://gateway.example/mcp/media')
+        return ready
+          ? { data: { reportCloudflareUploadFailure: true } }
+          : {
+              errors: [
+                {
+                  extensions: {
+                    code: 'MEDIA_UPLOAD_FAILED',
+                    reason: 'UNSUPPORTED_IMAGE',
+                    httpStatus: 415
+                  }
+                }
+              ]
+            }
+      return url.endsWith('/prepare') ? { permitId } : {}
+    })
+    const { data: failed } = await (await invoke(request, identity)).json()
+    expect(failed).toMatchObject({
+      state: 'failed',
+      failure: { reason: 'UNSUPPORTED_IMAGE' }
+    })
+    ready = true
+    const stale = await invoke(request, identity, 'output', fingerprint(failed))
+    expect(stale.status).toBe(403)
+    expect(await stale.json()).toEqual({ error: 'ACCESS_DENIED_OR_NOT_FOUND' })
+    const { data: refreshed } = await (
+      await invoke(request, { ...identity, requestId: randomUUID() })
+    ).json()
+    expect(refreshed).toMatchObject({
+      state: 'ready',
+      asset: { source: 'upload', jobId: permitId }
+    })
+    expect(
+      (await invoke(request, identity, 'output', fingerprint(refreshed))).status
+    ).toBe(200)
+    journey.team.userTeams = []
+    expect(
+      (await invoke(request, identity, 'output', fingerprint(refreshed))).status
+    ).toBe(403)
+  })
+
   it('routes file allocation and protected output through Gateway without a source gate or upload job', async () => {
     const { invoke, db } = fixture(true)
     const request = readRequest.parse({

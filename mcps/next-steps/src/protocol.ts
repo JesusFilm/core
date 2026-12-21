@@ -20,6 +20,7 @@ import { mediaSearchInput } from '@core/yoga/mcp/mediaContract'
 import {
   mediaCancelInput,
   mediaJobInput,
+  mediaReportFailureInput,
   mediaStartInput
 } from '@core/yoga/mcp/mediaJobContract'
 import {
@@ -191,6 +192,11 @@ export function createProtocolServer(reads?: ReadSession): McpServer {
           'journey_media_status',
           mediaJobInput,
           'For file uploads, supply jobId and kind from allocation. Poll for provider-confirmed readiness under the originating connection and journey. Failed or unfinished transfers cannot attach. For generated images omit kind. Set resume: true only to explicitly queue the same unsent generation after an authority interruption or request an immediate observation. Background generation observations use persistent backoff and return nextObservationAt; operationsRequired flags unresolved work after 24 hours. Unknown generation outcomes may be unretrievable; never repeat provider creation. A ready asset needs a separate current-revision journey_edit image_set, video_source_set or media_slot_set save and its own undo step. Prompts are private and are never returned.'
+        ],
+        [
+          'journey_media_report_failure',
+          mediaReportFailureInput,
+          'Report HTTP 415 only after this job’s Cloudflare image direct upload returns 415. Supply the allocation’s journeyId and jobId. This records a client-reported unsupported image failure under the original editing connection and current grant. Stop polling a rejected attempt and retry a valid image with a new allocation and idempotency key. Never report a timeout, unavailable response, another status or a video upload. Provider-confirmed readiness wins over a late report.'
         ],
         [
           'journey_media_cancel',

@@ -105,6 +105,59 @@ describe('credential-owning Cloudflare upload adapter', () => {
     })
   })
 
+  it('keeps the fake PNG draft pending before and after a controlled direct-upload 415', async () => {
+    const id = 'mcp-11111111-1111-4111-8111-111111111111'
+    const bytes = Buffer.from('not a real image')
+    expect(bytes).toHaveLength(16)
+    vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+      if (url.startsWith('https://upload.imagedelivery.net/')) {
+        const upload = (init?.body as FormData).get('file') as File
+        expect(upload.name).toBe('11140-invalid.png')
+        expect(upload.type).toBe('image/png')
+        expect(Buffer.from(await upload.arrayBuffer())).toEqual(bytes)
+        return Response.json(
+          {
+            success: false,
+            errors: [{ code: 5455, message: 'controlled unsupported image' }]
+          },
+          { status: 415 }
+        )
+      }
+      return Response.json({ success: true, result: { id, draft: true } })
+    })
+    const adapter = provider()
+    expect(await adapter.status(id)).toBe('processing')
+    const body = new FormData()
+    body.set(
+      'file',
+      new Blob([new Uint8Array(bytes)], { type: 'image/png' }),
+      '11140-invalid.png'
+    )
+    const response = await fetch(
+      'https://upload.imagedelivery.net/controlled-fixture',
+      { method: 'POST', body }
+    )
+    expect(response.status).toBe(415)
+    expect(await adapter.status(id)).toBe('processing')
+  })
+
+  it.each([
+    { id: 'stable-id' },
+    { id: 'stable-id', draft: false },
+    { id: 'stable-id', uploaded: '' },
+    { id: 'stable-id', draft: false, uploaded: '' }
+  ])('keeps inconclusive image details unknown: %j', async (result) => {
+    vi.stubGlobal('fetch', async () => Response.json({ success: true, result }))
+    expect(await provider().status('stable-id')).toBe('unknown')
+    expect(
+      await provider().dispatch(
+        'stable-id',
+        Buffer.from('validated input'),
+        'image/png'
+      )
+    ).toBe('processing')
+  })
+
   it.each([401, 403, 413, 415])(
     'recognizes a documented refusal with a valid failure envelope, HTTP %s',
     async (status) => {

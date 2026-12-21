@@ -1,5 +1,6 @@
 import { z } from 'zod'
 
+import { type MediaStart } from './mediaJobContract'
 import { type ReadRequest, readRequest } from './readContract'
 
 export const mediaUploadTransport = z
@@ -11,10 +12,18 @@ export const mediaUploadTransport = z
   })
   .strict()
 
+export function mediaUploadKind(
+  request: ReadRequest
+): MediaStart['kind'] | undefined {
+  if (request.tool === 'journey_media_report_failure') return 'image_upload'
+  if ('kind' in request.input) return request.input.kind
+}
+
 export function isFileUpload(request: ReadRequest): boolean {
   return (
     (request.tool === 'journey_media_start' &&
       request.input.kind !== 'image_generation') ||
+    request.tool === 'journey_media_report_failure' ||
     (request.tool === 'journey_media_status' &&
       request.input.kind !== undefined)
   )
@@ -44,6 +53,16 @@ export function mediaUploadOperation(request: ReadRequest) {
           }
         }
   }
+  if (request.tool === 'journey_media_report_failure')
+    return {
+      field: 'reportCloudflareUploadFailure',
+      query:
+        'mutation McpImageReportFailure($id: ID!, $httpStatus: Int!) { reportCloudflareUploadFailure(id: $id, httpStatus: $httpStatus) }',
+      variables: {
+        id: request.input.jobId,
+        httpStatus: request.input.httpStatus
+      }
+    }
   if (request.tool === 'journey_media_status' && request.input.kind) {
     return request.input.kind === 'image_upload'
       ? {
@@ -61,3 +80,13 @@ export function mediaUploadOperation(request: ReadRequest) {
   }
   throw new Error('ACCESS_DENIED_OR_NOT_FOUND')
 }
+
+export const imageUploadFailure = z
+  .object({
+    source: z.literal('client_reported'),
+    reason: z.enum(['UNSUPPORTED_IMAGE']),
+    httpStatus: z.literal(415)
+  })
+  .strict()
+export const imageUploadFailureMessage =
+  'Cloudflare rejected the file as an unsupported image (415).'

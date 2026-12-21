@@ -140,7 +140,27 @@ export function createReadSession(
       })
     }
   }
-  return {
+  const authorize = async (body: Buffer): Promise<void> => {
+    if (outputClosed) throw new Error('Sender closed')
+    for (const release of releases) {
+      if (outputClosed) throw new Error('Sender closed')
+      z.object({ permitId: z.string().uuid() }).parse(
+        await postJson(
+          new URL('/mcp/reads', config.gatewayUrl).href,
+          {
+            ...release,
+            credential: undefined,
+            stage: 'output',
+            outputHash: fingerprint(body.toString('utf8'))
+          },
+          `MCP ${release.credential}`,
+          // Output repeats the owning ACL, media and grant checks.
+          15000
+        )
+      )
+    }
+  }
+  const session = {
     async features(): Promise<AuthoringFeature[]> {
       if (outputClosed) throw new Error('Sender closed')
       if (!config.authoring || !features) return []
@@ -246,24 +266,79 @@ export function createReadSession(
       }
       return response.data
     },
-    async authorizeOutput(body: Buffer): Promise<void> {
-      if (outputClosed) throw new Error('Sender closed')
-      for (const release of releases) {
-        if (outputClosed) throw new Error('Sender closed')
-        z.object({ permitId: z.string().uuid() }).parse(
-          await postJson(
-            new URL('/mcp/reads', config.gatewayUrl).href,
-            {
-              ...release,
-              credential: undefined,
-              stage: 'output',
-              outputHash: fingerprint(body.toString('utf8'))
-            },
-            `MCP ${release.credential}`,
-            // Output repeats the owning ACL, media and grant checks.
-            15000
-          )
+    async authorizeOutput(
+      body: Buffer,
+      contentType = 'application/json'
+    ): Promise<Buffer> {
+      try {
+        await authorize(body)
+        return body
+      } catch (error) {
+        const release = releases[0]
+        if (
+          outputClosed ||
+          Date.now() >= deadlineAt ||
+          releases.length !== 1 ||
+          release.request.tool !== 'journey_media_report_failure'
         )
+          throw error
+        const wire = body.toString('utf8')
+        const eventStream =
+          contentType.split(';', 1)[0].trim() === 'text/event-stream'
+        const messages = eventStream
+          ? wire
+              .split(/\r?\n\r?\n/)
+              .filter((frame) =>
+                frame
+                  .split(/\r?\n/)
+                  .some((line) => line && !line.startsWith(':'))
+              )
+          : []
+        const event =
+          messages.length === 1 && /\r?\n\r?\n$/.test(wire)
+            ? /^(event: message\r?\ndata: )([^\r\n]*)$/.exec(messages[0])
+            : null
+        if (eventStream && !event) throw error
+        let value: unknown
+        try {
+          value = JSON.parse(event ? event[2] : wire)
+        } catch {
+          throw error
+        }
+        const envelope = z
+          .object({
+            jsonrpc: z.literal('2.0'),
+            id: z.union([z.string(), z.number()]),
+            result: z
+              .object({
+                structuredContent: z.record(z.string(), z.unknown())
+              })
+              .passthrough()
+          })
+          .passthrough()
+          .safeParse(value)
+        if (
+          !envelope.success ||
+          envelope.data.result.structuredContent.kind !== 'media_upload' ||
+          envelope.data.result.structuredContent.state !== 'failed' ||
+          fingerprint(envelope.data.result.structuredContent) !==
+            release.dataHash
+        )
+          throw error
+        releases.length = 0
+        const data = await session.read(release.request)
+        if (data.kind !== 'media_upload') throw error
+        const payload = JSON.stringify({
+          ...envelope.data,
+          result: { ...envelope.data.result, structuredContent: data }
+        })
+        const refreshed = Buffer.from(
+          event
+            ? wire.replace(messages[0], () => `${event[1]}${payload}`)
+            : payload
+        )
+        await authorize(refreshed)
+        return refreshed
       }
     },
     async settleOutput(): Promise<void> {
@@ -278,6 +353,7 @@ export function createReadSession(
       )
     }
   }
+  return session
 }
 export type ReadSession = Omit<
   ReturnType<typeof createReadSession>,

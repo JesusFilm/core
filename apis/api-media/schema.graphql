@@ -394,6 +394,7 @@ type Mutation {
   ): CloudflareImage!
   createCloudflareImageFromPrompt(prompt: String!, input: ImageInput, journeyId: ID): CloudflareImage!
   deleteCloudflareImage(id: ID!): Boolean!
+  reportCloudflareUploadFailure(id: ID!, httpStatus: Int!): Boolean!
   cloudflareUploadComplete(id: ID!): Boolean!
 
   """The endpoint to upload a file to Cloudflare R2"""
