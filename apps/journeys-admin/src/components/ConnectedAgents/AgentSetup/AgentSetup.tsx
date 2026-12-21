@@ -1,4 +1,5 @@
 import Alert from '@mui/material/Alert'
+import Box from '@mui/material/Box'
 import Button from '@mui/material/Button'
 import Dialog from '@mui/material/Dialog'
 import DialogActions from '@mui/material/DialogActions'
@@ -34,6 +35,24 @@ const CopyBox = styled(Paper)(({ theme }) => ({
   padding: theme.spacing(2),
   '& > .MuiTypography-root': { overflowWrap: 'anywhere' },
   '& > .MuiButton-root': { alignSelf: 'flex-end' }
+}))
+
+const AddAgentButton = styled(AiButton)(({ theme }) => ({
+  marginLeft: 'auto',
+  flexShrink: 0,
+  [theme.breakpoints.down('md')]: {
+    minWidth: 44,
+    paddingInline: 10,
+    '& .MuiButton-startIcon': {
+      marginLeft: 0,
+      marginRight: 0
+    }
+  }
+}))
+
+const AddAgentLabel = styled(Box)(({ theme }) => ({
+  display: 'none',
+  [theme.breakpoints.up('md')]: { display: 'inline' }
 }))
 
 export function AgentSetup(): ReactElement | null {
@@ -95,15 +114,15 @@ export function AgentSetup(): ReactElement | null {
 
   return (
     <>
-      <AiButton
+      <AddAgentButton
         ref={trigger}
+        aria-label={t('Add an agent')}
         startIcon={<PlusIcon />}
         variant="contained"
         onClick={handleOpen}
-        sx={{ ml: 'auto', flexShrink: 0 }}
       >
-        {t('Add an agent')}
-      </AiButton>
+        <AddAgentLabel as="span">{t('Add an agent')}</AddAgentLabel>
+      </AddAgentButton>
       <Dialog
         open={open}
         onClose={handleClose}

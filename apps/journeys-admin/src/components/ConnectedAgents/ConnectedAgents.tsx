@@ -53,7 +53,8 @@ const RefreshButton = styled(IconButton)({
 
 function hasPendingChange(connection: Connection): boolean {
   return (
-    connection.status === 'pending' || connection.change?.status === 'pending'
+    (connection.status === 'pending' && !connection.credentialsPending) ||
+    connection.change?.status === 'pending'
   )
 }
 
@@ -750,7 +751,13 @@ export function ConnectedAgents({
                         defaultConnectionLabel(connection)}
                     </Typography>
                     <Chip
-                      label={statuses[connection.status]}
+                      label={
+                        connection.status === 'pending' &&
+                        connection.credentialsPending &&
+                        connection.change?.status !== 'pending'
+                          ? t('Pending')
+                          : statuses[connection.status]
+                      }
                       size="small"
                       color={
                         connection.status === 'active' ? 'success' : 'default'
@@ -782,9 +789,13 @@ export function ConnectedAgents({
                         : t('View and edit drafts')}
                   </Typography>
                   <Typography component="time" dateTime={connection.expiresAt}>
-                    {t('Expires at {{expiry}}', {
-                      expiry: formatExpiry(connection.expiresAt)
-                    })}
+                    {connection.status === 'expired'
+                      ? t('Expired at {{expiry}}', {
+                          expiry: formatExpiry(connection.expiresAt)
+                        })
+                      : t('Expires at {{expiry}}', {
+                          expiry: formatExpiry(connection.expiresAt)
+                        })}
                   </Typography>
                   <Accordion disableGutters elevation={0}>
                     <AccordionSummary

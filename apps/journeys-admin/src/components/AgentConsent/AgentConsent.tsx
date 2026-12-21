@@ -12,6 +12,7 @@ import Select from '@mui/material/Select'
 import Stack from '@mui/material/Stack'
 import Typography from '@mui/material/Typography'
 import { onAuthStateChanged, signOut } from 'firebase/auth'
+import { useRouter } from 'next/router'
 import { useTranslation } from 'next-i18next/pages'
 import { ReactElement, useEffect, useRef, useState } from 'react'
 import { z } from 'zod'
@@ -21,6 +22,7 @@ import { dynamicPolicy, isDynamicPolicy } from '@core/yoga/mcp/accessPolicy'
 import { agentOAuthPath } from '../../libs/agentIssuer'
 import { useAuth } from '../../libs/auth'
 import { getFirebaseAuth } from '../../libs/auth/firebase'
+import { formatConnectionExpiry } from '../ConnectedAgents/formatConnectionExpiry'
 
 const detailsSchema = z.object({
   policy: z.literal(dynamicPolicy.policy).optional(),
@@ -97,6 +99,7 @@ function ConsentSession({
   userId
 }: AgentConsentProps & { userId?: string }): ReactElement {
   const { t } = useTranslation('apps-journeys-admin')
+  const { locale } = useRouter()
   const [details, setDetails] = useState<ConsentDetails>()
   const [selected, setSelected] = useState<string[]>([])
   const [mode, setMode] = useState<'view' | 'edit'>('edit')
@@ -611,7 +614,11 @@ function ConsentSession({
               <Typography>
                 {t(
                   'Access expires at {{expiry}}. Using or refreshing the connection will not extend this time.',
-                  { expiry: new Date(review.expiresAt).toISOString() }
+                  {
+                    expiry: formatConnectionExpiry(review.expiresAt, locale, {
+                      includeTime: true
+                    })
+                  }
                 )}
               </Typography>
               {!review.reconnect && (

@@ -10,6 +10,15 @@ import {
 
 export { authoringFeature, type AuthoringFeature } from './authoringFeature'
 
+export const authoringTargeting = z
+  .object({
+    key: z.string().min(1),
+    firstName: z.string().optional(),
+    email: z.string().optional()
+  })
+  .strict()
+export type AuthoringTargeting = z.infer<typeof authoringTargeting>
+
 export const authoringDecisionWindowMs = 2000
 export const authoringPlan = z
   .object({
