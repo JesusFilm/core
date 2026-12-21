@@ -170,7 +170,8 @@ describe('runtime decisions with a controlled HTTP server', () => {
     }
   )
 
-  it('cancels pending SDK readiness when listener startup fails', async () => {
+  it('cancels pending SDK readiness without diagnostic retries when listener startup fails', async () => {
+    const sendDiagnostic = vi.fn()
     const sdk = Object.assign(new EventEmitter(), {
       initialized: () => false,
       waitForInitialization: vi.fn(
@@ -181,9 +182,10 @@ describe('runtime decisions with a controlled HTTP server', () => {
       ),
       close: vi.fn()
     })
-    vi.mocked(createLaunchDarklyClient).mockReturnValue(
-      sdk as unknown as ReturnType<typeof createLaunchDarklyClient>
-    )
+    vi.mocked(createLaunchDarklyClient).mockImplementation((_, options) => {
+      if (!options?.diagnosticOptOut) setTimeout(sendDiagnostic, 1000)
+      return sdk as unknown as ReturnType<typeof createLaunchDarklyClient>
+    })
     const features = createAuthoringFeatures('controlled-sdk-key')
     const { runtime, server } = fixture({}, features)
     await vi.advanceTimersByTimeAsync(0)
@@ -201,6 +203,7 @@ describe('runtime decisions with a controlled HTTP server', () => {
       expect(sdk.listenerCount('failed')).toBe(0)
       await vi.advanceTimersByTimeAsync(60000)
       expect(createLaunchDarklyClient).toHaveBeenCalledOnce()
+      expect(sendDiagnostic).not.toHaveBeenCalled()
     } finally {
       await runtime.shutdown()
     }

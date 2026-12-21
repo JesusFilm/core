@@ -83,6 +83,7 @@ export function createAuthoringFeatures(
         else cancelInitialization?.()
       }
       current = createLaunchDarklyClient(sdkKey, {
+        diagnosticOptOut: true,
         logger: {
           error: markCurrentUnavailable,
           warn: markCurrentUnavailable,
