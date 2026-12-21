@@ -64,7 +64,7 @@ interface InitAndPlayProps {
   subtitleTracks?: SubtitleTrack[]
   /** Run source handlers if the media element started loading before video.js attached. */
   reapplyServerSource?: boolean
-  /** Keep clipped Mux media hidden and paused until its leading segment padding has been skipped. */
+  /** Skip leading Mux segment padding after media data loads. */
   waitForInitialSeek?: boolean
   /** Reveal clipped media only after a frame at or beyond its start is presented. */
   onInitialFrameReady?: () => void
@@ -103,8 +103,8 @@ export function InitAndPlay({
   const [error, setError] = useState(false)
   const playerInitializedRef = useRef(false)
   const seekKey = `${sourceUrl}:${startAt}`
-  const [completedSeek, setCompletedSeek] = useState<string>()
-  const initialSeekComplete = !waitForInitialSeek || completedSeek === seekKey
+  const [preparedSource, setPreparedSource] = useState<string>()
+  const readyToPlay = !waitForInitialSeek || preparedSource === seekKey
   useClipStartCaptions(player, startAt ?? 0, waitForInitialSeek)
 
   const muxMetadata = useMemo(() => {
@@ -170,9 +170,9 @@ export function InitAndPlay({
   }, [player, sourceUrl, setLoading, setShowPoster])
 
   useEffect(() => {
-    const video = videoRef.current
-    if (player == null || video == null || onInitialFrameReady == null) return
+    if (player == null || onInitialFrameReady == null) return
     const startTime = startAt ?? 0
+    let video: HTMLVideoElement | undefined
     let frameRequest: number | undefined
     let paintRequest: number | undefined
     let complete = false
@@ -182,64 +182,88 @@ export function InitAndPlay({
       complete = true
       onInitialFrameReady()
     }
-    const hasFrameCallbacks =
-      typeof video.requestVideoFrameCallback === 'function'
-    if (hasFrameCallbacks) {
-      const checkFrame: VideoFrameRequestCallback = (_now, metadata) => {
-        // currentTime/seeked can report the target while an earlier frame is
-        // still on screen. A paused seek can keep that frame until Play.
-        if (!video.seeking && metadata.mediaTime >= startTime) {
-          reveal()
-          return
-        }
-        frameRequest = video.requestVideoFrameCallback(checkFrame)
-      }
-      frameRequest = video.requestVideoFrameCallback(checkFrame)
-    }
-
     const checkAfterPaint = (): void => {
-      if (hasFrameCallbacks || complete) return
+      if (complete) return
+      const media = player.tech({ IWillNotUseThisInPlugins: true })?.el()
+      if (
+        !(media instanceof HTMLVideoElement) ||
+        typeof media.requestVideoFrameCallback === 'function'
+      )
+        return
       if (paintRequest != null) cancelAnimationFrame(paintRequest)
       paintRequest = requestAnimationFrame(() => {
         if (
-          !video.seeking &&
-          video.readyState >= 2 &&
-          video.currentTime >= startTime
+          !media.seeking &&
+          media.readyState >= 2 &&
+          media.currentTime >= startTime
         )
           reveal()
       })
     }
-    player.on(['seeked', 'canplay', 'playing', 'timeupdate'], checkAfterPaint)
-    checkAfterPaint()
-    return () => {
-      if (frameRequest != null) video.cancelVideoFrameCallback(frameRequest)
-      if (paintRequest != null) cancelAnimationFrame(paintRequest)
-      player.off(
-        ['seeked', 'canplay', 'playing', 'timeupdate'],
-        checkAfterPaint
-      )
+    // video.js can replace the React media element when selecting its tech.
+    // Native source loads and seeks can also discard a pending frame callback.
+    const observeFrame = (): void => {
+      if (complete) return
+      const media = player.tech({ IWillNotUseThisInPlugins: true })?.el()
+      if (!(media instanceof HTMLVideoElement)) return
+      if (frameRequest != null) video?.cancelVideoFrameCallback(frameRequest)
+      video = media
+      if (typeof media.requestVideoFrameCallback !== 'function') {
+        checkAfterPaint()
+        return
+      }
+      const checkFrame: VideoFrameRequestCallback = (_now, metadata) => {
+        if (complete) return
+        if (!media.seeking && metadata.mediaTime >= startTime) {
+          reveal()
+          return
+        }
+        frameRequest = media.requestVideoFrameCallback(checkFrame)
+      }
+      frameRequest = media.requestVideoFrameCallback(checkFrame)
     }
-  }, [player, videoRef, startAt, sourceUrl, onInitialFrameReady])
+    const frameEvents = ['loadeddata', 'seeked', 'playing']
+    player.on(frameEvents, observeFrame)
+    player.on(['canplay', 'timeupdate'], checkAfterPaint)
+    observeFrame()
+    return () => {
+      complete = true
+      if (frameRequest != null) video?.cancelVideoFrameCallback(frameRequest)
+      if (paintRequest != null) cancelAnimationFrame(paintRequest)
+      player.off(frameEvents, observeFrame)
+      player.off(['canplay', 'timeupdate'], checkAfterPaint)
+    }
+  }, [player, startAt, sourceUrl, onInitialFrameReady])
 
   // Initiate video player listeners
   useEffect(() => {
     const startTime = startAt ?? 0
+    let initialSeekRequested = false
 
     const handleStopLoading = (): void => {
-      if (player != null && (player.currentTime() ?? 0) < startTime) {
+      if (waitForInitialSeek) {
+        if (player == null || player.readyState() < 1) return
+        // Native iOS HLS can leave a metadata-only seek pending indefinitely.
+        // Allow Play to load media data before requesting the initial seek.
+        if (!initialSeekRequested && player.readyState() >= 2) {
+          initialSeekRequested = true
+          if ((player.currentTime() ?? 0) < startTime)
+            player.currentTime(startTime)
+        }
+        setPreparedSource(seekKey)
+        if (autoplay !== true && player.paused()) {
+          setLoading(false)
+          return
+        }
+        if (player.seeking() || player.readyState() < 2) return
+      } else if (player != null && (player.currentTime() ?? 0) < startTime) {
         player.currentTime(startTime)
       }
-      if (
-        waitForInitialSeek &&
-        (player == null || player.seeking() || player.readyState() < 2)
-      )
-        return
-      setCompletedSeek(seekKey)
       setLoading(false)
     }
     const handleVideoReady = (): void => {
       if (player != null) {
-        player.currentTime(startTime)
+        if (!waitForInitialSeek) player.currentTime(startTime)
         // iOS blocks videos from calling seeked so loading hangs
         void handleStopLoading()
       }
@@ -335,7 +359,7 @@ export function InitAndPlay({
 
   // Play the video when active
   useEffect(() => {
-    if (player == null || autoplay !== true || !initialSeekComplete) return
+    if (player == null || autoplay !== true || !readyToPlay) return
 
     if (activeStep) {
       const block = activeBlock.children[0]?.children[0] ?? undefined
@@ -366,7 +390,7 @@ export function InitAndPlay({
     player,
     setError,
     error,
-    initialSeekComplete
+    readyToPlay
   ])
 
   // Pause video when inactive or admin

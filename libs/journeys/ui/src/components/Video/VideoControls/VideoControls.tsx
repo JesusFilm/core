@@ -122,7 +122,12 @@ export function VideoControls({
   useEffect(() => {
     const handleVideoPlay = (): void => {
       const currentTime = player.currentTime() ?? 0
-      if (currentTime < startAt || currentTime >= endAt)
+      if (
+        (currentTime < startAt &&
+          (source !== VideoBlockSource.mux ||
+            (!player.seeking() && player.readyState() >= 2))) ||
+        currentTime >= endAt
+      )
         player.currentTime(startAt)
       // Always mute first video
       if (player.muted() ?? false) {
@@ -145,7 +150,15 @@ export function VideoControls({
     return () => {
       player.off('play', handleVideoPlay)
     }
-  }, [player, isYoutube, fullscreen, startAt, endAt, setShowHeaderFooter])
+  }, [
+    player,
+    isYoutube,
+    fullscreen,
+    startAt,
+    endAt,
+    setShowHeaderFooter,
+    source
+  ])
 
   // Handle pause event
   useEffect(() => {
@@ -195,15 +208,32 @@ export function VideoControls({
 
   // Native controls and keyboard shortcuts also seek, bypassing our progress bar.
   useEffect(() => {
+    // Native iOS can report the old position again while a correction is pending.
+    let pendingCorrection: number | undefined
     const handleSeeking = (): void => {
       const currentTime = player.currentTime() ?? 0
       const target = Math.max(startAt, Math.min(currentTime, endAt))
-      if (target !== currentTime) player.currentTime(target)
+      if (
+        target !== currentTime &&
+        (source !== VideoBlockSource.mux || pendingCorrection !== target)
+      ) {
+        pendingCorrection = target
+        player.currentTime(target)
+      }
       if (currentTime >= endAt) player.pause()
     }
+    const handlePositionUpdate = (): void => {
+      const currentTime = player.currentTime() ?? 0
+      if (!player.seeking() && currentTime >= startAt && currentTime <= endAt)
+        pendingCorrection = undefined
+    }
     player.on('seeking', handleSeeking)
-    return () => player.off('seeking', handleSeeking)
-  }, [player, startAt, endAt])
+    player.on('timeupdate', handlePositionUpdate)
+    return () => {
+      player.off('seeking', handleSeeking)
+      player.off('timeupdate', handlePositionUpdate)
+    }
+  }, [player, startAt, endAt, source])
 
   // Handle user active event
   useEffect(() => {
@@ -283,7 +313,12 @@ export function VideoControls({
     if (disabled) return
     if (!state.playing) {
       const time = player.currentTime() ?? 0
-      if (time < startAt || time >= endAt) {
+      if (
+        (time < startAt &&
+          (source !== VideoBlockSource.mux ||
+            (!player.seeking() && player.readyState() >= 2))) ||
+        time >= endAt
+      ) {
         player.currentTime(startAt)
         setProgress(0)
         setDisplayTime('0:00')

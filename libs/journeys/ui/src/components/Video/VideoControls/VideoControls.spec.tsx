@@ -152,6 +152,72 @@ describe('VideoControls', () => {
     expect(player.currentTime()).toBe(23)
   })
 
+  it('starts a Mux clip without seeking before native media has loaded data', () => {
+    const video = player
+      .tech({ IWillNotUseThisInPlugins: true })
+      .el() as HTMLVideoElement
+    Object.defineProperty(video, 'readyState', { configurable: true, value: 1 })
+    const currentTime = vi.spyOn(player, 'currentTime')
+    const play = vi.spyOn(player, 'play').mockResolvedValue(undefined)
+    render(
+      <MockedProvider>
+        <VideoControls
+          player={player}
+          startAt={1}
+          endAt={23}
+          source={VideoBlockSource.mux}
+        />
+      </MockedProvider>
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'bar-play-button' }))
+    act(() => player.trigger('play'))
+    expect(play).toHaveBeenCalled()
+    expect(currentTime.mock.calls.filter((args) => args[0] === 1)).toHaveLength(
+      0
+    )
+  })
+
+  it('does not repeatedly correct the same pending native Mux seek', () => {
+    const video = player
+      .tech({ IWillNotUseThisInPlugins: true })
+      .el() as HTMLVideoElement
+    Object.defineProperty(video, 'seeking', { configurable: true, value: true })
+    const currentTime = vi.spyOn(player, 'currentTime')
+    render(
+      <MockedProvider>
+        <VideoControls
+          player={player}
+          startAt={1}
+          endAt={23}
+          source={VideoBlockSource.mux}
+        />
+      </MockedProvider>
+    )
+    act(() => {
+      video.currentTime = 0
+      player.trigger('seeking')
+      player.trigger('timeupdate')
+      video.currentTime = 0
+      player.trigger('seeking')
+    })
+    expect(currentTime.mock.calls.filter((args) => args[0] === 1)).toHaveLength(
+      1
+    )
+    Object.defineProperty(video, 'seeking', {
+      configurable: true,
+      value: false
+    })
+    act(() => {
+      video.currentTime = 1
+      player.trigger('timeupdate')
+      video.currentTime = 0
+      player.trigger('seeking')
+    })
+    expect(currentTime.mock.calls.filter((args) => args[0] === 1)).toHaveLength(
+      2
+    )
+  })
+
   it('maps the excerpt progress bar to the clipped stream and displays relative time', () => {
     render(
       <MockedProvider>

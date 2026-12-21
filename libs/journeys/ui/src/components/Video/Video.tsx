@@ -288,11 +288,6 @@ export function Video({
           <Box
             data-testid="video-container"
             sx={{
-              visibility:
-                isMuxVideo &&
-                (loading || !muxClip.ready || readyFrameSource !== sourceKey)
-                  ? 'hidden'
-                  : undefined,
               height: {
                 xs: isFillAndNotYoutube() ? hundredVh : '100%',
                 sm: '100%'
@@ -364,6 +359,18 @@ export function Video({
                 <source src={muxSource} type="application/x-mpegURL" />
               )}
             </StyledVideo>
+            {isMuxVideo &&
+              (loading || !muxClip.ready || readyFrameSource !== sourceKey) && (
+                <Box
+                  data-testid="video-start-cover"
+                  sx={{
+                    position: 'absolute',
+                    inset: 0,
+                    backgroundColor: VIDEO_BACKGROUND_COLOR,
+                    pointerEvents: 'none'
+                  }}
+                />
+              )}
           </Box>
           {player != null && (
             <ThemeProvider theme={{ ...theme, direction: 'ltr' }}>

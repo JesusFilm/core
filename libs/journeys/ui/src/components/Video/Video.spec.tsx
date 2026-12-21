@@ -285,7 +285,7 @@ describe('Video', () => {
     }
   )
 
-  it('keeps the video hidden when timing cannot be loaded and lets the viewer retry', async () => {
+  it('covers unavailable clip timing without hiding the native media element and lets the viewer retry', async () => {
     const canPlayTypeSpy = vi
       .spyOn(HTMLMediaElement.prototype, 'canPlayType')
       .mockReturnValue('probably')
@@ -312,7 +312,8 @@ describe('Video', () => {
       expect(await screen.findByRole('alert')).toHaveTextContent(
         'Something went wrong. Please try again.'
       )
-      expect(screen.getByTestId('video-container')).not.toBeVisible()
+      expect(screen.getByTestId('video-container')).toBeVisible()
+      expect(screen.getByTestId('video-start-cover')).toBeVisible()
       expect(
         screen.queryByRole('slider', { name: 'mobile-progress-control' })
       ).not.toBeInTheDocument()
