@@ -1274,13 +1274,19 @@ export async function planStructure(
           : resolve(command.placement.anchor, 'StepBlock'))
       if (anchor) positionNewStep(idOf(anchor))
       if (anchor) Object.assign(anchor, positionOf(anchor))
+      const measure =
+        anchor && automaticCopies.includes(anchor)
+          ? (row: BlockState) => stepLayoutSize(state, row)
+          : undefined
       const preferred = anchor ? positionOf(anchor) : { x: 0, y: 0 }
       if (
         anchor &&
         route?.source.id === anchor.id &&
         route.secondary.includes(id)
       )
-        preferred.y += stepHeight(state, anchor) + CONNECTED_STEP_GAP
+        preferred.y +=
+          (measure?.(anchor).height ?? stepHeight(state, anchor)) +
+          CONNECTED_STEP_GAP
       else if (anchor)
         preferred.x +=
           (!route &&
@@ -1288,7 +1294,7 @@ export async function planStructure(
           command.placement.position === 'before'
             ? -1
             : 1) *
-          (STEP_NODE_WIDTH + CONNECTED_STEP_GAP)
+          ((measure?.(anchor).width ?? STEP_NODE_WIDTH) + CONNECTED_STEP_GAP)
       const fixed = {
         x: command.x !== undefined || explicitWrites.has(`${id}\0x`),
         y: command.y !== undefined || explicitWrites.has(`${id}\0y`)
@@ -1301,7 +1307,7 @@ export async function planStructure(
         preferred,
         fixed,
         initializedPositions,
-        undefined,
+        fixed.x && fixed.y ? undefined : measure,
         pending
       )
       positioning.delete(id)

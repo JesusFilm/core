@@ -2295,14 +2295,31 @@ describe('owning structure planner', () => {
       expect(savedBlocks(restored, redo)).toEqual(saved)
     }
 
-    it.each([true, false])(
-      'places an ordinary continuation after its duplicate anchor, duplicate first: %s',
-      async (duplicateFirst) => {
+    it.each([
+      { duplicateFirst: true, hasLink: false },
+      { duplicateFirst: false, hasLink: false },
+      { duplicateFirst: true, hasLink: true },
+      { duplicateFirst: false, hasLink: true }
+    ])(
+      'places an ordinary continuation after its duplicate anchor, duplicate first: $duplicateFirst, source Link: $hasLink',
+      async ({ duplicateFirst, hasLink }) => {
         const original = [
           row('a', 'StepBlock', null, 0, { x: 0, y: 0 }),
-          row('ac', 'CardBlock', 'a', 0)
+          row('ac', 'CardBlock', 'a', 0),
+          ...(hasLink
+            ? [row('link', 'ButtonBlock', 'ac', 0, { submitEnabled: false })]
+            : [])
         ]
-        readRows(original)
+        const actions = hasLink
+          ? [
+              {
+                ...emptyAction('link'),
+                parentStepId: 'a',
+                url: 'https://example.com'
+              }
+            ]
+          : []
+        readRows(original, actions)
         const commands: StructureCommands = [
           {
             type: 'step_duplicate',
@@ -2324,10 +2341,22 @@ describe('owning structure planner', () => {
         const saved = savedBlocks(original, result)
         const copy = saved.find(({ id }) => id === result.idMap.copy)!
         const next = saved.find(({ id }) => id === result.idMap.next)!
-        expect(copy).toMatchObject({ x: 257, y: 0, nextBlockId: next.id })
-        expect(next).toMatchObject({ x: 514, y: 0 })
-        expectClearance(renderedBounds(reloadBlocks(saved), []))
-        await expectHistory(original, result)
+        const savedActions = [
+          ...actions,
+          ...result.actionWrites.flatMap(({ value }) => (value ? [value] : []))
+        ]
+        expect(copy).toMatchObject({
+          x: 257,
+          y: hasLink ? 189 : 0,
+          nextBlockId: next.id
+        })
+        expectClearance(renderedBounds(saved, savedActions))
+        expect(next).toMatchObject({ x: hasLink ? 814 : 514, y: copy.y })
+        expect(saved.find(({ id }) => id === 'a')).toMatchObject({ x: 0, y: 0 })
+        expectClearance(
+          renderedBounds(reloadBlocks(saved, savedActions), savedActions)
+        )
+        await expectHistory(original, result, actions)
       }
     )
 
