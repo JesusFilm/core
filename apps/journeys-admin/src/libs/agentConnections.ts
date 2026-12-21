@@ -125,29 +125,29 @@ export function useAgentRequest(
   )
 }
 
-export async function activeAgentGrant(
-  send: AgentRequest
-): Promise<'edit' | 'view' | 'none'> {
-  let after: string | null = null
-  let mode: 'view' | 'none' = 'none'
-  const cursors = new Set<string>()
-  do {
-    const page: AgentConnectionPage = await send('', after ? { after } : {})
-    for (const connection of page.connections) {
-      if (
-        connection.status !== 'active' ||
-        connection.change?.status === 'pending' ||
-        Date.parse(connection.expiresAt) <= Date.now() ||
-        !Number.isFinite(Date.parse(connection.expiresAt))
-      )
-        continue
-      if (connection.mode === 'edit') return 'edit'
-      mode = 'view'
-    }
-    after = page.nextCursor
-    if (after && cursors.has(after))
-      throw new Error('Connection list unavailable')
-    if (after) cursors.add(after)
-  } while (after)
-  return mode
+export async function hasActiveEditConnection(
+  token: string,
+  signal: AbortSignal
+): Promise<boolean> {
+  const response = await fetch(agentOAuthPath + '/connections/active-edit', {
+    method: 'POST',
+    credentials: 'omit',
+    redirect: 'error',
+    headers: {
+      Authorization: 'Bearer ' + token,
+      'Content-Type': 'application/json'
+    },
+    body: '{}',
+    signal
+  })
+  if (!response.ok) throw new AgentConnectionRequestError(response.status)
+  const result: unknown = await response.json()
+  if (
+    typeof result !== 'object' ||
+    result == null ||
+    !('hasActiveEditConnection' in result) ||
+    typeof result.hasActiveEditConnection !== 'boolean'
+  )
+    throw new Error('Connection service unavailable')
+  return result.hasActiveEditConnection
 }

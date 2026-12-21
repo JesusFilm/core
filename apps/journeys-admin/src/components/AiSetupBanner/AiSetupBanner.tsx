@@ -6,6 +6,7 @@ import Fab from '@mui/material/Fab'
 import Stack from '@mui/material/Stack'
 import { darken, styled } from '@mui/material/styles'
 import Typography from '@mui/material/Typography'
+import { onAuthStateChanged } from 'firebase/auth'
 import { useRouter } from 'next/router'
 import { useTranslation } from 'next-i18next/pages'
 import { useSnackbar } from 'notistack'
@@ -23,11 +24,11 @@ import type {
 } from '../../../__generated__/GetCustomDomains'
 import {
   type AgentConnectionPage,
-  activeAgentGrant,
+  hasActiveEditConnection,
   useAgentRequest
 } from '../../libs/agentConnections'
 import { AI_ACCENT_COLOR } from '../../libs/aiColor'
-import { useAuth } from '../../libs/auth'
+import { type User, useAuth } from '../../libs/auth'
 import { getFirebaseAuth } from '../../libs/auth/firebase'
 import {
   readBannerSetupIntent,
@@ -116,23 +117,27 @@ export const CREATE_AI_STARTER = graphql(`
 `)
 
 interface AiSetupBannerProps {
+  user?: User | null
   onJourneyDetails?: () => void
   journey?: { id: string; slug: string; team?: { id: string } | null }
 }
 interface AccountBannerProps extends AiSetupBannerProps {
   accountId: string
   issuer: string | null
+  token: string
 }
 
 export function AiSetupBanner(props: AiSetupBannerProps): ReactElement | null {
   const { nextstepsMcp } = useFlags()
-  const { user } = useAuth()
+  const { user: contextUser } = useAuth()
+  const user = props.user ?? contextUser
   const { issuer } = useMcpOnboarding()
   if (nextstepsMcp !== true || !user || user.isAnonymous) return null
   return (
     <AccountBanner
       key={user.id}
       accountId={user.id}
+      token={user.token}
       issuer={issuer}
       {...props}
     />
@@ -141,10 +146,11 @@ export function AiSetupBanner(props: AiSetupBannerProps): ReactElement | null {
 
 function AccountBanner({
   accountId,
+  token,
   issuer,
   onJourneyDetails,
   journey
-}: AccountBannerProps): ReactElement {
+}: AccountBannerProps): ReactElement | null {
   const { t } = useTranslation('apps-journeys-admin')
   const { enqueueSnackbar } = useSnackbar()
   const bannerId = useId()
@@ -210,7 +216,11 @@ function AccountBanner({
     GetCustomDomainsVariables
   >(GET_CUSTOM_DOMAINS, { fetchPolicy: 'network-only' })
   const send = useAgentRequest(issuer)
-  const [mode, setMode] = useState<'edit' | 'view' | 'none'>('none')
+  const [mode, setMode] = useState<'edit' | 'none'>('none')
+  const [lookupError, setLookupError] = useState(false)
+  const [lookupAttempt, setLookupAttempt] = useState(0)
+  const [sessionChanged, setSessionChanged] = useState(false)
+  const invalidSession = useRef(false)
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string>()
@@ -224,25 +234,49 @@ function AccountBanner({
   const setupAttempt = useRef<string | null>(null)
   useEffect(() => {
     mounted.current = true
-    let cancelled = false
+    const controller = new AbortController()
+    const unsubscribe = onAuthStateChanged(getFirebaseAuth(), (user) => {
+      if (user?.uid === accountId) {
+        if (invalidSession.current) {
+          invalidSession.current = false
+          setLoading(true)
+          setMode('none')
+          setSessionChanged(false)
+          setLookupAttempt((attempt) => attempt + 1)
+        }
+        return
+      }
+      invalidSession.current = true
+      controller.abort()
+      setSessionChanged(true)
+    })
     readBannerSetupIntent(accountId)
     setLoading(true)
-    void activeAgentGrant(send)
-      .catch(() => 'none' as const)
+    setLookupError(false)
+    setMode('none')
+    void hasActiveEditConnection(token, controller.signal)
       .then((value) => {
-        if (cancelled) return
-        setMode(value)
+        if (controller.signal.aborted || invalidSession.current) return
+        setMode(value ? 'edit' : 'none')
+        setLoading(false)
+      })
+      .catch(() => {
+        if (controller.signal.aborted || invalidSession.current) return
+        setLookupError(true)
         setLoading(false)
       })
     return () => {
-      cancelled = true
+      controller.abort()
+      unsubscribe()
       mounted.current = false
     }
-  }, [send, accountId])
+  }, [token, accountId, lookupAttempt])
   const aiEnabled = aiState?.adminJourney.aiEditingEnabled === true
   const editor = Boolean(onJourneyDetails)
   const isCurrent = (): boolean =>
-    mounted.current && getFirebaseAuth().currentUser?.uid === accountId
+    mounted.current &&
+    !invalidSession.current &&
+    getFirebaseAuth().currentUser?.uid === accountId
   async function journeyUrl(teamId: string, slug: string): Promise<string> {
     const result = await getCustomDomains({
       variables: { teamId },
@@ -314,11 +348,18 @@ function AccountBanner({
   }
 
   async function handleAction(): Promise<void> {
-    if (running.current || loading || !isCurrent()) return
+    if (running.current || loading || invalidSession.current) return
+    if (lookupError) {
+      setLookupAttempt((attempt) => attempt + 1)
+      return
+    }
     running.current = true
     setBusy(true)
     setError(undefined)
     try {
+      const auth = getFirebaseAuth()
+      if (auth.currentUser?.uid !== accountId) await auth.authStateReady()
+      if (!isCurrent()) return
       if (mode !== 'edit') {
         // Keep the guide reachable even when connection management is unavailable.
         try {
@@ -334,9 +375,7 @@ function AccountBanner({
         } catch {
           if (!isCurrent()) return
         }
-        await router.push(
-          mode === 'view' ? '/agents?help=access#setup' : '/agents#setup'
-        )
+        await router.push('/agents#setup')
         return
       }
       if (editor) {
@@ -423,26 +462,25 @@ function AccountBanner({
     }
   }
 
-  const text =
-    mode === 'view'
-      ? t('Your agent can view journeys. Give it edit access to make changes.')
-      : mode !== 'edit'
-        ? t('Connect an AI agent to help edit your journeys.')
-        : !editor
-          ? t(
-              'Try the new AI editor. Create a published journey with AI editing on.'
-            )
-          : aiEnabled
-            ? t('Try your AI agent on this journey.')
-            : t('Turn on AI editing to let your agent work on this journey.')
-  const action =
-    mode === 'view'
-      ? t('Get edit access')
-      : mode !== 'edit'
-        ? t('Connect an agent')
-        : editor && !aiEnabled
-          ? t('Open Journey Details')
-          : t('Try now')
+  const text = lookupError
+    ? t('Could not check AI editing access. Try again.')
+    : mode !== 'edit'
+      ? t('Want an AI agent to help edit your journeys?')
+      : !editor
+        ? t(
+            'Try the new AI editor. Create a published journey with AI editing on.'
+          )
+        : aiEnabled
+          ? t('Try your AI agent on this journey.')
+          : t('Turn on AI editing to let your agent work on this journey.')
+  const action = lookupError
+    ? t('Try again')
+    : mode !== 'edit'
+      ? t('Set up AI editing')
+      : editor && !aiEnabled
+        ? t('Open Journey Details')
+        : t('Try now')
+  if (sessionChanged) return null
   return (
     <Banner
       collapsed={collapsed}

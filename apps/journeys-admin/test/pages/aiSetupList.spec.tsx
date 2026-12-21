@@ -9,12 +9,20 @@ import { AI_SETUP_PROFILE } from '../../src/components/AiSetupBanner/AiSetupBann
 import { McpOnboardingProvider } from '../../src/components/McpOnboarding/McpOnboarding'
 
 const query = vi.hoisted((): { type?: string } => ({}))
+vi.mock('firebase/auth', async (original) => ({
+  ...(await original<typeof import('firebase/auth')>()),
+  onAuthStateChanged: vi.fn(() => vi.fn())
+}))
+vi.mock('../../src/libs/auth/firebase', () => ({
+  getFirebaseAuth: () => ({ currentUser: { uid: 'alice' } })
+}))
+
 vi.mock('next/router', () => ({ useRouter: () => ({ query }) }))
 vi.mock('@core/journeys/ui/TeamProvider', () => ({
   useTeam: () => ({ activeTeam: { id: 'team' }, query: {}, refetch: vi.fn() })
 }))
 vi.mock('../../src/libs/auth', () => ({
-  useAuth: () => ({ user: { id: 'alice' } })
+  useAuth: () => ({ user: { id: 'alice', token: 'page-token' } })
 }))
 vi.mock('../../src/components/PageWrapper', () => ({
   PageWrapper: ({
@@ -82,14 +90,34 @@ function renderList() {
 }
 
 describe('Journeys list AI setup entry point', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
   beforeEach(() => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue({
+        ok: true,
+        json: async () => ({ hasActiveEditConnection: false })
+      })
+    )
     query.type = undefined
   })
 
   it('renders the Home overlay after the list and keeps the team switcher available', async () => {
     renderList()
     const invitation = await screen.findByText(
-      'Connect an AI agent to help edit your journeys.'
+      'Want an AI agent to help edit your journeys?'
+    )
+    await screen.findByRole('button', { name: 'Set up AI editing' })
+    expect(fetch).toHaveBeenCalledWith(
+      '/api/agent-oauth/connections/active-edit',
+      expect.objectContaining({
+        headers: {
+          Authorization: 'Bearer page-token',
+          'Content-Type': 'application/json'
+        }
+      })
     )
     expect(
       screen.getByText('Journey list').compareDocumentPosition(invitation) &
@@ -104,7 +132,7 @@ describe('Journeys list AI setup entry point', () => {
       query.type = type
       renderList()
       expect(
-        screen.queryByText('Connect an AI agent to help edit your journeys.')
+        screen.queryByText('Want an AI agent to help edit your journeys?')
       ).not.toBeInTheDocument()
     }
   )

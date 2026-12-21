@@ -177,6 +177,91 @@ export function createConnectionManagement(
         }
       }
     }
+    if (path === '/connections/active-edit') {
+      z.object({}).strict().parse(body)
+      const hasActiveEditConnection = await db.$transaction(
+        async (tx) => {
+          const now = await databaseTime(tx)
+          const connections = await tx.userAIAgent.findMany({
+            where: {
+              userId: evidence.userId,
+              firebaseCreatedAt: evidence.createdAt,
+              environment: config.AUTH_ENVIRONMENT,
+              mode: 'edit',
+              revokedAt: null,
+              credentialsPending: false,
+              expiresAt: { gt: now }
+            },
+            select: { id: true, journeyIds: true }
+          })
+          if (!connections.length) return false
+          const changes = await tx.connectionChange.findMany({
+            where: {
+              connectionId: { in: connections.map(({ id }) => id) },
+              status: 'pending'
+            },
+            select: { connectionId: true }
+          })
+          const gateIds = connections.flatMap((connection) => [
+            ...connectionGateIds({ ...connection, userId: evidence.userId }),
+            ...connection.journeyIds.map(
+              (id) => 'user-journey:' + evidence.userId + ':' + id
+            )
+          ])
+          const gates = await tx.authorizationGate.findMany({
+            where: {
+              open: false,
+              OR: [
+                { id: { in: [...new Set(gateIds)] } },
+                { id: { startsWith: 'team:' } },
+                { id: { startsWith: 'user-team:' + evidence.userId + ':' } }
+              ]
+            },
+            select: { id: true }
+          })
+          const closed = new Set(gates.map(({ id }) => id))
+          const pending = new Set(
+            changes.map(({ connectionId }) => connectionId)
+          )
+          const available = connections.filter(
+            (connection) =>
+              !pending.has(connection.id) &&
+              !connectionGateIds({
+                ...connection,
+                userId: evidence.userId
+              }).some((id) => closed.has(id)) &&
+              !connection.journeyIds.some((id) =>
+                closed.has('user-journey:' + evidence.userId + ':' + id)
+              )
+          )
+          if (!available.length) return false
+          if (
+            available.some(({ journeyIds }) => !journeyIds.length) ||
+            !gates.some(
+              ({ id }) => id.startsWith('team:') || id.startsWith('user-team:')
+            )
+          )
+            return true
+          const journeys = await eligibility(token, evidence.userId)
+          return available.some(
+            (connection) =>
+              !connection.journeyIds.some((id) => {
+                const journey = journeys.find((journey) => journey.id === id)
+                return (
+                  journey != null &&
+                  (closed.has('team:' + journey.teamId) ||
+                    closed.has(
+                      'user-team:' + evidence.userId + ':' + journey.teamId
+                    ))
+                )
+              })
+          )
+        },
+        { isolationLevel: 'RepeatableRead' }
+      )
+      await identity.check(evidence)
+      return { body: { hasActiveEditConnection } }
+    }
     if (path === '/connections') {
       await reconcileConnectionChanges(db)
       const input = z

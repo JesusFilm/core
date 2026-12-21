@@ -155,6 +155,7 @@ export const EditorContent = memo(function EditorContent({
                       <Fab variant="mobile" />
                       {journey && !journey.template && (
                         <AiSetupBanner
+                          user={user}
                           journey={journey}
                           onJourneyDetails={() => setDetailsOpen(true)}
                         />

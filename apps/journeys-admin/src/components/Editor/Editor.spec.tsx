@@ -28,6 +28,14 @@ import { GET_STEP_BLOCKS_WITH_POSITION } from './Slider/JourneyFlow/JourneyFlow'
 
 import { Editor } from '.'
 
+vi.mock('firebase/auth', async (original) => ({
+  ...(await original<typeof import('firebase/auth')>()),
+  onAuthStateChanged: vi.fn(() => vi.fn())
+}))
+vi.mock('../../libs/auth/firebase', () => ({
+  getFirebaseAuth: () => ({ currentUser: { uid: 'alice' } })
+}))
+
 vi.mock('next/compat/router', () => ({
   __esModule: true,
   useRouter: vi.fn()
@@ -41,6 +49,9 @@ vi.mock('@mui/material/useMediaQuery', () => ({
 const mockedUseRouter = useRouter as MockedFunction<typeof useRouter>
 
 describe('Editor', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
   const journey: Journey = {
     __typename: 'Journey',
     id: 'journeyId',
@@ -116,6 +127,13 @@ describe('Editor', () => {
   }
 
   beforeEach(() => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue({
+        ok: true,
+        json: async () => ({ hasActiveEditConnection: false })
+      })
+    )
     mockReactFlow()
 
     mockedUseRouter.mockReturnValue({
@@ -153,7 +171,10 @@ describe('Editor', () => {
             >
               <SnackbarProvider>
                 <ThemeProvider>
-                  <Editor journey={journey} />
+                  <Editor
+                    journey={journey}
+                    user={{ id: 'alice', token: 'page-token' } as User}
+                  />
                 </ThemeProvider>
               </SnackbarProvider>
             </MockedProvider>
@@ -162,7 +183,17 @@ describe('Editor', () => {
       </FlagsProvider>
     )
     const invitation = await screen.findByText(
-      'Connect an AI agent to help edit your journeys.'
+      'Want an AI agent to help edit your journeys?'
+    )
+    await screen.findByRole('button', { name: 'Set up AI editing' })
+    expect(fetch).toHaveBeenCalledWith(
+      '/api/agent-oauth/connections/active-edit',
+      expect.objectContaining({
+        headers: {
+          Authorization: 'Bearer page-token',
+          'Content-Type': 'application/json'
+        }
+      })
     )
     expect(
       screen.getByTestId('Toolbar').compareDocumentPosition(invitation) &
@@ -174,7 +205,7 @@ describe('Editor', () => {
     ).toBeTruthy()
     expect(screen.getByTestId('LayeredView')).toBeVisible()
     expect(
-      screen.getByRole('button', { name: 'Connect an agent' })
+      screen.getByRole('button', { name: 'Set up AI editing' })
     ).toBeEnabled()
   })
 
