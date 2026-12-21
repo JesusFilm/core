@@ -52,6 +52,7 @@ export function useMcpReads(config?: GatewayReadsConfig): GatewayPlugin {
           )
         return
       }
+      let ownerRequestStarted = false
       try {
         if (
           !config ||
@@ -110,6 +111,7 @@ export function useMcpReads(config?: GatewayReadsConfig): GatewayPlugin {
           throw new Error('Access denied')
         assertRequestInputSize(body.request)
         const serialized = JSON.stringify(body)
+        ownerRequestStarted = true
         const response = await fetch(config.ownerUrl, {
           method: 'POST',
           headers: {
@@ -134,7 +136,12 @@ export function useMcpReads(config?: GatewayReadsConfig): GatewayPlugin {
           })
         )
       } catch (error) {
-        const code = safeReadError(error)
+        const code = safeReadError(
+          error,
+          ownerRequestStarted
+            ? 'DEPENDENCY_UNAVAILABLE'
+            : 'ACCESS_DENIED_OR_NOT_FOUND'
+        )
         payload.endResponse(
           Response.json(
             { error: code },

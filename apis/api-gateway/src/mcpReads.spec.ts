@@ -296,6 +296,103 @@ describe('MCP gateway relay', () => {
     fetchOwner.mockRejectedValueOnce(new Error('private-provider-secret'))
     const failed = await invoke(request())
     expect(failed?.status).toBe(403)
-    expect(await failed?.text()).not.toContain('private-provider-secret')
+    expect(await failed?.json()).toEqual({ error: 'DEPENDENCY_UNAVAILABLE' })
   })
+
+  it.each(['journey_edit', 'journey_undo', 'journey_redo'])(
+    'preserves an unconfirmed %s outcome across owner transport failures',
+    async (tool) => {
+      const operation = readRequest.parse({
+        tool,
+        input: {
+          journeyId: 'journey',
+          expectedRevision: '1',
+          idempotencyKey: 'unconfirmed-operation',
+          ...(tool === 'journey_edit'
+            ? {
+                commands: [
+                  {
+                    type: 'typography_set',
+                    blockId: 'text',
+                    content: 'Changed'
+                  }
+                ]
+              }
+            : { entryId: '11111111-1111-4111-8111-111111111111' })
+        }
+      })
+      const token = credential(operation, {
+        mode: 'edit',
+        scope: 'journeys:edit',
+        policy: 'eligible-journeys',
+        policyVersion: 1
+      })
+      const body = JSON.stringify({ request: operation, stage: 'read' })
+      const request = (authorization = token, payload = body) =>
+        new Request('http://gateway/mcp/reads', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `MCP ${authorization}`
+          },
+          body: payload
+        })
+
+      fetchOwner.mockRejectedValueOnce(
+        new TypeError('private-connection-reset')
+      )
+      const disconnected = await invoke(request())
+      expect(await disconnected?.json()).toEqual({
+        error: 'DEPENDENCY_UNAVAILABLE'
+      })
+
+      fetchOwner.mockResolvedValueOnce(
+        new Response(
+          new ReadableStream({
+            start(controller) {
+              controller.error(new Error('private-response-reset'))
+            }
+          })
+        )
+      )
+      const interrupted = await invoke(request())
+      expect(await interrupted?.json()).toEqual({
+        error: 'DEPENDENCY_UNAVAILABLE'
+      })
+
+      fetchOwner.mockRejectedValueOnce(
+        new DOMException('private-timeout', 'TimeoutError')
+      )
+      const timedOut = await invoke(request())
+      expect(await timedOut?.json()).toEqual({
+        error: 'DEPENDENCY_UNAVAILABLE'
+      })
+
+      for (const [, options] of fetchOwner.mock.calls)
+        expect(options.body).toBe(body)
+
+      fetchOwner.mockResolvedValueOnce(
+        Response.json({ error: 'ACCESS_DENIED_OR_NOT_FOUND' }, { status: 403 })
+      )
+      const denied = await invoke(request())
+      expect(denied?.status).toBe(403)
+      expect(await denied?.json()).toEqual({
+        error: 'ACCESS_DENIED_OR_NOT_FOUND'
+      })
+
+      fetchOwner.mockClear()
+      for (const invalid of [
+        request('invalid'),
+        request(credential(operation)),
+        request(token, JSON.stringify({ request: input, stage: 'read' }))
+      ]) {
+        const rejected = await invoke(invalid)
+        expect(rejected?.status).toBe(403)
+        expect(await rejected?.json()).toEqual({
+          error: 'ACCESS_DENIED_OR_NOT_FOUND'
+        })
+      }
+      expect(fetchOwner).not.toHaveBeenCalled()
+    }
+  )
 })
