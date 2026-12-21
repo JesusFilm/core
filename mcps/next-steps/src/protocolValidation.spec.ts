@@ -362,6 +362,114 @@ describe('social preview authoring discovery', () => {
   )
 })
 
+describe('language choice guidance in tool discovery', () => {
+  const languages = [
+    {
+      languageId: 'regional-eg',
+      name: 'Egyptian Arabic',
+      bcp47: 'arz',
+      iso3: 'arz'
+    },
+    {
+      languageId: 'regional-ma',
+      name: 'Moroccan Arabic',
+      bcp47: 'ary',
+      iso3: 'ary'
+    },
+    {
+      languageId: 'standard',
+      name: 'Modern Standard Arabic',
+      bcp47: 'arb',
+      iso3: 'arb'
+    }
+  ]
+
+  it.each([
+    {
+      requestedLanguage: 'Modern Standard Arabic',
+      instruction:
+        'Select a clear exact name or code match directly, even when it appears below regional variants',
+      example: 'Modern Standard Arabic'
+    },
+    {
+      requestedLanguage: 'Arabic',
+      instruction:
+        'If several results could satisfy the request, show the relevant names, IDs and codes and ask the user to choose before changing the language',
+      example: 'Arabic can refer to Modern Standard Arabic or regional variants'
+    }
+  ])(
+    'publishes guidance for $requestedLanguage and preserves catalog order',
+    async ({ instruction, example }) => {
+      const query = 'Arabic'
+      const read = vi
+        .fn<ReadSession['read']>()
+        .mockImplementation(async (request) =>
+          request.tool === 'journey_media_search'
+            ? {
+                contractVersion: '1',
+                kind: 'media_sources',
+                journeyId: 'journey',
+                items: languages,
+                nextCursor: null
+              }
+            : {
+                contractVersion: '1',
+                journeys: [],
+                mediaAvailability: configuredMedia({
+                  MCP_MEDIA_ENABLED: 'true'
+                })
+              }
+        )
+
+      await withProtocol(read, async (call, listTools) => {
+        const { tools } = z
+          .object({
+            result: z.object({
+              tools: z.array(
+                z.object({ name: z.string(), description: z.string() })
+              )
+            })
+          })
+          .parse(await listTools()).result
+        const description = tools.find(
+          ({ name }) => name === 'journey_edit'
+        )!.description
+        expect(description).toContain(instruction)
+        expect(description).toContain(example)
+        expect(description).toContain(
+          'settings.languageId and settings.languageName'
+        )
+        expect(description).toContain('same batch as the translated content')
+        expect(description).toContain('journey_details_set.languageId')
+        expect(description).toContain(
+          'preserve the language on unrelated edits'
+        )
+
+        const response = await call('journey_media_search', {
+          journeyId: 'journey',
+          source: 'languages',
+          query
+        })
+        expect(response).toMatchObject({
+          result: {
+            structuredContent: {
+              items: [
+                { languageId: 'regional-eg' },
+                { languageId: 'regional-ma' },
+                { languageId: 'standard', name: 'Modern Standard Arabic' }
+              ]
+            }
+          }
+        })
+        expect(read).toHaveBeenLastCalledWith({
+          tool: 'journey_media_search',
+          input: { journeyId: 'journey', source: 'languages', query, limit: 20 }
+        })
+      })
+    }
+  )
+})
+
 describe('media placement guidance in tool discovery', () => {
   it.each([
     configuredMedia({ MCP_MEDIA_ENABLED: 'true' }),

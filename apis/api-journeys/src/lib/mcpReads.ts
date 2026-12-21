@@ -47,6 +47,7 @@ import {
 } from '@core/yoga/mcp/readContract'
 import { structureCommandNames } from '@core/yoga/mcp/structureContract'
 
+import { fetchLanguageName } from '../schema/campaign/gatewayClient'
 import { Action, type Journey, journeyAcl } from '../schema/journey/journey.acl'
 
 import { canSignalJourneyActivity, signalJourneyActivity } from './mcpActivity'
@@ -367,7 +368,7 @@ export function createJourneyReadHandler(
       // Resolve owning teams before gate capture; never read rights before it.
       const resources = await db.journey.findMany({
         where: { id: { in: ids }, deletedAt: null },
-        select: { id: true, teamId: true }
+        select: { id: true, teamId: true, languageId: true }
       })
       const { permitId } = permitSchema.parse(
         await authority('prepare', {
@@ -465,6 +466,15 @@ export function createJourneyReadHandler(
       let libraryRelease:
         | { plan: AuthoringPlan; decision: AuthoringDecision }
         | undefined
+      const settingsLanguage =
+        dataRequest.tool === 'journey_read' &&
+        dataRequest.input.view === 'settings' &&
+        resources[0]
+          ? {
+              id: resources[0].languageId,
+              name: await fetchLanguageName(resources[0].languageId)
+            }
+          : undefined
       const result = await db.$transaction(
         async (tx) => {
           if (readPermit) {
@@ -614,7 +624,8 @@ export function createJourneyReadHandler(
                         allowed,
                         config,
                         mediaAvailability,
-                        editHooks?.destinationRoutes
+                        editHooks?.destinationRoutes,
+                        settingsLanguage
                       )
             } catch (error) {
               const failure = z
@@ -797,7 +808,8 @@ async function snapshot(
   journeys: ReadJourney[],
   config: JourneyReadsConfig,
   mediaAvailability: MediaAvailability,
-  destinationRoutes?: DestinationRoutes
+  destinationRoutes?: DestinationRoutes,
+  settingsLanguage?: { id: string; name: string | null }
 ): Promise<ReadResult> {
   const link = (id: string) =>
     new URL(`/journeys/${encodeURIComponent(id)}`, config.adminOrigin).href
@@ -964,10 +976,13 @@ async function snapshot(
       }
     })
     if (settings.chatButtons.length > 100) throw new Error('LIMIT_EXCEEDED')
+    if (settings.languageId !== settingsLanguage?.id)
+      throw new Error('REVISION_CONFLICT')
     return boundedResult({
       ...base,
       settings: {
         ...settings,
+        languageName: settingsLanguage.name,
         effectiveDisplayTitle: settings.displayTitle ?? settings.seoTitle,
         primaryImageBlockId: safeReference(journey.primaryImageBlockId),
         creatorImageBlockId: safeReference(journey.creatorImageBlockId),
