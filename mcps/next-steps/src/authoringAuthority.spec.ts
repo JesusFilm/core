@@ -1,5 +1,7 @@
 import { generateKeyPairSync, randomUUID } from 'node:crypto'
 
+import { createLaunchDarklyClient } from '@core/shared/ui/getLaunchDarklyClient'
+import { auth } from '@core/yoga/firebaseClient'
 import {
   type AuthoringPlan,
   verifyAuthoringDecision
@@ -11,6 +13,12 @@ import {
 } from '@core/yoga/mcp/readContract'
 
 import { createAuthoringAuthority } from './authoringAuthority'
+import { createAuthoringFeatures } from './authoringFeatures'
+
+vi.mock('@core/shared/ui/getLaunchDarklyClient', () => ({
+  createLaunchDarklyClient: vi.fn()
+}))
+vi.mock('@core/yoga/firebaseClient', () => ({ auth: { getUser: vi.fn() } }))
 
 describe('private MCP authoring decisions', () => {
   const keys = generateKeyPairSync('rsa', { modulusLength: 2048 })
@@ -64,8 +72,13 @@ describe('private MCP authoring decisions', () => {
     subject === 'alice' ? ['aiChatEditor' as const] : []
   )
   const handler = createAuthoringAuthority(config, { evaluate, close: vi.fn() })
-  const request = (token: string, body: unknown, signature?: string) =>
-    handler(
+  const request = (
+    token: string,
+    body: unknown,
+    signature?: string,
+    authorize = handler
+  ) =>
+    authorize(
       new Request('http://127.0.0.1/internal/authoring/decision', {
         method: 'POST',
         headers: {
@@ -196,5 +209,75 @@ describe('private MCP authoring decisions', () => {
     expect(await (await request(token, plan())).json()).toEqual({
       error: 'ACCESS_DENIED_OR_NOT_FOUND'
     })
+  })
+
+  it('never permits an unverified gated save and permits a fresh decision after recovery', async () => {
+    let valid = false
+    let interruptEvaluation = false
+    const logger = { info: vi.fn() }
+    vi.mocked(auth.getUser).mockResolvedValue({ uid: 'alice' } as Awaited<
+      ReturnType<typeof auth.getUser>
+    >)
+    vi.mocked(createLaunchDarklyClient).mockImplementation(
+      (_key, options) =>
+        ({
+          initialized: () => true,
+          allFlagsState: async () => {
+            if (interruptEvaluation)
+              options!.logger!.warn('private-provider-sentinel')
+            return { valid, toJSON: () => ({ aiChatEditor: true }) }
+          },
+          close: vi.fn(),
+          on: vi.fn(),
+          removeListener: vi.fn()
+        }) as unknown as ReturnType<typeof createLaunchDarklyClient>
+    )
+    const flags = createAuthoringFeatures('private-sdk-sentinel', logger)
+    const authorize = createAuthoringAuthority(config, flags, logger)
+    const token = credential()
+    try {
+      expect((await request(token, plan(), undefined, authorize)).status).toBe(
+        403
+      )
+      valid = true
+      expect(
+        (
+          await request(
+            token,
+            { ...plan(), phase: 'planning' },
+            undefined,
+            authorize
+          )
+        ).status
+      ).toBe(200)
+      interruptEvaluation = true
+      const denied = await request(token, plan(), undefined, authorize)
+      expect(denied.status).toBe(403)
+      expect(await denied.json()).toEqual({
+        error: 'ACCESS_DENIED_OR_NOT_FOUND'
+      })
+      interruptEvaluation = false
+      expect((await request(token, plan(), undefined, authorize)).status).toBe(
+        200
+      )
+      expect(logger.info).toHaveBeenCalledWith({
+        event: 'authoring_gated_save',
+        phase: 'commit',
+        outcome: 'denied',
+        durationMs: expect.any(Number)
+      })
+      expect(logger.info).toHaveBeenCalledWith({
+        event: 'authoring_gated_save',
+        phase: 'commit',
+        outcome: 'permitted',
+        durationMs: expect.any(Number)
+      })
+      const diagnostics = JSON.stringify(logger.info.mock.calls)
+      expect(diagnostics).not.toContain('sentinel')
+      expect(diagnostics).not.toContain(token)
+      expect(diagnostics).not.toContain('alice')
+    } finally {
+      await flags.close()
+    }
   })
 })

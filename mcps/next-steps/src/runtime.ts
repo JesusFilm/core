@@ -71,9 +71,10 @@ export function createRuntime(
   const validateHost = hostHeaderValidation([config.publicUrl.hostname])
   let draining = false
   const features =
-    options.features ?? createAuthoringFeatures(config.authoring?.sdkKey)
+    options.features ??
+    createAuthoringFeatures(config.authoring?.sdkKey, logger)
   const authoring = config.authoring
-    ? createAuthoringAuthority(config.authoring, features)
+    ? createAuthoringAuthority(config.authoring, features, logger)
     : undefined
   const validateAuthoringHost = hostHeaderValidation([
     new URL(config.authoring?.internalUrl ?? config.publicUrl).hostname
@@ -339,13 +340,18 @@ export function createRuntime(
   )
 
   async function listen(): Promise<void> {
-    await new Promise<void>((resolve, reject) => {
-      server.once('error', reject)
-      server.listen(config.port, config.host, () => {
-        server.removeListener('error', reject)
-        resolve()
+    try {
+      await new Promise<void>((resolve, reject) => {
+        server.once('error', reject)
+        server.listen(config.port, config.host, () => {
+          server.removeListener('error', reject)
+          resolve()
+        })
       })
-    })
+    } catch (error) {
+      await shutdown()
+      throw error
+    }
     logger.info({
       event: 'listening',
       dataTools: Boolean(config.exchangeSecret),
