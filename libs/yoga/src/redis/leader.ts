@@ -37,6 +37,7 @@ export async function runIfLeader(
   const contendDelayMs = options.contendDelayMs ?? DEFAULT_CONTEND_DELAY_MS
   const logger = options.logger
   const onLeadershipLoss = options.onLeadershipLoss ?? 'contend'
+  const renewIntervalMs = Math.floor(lockTtlMs / 2)
 
   const isUrlConfig = (cfg: RedisConnectionConfig): cfg is { url: string } =>
     'url' in cfg
@@ -130,7 +131,6 @@ export async function runIfLeader(
     )) as number
 
   const startRenewal = (): void => {
-    const renewIntervalMs = Math.floor(lockTtlMs / 2)
     renewInterval = setInterval(() => {
       void (async () => {
         try {
@@ -176,6 +176,26 @@ export async function runIfLeader(
     }
   }
 
+  const waitForNextRenewal = (): Promise<void> =>
+    new Promise((resolve) => setTimeout(resolve, renewIntervalMs))
+
+  const isRenewingLease = (generation: number): boolean =>
+    isLeader && generation === leaseGeneration && renewInterval != null
+
+  const confirmLeaseOwnership = async (
+    generation: number
+  ): Promise<boolean> => {
+    while (isRenewingLease(generation)) {
+      try {
+        return (await renewLock()) !== 0
+      } catch (error) {
+        logger?.error({ error }, 'failed to verify leader lock before retry')
+        await waitForNextRenewal()
+      }
+    }
+    return false
+  }
+
   let inFlightTaskRun: Promise<void> | undefined
   const startTaskRun = (): Promise<void> => {
     const run = (async () => {
@@ -198,13 +218,7 @@ export async function runIfLeader(
     if (earlierRun == null) return startTaskRun()
     await earlierRun
     if (taskHasRun || !isLeader || generation !== leaseGeneration) return
-    const stillOwnsLock = await renewLock().then(
-      (result) => result !== 0,
-      (error) => {
-        logger?.error({ error }, 'failed to verify leader lock before retry')
-        return false
-      }
-    )
+    const stillOwnsLock = await confirmLeaseOwnership(generation)
     if (!stillOwnsLock || !isLeader || generation !== leaseGeneration) return
     return runTaskOnce(generation)
   }
