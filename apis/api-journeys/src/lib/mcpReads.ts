@@ -47,7 +47,7 @@ import {
 } from '@core/yoga/mcp/readContract'
 import { structureCommandNames } from '@core/yoga/mcp/structureContract'
 
-import { fetchLanguageName } from '../schema/campaign/gatewayClient'
+import { fetchLanguageDisplayName } from '../schema/campaign/gatewayClient'
 import { Action, type Journey, journeyAcl } from '../schema/journey/journey.acl'
 
 import { canSignalJourneyActivity, signalJourneyActivity } from './mcpActivity'
@@ -472,7 +472,7 @@ export function createJourneyReadHandler(
         resources[0]
           ? {
               id: resources[0].languageId,
-              name: await fetchLanguageName(resources[0].languageId)
+              name: await fetchLanguageDisplayName(resources[0].languageId)
             }
           : undefined
       const result = await db.$transaction(

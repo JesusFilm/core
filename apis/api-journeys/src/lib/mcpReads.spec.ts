@@ -1,5 +1,6 @@
 import { generateKeyPairSync, randomUUID } from 'node:crypto'
 
+import { buildSchema, graphql } from 'graphql'
 import { mockDeep } from 'vitest-mock-extended'
 
 import type { PrismaClient } from '@core/prisma/journeys/client'
@@ -70,13 +71,13 @@ const input = {
   input: { journeyId: 'journey', expectedRevision: '1' }
 }
 
-function fixture(media = false) {
+function fixture(media = false, languageId = '529') {
   const db = mockDeep<PrismaClient>()
   const journey = {
     id: 'journey',
     teamId: 'team',
     title: 'private-title',
-    languageId: '529',
+    languageId,
     status: 'published',
     aiEditingEnabled: true,
     aiEditingGeneration: 1n,
@@ -87,7 +88,7 @@ function fixture(media = false) {
   db.journey.findMany
     .mockResolvedValue([journey] as never)
     .mockResolvedValueOnce([
-      { id: 'journey', teamId: 'team', languageId: '529' }
+      { id: 'journey', teamId: 'team', languageId }
     ] as never)
   db.journeyProfile.findUnique.mockResolvedValue({
     acceptedTermsAt: new Date()
@@ -183,23 +184,69 @@ describe('dynamic private owner release', () => {
 
   it.each([
     {
-      language: { id: '529', name: [{ value: 'English', primary: true }] },
+      language: {
+        id: '529',
+        name: [{ value: 'English', languageId: '529', primary: true }]
+      },
       name: 'English'
+    },
+    {
+      language: {
+        id: '20615',
+        name: [{ value: '普通話', languageId: '20615', primary: true }]
+      },
+      name: '普通話'
+    },
+    {
+      language: {
+        id: '20615',
+        name: [
+          { value: '普通話', languageId: '20615', primary: true },
+          { value: 'Mandarin Chinese', languageId: '529', primary: false }
+        ]
+      },
+      name: 'Mandarin Chinese'
     },
     { language: { id: '529', name: [] }, name: null },
     { language: null, name: null }
   ])(
     'reads language name $name alongside its ID without exposing team data',
     async ({ language, name }) => {
-      const { invoke, db } = fixture()
+      const languageId = language?.id ?? '529'
+      const { invoke, db } = fixture(false, languageId)
       db.journey.findUniqueOrThrow.mockResolvedValue({
         title: 'private-title',
-        languageId: '529',
+        languageId,
         displayTitle: null,
         seoTitle: null,
         chatButtons: []
       } as never)
-      vi.mocked(graphqlRequest).mockResolvedValue({ language })
+      const schema = buildSchema(`
+        type LanguageName { value: String!, languageId: ID!, primary: Boolean! }
+        type Language { id: ID!, name(languageId: ID, primary: Boolean): [LanguageName!]! }
+        type Query { language(id: ID!): Language }
+      `)
+      vi.mocked(graphqlRequest).mockImplementation(async (query, variables) => {
+        const result = await graphql({
+          schema,
+          source: query,
+          variableValues: variables,
+          rootValue: {
+            language: language && {
+              id: language.id,
+              name: (args: { languageId?: string; primary?: boolean }) =>
+                language.name.filter((entry) =>
+                  args.languageId == null && args.primary == null
+                    ? entry.languageId === '529' || entry.primary
+                    : entry.languageId === args.languageId ||
+                      entry.primary === args.primary
+                )
+            }
+          }
+        })
+        expect(result.errors).toBeUndefined()
+        return result.data ?? {}
+      })
       const request = readRequest.parse({
         tool: 'journey_read',
         input: { journeyId: 'journey', view: 'settings' }
@@ -211,11 +258,11 @@ describe('dynamic private owner release', () => {
       expect(response.status).toBe(200)
       const { data } = await response.json()
       expect(data.settings).toMatchObject({
-        languageId: '529',
+        languageId,
         languageName: name
       })
       expect(graphqlRequest).toHaveBeenCalledWith(expect.any(String), {
-        id: '529'
+        id: languageId
       })
       expect(data).not.toHaveProperty('team')
       expect(data).not.toHaveProperty('teamId')
