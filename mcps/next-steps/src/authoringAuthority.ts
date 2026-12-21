@@ -1,3 +1,5 @@
+import type { Logger } from 'pino'
+
 import { isDynamicPolicy } from '@core/yoga/mcp/accessPolicy'
 import {
   authoringPlan,
@@ -22,9 +24,13 @@ export interface AuthoringConfig extends ReadTrust {
 /** Private owning-service route. Neither an OAuth token nor a caller UID works. */
 export function createAuthoringAuthority(
   config: AuthoringConfig,
-  features: AuthoringFeatures
+  features: AuthoringFeatures,
+  logger?: Pick<Logger, 'info'>
 ) {
   return async (request: Request): Promise<Response> => {
+    const startedAt = Date.now()
+    let gatedPhase: 'planning' | 'commit' | undefined
+    let outcome = 'denied'
     try {
       if (
         request.method !== 'POST' ||
@@ -37,6 +43,7 @@ export function createAuthoringAuthority(
       const plan = authoringPlan.parse(
         await boundedJson(new Response(request.body), 4096)
       )
+      gatedPhase = plan.phase
       if (
         !sameSecret(
           request.headers.get('x-mcp-signature') ?? '',
@@ -59,15 +66,25 @@ export function createAuthoringAuthority(
         plan.features.some((feature) => !available.includes(feature))
       )
         throw new Error('Access denied')
-      return Response.json(
+      const response = Response.json(
         issueAuthoringDecision(credential, plan, claims, config.internalSecret),
         { headers: { 'Cache-Control': 'no-store' } }
       )
+      outcome = 'permitted'
+      return response
     } catch {
       return Response.json(
         { error: 'ACCESS_DENIED_OR_NOT_FOUND' },
         { status: 403, headers: { 'Cache-Control': 'no-store' } }
       )
+    } finally {
+      if (gatedPhase)
+        logger?.info({
+          event: 'authoring_gated_save',
+          phase: gatedPhase,
+          outcome,
+          durationMs: Date.now() - startedAt
+        })
     }
   }
 }
