@@ -1623,6 +1623,8 @@ describe('owning structure planner', () => {
             muted: false
           })
         } else {
+          if (starter.kind === 'intro')
+            expect(target).toMatchObject({ fullscreen: false })
           expect(
             created.find((block) => block.id === target?.coverBlockId)
           ).toMatchObject({
@@ -1671,6 +1673,75 @@ describe('owning structure planner', () => {
             expect(iconNames).toContain('SendRounded')
           }
         }
+      }
+    )
+
+    it.each(
+      ['step_add', 'card_set'].flatMap((layoutCommand) =>
+        [false, true].flatMap((fullscreen) =>
+          [false, true].map((starterFirst) => ({
+            layoutCommand,
+            fullscreen,
+            starterFirst
+          }))
+        )
+      )
+    )(
+      'uses the explicit $layoutCommand layout $fullscreen with Intro first: $starterFirst',
+      async ({ layoutCommand, fullscreen, starterFirst }) => {
+        const target = layoutCommand === 'step_add' ? card : { id: 'cc' }
+        const layout: StructureCommands[number] =
+          layoutCommand === 'step_add'
+            ? {
+                type: 'step_add',
+                key: 'new_step',
+                cardKey: card.local,
+                placement: end,
+                card: { fullscreen }
+              }
+            : { type: 'card_set', blockId: 'cc', fullscreen }
+        const starter: CardStarterCommand = {
+          type: 'card_starter_apply',
+          card: target,
+          key: 'starter',
+          starter: { kind: 'intro', source: videoSource }
+        }
+        const { commands } = editInput.parse({
+          journeyId: journey.id,
+          expectedRevision: '0',
+          idempotencyKey: 'intro-explicit-layout',
+          commands: starterFirst ? [starter, layout] : [layout, starter]
+        })
+        const saving = planStructure(tx, journey, commands, media)
+        if (fullscreen) {
+          await expect(saving).rejects.toThrow('VALIDATION_FAILED')
+          expect(tx.block.create).not.toHaveBeenCalled()
+          expect(tx.block.update).not.toHaveBeenCalled()
+          return
+        }
+        const result = await saving
+        const cardId = 'id' in target ? target.id : result.idMap[target.local]
+        const cardWrite = result.blockWrites.find(({ id }) => id === cardId)
+        expect(cardWrite?.create ?? cardWrite?.patch).toMatchObject({
+          fullscreen: false,
+          coverBlockId: expect.any(String)
+        })
+        expect(
+          result.blockWrites.find(
+            ({ create }) => create?.id === result.idMap.starter_title
+          )?.create
+        ).toMatchObject({
+          parentBlockId: cardId,
+          typename: 'TypographyBlock',
+          content: "Jesus: History's Most Influential Figure?"
+        })
+        expect(
+          result.blockWrites.find(
+            ({ create }) =>
+              create?.parentBlockId === cardId &&
+              create?.typename === 'VideoBlock'
+          )?.create
+        ).toMatchObject({ autoplay: true, muted: true, parentOrder: null })
       }
     )
 

@@ -428,6 +428,9 @@ describe('media placement guidance in tool discovery', () => {
         'social-share image',
         'video poster',
         'Card cover video for short ambient motion',
+        'Supported cover playback requires Contained with Card fullscreen: false',
+        'If the user explicitly chose Expanded, explain that background video requires Contained and ask before changing the layout',
+        'When choosing the design yourself, select Contained and attach the video cover together in one journey_edit batch',
         'autoplay: true and muted: true',
         'subtitleLanguageId: null and showGeneratedSubtitles: false',
         'without sound or waiting for video completion',
@@ -519,20 +522,27 @@ describe('media placement guidance in tool discovery', () => {
         source: { source: 'library', id: 'approved-image-id' },
         alt: 'Diagram of the four laws, numbered in reading order'
       })
-      expect(examples[4]).toContainEqual({
-        type: 'media_slot_set',
-        target: { slot: 'cover', owner: { id: 'ambient-card-id' } },
-        media: {
-          kind: 'video',
-          source: { source: 'internal', videoId: 'clip-id', languageId: '529' },
-          settings: {
-            autoplay: true,
-            muted: true,
-            subtitleLanguageId: null,
-            showGeneratedSubtitles: false
+      expect(examples[4]).toEqual([
+        { type: 'card_set', blockId: 'ambient-card-id', fullscreen: false },
+        {
+          type: 'media_slot_set',
+          target: { slot: 'cover', owner: { id: 'ambient-card-id' } },
+          media: {
+            kind: 'video',
+            source: {
+              source: 'internal',
+              videoId: 'clip-id',
+              languageId: '529'
+            },
+            settings: {
+              autoplay: true,
+              muted: true,
+              subtitleLanguageId: null,
+              showGeneratedSubtitles: false
+            }
           }
         }
-      })
+      ])
       expect(examples[5]).toEqual([
         { type: 'card_set', blockId: 'watch-card-id', fullscreen: true },
         {
