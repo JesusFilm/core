@@ -190,6 +190,7 @@ export async function runIfLeader(
         return (await renewLock()) !== 0
       } catch (error) {
         logger?.error({ error }, 'failed to verify leader lock before retry')
+        if (!isRenewingLease(generation)) return false
         await waitForNextRenewal()
       }
     }
@@ -217,9 +218,9 @@ export async function runIfLeader(
     const earlierRun = inFlightTaskRun
     if (earlierRun == null) return startTaskRun()
     await earlierRun
-    if (taskHasRun || !isLeader || generation !== leaseGeneration) return
+    if (taskHasRun || !isRenewingLease(generation)) return
     const stillOwnsLock = await confirmLeaseOwnership(generation)
-    if (!stillOwnsLock || !isLeader || generation !== leaseGeneration) return
+    if (!stillOwnsLock || !isRenewingLease(generation)) return
     return runTaskOnce(generation)
   }
 

@@ -19,15 +19,18 @@ const CONTEND_DELAY_MS = 100
 
 type RenewResponse = number | Error
 
-function createDeferred(): {
-  promise: Promise<void>
+function createDeferred<T = void>(): {
+  promise: Promise<T>
+  resolve: (value: T) => void
   reject: (error: Error) => void
 } {
+  let resolve: (value: T) => void = () => undefined
   let reject: (error: Error) => void = () => undefined
-  const promise = new Promise<void>((_resolve, rejectPromise) => {
+  const promise = new Promise<T>((resolvePromise, rejectPromise) => {
+    resolve = resolvePromise
     reject = rejectPromise
   })
-  return { promise, reject }
+  return { promise, resolve, reject }
 }
 
 function queueRenewResponses(responses: RenewResponse[]): void {
@@ -102,6 +105,51 @@ describe('runIfLeader', () => {
     firstStartup.reject(new Error('startup failed'))
     await vi.advanceTimersByTimeAsync(RENEW_INTERVAL_MS * 4)
 
+    expect(task).toHaveBeenCalledTimes(1)
+  })
+
+  it('cancels the deferred startup when release stops renewal while ownership confirmation is pending', async () => {
+    const signalHandlers = new Map<string, () => void>()
+    vi.spyOn(process, 'once').mockImplementation(((
+      event: string,
+      listener: () => void
+    ) => {
+      signalHandlers.set(event, listener)
+      return process
+    }) as typeof process.once)
+    vi.spyOn(process, 'exit').mockImplementation((() => undefined) as never)
+
+    const firstStartup = createDeferred()
+    const ownershipCheck = createDeferred<number>()
+    const releaseCommand = createDeferred<number>()
+    const task = vi
+      .fn<() => Promise<void>>()
+      .mockReturnValueOnce(firstStartup.promise)
+      .mockResolvedValue(undefined)
+
+    let renewCalls = 0
+    redisMock.eval.mockImplementation(async (script: string) => {
+      if (!script.includes('PEXPIRE')) return releaseCommand.promise
+      renewCalls += 1
+      if (renewCalls === 1) return 0
+      return ownershipCheck.promise
+    })
+
+    await startupPendingAcrossReacquisition(task)
+    expect(task).toHaveBeenCalledTimes(1)
+
+    firstStartup.reject(new Error('startup failed'))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(renewCalls).toBe(2)
+
+    signalHandlers.get('SIGTERM')?.()
+    ownershipCheck.resolve(1)
+    await vi.advanceTimersByTimeAsync(0)
+
+    expect(task).toHaveBeenCalledTimes(1)
+
+    releaseCommand.resolve(1)
+    await vi.advanceTimersByTimeAsync(RENEW_INTERVAL_MS * 2)
     expect(task).toHaveBeenCalledTimes(1)
   })
 })
