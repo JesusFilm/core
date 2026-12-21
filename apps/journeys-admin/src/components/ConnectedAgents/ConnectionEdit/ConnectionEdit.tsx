@@ -368,7 +368,8 @@ export function ConnectionEdit({
                         {
                           expiry: formatConnectionExpiry(
                             review.renewal.previewExpiresAt,
-                            locale
+                            locale,
+                            { includeTime: true }
                           )
                         }
                       )}

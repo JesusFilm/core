@@ -9,6 +9,7 @@ import {
   fingerprint,
   readRequest,
   signEnvelope,
+  verifyEnvelope,
   verifyReadCredential
 } from '@core/yoga/mcp/readContract'
 
@@ -111,6 +112,117 @@ const requests: ReadRequest[] = [
     }
   }
 ]
+
+describe('MCP connection credential verification', () => {
+  const now = new Date('2026-12-21T00:00:00Z')
+  function fixture() {
+    const db = mockDeep<Database>()
+    const connection = {
+      ...dynamicPolicy,
+      id: 'connection',
+      userId: 'alice',
+      clientId: 'client',
+      grantId: 'grant',
+      mode: 'view',
+      journeyIds: [],
+      environment: 'local',
+      expiresAt: new Date(now.getTime() + 60000),
+      revokedAt: null,
+      firebaseAuthTime: 123,
+      firebaseCreatedAt: 'created'
+    }
+    const token = {
+      grantId: 'grant',
+      accountId: 'alice',
+      clientId: 'client',
+      aud: config.AUTH_AUDIENCE,
+      exp: now.getTime() / 1000 + 300,
+      scope: 'journeys:read'
+    }
+    const find = vi.fn().mockResolvedValue(token)
+    const identity = mockDeep<Identity>()
+    db.userAIAgent.findUnique.mockResolvedValue(connection as never)
+    vi.mocked(databaseTime).mockResolvedValue(now)
+    const authority = createReadAuthority(config, db, identity, {
+      AccessToken: { find }
+    } as unknown as OidcProvider)
+    const authenticate = (secret = config.AUTH_EXCHANGE_CLIENT_SECRET) =>
+      authority('/internal/reads/authenticate', `Bearer ${secret}`, {
+        token: 'controlled-access-token'
+      })
+    return { db, connection, token, find, identity, authenticate }
+  }
+
+  it('authenticates a read-only connection without granting journey access or creating an executor', async () => {
+    const { db, identity, authenticate } = fixture()
+    expect(await authenticate()).toEqual({ active: true })
+    expect(identity.check).toHaveBeenCalledExactlyOnceWith({
+      userId: 'alice',
+      authTime: 123,
+      createdAt: 'created'
+    })
+    expect(db.readExecutor.upsert).not.toHaveBeenCalled()
+    expect(db.$transaction).not.toHaveBeenCalled()
+  })
+
+  it('requires the MCP exchange credential before looking up a bearer token', async () => {
+    const { find, authenticate } = fixture()
+    await expect(authenticate('wrong-secret')).rejects.toThrow('Access denied')
+    expect(find).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    undefined,
+    { grantId: undefined },
+    { exp: undefined },
+    { exp: now.getTime() / 1000 },
+    { aud: 'https://other.example/mcp' }
+  ])(
+    'returns only an inactive outcome for an invalid token: %j',
+    async (patch) => {
+      const { token, find, authenticate } = fixture()
+      find.mockResolvedValue(
+        patch === undefined ? undefined : { ...token, ...patch }
+      )
+      expect(await authenticate()).toEqual({ active: false })
+    }
+  )
+
+  it.each([
+    { revokedAt: now },
+    { expiresAt: now },
+    { userId: 'bob' },
+    { clientId: 'other-client' },
+    { environment: 'stage' }
+  ])(
+    'returns only an inactive outcome for an invalid connection: %j',
+    async (patch) => {
+      const { connection, authenticate } = fixture()
+      Object.assign(connection, patch)
+      expect(await authenticate()).toEqual({ active: false })
+    }
+  )
+
+  it('returns inactive for a missing connection or a definitively ineligible identity', async () => {
+    const { db, identity, authenticate } = fixture()
+    db.userAIAgent.findUnique.mockResolvedValueOnce(null)
+    expect(await authenticate()).toEqual({ active: false })
+    identity.check.mockRejectedValueOnce(new IdentityIneligible('disabled'))
+    expect(await authenticate()).toEqual({ active: false })
+  })
+
+  it('propagates verifier failures without declaring the connection invalid', async () => {
+    const { db, find, identity, authenticate } = fixture()
+    find.mockRejectedValueOnce(new Error('provider unavailable'))
+    await expect(authenticate()).rejects.toThrow('provider unavailable')
+    db.userAIAgent.findUnique.mockRejectedValueOnce(
+      new Error('database unavailable')
+    )
+    await expect(authenticate()).rejects.toThrow('database unavailable')
+    identity.check.mockRejectedValueOnce(new Error('identity unavailable'))
+    await expect(authenticate()).rejects.toThrow('identity unavailable')
+  })
+})
 
 describe('current connection activity eligibility', () => {
   const now = new Date('2026-12-04T00:00:00Z')
@@ -303,11 +415,20 @@ describe('versioned dynamic exchange', () => {
         })
       }
     } as unknown as OidcProvider
+    const identity = {
+      check: vi.fn().mockResolvedValue({
+        key: 'alice',
+        firstName: 'Private Alice',
+        email: 'private-alice@synthetic.example'
+      })
+    }
+    const log = vi.fn()
     const authority = createReadAuthority(
       config,
       db,
-      { check: vi.fn() } as unknown as Identity,
-      provider
+      identity as unknown as Identity,
+      provider,
+      { info: log }
     )
     const exchange = (request: unknown) =>
       authority(
@@ -319,7 +440,7 @@ describe('versioned dynamic exchange', () => {
           request
         }
       )
-    return { db, connection, exchange, authority }
+    return { db, connection, exchange, authority, identity, log }
   }
 
   beforeEach(() => {
@@ -329,6 +450,95 @@ describe('versioned dynamic exchange', () => {
     ])
     vi.mocked(lockGates).mockReset().mockResolvedValue(undefined)
   })
+
+  it('returns verified targeting only beside the private credential', async () => {
+    const { exchange, identity, log } = fixture('edit')
+    const result = (await exchange({
+      tool: 'journeys_list',
+      input: { limit: 20 }
+    })) as { credential: string; targeting: unknown }
+    expect(result.targeting).toEqual({
+      key: 'alice',
+      firstName: 'Private Alice',
+      email: 'private-alice@synthetic.example'
+    })
+    expect(identity.check).toHaveBeenCalledOnce()
+    const claims = verifyEnvelope(result.credential, config.AUTH_JWKS.keys[0], {
+      issuer: config.AUTH_ISSUER,
+      audience: config.AUTH_READ_GATEWAY_AUDIENCE!,
+      environment: 'local',
+      purpose: 'gateway-dynamic-read-v1'
+    })
+    expect(claims.subject).toBe('alice')
+    expect(JSON.stringify(claims)).not.toMatch(
+      /Private Alice|private-alice|targeting|firstName|email/
+    )
+    expect(log).toHaveBeenCalledWith({
+      event: 'mcp_identity_lookup',
+      requestId: claims.requestId,
+      timestamp: expect.any(String),
+      operation: 'journeys_list',
+      outcome: 'verified',
+      durationMs: expect.any(Number)
+    })
+    expect(JSON.stringify(log.mock.calls)).not.toMatch(
+      /alice|Private Alice|synthetic-token|private-alice|firstName|email/
+    )
+  })
+
+  it.each(['disabled', 'unavailable', 'mismatched'])(
+    'never issues a credential for %s identity',
+    async (failure) => {
+      const { exchange, identity, log, db } = fixture('edit')
+      if (failure === 'disabled')
+        identity.check.mockRejectedValueOnce(
+          new IdentityIneligible('private disabled identity')
+        )
+      else if (failure === 'unavailable')
+        identity.check.mockRejectedValueOnce(
+          new Error('private dependency error')
+        )
+      else identity.check.mockResolvedValueOnce({ key: 'bob' })
+      await expect(
+        exchange({ tool: 'journeys_list', input: { limit: 20 } })
+      ).rejects.toThrow()
+      expect(log).toHaveBeenCalledWith(
+        expect.objectContaining({
+          outcome: failure === 'unavailable' ? 'unavailable' : 'ineligible'
+        })
+      )
+      expect(db.$transaction).not.toHaveBeenCalled()
+      expect(JSON.stringify(log.mock.calls)).not.toMatch(
+        /private|alice|bob|synthetic-token/
+      )
+    }
+  )
+
+  it('supports an older identity adapter without inventing targeting', async () => {
+    const { exchange, identity, log } = fixture('edit')
+    identity.check.mockResolvedValueOnce(undefined)
+    const result = await exchange({
+      tool: 'journeys_list',
+      input: { limit: 20 }
+    })
+    expect(result).toEqual({ credential: expect.any(String) })
+    expect(log).toHaveBeenCalledWith(
+      expect.objectContaining({ outcome: 'targeting_absent' })
+    )
+  })
+
+  it.each(['userId', 'clientId'] as const)(
+    'rejects a changed %s before issuing subject-bound targeting',
+    async (field) => {
+      const { exchange, connection, db } = fixture('edit')
+      db.userAIAgent.findUniqueOrThrow
+        .mockResolvedValueOnce(connection)
+        .mockResolvedValueOnce({ ...connection, [field]: 'different' })
+      await expect(
+        exchange({ tool: 'journeys_list', input: { limit: 20 } })
+      ).rejects.toThrow('Access denied')
+    }
+  )
 
   it.each(['view', 'edit'])(
     'issues bounded read authority for %s without copying a grant list',
