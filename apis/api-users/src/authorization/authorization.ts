@@ -86,7 +86,8 @@ function securityAction(path: string): AuditAction | undefined {
   if (path.startsWith('/internal/permissions/')) return 'permission_change'
   if (path === '/internal/reads/exchange') return 'read_exchange'
   if (path.startsWith('/internal/reads/')) return 'read_accept'
-  if (path === '/connections') return 'connection_view'
+  if (path === '/connections' || path === '/connections/active-edit')
+    return 'connection_view'
   if (/^\/connections\/[^/]+\/name$/.test(path)) return 'connection_name'
   if (
     path === '/connection-completion' ||

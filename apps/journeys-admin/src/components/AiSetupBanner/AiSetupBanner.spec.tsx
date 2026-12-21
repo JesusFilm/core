@@ -29,6 +29,20 @@ const session = vi.hoisted(() => ({
   signedIn: true,
   teamId: 'team'
 }))
+const authStateReady = vi.hoisted(() =>
+  vi.fn(async (): Promise<void> => undefined)
+)
+const getIdToken = vi.hoisted(() => vi.fn(async () => 'token'))
+const authListeners = vi.hoisted(
+  () => new Set<(user: { uid: string } | null) => void>()
+)
+vi.mock('firebase/auth', async (original) => ({
+  ...(await original<typeof import('firebase/auth')>()),
+  onAuthStateChanged: vi.fn((_auth, callback) => {
+    authListeners.add(callback)
+    return () => authListeners.delete(callback)
+  })
+}))
 const push = vi.hoisted(() => vi.fn(async () => true))
 vi.mock('next/router', () => ({ useRouter: () => ({ push, query: {} }) }))
 vi.mock('@core/journeys/ui/TeamProvider', () => ({
@@ -39,23 +53,27 @@ vi.mock('@core/journeys/ui/TeamProvider', () => ({
 vi.mock('../../libs/auth', () => ({
   useAuth: () => ({
     user: session.signedIn
-      ? { id: session.accountId, isAnonymous: session.anonymous }
+      ? {
+          id: session.accountId,
+          token: 'page-token',
+          isAnonymous: session.anonymous
+        }
       : null
   })
 }))
 vi.mock('../../libs/auth/firebase', () => ({
   getFirebaseAuth: () => ({
-    authStateReady: async () => undefined,
+    authStateReady,
     currentUser: {
       get uid() {
         return session.firebaseId
       },
-      getIdToken: async () => 'token'
+      getIdToken
     }
   })
 }))
 
-const invitation = 'Connect an AI agent to help edit your journeys.'
+const invitation = 'Want an AI agent to help edit your journeys?'
 function bannerProfile(collapsed: boolean | null, userId = 'alice') {
   return {
     __typename: 'JourneyProfile',
@@ -228,7 +246,26 @@ function connections(
     { connections: [], nextCursor: null }
   ]
 ) {
-  const fetchMock = vi.fn()
+  const fetchMock = vi.fn().mockResolvedValueOnce({
+    ok: true,
+    json: async () => ({
+      hasActiveEditConnection: pages.some((page) =>
+        page.connections.some((value) => {
+          const connection = value as typeof grant & {
+            credentialsPending?: boolean
+            change?: { status: string }
+          }
+          return (
+            connection.mode === 'edit' &&
+            connection.status === 'active' &&
+            Date.parse(connection.expiresAt) > Date.now() &&
+            !connection.credentialsPending &&
+            connection.change?.status !== 'pending'
+          )
+        })
+      )
+    })
+  })
   for (const page of pages)
     fetchMock.mockResolvedValueOnce({
       ok: true,
@@ -266,6 +303,8 @@ describe('AiSetupBanner', () => {
       value: { writeText }
     })
     connections()
+    authStateReady.mockReset().mockResolvedValue(undefined)
+    getIdToken.mockReset().mockResolvedValue('token')
   })
 
   it.each(['home', 'editor'])(
@@ -278,7 +317,7 @@ describe('AiSetupBanner', () => {
           : {})
       })
       expect(screen.getByTestId('AiSetupBanner')).toBeVisible()
-      const connect = await action('Connect an agent')
+      const connect = await action('Set up AI editing')
       await user.tab()
       expect(connect).toHaveFocus()
       await user.keyboard('{Enter}')
@@ -526,9 +565,133 @@ describe('AiSetupBanner', () => {
   ])('keeps setup reachable with unavailable settings: %j', async (config) => {
     const request = connections()
     renderBanner(config)
-    fireEvent.click(await action('Connect an agent'))
+    fireEvent.click(await action('Set up AI editing'))
     await waitFor(() => expect(push).toHaveBeenCalledWith('/agents#setup'))
-    if ('issuer' in config) expect(request).not.toHaveBeenCalled()
+    expect(request.mock.calls[0][0]).toBe(
+      '/api/agent-oauth/connections/active-edit'
+    )
+  })
+
+  it.each(['home', 'editor'])(
+    'uses one page-authenticated boolean request on %s before Firebase restores',
+    async (surface) => {
+      const request = connections()
+      session.firebaseId = ''
+      renderBanner(
+        surface === 'editor'
+          ? { onJourneyDetails: vi.fn(), currentJourney: journey }
+          : {}
+      )
+      expect(await action('Set up AI editing')).toBeVisible()
+      expect(request).toHaveBeenCalledOnce()
+      expect(request).toHaveBeenCalledWith(
+        '/api/agent-oauth/connections/active-edit',
+        expect.objectContaining({
+          method: 'POST',
+          credentials: 'omit',
+          body: '{}',
+          headers: {
+            Authorization: 'Bearer page-token',
+            'Content-Type': 'application/json'
+          }
+        })
+      )
+      expect(authStateReady).not.toHaveBeenCalled()
+      expect(getIdToken).not.toHaveBeenCalled()
+    }
+  )
+
+  it.each([null, { uid: 'bob' }])(
+    'discards an in-flight result after observed client session %j with stale page auth',
+    async (observed) => {
+      let finish: (value: unknown) => void = () => undefined
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(
+          () =>
+            new Promise((resolve) => {
+              finish = resolve
+            })
+        )
+      )
+      renderBanner()
+      await screen.findByRole('button', { name: 'Loading...' })
+      await act(async () => {
+        for (const listener of authListeners) listener(observed)
+        finish({
+          ok: true,
+          json: async () => ({ hasActiveEditConnection: true })
+        })
+      })
+      expect(session.accountId).toBe('alice')
+      expect(screen.queryByTestId('AiSetupBanner')).not.toBeInTheDocument()
+      expect(
+        screen.queryByRole('button', { name: 'Try now' })
+      ).not.toBeInTheDocument()
+    }
+  )
+
+  it('starts a fresh check when the page account signs back in after an observed sign-out', async () => {
+    const request = vi
+      .fn()
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({ hasActiveEditConnection: true })
+      })
+      .mockResolvedValue({
+        ok: true,
+        json: async () => ({ hasActiveEditConnection: false })
+      })
+    vi.stubGlobal('fetch', request)
+    renderBanner()
+    await action('Try now')
+    await act(async () => {
+      for (const listener of authListeners) listener(null)
+    })
+    expect(screen.queryByTestId('AiSetupBanner')).not.toBeInTheDocument()
+    await act(async () => {
+      for (const listener of [...authListeners]) listener({ uid: 'alice' })
+    })
+    expect(await action('Set up AI editing')).toBeVisible()
+    expect(request).toHaveBeenCalledTimes(2)
+  })
+
+  it.each([{}, { hasActiveEditConnection: 'true' }, { connections: [] }])(
+    'keeps an invalid success payload %j retryable',
+    async (payload) => {
+      vi.stubGlobal(
+        'fetch',
+        vi.fn().mockResolvedValue({ ok: true, json: async () => payload })
+      )
+      renderBanner()
+      expect(await action('Try again')).toBeVisible()
+      expect(screen.queryByText(invitation)).not.toBeInTheDocument()
+      expect(
+        screen.queryByRole('button', { name: 'Try now' })
+      ).not.toBeInTheDocument()
+    }
+  )
+
+  it('waits for Firebase restoration only after a setup click and then checks the account', async () => {
+    let ready: () => void = () => undefined
+    authStateReady.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          ready = resolve
+        })
+    )
+    const request = connections()
+    session.firebaseId = ''
+    renderBanner()
+    fireEvent.click(await action('Set up AI editing'))
+    expect(request).toHaveBeenCalledOnce()
+    expect(getIdToken).not.toHaveBeenCalled()
+    await act(async () => {
+      session.firebaseId = 'alice'
+      ready()
+    })
+    await waitFor(() => expect(push).toHaveBeenCalledWith('/agents#setup'))
+    expect(getIdToken).toHaveBeenCalled()
   })
 
   it('disables the action while checking connections', async () => {
@@ -573,7 +736,7 @@ describe('AiSetupBanner', () => {
         </>
       )
     })
-    await screen.findAllByRole('button', { name: 'Connect an agent' })
+    await screen.findAllByRole('button', { name: 'Set up AI editing' })
     await user.tab()
     await user.tab()
     expect(
@@ -586,35 +749,62 @@ describe('AiSetupBanner', () => {
     expect(screen.queryByText(invitation)).not.toBeInTheDocument()
   })
 
-  it.each([
-    {
-      name: 'no connections',
-      grants: [],
-      label: 'Connect an agent',
-      destination: '/agents#setup'
-    },
-    {
-      name: 'expired or pending connections',
-      grants: [
-        { ...grant, status: 'pending' },
-        { ...grant, status: 'disconnected' },
-        { ...grant, status: 'expired' },
-        { ...grant, expiresAt: '2000-01-01T00:00:00Z' }
-      ],
-      label: 'Connect an agent',
-      destination: '/agents#setup'
-    },
-    {
-      name: 'view access',
-      grants: [grant],
-      label: 'Get edit access',
-      destination: '/agents?help=access#setup'
-    }
-  ])(
-    'routes $name to help and records an account-owned setup attempt',
-    async ({ grants, label, destination }) => {
+  it.each(
+    [
+      {
+        name: 'no connections',
+        grants: [],
+        label: 'Set up AI editing',
+        destination: '/agents#setup'
+      },
+      {
+        name: 'expired or pending connections',
+        grants: [
+          { ...grant, status: 'pending' },
+          { ...grant, status: 'disconnected' },
+          { ...grant, status: 'expired' },
+          { ...grant, expiresAt: '2000-01-01T00:00:00Z' }
+        ],
+        label: 'Set up AI editing',
+        destination: '/agents#setup'
+      },
+      ...[
+        {
+          name: 'revoked edit',
+          connection: { ...grant, mode: 'edit', status: 'disconnected' }
+        },
+        {
+          name: 'pending-change edit',
+          connection: { ...grant, mode: 'edit', change: { status: 'pending' } }
+        },
+        {
+          name: 'pending-credentials edit',
+          connection: { ...grant, mode: 'edit', credentialsPending: true }
+        }
+      ].map(({ name, connection }) => ({
+        name,
+        grants: [connection],
+        label: 'Set up AI editing',
+        destination: '/agents#setup'
+      })),
+      {
+        name: 'view access',
+        grants: [grant],
+        label: 'Set up AI editing',
+        destination: '/agents#setup'
+      }
+    ].flatMap((scenario) =>
+      ['home', 'editor'].map((surface) => ({ ...scenario, surface }))
+    )
+  )(
+    'routes $name on $surface to help and records an account-owned setup attempt',
+    async ({ grants, label, destination, surface }) => {
       const request = connections([{ connections: grants, nextCursor: null }])
-      renderBanner()
+      renderBanner(
+        surface === 'editor'
+          ? { onJourneyDetails: vi.fn(), currentJourney: journey }
+          : {}
+      )
       fireEvent.click(await action(label))
       await waitFor(() => expect(push).toHaveBeenCalledWith(destination))
       expect(
@@ -948,7 +1138,7 @@ describe('AiSetupBanner', () => {
         )
         .mockResolvedValue({
           ok: true,
-          json: async () => ({ connections: [], nextCursor: null })
+          json: async () => ({ hasActiveEditConnection: false })
         })
     )
     const view = renderBanner({ mocks: [profileRead(null, 'bob')] })
@@ -959,22 +1149,141 @@ describe('AiSetupBanner', () => {
     resolve({
       ok: true,
       json: async () => ({
-        connections: [{ ...grant, mode: 'edit' }],
-        nextCursor: null
+        hasActiveEditConnection: true
       })
     })
-    expect(await action('Connect an agent')).toBeVisible()
+    expect(await action('Set up AI editing')).toBeVisible()
     expect(
       screen.queryByRole('button', { name: 'Try now' })
     ).not.toBeInTheDocument()
   })
 
-  it('opens setup after a failed connection lookup', async () => {
-    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('unavailable')))
+  it.each(['home', 'editor'])(
+    'retries an expired page token with the current same-account token on %s',
+    async (surface) => {
+      const request = vi
+        .fn()
+        .mockResolvedValueOnce({ ok: false, status: 401 })
+        .mockResolvedValue({
+          ok: true,
+          json: async () => ({ hasActiveEditConnection: false })
+        })
+      vi.stubGlobal('fetch', request)
+      renderBanner(
+        surface === 'editor'
+          ? { onJourneyDetails: vi.fn(), currentJourney: journey }
+          : {}
+      )
+      expect(
+        await screen.findByText('Could not check AI editing access. Try again.')
+      ).toBeVisible()
+      expect(screen.queryByText(invitation)).not.toBeInTheDocument()
+      expect(
+        screen.queryByRole('button', { name: 'Try now' })
+      ).not.toBeInTheDocument()
+      expect(authStateReady).not.toHaveBeenCalled()
+      expect(getIdToken).not.toHaveBeenCalled()
+      expect(request.mock.calls[0][1].headers.Authorization).toBe(
+        'Bearer page-token'
+      )
+      fireEvent.click(await action('Try again'))
+      expect(await action('Set up AI editing')).toBeVisible()
+      expect(push).not.toHaveBeenCalled()
+      expect(request).toHaveBeenCalledTimes(2)
+      expect(authStateReady).toHaveBeenCalledOnce()
+      expect(getIdToken).toHaveBeenCalledOnce()
+      expect(request.mock.calls[1][1].headers.Authorization).toBe(
+        'Bearer token'
+      )
+    }
+  )
+
+  it('keeps token refresh failures retryable without resending the page token', async () => {
+    const request = vi.fn().mockResolvedValue({ ok: false, status: 401 })
+    vi.stubGlobal('fetch', request)
+    getIdToken.mockRejectedValueOnce(new Error('unavailable'))
     renderBanner()
-    fireEvent.click(await action('Connect an agent'))
-    await waitFor(() => expect(push).toHaveBeenCalledWith('/agents#setup'))
+    fireEvent.click(await action('Try again'))
+    await waitFor(() => expect(getIdToken).toHaveBeenCalledOnce())
+    expect(await action('Try again')).toBeVisible()
+    expect(request).toHaveBeenCalledOnce()
+    expect(screen.queryByText(invitation)).not.toBeInTheDocument()
+    request.mockResolvedValue({
+      ok: true,
+      json: async () => ({ hasActiveEditConnection: true })
+    })
+    fireEvent.click(await action('Try again'))
+    expect(await action('Try now')).toBeVisible()
+    expect(request).toHaveBeenCalledTimes(2)
+    expect(request.mock.calls[1][1].headers.Authorization).toBe('Bearer token')
   })
+
+  it.each([
+    ['restoration', 'sign-out'],
+    ['restoration', 'account change'],
+    ['restoration', 'unmount'],
+    ['token', 'sign-out'],
+    ['token', 'account change'],
+    ['token', 'unmount']
+  ])('aborts retry after %s waits across %s', async (phase, change) => {
+    let finish: () => void = () => undefined
+    if (phase === 'restoration') {
+      authStateReady.mockImplementationOnce(
+        () =>
+          new Promise<void>((resolve) => {
+            finish = resolve
+          })
+      )
+    } else {
+      getIdToken.mockImplementationOnce(
+        () =>
+          new Promise<string>((resolve) => {
+            finish = () => resolve('token')
+          })
+      )
+    }
+    const request = vi.fn().mockResolvedValue({ ok: false, status: 401 })
+    vi.stubGlobal('fetch', request)
+    const view = renderBanner()
+    fireEvent.click(await action('Try again'))
+    await waitFor(() => {
+      expect(
+        phase === 'restoration' ? authStateReady : getIdToken
+      ).toHaveBeenCalledOnce()
+    })
+    await act(async () => {
+      if (change === 'unmount') view.unmount()
+      else {
+        session.firebaseId = change === 'sign-out' ? '' : 'bob'
+        for (const listener of authListeners) {
+          listener(change === 'sign-out' ? null : { uid: 'bob' })
+        }
+      }
+      finish()
+    })
+    expect(request).toHaveBeenCalledOnce()
+    expect(screen.queryByTestId('AiSetupBanner')).not.toBeInTheDocument()
+  })
+
+  it.each(['restoration', 'token'])(
+    'rejects an account mismatch after %s even before the auth observer fires',
+    async (phase) => {
+      const request = vi.fn().mockResolvedValue({ ok: false, status: 401 })
+      vi.stubGlobal('fetch', request)
+      if (phase === 'restoration') session.firebaseId = 'bob'
+      else
+        getIdToken.mockImplementationOnce(async () => {
+          session.firebaseId = 'bob'
+          return 'bob-token'
+        })
+      renderBanner()
+      fireEvent.click(await action('Try again'))
+      await waitFor(() => expect(authStateReady).toHaveBeenCalledOnce())
+      expect(await action('Try again')).toBeVisible()
+      expect(request).toHaveBeenCalledOnce()
+      if (phase === 'restoration') expect(getIdToken).not.toHaveBeenCalled()
+    }
+  )
 
   it('keeps a prepared editor prompt available when copying is refused', async () => {
     connections([

@@ -230,6 +230,7 @@ describe('agent OAuth browser routes', () => {
 
   it.each([
     '/connections',
+    '/connections/active-edit',
     '/connections/completion',
     '/connections/banner-start',
     '/connections/banner-completion',
@@ -327,16 +328,17 @@ describe('agent OAuth browser routes', () => {
     }
   )
 
-  it.each(['/connections', '/connections/connection-a/name'])(
-    'requires POST for %s',
-    async (path) => {
-      const result = response()
-      await handler(request(path), result.res)
-      expect(result.status).toHaveBeenCalledWith(405)
-      expect(result.setHeader).toHaveBeenCalledWith('Allow', 'POST')
-      expect(upstream).not.toHaveBeenCalled()
-    }
-  )
+  it.each([
+    '/connections',
+    '/connections/active-edit',
+    '/connections/connection-a/name'
+  ])('requires POST for %s', async (path) => {
+    const result = response()
+    await handler(request(path), result.res)
+    expect(result.status).toHaveBeenCalledWith(405)
+    expect(result.setHeader).toHaveBeenCalledWith('Allow', 'POST')
+    expect(upstream).not.toHaveBeenCalled()
+  })
 
   it('fails closed when the configured issuer does not match', async () => {
     vi.stubEnv('AUTH_ISSUER', 'https://other.example')
