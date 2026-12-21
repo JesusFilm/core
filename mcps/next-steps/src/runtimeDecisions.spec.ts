@@ -8,8 +8,14 @@ import {
 
 import pino from 'pino'
 
+import { createLaunchDarklyClient } from '@core/shared/ui/getLaunchDarklyClient'
+
 import { config } from '../test/helpers'
 
+import {
+  type AuthoringFeatures,
+  createAuthoringFeatures
+} from './authoringFeatures'
 import type { McpConfig } from './config'
 import { createRuntime } from './runtime'
 
@@ -17,18 +23,27 @@ vi.mock('node:http', async (importOriginal) => ({
   ...(await importOriginal<typeof import('node:http')>()),
   createServer: vi.fn()
 }))
+vi.mock('@core/shared/ui/getLaunchDarklyClient', () => ({
+  createLaunchDarklyClient: vi.fn()
+}))
 
-function fixture(overrides: Partial<McpConfig> = {}) {
-  const server = {
+function fixture(
+  overrides: Partial<McpConfig> = {},
+  ownedFeatures?: AuthoringFeatures
+) {
+  const server = Object.assign(new EventEmitter(), {
     setTimeout: vi.fn(),
     listen: vi.fn(),
     close: vi.fn((complete: () => void) => complete()),
     closeAllConnections: vi.fn()
-  }
+  })
   vi.mocked(createServer).mockReturnValue(
     server as unknown as ReturnType<typeof createServer>
   )
-  const features = { evaluate: vi.fn(), close: vi.fn(async () => undefined) }
+  const features = ownedFeatures ?? {
+    evaluate: vi.fn(),
+    close: vi.fn(async () => undefined)
+  }
   const runtime = createRuntime(
     { ...config(), ...overrides },
     {
@@ -121,4 +136,36 @@ describe('runtime decisions with a controlled HTTP server', () => {
     expect(features.close).toHaveBeenCalledOnce()
     expect(vi.getTimerCount()).toBe(0)
   })
+
+  it.each([false, true])(
+    'closes warmed SDK resources when listener startup fails with retry pending %s',
+    async (retryPending) => {
+      const closeSdk = vi.fn()
+      vi.mocked(createLaunchDarklyClient).mockImplementation(() => {
+        if (retryPending) throw new Error('controlled provider failure')
+        return {
+          on: vi.fn(),
+          waitForInitialization: async () => undefined,
+          close: closeSdk
+        } as unknown as ReturnType<typeof createLaunchDarklyClient>
+      })
+      const features = createAuthoringFeatures('controlled-sdk-key')
+      const { runtime, server } = fixture({}, features)
+      await vi.advanceTimersByTimeAsync(0)
+      server.listen.mockImplementation(() => {
+        server.emit('error', new Error('controlled listener failure'))
+      })
+      try {
+        await expect(runtime.listen()).rejects.toThrow(
+          'controlled listener failure'
+        )
+        expect(closeSdk).toHaveBeenCalledTimes(retryPending ? 0 : 1)
+        expect(vi.getTimerCount()).toBe(0)
+        await vi.advanceTimersByTimeAsync(60000)
+        expect(createLaunchDarklyClient).toHaveBeenCalledOnce()
+      } finally {
+        await runtime.shutdown()
+      }
+    }
+  )
 })
