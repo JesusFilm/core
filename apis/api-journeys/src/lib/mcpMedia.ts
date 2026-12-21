@@ -64,7 +64,6 @@ function validatePlayback(
   facts: {
     website: boolean
     background: boolean
-    fullscreen: boolean
     validateSubtitles: boolean
     languageId?: string
   }
@@ -102,8 +101,7 @@ function validatePlayback(
   }
   if (
     facts.background &&
-    (!facts.fullscreen ||
-      row.autoplay !== true ||
+    (row.autoplay !== true ||
       row.muted !== true ||
       subtitle !== null ||
       row.showGeneratedSubtitles === true)
@@ -225,16 +223,9 @@ export function applyMedia(
     validateSubtitles = true
   ): void => {
     const isBackground = background(row)
-    let card = row
-    while (card.typename !== 'CardBlock') {
-      const parent = parentOf(card)
-      if (!parent) denied()
-      card = get(parent)
-    }
     validatePlayback(row, metadata, {
       website: media?.website === true,
       background: isBackground,
-      fullscreen: card.fullscreen !== false,
       validateSubtitles,
       languageId: media?.languageId
     })
@@ -635,13 +626,14 @@ export async function validateMediaPlan(
     }
     if (
       isBackground &&
-      (card?.typename !== 'CardBlock' || card.coverBlockId !== write.id)
+      (card?.typename !== 'CardBlock' ||
+        card.coverBlockId !== write.id ||
+        card.fullscreen !== false)
     )
       invalid()
     validatePlayback(row, source, {
       website: projection?.website === true,
       background: isBackground,
-      fullscreen: card?.fullscreen !== false,
       languageId: projection?.languageId,
       validateSubtitles: Boolean(
         attaching ||
