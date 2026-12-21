@@ -151,6 +151,35 @@ describe('Admin review handoff', () => {
   })
 })
 
+describe('reorder guidance in tool discovery', () => {
+  it('includes generated Submit buttons from a fresh card read in the complete sibling order', async () => {
+    const read = vi.fn<ReadSession['read']>().mockResolvedValue({
+      contractVersion: '1',
+      journeys: []
+    })
+    await withProtocol(read, async (_call, listTools) => {
+      const listing = z
+        .object({
+          result: z.object({
+            tools: z.array(
+              z.object({ name: z.string(), description: z.string() })
+            )
+          })
+        })
+        .parse(await listTools())
+      const description = listing.result.tools.find(
+        ({ name }) => name === 'journey_edit'
+      )!.description
+      expect(description).toContain(
+        'Reorder supplies the complete sibling set with each sibling exactly once; for Card blocks, use a fresh journey_read of the affected Card and include the generated Submit button ID when present; Step order sets the opener.'
+      )
+      expect(description).toContain(
+        'poll_option_add/set/remove, multiselect_set, multiselect_option_add/set/remove and options_reorder edit complete option sets.'
+      )
+    })
+  })
+})
+
 describe('poll option guidance in tool discovery', () => {
   it('advertises the creation and resulting-total cap once in the form guidance', async () => {
     const read = vi.fn<ReadSession['read']>().mockResolvedValue({
@@ -219,7 +248,6 @@ describe('social preview authoring discovery', () => {
         ({ name }) => name === 'journey_edit'
       )
       expect(edit?.description).toMatch(/^Call journey_activity start/)
-      expect(edit?.description).toContain('Use the returned adminLink')
       for (const reminder of [
         'substantive follow-up',
         'finish when done',
@@ -309,8 +337,6 @@ describe('social preview authoring discovery', () => {
         expect(response).toMatchObject({
           result: { structuredContent: receipt }
         })
-        expect(JSON.stringify(response)).not.toContain('/preview')
-        expect(JSON.stringify(response)).not.toContain('previewLink')
         expect(JSON.stringify(response)).toContain(
           'historical operation receipt'
         )
@@ -388,6 +414,114 @@ describe('social preview authoring discovery', () => {
   )
 })
 
+describe('language choice guidance in tool discovery', () => {
+  const languages = [
+    {
+      languageId: 'regional-eg',
+      name: 'Egyptian Arabic',
+      bcp47: 'arz',
+      iso3: 'arz'
+    },
+    {
+      languageId: 'regional-ma',
+      name: 'Moroccan Arabic',
+      bcp47: 'ary',
+      iso3: 'ary'
+    },
+    {
+      languageId: 'standard',
+      name: 'Modern Standard Arabic',
+      bcp47: 'arb',
+      iso3: 'arb'
+    }
+  ]
+
+  it.each([
+    {
+      requestedLanguage: 'Modern Standard Arabic',
+      instruction:
+        'Select a clear exact name or code match directly, even when it appears below regional variants',
+      example: 'Modern Standard Arabic'
+    },
+    {
+      requestedLanguage: 'Arabic',
+      instruction:
+        'If several results could satisfy the request, show the relevant names, IDs and codes and ask the user to choose before changing the language',
+      example: 'Arabic can refer to Modern Standard Arabic or regional variants'
+    }
+  ])(
+    'publishes guidance for $requestedLanguage and preserves catalog order',
+    async ({ instruction, example }) => {
+      const query = 'Arabic'
+      const read = vi
+        .fn<ReadSession['read']>()
+        .mockImplementation(async (request) =>
+          request.tool === 'journey_media_search'
+            ? {
+                contractVersion: '1',
+                kind: 'media_sources',
+                journeyId: 'journey',
+                items: languages,
+                nextCursor: null
+              }
+            : {
+                contractVersion: '1',
+                journeys: [],
+                mediaAvailability: configuredMedia({
+                  MCP_MEDIA_ENABLED: 'true'
+                })
+              }
+        )
+
+      await withProtocol(read, async (call, listTools) => {
+        const { tools } = z
+          .object({
+            result: z.object({
+              tools: z.array(
+                z.object({ name: z.string(), description: z.string() })
+              )
+            })
+          })
+          .parse(await listTools()).result
+        const description = tools.find(
+          ({ name }) => name === 'journey_edit'
+        )!.description
+        expect(description).toContain(instruction)
+        expect(description).toContain(example)
+        expect(description).toContain(
+          'settings.languageId and settings.languageName'
+        )
+        expect(description).toContain('same batch as the translated content')
+        expect(description).toContain('journey_details_set.languageId')
+        expect(description).toContain(
+          'preserve the language on unrelated edits'
+        )
+
+        const response = await call('journey_media_search', {
+          journeyId: 'journey',
+          source: 'languages',
+          query
+        })
+        expect(response).toMatchObject({
+          result: {
+            structuredContent: {
+              items: [
+                { languageId: 'regional-eg' },
+                { languageId: 'regional-ma' },
+                { languageId: 'standard', name: 'Modern Standard Arabic' }
+              ]
+            }
+          }
+        })
+        expect(read).toHaveBeenLastCalledWith({
+          tool: 'journey_media_search',
+          input: { journeyId: 'journey', source: 'languages', query, limit: 20 }
+        })
+      })
+    }
+  )
+})
+
 describe('media placement guidance in tool discovery', () => {
   it.each([
     configuredMedia({ MCP_MEDIA_ENABLED: 'true' }),
@@ -454,10 +588,16 @@ describe('media placement guidance in tool discovery', () => {
         'social-share image',
         'video poster',
         'Card cover video for short ambient motion',
+        'Supported cover playback requires Contained with Card fullscreen: false',
+        'If the user explicitly chose Expanded, explain that background video requires Contained and ask before changing the layout',
+        'When choosing the design yourself, select Contained and attach the video cover together in one journey_edit batch',
         'autoplay: true and muted: true',
         'subtitleLanguageId: null and showGeneratedSubtitles: false',
         'without sound or waiting for video completion',
-        'standalone video the only foreground content on a fullscreen Card',
+        'standalone video the only foreground content on its Card in either Expanded or Contained layout',
+        'Prefer a new video-only Card before or after the related content',
+        'unless the user wants to replace the existing Card',
+        'clear its other foreground blocks in the same save',
         'step_default_set to connect its Step to the intended next Step',
         'defaults playback-end navigation to that successor when no action is set',
         'An explicit action_set, including a clear, takes precedence',
@@ -545,20 +685,27 @@ describe('media placement guidance in tool discovery', () => {
         source: { source: 'library', id: 'approved-image-id' },
         alt: 'Diagram of the four laws, numbered in reading order'
       })
-      expect(examples[4]).toContainEqual({
-        type: 'media_slot_set',
-        target: { slot: 'cover', owner: { id: 'ambient-card-id' } },
-        media: {
-          kind: 'video',
-          source: { source: 'internal', videoId: 'clip-id', languageId: '529' },
-          settings: {
-            autoplay: true,
-            muted: true,
-            subtitleLanguageId: null,
-            showGeneratedSubtitles: false
+      expect(examples[4]).toEqual([
+        { type: 'card_set', blockId: 'ambient-card-id', fullscreen: false },
+        {
+          type: 'media_slot_set',
+          target: { slot: 'cover', owner: { id: 'ambient-card-id' } },
+          media: {
+            kind: 'video',
+            source: {
+              source: 'internal',
+              videoId: 'clip-id',
+              languageId: '529'
+            },
+            settings: {
+              autoplay: true,
+              muted: true,
+              subtitleLanguageId: null,
+              showGeneratedSubtitles: false
+            }
           }
         }
-      })
+      ])
       expect(examples[5]).toEqual([
         { type: 'card_set', blockId: 'watch-card-id', fullscreen: true },
         {

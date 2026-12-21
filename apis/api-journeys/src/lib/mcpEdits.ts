@@ -675,7 +675,11 @@ export function createJourneyEditHandler(
               await hooks.checkpoint?.('after_child', context)
             })
             const { contentChanged, changes } = saved
-            if (contentChanged)
+            if (contentChanged) {
+              await tx.journey.update({
+                where: { id: journey.id },
+                data: { updatedAt: await editDatabaseTime(tx, hooks.now) }
+              })
               await captureJourneyEdits(tx, {
                 creatorId: claims.subject,
                 journeyId: journey.id,
@@ -688,6 +692,7 @@ export function createJourneyEditHandler(
                       : 'edit',
                 actionCount: saved.actionCount
               })
+            }
             await hooks.checkpoint?.('after_content', context)
             const revision = await readJourneyRevision(tx, journey.id)
             let focusStepId: string | null = null

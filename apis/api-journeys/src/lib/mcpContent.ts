@@ -257,6 +257,13 @@ export async function planContent(
       const ordered = siblings
         .filter((item) => item.parentOrder !== null)
         .sort((a, b) => a.parentOrder! - b.parentOrder!)
+      if (
+        ordered.some(
+          (item) =>
+            item.typename === 'VideoBlock' && item.id !== block.coverBlockId
+        )
+      )
+        throw new Error('VALIDATION_FAILED')
       const placement = command.placement
       const anchorId =
         placement.position === 'end' ? undefined : resolve(placement.blockId)

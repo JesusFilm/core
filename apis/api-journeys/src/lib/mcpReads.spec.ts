@@ -1,5 +1,6 @@
 import { generateKeyPairSync, randomUUID } from 'node:crypto'
 
+import { buildSchema, graphql } from 'graphql'
 import { mockDeep } from 'vitest-mock-extended'
 
 import type { PrismaClient } from '@core/prisma/journeys/client'
@@ -20,8 +21,11 @@ import {
   verifyReadCredential
 } from '@core/yoga/mcp/readContract'
 
+import { graphqlRequest } from './gateway/graphqlRequest'
 import { discoveryCursor } from './mcpDiscovery'
 import { createJourneyReadHandler, useJourneyMcpReads } from './mcpReads'
+
+vi.mock('./gateway/graphqlRequest', () => ({ graphqlRequest: vi.fn() }))
 
 vi.mock('@core/yoga/mcp/mediaAvailability', async (original) => {
   const actual =
@@ -67,12 +71,13 @@ const input = {
   input: { journeyId: 'journey', view: 'outline' as const, revision: '1' }
 }
 
-function fixture(media = false) {
+function fixture(media = false, languageId = '529') {
   const db = mockDeep<PrismaClient>()
   const journey = {
     id: 'journey',
     teamId: 'team',
     title: 'private-title',
+    languageId,
     status: 'published',
     aiEditingEnabled: true,
     aiEditingGeneration: 1n,
@@ -82,7 +87,9 @@ function fixture(media = false) {
   }
   db.journey.findMany
     .mockResolvedValue([journey] as never)
-    .mockResolvedValueOnce([{ id: 'journey', teamId: 'team' }] as never)
+    .mockResolvedValueOnce([
+      { id: 'journey', teamId: 'team', languageId }
+    ] as never)
   db.journeyProfile.findUnique.mockResolvedValue({
     acceptedTermsAt: new Date()
   } as never)
@@ -174,6 +181,168 @@ function fixture(media = false) {
 
 describe('dynamic private owner release', () => {
   beforeEach(() => vi.clearAllMocks())
+
+  it.each([
+    {
+      language: {
+        id: '529',
+        name: [{ value: 'English', languageId: '529', primary: true }]
+      },
+      name: 'English'
+    },
+    {
+      language: {
+        id: '20615',
+        name: [{ value: '普通話', languageId: '20615', primary: true }]
+      },
+      name: '普通話'
+    },
+    {
+      language: {
+        id: '20615',
+        name: [
+          { value: '普通話', languageId: '20615', primary: true },
+          { value: 'Mandarin Chinese', languageId: '529', primary: false }
+        ]
+      },
+      name: 'Mandarin Chinese'
+    },
+    ...['', ' \t\n'].flatMap((value) => [
+      {
+        language: {
+          id: '20615',
+          name: [
+            { value, languageId: '529', primary: false },
+            { value: '普通話', languageId: '20615', primary: true }
+          ]
+        },
+        name: '普通話'
+      },
+      {
+        language: {
+          id: '20615',
+          name: [{ value, languageId: '20615', primary: true }]
+        },
+        name: null
+      },
+      {
+        language: {
+          id: '20615',
+          name: [
+            { value, languageId: '529', primary: false },
+            { value, languageId: '20615', primary: true }
+          ]
+        },
+        name: null
+      },
+      {
+        language: {
+          id: '529',
+          name: [{ value, languageId: '529', primary: true }]
+        },
+        name: null
+      }
+    ]),
+    { language: { id: '529', name: [] }, name: null },
+    { language: null, name: null }
+  ])(
+    'reads language name $name alongside its ID without exposing team data',
+    async ({ language, name }) => {
+      const languageId = language?.id ?? '529'
+      const { invoke, db } = fixture(false, languageId)
+      db.journey.findUniqueOrThrow.mockResolvedValue({
+        title: 'private-title',
+        languageId,
+        displayTitle: null,
+        seoTitle: null,
+        chatButtons: []
+      } as never)
+      const schema = buildSchema(`
+        type LanguageName { value: String!, languageId: ID!, primary: Boolean! }
+        type Language { id: ID!, name(languageId: ID, primary: Boolean): [LanguageName!]! }
+        type Query { language(id: ID!): Language }
+      `)
+      vi.mocked(graphqlRequest).mockImplementation(async (query, variables) => {
+        const result = await graphql({
+          schema,
+          source: query,
+          variableValues: variables,
+          rootValue: {
+            language: language && {
+              id: language.id,
+              name: (args: { languageId?: string; primary?: boolean }) =>
+                language.name.filter((entry) =>
+                  args.languageId == null && args.primary == null
+                    ? entry.languageId === '529' || entry.primary
+                    : entry.languageId === args.languageId ||
+                      entry.primary === args.primary
+                )
+            }
+          }
+        })
+        expect(result.errors).toBeUndefined()
+        return result.data ?? {}
+      })
+      const request = readRequest.parse({
+        tool: 'journey_read',
+        input: { journeyId: 'journey', view: 'settings' }
+      })
+
+      const response = await invoke(request, {
+        requestHash: fingerprint(request)
+      })
+      expect(response.status).toBe(200)
+      const { data } = await response.json()
+      expect(data.settings).toMatchObject({
+        languageId,
+        languageName: name
+      })
+      expect(graphqlRequest).toHaveBeenCalledWith(expect.any(String), {
+        id: languageId
+      })
+      expect(data).not.toHaveProperty('team')
+      expect(data).not.toHaveProperty('teamId')
+      expect(data.settings).not.toHaveProperty('team')
+      expect(data.settings).not.toHaveProperty('teamId')
+      expect(
+        (
+          await invoke(
+            request,
+            { requestHash: fingerprint(request) },
+            'output',
+            fingerprint(data)
+          )
+        ).status
+      ).toBe(200)
+    }
+  )
+
+  it('requires a fresh read if the language changes while resolving its name', async () => {
+    const { invoke, db } = fixture()
+    db.journey.findUniqueOrThrow.mockResolvedValue({
+      languageId: '21028',
+      chatButtons: []
+    } as never)
+    vi.mocked(graphqlRequest).mockResolvedValue({
+      language: { id: '529', name: [{ value: 'English', primary: true }] }
+    })
+    const request = readRequest.parse({
+      tool: 'journey_read',
+      input: { journeyId: 'journey', view: 'settings' }
+    })
+
+    const response = await invoke(request, {
+      requestHash: fingerprint(request)
+    })
+    expect(response.status).toBe(200)
+    expect(await response.json()).toEqual({
+      data: {
+        contractVersion: '1',
+        kind: 'read_failure',
+        code: 'REVISION_CONFLICT'
+      }
+    })
+  })
 
   it.each(['allowed', 'revoked', 'expired'] as const)(
     'releases protected library search results only with a fresh decision (%s)',
