@@ -1358,6 +1358,11 @@ describe('ConnectedAgents', () => {
     {
       status: 'active',
       change: { id: 'change', kind: 'access', status: 'pending' }
+    },
+    {
+      status: 'pending',
+      credentialsPending: true,
+      change: { id: 'change', kind: 'access', status: 'pending' }
     }
   ] as const)(
     'blocks every card action for server pending state %j until settlement',
@@ -1422,79 +1427,123 @@ describe('ConnectedAgents', () => {
     }
   )
 
-  it('previews shortening before an explicit version-bound approval and shows the final expiry', async () => {
-    const requests: Array<{ url: string; body: Record<string, unknown> }> = []
-    const estimatedExpiry = '2026-11-23T10:00:00.000Z'
-    const finalExpiry = '2026-11-23T10:00:30.000Z'
-    let approved = false
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async (url: string, init: RequestInit) => {
-        const body = JSON.parse(init.body as string) as Record<string, unknown>
-        requests.push({ url, body })
-        if (url.endsWith('/approve')) approved = true
-        return new Response(
-          JSON.stringify(
-            url.endsWith('/review')
-              ? {
-                  reviewToken: 'review-token',
-                  duration: 'week',
-                  previewExpiresAt: estimatedExpiry,
-                  previousExpiresAt: connection.expiresAt,
-                  version: 7
-                }
-              : url.endsWith('/approve')
-                ? { expiresAt: finalExpiry }
-                : {
-                    csrf: 'csrf',
-                    connections: [
-                      approved
-                        ? { ...connection, version: 8, expiresAt: finalExpiry }
-                        : connection
-                    ],
-                    nextCursor: null
-                  }
-          )
+  it.each(['en-US', 'en-GB'])(
+    'previews shortening in %s before approval and shows the final expiry',
+    async (locale) => {
+      const previousLocale = router.locale
+      router.locale = locale
+      try {
+        const requests: Array<{ url: string; body: Record<string, unknown> }> =
+          []
+        const estimatedExpiry = '2026-11-23T10:00:00.000Z'
+        const finalExpiry = '2026-11-23T10:00:30.000Z'
+        let approved = false
+        vi.stubGlobal(
+          'fetch',
+          vi.fn(async (url: string, init: RequestInit) => {
+            const body = JSON.parse(init.body as string) as Record<
+              string,
+              unknown
+            >
+            requests.push({ url, body })
+            if (url.endsWith('/approve')) approved = true
+            return new Response(
+              JSON.stringify(
+                url.endsWith('/review')
+                  ? {
+                      reviewToken: 'review-token',
+                      duration: 'week',
+                      previewExpiresAt: estimatedExpiry,
+                      previousExpiresAt: connection.expiresAt,
+                      version: 7
+                    }
+                  : url.endsWith('/approve')
+                    ? { expiresAt: finalExpiry }
+                    : {
+                        csrf: 'csrf',
+                        connections: [
+                          approved
+                            ? {
+                                ...connection,
+                                version: 8,
+                                expiresAt: finalExpiry
+                              }
+                            : connection
+                        ],
+                        nextCursor: null
+                      }
+              )
+            )
+          })
         )
-      })
-    )
-    render(<ConnectedAgents issuer="https://auth.example" />)
-    await chooseEditAction('Renew', 'connection-a')
-    expect(
-      screen.getByRole('combobox', { name: 'Renew for' })
-    ).toHaveTextContent('One week')
-    fireEvent.click(saveButton())
-    expect(
-      await screen.findByText(/If approved now, access expires at/)
-    ).toBeVisible()
-    expect(
-      screen.getByText(/This duration shortens the current connection lifetime/)
-    ).toBeVisible()
-    expect(requests.some((request) => request.url.endsWith('/approve'))).toBe(
-      false
-    )
-    fireEvent.click(saveButton())
-    expect(await screen.findByText(/Connection renewed until/)).toBeVisible()
-    expect(
-      await screen.findByText(
-        `Expires at ${formatConnectionExpiry(finalExpiry)}`
-      )
-    ).toHaveAttribute('datetime', finalExpiry)
-    expect(screen.queryByText(/If approved now/)).not.toBeInTheDocument()
-    expect(
-      screen.queryByText(
-        `Expires at ${formatConnectionExpiry(connection.expiresAt)}`
-      )
-    ).not.toBeInTheDocument()
-    expect(
-      requests.find((request) => request.url.endsWith('/approve'))?.body
-    ).toEqual({
-      csrf: 'csrf',
-      expectedVersion: 7,
-      clientId: 'client-a',
-      reviewToken: 'review-token'
-    })
-  })
+        render(<ConnectedAgents issuer="https://auth.example" />)
+        const listExpiry = await screen.findByText(
+          `Expires at ${formatConnectionExpiry(connection.expiresAt, locale)}`
+        )
+        expect(listExpiry).toHaveAttribute('datetime', connection.expiresAt)
+        await chooseEditAction('Renew', 'connection-a')
+        expect(
+          screen.getByRole('combobox', { name: 'Renew for' })
+        ).toHaveTextContent('One week')
+        fireEvent.click(saveButton())
+        expect(
+          await screen.findByText(/If approved now, access expires at/)
+        ).toBeVisible()
+        const deadline = screen
+          .getByText(/If approved now, access expires at/)
+          .textContent.split('If approved now, access expires at ')[1]
+          .split('. The chosen')[0]
+        expect(deadline).toContain(
+          new Date(estimatedExpiry).toLocaleDateString(locale, {
+            day: 'numeric',
+            month: 'long',
+            year: 'numeric'
+          })
+        )
+        expect(deadline).toContain(
+          new Date(estimatedExpiry).toLocaleTimeString(locale, {
+            hour: 'numeric',
+            minute: 'numeric',
+            second: 'numeric',
+            timeZoneName: 'short'
+          })
+        )
+        expect(
+          screen.getByText(
+            /This duration shortens the current connection lifetime/
+          )
+        ).toBeVisible()
+        expect(
+          requests.some((request) => request.url.endsWith('/approve'))
+        ).toBe(false)
+        fireEvent.click(saveButton())
+        expect(
+          await screen.findByText(/Connection renewed until/)
+        ).toBeVisible()
+        expect(
+          await screen.findByText(
+            `Expires at ${formatConnectionExpiry(finalExpiry, locale)}`
+          )
+        ).toHaveAttribute('datetime', finalExpiry)
+        expect(screen.queryByText(/If approved now/)).not.toBeInTheDocument()
+        expect(
+          screen.queryByText(
+            `Expires at ${formatConnectionExpiry(connection.expiresAt, locale)}`
+          )
+        ).not.toBeInTheDocument()
+        expect(
+          requests.find((request) => request.url.endsWith('/approve'))?.body
+        ).toEqual({
+          csrf: 'csrf',
+          expectedVersion: 7,
+          clientId: 'client-a',
+          reviewToken: 'review-token'
+        })
+      } finally {
+        router.locale = previousLocale
+      }
+    }
+  )
 
   it('requires another review after a stale or denied approval', async () => {
     vi.stubGlobal(
@@ -1578,6 +1627,85 @@ describe('connection management boundaries', () => {
     render(<ConnectedAgents issuer="https://auth.example" />)
     expect(await screen.findByRole('alert')).toBeVisible()
     expect(screen.queryByText('Selected A')).not.toBeInTheDocument()
+  })
+
+  it('refreshes an unfinished approval as Pending, then shows Active after client completion', async () => {
+    const row: AgentConnection = {
+      ...connection,
+      status: 'pending',
+      credentialsPending: true
+    }
+    const fetchPage = vi.fn(async () =>
+      Response.json({
+        csrf: 'csrf',
+        connections: [row],
+        nextCursor: null
+      })
+    )
+    vi.stubGlobal('fetch', (url: string) => {
+      if (url.endsWith('/completion'))
+        return Response.json({ connectionIds: [] })
+      if (url.endsWith('/access-options'))
+        return Response.json({ journeys: connection.journeys })
+      return fetchPage()
+    })
+    const guidance =
+      'Reconnect from your agent to get new credentials for this connection.'
+    render(<ConnectedAgents issuer="https://auth.example" />)
+    expect(
+      await screen.findByText('Pending', { selector: '.MuiChip-label' })
+    ).toBeVisible()
+    expect(screen.getByText(guidance)).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh connections' }))
+    await waitFor(() => expect(fetchPage).toHaveBeenCalledTimes(2))
+    await waitFor(() =>
+      expect(
+        screen.getByRole('button', { name: 'Refresh connections' })
+      ).toBeEnabled()
+    )
+    expect(
+      screen.getByText('Pending', { selector: '.MuiChip-label' })
+    ).toBeVisible()
+    expect(
+      screen.queryByText('Active', { selector: '.MuiChip-label' })
+    ).not.toBeInTheDocument()
+    expect(screen.getByText(guidance)).toBeVisible()
+    expect(
+      screen.getByRole('button', { name: 'Disconnect connection connection-a' })
+    ).toBeEnabled()
+    await openEdit(row.id)
+    await waitFor(() =>
+      expect(
+        screen.getByRole('combobox', { name: 'Access' })
+      ).not.toHaveAttribute('aria-disabled', 'true')
+    )
+    fireEvent.mouseDown(screen.getByRole('combobox', { name: 'Access' }))
+    expect(
+      screen.getByRole('option', { name: 'View and edit drafts' })
+    ).toBeVisible()
+    fireEvent.click(screen.getByRole('option', { name: 'View only' }))
+    closeEdit()
+    row.status = 'active'
+    row.credentialsPending = false
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh connections' }))
+    expect(
+      await screen.findByText('Active', { selector: '.MuiChip-label' })
+    ).toBeVisible()
+    expect(
+      screen.queryByText('Pending', { selector: '.MuiChip-label' })
+    ).not.toBeInTheDocument()
+    expect(screen.queryByText(guidance)).not.toBeInTheDocument()
+    await openEdit(row.id)
+    await waitFor(() =>
+      expect(
+        screen.getByRole('combobox', { name: 'Access' })
+      ).not.toHaveAttribute('aria-disabled', 'true')
+    )
+    fireEvent.mouseDown(screen.getByRole('combobox', { name: 'Access' }))
+    expect(screen.getByRole('option', { name: 'View only' })).toBeVisible()
+    expect(
+      screen.getByRole('option', { name: 'View and edit drafts' })
+    ).toBeVisible()
   })
 
   it('appends another page, then replaces the list on refresh and retains it on failure', async () => {

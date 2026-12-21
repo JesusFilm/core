@@ -2615,7 +2615,7 @@ describe('dynamic draft and published edit owner', () => {
         expect(
           (
             await invoke(
-              edit([{ type: 'card_set', blockId: 'card', fullscreen: true }])
+              edit([{ type: 'card_set', blockId: 'card', fullscreen: false }])
             )
           ).status
         ).toBe(200)
@@ -2673,11 +2673,132 @@ describe('dynamic draft and published edit owner', () => {
       }
     )
 
+    it.each(
+      [false, true].flatMap((initialFullscreen) =>
+        [false, true].map((coverFirst) => ({ initialFullscreen, coverFirst }))
+      )
+    )(
+      'saves a Contained video cover with ordinary content from fullscreen $initialFullscreen, cover first: $coverFirst',
+      async ({ initialFullscreen, coverFirst }) => {
+        const { invoke, edit, state } = videoFixture()
+        expect(
+          (
+            await invoke(
+              edit([
+                {
+                  type: 'card_set',
+                  blockId: 'card',
+                  fullscreen: initialFullscreen
+                }
+              ])
+            )
+          ).status
+        ).toBe(200)
+        const ordinaryContent = structuredClone(
+          state().blocks.filter(
+            (block) =>
+              block.parentBlockId === 'card' && block.parentOrder !== null
+          )
+        )
+        const commands: EditInput['commands'] = [
+          { type: 'card_set', blockId: 'card', fullscreen: false },
+          {
+            type: 'media_slot_set',
+            target: { slot: 'cover', owner: { id: 'card' } },
+            media: { kind: 'video', source }
+          }
+        ]
+        const attached = await invoke(
+          edit(coverFirst ? commands.reverse() : commands)
+        )
+        expect(attached.status).toBe(200)
+        const { data: saved } = await attached.json()
+        const card = state().blocks.find((block) => block.id === 'card')!
+        expect(card).toMatchObject({
+          fullscreen: false,
+          coverBlockId: expect.any(String)
+        })
+        const cover = structuredClone(
+          state().blocks.find((block) => block.id === card.coverBlockId)
+        )
+        expect(cover).toMatchObject({
+          typename: 'VideoBlock',
+          parentOrder: null,
+          videoId: 'film',
+          autoplay: true,
+          muted: true,
+          subtitleLanguageId: null,
+          showGeneratedSubtitles: false
+        })
+        expect(
+          state().blocks.filter((block) =>
+            ordinaryContent.some(({ id }) => id === block.id)
+          )
+        ).toEqual(ordinaryContent)
+        for (const structural of [false, true]) {
+          const before = structuredClone(state())
+          const rejected = await invoke(
+            edit([
+              { type: 'card_set', blockId: 'card', fullscreen: true },
+              ...(structural
+                ? [
+                    {
+                      type: 'step_position_set' as const,
+                      step: { id: 'step' },
+                      x: 1000,
+                      y: 0
+                    }
+                  ]
+                : [])
+            ])
+          )
+          expect(rejected.status).toBe(403)
+          expect(await rejected.json()).toMatchObject({
+            error: 'VALIDATION_FAILED'
+          })
+          expect(state()).toEqual(before)
+        }
+        for (const tool of ['journey_undo', 'journey_redo'] as const) {
+          const restored = await invoke({
+            tool,
+            input: {
+              journeyId: 'journey',
+              expectedRevision: state().revision.toString(),
+              idempotencyKey: randomUUID(),
+              entryId: saved.historyId
+            }
+          })
+          expect(restored.status).toBe(200)
+          expect(
+            state().blocks.find((block) => block.id === 'card')
+          ).toMatchObject({
+            fullscreen: tool === 'journey_undo' ? initialFullscreen : false,
+            coverBlockId: tool === 'journey_undo' ? null : cover!.id
+          })
+          expect(
+            state().blocks.filter((block) =>
+              ordinaryContent.some(({ id }) => id === block.id)
+            )
+          ).toEqual(ordinaryContent)
+        }
+      }
+    )
+
     it.each([
-      { fullscreen: false, settings: {}, accepted: false },
-      { fullscreen: true, settings: {}, accepted: true },
-      { fullscreen: true, settings: { autoplay: false }, accepted: false },
-      { fullscreen: true, settings: { muted: false }, accepted: false }
+      { fullscreen: false, settings: {}, accepted: true },
+      { fullscreen: true, settings: {}, accepted: false },
+      { fullscreen: false, settings: { autoplay: false }, accepted: false },
+      { fullscreen: false, settings: { muted: false }, accepted: false },
+      {
+        fullscreen: false,
+        settings: { subtitleLanguageId: '529' },
+        accepted: false
+      },
+      {
+        fullscreen: false,
+        settings: { showGeneratedSubtitles: true },
+        accepted: false
+      }
     ])(
       'retains video-cover playback constraints: %j',
       async ({ fullscreen, settings: coverSettings, accepted }) => {

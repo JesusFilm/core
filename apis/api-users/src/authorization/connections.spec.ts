@@ -887,6 +887,42 @@ describe('owner connection visibility', () => {
     vi.mocked(lockGates).mockReset().mockResolvedValue(undefined)
   })
 
+  it('reads the locked credentials state through approval, completion and expiry', async () => {
+    const { manage, db, connection, approve } = fixture()
+    db.userAIAgent.update.mockImplementation(({ data }) => {
+      Object.assign(connection, data, { version: 2 })
+      return Promise.resolve({ ...connection }) as ReturnType<
+        typeof db.userAIAgent.update
+      >
+    })
+    await approve()
+    expect(connection.credentialsPending).toBe(true)
+    const approved = { ...connection, credentialsPending: false }
+    db.userAIAgent.findMany.mockResolvedValue([approved])
+    const list = async () =>
+      (await manage('/connections', 'Bearer synthetic-owner', undefined, {}))
+        .body
+    expect(await list()).toMatchObject({
+      connections: [
+        { id: connection.id, status: 'pending', credentialsPending: true }
+      ]
+    })
+    connection.expiresAt = now
+    expect(await list()).toMatchObject({
+      connections: [
+        { id: connection.id, status: 'expired', credentialsPending: true }
+      ]
+    })
+    connection.expiresAt = approved.expiresAt
+    connection.credentialsPending = false
+    approved.credentialsPending = true
+    expect(await list()).toMatchObject({
+      connections: [
+        { id: connection.id, status: 'active', credentialsPending: false }
+      ]
+    })
+  })
+
   it('filters revoked rows before cursor and limit while retaining expired rows and owner/environment scoping', async () => {
     const { manage, db, connection } = fixture()
     const rows = Array.from({ length: 320 }, (_, index) => ({
