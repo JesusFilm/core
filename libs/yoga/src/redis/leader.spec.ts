@@ -156,8 +156,9 @@ describe('runIfLeader', () => {
   it('cancels the deferred startup when a renewal reply arrives after the lock TTL and reconfirmation sees a successor', async () => {
     const firstStartup = createDeferred()
     const staleRenewal = createDeferred<number>()
-    const pendingIntervalRenewals: Array<ReturnType<typeof createDeferred<number>>> =
-      []
+    const pendingIntervalRenewals: Array<
+      ReturnType<typeof createDeferred<number>>
+    > = []
     const task = vi
       .fn<() => Promise<void>>()
       .mockReturnValueOnce(firstStartup.promise)
