@@ -52,6 +52,7 @@ describe('Editor', () => {
   afterEach(() => {
     vi.unstubAllGlobals()
   })
+
   const journey: Journey = {
     __typename: 'Journey',
     id: 'journeyId',

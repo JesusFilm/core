@@ -93,6 +93,7 @@ describe('Journeys list AI setup entry point', () => {
   afterEach(() => {
     vi.unstubAllGlobals()
   })
+
   beforeEach(() => {
     vi.stubGlobal(
       'fetch',

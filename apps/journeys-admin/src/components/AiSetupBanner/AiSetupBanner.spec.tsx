@@ -672,14 +672,22 @@ describe('AiSetupBanner', () => {
 
   it('waits for Firebase restoration only after a setup click and then checks the account', async () => {
     let ready: () => void = () => undefined
-    authStateReady.mockImplementationOnce(() => new Promise<void>((resolve) => { ready = resolve }))
+    authStateReady.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          ready = resolve
+        })
+    )
     const request = connections()
     session.firebaseId = ''
     renderBanner()
     fireEvent.click(await action('Set up AI editing'))
     expect(request).toHaveBeenCalledOnce()
     expect(getIdToken).not.toHaveBeenCalled()
-    await act(async () => { session.firebaseId = 'alice'; ready() })
+    await act(async () => {
+      session.firebaseId = 'alice'
+      ready()
+    })
     await waitFor(() => expect(push).toHaveBeenCalledWith('/agents#setup'))
     expect(getIdToken).toHaveBeenCalled()
   })
