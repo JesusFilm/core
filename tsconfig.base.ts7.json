@@ -42,6 +42,7 @@
       "@core/prisma/users/*": ["./libs/prisma/users/src/*"],
       "@core/shared/ai/*": ["./libs/shared/ai/src/*"],
       "@core/shared/dev-hosts": ["./libs/shared/dev-hosts/src"],
+      "@core/shared/worker-test": ["./libs/shared/worker-test/src"],
       "@core/shared/gql": ["./libs/shared/gql/src"],
       "@core/shared/user-delete": ["./libs/shared/user-delete/src"],
       "@core/shared/ui-dynamic/*": [

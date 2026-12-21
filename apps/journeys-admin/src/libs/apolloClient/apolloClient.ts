@@ -11,7 +11,7 @@ import { ErrorLink } from '@apollo/client/link/error'
 import { getMainDefinition } from '@apollo/client/utilities'
 import { print } from 'graphql'
 import { createClient } from 'graphql-sse'
-import { useMemo } from 'react'
+import { useEffect, useMemo } from 'react'
 import { Observable } from 'rxjs'
 
 import { isDevHost } from '@core/shared/dev-hosts'
@@ -320,5 +320,12 @@ export function useApollo({
     () => initializeApollo({ token, initialState }),
     [token, initialState]
   )
+
+  useEffect(() => {
+    if (initialState == null) return
+    // Notify mounted queries after merging the server cache during render.
+    store.cache.batch({ update: () => undefined })
+  }, [store, initialState])
+
   return store
 }

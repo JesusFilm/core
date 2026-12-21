@@ -4,9 +4,7 @@ import { GetServerSidePropsContext } from 'next'
 import { useRouter } from 'next/router'
 import { useTranslation } from 'next-i18next/pages'
 import { NextSeo } from 'next-seo'
-import { ReactElement, useEffect } from 'react'
-
-import { useTeam } from '@core/journeys/ui/TeamProvider'
+import { ReactElement } from 'react'
 
 import { AiSetupBanner } from '../src/components/AiSetupBanner'
 import { JourneyList } from '../src/components/JourneyList'
@@ -33,13 +31,6 @@ export default function IndexPage(): ReactElement {
   const { t } = useTranslation('apps-journeys-admin')
   const { user } = useAuth()
   const router = useRouter()
-  const { query, activeTeam, refetch } = useTeam()
-
-  useEffect(() => {
-    if (activeTeam == null) {
-      void refetch()
-    }
-  }, [user?.id, query, activeTeam, refetch])
 
   const currentContentType =
     (router?.query?.type as 'journeys' | 'templates' | 'collections') ??

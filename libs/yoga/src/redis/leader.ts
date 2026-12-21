@@ -12,16 +12,7 @@ type RunIfLeaderOptions = {
   contend?: boolean
   contendDelayMs?: number
   logger?: Logger
-  /**
-   * What to do when the instance loses the leader lock.
-   * - 'contend' (default): continue running and contend to become leader again
-   * - 'exit': gracefully release resources and exit the process
-   * - 'shutdown': run the provided shutdown hook and stop contending
-   */
   onLeadershipLoss?: 'contend' | 'exit' | 'shutdown'
-  /**
-   * Optional shutdown hook to be executed when onLeadershipLoss is 'shutdown'.
-   */
   onLeadershipLossShutdown?: () => Promise<void> | void
   registerShutdown?: (close: () => Promise<void>) => void
 }
@@ -45,13 +36,11 @@ export async function runIfLeader(
     'url' in cfg
 
   const commonRedisOptions = {
-    // Exponential backoff with a cap for reconnection attempts
     retryStrategy: (retryCount: number) => {
       const delayMs = Math.min(retryCount * 1000, 30_000)
       logger?.warn({ retryCount, delayMs }, 'redis retrying connection')
       return delayMs
     },
-    // Proactively reconnect on common transient errors
     reconnectOnError: (err: Error) => {
       const message = err.message ?? ''
       const shouldReconnect =
@@ -74,7 +63,6 @@ export async function runIfLeader(
         ...commonRedisOptions
       })
 
-  // Basic connection lifecycle logging and error handling
   redis.on('error', (error) => {
     logger?.error({ error }, 'redis client error')
   })
@@ -152,7 +140,6 @@ export async function runIfLeader(
       if (onLeadershipLoss === 'exit') {
         logger?.warn({ lockKey }, 'exiting due to leadership loss')
         await release()
-        // eslint-disable-next-line no-process-exit
         process.exit()
       }
 
@@ -170,7 +157,6 @@ export async function runIfLeader(
         return
       }
 
-      // Default behavior: continue contending
       startContending()
     } catch (error) {
       logger?.error({ error }, 'failed to handle leadership loss')
@@ -256,7 +242,6 @@ export async function runIfLeader(
 
   const onExit = async (): Promise<void> => {
     await release()
-    // eslint-disable-next-line no-process-exit
     process.exit()
   }
   if (options.registerShutdown) options.registerShutdown(release)
@@ -272,7 +257,6 @@ export async function runIfLeader(
     })
   }
 
-  // Initial attempt
   const setResult = await redis.set(lockKey, instanceId, 'PX', lockTtlMs, 'NX')
   if (setResult === 'OK') {
     await becomeLeader()
@@ -281,7 +265,6 @@ export async function runIfLeader(
 
   if (contend) {
     startContending()
-    // Keep the promise unresolved so the process can become leader later
     // eslint-disable-next-line @typescript-eslint/no-empty-function
     return new Promise<void>(() => {})
   }

@@ -4554,6 +4554,26 @@ describe('video', () => {
           expect(result).toHaveProperty('data.videoUpdate.id', 'id')
         })
 
+        it.each([
+          ['Trailer/Preview', VideoLabel.trailer],
+          ['Clip', VideoLabel.segment],
+          ['Behind The Scenes', VideoLabel.behindTheScenes]
+        ])('allows adding a %s to a collection', async (_name, label) => {
+          mockStoredVideo({
+            label: VideoLabel.collection,
+            childIds: [],
+            playable: false
+          })
+          mockRelatedVideos({ labelsById: { child: label } })
+
+          const result = await authClient({
+            document: UPDATE_MUTATION,
+            variables: { input: { id: 'id', childIds: ['child'] } }
+          })
+
+          expect(result).toHaveProperty('data.videoUpdate.id', 'id')
+        })
+
         it('rejects adding a video as its own child', async () => {
           mockStoredVideo({
             label: VideoLabel.collection,
@@ -4734,16 +4754,18 @@ describe('video', () => {
             playable: false
           })
           mockRelatedVideos({
-            parents: [{ id: 'parent', label: VideoLabel.collection }]
+            parents: [{ id: 'parent', label: VideoLabel.series }]
           })
 
           const result = await authClient({
             document: UPDATE_MUTATION,
-            variables: { input: { id: 'id', label: VideoLabel.segment } }
+            variables: {
+              input: { id: 'id', label: VideoLabel.segment }
+            }
           })
 
           expect((result as any).errors[0].message).toContain(
-            '"id" is labelled Clip and cannot be a child of a video labelled Collection'
+            '"id" is labelled Clip and cannot be a child of a video labelled Series'
           )
           expect(prismaMock.video.update).not.toHaveBeenCalled()
         })
@@ -4755,12 +4777,34 @@ describe('video', () => {
             playable: false
           })
           mockRelatedVideos({
+            parents: [{ id: 'parent', label: VideoLabel.series }]
+          })
+
+          const result = await authClient({
+            document: UPDATE_MUTATION,
+            variables: { input: { id: 'id', label: VideoLabel.trailer } }
+          })
+
+          expect(result).toHaveProperty('data.videoUpdate.id', 'id')
+        })
+
+        it.each([
+          VideoLabel.segment,
+          VideoLabel.trailer,
+          VideoLabel.behindTheScenes
+        ])('allows relabelling a collection child as %s', async (label) => {
+          mockStoredVideo({
+            label: VideoLabel.episode,
+            childIds: [],
+            playable: false
+          })
+          mockRelatedVideos({
             parents: [{ id: 'parent', label: VideoLabel.collection }]
           })
 
           const result = await authClient({
             document: UPDATE_MUTATION,
-            variables: { input: { id: 'id', label: VideoLabel.series } }
+            variables: { input: { id: 'id', label } }
           })
 
           expect(result).toHaveProperty('data.videoUpdate.id', 'id')

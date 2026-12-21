@@ -18,7 +18,6 @@ import { DefaultSeo } from 'next-seo'
 import { SnackbarKey, SnackbarProvider, closeSnackbar } from 'notistack'
 import { Fragment, ReactElement, useEffect } from 'react'
 
-import { TeamProvider } from '@core/journeys/ui/TeamProvider'
 import { createEmotionCache } from '@core/shared/ui/createEmotionCache'
 import { FlagsProvider } from '@core/shared/ui/FlagsProvider'
 import XCircleContainedIcon from '@core/shared/ui/icons/XCircleContained'
@@ -29,6 +28,7 @@ import {
   type McpOnboardingConfig,
   McpOnboardingProvider
 } from '../src/components/McpOnboarding/McpOnboarding'
+import { TeamProvider } from '../src/components/TeamProvider'
 import { ThemeProvider } from '../src/components/ThemeProvider'
 import { useApollo } from '../src/libs/apolloClient'
 import { AuthProvider, User } from '../src/libs/auth'
