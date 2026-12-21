@@ -150,3 +150,33 @@ export async function fetchLanguageName(id: string): Promise<string | null> {
   const names = language.name
   return (names.find((name) => !name.primary) ?? names[0])?.value ?? null
 }
+
+/** The English catalog name, falling back to the primary name when absent. */
+export async function fetchLanguageDisplayName(
+  id: string
+): Promise<string | null> {
+  const query = `
+    query JourneyLanguageDisplayName($id: ID!) {
+      language(id: $id) {
+        name {
+          value
+          languageId
+          primary
+        }
+      }
+    }
+  `
+  const data = await graphqlRequest(query, { id })
+  const language = data.language as
+    | { name: Array<{ value: string; languageId: string; primary: boolean }> }
+    | null
+    | undefined
+  if (language == null) return null
+  const names = language.name.filter((name) => name.value.trim().length > 0)
+  return (
+    (
+      names.find((name) => name.languageId === '529') ??
+      names.find((name) => name.primary)
+    )?.value ?? null
+  )
+}

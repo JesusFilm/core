@@ -1,7 +1,13 @@
 import {
   ACTION_BUTTON_HEIGHT,
-  STEP_NODE_HEIGHT
+  CONNECTED_STEP_GAP,
+  LINK_NODE_HEIGHT,
+  LINK_NODE_WIDTH,
+  STEP_NODE_HEIGHT,
+  STEP_NODE_WIDTH,
+  actionNodePosition
 } from '@core/yoga/mcp/stepNodeBounds'
+import { stepNodeFallbackPositions } from '@core/yoga/mcp/stepNodeFallback'
 import {
   findStepPosition,
   initializeMissingStepPositions
@@ -26,21 +32,82 @@ export function placeNewStep(
   step: BlockState,
   preferred: Position,
   fixed: { x: boolean; y: boolean },
-  fallback: Map<string, Position>
+  fallback: Map<string, Position>,
+  measure: (step: BlockState) => { width: number; height: number } = (row) => ({
+    width: STEP_NODE_WIDTH,
+    height: stepHeight(state, row)
+  }),
+  pending: ReadonlySet<string> = new Set()
 ): void {
   const obstacles = [...state.blocks.values()].flatMap((row) => {
-    if (!live(row) || row.typename !== 'StepBlock' || row.id === step.id)
+    if (
+      !live(row) ||
+      row.typename !== 'StepBlock' ||
+      row.id === step.id ||
+      pending.has(idOf(row))
+    )
       return []
     const position = fallback.get(idOf(row))
     const x = typeof row.x === 'number' ? row.x : position?.x
     const y = typeof row.y === 'number' ? row.y : position?.y
     if (x === undefined || y === undefined) return []
-    return [{ x, y, height: stepHeight(state, row) }]
+    return [{ x, y, ...measure(row) }]
   })
+  const { width, height } = measure(step)
   Object.assign(
     step,
-    findStepPosition(preferred, fixed, stepHeight(state, step), obstacles)
+    findStepPosition(preferred, fixed, height, obstacles, width)
   )
+}
+
+/** Pin only missing obstacle axes whose Admin reload would break copy clearance. */
+export function preserveDuplicateClearance(
+  state: StructureState,
+  copies: BlockState[],
+  fallback: Map<string, Position>
+): void {
+  if (copies.length === 0) return
+  const steps = siblingsFrom(state.blocks, null).map(
+    (id) => state.blocks.get(id)!
+  )
+  const reloadFallback = stepNodeFallbackPositions(
+    steps.map((step) => {
+      const rows = stepActionRows(state, idOf(step))
+      return {
+        id: idOf(step),
+        nextBlockId:
+          typeof step.nextBlockId === 'string' ? step.nextBlockId : null,
+        actionCount: rows.length,
+        actionTargets: rows.flatMap((row) => {
+          const target = state.actions.get(idOf(row))?.blockId
+          return typeof target === 'string' ? [target] : []
+        })
+      }
+    })
+  )
+  for (;;) {
+    const projected = initializeStructurePositions(state, reloadFallback)
+    const colliding = steps.filter((step) => {
+      if (typeof step.x === 'number' && typeof step.y === 'number') return false
+      const position = projected.get(idOf(step))!
+      const size = stepLayoutSize(state, step)
+      return copies.some((copy) => {
+        const copySize = stepLayoutSize(state, copy)
+        return (
+          position.x < Number(copy.x) + copySize.width + CONNECTED_STEP_GAP &&
+          position.x + size.width + CONNECTED_STEP_GAP > Number(copy.x) &&
+          position.y < Number(copy.y) + copySize.height + CONNECTED_STEP_GAP &&
+          position.y + size.height + CONNECTED_STEP_GAP > Number(copy.y)
+        )
+      })
+    })
+    if (colliding.length === 0) return
+    for (const step of colliding) {
+      const position = fallback.get(idOf(step))!
+      if (typeof step.x !== 'number') step.x = position.x
+      if (typeof step.y !== 'number') step.y = position.y
+    }
+  }
 }
 
 export function stepActionRows(
@@ -72,6 +139,29 @@ export function stepHeight(state: StructureState, step: BlockState): number {
     STEP_NODE_HEIGHT +
     stepActionRows(state, idOf(step)).length * ACTION_BUTTON_HEIGHT
   )
+}
+
+export function stepLayoutSize(
+  state: StructureState,
+  step: BlockState
+): { width: number; height: number } {
+  let width = STEP_NODE_WIDTH
+  let height = stepHeight(state, step)
+  let actionIndex = 0
+  stepActionRows(state, idOf(step)).forEach((row, blockIndex) => {
+    const action = state.actions.get(idOf(row))
+    if (
+      !action ||
+      ![action.url, action.email, action.phone, action.chatUrl].some(
+        (value) => typeof value === 'string'
+      )
+    )
+      return
+    const position = actionNodePosition(blockIndex, actionIndex++)
+    width = Math.max(width, position.x + LINK_NODE_WIDTH)
+    height = Math.max(height, position.y + LINK_NODE_HEIGHT)
+  })
+  return { width, height }
 }
 
 export function initializeStructurePositions(

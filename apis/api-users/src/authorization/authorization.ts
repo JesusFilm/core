@@ -161,7 +161,13 @@ export function createAuthorization(
     identity
   )
   provider.proxy = config.AUTH_ENVIRONMENT !== 'local'
-  const readAuthority = createReadAuthority(config, db, identity, provider)
+  const readAuthority = createReadAuthority(
+    config,
+    db,
+    identity,
+    provider,
+    logger
+  )
   const permissionAuthority = createPermissionAuthority(config, db)
   const operations = createOperations(config, db)
   const completion = createConnectionCompletion(config, db, identity, provider)
@@ -425,6 +431,31 @@ export function createAuthorization(
             userId: ctx.oidc?.account?.accountId,
             clientId: ctx.oidc?.client?.clientId
           })
+          const token = ctx.oidc?.entities?.AccessToken
+          if (
+            action === 'token' &&
+            outcome === 'allowed' &&
+            ctx.status === 200 &&
+            token?.grantId &&
+            token.aud === config.AUTH_AUDIENCE &&
+            typeof ctx.body === 'object' &&
+            ctx.body !== null &&
+            'access_token' in ctx.body &&
+            typeof ctx.body.access_token === 'string' &&
+            ctx.body.access_token.length > 0
+          )
+            await db.userAIAgent.updateMany({
+              where: {
+                grantId: token.grantId,
+                userId: token.accountId,
+                clientId: token.clientId,
+                environment: config.AUTH_ENVIRONMENT,
+                revokedAt: null,
+                expiresAt: { gt: await databaseTime(db) },
+                credentialsPending: true
+              },
+              data: { credentialsPending: false }
+            })
         } catch {
           ctx.status = 503
           ctx.body = { error: 'temporarily_unavailable' }
@@ -751,7 +782,7 @@ export function createAuthorization(
             })
             await transaction.userAIAgent.update({
               where: { id: connection.id },
-              data: { grantId: id, credentialsPending: false }
+              data: { grantId: id, credentialsPending: true }
             })
             await audit(transaction, 'consent', 'allowed', {
               userId: evidence.userId,
@@ -785,6 +816,7 @@ export function createAuthorization(
                 journeyIds: existing.journeyIds,
                 expiresAt,
                 approvedAt: now,
+                credentialsPending: true,
                 firebaseAuthTime: evidence.authTime,
                 firebaseCreatedAt: evidence.createdAt
               }

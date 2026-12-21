@@ -278,6 +278,35 @@ describe('stale edit recovery guidance', () => {
   )
 })
 
+describe('reorder guidance in tool discovery', () => {
+  it('includes generated Submit buttons from a fresh card read in the complete sibling order', async () => {
+    const read = vi.fn<ReadSession['read']>().mockResolvedValue({
+      contractVersion: '1',
+      journeys: []
+    })
+    await withProtocol(read, async (_call, listTools) => {
+      const listing = z
+        .object({
+          result: z.object({
+            tools: z.array(
+              z.object({ name: z.string(), description: z.string() })
+            )
+          })
+        })
+        .parse(await listTools())
+      const description = listing.result.tools.find(
+        ({ name }) => name === 'journey_edit'
+      )!.description
+      expect(description).toContain(
+        'Reorder supplies the complete sibling set with each sibling exactly once; for Card blocks, use a fresh journey_read of the affected Card and include the generated Submit button ID when present; Step order sets the opener.'
+      )
+      expect(description).toContain(
+        'poll_option_add/set/remove, multiselect_set, multiselect_option_add/set/remove and options_reorder edit complete option sets.'
+      )
+    })
+  })
+})
+
 describe('poll option guidance in tool discovery', () => {
   it('advertises the creation and resulting-total cap once in the form guidance', async () => {
     const read = vi.fn<ReadSession['read']>().mockResolvedValue({
