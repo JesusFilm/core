@@ -173,7 +173,9 @@ export async function fetchLanguageDisplayName(
     | undefined
   if (language == null) return null
   return (
-    language.name.find((name) => name.languageId === '529') ??
-    language.name.find((name) => name.primary)
-  )?.value ?? null
+    (
+      language.name.find((name) => name.languageId === '529') ??
+      language.name.find((name) => name.primary)
+    )?.value ?? null
+  )
 }
