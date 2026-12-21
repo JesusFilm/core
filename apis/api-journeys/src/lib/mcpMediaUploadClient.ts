@@ -3,6 +3,7 @@ import { z } from 'zod'
 import { mediaJobId } from '@core/yoga/mcp/mediaJobContract'
 import {
   imageUploadFailureMessage,
+  mediaUploadKind,
   mediaUploadOperation
 } from '@core/yoga/mcp/mediaUploadContract'
 import { type ReadRequest, postJson } from '@core/yoga/mcp/readContract'
@@ -47,12 +48,7 @@ export async function uploadMediaRequest(
     )
   if (!('journeyId' in request.input))
     throw new Error('ACCESS_DENIED_OR_NOT_FOUND')
-  const kind =
-    request.tool === 'journey_media_report_failure'
-      ? 'image_upload'
-      : 'kind' in request.input
-        ? request.input.kind
-        : undefined
+  const kind = mediaUploadKind(request)
   if (!kind) throw new Error('ACCESS_DENIED_OR_NOT_FOUND')
   const base = {
     contractVersion: '1',

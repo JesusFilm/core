@@ -141,6 +141,23 @@ describe('credential-owning Cloudflare upload adapter', () => {
     expect(await adapter.status(id)).toBe('processing')
   })
 
+  it.each([
+    { id: 'stable-id' },
+    { id: 'stable-id', draft: false },
+    { id: 'stable-id', uploaded: '' },
+    { id: 'stable-id', draft: false, uploaded: '' }
+  ])('keeps inconclusive image details unknown: %j', async (result) => {
+    vi.stubGlobal('fetch', async () => Response.json({ success: true, result }))
+    expect(await provider().status('stable-id')).toBe('unknown')
+    expect(
+      await provider().dispatch(
+        'stable-id',
+        Buffer.from('validated input'),
+        'image/png'
+      )
+    ).toBe('processing')
+  })
+
   it.each([401, 403, 413, 415])(
     'recognizes a documented refusal with a valid failure envelope, HTTP %s',
     async (status) => {

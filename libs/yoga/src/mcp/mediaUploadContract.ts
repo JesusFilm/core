@@ -1,5 +1,6 @@
 import { z } from 'zod'
 
+import { type MediaStart } from './mediaJobContract'
 import { type ReadRequest, readRequest } from './readContract'
 
 export const mediaUploadTransport = z
@@ -10,6 +11,13 @@ export const mediaUploadTransport = z
     stage: z.enum(['read', 'output'])
   })
   .strict()
+
+export function mediaUploadKind(
+  request: ReadRequest
+): MediaStart['kind'] | undefined {
+  if (request.tool === 'journey_media_report_failure') return 'image_upload'
+  if ('kind' in request.input) return request.input.kind
+}
 
 export function isFileUpload(request: ReadRequest): boolean {
   return (

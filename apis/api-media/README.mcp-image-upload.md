@@ -130,7 +130,10 @@ original account, connection and journey binding plus current edit authority.
 Ordinary Admin uploads cannot call the reporting mutation.
 
 Cloudflare keeps rejected direct uploads as drafts. Drafts without an accepted
-report remain processing. A validated client report stores
+report remain processing. Only an explicit `draft: true` status establishes a
+draft. A matching image ID without draft or upload evidence remains unknown;
+reporting and polling return `DEPENDENCY_UNAVAILABLE`, including after an
+accepted report. A validated client report stores
 `{source: "client_reported", reason: "UNSUPPORTED_IMAGE", httpStatus: 415}`
 inside the existing `CloudflareImage.mcpUpload` metadata, preserving the binding
 and payload hash. Reports and subsequent status calls return failed with the

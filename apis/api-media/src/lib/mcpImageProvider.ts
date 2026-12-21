@@ -10,6 +10,7 @@ export interface ImageUploadProvider {
     bytes: Buffer,
     mime: string
   ): Promise<'rejected' | 'processing' | 'ready'>
+  /** Processing requires an explicit provider draft; inconclusive details are unknown. */
   status(id: string): Promise<'unknown' | 'processing' | 'ready'>
 }
 
@@ -34,9 +35,9 @@ export function cloudflareUploadProvider(
         })
       })
       .parse(value)
-    return response.result.draft === true || !response.result.uploaded
-      ? ('processing' as const)
-      : ('ready' as const)
+    if (response.result.draft === true) return 'processing'
+    if (response.result.uploaded) return 'ready'
+    return 'unknown'
   }
   return {
     async dispatch(id, bytes, mime) {
@@ -75,7 +76,8 @@ export function cloudflareUploadProvider(
         }
         throw new Error('Provider handoff unresolved')
       }
-      return parse(await boundedJson(response), id)
+      const status = parse(await boundedJson(response), id)
+      return status === 'unknown' ? 'processing' : status
     },
     async status(id) {
       const response = await fetch(`${base}/${encodeURIComponent(id)}`, {
