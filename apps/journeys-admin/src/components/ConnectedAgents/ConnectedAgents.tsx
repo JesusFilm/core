@@ -782,9 +782,13 @@ export function ConnectedAgents({
                         : t('View and edit drafts')}
                   </Typography>
                   <Typography component="time" dateTime={connection.expiresAt}>
-                    {t('Expires at {{expiry}}', {
-                      expiry: formatExpiry(connection.expiresAt)
-                    })}
+                    {connection.status === 'expired'
+                      ? t('Expired at {{expiry}}', {
+                          expiry: formatExpiry(connection.expiresAt)
+                        })
+                      : t('Expires at {{expiry}}', {
+                          expiry: formatExpiry(connection.expiresAt)
+                        })}
                   </Typography>
                   <Accordion disableGutters elevation={0}>
                     <AccordionSummary

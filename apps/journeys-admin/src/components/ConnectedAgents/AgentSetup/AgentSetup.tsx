@@ -8,8 +8,9 @@ import Divider from '@mui/material/Divider'
 import Link from '@mui/material/Link'
 import Paper from '@mui/material/Paper'
 import Stack from '@mui/material/Stack'
-import { styled } from '@mui/material/styles'
+import { styled, useTheme } from '@mui/material/styles'
 import Typography from '@mui/material/Typography'
+import useMediaQuery from '@mui/material/useMediaQuery'
 import { useRouter } from 'next/router'
 import { useTranslation } from 'next-i18next/pages'
 import { useSnackbar } from 'notistack'
@@ -42,6 +43,8 @@ export function AgentSetup(): ReactElement | null {
   const { publicUrl } = useMcpOnboarding()
   const serverUrl = mcpPublicUrl({ MCP_PUBLIC_URL: publicUrl ?? undefined })
   const { t } = useTranslation('apps-journeys-admin')
+  const theme = useTheme()
+  const isMobile = useMediaQuery(theme.breakpoints.down('md'))
   const { enqueueSnackbar } = useSnackbar()
   const router = useRouter()
   const [open, setOpen] = useState(false)
@@ -97,12 +100,13 @@ export function AgentSetup(): ReactElement | null {
     <>
       <AiButton
         ref={trigger}
-        startIcon={<PlusIcon />}
+        aria-label={t('Add an agent')}
+        startIcon={isMobile ? undefined : <PlusIcon />}
         variant="contained"
         onClick={handleOpen}
-        sx={{ ml: 'auto', flexShrink: 0 }}
+        sx={{ ml: 'auto', flexShrink: 0, ...(isMobile && { minWidth: 44 }) }}
       >
-        {t('Add an agent')}
+        {isMobile ? <PlusIcon /> : t('Add an agent')}
       </AiButton>
       <Dialog
         open={open}

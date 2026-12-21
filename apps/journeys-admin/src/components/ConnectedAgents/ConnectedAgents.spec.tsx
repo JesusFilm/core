@@ -13,8 +13,10 @@ import { StrictMode } from 'react'
 
 import { FlagsProvider } from '@core/shared/ui/FlagsProvider'
 
+import createMatchMedia from '../../../test/createMatchMedia'
 import type { AgentConnection } from '../../libs/agentConnections'
 import { McpOnboardingProvider } from '../McpOnboarding/McpOnboarding'
+import { MainPanelHeader } from '../PageWrapper/MainPanelHeader/MainPanelHeader'
 
 import { AgentSetup } from './AgentSetup/AgentSetup'
 import { ConnectedAgents } from './ConnectedAgents'
@@ -119,6 +121,38 @@ describe('connection naming', () => {
     vi.unstubAllGlobals()
     vi.unstubAllEnvs()
   })
+
+  it.each([
+    ['active', 'Expires at', 'Active'],
+    ['expired', 'Expired at', 'Expired']
+  ] as const)(
+    'labels the expiry for an %s connection without changing its status or date',
+    async (status, prefix, statusLabel) => {
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async () =>
+          Response.json({
+            csrf: 'csrf',
+            connections: [{ ...connection, status }],
+            nextCursor: null
+          })
+        )
+      )
+      render(<ConnectedAgents issuer="https://auth.example" />)
+
+      const expiry = await screen.findByText(
+        `${prefix} ${formatConnectionExpiry(connection.expiresAt)}`
+      )
+      expect(expiry.tagName).toBe('TIME')
+      expect(expiry).toHaveAttribute('dateTime', connection.expiresAt)
+      expect(screen.getByText(statusLabel)).toBeVisible()
+      expect(
+        screen.queryByText(
+          `${status === 'expired' ? 'Expires at' : 'Expired at'} ${formatConnectionExpiry(connection.expiresAt)}`
+        )
+      ).not.toBeInTheDocument()
+    }
+  )
 
   it('saves a new name, expiry and access from one form with a fresh access review after renewal', async () => {
     const row: AgentConnection = {
@@ -2141,6 +2175,40 @@ describe('ConnectedAgents onboarding', () => {
     vi.unstubAllGlobals()
     void router.push('/agents')
   })
+
+  it.each([
+    [320, false],
+    [899, false],
+    [900, true],
+    [1200, true]
+  ] as const)(
+    'opens setup by keyboard with an accessible add action at %ipx',
+    async (width, hasVisibleLabel) => {
+      vi.stubGlobal('matchMedia', createMatchMedia(width))
+      const user = userEvent.setup()
+      render(
+        <FlagsProvider flags={{ nextstepsMcp: true }}>
+          <MainPanelHeader title="Connected agents">
+            <AgentSetup />
+          </MainPanelHeader>
+        </FlagsProvider>
+      )
+
+      const add = screen.getByRole('button', { name: 'Add an agent' })
+      expect(add).toHaveTextContent(hasVisibleLabel ? 'Add an agent' : /^$/)
+      expect(screen.getByText('Connected agents')).toBeVisible()
+      await user.tab()
+      expect(add).toHaveFocus()
+      await user.keyboard('{Enter}')
+      expect(
+        screen.getByRole('dialog', { name: 'Set up your AI agent' })
+      ).toBeVisible()
+      await user.keyboard('{Escape}')
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+      expect(add).toHaveFocus()
+      expect(screen.getByText('Connected agents')).toBeVisible()
+    }
+  )
 
   it.each([false, undefined])(
     'keeps management available when the onboarding flag is %s',
