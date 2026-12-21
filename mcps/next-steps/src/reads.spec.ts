@@ -82,9 +82,16 @@ describe('versioned owning-service results', () => {
     })
   })
 
-  it.each(['allowed', 'revoked', 'changed-again'] as const)(
-    'refreshes a failure report that becomes ready during output authorization with current access %s',
-    async (access) => {
+  it.each(
+    ['json', 'sse', 'sse-crlf', 'sse-keepalive'].flatMap((format) =>
+      (['allowed', 'revoked', 'changed-again'] as const).map((access) => ({
+        format,
+        access
+      }))
+    )
+  )(
+    'refreshes a failure report that becomes ready during output authorization with $format and current access $access',
+    async ({ format, access }) => {
       const reads = session()
       const request = {
         tool: 'journey_media_report_failure' as const,
@@ -121,7 +128,20 @@ describe('versioned owning-service results', () => {
           structuredContent: failed
         }
       }
-      const body = Buffer.from(JSON.stringify(envelope))
+      const newline = format === 'sse-crlf' ? '\r\n' : '\n'
+      const frame = (payload: string) =>
+        Buffer.from(
+          format === 'json'
+            ? payload
+            : format === 'sse-keepalive'
+              ? `:keepalive\n\nevent: message\ndata: ${payload}\n\n`
+              : `event: message${newline}data: ${payload}${newline}${newline}`
+        )
+      const contentType =
+        format === 'json'
+          ? 'application/json'
+          : 'text/event-stream; charset=utf-8'
+      const body = frame(JSON.stringify(envelope))
       fetchMock
         .mockResolvedValueOnce(
           Response.json({ error: 'ACCESS_DENIED_OR_NOT_FOUND' })
@@ -141,20 +161,18 @@ describe('versioned owning-service results', () => {
             : Response.json({ permitId: randomUUID() })
         )
       if (access !== 'allowed') {
-        await expect(reads.authorizeOutput(body)).rejects.toThrow()
+        await expect(reads.authorizeOutput(body, contentType)).rejects.toThrow()
         expect(fetchMock).toHaveBeenCalledTimes(access === 'revoked' ? 5 : 6)
         return
       }
-      const refreshed = await reads.authorizeOutput(body)
-      const expectedBody = Buffer.from(
+      const refreshed = await reads.authorizeOutput(body, contentType)
+      const expectedBody = frame(
         JSON.stringify({
           ...envelope,
-          result: { ...envelope.result, structuredContent: ready }
+          result: { structuredContent: ready, content: envelope.result.content }
         })
       )
-      expect(JSON.parse(refreshed.toString('utf8'))).toEqual(
-        JSON.parse(expectedBody.toString('utf8'))
-      )
+      expect(refreshed).toEqual(expectedBody)
       expect(fetchMock).toHaveBeenCalledTimes(6)
       expect(
         JSON.parse(fetchMock.mock.calls[3][1]?.body as string)
@@ -175,7 +193,15 @@ describe('versioned owning-service results', () => {
     }
   )
 
-  it.each(['malformed', 'mismatched'])(
+  it.each([
+    'malformed',
+    'mismatched',
+    'malformed-sse',
+    'mismatched-sse',
+    'multiple-sse',
+    'incomplete-sse',
+    'wrong-event-sse'
+  ])(
     'does not refresh a report with a %s buffered response',
     async (scenario) => {
       const reads = session()
@@ -197,16 +223,35 @@ describe('versioned owning-service results', () => {
       fetchMock.mockResolvedValueOnce(
         Response.json({ error: 'ACCESS_DENIED_OR_NOT_FOUND' })
       )
+      const payload = scenario.startsWith('malformed')
+        ? 'invalid JSON'
+        : JSON.stringify({
+            jsonrpc: '2.0',
+            id: 7,
+            result: {
+              structuredContent: scenario.startsWith('mismatched')
+                ? { ...data, jobId: 'changed' }
+                : data
+            }
+          })
+      const frame = `event: message\ndata: ${payload}\n\n`
       const body = Buffer.from(
-        scenario === 'malformed'
-          ? 'invalid JSON'
-          : JSON.stringify({
-              jsonrpc: '2.0',
-              id: 7,
-              result: { structuredContent: { ...data, jobId: 'changed' } }
-            })
+        scenario === 'multiple-sse'
+          ? frame.repeat(2)
+          : scenario === 'incomplete-sse'
+            ? frame.trimEnd()
+            : scenario === 'wrong-event-sse'
+              ? frame.replace('event: message', 'event: other')
+              : scenario.endsWith('-sse')
+                ? frame
+                : payload
       )
-      await expect(reads.authorizeOutput(body)).rejects.toThrow()
+      await expect(
+        reads.authorizeOutput(
+          body,
+          scenario.endsWith('-sse') ? 'text/event-stream' : 'application/json'
+        )
+      ).rejects.toThrow()
       expect(fetchMock).toHaveBeenCalledTimes(3)
     }
   )

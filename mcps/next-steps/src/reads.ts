@@ -204,7 +204,10 @@ export function createReadSession(
       }
       return response.data
     },
-    async authorizeOutput(body: Buffer): Promise<Buffer> {
+    async authorizeOutput(
+      body: Buffer,
+      contentType = 'application/json'
+    ): Promise<Buffer> {
       try {
         await authorize(body)
         return body
@@ -217,9 +220,26 @@ export function createReadSession(
           release.request.tool !== 'journey_media_report_failure'
         )
           throw error
+        const wire = body.toString('utf8')
+        const eventStream =
+          contentType.split(';', 1)[0].trim() === 'text/event-stream'
+        const messages = eventStream
+          ? wire
+              .split(/\r?\n\r?\n/)
+              .filter((frame) =>
+                frame
+                  .split(/\r?\n/)
+                  .some((line) => line && !line.startsWith(':'))
+              )
+          : []
+        const event =
+          messages.length === 1 && /\r?\n\r?\n$/.test(wire)
+            ? /^(event: message\r?\ndata: )([^\r\n]*)$/.exec(messages[0])
+            : null
+        if (eventStream && !event) throw error
         let value: unknown
         try {
-          value = JSON.parse(body.toString('utf8'))
+          value = JSON.parse(event ? event[2] : wire)
         } catch {
           throw error
         }
@@ -246,11 +266,14 @@ export function createReadSession(
         releases.length = 0
         const data = await session.read(release.request)
         if (data.kind !== 'media_upload') throw error
+        const payload = JSON.stringify({
+          ...envelope.data,
+          result: { ...envelope.data.result, structuredContent: data }
+        })
         const refreshed = Buffer.from(
-          JSON.stringify({
-            ...envelope.data,
-            result: { ...envelope.data.result, structuredContent: data }
-          })
+          event
+            ? wire.replace(messages[0], () => `${event[1]}${payload}`)
+            : payload
         )
         await authorize(refreshed)
         return refreshed

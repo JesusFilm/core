@@ -55,7 +55,7 @@ function fixture(overrides: Partial<McpConfig> = {}) {
     )
     return response
   }
-  function call(body: unknown) {
+  function call(body: unknown, protocolVersion = '2026-07-28') {
     let complete!: () => void
     const done = new Promise<void>((resolve) => {
       complete = resolve
@@ -77,7 +77,7 @@ function fixture(overrides: Partial<McpConfig> = {}) {
         authorization: 'Bearer controlled-token',
         'content-type': 'application/json',
         accept: 'application/json, text/event-stream',
-        'mcp-protocol-version': '2026-07-28',
+        'mcp-protocol-version': protocolVersion,
         'mcp-method': 'tools/call',
         'mcp-name': 'journey_media_report_failure'
       },
@@ -102,9 +102,15 @@ describe('runtime decisions with a controlled HTTP server', () => {
     vi.clearAllMocks()
   })
 
-  it.each(['allowed', 'revoked', 'changed-again', 'oversized'] as const)(
-    'releases the refreshed ready report only after bounded authorization with access %s',
-    async (access) => {
+  it.each(
+    ['2026-07-28', '2025-11-25'].flatMap((protocolVersion) =>
+      (['allowed', 'revoked', 'changed-again', 'oversized'] as const).map(
+        (access) => ({ protocolVersion, access })
+      )
+    )
+  )(
+    'releases the refreshed ready report only after bounded authorization with $protocolVersion and access $access',
+    async ({ protocolVersion, access }) => {
       vi.useRealTimers()
       const request = {
         tool: 'journey_media_report_failure',
@@ -158,23 +164,29 @@ describe('runtime decisions with a controlled HTTP server', () => {
         gatewayUrl: new URL('http://127.0.0.1:4000'),
         maxResponseBytes: 4096
       })
-      const { response, done } = call({
-        jsonrpc: '2.0',
-        id: 7,
-        method: 'tools/call',
-        params: {
-          name: request.tool,
-          arguments: request.input,
-          _meta: {
-            'io.modelcontextprotocol/protocolVersion': '2026-07-28',
-            'io.modelcontextprotocol/clientCapabilities': {},
-            'io.modelcontextprotocol/clientInfo': {
-              name: 'controlled-client',
-              version: '1'
-            }
+      const { response, done } = call(
+        {
+          jsonrpc: '2.0',
+          id: 7,
+          method: 'tools/call',
+          params: {
+            name: request.tool,
+            arguments: request.input,
+            _meta:
+              protocolVersion === '2025-11-25'
+                ? undefined
+                : {
+                    'io.modelcontextprotocol/protocolVersion': protocolVersion,
+                    'io.modelcontextprotocol/clientCapabilities': {},
+                    'io.modelcontextprotocol/clientInfo': {
+                      name: 'controlled-client',
+                      version: '1'
+                    }
+                  }
           }
-        }
-      })
+        },
+        protocolVersion
+      )
       try {
         await done
         expect(server.listen).not.toHaveBeenCalled()
@@ -184,7 +196,20 @@ describe('runtime decisions with a controlled HTTP server', () => {
             expect.anything()
           )
           const body = response.end.mock.calls[0][0] as Buffer
-          expect(JSON.parse(body.toString('utf8'))).toMatchObject({
+          const wire = body.toString('utf8')
+          const legacy = protocolVersion === '2025-11-25'
+          expect(response.writeHead.mock.calls[0][1]).toMatchObject({
+            'Content-Type': expect.stringContaining(
+              legacy ? 'text/event-stream' : 'application/json'
+            )
+          })
+          const payload = legacy
+            ? wire
+                .split('\n')
+                .find((line) => line.startsWith('data: '))!
+                .slice(6)
+            : wire
+          expect(JSON.parse(payload)).toMatchObject({
             id: 7,
             result: { structuredContent: ready }
           })
