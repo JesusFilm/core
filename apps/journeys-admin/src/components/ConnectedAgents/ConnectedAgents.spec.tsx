@@ -1489,15 +1489,19 @@ describe('ConnectedAgents', () => {
           .textContent.split('If approved now, access expires at ')[1]
           .split('. The chosen')[0]
         expect(deadline).toContain(
+          new Date(estimatedExpiry).toLocaleDateString(locale, {
+            day: 'numeric',
+            month: 'long',
+            year: 'numeric'
+          })
+        )
+        expect(deadline).toContain(
           new Date(estimatedExpiry).toLocaleTimeString(locale, {
             hour: 'numeric',
             minute: 'numeric',
             second: 'numeric',
             timeZoneName: 'short'
           })
-        )
-        expect(Date.parse(deadline.replace(' at ', ' '))).toBe(
-          Date.parse(estimatedExpiry)
         )
         expect(
           screen.getByText(
