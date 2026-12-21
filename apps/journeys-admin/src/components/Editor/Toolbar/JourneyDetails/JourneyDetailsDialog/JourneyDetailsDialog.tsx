@@ -6,7 +6,7 @@ import useMediaQuery from '@mui/material/useMediaQuery'
 import { Form, Formik, FormikValues } from 'formik'
 import { useTranslation } from 'next-i18next/pages'
 import { useSnackbar } from 'notistack'
-import { ReactElement, useRef, useState } from 'react'
+import { ReactElement, useEffect, useRef, useState } from 'react'
 import { object, string } from 'yup'
 
 import { useJourney } from '@core/journeys/ui/JourneyProvider'
@@ -51,11 +51,22 @@ export function JourneyDetailsDialog({
   const { t } = useTranslation('apps-journeys-admin')
   const aiEditingSaveRef = useRef<JourneyAiEditingSave>(null)
   const [aiEditingDirty, setAiEditingDirty] = useState(false)
+  const [saving, setSaving] = useState(false)
+  const dialogSessionRef = useRef<object | null>(null)
+  const submittingSessionRef = useRef<object | null>(null)
   const snapshotGeneration = useEditorSnapshotGeneration()
   const smUp = useMediaQuery((theme: Theme) => theme.breakpoints.up('sm'))
   const [titleDescLanguageUpdate] = useTitleDescLanguageUpdateMutation()
   const { journey: journeyFromContext } = useJourney()
   const journeyData = journey ?? journeyFromContext
+
+  useEffect(() => {
+    dialogSessionRef.current = open ? {} : null
+    setSaving(false)
+    return () => {
+      dialogSessionRef.current = null
+    }
+  }, [open, journeyData?.id, snapshotGeneration])
   useJourneyAiEditingBadgeSync(
     journeyData?.template !== true ? journeyData?.id : undefined,
     open
@@ -79,7 +90,16 @@ export function JourneyDetailsDialog({
   async function handleUpdateJourneyDetails(
     values: FormikValues
   ): Promise<void> {
-    if (journeyData == null) return
+    const session = dialogSessionRef.current
+    if (
+      journeyData == null ||
+      session == null ||
+      submittingSessionRef.current === session
+    )
+      return
+    const aiEditingSave = aiEditingSaveRef.current
+    submittingSessionRef.current = session
+    setSaving(true)
 
     try {
       const detailsChanged =
@@ -142,16 +162,24 @@ export function JourneyDetailsDialog({
         })
         if (result.error || !result.data) return
       }
-      const saved = await aiEditingSaveRef.current?.save()
-      if (saved === false) return
+      if (dialogSessionRef.current !== session) return
+      const saved = await aiEditingSave?.save()
+      if (saved === false || dialogSessionRef.current !== session) return
       onClose()
     } catch {
       return
+    } finally {
+      if (submittingSessionRef.current === session) {
+        submittingSessionRef.current = null
+      }
+      if (dialogSessionRef.current === session) setSaving(false)
     }
   }
 
   function handleClose(resetForm: (values: FormikValues) => void): () => void {
     return () => {
+      if (submittingSessionRef.current === dialogSessionRef.current) return
+      dialogSessionRef.current = null
       onClose()
       // wait for dialog animation to complete
       setTimeout(() =>
@@ -192,8 +220,10 @@ export function JourneyDetailsDialog({
           }) => (
             <Dialog
               open={open}
-              onClose={isSubmitting ? undefined : handleClose(resetForm)}
-              loading={isSubmitting}
+              onClose={
+                saving || isSubmitting ? undefined : handleClose(resetForm)
+              }
+              loading={saving || isSubmitting}
               dialogAction={{
                 onSubmit: handleSubmit,
                 closeLabel: t('Cancel'),
@@ -254,7 +284,7 @@ export function JourneyDetailsDialog({
                       journeyTitle={journeyData.title ?? undefined}
                       deferredSaveRef={aiEditingSaveRef}
                       onDirtyChange={setAiEditingDirty}
-                      disabled={isSubmitting}
+                      disabled={saving || isSubmitting}
                     />
                   )}
                 </Stack>

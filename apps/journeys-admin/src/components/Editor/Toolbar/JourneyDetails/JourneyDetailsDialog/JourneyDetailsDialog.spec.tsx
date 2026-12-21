@@ -1,4 +1,5 @@
-import { ApolloLink } from '@apollo/client'
+import { ApolloLink, gql } from '@apollo/client'
+import { useFragment } from '@apollo/client/react'
 import { MockLink } from '@apollo/client/testing'
 import { MockedProvider } from '@apollo/client/testing/react'
 import Button from '@mui/material/Button'
@@ -6,6 +7,7 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { userEvent } from '@testing-library/user-event'
 import { SnackbarProvider } from 'notistack'
 import { useState } from 'react'
+import { Observable } from 'rxjs'
 
 import { JourneyProvider } from '@core/journeys/ui/JourneyProvider'
 import { defaultJourney } from '@core/journeys/ui/TemplateView/data'
@@ -62,36 +64,70 @@ const aiMutation = {
   }
 }
 
-function DialogHarness() {
+const journeyTitleFragment = gql`
+  fragment JourneyDetailsTestTitle on Journey {
+    title
+  }
+`
+
+function DialogHarness({ syncJourneyTitle = false }) {
   const [open, setOpen] = useState(true)
+  const { data } = useFragment<{ title: string }>({
+    fragment: journeyTitleFragment,
+    from: { __typename: 'Journey', id: defaultJourney.id }
+  })
   return (
     <>
       <Button onClick={() => setOpen(true)}>Reopen details</Button>
-      <JourneyDetailsDialog
-        open={open}
-        onClose={() => {
-          onClose()
-          setOpen(false)
+      <Button onClick={() => setOpen(false)}>Hide details externally</Button>
+      <JourneyProvider
+        value={{
+          journey: {
+            ...defaultJourney,
+            title: syncJourneyTitle
+              ? (data.title ?? defaultJourney.title)
+              : defaultJourney.title
+          },
+          renderMode: 'admin'
         }}
-      />
+      >
+        <JourneyDetailsDialog
+          open={open}
+          onClose={() => {
+            onClose()
+            setOpen(false)
+          }}
+        />
+      </JourneyProvider>
     </>
   )
 }
 
-function renderAiEditingDialog(mocks: MockLink.MockedResponse[]) {
+function renderAiEditingDialog(
+  mocks: MockLink.MockedResponse[],
+  {
+    syncJourneyTitle = false,
+    detailsLink
+  }: { syncJourneyTitle?: boolean; detailsLink?: ApolloLink } = {}
+) {
   flags.nextstepsMcp = true
   const write = vi.fn()
-  const link = new ApolloLink((operation, forward) => {
+  const writeLink = new ApolloLink((operation, forward) => {
     if (operation.operationType === 'mutation') write(operation.operationName)
     return forward(operation)
-  }).concat(new MockLink([...mocks, getLanguagesMock]))
+  })
+  const link = ApolloLink.from([
+    writeLink,
+    ...(detailsLink ? [detailsLink] : []),
+    new MockLink([...mocks, getLanguagesMock])
+  ])
   render(
     <MockedProvider link={link}>
       <SnackbarProvider>
         <JourneyProvider
           value={{ journey: defaultJourney, renderMode: 'admin' }}
         >
-          <DialogHarness />
+          <DialogHarness syncJourneyTitle={syncJourneyTitle} />
         </JourneyProvider>
       </SnackbarProvider>
     </MockedProvider>
@@ -105,6 +141,119 @@ describe('JourneyDetailsDialog', () => {
   beforeEach(() => {
     flags.nextstepsMcp = false
     onClose.mockClear()
+  })
+
+  function pendingDetailsSave() {
+    const details = getTitleDescLanguageUpdateMock({
+      title: 'Changed title',
+      description: defaultJourney.description,
+      languageId: '529'
+    })
+    let complete: (() => void) | undefined
+    const detailsLink = new ApolloLink((operation, forward) => {
+      if (operation.operationName !== 'TitleDescLanguageUpdate')
+        return forward(operation)
+      return new Observable((observer) => {
+        complete = () => {
+          observer.next({
+            data: {
+              journeyUpdate: {
+                ...details.result.data.journeyUpdate,
+                updatedAt: null
+              }
+            }
+          })
+          observer.complete()
+        }
+      })
+    })
+    return {
+      detailsLink,
+      complete: async () => {
+        expect(complete).toBeDefined()
+        await act(async () => complete?.())
+      }
+    }
+  }
+
+  it('keeps Save, Cancel and the AI draft locked across optimistic details reinitialization and both writes', async () => {
+    const details = pendingDetailsSave()
+    const saveAi = vi.fn(() => ({
+      data: { journeyAiEditingSet: enabledAiState }
+    }))
+    const write = renderAiEditingDialog(
+      [aiQuery(), { request: aiMutation, result: saveAi, delay: 80 }],
+      { syncJourneyTitle: true, detailsLink: details.detailsLink }
+    )
+    fireEvent.click(await screen.findByRole('switch'))
+    fireEvent.change(screen.getByRole('textbox', { name: 'Title' }), {
+      target: { value: 'Changed title' }
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() =>
+      expect(write).toHaveBeenCalledWith('TitleDescLanguageUpdate')
+    )
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Cancel' })).toBeDisabled()
+    )
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled()
+    expect(screen.getByRole('switch')).toBeDisabled()
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(onClose).not.toHaveBeenCalled()
+    await details.complete()
+    await waitFor(() =>
+      expect(write).toHaveBeenCalledWith('JourneyAiEditingSet')
+    )
+    expect(screen.getByRole('button', { name: 'Cancel' })).toBeDisabled()
+    expect(onClose).not.toHaveBeenCalled()
+    await waitFor(() => expect(saveAi).toHaveBeenCalledOnce())
+    await waitFor(() => expect(onClose).toHaveBeenCalledOnce())
+    expect(write.mock.calls).toEqual([
+      ['TitleDescLanguageUpdate'],
+      ['JourneyAiEditingSet']
+    ])
+  })
+
+  it('does not let a pending details save apply or close an externally reopened dialog draft', async () => {
+    const details = pendingDetailsSave()
+    const saveAi = vi.fn(() => ({
+      data: { journeyAiEditingSet: enabledAiState }
+    }))
+    const write = renderAiEditingDialog(
+      [aiQuery(), { request: aiMutation, result: saveAi }],
+      { syncJourneyTitle: true, detailsLink: details.detailsLink }
+    )
+    await screen.findByRole('switch')
+    fireEvent.change(screen.getByRole('textbox', { name: 'Title' }), {
+      target: { value: 'Changed title' }
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() =>
+      expect(write).toHaveBeenCalledWith('TitleDescLanguageUpdate')
+    )
+    fireEvent.click(
+      screen.getByRole('button', {
+        name: 'Hide details externally',
+        hidden: true
+      })
+    )
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Reopen details' }))
+    const control = await screen.findByRole('switch')
+    await waitFor(() => expect(control).toBeEnabled())
+    fireEvent.click(control)
+    expect(control).toBeChecked()
+    await details.complete()
+    expect(onClose).not.toHaveBeenCalled()
+    expect(saveAi).not.toHaveBeenCalled()
+    expect(write.mock.calls).toEqual([['TitleDescLanguageUpdate']])
+    expect(screen.getByRole('dialog')).toBeVisible()
+    expect(screen.getByRole('switch')).toBeChecked()
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(saveAi).toHaveBeenCalledOnce())
+    await waitFor(() => expect(onClose).toHaveBeenCalledOnce())
   })
 
   it('loads an enabled setting without showing Off and keeps saved guidance when cancelling a disable', async () => {
