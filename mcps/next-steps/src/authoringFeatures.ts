@@ -4,11 +4,16 @@ import type { Logger } from 'pino'
 import { createLaunchDarklyClient } from '@core/shared/ui/getLaunchDarklyClient'
 import {
   type AuthoringFeature,
-  authoringFeature
+  type AuthoringTargeting,
+  authoringFeature,
+  authoringTargeting
 } from '@core/yoga/mcp/authoringContract'
 
 export interface AuthoringFeatures {
-  evaluate: (subject: string) => Promise<AuthoringFeature[]>
+  evaluate: (
+    subject: string,
+    targeting?: AuthoringTargeting
+  ) => Promise<AuthoringFeature[]>
   close: () => Promise<void>
 }
 
@@ -139,20 +144,26 @@ export function createAuthoringFeatures(
 
   scheduleRecovery(0)
   return {
-    async evaluate(subject) {
+    async evaluate(subject, targeting) {
       let evaluatingClient: LDClient | undefined
       let timer: ReturnType<typeof setTimeout> | undefined
       try {
         if (closed || !sdkKey) return []
-        identityClient ??= import(
-          /* webpackChunkName: "mcp-authoring-identity" */ './authoringIdentity'
-        )
-        const identity = await (await identityClient).auth.getUser(subject)
-        if (identity.uid !== subject || identity.disabled || closed) return []
-        const user = {
-          key: identity.uid,
-          firstName: identity.displayName,
-          email: identity.email
+        let user: AuthoringTargeting
+        if (targeting !== undefined) {
+          user = authoringTargeting.parse(targeting)
+          if (user.key !== subject) return []
+        } else {
+          identityClient ??= import(
+            /* webpackChunkName: "mcp-authoring-identity" */ './authoringIdentity'
+          )
+          const identity = await (await identityClient).auth.getUser(subject)
+          if (identity.uid !== subject || identity.disabled || closed) return []
+          user = {
+            key: identity.uid,
+            firstName: identity.displayName,
+            email: identity.email
+          }
         }
         const sdk = recovery
           ? await Promise.race([
