@@ -9,6 +9,12 @@ import {
 import { cloudflareUploadProvider } from './mcpImageProvider'
 import { type McpUploadContext, uploadBindingMatches } from './mcpMediaUpload'
 
+function uploadStatusUnavailable(): GraphQLError {
+  return new GraphQLError('Upload status unavailable', {
+    extensions: { code: 'DEPENDENCY_UNAVAILABLE' }
+  })
+}
+
 export async function mcpImageUploadComplete(
   context: McpUploadContext,
   id: string,
@@ -33,20 +39,18 @@ export async function mcpImageUploadComplete(
     throw new Error('ACCESS_DENIED_OR_NOT_FOUND')
   const provider = cloudflareUploadProvider(process.env)
   const status = await provider.status(id)
-  if (status === 'ready' || image.uploaded) {
+  if (status === 'ready') {
     await context.check()
     return true
   }
-  if (status === 'unknown')
-    throw new GraphQLError('Upload status unavailable', {
-      extensions: { code: 'DEPENDENCY_UNAVAILABLE' }
-    })
+  if (status === 'unknown') throw uploadStatusUnavailable()
   const metadata = image.mcpUpload as Prisma.JsonObject
   if (
     httpStatus !== undefined &&
+    !image.uploaded &&
     !imageUploadFailure.safeParse(metadata.failure).success
   ) {
-    if (context.stage !== 'read') throw new Error('DEPENDENCY_UNAVAILABLE')
+    if (context.stage !== 'read') throw uploadStatusUnavailable()
     await context.check()
     await prisma.cloudflareImage.updateMany({
       where: {
@@ -69,8 +73,8 @@ export async function mcpImageUploadComplete(
     image = await prisma.cloudflareImage.findUniqueOrThrow({
       where: { id, userId: context.userId }
     })
-    const latestStatus = image.uploaded ? 'ready' : await provider.status(id)
-    if (latestStatus === 'unknown') throw new Error('DEPENDENCY_UNAVAILABLE')
+    const latestStatus = await provider.status(id)
+    if (latestStatus === 'unknown') throw uploadStatusUnavailable()
     if (latestStatus === 'ready') {
       await context.check()
       return true
@@ -88,6 +92,6 @@ export async function mcpImageUploadComplete(
         httpStatus: failure.data.httpStatus
       }
     })
-  if (httpStatus !== undefined) throw new Error('DEPENDENCY_UNAVAILABLE')
+  if (httpStatus !== undefined) throw uploadStatusUnavailable()
   return false
 }
