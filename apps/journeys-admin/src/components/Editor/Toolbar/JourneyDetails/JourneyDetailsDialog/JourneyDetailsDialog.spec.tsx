@@ -270,7 +270,9 @@ describe('JourneyDetailsDialog', () => {
     expect(write.mock.calls).toEqual([['JourneyAiEditingSet']])
     await ai.complete()
     await waitFor(() => expect(onClose).toHaveBeenCalledOnce())
-    fireEvent.click(await screen.findByRole('button', { name: 'Reopen details' }))
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Reopen details' })
+    )
     expectDetailsDisabled(false)
   })
 
