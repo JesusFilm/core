@@ -19,7 +19,7 @@ describe('getClassicBlockControlsLayout', () => {
       })
     ).toEqual({
       // block middle: 70 - 50 + (200 + 20) * 0.5 = 130
-      handle: { x: 72 - 8 - 32, y: 98 },
+      handle: { x: 72 - 8 - 48, y: 94 },
       controls: { x: 72 + 162 + 8, y: 90 }
     })
   })
@@ -37,7 +37,7 @@ describe('getClassicBlockControlsLayout', () => {
         controlsHeight: 80
       })
     ).toEqual({
-      handle: { x: -68, y: 128 },
+      handle: { x: -84, y: 124 },
       controls: { x: 142, y: 120 }
     })
   })
@@ -71,7 +71,7 @@ describe('getClassicBlockControlsLayout', () => {
       scale,
       controlsHeight: 80
     })
-    expect(bottom.handle.y).toBe(536)
+    expect(bottom.handle.y).toBe(528)
     expect(bottom.controls.y).toBe(520)
   })
 })

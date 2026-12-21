@@ -7,14 +7,14 @@ import {
 } from '../constants'
 
 /**
- * How the drag handle looks: a round end above and below a narrow waist,
- * with an arrow in each end, so it reads as something to hold and move up or
- * down rather than as a button to press.
+ * How the drag handle looks: an upright oval with an arrow pointing up and
+ * one pointing down, so it reads as something to hold and move up or down
+ * rather than as a button to press.
  */
 export function ClassicDragHandleShape(): ReactElement {
   return (
     <SvgIcon
-      viewBox="0 0 32 64"
+      viewBox="0 0 48 72"
       sx={{
         display: 'block',
         width: CLASSIC_DRAG_HANDLE_WIDTH,
@@ -28,23 +28,18 @@ export function ClassicDragHandleShape(): ReactElement {
         }
       }}
     >
-      <path
+      <rect
         className="ClassicDragHandleShape-body"
-        d="M2 16a14 14 0 0 1 28 0c0 9-7 9-7 16s7 7 7 16a14 14 0 0 1-28 0c0-9 7-9 7-16s-7-7-7-16z"
+        width="48"
+        height="72"
+        rx="24"
       />
       <path
-        d="M11 18l5-5 5 5M11 46l5 5 5-5"
+        d="M18 27l6-6 6 6M18 45l6 6 6-6"
         stroke="currentColor"
         strokeWidth="2"
         strokeLinecap="round"
         strokeLinejoin="round"
-      />
-      <path
-        d="M16 28v8"
-        stroke="currentColor"
-        strokeWidth="2"
-        strokeLinecap="round"
-        opacity="0.4"
       />
     </SvgIcon>
   )
