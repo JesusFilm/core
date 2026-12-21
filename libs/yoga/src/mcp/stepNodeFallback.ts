@@ -41,7 +41,7 @@ export function stepNodeFallbackPositions(
     ]
   }
   while (unvisited.size > 0) {
-    let column = [visit(unvisited.keys().next().value!)!]
+    let column = [visit(unvisited.keys().next().value)!]
     while (column.length > 0) {
       columns.push(column)
       column = column.flatMap(descendants)

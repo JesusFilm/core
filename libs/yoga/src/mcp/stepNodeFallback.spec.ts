@@ -7,7 +7,12 @@ describe('Admin fallback positions', () => {
         stepNodeFallbackPositions([
           { id: 'a', nextBlockId: 'b', actionTargets: ['c'], actionCount: 2 },
           { id: 'b', nextBlockId: 'd', actionTargets: [], actionCount: 0 },
-          { id: 'c', nextBlockId: 'd', actionTargets: ['missing'], actionCount: 1 },
+          {
+            id: 'c',
+            nextBlockId: 'd',
+            actionTargets: ['missing'],
+            actionCount: 1
+          },
           { id: 'd', nextBlockId: 'a', actionTargets: [], actionCount: 0 },
           { id: 'e', nextBlockId: null, actionTargets: [], actionCount: 0 }
         ])
