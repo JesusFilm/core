@@ -1,13 +1,14 @@
 import { CONNECTED_STEP_GAP, STEP_NODE_WIDTH } from './stepNodeBounds'
 
 export type StepPosition = { x: number; y: number }
-export type StepBounds = StepPosition & { height: number }
+export type StepBounds = StepPosition & { height: number; width?: number }
 
 export function findStepPosition(
   preferred: StepPosition,
   fixed: { x: boolean; y: boolean },
   height: number,
-  occupied: StepBounds[]
+  occupied: StepBounds[],
+  width = STEP_NODE_WIDTH
 ): StepPosition {
   const obstacles = [...occupied].sort(
     (a, b) => a.y - b.y || a.x - b.x || a.height - b.height
@@ -25,14 +26,16 @@ export function findStepPosition(
     const candidate = { x, y }
     const collision = obstacles.find(
       (other) =>
-        candidate.x < other.x + STEP_NODE_WIDTH + clearance &&
-        candidate.x + STEP_NODE_WIDTH + clearance > other.x &&
+        candidate.x < other.x + (other.width ?? STEP_NODE_WIDTH) + clearance &&
+        candidate.x + width + clearance > other.x &&
         candidate.y < other.y + other.height + clearance &&
         candidate.y + height + clearance > other.y
     )
     if (!collision) return { x, y }
     if (fixed.x && fixed.y) throw new Error('VALIDATION_FAILED')
-    if (fixed.y) x = collision.x + STEP_NODE_WIDTH + CONNECTED_STEP_GAP
+    if (fixed.y)
+      x =
+        collision.x + (collision.width ?? STEP_NODE_WIDTH) + CONNECTED_STEP_GAP
     else y = collision.y + collision.height + CONNECTED_STEP_GAP
   }
 }
