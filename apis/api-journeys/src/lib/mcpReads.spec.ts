@@ -207,6 +207,42 @@ describe('dynamic private owner release', () => {
       },
       name: 'Mandarin Chinese'
     },
+    ...['', ' \t\n'].flatMap((value) => [
+      {
+        language: {
+          id: '20615',
+          name: [
+            { value, languageId: '529', primary: false },
+            { value: '普通話', languageId: '20615', primary: true }
+          ]
+        },
+        name: '普通話'
+      },
+      {
+        language: {
+          id: '20615',
+          name: [{ value, languageId: '20615', primary: true }]
+        },
+        name: null
+      },
+      {
+        language: {
+          id: '20615',
+          name: [
+            { value, languageId: '529', primary: false },
+            { value, languageId: '20615', primary: true }
+          ]
+        },
+        name: null
+      },
+      {
+        language: {
+          id: '529',
+          name: [{ value, languageId: '529', primary: true }]
+        },
+        name: null
+      }
+    ]),
     { language: { id: '529', name: [] }, name: null },
     { language: null, name: null }
   ])(
