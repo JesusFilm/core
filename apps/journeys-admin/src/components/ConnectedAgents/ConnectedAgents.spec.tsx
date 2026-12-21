@@ -1,3 +1,5 @@
+import createCache from '@emotion/cache'
+import { CacheProvider } from '@emotion/react'
 import {
   act,
   fireEvent,
@@ -7,9 +9,11 @@ import {
   within
 } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import mediaQuery from 'css-mediaquery'
 import router from 'next-router-mock'
 import { SnackbarProvider } from 'notistack'
 import { StrictMode } from 'react'
+import { renderToString } from 'react-dom/server'
 
 import { FlagsProvider } from '@core/shared/ui/FlagsProvider'
 
@@ -17,6 +21,7 @@ import createMatchMedia from '../../../test/createMatchMedia'
 import type { AgentConnection } from '../../libs/agentConnections'
 import { McpOnboardingProvider } from '../McpOnboarding/McpOnboarding'
 import { MainPanelHeader } from '../PageWrapper/MainPanelHeader/MainPanelHeader'
+import { ThemeProvider } from '../ThemeProvider'
 
 import { AgentSetup } from './AgentSetup/AgentSetup'
 import { ConnectedAgents } from './ConnectedAgents'
@@ -2182,8 +2187,83 @@ describe('ConnectedAgents onboarding', () => {
     [900, true],
     [1200, true]
   ] as const)(
+    'uses responsive CSS on the server-rendered add action at %ipx',
+    (width, hasVisibleLabel) => {
+      vi.stubGlobal('matchMedia', createMatchMedia(width))
+      const cache = createCache({ key: 'agent-setup-ssr' })
+      const setup = (
+        <CacheProvider value={cache}>
+          <ThemeProvider>
+            <FlagsProvider flags={{ nextstepsMcp: true }}>
+              <AgentSetup />
+            </FlagsProvider>
+          </ThemeProvider>
+        </CacheProvider>
+      )
+      const container = document.createElement('div')
+      container.innerHTML = renderToString(setup)
+      const add = within(container).getByRole('button', { name: 'Add an agent' })
+      const label = within(add).getByText('Add an agent')
+      const icon = add.querySelector('.MuiButton-startIcon')
+      render(setup)
+      function rulesAtWidth(element: Element, rules: CSSRuleList | CSSRule[]) {
+        const matchingRules: CSSStyleRule[] = []
+        for (const rule of Array.from(rules)) {
+          if (rule.type === CSSRule.MEDIA_RULE) {
+            const mediaRule = rule as CSSMediaRule
+            if (mediaQuery.match(mediaRule.conditionText, { width }))
+              matchingRules.push(...rulesAtWidth(element, mediaRule.cssRules))
+          }
+          if (rule.type === CSSRule.STYLE_RULE) {
+            const styleRule = rule as CSSStyleRule
+            if (styleRule.selectorText.includes('::')) continue
+            if (element.matches(styleRule.selectorText)) matchingRules.push(styleRule)
+          }
+        }
+        return matchingRules
+      }
+      try {
+        const rules = cache.sheet.tags.flatMap((tag) =>
+          Array.from(tag.sheet!.cssRules)
+        )
+        const stylesAtWidth = (element: Element) =>
+          Object.assign(
+            {},
+            ...rulesAtWidth(element, rules)
+              .sort(
+                (first, second) =>
+                  (first.selectorText.match(/\./g)?.length ?? 0) -
+                  (second.selectorText.match(/\./g)?.length ?? 0)
+              )
+              .map((rule) =>
+                Object.fromEntries(
+                  Array.from(rule.style).map((property) => [
+                    property,
+                    rule.style.getPropertyValue(property)
+                  ])
+                )
+              )
+          ) as Record<string, string>
+        expect(stylesAtWidth(label).display).toBe(
+          hasVisibleLabel ? 'inline' : 'none'
+        )
+        expect(stylesAtWidth(add)['min-width']).toBe(
+          hasVisibleLabel ? '64px' : '44px'
+        )
+        expect(icon).not.toBeNull()
+        expect(stylesAtWidth(icon!)['margin-right']).toBe(
+          hasVisibleLabel ? '8px' : '0'
+        )
+        expect(within(container).getAllByRole('button')).toHaveLength(1)
+      } finally {
+        cache.sheet.flush()
+      }
+    }
+  )
+
+  it.each([320, 899, 900, 1200])(
     'opens setup by keyboard with an accessible add action at %ipx',
-    async (width, hasVisibleLabel) => {
+    async (width) => {
       vi.stubGlobal('matchMedia', createMatchMedia(width))
       const user = userEvent.setup()
       render(
@@ -2195,7 +2275,7 @@ describe('ConnectedAgents onboarding', () => {
       )
 
       const add = screen.getByRole('button', { name: 'Add an agent' })
-      expect(add).toHaveTextContent(hasVisibleLabel ? 'Add an agent' : /^$/)
+      expect(add).toHaveAccessibleName('Add an agent')
       expect(screen.getByText('Connected agents')).toBeVisible()
       await user.tab()
       expect(add).toHaveFocus()

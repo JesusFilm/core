@@ -1,4 +1,5 @@
 import Alert from '@mui/material/Alert'
+import Box from '@mui/material/Box'
 import Button from '@mui/material/Button'
 import Dialog from '@mui/material/Dialog'
 import DialogActions from '@mui/material/DialogActions'
@@ -8,9 +9,8 @@ import Divider from '@mui/material/Divider'
 import Link from '@mui/material/Link'
 import Paper from '@mui/material/Paper'
 import Stack from '@mui/material/Stack'
-import { styled, useTheme } from '@mui/material/styles'
+import { styled } from '@mui/material/styles'
 import Typography from '@mui/material/Typography'
-import useMediaQuery from '@mui/material/useMediaQuery'
 import { useRouter } from 'next/router'
 import { useTranslation } from 'next-i18next/pages'
 import { useSnackbar } from 'notistack'
@@ -37,14 +37,30 @@ const CopyBox = styled(Paper)(({ theme }) => ({
   '& > .MuiButton-root': { alignSelf: 'flex-end' }
 }))
 
+const AddAgentButton = styled(AiButton)(({ theme }) => ({
+  marginLeft: 'auto',
+  flexShrink: 0,
+  [theme.breakpoints.down('md')]: {
+    minWidth: 44,
+    paddingInline: 10,
+    '& .MuiButton-startIcon': {
+      marginLeft: 0,
+      marginRight: 0
+    }
+  }
+}))
+
+const AddAgentLabel = styled(Box)(({ theme }) => ({
+  display: 'none',
+  [theme.breakpoints.up('md')]: { display: 'inline' }
+}))
+
 export function AgentSetup(): ReactElement | null {
   const { user } = useAuth()
   const { nextstepsMcp } = useFlags()
   const { publicUrl } = useMcpOnboarding()
   const serverUrl = mcpPublicUrl({ MCP_PUBLIC_URL: publicUrl ?? undefined })
   const { t } = useTranslation('apps-journeys-admin')
-  const theme = useTheme()
-  const isMobile = useMediaQuery(theme.breakpoints.down('md'))
   const { enqueueSnackbar } = useSnackbar()
   const router = useRouter()
   const [open, setOpen] = useState(false)
@@ -98,16 +114,15 @@ export function AgentSetup(): ReactElement | null {
 
   return (
     <>
-      <AiButton
+      <AddAgentButton
         ref={trigger}
         aria-label={t('Add an agent')}
-        startIcon={isMobile ? undefined : <PlusIcon />}
+        startIcon={<PlusIcon />}
         variant="contained"
         onClick={handleOpen}
-        sx={{ ml: 'auto', flexShrink: 0, ...(isMobile && { minWidth: 44 }) }}
       >
-        {isMobile ? <PlusIcon /> : t('Add an agent')}
-      </AiButton>
+        <AddAgentLabel as="span">{t('Add an agent')}</AddAgentLabel>
+      </AddAgentButton>
       <Dialog
         open={open}
         onClose={handleClose}
