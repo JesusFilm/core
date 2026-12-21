@@ -437,6 +437,7 @@ describe('runtime decisions with a controlled HTTP server', () => {
       const fetchMock = vi
         .fn<typeof fetch>()
         .mockImplementation(async () => Response.json({}))
+        .mockResolvedValueOnce(Response.json({ active: true }))
         .mockResolvedValueOnce(Response.json({ credential: 'signed' }))
         .mockResolvedValueOnce(Response.json({ data: failed }))
         .mockResolvedValueOnce(
@@ -490,6 +491,11 @@ describe('runtime decisions with a controlled HTTP server', () => {
       try {
         await done
         expect(server.listen).not.toHaveBeenCalled()
+        expect(fetchMock).toHaveBeenNthCalledWith(
+          1,
+          'http://127.0.0.1:4002/internal/reads/authenticate',
+          expect.anything()
+        )
         if (access === 'allowed') {
           expect(response.writeHead).toHaveBeenCalledWith(
             200,
@@ -514,7 +520,7 @@ describe('runtime decisions with a controlled HTTP server', () => {
             result: { structuredContent: ready }
           })
           expect(
-            JSON.parse(fetchMock.mock.calls[5][1]?.body as string)
+            JSON.parse(fetchMock.mock.lastCall?.[1]?.body as string)
           ).toMatchObject({
             stage: 'output',
             request,
@@ -530,7 +536,7 @@ describe('runtime decisions with a controlled HTTP server', () => {
             error: 'Request failed'
           })
         }
-        expect(fetchMock).toHaveBeenCalledTimes(access === 'revoked' ? 5 : 6)
+        expect(fetchMock).toHaveBeenCalledTimes(access === 'revoked' ? 6 : 7)
       } finally {
         response.emit('close')
         await runtime.shutdown()
