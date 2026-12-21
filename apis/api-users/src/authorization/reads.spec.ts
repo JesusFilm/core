@@ -86,6 +86,14 @@ const requests: ReadRequest[] = [
     input: { ...edit, entryId: '11111111-1111-4111-8111-111111111111' }
   },
   {
+    tool: 'journey_media_report_failure',
+    input: {
+      journeyId: 'draft',
+      jobId: 'mcp-11111111-1111-4111-8111-111111111111',
+      httpStatus: 415
+    }
+  },
+  {
     tool: 'journey_media_start',
     input: {
       journeyId: 'draft',
@@ -450,7 +458,7 @@ describe('versioned dynamic exchange', () => {
 })
 
 describe('ordinary Media file upload authority', () => {
-  function fixture() {
+  function fixture(report = false) {
     const now = new Date()
     const db = mockDeep<Database>()
     const identity = { check: vi.fn().mockResolvedValue(undefined) }
@@ -471,20 +479,31 @@ describe('ordinary Media file upload authority', () => {
       firebaseAuthTime: 123,
       firebaseCreatedAt: 'created'
     }
-    const request = readRequest.parse({
-      tool: 'journey_media_start' as const,
-      input: {
-        journeyId: 'journey',
-        kind: 'image_upload' as const,
-        idempotencyKey: 'file',
-        file: {
-          name: 'one.png',
-          mime: 'image/png' as const,
-          size: 100,
-          sha256: 'a'.repeat(64)
-        }
-      }
-    })
+    const request = readRequest.parse(
+      report
+        ? {
+            tool: 'journey_media_report_failure',
+            input: {
+              journeyId: 'journey',
+              jobId: 'mcp-11111111-1111-4111-8111-111111111111',
+              httpStatus: 415
+            }
+          }
+        : {
+            tool: 'journey_media_start' as const,
+            input: {
+              journeyId: 'journey',
+              kind: 'image_upload' as const,
+              idempotencyKey: 'file',
+              file: {
+                name: 'one.png',
+                mime: 'image/png' as const,
+                size: 100,
+                sha256: 'a'.repeat(64)
+              }
+            }
+          }
+    )
     const permit = {
       id: '22222222-2222-4222-8222-222222222222',
       status: 'prepared',
@@ -552,16 +571,19 @@ describe('ordinary Media file upload authority', () => {
     return { invoke, db, identity, connection, claims, permit }
   }
 
-  it('checks the current person and connection without capturing the source gate that allocation changes', async () => {
-    const f = fixture()
-    expect(await f.invoke()).toEqual({ allowed: true })
-    expect(f.identity.check).toHaveBeenCalledWith({
-      userId: 'alice',
-      authTime: 123,
-      createdAt: 'created'
-    })
-    expect(lockGates).toHaveBeenCalledWith(f.db, f.permit.gates)
-  })
+  it.each([false, true])(
+    'checks the current person, connection and permit for an upload or failure report, report=%s',
+    async (report) => {
+      const f = fixture(report)
+      expect(await f.invoke()).toEqual({ allowed: true })
+      expect(f.identity.check).toHaveBeenCalledWith({
+        userId: 'alice',
+        authTime: 123,
+        createdAt: 'created'
+      })
+      expect(lockGates).toHaveBeenCalledWith(f.db, f.permit.gates)
+    }
+  )
 
   it.each([
     'view',
@@ -574,27 +596,34 @@ describe('ordinary Media file upload authority', () => {
     'request',
     'gate',
     'secret'
-  ] as const)('denies %s before Media effects', async (denial) => {
-    const f = fixture()
-    if (denial === 'view') f.connection.mode = 'view'
-    if (denial === 'revoked') f.connection.revokedAt = new Date() as never
-    if (denial === 'expired') f.connection.expiresAt = new Date(0)
-    if (denial === 'version') f.connection.version = 2
-    if (denial === 'person')
-      f.identity.check.mockRejectedValue(new IdentityIneligible('Disabled'))
-    if (denial === 'journey') f.permit.journeyIds = ['other']
-    if (denial === 'fenced')
-      f.db.readExecutor.findUniqueOrThrow.mockResolvedValue({
-        executor: 'mcp',
-        fencedAt: new Date()
-      } as never)
-    if (denial === 'request') f.claims.requestHash = '0'.repeat(64)
-    if (denial === 'gate')
-      vi.mocked(lockGates).mockRejectedValue(new Error('Authorization changed'))
-    await expect(
-      f.invoke(undefined, denial === 'secret' ? 'wrong' : undefined)
-    ).rejects.toThrow()
-  })
+  ] as const)(
+    'denies %s before Media effects for allocation and reporting',
+    async (denial) => {
+      for (const report of [false, true]) {
+        const f = fixture(report)
+        if (denial === 'view') f.connection.mode = 'view'
+        if (denial === 'revoked') f.connection.revokedAt = new Date() as never
+        if (denial === 'expired') f.connection.expiresAt = new Date(0)
+        if (denial === 'version') f.connection.version = 2
+        if (denial === 'person')
+          f.identity.check.mockRejectedValue(new IdentityIneligible('Disabled'))
+        if (denial === 'journey') f.permit.journeyIds = ['other']
+        if (denial === 'fenced')
+          f.db.readExecutor.findUniqueOrThrow.mockResolvedValue({
+            executor: 'mcp',
+            fencedAt: new Date()
+          } as never)
+        if (denial === 'request') f.claims.requestHash = '0'.repeat(64)
+        if (denial === 'gate')
+          vi.mocked(lockGates).mockRejectedValue(
+            new Error('Authorization changed')
+          )
+        await expect(
+          f.invoke(undefined, denial === 'secret' ? 'wrong' : undefined)
+        ).rejects.toThrow()
+      }
+    }
+  )
 
   it('does not extend the upload check to generic content or media selection requests', async () => {
     const f = fixture()

@@ -770,7 +770,10 @@ function editCapabilities(
             media.imageGeneration
               ? mediaJobTools.filter(
                   (tool) =>
-                    tool !== 'journey_media_cancel' || media.imageGeneration
+                    (tool !== 'journey_media_cancel' ||
+                      media.imageGeneration) &&
+                    (tool !== 'journey_media_report_failure' ||
+                      media.imageUploads)
                 )
               : [])
           ]

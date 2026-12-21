@@ -58,6 +58,14 @@ describe('file upload GraphQL client', () => {
         upload: { method: kind === 'image_upload' ? 'POST' : 'PUT' }
       })
       expect(allocation).not.toHaveProperty('asset')
+      if (kind === 'image_upload')
+        expect(allocation).toMatchObject({
+          transferFailure: {
+            tool: 'journey_media_report_failure',
+            input: { journeyId: 'journey', jobId: id, httpStatus: 415 }
+          }
+        })
+      else expect(allocation).not.toHaveProperty('transferFailure')
       expect(fetcher).toHaveBeenCalledWith(
         'https://gateway.example/mcp/media',
         expect.objectContaining({
@@ -144,10 +152,103 @@ describe('file upload GraphQL client', () => {
         request,
         'read'
       )
-      expect(result).toMatchObject({ state: 'failed' })
+      expect(result).toMatchObject({
+        state: 'failed',
+        failure: {
+          reason: 'PROVIDER_REJECTED',
+          message: 'The media provider could not process this upload.'
+        }
+      })
       expect(result).not.toHaveProperty('asset')
     }
   )
+
+  it('returns the server-owned unsupported image reason for reports and later polling without leaking provider text', async () => {
+    vi.stubGlobal('fetch', async () =>
+      Response.json({
+        errors: [
+          {
+            message: 'private-provider-body-and-signed-url',
+            extensions: {
+              code: 'MEDIA_UPLOAD_FAILED',
+              reason: 'UNSUPPORTED_IMAGE',
+              httpStatus: 415
+            }
+          }
+        ]
+      })
+    )
+    for (const request of [
+      {
+        tool: 'journey_media_report_failure',
+        input: { journeyId: 'journey', jobId: id, httpStatus: 415 }
+      },
+      {
+        tool: 'journey_media_status',
+        input: { journeyId: 'journey', jobId: id, kind: 'image_upload' }
+      }
+    ]) {
+      const result = await uploadMediaRequest(
+        'https://gateway.example',
+        'grant',
+        id,
+        readRequest.parse(request),
+        'read'
+      )
+      expect(result).toMatchObject({
+        state: 'failed',
+        mediaKind: 'image_upload',
+        failure: {
+          reason: 'UNSUPPORTED_IMAGE',
+          httpStatus: 415,
+          message: 'Cloudflare rejected the file as an unsupported image (415).'
+        }
+      })
+      expect(result).not.toHaveProperty('asset')
+      expect(JSON.stringify(result)).not.toContain('private-provider')
+    }
+  })
+
+  it('returns a ready image for a late failure report and keeps unavailable status retryable', async () => {
+    const fetcher = vi
+      .fn()
+      .mockResolvedValueOnce(
+        Response.json({ data: { reportCloudflareUploadFailure: true } })
+      )
+      .mockResolvedValueOnce(
+        Response.json({
+          errors: [
+            {
+              message: 'private timeout',
+              extensions: { code: 'DEPENDENCY_UNAVAILABLE' }
+            }
+          ]
+        })
+      )
+    vi.stubGlobal('fetch', fetcher)
+    const request = readRequest.parse({
+      tool: 'journey_media_report_failure',
+      input: { journeyId: 'journey', jobId: id, httpStatus: 415 }
+    })
+    expect(
+      await uploadMediaRequest(
+        'https://gateway.example',
+        'grant',
+        id,
+        request,
+        'read'
+      )
+    ).toMatchObject({ state: 'ready', asset: { source: 'upload', jobId: id } })
+    await expect(
+      uploadMediaRequest(
+        'https://gateway.example',
+        'grant',
+        id,
+        request,
+        'read'
+      )
+    ).rejects.toThrow('DEPENDENCY_UNAVAILABLE')
+  })
 
   it('contains GraphQL failures and rejects unsafe provider URLs', async () => {
     const fetcher = vi

@@ -24,6 +24,7 @@ import { mediaSearchInput } from './mediaContract'
 import {
   mediaCancelInput,
   mediaJobInput,
+  mediaReportFailureInput,
   mediaStartInput
 } from './mediaJobContract'
 
@@ -100,6 +101,12 @@ export const readRequest = z.discriminatedUnion('tool', [
     .strict(),
   z
     .object({
+      tool: z.literal('journey_media_report_failure'),
+      input: mediaReportFailureInput
+    })
+    .strict(),
+  z
+    .object({
       tool: z.literal('journey_media_cancel'),
       input: mediaCancelInput
     })
@@ -132,6 +139,7 @@ export function isContentWrite(tool: ReadRequest['tool']): boolean {
   return (
     tool === 'journey_media_start' ||
     tool === 'journey_media_status' ||
+    tool === 'journey_media_report_failure' ||
     tool === 'journey_media_cancel' ||
     tool === 'journey_edit' ||
     tool === 'journey_undo' ||

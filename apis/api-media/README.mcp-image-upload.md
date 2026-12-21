@@ -18,12 +18,18 @@ its existing job, quota, dispatch, observation and recovery behavior.
    multipart field `file`; Mux uses PUT with the normal client/provider retry
    behavior. Keep the capability URL out of chat, logs and evidence. Provider
    credentials remain in Media. No application endpoint accepts the file bytes.
-4. Poll `journey_media_status` with the returned `jobId` and `mediaKind` as
+4. If the direct image transfer returns HTTP 415, immediately call
+   `journey_media_report_failure` with that allocation's `journeyId` and
+   `jobId`, and `httpStatus: 415`. The allocation response includes this
+   instruction. Stop polling the rejected attempt and retry with a valid image
+   and a new allocation and idempotency key. Do not report timeouts, unavailable
+   responses, other statuses or video uploads. Reports accept no provider text.
+5. Poll `journey_media_status` with the returned `jobId` and `mediaKind` as
    `kind`. For files, `jobId` identifies the ordinary Media record. Image status
    verifies Cloudflare's uploaded state before invoking ordinary
    `cloudflareUploadComplete` behavior. Video status executes `getMyMuxVideo`.
    Failed or unfinished uploads expose no attachable source.
-5. Attach the returned ready `asset` through a separate current-revision
+6. Attach the returned ready `asset` through a separate current-revision
    `journey_edit`. Allocation and completion never modify journey content.
    The existing permissions, source gate and revision checks govern that edit.
 
@@ -115,3 +121,24 @@ remain unexecuted by the coding pass and belong in its deferred feature checklis
 Repeat the fresh staging flow under #10947 after #10583 provisions the candidate.
 For file uploads this supersedes the old checklist's upload-job retry/cancel and
 browser fallback steps. Keep generation acceptance unchanged.
+
+## Rejected image transfers
+
+Issue #11140 adds a restricted report operation through the existing Gateway
+Media contract and current API Users permit checks. API Media requires the
+original account, connection and journey binding plus current edit authority.
+Ordinary Admin uploads cannot call the reporting mutation.
+
+Cloudflare keeps rejected direct uploads as drafts. Drafts without an accepted
+report remain processing. A validated client report stores
+`{source: "client_reported", reason: "UNSUPPORTED_IMAGE", httpStatus: 415}`
+inside the existing `CloudflareImage.mcpUpload` metadata, preserving the binding
+and payload hash. Reports and subsequent status calls return failed with the
+server-owned unsupported-image message. Repeated reports are stable.
+
+Provider readiness takes precedence. The conditional metadata write requires
+`uploaded: false` and the original metadata, then rechecks completion and the
+provider to handle a racing successful transfer. Unknown or unavailable status
+cannot establish a reported rejection. Attachment still requires an ordinary
+provider-confirmed uploaded record; reporting never makes a draft attachable.
+No database column or migration is needed.

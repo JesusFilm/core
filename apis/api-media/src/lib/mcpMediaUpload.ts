@@ -177,7 +177,11 @@ export function createUploadContext(
     if (!claims.journeyIds.includes(journeyId)) denied()
     assertUploadOperation(params, body.request)
     const kind =
-      'kind' in body.request.input ? body.request.input.kind : undefined
+      body.request.tool === 'journey_media_report_failure'
+        ? 'image_upload'
+        : 'kind' in body.request.input
+          ? body.request.input.kind
+          : undefined
     if (
       (kind === 'image_upload' && !enabled.imageUploads) ||
       (kind === 'video_upload' && !enabled.videoUploads)
@@ -226,7 +230,10 @@ export function createUploadContext(
       check,
       allocate: (operation) => execution.run(context, operation)
     }
-    if (body.request.tool === 'journey_media_status') {
+    if (
+      body.request.tool === 'journey_media_status' ||
+      body.request.tool === 'journey_media_report_failure'
+    ) {
       const asset =
         kind === 'image_upload'
           ? await prisma.cloudflareImage.findUnique({

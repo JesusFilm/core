@@ -1,7 +1,10 @@
 import { z } from 'zod'
 
 import { mediaJobId } from '@core/yoga/mcp/mediaJobContract'
-import { mediaUploadOperation } from '@core/yoga/mcp/mediaUploadContract'
+import {
+  imageUploadFailureMessage,
+  mediaUploadOperation
+} from '@core/yoga/mcp/mediaUploadContract'
 import { type ReadRequest, postJson } from '@core/yoga/mcp/readContract'
 
 /** All file allocation and completion goes through Gateway federation. The
@@ -22,7 +25,11 @@ export async function uploadMediaRequest(
           z
             .object({
               extensions: z
-                .object({ code: z.string().optional() })
+                .object({
+                  code: z.string().optional(),
+                  reason: z.string().optional(),
+                  httpStatus: z.number().int().optional()
+                })
                 .passthrough()
                 .optional()
             })
@@ -38,8 +45,15 @@ export async function uploadMediaRequest(
         15000
       )
     )
-  if (!('kind' in request.input)) throw new Error('ACCESS_DENIED_OR_NOT_FOUND')
-  const kind = request.input.kind
+  if (!('journeyId' in request.input))
+    throw new Error('ACCESS_DENIED_OR_NOT_FOUND')
+  const kind =
+    request.tool === 'journey_media_report_failure'
+      ? 'image_upload'
+      : 'kind' in request.input
+        ? request.input.kind
+        : undefined
+  if (!kind) throw new Error('ACCESS_DENIED_OR_NOT_FOUND')
   const base = {
     contractVersion: '1',
     kind: 'media_upload',
@@ -48,12 +62,35 @@ export async function uploadMediaRequest(
   }
   if (response.errors?.length) {
     if (
-      request.tool === 'journey_media_status' &&
+      (request.tool === 'journey_media_status' ||
+        request.tool === 'journey_media_report_failure') &&
       response.errors.every(
         (error) => error.extensions?.code === 'MEDIA_UPLOAD_FAILED'
       )
     )
-      return { ...base, jobId: request.input.jobId, state: 'failed' }
+      return {
+        ...base,
+        jobId: request.input.jobId,
+        state: 'failed',
+        failure:
+          kind === 'image_upload' &&
+          response.errors.every(
+            (error) =>
+              error.extensions?.reason === 'UNSUPPORTED_IMAGE' &&
+              error.extensions.httpStatus === 415
+          )
+            ? {
+                reason: 'UNSUPPORTED_IMAGE',
+                httpStatus: 415,
+                message: imageUploadFailureMessage
+              }
+            : {
+                reason: 'PROVIDER_REJECTED',
+                message: 'The media provider could not process this upload.'
+              },
+        recovery:
+          'Retry with a valid file and a new journey_media_start allocation and idempotency key.'
+      }
     throw new Error('DEPENDENCY_UNAVAILABLE')
   }
   const result = response.data?.[operation.field]
@@ -85,11 +122,28 @@ export async function uploadMediaRequest(
             ? 'multipart/form-data'
             : 'application/octet-stream'
       },
+      ...(kind === 'image_upload'
+        ? {
+            transferFailure: {
+              tool: 'journey_media_report_failure',
+              input: {
+                journeyId: request.input.journeyId,
+                jobId: asset.id,
+                httpStatus: 415
+              },
+              guidance:
+                'If this direct upload returns HTTP 415, report it immediately and stop polling this rejected attempt. Retry with a valid image and a new allocation. Do not report timeouts, unavailable responses or other statuses.'
+            }
+          }
+        : {}),
       attachment:
         'Transfer directly, then poll journey_media_status with this jobId and mediaKind as kind. Attach only the ready asset through a separate current-revision journey_edit.'
     }
   }
-  if (request.tool !== 'journey_media_status')
+  if (
+    request.tool !== 'journey_media_status' &&
+    request.tool !== 'journey_media_report_failure'
+  )
     throw new Error('ACCESS_DENIED_OR_NOT_FOUND')
   const ready =
     kind === 'image_upload'

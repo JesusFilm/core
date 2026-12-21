@@ -7,7 +7,7 @@ import {
   resolveJourneyUploadTeamId,
   resolveUploadTeamId
 } from '../../../lib/journeysAccess/journeysAccess'
-import { cloudflareUploadProvider } from '../../../lib/mcpImageProvider'
+import { mcpImageUploadComplete } from '../../../lib/mcpImageUploadStatus'
 import { allocateMcpImageUpload } from '../../../lib/mcpMediaUpload'
 import { jobName as processImageBlurhashJobName } from '../../../workers/processImageBlurhash/config'
 import { queue as processImageBlurhashQueue } from '../../../workers/processImageBlurhash/queue'
@@ -339,6 +339,35 @@ builder.mutationFields((t) => ({
       return true
     }
   }),
+  reportCloudflareUploadFailure: t.withAuth({ isAuthenticated: true }).boolean({
+    nullable: false,
+    args: {
+      id: t.arg.id({ required: true }),
+      httpStatus: t.arg.int({ required: true })
+    },
+    resolve: async (_root, { id, httpStatus }, { mcpUpload }) => {
+      if (!mcpUpload)
+        throw new GraphQLError('Access denied', {
+          extensions: { code: 'FORBIDDEN' }
+        })
+      if (!(await mcpImageUploadComplete(mcpUpload, id, httpStatus)))
+        return false
+      const image = await prisma.cloudflareImage.findUniqueOrThrow({
+        where: { id, userId: mcpUpload.userId }
+      })
+      if (!image.uploaded) {
+        await prisma.cloudflareImage.update({
+          where: { id, userId: mcpUpload.userId },
+          data: { uploaded: true }
+        })
+        await processImageBlurhashQueue.add(processImageBlurhashJobName, {
+          imageId: id
+        })
+      }
+      await mcpUpload.check()
+      return true
+    }
+  }),
   cloudflareUploadComplete: t.withAuth({ isAuthenticated: true }).boolean({
     nullable: false,
     args: {
@@ -346,13 +375,7 @@ builder.mutationFields((t) => ({
     },
     resolve: async (_root, { id }, { user, mcpUpload }) => {
       if (mcpUpload) {
-        await mcpUpload.check()
-        const status = await cloudflareUploadProvider(process.env).status(id)
-        if (status === 'unknown')
-          throw new GraphQLError('Upload failed', {
-            extensions: { code: 'MEDIA_UPLOAD_FAILED' }
-          })
-        if (status !== 'ready') return false
+        if (!(await mcpImageUploadComplete(mcpUpload, id))) return false
         const image = await prisma.cloudflareImage.findUniqueOrThrow({
           where: { id, userId: user.id }
         })

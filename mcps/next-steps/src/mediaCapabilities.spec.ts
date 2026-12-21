@@ -123,6 +123,9 @@ describe('media discovery', () => {
           media.imageUploads || media.videoUploads || media.imageGeneration
         expect(names.includes('journey_media_search')).toBe(media.sources)
         expect(names.includes('journey_media_start')).toBe(jobs)
+        expect(names.includes('journey_media_report_failure')).toBe(
+          media.imageUploads
+        )
         for (const tool of response) {
           for (const reference of tool.description.match(
             /journeys?_[a-z_]+/g
@@ -170,6 +173,16 @@ describe('media discovery', () => {
           expect(start.description.includes('image_generation')).toBe(
             media.imageGeneration
           )
+          if (media.imageUploads) {
+            expect(start.description).toContain(
+              'immediately call journey_media_report_failure'
+            )
+            const report = response.find(
+              (tool) => tool.name === 'journey_media_report_failure'
+            )!
+            expect(report.description).toContain('HTTP 415')
+            expect(JSON.stringify(report.inputSchema)).toContain('415')
+          }
           const schema = JSON.stringify(start.inputSchema)
           expect(schema.includes('image_upload')).toBe(media.imageUploads)
           expect(schema.includes('video_upload')).toBe(media.videoUploads)

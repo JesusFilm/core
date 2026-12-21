@@ -224,24 +224,66 @@ describe('media source owner', () => {
     expect(f.media.videoVariant.findMany).not.toHaveBeenCalled()
   })
 
-  it('resolves a confirmed ordinary file image under its originating connection without a generation job', async () => {
+  it.each([false, true])(
+    'resolves a confirmed ordinary file image even after a late failure report, reported=%s',
+    async (reported) => {
+      const f = fixture()
+      const id = '11111111-1111-4111-8111-111111111111'
+      f.media.cloudflareImage.findFirst.mockResolvedValue({
+        id,
+        teamId: 'team',
+        uploaded: true,
+        mcpUpload: {
+          connectionId: 'connection',
+          journeyId: 'journey',
+          ...(reported
+            ? {
+                failure: {
+                  source: 'client_reported',
+                  reason: 'UNSUPPORTED_IMAGE',
+                  httpStatus: 415
+                }
+              }
+            : {})
+        }
+      } as never)
+      const response = await f.invoke({ source: 'upload', jobId: id })
+      expect(response.status).toBe(200)
+      expect(await response.json()).toMatchObject({
+        data: { requiresMediaLibrary: false }
+      })
+      expect(f.media.cloudflareImage.findFirst).toHaveBeenCalledWith({
+        where: { id, userId: 'alice', uploaded: true }
+      })
+      expect(f.media.mcpMediaJob.findFirst).not.toHaveBeenCalled()
+    }
+  )
+
+  it('cannot attach a reported rejected image while the ordinary record remains unuploaded', async () => {
     const f = fixture()
-    const id = '11111111-1111-4111-8111-111111111111'
-    f.media.cloudflareImage.findFirst.mockResolvedValue({
-      id,
-      teamId: 'team',
-      uploaded: true,
-      mcpUpload: { connectionId: 'connection', journeyId: 'journey' }
-    } as never)
-    const response = await f.invoke({ source: 'upload', jobId: id })
-    expect(response.status).toBe(200)
-    expect(await response.json()).toMatchObject({
-      data: { requiresMediaLibrary: false }
-    })
-    expect(f.media.cloudflareImage.findFirst).toHaveBeenCalledWith({
-      where: { id, userId: 'alice', uploaded: true }
-    })
-    expect(f.media.mcpMediaJob.findFirst).not.toHaveBeenCalled()
+    const image = {
+      id: 'mcp-11111111-1111-4111-8111-111111111111',
+      uploaded: false,
+      mcpUpload: {
+        connectionId: 'connection',
+        journeyId: 'journey',
+        failure: {
+          source: 'client_reported',
+          reason: 'UNSUPPORTED_IMAGE',
+          httpStatus: 415
+        }
+      }
+    }
+    f.media.cloudflareImage.findFirst.mockImplementation(
+      (args) =>
+        Promise.resolve(
+          args?.where?.uploaded === image.uploaded ? image : null
+        ) as never
+    )
+    f.media.mcpMediaJob.findFirst.mockResolvedValue(null)
+    const response = await f.invoke({ source: 'upload', jobId: image.id })
+    expect(response.status).toBe(403)
+    expect(f.providers.image).not.toHaveBeenCalled()
   })
 
   it.each(['unfinished', 'wrong-connection', 'wrong-journey'] as const)(
