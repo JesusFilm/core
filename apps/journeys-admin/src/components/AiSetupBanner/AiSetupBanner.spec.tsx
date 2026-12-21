@@ -29,7 +29,7 @@ const session = vi.hoisted(() => ({
   signedIn: true,
   teamId: 'team'
 }))
-const authStateReady = vi.hoisted(() => vi.fn(async () => undefined))
+const authStateReady = vi.hoisted(() => vi.fn(async (): Promise<void> => undefined))
 const getIdToken = vi.hoisted(() => vi.fn(async () => 'token'))
 const authListeners = vi.hoisted(
   () => new Set<(user: { uid: string } | null) => void>()
