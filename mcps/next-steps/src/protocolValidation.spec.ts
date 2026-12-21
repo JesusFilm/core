@@ -78,7 +78,8 @@ async function withProtocol(
   read: ReadSession['read'],
   inspect: (
     call: (name: string, input: Record<string, unknown>) => Promise<unknown>,
-    listTools: () => Promise<unknown>
+    listTools: () => Promise<unknown>,
+    initialization: unknown
   ) => Promise<void>
 ) {
   const server = createProtocolServer({
@@ -102,7 +103,7 @@ async function withProtocol(
   await server.connect(owner)
   await client.start()
   try {
-    await request('initialize', {
+    const initialization = await request('initialize', {
       protocolVersion: '2025-11-25',
       capabilities: {},
       clientInfo: { name: 'controlled-validation', version: '1' }
@@ -110,7 +111,8 @@ async function withProtocol(
     await client.send({ jsonrpc: '2.0', method: 'notifications/initialized' })
     await inspect(
       (name, input) => request('tools/call', { name, arguments: input }),
-      () => request('tools/list', {})
+      () => request('tools/list', {}),
+      initialization
     )
   } finally {
     await client.close()
@@ -124,6 +126,20 @@ const toolFailure = z.object({
     structuredContent: z.object({
       contractVersion: z.literal('1'),
       code: z.string()
+    })
+  })
+})
+
+describe('initialization guidance', () => {
+  it('advertises plain language summaries and raw tool data on request', async () => {
+    const read = vi.fn<ReadSession['read']>()
+    await withProtocol(read, async (_call, _listTools, initialization) => {
+      const { instructions } = z
+        .object({ result: z.object({ instructions: z.string() }) })
+        .parse(initialization).result
+      expect(instructions).toContain(
+        'Summarize what you found or changed in plain language. Show raw tool data when the user asks for it.'
+      )
     })
   })
 })

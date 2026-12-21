@@ -112,6 +112,53 @@ describe('versioned owning-service results', () => {
 
   afterEach(() => vi.unstubAllGlobals())
 
+  it('preserves detailed card content and empty fields in the structured page', async () => {
+    const data = {
+      contractVersion: resultContractVersion,
+      journeyId: 'journey',
+      revision: '7',
+      view: 'steps',
+      blocks: [
+        {
+          id: 'card',
+          typename: 'CardBlock',
+          parentBlockId: 'step',
+          parentOrder: 0,
+          fullscreen: false,
+          backgroundColor: '#FFFFFF',
+          coverBlockId: null,
+          content: null,
+          src: null,
+          videoId: null,
+          settings: {},
+          action: null,
+          aiChat: { enabled: false, collapse: false }
+        },
+        {
+          id: 'heading',
+          typename: 'TypographyBlock',
+          parentBlockId: 'card',
+          parentOrder: 0,
+          content: '<p>Welcome</p>',
+          variant: 'h1',
+          src: null,
+          videoId: null,
+          settings: {},
+          action: null
+        }
+      ],
+      warnings: [],
+      nextCursor: null
+    }
+    fetchMock.mockResolvedValueOnce(Response.json({ data }))
+    expect(
+      await session().read({
+        tool: 'journey_read',
+        input: { journeyId: 'journey', view: 'steps', stepIds: ['step'] }
+      })
+    ).toEqual({ ...data, availableFeatures: [] })
+  })
+
   function authoringSession(
     evaluate: AuthoringFeatures['evaluate'] = async () => [],
     deadlineAt?: number,
