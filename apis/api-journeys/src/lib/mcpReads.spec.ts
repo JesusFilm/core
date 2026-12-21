@@ -20,8 +20,8 @@ import {
   verifyReadCredential
 } from '@core/yoga/mcp/readContract'
 
-import { discoveryCursor } from './mcpDiscovery'
 import { graphqlRequest } from './gateway/graphqlRequest'
+import { discoveryCursor } from './mcpDiscovery'
 import { createJourneyReadHandler, useJourneyMcpReads } from './mcpReads'
 
 vi.mock('./gateway/graphqlRequest', () => ({ graphqlRequest: vi.fn() }))
