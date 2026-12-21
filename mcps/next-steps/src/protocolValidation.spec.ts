@@ -136,6 +136,29 @@ const toolFailure = z.object({
   })
 })
 
+describe('Admin review handoff', () => {
+  it('omits private preview from discovery and rejects calls before dispatch', async () => {
+    const read = vi.fn<ReadSession['read']>().mockResolvedValue({
+      contractVersion: '1',
+      journeys: []
+    })
+    await withProtocol(read, async (call, listTools) => {
+      const listing = await listTools()
+      expect(JSON.stringify(listing).includes('journey_preview')).toBe(false)
+      expect(JSON.stringify(listing)).not.toContain('private playback')
+      read.mockClear()
+      const input = { journeyId: 'journey', expectedRevision: '1' }
+      expect(await call('journey_preview', input)).toMatchObject({
+        error: { code: -32602, message: 'Unknown tool' }
+      })
+      expect(read).not.toHaveBeenCalled()
+      expect(
+        readRequest.safeParse({ tool: 'journey_preview', input }).success
+      ).toBe(false)
+    })
+  })
+})
+
 describe('reorder guidance in tool discovery', () => {
   it('includes generated Submit buttons from a fresh card read in the complete sibling order', async () => {
     const read = vi.fn<ReadSession['read']>().mockResolvedValue({
@@ -708,6 +731,70 @@ describe('media placement guidance in tool discovery', () => {
   })
 })
 
+describe('image transfer failure reporting protocol', () => {
+  it('forwards only the validated allocation identity and HTTP 415 as an edit operation', async () => {
+    const read = vi.fn<ReadSession['read']>().mockResolvedValue({
+      contractVersion: '1',
+      state: 'failed',
+      failure: {
+        reason: 'UNSUPPORTED_IMAGE',
+        httpStatus: 415,
+        message: 'Cloudflare rejected the file as an unsupported image (415).'
+      }
+    })
+    const input = {
+      journeyId: 'journey',
+      jobId: 'mcp-11111111-1111-4111-8111-111111111111',
+      httpStatus: 415
+    }
+    await withProtocol(read, async (call) => {
+      expect(await call('journey_media_report_failure', input)).toMatchObject({
+        result: {
+          structuredContent: {
+            state: 'failed',
+            failure: { reason: 'UNSUPPORTED_IMAGE' }
+          }
+        }
+      })
+      expect(read).toHaveBeenCalledWith({
+        tool: 'journey_media_report_failure',
+        input
+      })
+      read.mockClear()
+      for (const invalid of [
+        { ...input, httpStatus: 500 },
+        { ...input, kind: 'video_upload' },
+        { ...input, message: 'raw-provider-response' }
+      ]) {
+        expect(
+          await call('journey_media_report_failure', invalid)
+        ).toMatchObject({
+          result: {
+            isError: true,
+            structuredContent: { code: 'VALIDATION_FAILED' }
+          }
+        })
+      }
+      expect(read).not.toHaveBeenCalled()
+    })
+    const report = readRequest.parse({
+      tool: 'journey_media_report_failure',
+      input
+    })
+    expect(() =>
+      assertDynamicRequest({ ...dynamicPolicy, mode: 'view' }, report)
+    ).toThrow()
+    expect(() =>
+      assertDynamicRequest({ ...dynamicPolicy, mode: 'edit' }, report)
+    ).not.toThrow()
+    expect(
+      isContentWrite(
+        readRequest.parse({ tool: 'journey_media_report_failure', input }).tool
+      )
+    ).toBe(true)
+  })
+})
+
 describe('protocol input validation and denial projection', () => {
   it.each([
     { limit: 0 },
@@ -774,68 +861,4 @@ describe('protocol input validation and denial projection', () => {
       })
     }
   )
-})
-
-describe('image transfer failure reporting protocol', () => {
-  it('forwards only the validated allocation identity and HTTP 415 as an edit operation', async () => {
-    const read = vi.fn<ReadSession['read']>().mockResolvedValue({
-      contractVersion: '1',
-      state: 'failed',
-      failure: {
-        reason: 'UNSUPPORTED_IMAGE',
-        httpStatus: 415,
-        message: 'Cloudflare rejected the file as an unsupported image (415).'
-      }
-    })
-    const input = {
-      journeyId: 'journey',
-      jobId: 'mcp-11111111-1111-4111-8111-111111111111',
-      httpStatus: 415
-    }
-    await withProtocol(read, async (call) => {
-      expect(await call('journey_media_report_failure', input)).toMatchObject({
-        result: {
-          structuredContent: {
-            state: 'failed',
-            failure: { reason: 'UNSUPPORTED_IMAGE' }
-          }
-        }
-      })
-      expect(read).toHaveBeenCalledWith({
-        tool: 'journey_media_report_failure',
-        input
-      })
-      read.mockClear()
-      for (const invalid of [
-        { ...input, httpStatus: 500 },
-        { ...input, kind: 'video_upload' },
-        { ...input, message: 'raw-provider-response' }
-      ]) {
-        expect(
-          await call('journey_media_report_failure', invalid)
-        ).toMatchObject({
-          result: {
-            isError: true,
-            structuredContent: { code: 'VALIDATION_FAILED' }
-          }
-        })
-      }
-      expect(read).not.toHaveBeenCalled()
-    })
-    const report = readRequest.parse({
-      tool: 'journey_media_report_failure',
-      input
-    })
-    expect(() =>
-      assertDynamicRequest({ ...dynamicPolicy, mode: 'view' }, report)
-    ).toThrow()
-    expect(() =>
-      assertDynamicRequest({ ...dynamicPolicy, mode: 'edit' }, report)
-    ).not.toThrow()
-    expect(
-      isContentWrite(
-        readRequest.parse({ tool: 'journey_media_report_failure', input }).tool
-      )
-    ).toBe(true)
-  })
 })

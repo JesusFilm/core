@@ -30,7 +30,7 @@ export function assertDynamicRead(
 ): void {
   if (
     !isDynamicPolicy(value) ||
-    !['journeys_list', 'journey_read', 'journey_preview'].includes(tool)
+    !['journeys_list', 'journey_read'].includes(tool)
   )
     throw new Error('Access denied')
 }
