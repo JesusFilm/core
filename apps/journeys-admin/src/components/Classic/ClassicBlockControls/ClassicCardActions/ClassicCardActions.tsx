@@ -1,6 +1,5 @@
 import { useQuery } from '@apollo/client/react'
 import MenuList from '@mui/material/MenuList'
-import { useTranslation } from 'next-i18next/pages'
 import { type ReactElement } from 'react'
 
 import { type TreeBlock } from '@core/journeys/ui/block'
@@ -15,8 +14,8 @@ import { DeleteBlock } from '../../../Editor/Slider/Content/Canvas/QuickControls
 import { GET_STEP_BLOCKS_WITH_POSITION } from '../../../Editor/Slider/JourneyFlow/JourneyFlow'
 import { DuplicateStep } from '../../../Editor/Slider/JourneyFlow/nodes/StepBlockNode/StepBlockNodeMenu/DuplicateStep'
 import {
-  CLASSIC_TOOLBAR_ICON_SIZE,
-  CLASSIC_TOOLBAR_ITEM_MIN_WIDTH
+  CLASSIC_QUICK_CONTROL_GAP,
+  CLASSIC_QUICK_CONTROL_SIZE
 } from '../constants'
 
 interface ClassicCardActionsProps {
@@ -24,19 +23,16 @@ interface ClassicCardActionsProps {
 }
 
 /**
- * Duplicate card and Delete card for the selected card. Both are the current
- * editor's own menu items (the map's card menu), restyled from the outside
- * into toolbar items, so their mutations and undo commands are reused as is.
- * MUI menu items must sit in a MenuList.
- *
- * Their own labels ("Duplicate Card", "Delete Card") are fixed inside those
- * components and stay as the accessible names; on screen they are swapped for
- * the short "Duplicate" and "Delete".
+ * Duplicate card and Delete card for the selected card, as quick controls.
+ * Both are the current editor's own components, so their mutations and undo
+ * commands are reused as is. Duplicate is the map's card menu item, restyled
+ * from the outside into an icon button: its "Duplicate Card" label stays as
+ * the accessible name but is not shown. MUI menu items must sit in a
+ * MenuList.
  */
 export function ClassicCardActions({
   step
 }: ClassicCardActionsProps): ReactElement {
-  const { t } = useTranslation('apps-journeys-admin')
   const { journey } = useJourney()
   // the copy is placed on the map beside the card it was made from
   const { data } = useQuery<
@@ -58,42 +54,32 @@ export function ClassicCardActions({
       data-testid="ClassicCardActions"
       sx={{
         display: 'flex',
-        flexShrink: 0,
-        height: '100%',
+        flexDirection: 'column',
+        gap: `${CLASSIC_QUICK_CONTROL_GAP}px`,
         '& .MuiMenuItem-root': {
-          flexShrink: 0,
-          flexDirection: 'column',
           justifyContent: 'center',
-          gap: 0.5,
-          height: '100%',
-          minWidth: CLASSIC_TOOLBAR_ITEM_MIN_WIDTH,
-          px: 2,
-          py: 0,
-          color: 'secondary.dark'
+          width: CLASSIC_QUICK_CONTROL_SIZE,
+          height: CLASSIC_QUICK_CONTROL_SIZE,
+          minHeight: 0,
+          p: 0,
+          borderRadius: '50%',
+          color: 'action.active'
         },
         '& .MuiListItemIcon-root': { minWidth: 0, color: 'inherit' },
-        '& .MuiListItemText-root': { flex: 'none', m: 0 },
-        '& .MuiListItemText-primary': {
-          // hides the component's own label
-          fontSize: 0,
-          lineHeight: 0,
-          '&::after': {
-            typography: 'caption',
-            lineHeight: '16px',
-            whiteSpace: 'nowrap'
-          }
-        },
-        '& .MuiMenuItem-root:first-of-type .MuiListItemText-primary::after': {
-          content: `"${t('Duplicate')}"`
-        },
-        '& .MuiMenuItem-root:last-of-type .MuiListItemText-primary::after': {
-          content: `"${t('Delete')}"`
-        },
-        '& .MuiSvgIcon-root': { fontSize: CLASSIC_TOOLBAR_ICON_SIZE }
+        // kept for screen readers, not shown
+        '& .MuiListItemText-root': {
+          position: 'absolute',
+          width: '1px',
+          height: '1px',
+          m: 0,
+          overflow: 'hidden',
+          clipPath: 'inset(50%)',
+          whiteSpace: 'nowrap'
+        }
       }}
     >
       <DuplicateStep step={step} xPos={x ?? undefined} yPos={y ?? undefined} />
-      <DeleteBlock variant="list-item" block={step} />
+      <DeleteBlock variant="button" block={step} />
     </MenuList>
   )
 }

@@ -161,18 +161,18 @@ describe('ClassicBottomToolbar', () => {
     expect(createCard).toHaveBeenCalledTimes(1)
   })
 
-  it('shows duplicate, delete and the card sections when the card is selected', () => {
+  it('shows the card sections, without duplicate and delete, when the card is selected', () => {
     renderToolbar()
 
     tap('card')
 
     expect(screen.getByTestId('ClassicBottomToolbar-card')).toBeInTheDocument()
     expect(
-      screen.getByRole('menuitem', { name: 'Duplicate Card' })
-    ).toBeInTheDocument()
+      screen.queryByRole('menuitem', { name: 'Duplicate Card' })
+    ).not.toBeInTheDocument()
     expect(
-      screen.getByRole('menuitem', { name: 'Delete Card' })
-    ).toBeInTheDocument()
+      screen.queryByRole('menuitem', { name: 'Delete Card' })
+    ).not.toBeInTheDocument()
     for (const label of ['Background', 'Filter', 'Style', 'Layout'])
       expect(screen.getByRole('button', { name: label })).toBeInTheDocument()
     expect(screen.queryByText('Spacer')).not.toBeInTheDocument()
@@ -184,11 +184,23 @@ describe('ClassicBottomToolbar', () => {
     tap('text block')
 
     expect(screen.getByTestId('ClassicBottomToolbar-block')).toBeInTheDocument()
-    for (const label of ['Text Variant', 'Color', 'Text Alignment'])
+    for (const label of ['Variant', 'Color', 'Alignment'])
       expect(screen.getByRole('button', { name: label })).toBeInTheDocument()
-    expect(
-      screen.queryByRole('menuitem', { name: 'Delete Card' })
-    ).not.toBeInTheDocument()
+  })
+
+  it('gives every section item the same width', () => {
+    renderToolbar()
+
+    tap('text block')
+    const textWidths = ['Variant', 'Color', 'Alignment'].map(
+      (name) => getComputedStyle(screen.getByRole('button', { name })).width
+    )
+    tap('card')
+    const cardWidth = getComputedStyle(
+      screen.getByRole('button', { name: 'Background' })
+    ).width
+
+    expect(new Set([...textWidths, cardWidth])).toEqual(new Set(['72px']))
   })
 
   it('goes back to the default items when the grey area is tapped', () => {

@@ -1,6 +1,7 @@
 import Box from '@mui/material/Box'
 import { type ReactElement, useEffect, useRef, useState } from 'react'
 
+import { ClassicBlockControls } from '../ClassicBlockControls'
 import { ClassicCanvas } from '../ClassicCanvas'
 import { ClassicMap } from '../ClassicMap'
 import { ClassicMapButton } from '../ClassicMapButton'
@@ -16,8 +17,8 @@ interface Size {
 
 /**
  * Everything in the classic editor's card area: the card, which swipes
- * between steps, the step counter above it, the map button and the
- * full-screen map that button opens.
+ * between steps, the step counter above it, the selected block's controls
+ * beside it, the map button and the full-screen map that button opens.
  */
 export function ClassicCardArea(): ReactElement {
   const areaRef = useRef<HTMLDivElement>(null)
@@ -55,6 +56,7 @@ export function ClassicCardArea(): ReactElement {
       </ClassicSwipe>
       <ClassicStepCounter cardRect={cardRect} />
       <ClassicMapButton cardRect={cardRect} areaWidth={size.width} />
+      <ClassicBlockControls areaRef={areaRef} />
       <ClassicMap />
     </Box>
   )

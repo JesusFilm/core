@@ -4,7 +4,11 @@ import { type ReactElement } from 'react'
 
 import {
   CLASSIC_TOOLBAR_ICON_SIZE,
-  CLASSIC_TOOLBAR_ITEM_MIN_WIDTH
+  CLASSIC_TOOLBAR_ITEM_MIN_WIDTH,
+  CLASSIC_TOOLBAR_LABEL_FONT_SIZE,
+  CLASSIC_TOOLBAR_LABEL_GAP,
+  CLASSIC_TOOLBAR_LABEL_LINE_HEIGHT,
+  CLASSIC_TOOLBAR_SECTION_WIDTH
 } from '../constants'
 
 interface ClassicToolbarItemProps {
@@ -14,6 +18,8 @@ interface ClassicToolbarItemProps {
   /** read by screen readers when there is no visible label */
   ariaLabel?: string
   selected?: boolean
+  /** the same width whatever the label, which is cut short if it is too long */
+  fixedWidth?: boolean
   onClick: () => void
   testId?: string
 }
@@ -24,6 +30,7 @@ export function ClassicToolbarItem({
   label,
   ariaLabel,
   selected,
+  fixedWidth = false,
   onClick,
   testId
 }: ClassicToolbarItemProps): ReactElement {
@@ -38,17 +45,26 @@ export function ClassicToolbarItem({
       sx={{
         flexShrink: 0,
         flexDirection: 'column',
-        gap: 0.5,
+        gap: `${CLASSIC_TOOLBAR_LABEL_GAP}px`,
         height: '100%',
-        minWidth: CLASSIC_TOOLBAR_ITEM_MIN_WIDTH,
-        px: 2,
+        ...(fixedWidth
+          ? { width: CLASSIC_TOOLBAR_SECTION_WIDTH, px: 0.5 }
+          : { minWidth: CLASSIC_TOOLBAR_ITEM_MIN_WIDTH, px: 2 }),
         color: selected === true ? 'primary.main' : 'secondary.dark',
         '& .MuiSvgIcon-root': { fontSize: CLASSIC_TOOLBAR_ICON_SIZE }
       }}
     >
       {icon}
       {label != null && (
-        <Typography variant="caption" noWrap sx={{ lineHeight: '16px' }}>
+        <Typography
+          variant="caption"
+          noWrap
+          sx={{
+            maxWidth: '100%',
+            fontSize: CLASSIC_TOOLBAR_LABEL_FONT_SIZE,
+            lineHeight: `${CLASSIC_TOOLBAR_LABEL_LINE_HEIGHT}px`
+          }}
+        >
           {label}
         </Typography>
       )}

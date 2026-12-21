@@ -19,7 +19,6 @@ import {
 import { useClassicCreateCard } from '../libs/useClassicCreateCard'
 
 import { ClassicAddBlockItems } from './ClassicAddBlockItems'
-import { ClassicCardActions } from './ClassicCardActions'
 import { ClassicSecondaryToolbar } from './ClassicSecondaryToolbar'
 import { ClassicToolbarItem } from './ClassicToolbarItem'
 import {
@@ -36,7 +35,8 @@ interface OpenSection {
 /**
  * The classic editor's bottom toolbar. Its items follow the selection:
  * - nothing selected: + (new card), then the add-block items
- * - card selected: Duplicate and Delete card, then the card's sections
+ * - card selected: the card's sections (Duplicate and Delete card sit beside
+ *   the card, see ClassicBlockControls)
  * - block selected: that block's property sections
  *
  * Tapping a section opens the secondary toolbar, a second row directly above.
@@ -150,18 +150,13 @@ export function ClassicBottomToolbar(): ReactElement {
             <ClassicAddBlockItems />
           </>
         )}
-        {selection === 'card' && selectedStep != null && (
-          <>
-            <ClassicCardActions step={selectedStep} />
-            <Divider orientation="vertical" flexItem sx={{ my: 4, mx: 1 }} />
-          </>
-        )}
         {sections.map((section) => (
           <ClassicToolbarItem
             key={section.id}
             icon={section.icon}
             label={section.label}
             selected={open?.id === section.id}
+            fixedWidth
             onClick={() => handleSectionClick(section)}
             testId={`ClassicSection-${section.id}`}
           />
