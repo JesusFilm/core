@@ -259,7 +259,7 @@ export function createProtocolServer(reads?: ReadSession): McpServer {
         'For presentation block_add, supply cardId, block and before/after/end placement. It creates Typography, Button or Spacer; Buttons include both owned Icons and derive submit role. Use $key in blockId or placement to reference a preceding created key. ' +
         'Structure commands: ' +
         structureCommandNames.join(', ') +
-        '. Existing references are {id}; new objects have unique lowercase keys and references {local}, including forward references. step_add creates a complete Step/Card and ordered typed content. Structural block_add uses card and content; an Image/Video is an empty placeholder. Placement is before/after an owned sibling anchor or end. For step_add, after an unconnected Step automatically connects predecessor to new. To split A to B, supply connection:{predecessor:{id:A},successor:{id:B}}; null successor asserts an unconnected predecessor. Before a Step infers only a unique incoming default edge. Ambiguous insertion returns AMBIGUOUS_INSERTION; read and name the intended edge rather than guessing. connection:"none" explicitly requests sibling-only placement; end alone also supplies only sibling order. New Steps use a 41-unit visible gap beyond the 216-unit node width, avoid overlapping Step bounds and preserve saved axes. Missing anchor coordinates are initialized with Admin collision rules and saved in the same history entry so the connected gap stays stable. Explicit x/y override default axes; a fully specified overlapping position rejects. Empty journeys start at 0,0. Creation and default links are one save and one history entry. Reorder supplies the complete sibling set with each sibling exactly once; for Card blocks, use a fresh journey_read of the affected Card and include the generated Submit button ID when present; Step order sets the opener. When creating, editing or rebuilding, never add, move or convert a Card so that video opens the journey unless the user explicitly asks to open with video. A Card slug is its Step website slug. For all video content, embed a matching library video or another supported playable source. If none can be attached, explain the blocker and get explicit approval before adding an external video button. Step duplication clears default continuation, remaps owned references and preserves authorized action destinations. Standalone Video duplication is unavailable. Deleting a requested Step preserves and reports incoming routes. Repair only routes the user requested or accepted; a proposal makes no write. Explicit delete and repair can share the atomic batch. ' +
+        '. Existing references are {id}; new objects have unique lowercase keys and references {local}, including forward references. step_add creates a complete Step/Card and ordered typed content. Structural block_add uses card and content; an Image/Video is an empty placeholder. Placement is before/after an owned sibling anchor or end. For step_add, after an unconnected Step automatically connects predecessor to new. To split A to B, supply connection:{predecessor:{id:A},successor:{id:B}}; null successor asserts an unconnected predecessor. Before a Step infers only a unique incoming default edge. Ambiguous insertion returns AMBIGUOUS_INSERTION; read and name the intended edge rather than guessing. connection:"none" explicitly requests sibling-only placement; end alone also supplies only sibling order. New Steps use a 41-unit visible gap beyond the 216-unit node width, avoid overlapping Step bounds and preserve saved axes. Missing anchor coordinates are initialized with Admin collision rules and saved in the same history entry so the connected gap stays stable. Explicit x/y override default axes; a fully specified overlapping position rejects. Empty journeys start at 0,0. Creation and default links are one save and one history entry. Reorder supplies the complete sibling set with each sibling exactly once; for Card blocks, use a fresh journey_read of the affected Card and include the generated Submit button ID when present; Step order sets the opener. When creating, editing or rebuilding, never add, move or convert a Card so that video opens the journey unless the user explicitly asks to open with video. For all video content, embed a matching library video or another supported playable source. If none can be attached, explain the blocker and get explicit approval before adding an external video button. Step duplication clears default continuation, remaps owned references and preserves authorized action destinations. Standalone Video duplication is unavailable. Deleting a requested Step preserves and reports incoming routes. Repair only routes the user requested or accepted; a proposal makes no write. Explicit delete and repair can share the atomic batch. ' +
         'Form content kinds are poll, multiselect and response. Use at most 12 options when creating a poll. Add options only if the resulting total is at most 12. Options have globally unique local keys and labels. Multiselect creation requires at least two initial options and creates a shared submit Button with two Icons when absent. response_set uses responseType and optional Admin locale for default labels; omitted fields are preserved and nullable fields reset on null. poll_set edits gridView. poll_option_add/set/remove, multiselect_set, multiselect_option_add/set/remove and options_reorder edit complete option sets. Final-option removal is allowed and clamps set bounds atomically. signup_set and signup_icon_set edit existing legacy SignUp only. form_destination_set selects an existing integrationId and optional routeId or clears with null; read form_destinations first. Only name/email fields support destinations. Switching integration clears an omitted route. No visitor responses, credentials, delivery or sync operations are available. ' +
         'When authoring or making a substantive content update to an existing AI-enabled journey, check its social-share preview using journey_read with view: "settings" before saving. Inspect stored settings.seoTitle, settings.seoDescription and settings.primaryImageBlockId, not effectiveDisplayTitle or other derived display values. Null or whitespace-only text is missing; a null primaryImageBlockId means the social image is missing. Derive concise, accurate copy from the current journey, within 49 characters for seoTitle and 179 for seoDescription. Use journey_social_set with only missing text fields. Omit every existing value, including a partially completed preview. A complete preview receives no social-preview writes. Include missing preview values in the same authoring batch when practical, with current permission and expectedRevision checks. After a revision conflict, re-read current settings and recompute missing fields to preserve concurrent human updates. Leave a missing image empty if no suitable authorized image or advertised media command is available. Never generate an image implicitly. ' +
         'When authoring in or translating to a requested language, read settings.languageId and settings.languageName first. Verify the requested language against catalog names and codes across all relevant results, following pagination when needed. Select a clear exact name or code match directly, even when it appears below regional variants, such as Modern Standard Arabic. If several results could satisfy the request, show the relevant names, IDs and codes and ask the user to choose before changing the language. For example, Arabic can refer to Modern Standard Arabic or regional variants. Set the chosen verified catalog ID with journey_details_set.languageId in the same batch as the translated content, and preserve the language on unrelated edits. Omitted and legacy fields and unrelated Host state are preserved. idMap returns generated IDs; the receipt revision is historical. Host, publication, HTML/rich text, arbitrary settings, raw GraphQL, whole-journey replacement, journey-wide font/theme creation are unavailable. Ordinary edits never generate.',
@@ -361,35 +361,31 @@ export function createProtocolServer(reads?: ReadSession): McpServer {
     })
     const media = readMediaAvailability(discovery.mediaAvailability)
     return {
-      tools: projectMediaTools(tools, media).map((tool) => {
+      tools: projectMediaTools(tools, media, features).map((tool) => {
         if (tool.name === 'journey_edit')
           return {
             ...tool,
             inputSchema: projectCommandSchema(tool.inputSchema, features),
             description:
-              (features.includes('aiChatEditor')
+              (availableCommand('card_chat_set', features)
                 ? tool.description
                 : tool.description?.replace(
                     'card_chat_set requires the current aiChatEditor gate and explicit enabled/collapse booleans. ',
                     ''
                   )
-              )
-                ?.replace(
-                  structureCommandNames.join(', '),
-                  structureCommandNames
-                    .filter((command) => availableCommand(command, features))
-                    .join(', ')
-                )
-                ?.replace(
-                  'A Card slug is the Step website slug. ',
-                  features.includes('websiteMode')
-                    ? 'A Card slug is the Step website slug. '
-                    : ''
-                ) +
+              )?.replace(
+                structureCommandNames.join(', '),
+                structureCommandNames
+                  .filter((command) => availableCommand(command, features))
+                  .join(', ')
+              ) +
+              (availableCommand('card_slug_set', features)
+                ? ' A Card slug is its Step website slug.'
+                : '') +
               ' Current authoring features: ' +
               (features.join(', ') || 'none') +
               '. Only command alternatives and fields in this schema are advertised. Refresh tools/list and journey_read for current availability; final writes recheck it. ' +
-              (features.includes('aiChatEditor')
+              (availableCommand('card_chat_set', features)
                 ? ''
                 : 'Step and Card copies that introduce enabled AI chat require feature access. Copies with disabled chat, unrelated edits preserving existing settings and deletions remain available subject to journey permissions.')
           }
