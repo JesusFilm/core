@@ -53,7 +53,7 @@ export function mockMediaAllocations(media: DeepMockProxy<PrismaClient>) {
       }
     })
     pending = result.catch(() => undefined)
-    return result as never
+    return result
   })
   return allocations
 }
