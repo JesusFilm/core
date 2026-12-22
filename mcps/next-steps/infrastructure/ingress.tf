@@ -10,7 +10,7 @@ locals {
     connections       = { priority = 215, path = "^/connections$", methods = ["POST", "OPTIONS"] }
     connection_review = { priority = 216, path = "^/connections/[A-Za-z0-9-]{1,128}/(review|approve|disconnect|members)$", methods = ["POST", "OPTIONS"] }
     connection_access = { priority = 217, path = "^/connections/[A-Za-z0-9-]{1,128}/(access-options|access-review|access-approve)$", methods = ["POST", "OPTIONS"] }
-    connection_events = { priority = 218, path = "^/connections/(completion|banner-start|banner-completion)$", methods = ["POST", "OPTIONS"] }
+    connection_events = { priority = 218, path = "^/connections/(active-edit|completion|banner-start|banner-completion)$", methods = ["POST", "OPTIONS"] }
     connection_name   = { priority = 219, path = "^/connections/[A-Za-z0-9-]{1,128}/name$", methods = ["POST", "OPTIONS"] }
     completion        = { priority = 220, path = "^/connection-completion$", methods = ["POST"] }
   }

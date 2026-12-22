@@ -238,7 +238,7 @@ run "enabled_stage" {
       ["/connections", "POST"]
       ], [for operation in ["details", "review", "decision"] : ["/interaction/abc-123/${operation}", "POST"]],
       [["/connection-completion", "POST"]],
-      [for request in setproduct(["/connections/completion", "/connections/banner-start", "/connections/banner-completion", "/connections/abc-123/name"], ["POST", "OPTIONS"]) : tolist(request)],
+      [for request in setproduct(["/connections/active-edit", "/connections/completion", "/connections/banner-start", "/connections/banner-completion", "/connections/abc-123/name"], ["POST", "OPTIONS"]) : tolist(request)],
       [for operation in ["review", "approve", "access-options", "access-review", "access-approve", "disconnect", "members"] : ["/connections/abc-123/${operation}", "OPTIONS"]]) :
       anytrue([for rule in aws_lb_listener_rule.users_issuer :
         anytrue(flatten([for condition in rule.condition : [for pattern in condition.path_pattern : can(regex(one(pattern.regex_values), request[0]))]])) &&
@@ -248,7 +248,7 @@ run "enabled_stage" {
     error_message = "Every public issuer route family must permit its contracted method."
   }
   assert {
-    condition = alltrue([for request in [["/token", "GET"], ["/jwks", "POST"], ["/auth", "DELETE"], ["/interaction/abc-123", "POST"], ["/connections/abc-123/approve", "GET"], ["/connection-completion", "OPTIONS"], ["/connections/abc-123/name", "GET"]] :
+    condition = alltrue([for request in [["/token", "GET"], ["/jwks", "POST"], ["/auth", "DELETE"], ["/interaction/abc-123", "POST"], ["/connections/abc-123/approve", "GET"], ["/connection-completion", "OPTIONS"], ["/connections/abc-123/name", "GET"], ["/connections/active-edit", "GET"]] :
       !anytrue([for rule in aws_lb_listener_rule.users_issuer :
         anytrue(flatten([for condition in rule.condition : [for pattern in condition.path_pattern : can(regex(one(pattern.regex_values), request[0]))]])) &&
         anytrue(flatten([for condition in rule.condition : [for method in condition.http_request_method : contains(method.values, request[1])]]))
