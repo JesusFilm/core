@@ -1,5 +1,6 @@
 import { ApolloCache, ApolloLink } from '@apollo/client'
 import { getMainDefinition } from '@apollo/client/utilities'
+import { DocumentNode } from 'graphql'
 import { Observable } from 'rxjs'
 
 interface PendingOperation {
@@ -39,8 +40,17 @@ export class EditorSnapshotLink extends ApolloLink {
     journeyId: string,
     ids: Set<string>,
     apply: () => void,
-    cache: ApolloCache
+    cache: ApolloCache,
+    replacedQueries: readonly DocumentNode[]
   ): void {
+    const replacedQueryNames = new Set(
+      replacedQueries.flatMap((query) => {
+        const definition = getMainDefinition(query)
+        return definition.kind === 'OperationDefinition' && definition.name
+          ? [definition.name.value]
+          : []
+      })
+    )
     const matching = [...this.pending].filter(({ operation }) =>
       references(operation.variables, ids)
     )
@@ -52,7 +62,12 @@ export class EditorSnapshotLink extends ApolloLink {
       })
     apply()
     matching
-      .filter(({ operation }) => operation.operationType === 'query')
+      .filter(
+        ({ operation }) =>
+          operation.operationType === 'query' &&
+          operation.operationName != null &&
+          replacedQueryNames.has(operation.operationName)
+      )
       .forEach(({ operation, cancel }) => {
         operation.setContext({
           editorReplacementData: cache.readQuery({
