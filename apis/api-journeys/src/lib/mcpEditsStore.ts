@@ -26,13 +26,26 @@ export async function reconcileJourneyEdits(
   config: AuthorityConfig,
   permitId?: string
 ): Promise<number> {
+  // The handler can reconcile its own finished attempt immediately. A sweep
+  // must give a prepared request its credential lifetime to reach execution.
+  // Legacy rows without a response expiry remain eligible for recovery.
+  const eligible: Prisma.McpEditExecutionWhereInput = permitId
+    ? { id: permitId }
+    : {
+        OR: [
+          { status: { not: 'prepared' } },
+          { responseExpiresAt: { lte: await editDatabaseTime(db) } },
+          { responseExpiresAt: null }
+        ]
+      }
   let after: string | undefined
   let failed = 0
   while (true) {
     const pending = await db.mcpEditExecution.findMany({
       where: {
         reportedAt: null,
-        ...(permitId ? { id: permitId } : after ? { id: { gt: after } } : {})
+        ...eligible,
+        ...(after ? { id: { gt: after } } : {})
       },
       orderBy: { id: 'asc' },
       take: 100

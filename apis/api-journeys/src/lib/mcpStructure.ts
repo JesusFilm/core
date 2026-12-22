@@ -1381,13 +1381,14 @@ export async function planStructure(
       card.coverBlockId === id
     )
       continue
-    const step = stepFor(card)
+    const stepId = parentOf(card)
     if (
-      step.nextBlockId === null ||
-      (!state.created.has(id) &&
-        !explicitWrites.has(`${idOf(step)}\0nextBlockId`))
+      !state.created.has(id) &&
+      (stepId === null || !explicitWrites.has(`${stepId}\0nextBlockId`))
     )
       continue
+    const step = stepFor(card)
+    if (step.nextBlockId === null) continue
     setAction(video, {
       kind: 'step',
       destination: { id: requiredString(step.nextBlockId) }

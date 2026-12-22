@@ -158,6 +158,7 @@ describe('composed Users host', () => {
     '/unrecognized',
     '/auth/uid/extra',
     '/connections/abc/unknown',
+    '/connections/active-edit/extra',
     '/connections/banner-start/extra',
     '/connections/banner-completion/extra',
     '/connections/abc/delete',
@@ -178,6 +179,7 @@ describe('composed Users host', () => {
     '/reg',
     '/token',
     '/connections',
+    '/connections/active-edit',
     '/connections/banner-start',
     '/connections/banner-completion',
     '/connections/abc/name',
@@ -223,6 +225,7 @@ describe('composed Users host', () => {
     '/internal/reads/unknown',
     '/auth',
     '/token',
+    '/connections/active-edit',
     '/connections/banner-start',
     '/connections/banner-completion'
   ])(
@@ -401,6 +404,8 @@ describe('dedicated public Users listener', () => {
   }
 
   it.each([
+    ['/connections/active-edit', 'POST'],
+    ['/connections/active-edit', 'OPTIONS'],
     ['/connections/banner-start', 'POST'],
     ['/connections/banner-start', 'OPTIONS'],
     ['/connections/banner-completion', 'POST'],
