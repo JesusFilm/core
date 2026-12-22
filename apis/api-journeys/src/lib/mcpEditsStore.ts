@@ -65,6 +65,13 @@ export async function cleanupJourneyEdits(
   config: AuthorityConfig,
   clock?: () => Date
 ): Promise<number> {
+  await db.mcpJourneyActivityOperation.deleteMany({
+    where: {
+      expiresAt: {
+        lte: new Date((clock?.() ?? new Date()).getTime() - 30 * 86400000)
+      }
+    }
+  })
   let after: string | undefined
   let failed = 0
   while (true) {
@@ -123,6 +130,9 @@ export async function cleanupJourneyEdits(
                 data: { retiredAt: namespace.retiredAt ?? now }
               })
               await tx.mcpJourneyActivity.deleteMany({
+                where: { connectionId: namespace.id }
+              })
+              await tx.mcpJourneyActivityOperation.deleteMany({
                 where: { connectionId: namespace.id }
               })
               await tx.mcpJourneyActivitySignal.deleteMany({

@@ -256,21 +256,48 @@ export async function readJourneyActivity(
   clock?: () => Date
 ): Promise<boolean> {
   if (!config) return false
+  return (
+    (await readActivity(db, journeyId, config, false, clock)) ||
+    (await readActivity(db, journeyId, config, true, clock))
+  )
+}
+
+async function readActivity(
+  db: PrismaClient,
+  journeyId: string,
+  config: ActivityAuthority,
+  operations: boolean,
+  clock?: () => Date
+): Promise<boolean> {
   const now = await editDatabaseTime(db, clock)
   let after: string | undefined
   while (true) {
-    const activities = await db.mcpJourneyActivity.findMany({
-      where: {
-        journeyId,
-        finishedAt: null,
-        expiresAt: { gt: now },
-        ...(after ? { connectionId: { gt: after } } : {})
-      },
-      orderBy: { connectionId: 'asc' },
-      take: 100
-    })
+    const activities: McpJourneyActivity[] = operations
+      ? (
+          (await db.mcpJourneyActivityOperation.findMany({
+            where: {
+              journeyId,
+              expiresAt: { gt: now },
+              ...(after ? { id: { gt: after } } : {})
+            },
+            orderBy: { id: 'asc' },
+            take: 100
+          })) ?? []
+        ).map((row) => ({ ...row, activityId: row.id, finishedAt: null }))
+      : await db.mcpJourneyActivity.findMany({
+          where: {
+            journeyId,
+            finishedAt: null,
+            expiresAt: { gt: now },
+            ...(after ? { connectionId: { gt: after } } : {})
+          },
+          orderBy: { connectionId: 'asc' },
+          take: 100
+        })
     if (!activities.length) return false
-    after = activities[activities.length - 1].connectionId
+    after = operations
+      ? activities[activities.length - 1].activityId
+      : activities[activities.length - 1].connectionId
     const { journey, eligible } = await readActivityEligibility(
       db,
       journeyId,
@@ -312,27 +339,48 @@ export async function readJourneyActivity(
       // Do not revive work that finished or expired while current authority
       // was being checked in the other service.
       const deliveryTime = await editDatabaseTime(db, clock)
-      const current = await db.mcpJourneyActivity.findFirst({
-        where: {
-          journeyId,
-          finishedAt: null,
-          expiresAt: { gt: deliveryTime },
-          OR: currentEligibility.eligible.map(
-            ({
-              connectionId,
-              activityId,
-              grantVersion,
-              aiEditingGeneration
-            }) => ({
-              connectionId,
-              activityId,
-              grantVersion,
-              aiEditingGeneration
-            })
-          )
-        },
-        select: { connectionId: true }
-      })
+      const current = operations
+        ? await db.mcpJourneyActivityOperation.findFirst({
+            where: {
+              journeyId,
+              expiresAt: { gt: deliveryTime },
+              OR: currentEligibility.eligible.map(
+                ({
+                  activityId,
+                  connectionId,
+                  grantVersion,
+                  aiEditingGeneration
+                }) => ({
+                  id: activityId,
+                  connectionId,
+                  grantVersion,
+                  aiEditingGeneration
+                })
+              )
+            },
+            select: { id: true }
+          })
+        : await db.mcpJourneyActivity.findFirst({
+            where: {
+              journeyId,
+              finishedAt: null,
+              expiresAt: { gt: deliveryTime },
+              OR: currentEligibility.eligible.map(
+                ({
+                  connectionId,
+                  activityId,
+                  grantVersion,
+                  aiEditingGeneration
+                }) => ({
+                  connectionId,
+                  activityId,
+                  grantVersion,
+                  aiEditingGeneration
+                })
+              )
+            },
+            select: { connectionId: true }
+          })
       if (current) return true
     } catch {
       // Unavailable current authorization cannot display active work.

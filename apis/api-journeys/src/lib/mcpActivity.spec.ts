@@ -8,6 +8,8 @@ import type {
   PrismaClient
 } from '@core/prisma/journeys/client'
 import { type ReadCredential, postJson } from '@core/yoga/mcp/readContract'
+import { beginJourneyActivityOperation } from '@core/yoga/mcp/journeyActivity'
+import { mockJourneyActivityOperations } from '../../../../libs/yoga/test/journeyActivity'
 
 import {
   ensureJourneyActivityAfterEdit,
@@ -37,6 +39,7 @@ function resolved(value: unknown): never {
 }
 function fixture() {
   const db = mockDeep<PrismaClient>()
+  const operations = mockJourneyActivityOperations(db)
   const activities = new Map<string, McpJourneyActivity>()
   const signals = new Map<string, McpJourneyActivitySignal>()
   const clock = () => new Date()
@@ -138,7 +141,20 @@ function fixture() {
       clock
     )
   const active = () => readJourneyActivity(db, 'journey', config, clock)
-  return { db, signal, active, activities, clock }
+  const begin = () =>
+    beginJourneyActivityOperation(
+      db,
+      {
+        journeyId: 'journey',
+        connectionId: claims.connectionId,
+        actorId: claims.subject,
+        clientId: claims.clientId,
+        grantVersion: claims.grantVersion,
+        aiEditingGeneration: 1n
+      },
+      clock
+    )
+  return { db, signal, active, activities, clock, begin, operations }
 }
 
 describe('journey activity', () => {
@@ -148,6 +164,93 @@ describe('journey activity', () => {
   })
 
   afterEach(() => vi.useRealTimers())
+
+  it('renews concurrent operations past session expiry and clears only completed work', async () => {
+    const { db, begin, operations, clock, active, signal } = fixture()
+    await signal('start', randomUUID())
+    const first = await begin()
+    const second = await begin()
+    await vi.advanceTimersByTimeAsync(31 * 60 * 1000)
+    expect(operations.size).toBe(2)
+    expect(await active()).toBe(true)
+    expect(await readJourneyActivity(db, 'other-journey', config, clock)).toBe(
+      false
+    )
+    await first()
+    expect(await active()).toBe(true)
+    await second()
+    expect(await active()).toBe(false)
+    expect(operations.size).toBe(0)
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('expires a disappeared worker and removes its stale operation during cleanup', async () => {
+    const { db, begin, active, operations, clock } = fixture()
+    const finish = await begin()
+    expect(await active()).toBe(true)
+    vi.clearAllTimers()
+    vi.advanceTimersByTime(90_000)
+    expect(await active()).toBe(false)
+    vi.advanceTimersByTime(30 * 86400000)
+    db.mcpEditNamespace.findMany.mockResolvedValue([])
+    await cleanupJourneyEdits(db, config, clock)
+    expect(operations.size).toBe(0)
+    await finish()
+  })
+
+  it.each([
+    'revoked',
+    'disabled',
+    'generation',
+    'membership',
+    'finished',
+    'expired'
+  ])(
+    'does not deliver an operation that becomes %s during authorization',
+    async (change) => {
+      const { db, begin, active } = fixture()
+      const finish = await begin()
+      const journey = await db.journey.findUnique({ where: { id: 'journey' } })
+      vi.mocked(postJson).mockImplementation(async () => {
+        if (change === 'finished') await finish()
+        if (change === 'expired') {
+          vi.clearAllTimers()
+          vi.advanceTimersByTime(90_000)
+        }
+        if (change === 'disabled')
+          db.journey.findUnique.mockResolvedValue({
+            ...journey,
+            aiEditingEnabled: false
+          } as never)
+        if (change === 'generation')
+          db.journey.findUnique.mockResolvedValue({
+            ...journey,
+            aiEditingGeneration: 2n
+          } as never)
+        if (change === 'membership')
+          db.journey.findUnique.mockResolvedValue({
+            ...journey,
+            team: { userTeams: [] }
+          } as never)
+        return { connectionIds: change === 'revoked' ? [] : ['connection'] }
+      })
+      expect(await active()).toBe(false)
+      await finish()
+    }
+  )
+
+  it('keeps the other operation visible when one completes during authorization', async () => {
+    const { begin, active } = fixture()
+    const first = await begin()
+    const second = await begin()
+    vi.mocked(postJson).mockImplementation(async () => {
+      await first()
+      return { connectionIds: ['connection'] }
+    })
+    expect(await active()).toBe(true)
+    await second()
+    expect(await active()).toBe(false)
+  })
 
   it('starts visible work on an edit and reuses its ID on subsequent edits and signals', async () => {
     const { db, clock, signal, active } = fixture()

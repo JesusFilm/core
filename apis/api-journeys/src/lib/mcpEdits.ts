@@ -1,3 +1,4 @@
+import { beginJourneyActivityOperation } from '@core/yoga/mcp/journeyActivity'
 import { randomUUID } from 'node:crypto'
 
 import { GraphQLError } from 'graphql'
@@ -127,6 +128,7 @@ export function createJourneyEditHandler(
       `Bearer ${config.authoritySecret}`
     )
   const handler = async (request: Request): Promise<Response> => {
+    let finishActivity: (() => Promise<void>) | undefined
     let executionId: string | undefined
     let pendingPermit: string | undefined
     let verifiedCredential: string | undefined
@@ -296,6 +298,18 @@ export function createJourneyEditHandler(
         return journey
       }
       const initialJourney = await authorizedJourney(db)
+      finishActivity = await beginJourneyActivityOperation(
+        db,
+        {
+          journeyId: resource.id,
+          connectionId: claims.connectionId,
+          actorId: claims.subject,
+          clientId: claims.clientId,
+          grantVersion: claims.grantVersion,
+          aiEditingGeneration: initialJourney.aiEditingGeneration
+        },
+        hooks.now
+      )
       let mediaProjection:
         | Awaited<ReturnType<typeof resolveEditMedia>>
         | undefined
@@ -988,6 +1002,8 @@ export function createJourneyEditHandler(
         { error: editError(error) },
         { status: 403, headers: { 'Cache-Control': 'private, no-store' } }
       )
+    } finally {
+      await finishActivity?.()
     }
   }
   return Object.assign(handler, {

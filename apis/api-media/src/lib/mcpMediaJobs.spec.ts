@@ -9,6 +9,7 @@ import type {
   PrismaClient
 } from '@core/prisma/media/client'
 import { postJson } from '@core/yoga/mcp/readContract'
+import { mockJourneyActivityOperations } from '../../../../libs/yoga/test/journeyActivity'
 
 import type { ImageGenerationProvider } from './mcpImageGenerationProvider'
 import { mediaExecutorStopped } from './mcpMediaExecutor'
@@ -35,6 +36,7 @@ function resolved(value: unknown): never {
 function fixture(hooks: Parameters<typeof createMediaJobs>[3] = {}) {
   const media = mockDeep<PrismaClient>()
   const journeys = mockDeep<JourneysDatabase>()
+  const operations = mockJourneyActivityOperations(journeys)
   const generation = mockDeep<ImageGenerationProvider>()
   const jobs = new Map<string, McpMediaJob>()
   const receipts = new Map<string, McpMediaExecution>()
@@ -125,7 +127,8 @@ function fixture(hooks: Parameters<typeof createMediaJobs>[3] = {}) {
   } as never)
   journeys.journey.findFirst.mockResolvedValue({
     teamId: 'team',
-    status: 'published'
+    status: 'published',
+    aiEditingGeneration: 1n
   } as never)
   journeys.journeyProfile.findUnique.mockResolvedValue({
     acceptedTermsAt: now
@@ -156,6 +159,7 @@ function fixture(hooks: Parameters<typeof createMediaJobs>[3] = {}) {
   )
   return {
     service,
+    operations,
     media,
     journeys,
     generation,
@@ -189,6 +193,97 @@ function fixture(hooks: Parameters<typeof createMediaJobs>[3] = {}) {
 }
 
 describe('media job owner with controlled database and authority', () => {
+  afterEach(() => vi.useRealTimers())
+
+  it('records activity before the journey lock and keeps it through a permission wait', async () => {
+    let reached!: () => void
+    let release!: () => void
+    const waiting = new Promise<void>((resolve) => {
+      reached = resolve
+    })
+    const permission = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const f = fixture({
+      beforeAccept: async () => {
+        reached()
+        await permission
+      }
+    })
+    const pending = f.admit()
+    await waiting
+    try {
+      expect([...f.operations.values()]).toMatchObject([
+        {
+          journeyId: 'journey',
+          connectionId: 'connection',
+          actorId: 'alice',
+          aiEditingGeneration: 1n
+        }
+      ])
+      expect(
+        f.journeys.mcpJourneyActivityOperation.create.mock
+          .invocationCallOrder[0]
+      ).toBeLessThan(f.journeys.$queryRaw.mock.invocationCallOrder[0])
+    } finally {
+      release()
+      await pending
+    }
+    expect(f.operations.size).toBe(0)
+  })
+
+  it.each(['timeout', 'cancelled', 'permission denied'])(
+    'clears in-flight media activity on %s',
+    async (reason) => {
+      const f = fixture({
+        beforeAccept: async () => {
+          throw new Error(reason)
+        }
+      })
+      await expect(f.admit()).rejects.toThrow(reason)
+      expect(f.operations.size).toBe(0)
+    }
+  )
+
+  it('renews background dispatch during a long provider wait and clears completed generation', async () => {
+    vi.useFakeTimers()
+    const f = fixture()
+    const id = await f.admit()
+    let reached!: () => void
+    let release!: (value: 'processing') => void
+    const waiting = new Promise<void>((resolve) => {
+      reached = resolve
+    })
+    f.generation.dispatch.mockImplementation(() => {
+      reached()
+      return new Promise((resolve) => {
+        release = resolve
+      })
+    })
+    const dispatch = f.service.dispatch(context, id)
+    await waiting
+    try {
+      await vi.advanceTimersByTimeAsync(31 * 60 * 1000)
+      expect(
+        [...f.operations.values()]
+          .filter((row) => row.id !== 'media-generation:' + id)
+          .every((row) => row.expiresAt > new Date())
+      ).toBe(true)
+      expect(f.operations.size).toBeGreaterThan(0)
+    } finally {
+      release('processing')
+      await dispatch
+    }
+    expect([...f.operations.keys()]).toEqual(['media-generation:' + id])
+    f.generation.status.mockResolvedValue({
+      state: 'ready',
+      metadata: { width: 4, height: 3, blurhash: 'controlled-blurhash' }
+    })
+    await f.service.reconcileJob(id, true)
+    expect(f.operations.size).toBe(0)
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
   it('enforces generation concurrency and dispatched usage before effects', async () => {
     const f = fixture()
     f.active(1)
@@ -210,6 +305,33 @@ describe('media job owner with controlled database and authority', () => {
     ).rejects.toThrow('LIMIT_EXCEEDED')
     expect(f.media.mcpMediaJob.create).not.toHaveBeenCalled()
     expect(f.generation.dispatch).not.toHaveBeenCalled()
+  })
+
+  it('expires uncertain generation activity, preserves its original generation on verification and clears cancellation', async () => {
+    const f = fixture()
+    f.generation.dispatch.mockRejectedValue(new Error('Provider response lost'))
+    f.generation.status.mockResolvedValue('unknown')
+    const id = await f.admit()
+    await f.service.resume(context, id)
+    expect([...f.operations.values()]).toHaveLength(1)
+    expect(
+      [...f.operations.values()].every((row) => row.expiresAt <= new Date())
+    ).toBe(true)
+    f.journeys.journey.findFirst.mockResolvedValue({
+      teamId: 'team',
+      status: 'published',
+      aiEditingGeneration: 2n
+    } as never)
+    f.generation.status.mockResolvedValue('processing')
+    await f.service.reconcileJob(id, true)
+    expect([...f.operations.values()]).toMatchObject([
+      { aiEditingGeneration: 1n }
+    ])
+    expect(
+      [...f.operations.values()].every((row) => row.expiresAt > new Date())
+    ).toBe(true)
+    await f.service.cancel(context, id, 'cancel-generation')
+    expect(f.operations.size).toBe(0)
   })
 
   it('counts a failed dispatched generation and never dispatches it twice', async () => {

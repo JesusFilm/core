@@ -1,3 +1,4 @@
+import { beginJourneyActivityOperation } from '@core/yoga/mcp/journeyActivity'
 import { createHmac, randomUUID } from 'node:crypto'
 
 import type { Plugin } from 'graphql-yoga'
@@ -282,6 +283,7 @@ export function createJourneyReadHandler(
   const handler = async (request: Request): Promise<Response> => {
     const executorId = randomUUID()
     logger?.info({ event: 'mcp_read_executor_started', executorId })
+    let finishActivity: (() => Promise<void>) | undefined
     let readPermit: string | undefined
     let verifiedCredential: string | undefined
     let pendingPermit: string | undefined
@@ -405,6 +407,28 @@ export function createJourneyReadHandler(
           }
         })
         readPermit = permitId
+      }
+      if (dataRequest.tool !== 'journeys_list' && config.editsEnabled) {
+        const journey = await db.journey.findUnique({
+          where: { id: ids[0], deletedAt: null },
+          include: {
+            userJourneys: true,
+            team: { include: { userTeams: true } }
+          }
+        })
+        if (journey && canSignalJourneyActivity(journey, claims.subject))
+          finishActivity = await beginJourneyActivityOperation(
+            db,
+            {
+              journeyId: journey.id,
+              connectionId: claims.connectionId,
+              actorId: claims.subject,
+              clientId: claims.clientId,
+              grantVersion: claims.grantVersion,
+              aiEditingGeneration: journey.aiEditingGeneration
+            },
+            editHooks?.now
+          )
       }
       const librarySearch =
         dataRequest.tool === 'journey_media_search' &&
@@ -721,6 +745,8 @@ export function createJourneyReadHandler(
         { error: code },
         { status: 403, headers: { 'Cache-Control': 'private, no-store' } }
       )
+    } finally {
+      await finishActivity?.()
     }
   }
   let reconciling = false

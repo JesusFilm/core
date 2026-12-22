@@ -1,3 +1,4 @@
+import { beginJourneyActivityOperation } from '@core/yoga/mcp/journeyActivity'
 import { randomUUID } from 'node:crypto'
 
 import { z } from 'zod'
@@ -79,6 +80,79 @@ export function createMediaJobs(
       `Bearer ${config.authoritySecret}`,
       timeoutMs
     )
+  async function beginActivity(
+    context: JobContext,
+    clientId: string,
+    grantVersion: number
+  ) {
+    const journey = await journeys.journey
+      .findFirst({
+        where: mediaJourneyWhere(context.userId, context.journeyId)
+      })
+      .catch(() => null)
+    if (!journey) return async () => {}
+    return beginJourneyActivityOperation(journeys, {
+      journeyId: context.journeyId,
+      actorId: context.userId,
+      connectionId: context.connectionId,
+      clientId,
+      grantVersion,
+      aiEditingGeneration: journey.aiEditingGeneration
+    })
+  }
+  async function generationActivity(
+    job: McpMediaJob,
+    state: 'processing' | 'uncertain' | 'finished',
+    initialize = false
+  ) {
+    await updateGenerationActivity(job, state, initialize).catch(
+      () => undefined
+    )
+  }
+  async function updateGenerationActivity(
+    job: McpMediaJob,
+    state: 'processing' | 'uncertain' | 'finished',
+    initialize = false
+  ) {
+    const id = 'media-generation:' + job.id
+    if (
+      state === 'finished' ||
+      !job.active ||
+      job.state === 'cancel_requested'
+    ) {
+      await journeys.mcpJourneyActivityOperation.deleteMany({ where: { id } })
+      return
+    }
+    const expiresAt = new Date(
+      Date.now() + (state === 'processing' ? 360_000 : 0)
+    )
+    if (!initialize) {
+      await journeys.mcpJourneyActivityOperation.updateMany({
+        where: { id },
+        data: { expiresAt }
+      })
+      return
+    }
+    const journey = await journeys.journey.findFirst({
+      where: mediaJourneyWhere(job.userId, job.journeyId)
+    })
+    if (!journey || job.progressionGrantVersion === null) return
+    const data = {
+      id,
+      journeyId: job.journeyId,
+      connectionId: job.connectionId,
+      actorId: job.userId,
+      clientId: job.clientId,
+      grantVersion: job.progressionGrantVersion,
+      aiEditingGeneration: journey.aiEditingGeneration,
+      expiresAt
+    }
+    await journeys.mcpJourneyActivityOperation.upsert({
+      where: { id },
+      create: data,
+      update: { expiresAt }
+    })
+  }
   async function own(jobId: string, context: JobContext) {
     const job = await media.mcpMediaJob.findUnique({ where: { id: jobId } })
     if (
@@ -151,6 +225,11 @@ export function createMediaJobs(
           : {})
       }
     })
+    const finishActivity = await beginActivity(
+      context,
+      prepared.clientId,
+      prepared.grantVersion
+    )
     try {
       await hooks.afterPrepare?.(action)
       const result = await journeys.$transaction(
@@ -228,6 +307,8 @@ export function createMediaJobs(
     } catch (error) {
       await recoverExecution(prepared.permitId).catch(() => undefined)
       throw error
+    } finally {
+      await finishActivity()
     }
   }
   async function lockJob(tx: Transaction, id: string) {
@@ -477,6 +558,19 @@ export function createMediaJobs(
     return readResult(context, jobId, true)
   }
   async function dispatch(context: JobContext, jobId: string) {
+    const job = await own(jobId, context)
+    const finishActivity = await beginActivity(
+      context,
+      job.clientId,
+      job.progressionGrantVersion ?? 0
+    )
+    try {
+      await dispatchActive(context, jobId)
+    } finally {
+      await finishActivity()
+    }
+  }
+  async function dispatchActive(context: JobContext, jobId: string) {
     await own(jobId, context)
     const {
       permitId: receiptId,
@@ -571,6 +665,7 @@ export function createMediaJobs(
     // Only the executor that committed accepted -> sending may contact the
     // provider. Recovery observes this same identity while the request is open.
     let outcome: 'rejected' | 'processing' | 'ready' | 'unknown'
+    await generationActivity(await own(jobId, context), 'uncertain', true)
     try {
       outcome = await generation!.dispatch(providerId, prompt!) // eslint-disable-line @typescript-eslint/no-unnecessary-type-assertion -- Required by TypeScript 7.
       await hooks.afterSend?.()
@@ -609,6 +704,14 @@ export function createMediaJobs(
       return outcome !== 'rejected'
     })
     if (acknowledged) await settle(receiptId)
+    await generationActivity(
+      await own(jobId, context),
+      outcome === 'processing'
+        ? 'processing'
+        : outcome === 'unknown'
+          ? 'uncertain'
+          : 'finished'
+    )
     await reconcileJob(jobId, true)
   }
   async function reserveGenerationObservation(
@@ -665,94 +768,116 @@ export function createMediaJobs(
       !(await reserveGenerationObservation(jobId, immediate))
     )
       return
-    const status =
-      execution.status === 'rejected'
-        ? 'rejected'
-        : ((await generation
-            ?.status(known.providerId)
-            .catch(() => 'unknown' as const)) ?? 'unknown')
-    if (status === 'unknown') {
-      if (known.kind === 'image_generation') {
-        await media.mcpMediaJob.updateMany({
-          where: {
-            id: jobId,
-            active: true,
-            state: 'processing',
-            dispatchedAt: {
-              lte: new Date(
-                Date.now() - (config.generationObservationMs ?? 15 * 60 * 1000)
-              )
-            }
-          },
-          data: { state: 'reconciling' }
-        })
+    const finishActivity = await beginActivity(
+      {
+        userId: known.userId,
+        connectionId: known.connectionId,
+        journeyId: known.journeyId
+      },
+      known.clientId,
+      known.progressionGrantVersion ?? 0
+    )
+    try {
+      const status =
+        execution.status === 'rejected'
+          ? 'rejected'
+          : ((await generation
+              ?.status(known.providerId)
+              .catch(() => 'unknown' as const)) ?? 'unknown')
+      await generationActivity(
+        known,
+        status === 'processing'
+          ? 'processing'
+          : status === 'unknown'
+            ? 'uncertain'
+            : 'finished'
+      )
+      if (status === 'unknown') {
+        if (known.kind === 'image_generation') {
+          await media.mcpMediaJob.updateMany({
+            where: {
+              id: jobId,
+              active: true,
+              state: 'processing',
+              dispatchedAt: {
+                lte: new Date(
+                  Date.now() -
+                    (config.generationObservationMs ?? 15 * 60 * 1000)
+                )
+              }
+            },
+            data: { state: 'reconciling' }
+          })
+        }
+        return
       }
-      return
-    }
-    const settled = await media.$transaction(
-      async (tx) => {
-        await tx.$queryRaw`SELECT id FROM "McpMediaExecution" WHERE id = ${known.dispatchReceiptId} FOR UPDATE`
-        const receipt = await tx.mcpMediaExecution.findUniqueOrThrow({
-          where: { id: known.dispatchReceiptId! }
-        })
-        if (!['sending', 'settled', 'rejected'].includes(receipt.status))
-          return false
-        const job = await lockJob(tx, jobId)
-        if (!job.active) return false
-        if (status === 'rejected') {
-          if (receipt.status !== 'rejected') return false
-          // Reconcile the persisted refusal without repeating the provider send.
-          if (!(await terminalJob(tx, job, 'failed'))) return false
+      const settled = await media.$transaction(
+        async (tx) => {
+          await tx.$queryRaw`SELECT id FROM "McpMediaExecution" WHERE id = ${known.dispatchReceiptId} FOR UPDATE`
+          const receipt = await tx.mcpMediaExecution.findUniqueOrThrow({
+            where: { id: known.dispatchReceiptId! }
+          })
+          if (!['sending', 'settled', 'rejected'].includes(receipt.status))
+            return false
+          const job = await lockJob(tx, jobId)
+          if (!job.active) return false
+          if (status === 'rejected') {
+            if (receipt.status !== 'rejected') return false
+            // Reconcile the persisted refusal without repeating the provider send.
+            if (!(await terminalJob(tx, job, 'failed'))) return false
+            await tx.mcpMediaExecution.update({
+              where: { id: receipt.id },
+              data: { status: 'settled', completedAt: await clock(tx) }
+            })
+            return true
+          }
           await tx.mcpMediaExecution.update({
             where: { id: receipt.id },
             data: { status: 'settled', completedAt: await clock(tx) }
           })
+          if (status === 'processing') {
+            if (job.state !== 'cancel_requested')
+              await tx.mcpMediaJob.update({
+                where: { id: jobId },
+                data: {
+                  state:
+                    job.kind === 'image_generation' &&
+                    job.dispatchedAt &&
+                    job.dispatchedAt.getTime() +
+                      (config.generationObservationMs ?? 15 * 60 * 1000) <=
+                      Date.now()
+                      ? 'reconciling'
+                      : 'processing',
+                  transferCompletedAt:
+                    job.transferCompletedAt ?? (await clock(tx))
+                }
+              })
+            return true
+          }
+          const metadata = generatedImageMetadata.parse(
+            typeof status === 'object' ? status.metadata : undefined
+          )
+          await tx.cloudflareImage.upsert({
+            where: { id: job.providerId },
+            create: {
+              id: job.providerId,
+              userId: job.userId,
+              teamId: job.teamId,
+              uploaded: true,
+              blurhash: metadata.blurhash,
+              isAi: true
+            },
+            update: { uploaded: true, blurhash: metadata.blurhash }
+          })
+          await terminalJob(tx, job, 'ready')
           return true
-        }
-        await tx.mcpMediaExecution.update({
-          where: { id: receipt.id },
-          data: { status: 'settled', completedAt: await clock(tx) }
-        })
-        if (status === 'processing') {
-          if (job.state !== 'cancel_requested')
-            await tx.mcpMediaJob.update({
-              where: { id: jobId },
-              data: {
-                state:
-                  job.kind === 'image_generation' &&
-                  job.dispatchedAt &&
-                  job.dispatchedAt.getTime() +
-                    (config.generationObservationMs ?? 15 * 60 * 1000) <=
-                    Date.now()
-                    ? 'reconciling'
-                    : 'processing',
-                transferCompletedAt:
-                  job.transferCompletedAt ?? (await clock(tx))
-              }
-            })
-          return true
-        }
-        const metadata = generatedImageMetadata.parse(
-          typeof status === 'object' ? status.metadata : undefined
-        )
-        await tx.cloudflareImage.upsert({
-          where: { id: job.providerId },
-          create: {
-            id: job.providerId,
-            userId: job.userId,
-            teamId: job.teamId,
-            uploaded: true,
-            blurhash: metadata.blurhash,
-            isAi: true
-          },
-          update: { uploaded: true, blurhash: metadata.blurhash }
-        })
-        await terminalJob(tx, job, 'ready')
-        return true
-      },
-      { timeout: 60000 }
-    )
-    if (settled) await settle(known.dispatchReceiptId)
+        },
+        { timeout: 60000 }
+      )
+      if (settled) await settle(known.dispatchReceiptId)
+    } finally {
+      await finishActivity()
+    }
   }
   async function cancel(context: JobContext, jobId: string, key: string) {
     await own(jobId, context)
@@ -814,6 +939,7 @@ export function createMediaJobs(
         return outcome
       }
     )
+    await generationActivity(await own(jobId, context), 'finished')
     return outcome
   }
   async function recover() {

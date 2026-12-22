@@ -50,39 +50,50 @@ describe('authorized Admin revision delivery', () => {
     ).rejects.toMatchObject({ extensions: { code: 'FORBIDDEN' } })
   })
 
-  it('delivers presence changes independently of the committed revision and recovers current state on reconnect', async () => {
-    vi.useFakeTimers()
-    const db = fixture()
-    const stream = subscribeAdminJourneyUpdates(db, 'journey', 'alice')
-    expect((await stream.next()).value).toMatchObject({
-      revision: '6',
-      agentActive: false
-    })
-    vi.mocked(readJourneyActivity).mockResolvedValue(true)
-    const next = stream.next()
-    await vi.advanceTimersByTimeAsync(1000)
-    expect((await next).value).toEqual({
-      revision: '6',
-      currentRevision: '7',
-      focusStepId: 'step',
-      agentActive: true
-    })
-    await stream.return?.()
-    const reconnect = subscribeAdminJourneyUpdates(db, 'journey', 'alice')
-    expect((await reconnect.next()).value).toMatchObject({
-      revision: '6',
-      agentActive: true
-    })
-    vi.mocked(readJourneyActivity).mockResolvedValue(false)
-    const expired = reconnect.next()
-    await vi.advanceTimersByTimeAsync(1000)
-    expect((await expired).value).toMatchObject({
-      revision: '6',
-      agentActive: false
-    })
-    await reconnect.return?.()
-    expect(db.block.findMany).not.toHaveBeenCalled()
-  })
+  it.each([null, 6n])(
+    'delivers in-flight activity and reconnects with MCP revision %s',
+    async (lastMcpRevision) => {
+      vi.useFakeTimers()
+      const db = fixture()
+      db.journeyRevision.findUnique.mockResolvedValue({
+        journeyId: 'journey',
+        revision: 7n,
+        lastMcpRevision,
+        lastMcpFocusStepId: 'step',
+        lastTransactionId: null
+      })
+      const revision = lastMcpRevision?.toString() ?? '0'
+      const stream = subscribeAdminJourneyUpdates(db, 'journey', 'alice')
+      expect((await stream.next()).value).toMatchObject({
+        revision,
+        agentActive: false
+      })
+      vi.mocked(readJourneyActivity).mockResolvedValue(true)
+      const next = stream.next()
+      await vi.advanceTimersByTimeAsync(1000)
+      expect((await next).value).toEqual({
+        revision,
+        currentRevision: '7',
+        focusStepId: 'step',
+        agentActive: true
+      })
+      await stream.return?.()
+      const reconnect = subscribeAdminJourneyUpdates(db, 'journey', 'alice')
+      expect((await reconnect.next()).value).toMatchObject({
+        revision,
+        agentActive: true
+      })
+      vi.mocked(readJourneyActivity).mockResolvedValue(false)
+      const expired = reconnect.next()
+      await vi.advanceTimersByTimeAsync(1000)
+      expect((await expired).value).toMatchObject({
+        revision,
+        agentActive: false
+      })
+      await reconnect.return?.()
+      expect(db.block.findMany).not.toHaveBeenCalled()
+    }
+  )
 
   it('recovers the latest committed notice on initial subscribe and reconnect without reading content', async () => {
     const db = fixture()
