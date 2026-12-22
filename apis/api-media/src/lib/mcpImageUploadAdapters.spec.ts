@@ -142,6 +142,59 @@ describe('credential-owning Cloudflare upload adapter', () => {
   })
 
   it.each([
+    [{ id: 'stable-id', uploaded: 'now' }, 'ready'],
+    [{ id: 'stable-id', draft: true, uploaded: 'now' }, 'processing']
+  ])('maps successful upload details %j to %s', async (result, expected) => {
+    const fetcher = vi
+      .fn()
+      .mockResolvedValue(Response.json({ success: true, result }))
+    vi.stubGlobal('fetch', fetcher)
+    await expect(
+      provider().dispatch(
+        'stable-id',
+        Buffer.from('validated input'),
+        'image/png'
+      )
+    ).resolves.toBe(expected)
+    expect(fetcher).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([
+    { success: false, result: { id: 'stable-id', uploaded: 'now' } },
+    { success: true, result: { id: 'foreign-id', uploaded: 'now' } },
+    { success: true, result: null },
+    { success: true, result: { id: 'stable-id', draft: 'true' } }
+  ])(
+    'preserves validation errors for malformed upload success %j',
+    async (body) => {
+      const fetcher = vi.fn().mockResolvedValue(Response.json(body))
+      vi.stubGlobal('fetch', fetcher)
+      await expect(
+        provider().dispatch(
+          'stable-id',
+          Buffer.from('validated input'),
+          'image/png'
+        )
+      ).rejects.toMatchObject({ name: 'ZodError' })
+      expect(fetcher).toHaveBeenCalledTimes(1)
+    }
+  )
+
+  it('preserves transport errors without retrying an upload', async () => {
+    const failure = new Error('controlled lost HTTP response')
+    const fetcher = vi.fn().mockRejectedValue(failure)
+    vi.stubGlobal('fetch', fetcher)
+    await expect(
+      provider().dispatch(
+        'stable-id',
+        Buffer.from('validated input'),
+        'image/png'
+      )
+    ).rejects.toBe(failure)
+    expect(fetcher).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([
     { id: 'stable-id' },
     { id: 'stable-id', draft: false },
     { id: 'stable-id', uploaded: '' },
@@ -185,9 +238,12 @@ describe('credential-owning Cloudflare upload adapter', () => {
     [400, { success: false, errors: [{ code: 5408 }] }],
     [409, { success: false, errors: [{ code: 10000 }] }],
     [408, { success: false, errors: [{ code: 10000 }] }],
+    [429, { success: false, errors: [{ code: 10000 }] }],
     [500, { success: false, errors: [{ code: 10000 }] }],
     [413, { success: true, result: { id: 'stable-id' } }],
     [415, { success: false, errors: [] }],
+    [401, { success: false, errors: [{ code: '10000' }] }],
+    [401, { success: false, errors: [{ code: 1.5 }] }],
     [
       403,
       { success: false, result: { id: 'stable-id' }, errors: [{ code: 10000 }] }
@@ -202,7 +258,7 @@ describe('credential-owning Cloudflare upload adapter', () => {
           Buffer.from('validated input'),
           'image/png'
         )
-      ).rejects.toThrow('unresolved')
+      ).rejects.toThrow('Provider handoff unresolved')
     }
   )
 

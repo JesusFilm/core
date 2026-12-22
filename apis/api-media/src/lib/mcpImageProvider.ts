@@ -4,6 +4,8 @@ import { z } from 'zod'
 
 import { boundedJson } from '@core/yoga/mcp/readContract'
 
+import { isDefinitiveImageProviderRejection } from './cloudflareImageResponse'
+
 export interface ImageUploadProvider {
   dispatch(
     id: string,
@@ -57,23 +59,8 @@ export function cloudflareUploadProvider(
         signal: AbortSignal.timeout(30000)
       })
       if (!response.ok) {
-        // RFC 9110 sections 15.5.2, 15.5.4, 15.5.14 and 15.5.16 specify
-        // refusal before processing. Require the provider's failure envelope;
-        // conflicts, timeouts, unknown errors and malformed replies stay unknown.
-        if ([401, 403, 413, 415].includes(response.status)) {
-          const rejection = z
-            .object({
-              success: z.literal(false),
-              result: z.null().optional(),
-              errors: z.array(z.object({ code: z.number().int() })).min(1)
-            })
-            .safeParse(
-              await boundedJson(new Response(response.body)).catch(
-                () => undefined
-              )
-            )
-          if (rejection.success) return 'rejected'
-        }
+        if (await isDefinitiveImageProviderRejection(response))
+          return 'rejected'
         throw new Error('Provider handoff unresolved')
       }
       const status = parse(await boundedJson(response), id)
