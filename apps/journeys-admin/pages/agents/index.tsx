@@ -3,7 +3,7 @@ import { useTranslation } from 'next-i18next/pages'
 import { ReactElement } from 'react'
 
 import { ConnectedAgents } from '../../src/components/ConnectedAgents'
-import { AgentSetup } from '../../src/components/ConnectedAgents/AgentSetup/AgentSetup'
+import { AgentSetup } from '../../src/components/ConnectedAgents/AgentSetup'
 import { PageWrapper } from '../../src/components/PageWrapper'
 import { agentIssuer } from '../../src/libs/agentIssuer'
 import {

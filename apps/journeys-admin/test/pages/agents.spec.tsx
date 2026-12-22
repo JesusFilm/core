@@ -7,7 +7,7 @@ import { FlagsProvider } from '@core/shared/ui/FlagsProvider'
 
 import ConnectedAgentsPage, { getServerSideProps } from '../../pages/agents'
 import { getServerSideProps as consentProps } from '../../pages/agents/connect'
-import { McpOnboardingProvider } from '../../src/components/McpOnboarding/McpOnboarding'
+import { McpOnboardingProvider } from '../../src/components/McpOnboarding'
 import { getAuthTokens, redirectToLogin, toUser } from '../../src/libs/auth'
 import { initAndAuthApp } from '../../src/libs/initAndAuthApp'
 

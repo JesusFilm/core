@@ -26,7 +26,7 @@ import {
 } from '../../../libs/bannerSetupIntent'
 import { mcpPublicUrl } from '../../../libs/mcpPublicUrl'
 import { AiButton } from '../../AiButton'
-import { useMcpOnboarding } from '../../McpOnboarding/McpOnboarding'
+import { useMcpOnboarding } from '../../McpOnboarding'
 
 const CopyBox = styled(Paper)(({ theme }) => ({
   display: 'flex',

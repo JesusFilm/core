@@ -35,14 +35,14 @@ import {
 } from '../../libs/bannerSetupIntent'
 import { AiButton } from '../AiButton'
 
-import { ConnectionAccess } from './ConnectionAccess'
+import { DisconnectConnectionDialog } from './DisconnectConnectionDialog'
 import {
   type AccessReview,
   type ConnectionChanges,
   ConnectionEdit,
   type EditReview,
   type SaveResult
-} from './ConnectionEdit/ConnectionEdit'
+} from './ConnectionEdit'
 import { formatConnectionExpiry } from './formatConnectionExpiry'
 
 const RefreshButton = styled(IconButton)({
@@ -907,7 +907,7 @@ export function ConnectedAgents({
             </Button>
           )}
           {selected && action === 'disconnect' && (
-            <ConnectionAccess
+            <DisconnectConnectionDialog
               key={selected.id + page.csrf + action}
               connection={selected}
               defaultLabel={defaultConnectionLabel(selected)}
