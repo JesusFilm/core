@@ -49,19 +49,26 @@ export const mediaFile = z
       (file.mime.startsWith('video/') || file.size <= imageByteLimit)
     )
   })
-export function fileMatchesKind(file: MediaFile, kind: string): boolean {
-  return file.mime.startsWith(kind === 'video_upload' ? 'video/' : 'image/')
-}
 const journeyId = z.string().min(1).max(200)
 const uploadInput = z
   .object({
     journeyId,
-    idempotencyKey: z.string().min(1).max(200),
-    kind: z.enum(['image_upload', 'video_upload']),
-    file: mediaFile.optional()
+    idempotencyKey: z.string().min(1).max(200)
   })
   .strict()
-  .refine((input) => !input.file || fileMatchesKind(input.file, input.kind))
+const imageUploadInput = uploadInput.extend({
+  kind: z.literal('image_upload'),
+  file: mediaFile.safeExtend({
+    mime: mediaFile.shape.mime.exclude(['video/mp4', 'video/quicktime']),
+    size: z.number().int().positive().max(imageByteLimit)
+  })
+})
+const videoUploadInput = uploadInput.extend({
+  kind: z.literal('video_upload'),
+  file: mediaFile.safeExtend({
+    mime: mediaFile.shape.mime.extract(['video/mp4', 'video/quicktime'])
+  })
+})
 export const imageGenerationInput = z
   .object({
     journeyId,
@@ -75,7 +82,8 @@ export const imageGenerationInput = z
   })
   .strict()
 export const mediaStartInput = z.discriminatedUnion('kind', [
-  uploadInput,
+  imageUploadInput,
+  videoUploadInput,
   imageGenerationInput
 ])
 export type MediaStart = z.infer<typeof mediaStartInput>
