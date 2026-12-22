@@ -3,6 +3,7 @@ import { generateKeyPairSync, randomUUID } from 'node:crypto'
 import orderBy from 'lodash/orderBy'
 import { mockDeep } from 'vitest-mock-extended'
 
+import { Prisma as PrismaValues } from '@core/prisma/journeys/client'
 import type {
   JourneyEditEvent,
   McpJourneyActivity,
@@ -31,6 +32,7 @@ import {
 
 import { readJourneyActivity, signalJourneyActivity } from './mcpActivity'
 import { type JourneyEditHooks, createJourneyEditHandler } from './mcpEdits'
+import { cleanupJourneyEdits } from './mcpEditsStore'
 import { resolveEditMedia } from './mcpMediaClient'
 import { createJourneyReadHandler } from './mcpReads'
 import { emptyBlock } from './mcpStructureState'
@@ -450,6 +452,119 @@ type History = Prisma.McpEditHistoryGetPayload<Record<string, never>>
 function resolved(value: unknown): never {
   return Promise.resolve(value) as never
 }
+
+describe('edit result cleanup', () => {
+  beforeEach(() => vi.clearAllMocks())
+
+  it.each([false, true])(
+    'does not rewrite SQL NULL results on repeated cleanup, accountRetired=%s',
+    async (accountRetired) => {
+      const now = new Date('2026-12-20T00:00:00Z')
+      const db = mockDeep<PrismaClient>()
+      const namespace = {
+        id: 'connection',
+        actorId: 'alice',
+        clientId: 'client',
+        retiredAt: null
+      }
+      const operations = [
+        { id: 'expired', result: { saved: true }, resultExpiresAt: now },
+        { id: 'sql-null', result: PrismaValues.DbNull, resultExpiresAt: now },
+        {
+          id: 'json-null',
+          result: PrismaValues.JsonNull,
+          resultExpiresAt: now
+        },
+        {
+          id: 'retained',
+          result: { saved: true },
+          resultExpiresAt: new Date(now.getTime() + 1)
+        }
+      ].map((operation) => ({
+        ...operation,
+        idempotencyKey: operation.id,
+        payloadHash: `fingerprint-${operation.id}`,
+        completedAt: new Date(now.getTime() - 30 * 86400000)
+      }))
+      const markers = () =>
+        operations.map(
+          ({
+            id,
+            idempotencyKey,
+            payloadHash,
+            completedAt,
+            resultExpiresAt
+          }) => ({
+            id,
+            idempotencyKey,
+            payloadHash,
+            completedAt,
+            resultExpiresAt
+          })
+        )
+      const originalMarkers = markers()
+      db.mcpEditNamespace.findMany.mockImplementation(({ where } = {}) =>
+        resolved(where?.id ? [] : [namespace])
+      )
+      db.$transaction.mockImplementation(async (callback) =>
+        (callback as (tx: PrismaClient) => Promise<unknown>)(db)
+      )
+      db.mcpEditExecution.count.mockResolvedValue(1)
+      db.mcpEditOperation.updateMany.mockImplementation(({ where, data }) => {
+        const matches = operations.filter(
+          (operation) =>
+            (where?.result === undefined ||
+              operation.result !== PrismaValues.DbNull) &&
+            (where?.resultExpiresAt === undefined ||
+              operation.resultExpiresAt <= now)
+        )
+        for (const operation of matches) operation.result = data.result as never
+        return resolved({ count: matches.length })
+      })
+      vi.mocked(postJson).mockResolvedValue({
+        observedAt: now.toISOString(),
+        connections: [
+          {
+            id: namespace.id,
+            userId: namespace.actorId,
+            clientId: namespace.clientId,
+            expiresAt: now.toISOString(),
+            revokedAt: null,
+            historyGeneration: 0,
+            accountRetired,
+            historyPurgeRequestedAt: null
+          }
+        ]
+      })
+
+      expect(await cleanupJourneyEdits(db, config, () => now)).toBe(0)
+      expect(
+        await db.mcpEditOperation.updateMany.mock.results[0].value
+      ).toEqual({
+        count: accountRetired ? 3 : 2
+      })
+      expect(await cleanupJourneyEdits(db, config, () => now)).toBe(0)
+      expect(
+        await db.mcpEditOperation.updateMany.mock.results[1].value
+      ).toEqual({
+        count: 0
+      })
+      expect(db.mcpEditOperation.updateMany).toHaveBeenLastCalledWith({
+        where: {
+          namespaceId: namespace.id,
+          result: { not: PrismaValues.DbNull },
+          ...(accountRetired ? {} : { resultExpiresAt: { lte: now } })
+        },
+        data: { result: PrismaValues.DbNull }
+      })
+      expect(markers()).toEqual(originalMarkers)
+      expect(db.mcpEditOperation.deleteMany).not.toHaveBeenCalled()
+      expect(operations[3].result).toEqual(
+        accountRetired ? PrismaValues.DbNull : { saved: true }
+      )
+    }
+  )
+})
 
 function featureAuthority() {
   const disabled = new Set<AuthoringFeature>()

@@ -160,6 +160,7 @@ export async function cleanupJourneyEdits(
             await tx.mcpEditOperation.updateMany({
               where: {
                 namespaceId: namespace.id,
+                result: { not: Prisma.DbNull },
                 ...(connection.accountRetired
                   ? {}
                   : { resultExpiresAt: { lte: now } })
