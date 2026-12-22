@@ -465,6 +465,19 @@ export async function validateMediaPlan(
   projection?: MediaProjection,
   currentWebsite = projection?.website === true
 ): Promise<void> {
+  projection = projection
+    ? {
+        ...projection,
+        website:
+          typeof plan.journeyPatch.website === 'boolean'
+            ? plan.journeyPatch.website
+            : projection.website,
+        languageId:
+          typeof plan.journeyPatch.languageId === 'string'
+            ? plan.journeyPatch.languageId
+            : projection.languageId
+      }
+    : undefined
   for (const id of plan.blockWrites.map((write) => write.id).sort())
     await tx.$queryRaw`SELECT id FROM "Block" WHERE id = ${id} FOR UPDATE`
   if (await classifyMediaPlan(tx, plan))
