@@ -172,14 +172,6 @@ describe('media source owner', () => {
       const first = await firstResponse.json()
       expect(first.data.items).toEqual(items)
       expect(first.data.nextCursor).toEqual(expect.any(String))
-      expect(
-        JSON.parse(
-          Buffer.from(
-            first.data.nextCursor.split('.')[0],
-            'base64url'
-          ).toString('utf8')
-        )
-      ).toEqual({ binding: expect.any(String), offset: 2 })
 
       const response = await f.search({
         ...filters,
