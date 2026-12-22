@@ -924,17 +924,22 @@ export function createJourneyEditHandler(
         operation.tool !== 'journey_operation_get'
       ) {
         if (!config.media) throw new Error('DEPENDENCY_UNAVAILABLE')
-        mediaProjection = await resolveEditMedia(
-          { ...config, media: config.media },
-          credential,
-          permitId,
-          operation,
-          db,
-          claims.connectionId,
-          claims.consentHistoryGeneration,
-          initialJourney
-        )
-        result = await execute(true)
+        try {
+          mediaProjection = await resolveEditMedia(
+            { ...config, media: config.media },
+            credential,
+            permitId,
+            operation,
+            db,
+            claims.connectionId,
+            claims.consentHistoryGeneration,
+            initialJourney
+          )
+        } catch (error) {
+          result = await execute(true, true)
+          if (!result) throw error
+        }
+        if (!result) result = await execute(true)
       }
       if (body.stage !== 'read' || result?.kind !== 'operation_failure') {
         await hooks.checkpoint?.('before_accept', context)

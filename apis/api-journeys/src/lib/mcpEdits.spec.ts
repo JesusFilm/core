@@ -2331,6 +2331,28 @@ describe('dynamic draft and published edit owner', () => {
     expect(state().operations).toHaveLength(1)
   })
 
+  it('preserves a media resolution failure when no competing save has retained a receipt', async () => {
+    const { invoke, edit, state } = fixture({}, true)
+    vi.mocked(resolveEditMedia).mockRejectedValue(
+      new Error('DEPENDENCY_UNAVAILABLE')
+    )
+    const before = structuredClone(state())
+
+    const response = await invoke(
+      edit([
+        {
+          type: 'image_set',
+          block: { id: 'image' },
+          source: { source: 'history', blockId: 'source-image' }
+        }
+      ])
+    )
+
+    expect(response.status).toBe(403)
+    expect(await response.json()).toEqual({ error: 'DEPENDENCY_UNAVAILABLE' })
+    expect(state()).toEqual(before)
+  })
+
   it('rejects changed media payloads and mismatched output without resolving the cleared source', async () => {
     const { invoke, state, request, receipt } = await committedImageMove()
     if (request.tool !== 'journey_edit') throw new Error('Expected an edit')
@@ -2427,12 +2449,12 @@ describe('dynamic draft and published edit owner', () => {
     }
   )
 
-  it.each(['resolution', 'acceptance'] as const)(
+  it.each(['resolution', 'resolution rejection', 'acceptance'] as const)(
     'returns a concurrent media save when its key appears during %s',
     async (boundary) => {
       featureAuthority()
-      let compete = async () => {}
-      const { invoke, edit, state } = fixture(
+      let compete = () => Promise.resolve()
+      const { db, invoke, edit, state } = fixture(
         {
           checkpoint: async (point) => {
             if (point === 'after_accept' && boundary === 'acceptance')
@@ -2441,7 +2463,17 @@ describe('dynamic draft and published edit owner', () => {
         },
         true
       )
-      const source = { source: 'library' as const, id: 'ready-image' }
+      await db.block.create({
+        data: {
+          id: 'source-image',
+          journeyId: 'journey',
+          typename: 'ImageBlock',
+          parentBlockId: 'card',
+          parentOrder: 2,
+          src: 'https://imagedelivery.net/account/ready/public'
+        }
+      })
+      const source = { source: 'history' as const, blockId: 'source-image' }
       const request = edit([
         {
           type: 'block_add',
@@ -2450,7 +2482,8 @@ describe('dynamic draft and published edit owner', () => {
           content: { kind: 'image' },
           placement: { position: 'end' }
         },
-        { type: 'image_set', block: { local: 'destination' }, source }
+        { type: 'image_set', block: { local: 'destination' }, source },
+        { type: 'image_source_clear', block: { id: source.blockId } }
       ])
       let competing = false
       let concurrentReceipt: unknown
@@ -2462,7 +2495,10 @@ describe('dynamic draft and published edit owner', () => {
         concurrentReceipt = (await response.json()).data
       }
       vi.mocked(resolveEditMedia).mockImplementation(async () => {
-        if (boundary === 'resolution') await compete()
+        const initialResolution = !competing
+        if (boundary !== 'acceptance') await compete()
+        if (boundary === 'resolution rejection' && initialResolution)
+          throw new Error('ACCESS_DENIED_OR_NOT_FOUND')
         return {
           requiresMediaLibrary: true,
           website: false,
@@ -2488,7 +2524,10 @@ describe('dynamic draft and published edit owner', () => {
       expect(state().history).toHaveLength(1)
       expect(
         state().blocks.filter(({ typename }) => typename === 'ImageBlock')
-      ).toHaveLength(1)
+      ).toHaveLength(2)
+      expect(
+        state().blocks.find(({ id }) => id === source.blockId)?.src
+      ).toBeNull()
     }
   )
 
