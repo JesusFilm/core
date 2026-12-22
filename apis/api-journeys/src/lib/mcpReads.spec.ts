@@ -650,6 +650,7 @@ describe('dynamic private owner release', () => {
 
   it('settles and cleans up accepted work while Redis delivery readiness never resolves', async () => {
     const { db } = fixture()
+    db.$queryRaw.mockResolvedValue([{ time: new Date() }])
     db.mcpEditExecution.findMany.mockResolvedValue([])
     db.mcpEditNamespace.findMany.mockResolvedValue([])
     db.mcpEditEffect.findMany
