@@ -1,4 +1,3 @@
-import { beginJourneyActivityOperation } from '@core/yoga/mcp/journeyActivity'
 import { randomUUID } from 'node:crypto'
 
 import { GraphQLError } from 'graphql'
@@ -22,6 +21,7 @@ import {
   operationResult,
   privateOperationErrorCodes
 } from '@core/yoga/mcp/editContract'
+import { beginJourneyActivityOperation } from '@core/yoga/mcp/journeyActivity'
 import {
   assertRequestInputSize,
   assertStructuredResultSize,

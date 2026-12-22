@@ -1,4 +1,3 @@
-import { beginJourneyActivityOperation } from '@core/yoga/mcp/journeyActivity'
 import { createHmac, randomUUID } from 'node:crypto'
 
 import type { Plugin } from 'graphql-yoga'
@@ -18,6 +17,7 @@ import {
 } from '@core/yoga/mcp/authoringContract'
 import { commandRegistry } from '@core/yoga/mcp/editContract'
 import { formCommandNames } from '@core/yoga/mcp/formContract'
+import { beginJourneyActivityOperation } from '@core/yoga/mcp/journeyActivity'
 import {
   type MediaAvailability,
   probeMediaAvailability,

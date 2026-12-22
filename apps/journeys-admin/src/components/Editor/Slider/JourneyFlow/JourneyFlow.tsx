@@ -2,8 +2,8 @@ import { useQuery } from '@apollo/client/react'
 import Box from '@mui/material/Box'
 import Chip from '@mui/material/Chip'
 import Fade from '@mui/material/Fade'
-import Tooltip from '@mui/material/Tooltip'
 import { styled, useTheme } from '@mui/material/styles'
+import Tooltip from '@mui/material/Tooltip'
 import useMediaQuery from '@mui/material/useMediaQuery'
 import {
   Background,
