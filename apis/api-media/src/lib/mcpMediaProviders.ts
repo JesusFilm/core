@@ -74,7 +74,10 @@ export interface MediaProviders {
     query: string,
     page: number,
     limit: number
-  ) => Promise<Array<{ id: string; preview: string; alt: string | null }>>
+  ) => Promise<{
+    items: Array<{ id: string; preview: string; alt: string | null }>
+    totalPages: number
+  }>
   youtube: (id: string) => Promise<{
     title: string
     description: string
@@ -248,19 +251,27 @@ export function mediaProviders(env: NodeJS.ProcessEnv): MediaProviders {
       })
     },
     async searchUnsplash(query, page, limit) {
-      const result = z.object({ results: z.array(photo) }).parse(
-        await unsplash('/search/photos', {
-          query,
-          page: String(page),
-          per_page: String(limit),
-          content_filter: 'high'
+      const result = z
+        .object({
+          results: z.array(photo),
+          total_pages: z.number().int().nonnegative()
         })
-      )
-      return result.results.map((value) => ({
-        id: value.id,
-        preview: publicMediaUrl(value.urls.small),
-        alt: value.alt_description
-      }))
+        .parse(
+          await unsplash('/search/photos', {
+            query,
+            page: String(page),
+            per_page: String(limit),
+            content_filter: 'high'
+          })
+        )
+      return {
+        items: result.results.map((value) => ({
+          id: value.id,
+          preview: publicMediaUrl(value.urls.small),
+          alt: value.alt_description
+        })),
+        totalPages: result.total_pages
+      }
     },
     async youtube(id) {
       if (!env.FIREBASE_API_KEY) throw new Error('DEPENDENCY_UNAVAILABLE')

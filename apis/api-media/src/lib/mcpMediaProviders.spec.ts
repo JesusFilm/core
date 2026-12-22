@@ -247,14 +247,72 @@ describe('fixed-origin media providers', () => {
     expect(JSON.stringify(await p.unsplash('photo'))).not.toContain(
       'private-provider-key'
     )
-    vi.stubGlobal('fetch', async () => Response.json({ results: [photo] }))
-    expect(await p.searchUnsplash('nature', 2, 10)).toEqual([
-      { id: 'photo', preview: photo.urls.small, alt: 'Synthetic photo' }
-    ])
+    vi.stubGlobal('fetch', async () =>
+      Response.json({ results: [photo], total_pages: 2 })
+    )
+    expect(await p.searchUnsplash('nature', 2, 10)).toEqual({
+      items: [
+        { id: 'photo', preview: photo.urls.small, alt: 'Synthetic photo' }
+      ],
+      totalPages: 2
+    })
     await expect(mediaProviders({}).unsplash('photo')).rejects.toThrow(
       'DEPENDENCY_UNAVAILABLE'
     )
   })
+
+  it.each([
+    { name: 'empty', count: 0, totalPages: 0, page: 1 },
+    { name: 'short final', count: 1, totalPages: 2, page: 2 },
+    { name: 'full final', count: 2, totalPages: 2, page: 2 },
+    { name: 'intermediate', count: 2, totalPages: 3, page: 2 }
+  ])(
+    'retains validated pagination and search filters for an $name Unsplash page',
+    async ({ count, totalPages, page }) => {
+      const fetcher = vi.fn(async () =>
+        Response.json({
+          results: Array(count).fill(photo),
+          total_pages: totalPages
+        })
+      )
+      vi.stubGlobal('fetch', fetcher)
+      expect(
+        await mediaProviders(env).searchUnsplash('ocean', page, 2)
+      ).toEqual({
+        items: Array(count).fill({
+          id: 'photo',
+          preview: photo.urls.small,
+          alt: 'Synthetic photo'
+        }),
+        totalPages
+      })
+      const [url, options] = fetcher.mock.calls[0] as unknown as [
+        URL,
+        RequestInit
+      ]
+      expect(url.origin).toBe('https://api.unsplash.com')
+      expect(url.pathname).toBe('/search/photos')
+      expect(Object.fromEntries(url.searchParams)).toEqual({
+        query: 'ocean',
+        page: String(page),
+        per_page: '2',
+        content_filter: 'high'
+      })
+      expect(options.redirect).toBe('error')
+    }
+  )
+
+  it.each([undefined, null, -1, 1.5, '2'])(
+    'rejects invalid Unsplash pagination metadata %s',
+    async (totalPages) => {
+      vi.stubGlobal('fetch', async () =>
+        Response.json({ results: [photo], total_pages: totalPages })
+      )
+      await expect(
+        mediaProviders(env).searchUnsplash('ocean', 1, 2)
+      ).rejects.toThrow()
+    }
+  )
 
   it('derives public embeddable YouTube duration and supported subtitle languages without a guest fallback', async () => {
     vi.stubGlobal('fetch', async (url: URL) =>
