@@ -1,5 +1,6 @@
 import { gql } from '@apollo/client'
 import type { GetServerSidePropsContext } from 'next'
+import { useTranslation } from 'next-i18next/pages'
 import { serverSideTranslations } from 'next-i18next/pages/serverSideTranslations'
 import { NextSeo } from 'next-seo'
 import type { ReactElement } from 'react'
@@ -28,9 +29,10 @@ export default function PreviewPage({
   journeyId: string
   revision?: string
 }): ReactElement {
+  const { t } = useTranslation('apps-journeys-admin')
   return (
     <>
-      <NextSeo noindex nofollow title="Private preview" />
+      <NextSeo noindex nofollow title={t('Private preview')} />
       <PrivateJourneyPreview
         key={`${journeyId}:${revision ?? ''}`}
         journeyId={journeyId}
@@ -65,17 +67,21 @@ export async function getServerSideProps(ctx: GetServerSidePropsContext) {
   } catch {
     return { notFound: true }
   }
+  const namespaces = [
+    'apps-journeys-admin',
+    'libs-journeys-ui',
+    'apps-journeys'
+  ]
   return {
     props: {
       privatePreview: true,
       journeyId,
       revision: revision ?? null,
       userSerialized: JSON.stringify(user),
-      ...(await serverSideTranslations(
-        ctx.locale ?? 'en',
-        ['apps-journeys-admin', 'libs-journeys-ui'],
-        i18nConfig
-      ))
+      ...(await serverSideTranslations(ctx.locale ?? 'en', namespaces, {
+        ...i18nConfig,
+        ns: namespaces
+      }))
     }
   }
 }

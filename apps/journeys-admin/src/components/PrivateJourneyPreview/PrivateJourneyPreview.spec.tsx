@@ -4,7 +4,14 @@ import { MockedProvider } from '@apollo/client/testing/react'
 import { sendGTMEvent } from '@next/third-parties/google'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { GraphQLError } from 'graphql'
+import { createInstance, type ResourceLanguage } from 'i18next'
+import type { GetServerSidePropsContext } from 'next'
+import initHeadManager from 'next/dist/client/head-manager'
+import { HeadManagerContext } from 'next/dist/shared/lib/head-manager-context.shared-runtime'
+import { serverSideTranslations } from 'next-i18next/pages/serverSideTranslations'
 import { SnackbarProvider } from 'notistack'
+// eslint-disable-next-line no-restricted-imports
+import { I18nextProvider } from 'react-i18next'
 
 import { blockHistoryVar, treeBlocksVar } from '@core/journeys/ui/block'
 import {
@@ -14,6 +21,9 @@ import {
 import type { JourneyFields } from '@core/journeys/ui/JourneyProvider/__generated__/JourneyFields'
 import { journey as fixture } from '@core/journeys/ui/JourneyProvider/JourneyProvider.mock'
 
+import PreviewPage, {
+  getServerSideProps
+} from '../../../pages/journeys/[journeyId]/preview'
 import { AuthContext, User } from '../../libs/auth/authContext'
 
 import {
@@ -32,6 +42,14 @@ const { router, plausible } = vi.hoisted(() => ({
 vi.mock('next/router', () => ({ useRouter: () => router }))
 vi.mock('next-plausible', () => ({ usePlausible: () => plausible }))
 vi.mock('@next/third-parties/google', () => ({ sendGTMEvent: vi.fn() }))
+vi.mock('next-i18next/pages/serverSideTranslations')
+vi.mock('../../libs/apolloClient', () => ({
+  createApolloClient: () => ({ query: vi.fn().mockResolvedValue({}) })
+}))
+vi.mock('../../libs/auth/getAuthTokens', () => ({
+  getAuthTokens: vi.fn().mockResolvedValue({}),
+  toUser: () => user
+}))
 const user = { id: 'alice', isAnonymous: false } as User
 const blocks = [
   {
@@ -155,7 +173,10 @@ describe('private saved playback', () => {
     router.query = {}
   })
 
-  function preview(website = false) {
+  function preview(
+    website = false,
+    content = <PrivateJourneyPreview journeyId={fixture.id} />
+  ) {
     const link = new MockLink([
       {
         request: {
@@ -169,14 +190,79 @@ describe('private saved playback', () => {
     const view = render(
       <MockedProvider link={link}>
         <AuthContext.Provider value={{ user }}>
-          <SnackbarProvider>
-            <PrivateJourneyPreview journeyId={fixture.id} />
-          </SnackbarProvider>
+          <SnackbarProvider>{content}</SnackbarProvider>
         </AuthContext.Provider>
       </MockedProvider>
     )
     return { ...view, requests }
   }
+
+  it('localizes the preview document title and navigation with server-loaded namespaces', async () => {
+    const translations: ResourceLanguage = {
+      'apps-journeys-admin': { 'Private preview': 'Aperçu privé' },
+      'apps-journeys': { Next: 'Suivant', Previous: 'Précédent' },
+      'libs-journeys-ui': {}
+    }
+    vi.mocked(serverSideTranslations).mockImplementationOnce(
+      async (locale, namespaces) => {
+        if (!Array.isArray(namespaces)) throw new Error('Expected namespaces')
+        return {
+          _nextI18Next: {
+            initialLocale: locale,
+            initialI18nStore: {
+              [locale]: Object.fromEntries(
+                namespaces.map((namespace) => [
+                  namespace,
+                  translations[namespace]
+                ])
+              )
+            },
+            ns: namespaces,
+            userConfig: null
+          }
+        }
+      }
+    )
+    const result = await getServerSideProps({
+      locale: 'fr',
+      params: { journeyId: fixture.id },
+      query: {},
+      res: { setHeader: vi.fn() }
+    } as unknown as GetServerSidePropsContext)
+    if (!('props' in result) || result.props == null)
+      throw new Error('Expected preview page props')
+    const i18n = createInstance()
+    await i18n.init({
+      lng: 'fr',
+      fallbackLng: false,
+      resources: result.props._nextI18Next?.initialI18nStore
+    })
+    preview(
+      false,
+      <I18nextProvider i18n={i18n}>
+        <HeadManagerContext.Provider value={initHeadManager()}>
+          <PreviewPage journeyId={fixture.id} />
+        </HeadManagerContext.Provider>
+      </I18nextProvider>
+    )
+    await waitFor(() => expect(document.title).toBe('Aperçu privé'))
+    fireEvent.click(await screen.findByRole('button', { name: 'Suivant' }))
+    await waitFor(() =>
+      expect(
+        screen.getByRole('heading', { name: 'default saved content' })
+      ).toBeVisible()
+    )
+    fireEvent.mouseOver(
+      screen.getByTestId('ConductorNavigationContainerPrevious')
+    )
+    fireEvent.click(await screen.findByRole('button', { name: 'Précédent' }))
+    await screen.findByRole('button', { name: 'Answer branch' })
+    expect(serverSideTranslations).toHaveBeenCalledWith(
+      'fr',
+      expect.arrayContaining(['apps-journeys']),
+      expect.objectContaining({ ns: expect.arrayContaining(['apps-journeys']) })
+    )
+  })
 
   it('follows answer and default branches without visitor, analytics or external actions', async () => {
     const open = vi.spyOn(window, 'open').mockImplementation(() => null)
