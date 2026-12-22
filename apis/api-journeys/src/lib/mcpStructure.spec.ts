@@ -1547,6 +1547,31 @@ describe('owning structure planner', () => {
       }
     )
 
+    it('adds an unconnected card when an unrelated foreground video has a deleted Step', async () => {
+      // The live block query omits the deleted Step but still returns its descendants.
+      readRows([
+        ...base(),
+        row('legacy-card', 'CardBlock', 'deleted-step', 0),
+        row('legacy-video', 'VideoBlock', 'legacy-card', 0)
+      ])
+
+      const result = await plan([
+        {
+          type: 'step_add',
+          key: 'step',
+          cardKey: 'card',
+          placement: end,
+          connection: 'none'
+        }
+      ])
+
+      expect(result.blockWrites.map(({ id }) => id)).toEqual([
+        result.idMap.step,
+        result.idMap.card
+      ])
+      expect(result.actionWrites).toEqual([])
+    })
+
     it('defaults a new foreground video to the existing Step successor', async () => {
       readRows([
         row('a', 'StepBlock', null, 0, { nextBlockId: 'b' }),
