@@ -108,7 +108,11 @@ export function AgentSetup(): ReactElement | null {
         { variant: 'success' }
       )
     } catch {
-      setCopyError(t('Could not copy the link. Try again.'))
+      setCopyError(
+        content === 'url'
+          ? t('Could not copy the link. Try again.')
+          : t('Could not copy the setup prompt. Try again.')
+      )
     }
   }
 
@@ -146,7 +150,14 @@ export function AgentSetup(): ReactElement | null {
                 <Typography variant="h5">{t('Connection access')}</Typography>
                 <Typography>
                   {t(
-                    'Your agent has View only access. Close this guide and use Change access to request View and edit access, then reconnect from your client and approve the connection.'
+                    'Your agent has {{viewOnly}} access. Close this guide and choose {{edit}} for your connection. Under {{access}}, select {{viewAndEdit}}. Choose {{save}} to review the access changes, then {{save}} again to approve them. Reconnect from your client.',
+                    {
+                      viewOnly: t('View only'),
+                      edit: t('Edit'),
+                      access: t('Access'),
+                      viewAndEdit: t('View and edit'),
+                      save: t('Save')
+                    }
                   )}
                 </Typography>
               </Stack>
