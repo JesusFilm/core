@@ -1,7 +1,10 @@
 import { z } from 'zod'
 
 import { editInput } from '@core/yoga/mcp/editContract'
-import { fingerprint } from '@core/yoga/mcp/readContract'
+import {
+  fingerprint,
+  maxStructuredResultBytes
+} from '@core/yoga/mcp/readContract'
 
 import {
   projectCapabilities,
@@ -9,6 +12,50 @@ import {
 } from './authoringCapabilities'
 
 describe('MCP capability projection', () => {
+  it('projects each list row like an individual read without changing the owner payload', () => {
+    const editable = {
+      id: 'first',
+      commands: [
+        'typography_set',
+        'tracking_set',
+        'card_chat_set',
+        'menu_create',
+        'menu_remove',
+        'card_slug_set'
+      ],
+      allowedOperations: ['journey_read', 'journey_edit']
+    }
+    const rows = [
+      editable,
+      { ...editable, id: 'second' },
+      { id: 'view-only', commands: [], allowedOperations: ['journey_read'] }
+    ]
+    const owner = {
+      contractVersion: '1' as const,
+      journeys: rows,
+      nextCursor: 'next'
+    }
+    const original = structuredClone(owner)
+    const hash = fingerprint(owner)
+    for (const features of [
+      [],
+      ['aiChatEditor', 'websiteMode', 'editJourneyTrackingMetrics'] as const
+    ]) {
+      const projected = projectCapabilities(owner, [...features])
+      expect(projected.journeys).toEqual(
+        rows.map((row) => ({
+          ...row,
+          commands: projectCapabilities({ contractVersion: '1', ...row }, [
+            ...features
+          ]).commands
+        }))
+      )
+      expect(projected.nextCursor).toBe('next')
+    }
+    expect(owner).toEqual(original)
+    expect(fingerprint(owner)).toBe(hash)
+  })
+
   it('filters command alternatives and website fields while retaining unrestricted commands', () => {
     const schema = z.toJSONSchema(editInput, { io: 'input' })
     const restricted = JSON.stringify(projectCommandSchema(schema, []))
@@ -92,6 +139,26 @@ describe('MCP capability projection', () => {
     expect(projected.content).toBe(owner.content)
     expect(projected.commands).toEqual([])
     expect(Buffer.byteLength(JSON.stringify(projected))).toBe(524288)
+  })
+
+  it('preserves every row and pagination of a full list when capability metadata does not fit', () => {
+    const owner = {
+      contractVersion: '1' as const,
+      journeys: [
+        { id: 'first', commands: ['typography_set'] },
+        { id: 'second', commands: [] }
+      ],
+      nextCursor: 'next',
+      content: ''
+    }
+    owner.content = 'x'.repeat(
+      maxStructuredResultBytes - Buffer.byteLength(JSON.stringify(owner))
+    )
+    const projected = projectCapabilities(owner, ['websiteMode'])
+    expect(projected).toEqual(owner)
+    expect(Buffer.byteLength(JSON.stringify(projected))).toBe(
+      maxStructuredResultBytes
+    )
   })
 
   it('reports tracking history eligibility consistently with the available action', () => {

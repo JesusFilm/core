@@ -414,6 +414,108 @@ describe('versioned owning-service results', () => {
     return authoringFixture(...args).reads
   }
 
+  it.each(['disabled', 'enabled', 'missing', 'view-only'] as const)(
+    'keeps list rows and individual reads consistent with %s capabilities and preserves owner hashes',
+    async (context) => {
+      const features = [
+        'aiChatEditor',
+        'websiteMode',
+        'editJourneyTrackingMetrics'
+      ] as const
+      const commands = [
+        'typography_set',
+        'tracking_set',
+        'card_chat_set',
+        'menu_create',
+        'menu_remove',
+        'card_slug_set',
+        'media_slot_set',
+        'media_slot_clear'
+      ]
+      const expectedCommands =
+        context === 'enabled'
+          ? commands
+          : context === 'view-only'
+            ? []
+            : ['typography_set', 'media_slot_set', 'media_slot_clear']
+      const editable = {
+        id: 'first',
+        title: 'First journey',
+        commands: context === 'view-only' ? [] : commands,
+        allowedOperations:
+          context === 'view-only'
+            ? ['journey_read']
+            : ['journey_read', 'journey_edit']
+      }
+      const rows = [
+        editable,
+        { ...editable, id: 'second', title: 'Second journey' },
+        { id: 'read-only', commands: [], allowedOperations: ['journey_read'] }
+      ]
+      for (const tool of ['journeys_list', 'journey_read'] as const) {
+        fetchMock
+          .mockReset()
+          .mockResolvedValueOnce(Response.json({ credential: 'signed' }))
+        const evaluate = vi.fn<AuthoringFeatures['evaluate']>(async () =>
+          context === 'disabled' ? [] : [...features]
+        )
+        const reads =
+          context === 'missing'
+            ? session()
+            : authoringSession(
+                evaluate,
+                undefined,
+                context === 'view-only' ? 'view' : 'edit'
+              )
+        const owner = {
+          contractVersion: '1',
+          ...(tool === 'journeys_list'
+            ? { journeys: rows, nextCursor: 'next-page' }
+            : { ...editable, content: 'authorized content' })
+        }
+        fetchMock.mockResolvedValueOnce(Response.json({ data: owner }))
+        const projected = await reads.read(
+          tool === 'journeys_list'
+            ? { tool, input: { limit: 20 } }
+            : { tool, input: { journeyId: 'first', view: 'settings' } }
+        )
+        if (tool === 'journeys_list') {
+          expect(projected.journeys).toEqual([
+            { ...rows[0], commands: expectedCommands },
+            { ...rows[1], commands: expectedCommands },
+            rows[2]
+          ])
+          expect(projected.nextCursor).toBe('next-page')
+        } else {
+          expect(projected.commands).toEqual(expectedCommands)
+          expect(projected.content).toBe('authorized content')
+        }
+        if (context === 'missing' || context === 'view-only')
+          expect(evaluate).not.toHaveBeenCalled()
+        fetchMock.mockResolvedValueOnce(
+          Response.json({ permitId: randomUUID() })
+        )
+        const body = Buffer.from(JSON.stringify(projected))
+        await reads.authorizeOutput(body)
+        const authorization = JSON.parse(
+          fetchMock.mock.calls[2][1]?.body as string
+        )
+        expect(authorization).toMatchObject({
+          stage: 'output',
+          dataHash: fingerprint(owner),
+          outputHash: fingerprint(body.toString('utf8'))
+        })
+        if (context === 'missing')
+          expect(authorization).not.toHaveProperty('capabilityProjection')
+        else
+          expect(authorization.capabilityProjection).toEqual({
+            contractVersion: '1',
+            availableFeatures: context === 'enabled' ? [...features] : []
+          })
+      }
+    }
+  )
+
   it('keeps both flags discoverable when a duplicate Firebase lookup would take 400 ms', async () => {
     vi.useFakeTimers()
     const targeting = {
@@ -919,11 +1021,12 @@ describe('versioned owning-service results', () => {
     const data = { contractVersion: resultContractVersion, journeys: [] }
     fetchMock.mockResolvedValueOnce(Response.json({ data }))
     const reads = session()
-    expect(await reads.read(request)).toEqual(data)
+    const projected = await reads.read(request)
+    expect(projected).toEqual({ ...data, availableFeatures: [] })
     fetchMock.mockResolvedValueOnce(
       Response.json({ permitId: '6a8ced4d-22fd-433b-824f-d56510717135' })
     )
-    const body = Buffer.from(JSON.stringify({ structuredContent: data }))
+    const body = Buffer.from(JSON.stringify({ structuredContent: projected }))
     await reads.authorizeOutput(body)
     expect(JSON.parse(fetchMock.mock.calls[2][1]?.body as string)).toEqual({
       request,
