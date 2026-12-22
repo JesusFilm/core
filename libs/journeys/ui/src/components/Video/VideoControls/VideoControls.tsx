@@ -8,6 +8,7 @@ import fscreen from 'fscreen'
 import {
   MouseEventHandler,
   ReactElement,
+  useCallback,
   useEffect,
   useReducer,
   useRef,
@@ -111,6 +112,18 @@ export function VideoControls({
 
   const visible = !state.playing || active || loading
 
+  const seekToClipStartIfNeeded = useCallback((): boolean => {
+    const currentTime = player.currentTime() ?? 0
+    const needsSeek =
+      (currentTime < startAt &&
+        (source !== VideoBlockSource.mux ||
+          (!player.seeking() && player.readyState() >= 2))) ||
+      currentTime >= endAt
+    if (!needsSeek) return false
+    player.currentTime(startAt)
+    return true
+  }, [player, source, startAt, endAt])
+
   // Hide navigation when invisible, show navigation when paused or active
   useEffect(() => {
     if (showNavigation && !visible) {
@@ -121,14 +134,7 @@ export function VideoControls({
   // Handle play event
   useEffect(() => {
     const handleVideoPlay = (): void => {
-      const currentTime = player.currentTime() ?? 0
-      if (
-        (currentTime < startAt &&
-          (source !== VideoBlockSource.mux ||
-            (!player.seeking() && player.readyState() >= 2))) ||
-        currentTime >= endAt
-      )
-        player.currentTime(startAt)
+      seekToClipStartIfNeeded()
       // Always mute first video
       if (player.muted() ?? false) {
         dispatch({ type: PlaybackEvent.MUTE })
@@ -155,9 +161,8 @@ export function VideoControls({
     isYoutube,
     fullscreen,
     startAt,
-    endAt,
     setShowHeaderFooter,
-    source
+    seekToClipStartIfNeeded
   ])
 
   // Handle pause event
@@ -312,14 +317,7 @@ export function VideoControls({
   function handlePlay(): void {
     if (disabled) return
     if (!state.playing) {
-      const time = player.currentTime() ?? 0
-      if (
-        (time < startAt &&
-          (source !== VideoBlockSource.mux ||
-            (!player.seeking() && player.readyState() >= 2))) ||
-        time >= endAt
-      ) {
-        player.currentTime(startAt)
+      if (seekToClipStartIfNeeded()) {
         setProgress(0)
         setDisplayTime('0:00')
       }

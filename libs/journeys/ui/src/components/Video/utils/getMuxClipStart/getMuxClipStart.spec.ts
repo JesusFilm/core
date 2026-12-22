@@ -3,6 +3,56 @@ import { getMuxClipStart } from './getMuxClipStart'
 describe('getMuxClipStart', () => {
   afterEach(() => vi.restoreAllMocks())
 
+  it('accepts a requested cut at a segment boundary despite decimal accumulation', async () => {
+    const full =
+      '#EXTM3U\n#EXTINF:4.2,\nintro-0.m4s\n#EXTINF:4.4,\nintro-1.m4s\n#EXTINF:6.4,\nintro-2.m4s\n#EXTINF:5,\nclip.m4s'
+    const clip = '#EXTM3U\n#EXTINF:5,\nclip.m4s'
+    vi.spyOn(globalThis, 'fetch').mockImplementation(
+      async (input) =>
+        new Response(
+          (typeof input === 'string'
+            ? input
+            : input instanceof URL
+              ? input.href
+              : input.url
+          ).includes('asset_start_time')
+            ? clip
+            : full
+        )
+    )
+
+    await expect(
+      getMuxClipStart('sample', 15, 20, new AbortController().signal)
+    ).resolves.toBe(15)
+  })
+
+  it.each([15.00001, 16])(
+    'rejects a matching segment starting at %s seconds for a 15-second cut',
+    async (segmentStart) => {
+      const full = `#EXTM3U\n#EXTINF:${segmentStart},\nintro.m4s\n#EXTINF:5,\nclip.m4s`
+      const clip = '#EXTM3U\n#EXTINF:5,\nclip.m4s'
+      vi.spyOn(globalThis, 'fetch').mockImplementation(
+        async (input) =>
+          new Response(
+            (typeof input === 'string'
+              ? input
+              : input instanceof URL
+                ? input.href
+                : input.url
+            ).includes('asset_start_time')
+              ? clip
+              : full
+          )
+      )
+
+      await expect(
+        getMuxClipStart('sample', 15, 20, new AbortController().signal)
+      ).rejects.toThrow(
+        'Could not locate the Mux clip on the original timeline'
+      )
+    }
+  )
+
   it('locates the first returned segment using its original timing and matching rendition', async () => {
     const responses: Record<string, string> = {
       'https://stream.mux.com/sample.m3u8':

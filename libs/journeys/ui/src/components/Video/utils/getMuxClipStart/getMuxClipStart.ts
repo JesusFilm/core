@@ -14,6 +14,8 @@ interface Rendition {
   resolution?: string
 }
 
+const SEGMENT_START_TOLERANCE_SECONDS = 0.000001
+
 async function fetchPlaylist(
   url: string,
   signal: AbortSignal
@@ -135,8 +137,11 @@ export async function getMuxClipStart(
             segment.path === firstSegment.path &&
             segment.byteRange === firstSegment.byteRange
         )
-  if (match == null || match.start > startAt) {
+  if (
+    match == null ||
+    match.start - startAt > SEGMENT_START_TOLERANCE_SECONDS
+  ) {
     throw new Error('Could not locate the Mux clip on the original timeline')
   }
-  return match.start
+  return Math.min(match.start, startAt)
 }
