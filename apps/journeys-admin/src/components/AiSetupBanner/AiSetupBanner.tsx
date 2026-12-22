@@ -1,3 +1,4 @@
+import { gql } from '@apollo/client'
 import { useLazyQuery, useMutation, useQuery } from '@apollo/client/react'
 import Alert from '@mui/material/Alert'
 import Box from '@mui/material/Box'
@@ -13,11 +14,16 @@ import { useSnackbar } from 'notistack'
 import { type ReactElement, useEffect, useId, useRef, useState } from 'react'
 import { v4 as uuidv4 } from 'uuid'
 
+import { JOURNEY_FIELDS } from '@core/journeys/ui/JourneyProvider/journeyFields'
 import { useTeam } from '@core/journeys/ui/TeamProvider'
 import { graphql } from '@core/shared/gql'
 import { useFlags } from '@core/shared/ui/FlagsProvider'
 import CloseIcon from '@core/shared/ui/icons/X2'
 
+import type {
+  CreateAiStarter,
+  CreateAiStarterVariables
+} from '../../../__generated__/CreateAiStarter'
 import type {
   GetCustomDomains,
   GetCustomDomainsVariables
@@ -95,7 +101,8 @@ export const SET_AI_SETUP_BANNER_STATE = graphql(`
   }
 `)
 
-export const CREATE_AI_STARTER = graphql(`
+export const CREATE_AI_STARTER = gql`
+  ${JOURNEY_FIELDS}
   mutation CreateAiStarter($id: ID!, $teamId: ID!) {
     journeyCreate(
       input: {
@@ -106,15 +113,10 @@ export const CREATE_AI_STARTER = graphql(`
       }
       teamId: $teamId
     ) {
-      id
-      slug
-      status
-      team {
-        id
-      }
+      ...JourneyFields
     }
   }
-`)
+`
 
 interface AiSetupBannerProps {
   user?: User | null
@@ -210,7 +212,10 @@ function AccountBanner({
   const [checkStarterAiEditing] = useLazyQuery(ADMIN_JOURNEY_AI_EDITING, {
     fetchPolicy: 'network-only'
   })
-  const [createStarter] = useMutation(CREATE_AI_STARTER)
+  const [createStarter] = useMutation<
+    CreateAiStarter,
+    CreateAiStarterVariables
+  >(CREATE_AI_STARTER)
   const [getCustomDomains] = useLazyQuery<
     GetCustomDomains,
     GetCustomDomainsVariables
