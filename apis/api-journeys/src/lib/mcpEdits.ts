@@ -960,14 +960,15 @@ export function createJourneyEditHandler(
       await hooks.checkpoint?.('after_commit', context)
       if (result.kind === 'operation_failure')
         await authority('deny', { credential, permitId })
-      if (executionId) await reconcileJourneyEdits(db, config, executionId)
+      if (executionId)
+        await reconcileJourneyEdits(db, config, executionId, hooks.now)
       return Response.json(
         body.stage === 'output' ? { permitId } : { data: result },
         { headers: { 'Cache-Control': 'private, no-store' } }
       )
     } catch (error) {
       if (executionId)
-        await reconcileJourneyEdits(db, config, executionId).catch(
+        await reconcileJourneyEdits(db, config, executionId, hooks.now).catch(
           () => undefined
         )
       await authority('deny', {
@@ -982,7 +983,7 @@ export function createJourneyEditHandler(
   }
   return Object.assign(handler, {
     reconcile: (permitId?: string) =>
-      reconcileJourneyEdits(db, config, permitId),
+      reconcileJourneyEdits(db, config, permitId, hooks.now),
     async dispatchPublicDelivery() {
       const { queue } = await import(
         /* webpackChunkName: 'mcp-public-queue' */ '../workers/revalidate/queue'

@@ -31,9 +31,61 @@ import {
 
 import { readJourneyActivity, signalJourneyActivity } from './mcpActivity'
 import { type JourneyEditHooks, createJourneyEditHandler } from './mcpEdits'
+import { reconcileJourneyEdits } from './mcpEditsStore'
 import { resolveEditMedia } from './mcpMediaClient'
 import { createJourneyReadHandler } from './mcpReads'
 import { emptyBlock } from './mcpStructureState'
+
+describe('active edit recovery', () => {
+  it('preserves an edit paused before acceptance while another handler reconciles', async () => {
+    const now = new Date()
+    const execution = {
+      id: '',
+      executorId: '',
+      status: 'prepared',
+      responseExpiresAt: new Date(now.getTime() + 60000),
+      reportedAt: null
+    }
+    let statusDuringRecovery: string | undefined
+    const { db, invoke, edit, state } = fixture({
+      now: () => now,
+      checkpoint: async (point) => {
+        if (point !== 'before_accept') return
+        db.mcpEditExecution.findMany.mockResolvedValueOnce([execution] as never)
+        await reconcileJourneyEdits(db, config)
+        statusDuringRecovery = execution.status
+      }
+    })
+    db.mcpEditExecution.create.mockImplementation(({ data }) => {
+      Object.assign(execution, data)
+      return resolved(execution)
+    })
+    db.mcpEditExecution.findUnique.mockImplementation(() => resolved(execution))
+    db.mcpEditExecution.findUniqueOrThrow.mockImplementation(() =>
+      resolved(execution)
+    )
+    db.mcpEditExecution.updateMany.mockImplementation(({ data }) => {
+      Object.assign(execution, data)
+      return resolved({ count: 1 })
+    })
+    db.mcpEditExecution.update.mockImplementation(({ data }) => {
+      Object.assign(execution, data)
+      return resolved(execution)
+    })
+
+    const response = await invoke(edit())
+
+    expect(response.status).toBe(200)
+    expect(statusDuringRecovery).toBe('prepared')
+    expect(postJson).not.toHaveBeenCalledWith(
+      expect.stringContaining('/fence'),
+      expect.anything(),
+      expect.anything()
+    )
+    expect(state().history).toHaveLength(1)
+    expect(execution.status).toBe('committed')
+  })
+})
 
 describe('Last modified after MCP saves', () => {
   it('advances the journey timestamp for a block-only save with one history action', async () => {
