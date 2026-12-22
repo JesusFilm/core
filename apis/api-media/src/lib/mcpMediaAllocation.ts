@@ -88,7 +88,6 @@ export async function reserveMediaAllocation(
   const cancellation = await tx.mcpMediaCancellation.findUnique({
     where: { connectionId_key: key }
   })
-  if (cancellation) throw new Error('IDEMPOTENCY_KEY_REUSED')
   const priorUpload =
     input.kind === 'image_upload'
       ? image
@@ -134,7 +133,7 @@ export async function reserveMediaAllocation(
       })
     return { id: prior.id, created: false }
   }
-  if (!matches || image || video || job)
+  if (!matches || image || video || job || cancellation)
     throw new Error('IDEMPOTENCY_KEY_REUSED')
   if (!allowCreate) denied()
   return { id: resourceId, created: true }

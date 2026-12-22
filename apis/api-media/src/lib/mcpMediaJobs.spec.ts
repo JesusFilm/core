@@ -5,8 +5,8 @@ import { mockDeep } from 'vitest-mock-extended'
 import type { McpMediaExecution, McpMediaJob } from '@core/prisma/media/client'
 import { fingerprint, postJson, readRequest } from '@core/yoga/mcp/readContract'
 
-import { mockMediaAllocations } from '../../test/mediaAllocationMock'
 import { journeysPrismaMock } from '../../test/journeysPrismaMock'
+import { mockMediaAllocations } from '../../test/mediaAllocationMock'
 import { prismaMock } from '../../test/prismaMock'
 
 import type { ImageGenerationProvider } from './mcpImageGenerationProvider'
@@ -414,6 +414,41 @@ describe('media job owner with controlled database and authority', () => {
     expect(f.videoProvider).not.toHaveBeenCalled()
     expect(f.generation.dispatch).not.toHaveBeenCalled()
   })
+
+  it.each(['image_upload', 'video_upload'] as const)(
+    'replays an exact legacy %s when a cancellation already shares its key',
+    async (kind) => {
+      const f = fixture()
+      const id = await f.start(kind)
+      f.allocations.clear()
+      f.media.mcpMediaCancellation.findUnique.mockResolvedValue({
+        id: 'old-cancellation',
+        connectionId: 'connection',
+        key: 'generate',
+        jobId: 'another-job'
+      } as never)
+      expect(await f.start(kind)).toBe(id)
+      await expect(f.start('image_generation')).rejects.toThrow(
+        'IDEMPOTENCY_KEY_REUSED'
+      )
+      expect(f.providerCallCount()).toBe(1)
+    }
+  )
+
+  it.each(kinds)(
+    'blocks a new %s allocation under a cancellation key',
+    async (kind) => {
+      const f = fixture()
+      f.media.mcpMediaCancellation.findUnique.mockResolvedValue({
+        connectionId: 'connection',
+        key: 'generate',
+        jobId: 'another-job'
+      } as never)
+      await expect(f.start(kind)).rejects.toThrow('IDEMPOTENCY_KEY_REUSED')
+      expect(f.allocations.size).toBe(0)
+      expect(f.providerCallCount()).toBe(0)
+    }
+  )
 
   it('rejects changed generation payload and concurrent exact replay without another job or dispatch', async () => {
     const f = fixture()
