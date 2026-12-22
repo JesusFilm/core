@@ -501,7 +501,7 @@ describe('JourneyDetailsDialog', () => {
     expect(write).not.toHaveBeenCalled()
   })
 
-  it.each(['retry', 'cancel'] as const)(
+  it.each(['retry', 'cancel', 'revert'] as const)(
     'preserves details after optimistic rollback until %s',
     async (action) => {
       const details = getTitleDescLanguageUpdateMock({
@@ -586,6 +586,23 @@ describe('JourneyDetailsDialog', () => {
       expect(screen.getByRole('combobox', { name: 'Language' })).toHaveValue(
         'English'
       )
+      if (action === 'revert') {
+        fireEvent.change(screen.getByRole('textbox', { name: 'Title' }), {
+          target: { value: defaultJourney.title }
+        })
+        fireEvent.change(screen.getByRole('textbox', { name: 'Description' }), {
+          target: { value: defaultJourney.description }
+        })
+        fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+        await waitFor(() => expect(onClose).toHaveBeenCalledOnce())
+        expect(saveDetails).not.toHaveBeenCalled()
+        expect(saveAi).toHaveBeenCalledOnce()
+        expect(write.mock.calls).toEqual([
+          ['TitleDescLanguageUpdate'],
+          ['JourneyAiEditingSet']
+        ])
+        return
+      }
       if (action === 'cancel') {
         fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
         await waitFor(() =>
@@ -611,6 +628,97 @@ describe('JourneyDetailsDialog', () => {
       expect(saveAi).toHaveBeenCalledOnce()
       expect(write.mock.calls).toEqual([
         ['TitleDescLanguageUpdate'],
+        ['TitleDescLanguageUpdate'],
+        ['JourneyAiEditingSet']
+      ])
+    }
+  )
+
+  it.each([
+    ['title', 'Title', 'Changed title'],
+    ['description', 'Description', 'Changed description']
+  ] as const)(
+    'keeps an intentional %s revert after metadata succeeds and AI saving fails',
+    async (field, label, changedValue) => {
+      const details = getTitleDescLanguageUpdateMock({
+        title: defaultJourney.title,
+        description: defaultJourney.description,
+        languageId: defaultJourney.language.id
+      })
+      const saveDetails = vi.fn(() => ({
+        data: {
+          journeyUpdate: {
+            ...details.result.data.journeyUpdate,
+            [field]: changedValue,
+            updatedAt: null
+          }
+        }
+      }))
+      const revertDetails = vi.fn(() => ({
+        data: {
+          journeyUpdate: {
+            ...details.result.data.journeyUpdate,
+            updatedAt: null
+          }
+        }
+      }))
+      const retryAi = vi.fn(() => ({
+        data: { journeyAiEditingSet: enabledAiState }
+      }))
+      const write = renderAiEditingDialog(
+        [
+          aiQuery(),
+          {
+            request: {
+              ...details.request,
+              variables: {
+                id: defaultJourney.id,
+                input: { [field]: changedValue }
+              }
+            },
+            result: saveDetails
+          },
+          { request: aiMutation, error: new Error('unavailable') },
+          {
+            request: {
+              ...details.request,
+              variables: {
+                id: defaultJourney.id,
+                input: { [field]: defaultJourney[field] }
+              }
+            },
+            result: revertDetails
+          },
+          { request: aiMutation, result: retryAi }
+        ],
+        { syncJourneyDetails: true }
+      )
+      fireEvent.click(await screen.findByRole('switch'))
+      fireEvent.change(screen.getByRole('textbox', { name: label }), {
+        target: { value: changedValue }
+      })
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+      expect(await screen.findByRole('alert')).toHaveTextContent(
+        'The setting could not be confirmed'
+      )
+      await waitFor(() => expectDetailsDisabled(false))
+      expect(onClose).not.toHaveBeenCalled()
+      expect(saveDetails).toHaveBeenCalledOnce()
+      fireEvent.change(screen.getByRole('textbox', { name: label }), {
+        target: { value: defaultJourney[field] }
+      })
+      await waitFor(() =>
+        expect(screen.getByRole('textbox', { name: label })).toHaveValue(
+          defaultJourney[field]
+        )
+      )
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+      await waitFor(() => expect(onClose).toHaveBeenCalledOnce())
+      expect(revertDetails).toHaveBeenCalledOnce()
+      expect(retryAi).toHaveBeenCalledOnce()
+      expect(write.mock.calls).toEqual([
+        ['TitleDescLanguageUpdate'],
+        ['JourneyAiEditingSet'],
         ['TitleDescLanguageUpdate'],
         ['JourneyAiEditingSet']
       ])

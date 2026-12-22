@@ -238,6 +238,8 @@ export function JourneyDetailsDialog({
           }
         }).finally(() => client.cache.removeOptimistic(optimisticId))
         if (result.error || !result.data) return
+        if (dialogSessionRef.current !== session) return
+        formikRef.current?.resetForm({ values, isSubmitting: true })
       }
       if (dialogSessionRef.current !== session) return
       const saved = await aiEditingSave?.save()
