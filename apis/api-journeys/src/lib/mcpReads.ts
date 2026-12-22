@@ -699,16 +699,19 @@ export function createJourneyReadHandler(
       }
       // A successful transaction is positive evidence the bounded read settled.
       // If either response is lost, leave the durable permit unresolved.
-      await reconcileJourneyReads(db, config, permitId)
+      await reconcileJourneyReads(db, config, permitId, editHooks?.now)
       return Response.json(
         { data: result },
         { headers: { 'Cache-Control': 'private, no-store' } }
       )
     } catch (error) {
       if (readPermit)
-        await reconcileJourneyReads(db, config, readPermit).catch(
-          () => undefined
-        )
+        await reconcileJourneyReads(
+          db,
+          config,
+          readPermit,
+          editHooks?.now
+        ).catch(() => undefined)
       await authority('deny', {
         credential: verifiedCredential,
         permitId: pendingPermit
@@ -738,11 +741,24 @@ export function createJourneyReadHandler(
       if (reconciling) return
       reconciling = true
       try {
-        const failed = await reconcileJourneyReads(db, config)
-        await edits.reconcile()
-        await edits.cleanup()
-        if (failed)
-          logger?.info({ event: 'mcp_read_reconciliation_pending', failed })
+        const sweeps = [
+          {
+            event: 'mcp_read_reconciliation',
+            run: () =>
+              reconcileJourneyReads(db, config, undefined, editHooks?.now)
+          },
+          { event: 'mcp_edit_reconciliation', run: () => edits.reconcile() },
+          { event: 'mcp_edit_cleanup', run: () => edits.cleanup() }
+        ]
+        for (const sweep of sweeps) {
+          try {
+            const failed = await sweep.run()
+            if (failed)
+              logger?.info({ event: `${sweep.event}_pending`, failed })
+          } catch {
+            logger?.info({ event: `${sweep.event}_failed` })
+          }
+        }
       } finally {
         reconciling = false
       }

@@ -3,7 +3,10 @@ import { generateKeyPairSync, randomUUID } from 'node:crypto'
 import { buildSchema, graphql } from 'graphql'
 import { mockDeep } from 'vitest-mock-extended'
 
-import type { PrismaClient } from '@core/prisma/journeys/client'
+import type {
+  McpReadExecution,
+  PrismaClient
+} from '@core/prisma/journeys/client'
 import { dynamicPolicy } from '@core/yoga/mcp/accessPolicy'
 import {
   authoringDecisionWindowMs,
@@ -23,7 +26,9 @@ import {
 
 import { graphqlRequest } from './gateway/graphqlRequest'
 import { discoveryCursor } from './mcpDiscovery'
+import { reconcileJourneyEdits } from './mcpEditsStore'
 import { createJourneyReadHandler, useJourneyMcpReads } from './mcpReads'
+import { reconcileJourneyReads } from './mcpReadSettlement'
 
 vi.mock('./gateway/graphqlRequest', () => ({ graphqlRequest: vi.fn() }))
 
@@ -70,6 +75,207 @@ const input = {
   tool: 'journey_read' as const,
   input: { journeyId: 'journey', view: 'outline' as const, revision: '1' }
 }
+
+describe.each(['read', 'edit'] as const)('%s execution recovery', (owner) => {
+  const now = new Date('2026-12-22T12:00:00Z')
+  const execution = (
+    id: string,
+    overrides: Partial<McpReadExecution> = {}
+  ): McpReadExecution => ({
+    id,
+    executorId: `executor-${id}`,
+    requestId: `request-${id}`,
+    status: 'prepared',
+    responseExpiresAt: new Date(now.getTime() - 1),
+    reportedAt: null,
+    completedAt: null,
+    createdAt: new Date('2020-01-01T00:00:00Z'),
+    failureCode: null,
+    ...overrides
+  })
+  function recovery(rows: McpReadExecution[]) {
+    const db = mockDeep<PrismaClient>()
+    const store = owner === 'read' ? db.mcpReadExecution : db.mcpEditExecution
+    store.findMany.mockResolvedValueOnce(rows as never).mockResolvedValue([])
+    store.findUnique.mockImplementation(
+      ({ where }) =>
+        Promise.resolve(rows.find(({ id }) => id === where.id) ?? null) as never
+    )
+    store.updateMany.mockImplementation(({ where, data }) => {
+      Object.assign(rows.find(({ id }) => id === where?.id)!, data)
+      return Promise.resolve({ count: 1 }) as never
+    })
+    store.update.mockImplementation(({ where, data }) => {
+      const row = rows.find(({ id }) => id === where.id)!
+      Object.assign(row, data)
+      return Promise.resolve(row) as never
+    })
+    db.$queryRaw.mockResolvedValue([{ time: now }])
+    db.$transaction.mockImplementation(async (callback) =>
+      (callback as (tx: PrismaClient) => Promise<unknown>)(db)
+    )
+    const reconcile = (permit?: string) =>
+      (owner === 'read' ? reconcileJourneyReads : reconcileJourneyEdits)(
+        db,
+        config,
+        permit,
+        () => now
+      )
+    vi.mocked(postJson).mockReset().mockResolvedValue({})
+    return { db, store, reconcile }
+  }
+
+  it.each([new Date(now.getTime() + 1), null])(
+    'does not recover prepared work with expiry %s, regardless of creation age',
+    async (responseExpiresAt) => {
+      const row = execution('live', { responseExpiresAt })
+      const { reconcile, store } = recovery([row])
+      expect(await reconcile()).toBe(0)
+      expect(row.status).toBe('prepared')
+      expect(store.updateMany).not.toHaveBeenCalled()
+      expect(postJson).not.toHaveBeenCalled()
+      expect(store.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: {
+            reportedAt: null,
+            OR: [
+              { status: { in: ['committed', 'settled', 'fenced'] } },
+              { status: 'prepared', responseExpiresAt: { lte: now } }
+            ]
+          }
+        })
+      )
+    }
+  )
+
+  it('durably fences an expired candidate before reporting', async () => {
+    const row = execution('expired')
+    const { reconcile, store } = recovery([row])
+    vi.mocked(postJson).mockImplementation(async () => {
+      expect(row.status).toBe('fenced')
+      expect(row.completedAt).toEqual(now)
+      return {}
+    })
+    expect(await reconcile()).toBe(0)
+    expect(row.reportedAt).toEqual(now)
+    expect(store.updateMany).toHaveBeenCalledTimes(1)
+  })
+
+  it('immediately fences an explicitly abandoned permit without reconciling other permits', async () => {
+    const row = execution('abandoned', {
+      responseExpiresAt: new Date(now.getTime() + 60000)
+    })
+    const { reconcile, store } = recovery([row])
+    expect(await reconcile(row.id)).toBe(0)
+    expect(row.status).toBe('fenced')
+    expect(row.reportedAt).toEqual(now)
+    expect(store.findMany).toHaveBeenCalledExactlyOnceWith({
+      where: { reportedAt: null, id: row.id },
+      orderBy: { id: 'asc' },
+      take: 100
+    })
+  })
+
+  it.each(['committed', 'settled', 'fenced'])(
+    'immediately retries terminal %s receipts before expiry',
+    async (status) => {
+      const row = execution('terminal', {
+        status,
+        responseExpiresAt: new Date(now.getTime() + 60000)
+      })
+      const { reconcile, store } = recovery([row])
+      expect(await reconcile()).toBe(0)
+      expect(row.status).toBe(status)
+      expect(row.reportedAt).toEqual(now)
+      expect(store.updateMany).not.toHaveBeenCalled()
+    }
+  )
+
+  it('observes a concurrent commit after acquiring the execution lock', async () => {
+    const row = execution('committing')
+    const { db, reconcile, store } = recovery([row])
+    db.$queryRaw.mockImplementation(() => {
+      row.status = owner === 'read' ? 'settled' : 'committed'
+      return Promise.resolve([{ time: now }]) as never
+    })
+    expect(await reconcile()).toBe(0)
+    expect(row.status).toBe(owner === 'read' ? 'settled' : 'committed')
+    expect(row.reportedAt).toEqual(now)
+    expect(store.updateMany).not.toHaveBeenCalled()
+  })
+
+  it('rechecks changed expiry and reporting under the execution lock', async () => {
+    const row = execution('changed')
+    const { db, reconcile, store } = recovery([row])
+    db.$queryRaw.mockImplementation(() => {
+      row.responseExpiresAt = new Date(now.getTime() + 60000)
+      return Promise.resolve([{ time: now }]) as never
+    })
+    expect(await reconcile()).toBe(0)
+    expect(store.updateMany).not.toHaveBeenCalled()
+    expect(postJson).not.toHaveBeenCalled()
+    row.status = 'settled'
+    store.findMany.mockResolvedValueOnce([row] as never)
+    db.$queryRaw.mockImplementation(() => {
+      row.reportedAt = now
+      return Promise.resolve([{ time: now }]) as never
+    })
+    expect(await reconcile()).toBe(0)
+    expect(postJson).not.toHaveBeenCalled()
+  })
+
+  it('does not report when the owning fence transaction fails', async () => {
+    const row = execution('unfenced')
+    const { db, reconcile } = recovery([row])
+    db.$transaction.mockRejectedValueOnce(new Error('database unavailable'))
+    expect(await reconcile()).toBe(1)
+    expect(postJson).not.toHaveBeenCalled()
+    expect(row.reportedAt).toBeNull()
+  })
+
+  it('propagates explicit permit errors to its caller', async () => {
+    const row = execution('explicit')
+    const { reconcile } = recovery([row])
+    const error = new Error('authority unavailable')
+    vi.mocked(postJson).mockRejectedValueOnce(error)
+    await expect(reconcile(row.id)).rejects.toBe(error)
+    expect(row.status).toBe('fenced')
+    expect(row.reportedAt).toBeNull()
+  })
+
+  it('continues after a failed first report through page two and retries it later', async () => {
+    const rows = Array.from({ length: 101 }, (_, index) =>
+      execution(`row-${String(index).padStart(3, '0')}`)
+    )
+    const { reconcile, store } = recovery(rows)
+    store.findMany
+      .mockReset()
+      .mockResolvedValueOnce(rows.slice(0, 100) as never)
+      .mockResolvedValueOnce(rows.slice(100) as never)
+      .mockResolvedValue([])
+    vi.mocked(postJson).mockRejectedValueOnce(
+      new Error('authority unavailable')
+    )
+    expect(await reconcile()).toBe(1)
+    expect(rows[0].reportedAt).toBeNull()
+    expect(rows[0].status).toBe('fenced')
+    expect(
+      rows
+        .slice(1)
+        .every(({ reportedAt }) => reportedAt?.getTime() === now.getTime())
+    ).toBe(true)
+    expect(store.findMany).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({
+        where: expect.objectContaining({ id: { gt: 'row-099' } }),
+        take: 100
+      })
+    )
+    store.findMany.mockResolvedValueOnce([rows[0]] as never)
+    expect(await reconcile()).toBe(0)
+    expect(rows[0].reportedAt).toEqual(now)
+  })
+})
 
 function fixture(media = false, languageId = '529') {
   const db = mockDeep<PrismaClient>()
@@ -181,6 +387,257 @@ function fixture(media = false, languageId = '529') {
 
 describe('dynamic private owner release', () => {
   beforeEach(() => vi.clearAllMocks())
+
+  it('preserves a read awaiting Media while another handler reconciles', async () => {
+    const { db, invoke } = fixture(true)
+    const now = new Date()
+    const execution = {
+      id: permitId,
+      executorId: 'live-executor',
+      status: 'prepared',
+      responseExpiresAt: new Date(now.getTime() + 60000),
+      reportedAt: null
+    }
+    db.mcpReadExecution.create.mockImplementation(({ data }) => {
+      Object.assign(execution, data)
+      return Promise.resolve(execution) as never
+    })
+    db.mcpReadExecution.findUnique.mockImplementation(
+      () => Promise.resolve(execution) as never
+    )
+    db.mcpReadExecution.findUniqueOrThrow.mockImplementation(
+      () => Promise.resolve(execution) as never
+    )
+    db.mcpReadExecution.updateMany.mockImplementation(({ data }) => {
+      Object.assign(execution, data)
+      return Promise.resolve({ count: 1 }) as never
+    })
+    db.mcpReadExecution.update.mockImplementation(({ data }) => {
+      Object.assign(execution, data)
+      return Promise.resolve(execution) as never
+    })
+    let statusDuringRecovery: string | undefined
+    vi.stubGlobal(
+      'fetch',
+      vi.fn<typeof fetch>(async () => {
+        db.mcpReadExecution.findMany.mockResolvedValueOnce([execution] as never)
+        await reconcileJourneyReads(db, config, undefined, () => now)
+        statusDuringRecovery = execution.status
+        return Response.json({ data: { items: [], nextCursor: null } })
+      })
+    )
+    const request = readRequest.parse({
+      tool: 'journey_media_search',
+      input: {
+        journeyId: 'journey',
+        source: 'unsplash',
+        query: 'sky',
+        limit: 20
+      }
+    })
+    try {
+      const response = await invoke(request, {
+        requestHash: fingerprint(request),
+        mode: 'edit',
+        scope: 'journeys:edit'
+      })
+      expect(response.status).toBe(200)
+      expect(statusDuringRecovery).toBe('prepared')
+      expect(execution.status).toBe('settled')
+      expect(postJson).not.toHaveBeenCalledWith(
+        expect.stringContaining('/fence'),
+        expect.anything(),
+        expect.anything()
+      )
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('logs redacted failures for every sweep and continues to later owners', async () => {
+    const { db } = fixture()
+    const privateError = new Error(
+      `private payload Bearer ${config.authoritySecret}`
+    )
+    db.mcpReadExecution.findMany.mockRejectedValueOnce(privateError)
+    db.mcpEditExecution.findMany.mockRejectedValueOnce(privateError)
+    db.mcpEditNamespace.findMany.mockRejectedValueOnce(privateError)
+    const logger = { info: vi.fn() }
+    const handler = createJourneyReadHandler(config, db, logger)
+
+    await handler.reconcile()
+
+    expect(logger.info.mock.calls).toEqual([
+      [{ event: 'mcp_read_reconciliation_failed' }],
+      [{ event: 'mcp_edit_reconciliation_failed' }],
+      [{ event: 'mcp_edit_cleanup_failed' }]
+    ])
+    expect(JSON.stringify(logger.info.mock.calls)).not.toContain(
+      config.authoritySecret
+    )
+    expect(JSON.stringify(logger.info.mock.calls)).not.toContain(
+      'private payload'
+    )
+    db.mcpReadExecution.findMany.mockResolvedValue([])
+    db.mcpEditExecution.findMany.mockResolvedValue([])
+    db.mcpEditNamespace.findMany.mockResolvedValue([])
+    logger.info.mockClear()
+    await handler.reconcile()
+    expect(logger.info).not.toHaveBeenCalled()
+  })
+
+  it('logs separate read and edit report backlogs and retries both', async () => {
+    const { db } = fixture()
+    const now = new Date()
+    const row = {
+      id: permitId,
+      executorId: 'executor',
+      status: 'settled',
+      reportedAt: null
+    }
+    db.mcpReadExecution.findUnique.mockResolvedValue(row as never)
+    db.mcpEditExecution.findUnique.mockResolvedValue(row as never)
+    db.mcpEditExecution.findMany.mockResolvedValue([])
+    db.mcpEditNamespace.findMany.mockResolvedValue([])
+    db.$queryRaw.mockResolvedValue([{ time: now }])
+    const logger = { info: vi.fn() }
+    const handler = createJourneyReadHandler(config, db, logger, {
+      now: () => now
+    })
+    const fail = new Error(
+      `private result and Bearer ${config.authoritySecret}`
+    )
+    vi.mocked(postJson).mockRejectedValue(fail)
+    db.mcpReadExecution.findMany.mockResolvedValueOnce([row] as never)
+    db.mcpEditExecution.findMany.mockResolvedValueOnce([row] as never)
+
+    await handler.reconcile()
+
+    expect(logger.info.mock.calls).toEqual([
+      [{ event: 'mcp_read_reconciliation_pending', failed: 1 }],
+      [{ event: 'mcp_edit_reconciliation_pending', failed: 1 }]
+    ])
+    vi.mocked(postJson).mockResolvedValue({})
+    db.mcpReadExecution.findMany.mockResolvedValueOnce([row] as never)
+    db.mcpEditExecution.findMany.mockResolvedValueOnce([row] as never)
+    logger.info.mockClear()
+    await handler.reconcile()
+    expect(logger.info).not.toHaveBeenCalled()
+    expect(db.mcpReadExecution.update).toHaveBeenCalledWith({
+      where: { id: permitId },
+      data: { reportedAt: now }
+    })
+    expect(db.mcpEditExecution.update).toHaveBeenCalledWith({
+      where: { id: permitId },
+      data: { reportedAt: now }
+    })
+  })
+
+  it('reports startup sweep exceptions and retries on the minute scheduler', async () => {
+    const { db } = fixture()
+    const error = new Error('private request and credentials')
+    db.mcpReadExecution.findMany.mockRejectedValueOnce(error)
+    db.mcpEditExecution.findMany
+      .mockRejectedValueOnce(error)
+      .mockResolvedValue([])
+    db.mcpEditNamespace.findMany
+      .mockRejectedValueOnce(error)
+      .mockResolvedValue([])
+    db.mcpEditEffect.findMany.mockResolvedValue([])
+    const logger = { info: vi.fn() }
+    const plugin = useJourneyMcpReads(
+      createJourneyReadHandler(config, db, logger)
+    )
+    vi.useFakeTimers()
+    try {
+      ;(plugin.onYogaInit as () => void)()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(logger.info.mock.calls).toEqual([
+        [{ event: 'mcp_read_reconciliation_failed' }],
+        [{ event: 'mcp_edit_reconciliation_failed' }],
+        [{ event: 'mcp_edit_cleanup_failed' }]
+      ])
+      logger.info.mockClear()
+      await vi.advanceTimersByTimeAsync(60000)
+      expect(db.mcpReadExecution.findMany).toHaveBeenCalledTimes(2)
+      expect(db.mcpEditExecution.findMany).toHaveBeenCalledTimes(2)
+      expect(db.mcpEditNamespace.findMany).toHaveBeenCalledTimes(2)
+      expect(logger.info).not.toHaveBeenCalled()
+    } finally {
+      await (plugin.onDispose as () => void)()
+      vi.useRealTimers()
+    }
+  })
+
+  it('logs failed cleanup pages and purge acknowledgements while later pages progress and retry', async () => {
+    const { db } = fixture()
+    const now = new Date()
+    const namespaces = Array.from({ length: 101 }, (_, index) => ({
+      id: `connection-${String(index).padStart(3, '0')}`,
+      actorId: 'alice',
+      clientId: 'client',
+      retiredAt: null
+    }))
+    db.mcpEditExecution.findMany.mockResolvedValue([])
+    db.mcpEditNamespace.findMany.mockResolvedValue([])
+    const pages = () =>
+      db.mcpEditNamespace.findMany
+        .mockResolvedValueOnce(namespaces.slice(0, 100) as never)
+        .mockResolvedValueOnce(namespaces.slice(100) as never)
+    let failPage = true
+    let failAcknowledgement = true
+    vi.mocked(postJson).mockImplementation(async (url, body) => {
+      if (url.endsWith('/connections')) {
+        if (failPage) {
+          failPage = false
+          throw new Error(`private payload ${config.authoritySecret}`)
+        }
+        const { connectionIds } = body as { connectionIds: string[] }
+        return {
+          observedAt: now.toISOString(),
+          connections: connectionIds.map((id) => ({
+            id,
+            userId: 'alice',
+            clientId: 'client',
+            expiresAt: new Date(now.getTime() + 60000).toISOString(),
+            revokedAt: null,
+            historyGeneration: 0,
+            accountRetired: false,
+            historyPurgeRequestedAt: now.toISOString()
+          }))
+        }
+      }
+      if (url.endsWith('/purge-complete') && failAcknowledgement) {
+        failAcknowledgement = false
+        throw new Error(`private purge payload ${config.authoritySecret}`)
+      }
+      return {}
+    })
+    const logger = { info: vi.fn() }
+    const handler = createJourneyReadHandler(config, db, logger, {
+      now: () => now
+    })
+    pages()
+
+    await handler.reconcile()
+
+    expect(logger.info.mock.calls).toEqual([
+      [{ event: 'mcp_edit_cleanup_pending', failed: 101 }]
+    ])
+    expect(db.mcpEditAudit.deleteMany).toHaveBeenCalledWith({
+      where: { namespaceId: namespaces[100].id, expiresAt: { lte: now } }
+    })
+    expect(postJson).toHaveBeenCalledWith(
+      'https://auth.example/internal/reads/purge-complete',
+      { connectionId: namespaces[100].id, requestedAt: now.toISOString() },
+      expect.any(String)
+    )
+    pages()
+    logger.info.mockClear()
+    await handler.reconcile()
+    expect(logger.info).not.toHaveBeenCalled()
+    expect(db.mcpEditAudit.deleteMany).toHaveBeenCalledTimes(102)
+  })
 
   it.each([
     {
