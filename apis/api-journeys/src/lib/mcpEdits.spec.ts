@@ -2525,8 +2525,9 @@ describe('dynamic draft and published edit owner', () => {
       expect(journey.logoImageBlockId).toBe(
         tool === 'journey_redo' ? logoId : null
       )
-      expect(state().blocks.find(({ id }) => id === logoId)?.deletedAt === null)
-        .toBe(tool === 'journey_redo')
+      expect(
+        state().blocks.find(({ id }) => id === logoId)?.deletedAt === null
+      ).toBe(tool === 'journey_redo')
     }
     const removal: EditInput['commands'] = [
       { type: 'media_slot_clear', target: { slot: 'logo' } },
@@ -2550,7 +2551,9 @@ describe('dynamic draft and published edit owner', () => {
     expect(undo.status).toBe(200)
     expect(journey).toMatchObject({ website: true, logoImageBlockId: logoId })
     expect(
-      authority.requests.every(({ features }) => features.includes('websiteMode'))
+      authority.requests.every(({ features }) =>
+        features.includes('websiteMode')
+      )
     ).toBe(true)
   })
 
@@ -2593,7 +2596,9 @@ describe('dynamic draft and published edit owner', () => {
       )
       return current
     }
-    function captionCommands(subtitleLanguageId = '21046'): EditInput['commands'] {
+    function captionCommands(
+      subtitleLanguageId = '21046'
+    ): EditInput['commands'] {
       return [
         { type: 'journey_details_set', languageId: '21046' },
         {
@@ -2617,7 +2622,9 @@ describe('dynamic draft and published edit owner', () => {
       const saved = await invoke(edit(captionCommands()))
       expect(saved.status).toBe(200)
       expect(journey.languageId).toBe('21046')
-      const video = state().blocks.find(({ typename }) => typename === 'VideoBlock')!
+      const video = state().blocks.find(
+        ({ typename }) => typename === 'VideoBlock'
+      )!
       expect(video).toMatchObject({
         subtitleLanguageId: '21046',
         showGeneratedSubtitles: true,
@@ -2634,9 +2641,12 @@ describe('dynamic draft and published edit owner', () => {
           }
         })
         expect(response.status).toBe(200)
-        expect(journey.languageId).toBe(tool === 'journey_redo' ? '21046' : '529')
-        expect(state().blocks.find(({ id }) => id === video.id)?.deletedAt === null)
-          .toBe(tool === 'journey_redo')
+        expect(journey.languageId).toBe(
+          tool === 'journey_redo' ? '21046' : '529'
+        )
+        expect(
+          state().blocks.find(({ id }) => id === video.id)?.deletedAt === null
+        ).toBe(tool === 'journey_redo')
       }
       expect(state().history).toHaveLength(1)
     })

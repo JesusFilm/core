@@ -110,8 +110,11 @@ describe('owning structure planner', () => {
 
   describe('planned media settings', () => {
     beforeEach(() => {
-      tx.block.findUnique.mockImplementation(({ where }) =>
-        Promise.resolve(base().find((block) => block.id === where.id)) as never
+      tx.block.findUnique.mockImplementation(
+        ({ where }) =>
+          Promise.resolve(
+            base().find((block) => block.id === where.id)
+          ) as never
       )
     })
 
@@ -227,7 +230,10 @@ describe('owning structure planner', () => {
         )
         if (pass === 'gesture') {
           if (website) await expect(saving).rejects.toThrow('VALIDATION_FAILED')
-          else await expect(saving).resolves.toMatchObject({ journeyPatch: { website: false } })
+          else
+            await expect(saving).resolves.toMatchObject({
+              journeyPatch: { website: false }
+            })
           return
         }
         const result = await saving
@@ -235,15 +241,24 @@ describe('owning structure planner', () => {
         tx.block.findMany.mockResolvedValue([])
         tx.journey.findMany.mockResolvedValue([])
         const validating = validateMediaPlan(
-          tx, result, { ...media, website: !website }, !website
+          tx,
+          result,
+          { ...media, website: !website },
+          !website
         )
-        if (website) await expect(validating).rejects.toThrow('VALIDATION_FAILED')
+        if (website)
+          await expect(validating).rejects.toThrow('VALIDATION_FAILED')
         else await expect(validating).resolves.toBeUndefined()
       }
     )
   })
 
-  it.each(['block_add', 'step_add', 'block_duplicate', 'step_duplicate'] as const)(
+  it.each([
+    'block_add',
+    'step_add',
+    'block_duplicate',
+    'step_duplicate'
+  ] as const)(
     'dispatches %s placement once after registering its anchor',
     async (type) => {
       const placement = vi.fn(() => end)
@@ -269,16 +284,17 @@ describe('owning structure planner', () => {
                 }
               }
             : {
-              type,
-              key: 'new',
-              source: { id: type === 'step_duplicate' ? 'b' : 'text' },
-              get placement() {
-                return placement()
+                type,
+                key: 'new',
+                source: { id: type === 'step_duplicate' ? 'b' : 'text' },
+                get placement() {
+                  return placement()
+                }
               }
-            }
       const result = await plan([command])
-      expect(result.blockWrites.some((write) => write.id === result.idMap.new))
-        .toBe(true)
+      expect(
+        result.blockWrites.some((write) => write.id === result.idMap.new)
+      ).toBe(true)
       expect(placement).toHaveBeenCalledTimes(2)
     }
   )
