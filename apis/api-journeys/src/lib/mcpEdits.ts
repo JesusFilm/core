@@ -328,27 +328,11 @@ export function createJourneyEditHandler(
               'media' in change &&
               change.media === true
           ))
-      if (
-        needsMedia &&
-        operation.tool !== 'journey_history' &&
-        operation.tool !== 'journey_operation_get'
-      ) {
-        if (!config.media) throw new Error('DEPENDENCY_UNAVAILABLE')
-        mediaProjection = await resolveEditMedia(
-          { ...config, media: config.media },
-          credential,
-          permitId,
-          operation,
-          db,
-          claims.connectionId,
-          claims.consentHistoryGeneration,
-          initialJourney
-        )
-      }
       let needsChatGate = false
       let plannedAuthorization: AuthoringPlan | undefined
       const execute = (
-        preflight: boolean
+        preflight: boolean,
+        receiptOnly = false
       ): Promise<OperationResult | HistoryResult | null> =>
         db.$transaction(
           async (tx) => {
@@ -559,6 +543,7 @@ export function createJourneyEditHandler(
               await settle('settled')
               return operationResult.parse(retained)
             }
+            if (receiptOnly) return null
             if (!config.editsEnabled)
               throw new Error('ACCESS_DENIED_OR_NOT_FOUND')
             if (
@@ -931,7 +916,31 @@ export function createJourneyEditHandler(
         )
       // Validate without holding owning locks across coordinator acceptance, then
       // repeat the checks under locks so concurrent Admin changes still win.
-      let result = await execute(true)
+      let result = await execute(true, Boolean(needsMedia))
+      if (
+        !result &&
+        needsMedia &&
+        operation.tool !== 'journey_history' &&
+        operation.tool !== 'journey_operation_get'
+      ) {
+        if (!config.media) throw new Error('DEPENDENCY_UNAVAILABLE')
+        try {
+          mediaProjection = await resolveEditMedia(
+            { ...config, media: config.media },
+            credential,
+            permitId,
+            operation,
+            db,
+            claims.connectionId,
+            claims.consentHistoryGeneration,
+            initialJourney
+          )
+        } catch (error) {
+          result = await execute(true, true)
+          if (!result) throw error
+        }
+        if (!result) result = await execute(true)
+      }
       if (body.stage !== 'read' || result?.kind !== 'operation_failure') {
         await hooks.checkpoint?.('before_accept', context)
         // Resolve catalog references outside owning locks. Execution below binds

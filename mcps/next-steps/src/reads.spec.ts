@@ -5,6 +5,7 @@ import { createLaunchDarklyClient } from '@core/shared/ui/getLaunchDarklyClient'
 import { auth } from '@core/yoga/firebaseClient'
 import { unavailableMedia } from '@core/yoga/mcp/mediaAvailabilityContract'
 import {
+  type ReadRequest,
   fingerprint,
   maxStructuredResultBytes,
   resultContractVersion,
@@ -1009,6 +1010,70 @@ describe('versioned owning-service results', () => {
     await expect(invalid.read(edit)).rejects.toThrow()
     await invalid.authorizeOutput(Buffer.from('{}'))
     expect(fetchMock).toHaveBeenCalledTimes(5)
+  })
+
+  it('delivers the same media receipt after an exact retry and reauthorizes each output', async () => {
+    const edit: ReadRequest = {
+      tool: 'journey_edit',
+      input: {
+        journeyId: 'journey',
+        expectedRevision: '4',
+        idempotencyKey: randomUUID(),
+        commands: [
+          {
+            type: 'image_set',
+            block: { id: 'destination-image' },
+            source: { source: 'history', blockId: 'source-image' }
+          },
+          { type: 'image_source_clear', block: { id: 'source-image' } }
+        ]
+      }
+    }
+    const receipt = {
+      contractVersion: resultContractVersion,
+      operationId: randomUUID(),
+      journeyId: 'journey',
+      committedRevision: '6',
+      kind: 'historical_receipt',
+      adminLink: 'https://admin.example/journeys/journey',
+      status: 'committed',
+      completedAt: '2026-12-20T00:00:00.000Z',
+      historyId: randomUUID(),
+      changedFields: [
+        { blockId: 'destination-image', fields: ['src'] },
+        { blockId: 'source-image', fields: ['src'] }
+      ],
+      idMap: {},
+      effectIds: [randomUUID()],
+      warnings: []
+    }
+    const wire = Buffer.from(JSON.stringify({ structuredContent: receipt }))
+    for (const attempt of ['initial', 'retry', 'revoked']) {
+      if (attempt !== 'initial')
+        fetchMock.mockResolvedValueOnce(Response.json({ credential: 'signed' }))
+      fetchMock.mockResolvedValueOnce(Response.json({ data: receipt }))
+      const reads = session()
+      expect(await reads.read(edit)).toEqual(receipt)
+      fetchMock.mockResolvedValueOnce(
+        attempt === 'revoked'
+          ? Response.json(
+              { error: 'ACCESS_DENIED_OR_NOT_FOUND' },
+              { status: 403 }
+            )
+          : Response.json({ permitId: randomUUID() })
+      )
+      if (attempt === 'revoked')
+        await expect(reads.authorizeOutput(wire)).rejects.toThrow()
+      else expect(await reads.authorizeOutput(wire)).toEqual(wire)
+      expect(
+        JSON.parse(fetchMock.mock.calls.at(-1)![1]?.body as string)
+      ).toEqual({
+        request: edit,
+        dataHash: fingerprint(receipt),
+        stage: 'output',
+        outputHash: fingerprint(wire.toString('utf8'))
+      })
+    }
   })
 
   it('counts historical errors as protected output requiring a fresh permit', async () => {
