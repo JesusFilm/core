@@ -35,7 +35,6 @@ import {
 } from '../../libs/bannerSetupIntent'
 import { AiButton } from '../AiButton'
 
-import { DisconnectConnectionDialog } from './DisconnectConnectionDialog'
 import {
   type AccessReview,
   type ConnectionChanges,
@@ -43,6 +42,7 @@ import {
   type EditReview,
   type SaveResult
 } from './ConnectionEdit'
+import { DisconnectConnectionDialog } from './DisconnectConnectionDialog'
 import { formatConnectionExpiry } from './formatConnectionExpiry'
 
 const RefreshButton = styled(IconButton)({
