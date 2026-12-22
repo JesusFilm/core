@@ -761,6 +761,7 @@ describe('media start input contract', () => {
     size: 1_000_000_000,
     sha256: 'b'.repeat(64)
   }
+
   it.each([
     ['missing image file', { kind: 'image_upload' }, false],
     ['missing video file', { kind: 'video_upload' }, false],
