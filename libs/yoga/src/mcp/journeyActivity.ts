@@ -24,7 +24,7 @@ export async function beginJourneyActivityOperation(
       data: { id, ...identity, expiresAt: expiresAt() }
     })
   } catch {
-    return async () => {}
+    return async () => undefined
   }
   let stopped = false
   let renewal: Promise<unknown> = Promise.resolve()

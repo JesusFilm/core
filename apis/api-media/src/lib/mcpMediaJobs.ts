@@ -1,4 +1,3 @@
-import { beginJourneyActivityOperation } from '@core/yoga/mcp/journeyActivity'
 import { randomUUID } from 'node:crypto'
 
 import { z } from 'zod'
@@ -10,6 +9,7 @@ import {
   type PrismaClient
 } from '@core/prisma/media/client'
 import { isDynamicPolicy } from '@core/yoga/mcp/accessPolicy'
+import { beginJourneyActivityOperation } from '@core/yoga/mcp/journeyActivity'
 import {
   type MediaStart,
   generationDispatchLimit,
@@ -90,7 +90,7 @@ export function createMediaJobs(
         where: mediaJourneyWhere(context.userId, context.journeyId)
       })
       .catch(() => null)
-    if (!journey) return async () => {}
+    if (!journey) return async () => undefined
     return beginJourneyActivityOperation(journeys, {
       journeyId: context.journeyId,
       actorId: context.userId,

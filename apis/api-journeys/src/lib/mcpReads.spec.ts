@@ -24,7 +24,8 @@ import {
   verifyReadCredential
 } from '@core/yoga/mcp/readContract'
 
-import { mockJourneyActivityOperations } from '../../../../libs/yoga/test/journeyActivity'
+import { mockJourneyActivityOperations } from '@core/yoga/mcp/journeyActivity.mock'
+
 import { graphqlRequest } from './gateway/graphqlRequest'
 import { readJourneyActivity } from './mcpActivity'
 import { discoveryCursor } from './mcpDiscovery'
@@ -390,6 +391,7 @@ function fixture(media = false, languageId = '529') {
 
 describe('in-flight read activity', () => {
   afterEach(() => vi.unstubAllGlobals())
+
   it.each(['read', 'media'] as const)(
     'shows a lock-taking %s while permission is delayed',
     async (kind) => {
@@ -439,7 +441,7 @@ describe('in-flight read activity', () => {
         expect(await readJourneyActivity(db, 'journey', config)).toBe(true)
         expect(operations.size).toBe(1)
         const lockIndex = db.$queryRaw.mock.calls.findIndex(([query]) =>
-          String(query).includes('FOR SHARE')
+          ('text' in query ? query.text : query.join('')).includes('FOR SHARE')
         )
         expect(lockIndex).toBeGreaterThanOrEqual(0)
         expect(

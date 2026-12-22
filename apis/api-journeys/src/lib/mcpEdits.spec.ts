@@ -29,7 +29,7 @@ import {
   verifyReadCredential
 } from '@core/yoga/mcp/readContract'
 
-import { mockJourneyActivityOperations } from '../../../../libs/yoga/test/journeyActivity'
+import { mockJourneyActivityOperations } from '@core/yoga/mcp/journeyActivity.mock'
 
 import { subscribeAdminJourneyUpdates } from './adminJourneyUpdates'
 import { readJourneyActivity, signalJourneyActivity } from './mcpActivity'

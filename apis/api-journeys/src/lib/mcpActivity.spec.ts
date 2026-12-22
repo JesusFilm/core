@@ -7,9 +7,10 @@ import type {
   McpJourneyActivitySignal,
   PrismaClient
 } from '@core/prisma/journeys/client'
-import { type ReadCredential, postJson } from '@core/yoga/mcp/readContract'
 import { beginJourneyActivityOperation } from '@core/yoga/mcp/journeyActivity'
-import { mockJourneyActivityOperations } from '../../../../libs/yoga/test/journeyActivity'
+import { type ReadCredential, postJson } from '@core/yoga/mcp/readContract'
+
+import { mockJourneyActivityOperations } from '@core/yoga/mcp/journeyActivity.mock'
 
 import {
   ensureJourneyActivityAfterEdit,
