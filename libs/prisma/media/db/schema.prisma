@@ -22,6 +22,18 @@ model McpMediaUser {
   userId String @id
 }
 
+model McpMediaAllocation {
+  connectionId String
+  key String
+  userId String
+  journeyId String
+  kind String
+  payloadHash String
+  resourceId String
+
+  @@id([connectionId, key])
+}
+
 model McpMediaCancellation {
   id String @id @default(uuid())
   connectionId String

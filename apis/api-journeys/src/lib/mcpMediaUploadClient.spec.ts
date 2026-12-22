@@ -14,6 +14,43 @@ describe('file upload GraphQL client', () => {
   afterEach(() => vi.unstubAllGlobals())
 
   it.each(['image_upload', 'video_upload'] as const)(
+    'preserves the typed idempotency mismatch for %s without provider details',
+    async (kind) => {
+      vi.stubGlobal('fetch', async () =>
+        Response.json({
+          errors: [
+            {
+              message: 'private provider details',
+              extensions: { code: 'IDEMPOTENCY_KEY_REUSED' }
+            }
+          ]
+        })
+      )
+      const request = readRequest.parse({
+        tool: 'journey_media_start',
+        input: {
+          journeyId: 'journey',
+          idempotencyKey: 'one',
+          kind,
+          file:
+            kind === 'image_upload'
+              ? file
+              : { ...file, mime: 'video/mp4', name: 'one.mp4' }
+        }
+      })
+      await expect(
+        uploadMediaRequest(
+          'https://gateway.example',
+          'grant',
+          id,
+          request,
+          'read'
+        )
+      ).rejects.toThrow(/^IDEMPOTENCY_KEY_REUSED$/)
+    }
+  )
+
+  it.each(['image_upload', 'video_upload'] as const)(
     'returns a direct %s capability without attaching, then only exposes a ready source',
     async (kind) => {
       const fetcher = vi.fn().mockResolvedValueOnce(

@@ -13,6 +13,7 @@ import {
 } from '@core/yoga/mcp/readContract'
 
 import { journeysPrismaMock } from '../../test/journeysPrismaMock'
+import { mockMediaAllocations } from '../../test/mediaAllocationMock'
 import { prismaMock } from '../../test/prismaMock'
 
 import {
@@ -55,6 +56,7 @@ const start = (kind: 'image_upload' | 'video_upload' = 'image_upload') =>
   })
 
 function fixture() {
+  const allocations = mockMediaAllocations(prismaMock)
   vi.mocked(postJson).mockResolvedValue({ allowed: true })
   journeysPrismaMock.journeyProfile.findUnique.mockResolvedValue({
     acceptedTermsAt: new Date()
@@ -136,7 +138,7 @@ function fixture() {
       params
     ))!
   }
-  return { invoke, images, videos, contextFor, execution }
+  return { invoke, images, videos, contextFor, execution, allocations }
 }
 
 describe('file upload authorization and ordinary record reservations', () => {
@@ -215,10 +217,36 @@ describe('file upload authorization and ordinary record reservations', () => {
       throw new Error('Wrong file fixture')
     input.input.file.sha256 = 'b'.repeat(64)
     await expect(reserveMcpUpload(await f.invoke(input))).rejects.toThrow(
-      'ACCESS_DENIED_OR_NOT_FOUND'
+      'IDEMPOTENCY_KEY_REUSED'
     )
     expect(prismaMock.cloudflareImage.create).toHaveBeenCalledTimes(1)
   })
+
+  it.each(['image_upload', 'video_upload'] as const)(
+    'checks the new journey grant before reporting a reused %s key across teams',
+    async (kind) => {
+      const f = fixture()
+      await reserveMcpUpload(await f.invoke(start(kind)))
+      const input = start(kind)
+      if (input.tool !== 'journey_media_start') throw new Error('Wrong fixture')
+      input.input.journeyId = 'another-journey'
+      await expect(f.invoke(input)).rejects.toThrow(
+        'ACCESS_DENIED_OR_NOT_FOUND'
+      )
+      expect(prismaMock.mcpMediaAllocation.createMany).toHaveBeenCalledOnce()
+      journeysPrismaMock.journey.findFirst.mockResolvedValue({
+        teamId: 'another-team'
+      } as never)
+      const authorized = await f.invoke(input, {
+        journeyIds: ['another-journey']
+      })
+      await expect(reserveMcpUpload(authorized)).rejects.toThrow(
+        'IDEMPOTENCY_KEY_REUSED'
+      )
+      expect(f.allocations.size).toBe(1)
+      expect(f.images.size + f.videos.size).toBe(1)
+    }
+  )
 
   it.each([
     'view',
@@ -315,7 +343,9 @@ describe('file upload authorization and ordinary record reservations', () => {
       { expiresAt: Date.now() - 1000 }
     ])
       await expect(f.invoke(report, overrides)).rejects.toThrow()
-    const video = await reserveMcpUpload(await f.invoke(start('video_upload')))
+    const video = await reserveMcpUpload(
+      await f.invoke(start('video_upload'), { connectionId: 'another' })
+    )
     await expect(
       f.invoke(
         readRequest.parse({

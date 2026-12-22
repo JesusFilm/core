@@ -5,6 +5,7 @@ import { Prisma } from '@core/prisma/media/client'
 import { postJson, readRequest } from '@core/yoga/mcp/readContract'
 
 import { journeysPrismaMock } from '../../test/journeysPrismaMock'
+import { mockMediaAllocations } from '../../test/mediaAllocationMock'
 import { prismaMock } from '../../test/prismaMock'
 
 import { mediaExecutorStopped } from './mcpMediaExecutor'
@@ -33,6 +34,7 @@ function deferred() {
 }
 
 function fixture(kind: 'image_upload' | 'video_upload' = 'image_upload') {
+  const allocations = mockMediaAllocations(prismaMock)
   const records = new Map<string, Record<string, unknown>>()
   const receipts = new Map<string, McpMediaExecution>()
   const permits = new Map<string, string>()
@@ -162,6 +164,7 @@ function fixture(kind: 'image_upload' | 'video_upload' = 'image_upload') {
       ? allocateMcpImageUpload(context, {}, provider)
       : allocateMcpVideoUpload(context, {}, provider)
   return {
+    allocations,
     allocate,
     context,
     provider,
@@ -246,7 +249,10 @@ describe('Media upload allocation lifecycle', () => {
       )
         throw new Error('Wrong fixture')
       f.context.input.input.file.sha256 = 'b'.repeat(64)
-      await expect(f.allocate()).rejects.toThrow('ACCESS_DENIED_OR_NOT_FOUND')
+      await expect(f.allocate()).rejects.toMatchObject({
+        message: 'IDEMPOTENCY_KEY_REUSED',
+        extensions: { code: 'IDEMPOTENCY_KEY_REUSED' }
+      })
       expect(f.provider).toHaveBeenCalledOnce()
       expect(f.records.size).toBe(1)
     }
@@ -258,7 +264,9 @@ describe('Media upload allocation lifecycle', () => {
       const f = fixture(kind)
       f.provider.mockRejectedValueOnce(new Error('DEPENDENCY_UNAVAILABLE'))
       await expect(f.allocate()).rejects.toThrow('DEPENDENCY_UNAVAILABLE')
+      f.allocations.clear()
       await expect(f.allocate()).rejects.toThrow('DEPENDENCY_UNAVAILABLE')
+      expect(f.allocations.size).toBe(1)
       expect(f.provider).toHaveBeenCalledOnce()
       expect([...f.records.values()][0].uploadUrl).toBeNull()
       expect([...f.permits.values()]).toEqual(['settled'])
@@ -428,6 +436,7 @@ describe('Media upload allocation lifecycle', () => {
       const f = fixture(kind)
       f.context.stage = 'output'
       await expect(f.allocate()).rejects.toThrow('ACCESS_DENIED_OR_NOT_FOUND')
+      expect(f.allocations.size).toBe(0)
       expect(f.records.size).toBe(0)
       expect(f.provider).not.toHaveBeenCalled()
     }
