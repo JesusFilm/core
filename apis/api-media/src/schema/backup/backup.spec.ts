@@ -84,6 +84,9 @@ describe('backup', () => {
       CLOUDFLARE_R2_BUCKET: 'public-media-bucket',
       CLOUDFLARE_R2_BACKUPS_BUCKET: 'private-backups-bucket'
     }
+    delete process.env.CLOUDFLARE_R2_BACKUPS_ENDPOINT
+    delete process.env.CLOUDFLARE_R2_BACKUPS_ACCESS_KEY_ID
+    delete process.env.CLOUDFLARE_R2_BACKUPS_SECRET
     ;(usersPrismaMock.user.findUnique as Mock).mockResolvedValue({
       superAdmin: false
     })

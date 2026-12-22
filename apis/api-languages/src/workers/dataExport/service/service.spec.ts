@@ -98,6 +98,9 @@ describe('Database Export Service', () => {
       CLOUDFLARE_R2_BUCKET: 'public-media-bucket',
       CLOUDFLARE_R2_BACKUPS_BUCKET: 'core-developer'
     }
+    delete process.env.CLOUDFLARE_R2_BACKUPS_ENDPOINT
+    delete process.env.CLOUDFLARE_R2_BACKUPS_ACCESS_KEY_ID
+    delete process.env.CLOUDFLARE_R2_BACKUPS_SECRET
   })
 
   afterEach(() => {
@@ -260,5 +263,30 @@ describe('Database Export Service', () => {
     )
     expect(spawn).not.toHaveBeenCalled()
     expect(PutObjectCommand).not.toHaveBeenCalled()
+  })
+
+  it('should prefer backup-specific R2 credential overrides when configured', async () => {
+    process.env.CLOUDFLARE_R2_BACKUPS_ENDPOINT =
+      'https://backups.r2.cloudflarestorage.com'
+    process.env.CLOUDFLARE_R2_BACKUPS_ACCESS_KEY_ID = 'backups-key'
+    process.env.CLOUDFLARE_R2_BACKUPS_SECRET = 'backups-secret'
+
+    const mockLogger = {
+      info: vi.fn(),
+      debug: vi.fn(),
+      error: vi.fn(),
+      child: vi.fn().mockReturnThis()
+    } as unknown as Logger
+
+    await service(mockLogger)
+
+    expect(S3Client).toHaveBeenCalledWith({
+      region: 'auto',
+      endpoint: 'https://backups.r2.cloudflarestorage.com',
+      credentials: {
+        accessKeyId: 'backups-key',
+        secretAccessKey: 'backups-secret'
+      }
+    })
   })
 })

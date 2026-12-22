@@ -1,6 +1,6 @@
 import { spawn } from 'child_process'
 import { EventEmitter } from 'events'
-import { promises as fs } from 'fs'
+import { createWriteStream, promises as fs } from 'fs'
 
 import {
   CopyObjectCommand,
@@ -77,11 +77,20 @@ vi.mock('zlib', () => ({
 
 function createMockChildProcess(exitCode: number) {
   const emitter = new EventEmitter() as EventEmitter & {
+    pid: number
     stderr: EventEmitter
-    stdout: { pipe: Mock }
+    stdout: { pipe: Mock; unpipe: Mock; destroy: Mock }
+    kill: Mock
   }
+  emitter.pid = 12345
   emitter.stderr = new EventEmitter()
-  emitter.stdout = { pipe: vi.fn() }
+  emitter.stdout = { pipe: vi.fn(), unpipe: vi.fn(), destroy: vi.fn() }
+  emitter.kill = vi.fn(() => {
+    setTimeout(() => {
+      emitter.emit('close', null, 'SIGTERM')
+    }, 5)
+    return true
+  })
   setTimeout(() => {
     emitter.emit('close', exitCode)
   }, 5)
@@ -106,6 +115,9 @@ describe('dataExport service', () => {
       CLOUDFLARE_R2_BACKUPS_BUCKET: 'private-backups-bucket',
       PG_DATABASE_URL_MEDIA: 'postgres://user:pass@localhost:5432/media'
     }
+    delete process.env.CLOUDFLARE_R2_BACKUPS_ENDPOINT
+    delete process.env.CLOUDFLARE_R2_BACKUPS_ACCESS_KEY_ID
+    delete process.env.CLOUDFLARE_R2_BACKUPS_SECRET
 
     logger = {
       info: vi.fn(),
@@ -207,6 +219,67 @@ describe('dataExport service', () => {
 
     await expect(service(logger as Logger)).rejects.toThrow(
       'pg_dump process exited with code 1'
+    )
+    expect(fs.unlink).toHaveBeenCalled()
+  })
+
+  it('terminates psql and waits for it to close when writing the CloudflareImage export fails', async () => {
+    const psqlProcess = new EventEmitter() as EventEmitter & {
+      pid: number
+      stderr: EventEmitter
+      stdout: { pipe: Mock; unpipe: Mock; destroy: Mock }
+      kill: Mock
+    }
+    psqlProcess.pid = 4242
+    psqlProcess.stderr = new EventEmitter()
+    psqlProcess.stdout = {
+      pipe: vi.fn(),
+      unpipe: vi.fn(),
+      destroy: vi.fn()
+    }
+    psqlProcess.kill = vi.fn().mockReturnValue(true)
+
+    const failingStream = new EventEmitter() as EventEmitter & {
+      writableFinished: boolean
+      destroy: Mock
+    }
+    failingStream.writableFinished = false
+    failingStream.destroy = vi.fn()
+
+    vi.mocked(createWriteStream).mockReturnValueOnce(
+      failingStream as unknown as ReturnType<typeof createWriteStream>
+    )
+
+    mockSpawn
+      .mockImplementationOnce(() => createMockChildProcess(0))
+      .mockImplementationOnce(() => createMockChildProcess(0))
+      .mockImplementationOnce(() => psqlProcess)
+
+    let rejectedError: unknown = null
+    const exportPromise = service(logger as Logger).catch((err) => {
+      rejectedError = err
+    })
+
+    await vi.waitFor(() => {
+      expect(psqlProcess.stdout.pipe).toHaveBeenCalledWith(failingStream)
+    })
+
+    failingStream.emit('error', new Error('ENOSPC: no space left on device'))
+
+    await vi.waitFor(() => {
+      expect(psqlProcess.kill).toHaveBeenCalledWith('SIGTERM')
+    })
+    expect(psqlProcess.stdout.unpipe).toHaveBeenCalledWith(failingStream)
+    expect(psqlProcess.stdout.destroy).toHaveBeenCalled()
+    expect(failingStream.destroy).toHaveBeenCalled()
+    expect(rejectedError).toBeNull()
+
+    psqlProcess.emit('close', null, 'SIGTERM')
+    await exportPromise
+
+    expect(rejectedError).toBeInstanceOf(Error)
+    expect((rejectedError as Error).message).toBe(
+      'ENOSPC: no space left on device'
     )
     expect(fs.unlink).toHaveBeenCalled()
   })

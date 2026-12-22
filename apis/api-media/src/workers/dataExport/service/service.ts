@@ -276,11 +276,29 @@ async function exportSystemCloudflareImages(
     psql.stdout.pipe(writeStream)
 
     let settled = false
+    let psqlClosed = false
     const fail = (error: Error): void => {
       if (settled) return
       settled = true
+      psql.stdout?.unpipe?.(writeStream)
+      psql.stdout?.destroy?.()
       writeStream.destroy()
-      reject(error)
+
+      if (psqlClosed || psql.pid == null || typeof psql.kill !== 'function') {
+        reject(error)
+        return
+      }
+
+      const forceKillTimer = setTimeout(() => {
+        psql.kill('SIGKILL')
+      }, 5000)
+      forceKillTimer.unref()
+
+      psql.once('close', () => {
+        clearTimeout(forceKillTimer)
+        reject(error)
+      })
+      psql.kill('SIGTERM')
     }
 
     writeStream.on('error', (error) => {
@@ -294,6 +312,7 @@ async function exportSystemCloudflareImages(
     })
 
     psql.on('close', (code) => {
+      psqlClosed = true
       if (settled) return
       if (code !== 0) {
         const error = new Error(

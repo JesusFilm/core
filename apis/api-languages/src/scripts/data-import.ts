@@ -35,6 +35,15 @@ interface LanguagesDatabaseBackupGraphQLResponse {
   errors?: Array<{ message: string }>
 }
 
+function redactUrlForLog(rawUrl: string): string {
+  try {
+    const parsed = new URL(rawUrl)
+    return `${parsed.origin}${parsed.pathname}`
+  } catch {
+    return rawUrl.split('?')[0]
+  }
+}
+
 async function resolveFirebaseIdToken(): Promise<string | null> {
   const directToken = process.env.DB_BACKUP_JWT?.trim()
   if (directToken != null && directToken !== '') {
@@ -43,7 +52,7 @@ async function resolveFirebaseIdToken(): Promise<string | null> {
 
   const apiKey = process.env.FIREBASE_API_KEY?.trim()
   const email = process.env.DB_BACKUP_EMAIL?.trim()
-  const password = process.env.DB_BACKUP_PASSWORD?.trim()
+  const password = process.env.DB_BACKUP_PASSWORD
   if (
     apiKey == null ||
     apiKey === '' ||
@@ -129,7 +138,7 @@ async function fetchPresignedBackupUrl(token: string): Promise<string> {
  * Downloads a file from a URL and saves it locally
  */
 async function downloadFile(url: string, outputPath: string): Promise<void> {
-  console.log(`Downloading file from ${url}`)
+  console.log(`Downloading file from ${redactUrlForLog(url)}`)
 
   try {
     const response = await fetch(url, {
@@ -354,7 +363,7 @@ async function main(): Promise<void> {
       )
     }
 
-    console.log(`Using SQL backup from: ${fullUrl}`)
+    console.log(`Using SQL backup from: ${redactUrlForLog(fullUrl)}`)
 
     try {
       const tempDir = join(process.cwd(), 'imports')
@@ -383,7 +392,6 @@ async function main(): Promise<void> {
       })
 
       console.log('Data import completed successfully')
-      process.exit(0)
     } finally {
       // Clean up temporary files
       try {
@@ -412,6 +420,8 @@ async function main(): Promise<void> {
         console.warn('Error cleaning up temporary files')
       }
     }
+
+    process.exit(0)
   } catch (error) {
     console.error('Error during database restore:', error)
     process.exit(1)

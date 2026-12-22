@@ -46,6 +46,15 @@ interface MediaDatabaseBackupGraphQLResponse {
   errors?: Array<{ message: string }>
 }
 
+function redactUrlForLog(rawUrl: string): string {
+  try {
+    const parsed = new URL(rawUrl)
+    return `${parsed.origin}${parsed.pathname}`
+  } catch {
+    return rawUrl.split('?')[0]
+  }
+}
+
 async function resolveFirebaseIdToken(): Promise<string | null> {
   const directToken =
     process.env.DB_BACKUP_JWT?.trim() || process.env.MEDIA_BACKUP_JWT?.trim()
@@ -58,8 +67,10 @@ async function resolveFirebaseIdToken(): Promise<string | null> {
     process.env.DB_BACKUP_EMAIL?.trim() ||
     process.env.MEDIA_BACKUP_EMAIL?.trim()
   const password =
-    process.env.DB_BACKUP_PASSWORD?.trim() ||
-    process.env.MEDIA_BACKUP_PASSWORD?.trim()
+    process.env.DB_BACKUP_PASSWORD != null &&
+    process.env.DB_BACKUP_PASSWORD !== ''
+      ? process.env.DB_BACKUP_PASSWORD
+      : process.env.MEDIA_BACKUP_PASSWORD
   if (
     apiKey == null ||
     apiKey === '' ||
@@ -145,7 +156,7 @@ async function fetchPresignedBackupUrl(token: string): Promise<string> {
  * Downloads a file from a URL and saves it locally
  */
 async function downloadFile(url: string, outputPath: string): Promise<void> {
-  console.log(`Downloading file from ${url}`)
+  console.log(`Downloading file from ${redactUrlForLog(url)}`)
   const startTime = Date.now()
   const fileName = outputPath.split('/').pop() || outputPath
 
@@ -651,7 +662,6 @@ async function main(): Promise<void> {
       })
 
       console.log('Data import completed successfully')
-      process.exit(0)
     } finally {
       // Clean up temporary files
       console.log('Cleaning up temporary files')
@@ -665,6 +675,8 @@ async function main(): Promise<void> {
         }
       }
     }
+
+    process.exit(0)
   } catch (error) {
     const typedError = error instanceof Error ? error : new Error(String(error))
     console.error('Error during data import:', typedError)

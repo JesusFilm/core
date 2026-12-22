@@ -242,11 +242,13 @@ describe('data-import script', () => {
     expect(process.exit).toHaveBeenCalledWith(0)
   })
 
-  it('should fetch a presigned backup URL from api-gateway when DB_BACKUP_JWT is set', async () => {
+  it('should fetch a presigned backup URL from api-gateway when DB_BACKUP_JWT is set and redact query params in logs', async () => {
     delete process.env.DB_SEED_PATH
     process.env.DB_BACKUP_JWT = 'test-firebase-jwt'
     process.env.DB_BACKUP_GATEWAY_URL = 'https://gateway.example.com/'
 
+    const signedUrl =
+      'https://r2.example.com/signed/media-backup.sql.gz?X-Amz-Signature=super-secret-sig'
     const mockFetch = global.fetch as Mock
     mockFetch.mockResolvedValueOnce({
       ok: true,
@@ -255,7 +257,7 @@ describe('data-import script', () => {
       json: vi.fn().mockResolvedValueOnce({
         data: {
           mediaDatabaseBackup: {
-            url: 'https://r2.example.com/signed/media-backup.sql.gz',
+            url: signedUrl,
             expiresAt: '2026-12-21T12:00:00.000Z',
             size: 1000,
             lastModified: '2026-12-21T00:05:00.000Z'
@@ -276,10 +278,65 @@ describe('data-import script', () => {
         })
       })
     )
+    expect(mockFetch).toHaveBeenNthCalledWith(2, signedUrl, expect.any(Object))
+    const loggedLines = (console.log as Mock).mock.calls
+      .flat()
+      .map(String)
+      .join('\n')
+    expect(loggedLines).toContain(
+      'https://r2.example.com/signed/media-backup.sql.gz'
+    )
+    expect(loggedLines).not.toContain('super-secret-sig')
+    expect(process.exit).toHaveBeenCalledWith(0)
+  })
+
+  it('should preserve leading and trailing whitespace in MEDIA_BACKUP_PASSWORD during Firebase sign-in', async () => {
+    delete process.env.DB_SEED_PATH
+    delete process.env.DB_BACKUP_JWT
+    delete process.env.MEDIA_BACKUP_JWT
+    delete process.env.DB_BACKUP_PASSWORD
+    process.env.FIREBASE_API_KEY = 'firebase-key'
+    process.env.MEDIA_BACKUP_EMAIL = 'dev@example.com'
+    process.env.MEDIA_BACKUP_PASSWORD = '  padded-password  '
+    process.env.DB_BACKUP_GATEWAY_URL = 'https://gateway.example.com/'
+
+    const mockFetch = global.fetch as Mock
+    mockFetch
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        statusText: 'OK',
+        json: vi.fn().mockResolvedValueOnce({ idToken: 'signed-in-jwt' })
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        statusText: 'OK',
+        json: vi.fn().mockResolvedValueOnce({
+          data: {
+            mediaDatabaseBackup: {
+              url: 'https://r2.example.com/signed/media-backup.sql.gz?sig=1',
+              expiresAt: '2026-12-21T12:00:00.000Z',
+              size: 1000,
+              lastModified: '2026-12-21T00:05:00.000Z'
+            }
+          }
+        })
+      })
+
+    await main()
+
     expect(mockFetch).toHaveBeenNthCalledWith(
-      2,
-      'https://r2.example.com/signed/media-backup.sql.gz',
-      expect.any(Object)
+      1,
+      'https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=firebase-key',
+      expect.objectContaining({
+        method: 'POST',
+        body: JSON.stringify({
+          email: 'dev@example.com',
+          password: '  padded-password  ',
+          returnSecureToken: true
+        })
+      })
     )
     expect(process.exit).toHaveBeenCalledWith(0)
   })
