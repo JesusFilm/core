@@ -16,6 +16,30 @@ Reports live in `coverage/unit-results/<owner>/tests.json`. Cobertura remains at
 
 The MCP unit workflow runs this inventory without application containers or databases. It generates Prisma clients as build artifacts, then retains unit reports. The portable runtime workflow only compiles/builds an image. The main workflow keeps its existing complete workspace/shard checks with the authority units sharded once under API Users. Deleted integration reports are no longer required.
 
+## Review-round inventory additions under #11197
+
+The six Admin specs below use controlled Apollo/network or React Flow dependencies, synthetic identities, local cache state and clocks. They belong in `journeys-admin.files` alongside the existing component units:
+
+- `apps/journeys-admin/src/components/ConnectedAgents/formatConnectionExpiry.spec.ts`
+- `apps/journeys-admin/src/components/Editor/Slider/JourneyFlow/CommittedJourneyFocus/CommittedJourneyFocus.spec.tsx`
+- `apps/journeys-admin/src/components/Editor/Toolbar/PublishButton/PublishButton.spec.tsx`
+- `apps/journeys-admin/src/components/PrivateJourneyPreview/PrivateJourneyPreview.spec.tsx`
+- `apps/journeys-admin/src/libs/apolloClient/EditorSnapshotLink.spec.ts`
+- `apps/journeys-admin/src/libs/apolloClient/MutationActivityLink/MutationActivityLink.spec.ts`
+
+The backend review applies #10799's individual-module boundary, even when every external dependency is mocked:
+
+| Spec                                                               | MCP unit selection | Boundary and existing workspace suite                                                                                                                                                                                                                                                                       |
+| ------------------------------------------------------------------ | ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `apis/api-journeys/src/lib/syncMailChimp.spec.ts`                  | Included           | Calls one adapter with mocked Mailchimp configuration/member upserts. No provider request, listener or database.                                                                                                                                                                                            |
+| `apis/api-users/src/schema/userDelete/userDeleteConfirm.spec.ts`   | Excluded           | Builds a Pothos subgraph and executes a GraphQL subscription through real deletion/resume services. Prisma, Firebase, lookup and authority fetch are controlled, but this covers subscription/service integration. Retained by `apis/api-users/vitest.config.mts` and the ordinary `api-users:test` target. |
+| `apis/api-journeys/src/schema/journey/journeyPrivacy.spec.ts`      | Excluded           | Uses `test/client.ts` and the assembled Yoga schema for public, Admin, federation, theme and lifecycle operations. Retained by `apis/api-journeys/vitest.config.mts` and the ordinary `api-journeys:test` target.                                                                                           |
+| `apis/api-journeys/src/schema/journey/journeyPrivacyCache.spec.ts` | Excluded           | Uses the same assembled Yoga app with production cache plugins to compare authorized and unauthorized responses. Retained by the same ordinary Journeys suite.                                                                                                                                              |
+
+The privacy client binds `yoga.fetch` to an in-process HTTP executor. It opens no listener, but schema/plugin/resolver integration exceeds an isolated module unit. These existing workspace cases stay in their supported suites; no MCP integration runner is added.
+
+Run `pnpm exec nx run-many -t test-unit --projects=journeys-admin,api-journeys,api-users` and verify each selected file has nonzero passed assertions in its owner's `coverage/unit-results/<owner>/tests.json`. Keep the `McpImageUpload.spec.tsx` inventory removal from #11186 when reconciling these additions. That retired component's removal is owned by #11186; its obsolete inventory and guide entries are removed here too so either merge order preserves the deletion.
+
 ## Historical #10799 inventory
 
 Current MCP source and unit reports live under `mcps/next-steps` and `coverage/mcps/next-steps`; use owner `mcp-next-steps`. Former names below identify historical evidence. The current inventory is `tools/scripts/mcp-unit-suites.json`, including isolated runtime decision units with a mocked HTTP server and fake timers.
@@ -100,7 +124,6 @@ real-process output executor were removed with their exclusive runtime.
 
 - `apps/journeys-admin/src/components/AgentConsent/AgentConsent.spec.tsx`
 - `apps/journeys-admin/src/components/ConnectedAgents/ConnectedAgents.spec.tsx`
-- `apps/journeys-admin/src/components/McpImageUpload/McpImageUpload.spec.tsx`
 - `apps/journeys-admin/test/pages/agents.spec.tsx`
 - `apps/journeys-admin/test/privatePreview/application.spec.tsx`
 - `apps/journeys-admin/test/privatePreview/previewApi.spec.ts`
