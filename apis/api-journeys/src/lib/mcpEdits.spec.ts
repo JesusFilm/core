@@ -32,10 +32,61 @@ import {
 
 import { readJourneyActivity, signalJourneyActivity } from './mcpActivity'
 import { type JourneyEditHooks, createJourneyEditHandler } from './mcpEdits'
-import { cleanupJourneyEdits } from './mcpEditsStore'
+import { cleanupJourneyEdits, reconcileJourneyEdits } from './mcpEditsStore'
 import { resolveEditMedia } from './mcpMediaClient'
 import { createJourneyReadHandler } from './mcpReads'
 import { emptyBlock } from './mcpStructureState'
+
+describe('active edit recovery', () => {
+  it('preserves an edit paused before acceptance while another handler reconciles', async () => {
+    const now = new Date()
+    const execution = {
+      id: '',
+      executorId: '',
+      status: 'prepared',
+      responseExpiresAt: new Date(now.getTime() + 60000),
+      reportedAt: null
+    }
+    let statusDuringRecovery: string | undefined
+    const { db, invoke, edit, state } = fixture({
+      now: () => now,
+      checkpoint: async (point) => {
+        if (point !== 'before_accept') return
+        db.mcpEditExecution.findMany.mockResolvedValueOnce([execution] as never)
+        await reconcileJourneyEdits(db, config)
+        statusDuringRecovery = execution.status
+      }
+    })
+    db.mcpEditExecution.create.mockImplementation(({ data }) => {
+      Object.assign(execution, data)
+      return resolved(execution)
+    })
+    db.mcpEditExecution.findUnique.mockImplementation(() => resolved(execution))
+    db.mcpEditExecution.findUniqueOrThrow.mockImplementation(() =>
+      resolved(execution)
+    )
+    db.mcpEditExecution.updateMany.mockImplementation(({ data }) => {
+      Object.assign(execution, data)
+      return resolved({ count: 1 })
+    })
+    db.mcpEditExecution.update.mockImplementation(({ data }) => {
+      Object.assign(execution, data)
+      return resolved(execution)
+    })
+
+    const response = await invoke(edit())
+
+    expect(response.status).toBe(200)
+    expect(statusDuringRecovery).toBe('prepared')
+    expect(postJson).not.toHaveBeenCalledWith(
+      expect.stringContaining('/fence'),
+      expect.anything(),
+      expect.anything()
+    )
+    expect(state().history).toHaveLength(1)
+    expect(execution.status).toBe('committed')
+  })
+})
 
 describe('Last modified after MCP saves', () => {
   it('advances the journey timestamp for a block-only save with one history action', async () => {
@@ -983,7 +1034,7 @@ function fixture(hooks: JourneyEditHooks = {}, media = false) {
       request,
       stage,
       ...(stage === 'read' ? { authoringContractVersion: writerVersion } : {}),
-      ...(stage === 'output' ? { dataHash, outputHash: 'a'.repeat(64) } : {})
+      ...(stage === 'output' ? { outputHash: 'a'.repeat(64), dataHash } : {})
     })
     return (request.tool === 'journey_read' ? readHandler : handler)(
       new Request('https://journeys.example/mcp/reads', {
@@ -1268,6 +1319,65 @@ describe('stale edit and undo recovery', () => {
     }
   )
 })
+
+async function committedImageMove() {
+  featureAuthority()
+  const current = fixture({}, true)
+  const { db, invoke, edit, state } = current
+  await db.block.create({
+    data: {
+      id: 'source-image',
+      journeyId: 'journey',
+      typename: 'ImageBlock',
+      parentBlockId: 'card',
+      parentOrder: 2,
+      src: 'https://imagedelivery.net/account/source/public'
+    }
+  })
+  const source = { source: 'history' as const, blockId: 'source-image' }
+  vi.mocked(resolveEditMedia).mockImplementation(async () => {
+    const image = state().blocks.find(({ id }) => id === source.blockId)!
+    if (!image.src) throw new Error('ACCESS_DENIED_OR_NOT_FOUND')
+    return {
+      requiresMediaLibrary: true,
+      website: false,
+      sources: new Map([
+        [
+          mediaSourceKey(source),
+          {
+            kind: 'image',
+            src: image.src,
+            width: 800,
+            height: 600,
+            blurhash: 'trusted'
+          }
+        ]
+      ])
+    }
+  })
+  const request = edit([
+    {
+      type: 'block_add',
+      card: { id: 'card' },
+      key: 'destination',
+      content: { kind: 'image' },
+      placement: { position: 'end' }
+    },
+    { type: 'image_set', block: { local: 'destination' }, source },
+    { type: 'image_source_clear', block: { id: source.blockId } }
+  ])
+  const saved = await invoke(request)
+  expect(saved.status).toBe(200)
+  const { data: receipt } = await saved.json()
+  expect(receipt).toEqual(
+    expect.objectContaining({ kind: 'historical_receipt' })
+  )
+  expect(state().blocks.find(({ id }) => id === source.blockId)?.src).toBeNull()
+  expect(
+    state().blocks.find(({ id }) => id === receipt.idMap.destination)?.src
+  ).toBe('https://imagedelivery.net/account/source/public')
+  return { ...current, request, receipt }
+}
 
 describe('dynamic draft and published edit owner', () => {
   beforeEach(() => vi.clearAllMocks())
@@ -2370,6 +2480,222 @@ describe('dynamic draft and published edit owner', () => {
         .mock.calls.find(([url]) => url.endsWith('/prepare'))?.[1]
     ).toMatchObject({ media: false })
   })
+
+  it('returns the saved image-move receipt for output and exact retry after clearing its source', async () => {
+    const { invoke, state, request, receipt } = await committedImageMove()
+    const committed = structuredClone(state())
+
+    const output = await invoke(request, {}, 'output', fingerprint(receipt))
+    expect(await output.json()).toEqual({ permitId: expect.any(String) })
+    expect(output.status).toBe(200)
+    const replay = await invoke(request)
+    expect(replay.status).toBe(200)
+    expect((await replay.json()).data).toEqual(receipt)
+    expect(resolveEditMedia).toHaveBeenCalledOnce()
+    expect(state()).toEqual(committed)
+    expect(state().history).toHaveLength(1)
+    expect(state().operations).toHaveLength(1)
+  })
+
+  it('preserves a media resolution failure when no competing save has retained a receipt', async () => {
+    const { invoke, edit, state } = fixture({}, true)
+    vi.mocked(resolveEditMedia).mockRejectedValue(
+      new Error('DEPENDENCY_UNAVAILABLE')
+    )
+    const before = structuredClone(state())
+
+    const response = await invoke(
+      edit([
+        {
+          type: 'image_set',
+          block: { id: 'image' },
+          source: { source: 'history', blockId: 'source-image' }
+        }
+      ])
+    )
+
+    expect(response.status).toBe(403)
+    expect(await response.json()).toEqual({ error: 'DEPENDENCY_UNAVAILABLE' })
+    expect(state()).toEqual(before)
+  })
+
+  it('rejects changed media payloads and mismatched output without resolving the cleared source', async () => {
+    const { invoke, state, request, receipt } = await committedImageMove()
+    if (request.tool !== 'journey_edit') throw new Error('Expected an edit')
+    const committed = structuredClone(state())
+    const changed: ReadRequest = {
+      ...request,
+      input: {
+        ...request.input,
+        commands: [
+          ...request.input.commands,
+          { type: 'image_set', block: { id: 'source-image' }, alt: 'Changed' }
+        ]
+      }
+    }
+
+    expect((await (await invoke(changed)).json()).data).toEqual({
+      contractVersion: '1',
+      kind: 'operation_failure',
+      code: 'IDEMPOTENCY_KEY_REUSED'
+    })
+    expect(
+      (await invoke(changed, {}, 'output', fingerprint(receipt))).status
+    ).toBe(403)
+    expect((await invoke(request, {}, 'output', 'b'.repeat(64))).status).toBe(
+      403
+    )
+    expect(resolveEditMedia).toHaveBeenCalledOnce()
+    expect(state()).toEqual(committed)
+  })
+
+  it.each(['expired', 'missing'] as const)(
+    'reports an %s stored media result without resolving the cleared source',
+    async (condition) => {
+      const { invoke, state, request, receipt } = await committedImageMove()
+      if (condition === 'expired')
+        state().operations[0].resultExpiresAt = new Date(0)
+      else state().operations[0].result = null
+      const committed = structuredClone(state())
+
+      expect((await (await invoke(request)).json()).data).toEqual({
+        contractVersion: '1',
+        kind: 'operation_failure',
+        code: 'RESULT_EXPIRED'
+      })
+      expect(
+        (await invoke(request, {}, 'output', fingerprint(receipt))).status
+      ).toBe(403)
+      expect(resolveEditMedia).toHaveBeenCalledOnce()
+      expect(state()).toEqual(committed)
+    }
+  )
+
+  it.each([
+    'access',
+    'authority',
+    'actor',
+    'client',
+    'retired',
+    'journey'
+  ] as const)(
+    'refuses media receipt recovery and output after losing %s authorization or ownership',
+    async (condition) => {
+      const { db, journey, invoke, state, request, receipt } =
+        await committedImageMove()
+      if (condition === 'access') journey.team.userTeams = []
+      if (condition === 'authority')
+        vi.mocked(postJson).mockRejectedValue(
+          new Error('ACCESS_DENIED_OR_NOT_FOUND')
+        )
+      if (condition === 'journey') state().operations[0].journeyId = 'foreign'
+      if (['actor', 'client', 'retired'].includes(condition))
+        db.mcpEditNamespace.findUniqueOrThrow.mockResolvedValue({
+          id: 'connection',
+          actorId: condition === 'actor' ? 'other' : 'alice',
+          clientId: condition === 'client' ? 'other' : 'client',
+          retiredAt: condition === 'retired' ? new Date() : null
+        } as never)
+      const committed = structuredClone(state())
+
+      const replay = await invoke(request)
+      if (condition === 'journey')
+        expect((await replay.json()).data.code).toBe('RESULT_UNAVAILABLE')
+      else {
+        expect(replay.status).toBe(403)
+        expect(await replay.json()).toEqual({
+          error: 'ACCESS_DENIED_OR_NOT_FOUND'
+        })
+      }
+      expect(
+        (await invoke(request, {}, 'output', fingerprint(receipt))).status
+      ).toBe(403)
+      expect(resolveEditMedia).toHaveBeenCalledOnce()
+      expect(state()).toEqual(committed)
+    }
+  )
+
+  it.each(['resolution', 'resolution rejection', 'acceptance'] as const)(
+    'returns a concurrent media save when its key appears during %s',
+    async (boundary) => {
+      featureAuthority()
+      let compete = () => Promise.resolve()
+      const { db, invoke, edit, state } = fixture(
+        {
+          checkpoint: async (point) => {
+            if (point === 'after_accept' && boundary === 'acceptance')
+              await compete()
+          }
+        },
+        true
+      )
+      await db.block.create({
+        data: {
+          id: 'source-image',
+          journeyId: 'journey',
+          typename: 'ImageBlock',
+          parentBlockId: 'card',
+          parentOrder: 2,
+          src: 'https://imagedelivery.net/account/ready/public'
+        }
+      })
+      const source = { source: 'history' as const, blockId: 'source-image' }
+      const request = edit([
+        {
+          type: 'block_add',
+          card: { id: 'card' },
+          key: 'destination',
+          content: { kind: 'image' },
+          placement: { position: 'end' }
+        },
+        { type: 'image_set', block: { local: 'destination' }, source },
+        { type: 'image_source_clear', block: { id: source.blockId } }
+      ])
+      let competing = false
+      let concurrentReceipt: unknown
+      compete = async () => {
+        if (competing) return
+        competing = true
+        const response = await invoke(request)
+        expect(response.status).toBe(200)
+        concurrentReceipt = (await response.json()).data
+      }
+      vi.mocked(resolveEditMedia).mockImplementation(async () => {
+        const initialResolution = !competing
+        if (boundary !== 'acceptance') await compete()
+        if (boundary === 'resolution rejection' && initialResolution)
+          throw new Error('ACCESS_DENIED_OR_NOT_FOUND')
+        return {
+          requiresMediaLibrary: true,
+          website: false,
+          sources: new Map([
+            [
+              mediaSourceKey(source),
+              {
+                kind: 'image',
+                src: 'https://imagedelivery.net/account/ready/public',
+                width: 800,
+                height: 600,
+                blurhash: 'trusted'
+              }
+            ]
+          ])
+        }
+      })
+
+      const response = await invoke(request)
+      expect(response.status).toBe(200)
+      expect((await response.json()).data).toEqual(concurrentReceipt)
+      expect(state().operations).toHaveLength(1)
+      expect(state().history).toHaveLength(1)
+      expect(
+        state().blocks.filter(({ typename }) => typename === 'ImageBlock')
+      ).toHaveLength(2)
+      expect(
+        state().blocks.find(({ id }) => id === source.blockId)?.src
+      ).toBeNull()
+    }
+  )
 
   it.each(['draft', 'published'])(
     'attaches a ready image and background under dynamic %s authority and saves exact undo/redo with public delivery',

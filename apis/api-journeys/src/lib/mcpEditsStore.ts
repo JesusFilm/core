@@ -3,6 +3,8 @@ import { z } from 'zod'
 import { Prisma, type PrismaClient } from '@core/prisma/journeys/client'
 import { postJson } from '@core/yoga/mcp/readContract'
 
+import { reconcileExecutions } from './mcpExecutionRecovery'
+
 interface AuthorityConfig {
   authorityUrl: string
   authoritySecret: string
@@ -18,55 +20,25 @@ export async function editDatabaseTime(
   return row.time
 }
 
-/** A successful lock either observes the committed receipt or fences every
- * delayed execution. A missing receipt or elapsed timeout proves neither.
- */
 export async function reconcileJourneyEdits(
   db: PrismaClient,
   config: AuthorityConfig,
-  permitId?: string
+  permitId?: string,
+  clock?: () => Date
 ): Promise<number> {
-  let after: string | undefined
-  let failed = 0
-  while (true) {
-    const pending = await db.mcpEditExecution.findMany({
-      where: {
-        reportedAt: null,
-        ...(permitId ? { id: permitId } : after ? { id: { gt: after } } : {})
-      },
-      orderBy: { id: 'asc' },
-      take: 100
-    })
-    if (!pending.length) return failed
-    after = pending[pending.length - 1].id
-    for (const execution of pending) {
-      try {
-        await db.$transaction(async (tx) => {
-          await tx.$queryRaw`SELECT id FROM "McpEditExecution" WHERE id = ${execution.id} FOR UPDATE`
-          await tx.mcpEditExecution.updateMany({
-            where: { id: execution.id, status: 'prepared' },
-            data: {
-              status: 'fenced',
-              completedAt: await editDatabaseTime(tx)
-            }
-          })
+  return reconcileExecutions(
+    {
+      store: db.mcpEditExecution,
+      now: clock ?? (() => new Date()),
+      withLock: (id, recover) =>
+        db.$transaction(async (tx) => {
+          await tx.$queryRaw`SELECT id FROM "McpEditExecution" WHERE id = ${id} FOR UPDATE`
+          return recover(tx.mcpEditExecution, await editDatabaseTime(tx, clock))
         })
-        await postJson(
-          new URL('/internal/reads/fence', config.authorityUrl).href,
-          { executorId: execution.executorId, executor: 'journeys' },
-          `Bearer ${config.authoritySecret}`
-        )
-        await db.mcpEditExecution.update({
-          where: { id: execution.id },
-          data: { reportedAt: new Date() }
-        })
-      } catch (error) {
-        if (permitId) throw error
-        failed++
-      }
-    }
-    if (permitId) return failed
-  }
+    },
+    config,
+    permitId
+  )
 }
 
 const connectionLifecycle = z.object({
