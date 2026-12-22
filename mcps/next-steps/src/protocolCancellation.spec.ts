@@ -122,7 +122,13 @@ describe('protected media result projection', () => {
           arguments: {
             journeyId: 'journey',
             idempotencyKey: 'original',
-            kind: 'image_upload'
+            kind: 'image_upload',
+            file: {
+              name: 'image.png',
+              mime: 'image/png',
+              size: 100,
+              sha256: 'a'.repeat(64)
+            }
           }
         }
       })
