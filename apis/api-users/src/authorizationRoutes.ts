@@ -12,6 +12,7 @@ const publicRoutes: Array<{ path: RegExp; methods: readonly string[] }> = [
     methods: ['POST', 'OPTIONS']
   },
   { path: /^\/connections$/, methods: ['POST', 'OPTIONS'] },
+  { path: /^\/connections\/active-edit$/, methods: ['POST', 'OPTIONS'] },
   { path: /^\/connections\/completion$/, methods: ['POST', 'OPTIONS'] },
   { path: /^\/connections\/banner-start$/, methods: ['POST', 'OPTIONS'] },
   { path: /^\/connections\/banner-completion$/, methods: ['POST', 'OPTIONS'] },
