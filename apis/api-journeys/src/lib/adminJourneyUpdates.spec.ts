@@ -1,6 +1,10 @@
 import { mockDeep } from 'vitest-mock-extended'
 
-import type { PrismaClient } from '@core/prisma/journeys/client'
+import {
+  type PrismaClient,
+  UserJourneyRole,
+  UserTeamRole
+} from '@core/prisma/journeys/client'
 
 import {
   readAdminJourneyUpdate,
@@ -12,13 +16,25 @@ vi.mock('./mcpActivity', () => ({
   readJourneyActivity: vi.fn(async () => false)
 }))
 
-function fixture() {
+function fixture(unrelatedMemberCount = 0) {
   const db = mockDeep<PrismaClient>()
   db.journey.findUnique.mockResolvedValue({
     id: 'journey',
     deletedAt: null,
-    userJourneys: [],
-    team: { userTeams: [{ userId: 'alice', role: 'member' }] }
+    template: false,
+    userJourneys: Array.from({ length: unrelatedMemberCount }, (_, index) => ({
+      userId: `other-${index}`,
+      role: UserJourneyRole.owner
+    })),
+    team: {
+      userTeams: [
+        ...Array.from({ length: unrelatedMemberCount }, (_, index) => ({
+          userId: `other-${index}`,
+          role: UserTeamRole.manager
+        })),
+        { userId: 'alice', role: UserTeamRole.member }
+      ]
+    }
   } as never)
   db.userRole.findUnique.mockResolvedValue(null)
   db.journeyRevision.findUnique.mockResolvedValue({
@@ -36,6 +52,119 @@ describe('authorized Admin revision delivery', () => {
 
   afterEach(() => vi.useRealTimers())
 
+  it.each([0, 1000])(
+    'keeps two idle tabs scoped to subscriber access with %i unrelated members',
+    async (unrelatedMemberCount) => {
+      vi.useFakeTimers()
+      const db = fixture(unrelatedMemberCount)
+      const streams = Array.from({ length: 2 }, () =>
+        subscribeAdminJourneyUpdates(db, 'journey', 'alice', {
+          authorityUrl: 'https://auth.example',
+          authoritySecret: 'controlled-secret'
+        })
+      )
+      const initial = await Promise.all(streams.map((stream) => stream.next()))
+      expect(initial.map(({ value }) => value)).toEqual([
+        {
+          revision: '6',
+          currentRevision: '7',
+          focusStepId: 'step',
+          agentActive: false
+        },
+        initial[0].value
+      ])
+      const delivered = vi.fn()
+      const pending = streams.map((stream) => stream.next().then(delivered))
+      await vi.advanceTimersByTimeAsync(3000)
+      expect(delivered).not.toHaveBeenCalled()
+
+      expect(db.journey.findUnique).toHaveBeenCalledTimes(16)
+      for (const [query] of db.journey.findUnique.mock.calls) {
+        expect(query).toEqual({
+          where: { id: 'journey', deletedAt: null },
+          select: {
+            template: true,
+            userJourneys: {
+              where: { userId: 'alice' },
+              select: { userId: true, role: true }
+            },
+            team: {
+              select: {
+                userTeams: {
+                  where: { userId: 'alice' },
+                  select: { userId: true, role: true }
+                }
+              }
+            }
+          }
+        })
+      }
+      expect(db.userRole.findUnique).toHaveBeenCalledTimes(16)
+      for (const [query] of db.userRole.findUnique.mock.calls) {
+        expect(query).toEqual({
+          where: { userId: 'alice' },
+          select: { roles: true }
+        })
+      }
+      await Promise.all(streams.map((stream) => stream.return?.()))
+      await Promise.all(pending)
+      expect(vi.getTimerCount()).toBe(0)
+    }
+  )
+
+  it.each([
+    { journeyRole: UserJourneyRole.owner },
+    { journeyRole: UserJourneyRole.editor },
+    { teamRole: UserTeamRole.manager },
+    { teamRole: UserTeamRole.member },
+    { template: true, roles: ['publisher'] }
+  ])('preserves editor access for %j', async (access) => {
+    const db = fixture()
+    db.journey.findUnique.mockResolvedValue({
+      template: access.template ?? false,
+      userJourneys: access.journeyRole
+        ? [{ userId: 'alice', role: access.journeyRole }]
+        : [],
+      team: access.teamRole
+        ? { userTeams: [{ userId: 'alice', role: access.teamRole }] }
+        : null
+    } as never)
+    db.userRole.findUnique.mockResolvedValue({
+      roles: access.roles ?? []
+    } as never)
+
+    await expect(
+      readAdminJourneyUpdate(db, 'journey', 'alice')
+    ).resolves.toEqual({
+      revision: '6',
+      currentRevision: '7',
+      focusStepId: 'step',
+      agentActive: false
+    })
+  })
+
+  it.each([
+    { template: false, roles: ['publisher'] },
+    { template: true, roles: [] }
+  ])('denies pending journey access for %j', async ({ template, roles }) => {
+    const db = fixture()
+    db.journey.findUnique.mockResolvedValue({
+      template,
+      userJourneys: [
+        { userId: 'alice', role: UserJourneyRole.inviteRequested }
+      ],
+      team: null
+    } as never)
+    db.userRole.findUnique.mockResolvedValue({ roles } as never)
+
+    await expect(
+      readAdminJourneyUpdate(db, 'journey', 'alice')
+    ).rejects.toMatchObject({
+      extensions: { code: 'FORBIDDEN' }
+    })
+    expect(db.journeyRevision.findUnique).not.toHaveBeenCalled()
+  })
+
   it('denies a subscriber whose access is removed during the remote activity lookup', async () => {
     const db = fixture()
     vi.mocked(readJourneyActivity).mockImplementationOnce(async () => {
@@ -48,6 +177,48 @@ describe('authorized Admin revision delivery', () => {
         authoritySecret: 'controlled-secret'
       })
     ).rejects.toMatchObject({ extensions: { code: 'FORBIDDEN' } })
+  })
+
+  it('rechecks membership after remote activity even while other members retain access', async () => {
+    const db = fixture()
+    vi.mocked(readJourneyActivity).mockImplementationOnce(async () => {
+      db.journey.findUnique.mockResolvedValue({
+        template: false,
+        userJourneys: [{ userId: 'bob', role: UserJourneyRole.owner }],
+        team: { userTeams: [{ userId: 'bob', role: UserTeamRole.manager }] }
+      } as never)
+      return true
+    })
+
+    await expect(
+      readAdminJourneyUpdate(db, 'journey', 'alice', {
+        authorityUrl: 'https://auth.example',
+        authoritySecret: 'controlled-secret'
+      })
+    ).rejects.toMatchObject({ extensions: { code: 'FORBIDDEN' } })
+    expect(db.journey.findUnique).toHaveBeenCalledTimes(2)
+  })
+
+  it('rechecks publisher access after remote activity', async () => {
+    const db = fixture()
+    db.journey.findUnique.mockResolvedValue({
+      template: true,
+      userJourneys: [],
+      team: null
+    } as never)
+    db.userRole.findUnique.mockResolvedValue({ roles: ['publisher'] } as never)
+    vi.mocked(readJourneyActivity).mockImplementationOnce(async () => {
+      db.userRole.findUnique.mockResolvedValue({ roles: [] } as never)
+      return true
+    })
+
+    await expect(
+      readAdminJourneyUpdate(db, 'journey', 'alice', {
+        authorityUrl: 'https://auth.example',
+        authoritySecret: 'controlled-secret'
+      })
+    ).rejects.toMatchObject({ extensions: { code: 'FORBIDDEN' } })
+    expect(db.userRole.findUnique).toHaveBeenCalledTimes(2)
   })
 
   it('delivers presence changes independently of the committed revision and recovers current state on reconnect', async () => {
