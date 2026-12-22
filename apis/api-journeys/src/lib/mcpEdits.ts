@@ -36,6 +36,7 @@ import {
   verifyReadCredential
 } from '@core/yoga/mcp/readContract'
 
+import { logger } from '../logger'
 import { Action, journeyAcl } from '../schema/journey/journey.acl'
 
 import { captureJourneyEdits } from './journeyEditEvents'
@@ -130,6 +131,8 @@ export function createJourneyEditHandler(
     let executionId: string | undefined
     let pendingPermit: string | undefined
     let verifiedCredential: string | undefined
+    let writeRequestId: string | undefined
+    let phase = 'validate_request'
     try {
       if (
         request.method !== 'POST' ||
@@ -145,6 +148,7 @@ export function createJourneyEditHandler(
         maxTransportBytes
       )
       const body = readTransportRequest.parse(raw)
+      if (isContentWrite(body.request.tool)) writeRequestId = claims.requestId
       assertRequestInputSize(body.request)
       assertDynamicRequest(claims, body.request)
       if (
@@ -192,6 +196,7 @@ export function createJourneyEditHandler(
         throw new Error('ACCESS_DENIED_OR_NOT_FOUND')
       if (body.stage === 'authoring')
         return Response.json({ authoringContractVersion: '2' })
+      phase = 'load_journey'
       const resource = await db.journey.findUnique({
         where: { id: operation.input.journeyId, deletedAt: null },
         select: { id: true, teamId: true }
@@ -208,6 +213,7 @@ export function createJourneyEditHandler(
               command.type === 'block_duplicate'
           ))
       const executorId = randomUUID()
+      phase = 'prepare_permission'
       const { permitId } = z.object({ permitId: z.string().uuid() }).parse(
         await authority('prepare', {
           credential,
@@ -220,6 +226,7 @@ export function createJourneyEditHandler(
       )
       pendingPermit = permitId
       const context: EditContext = { permitId, executorId }
+      phase = 'prepare_execution'
       if (body.stage === 'read') {
         await db.mcpEditExecution.create({
           data: {
@@ -333,6 +340,7 @@ export function createJourneyEditHandler(
         operation.tool !== 'journey_history' &&
         operation.tool !== 'journey_operation_get'
       ) {
+        phase = 'resolve_media'
         if (!config.media) throw new Error('DEPENDENCY_UNAVAILABLE')
         mediaProjection = await resolveEditMedia(
           { ...config, media: config.media },
@@ -664,22 +672,27 @@ export function createJourneyEditHandler(
             if (preflight) plannedAuthorization = featurePlan
             context.operationId ??= randomUUID()
             if (preflight) return null
+            phase = 'authorize_features_at_commit'
             const decision = requiredFeatures.length
               ? await authorizeFeatures(featurePlan)
               : undefined
+            phase = 'read_public_paths'
             const beforePaths =
               journey.status === 'published'
                 ? await publicJourneyPaths(tx, journey)
                 : []
+            phase = 'write_content'
             const saved = await plan.execute(async () => {
               await hooks.checkpoint?.('after_child', context)
             })
             const { contentChanged, changes } = saved
             if (contentChanged) {
+              phase = 'update_last_modified'
               await tx.journey.update({
                 where: { id: journey.id },
                 data: { updatedAt: await editDatabaseTime(tx, hooks.now) }
               })
+              phase = 'capture_edit_events'
               await captureJourneyEdits(tx, {
                 creatorId: claims.subject,
                 journeyId: journey.id,
@@ -694,6 +707,7 @@ export function createJourneyEditHandler(
               })
             }
             await hooks.checkpoint?.('after_content', context)
+            phase = 'record_revision_and_history'
             const revision = await readJourneyRevision(tx, journey.id)
             let focusStepId: string | null = null
             let activity: OperationReceipt['activity']
@@ -916,6 +930,7 @@ export function createJourneyEditHandler(
               })
             }
             await hooks.checkpoint?.('after_outbox', context)
+            phase = 'commit_transaction'
             await settle('committed')
             await hooks.checkpoint?.('before_commit', context)
             if (decision)
@@ -931,6 +946,7 @@ export function createJourneyEditHandler(
         )
       // Validate without holding owning locks across coordinator acceptance, then
       // repeat the checks under locks so concurrent Admin changes still win.
+      phase = 'plan_edit'
       let result = await execute(true)
       if (body.stage !== 'read' || result?.kind !== 'operation_failure') {
         await hooks.checkpoint?.('before_accept', context)
@@ -950,22 +966,55 @@ export function createJourneyEditHandler(
             throw new Error('VALIDATION_FAILED')
           validatedLanguageId = requiredLanguageId
         }
+        phase = 'authorize_features'
         if (plannedAuthorization?.features.length)
           await authorizeFeatures(plannedAuthorization)
+        phase = 'accept_permission'
         await authority('accept', { credential, permitId })
         await hooks.checkpoint?.('after_accept', context)
+        phase = 'recheck_and_plan_edit'
         result = await execute(false)
       }
       if (!result) throw new Error('ACCESS_DENIED_OR_NOT_FOUND')
       await hooks.checkpoint?.('after_commit', context)
       if (result.kind === 'operation_failure')
         await authority('deny', { credential, permitId })
+      phase = 'release_result'
       if (executionId) await reconcileJourneyEdits(db, config, executionId)
       return Response.json(
         body.stage === 'output' ? { permitId } : { data: result },
         { headers: { 'Cache-Control': 'private, no-store' } }
       )
     } catch (error) {
+      const code = editError(error)
+      if (writeRequestId) {
+        const prismaError =
+          error instanceof Prisma.PrismaClientKnownRequestError ? error : null
+        const prismaCode = z
+          .string()
+          .regex(/^P\d{4}$/)
+          .safeParse(prismaError?.code).data
+        const sqlState = z
+          .string()
+          .regex(/^[0-9A-Z]{5}$/)
+          .safeParse(prismaError?.meta?.code).data
+        const errorKind = prismaCode
+          ? 'prisma'
+          : error instanceof z.ZodError
+            ? 'schema_validation'
+            : error instanceof Error && error.message === code
+              ? 'reported_error'
+              : 'unexpected_error'
+        logger.warn({
+          event: 'mcp_edit_rejected',
+          requestId: writeRequestId,
+          phase,
+          code,
+          errorKind,
+          prismaCode,
+          sqlState
+        })
+      }
       if (executionId)
         await reconcileJourneyEdits(db, config, executionId).catch(
           () => undefined
@@ -975,7 +1024,7 @@ export function createJourneyEditHandler(
         permitId: pendingPermit
       }).catch(() => undefined)
       return Response.json(
-        { error: editError(error) },
+        { error: code },
         { status: 403, headers: { 'Cache-Control': 'private, no-store' } }
       )
     }

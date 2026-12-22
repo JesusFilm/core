@@ -3,11 +3,11 @@ import { generateKeyPairSync, randomUUID } from 'node:crypto'
 import orderBy from 'lodash/orderBy'
 import { mockDeep } from 'vitest-mock-extended'
 
-import type {
-  JourneyEditEvent,
-  McpJourneyActivity,
+import {
+  type JourneyEditEvent,
+  type McpJourneyActivity,
   Prisma,
-  PrismaClient
+  type PrismaClient
 } from '@core/prisma/journeys/client'
 import { dynamicPolicy } from '@core/yoga/mcp/accessPolicy'
 import {
@@ -29,6 +29,8 @@ import {
   verifyReadCredential
 } from '@core/yoga/mcp/readContract'
 
+import { logger } from '../logger'
+
 import { readJourneyActivity, signalJourneyActivity } from './mcpActivity'
 import { type JourneyEditHooks, createJourneyEditHandler } from './mcpEdits'
 import { resolveEditMedia } from './mcpMediaClient'
@@ -36,6 +38,53 @@ import { createJourneyReadHandler } from './mcpReads'
 import { emptyBlock } from './mcpStructureState'
 
 describe('Last modified after MCP saves', () => {
+  it('logs a rejected card save with the failing phase and safe codes', async () => {
+    const { db, invoke, edit, state } = fixture()
+    const warn = vi.spyOn(logger, 'warn').mockImplementation(() => undefined)
+    const requestId = randomUUID()
+    const failure = new Prisma.PrismaClientKnownRequestError(
+      'private query text',
+      {
+        code: 'P2010',
+        clientVersion: 'test',
+        meta: { code: '42501', detail: 'private database detail' }
+      }
+    )
+    db.journey.update.mockRejectedValueOnce(failure)
+
+    try {
+      const response = await invoke(
+        edit([
+          {
+            type: 'step_add',
+            key: 'test_step',
+            cardKey: 'test_card',
+            placement: { position: 'end' },
+            connection: 'none'
+          }
+        ]),
+        { requestId }
+      )
+
+      expect(response.status).toBe(403)
+      expect(await response.json()).toEqual({
+        error: 'ACCESS_DENIED_OR_NOT_FOUND'
+      })
+      expect(warn).toHaveBeenCalledExactlyOnceWith({
+        event: 'mcp_edit_rejected',
+        requestId,
+        phase: 'update_last_modified',
+        code: 'ACCESS_DENIED_OR_NOT_FOUND',
+        errorKind: 'prisma',
+        prismaCode: 'P2010',
+        sqlState: '42501'
+      })
+      expect(state().revision).toBe(1n)
+    } finally {
+      warn.mockRestore()
+    }
+  })
+
   it('advances the journey timestamp for a block-only save with one history action', async () => {
     const now = new Date('2026-12-20T12:00:00Z')
     const { invoke, edit, journey, state } = fixture({ now: () => now })
