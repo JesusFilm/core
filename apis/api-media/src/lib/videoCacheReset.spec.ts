@@ -4,6 +4,7 @@ import { type MockedFunction, vi } from 'vitest'
 import { prisma } from '@core/prisma/media/client'
 
 import { cache } from '../cache'
+import { logger } from '../logger'
 
 import { videoCacheReset, videoVariantCacheReset } from './videoCacheReset'
 
@@ -56,13 +57,14 @@ describe('videoCacheReset', () => {
     })
 
     expect(mockFetch).toHaveBeenCalledWith(
-      'https://watch.example.com/api/revalidate?secret=test-secret',
+      'https://watch.example.com/api/revalidate',
       {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          url: `/watch/${encodeURIComponent(slug)}.html/english.html`
-        })
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: 'Bearer test-secret'
+        },
+        body: JSON.stringify({ model: 'video', entry: { slug } })
       }
     )
 
@@ -104,6 +106,25 @@ describe('videoCacheReset', () => {
     })
 
     expect(mockFetch).not.toHaveBeenCalled()
+    expect(cache.invalidate).toHaveBeenCalledWith([
+      { typename: 'Video', id: videoId }
+    ])
+  })
+
+  it('should log the slug and status when watch rejects the request', async () => {
+    const videoId = 'test-video-id'
+    const slug = 'test-video-slug'
+    const warnSpy = vi.spyOn(logger, 'warn').mockImplementation(() => logger)
+
+    vi.mocked(prisma.video.findUnique).mockResolvedValueOnce({ slug } as any)
+    mockFetch.mockResolvedValueOnce({ ok: false, status: 401 } as any)
+
+    await videoCacheReset(videoId)
+
+    expect(warnSpy).toHaveBeenCalledWith(
+      { slug, languageSlug: undefined, status: 401 },
+      'watch revalidation request failed'
+    )
     expect(cache.invalidate).toHaveBeenCalledWith([
       { typename: 'Video', id: videoId }
     ])
@@ -173,12 +194,16 @@ describe('videoVariantCacheReset', () => {
     })
 
     expect(mockFetch).toHaveBeenCalledWith(
-      'https://watch.example.com/api/revalidate?secret=test-secret',
+      'https://watch.example.com/api/revalidate',
       {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: 'Bearer test-secret'
+        },
         body: JSON.stringify({
-          url: `/watch/test-variant-slug.html/english.html`
+          model: 'video',
+          entry: { slug: 'test-variant-slug', languageSlug: 'english' }
         })
       }
     )
