@@ -39,7 +39,6 @@ describe('service', () => {
         email: 'test@example.com',
         token: '123456',
         redirect: undefined
-        // app is not provided
       }
     } as unknown as Job<VerifyUserJob, unknown, string>
 

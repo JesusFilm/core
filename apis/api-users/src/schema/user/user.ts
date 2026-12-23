@@ -111,11 +111,9 @@ builder.queryFields((t) => ({
       }
       if (user == null) return null
 
-      // Return appropriate type based on whether user has email
       if (user.email != null) {
         return user
       } else if (
-        // if the user has been converted from anonymous to authenticated, return the user with the new email and first name
         ctx.currentUser.email != null &&
         ctx.currentUser.firstName != null
       ) {
@@ -161,7 +159,6 @@ builder.queryFields((t) => ({
           throw error
         }
       }
-      // Anonymous user - only return id
       return { id: user.id }
     }
   }),

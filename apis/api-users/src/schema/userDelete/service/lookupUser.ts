@@ -25,10 +25,6 @@ async function checkFirebaseUser(
 ): Promise<{ status: FirebaseStatus; logs: LogEntry[] }> {
   const logs: LogEntry[] = []
 
-  // Skip UID lookup when userId is empty — an empty string triggers
-  // auth/invalid-uid in Firebase which is NOT a not-found error and must not
-  // be swallowed. This path is hit when calling checkFirebaseUser('', email)
-  // for a firebase-only email lookup.
   if (userId !== '') {
     try {
       const fbUser = await auth.getUser(userId)
@@ -50,15 +46,11 @@ async function checkFirebaseUser(
       }
     } catch (error) {
       if (!isFirebaseNotFound(error)) {
-        // Only user-not-found should fall through to the email fallback;
-        // transient failures (network, auth permissions) must not be silently
-        // treated as "user absent".
         throw error
       }
     }
   }
 
-  // UID not found or skipped — try by email as fallback
   if (email != null) {
     try {
       const fbUser = await auth.getUserByEmail(email)
@@ -100,9 +92,7 @@ async function checkFirebaseUser(
 }
 
 const MAX_ID_LENGTH = 2048
-// Basic email format: local@domain.tld
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
-// Standard UUID v4 format
 const UUID_REGEX =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
@@ -161,7 +151,6 @@ export async function lookupUser(
       return { user, firebase, logs }
     }
 
-    // No DB user — check Firebase directly by UID
     logs.push(
       createLog(`⚠️ No database user found for Firebase UID: ${uid}`, 'warn')
     )
@@ -210,7 +199,6 @@ export async function lookupUser(
     return { user, firebase, logs }
   }
 
-  // No DB user — check Firebase directly (only possible with email lookup)
   logs.push(createLog(`⚠️ No database user found for ${idType}: ${id}`, 'warn'))
 
   if (idType === 'email') {
@@ -228,8 +216,6 @@ export async function lookupUser(
     }
   }
 
-  // Log identifying details server-side only; do not expose the raw id value
-  // in the client-facing error message.
   console.error(`User not found with ${idType}:`, id)
   throw new GraphQLError('User not found', {
     extensions: { code: 'NOT_FOUND' }

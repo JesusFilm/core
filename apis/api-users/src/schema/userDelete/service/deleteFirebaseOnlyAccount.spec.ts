@@ -19,7 +19,7 @@ const baseInput = {
   targetEmail: 'target@example.com',
   callerDbId: 'caller-db-1',
   callerEmail: 'caller@example.com',
-  callerFirebaseUid: 'fb-target-1', // same as target = self-delete
+  callerFirebaseUid: 'fb-target-1',
   callerIsSuperAdmin: false
 }
 
@@ -51,7 +51,6 @@ describe('deleteFirebaseOnlyAccount', () => {
       expect(result.success).toBe(false)
       expect(result.logs.some((l) => l.level === 'error')).toBe(true)
       expect(result.logs[0].message).toContain('Forbidden')
-      // No DB or Firebase calls should be made
       expect(prismaMock.userDeleteAuditLog.create).not.toHaveBeenCalled()
       expect(mockDeleteUser).not.toHaveBeenCalled()
     })

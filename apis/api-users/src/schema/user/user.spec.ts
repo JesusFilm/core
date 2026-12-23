@@ -56,8 +56,6 @@ vi.mock('./verifyUser', () => ({
   verifyUser: vi.fn().mockResolvedValue(true)
 }))
 
-// The email resolvers look the row up with a raw LOWER(email) = LOWER($1)
-// query (see findUserByEmail) and then load it by primary key.
 function mockEmailLookup(row: { id: string }): void {
   prismaMock.$queryRaw.mockResolvedValueOnce([{ id: row.id }])
   prismaMock.user.findUnique.mockResolvedValueOnce(row as never)

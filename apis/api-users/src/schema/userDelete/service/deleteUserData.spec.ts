@@ -138,9 +138,6 @@ describe('deleteUserData', () => {
   })
 
   it('should fail if firebase deletion has hard error after DB delete, leaving retry path open', async () => {
-    // DB delete succeeds first, then Firebase fails.
-    // The result is success: false so the caller knows Firebase cleanup is
-    // still needed — a retry will find no DB record and take the firebase-only path.
     prismaMock.userDeleteAuditLog.create.mockResolvedValueOnce({
       id: 'audit-1'
     } as any)
@@ -151,7 +148,6 @@ describe('deleteUserData', () => {
     const result = await deleteUserData(baseInput)
 
     expect(result.success).toBe(false)
-    // DB was deleted — a retry enters the firebase-only path
     expect(prismaMock.user.delete).toHaveBeenCalled()
   })
 
@@ -165,7 +161,6 @@ describe('deleteUserData', () => {
     const result = await deleteUserData(baseInput)
 
     expect(result.success).toBe(false)
-    // Firebase must not be touched if DB deletion failed
     expect(mockDeleteUser).not.toHaveBeenCalled()
     expect(prismaMock.userDeleteAuditLog.update).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -174,6 +169,38 @@ describe('deleteUserData', () => {
         })
       })
     )
+  })
+
+  it('should report the deletion error even when the audit log cannot record it', async () => {
+    prismaMock.userDeleteAuditLog.create.mockResolvedValueOnce({
+      id: 'audit-1'
+    } as any)
+    prismaMock.user.delete.mockRejectedValueOnce(new Error('DB error'))
+    prismaMock.userDeleteAuditLog.update.mockRejectedValueOnce(
+      new Error('Audit error')
+    )
+
+    const result = await deleteUserData(baseInput)
+
+    expect(result.success).toBe(false)
+    expect(result.logs.at(-1)?.message).toContain(
+      'Failed to delete user record'
+    )
+  })
+
+  it('should succeed when only the closing audit log update fails', async () => {
+    prismaMock.userDeleteAuditLog.create.mockResolvedValueOnce({
+      id: 'audit-1'
+    } as any)
+    prismaMock.user.delete.mockResolvedValueOnce({} as any)
+    mockDeleteUser.mockResolvedValueOnce(undefined)
+    prismaMock.userDeleteAuditLog.update.mockRejectedValueOnce(
+      new Error('Audit error')
+    )
+
+    const result = await deleteUserData(baseInput)
+
+    expect(result.success).toBe(true)
   })
 
   it('should fail if audit log creation fails', async () => {
@@ -188,12 +215,9 @@ describe('deleteUserData', () => {
   })
 
   it('should persist audit log when caller is the deleted user (self-deletion)', async () => {
-    // When callerUserId === userDbId the audit log must be created BEFORE the
-    // user record is deleted so the log survives even if there were a FK
-    // constraint (there isn't, but this confirms the ordering is safe).
     const selfDeleteInput = {
       ...baseInput,
-      callerUserId: baseInput.userDbId, // same person
+      callerUserId: baseInput.userDbId,
       callerEmail: baseInput.userEmail
     }
 
@@ -208,13 +232,11 @@ describe('deleteUserData', () => {
 
     expect(result.success).toBe(true)
 
-    // Audit log was created before the user was deleted
     const auditCreateOrder =
       prismaMock.userDeleteAuditLog.create.mock.invocationCallOrder[0]
     const userDeleteOrder = prismaMock.user.delete.mock.invocationCallOrder[0]
     expect(auditCreateOrder).toBeLessThan(userDeleteOrder)
 
-    // callerEmail was stored so the log is useful after the user record is gone
     expect(prismaMock.userDeleteAuditLog.create).toHaveBeenCalledWith(
       expect.objectContaining({
         data: expect.objectContaining({
@@ -225,7 +247,6 @@ describe('deleteUserData', () => {
       })
     )
 
-    // Audit log updated to success after deletion
     expect(prismaMock.userDeleteAuditLog.update).toHaveBeenCalledWith({
       where: { id: 'audit-self' },
       data: { success: true, completedAt: expect.any(Date) }

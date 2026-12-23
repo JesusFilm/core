@@ -43,7 +43,7 @@ describe('verifyUser', () => {
       {
         jobId: expect.any(String),
         removeOnComplete: {
-          age: 24 * 3600 // keep up to 24 hours
+          age: 24 * 3600
         },
         removeOnFail: {
           age: 24 * 3600
@@ -69,7 +69,7 @@ describe('verifyUser', () => {
       {
         jobId: expect.any(String),
         removeOnComplete: {
-          age: 24 * 3600 // keep up to 24 hours
+          age: 24 * 3600
         },
         removeOnFail: {
           age: 24 * 3600
@@ -96,7 +96,7 @@ describe('verifyUser', () => {
       {
         jobId: expect.any(String),
         removeOnComplete: {
-          age: 24 * 3600 // keep up to 24 hours
+          age: 24 * 3600
         },
         removeOnFail: {
           age: 24 * 3600
@@ -121,7 +121,7 @@ describe('verifyUser', () => {
       {
         jobId: expect.any(String),
         removeOnComplete: {
-          age: 24 * 3600 // keep up to 24 hours
+          age: 24 * 3600
         },
         removeOnFail: {
           age: 24 * 3600
