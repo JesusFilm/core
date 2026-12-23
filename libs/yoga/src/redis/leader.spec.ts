@@ -43,7 +43,7 @@ function queueRenewResponses(responses: RenewResponse[]): void {
 }
 
 async function startupPendingAcrossReacquisition(
-  task: () => Promise<void>
+  task: () => Promise<void> | void
 ): Promise<void> {
   void runIfLeader(task, {
     lockKey: 'leader-spec',
@@ -229,6 +229,97 @@ describe('runIfLeader', () => {
     await vi.advanceTimersByTimeAsync(0)
 
     expect(renewCalls).toBe(3)
+    expect(task).toHaveBeenCalledTimes(2)
+  })
+
+  it('invokes deferred startup with no async gap after the freshness check', async () => {
+    const firstStartup = createDeferred()
+    const renewal = createDeferred<number>()
+    let leaseHolder: 'self' | 'standby' = 'self'
+    const holdersAtInvocation: Array<'self' | 'standby'> = []
+    const task = vi.fn<() => Promise<void>>(() => {
+      holdersAtInvocation.push(leaseHolder)
+      if (holdersAtInvocation.length === 1) return firstStartup.promise
+      return Promise.resolve()
+    })
+
+    let renewCalls = 0
+    redisMock.eval.mockImplementation(async (script: string) => {
+      if (!script.includes('PEXPIRE')) return 1
+      renewCalls += 1
+      if (renewCalls === 1) return 0
+      if (renewCalls === 2) return renewal.promise
+      return leaseHolder === 'self' ? 1 : 0
+    })
+
+    await startupPendingAcrossReacquisition(task)
+    expect(holdersAtInvocation).toEqual(['self'])
+
+    firstStartup.reject(new Error('startup failed'))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(renewCalls).toBe(2)
+
+    renewal.resolve(1)
+    void Promise.resolve()
+      .then(() => Promise.resolve())
+      .then(() => {
+        vi.setSystemTime(Date.now() + LOCK_TTL_MS)
+        leaseHolder = 'standby'
+      })
+    await vi.advanceTimersByTimeAsync(0)
+
+    expect(holdersAtInvocation).toEqual(['self', 'self'])
+  })
+
+  it('reconfirms and cancels if a queued microtask expires the lease before dispatch resumes', async () => {
+    const firstStartup = createDeferred()
+    const renewal = createDeferred<number>()
+    let leaseHolder: 'self' | 'standby' = 'self'
+    const holdersAtInvocation: Array<'self' | 'standby'> = []
+    const task = vi.fn<() => Promise<void>>(() => {
+      holdersAtInvocation.push(leaseHolder)
+      if (holdersAtInvocation.length === 1) return firstStartup.promise
+      return Promise.resolve()
+    })
+
+    let renewCalls = 0
+    redisMock.eval.mockImplementation(async (script: string) => {
+      if (!script.includes('PEXPIRE')) return 1
+      renewCalls += 1
+      if (renewCalls === 1) return 0
+      if (renewCalls === 2) return renewal.promise
+      return leaseHolder === 'self' ? 1 : 0
+    })
+
+    await startupPendingAcrossReacquisition(task)
+    expect(holdersAtInvocation).toEqual(['self'])
+
+    firstStartup.reject(new Error('startup failed'))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(renewCalls).toBe(2)
+
+    renewal.resolve(1)
+    void Promise.resolve().then(() => {
+      vi.setSystemTime(Date.now() + LOCK_TTL_MS)
+      leaseHolder = 'standby'
+    })
+    await vi.advanceTimersByTimeAsync(0)
+
+    expect(renewCalls).toBe(3)
+    expect(holdersAtInvocation).toEqual(['self'])
+  })
+
+  it('keeps a synchronously throwing task retryable on the next leadership win', async () => {
+    let attempts = 0
+    const task = vi.fn<() => Promise<void> | void>(() => {
+      attempts += 1
+      if (attempts === 1) throw new Error('sync startup failure')
+      return Promise.resolve()
+    })
+    queueRenewResponses([0, 1])
+
+    await startupPendingAcrossReacquisition(task)
+
     expect(task).toHaveBeenCalledTimes(2)
   })
 })

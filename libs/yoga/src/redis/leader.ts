@@ -23,6 +23,11 @@ export type RunIfLeaderOptions = RunIfLeaderBaseOptions &
     | { onLeadershipLoss?: 'contend' | 'exit' }
   )
 
+type OwnershipDeadline = {
+  monotonicDeadline: number
+  wallDeadline: number
+}
+
 const DEFAULT_LOCK_TTL_MS = 60_000
 const DEFAULT_CONTEND = true
 const DEFAULT_CONTEND_DELAY_MS = 10_000
@@ -182,26 +187,22 @@ export async function runIfLeader(
   const isRenewingLease = (generation: number): boolean =>
     isLeader && generation === leaseGeneration && renewInterval != null
 
-  const isBeforeDeadline = (
-    monotonicDeadline: number,
-    wallDeadline: number
-  ): boolean =>
-    performance.now() < monotonicDeadline && Date.now() < wallDeadline
+  const isBeforeDeadline = (deadline: OwnershipDeadline): boolean =>
+    performance.now() < deadline.monotonicDeadline &&
+    Date.now() < deadline.wallDeadline
 
   const confirmLeaseOwnership = async (
     generation: number
-  ): Promise<
-    { monotonicDeadline: number; wallDeadline: number } | undefined
-  > => {
+  ): Promise<OwnershipDeadline | undefined> => {
     while (isRenewingLease(generation)) {
-      const monotonicDeadline = performance.now() + lockTtlMs
-      const wallDeadline = Date.now() + lockTtlMs
+      const deadline: OwnershipDeadline = {
+        monotonicDeadline: performance.now() + lockTtlMs,
+        wallDeadline: Date.now() + lockTtlMs
+      }
       try {
         const renewed = (await renewLock()) !== 0
         if (!renewed || !isRenewingLease(generation)) return undefined
-        if (isBeforeDeadline(monotonicDeadline, wallDeadline)) {
-          return { monotonicDeadline, wallDeadline }
-        }
+        if (isBeforeDeadline(deadline)) return deadline
         logger?.warn(
           { lockKey, lockTtlMs },
           'leader lock renewal reply arrived after lease deadline; reconfirming'
@@ -217,18 +218,31 @@ export async function runIfLeader(
 
   let inFlightTaskRun: Promise<void> | undefined
   const startTaskRun = (): Promise<void> => {
-    const run = (async () => {
-      try {
-        await Promise.resolve()
-        await task()
-        taskHasRun = true
-      } catch (error) {
-        logger?.error({ error }, 'leader task execution failed')
-      } finally {
-        inFlightTaskRun = undefined
-      }
-    })()
+    let resolveRun: () => void = () => undefined
+    const run = new Promise<void>((resolve) => {
+      resolveRun = resolve
+    })
     inFlightTaskRun = run
+    try {
+      const result = task()
+      void Promise.resolve(result)
+        .then(
+          () => {
+            taskHasRun = true
+          },
+          (error: unknown) => {
+            logger?.error({ error }, 'leader task execution failed')
+          }
+        )
+        .finally(() => {
+          if (inFlightTaskRun === run) inFlightTaskRun = undefined
+          resolveRun()
+        })
+    } catch (error) {
+      logger?.error({ error }, 'leader task execution failed')
+      if (inFlightTaskRun === run) inFlightTaskRun = undefined
+      resolveRun()
+    }
     return run
   }
   const runTaskOnce = async (generation: number): Promise<void> => {
@@ -241,12 +255,12 @@ export async function runIfLeader(
       if (confirmed == null || taskHasRun || !isRenewingLease(generation)) {
         return
       }
-      if (
-        !isBeforeDeadline(confirmed.monotonicDeadline, confirmed.wallDeadline)
-      ) {
+      if (!isBeforeDeadline(confirmed)) continue
+      if (inFlightTaskRun != null) {
+        await inFlightTaskRun
         continue
       }
-      return runTaskOnce(generation)
+      return startTaskRun()
     }
   }
 
