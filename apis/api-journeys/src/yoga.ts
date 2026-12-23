@@ -196,6 +196,10 @@ export const yoga = createYoga<
             'Query.journeyCollections': 0,
             'Query.journeyEventsConnection': 0,
             'Query.journeyEventsCount': 0,
+            // Returns a Json scalar, so neither this read nor
+            // journeySimpleUpdate carries entity IDs that mutation-based
+            // invalidation could match: a cached entry would never refresh.
+            'Query.journeySimpleGet': 0,
             'Query.journeyTemplateLanguageIds': 0,
             'Query.journeyTheme': 0,
             'Query.journeyVisitorCount': 0,

@@ -71,7 +71,7 @@ describe('yoga response cache', () => {
     // A cache hit skips the access check in the resolver, and the default TTL
     // is forever. Only add a query here if a signed-out caller may read
     // everything it returns.
-    const publicCoordinates = ['Query._service', 'Query.journeySimpleGet']
+    const publicCoordinates = ['Query._service']
     const queryCoordinates = Object.keys(
       schema.getQueryType()?.getFields() ?? {}
     ).map((name) => `Query.${name}`)
@@ -84,6 +84,12 @@ describe('yoga response cache', () => {
           !publicCoordinates.includes(coordinate)
       )
     ).toEqual([])
+  })
+
+  it('never caches the simple journey read', () => {
+    // Its Json result carries no entity IDs, so journeySimpleUpdate and block
+    // edits could never invalidate a cached entry.
+    expect(ttlPerSchemaCoordinate).toHaveProperty(['Query.journeySimpleGet'], 0)
   })
 
   it("never caches a Campaign's Plausible token", () => {
