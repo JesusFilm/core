@@ -99,7 +99,7 @@ export function LanguageAutocomplete({
         localName,
         nativeName,
         slug,
-        ...rest // Preserve additional properties like __type
+        ...rest
       })
     }
 
@@ -175,7 +175,6 @@ export function LanguageAutocomplete({
     )
 
     const itemCount = itemData.length
-    /** Two-line options need a taller row than single-line ones. */
     const getRowHeight = (index: number): number => {
       const option = (
         itemData[index] as unknown as [unknown, LanguageOption]

@@ -1,13 +1,7 @@
 import { ReadableStream, TransformStream, WritableStream } from 'stream/web'
 
-import { MockLink } from '@apollo/client/testing'
 import '@testing-library/jest-dom/vitest'
 import { configure } from '@testing-library/react'
-
-// Apollo Client 4 gives unspecified mocks a "realistic" random delay of
-// 20-50ms. The suite was written against v3's immediate responses, so restore
-// that default; individual mocks can still opt into a `delay`.
-MockLink.defaultOptions = { delay: 0 }
 
 if (typeof globalThis.TransformStream === 'undefined') {
   Object.assign(globalThis, { ReadableStream, TransformStream, WritableStream })
@@ -15,8 +9,6 @@ if (typeof globalThis.TransformStream === 'undefined') {
 
 configure({ asyncUtilTimeout: 2500 })
 
-// jsdom lacks the layout and pointer APIs Base UI popups (Select, Combobox,
-// Dialog, Tooltip, Menu) rely on. Stub them so the components mount and open.
 if (typeof globalThis.ResizeObserver === 'undefined') {
   class ResizeObserverStub {
     observe = vi.fn()
@@ -71,7 +63,6 @@ if (
   typeof Element !== 'undefined' &&
   typeof Element.prototype.getAnimations !== 'function'
 ) {
-  // Base UI waits for exit animations before unmounting popups.
   Element.prototype.getAnimations = vi.fn(() => [])
 }
 

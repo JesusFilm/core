@@ -9,8 +9,6 @@ import {
   journeySimpleVideoSchemaUpdate
 } from './journeySimpleTypes'
 
-// journeySimplePollOptionSchema tests
-
 describe('journeySimplePollOptionSchema (base, permissive)', () => {
   it('validates with only nextCard', () => {
     expect(
@@ -85,8 +83,6 @@ describe('journeySimplePollOptionSchemaUpdate (strict)', () => {
   })
 })
 
-// journeySimpleButtonSchema tests
-
 describe('journeySimpleButtonSchema (base, permissive)', () => {
   it('validates with only nextCard', () => {
     expect(
@@ -158,8 +154,6 @@ describe('journeySimpleButtonSchemaUpdate (strict)', () => {
     }
   })
 })
-
-// journeySimpleVideoSchema tests
 
 describe('journeySimpleVideoSchema (base, permissive)', () => {
   it('validates with only url', () => {
@@ -301,8 +295,6 @@ describe('journeySimpleVideoSchemaUpdate (strict)', () => {
     }
   })
 })
-
-// journeySimpleCardSchema tests
 
 describe('journeySimpleCardSchema (base, permissive)', () => {
   const base = { id: 'card-1', x: 0, y: 0 }

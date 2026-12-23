@@ -7,7 +7,8 @@ on:
       - stage
 jobs:
   affected:
-    runs-on: jfp-proxmox-core
+    # GitHub-hosted (see .github/ci-runners.md): only works out what to deploy.
+    runs-on: ubuntu-latest
     outputs:
       matrix: ${{ steps.set-matrix.outputs.matrix }}
     steps:
@@ -74,7 +75,12 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
       - name: Install Playwright Browsers
-        run: pnpm exec playwright install --with-deps
+        uses: ./.github/actions/install-playwright-browsers
+      - name: Install Google Chrome when missing
+        uses: ./.github/actions/install-playwright-browsers
+        with:
+          browsers: chrome
+          with-deps: 'false'
       - name: Run Playwright tests (Arclight stage)
         run: pnpm exec nx run arclight-e2e:e2e
         env:

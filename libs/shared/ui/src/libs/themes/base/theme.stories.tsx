@@ -188,7 +188,6 @@ export const Colors = {
   }
 }
 
-// Make sure this is consistent with palette in colors.ts
 const palette: Record<string, string> = {
   errorLight: '#FC624E',
   errorDark: '#DC3722',
@@ -322,7 +321,6 @@ const ViewportComponent = (args: ThemeStoryProps): ReactElement => {
                 display: 'none'
               }}
             >
-              {/* Test breakpoints.only() */}
               {`${variant.toUpperCase()}`}
             </Typography>
             <Typography
@@ -333,7 +331,6 @@ const ViewportComponent = (args: ThemeStoryProps): ReactElement => {
                 display: 'none'
               }}
             >
-              {/* Test useBreakpoints */}
               {breakpoints.xxl
                 ? 'Desktop'
                 : breakpoints.xl
@@ -363,7 +360,6 @@ const ViewportComponent = (args: ThemeStoryProps): ReactElement => {
           </>
         )
       })}
-      {/* Test breakpoints.up() */}
       <Box
         sx={{
           height: '30px',
@@ -397,7 +393,6 @@ const breakpoints = getTheme({
 export const Viewport = {
   ...ViewportTemplate,
   args: {
-    // Height of viewport will alter breakpoints display.
     variants: ['xs', 'sm', 'md', 'lg', 'xl', 'xxl']
   },
   parameters: {
@@ -406,7 +401,6 @@ export const Viewport = {
       viewports: [
         breakpoints.values.sm - 1,
         breakpoints.values.sm,
-        // Change to 960px when Chromatic can configure height
         breakpoints.values.md - 1,
         breakpoints.values.md,
         breakpoints.values.lg - 1,

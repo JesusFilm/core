@@ -475,11 +475,25 @@ describe('VideoInformation', () => {
       ])
     })
 
-    it('offers only labels valid under every parent', async () => {
+    it('offers every label under a collection', async () => {
       mockVideo({
         label: 'episode',
+        parents: [{ id: 'parent-id', label: 'collection' }]
+      })
+      render(
+        <MockedProvider mocks={[keywordsMock]}>
+          <VideoInformation videoId={mockVideoId} />
+        </MockedProvider>
+      )
+
+      expect(await openLabelOptions()).toHaveLength(8)
+    })
+
+    it('offers only labels valid under every parent', async () => {
+      mockVideo({
+        label: 'trailer',
         parents: [
-          { id: 'collection-id', label: 'collection' },
+          { id: 'film-id', label: 'featureFilm' },
           { id: 'series-id', label: 'series' }
         ]
       })
@@ -489,7 +503,10 @@ describe('VideoInformation', () => {
         </MockedProvider>
       )
 
-      expect(await openLabelOptions()).toEqual(['Episode'])
+      expect(await openLabelOptions()).toEqual([
+        'Trailer/Preview',
+        'Behind The Scenes'
+      ])
     })
 
     it('keeps a saved label that is not valid under the parent selectable', async () => {
@@ -824,13 +841,13 @@ describe('VideoInformation', () => {
       // blank.
       let currentVideo = {
         ...mockVideoData.adminVideo,
-        label: 'episode',
+        label: 'trailer',
         parents: [{ id: 'parent-id', label: 'series' }]
       }
       const refetch = vi.fn().mockImplementation(async () => {
         currentVideo = {
           ...currentVideo,
-          parents: [{ id: 'parent-id', label: 'collection' }]
+          parents: [{ id: 'parent-id', label: 'featureFilm' }]
         }
         return { data: { adminVideo: currentVideo } }
       })
@@ -855,7 +872,7 @@ describe('VideoInformation', () => {
 
       const user = userEvent.setup()
       await user.click(await screen.findByLabelText('Label'))
-      await user.click(screen.getByRole('option', { name: 'Trailer/Preview' }))
+      await user.click(screen.getByRole('option', { name: 'Episode' }))
 
       // Select "Published" to trigger the publish-validation refetch.
       fireEvent.mouseDown(screen.getByLabelText('Status'))
@@ -865,10 +882,10 @@ describe('VideoInformation', () => {
       await waitFor(() => expect(refetch).toHaveBeenCalled())
 
       expect(screen.getByRole('combobox', { name: 'Label' })).toHaveTextContent(
-        'Trailer/Preview'
+        'Episode'
       )
       expect(await openLabelOptions()).toEqual(
-        expect.arrayContaining(['Trailer/Preview'])
+        expect.arrayContaining(['Episode'])
       )
     })
 
