@@ -1,6 +1,10 @@
 import { type Mocked, type MockedFunction, vi } from 'vitest'
 
-import { CloudflareImage, ImageAspectRatio } from '@core/prisma/media/client'
+import {
+  CloudflareImage,
+  ImageAspectRatio,
+  MediaRole
+} from '@core/prisma/media/client'
 import { graphql } from '@core/shared/gql'
 
 import { getClient } from '../../../../test/client'
@@ -41,6 +45,21 @@ vi.mock('./service', () => ({
   createImageFromUrl: vi.fn(),
   deleteImage: vi.fn()
 }))
+
+interface MutationResult {
+  data?: unknown
+  errors?: { message: string; extensions?: { code?: string } }[]
+}
+
+function mockCallerRoles(roles: MediaRole[]): void {
+  prismaMock.userMediaRole.findUnique.mockResolvedValue({
+    id: 'userMediaRoleId',
+    userId: 'testUserId',
+    roles,
+    createdAt: new Date(),
+    updatedAt: new Date()
+  })
+}
 
 describe('cloudflareImage', () => {
   const client = getClient()
@@ -489,7 +508,8 @@ describe('cloudflareImage', () => {
         }
       `)
 
-      it('should return cloudflare image', async () => {
+      it('should return cloudflare image when a publisher links a video', async () => {
+        mockCallerRoles(['publisher'])
         mockCreateImageByDirectUpload.mockResolvedValue({
           id: 'id',
           uploadURL: 'testUrl'
@@ -539,6 +559,56 @@ describe('cloudflareImage', () => {
           }
         })
         expect(mockCreateImageByDirectUpload).toHaveBeenCalledWith()
+      })
+
+      it.each<{ roles: MediaRole[] }>([
+        { roles: [] },
+        { roles: ['youtubeAdmin', 'shortLinkAdmin'] }
+      ])(
+        'should refuse a videoId when the caller has roles $roles',
+        async ({ roles }) => {
+          mockCallerRoles(roles)
+
+          const result = (await authClient({
+            document: CREATE_CLOUDFLARE_UPLOAD_BY_FILE_MUTATION,
+            variables: {
+              input: { aspectRatio: ImageAspectRatio.hd, videoId: 'videoId' }
+            }
+          })) as MutationResult
+
+          expect(result.errors?.[0]?.extensions?.code).toBe('FORBIDDEN')
+          expect(mockCreateImageByDirectUpload).not.toHaveBeenCalled()
+          expect(prismaMock.cloudflareImage.create).not.toHaveBeenCalled()
+          expect(mockedQueue.add).not.toHaveBeenCalled()
+        }
+      )
+
+      it('should create an image without a videoId for a caller with no roles', async () => {
+        mockCreateImageByDirectUpload.mockResolvedValue({
+          id: 'id',
+          uploadURL: 'testUrl'
+        })
+        prismaMock.cloudflareImage.create.mockResolvedValue({
+          id: 'id',
+          userId: 'testUserId'
+        } as unknown as CloudflareImage)
+
+        const result = (await authClient({
+          document: CREATE_CLOUDFLARE_UPLOAD_BY_FILE_MUTATION,
+          variables: {
+            input: { aspectRatio: ImageAspectRatio.hd }
+          }
+        })) as MutationResult
+
+        expect(result.errors).toBeUndefined()
+        expect(prismaMock.cloudflareImage.create).toHaveBeenCalledWith(
+          expect.objectContaining({
+            data: expect.objectContaining({
+              userId: 'testUserId',
+              videoId: undefined
+            })
+          })
+        )
       })
 
       const CREATE_BY_FILE_WITH_JOURNEY_MUTATION = graphql(`
@@ -675,7 +745,8 @@ describe('cloudflareImage', () => {
         }
       `)
 
-      it('should return cloudflare image and queue blurhash job', async () => {
+      it('should return cloudflare image and queue blurhash job when a publisher links a video', async () => {
+        mockCallerRoles(['publisher'])
         mockCreateImageFromUrl.mockResolvedValue({ id: 'id' })
         prismaMock.cloudflareImage.create.mockResolvedValue({
           id: 'id',
@@ -728,6 +799,124 @@ describe('cloudflareImage', () => {
           'api-media-process-image-blurhash-job',
           { imageId: 'id' }
         )
+      })
+
+      it.each<{ roles: MediaRole[] }>([
+        { roles: [] },
+        { roles: ['youtubeAdmin', 'shortLinkAdmin'] }
+      ])(
+        'should refuse a videoId when the caller has roles $roles',
+        async ({ roles }) => {
+          mockCallerRoles(roles)
+
+          const result = (await authClient({
+            document: CREATE_CLOUDFLARE_UPLOAD_BY_URL_MUTATION,
+            variables: {
+              url: 'testUrl',
+              input: { aspectRatio: ImageAspectRatio.hd, videoId: 'videoId' }
+            }
+          })) as MutationResult
+
+          expect(result.errors?.[0]?.extensions?.code).toBe('FORBIDDEN')
+          expect(mockCreateImageFromUrl).not.toHaveBeenCalled()
+          expect(prismaMock.cloudflareImage.create).not.toHaveBeenCalled()
+          expect(mockedQueue.add).not.toHaveBeenCalled()
+        }
+      )
+
+      it('should create an image without a videoId for a caller with no roles', async () => {
+        mockCreateImageFromUrl.mockResolvedValue({ id: 'id' })
+        prismaMock.cloudflareImage.create.mockResolvedValue({
+          id: 'id',
+          userId: 'testUserId'
+        } as unknown as CloudflareImage)
+
+        const result = (await authClient({
+          document: CREATE_CLOUDFLARE_UPLOAD_BY_URL_MUTATION,
+          variables: {
+            url: 'testUrl',
+            input: { aspectRatio: ImageAspectRatio.hd }
+          }
+        })) as MutationResult
+
+        expect(result.errors).toBeUndefined()
+        expect(prismaMock.cloudflareImage.create).toHaveBeenCalledWith(
+          expect.objectContaining({
+            data: expect.objectContaining({
+              userId: 'testUserId',
+              videoId: undefined
+            })
+          })
+        )
+      })
+
+      describe('as an interop caller', () => {
+        const CREATE_BY_URL_AS_INTEROP_MUTATION = graphql(`
+          mutation createCloudflareUploadByUrlAsInterop(
+            $url: String!
+            $input: ImageInput
+          ) {
+            createCloudflareUploadByUrl(url: $url, input: $input) {
+              id
+            }
+          }
+        `)
+
+        const interopClient = getClient({
+          headers: {
+            'interop-token': 'test-token',
+            'x-forwarded-for': '1.1.1.1'
+          }
+        })
+
+        beforeEach(() => {
+          vi.stubEnv('INTEROP_TOKEN', 'test-token')
+          vi.stubEnv('NAT_ADDRESSES', '1.1.1.1')
+        })
+
+        afterEach(() => {
+          vi.unstubAllEnvs()
+        })
+
+        it('should refuse a videoId', async () => {
+          const result = (await interopClient({
+            document: CREATE_BY_URL_AS_INTEROP_MUTATION,
+            variables: {
+              url: 'testUrl',
+              input: { aspectRatio: ImageAspectRatio.hd, videoId: 'videoId' }
+            }
+          })) as MutationResult
+
+          expect(result.errors?.[0]?.extensions?.code).toBe('FORBIDDEN')
+          expect(mockCreateImageFromUrl).not.toHaveBeenCalled()
+          expect(prismaMock.cloudflareImage.create).not.toHaveBeenCalled()
+          expect(mockedQueue.add).not.toHaveBeenCalled()
+        })
+
+        it('should create an image without a videoId', async () => {
+          mockCreateImageFromUrl.mockResolvedValue({ id: 'id' })
+          prismaMock.cloudflareImage.create.mockResolvedValue({
+            id: 'id'
+          } as unknown as CloudflareImage)
+
+          const result = (await interopClient({
+            document: CREATE_BY_URL_AS_INTEROP_MUTATION,
+            variables: {
+              url: 'testUrl',
+              input: { aspectRatio: ImageAspectRatio.hd }
+            }
+          })) as MutationResult
+
+          expect(result.errors).toBeUndefined()
+          expect(prismaMock.cloudflareImage.create).toHaveBeenCalledWith(
+            expect.objectContaining({
+              data: expect.objectContaining({
+                userId: 'system-ai',
+                videoId: undefined
+              })
+            })
+          )
+        })
       })
 
       const CREATE_BY_URL_WITH_JOURNEY_MUTATION = graphql(`
@@ -869,7 +1058,8 @@ describe('cloudflareImage', () => {
         }
       `)
 
-      it('should return cloudflare image and queue blurhash job', async () => {
+      it('should return cloudflare image and queue blurhash job when a publisher links a video', async () => {
+        mockCallerRoles(['publisher'])
         mockCreateImageFromText.mockResolvedValue({ id: 'id' })
         prismaMock.cloudflareImage.create.mockResolvedValue({
           id: 'id',
@@ -920,6 +1110,55 @@ describe('cloudflareImage', () => {
         expect(mockedQueue.add).toHaveBeenCalledWith(
           'api-media-process-image-blurhash-job',
           { imageId: 'id' }
+        )
+      })
+
+      it.each<{ roles: MediaRole[] }>([
+        { roles: [] },
+        { roles: ['youtubeAdmin', 'shortLinkAdmin'] }
+      ])(
+        'should refuse a videoId when the caller has roles $roles',
+        async ({ roles }) => {
+          mockCallerRoles(roles)
+
+          const result = (await authClient({
+            document: CREATE_CLOUDFLARE_IMAGE_FROM_PROMPT_MUTATION,
+            variables: {
+              prompt: 'test prompt',
+              input: { aspectRatio: ImageAspectRatio.hd, videoId: 'videoId' }
+            }
+          })) as MutationResult
+
+          expect(result.errors?.[0]?.extensions?.code).toBe('FORBIDDEN')
+          expect(mockCreateImageFromText).not.toHaveBeenCalled()
+          expect(prismaMock.cloudflareImage.create).not.toHaveBeenCalled()
+          expect(mockedQueue.add).not.toHaveBeenCalled()
+        }
+      )
+
+      it('should create an image without a videoId for a caller with no roles', async () => {
+        mockCreateImageFromText.mockResolvedValue({ id: 'id' })
+        prismaMock.cloudflareImage.create.mockResolvedValue({
+          id: 'id',
+          userId: 'testUserId'
+        } as unknown as CloudflareImage)
+
+        const result = (await authClient({
+          document: CREATE_CLOUDFLARE_IMAGE_FROM_PROMPT_MUTATION,
+          variables: {
+            prompt: 'test prompt',
+            input: { aspectRatio: ImageAspectRatio.hd }
+          }
+        })) as MutationResult
+
+        expect(result.errors).toBeUndefined()
+        expect(prismaMock.cloudflareImage.create).toHaveBeenCalledWith(
+          expect.objectContaining({
+            data: expect.objectContaining({
+              userId: 'testUserId',
+              videoId: undefined
+            })
+          })
         )
       })
 
