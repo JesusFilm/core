@@ -11,7 +11,7 @@ import { type ReactElement, useRef, useState } from 'react'
 
 import type { AgentConnection } from '../../../libs/agentConnections'
 
-interface ConnectionAccessProps {
+interface DisconnectConnectionDialogProps {
   connection: AgentConnection
   defaultLabel: string
   csrf: string
@@ -21,7 +21,7 @@ interface ConnectionAccessProps {
   onComplete: () => void
 }
 
-export function ConnectionAccess({
+export function DisconnectConnectionDialog({
   connection,
   defaultLabel,
   csrf,
@@ -29,7 +29,7 @@ export function ConnectionAccess({
   send,
   onClose,
   onComplete
-}: ConnectionAccessProps): ReactElement {
+}: DisconnectConnectionDialogProps): ReactElement {
   const { t } = useTranslation('apps-journeys-admin')
   const requestPending = useRef(false)
   const [requestBusy, setBusy] = useState(false)

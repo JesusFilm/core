@@ -6,7 +6,7 @@ import { FlagsProvider } from '@core/shared/ui/FlagsProvider'
 
 import IndexPage from '../../pages'
 import { AI_SETUP_PROFILE } from '../../src/components/AiSetupBanner/AiSetupBanner'
-import { McpOnboardingProvider } from '../../src/components/McpOnboarding/McpOnboarding'
+import { McpOnboardingProvider } from '../../src/components/McpOnboarding'
 
 const query = vi.hoisted((): { type?: string } => ({}))
 vi.mock('firebase/auth', async (original) => ({

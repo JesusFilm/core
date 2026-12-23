@@ -19,11 +19,11 @@ import { FlagsProvider } from '@core/shared/ui/FlagsProvider'
 
 import createMatchMedia from '../../../test/createMatchMedia'
 import type { AgentConnection } from '../../libs/agentConnections'
-import { McpOnboardingProvider } from '../McpOnboarding/McpOnboarding'
+import { McpOnboardingProvider } from '../McpOnboarding'
 import { MainPanelHeader } from '../PageWrapper/MainPanelHeader/MainPanelHeader'
 import { ThemeProvider } from '../ThemeProvider'
 
-import { AgentSetup } from './AgentSetup/AgentSetup'
+import { AgentSetup } from './AgentSetup'
 import { ConnectedAgents } from './ConnectedAgents'
 import { formatConnectionExpiry } from './formatConnectionExpiry'
 

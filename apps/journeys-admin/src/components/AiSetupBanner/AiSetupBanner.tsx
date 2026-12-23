@@ -37,7 +37,7 @@ import {
 import { ADMIN_JOURNEY_AI_EDITING } from '../../libs/useAdminJourneyAiEditingQuery'
 import { GET_CUSTOM_DOMAINS } from '../../libs/useCustomDomainsQuery/useCustomDomainsQuery'
 import { useAgentPrompt } from '../AgentPrompt/AgentPrompt'
-import { useMcpOnboarding } from '../McpOnboarding/McpOnboarding'
+import { useMcpOnboarding } from '../McpOnboarding'
 
 const Banner = styled(Box, {
   shouldForwardProp: (prop) => prop !== 'collapsed'
