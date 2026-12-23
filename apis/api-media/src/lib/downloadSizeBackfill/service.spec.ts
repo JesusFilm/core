@@ -730,6 +730,8 @@ describe('runDownloadSizeBackfill', () => {
 
       it.each([
         ['has no bitrate yet', [{ ...rendition, bitrate: 0 }]],
+        ['has no height', [{ ...rendition, height: undefined }]],
+        ['has no width', [{ ...rendition, width: undefined }]],
         [
           'is listed twice with different bitrates',
           [rendition, { ...rendition, bitrate: 700000 }]

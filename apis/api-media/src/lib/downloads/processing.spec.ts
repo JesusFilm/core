@@ -1465,5 +1465,48 @@ describe('download processing utilities', () => {
         }
       })
     })
+
+    it.each([
+      ['is errored', { status: 'errored', filesize: '0', bitrate: 0 }],
+      ['has no metadata yet', { status: 'ready', filesize: '0', bitrate: 0 }]
+    ])(
+      'should fill fallbacks from the usable rendition when an earlier one at that resolution %s',
+      async (_case, unusable) => {
+        const usable = {
+          resolution: '270p',
+          status: 'ready',
+          filesize: '36617898',
+          height: 270,
+          width: 480,
+          bitrate: 601234
+        }
+        prismaMock.videoVariantDownload.create.mockResolvedValue({} as any)
+
+        await createDownloadsFromMuxAsset({
+          variantId: 'variant-1',
+          muxVideoAsset: {
+            playback_ids: [{ id: 'test-playback-id' }],
+            static_renditions: {
+              files: [{ resolution: '270p', ...unusable }, usable]
+            }
+          }
+        })
+
+        for (const quality of [
+          VideoVariantDownloadQuality.sd,
+          VideoVariantDownloadQuality.high
+        ]) {
+          expect(prismaMock.videoVariantDownload.create).toHaveBeenCalledWith({
+            data: expect.objectContaining({
+              quality,
+              size: 36617898,
+              height: 270,
+              width: 480,
+              bitrate: 601234
+            })
+          })
+        }
+      }
+    )
   })
 })

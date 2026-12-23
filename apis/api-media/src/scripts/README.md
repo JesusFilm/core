@@ -186,8 +186,8 @@ to a one-byte Range request). A size that cannot be measured is kept.
 size came from a ready static rendition on the URL's own playback ID, mapping
 them the way the Mux download processing does. Such a row is repairable when
 any of the four differs. All other rows, and Mux rows measured over HTTP, are
-checked for size only, as are those whose rendition has no filesize or bitrate
-yet or is listed twice with different values.
+checked for size only, as are those whose rendition has no filesize, bitrate
+or dimensions, or is listed twice with different values.
 
 A run that wrote anything then clears Arclight's cached media responses from
 Redis and queues an Algolia reindex of the affected videos, whose records hold

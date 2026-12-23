@@ -49,13 +49,15 @@ function isUrlOnAsset(url: string, muxAsset: MuxAssetLike | null): boolean {
 }
 
 // Only what Mux processing would itself write, and only when the ready
-// renditions agree on it, so a verify run never stores a guess.
+// renditions agree on it, so a verify run never stores a guess. A rendition
+// without dimensions is left out, so it cannot zero the stored ones.
 function agreedRenditionFields(
   files: Array<MuxStaticRenditionFile | null>
 ): MuxRenditionFields | undefined {
   const candidates = new Map<string, MuxRenditionFields>()
   for (const file of files) {
     if (file == null || !hasValidRenditionMetadata(file)) continue
+    if (!file.height || !file.width) continue
     const { bitrate, height, width } = mapMuxRenditionToDownloadMetadata(file)
     const fields = { bitrate, height, width }
     candidates.set(JSON.stringify(fields), fields)

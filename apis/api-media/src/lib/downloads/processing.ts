@@ -275,19 +275,23 @@ function buildMuxDownloadRows({
 
   // Fallback candidates must have usable metadata, otherwise we'd fall back
   // into the same zero size/bitrate problem the direct mapping just avoided.
-  const filesWithValidMetadata = muxVideoAsset.static_renditions.files.filter(
-    (file) => file == null || hasValidRenditionMetadata(file)
+  const usableFiles = muxVideoAsset.static_renditions.files.filter(
+    (file) =>
+      file != null &&
+      file.status !== 'skipped' &&
+      file.status !== 'errored' &&
+      hasValidRenditionMetadata(file)
   )
 
   // Check for sd fallback (if 360p is not available)
   if (!processedQualities.has(VideoVariantDownloadQuality.sd)) {
     const sdFallback = mapStaticResolutionTierToDownloadQualityWithFallback(
-      filesWithValidMetadata,
+      usableFiles,
       '360p'
     )
 
     if (sdFallback) {
-      const fallbackFile = muxVideoAsset.static_renditions.files.find(
+      const fallbackFile = usableFiles.find(
         (file) => file?.resolution === sdFallback.resolution
       )
 
@@ -311,12 +315,12 @@ function buildMuxDownloadRows({
   // Check for high fallback (if 720p is not available)
   if (!processedQualities.has(VideoVariantDownloadQuality.high)) {
     const highFallback = mapStaticResolutionTierToDownloadQualityWithFallback(
-      filesWithValidMetadata,
+      usableFiles,
       '720p'
     )
 
     if (highFallback) {
-      const fallbackFile = muxVideoAsset.static_renditions.files.find(
+      const fallbackFile = usableFiles.find(
         (file) => file?.resolution === highFallback.resolution
       )
 

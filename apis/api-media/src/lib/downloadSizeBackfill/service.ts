@@ -62,8 +62,9 @@ const DEFAULT_BATCH_SIZE = 500
 const DEFAULT_MUX_CONCURRENCY = 3
 const DEFAULT_R2_CONCURRENCY = 10
 const DEFAULT_LEGACY_CONCURRENCY = 3
-// Verify mode sends only HEAD requests to the R2 file host and covers the
-// whole catalog, so it can run wider there. Mux rows still query the
+// Verify mode sends the R2 file host only HEAD requests (a one-byte Range
+// request if that fails) and covers the whole catalog, so it can run wider
+// there. Mux rows still query the
 // rate-limited Mux API and keep its default.
 const VERIFY_CONCURRENCY = 20
 
