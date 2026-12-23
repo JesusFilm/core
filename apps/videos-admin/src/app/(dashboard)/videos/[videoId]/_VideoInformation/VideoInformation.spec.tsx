@@ -1443,5 +1443,391 @@ describe('VideoInformation', () => {
         { variant: 'error' }
       )
     })
+
+    describe('after a save', () => {
+      // `useSuspenseQuery` keeps returning the load-time video here, as the
+      // real cache does: the mutation response never updates `adminVideo`.
+      async function saveUrl(url: string): Promise<void> {
+        fireEvent.change(screen.getByLabelText('Video URL'), {
+          target: { value: url }
+        })
+        const saveButton = screen.getByRole('button', { name: 'Save' })
+        await waitFor(() => expect(saveButton).toBeEnabled())
+        fireEvent.click(saveButton)
+      }
+
+      async function selectStatus(status: string): Promise<void> {
+        fireEvent.mouseDown(screen.getByLabelText('Status'))
+        fireEvent.click(await screen.findByRole('option', { name: status }))
+        await waitFor(() =>
+          expect(screen.getByLabelText('Status')).toHaveTextContent(status)
+        )
+      }
+
+      async function expectSaved(times: number): Promise<void> {
+        await waitFor(() =>
+          expect(
+            mockEnqueueSnackbar.mock.calls.filter(
+              ([message]) => message === 'Successfully updated video information'
+            )
+          ).toHaveLength(times)
+        )
+        await waitFor(() =>
+          expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled()
+        )
+      }
+
+      it('publish, then rename shows the confirmation dialog', async () => {
+        const publishMock = updateVideoInformationMock({
+          slug: 'test-video',
+          published: true
+        })
+        const renameMock = updateVideoInformationMock({
+          slug: 'new-slug',
+          published: true
+        })
+
+        render(
+          <MockedProvider mocks={[keywordsMock, publishMock, renameMock]}>
+            <VideoInformation videoId={mockVideoId} />
+          </MockedProvider>
+        )
+
+        await selectStatus('Published')
+        fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+        await expectSaved(1)
+
+        await saveUrl('new-slug')
+
+        expect(await screen.findByRole('dialog')).toHaveTextContent(
+          'from jesusfilm.org/watch/test-video to jesusfilm.org/watch/new-slug'
+        )
+        expect(renameMock.result).not.toHaveBeenCalled()
+      })
+
+      it('unpublish, then rename saves without the confirmation dialog', async () => {
+        mockVideo(publishedVideoData)
+        const unpublishMock = updateVideoInformationMock({
+          slug: 'test-video',
+          published: false
+        })
+        const renameMock = updateVideoInformationMock({
+          slug: 'new-slug',
+          published: false
+        })
+
+        render(
+          <MockedProvider mocks={[keywordsMock, unpublishMock, renameMock]}>
+            <VideoInformation videoId={mockVideoId} />
+          </MockedProvider>
+        )
+
+        await selectStatus('Draft')
+        fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+        await expectSaved(1)
+
+        await saveUrl('new-slug')
+
+        await waitFor(() => expect(renameMock.result).toHaveBeenCalled())
+        expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+      })
+
+      it("rename twice shows the saved slug as 'from' in the second dialog", async () => {
+        mockVideo(publishedVideoData)
+        const firstRenameMock = updateVideoInformationMock({
+          slug: 'second-slug',
+          published: true
+        })
+
+        render(
+          <MockedProvider mocks={[keywordsMock, firstRenameMock]}>
+            <VideoInformation videoId={mockVideoId} />
+          </MockedProvider>
+        )
+
+        await saveUrl('second-slug')
+        await screen.findByRole('dialog')
+        fireEvent.click(screen.getByRole('button', { name: 'Change URL' }))
+        await expectSaved(1)
+        await waitFor(() =>
+          expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+        )
+
+        await saveUrl('third-slug')
+
+        expect(await screen.findByRole('dialog')).toHaveTextContent(
+          'from jesusfilm.org/watch/second-slug to jesusfilm.org/watch/third-slug'
+        )
+      })
+
+      it('links to the public page at the saved slug', async () => {
+        const renameMock = updateVideoInformationMock({
+          slug: 'new-slug',
+          published: false
+        })
+
+        render(
+          <MockedProvider mocks={[keywordsMock, renameMock]}>
+            <VideoInformation videoId={mockVideoId} />
+          </MockedProvider>
+        )
+
+        const publicPageLink = screen.getByRole('link', {
+          name: 'View public watch page'
+        })
+        expect(publicPageLink).toHaveAttribute(
+          'href',
+          expect.stringContaining('/watch/test-video.html/en.html')
+        )
+
+        await saveUrl('new-slug')
+        await expectSaved(1)
+
+        expect(publicPageLink).toHaveAttribute(
+          'href',
+          expect.stringContaining('/watch/new-slug.html/en.html')
+        )
+      })
+
+      it('enables the public page link once the video is published', async () => {
+        const publishMock = updateVideoInformationMock({
+          slug: 'test-video',
+          published: true
+        })
+
+        render(
+          <MockedProvider mocks={[keywordsMock, publishMock]}>
+            <VideoInformation videoId={mockVideoId} />
+          </MockedProvider>
+        )
+
+        const publicPageLink = screen.getByRole('link', {
+          name: 'View public watch page'
+        })
+        expect(publicPageLink).toHaveAttribute('aria-disabled', 'true')
+
+        await selectStatus('Published')
+        fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+        await expectSaved(1)
+
+        expect(publicPageLink).not.toHaveAttribute('aria-disabled')
+      })
+    })
+
+    it('asks for confirmation when a refetch shows the video was published elsewhere', async () => {
+      // The form loads a draft, then another publisher publishes it. Picking
+      // "Published" refetches the video, which now reports it as live.
+      let currentData: typeof mockVideoData = mockVideoData
+      const refetch = vi.fn().mockImplementation(async () => {
+        currentData = publishedVideoData
+        return { data: currentData }
+      })
+      ;(
+        useSuspenseQuery as MockedFunction<typeof useSuspenseQuery>
+      ).mockImplementation(() => ({
+        data: currentData,
+        fetchMore: vi.fn(),
+        subscribeToMore: vi.fn(),
+        client: {} as any,
+        error: undefined,
+        dataState: 'complete' as const,
+        networkStatus: NetworkStatus.ready,
+        refetch
+      }))
+      const renameMock = updateVideoInformationMock({
+        slug: 'new-slug',
+        published: true
+      })
+
+      render(
+        <MockedProvider mocks={[keywordsMock, renameMock]}>
+          <VideoInformation videoId={mockVideoId} />
+        </MockedProvider>
+      )
+
+      fireEvent.mouseDown(screen.getByLabelText('Status'))
+      fireEvent.click(await screen.findByRole('option', { name: 'Published' }))
+      await waitFor(() =>
+        expect(screen.getByLabelText('Status')).toHaveTextContent('Published')
+      )
+      fireEvent.change(screen.getByLabelText('Video URL'), {
+        target: { value: 'new-slug' }
+      })
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+
+      expect(await screen.findByRole('dialog')).toHaveTextContent(
+        'Change Video URL?'
+      )
+      expect(renameMock.result).not.toHaveBeenCalled()
+    })
+
+    describe('when the save fails', () => {
+      function failedRenameMock(
+        failure: Pick<MockLink.MockedResponse, 'result' | 'error'>,
+        { slug = 'new-slug', published = false } = {}
+      ): MockLink.MockedResponse {
+        return {
+          request: updateVideoInformationMock({ slug, published }).request,
+          ...failure
+        }
+      }
+
+      it.each([
+        {
+          name: 'a non-slug GraphQL error',
+          failure: {
+            result: {
+              errors: [
+                {
+                  message: 'Something broke',
+                  extensions: { code: 'INTERNAL_SERVER_ERROR' }
+                }
+              ]
+            }
+          }
+        },
+        {
+          name: 'a network error',
+          failure: { error: new Error('Failed to fetch') }
+        }
+      ])(
+        'shows the failure snackbar and leaves the form dirty on $name',
+        async ({ failure }) => {
+          render(
+            <MockedProvider mocks={[keywordsMock, failedRenameMock(failure)]}>
+              <VideoInformation videoId={mockVideoId} />
+            </MockedProvider>
+          )
+
+          const urlInput = screen.getByLabelText('Video URL')
+          fireEvent.change(urlInput, { target: { value: 'new-slug' } })
+          fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+
+          await waitFor(() =>
+            expect(mockEnqueueSnackbar).toHaveBeenCalledWith(
+              'Failed to update video information',
+              { variant: 'error' }
+            )
+          )
+          expect(mockEnqueueSnackbar).not.toHaveBeenCalledWith(
+            'Successfully updated video information',
+            { variant: 'success' }
+          )
+          expect(urlInput).toHaveValue('new-slug')
+          expect(urlInput).toHaveAttribute('aria-invalid', 'false')
+          expect(
+            screen.getByRole('button', { name: 'Cancel' })
+          ).toBeInTheDocument()
+          await waitFor(() =>
+            expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled()
+          )
+        }
+      )
+
+      it('sends a uniqueness error on another field to the snackbar', async () => {
+        render(
+          <MockedProvider
+            mocks={[
+              keywordsMock,
+              failedRenameMock({
+                result: {
+                  errors: [
+                    {
+                      message: 'Keyword already exists',
+                      extensions: {
+                        code: 'NOT_UNIQUE_ERROR',
+                        location: [
+                          { path: ['input', 'keywordIds'], value: 'keyword-1' }
+                        ]
+                      }
+                    }
+                  ]
+                }
+              })
+            ]}
+          >
+            <VideoInformation videoId={mockVideoId} />
+          </MockedProvider>
+        )
+
+        const urlInput = screen.getByLabelText('Video URL')
+        fireEvent.change(urlInput, { target: { value: 'new-slug' } })
+        fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+
+        await waitFor(() =>
+          expect(mockEnqueueSnackbar).toHaveBeenCalledWith(
+            'Failed to update video information',
+            { variant: 'error' }
+          )
+        )
+        expect(urlInput).toHaveAttribute('aria-invalid', 'false')
+        expect(
+          screen.queryByText('Keyword already exists')
+        ).not.toBeInTheDocument()
+      })
+
+      it('shows a collision after confirming on the URL field and lets the publisher save again', async () => {
+        mockVideo(publishedVideoData)
+        const retryMock = updateVideoInformationMock({
+          slug: 'free-slug',
+          published: true
+        })
+
+        render(
+          <MockedProvider
+            mocks={[
+              keywordsMock,
+              failedRenameMock(
+                {
+                  result: {
+                    errors: [
+                      {
+                        message: 'Video slug already exists',
+                        extensions: {
+                          code: 'NOT_UNIQUE_ERROR',
+                          location: [
+                            { path: ['input', 'slug'], value: 'taken-slug' }
+                          ]
+                        }
+                      }
+                    ]
+                  }
+                },
+                { slug: 'taken-slug', published: true }
+              ),
+              retryMock
+            ]}
+          >
+            <VideoInformation videoId={mockVideoId} />
+          </MockedProvider>
+        )
+
+        const urlInput = screen.getByLabelText('Video URL')
+        fireEvent.change(urlInput, { target: { value: 'taken-slug' } })
+        fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+        await screen.findByRole('dialog')
+        fireEvent.click(screen.getByRole('button', { name: 'Change URL' }))
+
+        await waitFor(() =>
+          expect(urlInput).toHaveAccessibleDescription(
+            'Video slug already exists'
+          )
+        )
+        expect(urlInput).toHaveAttribute('aria-invalid', 'true')
+        await waitFor(() =>
+          expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+        )
+
+        fireEvent.change(urlInput, { target: { value: 'free-slug' } })
+        const saveButton = screen.getByRole('button', { name: 'Save' })
+        await waitFor(() => expect(saveButton).toBeEnabled())
+        fireEvent.click(saveButton)
+        await screen.findByRole('dialog')
+        fireEvent.click(screen.getByRole('button', { name: 'Change URL' }))
+
+        await waitFor(() => expect(retryMock.result).toHaveBeenCalled())
+        await waitFor(() => expect(urlInput).toHaveValue('free-slug'))
+      })
+    })
   })
 })

@@ -226,6 +226,14 @@ export function VideoInformation({
   // edited it, so saving a form loaded before someone else renamed the
   // video cannot rename it back.
   const [slugBaseline, setSlugBaseline] = useState(data.adminVideo.slug)
+  // Whether the video is live, as far as this form knows. The mutation
+  // response never updates `data.adminVideo` (the cache resolves it through an
+  // `AdminVideo` reference, but the type is `Video`), so after a save the query
+  // value still says what it said on load. It advances after a successful save
+  // and on the publish refetch, which catches a video published elsewhere.
+  const [publishedBaseline, setPublishedBaseline] = useState(
+    data.adminVideo.published === true
+  )
 
   // If the query data is in sync, clear the local createdTitleId
   useEffect(() => {
@@ -244,6 +252,7 @@ export function VideoInformation({
     const missingFields: string[] = []
     const video = freshData?.adminVideo
     if (video == null) return ['Title']
+    setPublishedBaseline(video.published === true)
 
     // Check if video has a title - use current form value if provided, otherwise use saved value
     const titleToCheck = currentTitle?.trim() || video.title?.[0]?.value?.trim()
@@ -414,7 +423,7 @@ export function VideoInformation({
     const slugChanged = values.url.trim() !== slugBaseline
     // A published video's URL is live on Watch, so renaming it needs an
     // explicit confirmation before anything is sent.
-    if (data.adminVideo.published === true && slugChanged) {
+    if (publishedBaseline && slugChanged) {
       setPendingSlugChange({ values, helpers })
       return
     }
@@ -542,6 +551,9 @@ export function VideoInformation({
     const savedSlug = result.data?.videoUpdate?.slug ?? slug
     setLabelBaseline(savedLabel)
     setSlugBaseline(savedSlug)
+    setPublishedBaseline(
+      result.data?.videoUpdate?.published ?? values.published === 'published'
+    )
     resetForm({ values: { ...values, label: savedLabel, url: savedSlug } })
     router.push('?', { scroll: false })
   }
@@ -730,7 +742,7 @@ export function VideoInformation({
                   <Button
                     variant="outlined"
                     color="primary"
-                    href={`${process.env.NEXT_PUBLIC_WATCH_URL ?? ''}/watch/${data.adminVideo.slug}.html/${data.adminVideo.variant?.language.slug}.html`}
+                    href={`${process.env.NEXT_PUBLIC_WATCH_URL ?? ''}/watch/${slugBaseline}.html/${data.adminVideo.variant?.language.slug}.html`}
                     target="_blank"
                     rel="noopener noreferrer"
                     startIcon={<OpenInNewIcon />}
@@ -739,9 +751,7 @@ export function VideoInformation({
                       alignSelf: { xs: 'stretch', sm: 'center' },
                       whiteSpace: 'nowrap'
                     }}
-                    disabled={
-                      !(data.adminVideo.published && data.adminVideo.variant)
-                    }
+                    disabled={!(publishedBaseline && data.adminVideo.variant)}
                   >
                     View Public Page
                   </Button>
@@ -794,7 +804,7 @@ export function VideoInformation({
               }}
             >
               <Typography variant="body1">
-                {`This video is published. Its URL will change from ${jesusFilmUrl}${data.adminVideo.slug} to ${jesusFilmUrl}${pendingSlugChange?.values.url.trim() ?? ''}. The old URL will keep working.`}
+                {`This video is published. Its URL will change from ${jesusFilmUrl}${slugBaseline} to ${jesusFilmUrl}${pendingSlugChange?.values.url.trim() ?? ''}. The old URL will keep working.`}
               </Typography>
             </Dialog>
           </Form>
