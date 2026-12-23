@@ -6,14 +6,26 @@ import type { Logger } from 'pino'
 import { connection } from './connection'
 import type { RedisConnectionConfig } from './connection'
 
-type RunIfLeaderOptions = {
+type RunIfLeaderBaseOptions = {
   lockKey: string
   lockTtlMs?: number
   contend?: boolean
   contendDelayMs?: number
   logger?: Logger
-  onLeadershipLoss?: 'contend' | 'exit' | 'shutdown'
-  onLeadershipLossShutdown?: () => Promise<void> | void
+}
+
+export type RunIfLeaderOptions = RunIfLeaderBaseOptions &
+  (
+    | {
+        onLeadershipLoss: 'shutdown'
+        onLeadershipLossShutdown: () => Promise<void> | void
+      }
+    | { onLeadershipLoss?: 'contend' | 'exit' }
+  )
+
+type OwnershipDeadline = {
+  monotonicDeadline: number
+  wallDeadline: number
 }
 
 const DEFAULT_LOCK_TTL_MS = 60_000
@@ -30,6 +42,7 @@ export async function runIfLeader(
   const contendDelayMs = options.contendDelayMs ?? DEFAULT_CONTEND_DELAY_MS
   const logger = options.logger
   const onLeadershipLoss = options.onLeadershipLoss ?? 'contend'
+  const renewIntervalMs = Math.floor(lockTtlMs / 2)
 
   const isUrlConfig = (cfg: RedisConnectionConfig): cfg is { url: string } =>
     'url' in cfg
@@ -81,7 +94,13 @@ export async function runIfLeader(
     .toString(36)
     .slice(2)}`
 
+  let resolveLeaderTaskRan: () => void = () => undefined
+  const leaderTaskRan = new Promise<void>((resolve) => {
+    resolveLeaderTaskRan = resolve
+  })
+
   let isLeader = false
+  let leaseGeneration = 0
   let taskHasRun = false
   let renewInterval: NodeJS.Timeout | undefined
   let contendInterval: NodeJS.Timeout | undefined
@@ -107,18 +126,20 @@ export async function runIfLeader(
     renewInterval = undefined
   }
 
+  const renewLock = async (): Promise<number> =>
+    (await redis.eval(
+      renewScript,
+      1,
+      lockKey,
+      instanceId,
+      String(lockTtlMs)
+    )) as number
+
   const startRenewal = (): void => {
-    const renewIntervalMs = Math.floor(lockTtlMs / 2)
     renewInterval = setInterval(() => {
       void (async () => {
         try {
-          const result = (await redis.eval(
-            renewScript,
-            1,
-            lockKey,
-            instanceId,
-            String(lockTtlMs)
-          )) as number
+          const result = await renewLock()
           if (result === 0) {
             if (isLeader) logger?.warn({ lockKey }, 'lost leader lock')
             isLeader = false
@@ -140,13 +161,13 @@ export async function runIfLeader(
         process.exit()
       }
 
-      if (onLeadershipLoss === 'shutdown') {
+      if (options.onLeadershipLoss === 'shutdown') {
         logger?.info(
           { lockKey },
           'running shutdown hook due to leadership loss'
         )
         try {
-          await options.onLeadershipLossShutdown?.()
+          await options.onLeadershipLossShutdown()
         } catch (error) {
           logger?.error({ error }, 'shutdown hook failed after leadership loss')
         }
@@ -160,19 +181,94 @@ export async function runIfLeader(
     }
   }
 
-  const runTaskOnce = async (): Promise<void> => {
-    if (taskHasRun) return
+  const waitForNextRenewal = (): Promise<void> =>
+    new Promise((resolve) => setTimeout(resolve, renewIntervalMs))
+
+  const isRenewingLease = (generation: number): boolean =>
+    isLeader && generation === leaseGeneration && renewInterval != null
+
+  const isBeforeDeadline = (deadline: OwnershipDeadline): boolean =>
+    performance.now() < deadline.monotonicDeadline &&
+    Date.now() < deadline.wallDeadline
+
+  const confirmLeaseOwnership = async (
+    generation: number
+  ): Promise<OwnershipDeadline | undefined> => {
+    while (isRenewingLease(generation)) {
+      const deadline: OwnershipDeadline = {
+        monotonicDeadline: performance.now() + lockTtlMs,
+        wallDeadline: Date.now() + lockTtlMs
+      }
+      try {
+        const renewed = (await renewLock()) !== 0
+        if (!renewed || !isRenewingLease(generation)) return undefined
+        if (isBeforeDeadline(deadline)) return deadline
+        logger?.warn(
+          { lockKey, lockTtlMs },
+          'leader lock renewal reply arrived after lease deadline; reconfirming'
+        )
+      } catch (error) {
+        logger?.error({ error }, 'failed to verify leader lock before retry')
+        if (!isRenewingLease(generation)) return undefined
+        await waitForNextRenewal()
+      }
+    }
+    return undefined
+  }
+
+  let inFlightTaskRun: Promise<void> | undefined
+  const startTaskRun = (): Promise<void> => {
+    let resolveRun: () => void = () => undefined
+    const run = new Promise<void>((resolve) => {
+      resolveRun = resolve
+    })
+    inFlightTaskRun = run
     try {
-      await task()
-      taskHasRun = true
+      const result = task()
+      void Promise.resolve(result)
+        .then(
+          () => {
+            taskHasRun = true
+          },
+          (error: unknown) => {
+            logger?.error({ error }, 'leader task execution failed')
+          }
+        )
+        .finally(() => {
+          if (inFlightTaskRun === run) inFlightTaskRun = undefined
+          resolveRun()
+        })
     } catch (error) {
       logger?.error({ error }, 'leader task execution failed')
+      if (inFlightTaskRun === run) inFlightTaskRun = undefined
+      resolveRun()
+    }
+    return run
+  }
+  const runTaskOnce = async (generation: number): Promise<void> => {
+    if (taskHasRun) return
+    const earlierRun = inFlightTaskRun
+    if (earlierRun == null) return startTaskRun()
+    await earlierRun
+    while (!taskHasRun && isRenewingLease(generation)) {
+      const confirmed = await confirmLeaseOwnership(generation)
+      if (confirmed == null || taskHasRun || !isRenewingLease(generation)) {
+        return
+      }
+      if (!isBeforeDeadline(confirmed)) continue
+      if (inFlightTaskRun != null) {
+        await inFlightTaskRun
+        continue
+      }
+      return startTaskRun()
     }
   }
 
   const becomeLeader = async (): Promise<void> => {
     if (isLeader) return
     isLeader = true
+    leaseGeneration += 1
+    const generation = leaseGeneration
     if (contendInterval != null) clearInterval(contendInterval)
     contendInterval = undefined
     logger?.info(
@@ -180,7 +276,8 @@ export async function runIfLeader(
       'acquired leader lock; initializing workers'
     )
     startRenewal()
-    await runTaskOnce()
+    await runTaskOnce(generation)
+    if (taskHasRun || generation === leaseGeneration) resolveLeaderTaskRan()
   }
 
   const tryAcquire = async (): Promise<void> => {
@@ -244,8 +341,7 @@ export async function runIfLeader(
 
   if (contend) {
     startContending()
-    // eslint-disable-next-line @typescript-eslint/no-empty-function
-    return new Promise<void>(() => {})
+    return leaderTaskRan
   }
 
   logger?.info(
