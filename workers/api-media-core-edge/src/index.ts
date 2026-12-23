@@ -2,6 +2,12 @@ import { VIDEO, notFound, withCors } from './http'
 import { fromNz } from './nz'
 import { fromR2 } from './r2'
 
+const BACKUPS_PREFIX = 'backups/'
+
+function isBlockedKey(key: string): boolean {
+  return key === 'backups' || key.startsWith(BACKUPS_PREFIX)
+}
+
 export interface Env {
   /** api-media's R2 bucket (`prd-api-media-core` in prod). */
   MEDIA: R2Bucket
@@ -40,7 +46,7 @@ export default {
     } catch {
       return notFound()
     }
-    if (key === '') return notFound()
+    if (key === '' || isBlockedKey(key)) return notFound()
 
     if (VIDEO.test(key)) {
       const response = await fromNz(request, url)

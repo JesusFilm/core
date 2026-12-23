@@ -6,13 +6,13 @@ Since 2026-12-04 21:50 UTC every request to its public domain,
 
 ## What it does
 
-| Request                                                  | Served from                                                                |
-| -------------------------------------------------------- | -------------------------------------------------------------------------- |
-| Video key: `.mp4`, `.mov`, `.m4v` (any case)             | NZ S3 mirror `https://s3.jesusfilm.nz/prd-api-media-core/<key>`, else R2   |
-| Anything else (`.srt`, `.vtt`, audiopreview, flags, ...) | R2, through the `MEDIA` binding. Subtitles are deliberately never from NZ. |
-| `OPTIONS`                                                | `204` preflight (`GET, HEAD`, echoes the requested headers, max-age 1 day) |
-| Any other method                                         | `405`, `Allow: GET, HEAD, OPTIONS`                                         |
-| Empty key, or a path that is not valid percent-encoding  | `404`                                                                      |
+| Request                                                          | Served from                                                                |
+| ---------------------------------------------------------------- | -------------------------------------------------------------------------- |
+| Video key: `.mp4`, `.mov`, `.m4v` (any case)                     | NZ S3 mirror `https://s3.jesusfilm.nz/prd-api-media-core/<key>`, else R2   |
+| Anything else (`.srt`, `.vtt`, audiopreview, flags, ...)         | R2, through the `MEDIA` binding. Subtitles are deliberately never from NZ. |
+| `OPTIONS`                                                        | `204` preflight (`GET, HEAD`, echoes the requested headers, max-age 1 day) |
+| Any other method                                                 | `405`, `Allow: GET, HEAD, OPTIONS`                                         |
+| Empty key, invalid percent-encoding, or any key under `backups/` | `404`                                                                      |
 
 Every response carries `Access-Control-Allow-Origin: *` and
 `Access-Control-Expose-Headers: Access-Control-Allow-Origin,ETag`, and every

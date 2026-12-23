@@ -14,7 +14,7 @@ module "ecs-task" {
   doppler_token                  = var.doppler_token
   plain_environment              = var.plain_environment
   environment_variables          = concat(local.environment_variables, var.additional_environment_variables)
-  optional_environment_variables = var.optional_environment_variables
+  optional_environment_variables = setunion(var.optional_environment_variables, toset(local.optional_environment_variables))
   alb_listener_arn               = module.alb-listener.arn
   alb_dns_name                   = var.alb.dns_name
   dd_source                      = "graphql-yoga"

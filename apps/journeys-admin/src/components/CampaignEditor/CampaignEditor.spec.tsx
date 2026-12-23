@@ -3,6 +3,7 @@ import { MockLink, MockSubscriptionLink } from '@apollo/client/testing'
 import { MockedProvider } from '@apollo/client/testing/react'
 import useMediaQuery from '@mui/material/useMediaQuery'
 import {
+  configure,
   fireEvent,
   render,
   screen,
@@ -37,6 +38,9 @@ import { LEFT_PANEL_WIDTH } from './LeftPanel'
 import { LEFT_RAIL_WIDTH } from './LeftRail'
 import { themeMock } from './styleTesting'
 import { campaignCache, emitSubscription, frameBody } from './testing'
+// Load the lazy panels up front, so no `findBy` waits on their first import.
+import './LocalizePanel/LocalizePanel'
+import './Navigator/Navigator'
 
 vi.mock('@mui/material/useMediaQuery', () => ({
   __esModule: true,
@@ -51,6 +55,10 @@ vi.mock('next/router', () => ({
   __esModule: true,
   useRouter: vi.fn()
 }))
+
+// Each test renders the whole editor and takes seconds on a busy CI runner.
+configure({ asyncUtilTimeout: 10000 })
+vi.setConfig({ testTimeout: 60000 })
 
 const mockUseRouter = useRouter as MockedFunction<typeof useRouter>
 

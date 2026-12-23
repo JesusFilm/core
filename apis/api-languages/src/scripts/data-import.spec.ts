@@ -17,7 +17,8 @@ vi.mock('fs', () => {
   })
   const promises = {
     mkdir: vi.fn().mockResolvedValue(undefined),
-    unlink: vi.fn().mockResolvedValue(undefined),
+    mkdtemp: vi.fn((prefix: string) => Promise.resolve(`${prefix}abc123`)),
+    rm: vi.fn().mockResolvedValue(undefined),
     access: vi.fn().mockResolvedValue(undefined),
     stat: vi.fn().mockResolvedValue({ size: 1000 }),
     readFile: vi
@@ -114,6 +115,11 @@ describe('data-import script', () => {
       PG_DATABASE_URL_LANGUAGES:
         'postgresql://postgres:postgres@localhost:5432/languages?schema=public'
     }
+    delete process.env.DB_BACKUP_JWT
+    delete process.env.DB_BACKUP_EMAIL
+    delete process.env.DB_BACKUP_PASSWORD
+    delete process.env.DB_BACKUP_GATEWAY_URL
+    delete process.env.GATEWAY_URL
   })
 
   afterEach(() => {
@@ -158,14 +164,210 @@ describe('data-import script', () => {
     )
 
     // Verify cleanup was performed
-    expect(fsPromises.unlink).toHaveBeenCalledTimes(3) // Now cleaning up 3 files (gzipped, sql, and processed sql)
+    expect(fsPromises.rm).toHaveBeenCalledTimes(1)
+    expect(fsPromises.rm).toHaveBeenCalledWith(
+      expect.stringMatching(/\/imports\/languages-abc123$/),
+      { recursive: true, force: true }
+    )
 
     // Verify process exit
     expect(process.exit).toHaveBeenCalledWith(0)
   })
 
-  it('should throw an error if DB_SEED_PATH is not set', async () => {
+  it('should fetch a presigned backup URL from api-gateway when DB_BACKUP_JWT is set and redact query params in logs', async () => {
     delete process.env.DB_SEED_PATH
+    process.env.DB_BACKUP_JWT = 'test-firebase-jwt'
+    process.env.DB_BACKUP_GATEWAY_URL = 'https://gateway.example.com/'
+
+    const signedUrl =
+      'https://r2.example.com/signed/languages-backup.sql.gz?X-Amz-Signature=super-secret-sig'
+    const mockFetch = global.fetch as Mock
+    mockFetch.mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      statusText: 'OK',
+      json: vi.fn().mockResolvedValueOnce({
+        data: {
+          languagesDatabaseBackup: {
+            url: signedUrl,
+            expiresAt: '2026-12-21T12:00:00.000Z',
+            size: 1000,
+            lastModified: '2026-12-21T00:05:00.000Z'
+          }
+        }
+      })
+    })
+
+    await main()
+
+    expect(mockFetch).toHaveBeenNthCalledWith(
+      1,
+      'https://gateway.example.com/',
+      expect.objectContaining({
+        method: 'POST',
+        redirect: 'error',
+        headers: expect.objectContaining({
+          Authorization: 'JWT test-firebase-jwt'
+        })
+      })
+    )
+    expect(mockFetch).toHaveBeenNthCalledWith(
+      2,
+      signedUrl,
+      expect.objectContaining({ redirect: 'error' })
+    )
+    const loggedLines = (console.log as Mock).mock.calls
+      .flat()
+      .map(String)
+      .join('\n')
+    expect(loggedLines).toContain(
+      'https://r2.example.com/signed/languages-backup.sql.gz'
+    )
+    expect(loggedLines).not.toContain('super-secret-sig')
+    expect(process.exit).toHaveBeenCalledWith(0)
+  })
+
+  it('should prefer explicit DB_SEED_PATH over gateway credentials when both are set', async () => {
+    process.env.DB_SEED_PATH = 'https://custom-mirror.example.com/snapshots'
+    process.env.DB_BACKUP_JWT = 'expired-or-unused-jwt'
+    process.env.FIREBASE_API_KEY = 'firebase-key'
+    process.env.DB_BACKUP_EMAIL = 'dev@example.com'
+    process.env.DB_BACKUP_PASSWORD = 'password'
+
+    await main()
+
+    expect(global.fetch).toHaveBeenCalledTimes(1)
+    expect(global.fetch).toHaveBeenCalledWith(
+      'https://custom-mirror.example.com/snapshots/languages-backup.sql.gz',
+      expect.any(Object)
+    )
+    expect(process.exit).toHaveBeenCalledWith(0)
+  })
+
+  it('should preserve leading and trailing whitespace in DB_BACKUP_PASSWORD during Firebase sign-in', async () => {
+    delete process.env.DB_SEED_PATH
+    delete process.env.DB_BACKUP_JWT
+    process.env.FIREBASE_API_KEY = 'firebase-key'
+    process.env.DB_BACKUP_EMAIL = 'dev@example.com'
+    process.env.DB_BACKUP_PASSWORD = '  padded-password  '
+    process.env.DB_BACKUP_GATEWAY_URL = 'https://gateway.example.com/'
+
+    const mockFetch = global.fetch as Mock
+    mockFetch
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        statusText: 'OK',
+        json: vi.fn().mockResolvedValueOnce({ idToken: 'signed-in-jwt' })
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        statusText: 'OK',
+        json: vi.fn().mockResolvedValueOnce({
+          data: {
+            languagesDatabaseBackup: {
+              url: 'https://r2.example.com/signed/languages-backup.sql.gz?sig=1',
+              expiresAt: '2026-12-21T12:00:00.000Z',
+              size: 1000,
+              lastModified: '2026-12-21T00:05:00.000Z'
+            }
+          }
+        })
+      })
+
+    await main()
+
+    expect(mockFetch).toHaveBeenNthCalledWith(
+      1,
+      'https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=firebase-key',
+      expect.objectContaining({
+        method: 'POST',
+        body: JSON.stringify({
+          email: 'dev@example.com',
+          password: '  padded-password  ',
+          returnSecureToken: true
+        })
+      })
+    )
+    expect(process.exit).toHaveBeenCalledWith(0)
+  })
+
+  it.each(['DB_BACKUP_GATEWAY_URL', 'GATEWAY_URL'])(
+    'should refuse to send the backup JWT when %s is a remote http URL',
+    async (gatewayEnv) => {
+      delete process.env.DB_SEED_PATH
+      process.env.DB_BACKUP_JWT = 'test-firebase-jwt'
+      process.env[gatewayEnv] = 'http://gateway.example.com/'
+
+      await main()
+
+      expect(global.fetch).not.toHaveBeenCalled()
+      expect(spawn).not.toHaveBeenCalled()
+      expect(process.exit).toHaveBeenCalledWith(1)
+    }
+  )
+
+  it.each([
+    'http://localhost:4000/',
+    'http://127.0.0.1:4000/',
+    'http://[::1]:4000/'
+  ])('should allow the loopback http gateway %s', async (gatewayUrl) => {
+    delete process.env.DB_SEED_PATH
+    process.env.DB_BACKUP_JWT = 'test-firebase-jwt'
+    process.env.DB_BACKUP_GATEWAY_URL = gatewayUrl
+    ;(global.fetch as Mock).mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      statusText: 'OK',
+      json: vi.fn().mockResolvedValueOnce({
+        data: {
+          languagesDatabaseBackup: {
+            url: 'https://r2.example.com/signed/languages-backup.sql.gz?sig=1'
+          }
+        }
+      })
+    })
+
+    await main()
+
+    expect(global.fetch).toHaveBeenNthCalledWith(
+      1,
+      gatewayUrl,
+      expect.any(Object)
+    )
+    expect(process.exit).toHaveBeenCalledWith(0)
+  })
+
+  it('should refuse to download a backup from a remote http URL', async () => {
+    delete process.env.DB_SEED_PATH
+    process.env.DB_BACKUP_JWT = 'test-firebase-jwt'
+    process.env.DB_BACKUP_GATEWAY_URL = 'https://gateway.example.com/'
+    ;(global.fetch as Mock).mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      statusText: 'OK',
+      json: vi.fn().mockResolvedValueOnce({
+        data: {
+          languagesDatabaseBackup: {
+            url: 'http://r2.example.com/signed/languages-backup.sql.gz?sig=1'
+          }
+        }
+      })
+    })
+
+    await main()
+
+    expect(global.fetch).toHaveBeenCalledTimes(1)
+    expect(spawn).not.toHaveBeenCalled()
+    expect(process.exit).toHaveBeenCalledWith(1)
+  })
+
+  it('should throw an error if neither auth credentials nor DB_SEED_PATH are set', async () => {
+    delete process.env.DB_SEED_PATH
+    delete process.env.DB_BACKUP_JWT
+    delete process.env.DB_BACKUP_EMAIL
+    delete process.env.DB_BACKUP_PASSWORD
 
     await main()
 
@@ -193,6 +395,18 @@ describe('data-import script', () => {
     await main()
 
     expect(console.error).toHaveBeenCalled()
+    expect(process.exit).toHaveBeenCalledWith(1)
+  })
+
+  it('should remove its staging directory when the import fails', async () => {
+    ;(global.fetch as Mock).mockRejectedValueOnce(new Error('network down'))
+
+    await main()
+
+    expect(fsPromises.rm).toHaveBeenCalledWith(
+      expect.stringMatching(/\/imports\/languages-abc123$/),
+      { recursive: true, force: true }
+    )
     expect(process.exit).toHaveBeenCalledWith(1)
   })
 

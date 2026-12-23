@@ -647,4 +647,36 @@ describe('api-media-core-edge', () => {
       })
     })
   })
+
+  describe('blocked backup keys', () => {
+    const blockedBackupKeys = [
+      'backups/media-backup.sql.gz',
+      'backups/media-backup.sql.gz.bak',
+      'backups/cloudflareImage-system-data.sql.gz',
+      'backups/cloudflareImage-system-data.sql.gz.bak',
+      'backups/languages-backup.sql.gz',
+      'backups/languages-backup.sql.gz.bak'
+    ]
+
+    beforeAll(async () => {
+      for (const key of blockedBackupKeys) {
+        await bindings.MEDIA.put(key, 'secret-dump', {
+          httpMetadata: { contentType: 'application/gzip' }
+        })
+      }
+    })
+
+    it.each(blockedBackupKeys)(
+      'answers 404 on GET and HEAD for %s even when present in R2',
+      async (key) => {
+        const getResponse = await call(`/${key}`)
+        expect(getResponse.status).toBe(404)
+        expectCors(getResponse)
+
+        const headResponse = await call(`/${key}`, { method: 'HEAD' })
+        expect(headResponse.status).toBe(404)
+        expectCors(headResponse)
+      }
+    )
+  })
 })
