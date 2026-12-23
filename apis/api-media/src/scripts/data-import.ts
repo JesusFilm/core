@@ -149,6 +149,7 @@ async function fetchPresignedBackupUrl(token: string): Promise<string> {
 
   const response = await fetch(gatewayUrl, {
     method: 'POST',
+    redirect: 'error',
     headers: {
       'Content-Type': 'application/json',
       Authorization: `JWT ${token}`
@@ -186,7 +187,11 @@ async function fetchPresignedBackupUrl(token: string): Promise<string> {
 /**
  * Downloads a file from a URL and saves it locally
  */
-async function downloadFile(url: string, outputPath: string): Promise<void> {
+async function downloadFile(
+  url: string,
+  outputPath: string,
+  redirect: RequestRedirect = 'follow'
+): Promise<void> {
   console.log(`Downloading file from ${redactUrlForLog(url)}`)
   const startTime = Date.now()
   const fileName = outputPath.split('/').pop() || outputPath
@@ -196,7 +201,8 @@ async function downloadFile(url: string, outputPath: string): Promise<void> {
       method: 'GET',
       headers: {
         Accept: 'application/gzip'
-      }
+      },
+      redirect
     })
 
     if (!response.ok) {
@@ -576,6 +582,7 @@ async function main(): Promise<void> {
     const seedPath = process.env.DB_SEED_PATH?.trim()
     let mainBackupUrl: string
     let cloudflareImagesUrl: string | null = null
+    let redirect: RequestRedirect = 'follow'
 
     if (seedPath != null && seedPath !== '') {
       const normalizedBaseUrl = seedPath.endsWith('/')
@@ -591,22 +598,27 @@ async function main(): Promise<void> {
         )
       }
       mainBackupUrl = await fetchPresignedBackupUrl(token)
+      redirect = 'error'
     }
 
+    let stagingDir: string | null = null
+
     try {
-      const tempDir = join(process.cwd(), 'imports')
-      await fsPromises.mkdir(tempDir, { recursive: true })
+      const importsDir = join(process.cwd(), 'imports')
+      await fsPromises.mkdir(importsDir, { recursive: true })
+      // mkdtemp gives this run its own directory, readable only by its owner.
+      stagingDir = await fsPromises.mkdtemp(join(importsDir, 'media-'))
 
       // Step 1: Download backup file(s)
       console.log('Step 1: Downloading backup files')
 
       // Download main backup
-      files.mainGzipped = join(tempDir, GZIPPED_BACKUP_FILE_NAME)
-      await downloadFile(mainBackupUrl, files.mainGzipped)
+      files.mainGzipped = join(stagingDir, GZIPPED_BACKUP_FILE_NAME)
+      await downloadFile(mainBackupUrl, files.mainGzipped, redirect)
 
       // Download legacy separate CloudflareImage data if using DB_SEED_PATH
       if (cloudflareImagesUrl != null) {
-        files.cloudflareGzipped = join(tempDir, CLOUDFLARE_IMAGES_FILE_NAME)
+        files.cloudflareGzipped = join(stagingDir, CLOUDFLARE_IMAGES_FILE_NAME)
         try {
           await downloadFile(cloudflareImagesUrl, files.cloudflareGzipped)
         } catch (error) {
@@ -622,12 +634,12 @@ async function main(): Promise<void> {
       console.log('Step 2: Decompressing files')
 
       // Decompress main backup
-      files.mainSql = join(tempDir, BACKUP_FILE_NAME)
+      files.mainSql = join(stagingDir, BACKUP_FILE_NAME)
       await decompressFile(files.mainGzipped, files.mainSql)
 
       // Decompress CloudflareImage data if available
       if (files.cloudflareGzipped) {
-        files.cloudflareSql = join(tempDir, CLOUDFLARE_IMAGES_SQL_FILE_NAME)
+        files.cloudflareSql = join(stagingDir, CLOUDFLARE_IMAGES_SQL_FILE_NAME)
         try {
           await decompressFile(files.cloudflareGzipped, files.cloudflareSql)
         } catch (error) {
@@ -644,13 +656,13 @@ async function main(): Promise<void> {
       console.log('Step 2.5: Preprocessing SQL files')
 
       // Preprocess main backup
-      files.processedMainSql = join(tempDir, PROCESSED_BACKUP_FILE_NAME)
+      files.processedMainSql = join(stagingDir, PROCESSED_BACKUP_FILE_NAME)
       await preprocessSqlFile(files.mainSql, files.processedMainSql)
 
       // Preprocess CloudflareImage data if available
       if (files.cloudflareSql) {
         files.processedCloudflareSql = join(
-          tempDir,
+          stagingDir,
           PROCESSED_CLOUDFLARE_IMAGES_SQL_FILE_NAME
         )
         try {
@@ -697,15 +709,14 @@ async function main(): Promise<void> {
 
       console.log('Data import completed successfully')
     } finally {
-      // Clean up temporary files
-      console.log('Cleaning up temporary files')
-      const filesToDelete = Object.values(files).filter(Boolean) as string[]
-
-      for (const file of filesToDelete) {
+      if (stagingDir != null) {
+        console.log('Cleaning up temporary files')
         try {
-          await fsPromises.unlink(file)
-        } catch (error) {
-          console.warn(`Failed to delete temp file: ${file}`)
+          await fsPromises.rm(stagingDir, { recursive: true, force: true })
+        } catch {
+          console.warn(
+            `Failed to delete ${stagingDir}; it holds backup data, so delete it manually`
+          )
         }
       }
     }

@@ -17,7 +17,8 @@ vi.mock('fs', () => {
   })
   const promises = {
     mkdir: vi.fn().mockResolvedValue(undefined),
-    unlink: vi.fn().mockResolvedValue(undefined),
+    mkdtemp: vi.fn((prefix: string) => Promise.resolve(`${prefix}abc123`)),
+    rm: vi.fn().mockResolvedValue(undefined),
     access: vi.fn().mockResolvedValue(undefined),
     stat: vi.fn().mockResolvedValue({ size: 1000 }),
     readFile: vi
@@ -163,7 +164,11 @@ describe('data-import script', () => {
     )
 
     // Verify cleanup was performed
-    expect(fsPromises.unlink).toHaveBeenCalledTimes(3) // Now cleaning up 3 files (gzipped, sql, and processed sql)
+    expect(fsPromises.rm).toHaveBeenCalledTimes(1)
+    expect(fsPromises.rm).toHaveBeenCalledWith(
+      expect.stringMatching(/\/imports\/languages-abc123$/),
+      { recursive: true, force: true }
+    )
 
     // Verify process exit
     expect(process.exit).toHaveBeenCalledWith(0)
@@ -200,12 +205,17 @@ describe('data-import script', () => {
       'https://gateway.example.com/',
       expect.objectContaining({
         method: 'POST',
+        redirect: 'error',
         headers: expect.objectContaining({
           Authorization: 'JWT test-firebase-jwt'
         })
       })
     )
-    expect(mockFetch).toHaveBeenNthCalledWith(2, signedUrl, expect.any(Object))
+    expect(mockFetch).toHaveBeenNthCalledWith(
+      2,
+      signedUrl,
+      expect.objectContaining({ redirect: 'error' })
+    )
     const loggedLines = (console.log as Mock).mock.calls
       .flat()
       .map(String)
@@ -385,6 +395,18 @@ describe('data-import script', () => {
     await main()
 
     expect(console.error).toHaveBeenCalled()
+    expect(process.exit).toHaveBeenCalledWith(1)
+  })
+
+  it('should remove its staging directory when the import fails', async () => {
+    ;(global.fetch as Mock).mockRejectedValueOnce(new Error('network down'))
+
+    await main()
+
+    expect(fsPromises.rm).toHaveBeenCalledWith(
+      expect.stringMatching(/\/imports\/languages-abc123$/),
+      { recursive: true, force: true }
+    )
     expect(process.exit).toHaveBeenCalledWith(1)
   })
 

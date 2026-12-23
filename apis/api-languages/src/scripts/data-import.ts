@@ -130,6 +130,7 @@ async function fetchPresignedBackupUrl(token: string): Promise<string> {
 
   const response = await fetch(gatewayUrl, {
     method: 'POST',
+    redirect: 'error',
     headers: {
       'Content-Type': 'application/json',
       Authorization: `JWT ${token}`
@@ -168,7 +169,11 @@ async function fetchPresignedBackupUrl(token: string): Promise<string> {
 /**
  * Downloads a file from a URL and saves it locally
  */
-async function downloadFile(url: string, outputPath: string): Promise<void> {
+async function downloadFile(
+  url: string,
+  outputPath: string,
+  redirect: RequestRedirect = 'follow'
+): Promise<void> {
   console.log(`Downloading file from ${redactUrlForLog(url)}`)
 
   try {
@@ -176,7 +181,8 @@ async function downloadFile(url: string, outputPath: string): Promise<void> {
       method: 'GET',
       headers: {
         Accept: 'application/gzip'
-      }
+      },
+      redirect
     })
 
     if (!response.ok) {
@@ -365,10 +371,6 @@ async function executePsql(filePath: string): Promise<void> {
 }
 
 async function main(): Promise<void> {
-  let gzippedFile: string | null = null
-  let sqlFile: string | null = null
-  let processedSqlFile: string | null = null
-
   try {
     console.log('Starting data import script')
 
@@ -381,6 +383,7 @@ async function main(): Promise<void> {
 
     const seedPath = process.env.DB_SEED_PATH?.trim()
     let fullUrl: string
+    let redirect: RequestRedirect = 'follow'
 
     if (seedPath != null && seedPath !== '') {
       const normalizedBaseUrl = seedPath.endsWith('/')
@@ -395,24 +398,29 @@ async function main(): Promise<void> {
         )
       }
       fullUrl = await fetchPresignedBackupUrl(token)
+      redirect = 'error'
     }
 
     console.log(`Using SQL backup from: ${redactUrlForLog(fullUrl)}`)
 
+    let stagingDir: string | null = null
+
     try {
-      const tempDir = join(process.cwd(), 'imports')
-      await fsPromises.mkdir(tempDir, { recursive: true })
+      const importsDir = join(process.cwd(), 'imports')
+      await fsPromises.mkdir(importsDir, { recursive: true })
+      // mkdtemp gives this run its own directory, readable only by its owner.
+      stagingDir = await fsPromises.mkdtemp(join(importsDir, 'languages-'))
 
       // Download the gzipped SQL file
-      gzippedFile = join(tempDir, GZIPPED_BACKUP_FILE_NAME)
-      await downloadFile(fullUrl, gzippedFile)
+      const gzippedFile = join(stagingDir, GZIPPED_BACKUP_FILE_NAME)
+      await downloadFile(fullUrl, gzippedFile, redirect)
 
       // Decompress the file
-      sqlFile = join(tempDir, BACKUP_FILE_NAME)
+      const sqlFile = join(stagingDir, BACKUP_FILE_NAME)
       await decompressFile(gzippedFile, sqlFile)
 
       // Preprocess the SQL file
-      processedSqlFile = join(tempDir, PROCESSED_BACKUP_FILE_NAME)
+      const processedSqlFile = join(stagingDir, PROCESSED_BACKUP_FILE_NAME)
       await preprocessSqlFile(sqlFile, processedSqlFile)
 
       // Import the SQL file using psql
@@ -427,31 +435,15 @@ async function main(): Promise<void> {
 
       console.log('Data import completed successfully')
     } finally {
-      // Clean up temporary files
-      try {
-        if (gzippedFile) {
-          await fsPromises
-            .unlink(gzippedFile)
-            .catch((err) =>
-              console.warn(`Failed to delete temp file: ${gzippedFile}`)
-            )
+      if (stagingDir != null) {
+        console.log('Cleaning up temporary files')
+        try {
+          await fsPromises.rm(stagingDir, { recursive: true, force: true })
+        } catch {
+          console.warn(
+            `Failed to delete ${stagingDir}; it holds backup data, so delete it manually`
+          )
         }
-        if (sqlFile) {
-          await fsPromises
-            .unlink(sqlFile)
-            .catch((err) =>
-              console.warn(`Failed to delete temp file: ${sqlFile}`)
-            )
-        }
-        if (processedSqlFile) {
-          await fsPromises
-            .unlink(processedSqlFile)
-            .catch((err) =>
-              console.warn(`Failed to delete temp file: ${processedSqlFile}`)
-            )
-        }
-      } catch (cleanupError) {
-        console.warn('Error cleaning up temporary files')
       }
     }
 
