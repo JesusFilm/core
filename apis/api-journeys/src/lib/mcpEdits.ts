@@ -328,27 +328,11 @@ export function createJourneyEditHandler(
               'media' in change &&
               change.media === true
           ))
-      if (
-        needsMedia &&
-        operation.tool !== 'journey_history' &&
-        operation.tool !== 'journey_operation_get'
-      ) {
-        if (!config.media) throw new Error('DEPENDENCY_UNAVAILABLE')
-        mediaProjection = await resolveEditMedia(
-          { ...config, media: config.media },
-          credential,
-          permitId,
-          operation,
-          db,
-          claims.connectionId,
-          claims.consentHistoryGeneration,
-          initialJourney
-        )
-      }
       let needsChatGate = false
       let plannedAuthorization: AuthoringPlan | undefined
       const execute = (
-        preflight: boolean
+        preflight: boolean,
+        receiptOnly = false
       ): Promise<OperationResult | HistoryResult | null> =>
         db.$transaction(
           async (tx) => {
@@ -559,6 +543,7 @@ export function createJourneyEditHandler(
               await settle('settled')
               return operationResult.parse(retained)
             }
+            if (receiptOnly) return null
             if (!config.editsEnabled)
               throw new Error('ACCESS_DENIED_OR_NOT_FOUND')
             if (
@@ -931,7 +916,31 @@ export function createJourneyEditHandler(
         )
       // Validate without holding owning locks across coordinator acceptance, then
       // repeat the checks under locks so concurrent Admin changes still win.
-      let result = await execute(true)
+      let result = await execute(true, Boolean(needsMedia))
+      if (
+        !result &&
+        needsMedia &&
+        operation.tool !== 'journey_history' &&
+        operation.tool !== 'journey_operation_get'
+      ) {
+        if (!config.media) throw new Error('DEPENDENCY_UNAVAILABLE')
+        try {
+          mediaProjection = await resolveEditMedia(
+            { ...config, media: config.media },
+            credential,
+            permitId,
+            operation,
+            db,
+            claims.connectionId,
+            claims.consentHistoryGeneration,
+            initialJourney
+          )
+        } catch (error) {
+          result = await execute(true, true)
+          if (!result) throw error
+        }
+        if (!result) result = await execute(true)
+      }
       if (body.stage !== 'read' || result?.kind !== 'operation_failure') {
         await hooks.checkpoint?.('before_accept', context)
         // Resolve catalog references outside owning locks. Execution below binds
@@ -960,14 +969,15 @@ export function createJourneyEditHandler(
       await hooks.checkpoint?.('after_commit', context)
       if (result.kind === 'operation_failure')
         await authority('deny', { credential, permitId })
-      if (executionId) await reconcileJourneyEdits(db, config, executionId)
+      if (executionId)
+        await reconcileJourneyEdits(db, config, executionId, hooks.now)
       return Response.json(
         body.stage === 'output' ? { permitId } : { data: result },
         { headers: { 'Cache-Control': 'private, no-store' } }
       )
     } catch (error) {
       if (executionId)
-        await reconcileJourneyEdits(db, config, executionId).catch(
+        await reconcileJourneyEdits(db, config, executionId, hooks.now).catch(
           () => undefined
         )
       await authority('deny', {
@@ -982,7 +992,7 @@ export function createJourneyEditHandler(
   }
   return Object.assign(handler, {
     reconcile: (permitId?: string) =>
-      reconcileJourneyEdits(db, config, permitId),
+      reconcileJourneyEdits(db, config, permitId, hooks.now),
     async dispatchPublicDelivery() {
       const { queue } = await import(
         /* webpackChunkName: 'mcp-public-queue' */ '../workers/revalidate/queue'

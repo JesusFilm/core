@@ -88,10 +88,12 @@ async function withProtocol(
     call: (name: string, input: Record<string, unknown>) => Promise<unknown>,
     listTools: () => Promise<unknown>,
     initialization: unknown
-  ) => Promise<void>
+  ) => Promise<void>,
+  features?: ReadSession['features']
 ) {
   const server = createProtocolServer({
     read,
+    features,
     authorizeOutput: vi.fn(),
     settleOutput: vi.fn(async () => undefined)
   })
@@ -136,6 +138,105 @@ const toolFailure = z.object({
       code: z.string()
     })
   })
+})
+
+describe('authoring capability discovery', () => {
+  it.each(['disabled', 'enabled', 'missing'] as const)(
+    'advertises commands, media slots and guidance with %s capabilities',
+    async (context) => {
+      const features =
+        context === 'enabled'
+          ? ([
+              'aiChatEditor',
+              'websiteMode',
+              'editJourneyTrackingMetrics'
+            ] as const)
+          : []
+      const read = vi.fn<ReadSession['read']>().mockResolvedValue({
+        contractVersion: '1',
+        journeys: [],
+        mediaAvailability: configuredMedia({ MCP_MEDIA_ENABLED: 'true' })
+      })
+      await withProtocol(
+        read,
+        async (_call, listTools) => {
+          const { tools } = z
+            .object({
+              result: z.object({
+                tools: z.array(
+                  z.object({
+                    name: z.string(),
+                    description: z.string(),
+                    inputSchema: z.record(z.string(), z.unknown())
+                  })
+                )
+              })
+            })
+            .parse(await listTools()).result
+          const tool = tools.find(({ name }) => name === 'journey_edit')!
+          const schema = z.fromJSONSchema(tool.inputSchema)
+          const accepts = (command: Record<string, unknown>) =>
+            schema.safeParse({
+              journeyId: 'journey',
+              expectedRevision: '1',
+              idempotencyKey: 'discovery-validation',
+              commands: [command]
+            }).success
+          expect(
+            accepts({
+              type: 'typography_set',
+              blockId: 'text',
+              content: 'Updated'
+            })
+          ).toBe(true)
+          for (const type of [
+            'card_chat_set',
+            'tracking_set',
+            'menu_create',
+            'menu_remove',
+            'card_slug_set'
+          ])
+            expect(
+              JSON.stringify(tool.inputSchema).includes(`"const":"${type}"`)
+            ).toBe(context === 'enabled')
+          for (const type of ['media_slot_set', 'media_slot_clear']) {
+            const command = (target: Record<string, unknown>) => ({
+              type,
+              target,
+              ...(type === 'media_slot_set'
+                ? {
+                    media: {
+                      kind: 'image',
+                      source: { source: 'library', id: 'asset' }
+                    }
+                  }
+                : {})
+            })
+            expect(accepts(command({ slot: 'logo' }))).toBe(
+              context === 'enabled'
+            )
+            expect(accepts(command({ slot: 'social' }))).toBe(true)
+            for (const slot of ['cover', 'poster', 'poll']) {
+              expect(accepts(command({ slot, owner: { id: 'owner' } }))).toBe(
+                true
+              )
+              expect(accepts(command({ slot }))).toBe(false)
+            }
+            expect(accepts(command({ slot: 'unknown' }))).toBe(false)
+            expect(
+              accepts(command({ slot: 'social', owner: { id: 'owner' } }))
+            ).toBe(false)
+          }
+          expect(
+            tool.description.includes('A Card slug is its Step website slug.')
+          ).toBe(context === 'enabled')
+          expect(tool.description.includes('logo')).toBe(context === 'enabled')
+          expect(tool.description).toContain('cover/poster/poll/')
+        },
+        context === 'missing' ? undefined : async () => [...features]
+      )
+    }
+  )
 })
 
 describe('initialization guidance', () => {

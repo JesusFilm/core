@@ -1,3 +1,4 @@
+import type { AuthoringFeature } from '@core/yoga/mcp/authoringContract'
 import {
   type MediaAvailability,
   mediaAvailability,
@@ -5,15 +6,21 @@ import {
 } from '@core/yoga/mcp/mediaAvailability'
 import { mediaCommandNames } from '@core/yoga/mcp/mediaContract'
 
+import { availableMediaSlot } from './authoringCapabilities'
+
 export function readMediaAvailability(data: unknown): MediaAvailability {
   const parsed = mediaAvailability.safeParse(data)
   return parsed.success ? parsed.data : unavailableMedia('unavailable')
 }
 
-const mediaEditDescription =
+const mediaEditDescription = (features: AuthoringFeature[]) =>
   'Media commands: ' +
   mediaCommandNames.join(', ') +
-  '. image_set preserves omitted metadata and focal fields. image_source_clear retains an ordinary Image. video_source_clear retains an ordinary Video and its playback preferences and layout while clearing the source and owned poster. media_slot_set and media_slot_clear own cover/poster/poll/logo/social references and their children, retaining shared provider assets. video_source_set attaches a catalog video variant, canonical YouTube ID or ready Mux ID and can set playback in the same command. video_settings_set enforces fit, timing, captions and background restrictions. ' +
+  '. image_set preserves omitted metadata and focal fields. image_source_clear retains an ordinary Image. video_source_clear retains an ordinary Video and its playback preferences and layout while clearing the source and owned poster. media_slot_set and media_slot_clear own ' +
+  ['cover', 'poster', 'poll', 'logo', 'social']
+    .filter((slot) => availableMediaSlot(slot, features))
+    .join('/') +
+  ' references and their children, retaining shared provider assets. video_source_set attaches a catalog video variant, canonical YouTube ID or ready Mux ID and can set playback in the same command. video_settings_set enforces fit, timing, captions and background restrictions. ' +
   'card_starter_apply fills an empty existing Card or a Card created by step_add in the same batch. Supply a unique key prefix and one of video, intro, poll, form, quote or cta with an authorized ready source. Use the recipe’s named text fields to replace sample text. Button and poll routes start empty. The entire starter is one saved edit. ' +
   'For social-preview fill-in, use journey_media_search to choose a suitable already available image permitted by this connection. Set it through media_slot_set with target: {slot: "social"} only when settings.primaryImageBlockId is null. Preserve any existing social image. ' +
   'Media placement: When planning a new non-video Card, including a question, choice or ending, look for a relevant existing image using journey_media_search. Use a suitable authorized image as the Card cover by default, even when the user does not mention images. Apply this to a single Card or new Cards across a whole journey. Estimate the full Card height on mobile, including copy, spacing, navigation and controls. Use Contained for a recognizable cover up to about one mobile screen, Expanded for a blurred backdrop on taller cards up to about two screens, and a plain background beyond that. Use plain if no suitable image keeps the content readable. Honor explicit choices and preserve existing covers and layouts during unrelated edits. Contained uses fullscreen: false and Expanded uses fullscreen: true. Both cover layouts use the Card cover slot through media_slot_set, and both can crop the cover. This is Card layout, not a per-image object-fit switch. Choose an image and treatment that keep text and controls readable at narrow and wide widths. For a new Card with a plain background, no cover write is needed. Use a standalone image when a cover would blur or crop details viewers need to see, such as a face or diagram. Create an Image placeholder with block_add or step_add, then use image_set with useful alt text. Keep the Card cover, journey social-share image and Video-owned video poster separate: target.slot is cover with a Card owner, social with no owner, or poster with a Video owner. ' +
@@ -45,7 +52,11 @@ Standalone video, the only foreground content on its Card, with a default next S
 \`\`\`
 `
 
-function mediaToolDescription(name: string, media: MediaAvailability): string {
+function mediaToolDescription(
+  name: string,
+  media: MediaAvailability,
+  features: AuthoringFeature[]
+): string {
   const allocationGuidance = [
     media.imageUploads ? 'Upload images with journey_media_start.' : '',
     media.videoUploads ? 'Upload videos with journey_media_start.' : '',
@@ -69,7 +80,7 @@ function mediaToolDescription(name: string, media: MediaAvailability): string {
       return `Resolve Jesus Film Watch links with source: "internal" and watchUrl for the exact video and language. For other Jesus Film videos, search the internal catalog by title and verify the variant. Use source: "languages" with videoId for video variants or query for Journey language names and codes. Other sources include image library/history, YouTube and ready Mux media${media.unsplash ? ', and Unsplash' : ''}. ${allocationGuidance}`.trim()
     case 'journey_edit':
       return [
-        media.sources ? mediaEditDescription : '',
+        media.sources ? mediaEditDescription(features) : '',
         allocationGuidance,
         `Media participant: ${media.state}. Only advertised media alternatives are configured. Provider operation and current access are checked on use.`
       ]
@@ -111,7 +122,11 @@ export function projectMediaTools<
     inputSchema: Record<string, unknown>
     description?: string
   }
->(tools: T[], media: MediaAvailability): T[] {
+>(
+  tools: T[],
+  media: MediaAvailability,
+  features: AuthoringFeature[] = []
+): T[] {
   const jobs = media.imageUploads || media.videoUploads || media.imageGeneration
   const visit = (value: unknown): unknown => {
     if (Array.isArray(value))
@@ -174,7 +189,10 @@ export function projectMediaTools<
     .map((tool) => ({
       ...tool,
       inputSchema: visit(tool.inputSchema) as T['inputSchema'],
-      description: [tool.description, mediaToolDescription(tool.name, media)]
+      description: [
+        tool.description,
+        mediaToolDescription(tool.name, media, features)
+      ]
         .filter(Boolean)
         .join(' ')
     }))
