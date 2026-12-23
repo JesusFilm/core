@@ -5,6 +5,13 @@ import { queue } from '../../workers/email/queue'
 import { verifyUser } from './verifyUser'
 
 const removeJob = vi.fn()
+const reserveCodeRequest = vi.hoisted(() => vi.fn())
+
+vi.mock('./verificationLimits', () => ({
+  releaseReservation: vi.fn(),
+  reserveCodeRequest
+}))
+
 vi.mock('../../workers/email/queue', () => ({
   __esModule: true,
   queue: {
@@ -21,6 +28,10 @@ vi.mock('../../workers/email/queue', () => ({
 
 describe('verifyUser', () => {
   const originalExampleEmailToken = process.env.EXAMPLE_EMAIL_TOKEN
+
+  beforeEach(() => {
+    reserveCodeRequest.mockResolvedValue({ key: 'key', id: 'id' })
+  })
 
   afterEach(() => {
     vi.clearAllMocks()
@@ -128,5 +139,17 @@ describe('verifyUser', () => {
         }
       }
     )
+  })
+
+  it('should return true when a code is sent', async () => {
+    expect(await verifyUser('userId2', 'tav@email.com')).toBe(true)
+    expect(reserveCodeRequest).toHaveBeenCalledWith('tav@email.com')
+  })
+
+  it('should keep the current code when no more codes can be requested', async () => {
+    reserveCodeRequest.mockResolvedValue(null)
+    expect(await verifyUser('userId', 'tav@email.com')).toBe(false)
+    expect(removeJob).not.toHaveBeenCalled()
+    expect(queue.add).not.toHaveBeenCalled()
   })
 })

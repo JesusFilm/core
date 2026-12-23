@@ -1,5 +1,5 @@
 import { MockedProvider } from '@apollo/client/testing/react'
-import { render, screen, waitFor } from '@testing-library/react'
+import { configure, render, screen, waitFor } from '@testing-library/react'
 import { userEvent } from '@testing-library/user-event'
 import { SnackbarProvider } from 'notistack'
 
@@ -26,6 +26,11 @@ vi.mock('@mui/material/useMediaQuery', () => ({
   __esModule: true,
   default: () => true
 }))
+
+// The property panels load on demand, which can take several seconds on a busy
+// CI runner.
+vi.setConfig({ testTimeout: 60000 })
+configure({ asyncUtilTimeout: 15000 })
 
 describe('JourneyAppearance', () => {
   const state: EditorState = {

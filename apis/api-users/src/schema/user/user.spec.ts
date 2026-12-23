@@ -10,6 +10,7 @@ import { prismaMock } from '../../../test/prismaMock'
 
 import { findOrFetchUser } from './findOrFetchUser'
 import { user } from './user.mock'
+import { validateEmail } from './validateEmail'
 import { verifyUser } from './verifyUser'
 
 vi.mock('@core/yoga/firebaseClient', () => {
@@ -508,6 +509,18 @@ describe('api-users', () => {
       expect(data).toHaveProperty('data.createVerificationRequest', true)
     })
 
+    it('should return an error when no more codes can be requested', async () => {
+      prismaMock.user.findUnique.mockResolvedValue(user)
+      vi.mocked(verifyUser).mockResolvedValueOnce(false)
+      const data = await authClient({
+        document: CREATE_VERIFICATION_REQUEST_MUTATION
+      })
+      expect(data).toMatchObject({
+        data: { createVerificationRequest: null },
+        errors: [{ extensions: { code: 'TOO_MANY_REQUESTS' } }]
+      })
+    })
+
     describe('when user is not found', () => {
       beforeEach(() => {
         getUserFromPayloadMock.mockReturnValueOnce(null)
@@ -597,6 +610,37 @@ describe('api-users', () => {
         ...omit(user, ['createdAt', 'userId']),
         emailVerified: true
       })
+    })
+
+    it('should pass on who is signed in', async () => {
+      prismaMock.user.findUnique.mockResolvedValueOnce(user)
+      mockEmailLookup(user)
+      await client({
+        document: VALIDATE_EMAIL_MUTATION,
+        variables: { email: 'abc@example.com', token: 'token' }
+      })
+      expect(validateEmail).toHaveBeenLastCalledWith(
+        user.userId,
+        'abc@example.com',
+        'token',
+        'testUserId'
+      )
+    })
+
+    it('should validate when signed out', async () => {
+      getUserFromPayloadMock.mockReturnValueOnce(null)
+      mockEmailLookup(user)
+      const data = await client({
+        document: VALIDATE_EMAIL_MUTATION,
+        variables: { email: 'abc@example.com', token: 'token' }
+      })
+      expect(validateEmail).toHaveBeenLastCalledWith(
+        user.userId,
+        'abc@example.com',
+        'token',
+        undefined
+      )
+      expect(data).toHaveProperty('data.validateEmail.emailVerified', true)
     })
 
     it('should throw when user not found', async () => {
