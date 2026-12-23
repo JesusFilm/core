@@ -1,6 +1,7 @@
+import { gql } from '@apollo/client'
 import { MockedProvider } from '@apollo/client/testing/react'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { GraphQLError } from 'graphql'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { type DocumentNode, GraphQLError } from 'graphql'
 import { type GetServerSidePropsContext } from 'next'
 import { type Mock, vi } from 'vitest'
 
@@ -30,6 +31,15 @@ vi.mock('next/router', () => ({
     events: { on: vi.fn(), off: vi.fn() }
   })
 }))
+
+const VALIDATE_EMAIL = gql`
+  mutation ValidateEmail($email: String!, $token: String!) {
+    validateEmail(email: $email, token: $token) {
+      id
+      emailVerified
+    }
+  }
+`
 
 describe('users/verify', () => {
   describe('getServerSideProps', () => {
@@ -97,32 +107,75 @@ describe('users/verify', () => {
     })
   })
 
-  it('should show an error when another email cannot be sent', async () => {
-    render(
-      <MockedProvider
-        mocks={[
-          {
-            request: {
-              query: CREATE_VERIFICATION_REQUEST,
-              variables: { input: {} }
-            },
-            result: {
-              errors: [new GraphQLError('Too many verification emails')]
-            }
-          }
-        ]}
-      >
-        <VerifyPage />
-      </MockedProvider>
-    )
-    fireEvent.click(
-      screen.getByRole('button', { name: 'Resend Validation Email' })
-    )
+  describe('page', () => {
+    beforeEach(() => {
+      vi.useFakeTimers({ shouldAdvanceTime: true })
+    })
 
-    await waitFor(() =>
-      expect(
-        screen.getByText('Too many verification emails')
-      ).toBeInTheDocument()
-    )
+    afterEach(() => {
+      vi.useRealTimers()
+    })
+
+    function renderPage(
+      query: DocumentNode,
+      variables: Record<string, unknown>,
+      message: string
+    ): void {
+      render(
+        <MockedProvider
+          mocks={[
+            {
+              request: { query, variables },
+              result: { errors: [new GraphQLError(message)] }
+            }
+          ]}
+        >
+          <VerifyPage token="123456" />
+        </MockedProvider>
+      )
+    }
+
+    it('should show an error when another email cannot be sent', async () => {
+      renderPage(
+        CREATE_VERIFICATION_REQUEST,
+        { input: {} },
+        'Too many verification emails'
+      )
+      const button = screen.getByRole('button', {
+        name: 'Resend Validation Email'
+      })
+      fireEvent.click(button)
+
+      await waitFor(() =>
+        expect(
+          screen.getByText('Too many verification emails')
+        ).toBeInTheDocument()
+      )
+      await waitFor(() => expect(button).toBeDisabled())
+      act(() => {
+        vi.advanceTimersByTime(30000)
+      })
+      expect(button).toBeEnabled()
+    })
+
+    it('should let another code be entered after a wrong one', async () => {
+      renderPage(
+        VALIDATE_EMAIL,
+        { email: '', token: '123456' },
+        'Invalid token'
+      )
+      fireEvent.click(screen.getByText('Verify With Code Instead'))
+      const button = screen.getByRole('button', { name: 'Validate Email' })
+      fireEvent.click(button)
+
+      await waitFor(() =>
+        expect(screen.getByText('Invalid token')).toBeInTheDocument()
+      )
+      expect(button).toBeDisabled()
+      act(() => {
+        vi.advanceTimersByTime(10000)
+      })
+      expect(button).toBeEnabled()
+    })
   })
 })

@@ -75,19 +75,13 @@ function ValidateEmail({
   const [disableValidationButton, setDisableValidationButton] = useState(false)
   const [disableResendButton, setDisableResendButton] = useState(false)
   const [validateEmail] = useMutation(VALIDATE_EMAIL, {
-    variables: { email, token },
-    onError(error) {
-      setError(error)
-    }
+    variables: { email, token }
   })
 
   const [resendValidationEmail] = useMutation<CreateVerificationRequest>(
     CREATE_VERIFICATION_REQUEST,
     {
-      variables: { input: { redirect: router?.query?.redirect } },
-      onError(error) {
-        setError(error)
-      }
+      variables: { input: { redirect: router?.query?.redirect } }
     }
   )
 
@@ -99,22 +93,30 @@ function ValidateEmail({
 
   const handleReValidateEmail = async (values: FormikValues): Promise<void> => {
     setDisableValidationButton(true)
-    await validateEmail({
-      variables: { email, token: values.token },
-      onCompleted: async () => {
-        await router.push({
-          pathname: '/users/terms-and-conditions',
-          query: { redirect: router.query.redirect }
-        })
-      }
-    })
+    try {
+      await validateEmail({
+        variables: { email, token: values.token },
+        onCompleted: async () => {
+          await router.push({
+            pathname: '/users/terms-and-conditions',
+            query: { redirect: router.query.redirect }
+          })
+        }
+      })
+    } catch (error) {
+      setError(error as ErrorLike)
+    }
     setTimeout(() => {
       setDisableValidationButton(false)
     }, 10000)
   }
 
   const handleResendValidationEmail = async (): Promise<void> => {
-    await resendValidationEmail()
+    try {
+      await resendValidationEmail()
+    } catch (error) {
+      setError(error as ErrorLike)
+    }
     setDisableResendButton(true)
     setTimeout(() => {
       setDisableResendButton(false)
