@@ -256,65 +256,68 @@ describe('journey activity', () => {
     { grantVersion: 2 },
     { clientId: 'new-client' },
     { actorId: 'bob' }
-  ])('does not display an old identity after the accepted %j identity finishes during authorization', async (identity) => {
-    const { db, begin, active, clock } = fixture()
-    const journey = await db.journey.findUnique({ where: { id: 'journey' } })
-    db.journey.findUnique.mockResolvedValue({
-      ...journey,
-      team: {
-        userTeams: [
-          { userId: 'alice', role: 'member' },
-          { userId: 'bob', role: 'member' }
-        ]
+  ])(
+    'does not display an old identity after the accepted %j identity finishes during authorization',
+    async (identity) => {
+      const { db, begin, active, clock } = fixture()
+      const journey = await db.journey.findUnique({ where: { id: 'journey' } })
+      db.journey.findUnique.mockResolvedValue({
+        ...journey,
+        team: {
+          userTeams: [
+            { userId: 'alice', role: 'member' },
+            { userId: 'bob', role: 'member' }
+          ]
+        }
+      } as never)
+      db.journeyProfile.findMany.mockResolvedValue([
+        { userId: 'alice' },
+        { userId: 'bob' }
+      ] as never)
+      const finishOld = await begin()
+      const currentIdentity = {
+        journeyId: 'journey',
+        connectionId: claims.connectionId,
+        actorId: claims.subject,
+        clientId: claims.clientId,
+        grantVersion: claims.grantVersion,
+        aiEditingGeneration: 1n,
+        ...identity
       }
-    } as never)
-    db.journeyProfile.findMany.mockResolvedValue([
-      { userId: 'alice' },
-      { userId: 'bob' }
-    ] as never)
-    const finishOld = await begin()
-    const currentIdentity = {
-      journeyId: 'journey',
-      connectionId: claims.connectionId,
-      actorId: claims.subject,
-      clientId: claims.clientId,
-      grantVersion: claims.grantVersion,
-      aiEditingGeneration: 1n,
-      ...identity
+      const finishCurrent = await beginJourneyActivityOperation(
+        db,
+        currentIdentity,
+        clock
+      )
+      vi.mocked(postJson).mockImplementation(async (_url, body) => {
+        const { connections } = body as {
+          connections: Array<{
+            connectionId: string
+            actorId: string
+            clientId: string
+            grantVersion: number
+          }>
+        }
+        await finishCurrent()
+        return {
+          connectionIds: connections
+            .filter(
+              (candidate) =>
+                candidate.grantVersion === currentIdentity.grantVersion &&
+                candidate.clientId === currentIdentity.clientId &&
+                candidate.actorId === currentIdentity.actorId
+            )
+            .map(({ connectionId }) => connectionId)
+        }
+      })
+      try {
+        expect(await active()).toBe(false)
+      } finally {
+        await finishCurrent()
+        await finishOld()
+      }
     }
-    const finishCurrent = await beginJourneyActivityOperation(
-      db,
-      currentIdentity,
-      clock
-    )
-    vi.mocked(postJson).mockImplementation(async (_url, body) => {
-      const { connections } = body as {
-        connections: Array<{
-          connectionId: string
-          actorId: string
-          clientId: string
-          grantVersion: number
-        }>
-      }
-      await finishCurrent()
-      return {
-        connectionIds: connections
-          .filter(
-            (candidate) =>
-              candidate.grantVersion === currentIdentity.grantVersion &&
-              candidate.clientId === currentIdentity.clientId &&
-              candidate.actorId === currentIdentity.actorId
-          )
-          .map(({ connectionId }) => connectionId)
-      }
-    })
-    try {
-      expect(await active()).toBe(false)
-    } finally {
-      await finishCurrent()
-      await finishOld()
-    }
-  })
+  )
 
   it('starts visible work on an edit and reuses its ID on subsequent edits and signals', async () => {
     const { db, clock, signal, active } = fixture()

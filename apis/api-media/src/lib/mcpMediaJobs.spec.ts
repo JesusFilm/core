@@ -37,8 +37,8 @@ function fixture(hooks: Parameters<typeof createMediaJobs>[3] = {}) {
   const media = mockDeep<PrismaClient>()
   const journeys = mockDeep<JourneysDatabase>()
   const operations = mockJourneyActivityOperations(journeys)
-  journeys.mcpJourneyActivityOperation.findUnique.mockImplementation(({ where }) =>
-    resolved(operations.get(where.id!) ?? null)
+  journeys.mcpJourneyActivityOperation.findUnique.mockImplementation(
+    ({ where }) => resolved(operations.get(where.id!) ?? null)
   )
   const generation = mockDeep<ImageGenerationProvider>()
   const jobs = new Map<string, McpMediaJob>()
@@ -364,12 +364,17 @@ describe('media job owner with controlled database and authority', () => {
         expect(transient).toHaveLength(
           identity === 'stored' || identity === 'expired' ? 1 : 0
         )
-        expect(transient.every((row) => row.aiEditingGeneration === 1n)).toBe(true)
+        expect(transient.every((row) => row.aiEditingGeneration === 1n)).toBe(
+          true
+        )
       } finally {
         release('processing')
         await pending
       }
-      expect(f.jobs.get(id)).toMatchObject({ state: 'processing', active: true })
+      expect(f.jobs.get(id)).toMatchObject({
+        state: 'processing',
+        active: true
+      })
     }
   )
 
@@ -396,8 +401,11 @@ describe('media job owner with controlled database and authority', () => {
     expect(f.media.mcpMediaCancellation.create).toHaveBeenCalledTimes(1)
     expect(activityAtSettlement).toBe(false)
     expect(f.operations.size).toBe(0)
-    const cancellation = f.media.mcpMediaCancellation.create.mock.calls[0][0].data
-    f.media.mcpMediaCancellation.findUnique.mockResolvedValue(cancellation as never)
+    const cancellation =
+      f.media.mcpMediaCancellation.create.mock.calls[0][0].data
+    f.media.mcpMediaCancellation.findUnique.mockResolvedValue(
+      cancellation as never
+    )
     vi.mocked(postJson).mockImplementation(authority)
     await expect(
       f.service.cancel(context, id, 'cancel-generation')

@@ -729,10 +729,7 @@ export function createMediaJobs(
       return outcome !== 'rejected'
     })
     if (acknowledged) await settle(receiptId)
-    await generationActivity(
-      activityJob,
-      generationActivityState(outcome)
-    )
+    await generationActivity(activityJob, generationActivityState(outcome))
     await reconcileJob(jobId, true)
   }
   async function reserveGenerationObservation(
@@ -797,10 +794,7 @@ export function createMediaJobs(
           : ((await generation
               ?.status(known.providerId)
               .catch(() => 'unknown' as const)) ?? 'unknown')
-      await generationActivity(
-        known,
-        generationActivityState(status)
-      )
+      await generationActivity(known, generationActivityState(status))
       if (status === 'unknown') {
         if (known.kind === 'image_generation') {
           await media.mcpMediaJob.updateMany({
