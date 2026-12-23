@@ -5,7 +5,12 @@ import { routePath } from 'hono/route'
 import { handle } from 'hono/vercel'
 
 import { AgentsError, agents } from '../../../../lib/agents'
-import { API_ROOT_PATH, buildApiIndex } from '../../../../lib/agents/apiIndex'
+import {
+  API_ROOT_PATH,
+  DOCS_PATH,
+  OPENAPI_PATH,
+  buildApiIndex
+} from '../../../../lib/agents/apiIndex'
 import { LLMS_TXT_PATH, buildLlmsTxt } from '../../../../lib/agents/llmsTxt'
 import {
   ANONYMOUS_LIMIT,
@@ -38,7 +43,7 @@ const app = new OpenAPIHono<{ Variables: { errorCode?: string } }>({
       400
     )
   }
-}).basePath('/agents/v1')
+}).basePath(API_ROOT_PATH)
 
 const operationIds = new Map<string, string>()
 
@@ -85,8 +90,8 @@ app.use('*', async (c, next) => {
 
 const UNLIMITED_PATHS = new Set([
   API_ROOT_PATH,
-  '/agents/v1/docs',
-  '/agents/v1/openapi.json',
+  DOCS_PATH,
+  OPENAPI_PATH,
   LLMS_TXT_PATH
 ])
 
@@ -386,7 +391,7 @@ app.get('/llms.txt', (c) => {
   return c.text(llmsTxt, 200, { 'Content-Type': 'text/plain; charset=utf-8' })
 })
 
-app.get('/docs', swaggerUI({ url: '/agents/v1/openapi.json' }))
+app.get('/docs', swaggerUI({ url: OPENAPI_PATH }))
 
 let apiIndex: ReturnType<typeof buildApiIndex> | undefined
 
