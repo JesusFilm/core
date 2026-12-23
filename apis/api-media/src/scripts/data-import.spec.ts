@@ -191,6 +191,14 @@ describe('data-import script', () => {
       PG_DATABASE_URL_MEDIA:
         'postgresql://postgres:postgres@localhost:5432/media?schema=public'
     }
+    delete process.env.DB_BACKUP_JWT
+    delete process.env.MEDIA_BACKUP_JWT
+    delete process.env.DB_BACKUP_EMAIL
+    delete process.env.MEDIA_BACKUP_EMAIL
+    delete process.env.DB_BACKUP_PASSWORD
+    delete process.env.MEDIA_BACKUP_PASSWORD
+    delete process.env.DB_BACKUP_GATEWAY_URL
+    delete process.env.MEDIA_BACKUP_GATEWAY_URL
   })
 
   afterEach(() => {
@@ -290,10 +298,33 @@ describe('data-import script', () => {
     expect(process.exit).toHaveBeenCalledWith(0)
   })
 
+  it('should prefer explicit DB_SEED_PATH over gateway credentials when both are set', async () => {
+    process.env.DB_SEED_PATH = 'https://custom-mirror.example.com/snapshots'
+    process.env.DB_BACKUP_JWT = 'expired-or-unused-jwt'
+    process.env.FIREBASE_API_KEY = 'firebase-key'
+    process.env.DB_BACKUP_EMAIL = 'dev@example.com'
+    process.env.DB_BACKUP_PASSWORD = 'password'
+
+    await main()
+
+    expect(global.fetch).toHaveBeenNthCalledWith(
+      1,
+      'https://custom-mirror.example.com/snapshots/media-backup.sql.gz',
+      expect.any(Object)
+    )
+    expect(global.fetch).toHaveBeenNthCalledWith(
+      2,
+      'https://custom-mirror.example.com/snapshots/cloudflareImage-system-data.sql.gz',
+      expect.any(Object)
+    )
+    expect(process.exit).toHaveBeenCalledWith(0)
+  })
+
   it('should preserve leading and trailing whitespace in MEDIA_BACKUP_PASSWORD during Firebase sign-in', async () => {
     delete process.env.DB_SEED_PATH
     delete process.env.DB_BACKUP_JWT
     delete process.env.MEDIA_BACKUP_JWT
+    delete process.env.DB_BACKUP_EMAIL
     delete process.env.DB_BACKUP_PASSWORD
     process.env.FIREBASE_API_KEY = 'firebase-key'
     process.env.MEDIA_BACKUP_EMAIL = 'dev@example.com'

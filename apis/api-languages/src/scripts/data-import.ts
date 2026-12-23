@@ -348,19 +348,22 @@ async function main(): Promise<void> {
       )
     }
 
-    const token = await resolveFirebaseIdToken()
+    const seedPath = process.env.DB_SEED_PATH?.trim()
     let fullUrl: string
 
-    if (token != null) {
-      fullUrl = await fetchPresignedBackupUrl(token)
-    } else if (process.env.DB_SEED_PATH) {
-      const baseUrl = process.env.DB_SEED_PATH
-      const normalizedBaseUrl = baseUrl.endsWith('/') ? baseUrl : `${baseUrl}/`
+    if (seedPath != null && seedPath !== '') {
+      const normalizedBaseUrl = seedPath.endsWith('/')
+        ? seedPath
+        : `${seedPath}/`
       fullUrl = `${normalizedBaseUrl}${GZIPPED_BACKUP_FILE_NAME}`
     } else {
-      throw new Error(
-        'Set DB_BACKUP_JWT (or FIREBASE_API_KEY + DB_BACKUP_EMAIL + DB_BACKUP_PASSWORD) to fetch from api-media, or set DB_SEED_PATH'
-      )
+      const token = await resolveFirebaseIdToken()
+      if (token == null) {
+        throw new Error(
+          'Set DB_BACKUP_JWT (or FIREBASE_API_KEY + DB_BACKUP_EMAIL + DB_BACKUP_PASSWORD) to fetch from api-media, or set DB_SEED_PATH'
+        )
+      }
+      fullUrl = await fetchPresignedBackupUrl(token)
     }
 
     console.log(`Using SQL backup from: ${redactUrlForLog(fullUrl)}`)

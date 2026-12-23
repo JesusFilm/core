@@ -542,21 +542,24 @@ async function main(): Promise<void> {
       throw new Error('PG_DATABASE_URL_MEDIA environment variable is not set')
     }
 
-    const token = await resolveFirebaseIdToken()
+    const seedPath = process.env.DB_SEED_PATH?.trim()
     let mainBackupUrl: string
     let cloudflareImagesUrl: string | null = null
 
-    if (token != null) {
-      mainBackupUrl = await fetchPresignedBackupUrl(token)
-    } else if (process.env.DB_SEED_PATH) {
-      const baseUrl = process.env.DB_SEED_PATH
-      const normalizedBaseUrl = baseUrl.endsWith('/') ? baseUrl : `${baseUrl}/`
+    if (seedPath != null && seedPath !== '') {
+      const normalizedBaseUrl = seedPath.endsWith('/')
+        ? seedPath
+        : `${seedPath}/`
       mainBackupUrl = `${normalizedBaseUrl}${GZIPPED_BACKUP_FILE_NAME}`
       cloudflareImagesUrl = `${normalizedBaseUrl}${CLOUDFLARE_IMAGES_FILE_NAME}`
     } else {
-      throw new Error(
-        'Set DB_BACKUP_JWT (or FIREBASE_API_KEY + DB_BACKUP_EMAIL + DB_BACKUP_PASSWORD) to fetch from api-media, or set DB_SEED_PATH'
-      )
+      const token = await resolveFirebaseIdToken()
+      if (token == null) {
+        throw new Error(
+          'Set DB_BACKUP_JWT (or FIREBASE_API_KEY + DB_BACKUP_EMAIL + DB_BACKUP_PASSWORD) to fetch from api-media, or set DB_SEED_PATH'
+        )
+      }
+      mainBackupUrl = await fetchPresignedBackupUrl(token)
     }
 
     try {

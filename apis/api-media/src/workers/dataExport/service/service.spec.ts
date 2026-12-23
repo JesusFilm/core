@@ -272,6 +272,7 @@ describe('dataExport service', () => {
     expect(psqlProcess.stdout.unpipe).toHaveBeenCalledWith(failingStream)
     expect(psqlProcess.stdout.destroy).toHaveBeenCalled()
     expect(failingStream.destroy).toHaveBeenCalled()
+    await new Promise((resolve) => setImmediate(resolve))
     expect(rejectedError).toBeNull()
 
     psqlProcess.emit('close', null, 'SIGTERM')

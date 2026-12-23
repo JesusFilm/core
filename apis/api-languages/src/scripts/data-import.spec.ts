@@ -114,6 +114,10 @@ describe('data-import script', () => {
       PG_DATABASE_URL_LANGUAGES:
         'postgresql://postgres:postgres@localhost:5432/languages?schema=public'
     }
+    delete process.env.DB_BACKUP_JWT
+    delete process.env.DB_BACKUP_EMAIL
+    delete process.env.DB_BACKUP_PASSWORD
+    delete process.env.DB_BACKUP_GATEWAY_URL
   })
 
   afterEach(() => {
@@ -209,6 +213,23 @@ describe('data-import script', () => {
       'https://r2.example.com/signed/languages-backup.sql.gz'
     )
     expect(loggedLines).not.toContain('super-secret-sig')
+    expect(process.exit).toHaveBeenCalledWith(0)
+  })
+
+  it('should prefer explicit DB_SEED_PATH over gateway credentials when both are set', async () => {
+    process.env.DB_SEED_PATH = 'https://custom-mirror.example.com/snapshots'
+    process.env.DB_BACKUP_JWT = 'expired-or-unused-jwt'
+    process.env.FIREBASE_API_KEY = 'firebase-key'
+    process.env.DB_BACKUP_EMAIL = 'dev@example.com'
+    process.env.DB_BACKUP_PASSWORD = 'password'
+
+    await main()
+
+    expect(global.fetch).toHaveBeenCalledTimes(1)
+    expect(global.fetch).toHaveBeenCalledWith(
+      'https://custom-mirror.example.com/snapshots/languages-backup.sql.gz',
+      expect.any(Object)
+    )
     expect(process.exit).toHaveBeenCalledWith(0)
   })
 
