@@ -2,6 +2,8 @@ import { MockedProvider } from '@apollo/client/testing/react'
 import Box from '@mui/material/Box'
 import { render, screen } from '@testing-library/react'
 
+import { FlagsProvider } from '@core/shared/ui/FlagsProvider'
+
 import { PageWrapper } from '.'
 
 describe('PageWrapper', () => {
@@ -18,24 +20,6 @@ describe('PageWrapper', () => {
     expect(getByRole('contentinfo')).toBeInTheDocument()
   })
 
-  it('should not render header', () => {
-    const { queryByRole } = render(
-      <MockedProvider>
-        <PageWrapper hideHeader />
-      </MockedProvider>
-    )
-    expect(queryByRole('banner')).not.toBeInTheDocument()
-  })
-
-  it('should render hero', () => {
-    const { getByTestId } = render(
-      <MockedProvider>
-        <PageWrapper hero={<Box data-testid="hero" />} />
-      </MockedProvider>
-    )
-    expect(getByTestId('hero')).toBeInTheDocument()
-  })
-
   it('should render children', () => {
     const { getByTestId } = render(
       <MockedProvider>
@@ -47,12 +31,25 @@ describe('PageWrapper', () => {
     expect(getByTestId('content')).toBeInTheDocument()
   })
 
-  it('should not render header spacer', () => {
+  it('should render the header tab buttons', () => {
     render(
       <MockedProvider>
-        <PageWrapper hideHeaderSpacer />
+        <FlagsProvider flags={{ strategies: true, journeys: true }}>
+          <PageWrapper />
+        </FlagsProvider>
       </MockedProvider>
     )
-    expect(screen.queryByTestId('HeaderSpacer')).not.toBeInTheDocument()
+    expect(screen.getByTestId('HeaderBottomAppBar')).toBeInTheDocument()
+  })
+
+  it('should not render the header tab buttons when hideHeaderTabButtons is true', () => {
+    render(
+      <MockedProvider>
+        <FlagsProvider flags={{ strategies: true, journeys: true }}>
+          <PageWrapper hideHeaderTabButtons />
+        </FlagsProvider>
+      </MockedProvider>
+    )
+    expect(screen.queryByTestId('HeaderBottomAppBar')).not.toBeInTheDocument()
   })
 })

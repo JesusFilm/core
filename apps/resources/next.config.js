@@ -55,16 +55,18 @@ const nextConfig = {
     ]
   },
   async redirects() {
+    // Watch is served by another app (workers/jf-proxy routes /watch* to it).
+    // These only matter to visitors of this app's own domain.
     return [
       {
         source: '/',
-        destination: '/watch',
+        destination: 'https://www.jesusfilm.org/watch',
         permanent: false
       },
       {
-        source: '/watch/easter',
-        destination: '/watch/easter.html/english.html',
-        permanent: true
+        source: '/watch/:path*',
+        destination: 'https://www.jesusfilm.org/watch/:path*',
+        permanent: false
       }
     ]
   }

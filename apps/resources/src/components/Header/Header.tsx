@@ -19,17 +19,8 @@ import { LocalAppBar } from './LocalAppBar'
  * @interface HeaderProps
  */
 interface HeaderProps {
-  /** Flag to hide the top app bar. */
-  hideTopAppBar?: boolean
-  /** Flag to hide the bottom app bar. */
-  hideBottomAppBar?: boolean
   /** Flag to remove the bottom app bar with the tab buttons. */
   hideTabButtons?: boolean
-  /** Flag to hide the spacer element (only needed on /watch). */
-  hideSpacer?: boolean
-  /** Theme mode to apply to the header. */
-  themeMode?: ThemeMode
-  showLanguageSwitcher?: boolean
 }
 
 /**
@@ -42,22 +33,13 @@ interface HeaderProps {
  * @param {HeaderProps} props - Component props.
  * @returns {ReactElement} Rendered Header component.
  */
-export function Header({
-  hideTopAppBar,
-  hideBottomAppBar,
-  hideTabButtons,
-  hideSpacer,
-  themeMode = ThemeMode.light,
-  showLanguageSwitcher = false
-}: HeaderProps): ReactElement {
+export function Header({ hideTabButtons }: HeaderProps): ReactElement {
   /** State to control the drawer open/closed state. */
   const [drawerOpen, setDrawerOpen] = useState(false)
   /** Current theme from MUI ThemeProvider. */
   const theme = useTheme()
   /** Boolean indicating if the current viewport is extra small. */
   const isXS = useMediaQuery(theme.breakpoints.only('xs'))
-  /** Boolean indicating if the current theme is light mode. */
-  const lightTheme = themeMode === ThemeMode.light
   /** Feature flags for strategies and journeys. */
   const { strategies, journeys } = useFlags()
 
@@ -73,32 +55,24 @@ export function Header({
   /** Determines if the bottom app bar should be displayed based on feature flags. */
   const shouldShowBottomAppBar =
     (strategies || journeys) && hideTabButtons !== true
-  /** Determines if the bottom app bar should fade based on props and scroll position. */
-  const shouldFade = hideBottomAppBar !== true || bottomBarTrigger
 
   return (
     <>
-      <ThemeProvider themeName={ThemeName.website} themeMode={themeMode} nested>
-        {!hideTopAppBar && (
-          <Box sx={{ background: 'background.default' }}>
-            <LocalAppBar
-              hideSpacer={hideSpacer}
-              onMenuClick={() => setDrawerOpen((prev) => !prev)}
-              menuOpen={drawerOpen}
-              showLanguageSwitcher={showLanguageSwitcher}
-            />
-          </Box>
-        )}
+      <ThemeProvider
+        themeName={ThemeName.website}
+        themeMode={ThemeMode.light}
+        nested
+      >
+        <Box sx={{ background: 'background.default' }}>
+          <LocalAppBar
+            onMenuClick={() => setDrawerOpen((prev) => !prev)}
+            menuOpen={drawerOpen}
+          />
+        </Box>
         {shouldShowBottomAppBar && (
           <Box sx={{ position: 'relative' }}>
-            {!hideSpacer && (
-              <Box data-testid="HeaderSpacer" sx={{ height: 80 }} />
-            )}
-            <BottomAppBar
-              lightTheme={lightTheme}
-              bottomBarTrigger={bottomBarTrigger}
-              shouldFade={shouldFade}
-            />
+            <Box data-testid="HeaderSpacer" sx={{ height: 80 }} />
+            <BottomAppBar bottomBarTrigger={bottomBarTrigger} />
           </Box>
         )}
       </ThemeProvider>

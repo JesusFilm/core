@@ -3,7 +3,7 @@
 # shared part of .devcontainer/post-create-command.sh. Safe to re-run.
 #
 #   pnpm setup:local              # all services incl. clickhouse + plausible (seeds plausible.sql)
-#   pnpm setup:local --base       # only db, redis, serverless-redis-http, maildev
+#   pnpm setup:local --base       # only db, redis, maildev
 #   ... --no-services             # services are already running and managed
 #                                 # elsewhere (the dev container): never touch
 #                                 # docker compose, talk to postgres on localhost

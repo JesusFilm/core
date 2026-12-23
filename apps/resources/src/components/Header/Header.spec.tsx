@@ -49,15 +49,6 @@ describe('Header', () => {
     expect(screen.getByRole('button', { name: 'Give' })).toBeInTheDocument()
   })
 
-  it('should hide bottom app bar', () => {
-    render(
-      <MockedProvider>
-        <Header hideBottomAppBar />
-      </MockedProvider>
-    )
-    expect(screen.queryByTestId('BottomAppBar')).not.toBeInTheDocument()
-  })
-
   it('should show bottom app bar when flags are on', () => {
     render(
       <MockedProvider>
@@ -80,21 +71,25 @@ describe('Header', () => {
     expect(screen.queryByTestId('HeaderBottomAppBar')).not.toBeInTheDocument()
   })
 
-  it('should hide spacer', () => {
+  it('should render the spacer with the bottom app bar', () => {
     render(
       <MockedProvider>
-        <Header hideSpacer />
+        <FlagsProvider flags={{ strategies: true, journeys: true }}>
+          <Header />
+        </FlagsProvider>
+      </MockedProvider>
+    )
+    expect(screen.getByTestId('HeaderSpacer')).toBeInTheDocument()
+  })
+
+  it('should not render the spacer when hideTabButtons is true', () => {
+    render(
+      <MockedProvider>
+        <FlagsProvider flags={{ strategies: true, journeys: true }}>
+          <Header hideTabButtons />
+        </FlagsProvider>
       </MockedProvider>
     )
     expect(screen.queryByTestId('HeaderSpacer')).not.toBeInTheDocument()
-  })
-
-  it('should hide top app bar', () => {
-    render(
-      <MockedProvider>
-        <Header hideTopAppBar />
-      </MockedProvider>
-    )
-    expect(screen.queryByTestId('TopAppBar')).not.toBeInTheDocument()
   })
 })

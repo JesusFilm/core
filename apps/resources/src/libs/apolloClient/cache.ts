@@ -1,5 +1,4 @@
 import { InMemoryCache } from '@apollo/client'
-import { offsetLimitPagination } from '@apollo/client/utilities'
 
 export const cache = (): InMemoryCache =>
   new InMemoryCache({
@@ -30,18 +29,5 @@ export const cache = (): InMemoryCache =>
         'VideoBlock',
         'VideoTriggerBlock'
       ]
-    },
-    typePolicies: {
-      Query: {
-        fields: {
-          videos: {
-            ...offsetLimitPagination(),
-            keyArgs: [
-              'where',
-              ['labels', 'availableVariantLanguageIds', 'title']
-            ]
-          }
-        }
-      }
     }
   })

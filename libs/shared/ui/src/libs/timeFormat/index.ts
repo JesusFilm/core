@@ -1,5 +1,1 @@
-export {
-  secondsToTimeFormat,
-  timeFormatToSeconds,
-  secondsToMinutes
-} from './timeFormat'
+export { secondsToTimeFormat, timeFormatToSeconds } from './timeFormat'

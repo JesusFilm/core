@@ -111,12 +111,6 @@
         "parallel": true
       }
     },
-    "generate-test-data": {
-      "executor": "nx:run-commands",
-      "options": {
-        "command": "NEXT_PUBLIC_GATEWAY_URL=http://127.0.0.1:4000 pnpm exec tsx apps/resources/src/components/Videos/testData.generator.ts"
-      }
-    },
     "export": {
       "executor": "@nx/next:export",
       "options": {
@@ -143,18 +137,6 @@
       "executor": "nx:run-commands",
       "options": {
         "command": "pnpm tsc7 -p apps/resources/tsconfig.ts7.json"
-      }
-    },
-    "demo": {
-      "executor": "@nx/storybook:storybook",
-      "options": {
-        "port": 4400,
-        "configDir": ".storybook"
-      },
-      "configurations": {
-        "ci": {
-          "quiet": true
-        }
       }
     },
     "codegen": {

@@ -3,6 +3,7 @@
 ## Context & stack
 
 - **Location:** `apps/resources` in the Nx monorepo (Next.js pages router).
+- **Scope:** `/resources`, `/journeys` and `/journeys/[journeyId]` only. Watch (`/watch`) is not here; it lives in the `forge` repo.
 - **Tech:** React, TypeScript, Apollo Client with generated GraphQL types, `next-i18next` for localization.
 - **Sister project:** E2E coverage lives in `apps/resources-e2e`; reuse its Playwright setup instead of creating new tooling.
 
@@ -10,7 +11,6 @@
 
 1. Install dependencies: `pnpm install` (pnpm is the required package manager).
 2. Install Playwright browsers if missing: `pnpm exec playwright install --with-deps` (local-only; do not commit artifacts).
-3. Optional data prep: `pnpm dlx nx run resources:generate-test-data`.
 
 ### Working directory
 
@@ -38,7 +38,6 @@ A page that compiles can still fail at runtime: confirm it returns HTTP 200 and 
 - `resources:build` – Production bundle.
 - `resources:codegen` – Regenerate GraphQL artifacts after query changes.
 - `resources:extract-translations` – Update locale JSON when strings move.
-- `resources:generate-test-data` – See step 3 above for local fixtures.
 
 ## Quality gates & automated checks
 
@@ -51,7 +50,6 @@ Run these before opening a PR. If a command fails due to pre-existing issues, en
 - Resources-e2e lint: `pnpm dlx nx run resources-e2e:lint`.
 - Resources-e2e type-check: `pnpm dlx nx run resources-e2e:type-check`.
 - Resources-e2e smoke: `pnpm dlx nx run resources-e2e:e2e` (start the dev server first).
-- Debugging UI issues: `PWDEBUG=1 pnpm dlx nx run resources-e2e:debug` lets you inspect the browser and console output live.
 - Playwright report: `pnpm dlx nx run resources-e2e:show-report` serves the HTML report on `http://127.0.0.1:9323` and keeps the terminal session open until you press `Ctrl+C`.
 
 ## Testing expectations
@@ -94,27 +92,18 @@ describe('MyComponent', () => {
 - Extend Playwright scenarios when UI behavior shifts, and capture console logs/screenshots for regressions.
 - Note the executed test suite, notable scenarios, and any skipped checks in the PR description.
 - Reuse the shared Vitest setup in `apps/resources/setupTests.tsx`; it already boots MSW, the Next router mock, and a longer async timeout.
-- Wrap component specs with `MockedProvider`, `VideoProvider`, and `WatchProvider` when the unit touches those contexts—`NewVideoContentPage.spec.tsx` shows the expected harness.
-- Enclose SWR-based hooks in `TestSWRConfig` (`apps/resources/test/TestSWRConfig.tsx`) to isolate cache state between assertions.
+- Wrap component specs with `MockedProvider` when the unit touches Apollo.
 
 ## Manual user validation
 
 1. Follow the discovery workflow above, then launch `resources:serve` with logging.
 2. Navigate to <http://localhost:4310/resources>, exercise the affected flows end-to-end, and confirm copy, layout, animations, and localization behave as expected.
 3. Watch the browser console and network panel for errors; capture findings (and relevant log excerpts) in the PR description.
-4. When reproducing bugs, use either Playwright headed mode or targeted scripts (e.g., `pnpm dlx nx run resources-e2e:debug`) to validate fixes against the live dev server.
-
-## State & provider stack
-
-- UI flows are expected to sit inside `VideoProvider`, `WatchProvider`, and `PlayerProvider` (see `apps/resources/src/libs/videoContext`, `watchContext`, and `playerContext`). Mirror that wiring when composing features and when writing tests.
-- `useWatch` dispatches should target only the keys you intend to change (audio language, subtitle language, or `subtitleOn`) so user preferences are preserved across renders.
-- `usePlayer` handles playback state (mute, fullscreen, current time). Keep reducer updates idempotent and avoid mixing DOM mutations with state—hero playback relies on these flags.
-- Components like `VideoContentHero` depend on the full provider stack plus video.js and mux metadata; preserve the existing contracts so autoplay, subtitles, and analytics remain intact.
+4. When reproducing bugs, use Playwright headed mode or a targeted script to validate fixes against the live dev server.
 
 ## Data fetching & codegen
 
-- Apollo hooks should use generated types alongside colocated documents. `useVideoChildren` (`apps/resources/src/libs/useVideoChildren/useVideoChildren.ts`) is the reference pattern.
-- REST-like endpoints belong in SWR hooks paired with zod guards (for example `useLanguages` and `util/transformData.ts`); parse responses before returning them to callers.
+- Apollo hooks should use generated types alongside colocated documents.
 - After editing GraphQL documents, run `pnpm dlx nx run resources:codegen`. The task clears and regenerates `apps/resources/__generated__`, so stage those artifacts with your changes.
 
 ## Coding standards
@@ -122,7 +111,7 @@ describe('MyComponent', () => {
 - Strive for simple, reusable components with clear responsibilities and early returns.
 - Use semantic HTML elements: `<header>`, `<main>`, `<footer>`
 - Keep handlers prefixed with `handle*`, type everything explicitly, and lean on generated GraphQL helpers (`ResultOf`, `VariablesOf`).
-- Meet high visual polish: consistent typography, deliberate spacing, and tasteful animations inspired by Apple TV+, Airbnb, YouTube, Vimeo, and Netflix.
+- Keep typography, spacing and animation consistent with the existing pages.
 - Use descriptive variable and function/const names. Also, event functions should be named with a "handle" prefix, like "handleClick" for onClick and "handleKeyDown" for onKeyDown.
 - Build accessible experiences (aria attributes, keyboard support, focus states) as part of every component. MUI and native interactive components already handle focus and key activation; add `tabIndex`, `role`, `aria-label` and `onKeyDown` yourself only on a non-interactive element made clickable.
 - Verify that every clickable elements has cursor:pointer defined.
@@ -147,54 +136,9 @@ describe('MyComponent', () => {
 - **Image Optimization**: Next.js Image component with proper loading strategies
 - **Bundle Optimization**: Tree-shaking and code splitting
 
-### React Component Naming Rule
-
-**Format:** `%UiType%%ComponentFunction%`
-
-- **UiType**: A noun that describes the UI element’s role (e.g., `Modal`, `Button`, `Footer`, `Page`).
-- **ComponentFunction**: A concise one- or two-word description of what the component does or represents (e.g., `LanguageSwitch`, `MainVideo`, `VideoShare`).
-  - Omit `ComponentFunction` for basic primitives like `Button`, `Input`, `Icon`, etc.
-
-#### Examples
-
-- `ModalLogin`
-- `FooterLinks`
-- `PageHome`
-- `Button` (primitive, no suffix)
-- `ButtonSubmit` (specialized version)
-
-- **Pages**: Prefix with 'Page'
-  - PageHome
-  - PageVideo
-  - PageCollection
-  - PageSearch
-  - PageSettings
-
-- **Dialogs/Modals**: Prefix with 'Dialog'
-  - DialogConfirm
-  - DialogShare
-  - DialogSettings
-
-- **Sections**: Prefix with 'Section'
-  - SectionHeader
-  - SectionFooter
-  - SectionHero
-  - SectionFeatures
-
-- **Layout Components**: Prefix with 'Layout'
-  - LayoutDefault
-  - LayoutFullWidth
-  - LayoutSidebar
-
-#### Notes
-
-- Use **PascalCase** for all component names.
-- Avoid redundancy (`ModalModal`, `ButtonButton`).
-- Keep `ComponentFunction` focused—no vague naming like `ModalStuff` or `FooterThings`.
-
 **Component Props Patterns**:
 
-- Use optional props with sensible defaults: `hideHeader = false`
+- Use optional props with sensible defaults: `hideTabButtons = false`
 - Include className prop for extensibility: `className?: string`
 - Use ReactNode for children and content slots: `children?: ReactNode`
 - Name interfaces with component name prefix: `ComponentNameProps`

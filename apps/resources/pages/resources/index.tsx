@@ -3,6 +3,7 @@ import { NormalizedCacheObject } from '@apollo/client'
 import { ApolloProvider } from '@apollo/client/react'
 import { GetStaticProps } from 'next'
 import { serverSideTranslations } from 'next-i18next/pages/serverSideTranslations'
+import { NextSeo } from 'next-seo'
 import { ReactElement } from 'react'
 import { renderToString } from 'react-dom/server'
 import {
@@ -59,6 +60,10 @@ function ResourcesPage({
           insights
           routing={nextRouter}
         >
+          <NextSeo
+            title="Resources"
+            description="Equipment, training, outreach, digital and prayer resources from Jesus Film Project to help you share the gospel."
+          />
           <ResourcesView />
         </InstantSearch>
       </ApolloProvider>
