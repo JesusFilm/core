@@ -17,6 +17,7 @@ import {
   issueAuthoringDecision
 } from '@core/yoga/mcp/authoringContract'
 import { type EditInput } from '@core/yoga/mcp/editContract'
+import { mockJourneyActivityOperations } from '@core/yoga/mcp/journeyActivity.mock'
 import { mediaSourceKey } from '@core/yoga/mcp/mediaContract'
 import {
   type ReadCredential,
@@ -28,8 +29,6 @@ import {
   signEnvelope,
   verifyReadCredential
 } from '@core/yoga/mcp/readContract'
-
-import { mockJourneyActivityOperations } from '@core/yoga/mcp/journeyActivity.mock'
 
 import { subscribeAdminJourneyUpdates } from './adminJourneyUpdates'
 import { readJourneyActivity, signalJourneyActivity } from './mcpActivity'

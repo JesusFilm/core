@@ -13,6 +13,7 @@ import {
   authoringPlan,
   issueAuthoringDecision
 } from '@core/yoga/mcp/authoringContract'
+import { mockJourneyActivityOperations } from '@core/yoga/mcp/journeyActivity.mock'
 import {
   type ReadRequest,
   fingerprint,
@@ -23,8 +24,6 @@ import {
   signEnvelope,
   verifyReadCredential
 } from '@core/yoga/mcp/readContract'
-
-import { mockJourneyActivityOperations } from '@core/yoga/mcp/journeyActivity.mock'
 
 import { graphqlRequest } from './gateway/graphqlRequest'
 import { readJourneyActivity } from './mcpActivity'
