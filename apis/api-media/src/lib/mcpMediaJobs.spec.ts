@@ -482,7 +482,9 @@ describe('media job owner with controlled database and authority', () => {
                 : Promise.all(callback))
               if (
                 !paused &&
-                [...f.receipts.values()].some(({ status }) => status === 'sending')
+                [...f.receipts.values()].some(
+                  ({ status }) => status === 'sending'
+                )
               ) {
                 paused = true
                 reached()
