@@ -518,6 +518,73 @@ describe('media job owner with controlled database and authority', () => {
     }
   )
 
+  it.each([false, true])(
+    'releases the Journey guard before slow cancellation cleanup, outer commit failure: %s',
+    async (commitFails) => {
+      vi.useFakeTimers({ now: new Date('2026-12-02T00:00:00Z') })
+      const f = fixture()
+      const id = await f.admit()
+      await f.service.dispatch(context, id)
+      const journeysCommitError = new Error('Journeys commit unavailable')
+      let guardActive = false
+      f.journeys.$transaction.mockImplementation((callback) =>
+        resolved(
+          (async () => {
+            guardActive = true
+            const deadline = Date.now() + 65_000
+            try {
+              await vi.advanceTimersByTimeAsync(62_000)
+              const value = await (typeof callback === 'function'
+                ? callback(f.journeys)
+                : Promise.all(callback))
+              if (Date.now() >= deadline)
+                throw new Error('Journeys transaction expired')
+              if (commitFails) throw journeysCommitError
+              return value
+            } finally {
+              guardActive = false
+            }
+          })()
+        )
+      )
+      const deleteActivity =
+        f.journeys.mcpJourneyActivityOperation.deleteMany.getMockImplementation()!
+      const cleanupUnderGuard: boolean[] = []
+      f.journeys.mcpJourneyActivityOperation.deleteMany.mockImplementation(
+        (args) =>
+          resolved(
+            (async () => {
+              if (args?.where?.OR) {
+                cleanupUnderGuard.push(guardActive)
+                await vi.advanceTimersByTimeAsync(4_000)
+              }
+              return deleteActivity(args)
+            })()
+          )
+      )
+      const authority = vi.mocked(postJson).getMockImplementation()!
+      const activityAtSettlement: boolean[] = []
+      vi.mocked(postJson).mockImplementation(async (url, ...args) => {
+        if (url.endsWith('/settle'))
+          activityAtSettlement.push(f.operations.has('media-generation:' + id))
+        return authority(url, ...args)
+      })
+
+      const cancellation = f.service.cancel(context, id, 'cancel-generation')
+      if (commitFails) await expect(cancellation).rejects.toBe(journeysCommitError)
+      else await expect(cancellation).resolves.toMatchObject({ state: 'cancel_requested' })
+
+      expect(cleanupUnderGuard).toEqual([false])
+      expect(activityAtSettlement).toEqual([false])
+      expect(f.jobs.get(id)?.state).toBe('cancel_requested')
+      expect(f.media.mcpMediaCancellation.create).toHaveBeenCalledTimes(1)
+      expect([...f.receipts.values()].at(-1)).toMatchObject({ status: 'settled', reportedAt: new Date() })
+      expect(f.operations.size).toBe(0)
+      expect(vi.getTimerCount()).toBe(0)
+      expect(f.generation.dispatch).toHaveBeenCalledTimes(1)
+    }
+  )
+
   it.each(['before initialization', 'during provider wait'])(
     'keeps cancellation activity cleared %s when dispatch settlement fails',
     async (timing) => {

@@ -339,6 +339,7 @@ export function createMediaJobs(
     )
     try {
       await hooks.afterPrepare?.(action)
+      let mediaCommitted = false
       const result = await journeys.$transaction(
         async (jtx) => {
           await jtx.$queryRaw`SELECT id FROM "Journey" WHERE id = ${context.journeyId} FOR SHARE`
@@ -406,11 +407,13 @@ export function createMediaJobs(
             },
             { maxWait: 10000, timeout: 60000 }
           )
-          await afterCommit?.()
+          mediaCommitted = true
           return value
         },
         { maxWait: 10000, timeout: 65000 }
-      )
+      ).finally(async () => {
+        if (mediaCommitted) await afterCommit?.()
+      })
       if (action !== 'dispatch' && !deferred) await settle(prepared.permitId)
       return result
     } catch (error) {
