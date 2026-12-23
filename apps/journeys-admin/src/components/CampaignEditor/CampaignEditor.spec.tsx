@@ -38,6 +38,9 @@ import { LEFT_PANEL_WIDTH } from './LeftPanel'
 import { LEFT_RAIL_WIDTH } from './LeftRail'
 import { themeMock } from './styleTesting'
 import { campaignCache, emitSubscription, frameBody } from './testing'
+// Load the lazy panels up front, so no `findBy` waits on their first import.
+import './LocalizePanel/LocalizePanel'
+import './Navigator/Navigator'
 
 vi.mock('@mui/material/useMediaQuery', () => ({
   __esModule: true,
@@ -227,14 +230,6 @@ async function machineTranslateMissingIntoFrench(): Promise<void> {
 }
 
 describe('CampaignEditor', () => {
-  // Load the lazy panels up front, so no `findBy` waits on their first import.
-  beforeAll(async () => {
-    await Promise.all([
-      import('./LocalizePanel/LocalizePanel'),
-      import('./Navigator/Navigator')
-    ])
-  }, 60000)
-
   beforeEach(() => {
     vi.clearAllMocks()
     localStorage.clear()

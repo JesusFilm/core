@@ -11,10 +11,7 @@ import {
 import { Logger } from 'pino'
 import { type Mock, vi } from 'vitest'
 
-import {
-  CLOUDFLARE_IMAGE_COPY_QUERY,
-  service
-} from './service'
+import { CLOUDFLARE_IMAGE_COPY_QUERY, service } from './service'
 
 vi.mock('child_process', () => ({
   spawn: vi.fn()
