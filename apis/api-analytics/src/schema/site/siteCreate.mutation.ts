@@ -102,7 +102,6 @@ builder.mutationType({
             )
               throw new Error('domain already exists', { cause: error })
 
-            // Plausible leaves the column NULL on a site that never set one.
             const allowedProps: string[] = site.allowed_event_props ?? []
             const missingProps = (input.allowedEventProps ?? []).filter(
               (prop) => !allowedProps.includes(prop)

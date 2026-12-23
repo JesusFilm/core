@@ -75,8 +75,6 @@ describe('sitesQuery', () => {
       variables: { after: 'not-an-id' }
     })
 
-    // The message itself is masked under Vitest, where yoga and the resolver
-    // load different builds of graphql; the bundled service shows it.
     expect(prismaMock.sites.findMany).not.toHaveBeenCalled()
     expect(data).toEqual({
       data: null,
