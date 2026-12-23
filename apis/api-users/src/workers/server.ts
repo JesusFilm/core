@@ -12,7 +12,6 @@ function run({
   service: (job: Job, logger?: Logger) => Promise<void>
   queueName: string
 }): void {
-  // eslint-disable-next-line no-new
   new Worker(queueName, job, {
     connection
   })
@@ -52,5 +51,4 @@ async function main(): Promise<void> {
   })
 }
 
-// avoid running on test environment
 if (process.env.NODE_ENV !== 'test') void main()

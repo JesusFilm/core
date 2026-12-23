@@ -39,20 +39,12 @@ const firebaseUserNotFound = Object.assign(
   { code: 'auth/user-not-found' }
 )
 
-// The relink only moves a row off a Firebase uid that no longer exists. The
-// default getUser mock reports every uid as live, so a test that expects a
-// guard to refuse MUST also call this: otherwise the old-uid check refuses
-// with the same UserEmailConflictError and the guard under test could be
-// deleted without the test noticing. Queue it right after mockFirebaseUser.
 function mockPreviousUidGone(): void {
   ;(auth.getUser as Mock).mockRejectedValueOnce(firebaseUserNotFound)
 }
 
 describe('findOrFetchUser', () => {
   beforeEach(() => {
-    // Drop any queued one-off getUser results a test left unconsumed (a
-    // guard that refuses before reaching Firebase never reads them), so they
-    // cannot leak into the next test and mask or fake a guard there.
     ;(auth.getUser as Mock).mockReset()
     ;(auth.getUser as Mock).mockReturnValue(defaultFirebaseUser)
   })
@@ -108,9 +100,6 @@ describe('findOrFetchUser', () => {
       email: 'Taken@Email.com'
     })
     prismaMock.user.findUnique.mockResolvedValueOnce(user)
-    // The unique index is case-sensitive, so lowercasing 'Taken@Email.com'
-    // does not collide with a legacy 'Taken@Email.com' row; only the
-    // case-insensitive lookup sees it.
     prismaMock.$queryRaw.mockResolvedValueOnce([{ id: 'legacyRowId' }])
 
     await expect(findOrFetchUser({}, 'userId', undefined)).rejects.toThrow(
@@ -120,8 +109,6 @@ describe('findOrFetchUser', () => {
     const [strings, ...values] = prismaMock.$queryRaw.mock
       .calls[0] as unknown as [TemplateStringsArray, ...unknown[]]
     expect(strings.join('?')).toContain('LOWER(email) = LOWER(?)')
-    // Excludes the user's own row, so a user re-syncing their own email is
-    // never in conflict with themselves.
     expect(strings.join('?')).toContain('"userId" <> ?')
     expect(values).toEqual(['taken@email.com', 'userId'])
   })
@@ -281,7 +268,6 @@ describe('findOrFetchUser', () => {
 
     await findOrFetchUser({}, 'userId', undefined)
     const updateCall = prismaMock.user.update.mock.calls[0][0]
-    // "John" and "Doe" concatenated after RLO strip become "JohnDoe" single token
     expect(updateCall.data).toMatchObject({
       firstName: 'JohnDoe',
       lastName: ''
@@ -443,9 +429,6 @@ describe('findOrFetchUser', () => {
   })
 
   describe('when create hits a unique constraint', () => {
-    // A user whose Firebase uid changed (e.g. re-created by the January 2026
-    // Okta bulk load) has no row for the new uid, while an older row with a
-    // different uid still holds the same email.
     const newUid = 'newFirebaseUid'
     const oldUid = 'oldFirebaseUid'
     const email = 'amin@email.com'
@@ -477,8 +460,6 @@ describe('findOrFetchUser', () => {
       })
     }
 
-    // Mirrors the database: there is no row keyed to the new uid, so an
-    // update by that uid fails exactly as it does in production.
     function mockNoRowForNewUid(): void {
       prismaMock.user.update.mockImplementation((args) => {
         if (args.where.userId === newUid) throw recordNotFoundError
@@ -495,8 +476,6 @@ describe('findOrFetchUser', () => {
     it('should return the row a concurrent call created for the same uid', async () => {
       mockFirebaseUser(false)
       const racedRow = { ...user, userId: newUid }
-      // The concurrent call's row exists, so an update by uid would succeed;
-      // re-reading it is what we want, not overwriting it.
       prismaMock.user.update.mockReset()
       prismaMock.user.update.mockResolvedValue(racedRow)
       prismaMock.user.findUnique
@@ -642,15 +621,11 @@ describe('findOrFetchUser', () => {
       const data = await findOrFetchUser({}, newUid, undefined)
 
       expect(data).toEqual(relinkedRow)
-      // The Firebase staleness check must never run inside a transaction: it
-      // is a network round-trip, and the update's own WHERE guard already
-      // covers the concurrency case a transaction would.
       expect(prismaMock.$transaction).not.toHaveBeenCalled()
       expect(prismaMock.user.findUnique).toHaveBeenCalledWith({
         where: { email }
       })
       expect(auth.getUser).toHaveBeenLastCalledWith(oldUid)
-      // Only the uid moves: the row keeps its id and the rest of its fields.
       expect(prismaMock.user.update).toHaveBeenCalledWith({
         where: { id: existingRow.id, userId: oldUid, email, superAdmin: false },
         data: { userId: newUid, emailVerified: true, email }
@@ -661,11 +636,6 @@ describe('findOrFetchUser', () => {
     it('should guard the relink against the holder email changing between read and write', async () => {
       mockFirebaseUser(true)
       mockPreviousUidGone()
-      // The holder's own sync (e.g. a later Firebase read) changes this
-      // row's email between our read and the relink write, so the `email`
-      // guard on the update must lose the race rather than overwrite it.
-      // The default "no row relinked it either" fallback applies, so no
-      // override is needed beyond the base email-match implementation.
       prismaMock.user.findUnique.mockImplementation((args) => {
         if (args.where.email === email) return existingRow as never
         return null as never
@@ -689,8 +659,6 @@ describe('findOrFetchUser', () => {
         if (args.where.email === email) return existingRow as never
         return null as never
       })
-      // Another row took the normalized email between the collision check
-      // and the write, so the update raises a raw unique-constraint error.
       prismaMock.user.update.mockRejectedValueOnce(uniqueConstraintError)
 
       await expect(findOrFetchUser({}, newUid, undefined)).rejects.toThrow(
@@ -702,10 +670,6 @@ describe('findOrFetchUser', () => {
       mockFirebaseUser(true)
       mockPreviousUidGone()
       const claimedRow = { ...user, id: 'claimedRowId', userId: newUid }
-      // Calls, in order: existingUser (by userId, none), racedUser (by
-      // userId, none), emailHolder (by email), the relink's holder read (by
-      // email), then the post-failure lookup by userId finds the row the
-      // concurrent call created for this uid.
       prismaMock.user.findUnique
         .mockResolvedValueOnce(null)
         .mockResolvedValueOnce(null)
@@ -725,13 +689,6 @@ describe('findOrFetchUser', () => {
     it('should return the already re-linked row when the holder lookup races a concurrent relink', async () => {
       mockFirebaseUser(true)
       const relinkedRow = { ...existingRow, userId: newUid }
-      // A concurrent call already relinked this exact email and normalized
-      // the row's email to lowercase as part of that write, so this lookup
-      // by the original (pre-normalization) string finds nothing. Calls, in
-      // order: findOrFetchUser's existingUser (by userId),
-      // resolveCreateConflict's racedUser (by userId), its emailHolder
-      // (by email), then the relink's own holder read (by email, raced
-      // away), then its relinkedByOtherCall fallback (by userId).
       prismaMock.user.findUnique
         .mockResolvedValueOnce(null)
         .mockResolvedValueOnce(null)
@@ -768,7 +725,6 @@ describe('findOrFetchUser', () => {
 
     it('should refuse to re-link when the old uid is still a live Firebase account', async () => {
       mockFirebaseUser(true)
-      // Both Firebase accounts exist with the same verified email.
       ;(auth.getUser as Mock).mockReturnValueOnce({
         uid: oldUid,
         email,
@@ -818,7 +774,6 @@ describe('findOrFetchUser', () => {
         return null as never
       })
 
-      // Fails closed with the original error, not as "stale".
       await expect(findOrFetchUser({}, newUid, undefined)).rejects.toThrow(
         outage
       )
@@ -845,12 +800,6 @@ describe('findOrFetchUser', () => {
       mockFirebaseUser(true)
       mockPreviousUidGone()
       const relinkedRow = { ...existingRow, userId: newUid }
-      // This call still sees the row on oldUid, but a parallel relink
-      // commits first, so our own guarded update matches no row. Calls, in
-      // order: findOrFetchUser's existingUser (by userId), racedUser (by
-      // userId), emailHolder (by email), the relink's own holder read (by
-      // email), then the relinkedByOtherCall fallback (by userId) after the
-      // update loses the race.
       prismaMock.user.findUnique
         .mockResolvedValueOnce(null)
         .mockResolvedValueOnce(null)
@@ -871,10 +820,6 @@ describe('findOrFetchUser', () => {
     it('should return the row unchanged when a concurrent call already re-linked it', async () => {
       mockFirebaseUser(true)
       const relinkedRow = { ...existingRow, userId: newUid }
-      // Calls, in order: findOrFetchUser's existingUser (by userId, none),
-      // racedUser (by userId, none), emailHolder (by email, already shows
-      // the relinked row), then the relink's own holder read (by email)
-      // which sees holder.userId already equal to the new uid.
       prismaMock.user.findUnique
         .mockResolvedValueOnce(null)
         .mockResolvedValueOnce(null)
@@ -928,10 +873,6 @@ describe('findOrFetchUser', () => {
   })
 
   describe('when a legacy row has a different email case', () => {
-    // The create path lowercases the email, but the unique index is
-    // case-sensitive: a legacy row stored as 'Amin@Email.com' would not
-    // collide with a create for 'amin@email.com', producing a duplicate row
-    // instead of relinking.
     const newUid = 'newFirebaseUid'
     const oldUid = 'oldFirebaseUid'
     const legacyEmail = 'Amin@Email.com'
@@ -962,13 +903,9 @@ describe('findOrFetchUser', () => {
     it('should relink the legacy row instead of creating a duplicate', async () => {
       mockFirebaseUser(true)
       mockPreviousUidGone()
-      // First $queryRaw call is the initial case-insensitive lookup; second
-      // is the relink's own other-holders check, which finds none.
       prismaMock.$queryRaw
         .mockResolvedValueOnce([{ email: legacyRow.email }])
         .mockResolvedValueOnce([])
-      // The relink's own holder read (by legacyEmail) is the second overall
-      // findUnique call; the first is the beforeEach's existingUser lookup.
       prismaMock.user.findUnique.mockResolvedValueOnce(legacyRow)
       const relinkedRow = {
         ...legacyRow,
@@ -986,8 +923,6 @@ describe('findOrFetchUser', () => {
       expect(prismaMock.user.findUnique).toHaveBeenCalledWith({
         where: { email: legacyEmail }
       })
-      // The row matched case-insensitively but is still written back
-      // lowercased, so it doesn't keep its legacy casing forever.
       expect(prismaMock.user.update).toHaveBeenCalledWith({
         where: {
           id: legacyRow.id,
@@ -1002,19 +937,10 @@ describe('findOrFetchUser', () => {
 
     it('should refuse to relink when a lowercase row already holds the normalized email', async () => {
       mockFirebaseUser(true)
-      // Marks the old uid stale so the old-uid-liveness check can't mask a
-      // missing collision guard: if the guard were removed, the relink would
-      // proceed past staleness and the update would run, and the assertion
-      // below would catch it.
       mockPreviousUidGone()
-      // First $queryRaw call is the initial case-insensitive lookup; second
-      // is the other-holders check inside the relink itself, which finds the
-      // exact-lowercase row.
       prismaMock.$queryRaw
         .mockResolvedValueOnce([{ email: legacyRow.email }])
         .mockResolvedValueOnce([{ id: 'otherRowId' }])
-      // Second call (beyond the beforeEach's existingUser lookup) is the
-      // relink's own holder read.
       prismaMock.user.findUnique.mockResolvedValueOnce(legacyRow)
 
       await expect(findOrFetchUser({}, newUid, undefined)).rejects.toThrow(
@@ -1024,10 +950,6 @@ describe('findOrFetchUser', () => {
     })
 
     it('should refuse to relink when a second, differently-cased legacy row also matches', async () => {
-      // Two pre-existing legacy rows, 'Amin@Email.com' and 'AMIN@EMAIL.COM',
-      // can coexist because the unique index on email is case-sensitive.
-      // Whichever one the initial LIMIT 1 lookup happens to return must not
-      // be relinked while the other, un-related duplicate is left behind.
       mockFirebaseUser(true)
       mockPreviousUidGone()
       prismaMock.$queryRaw
@@ -1044,9 +966,6 @@ describe('findOrFetchUser', () => {
     it('should refuse to relink an already-lowercase holder when a mixed-case duplicate of the address exists', async () => {
       mockFirebaseUser(true)
       mockPreviousUidGone()
-      // The lookup happens to return the lowercase row first, so the
-      // holder's email already equals the normalized email. A second legacy
-      // row for the same address in a different case still exists.
       const lowercaseHolder = {
         ...legacyRow,
         id: 'lowercaseRowId',
@@ -1078,9 +997,6 @@ describe('findOrFetchUser', () => {
 
     it('should return the row a concurrent call just created for the same uid instead of reporting a conflict', async () => {
       mockFirebaseUser(false)
-      // The case-insensitive lookup finds the unverified row a parallel `me`
-      // call created for this very uid. That is not another account's email,
-      // so it must not surface as USER_EMAIL_CONFLICT.
       prismaMock.$queryRaw.mockResolvedValueOnce([
         { email: 'amin@email.com', userId: newUid }
       ])
@@ -1122,11 +1038,6 @@ describe('findOrFetchUser', () => {
     })
 
     it('should match the holder by case-insensitive email without wildcard escaping', async () => {
-      // `%` and `_` are valid, unescaped RFC-5322 local-part characters.
-      // They would be ILIKE wildcards, but the lookup is now a plain
-      // LOWER(email) = LOWER($1) equality predicate, which treats them as
-      // literal characters -- no escaping needed, and no risk of
-      // 'jane_doe@x.com' matching an unrelated row like 'janeXdoe@x.com'.
       ;(auth.getUser as Mock).mockReturnValueOnce({
         uid: newUid,
         displayName: 'Jane Doe',
@@ -1147,7 +1058,6 @@ describe('findOrFetchUser', () => {
       const [strings] = prismaMock.$queryRaw.mock.calls[0] as unknown as [
         TemplateStringsArray
       ]
-      // Legacy rows can differ only by case; the pick must not be arbitrary.
       expect(strings.join('?')).toContain('ORDER BY "createdAt" ASC, id ASC')
       expect(prismaMock.user.create).toHaveBeenCalledWith({
         data: expect.objectContaining({ email: 'jane_doe@x.com' })

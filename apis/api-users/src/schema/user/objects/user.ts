@@ -58,7 +58,6 @@ export const AnonymousUser = builder.objectType(AnonymousUserRef, {
   })
 })
 
-// Type guard for use in resolvers
 export function isAuthenticatedUser(
   user: PrismaUser | AnonymousUserShape
 ): user is PrismaUser {

@@ -72,7 +72,6 @@ builder.subscriptionField('userDeleteConfirm', (t) =>
           return
         }
 
-        // Authorization: superAdmin can delete any user; regular users can only delete themselves
         const targetUserId = user?.userId ?? firebase.uid
         if (!caller.superAdmin && targetUserId !== ctx.currentUser.id) {
           yield {
@@ -86,8 +85,6 @@ builder.subscriptionField('userDeleteConfirm', (t) =>
           return
         }
 
-        // Firebase-only account — no DB user, delegate to the extracted function
-        // which includes its own self-delete guard and audit logging.
         if (user == null) {
           if (!firebase.exists || firebase.uid == null) {
             yield {
@@ -130,7 +127,6 @@ builder.subscriptionField('userDeleteConfirm', (t) =>
           return
         }
 
-        // Phase 2: Users DB deletion + Firebase cleanup
         yield {
           log: createLog('🔄 Starting user record deletion...'),
           done: false,

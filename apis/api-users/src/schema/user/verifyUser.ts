@@ -16,7 +16,7 @@ export async function verifyUser(
 ): Promise<void> {
   const isExample = email.endsWith('@example.com')
   const token = isExample
-    ? (process.env.EXAMPLE_EMAIL_TOKEN ?? generateSixDigitNumber()) // Use random token if EXAMPLE_EMAIL_TOKEN not set
+    ? (process.env.EXAMPLE_EMAIL_TOKEN ?? generateSixDigitNumber())
     : generateSixDigitNumber()
 
   const job = await queue.getJob(userId)
@@ -34,10 +34,10 @@ export async function verifyUser(
       {
         jobId: userId,
         removeOnComplete: {
-          age: 24 * 3600 // keep up to 24 hours
+          age: 24 * 3600
         },
         removeOnFail: {
-          age: 24 * 3600 // keep up to 24 hours
+          age: 24 * 3600
         }
       }
     )
@@ -54,10 +54,10 @@ export async function verifyUser(
       {
         jobId: userId,
         removeOnComplete: {
-          age: 24 * 3600 // keep up to 24 hours
+          age: 24 * 3600
         },
         removeOnFail: {
-          age: 24 * 3600 // keep up to 24 hours
+          age: 24 * 3600
         }
       }
     )

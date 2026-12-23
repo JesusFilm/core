@@ -10,9 +10,6 @@ const UserDeleteIdType = builder.enumType('UserDeleteIdType', {
   values: ['databaseId', 'email', 'jwt'] as const
 })
 
-// Enum mirrors the LogLevel union in the shared types lib.
-// Values are uppercase in the GraphQL schema; the internal representation
-// remains lowercase to match the LogEntry type.
 const UserDeleteLogLevel = builder.enumType('USER_DELETE_LOG_LEVEL', {
   values: {
     INFO: { value: 'info' as const },
@@ -73,7 +70,6 @@ builder.mutationField('userDeleteCheck', (t) =>
         prisma.user.findUnique({ where: { userId: ctx.currentUser.id } })
       ])
 
-      // Authorization: superAdmin can check any user; regular users can only check themselves
       if (!caller?.superAdmin) {
         const targetUserId = user?.userId ?? firebase.uid
         if (targetUserId !== ctx.currentUser.id) {

@@ -8,11 +8,6 @@ const storedRows = [
   { ...user, id: 'literalRowId', email: 'John_Smith@x.com' }
 ]
 
-// prismaMock cannot run SQL, so this stands in for Postgres by evaluating the
-// predicate the query actually sends: LOWER(email) = LOWER($1) is plain
-// equality, while an ILIKE predicate would read `_` and `%` in the bound value
-// as wildcards. If findUserByEmail ever switched to ILIKE, the fake would
-// switch semantics with it and the wildcard test below would fail.
 function mockPostgres(rows: typeof storedRows = storedRows): void {
   prismaMock.$queryRaw.mockImplementation((async (
     strings: TemplateStringsArray,
@@ -47,8 +42,6 @@ describe('findUserByEmail', () => {
   it('should not treat _ as a wildcard', async () => {
     const found = await findUserByEmail('john_smith@x.com')
 
-    // 'johnXsmith@x.com' would match an ILIKE 'john_smith@x.com'; it must not
-    // here, and the literal (differently cased) row is the only match.
     expect(found?.id).toBe('literalRowId')
     expect(found?.email).toBe('John_Smith@x.com')
   })
@@ -76,8 +69,6 @@ describe('findUserByEmail', () => {
     const [strings, ...values] = prismaMock.$queryRaw.mock
       .calls[0] as unknown as [TemplateStringsArray, ...unknown[]]
     expect(strings.join('?')).toContain('LOWER(email) = LOWER(?)')
-    // Case-variant duplicates exist (the unique index is case-sensitive), so
-    // the pick must be deterministic: oldest row first.
     expect(strings.join('?')).toContain('ORDER BY "createdAt" ASC, id ASC')
     expect(values).toEqual(['john_smith@x.com'])
     expect(prismaMock.user.findUnique).toHaveBeenCalledWith({

@@ -4,16 +4,11 @@ import { deleteFirebaseUser } from './deleteUserData'
 import { LogEntry, createLog } from './types'
 
 interface DeleteFirebaseOnlyAccountInput {
-  /** Firebase UID of the account to delete. */
   targetFirebaseUid: string
-  /** Email associated with the Firebase account (used as deletion fallback). */
   targetEmail: string | null
-  /** DB UUID of the caller performing the deletion. */
   callerDbId: string
   callerEmail: string | null
-  /** Firebase UID of the caller (used for the self-delete guard). */
   callerFirebaseUid: string
-  /** Whether the caller has superAdmin privileges. */
   callerIsSuperAdmin: boolean
 }
 
@@ -33,7 +28,6 @@ export async function deleteFirebaseOnlyAccount(
 ): Promise<DeleteFirebaseOnlyAccountResult> {
   const logs: LogEntry[] = []
 
-  // Self-delete guard: non-superAdmin callers may only delete their own account.
   if (
     !input.callerIsSuperAdmin &&
     input.targetFirebaseUid !== input.callerFirebaseUid
@@ -44,12 +38,9 @@ export async function deleteFirebaseOnlyAccount(
     return { success: false, logs }
   }
 
-  // Create audit log before deletion so there is always a durable record,
-  // matching the behaviour of the full-user path.
   let auditLog: { id: string } | null
   try {
     auditLog = await prisma.userDeleteAuditLog.create({
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
       data: {
         deletedUserId: input.targetFirebaseUid,
         deletedUserFirebaseUid: input.targetFirebaseUid,
@@ -85,7 +76,6 @@ export async function deleteFirebaseOnlyAccount(
 
   const hasError = fbLogs.some((log) => log.level === 'error')
 
-  // Best-effort audit log update
   try {
     await prisma.userDeleteAuditLog.update({
       where: { id: auditLog.id },

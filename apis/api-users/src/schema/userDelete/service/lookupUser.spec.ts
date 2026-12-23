@@ -136,6 +136,44 @@ describe('lookupUser', () => {
     expect(result.firebase.exists).toBe(false)
   })
 
+  it('should not look Firebase up by an empty UID when there is no DB user', async () => {
+    prismaMock.user.findUnique.mockResolvedValueOnce(null)
+    mockGetUserByEmail.mockResolvedValueOnce({
+      uid: 'orphan-uid',
+      email: 'orphan@example.com',
+      disabled: false,
+      providerData: []
+    })
+
+    await lookupUser('email', 'orphan@example.com')
+
+    expect(mockGetUser).not.toHaveBeenCalled()
+  })
+
+  it('should rethrow a Firebase outage instead of reporting the user absent', async () => {
+    const outage = Object.assign(new Error('network unavailable'), {
+      code: 'app/network-error'
+    })
+    prismaMock.user.findUnique.mockResolvedValue(mockUser)
+
+    mockGetUser.mockRejectedValueOnce(outage)
+    await expect(lookupUser('email', 'john@example.com')).rejects.toBe(outage)
+    expect(mockGetUserByEmail).not.toHaveBeenCalled()
+
+    mockGetUser.mockRejectedValueOnce({ code: 'auth/user-not-found' })
+    mockGetUserByEmail.mockRejectedValueOnce(outage)
+    await expect(lookupUser('email', 'john@example.com')).rejects.toBe(outage)
+  })
+
+  it('should not expose the looked-up id in the client-facing error', async () => {
+    prismaMock.user.findUnique.mockResolvedValueOnce(null)
+    mockGetUserByEmail.mockRejectedValueOnce({ code: 'auth/user-not-found' })
+
+    await expect(lookupUser('email', 'gone@example.com')).rejects.toThrow(
+      /^User not found$/
+    )
+  })
+
   describe('jwt idType', () => {
     it('should find user by verified JWT token', async () => {
       mockVerifyIdToken.mockResolvedValueOnce({ uid: 'firebase-uid-1' })
