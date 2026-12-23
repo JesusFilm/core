@@ -69,7 +69,7 @@ describe('GET /media-components/:mediaComponentId/languages/:languageId', () => 
   })
 
   it('requires published:true alongside languageId in the variant query', async () => {
-    mediaPrismaMock.video.findUnique.mockResolvedValue({
+    mediaPrismaMock.video.findFirst.mockResolvedValue({
       variants: [baseVariant],
       subtitles: []
     } as any)
@@ -77,7 +77,7 @@ describe('GET /media-components/:mediaComponentId/languages/:languageId', () => 
     const res = await app.request('/media-components/video-1/languages/529')
 
     expect(res.status).toBe(200)
-    expect(mediaPrismaMock.video.findUnique).toHaveBeenCalledWith(
+    expect(mediaPrismaMock.video.findFirst).toHaveBeenCalledWith(
       expect.objectContaining({
         select: expect.objectContaining({
           variants: expect.objectContaining({
@@ -89,7 +89,7 @@ describe('GET /media-components/:mediaComponentId/languages/:languageId', () => 
   })
 
   it('returns 404 when the requested variant is unpublished (query returns none)', async () => {
-    mediaPrismaMock.video.findUnique.mockResolvedValue({
+    mediaPrismaMock.video.findFirst.mockResolvedValue({
       variants: [],
       subtitles: []
     } as any)
@@ -100,7 +100,7 @@ describe('GET /media-components/:mediaComponentId/languages/:languageId', () => 
   })
 
   it('requires published:true for both the child "some" check and the child variant query when expanding contains', async () => {
-    mediaPrismaMock.video.findUnique.mockResolvedValue({
+    mediaPrismaMock.video.findFirst.mockResolvedValue({
       variants: [baseVariant],
       subtitles: [],
       children: []
@@ -111,11 +111,12 @@ describe('GET /media-components/:mediaComponentId/languages/:languageId', () => 
     )
 
     expect(res.status).toBe(200)
-    expect(mediaPrismaMock.video.findUnique).toHaveBeenCalledWith(
+    expect(mediaPrismaMock.video.findFirst).toHaveBeenCalledWith(
       expect.objectContaining({
         select: expect.objectContaining({
           children: expect.objectContaining({
             where: {
+              NOT: { restrictViewPlatforms: { has: 'arclight' } },
               variants: { some: { published: true, languageId: '529' } }
             },
             select: expect.objectContaining({
@@ -125,6 +126,22 @@ describe('GET /media-components/:mediaComponentId/languages/:languageId', () => 
             })
           })
         })
+      })
+    )
+  })
+
+  it('hides a video restricted from arclight', async () => {
+    mediaPrismaMock.video.findFirst.mockResolvedValue(null)
+
+    const res = await app.request('/media-components/video-1/languages/529')
+
+    expect(res.status).toBe(404)
+    expect(mediaPrismaMock.video.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          id: 'video-1',
+          NOT: { restrictViewPlatforms: { has: 'arclight' } }
+        }
       })
     )
   })
