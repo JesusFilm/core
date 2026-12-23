@@ -256,10 +256,14 @@ export async function readJourneyActivity(
   clock?: () => Date
 ): Promise<boolean> {
   if (!config) return false
-  return (
-    (await readActivity(db, journeyId, config, false, clock)) ||
-    (await readActivity(db, journeyId, config, true, clock))
-  )
+  try {
+    return (
+      (await readActivity(db, journeyId, config, false, clock)) ||
+      (await readActivity(db, journeyId, config, true, clock))
+    )
+  } catch {
+    return false
+  }
 }
 
 async function readActivity(

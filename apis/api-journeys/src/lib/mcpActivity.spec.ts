@@ -12,6 +12,10 @@ import { mockJourneyActivityOperations } from '@core/yoga/mcp/journeyActivity.mo
 import { type ReadCredential, postJson } from '@core/yoga/mcp/readContract'
 
 import {
+  readAdminJourneyUpdate,
+  subscribeAdminJourneyUpdates
+} from './adminJourneyUpdates'
+import {
   ensureJourneyActivityAfterEdit,
   readJourneyActivity,
   renewJourneyActivityAfterSave,
@@ -164,6 +168,98 @@ describe('journey activity', () => {
   })
 
   afterEach(() => vi.useRealTimers())
+
+  it.each(['session', 'operation'] as const)(
+    'reports inactive when the %s activity store cannot be read',
+    async (store) => {
+      const { db, active } = fixture()
+      const delegate =
+        store === 'session'
+          ? db.mcpJourneyActivity
+          : db.mcpJourneyActivityOperation
+      delegate.findMany.mockRejectedValue(new Error('activity unavailable'))
+      await expect(active()).resolves.toBe(false)
+    }
+  )
+
+  it('delivers revisions through an operation-store outage and reconnect', async () => {
+    const { db, clock } = fixture()
+    db.$queryRaw.mockImplementation(() => resolved([{ time: clock() }]))
+    db.userRole.findUnique.mockResolvedValue(null)
+    const marker = {
+      journeyId: 'journey',
+      revision: 7n,
+      lastMcpRevision: 6n,
+      lastMcpFocusStepId: 'step',
+      lastTransactionId: null
+    }
+    db.journeyRevision.findUnique.mockResolvedValue(marker)
+    db.mcpJourneyActivityOperation.findMany.mockRejectedValue(
+      new Error('operation store unavailable')
+    )
+    const notice = {
+      revision: '6',
+      currentRevision: '7',
+      focusStepId: 'step',
+      agentActive: false
+    }
+    await expect(
+      readAdminJourneyUpdate(db, 'journey', 'alice', config)
+    ).resolves.toEqual(notice)
+    const stream = subscribeAdminJourneyUpdates(db, 'journey', 'alice', config)
+    try {
+      expect((await stream.next()).value).toEqual(notice)
+      db.journeyRevision.findUnique.mockResolvedValue({
+        ...marker,
+        revision: 8n
+      })
+      const next = stream.next()
+      await vi.advanceTimersByTimeAsync(1000)
+      expect((await next).value).toEqual({ ...notice, currentRevision: '8' })
+    } finally {
+      await stream.return?.()
+    }
+    const reconnect = subscribeAdminJourneyUpdates(
+      db,
+      'journey',
+      'alice',
+      config
+    )
+    try {
+      expect((await reconnect.next()).value).toEqual({
+        ...notice,
+        currentRevision: '8'
+      })
+    } finally {
+      await reconnect.return?.()
+    }
+    expect(db.mcpJourneyActivityOperation.findMany).toHaveBeenCalledTimes(4)
+    expect(db.block.findMany).not.toHaveBeenCalled()
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('still denies subscribers revoked during a failed operation lookup', async () => {
+    const { db, clock } = fixture()
+    db.$queryRaw.mockImplementation(() => resolved([{ time: clock() }]))
+    db.userRole.findUnique.mockResolvedValue(null)
+    db.journeyRevision.findUnique.mockResolvedValue({
+      journeyId: 'journey',
+      revision: 7n,
+      lastMcpRevision: null,
+      lastMcpFocusStepId: null,
+      lastTransactionId: null
+    })
+    await expect(
+      readAdminJourneyUpdate(db, 'journey', 'bob', config)
+    ).rejects.toMatchObject({ extensions: { code: 'FORBIDDEN' } })
+    db.mcpJourneyActivityOperation.findMany.mockImplementationOnce(() => {
+      db.journey.findUnique.mockResolvedValue(null)
+      return Promise.reject(new Error('operation store unavailable')) as never
+    })
+    await expect(
+      readAdminJourneyUpdate(db, 'journey', 'alice', config)
+    ).rejects.toMatchObject({ extensions: { code: 'FORBIDDEN' } })
+  })
 
   it('renews concurrent operations past session expiry and clears only completed work', async () => {
     const { db, begin, operations, clock, active, signal } = fixture()
