@@ -98,7 +98,17 @@ describe('media upload HTTP boundary without listeners', () => {
       const f = fixture()
       const request = readRequest.parse({
         tool: 'journey_media_start',
-        input: { journeyId: 'journey', idempotencyKey: 'file', kind }
+        input: {
+          journeyId: 'journey',
+          idempotencyKey: 'file',
+          kind,
+          file: {
+            name: kind === 'image_upload' ? 'one.png' : 'one.mp4',
+            mime: kind === 'image_upload' ? 'image/png' : 'video/mp4',
+            size: 100,
+            sha256: 'a'.repeat(64)
+          }
+        }
       })
       vi.mocked(verifyReadCredential).mockReturnValue({
         requestHash: fingerprint(request)
