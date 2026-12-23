@@ -65,15 +65,19 @@ export async function cleanupJourneyEdits(
   config: AuthorityConfig,
   clock?: () => Date
 ): Promise<number> {
-  await db.mcpJourneyActivityOperation.deleteMany({
-    where: {
-      expiresAt: {
-        lte: new Date((clock?.() ?? new Date()).getTime() - 30 * 86400000)
-      }
-    }
-  })
-  let after: string | undefined
   let failed = 0
+  try {
+    await db.mcpJourneyActivityOperation.deleteMany({
+      where: {
+        expiresAt: {
+          lte: new Date((clock?.() ?? new Date()).getTime() - 30 * 86400000)
+        }
+      }
+    })
+  } catch {
+    failed++
+  }
+  let after: string | undefined
   while (true) {
     const namespaces = await db.mcpEditNamespace.findMany({
       where: after ? { id: { gt: after } } : {},
@@ -106,6 +110,18 @@ export async function cleanupJourneyEdits(
           failed++
           continue
         }
+        const retired = Boolean(
+          connection.revokedAt || connection.accountRetired
+        )
+        if (retired) {
+          try {
+            await db.mcpJourneyActivityOperation.deleteMany({
+              where: { connectionId: namespace.id }
+            })
+          } catch {
+            failed++
+          }
+        }
         try {
           await db.$transaction(async (tx) => {
             await tx.$queryRaw`SELECT id FROM "McpEditNamespace" WHERE id = ${namespace.id} FOR UPDATE`
@@ -121,18 +137,12 @@ export async function cleanupJourneyEdits(
                 reportedAt: { not: null }
               }
             })
-            const retired = Boolean(
-              connection.revokedAt || connection.accountRetired
-            )
             if (retired) {
               await tx.mcpEditNamespace.update({
                 where: { id: namespace.id },
                 data: { retiredAt: namespace.retiredAt ?? now }
               })
               await tx.mcpJourneyActivity.deleteMany({
-                where: { connectionId: namespace.id }
-              })
-              await tx.mcpJourneyActivityOperation.deleteMany({
                 where: { connectionId: namespace.id }
               })
               await tx.mcpJourneyActivitySignal.deleteMany({
