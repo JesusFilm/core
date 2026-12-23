@@ -1,0 +1,1 @@
+export { ClassicCanvas } from './ClassicCanvas'
