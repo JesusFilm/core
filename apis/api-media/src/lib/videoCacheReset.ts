@@ -4,6 +4,8 @@ import { prisma } from '@core/prisma/media/client'
 
 import { cache } from '../cache'
 
+const REVALIDATE_TIMEOUT_MS = 5000
+
 async function revalidateWatchApp(url: string): Promise<void> {
   try {
     const watchUrl = process.env.WATCH_URL
@@ -13,7 +15,27 @@ async function revalidateWatchApp(url: string): Promise<void> {
     await fetch(endpoint, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ url })
+      body: JSON.stringify({ url }),
+      signal: AbortSignal.timeout(REVALIDATE_TIMEOUT_MS)
+    })
+  } catch {
+    // Fail silently
+  }
+}
+
+async function revalidateArclight(videoId: string): Promise<void> {
+  try {
+    const arclightUrl = process.env.ARCLIGHT_URL
+    const secret = process.env.ARCLIGHT_REVALIDATE_SECRET
+    if (!arclightUrl || !secret) return
+    await fetch(`${arclightUrl}/api/revalidate`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${secret}`
+      },
+      body: JSON.stringify({ mediaComponentId: videoId }),
+      signal: AbortSignal.timeout(REVALIDATE_TIMEOUT_MS)
     })
   } catch {
     // Fail silently
@@ -31,7 +53,7 @@ async function invalidateYogaCache(
   }
 }
 
-export async function videoCacheReset(videoId: string): Promise<void> {
+async function revalidateWatchVideo(videoId: string): Promise<void> {
   try {
     const slug = await prisma.video.findUnique({
       where: { id: videoId },
@@ -42,10 +64,21 @@ export async function videoCacheReset(videoId: string): Promise<void> {
     await revalidateWatchApp(
       `/watch/${encodeURIComponent(slug.slug)}.html/english.html`
     )
-    await invalidateYogaCache('Video', videoId)
   } catch {
     // Fail silently
   }
+}
+
+/**
+ * Arclight rebuilds its cache through the gateway, so it is purged only after
+ * this instance's Yoga cache stops serving the old Video. The Yoga cache is
+ * in-memory per api-media task, so with several tasks running Arclight can
+ * still refill from another task's stale entry until that entry is evicted.
+ */
+export async function videoCacheReset(videoId: string): Promise<void> {
+  await revalidateWatchVideo(videoId)
+  await invalidateYogaCache('Video', videoId)
+  await revalidateArclight(videoId)
 }
 
 export async function videoVariantCacheReset(

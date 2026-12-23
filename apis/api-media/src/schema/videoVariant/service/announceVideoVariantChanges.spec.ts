@@ -56,11 +56,35 @@ describe('announceVideoVariantChanges', () => {
       ['grandparent', scope()]
     ])
     expect(videoVariantCacheReset).toHaveBeenCalledWith('variant')
-    expect(vi.mocked(videoCacheReset).mock.calls).toEqual([
-      ['video'],
-      ['parent'],
-      ['grandparent']
+    await vi.waitFor(() =>
+      expect(vi.mocked(videoCacheReset).mock.calls).toEqual([
+        ['video'],
+        ['parent'],
+        ['grandparent']
+      ])
+    )
+  })
+
+  it('resets the videos only after their variants are reset', async () => {
+    let finishVariantReset: () => void = () => undefined
+    vi.mocked(videoVariantCacheReset).mockReturnValueOnce(
+      new Promise<void>((resolve) => {
+        finishVariantReset = resolve
+      })
+    )
+
+    await announceVideoVariantChanges([
+      { videoId: 'video', variantId: 'variant' }
     ])
+
+    expect(videoVariantCacheReset).toHaveBeenCalledWith('variant')
+    expect(videoCacheReset).not.toHaveBeenCalled()
+
+    finishVariantReset()
+
+    await vi.waitFor(() =>
+      expect(videoCacheReset).toHaveBeenCalledWith('video')
+    )
   })
 
   it('names a deleted variant so its search record is removed', async () => {
@@ -122,7 +146,9 @@ describe('announceVideoVariantChanges', () => {
       scope(['variant']),
       expect.anything()
     )
-    expect(videoCacheReset).toHaveBeenCalledWith('video')
+    await vi.waitFor(() =>
+      expect(videoCacheReset).toHaveBeenCalledWith('video')
+    )
   })
 
   it('does not throw when a cache reset throws', async () => {
@@ -133,6 +159,20 @@ describe('announceVideoVariantChanges', () => {
     await expect(
       announceVideoVariantChanges([{ videoId: 'video', variantId: 'variant' }])
     ).resolves.toBeUndefined()
+  })
+
+  it('still resets the videos when a variant reset rejects', async () => {
+    vi.mocked(videoVariantCacheReset).mockRejectedValueOnce(
+      new Error('cache down')
+    )
+
+    await announceVideoVariantChanges([
+      { videoId: 'video', variantId: 'variant' }
+    ])
+
+    await vi.waitFor(() =>
+      expect(videoCacheReset).toHaveBeenCalledWith('video')
+    )
   })
 
   it('does nothing when nothing changed', async () => {
