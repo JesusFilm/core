@@ -69,7 +69,10 @@ import {
 import { type MediaClientConfig, mediaRequest } from './mcpMediaClient'
 import { uploadMediaRequest } from './mcpMediaUploadClient'
 import { boundedReadPage } from './mcpReadPage'
-import { reconcileJourneyReads } from './mcpReadSettlement'
+import {
+  createJourneyReadCleanup,
+  reconcileJourneyReads
+} from './mcpReadSettlement'
 
 export interface JourneyReadsConfig extends ReadTrust {
   internalSecret: string
@@ -273,6 +276,7 @@ export function createJourneyReadHandler(
   editHooks?: JourneyEditHooks
 ) {
   const edits = createJourneyEditHandler(config, db, editHooks)
+  const cleanupReadReceipts = createJourneyReadCleanup(db, editHooks?.now)
   const authority = (action: string, body: unknown) =>
     postJson(
       new URL(`/internal/reads/${action}`, config.authorityUrl).href,
@@ -725,7 +729,19 @@ export function createJourneyReadHandler(
   }
   let reconciling = false
   let dispatchingPublicDelivery = false
+  let cleaningReadReceipts = false
   return Object.assign(handler, {
+    async cleanupReadReceipts() {
+      if (cleaningReadReceipts) return
+      cleaningReadReceipts = true
+      try {
+        await cleanupReadReceipts()
+      } catch {
+        logger?.info({ event: 'mcp_read_cleanup_failed' })
+      } finally {
+        cleaningReadReceipts = false
+      }
+    },
     async dispatchPublicDelivery() {
       if (dispatchingPublicDelivery) return
       dispatchingPublicDelivery = true
@@ -1125,6 +1141,7 @@ export function useJourneyMcpReads(
       if (!handler) return
       const recover = () => {
         void handler.reconcile().catch(() => undefined)
+        void handler.cleanupReadReceipts()
         void handler.dispatchPublicDelivery().catch(() => undefined)
       }
       recover()
