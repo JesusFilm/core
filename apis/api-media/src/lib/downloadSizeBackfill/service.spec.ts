@@ -615,19 +615,19 @@ describe('runDownloadSizeBackfill', () => {
           muxAssetFetcher: muxAssetFetcherReturning([rendition])
         })
 
-        expect(
-          prismaMock.videoVariantDownload.updateMany
-        ).toHaveBeenCalledWith({
-          where: {
-            id: 'd1',
-            url: muxUrl,
-            size: 36617898,
-            bitrate: 211000,
-            height: 240,
-            width: 426
-          },
-          data: { size: 36617898, bitrate: 601234, height: 270, width: 480 }
-        })
+        expect(prismaMock.videoVariantDownload.updateMany).toHaveBeenCalledWith(
+          {
+            where: {
+              id: 'd1',
+              url: muxUrl,
+              size: 36617898,
+              bitrate: 211000,
+              height: 240,
+              width: 426
+            },
+            data: { size: 36617898, bitrate: 601234, height: 270, width: 480 }
+          }
+        )
         expect(result.records).toEqual([
           {
             downloadId: 'd1',
@@ -765,12 +765,12 @@ describe('runDownloadSizeBackfill', () => {
           muxAssetFetcher: muxAssetFetcherReturning([rendition], 'relinked')
         })
 
-        expect(
-          prismaMock.videoVariantDownload.updateMany
-        ).toHaveBeenCalledWith({
-          where: { id: 'd1', url: muxUrl, size: 36617898 },
-          data: { size: 36614834 }
-        })
+        expect(prismaMock.videoVariantDownload.updateMany).toHaveBeenCalledWith(
+          {
+            where: { id: 'd1', url: muxUrl, size: 36617898 },
+            data: { size: 36614834 }
+          }
+        )
       })
 
       it('writes only the size outside verify mode', async () => {
@@ -781,12 +781,12 @@ describe('runDownloadSizeBackfill', () => {
           muxAssetFetcher: muxAssetFetcherReturning([rendition])
         })
 
-        expect(
-          prismaMock.videoVariantDownload.updateMany
-        ).toHaveBeenCalledWith({
-          where: { id: 'd1', OR: [{ size: null }, { size: { lte: 0 } }] },
-          data: { size: 36617898 }
-        })
+        expect(prismaMock.videoVariantDownload.updateMany).toHaveBeenCalledWith(
+          {
+            where: { id: 'd1', OR: [{ size: null }, { size: { lte: 0 } }] },
+            data: { size: 36617898 }
+          }
+        )
       })
     })
   })
