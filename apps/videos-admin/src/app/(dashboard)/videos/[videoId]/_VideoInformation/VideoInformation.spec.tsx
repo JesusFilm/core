@@ -1468,7 +1468,8 @@ describe('VideoInformation', () => {
         await waitFor(() =>
           expect(
             mockEnqueueSnackbar.mock.calls.filter(
-              ([message]) => message === 'Successfully updated video information'
+              ([message]) =>
+                message === 'Successfully updated video information'
             )
           ).toHaveLength(times)
         )
