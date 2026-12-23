@@ -43,6 +43,14 @@ function fixture(hooks: Parameters<typeof createMediaJobs>[3] = {}) {
   const allocations = mockMediaAllocations(media)
   const images = new Map<string, Record<string, unknown>>()
   const videos = new Map<string, Record<string, unknown>>()
+  const legacyUploads = new Map<string, Record<string, unknown>>()
+  media.mcpMediaLegacyUpload.findUnique.mockImplementation(({ where }) =>
+    resolved(
+      legacyUploads.get(
+        JSON.stringify([where.kind_id!.kind, where.kind_id!.id])
+      ) ?? null
+    )
+  )
   for (const [delegate, records] of [
     [media.cloudflareImage, images],
     [media.muxVideo, videos]
@@ -252,6 +260,7 @@ function fixture(hooks: Parameters<typeof createMediaJobs>[3] = {}) {
     jobs,
     receipts,
     allocations,
+    legacyUploads,
     deny: () => {
       allow = false
     },
@@ -473,6 +482,45 @@ describe('media job owner with controlled database and authority', () => {
     expect(f.jobs.size).toBe(1)
     expect(f.generation.dispatch).toHaveBeenCalledOnce()
   })
+
+  it.each(['image_upload', 'video_upload'] as const)(
+    'preserves a migrated legacy %s key through deletion before its first replay',
+    async (kind) => {
+      const f = fixture()
+      const id = await f.start(kind)
+      const records = kind === 'image_upload' ? f.images : f.videos
+      f.legacyUploads.set(JSON.stringify([kind, id]), { ...records.get(id) })
+      f.allocations.clear()
+      records.delete(id)
+      for (const other of kinds.filter((other) => other !== kind))
+        await expect(f.start(other)).rejects.toThrow('IDEMPOTENCY_KEY_REUSED')
+      await expect(f.start(kind)).rejects.toThrow('DEPENDENCY_UNAVAILABLE')
+      await expect(
+        f.start(kind, { ...context, journeyId: 'another-journey' })
+      ).rejects.toThrow('IDEMPOTENCY_KEY_REUSED')
+      expect(f.providerCallCount()).toBe(1)
+      expect(f.allocations.size).toBe(0)
+      expect(
+        await f.start(kind, { ...context, connectionId: 'independent' })
+      ).not.toBe(id)
+      expect(f.providerCallCount()).toBe(2)
+    }
+  )
+
+  it.each(['image_upload', 'video_upload'] as const)(
+    'replays a surviving migrated legacy %s with its original result',
+    async (kind) => {
+      const f = fixture()
+      const id = await f.start(kind)
+      const records = kind === 'image_upload' ? f.images : f.videos
+      f.legacyUploads.set(JSON.stringify([kind, id]), { ...records.get(id) })
+      f.allocations.clear()
+      expect(await f.start(kind)).toBe(id)
+      for (const other of kinds.filter((other) => other !== kind))
+        await expect(f.start(other)).rejects.toThrow('IDEMPOTENCY_KEY_REUSED')
+      expect(f.providerCallCount()).toBe(1)
+    }
+  )
 
   it.each(['image_upload', 'video_upload'] as const)(
     'retains a durable %s key after Admin deletes the upload record',

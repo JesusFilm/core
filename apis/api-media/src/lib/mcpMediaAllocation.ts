@@ -78,10 +78,18 @@ export async function reserveMediaAllocation(
   if (!inserted.count && matches)
     return { id: allocation.resourceId, created: false }
 
-  const image = await tx.cloudflareImage.findUnique({
-    where: { id: `mcp-${uuid}` }
-  })
-  const video = await tx.muxVideo.findUnique({ where: { id: uuid } })
+  const image =
+    (await tx.cloudflareImage.findUnique({
+      where: { id: `mcp-${uuid}` }
+    })) ??
+    (await tx.mcpMediaLegacyUpload.findUnique({
+      where: { kind_id: { kind: 'image_upload', id: `mcp-${uuid}` } }
+    }))
+  const video =
+    (await tx.muxVideo.findUnique({ where: { id: uuid } })) ??
+    (await tx.mcpMediaLegacyUpload.findUnique({
+      where: { kind_id: { kind: 'video_upload', id: uuid } }
+    }))
   const job = await tx.mcpMediaJob.findUnique({
     where: { connectionId_key: key }
   })

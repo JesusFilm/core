@@ -82,8 +82,13 @@ the generation job and cancellation records before permitting a new allocation.
 An exact existing reservation is adopted with its original ID and legacy payload
 hash, including an upload whose provider response is still missing. Another kind,
 payload or journey is rejected. Upload records are not enumerable by raw key,
-so adoption happens on demand rather than by a bulk backfill. No existing record
-is deleted or reassigned by the migration.
+so shared claims are adopted on demand. The additive `McpMediaLegacyUpload`
+migration snapshots existing MCP upload IDs, owners, teams and bindings in one
+statement before admission resumes. Admission consults these permanent bindings
+when an ordinary asset is missing. Admin deletion before the first replay cannot
+release a legacy key. Deleted exact uploads remain unavailable; surviving uploads
+retain their original results. The snapshot has no asset foreign keys or expiry.
+No existing record is deleted or reassigned by the migration.
 If older code already allocated more than one kind for a key, each exact existing
 reservation remains replayable. This exception only returns existing records;
 the shared claim still prevents any new allocation under that key.
@@ -101,22 +106,24 @@ the existing edit transaction. Successful library assets survive content undo.
 
 ## Cutover and provisioning handoff
 
-Issue #11201 adds only the `McpMediaAllocation` table. The previous Prisma client
-continues to read and write its existing tables after migration. It does not
-participate in shared reservations, so do not serve new MCP media starts from
-old and new Media binaries at the same time.
+Issue #11201 adds the `McpMediaAllocation` and `McpMediaLegacyUpload` tables.
+The latter preserves existing upload bindings through ordinary Admin deletion.
+The previous Prisma client continues to read and write its existing tables after
+migration. It does not participate in shared reservations, so do not serve new
+MCP media starts from old and new Media binaries at the same time.
 
 Before this deployment, set `MCP_MEDIA_ENABLED=false` on every API Journeys
 instance and confirm its media admission is disabled. Drain already admitted
-starts through their durable reservation, then apply the additive migration and
+starts through their durable reservation, then apply both additive migrations and
 replace every API Media instance. Restore the Journeys switch only after every
 Media instance runs the shared-reservation code. Provider processing already
 represented by an asset or job can finish through its original identity; do not
 delete its reservation or issue a replacement start. Ordinary Admin uploads and
 generation keep their existing APIs throughout this cutover.
 
-Rollback retains the table and claims. Keep MCP media admission disabled while
-running an older Media binary; its existing behavior cannot enforce shared keys.
+Rollback retains both tables, claims and legacy bindings. Keep MCP media admission
+disabled while running an older Media binary; its existing behavior cannot enforce
+shared keys.
 Re-enable admission after restoring a version that participates in the shared
 reservation. Deployment, rollback and live-provider qualification remain owned
 by the feature coordinator under #11177 and #11178.
