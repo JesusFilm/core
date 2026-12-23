@@ -168,7 +168,8 @@ mediaComponentLanguage.openapi(route, async (c) => {
       languageId,
       expand,
       platform,
-      distroDownloads: usesDistroDownloads(apiKey)
+      distroDownloads: usesDistroDownloads(apiKey),
+      apiSessionId
     }
   )
 

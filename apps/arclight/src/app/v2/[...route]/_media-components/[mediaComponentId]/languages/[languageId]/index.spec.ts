@@ -24,12 +24,16 @@ vi.mock('@core/prisma/languages/client', async () => ({
 // Bypass the cache layer (which would otherwise open a real Redis
 // connection) so the route's fetchFn always runs against the mocked
 // Prisma client.
+const { cacheKeysUsed } = vi.hoisted(() => ({ cacheKeysUsed: [] as string[] }))
 vi.mock('../../../../../../../lib/cacheBypass', () => ({
   getWithStaleCacheForRequest: async (
     _c: unknown,
-    _key: string,
+    key: string,
     fetchFn: () => Promise<unknown>
-  ) => await fetchFn()
+  ) => {
+    cacheKeysUsed.push(key)
+    return await fetchFn()
+  }
 }))
 
 // getPlatformFromApiKey transitively imports the RSC-only Apollo client
@@ -66,6 +70,20 @@ const baseVariant = {
 describe('GET /media-components/:mediaComponentId/languages/:languageId', () => {
   beforeEach(() => {
     mockReset(mediaPrismaMock)
+    cacheKeysUsed.length = 0
+  })
+
+  it('caches responses separately per apiSessionId', async () => {
+    mediaPrismaMock.video.findUnique.mockResolvedValue({
+      variants: [baseVariant],
+      subtitles: []
+    } as any)
+
+    await app.request('/media-components/video-1/languages/529?apiSessionId=a')
+    await app.request('/media-components/video-1/languages/529?apiSessionId=b')
+
+    expect(cacheKeysUsed).toHaveLength(2)
+    expect(cacheKeysUsed[0]).not.toBe(cacheKeysUsed[1])
   })
 
   it('requires published:true alongside languageId in the variant query', async () => {
