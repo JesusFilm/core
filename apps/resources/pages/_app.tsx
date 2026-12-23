@@ -109,8 +109,8 @@ function WatchApp({
           <AppCacheProvider emotionCache={emotionCache}>
             <DefaultSeo
               titleTemplate="%s | Jesus Film Project"
-              defaultTitle="Watch | Jesus Film Project"
-              description="Free Gospel Video Streaming Library. Watch, learn and share the gospel in over 2000 languages."
+              defaultTitle="Resources | Jesus Film Project"
+              description="Free resources, training and journey templates from Jesus Film Project to help you share the gospel."
               dangerouslySetAllPagesToNoFollow={isProduction === false}
               dangerouslySetAllPagesToNoIndex={isProduction === false}
             />

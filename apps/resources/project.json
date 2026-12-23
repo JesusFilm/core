@@ -139,18 +139,6 @@
         "command": "pnpm tsc7 -p apps/resources/tsconfig.ts7.json"
       }
     },
-    "demo": {
-      "executor": "@nx/storybook:storybook",
-      "options": {
-        "port": 4400,
-        "configDir": ".storybook"
-      },
-      "configurations": {
-        "ci": {
-          "quiet": true
-        }
-      }
-    },
     "codegen": {
       "executor": "nx:run-commands",
       "outputs": ["{projectRoot}/__generated__"],

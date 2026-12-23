@@ -50,7 +50,6 @@ Run these before opening a PR. If a command fails due to pre-existing issues, en
 - Resources-e2e lint: `pnpm dlx nx run resources-e2e:lint`.
 - Resources-e2e type-check: `pnpm dlx nx run resources-e2e:type-check`.
 - Resources-e2e smoke: `pnpm dlx nx run resources-e2e:e2e` (start the dev server first).
-- Debugging UI issues: `PWDEBUG=1 pnpm dlx nx run resources-e2e:debug` lets you inspect the browser and console output live.
 - Playwright report: `pnpm dlx nx run resources-e2e:show-report` serves the HTML report on `http://127.0.0.1:9323` and keeps the terminal session open until you press `Ctrl+C`.
 
 ## Testing expectations
@@ -100,7 +99,7 @@ describe('MyComponent', () => {
 1. Follow the discovery workflow above, then launch `resources:serve` with logging.
 2. Navigate to <http://localhost:4310/resources>, exercise the affected flows end-to-end, and confirm copy, layout, animations, and localization behave as expected.
 3. Watch the browser console and network panel for errors; capture findings (and relevant log excerpts) in the PR description.
-4. When reproducing bugs, use either Playwright headed mode or targeted scripts (e.g., `pnpm dlx nx run resources-e2e:debug`) to validate fixes against the live dev server.
+4. When reproducing bugs, use Playwright headed mode or a targeted script to validate fixes against the live dev server.
 
 ## Data fetching & codegen
 
@@ -112,7 +111,7 @@ describe('MyComponent', () => {
 - Strive for simple, reusable components with clear responsibilities and early returns.
 - Use semantic HTML elements: `<header>`, `<main>`, `<footer>`
 - Keep handlers prefixed with `handle*`, type everything explicitly, and lean on generated GraphQL helpers (`ResultOf`, `VariablesOf`).
-- Meet high visual polish: consistent typography, deliberate spacing, and tasteful animations inspired by Apple TV+, Airbnb, YouTube, Vimeo, and Netflix.
+- Keep typography, spacing and animation consistent with the existing pages.
 - Use descriptive variable and function/const names. Also, event functions should be named with a "handle" prefix, like "handleClick" for onClick and "handleKeyDown" for onKeyDown.
 - Build accessible experiences (aria attributes, keyboard support, focus states) as part of every component. MUI and native interactive components already handle focus and key activation; add `tabIndex`, `role`, `aria-label` and `onKeyDown` yourself only on a non-interactive element made clickable.
 - Verify that every clickable elements has cursor:pointer defined.
@@ -137,54 +136,9 @@ describe('MyComponent', () => {
 - **Image Optimization**: Next.js Image component with proper loading strategies
 - **Bundle Optimization**: Tree-shaking and code splitting
 
-### React Component Naming Rule
-
-**Format:** `%UiType%%ComponentFunction%`
-
-- **UiType**: A noun that describes the UI element’s role (e.g., `Modal`, `Button`, `Footer`, `Page`).
-- **ComponentFunction**: A concise one- or two-word description of what the component does or represents (e.g., `LanguageSwitch`, `MainVideo`, `VideoShare`).
-  - Omit `ComponentFunction` for basic primitives like `Button`, `Input`, `Icon`, etc.
-
-#### Examples
-
-- `ModalLogin`
-- `FooterLinks`
-- `PageHome`
-- `Button` (primitive, no suffix)
-- `ButtonSubmit` (specialized version)
-
-- **Pages**: Prefix with 'Page'
-  - PageHome
-  - PageVideo
-  - PageCollection
-  - PageSearch
-  - PageSettings
-
-- **Dialogs/Modals**: Prefix with 'Dialog'
-  - DialogConfirm
-  - DialogShare
-  - DialogSettings
-
-- **Sections**: Prefix with 'Section'
-  - SectionHeader
-  - SectionFooter
-  - SectionHero
-  - SectionFeatures
-
-- **Layout Components**: Prefix with 'Layout'
-  - LayoutDefault
-  - LayoutFullWidth
-  - LayoutSidebar
-
-#### Notes
-
-- Use **PascalCase** for all component names.
-- Avoid redundancy (`ModalModal`, `ButtonButton`).
-- Keep `ComponentFunction` focused—no vague naming like `ModalStuff` or `FooterThings`.
-
 **Component Props Patterns**:
 
-- Use optional props with sensible defaults: `hideHeader = false`
+- Use optional props with sensible defaults: `hideTabButtons = false`
 - Include className prop for extensibility: `className?: string`
 - Use ReactNode for children and content slots: `children?: ReactNode`
 - Name interfaces with component name prefix: `ComponentNameProps`

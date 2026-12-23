@@ -4,6 +4,7 @@ import Stack from '@mui/system/Stack'
 import { GetStaticPaths, GetStaticProps } from 'next'
 import { useRouter } from 'next/router'
 import { serverSideTranslations } from 'next-i18next/pages/serverSideTranslations'
+import { NextSeo } from 'next-seo'
 import { SnackbarProvider } from 'notistack'
 import { ReactElement } from 'react'
 
@@ -33,15 +34,30 @@ import { PageWrapper } from '../../src/components/PageWrapper'
 import { createApolloClient } from '../../src/libs/apolloClient'
 import { getFlags } from '../../src/libs/getFlags'
 
-export default function JourneyDetailsPage(): ReactElement {
+interface JourneyDetailsPageProps {
+  content?: GetJourney
+}
+
+export default function JourneyDetailsPage({
+  content
+}: JourneyDetailsPageProps): ReactElement {
   const router = useRouter()
   const { data } = useJourneyQuery({
     id: router.query.journeyId as string,
     idType: IdType.databaseId
   })
+  const journey = data?.journey ?? content?.journey
 
   return (
     <PageWrapper>
+      <NextSeo
+        title={journey?.seoTitle ?? journey?.title ?? 'Journey'}
+        description={
+          journey?.seoDescription ??
+          journey?.description ??
+          'A journey template to share the gospel and help people take their next step.'
+        }
+      />
       <Box
         sx={{ backgroundColor: 'background.default' }}
         data-testid="JourneyDetailsPage"

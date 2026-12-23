@@ -11,13 +11,11 @@ import logo from '../assets/logo.svg'
 
 interface LocalAppBarProps extends AppBarProps {
   onMenuClick: MouseEventHandler<HTMLButtonElement>
-  hideSpacer?: boolean
   menuOpen?: boolean
 }
 
 export function LocalAppBar({
   onMenuClick,
-  hideSpacer = false,
   menuOpen = false,
   ...props
 }: LocalAppBarProps): ReactElement {
@@ -31,7 +29,7 @@ export function LocalAppBar({
         flexDirection: 'row',
         alignItems: 'center',
         background: 'transparent',
-        color: hideSpacer ? 'background.default' : 'inherit',
+        color: 'inherit',
         boxShadow: 'none',
         py: 10,
         pt: { lg: '69px' },

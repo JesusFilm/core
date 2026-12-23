@@ -35,7 +35,6 @@ services:
     ports:
       - 127.0.0.1:5432:5432 # db
       - 127.0.0.1:6379:6379 # redis
-      - 127.0.0.1:8079:80 # serverless-redis-http
       - 127.0.0.1:1080:1080 # maildev web
       - 127.0.0.1:1025:1025 # maildev smtp
       - 127.0.0.1:8000:8000 # plausible
@@ -70,16 +69,6 @@ services:
       interval: 5s
       timeout: 5s
       retries: 10
-  serverless-redis-http:
-    image: hiett/serverless-redis-http:latest
-    restart: unless-stopped
-    network_mode: service:db
-    depends_on:
-      - redis
-    environment:
-      SRH_MODE: env
-      SRH_TOKEN: example_token
-      SRH_CONNECTION_STRING: redis://localhost:6379
   maildev:
     image: 'maildev/maildev:latest'
     restart: unless-stopped

@@ -114,7 +114,7 @@ Selecting a Step by id before it exists in the editor's steps array — used so 
 The rendering of the Journeys context's Template Gallery (gallery page, sections, cards, template view) shared by Resources and the admin. The vocabulary (Template, Template Gallery Page) is upstream; this lib owns only the components.
 
 **Search Providers**:
-The Algolia InstantSearch wiring (search provider, search bar state, video hit typing) shared by the gallery and watch surfaces.
+The Algolia InstantSearch wiring (search provider, search bar state, video hit typing) shared by the gallery and resources surfaces.
 
 ### Terminology traps
 

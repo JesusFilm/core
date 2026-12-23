@@ -13,8 +13,7 @@ export function EmailLogo({ logo }: EmailLogoProps): ReactElement {
       break
     case 'JesusFilmOne':
     default:
-      logoUrl =
-        'https://www.jesusfilm.org/journeys/assets/jesus-film-logo-full.png'
+      logoUrl = 'https://your.nextstep.is/jesus-film-logo-full.png'
       break
   }
 

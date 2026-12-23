@@ -3,6 +3,7 @@ import Container from '@mui/material/Container'
 import Stack from '@mui/system/Stack'
 import { GetStaticProps } from 'next'
 import { serverSideTranslations } from 'next-i18next/pages/serverSideTranslations'
+import { NextSeo } from 'next-seo'
 import { ReactElement } from 'react'
 
 import { TemplateGallery } from '@core/journeys/ui/TemplateGallery'
@@ -16,6 +17,10 @@ import { getFlags } from '../../src/libs/getFlags'
 function JourneysPage(): ReactElement {
   return (
     <PageWrapper>
+      <NextSeo
+        title="Journeys"
+        description="Browse ready-made journey templates to share the gospel and help people take their next step."
+      />
       <Box
         sx={{ backgroundColor: 'background.default' }}
         data-testid="JourneysPage"
