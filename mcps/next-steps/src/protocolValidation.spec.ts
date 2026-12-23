@@ -779,7 +779,10 @@ describe('media start input contract', () => {
       (extension): Array<[string, Record<string, unknown>, boolean]> => [
         [
           `video filename ${extension} for image`,
-          { kind: 'image_upload', file: { ...image, name: `clip.${extension}` } },
+          {
+            kind: 'image_upload',
+            file: { ...image, name: `clip.${extension}` }
+          },
           false
         ],
         ...(['video/mp4', 'video/quicktime'] as const).map(
@@ -794,13 +797,17 @@ describe('media start input contract', () => {
         )
       ]
     ),
-    ...['clip.png', 'clip.txt', '../clip.png', 'clip\\name.png', 'clip\n.png'].map(
-      (name): [string, Record<string, unknown>, boolean] => [
-        `invalid video filename ${JSON.stringify(name)}`,
-        { kind: 'video_upload', file: { ...video, name } },
-        false
-      ]
-    ),
+    ...[
+      'clip.png',
+      'clip.txt',
+      '../clip.png',
+      'clip\\name.png',
+      'clip\n.png'
+    ].map((name): [string, Record<string, unknown>, boolean] => [
+      `invalid video filename ${JSON.stringify(name)}`,
+      { kind: 'video_upload', file: { ...video, name } },
+      false
+    ]),
     ['video manifest for image', { kind: 'image_upload', file: video }, false],
     ['image manifest for video', { kind: 'video_upload', file: image }, false],
     [
