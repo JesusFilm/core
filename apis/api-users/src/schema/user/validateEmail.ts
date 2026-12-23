@@ -5,10 +5,19 @@ import { firebaseClient } from '@core/yoga/firebaseClient'
 
 import { queue } from '../../workers/email/queue'
 
+import {
+  claimCode,
+  isCodeExpired,
+  normalizeEmail,
+  releaseCode,
+  reserveAttempt
+} from './verificationLimits'
+
 export async function validateEmail(
   userId: string,
   userEmail: string,
-  token: string
+  token: string,
+  callerId?: string
 ): Promise<boolean> {
   if (
     userEmail.endsWith('@example.com') &&
@@ -18,13 +27,38 @@ export async function validateEmail(
     return true
   }
 
-  const job = await queue.getJob(`${userId}`)
-  if (job != null && job.data.token === token) {
-    await updateEmailVerified(userId)
-    return true
-  }
+  const job = await queue.getJob(userId)
+  if (job == null) return false
 
-  return false
+  const code = { userId, issuedAt: job.timestamp }
+  if (isCodeExpired(code)) return false
+
+  const codeEmail = normalizeEmail(job.data.email)
+  if (codeEmail !== normalizeEmail(userEmail)) return false
+
+  const source = callerId === userId ? 'owner' : 'other'
+  if (!(await reserveAttempt(code, source))) return false
+  if (job.data.token !== token) return false
+  if (!(await isCurrentFirebaseEmail(userId, codeEmail))) return false
+  if (!(await claimCode(code))) return false
+
+  try {
+    await updateEmailVerified(userId)
+  } catch (error) {
+    await releaseCode(code)
+    throw error
+  }
+  return true
+}
+
+async function isCurrentFirebaseEmail(
+  userId: string,
+  email: string
+): Promise<boolean> {
+  const firebaseUser = await getAuth(firebaseClient).getUser(userId)
+  return (
+    firebaseUser.email != null && normalizeEmail(firebaseUser.email) === email
+  )
 }
 
 async function updateEmailVerified(userId: string): Promise<void> {

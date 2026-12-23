@@ -220,12 +220,17 @@ builder.mutationFields((t) => ({
           extensions: { code: 'NOT_FOUND' }
         })
 
-      await verifyUser(
+      const requested = await verifyUser(
         ctx.currentUser.id,
         ctx.currentUser.email,
         input?.redirect ?? undefined,
         input?.app ?? 'NextSteps'
       )
+      if (!requested)
+        throw new GraphQLError(
+          'Too many verification emails requested. Please try again later.',
+          { extensions: { code: 'TOO_MANY_REQUESTS' } }
+        )
       return true
     }
   }),
@@ -236,14 +241,19 @@ builder.mutationFields((t) => ({
       token: t.arg.string({ required: true })
     },
     nullable: true,
-    resolve: async (_parent, { token, email }) => {
+    resolve: async (_parent, { token, email }, ctx) => {
       const user = await findUserByEmail(email)
       if (user == null)
         throw new GraphQLError('User not found', {
           extensions: { code: 'NOT_FOUND' }
         })
 
-      const validatedEmail = await validateEmail(user.userId, email, token)
+      const validatedEmail = await validateEmail(
+        user.userId,
+        email,
+        token,
+        ctx.type === 'authenticated' ? ctx.currentUser.id : undefined
+      )
       if (!validatedEmail)
         throw new GraphQLError('Invalid token', {
           extensions: { code: 'FORBIDDEN' }

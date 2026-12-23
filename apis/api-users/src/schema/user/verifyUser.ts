@@ -3,6 +3,7 @@ import crypto from 'crypto'
 import { queue } from '../../workers/email/queue'
 
 import { type AppType } from './enums/app'
+import { reserveCodeRequest } from './verificationLimits'
 
 export function generateSixDigitNumber(): string {
   return crypto.randomInt(100000, 999999).toString()
@@ -13,7 +14,9 @@ export async function verifyUser(
   email: string,
   redirect?: string,
   app?: AppType | undefined
-): Promise<void> {
+): Promise<boolean> {
+  if (!(await reserveCodeRequest(email))) return false
+
   const isExample = email.endsWith('@example.com')
   const token = isExample
     ? (process.env.EXAMPLE_EMAIL_TOKEN ?? generateSixDigitNumber()) // Use random token if EXAMPLE_EMAIL_TOKEN not set
@@ -62,4 +65,5 @@ export async function verifyUser(
       }
     )
   }
+  return true
 }
