@@ -728,8 +728,8 @@ export function createMediaJobs(
       })
       return outcome !== 'rejected'
     })
-    if (acknowledged) await settle(receiptId)
     await generationActivity(activityJob, generationActivityState(outcome))
+    if (acknowledged) await settle(receiptId)
     await reconcileJob(jobId, true)
   }
   async function reserveGenerationObservation(

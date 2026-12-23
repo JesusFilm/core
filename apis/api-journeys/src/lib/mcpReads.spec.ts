@@ -391,6 +391,63 @@ function fixture(media = false, languageId = '529') {
 describe('in-flight read activity', () => {
   afterEach(() => vi.unstubAllGlobals())
 
+  it.each(['lookup', 'lease'] as const)(
+    'returns an authorized read when the advisory %s fails',
+    async (failure) => {
+      const { db, journey, invoke, operations } = fixture()
+      db.journey.findUnique.mockResolvedValue(journey as never)
+      if (failure === 'lookup')
+        db.journey.findUnique.mockRejectedValue(
+          new Error('Activity lookup unavailable')
+        )
+      else
+        db.mcpJourneyActivityOperation.create.mockRejectedValue(
+          new Error('Activity lease unavailable')
+        )
+
+      const response = await invoke()
+
+      expect(response.status).toBe(200)
+      expect(await response.json()).toMatchObject({
+        data: { journeyId: 'journey', revision: '1', view: 'outline' }
+      })
+      expect(db.mcpReadExecution.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({ status: 'settled' })
+        })
+      )
+      expect(operations.size).toBe(0)
+    }
+  )
+
+  it.each(['profile', 'membership', 'authority'] as const)(
+    'still denies a read with invalid %s when the activity lookup fails',
+    async (failure) => {
+      const { db, invoke, operations } = fixture()
+      db.journey.findUnique.mockRejectedValue(
+        new Error('Activity lookup unavailable')
+      )
+      if (failure === 'profile')
+        db.journeyProfile.findUnique.mockResolvedValue(null)
+      if (failure === 'membership')
+        db.journey.findMany.mockResolvedValueOnce([])
+      if (failure === 'authority') {
+        const authority = vi.mocked(postJson).getMockImplementation()!
+        vi.mocked(postJson).mockImplementation(async (url, ...args) => {
+          if (url.endsWith('/accept')) throw new Error('Access denied')
+          return authority(url, ...args)
+        })
+      }
+
+      const response = await invoke()
+
+      expect(response.status).toBe(403)
+      expect(await response.text()).not.toContain('private-title')
+      expect(db.journeyProfile.findUnique).toHaveBeenCalled()
+      expect(operations.size).toBe(0)
+    }
+  )
+
   it.each(['read', 'media'] as const)(
     'shows a lock-taking %s while permission is delayed',
     async (kind) => {

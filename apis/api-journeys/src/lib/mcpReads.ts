@@ -409,13 +409,15 @@ export function createJourneyReadHandler(
         readPermit = permitId
       }
       if (dataRequest.tool !== 'journeys_list' && config.editsEnabled) {
-        const journey = await db.journey.findUnique({
-          where: { id: ids[0], deletedAt: null },
-          include: {
-            userJourneys: true,
-            team: { include: { userTeams: true } }
-          }
-        })
+        const journey = await Promise.resolve(
+          db.journey.findUnique({
+            where: { id: ids[0], deletedAt: null },
+            include: {
+              userJourneys: true,
+              team: { include: { userTeams: true } }
+            }
+          })
+        ).catch(() => null)
         if (journey && canSignalJourneyActivity(journey, claims.subject))
           finishActivity = await beginJourneyActivityOperation(
             db,

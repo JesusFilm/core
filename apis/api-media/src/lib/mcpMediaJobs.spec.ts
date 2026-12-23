@@ -378,6 +378,48 @@ describe('media job owner with controlled database and authority', () => {
     }
   )
 
+  it('keeps verified processing visible when dispatch settlement fails and retries without resending', async () => {
+    vi.useFakeTimers({ now: new Date('2026-12-02T00:00:00Z') })
+    const f = fixture()
+    const id = await f.admit()
+    const authority = vi.mocked(postJson).getMockImplementation()!
+    const settlementError = new Error('Settlement unavailable')
+    let activityAtSettlement: Date | undefined
+    vi.mocked(postJson).mockImplementation(async (url, ...args) => {
+      if (
+        url.endsWith('/settle') &&
+        f.generation.dispatch.mock.calls.length > 0
+      ) {
+        activityAtSettlement = f.operations.get(
+          'media-generation:' + id
+        )?.expiresAt
+        throw settlementError
+      }
+      return authority(url, ...args)
+    })
+
+    await expect(f.service.dispatch(context, id)).rejects.toBe(settlementError)
+
+    expect(activityAtSettlement?.getTime()).toBe(Date.now() + 360_000)
+    expect([...f.operations.keys()]).toEqual(['media-generation:' + id])
+    expect(f.operations.get('media-generation:' + id)?.expiresAt).toEqual(
+      activityAtSettlement
+    )
+    const receipt = f.receipts.get(f.jobs.get(id)!.dispatchReceiptId!)!
+    expect(receipt.status).toBe('settled')
+    expect(receipt.reportedAt).toBeUndefined()
+    expect(f.generation.status).not.toHaveBeenCalled()
+
+    vi.mocked(postJson).mockImplementation(authority)
+    await f.service.reconcileJob(id, true)
+
+    expect(receipt.reportedAt).toEqual(new Date())
+    expect(f.generation.dispatch).toHaveBeenCalledTimes(1)
+    expect(f.jobs.get(id)).toMatchObject({ state: 'processing', active: true })
+    expect([...f.operations.keys()]).toEqual(['media-generation:' + id])
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
   it('clears committed cancellation activity before settlement even when reporting fails and can retry', async () => {
     vi.useFakeTimers({ now: new Date('2026-12-02T00:00:00Z') })
     const f = fixture()
