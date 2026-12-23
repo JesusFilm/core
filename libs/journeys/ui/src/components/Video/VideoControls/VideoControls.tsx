@@ -8,6 +8,7 @@ import fscreen from 'fscreen'
 import {
   MouseEventHandler,
   ReactElement,
+  useCallback,
   useEffect,
   useReducer,
   useRef,
@@ -43,6 +44,7 @@ interface VideoControlProps {
   autoplay?: boolean
   muted?: boolean
   activeStep?: boolean
+  disabled?: boolean
 }
 
 const StyledVideoGradient = styled(Box)`
@@ -68,7 +70,8 @@ export function VideoControls({
   source,
   loading = false,
   muted: initialMuted = false,
-  activeStep = false
+  activeStep = false,
+  disabled = false
 }: VideoControlProps): ReactElement {
   const { renderMode } = useJourney()
   const [active, setActive] = useState(true)
@@ -109,6 +112,18 @@ export function VideoControls({
 
   const visible = !state.playing || active || loading
 
+  const seekToClipStartIfNeeded = useCallback((): boolean => {
+    const currentTime = player.currentTime() ?? 0
+    const needsSeek =
+      (currentTime < startAt &&
+        (source !== VideoBlockSource.mux ||
+          (!player.seeking() && player.readyState() >= 2))) ||
+      currentTime >= endAt
+    if (!needsSeek) return false
+    player.currentTime(startAt)
+    return true
+  }, [player, source, startAt, endAt])
+
   // Hide navigation when invisible, show navigation when paused or active
   useEffect(() => {
     if (showNavigation && !visible) {
@@ -119,13 +134,14 @@ export function VideoControls({
   // Handle play event
   useEffect(() => {
     const handleVideoPlay = (): void => {
+      seekToClipStartIfNeeded()
       // Always mute first video
       if (player.muted() ?? false) {
         dispatch({ type: PlaybackEvent.MUTE })
       }
       dispatch({ type: PlaybackEvent.PLAY })
       if (startAt > 0 && (player.currentTime() ?? 0) < startAt) {
-        setProgress(startAt)
+        setProgress(0)
       }
       if (isYoutube) {
         if (player.hasStarted_) {
@@ -140,7 +156,14 @@ export function VideoControls({
     return () => {
       player.off('play', handleVideoPlay)
     }
-  }, [player, isYoutube, fullscreen, startAt, setShowHeaderFooter])
+  }, [
+    player,
+    isYoutube,
+    fullscreen,
+    startAt,
+    setShowHeaderFooter,
+    seekToClipStartIfNeeded
+  ])
 
   // Handle pause event
   useEffect(() => {
@@ -161,24 +184,61 @@ export function VideoControls({
   useEffect(() => {
     // Recalculate for startAt/endAt snippet
     const handleVideoTimeChange = (): void => {
-      if (endAt > 0 && (player.currentTime() ?? 0) > endAt) {
+      if (endAt > 0 && (player.currentTime() ?? 0) >= endAt) {
         // 1) Trigger pause, we get an error if trying to update time here
         player.pause()
       }
       if ((player.currentTime() ?? 0) >= startAt) {
         setDisplayTime(
-          secondsToTimeFormat((player.currentTime() ?? 0) - startAt, {
-            trimZeroes: true
-          })
+          secondsToTimeFormat(
+            Math.min(player.currentTime() ?? 0, endAt) - startAt,
+            {
+              trimZeroes: true
+            }
+          )
         )
       }
-      setProgress(player.currentTime() ?? 0)
+      setProgress(
+        Math.max(
+          0,
+          Math.min((player.currentTime() ?? 0) - startAt, endAt - startAt)
+        )
+      )
     }
     player.on('timeupdate', handleVideoTimeChange)
     return () => {
       player.off('timeupdate', handleVideoTimeChange)
     }
   }, [player, startAt, endAt])
+
+  // Native controls and keyboard shortcuts also seek, bypassing our progress bar.
+  useEffect(() => {
+    // Native iOS can report the old position again while a correction is pending.
+    let pendingCorrection: number | undefined
+    const handleSeeking = (): void => {
+      const currentTime = player.currentTime() ?? 0
+      const target = Math.max(startAt, Math.min(currentTime, endAt))
+      if (
+        target !== currentTime &&
+        (source !== VideoBlockSource.mux || pendingCorrection !== target)
+      ) {
+        pendingCorrection = target
+        player.currentTime(target)
+      }
+      if (currentTime >= endAt) player.pause()
+    }
+    const handlePositionUpdate = (): void => {
+      const currentTime = player.currentTime() ?? 0
+      if (!player.seeking() && currentTime >= startAt && currentTime <= endAt)
+        pendingCorrection = undefined
+    }
+    player.on('seeking', handleSeeking)
+    player.on('timeupdate', handlePositionUpdate)
+    return () => {
+      player.off('seeking', handleSeeking)
+      player.off('timeupdate', handlePositionUpdate)
+    }
+  }, [player, startAt, endAt, source])
 
   // Handle user active event
   useEffect(() => {
@@ -255,7 +315,12 @@ export function VideoControls({
   ])
 
   function handlePlay(): void {
+    if (disabled) return
     if (!state.playing) {
+      if (seekToClipStartIfNeeded()) {
+        setProgress(0)
+        setDisplayTime('0:00')
+      }
       void player.play()
       // Youtube breaks when this is gone
       dispatch({ type: PlaybackEvent.PLAY })
@@ -304,9 +369,12 @@ export function VideoControls({
   }
 
   function handleSeek(e: Event, value: number | number[]): void {
+    if (disabled) return
     if (!Array.isArray(value)) {
-      setProgress(value)
-      player.currentTime(value)
+      const progress = Math.max(0, Math.min(value, durationSeconds))
+      setProgress(progress)
+      setDisplayTime(secondsToTimeFormat(progress, { trimZeroes: true }))
+      player.currentTime(startAt + progress)
     }
   }
 
@@ -464,8 +532,8 @@ export function VideoControls({
                 showTime={player != null && duration != null}
                 displayTime={displayTime}
                 duration={duration}
-                startAt={startAt}
-                endAt={endAt}
+                startAt={0}
+                endAt={durationSeconds}
                 progress={progress}
                 handleSeek={handleSeek}
                 disableProgress={!player.hasStarted_}
@@ -485,8 +553,8 @@ export function VideoControls({
                 showTime={player != null && duration != null}
                 displayTime={displayTime}
                 duration={duration}
-                startAt={startAt}
-                endAt={endAt}
+                startAt={0}
+                endAt={durationSeconds}
                 progress={progress}
                 handleSeek={handleSeek}
                 volume={volume}

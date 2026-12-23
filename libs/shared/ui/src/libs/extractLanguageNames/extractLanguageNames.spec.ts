@@ -69,8 +69,6 @@ describe('extractLanguageNames', () => {
   })
 
   it('fills in localName from remaining entries when only a native is found', () => {
-    // primary: true yields nativeName; a second primary: true entry should
-    // become localName because there is no primary: false entry
     expect(
       extractLanguageNames([
         { value: 'English', primary: true },

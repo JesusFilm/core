@@ -57,7 +57,6 @@ describe('hasTouchScreen', () => {
   })
 
   it('should return true if device is detected via user agent', () => {
-    // Cannot set property userAgent with Object.assign
     Object.defineProperty(navigator, 'userAgent', {
       value: 'Android',
       configurable: true
@@ -70,7 +69,6 @@ describe('hasTouchScreen', () => {
       maxTouchPoints: 0,
       msMaxTouchPoints: 0
     })
-    // Cannot set property userAgent with Object.assign
     Object.defineProperty(navigator, 'userAgent', {
       value: '',
       configurable: true
