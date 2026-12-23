@@ -119,7 +119,8 @@ describe('users/verify', () => {
     function renderPage(
       query: DocumentNode,
       variables: Record<string, unknown>,
-      message: string
+      message: string,
+      retryData?: Record<string, unknown>
     ): void {
       render(
         <MockedProvider
@@ -127,7 +128,8 @@ describe('users/verify', () => {
             {
               request: { query, variables },
               result: { errors: [new GraphQLError(message)] }
-            }
+            },
+            { request: { query, variables }, result: { data: retryData } }
           ]}
         >
           <VerifyPage token="123456" />
@@ -156,6 +158,35 @@ describe('users/verify', () => {
         vi.advanceTimersByTime(30000)
       })
       expect(button).toBeEnabled()
+    })
+
+    it('should clear the error when another email is sent', async () => {
+      renderPage(
+        CREATE_VERIFICATION_REQUEST,
+        { input: {} },
+        'Too many verification emails',
+        { createVerificationRequest: true }
+      )
+      const button = screen.getByRole('button', {
+        name: 'Resend Validation Email'
+      })
+      fireEvent.click(button)
+      await waitFor(() =>
+        expect(
+          screen.getByText('Too many verification emails')
+        ).toBeInTheDocument()
+      )
+      await waitFor(() => expect(button).toBeDisabled())
+      act(() => {
+        vi.advanceTimersByTime(30000)
+      })
+      fireEvent.click(button)
+
+      await waitFor(() =>
+        expect(
+          screen.queryByText('Too many verification emails')
+        ).not.toBeInTheDocument()
+      )
     })
 
     it('should let another code be entered after a wrong one', async () => {

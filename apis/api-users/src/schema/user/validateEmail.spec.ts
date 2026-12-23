@@ -263,6 +263,16 @@ describe('validateEmail', () => {
     expect(await validateEmail(userId, userEmail, code)).toBe(true)
   })
 
+  it('should not count a code that could not be sent', async () => {
+    for (let request = 0; request < 9; request++)
+      await verifyUser(userId, userEmail)
+    vi.spyOn(emailQueue, 'add').mockRejectedValueOnce(new Error('unavailable'))
+
+    await expect(verifyUser(userId, userEmail)).rejects.toThrow('unavailable')
+    expect(await verifyUser(userId, userEmail)).toBe(true)
+    expect(await verifyUser(userId, userEmail)).toBe(false)
+  })
+
   it('should count codes over the preceding 24 hours', async () => {
     await verifyUser(userId, userEmail)
     vi.advanceTimersByTime(23 * HOUR_MS)

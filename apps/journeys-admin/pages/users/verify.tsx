@@ -114,6 +114,7 @@ function ValidateEmail({
   const handleResendValidationEmail = async (): Promise<void> => {
     try {
       await resendValidationEmail()
+      setError(null)
     } catch (error) {
       setError(error as ErrorLike)
     }

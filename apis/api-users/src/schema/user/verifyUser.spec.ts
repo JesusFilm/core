@@ -7,7 +7,10 @@ import { verifyUser } from './verifyUser'
 const removeJob = vi.fn()
 const reserveCodeRequest = vi.hoisted(() => vi.fn())
 
-vi.mock('./verificationLimits', () => ({ reserveCodeRequest }))
+vi.mock('./verificationLimits', () => ({
+  releaseReservation: vi.fn(),
+  reserveCodeRequest
+}))
 
 vi.mock('../../workers/email/queue', () => ({
   __esModule: true,
