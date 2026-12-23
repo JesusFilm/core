@@ -1,9 +1,21 @@
+import {
+  hasValidRenditionMetadata,
+  mapMuxRenditionToDownloadMetadata
+} from '../downloads/muxRenditionMetadata'
+
 import { resolveHttpSize } from './httpSize'
-import type { HttpSizeClient, MuxAssetLike, ResolveSizeResult } from './types'
+import type {
+  HttpSizeClient,
+  MuxAssetLike,
+  MuxRenditionFields,
+  MuxStaticRenditionFile,
+  ResolveSizeResult
+} from './types'
 
 // Mux static rendition download URLs look like
 // https://stream.mux.com/{playbackId}/{resolution}.mp4
 const MUX_RENDITION_URL_PATTERN = /\/([0-9]+p)\.mp4(?:$|\?)/
+const MUX_PLAYBACK_ID_URL_PATTERN = /^https:\/\/stream\.mux\.com\/([^/?#]+)\//
 
 // Mux's filesize field is a decimal-string byte count. Only accept a
 // strictly digit string — parseInt/Number would also accept trailing
@@ -21,10 +33,44 @@ export function extractMuxResolutionFromUrl(url: string): string | null {
   return match?.[1] ?? null
 }
 
+function extractMuxPlaybackIdFromUrl(url: string): string | null {
+  const match = MUX_PLAYBACK_ID_URL_PATTERN.exec(url)
+  return match?.[1] ?? null
+}
+
+// A Download can still point at a previous asset after its variant is
+// relinked, and that asset's renditions say nothing about this file.
+function isUrlOnAsset(url: string, muxAsset: MuxAssetLike | null): boolean {
+  const playbackId = extractMuxPlaybackIdFromUrl(url)
+  if (playbackId == null) return false
+  return (muxAsset?.playback_ids ?? []).some(
+    (assetPlaybackId) => assetPlaybackId?.id === playbackId
+  )
+}
+
+// Only what Mux processing would itself write, and only when the ready
+// renditions agree on it, so a verify run never stores a guess.
+function agreedRenditionFields(
+  files: Array<MuxStaticRenditionFile | null>
+): MuxRenditionFields | undefined {
+  const candidates = new Map<string, MuxRenditionFields>()
+  for (const file of files) {
+    if (file == null || !hasValidRenditionMetadata(file)) continue
+    const { bitrate, height, width } = mapMuxRenditionToDownloadMetadata(file)
+    const fields = { bitrate, height, width }
+    candidates.set(JSON.stringify(fields), fields)
+  }
+  if (candidates.size !== 1) return undefined
+  const [fields] = candidates.values()
+  return fields
+}
+
 function resolveFromRenditionMetadata(
   url: string,
   muxAsset: MuxAssetLike | null
 ): ResolveSizeResult | null {
+  if (!isUrlOnAsset(url, muxAsset)) return null
+
   const resolution = extractMuxResolutionFromUrl(url)
   if (resolution == null) return null
 
@@ -56,13 +102,19 @@ function resolveFromRenditionMetadata(
   }
 
   const [filesize] = filesizes
-  return { size: filesize, errorCode: null }
+  const renditionFields = agreedRenditionFields(readyFiles)
+  return {
+    size: filesize,
+    errorCode: null,
+    ...(renditionFields != null ? { renditionFields } : {})
+  }
 }
 
 /**
  * Mux is the primary provider. Prefer the matching static rendition's
- * filesize; if the rendition is missing, unmatched, or reports an invalid
- * size, verify the final Mux URL directly over HTTP.
+ * filesize when the URL is on that asset's playback ID; if the URL is on
+ * another asset, or the rendition is missing, unmatched, or reports an
+ * invalid size, verify the final Mux URL directly over HTTP.
  */
 export async function resolveMuxSize(
   url: string,

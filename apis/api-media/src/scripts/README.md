@@ -174,6 +174,38 @@ byte length, and conditionally repairs only the `size` column. Defaults to
 dry-run, processes all eligible rows globally in resumable batches, and never
 overwrites a row that was corrected concurrently.
 
+With `--verify` it instead checks every Download and corrects any size that
+disagrees, including plausible-looking positive ones. A Mux row is checked
+against the filesize Mux reports for its static rendition, the same value the
+Mux download processing writes, so the two never undo each other; it falls
+back to the URL when Mux has no ready rendition for it. Every other row is
+checked against the `Content-Length` its own URL reports (HEAD, falling back
+to a one-byte Range request). A size that cannot be measured is kept.
+
+`--verify` also corrects `bitrate`, `height` and `width` on a Mux row whose
+size came from a ready static rendition on the URL's own playback ID, mapping
+them the way the Mux download processing does. Such a row is repairable when
+any of the four differs. All other rows, and Mux rows measured over HTTP, are
+checked for size only, as are those whose rendition has no filesize or bitrate
+yet or is listed twice with different values.
+
+A run that wrote anything then clears Arclight's cached media responses from
+Redis and queues an Algolia reindex of the affected videos, whose records hold
+the sizes `/v2/resources` serves. `REDIS_URL` and `REDIS_PORT` must point at
+the cluster Arclight and the api-media workers use. If either step fails, the
+run exits non-zero: Arclight can serve the old sizes for up to 72 hours, and
+`/v2/resources` until those videos are reindexed. The saved cursor remembers
+what an apply run wrote, and the variants a batch is about to write before it
+writes them, so resuming a run that was killed before it could clear the cache
+or reindex does both for those rows too.
+
+Clearing Arclight's cache is not enough on its own. api-media keeps its
+GraphQL responses in each server process's memory, without expiry, and this
+script cannot reach them, so Arclight can cache the old sizes again from
+api-media. After a run that wrote anything, restart api-media, then clear
+Arclight's cache again with `--clear-arclight-cache`. Clearing it before the
+restart does not help.
+
 ### Usage
 
 ```bash
@@ -183,13 +215,23 @@ nx run api-media:backfill-download-sizes
 # Apply writes
 nx run api-media:backfill-download-sizes -- --apply
 
+# Check every Download, then correct the wrong ones
+nx run api-media:backfill-download-sizes -- --verify
+nx run api-media:backfill-download-sizes -- --verify --apply
+
 # Resume a previous run from its saved cursor
 DOWNLOAD_SIZE_BACKFILL_RESUME=true nx run api-media:backfill-download-sizes -- --apply
+
+# After an apply run, once api-media has restarted, clear Arclight's cache again
+nx run api-media:backfill-download-sizes -- --clear-arclight-cache
 ```
 
 ### Flags and Environment Variables
 
 - `--apply`: CLI flag — pass it to write; otherwise dry-run only
+- `--verify`: CLI flag — check all Downloads, not only those without a size
+- `--clear-arclight-cache`: CLI flag — only clear Arclight's cached media
+  responses, without checking or writing any Download
 - `DOWNLOAD_SIZE_BACKFILL_RESUME`: set to `true` to continue from the saved cursor
   instead of starting from the beginning
 - `DOWNLOAD_SIZE_BACKFILL_BATCH_SIZE`: rows fetched per database batch (default: 500)
@@ -202,11 +244,15 @@ DOWNLOAD_SIZE_BACKFILL_RESUME=true nx run api-media:backfill-download-sizes -- -
 - A redacted, append-friendly JSONL audit report at
   `.cache/api-media/download-size-backfill-report.jsonl` — one record per
   candidate Download with its ID, Variant ID, provider, prior size, verified
-  size, outcome, and normalized error code. No credentials, signed query
+  size, outcome, and normalized error code, plus the prior and verified
+  bitrate, height and width where `--verify` checked them. Rows `--verify`
+  found correct are only counted in the summary. No credentials, signed query
   strings, or full URLs are included.
 - A resumable cursor at `.cache/api-media/download-size-backfill-cursor.json`.
 - A final summary grouped by provider and outcome (total candidates,
-  repairable, applied, already-corrected, skipped, failed) printed to stdout.
+  repairable, applied, already-corrected, unchanged, skipped, failed) printed
+  to stdout, with `differingFields` counting the repairable or applied rows
+  whose size, bitrate, height or width differed.
 
 ## Mux Videos Script
 

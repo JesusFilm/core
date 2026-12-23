@@ -7,6 +7,11 @@ import {
   prisma
 } from '@core/prisma/media/client'
 
+import {
+  hasValidRenditionMetadata,
+  mapMuxRenditionToDownloadMetadata
+} from './muxRenditionMetadata'
+
 const MUX_STREAM_BASE_URL = 'https://stream.mux.com/'
 const DISTRO_DOWNLOAD_QUALITIES: VideoVariantDownloadQuality[] = [
   VideoVariantDownloadQuality.distroLow,
@@ -89,18 +94,6 @@ export function mapStaticResolutionTierToDownloadQuality(
 // Helper function to get numeric resolution for comparison
 function getResolutionHeight(resolution: string): number {
   return parseInt(resolution.replace('p', ''))
-}
-
-// Mux can mark a static rendition file as `ready` before its filesize/bitrate
-// have propagated. Persisting those as 0 would silently serve broken download
-// metadata, so treat a `ready` file without usable metadata as not-yet-ready.
-function hasValidRenditionMetadata(file: {
-  filesize?: string | null
-  bitrate?: number | null
-}): boolean {
-  const size = file.filesize ? parseInt(file.filesize) : 0
-  const bitrate = file.bitrate ?? 0
-  return size > 0 && bitrate > 0
 }
 
 // Enhanced function that handles fallbacks for sd and high qualities
@@ -269,10 +262,7 @@ function buildMuxDownloadRows({
             quality,
             url: `https://stream.mux.com/${playbackId}/${file.resolution}.mp4`,
             version: 1,
-            size: file.filesize ? parseInt(file.filesize) : 0,
-            height: file.height ?? 0,
-            width: file.width ?? 0,
-            bitrate: file.bitrate ?? 0
+            ...mapMuxRenditionToDownloadMetadata(file)
           })
           processedQualities.add(quality)
         }
@@ -307,10 +297,7 @@ function buildMuxDownloadRows({
           quality: sdFallback.quality,
           url: `https://stream.mux.com/${playbackId}/${sdFallback.resolution}.mp4`,
           version: 1,
-          size: fallbackFile.filesize ? parseInt(fallbackFile.filesize) : 0,
-          height: fallbackFile.height ?? 0,
-          width: fallbackFile.width ?? 0,
-          bitrate: fallbackFile.bitrate ?? 0
+          ...mapMuxRenditionToDownloadMetadata(fallbackFile)
         })
 
         logger?.info(
@@ -339,10 +326,7 @@ function buildMuxDownloadRows({
           quality: highFallback.quality,
           url: `https://stream.mux.com/${playbackId}/${highFallback.resolution}.mp4`,
           version: 1,
-          size: fallbackFile.filesize ? parseInt(fallbackFile.filesize) : 0,
-          height: fallbackFile.height ?? 0,
-          width: fallbackFile.width ?? 0,
-          bitrate: fallbackFile.bitrate ?? 0
+          ...mapMuxRenditionToDownloadMetadata(fallbackFile)
         })
 
         logger?.info(

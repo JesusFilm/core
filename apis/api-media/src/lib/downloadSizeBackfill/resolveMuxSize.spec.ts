@@ -38,6 +38,7 @@ describe('extractMuxResolutionFromUrl', () => {
 describe('resolveMuxSize', () => {
   it('prefers the matching static rendition filesize', async () => {
     const muxAsset: MuxAssetLike = {
+      playback_ids: [{ id: 'playback123' }],
       static_renditions: {
         files: [{ resolution: '720p', filesize: '1296505318', status: 'ready' }]
       }
@@ -50,8 +51,31 @@ describe('resolveMuxSize', () => {
     expect(httpClient.head).not.toHaveBeenCalled()
   })
 
+  it('measures over HTTP when the URL is on another asset than the one supplying renditions', async () => {
+    const muxAsset: MuxAssetLike = {
+      playback_ids: [{ id: 'relinked-playback' }],
+      static_renditions: {
+        files: [{ resolution: '720p', filesize: '200', status: 'ready' }]
+      }
+    }
+    const httpClient = makeHttpClient({
+      head: vi.fn().mockResolvedValue({
+        ok: true,
+        status: 200,
+        contentLength: '100',
+        contentRangeTotal: null
+      })
+    })
+
+    const result = await resolveMuxSize(URL, muxAsset, httpClient)
+
+    expect(result).toEqual({ size: 100, errorCode: null })
+    expect(httpClient.head).toHaveBeenCalledWith(URL)
+  })
+
   it('falls back to HTTP verification when the rendition metadata is missing a filesize', async () => {
     const muxAsset: MuxAssetLike = {
+      playback_ids: [{ id: 'playback123' }],
       static_renditions: {
         files: [{ resolution: '720p', filesize: null, status: 'ready' }]
       }
@@ -72,6 +96,7 @@ describe('resolveMuxSize', () => {
 
   it('falls back to HTTP verification when no rendition matches the URL resolution', async () => {
     const muxAsset: MuxAssetLike = {
+      playback_ids: [{ id: 'playback123' }],
       static_renditions: {
         files: [{ resolution: '1080p', filesize: '9999', status: 'ready' }]
       }
@@ -107,6 +132,7 @@ describe('resolveMuxSize', () => {
 
   it('reports unreachable when the rendition is invalid and HTTP verification also fails', async () => {
     const muxAsset: MuxAssetLike = {
+      playback_ids: [{ id: 'playback123' }],
       static_renditions: {
         files: [{ resolution: '720p', filesize: '0', status: 'ready' }]
       }
@@ -120,6 +146,7 @@ describe('resolveMuxSize', () => {
 
   it('falls back to HTTP verification when the rendition is still preparing', async () => {
     const muxAsset: MuxAssetLike = {
+      playback_ids: [{ id: 'playback123' }],
       static_renditions: {
         files: [
           { resolution: '720p', filesize: '1296505318', status: 'preparing' }
@@ -143,6 +170,7 @@ describe('resolveMuxSize', () => {
 
   it('reports a size conflict when two ready renditions disagree on filesize', async () => {
     const muxAsset: MuxAssetLike = {
+      playback_ids: [{ id: 'playback123' }],
       static_renditions: {
         files: [
           { resolution: '720p', filesize: '1296505318', status: 'ready' },
@@ -160,6 +188,7 @@ describe('resolveMuxSize', () => {
 
   it('reports a size conflict when a ready rendition has a malformed filesize alongside a valid one', async () => {
     const muxAsset: MuxAssetLike = {
+      playback_ids: [{ id: 'playback123' }],
       static_renditions: {
         files: [
           { resolution: '720p', filesize: '1296505318', status: 'ready' },
@@ -177,6 +206,7 @@ describe('resolveMuxSize', () => {
 
   it('falls back to HTTP verification when every ready rendition has an unparseable filesize', async () => {
     const muxAsset: MuxAssetLike = {
+      playback_ids: [{ id: 'playback123' }],
       static_renditions: {
         files: [
           { resolution: '720p', filesize: '500bytes', status: 'ready' },
@@ -200,6 +230,7 @@ describe('resolveMuxSize', () => {
 
   it('deduplicates agreeing ready renditions rather than reporting a conflict', async () => {
     const muxAsset: MuxAssetLike = {
+      playback_ids: [{ id: 'playback123' }],
       static_renditions: {
         files: [
           { resolution: '720p', filesize: '1296505318', status: 'ready' },
@@ -216,6 +247,7 @@ describe('resolveMuxSize', () => {
 
   it('falls back to a later ready rendition when an earlier match for the same resolution is not ready', async () => {
     const muxAsset: MuxAssetLike = {
+      playback_ids: [{ id: 'playback123' }],
       static_renditions: {
         files: [
           { resolution: '720p', filesize: '9999', status: 'errored' },
@@ -235,6 +267,7 @@ describe('resolveMuxSize', () => {
     'falls back to HTTP verification for a malformed filesize (%p)',
     async (filesize) => {
       const muxAsset: MuxAssetLike = {
+        playback_ids: [{ id: 'playback123' }],
         static_renditions: {
           files: [{ resolution: '720p', filesize, status: 'ready' }]
         }
