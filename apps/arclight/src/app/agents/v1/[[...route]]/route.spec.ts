@@ -96,7 +96,13 @@ describe('GET /agents/v1/llms.txt', () => {
     for (const operationId of operationIds) {
       expect(text.split(`\`${operationId}\``)).toHaveLength(2)
     }
-    expect(text).toBe(buildLlmsTxt(document, { demoApiKey: 'demo' }))
+    expect(text).toBe(
+      buildLlmsTxt(document, {
+        demoApiKey: 'demo',
+        demoLimit: 60,
+        anonymousLimit: 10
+      })
+    )
   })
 
   it('links only to paths that answer 200', async () => {
@@ -109,6 +115,47 @@ describe('GET /agents/v1/llms.txt', () => {
       const response = await get(path, `10.1.1.${index}`)
       expect({ path, status: response.status }).toEqual({ path, status: 200 })
     }
+  })
+})
+
+describe('GET /agents/v1', () => {
+  it('serves a JSON index of the docs, the optional key and every endpoint', async () => {
+    checkRateLimit.mockClear()
+    const response = await get('/agents/v1', '10.1.5.1')
+    expect(response.status).toBe(200)
+    expect(checkRateLimit).not.toHaveBeenCalled()
+    expect(response.headers.get('Cache-Control')).toBe('public, max-age=300')
+    const index = await response.json()
+    expect(index.auth).toMatchObject({ header: 'x-api-key', demoKey: 'demo' })
+    expect(
+      index.endpoints.map((e: { operationId: string }) => e.operationId).sort()
+    ).toEqual([
+      'getVideo',
+      'listChildren',
+      'listLanguages',
+      'listVideoLanguages',
+      'searchVideos'
+    ])
+  })
+
+  it('links only to docs that answer 200', async () => {
+    const index = await (await get('/agents/v1', '10.1.5.2')).json()
+    for (const [name, path] of Object.entries(index.docs)) {
+      const response = await get(path as string, '10.1.5.3')
+      expect({ name, status: response.status }).toEqual({ name, status: 200 })
+    }
+  })
+})
+
+describe('unknown paths', () => {
+  it('answer a JSON not_found that points at the index and llms.txt', async () => {
+    const response = await get('/agents/v1/videos', '10.1.6.1')
+    expect(response.status).toBe(404)
+    expect(await response.json()).toEqual({
+      error: 'not_found',
+      message:
+        'No endpoint at /agents/v1/videos. GET /agents/v1 lists every endpoint; agent notes are at /agents/v1/llms.txt.'
+    })
   })
 })
 
@@ -172,9 +219,14 @@ interface OpenApiDocument {
 // Keyed by AgentsErrorCode so a new service code fails type-check here. The
 // rate limiter types its codes as plain strings, so those stay hand-listed.
 const EMITTED_ERROR_CODES: Record<
-  AgentsErrorCode | 'invalid_api_key' | 'rate_limited' | 'internal_error',
+  | AgentsErrorCode
+  | 'invalid_api_key'
+  | 'rate_limited'
+  | 'internal_error'
+  | 'not_found',
   true
 > = {
+  not_found: true,
   video_not_found: true,
   not_offered: true,
   bad_request: true,
@@ -367,6 +419,19 @@ describe('agents v1 OpenAPI document', () => {
     )
 
     expect(collection?.schema.enum).toEqual([...COLLECTIONS])
+  })
+
+  it('declares x-api-key as an optional apiKey security scheme', async () => {
+    const document = (await loadDocument()) as OpenApiDocument & {
+      security?: Array<Record<string, string[]>>
+      components: { securitySchemes?: Record<string, unknown> }
+    }
+    expect(document.components.securitySchemes?.ApiKey).toMatchObject({
+      type: 'apiKey',
+      in: 'header',
+      name: 'x-api-key'
+    })
+    expect(document.security).toEqual([{}, { ApiKey: [] }])
   })
 
   it('uses OpenAPI path templates and declares servers', async () => {
