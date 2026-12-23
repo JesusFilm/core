@@ -9,7 +9,12 @@ import { type GraphQLParams } from 'graphql-yoga'
 import { z } from 'zod'
 
 import type { PrismaClient as JourneysDatabase } from '@core/prisma/journeys/client'
-import { Prisma, prisma } from '@core/prisma/media/client'
+import {
+  Prisma,
+  mediaTransactionScope,
+  prisma,
+  sourceTransaction
+} from '@core/prisma/media/client'
 import { assertDynamicRequest } from '@core/yoga/mcp/accessPolicy'
 import {
   mediaUploadKind,
@@ -256,7 +261,9 @@ export function createUploadContext(
 }
 
 /** Reserve the ordinary Media record before the provider call. A concurrent or
- * lost request cannot allocate twice; an uncertain reservation stays uncertain. */
+ * lost request cannot allocate twice; an uncertain reservation stays uncertain.
+ * Roll back fresh probes and retry under the source guard, keeping replay
+ * independent of source contention. */
 export async function reserveMcpUpload(context: McpUploadContext) {
   const request = context.input
   if (
@@ -273,7 +280,8 @@ export async function reserveMcpUpload(context: McpUploadContext) {
     payloadHash: fingerprint(request.input)
   }
   try {
-    const { reservation, available } = await prisma.$transaction(async (tx) => {
+    const sourceGuardRequired = new Error('Media source guard required')
+    const reserve = async (tx: Prisma.TransactionClient, guarded = false) => {
       const reservation = await reserveMediaAllocation(
         tx,
         context,
@@ -294,6 +302,7 @@ export async function reserveMcpUpload(context: McpUploadContext) {
           denied()
         return { reservation, available: !!existing.uploadUrl }
       }
+      if (!guarded) throw sourceGuardRequired
       const teamId = await resolveJourneyUploadTeamId({
         journeyId: context.journeyId,
         userId: context.userId
@@ -306,7 +315,13 @@ export async function reserveMcpUpload(context: McpUploadContext) {
           data: { ...data, name: input.file?.name }
         })
       return { reservation, available: true }
-    })
+    }
+    const { reservation, available } = await prisma
+      .$transaction((tx) => reserve(tx, !!mediaTransactionScope.getStore()))
+      .catch((error: unknown) => {
+        if (error !== sourceGuardRequired) throw error
+        return sourceTransaction(prisma, (tx) => reserve(tx, true))
+      })
     await context.check()
     if (!available) throw new Error('DEPENDENCY_UNAVAILABLE')
     return reservation

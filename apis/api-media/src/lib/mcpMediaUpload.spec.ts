@@ -230,10 +230,11 @@ describe('file upload authorization and ordinary record reservations', () => {
       const input = start(kind)
       if (input.tool !== 'journey_media_start') throw new Error('Wrong fixture')
       input.input.journeyId = 'another-journey'
+      prismaMock.mcpMediaAllocation.createMany.mockClear()
       await expect(f.invoke(input)).rejects.toThrow(
         'ACCESS_DENIED_OR_NOT_FOUND'
       )
-      expect(prismaMock.mcpMediaAllocation.createMany).toHaveBeenCalledOnce()
+      expect(prismaMock.mcpMediaAllocation.createMany).not.toHaveBeenCalled()
       journeysPrismaMock.journey.findFirst.mockResolvedValue({
         teamId: 'another-team'
       } as never)
