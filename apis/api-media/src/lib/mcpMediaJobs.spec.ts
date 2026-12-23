@@ -571,14 +571,21 @@ describe('media job owner with controlled database and authority', () => {
       })
 
       const cancellation = f.service.cancel(context, id, 'cancel-generation')
-      if (commitFails) await expect(cancellation).rejects.toBe(journeysCommitError)
-      else await expect(cancellation).resolves.toMatchObject({ state: 'cancel_requested' })
+      if (commitFails)
+        await expect(cancellation).rejects.toBe(journeysCommitError)
+      else
+        await expect(cancellation).resolves.toMatchObject({
+          state: 'cancel_requested'
+        })
 
       expect(cleanupUnderGuard).toEqual([false])
       expect(activityAtSettlement).toEqual([false])
       expect(f.jobs.get(id)?.state).toBe('cancel_requested')
       expect(f.media.mcpMediaCancellation.create).toHaveBeenCalledTimes(1)
-      expect([...f.receipts.values()].at(-1)).toMatchObject({ status: 'settled', reportedAt: new Date() })
+      expect([...f.receipts.values()].at(-1)).toMatchObject({
+        status: 'settled',
+        reportedAt: new Date()
+      })
       expect(f.operations.size).toBe(0)
       expect(vi.getTimerCount()).toBe(0)
       expect(f.generation.dispatch).toHaveBeenCalledTimes(1)

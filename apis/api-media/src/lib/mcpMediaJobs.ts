@@ -340,80 +340,82 @@ export function createMediaJobs(
     try {
       await hooks.afterPrepare?.(action)
       let mediaCommitted = false
-      const result = await journeys.$transaction(
-        async (jtx) => {
-          await jtx.$queryRaw`SELECT id FROM "Journey" WHERE id = ${context.journeyId} FOR SHARE`
-          const profile = await jtx.journeyProfile.findUnique({
-            where: { userId: context.userId }
-          })
-          const journey = await jtx.journey.findFirst({
-            where: {
-              ...mediaJourneyWhere(context.userId, context.journeyId),
-              teamId: resource.teamId
-            }
-          })
-          if (
-            !profile?.acceptedTermsAt ||
-            !journey ||
-            !['draft', 'published'].includes(journey.status)
-          ) {
-            await authority('deny', { permitId: prepared.permitId })
-            denied()
-          }
-          if (context.jobId) {
-            const job = await own(context.jobId, context)
-            if (job.teamId !== journey.teamId) denied()
-          }
-          const value = await media.$transaction(
-            async (tx) => {
-              await tx.$queryRaw`SELECT id FROM "McpMediaExecution" WHERE id = ${prepared.permitId} FOR UPDATE`
-              const receipt = await tx.mcpMediaExecution.findUniqueOrThrow({
-                where: { id: prepared.permitId }
-              })
-              if (receipt.status !== 'prepared') denied()
-              let accepted = false
-              const accept = async () => {
-                if (accepted) throw new Error('Permit already accepted')
-                await hooks.beforeAccept?.(action)
-                await authority(
-                  'accept',
-                  { permitId: prepared.permitId },
-                  // Fresh output checks share the gateway's 15-second budget.
-                  deferred === 'output' ? 15000 : undefined
-                )
-                accepted = true
+      const result = await journeys
+        .$transaction(
+          async (jtx) => {
+            await jtx.$queryRaw`SELECT id FROM "Journey" WHERE id = ${context.journeyId} FOR SHARE`
+            const profile = await jtx.journeyProfile.findUnique({
+              where: { userId: context.userId }
+            })
+            const journey = await jtx.journey.findFirst({
+              where: {
+                ...mediaJourneyWhere(context.userId, context.journeyId),
+                teamId: resource.teamId
               }
-              const value = await operation(tx, {
-                permitId: prepared.permitId,
-                clientId: prepared.clientId,
-                grantVersion: prepared.grantVersion,
-                permissionHash: prepared.permissionHash,
-                accept
-              })
-              if (!accepted) throw new Error('Permit was not accepted')
-              await tx.mcpMediaExecution.update({
-                where: { id: prepared.permitId },
-                data: {
-                  status:
-                    deferred === 'output'
-                      ? 'output'
-                      : action === 'dispatch' || deferred
-                        ? 'accepted'
-                        : 'settled',
-                  completedAt: await clock(tx)
+            })
+            if (
+              !profile?.acceptedTermsAt ||
+              !journey ||
+              !['draft', 'published'].includes(journey.status)
+            ) {
+              await authority('deny', { permitId: prepared.permitId })
+              denied()
+            }
+            if (context.jobId) {
+              const job = await own(context.jobId, context)
+              if (job.teamId !== journey.teamId) denied()
+            }
+            const value = await media.$transaction(
+              async (tx) => {
+                await tx.$queryRaw`SELECT id FROM "McpMediaExecution" WHERE id = ${prepared.permitId} FOR UPDATE`
+                const receipt = await tx.mcpMediaExecution.findUniqueOrThrow({
+                  where: { id: prepared.permitId }
+                })
+                if (receipt.status !== 'prepared') denied()
+                let accepted = false
+                const accept = async () => {
+                  if (accepted) throw new Error('Permit already accepted')
+                  await hooks.beforeAccept?.(action)
+                  await authority(
+                    'accept',
+                    { permitId: prepared.permitId },
+                    // Fresh output checks share the gateway's 15-second budget.
+                    deferred === 'output' ? 15000 : undefined
+                  )
+                  accepted = true
                 }
-              })
-              return value
-            },
-            { maxWait: 10000, timeout: 60000 }
-          )
-          mediaCommitted = true
-          return value
-        },
-        { maxWait: 10000, timeout: 65000 }
-      ).finally(async () => {
-        if (mediaCommitted) await afterCommit?.()
-      })
+                const value = await operation(tx, {
+                  permitId: prepared.permitId,
+                  clientId: prepared.clientId,
+                  grantVersion: prepared.grantVersion,
+                  permissionHash: prepared.permissionHash,
+                  accept
+                })
+                if (!accepted) throw new Error('Permit was not accepted')
+                await tx.mcpMediaExecution.update({
+                  where: { id: prepared.permitId },
+                  data: {
+                    status:
+                      deferred === 'output'
+                        ? 'output'
+                        : action === 'dispatch' || deferred
+                          ? 'accepted'
+                          : 'settled',
+                    completedAt: await clock(tx)
+                  }
+                })
+                return value
+              },
+              { maxWait: 10000, timeout: 60000 }
+            )
+            mediaCommitted = true
+            return value
+          },
+          { maxWait: 10000, timeout: 65000 }
+        )
+        .finally(async () => {
+          if (mediaCommitted) await afterCommit?.()
+        })
       if (action !== 'dispatch' && !deferred) await settle(prepared.permitId)
       return result
     } catch (error) {
