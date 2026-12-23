@@ -15,6 +15,12 @@ export function mockJourneyActivityOperations(db: DeepMockProxy<PrismaClient>) {
     if (typeof where.id === 'string' && row.id !== where.id) return false
     if (typeof where.id === 'object' && where.id.gt && row.id <= where.id.gt)
       return false
+    if (
+      typeof where.id === 'object' &&
+      typeof where.id.startsWith === 'string' &&
+      !row.id.startsWith(where.id.startsWith)
+    )
+      return false
     if (where.journeyId && row.journeyId !== where.journeyId) return false
     if (where.connectionId && row.connectionId !== where.connectionId)
       return false

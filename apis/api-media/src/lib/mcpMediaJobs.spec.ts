@@ -626,6 +626,283 @@ describe('media job owner with controlled database and authority', () => {
     expect(f.operations.has('media-generation:' + id)).toBe(true)
   })
 
+  it.each(['before polling lease creation', 'during provider polling'])(
+    'keeps cancelled polling activity cleared %s while reconciliation continues',
+    async (timing) => {
+      vi.useFakeTimers({ now: new Date('2026-12-02T00:00:00Z') })
+      const f = fixture()
+      const id = await f.admit()
+      await f.service.dispatch(context, id)
+      f.media.mcpMediaJob.findUniqueOrThrow.mockImplementation((args) =>
+        resolved({ ...f.jobs.get(args.where.id!)! })
+      )
+      let identityRead!: () => void
+      let releaseIdentity!: () => void
+      const reading = new Promise<void>((resolve) => {
+        identityRead = resolve
+      })
+      const identityReady = new Promise<void>((resolve) => {
+        releaseIdentity = resolve
+      })
+      if (timing === 'before polling lease creation') {
+        f.journeys.mcpJourneyActivityOperation.findUnique.mockImplementationOnce(
+          ({ where }) => {
+            const identity = { ...f.operations.get(where.id!)! }
+            identityRead()
+            return resolved(identityReady.then(() => identity))
+          }
+        )
+      }
+      let polling!: () => void
+      let releaseProvider!: (status: 'processing') => void
+      const waiting = new Promise<void>((resolve) => {
+        polling = resolve
+      })
+      f.generation.status.mockImplementationOnce(() => {
+        polling()
+        return new Promise((resolve) => {
+          releaseProvider = resolve
+        })
+      })
+      const pending = f.service.reconcileJob(id, true)
+      if (timing === 'before polling lease creation') await reading
+      else await waiting
+      try {
+        if (timing === 'during provider polling')
+          expect(f.operations.size).toBe(2)
+        await f.service.cancel(context, id, 'cancel-generation')
+        releaseIdentity()
+        await waiting
+        expect(f.jobs.get(id)?.state).toBe('cancel_requested')
+        expect(f.operations.size).toBe(0)
+        await vi.advanceTimersByTimeAsync(120_000)
+        expect(f.operations.size).toBe(0)
+      } finally {
+        releaseIdentity()
+        await waiting
+        releaseProvider('processing')
+        await pending
+      }
+      expect(f.operations.size).toBe(0)
+      expect(f.jobs.get(id)?.state).toBe('cancel_requested')
+      const receipt = f.receipts.get(f.jobs.get(id)!.dispatchReceiptId!)!
+      expect(receipt.reportedAt).toEqual(new Date())
+      expect(f.generation.dispatch).toHaveBeenCalledTimes(1)
+      f.generation.status.mockResolvedValue({
+        state: 'ready',
+        metadata: { width: 4, height: 3, blurhash: 'controlled-blurhash' }
+      })
+      await f.service.reconcileJob(id, true)
+      expect(f.jobs.get(id)).toMatchObject({ state: 'ready', active: false })
+      expect(f.media.cloudflareImage.upsert).toHaveBeenCalledTimes(1)
+      expect(f.operations.size).toBe(0)
+      expect(vi.getTimerCount()).toBe(0)
+    }
+  )
+
+  it.each(['creation', 'renewal'])(
+    'serializes cancellation with polling lease %s already in progress',
+    async (phase) => {
+      vi.useFakeTimers({ now: new Date('2026-12-02T00:00:00Z') })
+      const f = fixture()
+      const id = await f.admit()
+      await f.service.dispatch(context, id)
+      f.media.mcpMediaJob.findUniqueOrThrow.mockImplementation((args) =>
+        resolved({ ...f.jobs.get(args.where.id!)! })
+      )
+      let transactions: Promise<unknown> = Promise.resolve()
+      let cancellationStarted = false
+      let queued!: () => void
+      const cancellationQueued = new Promise<void>((resolve) => {
+        queued = resolve
+      })
+      f.media.$transaction.mockImplementation((callback) => {
+        const result = transactions.then(() =>
+          typeof callback === 'function'
+            ? callback(f.media)
+            : Promise.all(callback)
+        )
+        transactions = result.catch(() => undefined)
+        if (cancellationStarted) queued()
+        return resolved(result)
+      })
+      let reached!: () => void
+      let release!: () => void
+      const writing = new Promise<void>((resolve) => {
+        reached = resolve
+      })
+      const resume = new Promise<void>((resolve) => {
+        release = resolve
+      })
+      const store = f.journeys.mcpJourneyActivityOperation
+      if (phase === 'creation') {
+        const create = store.create.getMockImplementation()!
+        store.create.mockImplementation((args) =>
+          resolved(
+            (async () => {
+              if (args.data.id?.startsWith('media-generation-poll:')) {
+                reached()
+                await resume
+              }
+              return create(args)
+            })()
+          )
+        )
+      } else {
+        const update = store.updateMany.getMockImplementation()!
+        store.updateMany.mockImplementation((args) =>
+          resolved(
+            (async () => {
+              if (
+                typeof args.where?.id === 'string' &&
+                args.where.id.startsWith('media-generation-poll:')
+              ) {
+                reached()
+                await resume
+              }
+              return update(args)
+            })()
+          )
+        )
+      }
+      let polling!: () => void
+      let releaseProvider!: (status: 'processing') => void
+      const waiting = new Promise<void>((resolve) => {
+        polling = resolve
+      })
+      f.generation.status.mockImplementationOnce(() => {
+        polling()
+        return new Promise((resolve) => {
+          releaseProvider = resolve
+        })
+      })
+      const pending = f.service.reconcileJob(id, true)
+      let advance: Promise<unknown> = Promise.resolve()
+      if (phase === 'renewal') {
+        await waiting
+        advance = vi.advanceTimersByTimeAsync(30_000)
+      }
+      await writing
+      cancellationStarted = true
+      const cancellation = f.service.cancel(context, id, 'cancel-generation')
+      try {
+        await cancellationQueued
+      } finally {
+        release()
+        await cancellation
+        await advance
+        await waiting
+        releaseProvider('processing')
+        await pending
+      }
+      expect(f.jobs.get(id)?.state).toBe('cancel_requested')
+      expect(f.operations.size).toBe(0)
+      expect(vi.getTimerCount()).toBe(0)
+    }
+  )
+
+  it('renews independent polls and clears only the cancelled job during provider waits', async () => {
+    vi.useFakeTimers({ now: new Date('2026-12-02T00:00:00Z') })
+    const f = fixture()
+    const id = await f.admit()
+    const otherId = await f.service.admit(
+      { ...context, journeyId: 'other-journey' },
+      { kind: 'image_generation', idempotencyKey: 'other', prompt: 'Other' }
+    )
+    await f.service.dispatch(context, id)
+    await f.service.dispatch(
+      { ...context, journeyId: 'other-journey' },
+      otherId
+    )
+    const releases: Array<(status: 'processing') => void> = []
+    let started!: () => void
+    const waiting = new Promise<void>((resolve) => {
+      started = resolve
+    })
+    f.generation.status.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          releases.push(resolve)
+          if (releases.length === 3) started()
+        })
+    )
+    const first = f.service.reconcileJob(id, true)
+    const second = f.service.reconcileJob(id, true)
+    const other = f.service.reconcileJob(otherId, true)
+    await waiting
+    try {
+      expect(f.operations.size).toBe(5)
+      await vi.advanceTimersByTimeAsync(120_000)
+      expect(
+        [...f.operations.values()].every((row) => row.expiresAt > new Date())
+      ).toBe(true)
+      releases[0]('processing')
+      await first
+      expect(f.operations.size).toBe(4)
+      await f.service.cancel(context, id, 'cancel-generation')
+      expect([...f.operations.values()]).toHaveLength(2)
+      expect(
+        [...f.operations.values()].every(
+          (row) => row.journeyId === 'other-journey'
+        )
+      ).toBe(true)
+      await vi.advanceTimersByTimeAsync(120_000)
+      expect([...f.operations.values()]).toHaveLength(2)
+      expect(
+        [...f.operations.values()].every((row) => row.expiresAt > new Date())
+      ).toBe(true)
+    } finally {
+      releases.forEach((release) => release('processing'))
+      await Promise.all([first, second, other])
+    }
+    expect([...f.operations.keys()]).toEqual(['media-generation:' + otherId])
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it.each(['creation', 'renewal'])(
+    'preserves reconciliation when polling lease %s fails',
+    async (phase) => {
+      vi.useFakeTimers({ now: new Date('2026-12-02T00:00:00Z') })
+      const f = fixture()
+      const id = await f.admit()
+      await f.service.dispatch(context, id)
+      const store = f.journeys.mcpJourneyActivityOperation
+      if (phase === 'creation')
+        store.create.mockRejectedValueOnce(new Error('Lease unavailable'))
+      let polling!: () => void
+      let releaseProvider!: (status: 'processing') => void
+      const waiting = new Promise<void>((resolve) => {
+        polling = resolve
+      })
+      f.generation.status.mockImplementationOnce(() => {
+        polling()
+        return new Promise((resolve) => {
+          releaseProvider = resolve
+        })
+      })
+      const pending = f.service.reconcileJob(id, true)
+      await waiting
+      try {
+        if (phase === 'renewal') {
+          store.updateMany.mockRejectedValueOnce(new Error('Lease unavailable'))
+          await vi.advanceTimersByTimeAsync(120_000)
+          expect(
+            [...f.operations.values()].every(
+              (row) => row.expiresAt > new Date()
+            )
+          ).toBe(true)
+          expect(f.operations.size).toBe(2)
+        } else expect(f.operations.size).toBe(1)
+      } finally {
+        releaseProvider('processing')
+        await pending
+      }
+      expect(f.jobs.get(id)?.state).toBe('processing')
+      expect([...f.operations.keys()]).toEqual(['media-generation:' + id])
+      expect(vi.getTimerCount()).toBe(0)
+    }
+  )
+
   it('expires uncertain generation activity, preserves its original generation on verification and clears cancellation', async () => {
     const f = fixture()
     f.generation.dispatch.mockRejectedValue(new Error('Provider response lost'))

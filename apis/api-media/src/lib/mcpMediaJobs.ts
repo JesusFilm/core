@@ -110,16 +110,59 @@ export function createMediaJobs(
     const identity = await journeys.mcpJourneyActivityOperation
       .findUnique({ where: { id: 'media-generation:' + job.id } })
       .catch(() => null)
-    if (!identity || !job.active || job.state === 'cancel_requested')
-      return async () => undefined
-    return beginJourneyActivityOperation(journeys, {
+    if (!identity) return async () => undefined
+    const id = `media-generation-poll:${job.id}:${randomUUID()}`
+    const data = {
+      id,
       journeyId: identity.journeyId,
       actorId: identity.actorId,
       connectionId: identity.connectionId,
       clientId: identity.clientId,
       grantVersion: identity.grantVersion,
       aiEditingGeneration: identity.aiEditingGeneration
-    })
+    }
+    async function writeActivity(initialize = false) {
+      return media
+        .$transaction(async (tx) => {
+          const current = await lockJob(tx, job.id)
+          if (!current.active || current.state === 'cancel_requested')
+            return false
+          const expiresAt = new Date(Date.now() + 90_000)
+          if (initialize) {
+            await journeys.mcpJourneyActivityOperation.create({
+              data: { ...data, expiresAt }
+            })
+            return true
+          }
+          const result = await journeys.mcpJourneyActivityOperation.updateMany({
+            where: { id },
+            data: { expiresAt }
+          })
+          return result.count > 0
+        })
+        .catch(() => null)
+    }
+    if ((await writeActivity(true)) !== true) return async () => undefined
+    let stopped = false
+    let renewal: Promise<unknown> = Promise.resolve()
+    let timer: ReturnType<typeof setTimeout>
+    const schedule = () => {
+      timer = setTimeout(() => {
+        renewal = writeActivity().then((active) => {
+          if (active !== false && !stopped) schedule()
+        })
+      }, 30_000)
+      timer.unref?.()
+    }
+    schedule()
+    return async () => {
+      stopped = true
+      clearTimeout(timer)
+      await renewal
+      await journeys.mcpJourneyActivityOperation
+        .deleteMany({ where: { id } })
+        .catch(() => undefined)
+    }
   }
   async function generationActivity(
     job: McpMediaJob,
@@ -144,7 +187,14 @@ export function createMediaJobs(
       !job.active ||
       job.state === 'cancel_requested'
     ) {
-      await journeys.mcpJourneyActivityOperation.deleteMany({ where: { id } })
+      await journeys.mcpJourneyActivityOperation.deleteMany({
+        where: {
+          OR: [
+            { id },
+            { id: { startsWith: `media-generation-poll:${job.id}:` } }
+          ]
+        }
+      })
       return
     }
     const expiresAt = new Date(
