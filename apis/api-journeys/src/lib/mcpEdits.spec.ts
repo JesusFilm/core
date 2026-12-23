@@ -457,7 +457,95 @@ describe('committed Admin notices', () => {
     )
   })
 
-  it('does not focus a Card for a deletion-only save', async () => {
+  describe.each([
+    'block_remove',
+    'poll_option_remove',
+    'multiselect_option_remove'
+  ] as const)('%s focus', (type) => {
+    it.each(['removal-only', 'edit-then-remove', 'remove-then-edit'] as const)(
+      'records the last directly authored surviving Card for %s',
+      async (order) => {
+        const { invoke, edit, state } = fixture()
+        const setup = await invoke(
+          edit([
+            {
+              type: 'step_add',
+              key: 'second',
+              cardKey: 'second_card',
+              placement: { position: 'end' },
+              content: [
+                {
+                  key: 'second_content',
+                  content:
+                    type === 'block_remove'
+                      ? { kind: 'typography', content: 'Remove me' }
+                      : {
+                          kind:
+                            type === 'poll_option_remove'
+                              ? 'poll'
+                              : 'multiselect',
+                          options: [
+                            { key: 'remove_option', label: 'Remove me' },
+                            { key: 'keep_option', label: 'Keep me' },
+                            { key: 'other_option', label: 'Other' }
+                          ]
+                        }
+                }
+              ]
+            }
+          ])
+        )
+        expect(setup.status).toBe(200)
+        const { data } = await setup.json()
+        const removal: EditInput['commands'][number] = {
+          type,
+          block: {
+            id:
+              type === 'block_remove'
+                ? data.idMap.second_content
+                : data.idMap.remove_option
+          }
+        }
+        const heading: EditInput['commands'][number] = {
+          type: 'typography_set',
+          blockId: 'text',
+          content: 'Changed first Card'
+        }
+        const response = await invoke(
+          edit(
+            order === 'removal-only'
+              ? [removal]
+              : order === 'edit-then-remove'
+                ? [heading, removal]
+                : [removal, heading]
+          )
+        )
+        expect(response.status).toBe(200)
+        expect(state().notice).toEqual({
+          lastMcpRevision: state().revision,
+          lastMcpFocusStepId:
+            order === 'remove-then-edit' ? 'step' : data.idMap.second
+        })
+      }
+    )
+  })
+
+  it('does not focus a Card for a settings-only save', async () => {
+    const { invoke, edit, state } = fixture()
+    expect(
+      (
+        await invoke(
+          edit([{ type: 'journey_details_set', title: 'Updated title' }])
+        )
+      ).status
+    ).toBe(200)
+    expect(state().notice).toEqual({
+      lastMcpRevision: state().revision,
+      lastMcpFocusStepId: null
+    })
+  })
+
+  it('does not focus a Card when its Step is removed', async () => {
     const { db, invoke, edit } = fixture()
     expect(
       (await invoke(edit([{ type: 'step_remove', step: { id: 'step' } }])))
