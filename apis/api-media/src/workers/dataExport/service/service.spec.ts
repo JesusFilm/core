@@ -163,25 +163,21 @@ describe('dataExport service', () => {
   it('exports pre-data, sanitized data with quoted exclusions, catalog CloudflareImages, and post-data to the private backups bucket', async () => {
     await service(logger as Logger)
 
-    expect(mockSpawn).toHaveBeenCalledWith(
-      'pg_dump',
+    const dumpCalls = mockSpawn.mock.calls.filter(
+      ([command]) => command === 'pg_dump'
+    )
+    expect(dumpCalls).toHaveLength(1)
+    const dataDumpArgs: string[] = dumpCalls[0][1]
+    expect(dataDumpArgs).toEqual(
       expect.arrayContaining([
-        '--section=pre-data',
         '-F',
-        'p',
-        '--no-owner',
-        '--no-privileges',
+        'c',
+        '--inserts',
         '--no-publications',
         '--no-subscriptions'
-      ]),
-      expect.anything()
+      ])
     )
-
-    const dataDumpArgs: string[] = mockSpawn.mock.calls.find(
-      ([command, args]) =>
-        command === 'pg_dump' && args.includes('--section=data')
-    )?.[1]
-    expect(dataDumpArgs).toContain('--inserts')
+    expect(dataDumpArgs.join(' ')).not.toContain('--section')
     const excludedTablePatterns = dataDumpArgs.filter(
       (_, index) => dataDumpArgs[index - 1] === '--exclude-table-data'
     )
@@ -200,11 +196,21 @@ describe('dataExport service', () => {
       expect.anything()
     )
 
-    expect(mockSpawn).toHaveBeenCalledWith(
-      'pg_dump',
-      expect.arrayContaining(['--section=post-data', '-F', 'p']),
-      expect.anything()
-    )
+    const archiveFile = dataDumpArgs[dataDumpArgs.indexOf('-f') + 1]
+    for (const section of ['pre-data', 'data', 'post-data']) {
+      expect(mockSpawn).toHaveBeenCalledWith(
+        'pg_restore',
+        expect.arrayContaining([
+          `--section=${section}`,
+          '--no-owner',
+          '--no-privileges',
+          '--no-publications',
+          '--no-subscriptions',
+          archiveFile
+        ]),
+        expect.anything()
+      )
+    }
 
     expect(PutObjectCommand).toHaveBeenCalledTimes(1)
     expect(PutObjectCommand).toHaveBeenCalledWith(
@@ -237,6 +243,18 @@ describe('dataExport service', () => {
     expect(fs.unlink).toHaveBeenCalled()
   })
 
+  it('does not upload when extracting a section from the archive fails', async () => {
+    mockSpawn.mockImplementation((command) =>
+      createMockChildProcess(command === 'pg_restore' ? 1 : 0)
+    )
+
+    await expect(service(logger as Logger)).rejects.toThrow(
+      'pg_restore process exited with code 1'
+    )
+    expect(PutObjectCommand).not.toHaveBeenCalled()
+    expect(fs.unlink).toHaveBeenCalled()
+  })
+
   it('terminates psql and waits for it to close when writing the CloudflareImage export fails', async () => {
     const psqlProcess = new EventEmitter() as EventEmitter & {
       pid: number
@@ -265,7 +283,6 @@ describe('dataExport service', () => {
     )
 
     mockSpawn
-      .mockImplementationOnce(() => createMockChildProcess(0))
       .mockImplementationOnce(() => createMockChildProcess(0))
       .mockImplementationOnce(() => psqlProcess)
 

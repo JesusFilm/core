@@ -25,6 +25,7 @@ import { logger as baseLogger } from '../../../logger'
  * No manual invocation is needed for this service.
  */
 
+const DUMP_ARCHIVE_FILE_NAME = 'media-backup.dump'
 const PRE_DATA_FILE_NAME = 'media-backup-pre-data.sql'
 const DATA_FILE_NAME = 'media-backup-data.sql'
 const CLOUDFLARE_IMAGES_COPY_FILE_NAME = 'media-backup-cloudflare-images.copy'
@@ -169,15 +170,70 @@ async function uploadToR2(filePath: string, logger: Logger): Promise<void> {
   logger.info('Upload to R2 completed')
 }
 
-async function runPgDumpSection(
-  conn: DatabaseConnection,
-  section: 'pre-data' | 'data' | 'post-data',
+async function runPostgresTool(
+  command: 'pg_dump' | 'pg_restore',
+  args: string[],
+  env: NodeJS.ProcessEnv,
   outputFile: string,
-  extraArgs: string[],
   logger: Logger
 ): Promise<void> {
   return new Promise((resolve, reject) => {
-    const args = [
+    const child = spawn(command, [...args, '-f', outputFile], { env })
+
+    let stderrData = ''
+    child.stderr.on('data', (data) => {
+      stderrData += data.toString()
+    })
+
+    child.on('close', (code) => {
+      if (code === 0) {
+        fsPromises.stat(outputFile).then(
+          (stats) => {
+            if (stats.size === 0) {
+              logger.error(`${command} output file is empty: ${outputFile}`)
+              reject(new Error(`${command} output file is empty`))
+              return
+            }
+            logger.info(
+              `${command} completed: ${outputFile} (${stats.size} bytes)`
+            )
+            resolve()
+          },
+          (error) => {
+            logger.error({ error }, `Failed to get ${command} output stats`)
+            reject(error instanceof Error ? error : new Error(String(error)))
+          }
+        )
+        return
+      }
+
+      const error = new Error(`${command} process exited with code ${code}`)
+      logger.error({ error, outputFile }, 'Failed to export database')
+      if (stderrData) {
+        logger.error(`${command} stderr: ${stderrData}`)
+      }
+      reject(error)
+    })
+
+    child.on('error', (error) => {
+      logger.error({ error, outputFile }, `Error spawning ${command} process`)
+      reject(error instanceof Error ? error : new Error(String(error)))
+    })
+  })
+}
+
+/**
+ * Dumps schema and sanitized rows in one `pg_dump`, so both come from the same
+ * snapshot even if a migration lands during the export.
+ */
+async function dumpArchive(
+  conn: DatabaseConnection,
+  archiveFile: string,
+  logger: Logger
+): Promise<void> {
+  await runPostgresTool(
+    'pg_dump',
+    [
       '-h',
       conn.host,
       '-p',
@@ -186,60 +242,43 @@ async function runPgDumpSection(
       conn.username,
       '-d',
       conn.database,
-      `--section=${section}`,
       '-F',
-      'p',
+      'c',
+      '--inserts',
+      '--no-publications',
+      '--no-subscriptions',
+      ...EXCLUDED_DATA_TABLES.flatMap((table) => [
+        '--exclude-table-data',
+        quoteTablePattern(table)
+      ])
+    ],
+    conn.env,
+    archiveFile,
+    logger
+  )
+}
+
+/** Writes one section of the archive as plain SQL, without a database. */
+async function extractSection(
+  archiveFile: string,
+  section: 'pre-data' | 'data' | 'post-data',
+  outputFile: string,
+  logger: Logger
+): Promise<void> {
+  await runPostgresTool(
+    'pg_restore',
+    [
+      `--section=${section}`,
       '--no-owner',
       '--no-privileges',
       '--no-publications',
       '--no-subscriptions',
-      ...extraArgs,
-      '-f',
-      outputFile
-    ]
-
-    const dump = spawn('pg_dump', args, { env: conn.env })
-
-    let stderrData = ''
-    dump.stderr.on('data', (data) => {
-      stderrData += data.toString()
-    })
-
-    dump.on('close', (code) => {
-      if (code === 0) {
-        fsPromises.stat(outputFile).then(
-          (stats) => {
-            if (stats.size === 0) {
-              logger.error(`pg_dump ${section} SQL file is empty`)
-              reject(new Error(`SQL file is empty (${section})`))
-              return
-            }
-            logger.info(
-              `Database ${section} export completed: ${outputFile} (${stats.size} bytes)`
-            )
-            resolve()
-          },
-          (error) => {
-            logger.error({ error }, 'Failed to get SQL file stats')
-            reject(error instanceof Error ? error : new Error(String(error)))
-          }
-        )
-        return
-      }
-
-      const error = new Error(`pg_dump process exited with code ${code}`)
-      logger.error({ error, section }, 'Failed to export database')
-      if (stderrData) {
-        logger.error(`pg_dump stderr: ${stderrData}`)
-      }
-      reject(error)
-    })
-
-    dump.on('error', (error) => {
-      logger.error({ error, section }, 'Error spawning pg_dump process')
-      reject(error instanceof Error ? error : new Error(String(error)))
-    })
-  })
+      archiveFile
+    ],
+    process.env,
+    outputFile,
+    logger
+  )
 }
 
 async function exportSystemCloudflareImages(
@@ -438,6 +477,7 @@ async function removeIfExists(filePath: string): Promise<void> {
 export const service = async (customLogger?: Logger): Promise<void> => {
   const logger = customLogger ?? baseLogger.child({ worker: 'dataExport' })
   const outputDir = join(process.cwd(), 'exports')
+  const archiveFile = join(outputDir, DUMP_ARCHIVE_FILE_NAME)
   const preDataFile = join(outputDir, PRE_DATA_FILE_NAME)
   const dataFile = join(outputDir, DATA_FILE_NAME)
   const cloudflareImagesCopyFile = join(
@@ -454,33 +494,23 @@ export const service = async (customLogger?: Logger): Promise<void> => {
 
     await fsPromises.mkdir(outputDir, { recursive: true })
 
-    const excludeTableDataArgs = EXCLUDED_DATA_TABLES.flatMap((table) => [
-      '--exclude-table-data',
-      quoteTablePattern(table)
-    ])
-
     logger.info(
       {
         excludedDataTables: EXCLUDED_DATA_TABLES,
-        format: 'PLAIN SQL (pre-data, sanitized data, post-data)'
+        format: 'PLAIN SQL (pre-data, sanitized data, post-data) from one dump'
       },
       'Starting sanitized database export'
     )
 
-    await runPgDumpSection(conn, 'pre-data', preDataFile, [], logger)
-    await runPgDumpSection(
-      conn,
-      'data',
-      dataFile,
-      ['--inserts', ...excludeTableDataArgs],
-      logger
-    )
+    await dumpArchive(conn, archiveFile, logger)
     const cloudflareImagesSize = await exportSystemCloudflareImages(
       conn,
       cloudflareImagesCopyFile,
       logger
     )
-    await runPgDumpSection(conn, 'post-data', postDataFile, [], logger)
+    await extractSection(archiveFile, 'pre-data', preDataFile, logger)
+    await extractSection(archiveFile, 'data', dataFile, logger)
+    await extractSection(archiveFile, 'post-data', postDataFile, logger)
 
     await assembleAndCompressBackup(
       preDataFile,
@@ -500,6 +530,7 @@ export const service = async (customLogger?: Logger): Promise<void> => {
     throw error instanceof Error ? error : new Error(String(error))
   } finally {
     await Promise.all([
+      removeIfExists(archiveFile),
       removeIfExists(preDataFile),
       removeIfExists(dataFile),
       removeIfExists(cloudflareImagesCopyFile),
