@@ -518,7 +518,10 @@ describe('media job owner with controlled database and authority', () => {
       try {
         await f.service.cancel(context, id, 'cancel-generation')
         expect(f.jobs.get(id)?.state).toBe('cancel_requested')
-        expect(f.operations.has('media-generation:' + id)).toBe(false)
+        expect(f.operations.size).toBe(0)
+        await vi.advanceTimersByTimeAsync(120_000)
+        expect(f.operations.size).toBe(0)
+        expect(vi.getTimerCount()).toBe(0)
       } finally {
         release()
         await failedDispatch
@@ -700,13 +703,18 @@ describe('media job owner with controlled database and authority', () => {
     }
   )
 
-  it.each(['creation', 'renewal'])(
-    'serializes cancellation with polling lease %s already in progress',
-    async (phase) => {
+  it.each([
+    { kind: 'poll', phase: 'creation' },
+    { kind: 'poll', phase: 'renewal' },
+    { kind: 'dispatch', phase: 'creation' },
+    { kind: 'dispatch', phase: 'renewal' }
+  ])(
+    'serializes cancellation with $kind lease $phase already in progress',
+    async ({ kind, phase }) => {
       vi.useFakeTimers({ now: new Date('2026-12-02T00:00:00Z') })
       const f = fixture()
       const id = await f.admit()
-      await f.service.dispatch(context, id)
+      if (kind === 'poll') await f.service.dispatch(context, id)
       f.media.mcpMediaJob.findUniqueOrThrow.mockImplementation((args) =>
         resolved({ ...f.jobs.get(args.where.id!)! })
       )
@@ -740,7 +748,7 @@ describe('media job owner with controlled database and authority', () => {
         store.create.mockImplementation((args) =>
           resolved(
             (async () => {
-              if (args.data.id?.startsWith('media-generation-poll:')) {
+              if (args.data.id?.startsWith(`media-generation-${kind}:`)) {
                 reached()
                 await resume
               }
@@ -755,7 +763,7 @@ describe('media job owner with controlled database and authority', () => {
             (async () => {
               if (
                 typeof args.where?.id === 'string' &&
-                args.where.id.startsWith('media-generation-poll:')
+                args.where.id.startsWith(`media-generation-${kind}:`)
               ) {
                 reached()
                 await resume
@@ -770,13 +778,22 @@ describe('media job owner with controlled database and authority', () => {
       const waiting = new Promise<void>((resolve) => {
         polling = resolve
       })
-      f.generation.status.mockImplementationOnce(() => {
+      const provider =
+        kind === 'poll' ? f.generation.status : f.generation.dispatch
+      provider.mockImplementationOnce(() => {
         polling()
-        return new Promise((resolve) => {
+        return new Promise<'processing'>((resolve) => {
           releaseProvider = resolve
         })
       })
-      const pending = f.service.reconcileJob(id, true)
+      const pending =
+        kind === 'poll'
+          ? f.service.reconcileJob(id, true)
+          : f.service.dispatch(context, id)
+      const cancelledBeforeSend = kind === 'dispatch' && phase === 'creation'
+      const completion = cancelledBeforeSend
+        ? expect(pending).rejects.toThrow('VALIDATION_FAILED')
+        : pending
       let advance: Promise<unknown> = Promise.resolve()
       if (phase === 'renewal') {
         await waiting
@@ -791,15 +808,79 @@ describe('media job owner with controlled database and authority', () => {
         release()
         await cancellation
         await advance
-        await waiting
-        releaseProvider('processing')
-        await pending
+        if (!cancelledBeforeSend) {
+          await waiting
+          releaseProvider('processing')
+        }
+        await completion
       }
-      expect(f.jobs.get(id)?.state).toBe('cancel_requested')
+      expect(f.jobs.get(id)?.state).toBe(
+        cancelledBeforeSend ? 'cancelled' : 'cancel_requested'
+      )
+      expect(f.generation.dispatch).toHaveBeenCalledTimes(
+        cancelledBeforeSend ? 0 : 1
+      )
       expect(f.operations.size).toBe(0)
       expect(vi.getTimerCount()).toBe(0)
     }
   )
+
+  it('renews independent dispatches and clears only the cancelled job during provider waits', async () => {
+    vi.useFakeTimers({ now: new Date('2026-12-02T00:00:00Z') })
+    const f = fixture()
+    const id = await f.admit()
+    const otherContext = { ...context, journeyId: 'other-journey' }
+    const otherId = await f.service.admit(otherContext, {
+      kind: 'image_generation',
+      idempotencyKey: 'other',
+      prompt: 'Other'
+    })
+    const releases: Array<(status: 'processing') => void> = []
+    let started!: () => void
+    const waiting = new Promise<void>((resolve) => {
+      started = resolve
+    })
+    f.generation.dispatch.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          releases.push(resolve)
+          if (releases.length === 2) started()
+        })
+    )
+    const first = f.service.dispatch(context, id)
+    const other = f.service.dispatch(otherContext, otherId)
+    await waiting
+    try {
+      expect(f.operations.size).toBe(4)
+      await f.service.cancel(context, id, 'cancel-generation')
+      expect([...f.operations.values()]).toHaveLength(2)
+      expect(
+        [...f.operations.values()].every(
+          (row) => row.journeyId === 'other-journey'
+        )
+      ).toBe(true)
+      await vi.advanceTimersByTimeAsync(120_000)
+      expect([...f.operations.values()]).toHaveLength(2)
+      expect(
+        [...f.operations.values()].filter((row) => row.expiresAt > new Date())
+      ).toMatchObject([
+        {
+          journeyId: 'other-journey',
+          id: expect.stringContaining('media-generation-dispatch:' + otherId)
+        }
+      ])
+    } finally {
+      releases.forEach((release) => release('processing'))
+      await Promise.all([first, other])
+    }
+    expect([...f.operations.keys()]).toEqual(['media-generation:' + otherId])
+    expect(f.generation.dispatch).toHaveBeenCalledTimes(2)
+    for (const job of f.jobs.values())
+      expect(f.receipts.get(job.dispatchReceiptId!)?.reportedAt).toEqual(
+        new Date()
+      )
+    expect(vi.getTimerCount()).toBe(0)
+  })
 
   it('renews independent polls and clears only the cancelled job during provider waits', async () => {
     vi.useFakeTimers({ now: new Date('2026-12-02T00:00:00Z') })

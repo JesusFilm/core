@@ -9,7 +9,10 @@ import {
   type PrismaClient
 } from '@core/prisma/media/client'
 import { isDynamicPolicy } from '@core/yoga/mcp/accessPolicy'
-import { beginJourneyActivityOperation } from '@core/yoga/mcp/journeyActivity'
+import {
+  type JourneyActivityIdentity,
+  beginJourneyActivityOperation
+} from '@core/yoga/mcp/journeyActivity'
 import {
   type MediaStart,
   generationDispatchLimit,
@@ -89,7 +92,8 @@ export function createMediaJobs(
   async function beginActivity(
     context: JobContext,
     clientId: string,
-    grantVersion: number
+    grantVersion: number,
+    dispatchJobId?: string
   ) {
     const journey = await journeys.journey
       .findFirst({
@@ -97,21 +101,35 @@ export function createMediaJobs(
       })
       .catch(() => null)
     if (!journey) return async () => undefined
-    return beginJourneyActivityOperation(journeys, {
+    const identity = {
       journeyId: context.journeyId,
       actorId: context.userId,
       connectionId: context.connectionId,
       clientId,
       grantVersion,
       aiEditingGeneration: journey.aiEditingGeneration
-    })
+    }
+    if (dispatchJobId)
+      return beginGenerationOperationActivity(
+        dispatchJobId,
+        identity,
+        'dispatch'
+      )
+    return beginJourneyActivityOperation(journeys, identity)
   }
   async function beginGenerationPollActivity(job: McpMediaJob) {
     const identity = await journeys.mcpJourneyActivityOperation
       .findUnique({ where: { id: 'media-generation:' + job.id } })
       .catch(() => null)
     if (!identity) return async () => undefined
-    const id = `media-generation-poll:${job.id}:${randomUUID()}`
+    return beginGenerationOperationActivity(job.id, identity, 'poll')
+  }
+  async function beginGenerationOperationActivity(
+    jobId: string,
+    identity: JourneyActivityIdentity,
+    kind: 'dispatch' | 'poll'
+  ) {
+    const id = `media-generation-${kind}:${jobId}:${randomUUID()}`
     const data = {
       id,
       journeyId: identity.journeyId,
@@ -124,7 +142,7 @@ export function createMediaJobs(
     async function writeActivity(initialize = false) {
       return media
         .$transaction(async (tx) => {
-          const current = await lockJob(tx, job.id)
+          const current = await lockJob(tx, jobId)
           if (!current.active || current.state === 'cancel_requested')
             return false
           const expiresAt = new Date(Date.now() + 90_000)
@@ -191,6 +209,7 @@ export function createMediaJobs(
         where: {
           OR: [
             { id },
+            { id: { startsWith: `media-generation-dispatch:${job.id}:` } },
             { id: { startsWith: `media-generation-poll:${job.id}:` } }
           ]
         }
@@ -303,7 +322,8 @@ export function createMediaJobs(
     const finishActivity = await beginActivity(
       context,
       prepared.clientId,
-      prepared.grantVersion
+      prepared.grantVersion,
+      action === 'dispatch' ? context.jobId : undefined
     )
     try {
       await hooks.afterPrepare?.(action)
@@ -638,7 +658,8 @@ export function createMediaJobs(
     const finishActivity = await beginActivity(
       context,
       job.clientId,
-      job.progressionGrantVersion ?? 0
+      job.progressionGrantVersion ?? 0,
+      jobId
     )
     try {
       await dispatchActive(context, jobId)
