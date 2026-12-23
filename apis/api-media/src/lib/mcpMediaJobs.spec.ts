@@ -37,6 +37,9 @@ function fixture(hooks: Parameters<typeof createMediaJobs>[3] = {}) {
   const media = mockDeep<PrismaClient>()
   const journeys = mockDeep<JourneysDatabase>()
   const operations = mockJourneyActivityOperations(journeys)
+  journeys.mcpJourneyActivityOperation.findUnique.mockImplementation(({ where }) =>
+    resolved(operations.get(where.id!) ?? null)
+  )
   const generation = mockDeep<ImageGenerationProvider>()
   const jobs = new Map<string, McpMediaJob>()
   const receipts = new Map<string, McpMediaExecution>()
@@ -305,6 +308,114 @@ describe('media job owner with controlled database and authority', () => {
     ).rejects.toThrow('LIMIT_EXCEEDED')
     expect(f.media.mcpMediaJob.create).not.toHaveBeenCalled()
     expect(f.generation.dispatch).not.toHaveBeenCalled()
+  })
+
+  it('dispatches after committing sending even when an advisory job lookup would fail', async () => {
+    vi.useFakeTimers({ now: new Date('2026-12-02T00:00:00Z') })
+    const f = fixture()
+    const id = await f.admit()
+    const lookup = f.media.mcpMediaJob.findUnique.getMockImplementation()!
+    f.media.mcpMediaJob.findUnique.mockImplementation((args) => {
+      if ([...f.receipts.values()].some(({ status }) => status === 'sending'))
+        return Promise.reject(new Error('Advisory lookup unavailable')) as never
+      return lookup(args)
+    })
+    await f.service.dispatch(context, id)
+    expect(f.generation.dispatch).toHaveBeenCalledTimes(1)
+    expect(f.jobs.get(id)).toMatchObject({ state: 'processing', active: true })
+  })
+
+  it.each(['stored', 'expired', 'missing', 'unavailable'])(
+    'uses only the original generation during a provider poll with %s activity identity',
+    async (identity) => {
+      vi.useFakeTimers({ now: new Date('2026-12-02T00:00:00Z') })
+      const f = fixture()
+      const id = await f.admit()
+      await f.service.dispatch(context, id)
+      f.journeys.journey.findFirst.mockResolvedValue({
+        teamId: 'team',
+        status: 'published',
+        aiEditingGeneration: 2n
+      } as never)
+      if (identity === 'missing') f.operations.clear()
+      if (identity === 'expired')
+        f.operations.get('media-generation:' + id)!.expiresAt = new Date()
+      if (identity === 'unavailable')
+        f.journeys.mcpJourneyActivityOperation.findUnique.mockRejectedValue(
+          new Error('Activity identity unavailable')
+        )
+      let reached!: () => void
+      let release!: (status: 'processing') => void
+      const waiting = new Promise<void>((resolve) => {
+        reached = resolve
+      })
+      f.generation.status.mockImplementation(() => {
+        reached()
+        return new Promise((resolve) => {
+          release = resolve
+        })
+      })
+      const pending = f.service.reconcileJob(id, true)
+      await waiting
+      try {
+        const transient = [...f.operations.values()].filter(
+          (row) => row.id !== 'media-generation:' + id
+        )
+        expect(transient).toHaveLength(
+          identity === 'stored' || identity === 'expired' ? 1 : 0
+        )
+        expect(transient.every((row) => row.aiEditingGeneration === 1n)).toBe(true)
+      } finally {
+        release('processing')
+        await pending
+      }
+      expect(f.jobs.get(id)).toMatchObject({ state: 'processing', active: true })
+    }
+  )
+
+  it('clears committed cancellation activity before settlement even when reporting fails and can retry', async () => {
+    vi.useFakeTimers({ now: new Date('2026-12-02T00:00:00Z') })
+    const f = fixture()
+    const id = await f.admit()
+    await f.service.dispatch(context, id)
+    expect(f.operations.has('media-generation:' + id)).toBe(true)
+    const authority = vi.mocked(postJson).getMockImplementation()!
+    const settlementError = new Error('Settlement unavailable')
+    let activityAtSettlement: boolean | undefined
+    vi.mocked(postJson).mockImplementation(async (url, ...args) => {
+      if (url.endsWith('/settle')) {
+        activityAtSettlement = f.operations.has('media-generation:' + id)
+        throw settlementError
+      }
+      return authority(url, ...args)
+    })
+    await expect(
+      f.service.cancel(context, id, 'cancel-generation')
+    ).rejects.toBe(settlementError)
+    expect(f.jobs.get(id)?.state).toBe('cancel_requested')
+    expect(f.media.mcpMediaCancellation.create).toHaveBeenCalledTimes(1)
+    expect(activityAtSettlement).toBe(false)
+    expect(f.operations.size).toBe(0)
+    const cancellation = f.media.mcpMediaCancellation.create.mock.calls[0][0].data
+    f.media.mcpMediaCancellation.findUnique.mockResolvedValue(cancellation as never)
+    vi.mocked(postJson).mockImplementation(authority)
+    await expect(
+      f.service.cancel(context, id, 'cancel-generation')
+    ).resolves.toEqual(cancellation.outcome)
+    expect(f.media.mcpMediaCancellation.create).toHaveBeenCalledTimes(1)
+  })
+
+  it('retains provider activity when cancellation is denied before commit', async () => {
+    vi.useFakeTimers({ now: new Date('2026-12-02T00:00:00Z') })
+    const f = fixture()
+    const id = await f.admit()
+    await f.service.dispatch(context, id)
+    f.deny()
+    await expect(
+      f.service.cancel(context, id, 'cancel-generation')
+    ).rejects.toThrow('ACCESS_DENIED_OR_NOT_FOUND')
+    expect(f.jobs.get(id)?.state).toBe('processing')
+    expect(f.operations.has('media-generation:' + id)).toBe(true)
   })
 
   it('expires uncertain generation activity, preserves its original generation on verification and clears cancellation', async () => {

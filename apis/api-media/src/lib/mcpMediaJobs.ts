@@ -43,6 +43,7 @@ interface JobConfig {
 }
 type Action = 'admit' | 'transfer' | 'dispatch' | 'cancel' | 'release'
 type Transaction = Prisma.TransactionClient
+type GenerationActivityState = 'processing' | 'uncertain' | 'finished'
 const resultLifetime = 30 * 86400000
 // Allow the bounded execution (up to 65s plus lock acquisition) to start.
 const backgroundFenceDelayMs = 120_000
@@ -59,6 +60,11 @@ async function clock(tx: Transaction) {
 }
 function denied(): never {
   throw new Error('ACCESS_DENIED_OR_NOT_FOUND')
+}
+function generationActivityState(status: unknown): GenerationActivityState {
+  if (status === 'processing') return 'processing'
+  if (status === 'unknown') return 'uncertain'
+  return 'finished'
 }
 
 export function createMediaJobs(
@@ -100,9 +106,24 @@ export function createMediaJobs(
       aiEditingGeneration: journey.aiEditingGeneration
     })
   }
+  async function beginGenerationPollActivity(job: McpMediaJob) {
+    const identity = await journeys.mcpJourneyActivityOperation
+      .findUnique({ where: { id: 'media-generation:' + job.id } })
+      .catch(() => null)
+    if (!identity || !job.active || job.state === 'cancel_requested')
+      return async () => undefined
+    return beginJourneyActivityOperation(journeys, {
+      journeyId: identity.journeyId,
+      actorId: identity.actorId,
+      connectionId: identity.connectionId,
+      clientId: identity.clientId,
+      grantVersion: identity.grantVersion,
+      aiEditingGeneration: identity.aiEditingGeneration
+    })
+  }
   async function generationActivity(
     job: McpMediaJob,
-    state: 'processing' | 'uncertain' | 'finished',
+    state: GenerationActivityState,
     initialize = false
   ) {
     await updateGenerationActivity(job, state, initialize).catch(
@@ -111,7 +132,7 @@ export function createMediaJobs(
   }
   async function updateGenerationActivity(
     job: McpMediaJob,
-    state: 'processing' | 'uncertain' | 'finished',
+    state: GenerationActivityState,
     initialize = false
   ) {
     const id = 'media-generation:' + job.id
@@ -189,7 +210,8 @@ export function createMediaJobs(
         accept: () => Promise<void>
       }
     ) => Promise<T>,
-    deferred: boolean | 'output' = false
+    deferred: boolean | 'output' = false,
+    afterCommit?: () => Promise<void>
   ): Promise<T> {
     const resource = await journeys.journey.findUnique({
       where: { id: context.journeyId },
@@ -302,6 +324,7 @@ export function createMediaJobs(
         },
         { maxWait: 10000, timeout: 65000 }
       )
+      await afterCommit?.()
       if (action !== 'dispatch' && !deferred) await settle(prepared.permitId)
       return result
     } catch (error) {
@@ -575,7 +598,8 @@ export function createMediaJobs(
     const {
       permitId: receiptId,
       providerId,
-      prompt
+      prompt,
+      activityJob
     } = await authorized(
       { ...context, jobId },
       'dispatch',
@@ -604,7 +628,8 @@ export function createMediaJobs(
         return {
           permitId,
           providerId: job.providerId,
-          prompt: job.generationPrompt
+          prompt: job.generationPrompt,
+          activityJob: job
         }
       }
     )
@@ -665,7 +690,7 @@ export function createMediaJobs(
     // Only the executor that committed accepted -> sending may contact the
     // provider. Recovery observes this same identity while the request is open.
     let outcome: 'rejected' | 'processing' | 'ready' | 'unknown'
-    await generationActivity(await own(jobId, context), 'uncertain', true)
+    await generationActivity(activityJob, 'uncertain', true)
     try {
       outcome = await generation!.dispatch(providerId, prompt!) // eslint-disable-line @typescript-eslint/no-unnecessary-type-assertion -- Required by TypeScript 7.
       await hooks.afterSend?.()
@@ -705,12 +730,8 @@ export function createMediaJobs(
     })
     if (acknowledged) await settle(receiptId)
     await generationActivity(
-      await own(jobId, context),
-      outcome === 'processing'
-        ? 'processing'
-        : outcome === 'unknown'
-          ? 'uncertain'
-          : 'finished'
+      activityJob,
+      generationActivityState(outcome)
     )
     await reconcileJob(jobId, true)
   }
@@ -768,15 +789,7 @@ export function createMediaJobs(
       !(await reserveGenerationObservation(jobId, immediate))
     )
       return
-    const finishActivity = await beginActivity(
-      {
-        userId: known.userId,
-        connectionId: known.connectionId,
-        journeyId: known.journeyId
-      },
-      known.clientId,
-      known.progressionGrantVersion ?? 0
-    )
+    const finishActivity = await beginGenerationPollActivity(known)
     try {
       const status =
         execution.status === 'rejected'
@@ -786,11 +799,7 @@ export function createMediaJobs(
               .catch(() => 'unknown' as const)) ?? 'unknown')
       await generationActivity(
         known,
-        status === 'processing'
-          ? 'processing'
-          : status === 'unknown'
-            ? 'uncertain'
-            : 'finished'
+        generationActivityState(status)
       )
       if (status === 'unknown') {
         if (known.kind === 'image_generation') {
@@ -880,8 +889,8 @@ export function createMediaJobs(
     }
   }
   async function cancel(context: JobContext, jobId: string, key: string) {
-    await own(jobId, context)
-    const outcome = await authorized(
+    const job = await own(jobId, context)
+    return authorized(
       { ...context, jobId },
       'cancel',
       async (tx, { accept }) => {
@@ -937,10 +946,10 @@ export function createMediaJobs(
           }
         })
         return outcome
-      }
+      },
+      false,
+      () => generationActivity(job, 'finished')
     )
-    await generationActivity(await own(jobId, context), 'finished')
-    return outcome
   }
   async function recover() {
     let after: string | undefined

@@ -306,27 +306,49 @@ async function readActivity(
     if (!journey) return false
     if (!eligible.length) continue
     try {
-      const result = z.object({ connectionIds: z.array(z.string()) }).parse(
-        await postJson(
-          new URL('/internal/reads/activity', config.authorityUrl).href,
-          {
-            journeyId,
-            teamId: journey.teamId,
-            connections: eligible.map(
-              ({ connectionId, actorId, clientId, grantVersion }) => ({
-                connectionId,
-                actorId,
-                clientId,
-                grantVersion
-              })
-            )
-          },
-          `Bearer ${config.authoritySecret}`
+      const batches: McpJourneyActivity[][] = []
+      for (const activity of eligible) {
+        const batch = batches.find((candidates) =>
+          candidates.every(
+            (candidate) =>
+              candidate.connectionId !== activity.connectionId ||
+              (candidate.actorId === activity.actorId &&
+                candidate.clientId === activity.clientId &&
+                candidate.grantVersion === activity.grantVersion)
+          )
         )
-      )
-      const authorized = eligible.filter(({ connectionId }) =>
-        result.connectionIds.includes(connectionId)
-      )
+        if (batch) batch.push(activity)
+        else batches.push([activity])
+      }
+      const authorized = (
+        await Promise.all(
+          batches.map(async (batch) => {
+            const result = z
+              .object({ connectionIds: z.array(z.string()) })
+              .parse(
+                await postJson(
+                  new URL('/internal/reads/activity', config.authorityUrl).href,
+                  {
+                    journeyId,
+                    teamId: journey.teamId,
+                    connections: batch.map(
+                      ({ connectionId, actorId, clientId, grantVersion }) => ({
+                        connectionId,
+                        actorId,
+                        clientId,
+                        grantVersion
+                      })
+                    )
+                  },
+                  `Bearer ${config.authoritySecret}`
+                )
+              )
+            return batch.filter(({ connectionId }) =>
+              result.connectionIds.includes(connectionId)
+            )
+          })
+        )
+      ).flat()
       if (!authorized.length) continue
       // Membership and AI eligibility may change while Users checks the grant.
       const currentEligibility = await readActivityEligibility(
