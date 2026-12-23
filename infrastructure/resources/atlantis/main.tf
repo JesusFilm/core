@@ -3,6 +3,38 @@ resource "aws_iam_access_key" "jfp_terraform_user_access_key" {
   user = data.aws_iam_user.jfp_terraform_user.user_name
 }
 
+locals {
+  web_password_parameter = "/terraform/prd/ATLANTIS_WEB_PASSWORD"
+}
+
+# A warning here means the parameter is missing. Do not apply until it is gone:
+# the Atlantis task cannot start without the password.
+check "web_password_exists" {
+  data "aws_ssm_parameter" "atlantis_web_password" {
+    name            = local.web_password_parameter
+    with_decryption = false
+  }
+
+  assert {
+    condition     = data.aws_ssm_parameter.atlantis_web_password.type == "SecureString"
+    error_message = "${local.web_password_parameter} must be a SecureString."
+  }
+}
+
+resource "aws_iam_role_policy" "read_web_password" {
+  name = "AtlantisReadWebPassword"
+  role = module.atlantis.task_role_name
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect   = "Allow"
+      Action   = "ssm:GetParameters"
+      Resource = "arn:aws:ssm:us-east-2:${data.aws_caller_identity.current.account_id}:parameter${local.web_password_parameter}"
+    }]
+  })
+}
+
 module "atlantis" {
   source  = "terraform-aws-modules/atlantis/aws"
   version = "~> 3.0"
@@ -37,6 +69,21 @@ module "atlantis" {
       }, {
       name : "AWS_SECRET_ACCESS_KEY"
       value : resource.aws_iam_access_key.jfp_terraform_user_access_key.secret
+      }, {
+      name : "ATLANTIS_WEB_BASIC_AUTH"
+      value : "true"
+      }, {
+      name : "ATLANTIS_WEB_USERNAME"
+      value : "atlantis"
+    }
+  ]
+
+  # ECS reads the password when a task starts, so a new value needs a new
+  # deployment of the service.
+  custom_environment_secrets = [
+    {
+      name : "ATLANTIS_WEB_PASSWORD"
+      valueFrom : local.web_password_parameter
     }
   ]
 
@@ -68,6 +115,8 @@ module "atlantis" {
   atlantis_repo_allowlist        = ["github.com/JesusFilm/*"]
 
   # GitHub
-  allow_unauthenticated_access = true
+  # Listener rules live in ingress.tf; the module's own rules only matter when
+  # the load balancer does the authentication.
+  allow_unauthenticated_access = false
   allow_github_webhooks        = true
 }

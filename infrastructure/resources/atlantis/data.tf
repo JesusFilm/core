@@ -50,3 +50,5 @@ data "aws_ssm_parameter" "atlantis_github_user_token" {
 data "aws_ssm_parameter" "atlantis_github_webhook_secret" {
   name = "/terraform/prd/ATLANTIS_GITHUB_WEBHOOK_SECRET"
 }
+
+data "aws_caller_identity" "current" {}
