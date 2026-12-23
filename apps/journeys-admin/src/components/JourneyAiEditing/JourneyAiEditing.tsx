@@ -107,6 +107,16 @@ function JourneyAiEditingControl({
   const dirty = draftEnabled != null && draftEnabled !== state?.enabled
 
   useEffect(() => {
+    if (
+      request.current == null &&
+      !saving &&
+      !pending &&
+      draftEnabled === state?.enabled
+    )
+      setDraftEnabled(undefined)
+  }, [draftEnabled, pending, saving, state?.enabled])
+
+  useEffect(() => {
     onDirtyChange?.(dirty)
     return () => onDirtyChange?.(false)
   }, [dirty, onDirtyChange])
@@ -160,7 +170,8 @@ function JourneyAiEditingControl({
     )
       return
     if (deferredSaveRef != null) {
-      setDraftEnabled(!(draftEnabled ?? state.enabled))
+      const enabled = !(draftEnabled ?? state.enabled)
+      setDraftEnabled(enabled === state.enabled ? undefined : enabled)
       setMessage(undefined)
       return
     }
