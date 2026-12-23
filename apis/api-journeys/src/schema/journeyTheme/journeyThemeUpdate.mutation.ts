@@ -4,6 +4,7 @@ import { prisma } from '@core/prisma/journeys/client'
 
 import { Action, ability, subject } from '../../lib/auth/ability'
 import { builder } from '../builder'
+import { assertFontFamily } from '../campaign/validation'
 
 import { JourneyThemeUpdateInput } from './inputs'
 import { JourneyThemeRef } from './journeyTheme'
@@ -54,9 +55,14 @@ builder.mutationField('journeyThemeUpdate', (t) =>
           ...query,
           where: { id: String(id) },
           data: {
-            headerFont: input.headerFont ?? undefined,
-            bodyFont: input.bodyFont ?? undefined,
-            labelFont: input.labelFont ?? undefined
+            headerFont:
+              assertFontFamily(input.headerFont ?? null, 'headerFont') ??
+              undefined,
+            bodyFont:
+              assertFontFamily(input.bodyFont ?? null, 'bodyFont') ?? undefined,
+            labelFont:
+              assertFontFamily(input.labelFont ?? null, 'labelFont') ??
+              undefined
           }
         })
       }

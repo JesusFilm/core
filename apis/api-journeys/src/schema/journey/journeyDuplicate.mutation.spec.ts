@@ -132,7 +132,11 @@ describe('journeyDuplicate', () => {
         }),
         journeyTags: [],
         journeyCustomizationFields: [],
-        journeyTheme: null,
+        journeyTheme: {
+          headerFont: 'Inter',
+          bodyFont: 'Unknown Font',
+          labelFont: null
+        },
         chatButtons: []
       }
       const duplicate = journeyWithAcl({
@@ -178,6 +182,13 @@ describe('journeyDuplicate', () => {
       })
 
       expect(result).not.toHaveProperty('errors')
+      expect(prismaMock.journeyTheme.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({
+          headerFont: 'Inter',
+          bodyFont: null,
+          labelFont: null
+        })
+      })
       expect(prismaMock.journey.create).toHaveBeenCalledWith({
         data: expect.objectContaining({
           template,

@@ -18,6 +18,7 @@ import { createPortal } from 'react-dom'
 import { prefixer } from 'stylis'
 import rtlPlugin from 'stylis-plugin-rtl'
 
+import { FONT_FAMILIES } from '@core/shared/ui/fontFamilies'
 import { FontFamilies } from '@core/shared/ui/themes'
 
 interface ContentProps {
@@ -32,34 +33,32 @@ function Content({
   fontFamilies
 }: ContentProps): ReactElement {
   const cache = useMemo(() => {
-    const defaultFonts = ['Montserrat', 'Open Sans', 'El Messiri']
-    const validFonts = getSortedValidFonts([
-      ...defaultFonts,
-      ...Object.values(fontFamilies ?? {})
-    ])
-
-    function getSortedValidFonts(fonts: string[]): string[] {
-      return [...new Set(fonts.filter((font) => font !== ''))].sort()
-    }
-
-    function formatFontName(font: string): string {
-      return font.trim().replace(/ /g, '+')
-    }
-
-    const fontsParam = validFonts
-      .map((font) => `family=${formatFontName(font)}:wght@400;500;600;700;800`)
-      .join('&')
-
-    const googleFontsUrl = `https://fonts.googleapis.com/css2?${fontsParam}&display=swap`
-
-    document.head.innerHTML = `${window.document.head.innerHTML}<link href="${googleFontsUrl}" rel="stylesheet" />`
-
+    document.head.innerHTML = window.document.head.innerHTML
     return createCache({
       key: 'iframe',
       container: document.head,
       prepend: true,
       stylisPlugins: document.dir === 'rtl' ? [prefixer, rtlPlugin] : []
     })
+  }, [document])
+
+  useEffect(() => {
+    const defaultFonts = ['Montserrat', 'Open Sans', 'El Messiri']
+    const themeFonts = Object.values(fontFamilies ?? {}).filter((font) =>
+      FONT_FAMILIES.includes(font)
+    )
+    const fonts = [...new Set([...defaultFonts, ...themeFonts])].sort()
+    const url = new URL('https://fonts.googleapis.com/css2')
+    for (const font of fonts) {
+      url.searchParams.append('family', `${font}:wght@400;500;600;700;800`)
+    }
+    url.searchParams.set('display', 'swap')
+
+    const stylesheet = document.createElement('link')
+    stylesheet.rel = 'stylesheet'
+    stylesheet.href = url.href
+    document.head.appendChild(stylesheet)
+    return () => stylesheet.remove()
   }, [document, fontFamilies])
 
   useEffect(() => {

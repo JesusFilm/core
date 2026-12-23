@@ -11,6 +11,7 @@ import {
   UserJourneyRole,
   prisma
 } from '@core/prisma/journeys/client'
+import { FONT_FAMILIES } from '@core/shared/ui/fontFamilies'
 
 import { queue as plausibleQueue } from '../../workers/plausible/queue'
 import { builder } from '../builder'
@@ -22,6 +23,10 @@ import { isReservedJourneySlug } from './reservedJourneySlugs/reservedJourneySlu
 const ERROR_PSQL_UNIQUE_CONSTRAINT_VIOLATED = 'P2002'
 
 type BlockWithAction = Block & { action: BlockAction | null }
+
+function supportedFont(font: string | null): string | null {
+  return font != null && FONT_FAMILIES.includes(font) ? font : null
+}
 
 function getFirstMissingNumber(arr: number[]): number {
   arr.sort((a, b) => a - b)
@@ -434,9 +439,9 @@ builder.mutationField('journeyDuplicate', (t) =>
                 data: {
                   journeyId: duplicateJourneyId,
                   userId,
-                  headerFont: journey.journeyTheme.headerFont,
-                  bodyFont: journey.journeyTheme.bodyFont,
-                  labelFont: journey.journeyTheme.labelFont
+                  headerFont: supportedFont(journey.journeyTheme.headerFont),
+                  bodyFont: supportedFont(journey.journeyTheme.bodyFont),
+                  labelFont: supportedFont(journey.journeyTheme.labelFont)
                 }
               })
             }
