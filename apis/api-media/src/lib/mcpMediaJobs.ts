@@ -126,9 +126,12 @@ export function createMediaJobs(
     state: GenerationActivityState,
     initialize = false
   ) {
-    await updateGenerationActivity(job, state, initialize).catch(
-      () => undefined
-    )
+    await media
+      .$transaction(async (tx) => {
+        const current = await lockJob(tx, job.id)
+        await updateGenerationActivity(current, state, initialize)
+      })
+      .catch(() => undefined)
   }
   async function updateGenerationActivity(
     job: McpMediaJob,

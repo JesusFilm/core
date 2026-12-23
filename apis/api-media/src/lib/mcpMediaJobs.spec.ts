@@ -455,6 +455,162 @@ describe('media job owner with controlled database and authority', () => {
     expect(f.media.mcpMediaCancellation.create).toHaveBeenCalledTimes(1)
   })
 
+  it.each(['before initialization', 'during provider wait'])(
+    'keeps cancellation activity cleared %s when dispatch settlement fails',
+    async (timing) => {
+      vi.useFakeTimers({ now: new Date('2026-12-02T00:00:00Z') })
+      const f = fixture()
+      const id = await f.admit()
+      f.media.mcpMediaJob.findUniqueOrThrow.mockImplementation((args) =>
+        resolved({ ...f.jobs.get(args.where.id!)! })
+      )
+      let reached!: () => void
+      let release!: () => void
+      const waiting = new Promise<void>((resolve) => {
+        reached = resolve
+      })
+      const resume = new Promise<void>((resolve) => {
+        release = resolve
+      })
+      if (timing === 'before initialization') {
+        let paused = false
+        f.media.$transaction.mockImplementation((callback) =>
+          resolved(
+            (async () => {
+              const result = await (typeof callback === 'function'
+                ? callback(f.media)
+                : Promise.all(callback))
+              if (
+                !paused &&
+                [...f.receipts.values()].some(({ status }) => status === 'sending')
+              ) {
+                paused = true
+                reached()
+                await resume
+              }
+              return result
+            })()
+          )
+        )
+      } else {
+        f.generation.dispatch.mockImplementation(async () => {
+          reached()
+          await resume
+          return 'processing'
+        })
+      }
+      const authority = vi.mocked(postJson).getMockImplementation()!
+      const settlementError = new Error('Dispatch settlement unavailable')
+      vi.mocked(postJson).mockImplementation(async (url, body, ...args) => {
+        if (
+          url.endsWith('/settle') &&
+          (body as { permitId: string }).permitId ===
+            f.jobs.get(id)?.dispatchReceiptId
+        )
+          throw settlementError
+        return authority(url, body, ...args)
+      })
+      const pending = f.service.dispatch(context, id)
+      const failedDispatch = expect(pending).rejects.toBe(settlementError)
+      await waiting
+      try {
+        await f.service.cancel(context, id, 'cancel-generation')
+        expect(f.jobs.get(id)?.state).toBe('cancel_requested')
+        expect(f.operations.has('media-generation:' + id)).toBe(false)
+      } finally {
+        release()
+        await failedDispatch
+      }
+      expect(f.operations.size).toBe(0)
+      expect(f.generation.dispatch).toHaveBeenCalledTimes(1)
+      expect(f.generation.status).not.toHaveBeenCalled()
+      const receipt = f.receipts.get(f.jobs.get(id)!.dispatchReceiptId!)!
+      expect(receipt.reportedAt).toBeUndefined()
+      vi.mocked(postJson).mockImplementation(authority)
+      await f.service.reconcileJob(id, true)
+      expect(receipt.reportedAt).toEqual(new Date())
+      expect(f.generation.dispatch).toHaveBeenCalledTimes(1)
+      expect(f.operations.size).toBe(0)
+      expect(vi.getTimerCount()).toBe(0)
+    }
+  )
+
+  it('serializes cancellation with a provider lease write already in progress', async () => {
+    const f = fixture()
+    const id = await f.admit()
+    f.media.mcpMediaJob.findUniqueOrThrow.mockImplementation((args) =>
+      resolved({ ...f.jobs.get(args.where.id!)! })
+    )
+    let transactions: Promise<unknown> = Promise.resolve()
+    let cancellationStarted = false
+    let queued!: () => void
+    const cancellationQueued = new Promise<void>((resolve) => {
+      queued = resolve
+    })
+    f.media.$transaction.mockImplementation((callback) => {
+      const result = transactions.then(() =>
+        typeof callback === 'function'
+          ? callback(f.media)
+          : Promise.all(callback)
+      )
+      transactions = result.catch(() => undefined)
+      if (cancellationStarted) queued()
+      return resolved(result)
+    })
+    let reached!: () => void
+    let release!: () => void
+    const writing = new Promise<void>((resolve) => {
+      reached = resolve
+    })
+    const resume = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const upsert =
+      f.journeys.mcpJourneyActivityOperation.upsert.getMockImplementation()!
+    f.journeys.mcpJourneyActivityOperation.upsert.mockImplementation((args) =>
+      resolved(
+        (async () => {
+          reached()
+          await resume
+          return upsert(args)
+        })()
+      )
+    )
+    const authority = vi.mocked(postJson).getMockImplementation()!
+    const settlementError = new Error('Dispatch settlement unavailable')
+    vi.mocked(postJson).mockImplementation(async (url, body, ...args) => {
+      if (
+        url.endsWith('/settle') &&
+        (body as { permitId: string }).permitId ===
+          f.jobs.get(id)?.dispatchReceiptId
+      )
+        throw settlementError
+      return authority(url, body, ...args)
+    })
+    let cancellation: Promise<unknown> = Promise.resolve()
+    f.generation.dispatch.mockImplementation(async () => {
+      await cancellation
+      return 'processing'
+    })
+    const failedDispatch = expect(f.service.dispatch(context, id)).rejects.toBe(
+      settlementError
+    )
+    await writing
+    cancellationStarted = true
+    cancellation = f.service.cancel(context, id, 'cancel-generation')
+    try {
+      await cancellationQueued
+      await new Promise<void>((resolve) => setImmediate(resolve))
+    } finally {
+      release()
+      await cancellation
+      await failedDispatch
+    }
+    expect(f.jobs.get(id)?.state).toBe('cancel_requested')
+    expect(f.operations.size).toBe(0)
+    expect(f.generation.dispatch).toHaveBeenCalledTimes(1)
+  })
+
   it('retains provider activity when cancellation is denied before commit', async () => {
     vi.useFakeTimers({ now: new Date('2026-12-02T00:00:00Z') })
     const f = fixture()
