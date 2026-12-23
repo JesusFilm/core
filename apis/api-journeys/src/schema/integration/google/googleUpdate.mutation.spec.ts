@@ -105,6 +105,11 @@ describe('integrationGoogleUpdate', () => {
     prismaMock.integration.update.mockResolvedValue(
       mockUpdatedIntegration as any
     )
+    prismaMock.userTeam.findFirst.mockResolvedValue({
+      id: 'user-team-id',
+      teamId: 'team-id',
+      userId: 'userId'
+    } as any)
 
     const result = await authClient({
       document: INTEGRATION_GOOGLE_UPDATE_MUTATION,

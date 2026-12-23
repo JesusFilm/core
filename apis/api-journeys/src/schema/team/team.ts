@@ -1,7 +1,9 @@
 import { UserTeamRole, prisma } from '@core/prisma/journeys/client'
 
+import { isInTeam } from '../authScopes'
 import { builder } from '../builder'
 import { TEAM_DOMAINS_WHERE } from '../customDomain/teamDomainsWhere'
+import { IntegrationRef } from '../integration/integration'
 import { UserTeamRef } from '../userTeam/userTeam'
 
 export const TeamRef = builder.prismaObject('Team', {
@@ -41,7 +43,19 @@ export const TeamRef = builder.prismaObject('Team', {
         "The team's own domains; a Campaign Domain belongs to its campaign and is left out.",
       query: { where: TEAM_DOMAINS_WHERE }
     }),
-    integrations: t.relation('integrations', { nullable: false }),
+    integrations: t.prismaField({
+      type: [IntegrationRef],
+      nullable: false,
+      resolve: async (query, team, _args, context) => {
+        if (context.type !== 'authenticated') return []
+        if (!(await isInTeam({ context, teamId: team.id }))) return []
+
+        return await prisma.integration.findMany({
+          ...query,
+          where: { teamId: team.id }
+        })
+      }
+    }),
     qrCodes: t.relation('qrCodes', { nullable: false })
   })
 })
