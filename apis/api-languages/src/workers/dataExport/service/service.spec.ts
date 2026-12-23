@@ -11,7 +11,7 @@ import {
 import { Logger } from 'pino'
 import { Mock, vi } from 'vitest'
 
-import { EXCLUDED_DATA_TABLES, quoteTablePattern, service } from './service'
+import { service } from './service'
 
 vi.mock('fs', () => ({
   createReadStream: vi.fn().mockReturnValue({
@@ -122,10 +122,12 @@ describe('Database Export Service', () => {
       { recursive: true }
     )
 
-    const expectedExcludeArgs = EXCLUDED_DATA_TABLES.flatMap((table) => [
+    // Written out rather than imported from the service, so dropping the table
+    // from its exclusion list fails this spec.
+    const expectedExcludeArgs = [
       '--exclude-table-data',
-      quoteTablePattern(table)
-    ])
+      'public."UserLanguageRole"'
+    ]
 
     expect(spawn).toHaveBeenCalledWith(
       'pg_dump',

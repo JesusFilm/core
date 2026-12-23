@@ -20,7 +20,7 @@ The script requires the following environment variables:
 - Authentication for `api-media`'s `mediaDatabaseBackup` query (requires the `developer` `MediaRole` or `superAdmin`):
   - `DB_BACKUP_JWT` (or `MEDIA_BACKUP_JWT`): Firebase ID token sent as `Authorization: JWT <token>`, **or**
   - `FIREBASE_API_KEY`, `DB_BACKUP_EMAIL`, `DB_BACKUP_PASSWORD`: exchanged via Firebase sign-in for an ID token
-  - `DB_BACKUP_GATEWAY_URL` (optional, falls back to `GATEWAY_URL`, then `https://api-gateway.central.jesusfilm.org/`)
+  - `DB_BACKUP_GATEWAY_URL` (optional, falls back to `GATEWAY_URL`, then `https://api-gateway.central.jesusfilm.org/`). Must be `https`; `http` is only accepted for `localhost`, `127.0.0.1` or `[::1]`
 - `DB_SEED_PATH` (optional override): Base URL for a custom/local backup mirror when not fetching via `mediaDatabaseBackup`
 
 ### Example

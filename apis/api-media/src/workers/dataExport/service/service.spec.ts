@@ -13,8 +13,6 @@ import { type Mock, vi } from 'vitest'
 
 import {
   CLOUDFLARE_IMAGE_COPY_QUERY,
-  EXCLUDED_DATA_TABLES,
-  quoteTablePattern,
   service
 } from './service'
 
@@ -97,6 +95,28 @@ function createMockChildProcess(exitCode: number) {
   return emitter
 }
 
+// Written out rather than imported from the service, so dropping a table from
+// its exclusion list fails this spec instead of silently exporting the rows.
+const EXPECTED_EXCLUDED_TABLE_PATTERNS = [
+  'public."CloudflareImage"',
+  'public."MuxVideo"',
+  'public."CloudflareR2"',
+  'public."UserMediaRole"',
+  'public."MuxSubtitleTrack"',
+  'public."VideoVariantUpload"',
+  'public."VideoVariantReconciliation"',
+  'public."Playlist"',
+  'public."PlaylistItem"',
+  'public."UserMediaProfile"',
+  'public."_UserMediaProfileToVideo"',
+  'public."ShortLink"',
+  'public."ShortLinkCampaign"',
+  'public."_ShortLinkToShortLinkCampaign"',
+  'public."ShortLinkGlobalSlug"',
+  'public."ShortLinkDestinationHistory"',
+  'public."ShortLinkBlocklistDomain"'
+]
+
 describe('dataExport service', () => {
   let logger: Partial<Logger>
   let mockSpawn: Mock
@@ -160,19 +180,16 @@ describe('dataExport service', () => {
       expect.anything()
     )
 
-    const expectedExcludeArgs = EXCLUDED_DATA_TABLES.flatMap((table) => [
-      '--exclude-table-data',
-      quoteTablePattern(table)
-    ])
-
-    expect(mockSpawn).toHaveBeenCalledWith(
-      'pg_dump',
-      expect.arrayContaining([
-        '--section=data',
-        '--inserts',
-        ...expectedExcludeArgs
-      ]),
-      expect.anything()
+    const dataDumpArgs: string[] = mockSpawn.mock.calls.find(
+      ([command, args]) =>
+        command === 'pg_dump' && args.includes('--section=data')
+    )?.[1]
+    expect(dataDumpArgs).toContain('--inserts')
+    const excludedTablePatterns = dataDumpArgs.filter(
+      (_, index) => dataDumpArgs[index - 1] === '--exclude-table-data'
+    )
+    expect(excludedTablePatterns.sort()).toEqual(
+      [...EXPECTED_EXCLUDED_TABLE_PATTERNS].sort()
     )
 
     expect(mockSpawn).toHaveBeenCalledWith(

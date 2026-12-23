@@ -118,6 +118,7 @@ describe('data-import script', () => {
     delete process.env.DB_BACKUP_EMAIL
     delete process.env.DB_BACKUP_PASSWORD
     delete process.env.DB_BACKUP_GATEWAY_URL
+    delete process.env.GATEWAY_URL
   })
 
   afterEach(() => {
@@ -280,6 +281,76 @@ describe('data-import script', () => {
       })
     )
     expect(process.exit).toHaveBeenCalledWith(0)
+  })
+
+  it.each(['DB_BACKUP_GATEWAY_URL', 'GATEWAY_URL'])(
+    'should refuse to send the backup JWT when %s is a remote http URL',
+    async (gatewayEnv) => {
+      delete process.env.DB_SEED_PATH
+      process.env.DB_BACKUP_JWT = 'test-firebase-jwt'
+      process.env[gatewayEnv] = 'http://gateway.example.com/'
+
+      await main()
+
+      expect(global.fetch).not.toHaveBeenCalled()
+      expect(spawn).not.toHaveBeenCalled()
+      expect(process.exit).toHaveBeenCalledWith(1)
+    }
+  )
+
+  it.each([
+    'http://localhost:4000/',
+    'http://127.0.0.1:4000/',
+    'http://[::1]:4000/'
+  ])('should allow the loopback http gateway %s', async (gatewayUrl) => {
+    delete process.env.DB_SEED_PATH
+    process.env.DB_BACKUP_JWT = 'test-firebase-jwt'
+    process.env.DB_BACKUP_GATEWAY_URL = gatewayUrl
+    ;(global.fetch as Mock).mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      statusText: 'OK',
+      json: vi.fn().mockResolvedValueOnce({
+        data: {
+          languagesDatabaseBackup: {
+            url: 'https://r2.example.com/signed/languages-backup.sql.gz?sig=1'
+          }
+        }
+      })
+    })
+
+    await main()
+
+    expect(global.fetch).toHaveBeenNthCalledWith(
+      1,
+      gatewayUrl,
+      expect.any(Object)
+    )
+    expect(process.exit).toHaveBeenCalledWith(0)
+  })
+
+  it('should refuse to download a backup from a remote http URL', async () => {
+    delete process.env.DB_SEED_PATH
+    process.env.DB_BACKUP_JWT = 'test-firebase-jwt'
+    process.env.DB_BACKUP_GATEWAY_URL = 'https://gateway.example.com/'
+    ;(global.fetch as Mock).mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      statusText: 'OK',
+      json: vi.fn().mockResolvedValueOnce({
+        data: {
+          languagesDatabaseBackup: {
+            url: 'http://r2.example.com/signed/languages-backup.sql.gz?sig=1'
+          }
+        }
+      })
+    })
+
+    await main()
+
+    expect(global.fetch).toHaveBeenCalledTimes(1)
+    expect(spawn).not.toHaveBeenCalled()
+    expect(process.exit).toHaveBeenCalledWith(1)
   })
 
   it('should throw an error if neither auth credentials nor DB_SEED_PATH are set', async () => {

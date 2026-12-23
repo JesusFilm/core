@@ -15,6 +15,7 @@ import { prisma } from '../../../../libs/prisma/media/src/client'
 
 // Constants
 const DEFAULT_GATEWAY_URL = 'https://api-gateway.central.jesusfilm.org/'
+const LOOPBACK_HOSTNAMES = ['localhost', '127.0.0.1', '[::1]']
 const GZIPPED_BACKUP_FILE_NAME = 'media-backup.sql.gz'
 const BACKUP_FILE_NAME = 'media-backup.sql'
 const PROCESSED_BACKUP_FILE_NAME = 'media-backup-processed.sql'
@@ -53,6 +54,31 @@ function redactUrlForLog(rawUrl: string): string {
   } catch {
     return rawUrl.split('?')[0]
   }
+}
+
+/**
+ * Rejects URLs that would send the backup JWT, or fetch the SQL we restore,
+ * without TLS. Plain HTTP is only allowed to a loopback host.
+ */
+function assertSecureUrl(rawUrl: string, label: string): void {
+  let parsed: URL
+  try {
+    parsed = new URL(rawUrl)
+  } catch {
+    throw new Error(`${label} is not a valid URL`)
+  }
+
+  if (parsed.protocol === 'https:') return
+  if (
+    parsed.protocol === 'http:' &&
+    LOOPBACK_HOSTNAMES.includes(parsed.hostname)
+  ) {
+    return
+  }
+
+  throw new Error(
+    `${label} must use https (http is only allowed for localhost): ${redactUrlForLog(rawUrl)}`
+  )
 }
 
 async function resolveFirebaseIdToken(): Promise<string | null> {
@@ -115,7 +141,11 @@ async function fetchPresignedBackupUrl(token: string): Promise<string> {
     process.env.GATEWAY_URL?.trim() ||
     DEFAULT_GATEWAY_URL
 
-  console.log(`Requesting media database backup URL from ${gatewayUrl}`)
+  assertSecureUrl(gatewayUrl, 'Backup gateway URL')
+
+  console.log(
+    `Requesting media database backup URL from ${redactUrlForLog(gatewayUrl)}`
+  )
 
   const response = await fetch(gatewayUrl, {
     method: 'POST',
@@ -148,6 +178,7 @@ async function fetchPresignedBackupUrl(token: string): Promise<string> {
   if (url == null || url === '') {
     throw new Error('mediaDatabaseBackup query returned no download URL')
   }
+  assertSecureUrl(url, 'Backup download URL')
 
   return url
 }
