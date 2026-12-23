@@ -139,7 +139,12 @@ export function createMediaJobs(
       grantVersion: identity.grantVersion,
       aiEditingGeneration: identity.aiEditingGeneration
     }
+    const clearActivity = () =>
+      journeys.mcpJourneyActivityOperation
+        .deleteMany({ where: { id } })
+        .catch(() => undefined)
     async function writeActivity(initialize = false) {
+      let transactionFailed = false
       return media
         .$transaction(async (tx) => {
           const current = await lockJob(tx, jobId)
@@ -150,6 +155,10 @@ export function createMediaJobs(
             await journeys.mcpJourneyActivityOperation.create({
               data: { ...data, expiresAt }
             })
+            if (transactionFailed) {
+              await clearActivity()
+              return false
+            }
             return true
           }
           const result = await journeys.mcpJourneyActivityOperation.updateMany({
@@ -158,7 +167,12 @@ export function createMediaJobs(
           })
           return result.count > 0
         })
-        .catch(() => null)
+        .catch(async () => {
+          if (!initialize) return null
+          transactionFailed = true
+          await clearActivity()
+          return false
+        })
     }
     if ((await writeActivity(true)) !== true) return async () => undefined
     let stopped = false
@@ -177,9 +191,7 @@ export function createMediaJobs(
       stopped = true
       clearTimeout(timer)
       await renewal
-      await journeys.mcpJourneyActivityOperation
-        .deleteMany({ where: { id } })
-        .catch(() => undefined)
+      await clearActivity()
     }
   }
   async function generationActivity(

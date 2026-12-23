@@ -825,6 +825,152 @@ describe('media job owner with controlled database and authority', () => {
     }
   )
 
+  it.each([
+    { kind: 'dispatch', transactionIndex: 1 },
+    { kind: 'dispatch', transactionIndex: 2 },
+    { kind: 'poll', transactionIndex: 2 }
+  ])(
+    'removes a late $kind insert after its guarding transaction times out and cancellation commits',
+    async ({ kind, transactionIndex }) => {
+      vi.useFakeTimers({ now: new Date('2026-12-02T00:00:00Z') })
+      const f = fixture()
+      const id = await f.admit()
+      if (kind === 'poll') await f.service.dispatch(context, id)
+      f.media.mcpMediaJob.findUniqueOrThrow.mockImplementation((args) =>
+        resolved({ ...f.jobs.get(args.where.id!)! })
+      )
+      let expire!: () => void
+      const timeout = new Promise<never>((_, reject) => {
+        expire = () => reject(new Error('Transaction already closed'))
+      })
+      let transactionCount = 0
+      let outstanding: Promise<unknown> = Promise.resolve()
+      f.media.$transaction.mockImplementation((callback) => {
+        const pending = Promise.resolve(
+          typeof callback === 'function'
+            ? callback(f.media)
+            : Promise.all(callback)
+        )
+        if (++transactionCount !== transactionIndex) return resolved(pending)
+        outstanding = pending
+        return resolved(Promise.race([pending, timeout]))
+      })
+      let reached!: () => void
+      let release!: () => void
+      const writing = new Promise<void>((resolve) => {
+        reached = resolve
+      })
+      const resume = new Promise<void>((resolve) => {
+        release = resolve
+      })
+      const store = f.journeys.mcpJourneyActivityOperation
+      const create = store.create.getMockImplementation()!
+      let delayedId: string | undefined
+      store.create.mockImplementation((args) =>
+        resolved(
+          (async () => {
+            if (
+              !delayedId &&
+              transactionCount === transactionIndex &&
+              args.data.id?.startsWith(`media-generation-${kind}:`)
+            ) {
+              delayedId = args.data.id
+              reached()
+              await resume
+            }
+            return create(args)
+          })()
+        )
+      )
+      let started!: () => void
+      let releaseProvider!: (status: 'processing') => void
+      const waiting = new Promise<void>((resolve) => {
+        started = resolve
+      })
+      const provider =
+        kind === 'dispatch' ? f.generation.dispatch : f.generation.status
+      provider.mockImplementationOnce(() => {
+        started()
+        return new Promise<'processing'>((resolve) => {
+          releaseProvider = resolve
+        })
+      })
+      const pending =
+        kind === 'dispatch'
+          ? f.service.dispatch(context, id)
+          : f.service.reconcileJob(id, true)
+      await writing
+      expire()
+      await waiting
+      try {
+        await f.service.cancel(context, id, 'cancel-generation')
+        expect(f.jobs.get(id)?.state).toBe('cancel_requested')
+        expect(f.operations.size).toBe(0)
+        release()
+        await outstanding
+        expect(f.operations.has(delayedId!)).toBe(false)
+        expect(f.operations.size).toBe(0)
+        await vi.advanceTimersByTimeAsync(120_000)
+        expect(f.operations.size).toBe(0)
+        expect(vi.getTimerCount()).toBe(0)
+      } finally {
+        release()
+        await outstanding
+        releaseProvider('processing')
+        await pending
+      }
+      expect(f.generation.dispatch).toHaveBeenCalledTimes(1)
+      const receipt = f.receipts.get(f.jobs.get(id)!.dispatchReceiptId!)!
+      expect(receipt.reportedAt).toEqual(new Date())
+      f.generation.status.mockResolvedValue({
+        state: 'ready',
+        metadata: { width: 4, height: 3, blurhash: 'controlled-blurhash' }
+      })
+      await f.service.reconcileJob(id, true)
+      expect(f.jobs.get(id)).toMatchObject({ state: 'ready', active: false })
+      expect(f.media.cloudflareImage.upsert).toHaveBeenCalledTimes(1)
+      expect(f.operations.size).toBe(0)
+    }
+  )
+
+  it('removes only its unique lease when the Media commit fails after the insert succeeds', async () => {
+    const f = fixture()
+    const id = await f.admit()
+    const otherContext = { ...context, journeyId: 'other-journey' }
+    const otherId = await f.service.admit(otherContext, {
+      kind: 'image_generation',
+      idempotencyKey: 'other',
+      prompt: 'Another explicit request'
+    })
+    await f.service.dispatch(otherContext, otherId)
+    let failedLeaseId: string | undefined
+    f.media.$transaction.mockImplementationOnce((callback) =>
+      resolved(
+        (async () => {
+          await (typeof callback === 'function'
+            ? callback(f.media)
+            : Promise.all(callback))
+          failedLeaseId = [...f.operations.keys()].find((key) =>
+            key.startsWith(`media-generation-dispatch:${id}:`)
+          )
+          expect(failedLeaseId).toBeDefined()
+          throw new Error('Media commit failed')
+        })()
+      )
+    )
+    f.generation.dispatch.mockImplementationOnce(async () => {
+      expect(f.operations.has(failedLeaseId!)).toBe(false)
+      expect(f.operations.has('media-generation:' + otherId)).toBe(true)
+      return 'processing'
+    })
+    await f.service.dispatch(context, id)
+    expect(f.operations.has(failedLeaseId!)).toBe(false)
+    expect([...f.operations.keys()].sort()).toEqual(
+      ['media-generation:' + id, 'media-generation:' + otherId].sort()
+    )
+    expect(f.generation.dispatch).toHaveBeenCalledTimes(2)
+  })
+
   it('renews independent dispatches and clears only the cancelled job during provider waits', async () => {
     vi.useFakeTimers({ now: new Date('2026-12-02T00:00:00Z') })
     const f = fixture()
