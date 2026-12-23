@@ -10,7 +10,7 @@ export const mediaFile = z
       .max(255)
       .regex(
         // eslint-disable-next-line no-control-regex -- Upload filenames must reject ASCII control characters.
-        /^[^/\\\u0000-\u001f]+\.(png|jpe?g|webp|gif|svg|heic|heif|mp4|mov)$/i
+        /^[^/\\\u0000-\u001f]+\.([pP][nN][gG]|[jJ][pP][eE]?[gG]|[wW][eE][bB][pP]|[gG][iI][fF]|[sS][vV][gG]|[hH][eE][iI][cCfF]|[mM][pP]4|[mM][oO][vV])$/
       ),
     mime: z.enum([
       'image/png',
@@ -59,15 +59,25 @@ const uploadInput = z
 const imageUploadInput = uploadInput.extend({
   kind: z.literal('image_upload'),
   file: mediaFile.safeExtend({
+    name: mediaFile.shape.name.regex(
+      /\.([pP][nN][gG]|[jJ][pP][eE]?[gG]|[wW][eE][bB][pP]|[gG][iI][fF]|[sS][vV][gG]|[hH][eE][iI][cCfF])$/
+    ),
     mime: mediaFile.shape.mime.exclude(['video/mp4', 'video/quicktime']),
     size: z.number().int().positive().max(imageByteLimit)
   })
 })
 const videoUploadInput = uploadInput.extend({
   kind: z.literal('video_upload'),
-  file: mediaFile.safeExtend({
-    mime: mediaFile.shape.mime.extract(['video/mp4', 'video/quicktime'])
-  })
+  file: z.discriminatedUnion('mime', [
+    mediaFile.safeExtend({
+      name: mediaFile.shape.name.regex(/\.[mM][pP]4$/),
+      mime: z.literal('video/mp4')
+    }),
+    mediaFile.safeExtend({
+      name: mediaFile.shape.name.regex(/\.[mM][oO][vV]$/),
+      mime: z.literal('video/quicktime')
+    })
+  ])
 })
 export const imageGenerationInput = z
   .object({

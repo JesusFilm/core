@@ -767,6 +767,40 @@ describe('media start input contract', () => {
     ['missing video file', { kind: 'video_upload' }, false],
     ['valid image', { kind: 'image_upload', file: image }, true],
     ['valid video', { kind: 'video_upload', file: video }, true],
+    ...['png', 'jpg', 'jpeg', 'webp', 'gif', 'svg', 'heic', 'heif'].flatMap(
+      (extension): Array<[string, Record<string, unknown>, boolean]> =>
+        [extension, extension.toUpperCase()].map((suffix) => [
+          `Admin image filename ${suffix} with image/png MIME`,
+          { kind: 'image_upload', file: { ...image, name: `image.${suffix}` } },
+          true
+        ])
+    ),
+    ...['mp4', 'mov', 'MP4', 'MOV'].flatMap(
+      (extension): Array<[string, Record<string, unknown>, boolean]> => [
+        [
+          `video filename ${extension} for image`,
+          { kind: 'image_upload', file: { ...image, name: `clip.${extension}` } },
+          false
+        ],
+        ...(['video/mp4', 'video/quicktime'] as const).map(
+          (mime): [string, Record<string, unknown>, boolean] => [
+            `video filename ${extension} with ${mime}`,
+            {
+              kind: 'video_upload',
+              file: { ...video, name: `clip.${extension}`, mime }
+            },
+            extension.toLowerCase() === (mime === 'video/mp4' ? 'mp4' : 'mov')
+          ]
+        )
+      ]
+    ),
+    ...['clip.png', 'clip.txt', '../clip.png', 'clip\\name.png', 'clip\n.png'].map(
+      (name): [string, Record<string, unknown>, boolean] => [
+        `invalid video filename ${JSON.stringify(name)}`,
+        { kind: 'video_upload', file: { ...video, name } },
+        false
+      ]
+    ),
     ['video manifest for image', { kind: 'image_upload', file: video }, false],
     ['image manifest for video', { kind: 'video_upload', file: image }, false],
     [
