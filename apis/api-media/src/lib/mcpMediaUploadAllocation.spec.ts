@@ -349,6 +349,63 @@ describe('Media upload allocation lifecycle', () => {
   )
 
   it.each(['image_upload', 'video_upload'] as const)(
+    'denies a legacy %s replay with an invalid stored binding',
+    async (kind) => {
+      const f = fixture(kind)
+      const reservation = await reserveMcpUpload(f.context)
+      const record = f.records.get(reservation.id)!
+      record.mcpUpload = { connectionId: 'connection', journeyId: 'journey' }
+      f.allocations.clear()
+      f.delegate.create.mockClear()
+
+      await expect(f.allocate()).rejects.toThrow('ACCESS_DENIED_OR_NOT_FOUND')
+      expect(f.allocations.size).toBe(0)
+      expect([...f.records.values()]).toEqual([record])
+      expect(f.delegate.create).not.toHaveBeenCalled()
+      expect(f.provider).not.toHaveBeenCalled()
+    }
+  )
+
+  it.each(['image_upload', 'video_upload'] as const)(
+    'denies a legacy %s replay bound to another connection',
+    async (kind) => {
+      const f = fixture(kind)
+      const reservation = await reserveMcpUpload(f.context)
+      const record = f.records.get(reservation.id)!
+      record.mcpUpload = {
+        ...(record.mcpUpload as Record<string, unknown>),
+        connectionId: 'other-connection'
+      }
+      f.allocations.clear()
+      f.delegate.create.mockClear()
+
+      await expect(f.allocate()).rejects.toThrow('ACCESS_DENIED_OR_NOT_FOUND')
+      expect(f.allocations.size).toBe(0)
+      expect([...f.records.values()]).toEqual([record])
+      expect(f.delegate.create).not.toHaveBeenCalled()
+      expect(f.provider).not.toHaveBeenCalled()
+    }
+  )
+
+  it.each(['image_upload', 'video_upload'] as const)(
+    'denies a same-journey legacy %s replay owned by another team',
+    async (kind) => {
+      const f = fixture(kind)
+      const reservation = await reserveMcpUpload(f.context)
+      const record = f.records.get(reservation.id)!
+      record.teamId = 'other-team'
+      f.allocations.clear()
+      f.delegate.create.mockClear()
+
+      await expect(f.allocate()).rejects.toThrow('ACCESS_DENIED_OR_NOT_FOUND')
+      expect(f.allocations.size).toBe(0)
+      expect([...f.records.values()]).toEqual([record])
+      expect(f.delegate.create).not.toHaveBeenCalled()
+      expect(f.provider).not.toHaveBeenCalled()
+    }
+  )
+
+  it.each(['image_upload', 'video_upload'] as const)(
     'rejects a changed %s payload under the same key',
     async (kind) => {
       const f = fixture(kind)
