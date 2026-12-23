@@ -455,6 +455,71 @@ describe('media job owner with controlled database and authority', () => {
     expect(f.media.mcpMediaCancellation.create).toHaveBeenCalledTimes(1)
   })
 
+  it.each([false, true])(
+    'clears committed cancellation when the outer Journeys commit fails, settlement failure: %s',
+    async (settlementFails) => {
+      vi.useFakeTimers({ now: new Date('2026-12-02T00:00:00Z') })
+      const f = fixture()
+      const id = await f.admit()
+      await f.service.dispatch(context, id)
+      expect(f.operations.has('media-generation:' + id)).toBe(true)
+      const journeysCommitError = new Error('Journeys commit unavailable')
+      f.journeys.$transaction.mockImplementation((callback) =>
+        resolved(
+          (async () => {
+            await (typeof callback === 'function'
+              ? callback(f.journeys)
+              : Promise.all(callback))
+            throw journeysCommitError
+          })()
+        )
+      )
+      const authority = vi.mocked(postJson).getMockImplementation()!
+      const activityAtSettlement: boolean[] = []
+      vi.mocked(postJson).mockImplementation(async (url, ...args) => {
+        if (url.endsWith('/settle')) {
+          activityAtSettlement.push(
+            f.operations.has('media-generation:' + id)
+          )
+          if (settlementFails) throw new Error('Settlement unavailable')
+        }
+        return authority(url, ...args)
+      })
+
+      await expect(
+        f.service.cancel(context, id, 'cancel-generation')
+      ).rejects.toBe(journeysCommitError)
+
+      expect(f.jobs.get(id)?.state).toBe('cancel_requested')
+      expect(f.media.mcpMediaCancellation.create).toHaveBeenCalledTimes(1)
+      expect(activityAtSettlement).toEqual([false])
+      expect(f.operations.size).toBe(0)
+      expect(vi.getTimerCount()).toBe(0)
+      const receipt = [...f.receipts.values()].at(-1)!
+      expect(receipt.status).toBe('settled')
+      expect(Boolean(receipt.reportedAt)).toBe(!settlementFails)
+
+      const cancellation =
+        f.media.mcpMediaCancellation.create.mock.calls[0][0].data
+      f.media.mcpMediaCancellation.findUnique.mockResolvedValue(
+        cancellation as never
+      )
+      f.journeys.$transaction.mockImplementation((callback) =>
+        resolved(
+          typeof callback === 'function'
+            ? callback(f.journeys)
+            : Promise.all(callback)
+        )
+      )
+      vi.mocked(postJson).mockImplementation(authority)
+      await expect(
+        f.service.cancel(context, id, 'cancel-generation')
+      ).resolves.toEqual(cancellation.outcome)
+      expect(f.media.mcpMediaCancellation.create).toHaveBeenCalledTimes(1)
+      expect(f.operations.size).toBe(0)
+    }
+  )
+
   it.each(['before initialization', 'during provider wait'])(
     'keeps cancellation activity cleared %s when dispatch settlement fails',
     async (timing) => {

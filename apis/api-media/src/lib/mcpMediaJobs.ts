@@ -363,7 +363,7 @@ export function createMediaJobs(
             const job = await own(context.jobId, context)
             if (job.teamId !== journey.teamId) denied()
           }
-          return media.$transaction(
+          const value = await media.$transaction(
             async (tx) => {
               await tx.$queryRaw`SELECT id FROM "McpMediaExecution" WHERE id = ${prepared.permitId} FOR UPDATE`
               const receipt = await tx.mcpMediaExecution.findUniqueOrThrow({
@@ -406,10 +406,11 @@ export function createMediaJobs(
             },
             { maxWait: 10000, timeout: 60000 }
           )
+          await afterCommit?.()
+          return value
         },
         { maxWait: 10000, timeout: 65000 }
       )
-      await afterCommit?.()
       if (action !== 'dispatch' && !deferred) await settle(prepared.permitId)
       return result
     } catch (error) {
