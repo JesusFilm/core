@@ -388,16 +388,17 @@ app.get('/llms.txt', (c) => {
 
 app.get('/docs', swaggerUI({ url: '/agents/v1/openapi.json' }))
 
-app.get('/', (c) =>
-  c.json(
-    buildApiIndex(app.getOpenAPIDocument(openApiConfig), {
-      demoApiKey: DEMO_API_KEY,
-      demoLimit: DEMO_LIMIT,
-      anonymousLimit: ANONYMOUS_LIMIT
-    }),
-    200
-  )
-)
+let apiIndex: ReturnType<typeof buildApiIndex> | undefined
+
+app.get('/', (c) => {
+  apiIndex ??= buildApiIndex(app.getOpenAPIDocument(openApiConfig), {
+    demoApiKey: DEMO_API_KEY,
+    demoLimit: DEMO_LIMIT,
+    anonymousLimit: ANONYMOUS_LIMIT
+  })
+  c.header('Cache-Control', 'public, max-age=300')
+  return c.json(apiIndex, 200)
+})
 
 app.notFound((c) => {
   c.set('errorCode', 'not_found')

@@ -124,6 +124,7 @@ describe('GET /agents/v1', () => {
     const response = await get('/agents/v1', '10.1.5.1')
     expect(response.status).toBe(200)
     expect(checkRateLimit).not.toHaveBeenCalled()
+    expect(response.headers.get('Cache-Control')).toBe('public, max-age=300')
     const index = await response.json()
     expect(index.auth).toMatchObject({ header: 'x-api-key', demoKey: 'demo' })
     expect(
