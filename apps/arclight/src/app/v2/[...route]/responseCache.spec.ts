@@ -243,6 +243,24 @@ describe('v2 response cache', () => {
     }
   )
 
+  it.each([
+    [
+      'media-components/1_jf-0-0/languages?platform=ios&languageIds=529&stray=1',
+      'http://api.arclight.org/v2/media-components/1_jf-0-0/languages?platform=ios&languageIds=529'
+    ],
+    [
+      'media-components/1_jf-0-0/languages/529?platform=ios&expand=contains&stray=1',
+      'http://api.arclight.org/v2/media-components/1_jf-0-0/languages/529?platform=ios&expand=contains'
+    ]
+  ])(
+    'builds the self link of %s from the cache key, not the request URL',
+    async (path, selfHref) => {
+      const { body } = await get(path)
+
+      expect(body).toMatchObject({ _links: { self: { href: selfHref } } })
+    }
+  )
+
   it('keeps the other query params in pagination links', async () => {
     const { body } = await get(
       'media-components?ids=a,b&page=2&limit=10&apiKey=first-key'

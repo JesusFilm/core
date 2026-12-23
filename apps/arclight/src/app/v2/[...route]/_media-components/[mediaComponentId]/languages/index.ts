@@ -368,7 +368,15 @@ mediaComponentLanguages.openapi(route, async (c) => {
           apiSessionId,
           _links: {
             self: {
-              href: buildLinkHref(c.req.url, { platform })
+              href: buildLinkHref(
+                `media-components/${mediaComponentId}/languages`,
+                {
+                  platform,
+                  ...(languageIds.length > 0 && {
+                    languageIds: languageIds.join(',')
+                  })
+                }
+              )
             },
             mediaComponent: {
               href: buildLinkHref(`media-components/${mediaComponentId}`, {
