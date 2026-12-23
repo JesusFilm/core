@@ -13,6 +13,8 @@ import {
 } from '../../../workers/videoAlgoliaSync'
 import { logger } from '../../logger'
 
+import { lockVideo } from './videoSlug'
+
 // The labels that can contain other videos. Shared by every parent lookup so
 // "parent" has one definition across the cascade.
 export const CONTAINER_VIDEO_LABELS: VideoLabel[] = [
@@ -242,6 +244,10 @@ export async function withAvailableLanguagesRecompute<T>(
   options: AvailableLanguagesSyncOptions = {}
 ): Promise<{ value: T; changed: boolean }> {
   const result = await prisma.$transaction(async (tx) => {
+    // Rename lock before row lock, the order videoUpdate and the other variant
+    // writers use. `write` may touch variants or read the slug; taking these
+    // the other way round deadlocks against a concurrent videoUpdate.
+    await lockVideo(tx, videoId)
     await lockVideoRow(tx, videoId)
     const value = await write(tx)
     const { before, after } = await recomputeAvailableLanguages(tx, videoId)

@@ -38,7 +38,7 @@ describe('videoVariant system writes', () => {
     const alsoWrite = vi.fn()
 
     await createPlaceholderVariantWith(
-      { videoId: 'video', languageId: '529', slug: 'video/english' },
+      { videoId: 'video', languageId: '529', languageSlug: 'english' },
       false,
       alsoWrite
     )

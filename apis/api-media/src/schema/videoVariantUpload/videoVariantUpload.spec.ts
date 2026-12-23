@@ -934,6 +934,9 @@ describe('videoVariantUpload lifecycle API', () => {
     } as any)
     prismaMock.video.findMany.mockResolvedValue([])
     prismaMock.$executeRaw.mockResolvedValue(1)
+    prismaMock.$transaction.mockImplementation(
+      async (callback: any) => await callback(prismaMock)
+    )
     prismaMock.videoVariant.findFirst.mockResolvedValue({
       id: 'variant-id',
       slug: 'video-slug/en'
@@ -1020,6 +1023,9 @@ describe('videoVariantUpload lifecycle API', () => {
     } as any)
     prismaMock.video.findMany.mockResolvedValue([])
     prismaMock.$executeRaw.mockResolvedValue(1)
+    prismaMock.$transaction.mockImplementation(
+      async (callback: any) => await callback(prismaMock)
+    )
     prismaMock.videoVariant.findFirst.mockResolvedValue({
       id: 'variant-id',
       slug: 'video-slug/en'
