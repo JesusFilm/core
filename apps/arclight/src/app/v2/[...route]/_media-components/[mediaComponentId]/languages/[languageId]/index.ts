@@ -526,10 +526,12 @@ mediaComponentLanguage.openapi(route, async (c) => {
           openGraphVideoPlayer: 'https://jesusfilm.org/',
           _links: {
             self: {
-              href: buildLinkHref(c.req.url)
+              href: buildLinkHref(c.req.url, { platform })
             },
             mediaComponent: {
-              href: buildLinkHref(`media-components/${mediaComponentId}`)
+              href: buildLinkHref(`media-components/${mediaComponentId}`, {
+                platform
+              })
             },
             mediaLanguage: {
               href: buildLinkHref(`media-languages/${languageId}`)
@@ -568,11 +570,14 @@ mediaComponentLanguage.openapi(route, async (c) => {
                     _links: {
                       self: {
                         href: buildLinkHref(
-                          `media-components/${child.id}/languages/${languageId}`
+                          `media-components/${child.id}/languages/${languageId}`,
+                          { platform }
                         )
                       },
                       mediaComponent: {
-                        href: buildLinkHref(`media-components/${child.id}`)
+                        href: buildLinkHref(`media-components/${child.id}`, {
+                          platform
+                        })
                       },
                       mediaLanguage: {
                         href: buildLinkHref(`media-languages/${languageId}`)

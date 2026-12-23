@@ -347,7 +347,9 @@ mediaComponentLanguages.openapi(route, async (c) => {
               )
             },
             mediaComponent: {
-              href: buildLinkHref(`media-components/${mediaComponentId}`)
+              href: buildLinkHref(`media-components/${mediaComponentId}`, {
+                platform
+              })
             },
             mediaLanguage: {
               href: buildLinkHref(`media-languages/${variant.languageId}/`)
@@ -363,10 +365,12 @@ mediaComponentLanguages.openapi(route, async (c) => {
           apiSessionId,
           _links: {
             self: {
-              href: buildLinkHref(c.req.url)
+              href: buildLinkHref(c.req.url, { platform })
             },
             mediaComponent: {
-              href: buildLinkHref(`media-components/${mediaComponentId}`)
+              href: buildLinkHref(`media-components/${mediaComponentId}`, {
+                platform
+              })
             }
           },
           _embedded: {

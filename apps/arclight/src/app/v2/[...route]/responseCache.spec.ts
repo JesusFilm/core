@@ -218,6 +218,31 @@ describe('v2 response cache', () => {
     )
   })
 
+  it.each([
+    'media-components/1_jf-0-0',
+    'media-components/1_jf-0-0/languages',
+    'media-components/1_jf-0-0/languages/529?expand=contains'
+  ])(
+    'links from %s keep the platform that the apiKey selected',
+    async (path) => {
+      apolloQuery.mockResolvedValue({
+        data: { ...upstream, arclightApiKeyByKey: { defaultPlatform: 'web' } }
+      })
+
+      const { body } = await get(
+        `${path}${path.includes('?') ? '&' : '?'}apiKey=web-default`
+      )
+      const platformLinks = hrefs(body).filter((href) =>
+        href.includes('/media-components/')
+      )
+
+      expect(platformLinks).not.toHaveLength(0)
+      for (const href of platformLinks) {
+        expect(new URL(href).searchParams.get('platform')).toBe('web')
+      }
+    }
+  )
+
   it('keeps the other query params in pagination links', async () => {
     const { body } = await get(
       'media-components?ids=a,b&page=2&limit=10&apiKey=first-key'

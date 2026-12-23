@@ -345,7 +345,9 @@ mediaComponent.openapi(route, async (c) => {
             href: buildLinkHref('taxonomies/osisBibleBooks')
           },
           self: {
-            href: buildLinkHref(`media-components/${mediaComponentId}`)
+            href: buildLinkHref(`media-components/${mediaComponentId}`, {
+              platform
+            })
           },
           mediaComponentLinks: {
             href: buildLinkHref(`media-component-links/${mediaComponentId}`)
