@@ -14,6 +14,9 @@ import { sharedUiConfig } from '@core/shared/ui/sharedUiConfig'
 
 import { theme } from '../../theme'
 
+// Stories skip src/app/layout.tsx, so load the theme's font here too.
+import '@fontsource-variable/inter'
+
 function StorySlot({
   storyComponent,
   storyContext
