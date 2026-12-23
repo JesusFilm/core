@@ -28,7 +28,10 @@ import { graphqlRequest } from './gateway/graphqlRequest'
 import { discoveryCursor } from './mcpDiscovery'
 import { reconcileJourneyEdits } from './mcpEditsStore'
 import { createJourneyReadHandler, useJourneyMcpReads } from './mcpReads'
-import { reconcileJourneyReads } from './mcpReadSettlement'
+import {
+  createJourneyReadCleanup,
+  reconcileJourneyReads
+} from './mcpReadSettlement'
 
 vi.mock('./gateway/graphqlRequest', () => ({ graphqlRequest: vi.fn() }))
 
@@ -385,8 +388,268 @@ function fixture(media = false, languageId = '529') {
   return { db, journey, invoke }
 }
 
+describe('periodic read receipt cleanup', () => {
+  beforeEach(() => vi.clearAllMocks())
+
+  function receiptsFixture() {
+    const now = new Date('2026-12-20T00:00:00Z')
+    const db = mockDeep<PrismaClient>()
+    const receipt = (
+      id: string,
+      overrides: Partial<McpReadExecution> = {}
+    ): McpReadExecution => ({
+      id,
+      executorId: id,
+      requestId: null,
+      status: 'settled',
+      failureCode: 'ACCESS_DENIED',
+      createdAt: new Date('2026-01-01'),
+      completedAt: new Date('2026-01-01'),
+      reportedAt: new Date('2026-01-01'),
+      responseExpiresAt: now,
+      ...overrides
+    })
+    const witnesses = [
+      receipt('success', { failureCode: null }),
+      receipt('fenced', { status: 'fenced', failureCode: null }),
+      receipt('unreported', { reportedAt: null }),
+      receipt('future', { responseExpiresAt: new Date(now.getTime() + 1) }),
+      receipt('no-expiry', { responseExpiresAt: null }),
+      receipt('prepared', {
+        status: 'prepared',
+        failureCode: null,
+        reportedAt: null
+      })
+    ]
+    let receipts = [
+      ...Array.from({ length: 205 }, (_, index) =>
+        receipt(`expired-${String(index).padStart(3, '0')}`)
+      ),
+      ...witnesses
+    ]
+    db.mcpReadExecution.findMany.mockImplementation(
+      ({ take, where } = {}) =>
+        Promise.resolve(
+          receipts
+            .filter(
+              (row) =>
+                typeof where?.id !== 'object' ||
+                typeof where.id?.gt !== 'string' ||
+                row.id > where.id.gt
+            )
+            .sort((left, right) => left.id.localeCompare(right.id))
+            .slice(0, take ?? receipts.length)
+        ) as never
+    )
+    db.mcpReadExecution.deleteMany.mockImplementation(({ where } = {}) => {
+      const ids =
+        typeof where?.id === 'object' && where.id !== null ? where.id.in : []
+      const before = receipts.length
+      receipts = receipts.filter(
+        ({ id }) => !Array.isArray(ids) || !ids.includes(id)
+      )
+      return Promise.resolve({ count: before - receipts.length }) as never
+    })
+    return { db, now, witnesses, receipts: () => receipts }
+  }
+
+  it('deletes at most 100 eligible failures per pass and preserves witnesses', async () => {
+    const { db, now, witnesses, receipts } = receiptsFixture()
+    const cleanup = createJourneyReadCleanup(db, () => now)
+    const eligibility = {
+      failureCode: { not: null },
+      reportedAt: { not: null },
+      responseExpiresAt: { lte: now }
+    }
+
+    expect(await cleanup()).toBe(100)
+    expect(db.mcpReadExecution.findMany).toHaveBeenCalledExactlyOnceWith({
+      where: {},
+      orderBy: { id: 'asc' },
+      take: 100,
+      select: {
+        id: true,
+        failureCode: true,
+        reportedAt: true,
+        responseExpiresAt: true
+      }
+    })
+    expect(db.mcpReadExecution.deleteMany).toHaveBeenCalledExactlyOnceWith({
+      where: {
+        ...eligibility,
+        id: {
+          in: Array.from(
+            { length: 100 },
+            (_, index) => `expired-${String(index).padStart(3, '0')}`
+          )
+        }
+      }
+    })
+    expect(await cleanup()).toBe(100)
+    expect(db.mcpReadExecution.findMany).toHaveBeenLastCalledWith(
+      expect.objectContaining({ where: { id: { gt: 'expired-099' } } })
+    )
+    expect(await cleanup()).toBe(5)
+    expect(await cleanup()).toBe(0)
+    expect(db.mcpReadExecution.findMany).toHaveBeenCalledTimes(4)
+    expect(db.mcpReadExecution.deleteMany).toHaveBeenCalledTimes(3)
+    expect(receipts()).toEqual(witnesses)
+  })
+
+  it('retries the same eligible batch after a failed deletion', async () => {
+    const { db, now, receipts } = receiptsFixture()
+    const cleanup = createJourneyReadCleanup(db, () => now)
+    db.mcpReadExecution.deleteMany.mockRejectedValueOnce(new Error('offline'))
+    await expect(cleanup()).rejects.toThrow('offline')
+    expect(receipts()).toHaveLength(211)
+    expect(await cleanup()).toBe(100)
+    expect(db.mcpReadExecution.deleteMany.mock.calls[1]).toEqual(
+      db.mcpReadExecution.deleteMany.mock.calls[0]
+    )
+  })
+
+  it('advances past a full page of retained successes without a delete', async () => {
+    const { db, now } = receiptsFixture()
+    const cleanup = createJourneyReadCleanup(db, () => now)
+    db.mcpReadExecution.findMany.mockResolvedValueOnce(
+      Array.from({ length: 100 }, (_, index) => ({
+        id: `a-${String(index).padStart(3, '0')}`,
+        failureCode: null,
+        reportedAt: now,
+        responseExpiresAt: now
+      })) as never
+    )
+    expect(await cleanup()).toBe(0)
+    expect(db.mcpReadExecution.deleteMany).not.toHaveBeenCalled()
+    expect(await cleanup()).toBe(100)
+    expect(db.mcpReadExecution.findMany).toHaveBeenLastCalledWith(
+      expect.objectContaining({ where: { id: { gt: 'a-099' } } })
+    )
+  })
+
+  it('wraps the cursor to revisit receipts that expire on a later pass', async () => {
+    const { db, now, receipts } = receiptsFixture()
+    const cleanup = createJourneyReadCleanup(db, () => now)
+    await cleanup()
+    await cleanup()
+    await cleanup()
+    expect(await cleanup()).toBe(0)
+    now.setTime(now.getTime() + 1)
+    expect(await cleanup()).toBe(1)
+    expect(receipts().map(({ id }) => id)).not.toContain('future')
+    expect(db.mcpReadExecution.findMany).toHaveBeenLastCalledWith(
+      expect.objectContaining({ where: {} })
+    )
+  })
+
+  it('runs bounded cleanup at startup and every minute and stops on disposal', async () => {
+    vi.useFakeTimers()
+    const { db } = fixture()
+    db.mcpEditExecution.findMany.mockResolvedValue([])
+    db.mcpEditNamespace.findMany.mockResolvedValue([])
+    db.mcpEditEffect.findMany.mockResolvedValue([])
+    const handler = createJourneyReadHandler(config, db)
+    const plugin = useJourneyMcpReads(handler)
+    try {
+      ;(plugin.onYogaInit as () => void)()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(db.mcpReadExecution.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          take: 100,
+          select: expect.objectContaining({ id: true })
+        })
+      )
+      expect(db.mcpReadExecution.findMany).toHaveBeenCalledTimes(2)
+      await vi.advanceTimersByTimeAsync(60000)
+      expect(db.mcpReadExecution.findMany).toHaveBeenCalledTimes(4)
+      await (plugin.onDispose as () => void)()
+      await vi.advanceTimersByTimeAsync(60000)
+      expect(db.mcpReadExecution.findMany).toHaveBeenCalledTimes(4)
+    } finally {
+      await (plugin.onDispose as () => void)()
+      vi.useRealTimers()
+    }
+  })
+
+  it('skips overlapping cleanup, redacts a failure and allows the next attempt', async () => {
+    const { db } = fixture()
+    const logger = { info: vi.fn() }
+    const handler = createJourneyReadHandler(config, db, logger)
+    let rejectCleanup: (error: Error) => void = () => undefined
+    db.mcpReadExecution.findMany.mockImplementationOnce(
+      () =>
+        new Promise((_, reject) => {
+          rejectCleanup = reject
+        }) as never
+    )
+    const first = handler.cleanupReadReceipts()
+    await handler.cleanupReadReceipts()
+    expect(db.mcpReadExecution.findMany).toHaveBeenCalledTimes(1)
+    rejectCleanup(new Error('private payload and credential'))
+    await first
+    expect(logger.info).toHaveBeenCalledExactlyOnceWith({
+      event: 'mcp_read_cleanup_failed'
+    })
+    await handler.cleanupReadReceipts()
+    expect(db.mcpReadExecution.findMany).toHaveBeenCalledTimes(2)
+    expect(db.mcpReadExecution.deleteMany).not.toHaveBeenCalled()
+  })
+})
+
 describe('dynamic private owner release', () => {
   beforeEach(() => vi.clearAllMocks())
+
+  it('completes one read without sweeping historical receipts', async () => {
+    const { db, invoke } = fixture()
+    const historical = Array.from({ length: 10000 }, (_, index) => ({
+      id: `historical-${index}`,
+      executorId: `historical-executor-${index}`,
+      failureCode: 'ACCESS_DENIED',
+      reportedAt: new Date('2026-01-01'),
+      responseExpiresAt: new Date('2026-01-02')
+    }))
+    const receipts = [
+      ...historical,
+      { id: permitId, executorId: 'current', reportedAt: null }
+    ]
+    db.mcpReadExecution.findUnique.mockResolvedValue({
+      id: permitId,
+      executorId: 'current',
+      status: 'prepared',
+      reportedAt: null
+    } as never)
+    db.mcpReadExecution.findMany.mockImplementation(({ where } = {}) => {
+      expect(where).toEqual({ reportedAt: null, id: permitId })
+      return Promise.resolve(
+        receipts.filter(
+          ({ id, reportedAt }) => id === where?.id && reportedAt === null
+        )
+      ) as never
+    })
+
+    expect((await invoke()).status).toBe(200)
+    expect(db.mcpReadExecution.findMany).toHaveBeenCalledTimes(1)
+    expect(db.mcpReadExecution.deleteMany).not.toHaveBeenCalled()
+    expect(db.mcpReadExecution.updateMany).toHaveBeenCalledExactlyOnceWith({
+      where: { id: permitId, status: 'prepared' },
+      data: { status: 'fenced', completedAt: expect.any(Date) }
+    })
+    expect(db.mcpReadExecution.update).toHaveBeenCalledWith({
+      where: { id: permitId },
+      data: { reportedAt: expect.any(Date) }
+    })
+  })
+
+  it('does not run expiry during explicit permit reconciliation', async () => {
+    const { db } = fixture()
+    await reconcileJourneyReads(db, config, permitId)
+    expect(db.mcpReadExecution.deleteMany).not.toHaveBeenCalled()
+    expect(db.mcpReadExecution.findMany).toHaveBeenCalledExactlyOnceWith({
+      where: { reportedAt: null, id: permitId },
+      orderBy: { id: 'asc' },
+      take: 100
+    })
+  })
 
   it('preserves a read awaiting Media while another handler reconciles', async () => {
     const { db, invoke } = fixture(true)
@@ -559,7 +822,16 @@ describe('dynamic private owner release', () => {
       ])
       logger.info.mockClear()
       await vi.advanceTimersByTimeAsync(60000)
-      expect(db.mcpReadExecution.findMany).toHaveBeenCalledTimes(2)
+      expect(
+        db.mcpReadExecution.findMany.mock.calls.filter(
+          ([query]) => query?.select === undefined
+        )
+      ).toHaveLength(2)
+      expect(
+        db.mcpReadExecution.findMany.mock.calls.filter(
+          ([query]) => query?.select !== undefined
+        )
+      ).toHaveLength(2)
       expect(db.mcpEditExecution.findMany).toHaveBeenCalledTimes(2)
       expect(db.mcpEditNamespace.findMany).toHaveBeenCalledTimes(2)
       expect(logger.info).not.toHaveBeenCalled()

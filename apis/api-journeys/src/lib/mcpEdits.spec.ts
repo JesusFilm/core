@@ -3,6 +3,7 @@ import { generateKeyPairSync, randomUUID } from 'node:crypto'
 import orderBy from 'lodash/orderBy'
 import { mockDeep } from 'vitest-mock-extended'
 
+import { Prisma as PrismaValues } from '@core/prisma/journeys/client'
 import type {
   JourneyEditEvent,
   McpJourneyActivity,
@@ -31,7 +32,7 @@ import {
 
 import { readJourneyActivity, signalJourneyActivity } from './mcpActivity'
 import { type JourneyEditHooks, createJourneyEditHandler } from './mcpEdits'
-import { reconcileJourneyEdits } from './mcpEditsStore'
+import { cleanupJourneyEdits, reconcileJourneyEdits } from './mcpEditsStore'
 import { resolveEditMedia } from './mcpMediaClient'
 import { createJourneyReadHandler } from './mcpReads'
 import { emptyBlock } from './mcpStructureState'
@@ -503,6 +504,119 @@ function resolved(value: unknown): never {
   return Promise.resolve(value) as never
 }
 
+describe('edit result cleanup', () => {
+  beforeEach(() => vi.clearAllMocks())
+
+  it.each([false, true])(
+    'does not rewrite SQL NULL results on repeated cleanup, accountRetired=%s',
+    async (accountRetired) => {
+      const now = new Date('2026-12-20T00:00:00Z')
+      const db = mockDeep<PrismaClient>()
+      const namespace = {
+        id: 'connection',
+        actorId: 'alice',
+        clientId: 'client',
+        retiredAt: null
+      }
+      const operations = [
+        { id: 'expired', result: { saved: true }, resultExpiresAt: now },
+        { id: 'sql-null', result: PrismaValues.DbNull, resultExpiresAt: now },
+        {
+          id: 'json-null',
+          result: PrismaValues.JsonNull,
+          resultExpiresAt: now
+        },
+        {
+          id: 'retained',
+          result: { saved: true },
+          resultExpiresAt: new Date(now.getTime() + 1)
+        }
+      ].map((operation) => ({
+        ...operation,
+        idempotencyKey: operation.id,
+        payloadHash: `fingerprint-${operation.id}`,
+        completedAt: new Date(now.getTime() - 30 * 86400000)
+      }))
+      const markers = () =>
+        operations.map(
+          ({
+            id,
+            idempotencyKey,
+            payloadHash,
+            completedAt,
+            resultExpiresAt
+          }) => ({
+            id,
+            idempotencyKey,
+            payloadHash,
+            completedAt,
+            resultExpiresAt
+          })
+        )
+      const originalMarkers = markers()
+      db.mcpEditNamespace.findMany.mockImplementation(({ where } = {}) =>
+        resolved(where?.id ? [] : [namespace])
+      )
+      db.$transaction.mockImplementation(async (callback) =>
+        (callback as (tx: PrismaClient) => Promise<unknown>)(db)
+      )
+      db.mcpEditExecution.count.mockResolvedValue(1)
+      db.mcpEditOperation.updateMany.mockImplementation(({ where, data }) => {
+        const matches = operations.filter(
+          (operation) =>
+            (where?.result === undefined ||
+              operation.result !== PrismaValues.DbNull) &&
+            (where?.resultExpiresAt === undefined ||
+              operation.resultExpiresAt <= now)
+        )
+        for (const operation of matches) operation.result = data.result as never
+        return resolved({ count: matches.length })
+      })
+      vi.mocked(postJson).mockResolvedValue({
+        observedAt: now.toISOString(),
+        connections: [
+          {
+            id: namespace.id,
+            userId: namespace.actorId,
+            clientId: namespace.clientId,
+            expiresAt: now.toISOString(),
+            revokedAt: null,
+            historyGeneration: 0,
+            accountRetired,
+            historyPurgeRequestedAt: null
+          }
+        ]
+      })
+
+      expect(await cleanupJourneyEdits(db, config, () => now)).toBe(0)
+      expect(
+        await db.mcpEditOperation.updateMany.mock.results[0].value
+      ).toEqual({
+        count: accountRetired ? 3 : 2
+      })
+      expect(await cleanupJourneyEdits(db, config, () => now)).toBe(0)
+      expect(
+        await db.mcpEditOperation.updateMany.mock.results[1].value
+      ).toEqual({
+        count: 0
+      })
+      expect(db.mcpEditOperation.updateMany).toHaveBeenLastCalledWith({
+        where: {
+          namespaceId: namespace.id,
+          result: { not: PrismaValues.DbNull },
+          ...(accountRetired ? {} : { resultExpiresAt: { lte: now } })
+        },
+        data: { result: PrismaValues.DbNull }
+      })
+      expect(markers()).toEqual(originalMarkers)
+      expect(db.mcpEditOperation.deleteMany).not.toHaveBeenCalled()
+      expect(operations[3].result).toEqual(
+        accountRetired ? PrismaValues.DbNull : { saved: true }
+      )
+    }
+  )
+})
+
 function featureAuthority() {
   const disabled = new Set<AuthoringFeature>()
   const requests: AuthoringPlan[] = []
@@ -560,9 +674,10 @@ function fixture(hooks: JourneyEditHooks = {}, media = false) {
     updatedAt: new Date('2026-12-19T00:00:00Z'),
     menuStepBlockId: null,
     logoImageBlockId: null as string | null,
+    languageId: '529',
     teamId: 'team',
     status: 'draft',
-    website: false,
+    website: false as boolean | null,
     aiEditingEnabled: true,
     aiEditingGeneration: 1n,
     template: false,
@@ -847,7 +962,7 @@ function fixture(hooks: JourneyEditHooks = {}, media = false) {
       revision,
       effects,
       notice,
-      journeyUpdatedAt: journey.updatedAt
+      journey: { ...journey }
     })
     try {
       return await (callback as (tx: PrismaClient) => Promise<unknown>)(db)
@@ -860,7 +975,7 @@ function fixture(hooks: JourneyEditHooks = {}, media = false) {
       activity = saved.activity
       revision = saved.revision
       notice = saved.notice
-      journey.updatedAt = saved.journeyUpdatedAt
+      Object.assign(journey, saved.journey)
       throw error
     }
   })
@@ -2798,6 +2913,287 @@ describe('dynamic draft and published edit owner', () => {
     })
     expect(undo.status).toBe(403)
     expect(state().history[0].undone).toBe(false)
+  })
+
+  it('restores null Website Mode and foreground Mux fill exactly through undo and redo', async () => {
+    featureAuthority()
+    const { invoke, edit, state, journey } = fixture({}, true)
+    journey.website = null
+    const source = { source: 'mux', videoId: 'ready-video' } as const
+    state().blocks.splice(2, 2, {
+      ...emptyBlock('journey', 'VideoBlock', 'video'),
+      parentBlockId: 'card',
+      parentOrder: 0,
+      source: 'mux',
+      videoId: source.videoId,
+      duration: 60,
+      startAt: 0,
+      endAt: 60,
+      objectFit: 'fill',
+      autoplay: false,
+      muted: false,
+      showGeneratedSubtitles: false,
+      action: null
+    } as unknown as Block)
+    vi.mocked(resolveEditMedia).mockImplementation(async () => ({
+      requiresMediaLibrary: false,
+      website: journey.website,
+      languageId: journey.languageId,
+      sources: new Map([
+        [
+          mediaSourceKey(source),
+          {
+            kind: 'video' as const,
+            source: 'mux' as const,
+            videoId: source.videoId,
+            videoVariantLanguageId: null,
+            title: null,
+            description: null,
+            image: null,
+            duration: 60,
+            subtitleLanguageIds: [],
+            subtitleStatus: 'ready' as const
+          }
+        ]
+      ])
+    }))
+    const before = structuredClone(state().blocks)
+    const saved = await invoke(
+      edit([
+        { type: 'journey_appearance_set', website: true },
+        {
+          type: 'video_settings_set',
+          block: { id: 'video' },
+          objectFit: 'fit'
+        }
+      ])
+    )
+    expect(saved.status).toBe(200)
+    expect(journey.website).toBe(true)
+    expect(state().blocks.find(({ id }) => id === 'video')?.objectFit).toBe(
+      'fit'
+    )
+    const after = structuredClone(state().blocks)
+    const entryId = state().history[0].id
+    for (const tool of ['journey_undo', 'journey_redo'] as const) {
+      const response = await invoke({
+        tool,
+        input: {
+          journeyId: 'journey',
+          expectedRevision: state().revision.toString(),
+          idempotencyKey: randomUUID(),
+          entryId
+        }
+      })
+      expect(response.status, JSON.stringify(await response.json())).toBe(200)
+      expect(journey.website).toBe(tool === 'journey_undo' ? null : true)
+      expect(state().blocks).toEqual(tool === 'journey_undo' ? before : after)
+      expect(state().history[0].undone).toBe(tool === 'journey_undo')
+    }
+    expect(state().history).toHaveLength(1)
+  })
+
+  it('saves planned website logos, removal and exact undo/redo with current rollout approval', async () => {
+    const authority = featureAuthority()
+    const { invoke, edit, state, journey } = fixture({}, true)
+    const source = { source: 'library' as const, id: 'ready-logo' }
+    vi.mocked(resolveEditMedia).mockImplementation(async () => ({
+      requiresMediaLibrary: false,
+      website: journey.website,
+      languageId: journey.languageId,
+      sources: new Map([
+        [
+          mediaSourceKey(source),
+          {
+            kind: 'image' as const,
+            src: 'https://imagedelivery.net/account/logo/public',
+            width: 800,
+            height: 600,
+            blurhash: 'trusted'
+          }
+        ]
+      ])
+    }))
+    const saved = await invoke(
+      edit([
+        { type: 'journey_appearance_set', website: true },
+        {
+          type: 'media_slot_set',
+          target: { slot: 'logo' },
+          media: { kind: 'image', source }
+        }
+      ])
+    )
+    expect(saved.status).toBe(200)
+    const logoId = journey.logoImageBlockId
+    expect(logoId).toEqual(expect.any(String))
+    expect(journey.website).toBe(true)
+    expect(state().history).toHaveLength(1)
+    for (const tool of ['journey_undo', 'journey_redo'] as const) {
+      const response = await invoke({
+        tool,
+        input: {
+          journeyId: 'journey',
+          expectedRevision: state().revision.toString(),
+          idempotencyKey: randomUUID(),
+          entryId: state().history[0].id
+        }
+      })
+      expect(response.status).toBe(200)
+      expect(journey.website).toBe(tool === 'journey_redo')
+      expect(journey.logoImageBlockId).toBe(
+        tool === 'journey_redo' ? logoId : null
+      )
+      expect(
+        state().blocks.find(({ id }) => id === logoId)?.deletedAt === null
+      ).toBe(tool === 'journey_redo')
+    }
+    const removal: EditInput['commands'] = [
+      { type: 'media_slot_clear', target: { slot: 'logo' } },
+      { type: 'journey_appearance_set', website: false }
+    ]
+    authority.disabled.add('websiteMode')
+    expect((await invoke(edit(removal))).status).toBe(403)
+    expect(journey.logoImageBlockId).toBe(logoId)
+    authority.disabled.clear()
+    expect((await invoke(edit(removal))).status).toBe(200)
+    expect(journey).toMatchObject({ website: false, logoImageBlockId: null })
+    const undo = await invoke({
+      tool: 'journey_undo',
+      input: {
+        journeyId: 'journey',
+        expectedRevision: state().revision.toString(),
+        idempotencyKey: randomUUID(),
+        entryId: state().history.at(-1)!.id
+      }
+    })
+    expect(undo.status).toBe(200)
+    expect(journey).toMatchObject({ website: true, logoImageBlockId: logoId })
+    expect(
+      authority.requests.every(({ features }) =>
+        features.includes('websiteMode')
+      )
+    ).toBe(true)
+  })
+
+  describe('language and caption batches', () => {
+    const source = { source: 'mux', videoId: 'captioned-video' } as const
+    function captionFixture(hooks: JourneyEditHooks = {}) {
+      const current = fixture(hooks, true)
+      vi.mocked(resolveEditMedia).mockImplementation(async () => ({
+        requiresMediaLibrary: false,
+        website: current.journey.website,
+        languageId: current.journey.languageId,
+        sources: new Map([
+          [
+            mediaSourceKey(source),
+            {
+              kind: 'video' as const,
+              source: 'mux' as const,
+              videoId: source.videoId,
+              videoVariantLanguageId: null,
+              title: 'Controlled captioned video',
+              description: null,
+              image: null,
+              duration: 60,
+              subtitleLanguageIds: ['529', '21046'],
+              subtitleStatus: 'ready' as const
+            }
+          ]
+        ])
+      }))
+      vi.stubGlobal(
+        'fetch',
+        vi.fn<typeof fetch>(async (_url, options) => {
+          if (typeof options?.body !== 'string')
+            throw new Error('Expected a serialized language request')
+          const { variables } = JSON.parse(options.body) as {
+            variables: { id: string }
+          }
+          return Response.json({ data: { language: { id: variables.id } } })
+        })
+      )
+      return current
+    }
+    function captionCommands(
+      subtitleLanguageId = '21046'
+    ): EditInput['commands'] {
+      return [
+        { type: 'journey_details_set', languageId: '21046' },
+        {
+          type: 'step_add',
+          key: 'video_step',
+          cardKey: 'video_card',
+          content: [{ key: 'video', content: { kind: 'video' } }],
+          placement: { position: 'end' }
+        },
+        {
+          type: 'video_source_set',
+          block: { local: 'video' },
+          source,
+          settings: { showGeneratedSubtitles: true, subtitleLanguageId }
+        }
+      ]
+    }
+
+    it('saves matching planned-language captions and restores them through undo and redo', async () => {
+      const { invoke, edit, state, journey } = captionFixture()
+      const saved = await invoke(edit(captionCommands()))
+      expect(saved.status).toBe(200)
+      expect(journey.languageId).toBe('21046')
+      const video = state().blocks.find(
+        ({ typename }) => typename === 'VideoBlock'
+      )!
+      expect(video).toMatchObject({
+        subtitleLanguageId: '21046',
+        showGeneratedSubtitles: true,
+        deletedAt: null
+      })
+      for (const tool of ['journey_undo', 'journey_redo'] as const) {
+        const response = await invoke({
+          tool,
+          input: {
+            journeyId: 'journey',
+            expectedRevision: state().revision.toString(),
+            idempotencyKey: randomUUID(),
+            entryId: state().history[0].id
+          }
+        })
+        expect(response.status).toBe(200)
+        expect(journey.languageId).toBe(
+          tool === 'journey_redo' ? '21046' : '529'
+        )
+        expect(
+          state().blocks.find(({ id }) => id === video.id)?.deletedAt === null
+        ).toBe(tool === 'journey_redo')
+      }
+      expect(state().history).toHaveLength(1)
+    })
+
+    it('rejects an old-language caption without saving the language or content', async () => {
+      const { invoke, edit, state, journey } = captionFixture()
+      const before = structuredClone(state())
+      expect((await invoke(edit(captionCommands('529')))).status).toBe(403)
+      expect(journey.languageId).toBe('529')
+      expect(state()).toEqual(before)
+    })
+
+    it('rolls back planned language and media when saving fails after content writes', async () => {
+      let reachedContent = false
+      const { invoke, edit, state, journey } = captionFixture({
+        checkpoint: async (point) => {
+          if (point !== 'after_content') return
+          reachedContent = true
+          expect(journey.languageId).toBe('21046')
+          throw new Error('Controlled rollback')
+        }
+      })
+      const before = structuredClone(state())
+      expect((await invoke(edit(captionCommands()))).status).not.toBe(200)
+      expect(reachedContent).toBe(true)
+      expect(journey.languageId).toBe('529')
+      expect(state()).toEqual(before)
+    })
   })
 
   it('saves one batch, recovers its exact receipt and restores the same values through undo and redo', async () => {

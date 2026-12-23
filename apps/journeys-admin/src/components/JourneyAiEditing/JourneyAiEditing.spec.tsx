@@ -1,10 +1,12 @@
 import { MockedProvider } from '@apollo/client/testing/react'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { createRef } from 'react'
 
 import {
   JOURNEY_AI_EDITING,
   JOURNEY_AI_EDITING_SET,
-  JourneyAiEditing
+  JourneyAiEditing,
+  JourneyAiEditingSave
 } from './JourneyAiEditing'
 
 const flags = vi.hoisted((): { nextstepsMcp?: boolean } => ({
@@ -221,6 +223,55 @@ describe('JourneyAiEditing', () => {
     expect(screen.getByRole('switch')).toBeDisabled()
   })
 
+  it.each(['reverted', 'satisfied'] as const)(
+    'retires a %s draft before later polls change the saved setting',
+    async (draft) => {
+      vi.useFakeTimers()
+      const deferredSaveRef = createRef<JourneyAiEditingSave>()
+      const onDirtyChange = vi.fn()
+      const polledEnabled = {
+        ...state,
+        enabled: true,
+        generation: '1',
+        revision: '8',
+        status: 'ON'
+      }
+      render(
+        <MockedProvider
+          mocks={[
+            { ...query(), delay: 0 },
+            { ...query(polledEnabled), delay: 0 },
+            { ...query({ ...state, generation: '2', revision: '9' }), delay: 0 }
+          ]}
+        >
+          <JourneyAiEditing
+            journeyId="journey"
+            deferredSaveRef={deferredSaveRef}
+            onDirtyChange={onDirtyChange}
+          />
+        </MockedProvider>
+      )
+      await act(async () => vi.advanceTimersByTimeAsync(0))
+      fireEvent.click(screen.getByRole('switch'))
+      expect(onDirtyChange).toHaveBeenLastCalledWith(true)
+      if (draft === 'reverted') {
+        fireEvent.click(screen.getByRole('switch'))
+        expect(onDirtyChange).toHaveBeenLastCalledWith(false)
+      }
+      await act(async () => vi.advanceTimersByTimeAsync(3001))
+      expect(screen.getByRole('switch')).toBeChecked()
+      expect(onDirtyChange).toHaveBeenLastCalledWith(false)
+      if (draft === 'satisfied') {
+        await act(async () => vi.advanceTimersByTimeAsync(3001))
+        expect(screen.getByRole('switch')).not.toBeChecked()
+        expect(onDirtyChange).toHaveBeenLastCalledWith(false)
+      }
+      await act(async () => {
+        expect(await deferredSaveRef.current?.save()).toBe(true)
+      })
+    }
+  )
+
   it('retains the same intent after a missing response and retries without optimistic enablement', async () => {
     const retry = vi.fn(() => ({ data: { journeyAiEditingSet: state } }))
     render(
@@ -253,6 +304,53 @@ describe('JourneyAiEditing', () => {
     fireEvent.click(retryButton)
     await waitFor(() => expect(retry).toHaveBeenCalledOnce())
     expect(screen.getByRole('switch')).not.toBeChecked()
+  })
+
+  it('retries an uncertain deferred request even when a refresh matches the draft', async () => {
+    const deferredSaveRef = createRef<JourneyAiEditingSave>()
+    const enabled = {
+      ...state,
+      enabled: true,
+      generation: '1',
+      revision: '8',
+      status: 'ON'
+    }
+    const retry = vi.fn(() => ({ data: { journeyAiEditingSet: enabled } }))
+    render(
+      <MockedProvider
+        mocks={[
+          { ...query(), delay: 0 },
+          { ...query(), delay: 0 },
+          {
+            request: { query: JOURNEY_AI_EDITING_SET, variables },
+            error: new Error('response lost'),
+            delay: 0
+          },
+          { ...query(enabled), delay: 0 },
+          {
+            request: { query: JOURNEY_AI_EDITING_SET, variables },
+            result: retry,
+            delay: 0
+          },
+          { ...query(enabled), delay: 0 }
+        ]}
+      >
+        <JourneyAiEditing
+          journeyId="journey"
+          deferredSaveRef={deferredSaveRef}
+        />
+      </MockedProvider>
+    )
+    fireEvent.click(await screen.findByRole('switch'))
+    await act(async () => {
+      expect(await deferredSaveRef.current?.save()).toBe(false)
+    })
+    expect(screen.getByRole('switch')).toBeChecked()
+    expect(screen.getByRole('switch')).toBeDisabled()
+    await act(async () => {
+      expect(await deferredSaveRef.current?.save()).toBe(true)
+    })
+    expect(retry).toHaveBeenCalledOnce()
   })
 
   it('asks the editor to review a conflict and refreshes current state', async () => {
