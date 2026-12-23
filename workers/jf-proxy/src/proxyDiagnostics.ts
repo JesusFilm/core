@@ -56,7 +56,6 @@ export function createWatchProxyFetch(request: Request): ProxyFetch {
       statusCode?: number,
       railwayId?: string | null
     ): void {
-      // Only bounded correlation IDs are allowed; never log URLs or raw headers.
       try {
         console.info(
           JSON.stringify({
@@ -73,17 +72,12 @@ export function createWatchProxyFetch(request: Request): ProxyFetch {
                 : undefined
           })
         )
-      } catch {
-        // A logging failure must not change the proxied response.
-      }
+      } catch {}
     }
 
-    // Completion-only logs cannot identify the stage of a canceled invocation.
     logFetchOutcome('started')
     try {
       const response = await fetch(input, init)
-      // Record completion timing and metadata for diagnosis, then return the
-      // original response for the proxy to stream. The logger never reads its body.
       logFetchOutcome(
         'response',
         response.status,
@@ -96,7 +90,5 @@ export function createWatchProxyFetch(request: Request): ProxyFetch {
     }
   }
 
-  // Creating the wrapper does not fetch. The caller invokes this function for
-  // each upstream/fallback request, which runs the fetch and logging above.
   return fetchWithDiagnostics
 }

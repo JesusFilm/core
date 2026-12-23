@@ -51,8 +51,6 @@ function expectGraphQlRequest(
 }
 
 describe('test the worker', () => {
-  // `activate` stubs `globalThis.fetch`; anything the interceptors below don't
-  // match throws, so no request escapes to the real network.
   beforeAll(() => fetchMock.activate())
 
   afterAll(() => fetchMock.deactivate())
@@ -317,7 +315,6 @@ describe('test the worker', () => {
     expect(res.status).toBe(200)
     expect(await res.text()).toBe('body content')
 
-    // Verify that cookies and other headers were passed
     expect(capturedHeaders).not.toBeNull()
     if (capturedHeaders && typeof capturedHeaders.get === 'function') {
       expect(capturedHeaders.get('cookie')).toBe('session=abc123; user=john')
@@ -360,7 +357,6 @@ describe('test the worker', () => {
     expect(res.status).toBe(404)
     expect(await res.text()).toBe('not found content')
 
-    // Verify that cookies were passed to fallback fetch
     expect(capturedHeaders).not.toBeNull()
     if (capturedHeaders && typeof capturedHeaders.get === 'function') {
       expect(capturedHeaders.get('cookie')).toBe('session=abc123; user=john')
@@ -395,7 +391,6 @@ describe('test the worker', () => {
     expect(res.status).toBe(200)
     expect(await res.text()).toBe('body content')
 
-    // Verify that other headers are passed but no cookie header is set
     expect(capturedHeaders).not.toBeNull()
     if (capturedHeaders && typeof capturedHeaders.get === 'function') {
       expect(capturedHeaders.get('user-agent')).toBe('test-agent')
@@ -802,11 +797,7 @@ describe('test the worker', () => {
       .intercept({ path: '/test-path%aa' })
       .reply(200, 'original host content')
 
-    const res = await app.request(
-      'http://localhost/test-path%AA',
-      {},
-      {} // No RESOURCES_PROXY_DEST binding
-    )
+    const res = await app.request('http://localhost/test-path%AA', {}, {})
     expect(res.status).toBe(200)
     expect(await res.text()).toBe('original host content')
   })

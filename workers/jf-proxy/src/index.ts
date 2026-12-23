@@ -3,7 +3,7 @@ import { Hono } from 'hono'
 import { createWatchProxyFetch } from './proxyDiagnostics'
 import { resolveWatchRedirect } from './resolveWatchRedirect'
 
-const CACHE_MAX_AGE = 86400 // 24 hours
+const CACHE_MAX_AGE = 86400
 
 const app = new Hono<{
   Bindings: {
@@ -161,7 +161,6 @@ app.all('*', async (c) => {
     }
   }
 
-  // Sanitize response headers
   const sanitizedHeaders = Object.fromEntries(
     Array.from(response.headers.entries()).filter(
       ([, value]) => value !== undefined && value !== null
