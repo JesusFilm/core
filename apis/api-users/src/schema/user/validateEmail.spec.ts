@@ -188,6 +188,49 @@ describe('validateEmail', () => {
     expect(await validateEmail(userId, userEmail, code)).toBe(true)
   })
 
+  it.each([
+    ['saving the result', firebaseAuth.updateUser],
+    ['loading the account', firebaseAuth.getUser]
+  ])(
+    'should give back the last attempt when %s fails',
+    async (_name, request) => {
+      const code = await sendCode()
+      await failAttempts(4, code)
+      request.mockRejectedValueOnce(new Error('unavailable'))
+
+      await expect(validateEmail(userId, userEmail, code)).rejects.toThrow(
+        'unavailable'
+      )
+      expect(await validateEmail(userId, userEmail, code)).toBe(true)
+    }
+  )
+
+  it('should give back only the attempt that failed to save', async () => {
+    const code = await sendCode()
+    await failAttempts(4, code)
+    firebaseAuth.updateUser.mockRejectedValueOnce(new Error('unavailable'))
+
+    await expect(validateEmail(userId, userEmail, code)).rejects.toThrow(
+      'unavailable'
+    )
+    await failAttempts(1, code)
+    expect(await validateEmail(userId, userEmail, code)).toBe(false)
+  })
+
+  it('should give back the last attempt after others were refused', async () => {
+    const code = await sendCode()
+    await failAttempts(4, code)
+    firebaseAuth.updateUser.mockImplementationOnce(async () => {
+      await failAttempts(3, code)
+      throw new Error('unavailable')
+    })
+
+    await expect(validateEmail(userId, userEmail, code)).rejects.toThrow(
+      'unavailable'
+    )
+    expect(await validateEmail(userId, userEmail, code)).toBe(true)
+  })
+
   it('should recover with a new code after attempts run out', async () => {
     const firstCode = await sendCode()
     await failAttempts(5, firstCode)
@@ -218,6 +261,21 @@ describe('validateEmail', () => {
     const code = await sendCode()
 
     expect(await validateEmail(userId, userEmail, code)).toBe(true)
+  })
+
+  it('should count codes over the preceding 24 hours', async () => {
+    await verifyUser(userId, userEmail)
+    vi.advanceTimersByTime(23 * HOUR_MS)
+    for (let request = 0; request < 9; request++)
+      expect(await verifyUser(userId, userEmail)).toBe(true)
+    expect(await verifyUser(userId, userEmail)).toBe(false)
+
+    vi.advanceTimersByTime(HOUR_MS)
+    expect(await verifyUser(userId, userEmail)).toBe(true)
+    expect(await verifyUser(userId, userEmail)).toBe(false)
+
+    vi.advanceTimersByTime(23 * HOUR_MS)
+    expect(await verifyUser(userId, userEmail)).toBe(true)
   })
 
   it('should refuse a code that was sent to another address', async () => {

@@ -27,7 +27,7 @@ describe('verifyUser', () => {
   const originalExampleEmailToken = process.env.EXAMPLE_EMAIL_TOKEN
 
   beforeEach(() => {
-    reserveCodeRequest.mockResolvedValue(true)
+    reserveCodeRequest.mockResolvedValue({ key: 'key', id: 'id' })
   })
 
   afterEach(() => {
@@ -144,7 +144,7 @@ describe('verifyUser', () => {
   })
 
   it('should keep the current code when no more codes can be requested', async () => {
-    reserveCodeRequest.mockResolvedValue(false)
+    reserveCodeRequest.mockResolvedValue(null)
     expect(await verifyUser('userId', 'tav@email.com')).toBe(false)
     expect(removeJob).not.toHaveBeenCalled()
     expect(queue.add).not.toHaveBeenCalled()

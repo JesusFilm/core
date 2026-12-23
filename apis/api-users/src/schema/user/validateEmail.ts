@@ -6,10 +6,12 @@ import { firebaseClient } from '@core/yoga/firebaseClient'
 import { queue } from '../../workers/email/queue'
 
 import {
+  type IssuedCode,
   claimCode,
   isCodeExpired,
   normalizeEmail,
   releaseCode,
+  releaseReservation,
   reserveAttempt
 } from './verificationLimits'
 
@@ -36,14 +38,27 @@ export async function validateEmail(
   const codeEmail = normalizeEmail(job.data.email)
   if (codeEmail !== normalizeEmail(userEmail)) return false
 
-  const source = callerId === userId ? 'owner' : 'other'
-  if (!(await reserveAttempt(code, source))) return false
+  const attempt = await reserveAttempt(
+    code,
+    callerId === userId ? 'owner' : 'other'
+  )
+  if (attempt == null) return false
   if (job.data.token !== token) return false
-  if (!(await isCurrentFirebaseEmail(userId, codeEmail))) return false
+
+  try {
+    return await confirmEmail(code, codeEmail)
+  } catch (error) {
+    await releaseReservation(attempt)
+    throw error
+  }
+}
+
+async function confirmEmail(code: IssuedCode, email: string): Promise<boolean> {
+  if (!(await isCurrentFirebaseEmail(code.userId, email))) return false
   if (!(await claimCode(code))) return false
 
   try {
-    await updateEmailVerified(userId)
+    await updateEmailVerified(code.userId)
   } catch (error) {
     await releaseCode(code)
     throw error

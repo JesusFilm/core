@@ -6,39 +6,48 @@ interface FakeJob {
   remove: () => Promise<void>
 }
 
-interface Entry {
-  value: string
+interface Entry<T> {
+  value: T
   expiresAt: number
 }
 
 export class FakeEmailQueue {
   private readonly jobs = new Map<string, FakeJob>()
-  private readonly entries = new Map<string, Entry>()
+  private readonly strings = new Map<string, Entry<string>>()
+  private readonly sortedSets = new Map<string, Entry<Map<string, number>>>()
 
   readonly client = Promise.resolve({
     set: async (
       key: string,
-      value: string | number,
+      value: string,
       _px: 'PX',
       ttlMs: number,
       _nx: 'NX'
-    ) => this.setIfMissing(key, String(value), ttlMs),
-    del: async (key: string) => (this.entries.delete(key) ? 1 : 0),
+    ) => {
+      if (read(this.strings, key) != null) return null
+      this.strings.set(key, { value, expiresAt: Date.now() + ttlMs })
+      return 'OK'
+    },
+    del: async (key: string) => (this.strings.delete(key) ? 1 : 0),
+    zrem: async (key: string, member: string) =>
+      read(this.sortedSets, key)?.value.delete(member) === true ? 1 : 0,
     multi: () => {
-      const commands: Array<() => unknown> = []
+      const commands: Array<() => number> = []
       const transaction = {
-        set: (
-          key: string,
-          value: string | number,
-          _px: 'PX',
-          ttlMs: number,
-          _nx: 'NX'
-        ) => {
-          commands.push(() => this.setIfMissing(key, String(value), ttlMs))
+        zremrangebyscore: (key: string, _min: '-inf', max: number) => {
+          commands.push(() => this.removeUpTo(key, max))
           return transaction
         },
-        incr: (key: string) => {
-          commands.push(() => this.increment(key))
+        zadd: (key: string, score: number, member: string) => {
+          commands.push(() => this.addMember(key, score, member))
+          return transaction
+        },
+        pexpire: (key: string, ttlMs: number) => {
+          commands.push(() => this.expireIn(key, ttlMs))
+          return transaction
+        },
+        zcard: (key: string) => {
+          commands.push(() => read(this.sortedSets, key)?.value.size ?? 0)
           return transaction
         },
         exec: async () => commands.map((command) => [null, command()])
@@ -68,29 +77,41 @@ export class FakeEmailQueue {
 
   clear(): void {
     this.jobs.clear()
-    this.entries.clear()
+    this.strings.clear()
+    this.sortedSets.clear()
   }
 
-  private read(key: string): Entry | undefined {
-    const entry = this.entries.get(key)
-    if (entry == null || entry.expiresAt > Date.now()) return entry
-    this.entries.delete(key)
-    return undefined
+  private removeUpTo(key: string, max: number): number {
+    const members = read(this.sortedSets, key)?.value ?? new Map()
+    const expired = [...members].filter(([, score]) => score <= max)
+    expired.forEach(([member]) => members.delete(member))
+    return expired.length
   }
 
-  private setIfMissing(key: string, value: string, ttlMs: number): 'OK' | null {
-    if (this.read(key) != null) return null
-    this.entries.set(key, { value, expiresAt: Date.now() + ttlMs })
-    return 'OK'
+  private addMember(key: string, score: number, member: string): number {
+    const entry = read(this.sortedSets, key) ?? {
+      value: new Map<string, number>(),
+      expiresAt: Infinity
+    }
+    entry.value.set(member, score)
+    this.sortedSets.set(key, entry)
+    return 1
   }
 
-  private increment(key: string): number {
-    const entry = this.read(key)
-    const value = Number(entry?.value ?? 0) + 1
-    this.entries.set(key, {
-      value: String(value),
-      expiresAt: entry?.expiresAt ?? Infinity
-    })
-    return value
+  private expireIn(key: string, ttlMs: number): number {
+    const entry = read(this.sortedSets, key)
+    if (entry == null) return 0
+    entry.expiresAt = Date.now() + ttlMs
+    return 1
   }
+}
+
+function read<T>(
+  entries: Map<string, Entry<T>>,
+  key: string
+): Entry<T> | undefined {
+  const entry = entries.get(key)
+  if (entry == null || entry.expiresAt > Date.now()) return entry
+  entries.delete(key)
+  return undefined
 }

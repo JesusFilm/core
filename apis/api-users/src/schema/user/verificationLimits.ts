@@ -1,3 +1,5 @@
+import { randomUUID } from 'crypto'
+
 import { queue } from '../../workers/email/queue'
 
 const DAY_MS = 24 * 60 * 60 * 1000
@@ -16,6 +18,11 @@ export interface IssuedCode {
   issuedAt: number
 }
 
+export interface Reservation {
+  key: string
+  id: string
+}
+
 export function normalizeEmail(email: string): string {
   return email.trim().toLowerCase()
 }
@@ -24,23 +31,33 @@ export function isCodeExpired({ issuedAt }: IssuedCode): boolean {
   return Date.now() - issuedAt >= CODE_LIFETIME_MS
 }
 
-export async function reserveCodeRequest(email: string): Promise<boolean> {
-  const count = await increment(
+export async function reserveCodeRequest(
+  email: string
+): Promise<Reservation | null> {
+  return await reserve(
     `${KEY_PREFIX}:requests:${normalizeEmail(email)}`,
+    MAX_CODES_PER_EMAIL,
     CODE_REQUEST_WINDOW_MS
   )
-  return count <= MAX_CODES_PER_EMAIL
 }
 
 export async function reserveAttempt(
   code: IssuedCode,
   source: AttemptSource
-): Promise<boolean> {
-  const count = await increment(
+): Promise<Reservation | null> {
+  return await reserve(
     `${codeKey(code)}:attempts:${source}`,
+    MAX_ATTEMPTS_PER_CODE,
     CODE_LIFETIME_MS
   )
-  return count <= MAX_ATTEMPTS_PER_CODE
+}
+
+export async function releaseReservation({
+  key,
+  id
+}: Reservation): Promise<void> {
+  const client = await queue.client
+  await client.zrem(key, id)
 }
 
 export async function claimCode(code: IssuedCode): Promise<boolean> {
@@ -64,16 +81,27 @@ function codeKey({ userId, issuedAt }: IssuedCode): string {
   return `${KEY_PREFIX}:code:${userId}:${issuedAt}`
 }
 
-async function increment(key: string, ttlMs: number): Promise<number> {
+async function reserve(
+  key: string,
+  limit: number,
+  windowMs: number
+): Promise<Reservation | null> {
   const client = await queue.client
+  const reservation = { key, id: randomUUID() }
+  const now = Date.now()
   const results = await client
     .multi()
-    .set(key, 0, 'PX', ttlMs, 'NX')
-    .incr(key)
+    .zremrangebyscore(key, '-inf', now - windowMs)
+    .zadd(key, now, reservation.id)
+    .pexpire(key, windowMs)
+    .zcard(key)
     .exec()
-  const [error, count] = results?.[1] ?? []
+  const [error, count] = results?.[3] ?? []
   if (error != null) throw error
   if (typeof count !== 'number')
     throw new Error('Email verification count is unavailable')
-  return count
+  if (count <= limit) return reservation
+
+  await releaseReservation(reservation)
+  return null
 }

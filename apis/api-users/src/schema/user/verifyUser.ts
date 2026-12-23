@@ -15,7 +15,7 @@ export async function verifyUser(
   redirect?: string,
   app?: AppType | undefined
 ): Promise<boolean> {
-  if (!(await reserveCodeRequest(email))) return false
+  if ((await reserveCodeRequest(email)) == null) return false
 
   const isExample = email.endsWith('@example.com')
   const token = isExample
