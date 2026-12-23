@@ -6,6 +6,10 @@ import {
   VideoLabel,
   prisma as mediaPrisma
 } from '@core/prisma/media/client'
+import {
+  languagesFor,
+  videosOfferingLanguages
+} from '@core/prisma/media/derivedLanguages'
 
 import { generateCacheKey } from '../../../../lib/cache'
 import { getWithStaleCacheForRequest } from '../../../../lib/cacheBypass'
@@ -172,6 +176,13 @@ mediaComponents.openapi(route, async (c) => {
       await getLanguageDetailsFromTags(metadataLanguageTags)
     const metadataLanguageIds = metadataLanguages.map((lang) => lang.id)
 
+    // AND, so it narrows rather than replaces the filters on `ids` and on
+    // metadata languages (a top-level OR).
+    const languageFilter =
+      languageIds != null
+        ? { AND: [await videosOfferingLanguages(languageIds)] }
+        : {}
+
     let videos
     let totalCount: number
     try {
@@ -228,7 +239,6 @@ mediaComponents.openapi(route, async (c) => {
               }
             },
             children: true,
-            availableLanguages: true,
             // Must match the Variant the detail route reports (the
             // `video.variant` GraphQL field): the published one in English.
             // An unfiltered `take: 1` returns whichever Variant row Postgres
@@ -256,9 +266,7 @@ mediaComponents.openapi(route, async (c) => {
           where: {
             ...visibleToArclight,
             ...(ids ? { id: { in: ids } } : {}),
-            ...(languageIds
-              ? { availableLanguages: { hasSome: languageIds } }
-              : {}),
+            ...languageFilter,
             ...(subTypes ? { label: { in: subTypes as VideoLabel[] } } : {}),
             ...(metadataLanguageTags.length > 0
               ? {
@@ -294,9 +302,7 @@ mediaComponents.openapi(route, async (c) => {
           where: {
             ...visibleToArclight,
             ...(ids ? { id: { in: ids } } : {}),
-            ...(languageIds
-              ? { availableLanguages: { hasSome: languageIds } }
-              : {}),
+            ...languageFilter,
             ...(subTypes ? { label: { in: subTypes as VideoLabel[] } } : {}),
             ...(metadataLanguageTags.length > 0
               ? {
@@ -369,6 +375,10 @@ mediaComponents.openapi(route, async (c) => {
 
     const lastPage =
       Math.ceil(totalCount / limit) === 0 ? 1 : Math.ceil(totalCount / limit)
+
+    const availableLanguages = expand.includes('languageIds')
+      ? await languagesFor(videos.map(({ id }) => id))
+      : new Map<string, string[]>()
 
     const mediaComponents = videos.map((video) => {
       const hdImage = video.images.find((img) => img.aspectRatio === 'hd')
@@ -448,9 +458,7 @@ mediaComponents.openapi(route, async (c) => {
           'en',
         ...(expand.includes('languageIds')
           ? {
-              languageIds: video.availableLanguages.map((languageId) =>
-                typeof languageId === 'string' ? Number(languageId) : languageId
-              )
+              languageIds: (availableLanguages.get(video.id) ?? []).map(Number)
             }
           : {})
       }

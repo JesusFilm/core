@@ -6,8 +6,17 @@ import {
   PrismaClient as MediaPrismaClient,
   prisma as mediaPrisma
 } from '@core/prisma/media/client'
+import {
+  languagesFor,
+  videosOfferingLanguages
+} from '@core/prisma/media/derivedLanguages'
 
 import { mediaComponents } from './index'
+
+vi.mock('@core/prisma/media/derivedLanguages', () => ({
+  languagesFor: vi.fn().mockResolvedValue(new Map()),
+  videosOfferingLanguages: vi.fn().mockResolvedValue({})
+}))
 
 vi.mock('@core/prisma/media/client', async () => ({
   __esModule: true,
@@ -116,7 +125,6 @@ function jesusVideo(variantsArgs: VariantsArgs | undefined) {
     imageAlt: [],
     bibleCitation: [],
     children: [],
-    availableLanguages: ['529', '20615'],
     variants: selectVariants(variantsArgs)
   }
 }
@@ -440,6 +448,43 @@ describe('GET /media-components', () => {
         expect.objectContaining(expected)
       )
       expect(mediaPrismaMock.video.count).toHaveBeenCalledWith(expected)
+    })
+  })
+
+  describe('languages', () => {
+    it('narrows an ids filter to videos offering the requested languages', async () => {
+      const offering = { OR: [{ id: { in: ['1_jf-0-0'] } }] }
+      vi.mocked(videosOfferingLanguages).mockResolvedValueOnce(offering)
+
+      await app.request(
+        '/media-components?ids=1_jf-0-0,2_other&languageIds=529,20615'
+      )
+
+      expect(videosOfferingLanguages).toHaveBeenCalledWith(['529', '20615'])
+      const expected = {
+        where: expect.objectContaining({
+          id: { in: ['1_jf-0-0', '2_other'] },
+          AND: [offering]
+        })
+      }
+      expect(mediaPrismaMock.video.findMany).toHaveBeenCalledWith(
+        expect.objectContaining(expected)
+      )
+      expect(mediaPrismaMock.video.count).toHaveBeenCalledWith(expected)
+    })
+
+    it('reports languageIds as numbers derived from the video tree', async () => {
+      vi.mocked(languagesFor).mockResolvedValueOnce(
+        new Map([['1_jf-0-0', ['529', '20615']]])
+      )
+
+      const res = await app.request(
+        '/media-components?ids=1_jf-0-0&expand=languageIds'
+      )
+
+      expect(languagesFor).toHaveBeenCalledWith(['1_jf-0-0'])
+      const [jesus] = (await res.json())._embedded.mediaComponents
+      expect(jesus.languageIds).toEqual([529, 20615])
     })
   })
 })

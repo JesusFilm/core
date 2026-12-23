@@ -1,6 +1,7 @@
 import { Logger } from 'pino'
 
 import { prisma } from '@core/prisma/media/client'
+import { languagesFor } from '@core/prisma/media/derivedLanguages'
 
 import { getAlgoliaClient, getAlgoliaConfig } from '../algoliaClient'
 import { isAlgoliaVideoDownloadable } from '../isAlgoliaVideoDownloadable/isAlgoliaVideoDownloadable'
@@ -66,7 +67,6 @@ export async function updateVideoInAlgolia(
             }
           }
         },
-        availableLanguages: true,
         restrictDownloadPlatforms: true,
         restrictViewPlatforms: true,
         variants: {
@@ -183,6 +183,10 @@ export async function updateVideoInAlgolia(
         : null
     }
 
+    // Read fresh: a cached value would stay in the index until the next sync.
+    const availableLanguages =
+      (await languagesFor([video.id])).get(video.id) ?? []
+
     const transformedVideo = {
       objectID: video.id,
       mediaComponentId: video.id,
@@ -196,7 +200,7 @@ export async function updateVideoInAlgolia(
       keywords: video.keywords.map((keyword) => keyword.value),
       isDownloadable,
       restrictViewPlatforms: video.restrictViewPlatforms,
-      hasAvailableLanguages: video.availableLanguages.length > 0,
+      hasAvailableLanguages: availableLanguages.length > 0,
       downloadSizes: isDownloadable
         ? {
             approximateSmallDownloadSizeInBytes:
