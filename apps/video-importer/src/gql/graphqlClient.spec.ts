@@ -20,12 +20,14 @@ function getModuleExports<T>(module: T): any {
 type ClientModule = typeof import('./graphqlClient')
 let createGraphQLClient: ClientModule['createGraphQLClient']
 let GraphQLClientError: ClientModule['GraphQLClientError']
+let GraphQLTransportError: ClientModule['GraphQLTransportError']
 
 before(async () => {
   const clientModule = await import('./graphqlClient')
   const exports = getModuleExports(clientModule)
   createGraphQLClient = exports.createGraphQLClient
   GraphQLClientError = exports.GraphQLClientError
+  GraphQLTransportError = exports.GraphQLTransportError
 })
 
 const ENDPOINT = 'https://api.example.com/graphql'
@@ -38,6 +40,16 @@ function jsonResponse(body: unknown, init?: ResponseInit): Response {
   })
 }
 
+function holdEventLoopUntilAborted(signal: AbortSignal): Promise<Response> {
+  return new Promise<Response>((_resolve, reject) => {
+    const keepAlive = setInterval(() => undefined, 1_000)
+    signal.addEventListener('abort', () => {
+      clearInterval(keepAlive)
+      reject(signal.reason as Error)
+    })
+  })
+}
+
 describe('createGraphQLClient', () => {
   const originalFetch = globalThis.fetch
 
@@ -47,7 +59,7 @@ describe('createGraphQLClient', () => {
 
   it('posts the query with auth headers and returns data', async () => {
     const fetchMock = mock.fn(async () => jsonResponse({ data: { ok: true } }))
-    globalThis.fetch = fetchMock as unknown as typeof fetch
+    globalThis.fetch = fetchMock
 
     const client = createGraphQLClient(ENDPOINT, { Authorization: 'JWT abc' })
     const result = await client.request('query { ok }', { id: '1' })
@@ -72,11 +84,11 @@ describe('createGraphQLClient', () => {
   })
 
   it('surfaces GraphQL errors from a 2xx response', async () => {
-    globalThis.fetch = (async () =>
+    globalThis.fetch = async () =>
       jsonResponse({
         data: null,
         errors: [{ message: 'Not authorized' }]
-      })) as typeof fetch
+      })
 
     const client = createGraphQLClient(ENDPOINT, {})
 
@@ -90,11 +102,11 @@ describe('createGraphQLClient', () => {
   })
 
   it('preserves GraphQL errors from a non-2xx response', async () => {
-    globalThis.fetch = (async () =>
+    globalThis.fetch = async () =>
       jsonResponse(
         { errors: [{ message: 'Bad request' }] },
         { status: 400, statusText: 'Bad Request' }
-      )) as typeof fetch
+      )
 
     const client = createGraphQLClient(ENDPOINT, {})
 
@@ -108,11 +120,11 @@ describe('createGraphQLClient', () => {
   })
 
   it('handles a non-JSON non-2xx response', async () => {
-    globalThis.fetch = (async () =>
+    globalThis.fetch = async () =>
       new Response('<html>Bad Gateway</html>', {
         status: 502,
         statusText: 'Bad Gateway'
-      })) as typeof fetch
+      })
 
     const client = createGraphQLClient(ENDPOINT, {})
 
@@ -126,11 +138,11 @@ describe('createGraphQLClient', () => {
   })
 
   it('rejects a 2xx response whose body is not JSON', async () => {
-    globalThis.fetch = (async () =>
+    globalThis.fetch = async () =>
       new Response('<html>OK</html>', {
         status: 200,
         statusText: 'OK'
-      })) as typeof fetch
+      })
 
     const client = createGraphQLClient(ENDPOINT, {})
 
@@ -144,24 +156,15 @@ describe('createGraphQLClient', () => {
 
   it('aborts a request that exceeds the timeout', async () => {
     globalThis.fetch = ((_url: string, init?: RequestInit) =>
-      new Promise<Response>((_resolve, reject) => {
-        // AbortSignal.timeout() uses an unref'd timer, so hold the event loop
-        // open until the abort fires (or give up if it never does).
-        const keepAlive = setTimeout(
-          () => reject(new Error('fake fetch was never aborted')),
-          5_000
-        )
-        init?.signal?.addEventListener('abort', () => {
-          clearTimeout(keepAlive)
-          reject(init.signal?.reason)
-        })
-      })) as unknown as typeof fetch
+      holdEventLoopUntilAborted(init?.signal as AbortSignal)) as typeof fetch
 
     const client = createGraphQLClient(ENDPOINT, {}, { timeoutMs: 20 })
 
     await assert.rejects(client.request('query { ok }'), (error: unknown) => {
       assert.ok(error instanceof Error)
       assert.match(error.message, /timed out after 20ms/)
+      assert.ok(error instanceof GraphQLTransportError)
+      assert.equal(error.endpoint, ENDPOINT)
       assert.equal((error.cause as Error).name, 'TimeoutError')
       return true
     })

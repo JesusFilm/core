@@ -4,12 +4,12 @@ import { print } from 'graphql'
 
 import { env } from '../env'
 import { getFirebaseClient } from '../services/firebase'
+import { toErrorMessage } from '../utils/errorMessage'
 
 interface GraphQLResponseError {
   message: string
 }
 
-// Mirrors the `error.response.errors` shape callers already inspect
 export class GraphQLClientError extends Error {
   constructor(
     message: string,
@@ -20,6 +20,22 @@ export class GraphQLClientError extends Error {
   }
 }
 
+export class GraphQLTransportError extends Error {
+  constructor(
+    message: string,
+    readonly endpoint: string,
+    cause: unknown
+  ) {
+    super(message, { cause })
+    this.name = 'GraphQLTransportError'
+  }
+
+  get causeCode(): string | undefined {
+    const code = (this.cause as { code?: unknown } | null | undefined)?.code
+    return typeof code === 'string' ? code : undefined
+  }
+}
+
 export interface GraphQLClient {
   request: <Result, Variables = Record<string, unknown>>(
     document: string | TadaDocumentNode<Result, Variables>,
@@ -27,7 +43,6 @@ export interface GraphQLClient {
   ) => Promise<Result>
 }
 
-// Caching for Firebase auth token and GraphQL client
 let cachedFirebaseAuthToken: string | undefined
 let cachedFirebaseAuthTokenIssueTime: number | undefined
 let cachedGraphQLClient: GraphQLClient | undefined
@@ -35,7 +50,6 @@ let cachedGraphQLClientAuthToken: string | undefined
 
 async function getFirebaseAuthToken(): Promise<string> {
   const now = Date.now()
-  // 55 minutes in ms
   const TOKEN_EXPIRY_MS = 55 * 60 * 1000
   if (
     cachedFirebaseAuthToken &&
@@ -54,8 +68,6 @@ async function getFirebaseAuthToken(): Promise<string> {
   return cachedFirebaseAuthToken
 }
 
-// Upper bound on a single GraphQL round trip. The importer processes files
-// sequentially, so a request that never settles would stall the whole run.
 export const GRAPHQL_REQUEST_TIMEOUT_MS = 60_000
 
 interface GraphQLResponseBody {
@@ -69,7 +81,6 @@ async function parseResponseBody(
   try {
     return (await response.json()) as GraphQLResponseBody
   } catch {
-    // Non-JSON body (e.g. an HTML error page from a proxy)
     return undefined
   }
 }
@@ -93,13 +104,15 @@ export function createGraphQLClient(
           signal: AbortSignal.timeout(timeoutMs)
         })
       } catch (error) {
-        if (error instanceof Error && error.name === 'TimeoutError') {
-          throw new Error(
-            `GraphQL request to ${endpoint} timed out after ${timeoutMs}ms`,
-            { cause: error }
-          )
-        }
-        throw error
+        const isTimeout =
+          error instanceof Error && error.name === 'TimeoutError'
+        throw new GraphQLTransportError(
+          isTimeout
+            ? `GraphQL request to ${endpoint} timed out after ${timeoutMs}ms`
+            : `GraphQL request to ${endpoint} failed: ${toErrorMessage(error)}`,
+          endpoint,
+          error
+        )
       }
       const body = await parseResponseBody(response)
       const errors = body?.errors

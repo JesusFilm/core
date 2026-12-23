@@ -23,7 +23,6 @@ describe('evaluatePreconditions', () => {
       ['"x", "abc"', 'proceed'],
       ['*', 'proceed'],
       ['"x"', 'failed'],
-      // Strong comparison: a weak tag never matches.
       ['W/"abc"', 'failed']
     ])('%s → %s', (value, outcome) => {
       expect(evaluate({ 'if-match': value })).toBe(outcome)
@@ -60,7 +59,6 @@ describe('evaluatePreconditions', () => {
     expect(evaluate({ 'if-unmodified-since': 'yesterday' })).toBe('proceed')
   })
 
-  // ISO 8601 is not an HTTP-date, although `Date.parse` accepts it.
   it('ignores ISO 8601 dates', () => {
     expect(evaluate({ 'if-unmodified-since': '2026-12-04' })).toBe('proceed')
     expect(evaluate({ 'if-modified-since': '2026-12-05' })).toBe('proceed')
@@ -70,8 +68,6 @@ describe('evaluatePreconditions', () => {
   })
 
   describe('at the RFC 850 fifty-year boundary', () => {
-    // On 2026-12-11, 31-Dec-76 is more than 50 years ahead as 2076, so it
-    // means 1976: the object was modified after it.
     beforeEach(() => {
       vi.useFakeTimers({ toFake: ['Date'] })
       vi.setSystemTime(new Date('2026-12-11T00:00:00Z'))

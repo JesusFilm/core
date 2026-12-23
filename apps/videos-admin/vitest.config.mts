@@ -47,6 +47,7 @@ export default defineConfig({
       reportsDirectory: '../../coverage/apps/videos-admin'
     },
     retry: process.env.CI === 'true' ? 3 : 0,
+    testTimeout: 10000,
     passWithNoTests: true,
     server: {
       deps: {

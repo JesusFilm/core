@@ -377,13 +377,16 @@ describe('VideoCreateForm', () => {
       return screen.getAllByRole('option').map((option) => option.textContent)
     }
 
-    it('offers only collections, episodes, feature films, short films and series under a collection', async () => {
+    it('offers every label under a collection', async () => {
       expect(await renderWithParent('collection')).toEqual([
         'Collection',
         'Episode',
         'Feature Film',
+        'Clip',
         'Series',
-        'Short Film'
+        'Short Film',
+        'Trailer/Preview',
+        'Behind The Scenes'
       ])
     })
 
@@ -424,15 +427,16 @@ describe('VideoCreateForm', () => {
       expect(await screen.findByRole('alert')).toHaveTextContent(/no children/i)
     })
 
-    it('only suggests labels selectable under this parent, omitting Clip under a collection', async () => {
+    it('suggests every non-container label under a collection', async () => {
       const user = userEvent.setup()
       await renderWithParent('collection')
 
       await user.click(screen.getByRole('option', { name: 'Series' }))
 
       const alert = await screen.findByRole('alert')
-      expect(alert).toHaveTextContent('Episode, Feature Film or Short Film')
-      expect(alert).not.toHaveTextContent('Clip')
+      expect(alert).toHaveTextContent(
+        'Episode, Feature Film, Clip, Short Film, Trailer/Preview or Behind The Scenes'
+      )
     })
 
     it('pre-selects clip for a feature film parent', async () => {

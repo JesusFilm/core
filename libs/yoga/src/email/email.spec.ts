@@ -19,7 +19,7 @@ describe('email', () => {
   const OLD_ENV = process.env
 
   beforeEach(() => {
-    process.env = { ...OLD_ENV } // make a copy,
+    process.env = { ...OLD_ENV }
     mockNodeMailer.createTransport = vi.fn().mockReturnValue({
       sendMail: sendEmailMock
     })

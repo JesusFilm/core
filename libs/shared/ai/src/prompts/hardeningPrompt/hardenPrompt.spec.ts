@@ -46,28 +46,23 @@ describe('hardenPrompt', () => {
   })
 
   it('should maintain the correct escape sequence even with nested escapes', () => {
-    // This tests the order of escape operations
     const complexNested = '\\`«text»\\`'
     const expected = '«\\\\\\`\\u00ABtext\\u00BB\\\\\\`»'
     expect(hardenPrompt(complexNested)).toBe(expected)
   })
 
   it('should not double-escape already escaped characters', () => {
-    // The hardenPrompt function only escapes actual characters, not already escaped sequences
     const alreadyEscaped = '\\\\`'
-    const expected = '«\\\\\\\\\\`»' // Each backslash gets escaped, then the backtick
+    const expected = '«\\\\\\\\\\`»'
     expect(hardenPrompt(alreadyEscaped)).toBe(expected)
   })
 
   it('should be reversible with a proper unescape function', () => {
-    // This test verifies that the escaping mechanism can theoretically be reversed
-    // Not testing actual implementation of an unescape function
     const original = 'Test with `backticks`, \\backslashes\\ and «guillemets»'
     const hardened = hardenPrompt(original)
 
-    // Manually reverse the escaping for this test
     const unescaped = hardened
-      .slice(1, -1) // Remove the outer guillemets
+      .slice(1, -1)
       .replace(/\\u00AB/g, '«')
       .replace(/\\u00BB/g, '»')
       .replace(/\\`/g, '`')
