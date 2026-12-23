@@ -290,7 +290,15 @@ describe('v2 response cache', () => {
       `media-languages?ids=${list(21, 'a')}`,
       `media-languages?ids=${list(21, 'b')}`
     ],
-    ['media-countries?ids=a,b', 'media-countries?ids=a&expand=b']
+    ['media-countries?ids=a,b', 'media-countries?ids=a&expand=b'],
+    [
+      'media-components/1/languages?platform=ios&apiKey=other-key',
+      'media-components/1/languages?platform=ios&apiKey=607f41540b2ca6.32427244'
+    ],
+    [
+      'media-components/1/languages/529?platform=ios&apiKey=other-key',
+      'media-components/1/languages/529?platform=ios&apiKey=607f41540b2ca6.32427244'
+    ]
   ])('does not share an entry between %s and %s', async (first, second) => {
     const upstreamCalls = (): number =>
       apolloQuery.mock.calls.length +
@@ -325,6 +333,16 @@ describe('v2 response cache', () => {
       ])
     }
   )
+
+  it.each([
+    'media-components/1_jf-0-0/languages?platform=ios',
+    'media-components/1_jf-0-0/languages/529?platform=ios'
+  ])('shares one entry for %s across ordinary API keys', async (path) => {
+    await get(`${path}&apiKey=first-key`)
+    await get(`${path}&apiKey=second-key`)
+
+    expect(findUniqueVideo).toHaveBeenCalledTimes(1)
+  })
 
   it('serves a repeated request from the cache', async () => {
     await get('media-components?ids=529')

@@ -5,7 +5,10 @@ import { prisma as mediaPrisma } from '@core/prisma/media/client'
 
 import { generateCacheKey } from '../../../../../../../lib/cache'
 import { getWithStaleCacheForRequest } from '../../../../../../../lib/cacheBypass'
-import { findDownloadWithFallback } from '../../../../../../../lib/downloadHelpers'
+import {
+  findDownloadWithFallback,
+  usesDistroDownloads
+} from '../../../../../../../lib/downloadHelpers'
 import { getDefaultPlatformForApiKey } from '../../../../../../../lib/getPlatformFromApiKey'
 import { buildLinkHref } from '../../../../../../../lib/links'
 import {
@@ -165,7 +168,7 @@ mediaComponentLanguage.openapi(route, async (c) => {
       languageId,
       expand,
       platform,
-      apiKey
+      distroDownloads: usesDistroDownloads(apiKey)
     }
   )
 
