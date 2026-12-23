@@ -21,9 +21,23 @@ async function assertAdminJourneyAccess(
   const [journey, role] = await Promise.all([
     db.journey.findUnique({
       where: { id: journeyId, deletedAt: null },
-      include: { userJourneys: true, team: { include: { userTeams: true } } }
+      select: {
+        template: true,
+        userJourneys: {
+          where: { userId },
+          select: { userId: true, role: true }
+        },
+        team: {
+          select: {
+            userTeams: {
+              where: { userId },
+              select: { userId: true, role: true }
+            }
+          }
+        }
+      }
     }),
-    db.userRole.findUnique({ where: { userId } })
+    db.userRole.findUnique({ where: { userId }, select: { roles: true } })
   ])
   if (
     !journey ||

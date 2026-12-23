@@ -222,10 +222,9 @@ redacted check failures.
 Keep explicit isolated Postgres URLs, the restricted authorization login on the
 same Users database and dedicated matching Redis settings for all workers.
 Port `6379` is rejected. Existing pre-MCP application settings remain outside
-this cleanup. On this branch the upload contract still requires matching
-`MCP_MEDIA_INGRESS_URL` in Media and Admin when image uploads are enabled.
-Upload routing and ingress cleanup remain owned by #10957 and PR #10960;
-reconcile shared launcher/documentation files when integrating those changes.
+this cleanup. File uploads use the shared Gateway-to-Media GraphQL operations
+from #10957 and PR #10960, then transfer directly to Images or Mux. No public
+Media upload ingress or `MCP_MEDIA_INGRESS_URL` in Media or Admin is required.
 Staging injection and deployed checks remain with #10941, #10583 and #10947.
 
 ## Configure, start, check and stop
@@ -353,9 +352,9 @@ content-only work through participant loss/recovery. For direct-provider uploads
 follow [the Media setup](LOCAL_MEDIA.md) and
 [the upload contract](../../apis/api-media/README.mcp-image-upload.md). The local launcher
 checks direct-upload configuration without provisioning staging storage. Keep
-existing job, provider and public ingress bindings for applicable controlled
-observations. Upload, fallback and generation checks remain pending until their
-results are recorded.
+generation job and provider bindings for applicable controlled observations.
+Direct image/video transfer, readiness, separate attachment and generation checks
+remain pending until their results are recorded under #11177 and #10947.
 
 ## Rollback after source retirement
 

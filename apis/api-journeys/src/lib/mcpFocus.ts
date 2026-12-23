@@ -11,10 +11,10 @@ export async function mcpFocusStep(
 ): Promise<string | null> {
   const resolve = (reference: BlockReference): string | undefined =>
     'id' in reference ? reference.id : idMap[reference.local]
-  const targets: string[] = []
+  const targets: Array<{ id: string; removed: boolean }> = []
   for (const command of commands) {
     if (
-      command.type.endsWith('_remove') ||
+      (command.type.endsWith('_remove') && !('block' in command)) ||
       command.type === 'steps_reorder' ||
       command.type === 'menu_create' ||
       command.type === 'graph_auto_arrange'
@@ -33,16 +33,30 @@ export async function mcpFocusStep(
     else if ('question' in command) target = resolve(command.question)
     else if ('target' in command && 'owner' in command.target)
       target = resolve(command.target.owner)
-    if (target) targets.push(target)
+    if (target)
+      targets.push({ id: target, removed: command.type.endsWith('_remove') })
   }
   if (!targets.length) return null
+  const removedIds = targets
+    .filter((target) => target.removed)
+    .map((target) => target.id)
+  const removedBlocks = removedIds.length
+    ? await tx.block.findMany({
+        where: { journeyId, id: { in: removedIds } },
+        select: { id: true, parentBlockId: true }
+      })
+    : []
+  const removedParents = new Map(
+    removedBlocks.map((block) => [block.id, block.parentBlockId])
+  )
   const blocks = await tx.block.findMany({
     where: { journeyId, deletedAt: null },
     select: { id: true, typename: true, parentBlockId: true }
   })
   const byId = new Map(blocks.map((block) => [block.id, block]))
   for (const target of targets.reverse()) {
-    let block = byId.get(target)
+    const targetId = target.removed ? removedParents.get(target.id) : target.id
+    let block = targetId ? byId.get(targetId) : undefined
     const visited = new Set<string>()
     while (block && !visited.has(block.id)) {
       visited.add(block.id)

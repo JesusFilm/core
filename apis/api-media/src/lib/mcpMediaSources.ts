@@ -533,13 +533,15 @@ export function createMediaSourceHandler(
           }
           data = { items, hasMore: images.length > take }
         } else if (search.source === 'unsplash') {
+          const page = Math.floor(skip / take) + 1
+          const result = await providers.searchUnsplash(
+            query || 'nature',
+            page,
+            take
+          )
           data = {
-            items: await providers.searchUnsplash(
-              query || 'nature',
-              Math.floor(skip / take) + 1,
-              take
-            ),
-            hasMore: true
+            items: result.items,
+            hasMore: result.items.length > 0 && page < result.totalPages
           }
         } else if (search.source === 'youTube') {
           data = {
