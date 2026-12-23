@@ -6,7 +6,8 @@ locals {
     webhooks = { priority = 100, values = ["/events", "/healthz"] }
     locks    = { priority = 110, values = ["/", "/lock", "/locks"] }
     applies  = { priority = 120, values = ["/apply/lock", "/apply/unlock"] }
-    jobs     = { priority = 130, values = ["/jobs/*", "/static/*"] }
+    # "?*" requires a job ID. "*" also matches slashes, so this covers /jobs/<id>/ws.
+    jobs = { priority = 130, values = ["/jobs/?*", "/static/*"] }
   }
 }
 
