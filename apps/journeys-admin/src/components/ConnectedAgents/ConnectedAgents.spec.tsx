@@ -2552,11 +2552,15 @@ If the list is empty, tell me that no journeys are available to this connection 
   })
 
   it.each([
-    ['Copy MCP URL', 'Link copied'],
-    ['Copy setup prompt', 'Prompt copied']
+    ['Copy MCP URL', 'Link copied', 'Could not copy the link. Try again.'],
+    [
+      'Copy setup prompt',
+      'Prompt copied',
+      'Could not copy the setup prompt. Try again.'
+    ]
   ])(
     'keeps setup open when %s is denied and allows retry',
-    async (label, success) => {
+    async (label, success, failure) => {
       const user = userEvent.setup()
       const writeText = vi
         .fn()
@@ -2581,47 +2585,140 @@ If the list is empty, tell me that no journeys are available to this connection 
       const copy = screen.getByRole('button', { name: label })
       copy.focus()
       await user.keyboard('{Enter}')
-      expect(await screen.findByRole('alert')).toHaveTextContent(
-        'Could not copy the link. Try again.'
-      )
+      expect(await screen.findByRole('alert')).toHaveTextContent(failure)
       expect(screen.getByRole('dialog')).toBeVisible()
       expect(copy).toHaveFocus()
       await user.keyboard('{Enter}')
       expect(await screen.findByText(success)).toBeVisible()
-      expect(
-        screen.queryByText('Could not copy the link. Try again.')
-      ).not.toBeInTheDocument()
+      expect(screen.queryByText(failure)).not.toBeInTheDocument()
       expect(screen.getByRole('dialog')).toBeVisible()
       expect(writeText).toHaveBeenCalledTimes(2)
     }
   )
 
-  it('preserves contextual View only upgrade help through the access setup route', async () => {
-    await router.push('/agents?help=access#setup')
-    render(
-      <FlagsProvider flags={{ nextstepsMcp: true }}>
-        <McpOnboardingProvider
-          value={{ issuer: null, publicUrl: 'https://mcp.example/mcp' }}
-        >
-          <AgentSetup />
-        </McpOnboardingProvider>
-      </FlagsProvider>
-    )
-    expect(await screen.findByRole('dialog')).toBeVisible()
-    expect(screen.getByText('Connection access')).toBeVisible()
-    expect(screen.getByText(/Your agent has View only access/)).toBeVisible()
-    expect(screen.getByRole('heading', { name: 'Manual setup' })).toBeVisible()
-    expect(screen.getByRole('heading', { name: 'Agent setup' })).toBeVisible()
-    expect(
-      screen.getByRole('link', { name: 'ChatGPT setup guide' })
-    ).toBeVisible()
-    fireEvent.click(screen.getByRole('button', { name: 'Done' }))
-    await waitFor(() =>
-      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
-    )
-    expect(router.asPath).toBe('/agents')
-    expect(screen.getByRole('button', { name: 'Add an agent' })).toHaveFocus()
-  })
+  it.each([
+    { policy: 'eligible-journeys', editLabel: 'View and edit', journeys: [] },
+    {
+      policy: 'fixed-journeys',
+      editLabel: 'View and edit drafts',
+      journeys: connection.journeys
+    }
+  ])(
+    'follows the access setup help through $policy edit and approval controls',
+    async ({ policy, editLabel, journeys }) => {
+      const review = vi.fn()
+      const approve = vi.fn()
+      const row: AgentConnection = {
+        ...connection,
+        policy,
+        policyVersion: 1,
+        journeys
+      }
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (url: string, init: RequestInit) => {
+          if (url.endsWith('/access-options'))
+            return Response.json({ journeys })
+          if (url.endsWith('/access-review')) {
+            review(JSON.parse(init.body as string))
+            return Response.json({
+              reviewToken: 'access-review',
+              version: 7,
+              mode: 'edit',
+              journeys
+            })
+          }
+          if (url.endsWith('/access-approve')) {
+            approve(JSON.parse(init.body as string))
+            row.version = 8
+            row.mode = 'edit'
+            return Response.json({ version: 8, status: 'active' })
+          }
+          return Response.json({
+            csrf: 'csrf',
+            connections: [row],
+            nextCursor: null
+          })
+        })
+      )
+      await router.push('/agents?help=access#setup')
+      render(
+        <FlagsProvider flags={{ nextstepsMcp: true }}>
+          <McpOnboardingProvider
+            value={{
+              issuer: 'https://auth.example',
+              publicUrl: 'https://mcp.example/mcp'
+            }}
+          >
+            <AgentSetup />
+            <ConnectedAgents issuer="https://auth.example" />
+          </McpOnboardingProvider>
+        </FlagsProvider>
+      )
+      expect(await screen.findByRole('dialog')).toBeVisible()
+      expect(screen.getByText('Connection access')).toBeVisible()
+      const help = screen.getByText(
+        /Your agent has View only access/
+      ).textContent
+      expect(help).toContain(
+        'View and edit for connections that can access eligible journeys'
+      )
+      expect(help).toContain(
+        'View and edit drafts for connections limited to selected journeys'
+      )
+      expect(
+        screen.getByRole('heading', { name: 'Manual setup' })
+      ).toBeVisible()
+      expect(screen.getByRole('heading', { name: 'Agent setup' })).toBeVisible()
+      expect(
+        screen.getByRole('link', { name: 'ChatGPT setup guide' })
+      ).toBeVisible()
+      fireEvent.click(screen.getByRole('button', { name: 'Done' }))
+      await waitFor(() =>
+        expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+      )
+      expect(router.asPath).toBe('/agents')
+      expect(screen.getByRole('button', { name: 'Add an agent' })).toHaveFocus()
+
+      const edit = await screen.findByRole('button', {
+        name: 'Edit connection connection-a'
+      })
+      expect(help).toContain(edit.textContent)
+      fireEvent.click(edit)
+      expect(
+        screen.getByRole('combobox', { name: 'Access' })
+      ).toHaveTextContent('View only')
+      await waitFor(() =>
+        expect(screen.getByRole('combobox', { name: 'Access' })).toBeEnabled()
+      )
+      fireEvent.mouseDown(screen.getByRole('combobox', { name: 'Access' }))
+      const editAccess = screen.getByRole('option', { name: editLabel })
+      expect(help).toContain(editAccess.textContent)
+      fireEvent.click(editAccess)
+      const save = saveButton()
+      expect(help).toContain(save.textContent)
+      fireEvent.click(save)
+      await findReviewedSave()
+      expect(review).toHaveBeenCalledWith({
+        csrf: 'csrf',
+        expectedVersion: 7,
+        clientId: 'client-a',
+        mode: 'edit',
+        journeyIds: journeys.map(({ id }) => id)
+      })
+      expect(approve).not.toHaveBeenCalled()
+      fireEvent.click(saveButton())
+      await waitFor(() =>
+        expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+      )
+      expect(approve).toHaveBeenCalledWith({
+        csrf: 'csrf',
+        clientId: 'client-a',
+        expectedVersion: 7,
+        reviewToken: 'access-review'
+      })
+    }
+  )
 
   it('copies the configured resource URL even when the OAuth issuer is missing', async () => {
     const writeText = vi.fn(async () => undefined)
