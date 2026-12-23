@@ -8,6 +8,7 @@ import { OfferedLanguage, OfferedSet } from './offered'
 import {
   AgentsSource,
   BibleCitationRecord,
+  LanguageRef,
   ListingRecord,
   LocalizedText,
   MediaRecord,
@@ -39,6 +40,7 @@ export interface ParentRef {
 export interface ChildEntry {
   id: string
   title: string
+  playable: boolean
   durationSeconds: number | null
   imageUrl: string | null
   order: number
@@ -58,6 +60,7 @@ export interface SearchResult {
   collection: string
   parent: ParentRef | null
   title: string
+  playable: boolean
   durationSeconds: number | null
   imageUrl: string | null
 }
@@ -68,6 +71,8 @@ export interface SearchResponse {
   total: number
   results: SearchResult[]
   nextCursor: string | null
+  hint?: string
+  terms: typeof TERMS
 }
 
 export interface VideoMedia {
@@ -117,6 +122,11 @@ export type AgentsErrorCode =
   | 'not_offered'
   | 'bad_request'
   | 'upstream_error'
+
+export type NotOfferedReason =
+  | 'not_in_v1'
+  | 'unknown_language'
+  | 'video_not_in_language'
 
 export class AgentsError extends Error {
   constructor(
@@ -215,25 +225,59 @@ function languageCode(language: string | undefined): string {
   return code === '' ? DEFAULT_LANGUAGE : code
 }
 
+function canonicalCase(code: string): string {
+  return code
+    .split('-')
+    .map((subtag, index) => {
+      if (index === 0) return subtag
+      if (/^[a-z]{4}$/.test(subtag)) {
+        return subtag.charAt(0).toUpperCase() + subtag.slice(1)
+      }
+      if (/^[a-z]{2}$/.test(subtag)) return subtag.toUpperCase()
+      return subtag
+    })
+    .join('-')
+}
+
+function isPlayable(record: ListingRecord): boolean {
+  return record.label !== COLLECTION_TYPE && record.variant != null
+}
+
 function notOffered(
   code: string,
   languages: OfferedLanguage[],
-  videoId?: string
+  reason: NotOfferedReason | undefined,
+  { videoId, catalogName }: { videoId?: string; catalogName?: string } = {}
 ): AgentsError {
+  const retry = 'Retry with one of languages.'
+  const messages: Record<NotOfferedReason, string> = {
+    not_in_v1: `${catalogName ?? code} ("${code}") is in the Jesus Film catalog but is not offered in Arclight for AI v1 yet. ${retry}`,
+    unknown_language: `"${code}" is not a language code in the Jesus Film catalog. Use a BCP-47 code such as "es". ${retry}`,
+    video_not_in_language: `Video "${videoId}" is not offered in "${code}": it lacks a ${code} stream, title or description. ${retry}`
+  }
   const message =
-    videoId == null
-      ? `Language "${code}" is not offered.`
-      : `Video "${videoId}" is not offered in "${code}".`
-  return new AgentsError(
-    'not_offered',
-    404,
-    `${message} Retry with one of languages.`,
-    {
-      ...(videoId == null ? {} : { videoId }),
-      language: code,
-      languages: languages.map((l) => l.bcp47)
-    }
-  )
+    reason == null
+      ? `"${code}" is not offered in Arclight for AI v1. ${retry}`
+      : messages[reason]
+  return new AgentsError('not_offered', 404, message, {
+    ...(videoId == null ? {} : { videoId }),
+    language: code,
+    ...(reason == null ? {} : { reason }),
+    languages: languages.map((l) => l.bcp47)
+  })
+}
+
+function emptySearchHint(
+  language: OfferedLanguage,
+  query: string,
+  collection: string | undefined,
+  offeredCount: number
+): string {
+  const scope = collection == null ? '' : ` in ${collection}`
+  if (query === '' || offeredCount === 0) {
+    return `Nothing${scope} is offered in ${language.name} ("${language.bcp47}"). Try another language from GET /agents/v1/languages${collection == null ? '' : ' or drop collection'}.`
+  }
+  return `No ${language.name} title${scope} contains every word of "${query}". Search matches titles in ${language.name} only, not descriptions or other languages. Try fewer or different words, or omit q to list all ${offeredCount} titles${scope} offered in "${language.bcp47}".`
 }
 
 export interface SearchInput {
@@ -292,10 +336,33 @@ export function createAgentsService(
     return offered
   }
 
+  async function outsideV1(
+    code: string,
+    languages: OfferedLanguage[],
+    videoId?: string
+  ): Promise<AgentsError> {
+    let catalogLanguage: LanguageRef | undefined
+    try {
+      for (const candidate of new Set([code, canonicalCase(code)])) {
+        catalogLanguage ??= (await source.findLanguages(candidate))[0]
+      }
+    } catch (error) {
+      if (!(error instanceof SourceError)) throw error
+      return notOffered(code, languages, undefined, { videoId })
+    }
+    if (catalogLanguage == null) {
+      return notOffered(code, languages, 'unknown_language', { videoId })
+    }
+    return notOffered(code, languages, 'not_in_v1', {
+      videoId,
+      catalogName: catalogLanguage.name
+    })
+  }
+
   async function offeredEntry(code: string): Promise<OfferedLanguage> {
     const offered = await offeredSet()
     const entry = offered.find((l) => l.bcp47 === code)
-    if (entry == null) throw notOffered(code, offered)
+    if (entry == null) throw await outsideV1(code, offered)
     return entry
   }
 
@@ -324,13 +391,19 @@ export function createAgentsService(
     languageId: string
   }> {
     const { item, media } = await curatedVideo(id)
-    const languages = videoLanguages(media, await offeredSet())
+    const offered = await offeredSet()
+    const languages = videoLanguages(media, offered)
     const entry = languages.find((l) => l.bcp47 === code)
     const match = media.variantLanguages.find(
       (v) => v.code === code && isTranslated(media, v.id)
     )
-    if (entry == null || match == null) throw notOffered(code, languages, id)
-    return { item, media, entry, languages, languageId: match.id }
+    if (entry != null && match != null) {
+      return { item, media, entry, languages, languageId: match.id }
+    }
+    if (!offered.some((l) => l.bcp47 === code)) {
+      throw await outsideV1(code, languages, id)
+    }
+    throw notOffered(code, languages, 'video_not_in_language', { videoId: id })
   }
 
   async function childrenPage(
@@ -348,6 +421,7 @@ export function createAgentsService(
         {
           id: childId,
           title: record.title,
+          playable: isPlayable(record),
           durationSeconds: durationOf(record),
           imageUrl: record.imageUrl,
           order: index + 1,
@@ -419,6 +493,7 @@ export function createAgentsService(
                   title: listing.get(item.parentId)?.title ?? null
                 },
           title: record.title,
+          playable: isPlayable(record),
           durationSeconds: durationOf(record),
           imageUrl: record.imageUrl
         }
@@ -426,12 +501,24 @@ export function createAgentsService(
     })
 
     const end = offset + pageSize(limit)
+    const offeredCount = items.filter((i) => listing.has(i.id)).length
+    const hint =
+      matches.length > 0
+        ? undefined
+        : emptySearchHint(
+            entry,
+            terms.length > 0 ? query : '',
+            wanted,
+            offeredCount
+          )
     return {
       language: entry,
       query,
       total: matches.length,
       results: matches.slice(offset, end),
-      nextCursor: end < matches.length ? String(end) : null
+      nextCursor: end < matches.length ? String(end) : null,
+      ...(hint == null ? {} : { hint }),
+      terms: TERMS
     }
   }
 
