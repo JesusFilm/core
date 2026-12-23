@@ -478,9 +478,7 @@ describe('media job owner with controlled database and authority', () => {
       const activityAtSettlement: boolean[] = []
       vi.mocked(postJson).mockImplementation(async (url, ...args) => {
         if (url.endsWith('/settle')) {
-          activityAtSettlement.push(
-            f.operations.has('media-generation:' + id)
-          )
+          activityAtSettlement.push(f.operations.has('media-generation:' + id))
           if (settlementFails) throw new Error('Settlement unavailable')
         }
         return authority(url, ...args)
