@@ -18,12 +18,16 @@ vi.mock('@core/prisma/media/client', async () => ({
 // Bypass the cache layer (which would otherwise open a real Redis
 // connection) so the route's fetchFn always runs against the mocked
 // Prisma client.
+const { cacheKeysUsed } = vi.hoisted(() => ({ cacheKeysUsed: [] as string[] }))
 vi.mock('../../../../lib/cacheBypass', () => ({
   getWithStaleCacheForRequest: async (
     _c: unknown,
-    _key: string,
+    key: string,
     fetchFn: () => Promise<unknown>
-  ) => await fetchFn()
+  ) => {
+    cacheKeysUsed.push(key)
+    return await fetchFn()
+  }
 }))
 
 // The detail route mounted under the list router transitively imports the
@@ -132,6 +136,15 @@ describe('GET /media-components', () => {
       select: { variants: VariantsArgs }
     }) => Promise.resolve([jesusVideo(args.select.variants)])) as never)
     mediaPrismaMock.video.count.mockResolvedValue(1)
+    cacheKeysUsed.length = 0
+  })
+
+  it('caches responses separately per apiSessionId', async () => {
+    await app.request('/media-components?ids=1_jf-0-0&apiSessionId=a')
+    await app.request('/media-components?ids=1_jf-0-0&apiSessionId=b')
+
+    expect(cacheKeysUsed).toHaveLength(2)
+    expect(cacheKeysUsed[0]).not.toBe(cacheKeysUsed[1])
   })
 
   it('reports the same Variant as the detail endpoint: the published English one', async () => {

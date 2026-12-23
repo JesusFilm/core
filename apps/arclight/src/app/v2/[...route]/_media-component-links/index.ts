@@ -139,7 +139,7 @@ mediaComponentLinks.openapi(route, async (c) => {
       return {
         _links: {
           self: {
-            href: buildLinkHref('mediaComponents', queryObject)
+            href: buildLinkHref('media-component-links', queryObject)
           }
         },
         _embedded: {

@@ -164,7 +164,8 @@ mediaComponents.openapi(route, async (c) => {
     subTypes,
     languageIds,
     ids,
-    metadataLanguageTags
+    metadataLanguageTags,
+    apiSessionId
   })
 
   const response = await getWithStaleCacheForRequest(c, cacheKey, async () => {
