@@ -1,5 +1,10 @@
-import { env } from '../env'
-import { getGraphQLClient } from '../gql/graphqlClient'
+import {
+  GraphQLClientError,
+  GraphQLTransportError,
+  getGraphQLClient
+} from '../gql/graphqlClient'
+
+import { toErrorMessage } from './errorMessage'
 
 interface LanguageValidationResponse {
   language?: {
@@ -19,49 +24,16 @@ interface VideoWithEditionsResponse {
   language?: LanguageValidationResponse['language']
 }
 
-/**
- * Extract a useful message plus a hint about whether the failure was a
- * transport-level issue (connection refused / DNS / TLS / timeout) as opposed
- * to a GraphQL response error. Transport errors get a clearer prefix that
- * points at `GRAPHQL_ENDPOINT`, since the generic `graphql-request` message
- * ("Unable to connect…") hides the actual URL that was unreachable.
- */
 function describeGraphQLError(error: unknown): string {
-  const gqlErrors = (
-    error as { response?: { errors?: Array<{ message?: string }> } }
-  ).response?.errors
-  if (gqlErrors && gqlErrors.length > 0) {
-    const first = gqlErrors[0]?.message ?? 'unknown GraphQL error'
-    return `Validation query rejected by server: ${first}`
+  if (error instanceof GraphQLClientError && error.response.errors?.length) {
+    return `Validation query rejected by server: ${error.response.errors[0].message}`
   }
 
-  const raw =
-    error instanceof Error && error.message.trim().length > 0
-      ? error.message.trim()
-      : String(error)
-  const cause = (error as { cause?: unknown }).cause
-  const causeMessage =
-    cause instanceof Error && cause.message.trim().length > 0
-      ? cause.message.trim()
-      : typeof cause === 'string' && cause.trim().length > 0
-        ? cause.trim()
-        : ''
-  const causeCode =
-    typeof (cause as { code?: unknown })?.code === 'string'
-      ? (cause as { code: string }).code
-      : ''
-
-  const combined = [raw, causeMessage, causeCode].filter(Boolean).join(' | ')
-  const looksLikeTransport =
-    /unable to connect|fetch failed|ECONNREFUSED|ENOTFOUND|EAI_AGAIN|ETIMEDOUT|timed out|network|socket hang up|getaddrinfo/i.test(
-      combined
-    )
-
-  if (looksLikeTransport) {
-    return `Cannot reach GraphQL endpoint ${env.GRAPHQL_ENDPOINT} (${causeCode || 'connection failed'}). Check that GRAPHQL_ENDPOINT in .env is correct and that the backend is running and reachable from this machine.`
+  if (error instanceof GraphQLTransportError) {
+    return `Cannot reach GraphQL endpoint ${error.endpoint} (${error.causeCode ?? 'connection failed'}). Check that GRAPHQL_ENDPOINT in .env is correct and that the backend is running and reachable from this machine.`
   }
 
-  return `Validation query failed: ${raw}`
+  return `Validation query failed: ${toErrorMessage(error)}`
 }
 
 export async function validateLanguage(rawLanguageId: string): Promise<void> {

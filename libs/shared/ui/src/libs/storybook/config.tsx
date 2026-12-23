@@ -5,7 +5,6 @@ import { ThemeProvider } from '../../components/ThemeProvider'
 import { sharedUiConfig } from '../sharedUiConfig'
 import { ThemeMode, ThemeName } from '../themes'
 
-// Must set parameters at component level for shared-storybook stories to work
 export const journeysAdminConfig = {
   ...sharedUiConfig,
   decorators: [
@@ -26,7 +25,6 @@ export const journeysAdminConfig = {
   }
 }
 
-// Must set parameters at component level for shared-storybook stories to work
 export const watchConfig = {
   ...sharedUiConfig,
   decorators: [
@@ -47,7 +45,6 @@ export const watchConfig = {
   }
 }
 
-// Simple components are not responsive, simplify VR testing
 export const simpleComponentConfig = {
   ...journeysAdminConfig,
   parameters: {

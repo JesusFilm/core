@@ -1,10 +1,3 @@
-/**
- * HTTP preconditions (RFC 9110 §13.2.2) evaluated against an R2 object's
- * metadata, for the cases R2 cannot answer itself: HEAD (`bucket.head` takes
- * no conditions) and choosing between 304 and 412 after `bucket.get` reports
- * that a condition failed without saying which one.
- */
-
 import { parseHttpDate } from './httpDate'
 
 export type PreconditionOutcome = 'proceed' | 'not-modified' | 'failed'
@@ -28,7 +21,6 @@ function opaque(tag: string): string {
   return isWeak(tag) ? tag.slice(2) : tag
 }
 
-/** If-Match: strong comparison, `*` matches any current representation. */
 function strongMatch(header: string, etag: string): boolean {
   if (header.trim() === '*') return true
   return entityTags(header).some(
@@ -36,14 +28,12 @@ function strongMatch(header: string, etag: string): boolean {
   )
 }
 
-/** If-None-Match: weak comparison, `*` matches any current representation. */
 function weakMatch(header: string, etag: string): boolean {
   if (header.trim() === '*') return true
   return entityTags(header).some((tag) => opaque(tag) === opaque(etag))
 }
 
-/** Last-Modified as sent, which has whole-second precision. */
-function lastModified(object: Validators): number {
+function lastModifiedAsSent(object: Validators): number {
   return Math.floor(object.uploaded.getTime() / 1000) * 1000
 }
 
@@ -63,7 +53,7 @@ export function evaluatePreconditions(
     const ifUnmodifiedSince = parseHttpDate(headers.get('if-unmodified-since'))
     if (
       ifUnmodifiedSince !== null &&
-      lastModified(object) > ifUnmodifiedSince
+      lastModifiedAsSent(object) > ifUnmodifiedSince
     ) {
       return 'failed'
     }
@@ -74,7 +64,10 @@ export function evaluatePreconditions(
     return weakMatch(ifNoneMatch, object.httpEtag) ? 'not-modified' : 'proceed'
   }
   const ifModifiedSince = parseHttpDate(headers.get('if-modified-since'))
-  if (ifModifiedSince !== null && lastModified(object) <= ifModifiedSince) {
+  if (
+    ifModifiedSince !== null &&
+    lastModifiedAsSent(object) <= ifModifiedSince
+  ) {
     return 'not-modified'
   }
   return 'proceed'

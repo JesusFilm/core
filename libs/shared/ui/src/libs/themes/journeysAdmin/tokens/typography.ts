@@ -1,6 +1,5 @@
 import { ThemeOptions } from '@mui/material/styles'
 
-// Update the Typography's variant prop options
 declare module '@mui/material/styles' {
   interface TypographyPropsVariantOverrides {
     button: false
@@ -14,14 +13,12 @@ declare module '@mui/material/styles' {
     overline2: React.CSSProperties
   }
 
-  // allow configuration using `createTheme`
   interface TypographyVariantsOptions {
     subtitle3?: React.CSSProperties
     overline2?: React.CSSProperties
   }
 }
 
-// Update the Typography's variant prop options
 declare module '@mui/material/Typography' {
   interface TypographyPropsVariantOverrides {
     subtitle3: true

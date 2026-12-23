@@ -49,7 +49,7 @@ The versioned queue message the Worker sends after every record-backed redirect 
 _Avoid_: click (QR scans are not clicks), page view, analytics row (that's the ClickHouse projection of it)
 
 **Attribution**:
-How the visitor reached the short URL, as far as the edge can tell: `qr` when the `qr` query parameter is present (QR images encode `?qr=1`; the parameter is stripped before redirecting), `unknown` when there is no user agent at all, otherwise `direct` — whether or not a Referer exists (the referrer host is recorded separately).
+How the visitor reached the short URL, as far as the edge can tell: `qr` when the query string carries `qr=1` (QR images encode `?qr=1`; the parameter is stripped before redirecting), whether or not a user agent is sent, otherwise `direct` — whether or not a Referer exists (the referrer host is recorded separately).
 _Avoid_: source (that's `utm_source`), channel
 
 ## Terminology traps
