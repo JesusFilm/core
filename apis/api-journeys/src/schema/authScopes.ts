@@ -80,6 +80,7 @@ export interface AuthScopes {
   isAnonymous: boolean
   isPublisher: boolean
   isValidInterop: boolean
+  isInTeam: string
   isSuperAdmin: boolean | (() => Promise<boolean>)
 }
 
@@ -89,6 +90,7 @@ export async function authScopes(context: Context) {
     isAnonymous: false,
     isPublisher: false,
     isValidInterop: false,
+    isInTeam: false,
     isSuperAdmin: false
   }
   switch (context.type) {

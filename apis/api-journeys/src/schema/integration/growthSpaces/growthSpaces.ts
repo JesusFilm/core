@@ -7,6 +7,7 @@ import { decryptSymmetric } from '@core/yoga/crypto'
 import { env } from '../../../env'
 import { builder } from '../../builder'
 import { IntegrationRef } from '../integration'
+import { INTEGRATION_DETAILS_ACCESS } from '../integrationDetailsAccess'
 
 import {
   IntegrationGrowthSpacesRoute,
@@ -19,10 +20,14 @@ export const IntegrationGrowthSpacesRef = builder.prismaObject('Integration', {
   variant: 'IntegrationGrowthSpaces',
   shareable: true,
   fields: (t) => ({
-    accessId: t.exposeString('accessId'),
-    accessSecretPart: t.exposeString('accessSecretPart'),
+    accessId: t.exposeString('accessId', INTEGRATION_DETAILS_ACCESS),
+    accessSecretPart: t.exposeString(
+      'accessSecretPart',
+      INTEGRATION_DETAILS_ACCESS
+    ),
     team: t.relation('team', { nullable: false }),
     routes: t.field({
+      ...INTEGRATION_DETAILS_ACCESS,
       type: [IntegrationGrowthSpacesRouteRef],
       resolve: async (integration) => {
         const fullIntegration = await prisma.integration.findUnique({
