@@ -36,8 +36,6 @@ export const yoga = createYoga<Record<string, unknown>, Context>({
     useReadinessCheck({
       endpoint: '/.well-known/apollo/server-health',
       check: async () => {
-        // if resolves, respond with 200 OK
-        // if throw, respond with 503 Service Unavailable
         await prisma.$queryRaw`SELECT 1`
       }
     })

@@ -4,7 +4,6 @@ import { addGoalsToAllSites } from '../lib/site/addGoalsToSites'
 const DEFAULT_BATCH_SIZE = 100
 
 function printUsage(): void {
-  // eslint-disable-next-line no-console
   console.log(`
 Usage:
   GOALS="goal1,goal2" pnpm nx run api-analytics:sites-add-goals

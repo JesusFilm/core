@@ -1,4 +1,5 @@
 import apiConfig from '../../libs/shared/eslint/api.mjs'
+import { noCommentsConfig } from '../../libs/shared/eslint-rules/noComments.mjs'
 import { fileURLToPath } from 'node:url'
 import { dirname } from 'node:path'
 
@@ -14,5 +15,6 @@ export default [
         tsconfigRootDir
       }
     }
-  }
+  },
+  noCommentsConfig
 ]

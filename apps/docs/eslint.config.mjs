@@ -1,4 +1,5 @@
 import nextConfig from '../../libs/shared/eslint/next.mjs'
+import { noCommentsConfig } from '../../libs/shared/eslint-rules/noComments.mjs'
 
 export default [
   ...nextConfig,
@@ -8,5 +9,6 @@ export default [
     rules: {
       '@typescript-eslint/no-unsafe-assignment': 'off'
     }
-  }
+  },
+  noCommentsConfig
 ]

@@ -7,7 +7,6 @@ const ray = 'a4d263cd293bea36'
 const documentHeaders = { accept: 'text/html', 'cf-ray': `${ray}-IAD` }
 
 function captureLogs() {
-  // The Workers test pool replaces console between hooks and test callbacks.
   const log = vi.spyOn(console, 'info').mockImplementation(() => undefined)
   vi.spyOn(console, 'error').mockImplementation(() => undefined)
   return {
@@ -239,7 +238,6 @@ describe('Watch proxy diagnostics', () => {
           status_code: 200
         }
       ])
-      // Existing correlation headers still reach the upstream unchanged.
       const forwardedRequest = fetch.mock.calls[0][0] as Request
       expect(forwardedRequest.headers.get('cf-ray')).toBe(`${ray}-IAD`)
       expect(forwardedRequest.headers.get('x-forwarded-host')).toBe(

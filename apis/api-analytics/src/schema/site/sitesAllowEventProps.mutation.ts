@@ -37,8 +37,6 @@ builder.mutationField('sitesAllowEventProps', (t) =>
           site_memberships: {
             some: { user_id: context.currentUser.id, role: 'owner' }
           },
-          // Plausible leaves the column NULL on a site that never set one, and
-          // a list filter's NOT never matches NULL, so NULL is its own case.
           OR: [
             { allowed_event_props: { equals: null } },
             { NOT: { allowed_event_props: { hasEvery: input.props } } }
