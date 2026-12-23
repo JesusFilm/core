@@ -13,6 +13,10 @@ vi.mock('../../../lib/bumpVideoUpdatedAt', () => ({
 
 describe('videoChildren/service', () => {
   describe('service', () => {
+    beforeEach(() => {
+      vi.mocked(bumpVideoAndAncestorsUpdatedAt).mockClear()
+    })
+
     it('should turn child ids array into video parent relationship', async () => {
       prismaMock.video.findMany
         .mockResolvedValueOnce([
@@ -114,6 +118,25 @@ describe('videoChildren/service', () => {
       await service()
 
       expect(bumpVideoAndAncestorsUpdatedAt).toHaveBeenCalledWith(['video2'])
+    })
+
+    it('should not bump a video whose childIds holds a duplicate of an unchanged child', async () => {
+      prismaMock.video.findMany
+        .mockResolvedValueOnce([
+          { id: 'video1' },
+          { id: 'video2' }
+        ] as unknown as Video[])
+        .mockResolvedValueOnce([
+          {
+            id: 'video1',
+            childIds: ['video2', 'video2'],
+            children: [{ id: 'video2' }]
+          }
+        ] as unknown as Video[])
+
+      await service()
+
+      expect(bumpVideoAndAncestorsUpdatedAt).toHaveBeenLastCalledWith([])
     })
 
     it('should be idempotent when run twice against unchanged data', async () => {
