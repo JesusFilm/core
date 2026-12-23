@@ -2385,7 +2385,8 @@ describe('owning structure planner', () => {
       {
         ...emptyAction('phone'),
         parentStepId: 'a',
-        phone: '123',
+        phone: '+15555555555',
+        countryCode: 'US',
         contactAction: 'call'
       },
       action('continue', 'b'),
