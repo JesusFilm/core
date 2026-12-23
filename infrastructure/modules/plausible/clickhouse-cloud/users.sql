@@ -27,3 +27,11 @@ CREATE USER IF NOT EXISTS plausible IDENTIFIED WITH sha256_password BY '<plausib
   SETTINGS PROFILE 'plausible_profile';
 GRANT SELECT, INSERT, ALTER, CREATE TABLE, CREATE DATABASE, DROP TABLE, DROP DATABASE, TRUNCATE, OPTIMIZE
   ON plausible_events_db.* TO plausible;
+
+-- Since Plausible v2.1.2 its migrations also create dictionaries (location
+-- names, acquisition channels) and SQL functions, and its queries read the
+-- dictionaries. SQL functions are global in ClickHouse, so that grant cannot be
+-- narrowed to the database. Without these, the first v3 start fails partway
+-- through its migrations (UPGRADE-v3.md).
+GRANT CREATE DICTIONARY, DROP DICTIONARY, dictGet ON plausible_events_db.* TO plausible;
+GRANT CREATE FUNCTION, DROP FUNCTION ON *.* TO plausible;

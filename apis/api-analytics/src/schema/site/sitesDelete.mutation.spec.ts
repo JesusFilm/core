@@ -52,7 +52,9 @@ describe('sitesDeleteMutation', () => {
     expect(prismaMock.sites.deleteMany).toHaveBeenCalledWith({
       where: {
         domain: { in: ['api-journeys-journey-a', 'api-journeys-journey-b'] },
-        site_memberships: { some: { role: 'owner', user_id: 1 } }
+        teams: {
+          team_memberships: { some: { user_id: 1, role: 'owner' } }
+        }
       }
     })
     expect(data).toEqual({
@@ -120,7 +122,9 @@ describe('sitesDeletePrepareMutation', () => {
     expect(prismaMock.sites.findMany).toHaveBeenCalledWith({
       where: {
         domain: { in: ['api-journeys-journey-a', 'api-journeys-journey-b'] },
-        site_memberships: { some: { role: 'owner', user_id: 1 } }
+        teams: {
+          team_memberships: { some: { user_id: 1, role: 'owner' } }
+        }
       },
       select: { id: true }
     })
