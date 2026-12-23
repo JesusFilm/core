@@ -2,6 +2,7 @@ import {
   InMemoryTransport,
   createMcpHandler
 } from '@modelcontextprotocol/server'
+import { AjvJsonSchemaValidator } from '@modelcontextprotocol/server/validators/ajv'
 import { z } from 'zod'
 
 import {
@@ -846,6 +847,143 @@ describe('media placement guidance in tool discovery', () => {
       ])
     })
   })
+})
+
+describe('media start input contract', () => {
+  const image = {
+    name: 'image.png',
+    mime: 'image/png',
+    size: 10_000_000,
+    sha256: 'a'.repeat(64)
+  }
+  const video = {
+    name: 'video.mp4',
+    mime: 'video/mp4',
+    size: 1_000_000_000,
+    sha256: 'b'.repeat(64)
+  }
+
+  it.each([
+    ['missing image file', { kind: 'image_upload' }, false],
+    ['missing video file', { kind: 'video_upload' }, false],
+    ['valid image', { kind: 'image_upload', file: image }, true],
+    ['valid video', { kind: 'video_upload', file: video }, true],
+    ...['png', 'jpg', 'jpeg', 'webp', 'gif', 'svg', 'heic', 'heif'].flatMap(
+      (extension): Array<[string, Record<string, unknown>, boolean]> =>
+        [extension, extension.toUpperCase()].map((suffix) => [
+          `Admin image filename ${suffix} with image/png MIME`,
+          { kind: 'image_upload', file: { ...image, name: `image.${suffix}` } },
+          true
+        ])
+    ),
+    ...['mp4', 'mov', 'MP4', 'MOV'].flatMap(
+      (extension): Array<[string, Record<string, unknown>, boolean]> => [
+        [
+          `video filename ${extension} for image`,
+          {
+            kind: 'image_upload',
+            file: { ...image, name: `clip.${extension}` }
+          },
+          false
+        ],
+        ...(['video/mp4', 'video/quicktime'] as const).map(
+          (mime): [string, Record<string, unknown>, boolean] => [
+            `video filename ${extension} with ${mime}`,
+            {
+              kind: 'video_upload',
+              file: { ...video, name: `clip.${extension}`, mime }
+            },
+            extension.toLowerCase() === (mime === 'video/mp4' ? 'mp4' : 'mov')
+          ]
+        )
+      ]
+    ),
+    ...[
+      'clip.png',
+      'clip.txt',
+      '../clip.png',
+      'clip\\name.png',
+      'clip\n.png'
+    ].map((name): [string, Record<string, unknown>, boolean] => [
+      `invalid video filename ${JSON.stringify(name)}`,
+      { kind: 'video_upload', file: { ...video, name } },
+      false
+    ]),
+    ['video manifest for image', { kind: 'image_upload', file: video }, false],
+    ['image manifest for video', { kind: 'video_upload', file: image }, false],
+    [
+      'oversized image',
+      { kind: 'image_upload', file: { ...image, size: 10_000_001 } },
+      false
+    ],
+    [
+      'generation without a file',
+      { kind: 'image_generation', prompt: 'A quiet garden' },
+      true
+    ],
+    [
+      'generation with a file',
+      { kind: 'image_generation', prompt: 'A quiet garden', file: image },
+      false
+    ]
+  ] satisfies Array<[string, Record<string, unknown>, boolean]>)(
+    'agrees between discovery and parsing for %s',
+    async (_label, fields, valid) => {
+      const read = vi.fn<ReadSession['read']>().mockResolvedValue({
+        contractVersion: '1',
+        journeys: [],
+        mediaAvailability: configuredMedia({
+          MCP_MEDIA_ENABLED: 'true',
+          MCP_IMAGE_UPLOADS_ENABLED: 'true',
+          MCP_VIDEO_UPLOADS_ENABLED: 'true',
+          MCP_IMAGE_GENERATION_ENABLED: 'true'
+        })
+      })
+      await withProtocol(read, async (call, listTools) => {
+        const tools = z
+          .object({
+            result: z.object({
+              tools: z.array(
+                z.object({
+                  name: z.string(),
+                  inputSchema: z.record(z.string(), z.unknown())
+                })
+              )
+            })
+          })
+          .parse(await listTools()).result.tools
+        const schema = tools.find(
+          ({ name }) => name === 'journey_media_start'
+        )!.inputSchema
+        const validate = new AjvJsonSchemaValidator().getValidator(schema)
+        const input = {
+          journeyId: 'journey',
+          idempotencyKey: 'upload',
+          ...fields
+        }
+        expect(validate(input).valid).toBe(valid)
+        expect(
+          readRequest.safeParse({ tool: 'journey_media_start', input }).success
+        ).toBe(valid)
+        read.mockClear()
+        const response = await call('journey_media_start', input)
+        if (valid) {
+          expect(response).toMatchObject({
+            result: { structuredContent: { contractVersion: '1' } }
+          })
+          expect(read).toHaveBeenCalledWith({
+            tool: 'journey_media_start',
+            input
+          })
+          return
+        }
+        expect(toolFailure.parse(response).result.structuredContent.code).toBe(
+          'VALIDATION_FAILED'
+        )
+        expect(read).not.toHaveBeenCalled()
+      })
+    }
+  )
 })
 
 describe('image transfer failure reporting protocol', () => {

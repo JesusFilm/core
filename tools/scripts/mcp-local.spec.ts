@@ -239,10 +239,8 @@ function cleanedFixture(): LocalProfiles {
   })
   Object.assign(profiles['api-media'], {
     MUX_UGC_ACCESS_TOKEN_ID: 'synthetic-token-id',
-    MUX_UGC_SECRET_KEY: secret('mux'),
-    MCP_MEDIA_INGRESS_URL: 'http://127.0.0.1:4201'
+    MUX_UGC_SECRET_KEY: secret('mux')
   })
-  profiles['journeys-admin'].MCP_MEDIA_INGRESS_URL = 'http://127.0.0.1:4201'
   profiles['api-users'].AUTH_CLIENTS = JSON.stringify([
     {
       client_id: 'existing-client',
