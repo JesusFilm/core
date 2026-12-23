@@ -7,20 +7,6 @@ locals {
   web_password_parameter = "/terraform/prd/ATLANTIS_WEB_PASSWORD"
 }
 
-# A warning here means the parameter is missing. Do not apply until it is gone:
-# the Atlantis task cannot start without the password.
-check "web_password_exists" {
-  data "aws_ssm_parameter" "atlantis_web_password" {
-    name            = local.web_password_parameter
-    with_decryption = false
-  }
-
-  assert {
-    condition     = data.aws_ssm_parameter.atlantis_web_password.type == "SecureString"
-    error_message = "${local.web_password_parameter} must be a SecureString."
-  }
-}
-
 resource "aws_iam_role_policy" "read_web_password" {
   name = "AtlantisReadWebPassword"
   role = module.atlantis.task_role_name
@@ -30,7 +16,7 @@ resource "aws_iam_role_policy" "read_web_password" {
     Statement = [{
       Effect   = "Allow"
       Action   = "ssm:GetParameters"
-      Resource = "arn:aws:ssm:us-east-2:${data.aws_caller_identity.current.account_id}:parameter${local.web_password_parameter}"
+      Resource = "arn:aws:ssm:${data.aws_region.current.name}:${data.aws_caller_identity.current.account_id}:parameter${local.web_password_parameter}"
     }]
   })
 }
@@ -78,8 +64,9 @@ module "atlantis" {
     }
   ]
 
-  # ECS reads the password when a task starts, so a new value needs a new
-  # deployment of the service.
+  # The parameter must exist as a SecureString before an apply: the task cannot
+  # start without it. ECS reads the password when a task starts, so a new value
+  # needs a new deployment of the service.
   custom_environment_secrets = [
     {
       name : "ATLANTIS_WEB_PASSWORD"

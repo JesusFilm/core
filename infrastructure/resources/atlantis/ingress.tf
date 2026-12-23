@@ -4,13 +4,15 @@
 locals {
   atlantis_paths = {
     webhooks = { priority = 100, values = ["/events", "/healthz"] }
-    locks    = { priority = 110, values = ["/", "/lock*", "/apply/*"] }
-    jobs     = { priority = 120, values = ["/jobs/*", "/static/*"] }
+    locks    = { priority = 110, values = ["/", "/lock", "/locks"] }
+    applies  = { priority = 120, values = ["/apply/lock", "/apply/unlock"] }
+    jobs     = { priority = 130, values = ["/jobs/*", "/static/*"] }
   }
 }
 
-data "aws_lb_target_group" "atlantis" {
-  name = "atlantis"
+# The module has no target group output, so take it from the listener it creates.
+data "aws_lb_listener" "https" {
+  arn = module.atlantis.alb_https_listeners_arn[0]
 }
 
 resource "aws_lb_listener_rule" "forwarded_paths" {
@@ -21,7 +23,7 @@ resource "aws_lb_listener_rule" "forwarded_paths" {
 
   action {
     type             = "forward"
-    target_group_arn = data.aws_lb_target_group.atlantis.arn
+    target_group_arn = data.aws_lb_listener.https.default_action[0].target_group_arn
   }
 
   condition {

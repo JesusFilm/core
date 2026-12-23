@@ -52,3 +52,5 @@ data "aws_ssm_parameter" "atlantis_github_webhook_secret" {
 }
 
 data "aws_caller_identity" "current" {}
+
+data "aws_region" "current" {}
