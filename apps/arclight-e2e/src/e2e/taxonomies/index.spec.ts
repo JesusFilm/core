@@ -23,7 +23,7 @@ test.describe('GET /v2/taxonomies', () => {
     expect(data).toMatchObject({
       _links: {
         self: {
-          href: expect.stringMatching(/\/v2\/taxonomies\?.+/)
+          href: expect.stringMatching(/\/v2\/taxonomies$/)
         }
       },
       _embedded: {
@@ -41,12 +41,10 @@ test.describe('GET /v2/taxonomies', () => {
             },
             _links: {
               self: {
-                href: expect.stringMatching(
-                  /\/v2\/taxonomies\/types\?apiKey=.+/
-                )
+                href: expect.stringMatching(/\/v2\/taxonomies\/types$/)
               },
               taxonomies: {
-                href: expect.stringMatching(/\/v2\/taxonomies\?apiKey=.+/)
+                href: expect.stringMatching(/\/v2\/taxonomies$/)
               }
             }
           }

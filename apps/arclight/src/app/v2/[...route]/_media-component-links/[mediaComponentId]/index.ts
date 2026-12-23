@@ -3,6 +3,7 @@ import { OpenAPIHono, createRoute, z } from '@hono/zod-openapi'
 import { ResultOf, graphql } from '@core/shared/gql'
 
 import { getApolloClient } from '../../../../../lib/apolloClient'
+import { buildLinkHref } from '../../../../../lib/links'
 import { getComponentType } from '../../../../../lib/mediaComponentType'
 import { mediaComponentSchema } from '../../mediaComponent.schema'
 
@@ -217,7 +218,6 @@ export const route = createRoute({
 mediaComponentLinksWithId.openapi(route, async (c) => {
   const mediaComponentId = c.req.param('mediaComponentId')
   const expand = c.req.query('expand') ?? ''
-  const apiKey = c.req.query('apiKey')
   const rel = c.req.query('rel') ?? ''
   const languageIds =
     c.req.query('languageIds')?.split(',').filter(Boolean) ?? []
@@ -270,20 +270,19 @@ mediaComponentLinksWithId.openapi(route, async (c) => {
       : {})
   }
 
-  const queryObject = c.req.query()
-
-  const queryString = new URLSearchParams(queryObject).toString()
-
   const response = {
     mediaComponentId,
     linkedMediaComponentIds,
     _links: {
       self: {
-        href: `http://api.arclight.org/v2/media-component-links/${mediaComponentId}?${queryString}`
+        href: buildLinkHref(
+          `media-component-links/${mediaComponentId}`,
+          c.req.query()
+        )
       },
       mediaComponent: [
         {
-          href: `http://api.arclight.org/v2/media-components/${mediaComponentId}?apiKey=616db012e9a951.51499299`
+          href: buildLinkHref(`media-components/${mediaComponentId}`)
         },
         {
           href: 'http://api.arclight.org/v2/media-components/{mediaComponentId}{?apiKey}',

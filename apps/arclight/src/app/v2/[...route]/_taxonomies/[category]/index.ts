@@ -5,6 +5,7 @@ import { ResultOf, graphql } from '@core/shared/gql'
 import { getApolloClient } from '../../../../../lib/apolloClient'
 import { generateCacheKey } from '../../../../../lib/cache'
 import { getWithStaleCacheForRequest } from '../../../../../lib/cacheBypass'
+import { buildLinkHref } from '../../../../../lib/links'
 import { findBestMatchingName } from '../lib'
 
 const GET_TAXONOMY = graphql(`
@@ -88,13 +89,11 @@ taxonomiesWithCategory.openapi(getTaxonomyByCategoryRoute, async (c) => {
     metadataLanguageTagsQuery && metadataLanguageTagsQuery.length > 0
       ? metadataLanguageTagsQuery.split(',')
       : ['en']
-  const apiKey = c.req.query('apiKey') ?? ''
 
-  const cacheKey = generateCacheKey([
-    'taxonomy',
-    category ?? '',
-    ...metadataLanguageTags
-  ])
+  const cacheKey = generateCacheKey('taxonomy', {
+    category,
+    metadataLanguageTags
+  })
 
   const response = await getWithStaleCacheForRequest(c, cacheKey, async () => {
     const { data } = await getApolloClient().query({
@@ -120,10 +119,10 @@ taxonomiesWithCategory.openapi(getTaxonomyByCategoryRoute, async (c) => {
       >,
       _links: {
         self: {
-          href: `http://api.arclight.org/v2/taxonomies/${category}?apiKey=${apiKey}`
+          href: buildLinkHref(`taxonomies/${category}`)
         },
         taxonomies: {
-          href: `http://api.arclight.org/v2/taxonomies?apiKey=${apiKey}`
+          href: buildLinkHref('taxonomies')
         }
       }
     }
