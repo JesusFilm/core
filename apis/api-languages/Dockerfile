@@ -8,7 +8,7 @@ ENV PNPM_HOME="/usr/local/share/pnpm"
 ENV PATH="$PNPM_HOME:$PATH"
 
 RUN apk upgrade --update-cache --available && \
-    apk add g++ make python3 py3-pip curl-dev && \
+    apk add g++ make python3 py3-pip curl-dev postgresql-client && \
     rm -rf /var/cache/apk/*
 
 WORKDIR /app
