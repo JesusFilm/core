@@ -14,7 +14,6 @@ interface DialogProps {
   onKeyDown?: KeyboardEventHandler<HTMLDivElement>
   dialogTitle?: DialogTitle
   dialogAction?: DialogAction
-  /** Prefer `dialogAction` when child elements are buttons */
   dialogActionChildren?: ReactNode
   divider?: boolean
   fullscreen?: boolean
@@ -100,7 +99,6 @@ export function Dialog({
       maxWidth={maxWidth}
       fullWidth
       onClose={onClose}
-      // Keep MUI's modal-level Escape handler intact.
       slotProps={{ paper: { onKeyDown } }}
       container={container}
       data-testid={testId}

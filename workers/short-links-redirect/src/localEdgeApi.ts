@@ -3,19 +3,6 @@ import { Hono } from 'hono'
 import { type Env, isKvNamespace } from './env'
 import { clearDomainCache } from './store'
 
-/**
- * Local stand-in for the Cloudflare REST endpoints api-media's edge publisher
- * calls (KV bulk write, KV delete), backed by this Worker's own bindings.
- * `wrangler dev` keeps KV in miniflare, which api.cloudflare.com cannot reach,
- * so without this a local api-media has nothing to publish to.
- *
- * Only `src/local.ts` (the `nx serve` entry) mounts it. `wrangler.toml` keeps
- * `main` on `src/index.ts`, so this file is never in a deployed bundle.
- *
- * Binding names stand in for ids, because a Worker cannot see the ids its
- * bindings were declared with: the namespace id in the path is the KV binding
- * name (`SHORT_LINKS_KV`, `KV_JESUS_FILM`, ...).
- */
 export const LOCAL_EDGE_API_PREFIX = '/client/v4/'
 
 const ACCOUNT = '/client/v4/accounts/:accountId'
@@ -34,7 +21,6 @@ function isBulkPair(value: unknown): value is BulkPair {
   )
 }
 
-/** The Cloudflare API envelope, which the SDK unwraps `result` from. */
 function success(result: unknown): Response {
   return Response.json({ success: true, errors: [], messages: [], result })
 }
@@ -72,7 +58,6 @@ localEdgeApi.put(
       return failure(400, 'body must be an array of { key, value } strings')
 
     for (const { key, value } of pairs) await namespace.put(key, value)
-    // a republished domain record should not wait out the 60 s cache
     clearDomainCache()
     return success({
       successful_key_count: pairs.length,
