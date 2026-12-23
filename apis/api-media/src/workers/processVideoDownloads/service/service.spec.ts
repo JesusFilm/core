@@ -5,16 +5,17 @@ import { type Mock, vi } from 'vitest'
 
 import {
   MuxVideo,
+  VideoVariantDownload,
   VideoVariantDownloadQuality
 } from '@core/prisma/media/client'
 
 import { prismaMock } from '../../../../test/prismaMock'
+import { notifyMediaSlackOfOperationFailure } from '../../../lib/slack'
 import { getVideo } from '../../../schema/mux/video/service'
 
 import {
   ProcessVideoDownloadsJobData,
   STATIC_RENDITION_DEADLINE_MS,
-  STATIC_RENDITION_RECHECK_DELAY_MS,
   service
 } from './service'
 
@@ -22,6 +23,12 @@ import {
 vi.mock('../../../schema/mux/video/service', () => ({
   getVideo: vi.fn()
 }))
+
+vi.mock('../../../lib/slack', () => ({
+  notifyMediaSlackOfOperationFailure: vi.fn()
+}))
+
+const LOCK_TOKEN = 'lock-token'
 
 const mockLogger = {
   info: vi.fn(),
@@ -171,7 +178,7 @@ describe('processVideoDownloads service', () => {
       // Mock Mux API call
       ;(getVideo as Mock).mockResolvedValue(mockMuxVideoAsset)
 
-      await service(mockJob, mockLogger)
+      await service(mockJob, mockLogger, LOCK_TOKEN)
 
       expect(prismaMock.muxVideo.findUnique).toHaveBeenCalledWith({
         where: { id: 'test-video-id' }
@@ -191,7 +198,7 @@ describe('processVideoDownloads service', () => {
     it('should handle video not found', async () => {
       prismaMock.muxVideo.findUnique.mockResolvedValue(null)
 
-      await service(mockJob, mockLogger)
+      await service(mockJob, mockLogger, LOCK_TOKEN)
 
       expect(mockLogger.warn).toHaveBeenCalledWith(
         { videoId: 'test-video-id' },
@@ -204,7 +211,7 @@ describe('processVideoDownloads service', () => {
       const videoWithoutAsset = { ...mockMuxVideo, assetId: null }
       prismaMock.muxVideo.findUnique.mockResolvedValue(videoWithoutAsset)
 
-      await service(mockJob, mockLogger)
+      await service(mockJob, mockLogger, LOCK_TOKEN)
 
       expect(mockLogger.warn).toHaveBeenCalledWith(
         { videoId: 'test-video-id' },
@@ -214,6 +221,15 @@ describe('processVideoDownloads service', () => {
     })
 
     describe('when static renditions are still processing after the in-job window', () => {
+      const NOW = Date.UTC(2026, 11, 23, 12)
+      const MINUTE = 60 * 1000
+      const HOUR = 60 * MINUTE
+
+      beforeEach(() => {
+        vi.spyOn(Date, 'now').mockReturnValue(NOW)
+        prismaMock.muxVideo.findUnique.mockResolvedValue(mockMuxVideo)
+      })
+
       function mockRenditionsNeverReady(): { calls: () => number } {
         let callCount = 0
         ;(getVideo as Mock).mockImplementation(() => {
@@ -231,74 +247,95 @@ describe('processVideoDownloads service', () => {
         updateData: Mock
       }
 
-      function jobQueuedAt(
-        timestamp: number,
-        data: Partial<ProcessVideoDownloadsJobData> = {}
+      function jobFirstRunAt(
+        processedOn: number,
+        {
+          queuedAt = processedOn,
+          ...data
+        }: Partial<ProcessVideoDownloadsJobData> & { queuedAt?: number } = {}
       ): ReschedulableJob {
         return {
           ...mockJob,
           data: { ...mockJob.data, ...data },
-          timestamp,
+          timestamp: queuedAt,
+          processedOn,
           moveToDelayed: vi.fn().mockResolvedValue(undefined),
           updateData: vi.fn().mockResolvedValue(undefined)
         } as unknown as ReschedulableJob
       }
 
-      it('reschedules the job to check Mux again instead of finishing without downloads', async () => {
-        prismaMock.muxVideo.findUnique.mockResolvedValue(mockMuxVideo)
+      it('reschedules the job 30 minutes out instead of finishing without downloads', async () => {
         const renditions = mockRenditionsNeverReady()
-        const job = jobQueuedAt(Date.now())
-        const before = Date.now()
+        const job = jobFirstRunAt(NOW - 30 * MINUTE)
 
-        await expect(service(job, mockLogger, 'lock-token')).rejects.toThrow(
+        await expect(service(job, mockLogger, LOCK_TOKEN)).rejects.toThrow(
           DelayedError
         )
 
         expect(renditions.calls()).toBe(180)
-        expect(job.updateData).toHaveBeenCalledWith(
-          expect.objectContaining({ isRecheck: true })
-        )
         expect(job.moveToDelayed).toHaveBeenCalledWith(
-          expect.any(Number),
-          'lock-token'
-        )
-        const [recheckAt] = job.moveToDelayed.mock.calls[0]
-        expect(STATIC_RENDITION_RECHECK_DELAY_MS).toBe(30 * 60 * 1000)
-        expect(recheckAt).toBeGreaterThanOrEqual(
-          before + STATIC_RENDITION_RECHECK_DELAY_MS
+          NOW + 30 * MINUTE,
+          LOCK_TOKEN
         )
         expect(prismaMock.videoVariantDownload.create).not.toHaveBeenCalled()
+        expect(notifyMediaSlackOfOperationFailure).not.toHaveBeenCalled()
         expect(mockLogger.error).not.toHaveBeenCalledWith(
           expect.anything(),
           'Failed to process video downloads'
         )
-      }, 10000)
+      })
 
-      it('checks Mux once on a rescheduled run before rescheduling again', async () => {
-        prismaMock.muxVideo.findUnique.mockResolvedValue(mockMuxVideo)
+      it('counts the deadline from the first run, not from when the job was queued', async () => {
+        mockRenditionsNeverReady()
+        const firstRunAt = NOW - 30 * MINUTE
+        const job = jobFirstRunAt(firstRunAt, { queuedAt: NOW - 7 * HOUR })
+
+        await expect(service(job, mockLogger, LOCK_TOKEN)).rejects.toThrow(
+          DelayedError
+        )
+
+        expect(job.updateData).toHaveBeenCalledWith(
+          expect.objectContaining({
+            isRecheck: true,
+            checksStartedAt: firstRunAt
+          })
+        )
+        expect(job.moveToDelayed).toHaveBeenCalledWith(
+          NOW + 30 * MINUTE,
+          LOCK_TOKEN
+        )
+      })
+
+      it('checks Mux once on a rescheduled run and keeps the original start time', async () => {
         const renditions = mockRenditionsNeverReady()
-        const job = jobQueuedAt(Date.now(), { isRecheck: true })
+        const checksStartedAt = NOW - 2 * HOUR
+        const job = jobFirstRunAt(NOW, { isRecheck: true, checksStartedAt })
 
-        await expect(service(job, mockLogger, 'lock-token')).rejects.toThrow(
+        await expect(service(job, mockLogger, LOCK_TOKEN)).rejects.toThrow(
           DelayedError
         )
 
         expect(renditions.calls()).toBe(1)
-        expect(job.moveToDelayed).toHaveBeenCalled()
+        expect(setTimeout).not.toHaveBeenCalled()
+        expect(job.updateData).toHaveBeenCalledWith(
+          expect.objectContaining({ checksStartedAt })
+        )
       })
 
       it('creates the downloads on a rescheduled run once renditions are ready', async () => {
-        prismaMock.muxVideo.findUnique.mockResolvedValue(mockMuxVideo)
         prismaMock.muxVideo.update.mockResolvedValue(mockMuxVideo)
         prismaMock.videoVariant.findMany.mockResolvedValue(mockVideoVariants)
-        prismaMock.videoVariantDownload.create.mockResolvedValue({} as any)
+        prismaMock.videoVariantDownload.create.mockResolvedValue(
+          {} as VideoVariantDownload
+        )
         ;(getVideo as Mock).mockResolvedValue(mockMuxVideoAsset)
-        const job = jobQueuedAt(Date.now() - 2 * 60 * 60 * 1000, {
-          isRecheck: true
+        const job = jobFirstRunAt(NOW, {
+          isRecheck: true,
+          checksStartedAt: NOW - 2 * HOUR
         })
 
         await expect(
-          service(job, mockLogger, 'lock-token')
+          service(job, mockLogger, LOCK_TOKEN)
         ).resolves.toBeUndefined()
 
         expect(getVideo).toHaveBeenCalledTimes(1)
@@ -308,49 +345,66 @@ describe('processVideoDownloads service', () => {
       })
 
       it('schedules a final check at the deadline when the next recheck would pass it', async () => {
-        prismaMock.muxVideo.findUnique.mockResolvedValue(mockMuxVideo)
         mockRenditionsNeverReady()
-        const queuedAt =
-          Date.now() - STATIC_RENDITION_DEADLINE_MS + 10 * 60 * 1000
-        const job = jobQueuedAt(queuedAt, { isRecheck: true })
+        const checksStartedAt = NOW - 6 * HOUR + 10 * MINUTE
+        const job = jobFirstRunAt(NOW, { isRecheck: true, checksStartedAt })
 
-        await expect(service(job, mockLogger, 'lock-token')).rejects.toThrow(
+        await expect(service(job, mockLogger, LOCK_TOKEN)).rejects.toThrow(
           DelayedError
         )
 
         expect(job.moveToDelayed).toHaveBeenCalledWith(
-          queuedAt + STATIC_RENDITION_DEADLINE_MS,
-          'lock-token'
+          checksStartedAt + STATIC_RENDITION_DEADLINE_MS,
+          LOCK_TOKEN
         )
       })
 
-      it('finishes the job so it is removed once the deadline has passed', async () => {
-        prismaMock.muxVideo.findUnique.mockResolvedValue(mockMuxVideo)
+      it('finishes the job and alerts Slack once the deadline has passed', async () => {
         mockRenditionsNeverReady()
-        const job = jobQueuedAt(Date.now() - STATIC_RENDITION_DEADLINE_MS, {
-          isRecheck: true
+        const job = jobFirstRunAt(NOW, {
+          isRecheck: true,
+          checksStartedAt: NOW - STATIC_RENDITION_DEADLINE_MS
         })
 
         await expect(
-          service(job, mockLogger, 'lock-token')
+          service(job, mockLogger, LOCK_TOKEN)
         ).resolves.toBeUndefined()
 
         expect(job.moveToDelayed).not.toHaveBeenCalled()
         expect(mockLogger.error).toHaveBeenCalledWith(
-          expect.objectContaining({ assetId: 'test-asset-id' }),
+          expect.objectContaining({
+            muxVideoId: 'test-video-id',
+            assetId: 'test-asset-id'
+          }),
           'Static renditions were not ready before the deadline, no downloads created'
         )
-      }, 10000)
+        expect(notifyMediaSlackOfOperationFailure).toHaveBeenCalledWith({
+          operation: 'Video downloads not created',
+          error: new Error(
+            'Static renditions were not ready before the deadline, no downloads created'
+          ),
+          context: expect.objectContaining({
+            muxVideoId: 'test-video-id',
+            assetId: 'test-asset-id'
+          })
+        })
+      })
 
-      it('finishes the job when it has no lock token to reschedule with', async () => {
-        prismaMock.muxVideo.findUnique.mockResolvedValue(mockMuxVideo)
+      it('finishes the job and alerts Slack, naming the cause, when it has no lock token', async () => {
         mockRenditionsNeverReady()
-        const job = jobQueuedAt(Date.now())
+        const job = jobFirstRunAt(NOW - 30 * MINUTE)
 
-        await expect(service(job, mockLogger)).resolves.toBeUndefined()
+        await expect(
+          service(job, mockLogger, undefined)
+        ).resolves.toBeUndefined()
 
         expect(job.moveToDelayed).not.toHaveBeenCalled()
-      }, 10000)
+        expect(mockLogger.error).toHaveBeenCalledWith(
+          expect.anything(),
+          'Static renditions still processing but the job has no lock token to reschedule with, no downloads created'
+        )
+        expect(notifyMediaSlackOfOperationFailure).toHaveBeenCalledTimes(1)
+      })
     })
 
     it('should handle errors during processing', async () => {
@@ -358,7 +412,7 @@ describe('processVideoDownloads service', () => {
         new Error('Database error')
       )
 
-      await expect(service(mockJob, mockLogger)).rejects.toThrow(
+      await expect(service(mockJob, mockLogger, LOCK_TOKEN)).rejects.toThrow(
         'Database error'
       )
 
@@ -398,7 +452,7 @@ describe('processVideoDownloads service', () => {
 
       ;(getVideo as Mock).mockResolvedValue(assetWithErroredRenditions)
 
-      await service(mockJob, mockLogger)
+      await service(mockJob, mockLogger, LOCK_TOKEN)
 
       expect(mockLogger.error).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -435,7 +489,7 @@ describe('processVideoDownloads service', () => {
 
       ;(getVideo as Mock).mockResolvedValue(assetWithSkippedRenditions)
 
-      await service(mockJob, mockLogger)
+      await service(mockJob, mockLogger, LOCK_TOKEN)
 
       // Should still process since skipped is considered a final state
       expect(prismaMock.muxVideo.update).toHaveBeenCalled()
@@ -464,7 +518,7 @@ describe('processVideoDownloads service', () => {
       prismaMock.videoVariant.findMany.mockResolvedValue(mockVideoVariants)
       prismaMock.videoVariantDownload.create.mockResolvedValue({} as any)
 
-      await service(mockJob, mockLogger)
+      await service(mockJob, mockLogger, LOCK_TOKEN)
 
       expect(getVideo).toHaveBeenCalledTimes(2)
       expect(prismaMock.muxVideo.update).toHaveBeenCalled()
@@ -497,7 +551,7 @@ describe('processVideoDownloads service', () => {
       ;(getVideo as Mock).mockResolvedValue(assetWithMixedStatuses)
       prismaMock.videoVariantDownload.create.mockResolvedValue({} as any)
 
-      await service(mockJob, mockLogger)
+      await service(mockJob, mockLogger, LOCK_TOKEN)
 
       // Should only create 2 downloads: 720p + highest (360p is errored and skipped)
       expect(prismaMock.videoVariantDownload.create).toHaveBeenCalledTimes(2)
@@ -529,7 +583,7 @@ describe('processVideoDownloads service', () => {
       prismaMock.videoVariantDownload.create.mockResolvedValue({} as any)
       prismaMock.videoVariantDownload.update.mockResolvedValue({} as any)
 
-      await service(mockJob, mockLogger)
+      await service(mockJob, mockLogger, LOCK_TOKEN)
 
       expect(prismaMock.videoVariantDownload.update).toHaveBeenCalledWith({
         where: { id: 'existing-sd-download' },
@@ -561,7 +615,7 @@ describe('processVideoDownloads service', () => {
         message: 'Database connection error'
       })
 
-      await service(mockJob, mockLogger)
+      await service(mockJob, mockLogger, LOCK_TOKEN)
 
       expect(mockLogger.error).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -578,7 +632,7 @@ describe('processVideoDownloads service', () => {
       prismaMock.videoVariant.findMany.mockResolvedValue([])
       ;(getVideo as Mock).mockResolvedValue(mockMuxVideoAsset)
 
-      await service(mockJob, mockLogger)
+      await service(mockJob, mockLogger, LOCK_TOKEN)
 
       expect(prismaMock.videoVariantDownload.create).not.toHaveBeenCalled()
     })
@@ -590,7 +644,7 @@ describe('processVideoDownloads service', () => {
       ;(getVideo as Mock).mockResolvedValue(mockMuxVideoAsset)
       prismaMock.videoVariantDownload.create.mockResolvedValue({} as any)
 
-      await service(mockJob, mockLogger)
+      await service(mockJob, mockLogger, LOCK_TOKEN)
 
       expect(prismaMock.videoVariantDownload.create).toHaveBeenCalledWith({
         data: expect.objectContaining({
@@ -671,7 +725,7 @@ describe('processVideoDownloads service', () => {
       ;(getVideo as Mock).mockResolvedValue(assetWithAllResolutions)
       prismaMock.videoVariantDownload.create.mockResolvedValue({} as any)
 
-      await service(mockJob, mockLogger)
+      await service(mockJob, mockLogger, LOCK_TOKEN)
 
       expect(prismaMock.videoVariantDownload.create).toHaveBeenCalledWith({
         data: expect.objectContaining({
