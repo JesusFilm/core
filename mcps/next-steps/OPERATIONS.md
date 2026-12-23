@@ -152,4 +152,4 @@ Record evidence by tested commit and manifest, date, operator, command/job, pass
 - Live Cloudflare/Mux dispatch, callbacks, provider-unknown escalation and positive stop evidence; reconcile accepted effects across independent stops.
 - All telemetry/audit copies, exact occurrence-based 90-day deletion, retry/restore cleanup, actual alert delivery, key rotation and owner incident response.
 - Deployment of a known digest, previous-digest rollback and authenticated positive/negative smoke through AWS ingress.
-- Complete registry rerun and actual ChatGPT/Claude sessions, including same-job Admin upload, editor Preview, human Publish and client-fix redeployment, owned by #10565.
+- Complete registry rerun and actual ChatGPT/Claude sessions, including direct image/video transfer, readiness and separate attachment, editor Preview, human Publish and client-fix redeployment, owned by #10565.

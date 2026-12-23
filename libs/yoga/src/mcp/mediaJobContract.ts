@@ -10,7 +10,7 @@ export const mediaFile = z
       .max(255)
       .regex(
         // eslint-disable-next-line no-control-regex -- Upload filenames must reject ASCII control characters.
-        /^[^/\\\u0000-\u001f]+\.(png|jpe?g|webp|gif|svg|heic|heif|mp4|mov)$/i
+        /^[^/\\\u0000-\u001f]+\.([pP][nN][gG]|[jJ][pP][eE]?[gG]|[wW][eE][bB][pP]|[gG][iI][fF]|[sS][vV][gG]|[hH][eE][iI][cCfF]|[mM][pP]4|[mM][oO][vV])$/
       ),
     mime: z.enum([
       'image/png',
@@ -49,19 +49,36 @@ export const mediaFile = z
       (file.mime.startsWith('video/') || file.size <= imageByteLimit)
     )
   })
-export function fileMatchesKind(file: MediaFile, kind: string): boolean {
-  return file.mime.startsWith(kind === 'video_upload' ? 'video/' : 'image/')
-}
 const journeyId = z.string().min(1).max(200)
 const uploadInput = z
   .object({
     journeyId,
-    idempotencyKey: z.string().min(1).max(200),
-    kind: z.enum(['image_upload', 'video_upload']),
-    file: mediaFile.optional()
+    idempotencyKey: z.string().min(1).max(200)
   })
   .strict()
-  .refine((input) => !input.file || fileMatchesKind(input.file, input.kind))
+const imageUploadInput = uploadInput.extend({
+  kind: z.literal('image_upload'),
+  file: mediaFile.safeExtend({
+    name: mediaFile.shape.name.regex(
+      /\.([pP][nN][gG]|[jJ][pP][eE]?[gG]|[wW][eE][bB][pP]|[gG][iI][fF]|[sS][vV][gG]|[hH][eE][iI][cCfF])$/
+    ),
+    mime: mediaFile.shape.mime.exclude(['video/mp4', 'video/quicktime']),
+    size: z.number().int().positive().max(imageByteLimit)
+  })
+})
+const videoUploadInput = uploadInput.extend({
+  kind: z.literal('video_upload'),
+  file: z.discriminatedUnion('mime', [
+    mediaFile.safeExtend({
+      name: mediaFile.shape.name.regex(/\.[mM][pP]4$/),
+      mime: z.literal('video/mp4')
+    }),
+    mediaFile.safeExtend({
+      name: mediaFile.shape.name.regex(/\.[mM][oO][vV]$/),
+      mime: z.literal('video/quicktime')
+    })
+  ])
+})
 export const imageGenerationInput = z
   .object({
     journeyId,
@@ -75,7 +92,8 @@ export const imageGenerationInput = z
   })
   .strict()
 export const mediaStartInput = z.discriminatedUnion('kind', [
-  uploadInput,
+  imageUploadInput,
+  videoUploadInput,
   imageGenerationInput
 ])
 export type MediaStart = z.infer<typeof mediaStartInput>

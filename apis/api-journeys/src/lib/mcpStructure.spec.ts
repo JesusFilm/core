@@ -17,6 +17,7 @@ import {
 } from '@core/yoga/mcp/stepNodePlacement'
 import type { ContentCreate } from '@core/yoga/mcp/structureContract'
 
+import { type MediaProjection, validateMediaPlan } from './mcpMedia'
 import { executeStructure, planStructure } from './mcpStructure'
 import { planStructureHistory } from './mcpStructureHistory'
 import {
@@ -106,6 +107,234 @@ describe('owning structure planner', () => {
     tx.block.findFirst.mockResolvedValue(null)
     readRows(base(), [action('yes', 'b'), action('no', 'c')])
   })
+
+  describe('planned media settings', () => {
+    beforeEach(() => {
+      tx.block.findUnique.mockImplementation(
+        ({ where }) =>
+          Promise.resolve(
+            base().find((block) => block.id === where.id)
+          ) as never
+      )
+    })
+
+    afterEach(() => tx.block.findUnique.mockReset())
+
+    const source = { source: 'mux', videoId: 'video' } as const
+    const media: MediaProjection = {
+      website: false,
+      languageId: '529',
+      sources: new Map([
+        [
+          mediaSourceKey(source),
+          {
+            kind: 'video',
+            source: 'mux',
+            videoId: 'video',
+            videoVariantLanguageId: null,
+            title: 'Controlled video',
+            description: null,
+            image: null,
+            duration: 60,
+            subtitleLanguageIds: ['529', '21046'],
+            subtitleStatus: 'ready'
+          }
+        ]
+      ])
+    }
+
+    function videoCommands(subtitleLanguageId: string): StructureCommands {
+      return [
+        { type: 'journey_details_set', languageId: '21046' },
+        {
+          type: 'block_add',
+          key: 'video',
+          card: { id: 'cc' },
+          content: { kind: 'video' },
+          placement: end
+        },
+        {
+          type: 'video_source_set',
+          block: { local: 'video' },
+          source,
+          settings: { showGeneratedSubtitles: true, subtitleLanguageId }
+        }
+      ]
+    }
+
+    it.each(['529', '21046'])(
+      'checks caption %s against the planned language during the gesture pass',
+      async (subtitle) => {
+        const saving = planStructure(
+          tx,
+          { ...journey, languageId: '529' },
+          videoCommands(subtitle),
+          media
+        )
+        if (subtitle === '529') {
+          await expect(saving).rejects.toThrow('VALIDATION_FAILED')
+          return
+        }
+        const result = await saving
+        expect(result.journeyPatch.languageId).toBe('21046')
+        expect(
+          result.blockWrites.find((write) => write.id === result.idMap.video)
+            ?.create
+        ).toMatchObject({ subtitleLanguageId: subtitle })
+      }
+    )
+
+    it.each(['529', '21046'])(
+      'checks caption %s against the planned language during final validation',
+      async (subtitle) => {
+        const result = await planStructure(
+          tx,
+          { ...journey, languageId: subtitle },
+          videoCommands(subtitle).slice(1),
+          { ...media, languageId: subtitle }
+        )
+        result.journeyPatch.languageId = '21046'
+        tx.block.findMany.mockResolvedValue([])
+        tx.journey.findMany.mockResolvedValue([])
+        const validating = validateMediaPlan(tx, result, media, false)
+        if (subtitle === '529') {
+          await expect(validating).rejects.toThrow('VALIDATION_FAILED')
+          return
+        }
+        await expect(validating).resolves.toBeUndefined()
+      }
+    )
+
+    it.each(
+      (['gesture', 'final'] as const).flatMap((pass) =>
+        [true, false].map((website) => ({ pass, website }))
+      )
+    )(
+      'checks video fit against planned website $website during $pass validation',
+      async ({ pass, website }) => {
+        const commands: StructureCommands = [
+          { type: 'journey_appearance_set', website },
+          ...videoCommands('21046').slice(1)
+        ]
+        const video = commands[2]
+        if (video.type !== 'video_source_set') throw new Error('Expected video')
+        video.settings = { objectFit: 'fill' }
+        const saving = planStructure(
+          tx,
+          { ...journey, website: pass === 'gesture' ? !website : false },
+          pass === 'gesture' ? commands : commands.slice(1),
+          { ...media, website: pass === 'gesture' ? !website : false },
+          undefined,
+          undefined,
+          { actorId: 'alice', check: async () => true }
+        )
+        if (pass === 'gesture') {
+          if (website) await expect(saving).rejects.toThrow('VALIDATION_FAILED')
+          else
+            await expect(saving).resolves.toMatchObject({
+              journeyPatch: { website: false }
+            })
+          return
+        }
+        const result = await saving
+        result.journeyPatch.website = website
+        tx.block.findMany.mockResolvedValue([])
+        tx.journey.findMany.mockResolvedValue([])
+        const validating = validateMediaPlan(
+          tx,
+          result,
+          { ...media, website: !website },
+          !website
+        )
+        if (website)
+          await expect(validating).rejects.toThrow('VALIDATION_FAILED')
+        else await expect(validating).resolves.toBeUndefined()
+      }
+    )
+  })
+
+  it.each([
+    'block_add',
+    'step_add',
+    'block_duplicate',
+    'step_duplicate'
+  ] as const)(
+    'dispatches %s placement once after registering its anchor',
+    async (type) => {
+      const placement = vi.fn(() => end)
+      const command =
+        type === 'block_add'
+          ? {
+              type,
+              key: 'new',
+              card: { id: 'ac' },
+              content: { kind: 'typography' as const, content: 'New text' },
+              get placement() {
+                return placement()
+              }
+            }
+          : type === 'step_add'
+            ? {
+                type,
+                key: 'new',
+                cardKey: 'new_card',
+                connection: { predecessor: { id: 'c' }, successor: null },
+                get placement() {
+                  return placement()
+                }
+              }
+            : {
+                type,
+                key: 'new',
+                source: { id: type === 'step_duplicate' ? 'b' : 'text' },
+                get placement() {
+                  return placement()
+                }
+              }
+      const result = await plan([command])
+      expect(
+        result.blockWrites.some((write) => write.id === result.idMap.new)
+      ).toBe(true)
+      expect(placement).toHaveBeenCalledTimes(2)
+    }
+  )
+
+  it.each([true, false])(
+    'places forms before deriving one shared submit, explicit submit: %s',
+    async (explicitSubmit) => {
+      const response: StructureCommands[number] = {
+        type: 'block_add',
+        key: 'response',
+        card: { id: 'cc' },
+        content: { kind: 'response' },
+        placement: { position: 'before', anchor: { local: 'tail' } }
+      }
+      const tail: StructureCommands[number] = {
+        type: 'block_add',
+        key: 'tail',
+        card: { id: 'cc' },
+        content: explicitSubmit
+          ? { kind: 'button', label: 'Send' }
+          : { kind: 'typography', content: 'After the form' },
+        placement: end
+      }
+      const result = await plan([response, tail])
+      const content = result.blockWrites
+        .flatMap((write) => write.create ?? [])
+        .filter((row) => row.parentBlockId === 'cc')
+        .sort((a, b) => Number(a.parentOrder) - Number(b.parentOrder))
+      expect(content.map((row) => row.id)).toEqual([
+        result.idMap.response,
+        result.idMap.tail,
+        ...(explicitSubmit ? [] : [result.idMap['response.submit']])
+      ])
+      expect(
+        content.filter(
+          (row) => row.typename === 'ButtonBlock' && row.submitEnabled === true
+        )
+      ).toHaveLength(1)
+    }
+  )
 
   it.each(['phone', 'sms'] as const)(
     'rejects invalid %s destinations before writing any part of a batch',

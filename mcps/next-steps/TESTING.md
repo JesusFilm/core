@@ -98,9 +98,11 @@ real-process output executor were removed with their exclusive runtime.
 
 ### journeys-admin
 
+#11186 removes the retired browser-upload component and its unit from this list
+and the live manifest. Coordinate other Admin inventory additions under #11197.
+
 - `apps/journeys-admin/src/components/AgentConsent/AgentConsent.spec.tsx`
 - `apps/journeys-admin/src/components/ConnectedAgents/ConnectedAgents.spec.tsx`
-- `apps/journeys-admin/src/components/McpImageUpload/McpImageUpload.spec.tsx`
 - `apps/journeys-admin/test/pages/agents.spec.tsx`
 - `apps/journeys-admin/test/privatePreview/application.spec.tsx`
 - `apps/journeys-admin/test/privatePreview/previewApi.spec.ts`

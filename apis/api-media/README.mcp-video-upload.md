@@ -1,55 +1,47 @@
-# Video upload jobs
+# MCP video uploads through ordinary Media GraphQL
 
-Video uses the [direct provider job contract](./README.mcp-image-upload.md).
+Video uses the [shared file upload contract](./README.mcp-image-upload.md).
 Enable `MCP_VIDEO_UPLOADS_ENABLED=true` alongside `MCP_IMAGE_UPLOADS_ENABLED=true`.
 Reuse `MUX_UGC_ACCESS_TOKEN_ID`, `MUX_UGC_SECRET_KEY` and Admin's `CORS_ORIGIN`.
-Media reconciles processing through authenticated Mux status checks. Account
-credentials never leave Media.
+Account credentials remain in Media.
 
-`journey_media_start` with `kind: video_upload` admits one immutable manifest and
-operation key. Ordinary Admin input validation accepts MP4/MOV up to
-1,000,000,000 bytes. This is declared client input, not a server byte guarantee.
-The same two active upload/processing slots cover image and video across
-connections. A missing manifest waits for the original user's Admin continuation.
+## Client flow
 
-Media reuses `createVideoByDirectUpload(true, ...)` with Admin's ordinary UGC
-encoding, public playback, CORS and resolution options. Its stable media identity
-is provider passthrough. The existing `MuxVideo` record keeps the upload ID;
-the signed upload capability stays in protected job metadata, outside public
-library projections. The client sends bytes directly with UpChunk or PUT. The
-Admin continuation uses the same job and the ordinary 5120 KiB UpChunk setting.
-There is no Media stream, S3 staging, forwarding ticket or file proxy.
+1. Call `journey_media_start` with `kind: video_upload`, an idempotency key and
+   a required file manifest. MP4 filenames require `video/mp4`; MOV filenames
+   require `video/quicktime`. Extensions are case insensitive. The maximum
+   declared size is 1,000,000,000 bytes. These are input checks, not server
+   verification of bytes sent directly to Mux.
+2. The restricted Gateway path calls the ordinary
+   `createMuxVideoUploadByFile` mutation with the bound journey and filename,
+   `userGenerated: true`, `downloadable: false` and `maxResolution: fhd`.
+   It creates an ordinary `MuxVideo` record. New file uploads do not create
+   `McpMediaJob` records.
+3. Send bytes directly to the returned `upload.url` with UpChunk or PUT.
+   Keep capability URLs out of chat, logs and evidence. Provider defaults govern
+   expiry and client transfer retry. The uploading client controls cancellation;
+   `journey_media_cancel` applies only to generation jobs.
+4. Poll `journey_media_status` with the returned `jobId` and `kind: video_upload`.
+   Gateway executes `getMyMuxVideo` for provider-confirmed readiness. Failed or
+   unfinished transfers return no attachable asset.
+5. Attach the ready `asset` through a separate current-revision `journey_edit`
+   using `video_source_set` or a cover-slot command. Current authority, source
+   ownership/readiness and revision checks apply again. Allocation and status
+   never modify journey content. Content undo retains the library asset.
 
-A durable sending marker precedes the only allocation attempt. A missing response
-never permits another allocation. Authenticated status uses the known upload ID
-or the existing bounded passthrough search of twenty pages with one hundred
-uploads per page. Absence, lost responses and malformed status stay unknown and
-retain capacity. Missing capability output cannot be recovered by changing the
-operation key. Explicit resume rechecks authority and preserves the same job.
+The ordinary Firebase-authenticated Admin upload path remains supported.
+There is no MCP browser upload fallback or file-job bind/resume/cancel flow.
+Generation keeps its existing job lifecycle and separate attachment.
 
-`provider_allocated` means waiting for the file. `processing` means Mux created
-an asset and is preparing it. `ready` additionally requires authenticated ready
-status, public playback, a video track and at least three seconds of duration.
-Processing observed after six hours is reported as `reconciling`, not failure.
-The provider's default upload timeout governs transfer; the job reports a
-conservative expiry estimate and does not add a new application deadline.
+## Verification and deferred checks
 
-Admin cancellation aborts the local UpChunk instance. It does not call Mux cancel
-or revoke an already-issued URL. Provider processing may finish, and a successful
-asset remains in the library. Confirmed provider error/cancellation/timeout is
-mapped separately from unknown status.
-
-A ready job returns `{ source: 'mux', videoId }` for the existing
-`video_source_set` or cover-slot command. Current dynamic Edit authority, ordinary
-AI-enabled draft/published eligibility, source ownership/readiness and current
-revision are required. Published attachment and undo/redo use the existing public
-invalidation protocol. History changes content and retains the library asset.
-
-See [the unit command contract](../../mcps/next-steps/TESTING.md).
-Units cover provider helper/options, state mapping, current authority, exact
-retry identity and late reconciliation with controlled dependencies. Actual
-provider transfer/expiry/interruption, signed-in fallback, distributed
-recovery, image startup, video rendering/playback and Claude/ChatGPT qualification
-remain the separately recorded deferred feature checks. No live playback or
-trimming result is claimed here. Operations #10564 and release #10565 retain
-their existing owners and timing.
+See [the unit command contract](../../mcps/next-steps/TESTING.md) and the
+[shared upload verification checklist](./README.mcp-image-upload.md#verification-and-deferred-checks).
+Controlled unit tests do not establish a live provider transfer or manual acceptance.
+Image and MP4/MOV allocation, direct transfer, readiness, separate attachment,
+reload/private preview and ordinary Admin uploads remain deferred under #11177.
+Include failed/interrupted transfers, retry/expiry, authorization changes, foreign
+assets and intervening edits. Repeat provider checks on the deployed candidate
+under #10947 and qualify actual Claude/ChatGPT clients with the round coordinator.
+No manual QA or deployment success is claimed. Operations #10564 and release
+#10565 retain their existing owners and timing.

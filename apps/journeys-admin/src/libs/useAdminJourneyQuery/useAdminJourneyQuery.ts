@@ -218,7 +218,11 @@ export function useAdminJourneyQuery(id: string, signedInUserId?: string) {
             }
           })
         }
-        if (snapshotLink) snapshotLink.replace(id, ids, apply, client.cache)
+        if (snapshotLink)
+          snapshotLink.replace(id, ids, apply, client.cache, [
+            GET_ADMIN_JOURNEY,
+            GET_STEP_BLOCKS_WITH_POSITION
+          ])
         else apply()
         appliedRevision = revision
         if (hasNewMcpEdit) {

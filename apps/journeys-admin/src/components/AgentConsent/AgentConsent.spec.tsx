@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { signOut } from 'firebase/auth'
 import router from 'next-router-mock'
 import type { Mock } from 'vitest'
@@ -867,7 +868,9 @@ describe('AgentConsent', () => {
       <AgentConsent issuer="https://auth.example" interaction="interaction-a" />
     )
     fireEvent.click(await screen.findByRole('checkbox', { name: 'Draft A' }))
-    expect(screen.getByRole('combobox')).toHaveTextContent('One week')
+    expect(
+      screen.getByRole('combobox', { name: 'Connection duration' })
+    ).toHaveTextContent('One week')
     fireEvent.click(screen.getByRole('button', { name: 'Review connection' }))
     expectConsentDeadline(
       await screen.findByText(/Access expires at/),
@@ -883,6 +886,41 @@ describe('AgentConsent', () => {
       duration: 'week'
     })
     expect(requests).toHaveLength(2)
+  })
+
+  it('reviews the connection duration selected with the keyboard', async () => {
+    const user = userEvent.setup()
+    const request = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse(consentDetails))
+      .mockResolvedValueOnce(
+        jsonResponse({ ...consentReview, duration: 'month' })
+      )
+    vi.stubGlobal('fetch', request)
+    render(
+      <AgentConsent issuer="https://auth.example" interaction="keyboard" />
+    )
+    await user.click(await screen.findByRole('checkbox', { name: 'Draft A' }))
+    const duration = screen.getByRole('combobox', {
+      name: 'Connection duration'
+    })
+    act(() => duration.focus())
+    expect(duration).toHaveFocus()
+    await user.keyboard('{ArrowDown}')
+    expect(
+      await screen.findByRole('option', { name: 'One week', selected: true })
+    ).toHaveFocus()
+    await user.keyboard('{ArrowDown}{Enter}')
+    expect(duration).toHaveTextContent('One month')
+    expect(duration).toHaveFocus()
+    await user.click(screen.getByRole('button', { name: 'Review connection' }))
+    expect(
+      await screen.findByRole('button', { name: 'Approve connection' })
+    ).toBeEnabled()
+    expect(JSON.parse(request.mock.calls[1][1].body)).toMatchObject({
+      journeyIds: ['draft-a'],
+      duration: 'month'
+    })
   })
 
   it('offers only View only when authorization requested read access', async () => {
@@ -1014,10 +1052,9 @@ describe('AgentConsent', () => {
     expect(screen.getByRole('checkbox', { name: 'Draft A' })).toBeChecked()
     expect(screen.getByRole('checkbox', { name: 'Draft A' })).toBeDisabled()
     expect(screen.getByRole('radio', { name: 'View only' })).toBeChecked()
-    expect(screen.getByRole('combobox')).toHaveAttribute(
-      'aria-disabled',
-      'true'
-    )
+    expect(
+      screen.getByRole('combobox', { name: 'Connection duration' })
+    ).toHaveAttribute('aria-disabled', 'true')
     fireEvent.click(screen.getByRole('button', { name: 'Review connection' }))
     expectConsentDeadline(
       await screen.findByText(/Access expires at/),
@@ -1035,10 +1072,9 @@ describe('AgentConsent', () => {
     )
     expect(screen.getByRole('checkbox', { name: 'Draft A' })).toBeEnabled()
     expect(screen.getByRole('checkbox', { name: 'Draft A' })).not.toBeChecked()
-    expect(screen.getByRole('combobox')).not.toHaveAttribute(
-      'aria-disabled',
-      'true'
-    )
+    expect(
+      screen.getByRole('combobox', { name: 'Connection duration' })
+    ).not.toHaveAttribute('aria-disabled', 'true')
     expect(
       screen.getByRole('button', { name: 'Review connection' })
     ).toBeDisabled()

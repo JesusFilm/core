@@ -24,6 +24,15 @@ export type Journey = Prisma.JourneyGetPayload<{
   }
 }>
 
+type JourneyAccess = Omit<Journey, 'userJourneys' | 'team'> & {
+  userJourneys: Array<Pick<Journey['userJourneys'][number], 'userId' | 'role'>>
+  team: {
+    userTeams: Array<
+      Pick<NonNullable<Journey['team']>['userTeams'][number], 'userId' | 'role'>
+    >
+  } | null
+}
+
 export const INCLUDE_JOURNEY_ACL: Prisma.BlockInclude = {
   journey: {
     include: {
@@ -60,7 +69,7 @@ export function journeyReadAccessWhere(
 
 export function journeyAcl(
   action: Action,
-  journey: Partial<Journey>,
+  journey: Partial<JourneyAccess>,
   user: User
 ): boolean {
   // Allow reading published templates
@@ -133,7 +142,7 @@ export function journeyAcl(
 
 // team managers and journey owners can manage any journey;
 // team members and journey editors can also manage local templates
-function manage(journey: Partial<Journey>, user: User): boolean {
+function manage(journey: Partial<JourneyAccess>, user: User): boolean {
   const userJourney = journey?.userJourneys?.find(
     (userJourney) => userJourney.userId === user.id
   )
@@ -159,7 +168,7 @@ function manage(journey: Partial<Journey>, user: User): boolean {
 }
 
 // team managers and team members can create a journey
-function create(journey: Partial<Journey>, user: User): boolean {
+function create(journey: Partial<JourneyAccess>, user: User): boolean {
   const userTeam = journey?.team?.userTeams.find(
     (userTeam) => userTeam.userId === user.id
   )
@@ -171,7 +180,7 @@ function create(journey: Partial<Journey>, user: User): boolean {
 }
 
 // team managers/members and journeys owners/editors can read the journey
-function read(journey: Partial<Journey>, user: User): boolean {
+function read(journey: Partial<JourneyAccess>, user: User): boolean {
   const userJourney = journey?.userJourneys?.find(
     (userJourney) => userJourney.userId === user.id
   )
@@ -189,7 +198,7 @@ function read(journey: Partial<Journey>, user: User): boolean {
 }
 
 // team managers/members and journeys owners/editors can update the journey
-function update(journey: Partial<Journey>, user: User): boolean {
+function update(journey: Partial<JourneyAccess>, user: User): boolean {
   const userJourney = journey?.userJourneys?.find(
     (userJourney) => userJourney.userId === user.id
   )
@@ -206,7 +215,7 @@ function update(journey: Partial<Journey>, user: User): boolean {
 }
 
 // team managers/members and journeys owners can extract the journey
-function extract(journey: Partial<Journey>, user: User): boolean {
+function extract(journey: Partial<JourneyAccess>, user: User): boolean {
   const userJourney = journey?.userJourneys?.find(
     (userJourney) => userJourney.userId === user.id
   )
