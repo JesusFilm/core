@@ -371,7 +371,7 @@ const openApiConfig = {
   info: {
     version: '1.0.0',
     title: 'Arclight for agents',
-    description: `Search, then get. Optional header x-api-key: ${DEMO_API_KEY} (${DEMO_LIMIT}/min per IP); without a key ${ANONYMOUS_LIMIT}/min per IP. Agent notes: /agents/v1/llms.txt`
+    description: `Search, then get. Optional header x-api-key: ${DEMO_API_KEY} (${DEMO_LIMIT}/min per IP); without a key ${ANONYMOUS_LIMIT}/min per IP. Agent notes: ${LLMS_TXT_PATH}`
   },
   servers: [{ url: '/' }],
   security: OPTIONAL_API_KEY
