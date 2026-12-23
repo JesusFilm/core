@@ -313,7 +313,10 @@ const CACHE_KEY_VERSION = 'v2'
  */
 export function generateCacheKey(
   name: string,
-  parts: Record<string, string | number | readonly string[] | null | undefined>
+  parts: Record<
+    string,
+    string | number | boolean | readonly string[] | null | undefined
+  >
 ): string {
   const digest = createHash('sha256')
     .update(JSON.stringify(parts))
