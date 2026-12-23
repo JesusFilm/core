@@ -469,8 +469,8 @@ export async function validateMediaPlan(
     ? {
         ...projection,
         website:
-          typeof plan.journeyPatch.website === 'boolean'
-            ? plan.journeyPatch.website
+          Object.prototype.hasOwnProperty.call(plan.journeyPatch, 'website')
+            ? plan.journeyPatch.website === true
             : projection.website,
         languageId:
           typeof plan.journeyPatch.languageId === 'string'

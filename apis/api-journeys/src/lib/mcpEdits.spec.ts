@@ -511,7 +511,7 @@ function fixture(hooks: JourneyEditHooks = {}, media = false) {
     languageId: '529',
     teamId: 'team',
     status: 'draft',
-    website: false,
+    website: false as boolean | null,
     aiEditingEnabled: true,
     aiEditingGeneration: 1n,
     template: false,
@@ -2472,6 +2472,84 @@ describe('dynamic draft and published edit owner', () => {
     })
     expect(undo.status).toBe(403)
     expect(state().history[0].undone).toBe(false)
+  })
+
+  it('restores null Website Mode and foreground Mux fill exactly through undo and redo', async () => {
+    featureAuthority()
+    const { invoke, edit, state, journey } = fixture({}, true)
+    journey.website = null
+    const source = { source: 'mux', videoId: 'ready-video' } as const
+    state().blocks.splice(2, 2, {
+      ...emptyBlock('journey', 'VideoBlock', 'video'),
+      parentBlockId: 'card',
+      parentOrder: 0,
+      source: 'mux',
+      videoId: source.videoId,
+      duration: 60,
+      startAt: 0,
+      endAt: 60,
+      objectFit: 'fill',
+      autoplay: false,
+      muted: false,
+      showGeneratedSubtitles: false,
+      action: null
+    } as unknown as Block)
+    vi.mocked(resolveEditMedia).mockImplementation(async () => ({
+      requiresMediaLibrary: false,
+      website: journey.website,
+      languageId: journey.languageId,
+      sources: new Map([
+        [
+          mediaSourceKey(source),
+          {
+            kind: 'video' as const,
+            source: 'mux' as const,
+            videoId: source.videoId,
+            videoVariantLanguageId: null,
+            title: null,
+            description: null,
+            image: null,
+            duration: 60,
+            subtitleLanguageIds: [],
+            subtitleStatus: 'ready' as const
+          }
+        ]
+      ])
+    }))
+    const before = structuredClone(state().blocks)
+    const saved = await invoke(
+      edit([
+        { type: 'journey_appearance_set', website: true },
+        {
+          type: 'video_settings_set',
+          block: { id: 'video' },
+          objectFit: 'fit'
+        }
+      ])
+    )
+    expect(saved.status).toBe(200)
+    expect(journey.website).toBe(true)
+    expect(state().blocks.find(({ id }) => id === 'video')?.objectFit).toBe(
+      'fit'
+    )
+    const after = structuredClone(state().blocks)
+    const entryId = state().history[0].id
+    for (const tool of ['journey_undo', 'journey_redo'] as const) {
+      const response = await invoke({
+        tool,
+        input: {
+          journeyId: 'journey',
+          expectedRevision: state().revision.toString(),
+          idempotencyKey: randomUUID(),
+          entryId
+        }
+      })
+      expect(response.status, JSON.stringify(await response.json())).toBe(200)
+      expect(journey.website).toBe(tool === 'journey_undo' ? null : true)
+      expect(state().blocks).toEqual(tool === 'journey_undo' ? before : after)
+      expect(state().history[0].undone).toBe(tool === 'journey_undo')
+    }
+    expect(state().history).toHaveLength(1)
   })
 
   it('saves planned website logos, removal and exact undo/redo with current rollout approval', async () => {
