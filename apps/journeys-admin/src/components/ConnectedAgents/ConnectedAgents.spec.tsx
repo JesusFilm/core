@@ -2592,107 +2592,129 @@ If the list is empty, tell me that no journeys are available to this connection 
     }
   )
 
-  it('follows the access setup help through the rendered edit and approval controls', async () => {
-    const review = vi.fn()
-    const approve = vi.fn()
-    const row: AgentConnection = {
-      ...connection,
-      policy: 'eligible-journeys',
-      policyVersion: 1,
-      journeys: []
+  it.each([
+    { policy: 'eligible-journeys', editLabel: 'View and edit', journeys: [] },
+    {
+      policy: 'fixed-journeys',
+      editLabel: 'View and edit drafts',
+      journeys: connection.journeys
     }
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async (url: string, init: RequestInit) => {
-        if (url.endsWith('/access-review')) {
-          review(JSON.parse(init.body as string))
+  ])(
+    'follows the access setup help through $policy edit and approval controls',
+    async ({ policy, editLabel, journeys }) => {
+      const review = vi.fn()
+      const approve = vi.fn()
+      const row: AgentConnection = {
+        ...connection,
+        policy,
+        policyVersion: 1,
+        journeys
+      }
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (url: string, init: RequestInit) => {
+          if (url.endsWith('/access-options'))
+            return Response.json({ journeys })
+          if (url.endsWith('/access-review')) {
+            review(JSON.parse(init.body as string))
+            return Response.json({
+              reviewToken: 'access-review',
+              version: 7,
+              mode: 'edit',
+              journeys
+            })
+          }
+          if (url.endsWith('/access-approve')) {
+            approve(JSON.parse(init.body as string))
+            row.version = 8
+            row.mode = 'edit'
+            return Response.json({ version: 8, status: 'active' })
+          }
           return Response.json({
-            reviewToken: 'access-review',
-            version: 7,
-            mode: 'edit',
-            journeys: []
+            csrf: 'csrf',
+            connections: [row],
+            nextCursor: null
           })
-        }
-        if (url.endsWith('/access-approve')) {
-          approve(JSON.parse(init.body as string))
-          row.version = 8
-          row.mode = 'edit'
-          return Response.json({ version: 8, status: 'active' })
-        }
-        return Response.json({
-          csrf: 'csrf',
-          connections: [row],
-          nextCursor: null
         })
-      })
-    )
-    await router.push('/agents?help=access#setup')
-    render(
-      <FlagsProvider flags={{ nextstepsMcp: true }}>
-        <McpOnboardingProvider
-          value={{
-            issuer: 'https://auth.example',
-            publicUrl: 'https://mcp.example/mcp'
-          }}
-        >
-          <AgentSetup />
-          <ConnectedAgents issuer="https://auth.example" />
-        </McpOnboardingProvider>
-      </FlagsProvider>
-    )
-    expect(await screen.findByRole('dialog')).toBeVisible()
-    expect(screen.getByText('Connection access')).toBeVisible()
-    const help = screen.getByText(/Your agent has View only access/).textContent
-    expect(help).toBe(
-      'Your agent has View only access. Close this guide and choose Edit for your connection. Under Access, select View and edit. Choose Save to review the access changes, then Save again to approve them. Reconnect from your client.'
-    )
-    expect(screen.getByRole('heading', { name: 'Manual setup' })).toBeVisible()
-    expect(screen.getByRole('heading', { name: 'Agent setup' })).toBeVisible()
-    expect(
-      screen.getByRole('link', { name: 'ChatGPT setup guide' })
-    ).toBeVisible()
-    fireEvent.click(screen.getByRole('button', { name: 'Done' }))
-    await waitFor(() =>
-      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
-    )
-    expect(router.asPath).toBe('/agents')
-    expect(screen.getByRole('button', { name: 'Add an agent' })).toHaveFocus()
+      )
+      await router.push('/agents?help=access#setup')
+      render(
+        <FlagsProvider flags={{ nextstepsMcp: true }}>
+          <McpOnboardingProvider
+            value={{
+              issuer: 'https://auth.example',
+              publicUrl: 'https://mcp.example/mcp'
+            }}
+          >
+            <AgentSetup />
+            <ConnectedAgents issuer="https://auth.example" />
+          </McpOnboardingProvider>
+        </FlagsProvider>
+      )
+      expect(await screen.findByRole('dialog')).toBeVisible()
+      expect(screen.getByText('Connection access')).toBeVisible()
+      const help = screen.getByText(
+        /Your agent has View only access/
+      ).textContent
+      expect(help).toContain(
+        'View and edit for connections that can access eligible journeys'
+      )
+      expect(help).toContain(
+        'View and edit drafts for connections limited to selected journeys'
+      )
+      expect(
+        screen.getByRole('heading', { name: 'Manual setup' })
+      ).toBeVisible()
+      expect(screen.getByRole('heading', { name: 'Agent setup' })).toBeVisible()
+      expect(
+        screen.getByRole('link', { name: 'ChatGPT setup guide' })
+      ).toBeVisible()
+      fireEvent.click(screen.getByRole('button', { name: 'Done' }))
+      await waitFor(() =>
+        expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+      )
+      expect(router.asPath).toBe('/agents')
+      expect(screen.getByRole('button', { name: 'Add an agent' })).toHaveFocus()
 
-    const edit = await screen.findByRole('button', {
-      name: 'Edit connection connection-a'
-    })
-    expect(help).toContain(edit.textContent)
-    fireEvent.click(edit)
-    expect(screen.getByRole('combobox', { name: 'Access' })).toHaveTextContent(
-      'View only'
-    )
-    fireEvent.mouseDown(screen.getByRole('combobox', { name: 'Access' }))
-    const editAccess = screen.getByRole('option', { name: 'View and edit' })
-    expect(help).toContain(editAccess.textContent)
-    fireEvent.click(editAccess)
-    const save = saveButton()
-    expect(help).toContain(save.textContent)
-    fireEvent.click(save)
-    await findReviewedSave()
-    expect(review).toHaveBeenCalledWith({
-      csrf: 'csrf',
-      expectedVersion: 7,
-      clientId: 'client-a',
-      mode: 'edit',
-      journeyIds: []
-    })
-    expect(approve).not.toHaveBeenCalled()
-    fireEvent.click(saveButton())
-    await waitFor(() =>
-      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
-    )
-    expect(approve).toHaveBeenCalledWith({
-      csrf: 'csrf',
-      clientId: 'client-a',
-      expectedVersion: 7,
-      reviewToken: 'access-review'
-    })
-  })
+      const edit = await screen.findByRole('button', {
+        name: 'Edit connection connection-a'
+      })
+      expect(help).toContain(edit.textContent)
+      fireEvent.click(edit)
+      expect(
+        screen.getByRole('combobox', { name: 'Access' })
+      ).toHaveTextContent('View only')
+      await waitFor(() =>
+        expect(screen.getByRole('combobox', { name: 'Access' })).toBeEnabled()
+      )
+      fireEvent.mouseDown(screen.getByRole('combobox', { name: 'Access' }))
+      const editAccess = screen.getByRole('option', { name: editLabel })
+      expect(help).toContain(editAccess.textContent)
+      fireEvent.click(editAccess)
+      const save = saveButton()
+      expect(help).toContain(save.textContent)
+      fireEvent.click(save)
+      await findReviewedSave()
+      expect(review).toHaveBeenCalledWith({
+        csrf: 'csrf',
+        expectedVersion: 7,
+        clientId: 'client-a',
+        mode: 'edit',
+        journeyIds: journeys.map(({ id }) => id)
+      })
+      expect(approve).not.toHaveBeenCalled()
+      fireEvent.click(saveButton())
+      await waitFor(() =>
+        expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+      )
+      expect(approve).toHaveBeenCalledWith({
+        csrf: 'csrf',
+        clientId: 'client-a',
+        expectedVersion: 7,
+        reviewToken: 'access-review'
+      })
+    }
+  )
 
   it('copies the configured resource URL even when the OAuth issuer is missing', async () => {
     const writeText = vi.fn(async () => undefined)
