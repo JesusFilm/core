@@ -7,6 +7,7 @@ import { getApolloClient } from '../../../../../lib/apolloClient'
 import { generateCacheKey } from '../../../../../lib/cache'
 import { getWithStaleCacheForRequest } from '../../../../../lib/cacheBypass'
 import { getLanguageIdsFromTags } from '../../../../../lib/getLanguageIdsFromTags'
+import { buildLinkHref } from '../../../../../lib/links'
 
 interface MediaCountryResponse {
   countryId: string
@@ -191,12 +192,11 @@ mediaCountry.openapi(route, async (c) => {
   const { metadataLanguageId, fallbackLanguageId } = languageResult
 
   const queryObject = c.req.query()
-  const cacheKey = generateCacheKey([
-    'media-country',
+  const cacheKey = generateCacheKey('media-country', {
     countryId,
-    expand ?? '',
-    ...metadataLanguageTags
-  ])
+    expand,
+    metadataLanguageTags
+  })
 
   const response = await getWithStaleCacheForRequest(c, cacheKey, async () => {
     const { data } = await getApolloClient().query({
@@ -216,8 +216,6 @@ mediaCountry.openapi(route, async (c) => {
         logref: 404
       }
     }
-
-    const queryString = new URLSearchParams(queryObject).toString()
 
     const response: MediaCountryResponse = {
       countryId,
@@ -251,7 +249,7 @@ mediaCountry.openapi(route, async (c) => {
       },
       _links: {
         self: {
-          href: `http://api.arclight.org/v2/media-countries/${countryId}?${queryString}`
+          href: buildLinkHref(`media-countries/${countryId}`, queryObject)
         }
       }
     }

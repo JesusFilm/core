@@ -14,7 +14,8 @@ const { cacheStore } = vi.hoisted(() => ({
 }))
 
 vi.mock('../cache', () => ({
-  generateCacheKey: (parts: Array<string | number>) => parts.join(':'),
+  generateCacheKey: (name: string, parts: Record<string, string>) =>
+    `${name}:${JSON.stringify(parts)}`,
   getWithStaleCache: vi.fn(
     async (key: string, fetchFn: () => Promise<unknown>) => {
       const cached = cacheStore.get(key)
@@ -97,7 +98,7 @@ describe('gatewaySource', () => {
     expect(await gatewaySource.getChildIds('parent')).toEqual(['child'])
     expect(fetchMock).toHaveBeenCalledTimes(1)
     expect(getWithStaleCache).toHaveBeenCalledWith(
-      'agents:children:{"id":"parent"}',
+      'agents:children:{"variables":"{\\"id\\":\\"parent\\"}"}',
       expect.any(Function)
     )
   })

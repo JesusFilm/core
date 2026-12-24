@@ -7,6 +7,7 @@ import { getApolloClient } from '../../../../lib/apolloClient'
 import { generateCacheKey } from '../../../../lib/cache'
 import { getWithStaleCacheForRequest } from '../../../../lib/cacheBypass'
 import { getLanguageIdsFromTags } from '../../../../lib/getLanguageIdsFromTags'
+import { buildLinkHref } from '../../../../lib/links'
 
 import { mediaComponentLinksWithId } from './[mediaComponentId]'
 
@@ -96,11 +97,10 @@ mediaComponentLinks.openapi(route, async (c) => {
 
   const { metadataLanguageId, fallbackLanguageId } = languageResult
 
-  const cacheKey = generateCacheKey([
-    'media-component-links',
-    ...(ids ?? []).slice(0, 20),
-    ...metadataLanguageTags.slice(0, 20)
-  ])
+  const cacheKey = generateCacheKey('media-component-links', {
+    ids,
+    metadataLanguageTags
+  })
 
   const response = await getWithStaleCacheForRequest(c, cacheKey, async () => {
     try {
@@ -136,11 +136,10 @@ mediaComponentLinks.openapi(route, async (c) => {
           }
         }))
 
-      const queryString = new URLSearchParams(queryObject).toString()
       return {
         _links: {
           self: {
-            href: `http://api.arclight.org/v2/mediaComponents?${queryString}`
+            href: buildLinkHref('media-component-links', queryObject)
           }
         },
         _embedded: {

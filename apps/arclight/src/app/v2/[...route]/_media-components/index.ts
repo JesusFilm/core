@@ -15,6 +15,7 @@ import {
   getPreferredItems
 } from '../../../../lib/getLanguageIdsFromTags'
 import { getImageUrl } from '../../../../lib/imageHelper'
+import { buildLinkHref } from '../../../../lib/links'
 import { getComponentType } from '../../../../lib/mediaComponentType'
 
 import { mediaComponent } from './[mediaComponentId]'
@@ -156,16 +157,15 @@ mediaComponents.openapi(route, async (c) => {
     .filter(Boolean) ?? ['en']
   const apiSessionId = c.req.query('apiSessionId') ?? '6622f10d2260a8.05128925'
 
-  const cacheKey = generateCacheKey([
-    'media-components',
-    page.toString(),
-    limit.toString(),
+  const cacheKey = generateCacheKey('media-components', {
+    page,
+    limit,
     expand,
-    ...(subTypes ?? []).slice(0, 20),
-    ...(languageIds ?? []).slice(0, 20),
-    ...(ids ?? []).slice(0, 20),
-    ...metadataLanguageTags.slice(0, 20)
-  ])
+    subTypes,
+    languageIds,
+    ids,
+    metadataLanguageTags
+  })
 
   const response = await getWithStaleCacheForRequest(c, cacheKey, async () => {
     const metadataLanguages =
@@ -344,13 +344,19 @@ mediaComponents.openapi(route, async (c) => {
             apiSessionId: apiSessionId,
             _links: {
               self: {
-                href: `http://api.arclight.org/v2/media-components?${new URLSearchParams(c.req.query()).toString()}`
+                href: buildLinkHref('media-components', c.req.query())
               },
               first: {
-                href: `http://api.arclight.org/v2/media-components?${new URLSearchParams({ ...c.req.query(), page: '1' }).toString()}`
+                href: buildLinkHref('media-components', {
+                  ...c.req.query(),
+                  page: '1'
+                })
               },
               last: {
-                href: `http://api.arclight.org/v2/media-components?${new URLSearchParams({ ...c.req.query(), page: '1' }).toString()}`
+                href: buildLinkHref('media-components', {
+                  ...c.req.query(),
+                  page: '1'
+                })
               }
             },
             _embedded: { mediaComponents: [] }
@@ -456,23 +462,11 @@ mediaComponents.openapi(route, async (c) => {
       }
     })
 
-    const queryString = new URLSearchParams(queryObject).toString()
-    const firstQueryString = new URLSearchParams({
-      ...queryObject,
-      page: '1'
-    }).toString()
-    const lastQueryString = new URLSearchParams({
-      ...queryObject,
-      page: lastPage.toString()
-    }).toString()
-    const nextQueryString = new URLSearchParams({
-      ...queryObject,
-      page: (page + 1).toString()
-    }).toString()
-    const previousQueryString = new URLSearchParams({
-      ...queryObject,
-      page: (page - 1).toString()
-    }).toString()
+    const pageHref = (targetPage: number): string =>
+      buildLinkHref('media-components', {
+        ...queryObject,
+        page: targetPage.toString()
+      })
 
     return {
       data: {
@@ -483,22 +477,22 @@ mediaComponents.openapi(route, async (c) => {
         apiSessionId: apiSessionId,
         _links: {
           self: {
-            href: `http://api.arclight.org/v2/media-components?${queryString}`
+            href: pageHref(page)
           },
           first: {
-            href: `http://api.arclight.org/v2/media-components?${firstQueryString}`
+            href: pageHref(1)
           },
           last: {
-            href: `http://api.arclight.org/v2/media-components?${lastQueryString}`
+            href: pageHref(lastPage)
           },
           ...(page < lastPage && {
             next: {
-              href: `http://api.arclight.org/v2/media-components?${nextQueryString}`
+              href: pageHref(page + 1)
             }
           }),
           ...(page > 1 && {
             previous: {
-              href: `http://api.arclight.org/v2/media-components?${previousQueryString}`
+              href: pageHref(page - 1)
             }
           })
         },

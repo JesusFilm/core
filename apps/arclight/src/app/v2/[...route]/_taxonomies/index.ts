@@ -5,6 +5,7 @@ import { ResultOf, graphql } from '@core/shared/gql'
 import { getApolloClient } from '../../../../lib/apolloClient'
 import { generateCacheKey } from '../../../../lib/cache'
 import { getWithStaleCacheForRequest } from '../../../../lib/cacheBypass'
+import { buildLinkHref } from '../../../../lib/links'
 
 import { taxonomiesWithCategory } from './[category]'
 import { TaxonomyGroup, findBestMatchingName } from './lib'
@@ -95,9 +96,8 @@ taxonomies.openapi(listTaxonomiesRoute, async (c) => {
   const metadataLanguageTags = c.req
     .query('metadataLanguageTags')
     ?.split(',') ?? ['en']
-  const apiKey = c.req.query('apiKey') ?? ''
 
-  const cacheKey = generateCacheKey(['taxonomies', ...metadataLanguageTags])
+  const cacheKey = generateCacheKey('taxonomies', { metadataLanguageTags })
 
   const response = await getWithStaleCacheForRequest(c, cacheKey, async () => {
     const { data } = await getApolloClient().query({
@@ -135,10 +135,10 @@ taxonomies.openapi(listTaxonomiesRoute, async (c) => {
           },
           _links: {
             self: {
-              href: `http://api.arclight.org/v2/taxonomies/${taxonomy.category}?apiKey=${apiKey}`
+              href: buildLinkHref(`taxonomies/${taxonomy.category}`)
             },
             taxonomies: {
-              href: `http://api.arclight.org/v2/taxonomies?apiKey=${apiKey}`
+              href: buildLinkHref('taxonomies')
             }
           }
         }
@@ -153,7 +153,7 @@ taxonomies.openapi(listTaxonomiesRoute, async (c) => {
     return {
       _links: {
         self: {
-          href: `http://api.arclight.org/v2/taxonomies?apiKey=${apiKey}`
+          href: buildLinkHref('taxonomies')
         }
       },
       _embedded: { taxonomies: groupedTaxonomies }

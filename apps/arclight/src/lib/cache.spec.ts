@@ -1,7 +1,11 @@
 // @vitest-environment node
 import { gunzipSync } from 'node:zlib'
 
-import { getWithStaleCache, getWithStrictCache } from './cache'
+import {
+  generateCacheKey,
+  getWithStaleCache,
+  getWithStrictCache
+} from './cache'
 
 const { store, ttls } = vi.hoisted(() => ({
   store: new Map<string, Buffer | string>(),
@@ -144,5 +148,39 @@ describe('getWithStrictCache', () => {
     })
     expect(fetchFn).not.toHaveBeenCalled()
     expect(ttls.get('s')).toBe(60)
+  })
+})
+
+describe('generateCacheKey', () => {
+  it('is stable for the same parts', () => {
+    expect(generateCacheKey('videos', { page: 1, ids: ['1'] })).toBe(
+      generateCacheKey('videos', { page: 1, ids: ['1'] })
+    )
+  })
+
+  it('carries the version, so entries under older keys are ignored', () => {
+    expect(generateCacheKey('videos', { ids: ['1'] })).toMatch(
+      /^arclight:v2:videos:[0-9a-f]{64}$/
+    )
+  })
+
+  it('tells apart the same value under different names', () => {
+    expect(generateCacheKey('videos', { ids: ['529'] })).not.toBe(
+      generateCacheKey('videos', { languageIds: ['529'] })
+    )
+  })
+
+  it('tells apart values that contain separators', () => {
+    expect(generateCacheKey('videos', { ids: ['a', 'b'] })).not.toBe(
+      generateCacheKey('videos', { ids: ['a,b'] })
+    )
+  })
+
+  it('tells apart long lists that differ only at the end', () => {
+    const ids = Array.from({ length: 500 }, (_, i) => `${i}`)
+
+    expect(generateCacheKey('videos', { ids: [...ids, 'a'] })).not.toBe(
+      generateCacheKey('videos', { ids: [...ids, 'b'] })
+    )
   })
 })

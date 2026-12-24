@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { promisify } from 'node:util'
 import { gunzip as gunzipCallback, gzip as gzipCallback } from 'node:zlib'
 
@@ -298,6 +299,24 @@ export async function getWithStrictCache<T>(
   }
 }
 
-export function generateCacheKey(parts: (string | number)[]): string {
-  return parts.join(':')
+// Bump when a release must not read entries written by an earlier one. They are
+// left in Redis and expire on their own.
+const CACHE_KEY_VERSION = 'v2'
+
+/**
+ * Builds the cache key for one response. `parts` must hold everything the
+ * cached data depends on. Each value is hashed whole together with its name,
+ * so different requests never share an entry.
+ *
+ * @param name - Stays readable in the key. Keys for one media component include
+ *   its id here, so its entries can be found by prefix.
+ */
+export function generateCacheKey(
+  name: string,
+  parts: Record<string, string | number | readonly string[] | null | undefined>
+): string {
+  const digest = createHash('sha256')
+    .update(JSON.stringify(parts))
+    .digest('hex')
+  return `arclight:${CACHE_KEY_VERSION}:${name}:${digest}`
 }

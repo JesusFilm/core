@@ -8,6 +8,7 @@ import { generateCacheKey } from '../../../../../../lib/cache'
 import { getWithStaleCacheForRequest } from '../../../../../../lib/cacheBypass'
 import { findDownloadWithFallback } from '../../../../../../lib/downloadHelpers'
 import { getDefaultPlatformForApiKey } from '../../../../../../lib/getPlatformFromApiKey'
+import { buildLinkHref } from '../../../../../../lib/links'
 import {
   getWebEmbedPlayer,
   getWebEmbedSharePlayer
@@ -85,14 +86,16 @@ mediaComponentLanguages.openapi(route, async (c) => {
   const languageIds = c.req.query('languageIds')?.split(',') ?? []
   const apiSessionId = c.req.query('apiSessionId') ?? '6622f10d2260a8.05128925'
 
-  const cacheKey = generateCacheKey([
-    'media-component-languages',
-    mediaComponentId ?? '',
-    platform,
-    apiKey,
-    apiSessionId,
-    ...languageIds.slice(0, 20)
-  ])
+  const cacheKey = generateCacheKey(
+    `media-component-languages:${mediaComponentId}`,
+    {
+      mediaComponentId,
+      platform,
+      apiKey,
+      apiSessionId,
+      languageIds
+    }
+  )
 
   const { data: cachedData, statusCode } = await getWithStaleCacheForRequest(
     c,
@@ -338,13 +341,18 @@ mediaComponentLanguages.openapi(route, async (c) => {
           }),
           _links: {
             self: {
-              href: `http://api.arclight.org/v2/media-components/${mediaComponentId}/languages/${variant.languageId}?platform=${platform}&apiKey=${apiKey}`
+              href: buildLinkHref(
+                `media-components/${mediaComponentId}/languages/${variant.languageId}`,
+                { platform }
+              )
             },
             mediaComponent: {
-              href: `http://api.arclight.org/v2/media-components/${mediaComponentId}?apiKey=${apiKey}`
+              href: buildLinkHref(`media-components/${mediaComponentId}`, {
+                platform
+              })
             },
             mediaLanguage: {
-              href: `http://api.arclight.org/v2/media-languages/${variant.languageId}/?apiKey=${apiKey}`
+              href: buildLinkHref(`media-languages/${variant.languageId}/`)
             }
           }
         }
@@ -357,10 +365,18 @@ mediaComponentLanguages.openapi(route, async (c) => {
           apiSessionId,
           _links: {
             self: {
-              href: c.req.url
+              href: buildLinkHref(
+                `media-components/${mediaComponentId}/languages`,
+                {
+                  platform,
+                  ...(languageIds.length > 0 && {
+                    languageIds: languageIds.join(',')
+                  })
+                }
+              )
             },
             mediaComponent: {
-              href: `http://api.arclight.org/v2/media-components/${mediaComponentId}`
+              href: buildLinkHref(`media-components/${mediaComponentId}`)
             }
           },
           _embedded: {

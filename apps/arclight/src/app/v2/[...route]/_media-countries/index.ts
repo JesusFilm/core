@@ -7,6 +7,7 @@ import { getApolloClient } from '../../../../lib/apolloClient'
 import { generateCacheKey } from '../../../../lib/cache'
 import { getWithStaleCacheForRequest } from '../../../../lib/cacheBypass'
 import { getLanguageIdsFromTags } from '../../../../lib/getLanguageIdsFromTags'
+import { buildLinkHref } from '../../../../lib/links'
 
 import { mediaCountry } from './[countryId]'
 
@@ -166,14 +167,13 @@ mediaCountries.openapi(route, async (c) => {
     limit: limit.toString()
   }
 
-  const cacheKey = generateCacheKey([
-    'media-countries',
-    page.toString(),
-    limit.toString(),
-    ...(ids ?? []),
-    expand ?? '',
-    ...metadataLanguageTags
-  ])
+  const cacheKey = generateCacheKey('media-countries', {
+    page,
+    limit,
+    ids,
+    expand,
+    metadataLanguageTags
+  })
 
   const response = await getWithStaleCacheForRequest(c, cacheKey, async () => {
     const { data } = await getApolloClient().query({
@@ -186,23 +186,11 @@ mediaCountries.openapi(route, async (c) => {
       }
     })
 
-    const queryString = new URLSearchParams(queryObject).toString()
-    const firstQueryString = new URLSearchParams({
-      ...queryObject,
-      page: '1'
-    }).toString()
-    const lastQueryString = new URLSearchParams({
-      ...queryObject,
-      page: Math.ceil(data.countries.length / limit).toString()
-    }).toString()
-    const nextQueryString = new URLSearchParams({
-      ...queryObject,
-      page: (page + 1).toString()
-    }).toString()
-    const previousQueryString = new URLSearchParams({
-      ...queryObject,
-      page: (page - 1).toString()
-    }).toString()
+    const pageHref = (targetPage: number): string =>
+      buildLinkHref('media-countries', {
+        ...queryObject,
+        page: targetPage.toString()
+      })
 
     const mediaCountries = data.countries
       .slice(offset, offset + limit)
@@ -250,7 +238,7 @@ mediaCountries.openapi(route, async (c) => {
           : {}),
         _links: {
           self: {
-            href: `http://api.arclight.org/v2/media-countries/${country.id}?apiKey=${process.env.API_KEY}`
+            href: buildLinkHref(`media-countries/${country.id}`)
           }
         }
       }))
@@ -265,24 +253,24 @@ mediaCountries.openapi(route, async (c) => {
       total: totalCountries,
       _links: {
         self: {
-          href: `http://api.arclight.org/v2/media-countries?${queryString}`
+          href: pageHref(page)
         },
         first: {
-          href: `http://api.arclight.org/v2/media-countries?${firstQueryString}`
+          href: pageHref(1)
         },
         last: {
-          href: `http://api.arclight.org/v2/media-countries?${lastQueryString}`
+          href: pageHref(totalPages)
         },
         next:
           page < totalPages
             ? {
-                href: `http://api.arclight.org/v2/media-countries?${nextQueryString}`
+                href: pageHref(page + 1)
               }
             : undefined,
         previous:
           page > 1
             ? {
-                href: `http://api.arclight.org/v2/media-countries?${previousQueryString}`
+                href: pageHref(page - 1)
               }
             : undefined
       },

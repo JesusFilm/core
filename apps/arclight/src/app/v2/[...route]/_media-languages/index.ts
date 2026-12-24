@@ -8,6 +8,7 @@ import { getApolloClient } from '../../../../lib/apolloClient'
 import { generateCacheKey } from '../../../../lib/cache'
 import { getWithStaleCacheForRequest } from '../../../../lib/cacheBypass'
 import { getLanguageIdsFromTags } from '../../../../lib/getLanguageIdsFromTags'
+import { buildLinkHref } from '../../../../lib/links'
 
 import { mediaLanguage } from './[languageId]'
 
@@ -202,7 +203,6 @@ export const mediaLanguages = new OpenAPIHono()
 mediaLanguages.route('/:languageId', mediaLanguage)
 
 mediaLanguages.openapi(route, async (c) => {
-  const apiKey = c.req.query('apiKey')
   const page = c.req.query('page') == null ? 1 : Number(c.req.query('page'))
   const limit = c.req.query('limit') == null ? 10 : Number(c.req.query('limit'))
   const offset = (page - 1) * limit
@@ -229,16 +229,15 @@ mediaLanguages.openapi(route, async (c) => {
 
   const { metadataLanguageId, fallbackLanguageId } = languageResult
 
-  const cacheKey = generateCacheKey([
-    'media-languages',
-    page.toString(),
-    limit.toString(),
-    ...(ids ?? []).slice(0, 20),
-    ...(bcp47 ?? []).slice(0, 20),
-    ...(iso3 ?? []).slice(0, 20),
-    term ?? '',
-    ...metadataLanguageTags
-  ])
+  const cacheKey = generateCacheKey('media-languages', {
+    page,
+    limit,
+    ids,
+    bcp47,
+    iso3,
+    term,
+    metadataLanguageTags
+  })
 
   const response = await getWithStaleCacheForRequest(c, cacheKey, async () => {
     try {
@@ -355,29 +354,17 @@ mediaLanguages.openapi(route, async (c) => {
           metadataLanguageTag: metadataLanguageTags[0] ?? 'en',
           _links: {
             self: {
-              href: `http://api.arclight.org/v2/media-languages/${language.id}?apiKey=${apiKey}`
+              href: buildLinkHref(`media-languages/${language.id}`)
             }
           }
         }
       })
 
-      const queryString = new URLSearchParams(queryObject).toString()
-      const firstQueryString = new URLSearchParams({
-        ...queryObject,
-        page: '1'
-      }).toString()
-      const lastQueryString = new URLSearchParams({
-        ...queryObject,
-        page: totalPages.toString()
-      }).toString()
-      const nextQueryString = new URLSearchParams({
-        ...queryObject,
-        page: (page + 1).toString()
-      }).toString()
-      const previousQueryString = new URLSearchParams({
-        ...queryObject,
-        page: (page - 1).toString()
-      }).toString()
+      const pageHref = (targetPage: number): string =>
+        buildLinkHref('media-languages', {
+          ...queryObject,
+          page: targetPage.toString()
+        })
 
       return {
         page,
@@ -386,22 +373,22 @@ mediaLanguages.openapi(route, async (c) => {
         total: totalCount,
         _links: {
           self: {
-            href: `http://api.arclight.org/v2/media-languages?${queryString}`
+            href: pageHref(page)
           },
           first: {
-            href: `http://api.arclight.org/v2/media-languages?${firstQueryString}`
+            href: pageHref(1)
           },
           last: {
-            href: `http://api.arclight.org/v2/media-languages?${lastQueryString}`
+            href: pageHref(totalPages)
           },
           ...(page < totalPages && {
             next: {
-              href: `http://api.arclight.org/v2/media-languages?${nextQueryString}`
+              href: pageHref(page + 1)
             }
           }),
           ...(page > 1 && {
             previous: {
-              href: `http://api.arclight.org/v2/media-languages?${previousQueryString}`
+              href: pageHref(page - 1)
             }
           })
         },
