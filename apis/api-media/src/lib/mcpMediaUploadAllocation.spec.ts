@@ -1,17 +1,25 @@
 import { randomUUID } from 'node:crypto'
 
+import { GraphQLError } from 'graphql'
+
 import type { McpMediaExecution } from '@core/prisma/media/client'
-import { Prisma } from '@core/prisma/media/client'
+import {
+  Prisma,
+  configureMediaWriteGuard,
+  mediaTransactionScope
+} from '@core/prisma/media/client'
 import { postJson, readRequest } from '@core/yoga/mcp/readContract'
 
 import { journeysPrismaMock } from '../../test/journeysPrismaMock'
+import { mockMediaAllocations } from '../../test/mediaAllocationMock'
 import { prismaMock } from '../../test/prismaMock'
 
 import { mediaExecutorStopped } from './mcpMediaExecutor'
 import {
   type McpUploadContext,
   allocateMcpImageUpload,
-  allocateMcpVideoUpload
+  allocateMcpVideoUpload,
+  reserveMcpUpload
 } from './mcpMediaUpload'
 import { createUploadExecutor } from './mcpMediaUploadExecution'
 
@@ -33,6 +41,19 @@ function deferred() {
 }
 
 function fixture(kind: 'image_upload' | 'video_upload' = 'image_upload') {
+  const allocations = mockMediaAllocations(prismaMock)
+  let sourceBusy = false
+  const sourceGuard = vi.fn()
+  configureMediaWriteGuard(async (_intent, operation) => {
+    sourceGuard()
+    if (sourceBusy)
+      throw new GraphQLError('Media source is busy', {
+        extensions: { code: 'PERMISSION_CHANGE_PENDING' }
+      })
+    return prismaMock.$transaction((tx) =>
+      mediaTransactionScope.run(tx, operation)
+    )
+  })
   const records = new Map<string, Record<string, unknown>>()
   const receipts = new Map<string, McpMediaExecution>()
   const permits = new Map<string, string>()
@@ -162,6 +183,14 @@ function fixture(kind: 'image_upload' | 'video_upload' = 'image_upload') {
       ? allocateMcpImageUpload(context, {}, provider)
       : allocateMcpVideoUpload(context, {}, provider)
   return {
+    allocations,
+    sourceGuard,
+    lockSource: () => {
+      sourceBusy = true
+    },
+    unlockSource: () => {
+      sourceBusy = false
+    },
     allocate,
     context,
     provider,
@@ -189,6 +218,91 @@ describe('Media upload allocation lifecycle', () => {
   })
 
   afterEach(() => vi.useRealTimers())
+
+  it.each(['image_upload', 'video_upload'] as const)(
+    'keeps a fresh %s key available when an Admin deletion holds the source guard',
+    async (kind) => {
+      const f = fixture(kind)
+      f.lockSource()
+      await expect(f.allocate()).rejects.toMatchObject({
+        extensions: { code: 'PERMISSION_CHANGE_PENDING' }
+      })
+      expect(f.allocations.size).toBe(0)
+      expect(f.records.size).toBe(0)
+      expect(f.delegate.create).not.toHaveBeenCalled()
+      expect(f.provider).not.toHaveBeenCalled()
+      f.unlockSource()
+      f.delegate.create.mockImplementationOnce(({ data }) => {
+        expect(mediaTransactionScope.getStore()).toBe(prismaMock)
+        expect(f.allocations.size).toBe(1)
+        const record = { uploadUrl: null, ...data }
+        f.records.set(data.id!, record)
+        return Promise.resolve(record) as never
+      })
+      f.provider.mockImplementationOnce(async (id) => {
+        expect(mediaTransactionScope.getStore()).toBeUndefined()
+        expect(f.records.has(id)).toBe(true)
+        expect(f.allocations.size).toBe(1)
+        return {
+          id: kind === 'image_upload' ? id : 'mux-upload-id',
+          uploadURL: 'https://provider.example/controlled-image',
+          uploadUrl: 'https://provider.example/controlled-video'
+        }
+      })
+      const allocated = await f.allocate()
+      expect(allocated.uploadUrl).toContain('https://provider.example/')
+      f.context.stage = 'output'
+      expect(await f.allocate()).toEqual(allocated)
+      expect(f.provider).toHaveBeenCalledOnce()
+    }
+  )
+
+  it.each(['image_upload', 'video_upload'] as const)(
+    'replays an existing %s while the source guard is held',
+    async (kind) => {
+      const f = fixture(kind)
+      const allocated = await f.allocate()
+      f.lockSource()
+      f.sourceGuard.mockClear()
+      f.context.stage = 'output'
+      expect(await f.allocate()).toEqual(allocated)
+      f.allocations.clear()
+      expect(await f.allocate()).toEqual(allocated)
+      expect(f.sourceGuard).not.toHaveBeenCalled()
+      expect(f.provider).toHaveBeenCalledOnce()
+    }
+  )
+
+  it.each(['image_upload', 'video_upload'] as const)(
+    'rolls back a guarded %s claim when the asset insert fails',
+    async (kind) => {
+      const f = fixture(kind)
+      f.delegate.create.mockRejectedValueOnce(new Error('Asset insert failed'))
+      await expect(f.allocate()).rejects.toThrow('Asset insert failed')
+      expect(f.allocations.size).toBe(0)
+      expect(f.records.size).toBe(0)
+      expect(f.provider).not.toHaveBeenCalled()
+      expect(await f.allocate()).toMatchObject({
+        uploadUrl: expect.stringContaining('https://provider.example/')
+      })
+      expect(f.provider).toHaveBeenCalledOnce()
+    }
+  )
+
+  it.each(['image_upload', 'video_upload'] as const)(
+    'reserves %s within an existing source transaction',
+    async (kind) => {
+      const f = fixture(kind)
+      const reservation = await mediaTransactionScope.run(prismaMock, () =>
+        reserveMcpUpload(f.context)
+      )
+      expect(reservation.created).toBe(true)
+      expect(f.records.has(reservation.id)).toBe(true)
+      expect(f.allocations.size).toBe(1)
+      expect(f.sourceGuard).not.toHaveBeenCalled()
+      expect(f.provider).not.toHaveBeenCalled()
+    }
+  )
 
   it('allocates an image and returns its persisted custom identity after settlement', async () => {
     const f = fixture()
@@ -235,6 +349,63 @@ describe('Media upload allocation lifecycle', () => {
   )
 
   it.each(['image_upload', 'video_upload'] as const)(
+    'denies a legacy %s replay with an invalid stored binding',
+    async (kind) => {
+      const f = fixture(kind)
+      const reservation = await reserveMcpUpload(f.context)
+      const record = f.records.get(reservation.id)!
+      record.mcpUpload = { connectionId: 'connection', journeyId: 'journey' }
+      f.allocations.clear()
+      f.delegate.create.mockClear()
+
+      await expect(f.allocate()).rejects.toThrow('ACCESS_DENIED_OR_NOT_FOUND')
+      expect(f.allocations.size).toBe(0)
+      expect([...f.records.values()]).toEqual([record])
+      expect(f.delegate.create).not.toHaveBeenCalled()
+      expect(f.provider).not.toHaveBeenCalled()
+    }
+  )
+
+  it.each(['image_upload', 'video_upload'] as const)(
+    'denies a legacy %s replay bound to another connection',
+    async (kind) => {
+      const f = fixture(kind)
+      const reservation = await reserveMcpUpload(f.context)
+      const record = f.records.get(reservation.id)!
+      record.mcpUpload = {
+        ...(record.mcpUpload as Record<string, unknown>),
+        connectionId: 'other-connection'
+      }
+      f.allocations.clear()
+      f.delegate.create.mockClear()
+
+      await expect(f.allocate()).rejects.toThrow('ACCESS_DENIED_OR_NOT_FOUND')
+      expect(f.allocations.size).toBe(0)
+      expect([...f.records.values()]).toEqual([record])
+      expect(f.delegate.create).not.toHaveBeenCalled()
+      expect(f.provider).not.toHaveBeenCalled()
+    }
+  )
+
+  it.each(['image_upload', 'video_upload'] as const)(
+    'denies a same-journey legacy %s replay owned by another team',
+    async (kind) => {
+      const f = fixture(kind)
+      const reservation = await reserveMcpUpload(f.context)
+      const record = f.records.get(reservation.id)!
+      record.teamId = 'other-team'
+      f.allocations.clear()
+      f.delegate.create.mockClear()
+
+      await expect(f.allocate()).rejects.toThrow('ACCESS_DENIED_OR_NOT_FOUND')
+      expect(f.allocations.size).toBe(0)
+      expect([...f.records.values()]).toEqual([record])
+      expect(f.delegate.create).not.toHaveBeenCalled()
+      expect(f.provider).not.toHaveBeenCalled()
+    }
+  )
+
+  it.each(['image_upload', 'video_upload'] as const)(
     'rejects a changed %s payload under the same key',
     async (kind) => {
       const f = fixture(kind)
@@ -246,7 +417,10 @@ describe('Media upload allocation lifecycle', () => {
       )
         throw new Error('Wrong fixture')
       f.context.input.input.file.sha256 = 'b'.repeat(64)
-      await expect(f.allocate()).rejects.toThrow('ACCESS_DENIED_OR_NOT_FOUND')
+      await expect(f.allocate()).rejects.toMatchObject({
+        message: 'IDEMPOTENCY_KEY_REUSED',
+        extensions: { code: 'IDEMPOTENCY_KEY_REUSED' }
+      })
       expect(f.provider).toHaveBeenCalledOnce()
       expect(f.records.size).toBe(1)
     }
@@ -258,7 +432,9 @@ describe('Media upload allocation lifecycle', () => {
       const f = fixture(kind)
       f.provider.mockRejectedValueOnce(new Error('DEPENDENCY_UNAVAILABLE'))
       await expect(f.allocate()).rejects.toThrow('DEPENDENCY_UNAVAILABLE')
+      f.allocations.clear()
       await expect(f.allocate()).rejects.toThrow('DEPENDENCY_UNAVAILABLE')
+      expect(f.allocations.size).toBe(1)
       expect(f.provider).toHaveBeenCalledOnce()
       expect([...f.records.values()][0].uploadUrl).toBeNull()
       expect([...f.permits.values()]).toEqual(['settled'])
@@ -428,6 +604,7 @@ describe('Media upload allocation lifecycle', () => {
       const f = fixture(kind)
       f.context.stage = 'output'
       await expect(f.allocate()).rejects.toThrow('ACCESS_DENIED_OR_NOT_FOUND')
+      expect(f.allocations.size).toBe(0)
       expect(f.records.size).toBe(0)
       expect(f.provider).not.toHaveBeenCalled()
     }

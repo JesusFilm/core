@@ -61,9 +61,37 @@ The nullable `mcpUpload` JSON on `CloudflareImage` and `MuxVideo` records binds
 connection, journey and payload. It is private persistence, absent from GraphQL.
 The ordinary Admin team resolver still decides team versus personal ownership.
 Cloudflare custom IDs use an `mcp-` prefix because its [direct-upload API](https://developers.cloudflare.com/api/images/methods/direct-upload/) excludes bare UUID custom IDs. Mux uses an ordinary UUID. Both forms are accepted by the retained `jobId` tool field.
-The record is reserved before provider allocation, so replay cannot allocate a
-second provider asset. An uncertain reservation stays unavailable instead of
-repeating creation. JSON property order does not affect replay.
+The ordinary record and a shared `McpMediaAllocation` claim commit before provider
+allocation. Image upload, video upload and image generation share the claim's
+`connectionId` and `key` primary key. The claim binds the owner, authorized
+journey, kind and schema-canonical payload hash. A changed authorized request
+returns `IDEMPOTENCY_KEY_REUSED`; denied requests still fail authorization first.
+Independent connections can reuse a key. JSON property order does not affect replay.
+
+The database admits one claim across service instances. Claim insertion uses
+`createMany` with `skipDuplicates`, and the existing Media user row also serializes
+generation capacity and cancellation checks. A claim and its asset or job are
+created in one transaction. Provider calls happen after commit. Exact replay
+reads the original result; an uncertain upload remains unavailable, and an
+uncertain generation retains its existing job and recovery process. Claims have
+no asset foreign key or expiry, so ordinary Admin asset deletion cannot release
+an operation key or trigger another provider allocation.
+
+For a key without a shared claim, Media checks both deterministic upload IDs,
+the generation job and cancellation records before permitting a new allocation.
+An exact existing reservation is adopted with its original ID and legacy payload
+hash, including an upload whose provider response is still missing. Another kind,
+payload or journey is rejected. Upload records are not enumerable by raw key,
+so shared claims are adopted on demand. The additive `McpMediaLegacyUpload`
+migration snapshots existing MCP upload IDs, owners, teams and bindings in one
+statement before admission resumes. Admission consults these permanent bindings
+when an ordinary asset is missing. Admin deletion before the first replay cannot
+release a legacy key. Deleted exact uploads remain unavailable; surviving uploads
+retain their original results. The snapshot has no asset foreign keys or expiry.
+No existing record is deleted or reassigned by the migration.
+If older code already allocated more than one kind for a key, each exact existing
+reservation remains replayable. This exception only returns existing records;
+the shared claim still prevents any new allocation under that key.
 
 File operations capture the account, connection and journey authorization gates.
 Before a provider allocation, the existing Media authority accepts a dispatch
@@ -77,6 +105,28 @@ change. Attachment still captures that source generation and commits through
 the existing edit transaction. Successful library assets survive content undo.
 
 ## Cutover and provisioning handoff
+
+Issue #11201 adds the `McpMediaAllocation` and `McpMediaLegacyUpload` tables.
+The latter preserves existing upload bindings through ordinary Admin deletion.
+The previous Prisma client continues to read and write its existing tables after
+migration. It does not participate in shared reservations, so do not serve new
+MCP media starts from old and new Media binaries at the same time.
+
+Before this deployment, set `MCP_MEDIA_ENABLED=false` on every API Journeys
+instance and confirm its media admission is disabled. Drain already admitted
+starts through their durable reservation, then apply both additive migrations and
+replace every API Media instance. Restore the Journeys switch only after every
+Media instance runs the shared-reservation code. Provider processing already
+represented by an asset or job can finish through its original identity; do not
+delete its reservation or issue a replacement start. Ordinary Admin uploads and
+generation keep their existing APIs throughout this cutover.
+
+Rollback retains both tables, claims and legacy bindings. Keep MCP media admission
+disabled while running an older Media binary; its existing behavior cannot enforce
+shared keys.
+Re-enable admission after restoring a version that participates in the shared
+reservation. Deployment, rollback and live-provider qualification remain owned
+by the feature coordinator under #11177 and #11178.
 
 There is no staged upload backlog or issued fallback link to migrate. Start
 local preview uploads afresh. New file uploads do not use `McpMediaJob`, the

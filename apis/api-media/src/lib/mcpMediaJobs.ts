@@ -25,6 +25,7 @@ import {
   generatedImageMetadata
 } from './mcpImageGenerationProvider'
 import { mediaJourneyWhere } from './mcpMediaAccess'
+import { reserveMediaAllocation } from './mcpMediaAllocation'
 import { mediaExecutorIdentity, mediaExecutorStopped } from './mcpMediaExecutor'
 
 interface JobContext {
@@ -323,37 +324,11 @@ export function createMediaJobs(
       context,
       'admit',
       async (tx, { clientId, grantVersion, permissionHash, accept }) => {
-        await tx.mcpMediaUser.upsert({
-          where: { userId: context.userId },
-          create: { userId: context.userId },
-          update: {}
-        })
-        await tx.$queryRaw`SELECT "userId" FROM "McpMediaUser" WHERE "userId" = ${context.userId} FOR UPDATE`
-        if (
-          await tx.mcpMediaCancellation.findUnique({
-            where: {
-              connectionId_key: {
-                connectionId: context.connectionId,
-                key: input.idempotencyKey
-              }
-            }
-          })
-        )
-          throw new Error('IDEMPOTENCY_KEY_REUSED')
-        const prior = await tx.mcpMediaJob.findUnique({
-          where: {
-            connectionId_key: {
-              connectionId: context.connectionId,
-              key: input.idempotencyKey
-            }
-          }
-        })
+        const reservation = await reserveMediaAllocation(tx, context, input)
         const payloadHash = fingerprint([context.journeyId, input])
-        if (prior) {
-          if (prior.payloadHash !== payloadHash)
-            throw new Error('IDEMPOTENCY_KEY_REUSED')
+        if (!reservation.created) {
           await accept()
-          return prior.id
+          return reservation.id
         }
         await checkGenerationUsage(tx, context.userId)
         const active = await tx.mcpMediaJob.count({
@@ -372,6 +347,7 @@ export function createMediaJobs(
         })
         const job = await tx.mcpMediaJob.create({
           data: {
+            id: reservation.id,
             connectionId: context.connectionId,
             userId: context.userId,
             journeyId: context.journeyId,
@@ -780,11 +756,16 @@ export function createMediaJobs(
           return prior.outcome
         }
         if (
-          await tx.mcpMediaJob.findUnique({
+          (await tx.mcpMediaAllocation.findUnique({
             where: {
               connectionId_key: { connectionId: context.connectionId, key }
             }
-          })
+          })) ||
+          (await tx.mcpMediaJob.findUnique({
+            where: {
+              connectionId_key: { connectionId: context.connectionId, key }
+            }
+          }))
         )
           throw new Error('IDEMPOTENCY_KEY_REUSED')
         const job = await lockJob(tx, jobId)
