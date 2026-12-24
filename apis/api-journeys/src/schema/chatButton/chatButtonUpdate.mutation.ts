@@ -5,6 +5,7 @@ import { builder } from '../builder'
 
 import { ChatButtonRef } from './chatButton'
 import { ChatButtonUpdateInput } from './inputs'
+import { requireChatButtonEditAccess } from './requireChatButtonEditAccess'
 
 builder.mutationField('chatButtonUpdate', (t) =>
   t
@@ -17,16 +18,17 @@ builder.mutationField('chatButtonUpdate', (t) =>
         journeyId: t.arg({ type: 'ID', required: true }),
         input: t.arg({ type: ChatButtonUpdateInput, required: true })
       },
-      resolve: async (query, _parent, args, _context) => {
-        const { id, journeyId, input } = args
+      resolve: async (query, _parent, args, context) => {
+        const { id, input } = args
+        const journeyId = await requireChatButtonEditAccess(
+          { chatButtonId: id, journeyId: args.journeyId },
+          context.user
+        )
 
         const result = await prisma.chatButton.update({
           ...query,
-          where: { id },
-          data: {
-            journeyId,
-            ...input
-          }
+          where: { id, journeyId },
+          data: input
         })
 
         await recalculateJourneyCustomizable(journeyId)

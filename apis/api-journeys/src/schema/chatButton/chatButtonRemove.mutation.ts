@@ -4,6 +4,7 @@ import { recalculateJourneyCustomizable } from '../../lib/recalculateJourneyCust
 import { builder } from '../builder'
 
 import { ChatButtonRef } from './chatButton'
+import { requireChatButtonEditAccess } from './requireChatButtonEditAccess'
 
 builder.mutationField('chatButtonRemove', (t) =>
   t
@@ -14,15 +15,19 @@ builder.mutationField('chatButtonRemove', (t) =>
       args: {
         id: t.arg({ type: 'ID', required: true })
       },
-      resolve: async (query, _parent, args, _context) => {
+      resolve: async (query, _parent, args, context) => {
         const { id } = args
+        const journeyId = await requireChatButtonEditAccess(
+          { chatButtonId: id },
+          context.user
+        )
 
         const result = await prisma.chatButton.delete({
           ...query,
-          where: { id }
+          where: { id, journeyId }
         })
 
-        await recalculateJourneyCustomizable(result.journeyId)
+        await recalculateJourneyCustomizable(journeyId)
 
         return result
       }

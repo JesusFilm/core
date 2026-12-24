@@ -3,6 +3,7 @@ import { type MockedFunction, vi } from 'vitest'
 import { getUserFromPayload } from '@core/yoga/firebaseClient'
 
 import { getClient } from '../../../test/client'
+import { journeyWithAccess } from '../../../test/journeyThemeAccess'
 import { prismaMock } from '../../../test/prismaMock'
 import { graphql } from '../../lib/graphql/subgraphGraphql'
 import { recalculateJourneyCustomizable } from '../../lib/recalculateJourneyCustomizable/recalculateJourneyCustomizable'
@@ -29,6 +30,7 @@ const mockRecalculate = recalculateJourneyCustomizable as MockedFunction<
 describe('chatButtonUpdate', () => {
   const mockUser = {
     id: 'userId',
+    email: 'editor@example.com',
     firstName: 'Test',
     emailVerified: true
   }
@@ -55,6 +57,9 @@ describe('chatButtonUpdate', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     mockGetUserFromPayload.mockReturnValue(mockUser)
+    prismaMock.journey.findFirst.mockResolvedValue(
+      journeyWithAccess({ journeyRole: 'editor' })
+    )
     prismaMock.userRole.findUnique.mockResolvedValue({
       id: 'userRoleId',
       userId: mockUser.id,
@@ -62,7 +67,44 @@ describe('chatButtonUpdate', () => {
     })
   })
 
-  it('updates a chat button when authorized', async () => {
+  it.each([
+    ['a visitor', null, journeyWithAccess()],
+    ['a signed-in non-editor', mockUser.email, journeyWithAccess()],
+    [
+      'a pending invitee',
+      mockUser.email,
+      journeyWithAccess({ journeyRole: 'inviteRequested' })
+    ],
+    [
+      'an editor with a mismatched journey',
+      mockUser.email,
+      {
+        ...journeyWithAccess({ journeyRole: 'editor' }),
+        id: 'anotherJourney'
+      }
+    ]
+  ] as const)('denies an update by %s', async (_, email, journey) => {
+    mockGetUserFromPayload.mockReturnValue({ ...mockUser, email })
+    prismaMock.journey.findFirst.mockResolvedValue(journey)
+
+    const result = await authClient({
+      document: CHAT_BUTTON_UPDATE,
+      variables: {
+        id: 'chatButtonId',
+        journeyId: 'journeyId',
+        input: { customizable: true }
+      }
+    })
+
+    expect(result).toMatchObject({
+      data: null,
+      errors: [{ extensions: { code: 'FORBIDDEN' } }]
+    })
+    expect(prismaMock.chatButton.update).not.toHaveBeenCalled()
+    expect(mockRecalculate).not.toHaveBeenCalled()
+  })
+
+  it('updates a chat button for a journey editor outside the team', async () => {
     prismaMock.chatButton.update.mockResolvedValue({
       id: 'chatButtonId',
       journeyId: 'journeyId',
@@ -95,11 +137,18 @@ describe('chatButtonUpdate', () => {
       }
     })
 
+    expect(prismaMock.journey.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          chatButtons: { some: { id: 'chatButtonId' } },
+          deletedAt: null
+        }
+      })
+    )
     expect(prismaMock.chatButton.update).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { id: 'chatButtonId' },
+        where: { id: 'chatButtonId', journeyId: 'journeyId' },
         data: {
-          journeyId: 'journeyId',
           link: 'https://m.me/updated',
           platform: 'facebook',
           customizable: true
@@ -110,7 +159,16 @@ describe('chatButtonUpdate', () => {
     expect(mockRecalculate).toHaveBeenCalledWith('journeyId')
   })
 
-  it('updates a chat button with partial input', async () => {
+  it('allows a publisher to update a template button with partial input', async () => {
+    prismaMock.journey.findFirst.mockResolvedValue({
+      ...journeyWithAccess(),
+      template: true
+    })
+    prismaMock.userRole.findUnique.mockResolvedValue({
+      id: 'userRoleId',
+      userId: mockUser.id,
+      roles: ['publisher']
+    })
     prismaMock.chatButton.update.mockResolvedValue({
       id: 'chatButtonId',
       journeyId: 'journeyId',
