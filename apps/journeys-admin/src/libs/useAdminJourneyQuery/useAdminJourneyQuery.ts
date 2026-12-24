@@ -98,6 +98,7 @@ export function useAdminJourneyQuery(id: string, signedInUserId?: string) {
     let catchUp = false
     let timer: ReturnType<typeof setTimeout> | undefined
     let reconnectTimer: ReturnType<typeof setTimeout> | undefined
+    let activityExpiryTimer: ReturnType<typeof setTimeout> | undefined
     let subscription: { unsubscribe: () => void } | undefined
     setRefreshFailed(false)
     setAppliedUpdate(undefined)
@@ -265,6 +266,26 @@ export function useAdminJourneyQuery(id: string, signedInUserId?: string) {
       catchUp = true
       void reload()
     })
+    function reconnect(error?: unknown): void {
+      if (stopped) return
+      if (denied(error)) {
+        clearTimeout(activityExpiryTimer)
+        clearTimeout(reconnectTimer)
+        setAgentActivity(undefined)
+        stopped = true
+        setAccessDeniedId(id)
+        subscription?.unsubscribe()
+        return
+      }
+      activityExpiryTimer ??= setTimeout(() => {
+        setAgentActivity(undefined)
+      }, 30_000)
+      reconnectTimer ??= setTimeout(() => {
+        reconnectTimer = undefined
+        subscription?.unsubscribe()
+        connect()
+      }, 2000)
+    }
     function connect(): void {
       if (stopped) return
       subscription = client
@@ -274,8 +295,15 @@ export function useAdminJourneyQuery(id: string, signedInUserId?: string) {
           fetchPolicy: 'no-cache'
         })
         .subscribe({
-          next: ({ data }) => {
-            if (stopped || !data) return
+          next: ({ data, error }) => {
+            if (stopped) return
+            if (error) {
+              reconnect(error)
+              return
+            }
+            if (!data) return
+            clearTimeout(activityExpiryTimer)
+            activityExpiryTimer = undefined
             const active = data.adminJourneyUpdate.agentActive
             setAgentActivity((previous) => {
               if (!previous && !active) return previous
@@ -290,22 +318,8 @@ export function useAdminJourneyQuery(id: string, signedInUserId?: string) {
             recordTarget(data.adminJourneyUpdate)
             void reload()
           },
-          error: (error) => {
-            if (stopped) return
-            setAgentActivity(undefined)
-            if (denied(error)) {
-              stopped = true
-              setAccessDeniedId(id)
-              return
-            }
-            // Recreate the operation to renew auth as well as the SSE connection.
-            reconnectTimer = setTimeout(connect, 2000)
-          },
-          complete: () => {
-            if (stopped) return
-            setAgentActivity(undefined)
-            reconnectTimer = setTimeout(connect, 2000)
-          }
+          error: reconnect,
+          complete: () => reconnect()
         })
     }
     connect()
@@ -313,6 +327,7 @@ export function useAdminJourneyQuery(id: string, signedInUserId?: string) {
       stopped = true
       clearTimeout(timer)
       clearTimeout(reconnectTimer)
+      clearTimeout(activityExpiryTimer)
       subscription?.unsubscribe()
       removeSettled?.()
       retryRef.current = () => undefined

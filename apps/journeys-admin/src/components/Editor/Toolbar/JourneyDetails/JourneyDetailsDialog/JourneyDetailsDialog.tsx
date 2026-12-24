@@ -4,14 +4,7 @@ import Stack from '@mui/material/Stack'
 import { Theme } from '@mui/material/styles'
 import TextField from '@mui/material/TextField'
 import useMediaQuery from '@mui/material/useMediaQuery'
-import {
-  Form,
-  Formik,
-  FormikProps,
-  FormikValues,
-  useFormikContext
-} from 'formik'
-import isEqual from 'lodash/isEqual'
+import { Form, Formik, FormikProps, FormikValues } from 'formik'
 import { useTranslation } from 'next-i18next/pages'
 import { useSnackbar } from 'notistack'
 import { ReactElement, useEffect, useRef, useState } from 'react'
@@ -30,66 +23,16 @@ import { useTitleDescLanguageUpdateMutation } from '../../../../../libs/useTitle
 import { JourneyAiEditing } from '../../../../JourneyAiEditing'
 import { JourneyAiEditingSave } from '../../../../JourneyAiEditing/JourneyAiEditing'
 
+import {
+  JourneyDetailsRefresh,
+  JourneyDetailsValues,
+  JourneyLanguage
+} from './JourneyDetailsRefresh'
+
 interface JourneyDetailsDialogProps {
   open: boolean
   onClose: () => void
   journey?: Journey
-}
-
-interface JourneyLanguage {
-  id: string
-  localName?: string
-  nativeName?: string
-}
-
-interface JourneyDetailsValues {
-  title: string
-  description: string | null
-  language?: JourneyLanguage
-}
-
-function JourneyDetailsRefresh({
-  details
-}: {
-  details: JourneyDetailsValues
-}): null {
-  const { values, initialValues, isSubmitting, resetForm, setValues } =
-    useFormikContext<JourneyDetailsValues>()
-
-  useEffect(() => {
-    if (isSubmitting) return
-    const baseline = {
-      title:
-        values.title === initialValues.title
-          ? details.title
-          : initialValues.title,
-      description:
-        values.description === initialValues.description
-          ? details.description
-          : initialValues.description,
-      language:
-        values.language?.id === initialValues.language?.id
-          ? details.language
-          : initialValues.language
-    }
-    const refreshed = {
-      title:
-        values.title === initialValues.title ? details.title : values.title,
-      description:
-        values.description === initialValues.description
-          ? details.description
-          : values.description,
-      language:
-        values.language?.id === initialValues.language?.id
-          ? details.language
-          : values.language
-    }
-    if (isEqual(initialValues, baseline) && isEqual(values, refreshed)) return
-    resetForm({ values: baseline })
-    void setValues(refreshed, false)
-  }, [details, initialValues, isSubmitting, resetForm, setValues, values])
-
-  return null
 }
 
 /**

@@ -114,12 +114,33 @@ MCP media starts from old and new Media binaries at the same time.
 
 Before this deployment, set `MCP_MEDIA_ENABLED=false` on every API Journeys
 instance and confirm its media admission is disabled. Drain already admitted
-starts through their durable reservation, then apply both additive migrations and
-replace every API Media instance. Restore the Journeys switch only after every
-Media instance runs the shared-reservation code. Provider processing already
-represented by an asset or job can finish through its original identity; do not
-delete its reservation or issue a replacement start. Ordinary Admin uploads and
-generation keep their existing APIs throughout this cutover.
+starts through their durable reservation. Before applying the activity migration
+or replacing any API Media instance, require every existing MCP image-generation
+job to reach a terminal state using the old workers and its original provider
+identity. Admission must remain disabled throughout this drain. Run this read-only
+query against the Media database and retain its zero-row result as cutover evidence:
+
+```sql
+SELECT id, state, "dispatchedAt"
+FROM "McpMediaJob"
+WHERE kind = 'image_generation'
+  AND state NOT IN ('ready', 'failed', 'cancelled', 'transfer_expired');
+```
+
+Any returned row blocks the activity cutover, including uncertain or reconciling
+jobs. Keep the old workers polling those original jobs until they finish or their
+cancellation is confirmed. Age, a missing provider response, and an inactive flag
+are not terminal evidence. Do not delete reservations or issue replacement starts.
+Legacy jobs lack the original AI-setting generation needed to establish activity;
+never backfill their identity from the current Journey settings.
+
+After the zero-row check, apply both additive Media migrations and the Journeys
+activity migration, then replace every API Media instance. Restore the Journeys
+switch only after every Media instance runs the shared-reservation and activity
+code. Provider polling remains independent of advisory activity bookkeeping.
+Ordinary Admin uploads and generation keep their existing APIs throughout this
+cutover. The release owner must record this drain evidence under #11177 before
+deployment; this document does not claim that a deployed drain has run.
 
 Rollback retains both tables, claims and legacy bindings. Keep MCP media admission
 disabled while running an older Media binary; its existing behavior cannot enforce
