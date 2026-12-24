@@ -53,7 +53,11 @@ describe('getJourneyPublicUrl', () => {
     ).toBe('https://a.example.org/outreach-europe')
   })
 
-  it('serves a journey on a collection domain containing it when no domain routes all', () => {
+  it('uses the first collection domain by name when no domain routes all', () => {
+    expect(
+      INCLUDE_JOURNEY_PUBLIC_URL.journeyCollectionJourneys.include
+        .journeyCollection.include.customDomains
+    ).toEqual({ orderBy: { name: 'asc' } })
     expect(
       getJourneyPublicUrl(
         journey({
@@ -66,7 +70,10 @@ describe('getJourneyPublicUrl', () => {
           journeyCollectionJourneys: [
             {
               journeyCollection: {
-                customDomains: [{ name: 'collection.example.org' }]
+                customDomains: [
+                  { name: 'collection.example.org' },
+                  { name: 'second.example.org' }
+                ]
               }
             }
           ]

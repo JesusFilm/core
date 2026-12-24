@@ -35,7 +35,11 @@ describe('qrCode.service', () => {
         include: {
           team: { include: { customDomains: { orderBy: { name: 'asc' } } } },
           journeyCollectionJourneys: {
-            include: { journeyCollection: { include: { customDomains: true } } }
+            include: {
+              journeyCollection: {
+                include: { customDomains: { orderBy: { name: 'asc' } } }
+              }
+            }
           }
         }
       })

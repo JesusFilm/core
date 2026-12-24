@@ -1,4 +1,4 @@
-import { prisma } from '@core/prisma/journeys/client'
+import { Prisma, prisma } from '@core/prisma/journeys/client'
 
 import { Action } from '../../lib/auth/ability'
 import { logger } from '../../logger'
@@ -7,6 +7,7 @@ import { badUserInput, forbidden, notFound } from '../campaign/errors'
 
 import { CustomDomainRef } from './customDomain'
 import { canAccessCustomDomain } from './customDomain.acl'
+import { getTeamCollectionConnection } from './getTeamCollectionConnection'
 import { CustomDomainUpdateInput } from './inputs'
 import { updateTeamShortLinks } from './service'
 
@@ -40,31 +41,16 @@ builder.mutationField('customDomainUpdate', (t) =>
           'id'
         )
 
-      let journeyCollectionUpdate:
-        | { connect: { id: string } }
-        | { disconnect: true }
-        | undefined
+      let journeyCollectionUpdate: Prisma.CustomDomainUpdateInput['journeyCollection']
 
       if ('journeyCollectionId' in input) {
-        if (input.journeyCollectionId == null) {
-          journeyCollectionUpdate = { disconnect: true }
-        } else {
-          const journeyCollection = await prisma.journeyCollection.findFirst({
-            where: {
-              id: input.journeyCollectionId,
-              teamId: customDomain.teamId
-            }
-          })
-
-          if (journeyCollection == null)
-            throw forbidden(
-              'journey collection not found for this custom domain team'
-            )
-
-          journeyCollectionUpdate = {
-            connect: { id: input.journeyCollectionId }
-          }
-        }
+        journeyCollectionUpdate =
+          input.journeyCollectionId == null
+            ? { disconnect: true }
+            : await getTeamCollectionConnection(
+                input.journeyCollectionId,
+                customDomain.teamId
+              )
       }
 
       const updated = await prisma.customDomain.update({

@@ -12,6 +12,7 @@ import {
 import { isUniqueViolation } from '../campaign/validation'
 
 import { CustomDomainRef } from './customDomain'
+import { getTeamCollectionConnection } from './getTeamCollectionConnection'
 import { CustomDomainCreateInput } from './inputs'
 import {
   createVercelDomain,
@@ -91,6 +92,14 @@ builder.mutationField('customDomainCreate', (t) =>
             ? null
             : await loadDomainCampaign(input, context.user)
 
+        const journeyCollection =
+          input.journeyCollectionId == null
+            ? undefined
+            : await getTeamCollectionConnection(
+                input.journeyCollectionId,
+                input.teamId
+              )
+
         let registeredWithVercel = false
         const { customDomain, before, after } = await prisma
           .$transaction(async (tx) => {
@@ -106,6 +115,7 @@ builder.mutationField('customDomainCreate', (t) =>
               name: input.name,
               apexName,
               team: { connect: { id: input.teamId } },
+              ...(journeyCollection != null ? { journeyCollection } : {}),
               routeAllTeamJourneys:
                 campaign != null
                   ? false
@@ -113,12 +123,6 @@ builder.mutationField('customDomainCreate', (t) =>
               ...(campaign != null
                 ? { campaign: { connect: { id: campaign.id } } }
                 : {})
-            }
-
-            if (input.journeyCollectionId != null) {
-              data.journeyCollection = {
-                connect: { id: input.journeyCollectionId }
-              }
             }
 
             const customDomain = await tx.customDomain.create({
