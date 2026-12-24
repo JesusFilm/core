@@ -11,9 +11,13 @@ import { Observable, Observer, of } from 'rxjs'
 import { JourneyProvider } from '@core/journeys/ui/JourneyProvider'
 import { journey as fixture } from '@core/journeys/ui/JourneyProvider/JourneyProvider.mock'
 
+import { GetAdminJourney } from '../../../../../__generated__/GetAdminJourney'
+import { JourneyStatus } from '../../../../../__generated__/globalTypes'
+import { PublishDraftJourney } from '../../../../../__generated__/PublishDraftJourney'
 import { getEditorSnapshotLink } from '../../../../libs/apolloClient/apolloClient'
 import { cache as createCache } from '../../../../libs/apolloClient/cache'
 import { EditorSnapshotLink } from '../../../../libs/apolloClient/EditorSnapshotLink'
+import { ADMIN_JOURNEY_AI_EDITING } from '../../../../libs/useAdminJourneyAiEditingQuery'
 import {
   GET_ADMIN_JOURNEY,
   JourneyUpdateNotice,
@@ -145,18 +149,36 @@ describe.each(['initial', 'Admin-only'] as const)(
 
 describe('ordinary human Publish', () => {
   it('shows Publish only with current Manage permission and invokes the ordinary mutation', async () => {
-    const published = vi.fn(() => ({
+    const cache = createCache()
+    const draft = { ...fixture, blocks: [] }
+    cache.writeQuery({
+      query: GET_ADMIN_JOURNEY,
+      variables: { id: fixture.id },
+      data: { journey: draft }
+    })
+    cache.writeQuery({
+      query: ADMIN_JOURNEY_AI_EDITING,
+      variables: { id: fixture.id },
+      data: {
+        adminJourney: {
+          ...draft,
+          aiEditingEnabled: true
+        }
+      }
+    })
+    const published = vi.fn((): { data: PublishDraftJourney } => ({
       data: {
         journeyPublish: {
-          __typename: 'Journey',
-          id: fixture.id,
-          status: 'published',
+          ...draft,
+          title: 'Published journey',
+          status: JourneyStatus.published,
           publishedAt: '2026-11-20T00:00:00Z'
         }
       }
     }))
     render(
       <MockedProvider
+        cache={cache}
         mocks={[
           {
             request: {
@@ -184,6 +206,23 @@ describe('ordinary human Publish', () => {
     fireEvent.click(await screen.findByRole('button', { name: /^Publish$/ }))
     await screen.findByText('Journey published')
     expect(published).toHaveBeenCalledOnce()
+    expect(
+      cache.readQuery<GetAdminJourney>({
+        query: GET_ADMIN_JOURNEY,
+        variables: { id: fixture.id }
+      })?.journey
+    ).toEqual({
+      ...draft,
+      title: 'Published journey',
+      status: JourneyStatus.published,
+      publishedAt: '2026-11-20T00:00:00Z'
+    })
+    expect(
+      cache.readQuery({
+        query: ADMIN_JOURNEY_AI_EDITING,
+        variables: { id: fixture.id }
+      })?.adminJourney?.aiEditingEnabled
+    ).toBe(true)
   })
 
   it('hides Publish from a journey-only Editor', async () => {

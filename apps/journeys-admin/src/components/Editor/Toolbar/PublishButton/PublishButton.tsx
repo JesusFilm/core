@@ -6,6 +6,7 @@ import { useSnackbar } from 'notistack'
 import { ReactElement } from 'react'
 
 import { useJourney } from '@core/journeys/ui/JourneyProvider'
+import { JOURNEY_FIELDS } from '@core/journeys/ui/JourneyProvider/journeyFields'
 
 import {
   GetJourneyPublishPermission,
@@ -22,11 +23,10 @@ export const GET_JOURNEY_PUBLISH_PERMISSION = gql`
   }
 `
 export const PUBLISH_DRAFT_JOURNEY = gql`
+  ${JOURNEY_FIELDS}
   mutation PublishDraftJourney($id: ID!) {
     journeyPublish(id: $id) {
-      id
-      status
-      publishedAt
+      ...JourneyFields
     }
   }
 `

@@ -9,6 +9,7 @@ import { readRequest } from '@core/yoga/mcp/readContract'
 
 import { getClient } from '../../../../test/client'
 import { journeysPrismaMock } from '../../../../test/journeysPrismaMock'
+import { mockMediaAllocations } from '../../../../test/mediaAllocationMock'
 import { prismaMock } from '../../../../test/prismaMock'
 import type { McpUploadContext } from '../../../lib/mcpMediaUpload'
 import { notifyMediaSlackOfOperationFailure } from '../../../lib/slack'
@@ -1373,6 +1374,7 @@ describe('mux/video', () => {
 describe('MCP ordinary video resolvers with controlled authorization', () => {
   const id = 'd88b28b3-4464-4a6a-a2fc-e6ecbe34a61c'
   function fixture() {
+    mockMediaAllocations(prismaMock)
     const mcpUpload: McpUploadContext = {
       userId: 'alice',
       connectionId: 'connection',

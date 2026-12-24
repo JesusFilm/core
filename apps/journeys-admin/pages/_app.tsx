@@ -28,7 +28,7 @@ import { AgentPromptProvider } from '../src/components/AgentPrompt/AgentPrompt'
 import {
   type McpOnboardingConfig,
   McpOnboardingProvider
-} from '../src/components/McpOnboarding/McpOnboarding'
+} from '../src/components/McpOnboarding'
 import { ThemeProvider } from '../src/components/ThemeProvider'
 import { useApollo } from '../src/libs/apolloClient'
 import { AuthProvider, User } from '../src/libs/auth'

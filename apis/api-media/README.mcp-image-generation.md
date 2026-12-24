@@ -25,6 +25,12 @@ deferred final-release check.
 
 ## Dispatch accounting and authority
 
+Generation shares its connection and idempotency key with image and video upload
+through `McpMediaAllocation`. Exact replay retains the original job. Reusing that
+key for a different authorized journey, kind or payload returns
+`IDEMPOTENCY_KEY_REUSED` after current authorization checks. See
+[shared allocation storage and cutover](README.mcp-image-upload.md#authorization-and-persistence).
+
 The Media user row serializes generation admission across connections and replicas.
 Only one generation may be active for a user. Image/video upload capacity is
 independent. A user can dispatch at most ten new generations in `(now - 24h, now]`.
