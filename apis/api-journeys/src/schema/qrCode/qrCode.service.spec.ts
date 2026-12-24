@@ -55,6 +55,39 @@ describe('qrCode.service', () => {
       )
     })
 
+    it('keeps QR attribution when the first eligible domain is in a later collection', async () => {
+      prismaMock.journey.findUniqueOrThrow.mockResolvedValue({
+        ...journeyRow('christmas-europe'),
+        journeyCollectionJourneys: [
+          {
+            journeyCollection: {
+              teamId: 'journeyTeamId',
+              customDomains: [
+                { name: 'other.example.org', teamId: 'otherTeamId' }
+              ]
+            }
+          },
+          {
+            journeyCollection: {
+              teamId: 'journeyTeamId',
+              customDomains: [
+                { name: 'collection.example.org', teamId: 'journeyTeamId' }
+              ]
+            }
+          }
+        ]
+      } as never)
+
+      const to = await getTo({
+        shortLinkId: 'shortLinkId',
+        toJourneyId: 'journeyId'
+      })
+
+      expect(to).toBe(
+        'https://collection.example.org/christmas-europe?utm_source=ns-qr-code&utm_campaign=shortLinkId'
+      )
+    })
+
     it('is unchanged for an existing QR whose team owns the journey', async () => {
       prismaMock.journey.findUniqueOrThrow.mockResolvedValue(
         journeyRow('christmas-europe', [

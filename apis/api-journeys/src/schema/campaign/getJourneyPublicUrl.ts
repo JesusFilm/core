@@ -19,10 +19,10 @@ export type JourneyWithPublicUrl = Prisma.JourneyGetPayload<{
 
 /**
  * Where a journey is served, decided by the journey's own team (GLOSSARY.md:
- * Custom Domain): a route-all custom domain, else a collection domain
- * containing it, else the root domain. For multiple route-all domains on a
- * team or multiple domains on one collection, use the first by name so
- * QR code targets stay stable. The campaign receives the resolved URLs.
+ * Custom Domain): a route-all custom domain, else a domain of a collection
+ * containing it, else the root domain. The collection and its domain must
+ * both belong to the journey's team. Within a team or collection, use the
+ * first eligible domain by name.
  */
 export function getJourneyPublicUrl(journey: JourneyWithPublicUrl): string {
   const routeAllDomain = journey.team.customDomains.find(
@@ -31,8 +31,11 @@ export function getJourneyPublicUrl(journey: JourneyWithPublicUrl): string {
   if (routeAllDomain != null)
     return `https://${routeAllDomain.name}/${journey.slug}`
 
-  for (const membership of journey.journeyCollectionJourneys) {
-    const collectionDomain = membership.journeyCollection.customDomains[0]
+  for (const { journeyCollection } of journey.journeyCollectionJourneys) {
+    if (journeyCollection.teamId !== journey.teamId) continue
+    const collectionDomain = journeyCollection.customDomains.find(
+      (domain) => domain.teamId === journey.teamId
+    )
     if (collectionDomain != null)
       return `https://${collectionDomain.name}/${journey.slug}`
   }
