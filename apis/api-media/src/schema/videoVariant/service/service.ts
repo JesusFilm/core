@@ -374,8 +374,7 @@ export async function saveUploadedVideoVariant({
   onSaved,
   logger
 }: SaveUploadedVideoVariantInput): Promise<VideoVariant> {
-  // An editor may have moved the Variant since the upload started.
-  const targetVideoId =
+  const currentVideoId =
     existingVariantId != null
       ? (
           await prisma.videoVariant.findUniqueOrThrow({
@@ -385,7 +384,7 @@ export async function saveUploadedVideoVariant({
         ).videoId
       : identity.videoId
   await assertVariantWriteAllowedForContainer({
-    videoId: targetVideoId,
+    videoId: currentVideoId,
     hls: media.hls,
     share: media.share,
     muxVideoId: media.muxVideoId
@@ -429,7 +428,6 @@ export async function saveUploadedVideoVariant({
     await announceVideoVariantChanges([{ videoId, variantId: variant.id }])
   }
 
-  // Every published upload, not just the first: it repairs a reset flag.
   if (published) await markLanguageHasVideos(languageId)
 
   await onSaved?.(variant)
