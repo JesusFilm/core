@@ -208,6 +208,48 @@ DOWNLOAD_SIZE_BACKFILL_RESUME=true nx run api-media:backfill-download-sizes -- -
 - A final summary grouped by provider and outcome (total candidates,
   repairable, applied, already-corrected, skipped, failed) printed to stdout.
 
+## Refresh Mux Downloads Script
+
+Rewrites a variant's Download rows from its current Mux asset, through the same
+code that stores downloads when an asset becomes ready
+(`createDownloadsFromMuxAsset`). It fetches each variant's asset from Mux and
+waits 1.5 seconds between variants. It defaults to a dry run that logs the rows
+it would write.
+
+It picks variants one of two ways:
+
+- **Default:** variants with a Mux download on a playback ID other than the one
+  they stream, left over from a re-upload.
+- **`--copied-metadata`:** variants with a Mux download whose bitrate equals one
+  of the variant's `distroLow`/`distroSd`/`distroHigh` downloads. Those rows
+  were copied from the legacy file and still carry its bitrate, height and
+  width.
+
+A run that stops partway can be started again: a variant drops out of the
+selection once its downloads are rewritten.
+
+### Usage
+
+```bash
+# Preview one variant
+REFRESH_DOWNLOADS_VARIANT_ID=1_496-jf6101-0-0 nx run api-media:refresh-previous-asset-downloads -- --copied-metadata
+
+# Rewrite every selected variant
+nx run api-media:refresh-previous-asset-downloads -- --copied-metadata --apply
+```
+
+### Flags and Environment Variables
+
+- `--apply`: write the rows; otherwise dry run only
+- `--copied-metadata`: select variants with metadata copied from a distro download
+- `REFRESH_DOWNLOADS_VARIANT_ID`: only process this variant, if it is selected
+- `MUX_ACCESS_TOKEN_ID` / `MUX_SECRET_KEY`: Mux credentials (required)
+
+Each rewritten variant gets the watch page and the current process's GraphQL
+cache reset. The running api-media server keeps its own in-memory responses,
+and Arclight caches responses for up to 72 hours, so the new values show there
+after api-media restarts and Arclight's cache expires.
+
 ## Mux Videos Script
 
 The mux videos script processes video variants to create and manage Mux video assets, update HLS URLs, and process downloads. This script performs the same functions as the mux-videos worker but can be run on-demand.

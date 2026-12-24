@@ -684,6 +684,57 @@ describe('download processing utilities', () => {
       })
     })
 
+    it('should correct a Mux download whose size is right but whose bitrate and dimensions were copied from another file', async () => {
+      prismaMock.videoVariantDownload.findUnique.mockResolvedValue({
+        id: 'existing-low-download',
+        quality: VideoVariantDownloadQuality.low,
+        videoVariantId: 'variant-1',
+        url: 'https://stream.mux.com/test-playback-id/270p.mp4',
+        size: 36617898,
+        height: 240,
+        width: 426,
+        bitrate: 211000,
+        version: 1,
+        assetId: null,
+        createdAt: new Date(),
+        updatedAt: new Date()
+      })
+      prismaMock.videoVariantDownload.updateMany.mockResolvedValue({ count: 1 })
+
+      const result = await createDownloadsFromMuxAsset({
+        variantId: 'variant-1',
+        muxVideoAsset: {
+          playback_ids: [{ id: 'test-playback-id' }],
+          static_renditions: {
+            files: [
+              {
+                resolution: '270p',
+                status: 'ready',
+                filesize: '36617898',
+                height: 270,
+                width: 480,
+                bitrate: 600184
+              }
+            ]
+          }
+        }
+      })
+
+      expect(result).toBeGreaterThan(0)
+      expect(prismaMock.videoVariantDownload.updateMany).toHaveBeenCalledWith({
+        where: {
+          id: 'existing-low-download',
+          url: 'https://stream.mux.com/test-playback-id/270p.mp4'
+        },
+        data: expect.objectContaining({
+          size: 36617898,
+          height: 270,
+          width: 480,
+          bitrate: 600184
+        })
+      })
+    })
+
     it('should not count a refresh whose row URL was changed after it was read', async () => {
       prismaMock.videoVariantDownload.findUnique.mockResolvedValue({
         id: 'existing-low-download',
