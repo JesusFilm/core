@@ -2,6 +2,8 @@ import { OpenAPIHono, RouteConfig, createRoute } from '@hono/zod-openapi'
 import { SearchClient, algoliasearch } from 'algoliasearch'
 import { z } from 'zod'
 
+import { buildLinkHref } from '../../../../lib/links'
+
 type AlgoliaVideoHit = {
   mediaComponentId: string
   componentType: string
@@ -355,7 +357,6 @@ const searchRoute = createRoute({
 export const resources = new OpenAPIHono()
 
 resources.openapi(searchRoute, async (c) => {
-  const apiKey = c.req.query('apiKey') ?? ''
   const term = c.req.query('term')
   const bulk = c.req.query('bulk') ?? 'false'
   const metadataLanguageTags =
@@ -447,7 +448,7 @@ resources.openapi(searchRoute, async (c) => {
       metadataLanguageTag: metadataLanguageTags[0] ?? 'en',
       _links: {
         self: {
-          href: `http://api.arclight.org/v2/media-languages/${hit.objectID}?apiKey=${apiKey}`
+          href: buildLinkHref(`media-languages/${hit.objectID}`)
         }
       }
     }))
@@ -464,7 +465,7 @@ resources.openapi(searchRoute, async (c) => {
       latitude: hit.latitude,
       _links: {
         self: {
-          href: `http://api.arclight.org/v2/media-countries/${hit.countryId}?apiKey=${apiKey}`
+          href: buildLinkHref(`media-countries/${hit.countryId}`)
         }
       }
     }))
@@ -477,7 +478,7 @@ resources.openapi(searchRoute, async (c) => {
     const transformedResponse = {
       _links: {
         self: {
-          href: `http://api.arclight.org/v2/resources?term=${term}&bulk=${bulk}&apiKey=${apiKey}`
+          href: buildLinkHref('resources', { term, bulk })
         }
       },
       _embedded: {

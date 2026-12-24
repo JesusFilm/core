@@ -55,9 +55,7 @@ test.describe('GET /v2/resources', () => {
       latitude: expect.any(Number),
       _links: {
         self: {
-          href: expect.stringMatching(
-            /^http.*\/v2\/media-countries\/US\?apiKey=.*$/
-          )
+          href: expect.stringMatching(/^http.*\/v2\/media-countries\/US$/)
         }
       }
     })
@@ -103,9 +101,7 @@ test.describe('GET /v2/resources', () => {
       metadataLanguageTag: 'en',
       _links: {
         self: {
-          href: expect.stringMatching(
-            /^http.*\/v2\/media-languages\/529\?apiKey=.*$/
-          )
+          href: expect.stringMatching(/^http.*\/v2\/media-languages\/529$/)
         }
       }
     })
