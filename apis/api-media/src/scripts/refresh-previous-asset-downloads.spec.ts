@@ -8,7 +8,10 @@ import {
 import { videoVariantCacheReset } from '../lib/videoCacheReset'
 import { getVideo } from '../schema/mux/video/service'
 
-import { refreshPreviousAssetDownloads } from './refresh-previous-asset-downloads'
+import {
+  parseVariantIdFilter,
+  refreshPreviousAssetDownloads
+} from './refresh-previous-asset-downloads'
 
 vi.mock('../schema/mux/video/service', () => ({
   getVideo: vi.fn()
@@ -42,6 +45,22 @@ const readyAsset = {
     files: [{ resolution: '720p', status: 'ready' }]
   }
 }
+
+describe('parseVariantIdFilter', () => {
+  it('returns undefined when the variable is unset', () => {
+    expect(parseVariantIdFilter(undefined)).toBeUndefined()
+  })
+
+  it('trims a set value', () => {
+    expect(parseVariantIdFilter(' variant-1 ')).toBe('variant-1')
+  })
+
+  it.each(['', '   '])('throws when the variable is blank (%j)', (value) => {
+    expect(() => parseVariantIdFilter(value)).toThrow(
+      'REFRESH_DOWNLOADS_VARIANT_ID is set but blank'
+    )
+  })
+})
 
 describe('refreshPreviousAssetDownloads', () => {
   beforeEach(() => {

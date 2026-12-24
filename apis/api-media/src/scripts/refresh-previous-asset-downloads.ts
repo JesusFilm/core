@@ -70,6 +70,24 @@ export async function findVariantsWithCopiedDownloadMetadata(): Promise<
 }
 
 /**
+ * An unset filter selects every variant. A blank one is a mistake, and must
+ * not widen a run meant for one variant to all of them.
+ */
+export function parseVariantIdFilter(
+  value: string | undefined
+): string | undefined {
+  if (value == null) return undefined
+
+  const variantId = value.trim()
+  if (variantId === '')
+    throw new Error(
+      'REFRESH_DOWNLOADS_VARIANT_ID is set but blank; unset it to process every selected variant'
+    )
+
+  return variantId
+}
+
+/**
  * Rewrites the selected variants' downloads from their current Mux asset,
  * through the same code that processes a newly ready asset. By default it
  * selects variants with downloads on a previous asset; with copiedMetadata,
@@ -137,7 +155,7 @@ export async function refreshPreviousAssetDownloads({
               width
             }))
           },
-          'Dry run: would write these downloads from the current Mux asset'
+          'Dry run: downloads the current Mux asset provides; --apply writes only those that differ from the stored rows'
         )
         continue
       }
@@ -173,7 +191,7 @@ async function main(): Promise<void> {
     await refreshPreviousAssetDownloads({
       apply: hasFlag(process.argv, 'apply'),
       copiedMetadata: hasFlag(process.argv, 'copied-metadata'),
-      variantId: process.env.REFRESH_DOWNLOADS_VARIANT_ID?.trim() || undefined
+      variantId: parseVariantIdFilter(process.env.REFRESH_DOWNLOADS_VARIANT_ID)
     })
   } catch (error) {
     logger.error({ error }, 'Mux download refresh failed')

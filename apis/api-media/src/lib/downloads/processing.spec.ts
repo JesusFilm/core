@@ -735,6 +735,91 @@ describe('download processing utilities', () => {
       })
     })
 
+    it.each([
+      { name: 'height', stored: { height: 240, width: 480 }, updates: 2 },
+      { name: 'width', stored: { height: 270, width: 426 }, updates: 2 },
+      { name: 'neither', stored: { height: 270, width: 480 }, updates: 0 }
+    ])(
+      'should compare stored dimensions with the rendition when $name differs',
+      async ({ stored, updates }) => {
+        prismaMock.videoVariantDownload.findUnique.mockResolvedValue({
+          id: 'existing-low-download',
+          quality: VideoVariantDownloadQuality.low,
+          videoVariantId: 'variant-1',
+          url: 'https://stream.mux.com/test-playback-id/270p.mp4',
+          size: 36617898,
+          ...stored,
+          bitrate: 600184,
+          version: 1,
+          assetId: null,
+          createdAt: new Date(),
+          updatedAt: new Date()
+        })
+        prismaMock.videoVariantDownload.updateMany.mockResolvedValue({
+          count: 1
+        })
+
+        await createDownloadsFromMuxAsset({
+          variantId: 'variant-1',
+          muxVideoAsset: {
+            playback_ids: [{ id: 'test-playback-id' }],
+            static_renditions: {
+              files: [
+                {
+                  resolution: '270p',
+                  status: 'ready',
+                  filesize: '36617898',
+                  height: 270,
+                  width: 480,
+                  bitrate: 600184
+                }
+              ]
+            }
+          }
+        })
+
+        expect(
+          prismaMock.videoVariantDownload.updateMany
+        ).toHaveBeenCalledTimes(updates)
+      }
+    )
+
+    it('should keep stored dimensions when Mux does not report them', async () => {
+      prismaMock.videoVariantDownload.findUnique.mockResolvedValue({
+        id: 'existing-low-download',
+        quality: VideoVariantDownloadQuality.low,
+        videoVariantId: 'variant-1',
+        url: 'https://stream.mux.com/test-playback-id/270p.mp4',
+        size: 36617898,
+        height: 270,
+        width: 480,
+        bitrate: 600184,
+        version: 1,
+        assetId: null,
+        createdAt: new Date(),
+        updatedAt: new Date()
+      })
+
+      await createDownloadsFromMuxAsset({
+        variantId: 'variant-1',
+        muxVideoAsset: {
+          playback_ids: [{ id: 'test-playback-id' }],
+          static_renditions: {
+            files: [
+              {
+                resolution: '270p',
+                status: 'ready',
+                filesize: '36617898',
+                bitrate: 600184
+              }
+            ]
+          }
+        }
+      })
+
+      expect(prismaMock.videoVariantDownload.updateMany).not.toHaveBeenCalled()
+    })
+
     it('should not count a refresh whose row URL was changed after it was read', async () => {
       prismaMock.videoVariantDownload.findUnique.mockResolvedValue({
         id: 'existing-low-download',
@@ -956,10 +1041,63 @@ describe('download processing utilities', () => {
             ]
           },
           url: { startsWith: 'https://stream.mux.com/' },
-          NOT: {
-            url: { startsWith: 'https://stream.mux.com/new-playback-id/' }
+          OR: [
+            {
+              NOT: {
+                url: { startsWith: 'https://stream.mux.com/new-playback-id/' }
+              }
+            },
+            { url: { in: [] } }
+          ]
+        }
+      })
+    })
+
+    it('should remove current-asset rows whose rendition errored or was skipped', async () => {
+      prismaMock.videoVariantDownload.findUnique.mockResolvedValue(null)
+      prismaMock.videoVariantDownload.create.mockResolvedValue({} as any)
+      prismaMock.videoVariantDownload.deleteMany.mockResolvedValue({ count: 1 })
+
+      const result = await createDownloadsFromMuxAsset({
+        variantId: 'variant-1',
+        muxVideoAsset: {
+          playback_ids: [{ id: 'test-playback-id' }],
+          static_renditions: {
+            files: [
+              {
+                resolution: '720p',
+                status: 'ready',
+                filesize: '157286400',
+                height: 720,
+                width: 1280,
+                bitrate: 2500000
+              },
+              { resolution: '270p', status: 'errored' },
+              { resolution: '1080p', status: 'skipped' }
+            ]
           }
         }
+      })
+
+      expect(result).toBe(3)
+      expect(prismaMock.videoVariantDownload.deleteMany).toHaveBeenCalledWith({
+        where: expect.objectContaining({
+          OR: [
+            {
+              NOT: {
+                url: { startsWith: 'https://stream.mux.com/test-playback-id/' }
+              }
+            },
+            {
+              url: {
+                in: [
+                  'https://stream.mux.com/test-playback-id/270p.mp4',
+                  'https://stream.mux.com/test-playback-id/1080p.mp4'
+                ]
+              }
+            }
+          ]
+        })
       })
     })
 

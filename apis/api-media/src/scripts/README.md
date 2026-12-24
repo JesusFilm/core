@@ -213,8 +213,10 @@ DOWNLOAD_SIZE_BACKFILL_RESUME=true nx run api-media:backfill-download-sizes -- -
 Rewrites a variant's Download rows from its current Mux asset, through the same
 code that stores downloads when an asset becomes ready
 (`createDownloadsFromMuxAsset`). It fetches each variant's asset from Mux and
-waits 1.5 seconds between variants. It defaults to a dry run that logs the rows
-it would write.
+waits 1.5 seconds between variants. It defaults to a dry run that logs the
+downloads the current asset provides, without comparing them with the stored
+rows; `--apply` writes only those that differ. It also removes rows for
+renditions the current asset does not provide, which the dry run does not list.
 
 It picks variants one of two ways:
 
@@ -225,8 +227,10 @@ It picks variants one of two ways:
   were copied from the legacy file and still carry its bitrate, height and
   width.
 
-A run that stops partway can be started again: a variant drops out of the
-selection once its downloads are rewritten.
+A run that stops partway can be started again. With `--copied-metadata` the
+selection is a heuristic, not a record of completed variants: a correct Mux
+bitrate can equal a distro download's, so an already corrected variant may be
+selected again. Its rows are left unchanged.
 
 ### Usage
 
@@ -242,7 +246,8 @@ nx run api-media:refresh-previous-asset-downloads -- --copied-metadata --apply
 
 - `--apply`: write the rows; otherwise dry run only
 - `--copied-metadata`: select variants with metadata copied from a distro download
-- `REFRESH_DOWNLOADS_VARIANT_ID`: only process this variant, if it is selected
+- `REFRESH_DOWNLOADS_VARIANT_ID`: only process this variant, if it is selected.
+  Leave it unset to process every selected variant; a blank value is an error
 - `MUX_ACCESS_TOKEN_ID` / `MUX_SECRET_KEY`: Mux credentials (required)
 
 Each rewritten variant gets the watch page and the current process's GraphQL
