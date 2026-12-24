@@ -2,10 +2,10 @@ name: Project status
 
 on:
   issues:
-    types: [opened]
+    types: [opened, closed]
   schedule:
-    # Also recover submitted reviews when an old/conflicting PR ref cannot run
-    # project-status-reviews.yml. Newer Status updates take precedence.
+    # Recover missed merge events and submitted reviews from live GitHub evidence.
+    # Newer Status updates take precedence.
     - cron: '*/5 * * * *'
   pull_request_target:
     types:
