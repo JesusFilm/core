@@ -41,13 +41,33 @@ function hasMissingDownloadMetadata(download: {
   )
 }
 
+type DownloadMetadata = {
+  size?: number | null
+  bitrate?: number | null
+  height?: number | null
+  width?: number | null
+}
+
 // Rows copied from the legacy downloads and later pointed at Mux kept the
-// legacy file's size and bitrate: populated, but describing another file.
+// legacy file's size, bitrate, height and width: populated, but describing
+// another file. A dimension Mux does not report is stored as 0, so it only
+// counts when Mux reports it.
 function hasStaleDownloadMetadata(
-  stored: { size?: number | null; bitrate?: number | null },
-  current: { size?: number | null; bitrate?: number | null }
+  stored: DownloadMetadata,
+  current: DownloadMetadata
 ): boolean {
-  return stored.size !== current.size || stored.bitrate !== current.bitrate
+  const differsWhenReported = (
+    storedValue: number | null | undefined,
+    currentValue: number | null | undefined
+  ): boolean =>
+    currentValue != null && currentValue > 0 && storedValue !== currentValue
+
+  return (
+    stored.size !== current.size ||
+    stored.bitrate !== current.bitrate ||
+    differsWhenReported(stored.height, current.height) ||
+    differsWhenReported(stored.width, current.width)
+  )
 }
 
 export const qualityEnumToOrder: Record<VideoVariantDownloadQuality, number> = {
