@@ -137,6 +137,7 @@ describe('customDomainCreate', () => {
       routeAllTeamJourneys: true
     })
     expect(mockIsDomainValid).toHaveBeenCalledWith('www.example.com')
+    expect(prismaMock.journeyCollection.findFirst).not.toHaveBeenCalled()
     expect(mockCreateVercelDomain).toHaveBeenCalledWith('www.example.com')
     expect(mockUpdateTeamShortLinks).toHaveBeenCalledWith('teamId')
   })
@@ -164,45 +165,92 @@ describe('customDomainCreate', () => {
     expect(mockUpdateTeamShortLinks).toHaveBeenCalledWith('teamId')
   })
 
-  it('should create a custom domain with all optional fields', async () => {
-    mockIsDomainValid.mockReturnValue(true)
-    mockCreateVercelDomain.mockResolvedValue({
-      name: 'www.example.com',
-      apexName: 'example.com'
-    })
-    prismaMock.customDomain.create.mockResolvedValue(mockCustomDomain)
-    mockUpdateTeamShortLinks.mockResolvedValue()
-
-    const result = (await authClient({
-      document: MUTATION,
-      variables: {
-        input: {
-          id: 'customId',
-          name: 'www.example.com',
-          teamId: 'teamId',
-          journeyCollectionId: 'collectionId',
-          routeAllTeamJourneys: true
-        }
-      }
-    })) as ExecutionResult<{
-      customDomainCreate: typeof mockCustomDomain
-    }>
-
-    expect(result.errors).toBeUndefined()
-    expect(result.data?.customDomainCreate).toBeDefined()
-    expect(prismaMock.customDomain.create).toHaveBeenCalledWith(
-      expect.objectContaining({
-        data: expect.objectContaining({
-          id: 'customId',
-          name: 'www.example.com',
-          apexName: 'example.com',
-          team: { connect: { id: 'teamId' } },
-          journeyCollection: { connect: { id: 'collectionId' } },
-          routeAllTeamJourneys: true
-        })
+  it.each([false, true])(
+    'connects a same-team collection with routeAllTeamJourneys=%s',
+    async (routeAllTeamJourneys) => {
+      mockIsDomainValid.mockReturnValue(true)
+      prismaMock.journeyCollection.findFirst.mockResolvedValue({
+        id: 'collectionId',
+        teamId: 'teamId',
+        title: null
       })
-    )
-  })
+      mockCreateVercelDomain.mockResolvedValue({
+        name: 'www.example.com',
+        apexName: 'example.com'
+      })
+      prismaMock.customDomain.create.mockResolvedValue({
+        ...mockCustomDomain,
+        journeyCollectionId: 'collectionId',
+        routeAllTeamJourneys
+      })
+      mockUpdateTeamShortLinks.mockResolvedValue()
+
+      const result = (await authClient({
+        document: MUTATION,
+        variables: {
+          input: {
+            id: 'customId',
+            name: 'www.example.com',
+            teamId: 'teamId',
+            journeyCollectionId: 'collectionId',
+            routeAllTeamJourneys
+          }
+        }
+      })) as ExecutionResult<{
+        customDomainCreate: typeof mockCustomDomain
+      }>
+
+      expect(result.errors).toBeUndefined()
+      expect(result.data?.customDomainCreate?.routeAllTeamJourneys).toBe(
+        routeAllTeamJourneys
+      )
+      expect(prismaMock.journeyCollection.findFirst).toHaveBeenCalledWith({
+        where: { id: 'collectionId', teamId: 'teamId' }
+      })
+      expect(prismaMock.customDomain.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            id: 'customId',
+            name: 'www.example.com',
+            apexName: 'example.com',
+            team: { connect: { id: 'teamId' } },
+            journeyCollection: {
+              connect: { id: 'collectionId', teamId: 'teamId' }
+            },
+            routeAllTeamJourneys
+          })
+        })
+      )
+    }
+  )
+
+  it.each([false, true])(
+    'rejects a collection outside the team before registration with routeAllTeamJourneys=%s',
+    async (routeAllTeamJourneys) => {
+      mockIsDomainValid.mockReturnValue(true)
+      prismaMock.journeyCollection.findFirst.mockResolvedValue(null)
+
+      const result = (await authClient({
+        document: MUTATION,
+        variables: {
+          input: {
+            name: 'www.example.com',
+            teamId: 'teamId',
+            journeyCollectionId: 'otherCollectionId',
+            routeAllTeamJourneys
+          }
+        }
+      })) as ExecutionResult
+
+      expect(result.errors?.[0]?.extensions.code).toBe('FORBIDDEN')
+      expect(prismaMock.journeyCollection.findFirst).toHaveBeenCalledWith({
+        where: { id: 'otherCollectionId', teamId: 'teamId' }
+      })
+      expect(mockCreateVercelDomain).not.toHaveBeenCalled()
+      expect(prismaMock.customDomain.create).not.toHaveBeenCalled()
+      expect(mockUpdateTeamShortLinks).not.toHaveBeenCalled()
+    }
+  )
 
   it('should return error for invalid domain name', async () => {
     mockIsDomainValid.mockReturnValue(false)

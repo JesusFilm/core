@@ -1,4 +1,5 @@
 import { prismaMock } from '../../../test/prismaMock'
+import { INCLUDE_JOURNEY_PUBLIC_URL } from '../campaign/getJourneyPublicUrl'
 
 import { createShortLink, getTo, parseAndVerifyTo } from './qrCode.service'
 
@@ -32,12 +33,7 @@ describe('qrCode.service', () => {
       )
       expect(prismaMock.journey.findUniqueOrThrow).toHaveBeenCalledWith({
         where: { id: 'journeyId' },
-        include: {
-          team: { include: { customDomains: { orderBy: { name: 'asc' } } } },
-          journeyCollectionJourneys: {
-            include: { journeyCollection: { include: { customDomains: true } } }
-          }
-        }
+        include: INCLUDE_JOURNEY_PUBLIC_URL
       })
       expect(prismaMock.customDomain.findMany).not.toHaveBeenCalled()
     })
@@ -56,6 +52,39 @@ describe('qrCode.service', () => {
 
       expect(to).toBe(
         'https://journeys.example.org/christmas-europe?utm_source=ns-qr-code&utm_campaign=shortLinkId'
+      )
+    })
+
+    it('keeps QR attribution when the first eligible domain is in a later collection', async () => {
+      prismaMock.journey.findUniqueOrThrow.mockResolvedValue({
+        ...journeyRow('christmas-europe'),
+        journeyCollectionJourneys: [
+          {
+            journeyCollection: {
+              teamId: 'journeyTeamId',
+              customDomains: [
+                { name: 'other.example.org', teamId: 'otherTeamId' }
+              ]
+            }
+          },
+          {
+            journeyCollection: {
+              teamId: 'journeyTeamId',
+              customDomains: [
+                { name: 'collection.example.org', teamId: 'journeyTeamId' }
+              ]
+            }
+          }
+        ]
+      } as never)
+
+      const to = await getTo({
+        shortLinkId: 'shortLinkId',
+        toJourneyId: 'journeyId'
+      })
+
+      expect(to).toBe(
+        'https://collection.example.org/christmas-europe?utm_source=ns-qr-code&utm_campaign=shortLinkId'
       )
     })
 

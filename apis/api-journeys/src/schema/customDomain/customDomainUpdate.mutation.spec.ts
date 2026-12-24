@@ -231,7 +231,9 @@ describe('customDomainUpdate', () => {
         where: { id: 'customDomainId' },
         data: {
           routeAllTeamJourneys: undefined,
-          journeyCollection: { connect: { id: 'collectionId' } }
+          journeyCollection: {
+            connect: { id: 'collectionId', teamId: 'teamId' }
+          }
         }
       })
     )

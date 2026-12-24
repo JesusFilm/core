@@ -53,7 +53,11 @@ describe('getJourneyPublicUrl', () => {
     ).toBe('https://a.example.org/outreach-europe')
   })
 
-  it('serves a journey on a collection domain containing it when no domain routes all', () => {
+  it('uses the first same-team collection domain by name when no domain routes all', () => {
+    expect(
+      INCLUDE_JOURNEY_PUBLIC_URL.journeyCollectionJourneys.include
+        .journeyCollection.include.customDomains
+    ).toEqual({ orderBy: { name: 'asc' } })
     expect(
       getJourneyPublicUrl(
         journey({
@@ -66,7 +70,12 @@ describe('getJourneyPublicUrl', () => {
           journeyCollectionJourneys: [
             {
               journeyCollection: {
-                customDomains: [{ name: 'collection.example.org' }]
+                teamId: 'journeyTeamId',
+                customDomains: [
+                  { name: 'a.example.org', teamId: 'otherTeamId' },
+                  { name: 'collection.example.org', teamId: 'journeyTeamId' },
+                  { name: 'second.example.org', teamId: 'journeyTeamId' }
+                ]
               }
             }
           ]
@@ -74,6 +83,32 @@ describe('getJourneyPublicUrl', () => {
       )
     ).toBe('https://collection.example.org/outreach-europe')
   })
+
+  it.each([
+    ['journeyTeamId', 'otherTeamId'],
+    ['otherTeamId', 'journeyTeamId'],
+    ['otherTeamId', 'otherTeamId']
+  ])(
+    'uses the root domain when the collection (%s) or domain (%s) belongs to another team',
+    (collectionTeamId, domainTeamId) => {
+      const target = journey({
+        journeyCollectionJourneys: [
+          {
+            journeyCollection: {
+              teamId: collectionTeamId,
+              customDomains: [
+                { name: 'collection.example.org', teamId: domainTeamId }
+              ]
+            }
+          }
+        ]
+      } as never)
+
+      expect(getJourneyPublicUrl(target)).toBe(
+        'https://example.com/outreach-europe'
+      )
+    }
+  )
 
   it('prefers the route-all domain over a collection domain', () => {
     expect(
@@ -89,7 +124,10 @@ describe('getJourneyPublicUrl', () => {
           journeyCollectionJourneys: [
             {
               journeyCollection: {
-                customDomains: [{ name: 'collection.example.org' }]
+                teamId: 'journeyTeamId',
+                customDomains: [
+                  { name: 'collection.example.org', teamId: 'journeyTeamId' }
+                ]
               }
             }
           ]
@@ -106,7 +144,9 @@ describe('getJourneyPublicUrl', () => {
       getJourneyPublicUrl(
         journey({
           journeyCollectionJourneys: [
-            { journeyCollection: { customDomains: [] } }
+            {
+              journeyCollection: { teamId: 'journeyTeamId', customDomains: [] }
+            }
           ]
         } as never)
       )

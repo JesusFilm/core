@@ -2,10 +2,14 @@ import { Prisma } from '@core/prisma/journeys/client'
 
 import { env } from '../../env'
 
+const domainsByName = { orderBy: { name: 'asc' } } as const
+
 export const INCLUDE_JOURNEY_PUBLIC_URL = {
-  team: { include: { customDomains: { orderBy: { name: 'asc' } } } },
+  team: { include: { customDomains: domainsByName } },
   journeyCollectionJourneys: {
-    include: { journeyCollection: { include: { customDomains: true } } }
+    include: {
+      journeyCollection: { include: { customDomains: domainsByName } }
+    }
   }
 } satisfies Prisma.JourneyInclude
 
@@ -15,12 +19,10 @@ export type JourneyWithPublicUrl = Prisma.JourneyGetPayload<{
 
 /**
  * Where a journey is served, decided by the journey's own team (GLOSSARY.md:
- * Custom Domain): a route-all custom domain, else a collection domain
- * containing it, else the root domain. A team with several route-all domains
- * is served on the first by name (`INCLUDE_JOURNEY_PUBLIC_URL` orders them),
- * so the host never flips between reads and a QR code's short link is not
- * rewritten. The campaign builds no URLs of its own; the viewer receives
- * these resolved.
+ * Custom Domain): a route-all custom domain, else a domain of a collection
+ * containing it, else the root domain. The collection and its domain must
+ * both belong to the journey's team. Within a team or collection, use the
+ * first eligible domain by name.
  */
 export function getJourneyPublicUrl(journey: JourneyWithPublicUrl): string {
   const routeAllDomain = journey.team.customDomains.find(
@@ -29,8 +31,11 @@ export function getJourneyPublicUrl(journey: JourneyWithPublicUrl): string {
   if (routeAllDomain != null)
     return `https://${routeAllDomain.name}/${journey.slug}`
 
-  for (const membership of journey.journeyCollectionJourneys) {
-    const collectionDomain = membership.journeyCollection.customDomains[0]
+  for (const { journeyCollection } of journey.journeyCollectionJourneys) {
+    if (journeyCollection.teamId !== journey.teamId) continue
+    const collectionDomain = journeyCollection.customDomains.find(
+      (domain) => domain.teamId === journey.teamId
+    )
     if (collectionDomain != null)
       return `https://${collectionDomain.name}/${journey.slug}`
   }
