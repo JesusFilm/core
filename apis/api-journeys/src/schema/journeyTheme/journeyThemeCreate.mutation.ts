@@ -7,6 +7,7 @@ import { builder } from '../builder'
 
 import { JourneyThemeCreateInput } from './inputs'
 import { JourneyThemeRef } from './journeyTheme'
+import { journeyThemeFonts } from './journeyThemeFonts'
 
 builder.mutationField('journeyThemeCreate', (t) =>
   t
@@ -54,9 +55,7 @@ builder.mutationField('journeyThemeCreate', (t) =>
             data: {
               journeyId: String(input.journeyId),
               userId: context.user.id,
-              headerFont: input.headerFont ?? null,
-              bodyFont: input.bodyFont ?? null,
-              labelFont: input.labelFont ?? null
+              ...journeyThemeFonts(input, 'create')
             }
           })
         })

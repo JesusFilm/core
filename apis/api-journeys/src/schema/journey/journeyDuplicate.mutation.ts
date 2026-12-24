@@ -14,6 +14,7 @@ import {
 
 import { queue as plausibleQueue } from '../../workers/plausible/queue'
 import { builder } from '../builder'
+import { supportedFont } from '../journeyTheme/journeyThemeFonts'
 
 import { JourneyRef } from './journey'
 import { Action, journeyAcl } from './journey.acl'
@@ -434,9 +435,9 @@ builder.mutationField('journeyDuplicate', (t) =>
                 data: {
                   journeyId: duplicateJourneyId,
                   userId,
-                  headerFont: journey.journeyTheme.headerFont,
-                  bodyFont: journey.journeyTheme.bodyFont,
-                  labelFont: journey.journeyTheme.labelFont
+                  headerFont: supportedFont(journey.journeyTheme.headerFont),
+                  bodyFont: supportedFont(journey.journeyTheme.bodyFont),
+                  labelFont: supportedFont(journey.journeyTheme.labelFont)
                 }
               })
             }

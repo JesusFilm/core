@@ -35,8 +35,8 @@ describe('journeyThemeCreate', () => {
     input: {
       journeyId: 'journeyId',
       headerFont: 'Montserrat',
-      bodyFont: 'Open Sans',
-      labelFont: 'Roboto'
+      bodyFont: 'Inter',
+      labelFont: 'Nunito'
     }
   }
 
@@ -52,9 +52,48 @@ describe('journeyThemeCreate', () => {
     )
     prismaMock.journeyTheme.findUnique.mockResolvedValue(null)
     prismaMock.journeyTheme.create.mockResolvedValue(
-      journeyTheme({ userId: journeyThemeUser.id })
+      journeyTheme({ userId: journeyThemeUser.id, ...variables.input })
     )
   })
+
+  it('stores missing font overrides as null', async () => {
+    prismaMock.journey.findUnique.mockResolvedValue(
+      journeyWithAccess({ teamRole: 'member' })
+    )
+    const fonts = { headerFont: 'Inter', bodyFont: null, labelFont: null }
+    prismaMock.journeyTheme.create.mockResolvedValue(journeyTheme(fonts))
+    const result = await authClient({
+      document: JOURNEY_THEME_CREATE,
+      variables: {
+        input: { journeyId: 'journeyId', headerFont: 'Inter', bodyFont: null }
+      }
+    })
+    expect(prismaMock.journeyTheme.create).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining(fonts) })
+    )
+    expect(result).toMatchObject({ data: { journeyThemeCreate: fonts } })
+  })
+
+  it.each(['headerFont', 'bodyFont', 'labelFont'])(
+    'rejects unsupported %s before writing',
+    async (field) => {
+      prismaMock.journey.findUnique.mockResolvedValue(
+        journeyWithAccess({ teamRole: 'member' })
+      )
+      const result = await authClient({
+        document: JOURNEY_THEME_CREATE,
+        variables: {
+          ...variables,
+          input: { ...variables.input, [field]: 'Unknown Font' }
+        }
+      })
+      expect(result).toMatchObject({
+        data: null,
+        errors: [{ extensions: { code: 'BAD_USER_INPUT', field } }]
+      })
+      expect(prismaMock.journeyTheme.create).not.toHaveBeenCalled()
+    }
+  )
 
   it.each([
     ['team member with no journey role', { teamRole: 'member' as const }],
@@ -75,8 +114,8 @@ describe('journeyThemeCreate', () => {
           journeyId: 'journeyId',
           userId: journeyThemeUser.id,
           headerFont: 'Montserrat',
-          bodyFont: 'Open Sans',
-          labelFont: 'Roboto'
+          bodyFont: 'Inter',
+          labelFont: 'Nunito'
         }
       })
     )
@@ -87,8 +126,8 @@ describe('journeyThemeCreate', () => {
           journeyId: 'journeyId',
           userId: journeyThemeUser.id,
           headerFont: 'Montserrat',
-          bodyFont: 'Open Sans',
-          labelFont: 'Roboto'
+          bodyFont: 'Inter',
+          labelFont: 'Nunito'
         }
       }
     })

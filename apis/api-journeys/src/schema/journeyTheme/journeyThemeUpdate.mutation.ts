@@ -7,6 +7,7 @@ import { builder } from '../builder'
 
 import { JourneyThemeUpdateInput } from './inputs'
 import { JourneyThemeRef } from './journeyTheme'
+import { journeyThemeFonts } from './journeyThemeFonts'
 
 builder.mutationField('journeyThemeUpdate', (t) =>
   t
@@ -53,11 +54,7 @@ builder.mutationField('journeyThemeUpdate', (t) =>
         return prisma.journeyTheme.update({
           ...query,
           where: { id: String(id) },
-          data: {
-            headerFont: input.headerFont ?? undefined,
-            bodyFont: input.bodyFont ?? undefined,
-            labelFont: input.labelFont ?? undefined
-          }
+          data: journeyThemeFonts(input, 'update')
         })
       }
     })

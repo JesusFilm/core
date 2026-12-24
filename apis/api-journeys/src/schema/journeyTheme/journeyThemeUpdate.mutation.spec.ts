@@ -32,7 +32,7 @@ describe('journeyThemeUpdate', () => {
 
   const variables = {
     id: 'journeyThemeId',
-    input: { headerFont: 'Lato', bodyFont: 'Inter', labelFont: 'Poppins' }
+    input: { headerFont: 'Oswald', bodyFont: 'Inter', labelFont: 'Nunito' }
   }
 
   beforeEach(() => {
@@ -41,9 +41,9 @@ describe('journeyThemeUpdate', () => {
     prismaMock.userRole.findUnique.mockResolvedValue(null)
     prismaMock.journeyTheme.update.mockResolvedValue(
       journeyTheme({
-        headerFont: 'Lato',
+        headerFont: 'Oswald',
         bodyFont: 'Inter',
-        labelFont: 'Poppins'
+        labelFont: 'Nunito'
       })
     )
   })
@@ -54,6 +54,55 @@ describe('journeyThemeUpdate', () => {
       journey
     } as unknown as ReturnType<typeof journeyTheme>)
   }
+
+  it('leaves omitted and null fields untouched and filters unsupported saved fonts in the response', async () => {
+    mockThemeOn(journeyWithAccess({ teamRole: 'member' }))
+    prismaMock.journeyTheme.update.mockResolvedValue(
+      journeyTheme({
+        headerFont: 'Inter',
+        bodyFont: 'Unknown Font',
+        labelFont: null
+      })
+    )
+    const result = await authClient({
+      document: JOURNEY_THEME_UPDATE,
+      variables: {
+        id: variables.id,
+        input: { headerFont: 'Inter', labelFont: null }
+      }
+    })
+    expect(prismaMock.journeyTheme.update.mock.calls[0][0].data).toStrictEqual({
+      headerFont: 'Inter'
+    })
+    expect(result).toMatchObject({
+      data: {
+        journeyThemeUpdate: {
+          headerFont: 'Inter',
+          bodyFont: null,
+          labelFont: null
+        }
+      }
+    })
+  })
+
+  it.each(['headerFont', 'bodyFont', 'labelFont'])(
+    'rejects unsupported %s before writing',
+    async (field) => {
+      mockThemeOn(journeyWithAccess({ teamRole: 'member' }))
+      const result = await authClient({
+        document: JOURNEY_THEME_UPDATE,
+        variables: {
+          ...variables,
+          input: { ...variables.input, [field]: 'Unknown Font' }
+        }
+      })
+      expect(result).toMatchObject({
+        data: null,
+        errors: [{ extensions: { code: 'BAD_USER_INPUT', field } }]
+      })
+      expect(prismaMock.journeyTheme.update).not.toHaveBeenCalled()
+    }
+  )
 
   it.each([
     ['team member with no journey role', { teamRole: 'member' as const }],
@@ -71,7 +120,7 @@ describe('journeyThemeUpdate', () => {
     expect(prismaMock.journeyTheme.update).toHaveBeenCalledWith(
       expect.objectContaining({
         where: { id: 'journeyThemeId' },
-        data: { headerFont: 'Lato', bodyFont: 'Inter', labelFont: 'Poppins' }
+        data: { headerFont: 'Oswald', bodyFont: 'Inter', labelFont: 'Nunito' }
       })
     )
     expect(result).toEqual({
@@ -79,9 +128,9 @@ describe('journeyThemeUpdate', () => {
         journeyThemeUpdate: {
           id: 'journeyThemeId',
           journeyId: 'journeyId',
-          headerFont: 'Lato',
+          headerFont: 'Oswald',
           bodyFont: 'Inter',
-          labelFont: 'Poppins'
+          labelFont: 'Nunito'
         }
       }
     })
