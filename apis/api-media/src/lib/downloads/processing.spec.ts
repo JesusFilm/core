@@ -736,8 +736,9 @@ describe('download processing utilities', () => {
     })
 
     it.each([
-      { name: 'height', stored: { height: 240, width: 480 }, updates: 2 },
-      { name: 'width', stored: { height: 270, width: 426 }, updates: 2 },
+      // A lone 270p rendition fills four rows: low, sd, high and highest.
+      { name: 'height', stored: { height: 240, width: 480 }, updates: 4 },
+      { name: 'width', stored: { height: 270, width: 426 }, updates: 4 },
       { name: 'neither', stored: { height: 270, width: 480 }, updates: 0 }
     ])(
       'should compare stored dimensions with the rendition when $name differs',
