@@ -2,6 +2,7 @@ import { GraphQLError } from 'graphql'
 
 import { UserJourneyRole, prisma } from '@core/prisma/journeys/client'
 
+import { isEmailVerified } from '../../lib/isEmailVerified'
 import { builder } from '../builder'
 
 import { UserInviteRef } from './userInvite'
@@ -27,6 +28,8 @@ builder.mutationField('userInviteAcceptAll', (t) =>
             removedAt: null
           }
         })
+        if (pendingInvites.length === 0) return []
+        if (!(await isEmailVerified(user))) return []
 
         const redeemedInvites = await Promise.all(
           pendingInvites.map(async (invite) => {

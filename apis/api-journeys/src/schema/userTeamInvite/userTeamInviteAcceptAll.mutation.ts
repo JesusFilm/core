@@ -2,6 +2,7 @@ import { GraphQLError } from 'graphql'
 
 import { UserTeamRole, prisma } from '@core/prisma/journeys/client'
 
+import { isEmailVerified } from '../../lib/isEmailVerified'
 import { queue as emailQueue } from '../../workers/email/queue'
 import { builder } from '../builder'
 import { logger } from '../logger'
@@ -28,6 +29,8 @@ builder.mutationField('userTeamInviteAcceptAll', (t) =>
             removedAt: null
           }
         })
+        if (pendingInvites.length === 0) return []
+        if (!(await isEmailVerified(user))) return []
 
         const { id: _id, emailVerified: _ev, ...sender } = user
 
