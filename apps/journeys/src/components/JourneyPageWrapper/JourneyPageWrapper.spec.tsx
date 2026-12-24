@@ -1,3 +1,4 @@
+import { useTheme } from '@mui/material/styles'
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { ReactElement } from 'react'
@@ -26,6 +27,37 @@ describe('JourneyPageWrapper', () => {
     themeName: ThemeName.base,
     themeMode: ThemeMode.dark
   } as unknown as Journey
+
+  it('uses default typography only for missing font overrides', () => {
+    function FontProbe(): ReactElement {
+      const { h1, body1, overline } = useTheme().typography
+      return (
+        <div>
+          {[h1, body1, overline].map((style) => style.fontFamily).join('|')}
+        </div>
+      )
+    }
+    const journeyTheme = {
+      __typename: 'JourneyTheme' as const,
+      id: 'theme',
+      headerFont: null,
+      bodyFont: 'Inter',
+      labelFont: null
+    }
+    render(
+      <JourneyPageWrapper
+        journey={{ ...journey, journeyTheme }}
+        locale="en"
+        rtl={false}
+      >
+        <FontProbe />
+      </JourneyPageWrapper>
+    )
+    const fallback = 'Montserrat,"Open Sans",sans-serif'
+    expect(
+      screen.getByText(`${fallback}|"Inter",${fallback}|${fallback}`)
+    ).toBeInTheDocument()
+  })
 
   it('renders the children', () => {
     render(

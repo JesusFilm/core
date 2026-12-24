@@ -56,6 +56,24 @@ describe('journeyThemeCreate', () => {
     )
   })
 
+  it('stores missing font overrides as null', async () => {
+    prismaMock.journey.findUnique.mockResolvedValue(
+      journeyWithAccess({ teamRole: 'member' })
+    )
+    const fonts = { headerFont: 'Inter', bodyFont: null, labelFont: null }
+    prismaMock.journeyTheme.create.mockResolvedValue(journeyTheme(fonts))
+    const result = await authClient({
+      document: JOURNEY_THEME_CREATE,
+      variables: {
+        input: { journeyId: 'journeyId', headerFont: 'Inter', bodyFont: null }
+      }
+    })
+    expect(prismaMock.journeyTheme.create).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining(fonts) })
+    )
+    expect(result).toMatchObject({ data: { journeyThemeCreate: fonts } })
+  })
+
   it.each(['headerFont', 'bodyFont', 'labelFont'])(
     'rejects unsupported %s before writing',
     async (field) => {

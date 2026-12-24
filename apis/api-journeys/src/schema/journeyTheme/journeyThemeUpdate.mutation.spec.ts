@@ -55,6 +55,36 @@ describe('journeyThemeUpdate', () => {
     } as unknown as ReturnType<typeof journeyTheme>)
   }
 
+  it('leaves omitted and null fields untouched and filters unsupported saved fonts in the response', async () => {
+    mockThemeOn(journeyWithAccess({ teamRole: 'member' }))
+    prismaMock.journeyTheme.update.mockResolvedValue(
+      journeyTheme({
+        headerFont: 'Inter',
+        bodyFont: 'Unknown Font',
+        labelFont: null
+      })
+    )
+    const result = await authClient({
+      document: JOURNEY_THEME_UPDATE,
+      variables: {
+        id: variables.id,
+        input: { headerFont: 'Inter', labelFont: null }
+      }
+    })
+    expect(prismaMock.journeyTheme.update.mock.calls[0][0].data).toStrictEqual({
+      headerFont: 'Inter'
+    })
+    expect(result).toMatchObject({
+      data: {
+        journeyThemeUpdate: {
+          headerFont: 'Inter',
+          bodyFont: null,
+          labelFont: null
+        }
+      }
+    })
+  })
+
   it.each(['headerFont', 'bodyFont', 'labelFont'])(
     'rejects unsupported %s before writing',
     async (field) => {

@@ -279,6 +279,31 @@ describe('ThemeBuilderDialog', () => {
     expect(handleClose).toHaveBeenCalled()
   })
 
+  it('saves the default for a missing font while keeping the other selections', async () => {
+    const result = vi.fn(updateMock.result)
+    const journey: JourneyFields = {
+      ...mockJourney,
+      journeyTheme: {
+        __typename: 'JourneyTheme',
+        id: 'theme-id',
+        headerFont: null,
+        bodyFont: FontFamily.Inter,
+        labelFont: FontFamily.Nunito
+      }
+    }
+    render(
+      <SnackbarProvider>
+        <MockedProvider mocks={[{ ...updateMock, result }]}>
+          <JourneyProvider value={{ journey, renderMode: 'admin' }}>
+            <ThemeBuilderDialog open onClose={handleClose} />
+          </JourneyProvider>
+        </MockedProvider>
+      </SnackbarProvider>
+    )
+    fireEvent.click(screen.getByText('Confirm'))
+    await waitFor(() => expect(result).toHaveBeenCalledOnce())
+  })
+
   it('should update journey fonts when confirm is clicked and theme exists', async () => {
     render(
       <SnackbarProvider>
