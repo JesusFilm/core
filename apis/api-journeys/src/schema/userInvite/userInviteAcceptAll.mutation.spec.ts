@@ -130,6 +130,11 @@ describe('userInviteAcceptAll', () => {
     expectLeftPending(await acceptAll({ ...user, emailVerified: false }))
   })
 
+  it('leaves invites pending when the user cannot be looked up', async () => {
+    findUser.mockRejectedValue(new Error('users database unavailable'))
+    expectLeftPending(await acceptAll({ ...user, emailVerified: false }))
+  })
+
   it('returns an error when the user has no email', async () => {
     expect(await acceptAll({ ...user, email: null })).toEqual({
       data: null,
