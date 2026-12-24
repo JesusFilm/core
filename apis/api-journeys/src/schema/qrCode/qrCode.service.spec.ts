@@ -1,4 +1,5 @@
 import { prismaMock } from '../../../test/prismaMock'
+import { INCLUDE_JOURNEY_PUBLIC_URL } from '../campaign/getJourneyPublicUrl'
 
 import { createShortLink, getTo, parseAndVerifyTo } from './qrCode.service'
 
@@ -32,16 +33,7 @@ describe('qrCode.service', () => {
       )
       expect(prismaMock.journey.findUniqueOrThrow).toHaveBeenCalledWith({
         where: { id: 'journeyId' },
-        include: {
-          team: { include: { customDomains: { orderBy: { name: 'asc' } } } },
-          journeyCollectionJourneys: {
-            include: {
-              journeyCollection: {
-                include: { customDomains: { orderBy: { name: 'asc' } } }
-              }
-            }
-          }
-        }
+        include: INCLUDE_JOURNEY_PUBLIC_URL
       })
       expect(prismaMock.customDomain.findMany).not.toHaveBeenCalled()
     })
