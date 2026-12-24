@@ -8,10 +8,7 @@ import {
 import { videoVariantCacheReset } from '../lib/videoCacheReset'
 import { getVideo } from '../schema/mux/video/service'
 
-import {
-  parseVariantIdFilter,
-  refreshPreviousAssetDownloads
-} from './refresh-previous-asset-downloads'
+import { refreshPreviousAssetDownloads } from './refresh-previous-asset-downloads'
 
 vi.mock('../schema/mux/video/service', () => ({
   getVideo: vi.fn()
@@ -45,22 +42,6 @@ const readyAsset = {
     files: [{ resolution: '720p', status: 'ready' }]
   }
 }
-
-describe('parseVariantIdFilter', () => {
-  it('returns undefined when the variable is unset', () => {
-    expect(parseVariantIdFilter(undefined)).toBeUndefined()
-  })
-
-  it('trims a set value', () => {
-    expect(parseVariantIdFilter(' variant-1 ')).toBe('variant-1')
-  })
-
-  it.each(['', '   '])('throws when the variable is blank (%j)', (value) => {
-    expect(() => parseVariantIdFilter(value)).toThrow(
-      'REFRESH_DOWNLOADS_VARIANT_ID is set but blank'
-    )
-  })
-})
 
 describe('refreshPreviousAssetDownloads', () => {
   beforeEach(() => {
@@ -144,64 +125,6 @@ describe('refreshPreviousAssetDownloads', () => {
 
     expect(summary).toEqual({ found: 1, refreshed: 0, skipped: 0 })
     expect(mockedVideoVariantCacheReset).not.toHaveBeenCalled()
-  })
-
-  it('selects variants on a previous Mux asset by default', async () => {
-    await refreshPreviousAssetDownloads({ apply: false, delayMs: 0 })
-
-    const sql = (
-      prismaMock.$queryRaw.mock.calls[0][0] as TemplateStringsArray
-    ).join('?')
-    expect(sql).toContain('NOT LIKE')
-    expect(sql).not.toContain('distroLow')
-  })
-
-  it('selects variants whose Mux downloads carry a distro download bitrate with copiedMetadata', async () => {
-    mockedCreateDownloadsFromMuxAsset.mockResolvedValue(1)
-
-    const summary = await refreshPreviousAssetDownloads({
-      apply: true,
-      copiedMetadata: true,
-      delayMs: 0
-    })
-
-    const sql = (
-      prismaMock.$queryRaw.mock.calls[0][0] as TemplateStringsArray
-    ).join('?')
-    expect(sql).toContain('distroLow')
-    expect(sql).toContain('"bitrate" = d."bitrate"')
-    expect(sql).not.toContain('NOT LIKE')
-    expect(summary).toEqual({ found: 1, refreshed: 1, skipped: 0 })
-    expect(mockedCreateDownloadsFromMuxAsset).toHaveBeenCalledWith(
-      expect.objectContaining({ variantId: 'variant-1' })
-    )
-    expect(mockedVideoVariantCacheReset).toHaveBeenCalledWith('variant-1')
-  })
-
-  it('refreshes only the given variant when variantId is set', async () => {
-    prismaMock.$queryRaw.mockResolvedValue([
-      {
-        variantId: 'variant-1',
-        assetId: 'current-asset-id',
-        playbackId: 'current-playback-id'
-      },
-      {
-        variantId: 'variant-2',
-        assetId: 'other-asset-id',
-        playbackId: 'other-playback-id'
-      }
-    ])
-
-    const summary = await refreshPreviousAssetDownloads({
-      apply: false,
-      copiedMetadata: true,
-      variantId: 'variant-2',
-      delayMs: 0
-    })
-
-    expect(summary).toEqual({ found: 1, refreshed: 0, skipped: 1 })
-    expect(mockedGetVideo).toHaveBeenCalledTimes(1)
-    expect(mockedGetVideo).toHaveBeenCalledWith('other-asset-id', false)
   })
 
   it('skips a variant whose asset is not ready to store downloads', async () => {

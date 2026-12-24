@@ -29,13 +29,6 @@ function isLegacyDownloadUrl(url: string): boolean {
   }
 }
 
-interface DownloadMetadata {
-  size?: number | null
-  bitrate?: number | null
-  height?: number | null
-  width?: number | null
-}
-
 function hasMissingDownloadMetadata(download: {
   size?: number | null
   bitrate?: number | null
@@ -48,19 +41,32 @@ function hasMissingDownloadMetadata(download: {
   )
 }
 
+type DownloadMetadata = {
+  size?: number | null
+  bitrate?: number | null
+  height?: number | null
+  width?: number | null
+}
+
 // Rows copied from the legacy downloads and later pointed at Mux kept the
-// legacy file's size, bitrate and dimensions: populated, but describing
-// another file. A dimension Mux does not report is stored as 0, which says
-// nothing about the stored value, so it does not count as a difference.
+// legacy file's size, bitrate, height and width: populated, but describing
+// another file. A dimension Mux does not report is stored as 0, so it only
+// counts when Mux reports it.
 function hasStaleDownloadMetadata(
   stored: DownloadMetadata,
   current: DownloadMetadata
 ): boolean {
+  const differsWhenReported = (
+    storedValue: number | null | undefined,
+    currentValue: number | null | undefined
+  ): boolean =>
+    currentValue != null && currentValue > 0 && storedValue !== currentValue
+
   return (
     stored.size !== current.size ||
     stored.bitrate !== current.bitrate ||
-    (Boolean(current.height) && stored.height !== current.height) ||
-    (Boolean(current.width) && stored.width !== current.width)
+    differsWhenReported(stored.height, current.height) ||
+    differsWhenReported(stored.width, current.width)
   )
 }
 
@@ -507,19 +513,9 @@ export async function createDownloadsFromMuxAsset({
     )
   } else {
     // A quality the previous asset had but the current one does not produce
-    // would otherwise keep serving the previous asset's file. A row on the
-    // current asset is removed only when its own rendition errored or was
-    // skipped, so its file does not exist. Non-Mux and distro downloads are
+    // would otherwise keep serving the previous asset's file. Only Mux rows
+    // on another playback ID are removed; non-Mux and distro downloads are
     // kept.
-    const unavailableRenditionUrls = (
-      muxVideoAsset.static_renditions?.files ?? []
-    ).flatMap((file) =>
-      file?.resolution != null &&
-      (file.status === 'errored' || file.status === 'skipped')
-        ? [`${currentAssetUrlPrefix}${file.resolution}.mp4`]
-        : []
-    )
-
     try {
       const { count } = await prisma.videoVariantDownload.deleteMany({
         where: {
@@ -531,23 +527,20 @@ export async function createDownloadsFromMuxAsset({
             ]
           },
           url: { startsWith: MUX_STREAM_BASE_URL },
-          OR: [
-            { NOT: { url: { startsWith: currentAssetUrlPrefix } } },
-            { url: { in: unavailableRenditionUrls } }
-          ]
+          NOT: { url: { startsWith: currentAssetUrlPrefix } }
         }
       })
       if (count > 0) {
         logger?.info(
           { videoVariantId: variantId, count },
-          'Removed downloads the current Mux asset does not provide'
+          'Removed downloads left from a previous Mux asset'
         )
         changedCount += count
       }
     } catch (error) {
       logger?.error(
         { error, videoVariantId: variantId },
-        'Failed to remove downloads the current Mux asset does not provide'
+        'Failed to remove downloads left from a previous Mux asset'
       )
     }
   }
