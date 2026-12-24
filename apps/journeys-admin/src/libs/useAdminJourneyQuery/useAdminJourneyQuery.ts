@@ -292,7 +292,8 @@ export function useAdminJourneyQuery(id: string, signedInUserId?: string) {
         .subscribe<{ adminJourneyUpdate: JourneyUpdateNotice }>({
           query: ADMIN_JOURNEY_UPDATE_SUBSCRIPTION,
           variables: { journeyId: id },
-          fetchPolicy: 'no-cache'
+          fetchPolicy: 'no-cache',
+          context: { retryAttempts: 0 }
         })
         .subscribe({
           next: ({ data, error }) => {

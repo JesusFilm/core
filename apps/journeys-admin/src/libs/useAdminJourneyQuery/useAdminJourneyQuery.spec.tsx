@@ -1,3 +1,6 @@
+import { ReadableStream } from 'node:stream/web'
+import { TextEncoder } from 'node:util'
+
 import { ApolloLink } from '@apollo/client'
 import { CombinedGraphQLErrors } from '@apollo/client/errors'
 import { MockLink } from '@apollo/client/testing'
@@ -2059,6 +2062,83 @@ describe('automatic Admin snapshot application', () => {
       'AdminJourneyUpdateSubscription',
       'AdminJourneyUpdateSubscription'
     ])
+  })
+
+  it('expires retained activity within 30 seconds of a dropped SSE stream', async () => {
+    const { SSELink } = await vi.importActual<
+      typeof import('../apolloClient/apolloClient')
+    >('../apolloClient/apolloClient')
+    let dropStream: () => void = () => undefined
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(
+          new TextEncoder().encode(
+            `event: next\ndata: ${JSON.stringify({
+              data: {
+                adminJourneyUpdate: {
+                  ...notice,
+                  revision: '0',
+                  currentRevision: '0',
+                  agentActive: true
+                }
+              }
+            })}\n\n`
+          )
+        )
+        dropStream = () => controller.error(new Error('stream disconnected'))
+      }
+    })
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce({ ok: true, body: stream })
+      .mockRejectedValue(new Error('offline'))
+    const cache = createCache()
+    cache.writeQuery({
+      query: GET_ADMIN_JOURNEY,
+      variables: { id: defaultJourney.id },
+      data: { journey: initialJourney }
+    })
+    const link = new SSELink('http://localhost:4000')
+    vi.mocked(getEditorSnapshotLink).mockReturnValue(undefined)
+    vi.stubGlobal('fetch', fetchMock)
+    vi.useFakeTimers()
+    const view = renderHook(
+      () => useAdminJourneyQuery(defaultJourney.id, 'alice'),
+      {
+        wrapper: ({ children }) => (
+          <MockedProvider cache={cache} link={link}>
+            {children}
+          </MockedProvider>
+        )
+      }
+    )
+    try {
+      await act(async () => undefined)
+      expect(view.result.current.agentActive).toBe(true)
+      expect(fetchMock).toHaveBeenCalledOnce()
+      await act(async () => dropStream())
+      expect(view.result.current.agentActive).toBe(true)
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1999)
+      })
+      expect(fetchMock).toHaveBeenCalledOnce()
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1)
+      })
+      expect(fetchMock).toHaveBeenCalledTimes(2)
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(27_999)
+      })
+      expect(view.result.current.agentActive).toBe(true)
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1)
+      })
+      expect(view.result.current.agentActive).toBe(false)
+    } finally {
+      view.unmount()
+      vi.useRealTimers()
+      vi.unstubAllGlobals()
+    }
   })
 
   it.each(['error', 'complete'])(
