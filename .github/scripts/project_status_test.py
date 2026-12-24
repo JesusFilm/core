@@ -124,7 +124,11 @@ class MemoryGitHub(GitHub):
                         }
                         if self.statuses.get("issue")
                         else None,
-                        "content": self.issue,
+                        "content": dict(
+                            self.issue,
+                            closedByPullRequestsReferences={"nodes": self.linked_prs},
+                            timelineItems={"nodes": self.cross_references},
+                        ),
                     }
                 ]
                 if PROJECT_ID in self.project_memberships.get("issue", [])
@@ -324,6 +328,70 @@ class HandlerTests(unittest.TestCase):
         payload = event("closed")
         payload["pull_request"].update(merged=True, base={"ref": base})
         self.handle(payload=payload)
+
+    def test_schedule_recovers_merge_of_closed_issue_without_a_pr_workflow_run(self):
+        self.github.statuses["issue"] = "Approved"
+        self.github.issue["state"] = "CLOSED"
+        self.github.pr.update(state="MERGED", mergedAt="2026-12-22T01:37:26Z")
+        self.github.linked_prs = [self.github.pr]
+        self.handle(event_name="schedule")
+        self.handle(event_name="schedule")
+        self.assertEqual(self.github.writes, [("issue", "Done")])
+
+    def test_issue_closed_recovers_a_missed_merge_without_waiting_for_schedule(self):
+        self.github.statuses["issue"] = "Approved"
+        self.github.issue["state"] = "CLOSED"
+        self.github.pr.update(state="MERGED", mergedAt="2026-12-22T01:37:26Z")
+        self.github.linked_prs = [self.github.pr]
+        self.handle("closed", event_name="issues")
+        self.assertEqual(self.github.writes, [("issue", "Done")])
+
+    def test_issue_closed_without_current_merge_evidence_preserves_status(self):
+        for state, merged_at in [
+            ("OPEN", None), ("CLOSED", None), ("MERGED", "2026-11-09T01:00:00Z"),
+        ]:
+            with self.subTest(state=state, merged_at=merged_at):
+                self.setUp()
+                self.github.statuses["issue"] = "Approved"
+                self.github.issue["state"] = "CLOSED"
+                self.github.pr.update(state=state, mergedAt=merged_at)
+                self.github.linked_prs = [self.github.pr]
+                self.handle("closed", event_name="issues")
+                self.assertEqual(self.github.writes, [])
+
+    def test_schedule_recovers_merge_into_stack_from_explicit_closing_declaration(self):
+        self.github.statuses["issue"] = "Approved"
+        self.github.pr.update(
+            state="MERGED", mergedAt="2026-12-22T01:37:26Z",
+            body="Closes #1", baseRefName="phoebe/parent",
+        )
+        self.github.issues = []
+        self.github.linked_prs = []
+        self.github.cross_references = [{"source": self.github.pr}]
+        self.handle(event_name="schedule")
+        self.assertEqual(self.github.writes, [("issue", "Done")])
+
+    def test_merge_recovery_preserves_holds_later_moves_and_unmerged_prs(self):
+        for case in ("manual", "archived", "later move", "closed unmerged", "ambiguous"):
+            with self.subTest(case=case):
+                self.setUp()
+                self.github.statuses["issue"] = "Approved"
+                self.github.pr.update(state="MERGED", mergedAt="2026-12-22T01:37:26Z")
+                self.github.linked_prs = [self.github.pr]
+                if case == "manual":
+                    self.github.labels["issue"].add(MANUAL_LABEL)
+                elif case == "archived":
+                    self.github.archived.add("issue")
+                elif case == "later move":
+                    self.github.status_updated_at["issue"] = "2026-12-22T02:00:00Z"
+                elif case == "closed unmerged":
+                    self.github.pr.update(state="CLOSED", mergedAt=None)
+                else:
+                    self.github.linked_prs.append(
+                        dict(self.github.pr, id="other-pr", state="OPEN", mergedAt=None)
+                    )
+                self.handle(event_name="schedule")
+                self.assertEqual(self.github.writes, [])
 
     def test_schedule_recovers_change_request_without_a_review_workflow_run(self):
         # #10131 had a real current-head review but no collector workflow on its

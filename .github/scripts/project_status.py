@@ -20,6 +20,10 @@ MANUAL_LABEL = "status:manual"
 REPOSITORY = "JesusFilm/core"
 TRIAGE_BATCH_SIZE = 25
 NATIVE_OPEN_STATUSES = {"In progress", "In review"}
+MERGE_RECOVERY_STATUSES = (
+    "In progress", "In review", "Changes requested", "Approved", "QA"
+)
+MERGE_CANDIDATE_FIELDS = "id state mergedAt"
 PR_TRUST_FIELDS = (
     "repository { nameWithOwner } authorAssociation headRepository { nameWithOwner }"
 )
@@ -425,7 +429,7 @@ class ProjectStatuses:
         }
 
     def set_issue(
-        self, node_id: str, status: str, only_if_unset=False, *, review_at: str = ""
+        self, node_id: str, status: str, only_if_unset=False, *, activity_at: str = ""
     ):
         """Update existing Next Steps issue cards only."""
         if MANUAL_LABEL in self.labels(node_id):
@@ -443,9 +447,9 @@ class ProjectStatuses:
         native_status = status in NATIVE_OPEN_STATUSES
         if (previous == status and not native_status) or (only_if_unset and previous):
             return
-        if review_at and not newer_activity(review_at, value.get("updatedAt")):
+        if activity_at and not newer_activity(activity_at, value.get("updatedAt")):
             # Recovery must not undo a later pickup, manual move or PR event.
-            print(f"Skipping {node_id}: status is newer than the recovered review")
+            print(f"Skipping {node_id}: status is at or after the recovered activity")
             return
         if self.github.dry_run:
             print(f"Would set Issue {node_id}: {previous or '(unset)'} -> {status}")
@@ -535,6 +539,120 @@ def newer_activity(activity_at: str, status_at: str | None) -> bool:
     )
 
 
+def recover_issue_merges(
+    github: GitHub, issue_id: str, pulls: list[dict], status_at: str
+):
+    for pull in pulls:
+        if (
+            pull
+            and pull["state"] == "MERGED"
+            and newer_activity(pull.get("mergedAt"), status_at)
+        ):
+            # Candidate metadata only selects a PR. The handler re-reads the
+            # merge, trusted implementation links and live card before writing.
+            run(
+                github,
+                "merge_recovery",
+                {
+                    "repository": {"full_name": REPOSITORY},
+                    "action": "closed",
+                    "pull_request": {"node_id": pull["id"], "merged": True},
+                    "issue_id": issue_id,
+                },
+            )
+
+
+def recover_closed_issue(github: GitHub, issue_id: str):
+    issue = github.node(issue_id, "Issue", "state repository { nameWithOwner }")
+    if issue["state"] != "CLOSED" or issue["repository"]["nameWithOwner"] != REPOSITORY:
+        return
+    item = next_steps_item(github, issue_id)
+    if item is None:
+        return
+    value = item.get("fieldValueByName") or {}
+    if (
+        item["isArchived"]
+        or value.get("name") not in MERGE_RECOVERY_STATUSES
+        or not value.get("updatedAt")
+    ):
+        return
+    pulls = github.connection(
+        issue_id,
+        "Issue",
+        "closedByPullRequestsReferences",
+        MERGE_CANDIDATE_FIELDS,
+        ", includeClosedPrs: true",
+    )
+    recover_issue_merges(github, issue_id, pulls, value["updatedAt"])
+
+
+def recover_merges(github: GitHub):
+    """Find missed completion events for existing, active issue cards."""
+    status_filter = ",".join(json.dumps(status) for status in MERGE_RECOVERY_STATUSES)
+    board_filter = (
+        f'repo:{REPOSITORY} is:issue status:{status_filter} -label:"{MANUAL_LABEL}"'
+    )
+    cross_reference_fields = (
+        "... on CrossReferencedEvent { source { ... on PullRequest { "
+        + MERGE_CANDIDATE_FIELDS
+        + " body } } }"
+    )
+    cards = github.connection(
+        PROJECT_ID,
+        "ProjectV2",
+        "items",
+        'isArchived fieldValueByName(name: "Status") { '
+        "... on ProjectV2ItemFieldSingleSelectValue { name updatedAt } } "
+        "content { ... on Issue { id number repository { nameWithOwner } "
+        "closedByPullRequestsReferences(first: 10, includeClosedPrs: true) { nodes { "
+        + MERGE_CANDIDATE_FIELDS
+        + " } pageInfo { hasNextPage } } "
+        "timelineItems(last: 10, itemTypes: [CROSS_REFERENCED_EVENT]) { nodes { "
+        + cross_reference_fields
+        + " } pageInfo { hasPreviousPage } } } }",
+        ", archivedStates: [NOT_ARCHIVED], query: " + json.dumps(board_filter),
+    )
+    for card in cards:
+        issue = card.get("content") or {}
+        value = card.get("fieldValueByName") or {}
+        if (
+            card["isArchived"]
+            or not issue.get("id")
+            or issue.get("repository", {}).get("nameWithOwner") != REPOSITORY
+            or value.get("name") not in MERGE_RECOVERY_STATUSES
+            or not value.get("updatedAt")
+        ):
+            continue
+        links = issue.get("closedByPullRequestsReferences") or {}
+        native_pulls = links.get("nodes") or []
+        if (links.get("pageInfo") or {}).get("hasNextPage"):
+            native_pulls = github.connection(
+                issue["id"],
+                "Issue",
+                "closedByPullRequestsReferences",
+                MERGE_CANDIDATE_FIELDS,
+                ", includeClosedPrs: true",
+            )
+        timeline = issue.get("timelineItems") or {}
+        cross_references = timeline.get("nodes") or []
+        if (timeline.get("pageInfo") or {}).get("hasPreviousPage"):
+            cross_references = github.connection(
+                issue["id"],
+                "Issue",
+                "timelineItems",
+                cross_reference_fields,
+                ", itemTypes: [CROSS_REFERENCED_EVENT]",
+            )
+        pulls = {pull["id"]: pull for pull in native_pulls if pull}
+        for reference in cross_references:
+            pull = (reference or {}).get("source") or {}
+            if pull.get("state") == "MERGED" and issue["number"] in closing_issue_numbers(
+                pull.get("body") or ""
+            ):
+                pulls[pull["id"]] = pull
+        recover_issue_merges(github, issue["id"], list(pulls.values()), value["updatedAt"])
+
+
 def recover_reviews(github: GitHub):
     """Recover review events missing a collector on an old or conflicting PR ref.
 
@@ -617,14 +735,18 @@ def run(github: GitHub, event_name: str, event: dict):
     if repository != REPOSITORY:
         return
     if event_name == "schedule":
+        recover_merges(github)
         initialize_triage(github)
         recover_reviews(github)
         return
     action = event["action"]
     if event_name == "issues":
-        if action != "opened":
+        if action not in {"opened", "closed"}:
             return
         issue_id = event["issue"]["node_id"]
+        if action == "closed":
+            recover_closed_issue(github, issue_id)
+            return
         issue = github.node(issue_id, "Issue", "state")
         if issue["state"] == "OPEN" and next_steps_item(github, issue_id) is not None:
             # A delayed creation run must not undo a subsequent PR/manual update.
@@ -634,6 +756,7 @@ def run(github: GitHub, event_name: str, event: dict):
     if event_name not in {
         "pull_request_target",
         "pull_request_review",
+        "merge_recovery",
         "review_recovery",
     }:
         return
@@ -643,13 +766,20 @@ def run(github: GitHub, event_name: str, event: dict):
         return
     pr_id = event["pull_request"]["node_id"]
     current = github.node(
-        pr_id, "PullRequest", "id state headRefOid body baseRefName " + PR_TRUST_FIELDS
+        pr_id,
+        "PullRequest",
+        "id state headRefOid body baseRefName mergedAt " + PR_TRUST_FIELDS,
     )
     if not trusted_pr(current):
         print("Skipping PR: author and head repository are outside the trusted scope")
         return
     if event_name == "review_recovery" and current["state"] != "OPEN":
         return
+    merge_at = ""
+    if event_name == "merge_recovery":
+        merge_at = current.get("mergedAt")
+        if current["state"] != "MERGED" or not merge_at:
+            return
     # Cancellation never updates the issue, even when processing was delayed.
     if action == "closed" and not event["pull_request"].get("merged"):
         return
@@ -665,6 +795,8 @@ def run(github: GitHub, event_name: str, event: dict):
     if len(issues) != 1:
         return
     issue = issues[0]
+    if event_name == "merge_recovery" and issue["id"] != event["issue_id"]:
+        return
     merged = current["state"] == "MERGED"
     if issue["repository"]["nameWithOwner"] != REPOSITORY or (
         issue["state"] != "OPEN" and not merged
@@ -679,7 +811,7 @@ def run(github: GitHub, event_name: str, event: dict):
         return
     statuses = ProjectStatuses(github)
     if merged:
-        statuses.set_issue(issue["id"], "Done")
+        statuses.set_issue(issue["id"], "Done", activity_at=merge_at)
         return
     timeline = review_timeline(
         github, pr_id, event["review"]["node_id"] if action == "dismissed" else None
@@ -791,7 +923,7 @@ def run(github: GitHub, event_name: str, event: dict):
         if latest["state"] != "OPEN" or latest["headRefOid"] != pr.head:
             print(f"Skipping {pr_id}: PR changed during review recovery")
             return
-    statuses.set_issue(issue["id"], status, review_at=review_at)
+    statuses.set_issue(issue["id"], status, activity_at=review_at)
 
 
 if __name__ == "__main__":
