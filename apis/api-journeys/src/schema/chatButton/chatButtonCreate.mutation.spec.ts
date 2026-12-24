@@ -3,6 +3,7 @@ import { type MockedFunction, vi } from 'vitest'
 import { getUserFromPayload } from '@core/yoga/firebaseClient'
 
 import { getClient } from '../../../test/client'
+import { journeyWithAccess } from '../../../test/journeyThemeAccess'
 import { prismaMock } from '../../../test/prismaMock'
 import { graphql } from '../../lib/graphql/subgraphGraphql'
 
@@ -17,6 +18,7 @@ const mockGetUserFromPayload = getUserFromPayload as MockedFunction<
 describe('chatButtonCreate', () => {
   const mockUser = {
     id: 'userId',
+    email: 'editor@example.com',
     firstName: 'Test',
     emailVerified: true
   }
@@ -38,6 +40,9 @@ describe('chatButtonCreate', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     mockGetUserFromPayload.mockReturnValue(mockUser)
+    prismaMock.journey.findFirst.mockResolvedValue(
+      journeyWithAccess({ teamRole: 'member' })
+    )
     prismaMock.userRole.findUnique.mockResolvedValue({
       id: 'userRoleId',
       userId: mockUser.id,
@@ -45,7 +50,31 @@ describe('chatButtonCreate', () => {
     })
   })
 
-  it('creates a chat button when authorized', async () => {
+  it.each([
+    ['visitor', null],
+    ['signed-in non-editor', 'visitor@example.com']
+  ])(
+    'denies creation by a %s before checking the button limit',
+    async (_, email) => {
+      mockGetUserFromPayload.mockReturnValue({ ...mockUser, email })
+      prismaMock.journey.findFirst.mockResolvedValue(journeyWithAccess())
+      prismaMock.chatButton.findMany.mockResolvedValue([])
+
+      const result = await authClient({
+        document: CHAT_BUTTON_CREATE,
+        variables: { journeyId: 'journeyId' }
+      })
+
+      expect(result).toMatchObject({
+        data: null,
+        errors: [{ extensions: { code: 'FORBIDDEN' } }]
+      })
+      expect(prismaMock.chatButton.findMany).not.toHaveBeenCalled()
+      expect(prismaMock.chatButton.create).not.toHaveBeenCalled()
+    }
+  )
+
+  it('creates a chat button for a team member without a journey role', async () => {
     prismaMock.chatButton.findMany.mockResolvedValue([])
     prismaMock.chatButton.create.mockResolvedValue({
       id: 'chatButtonId',
@@ -73,6 +102,9 @@ describe('chatButtonCreate', () => {
       }
     })
 
+    expect(prismaMock.journey.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { id: 'journeyId', deletedAt: null } })
+    )
     expect(prismaMock.chatButton.create).toHaveBeenCalledWith(
       expect.objectContaining({
         data: {
@@ -84,7 +116,10 @@ describe('chatButtonCreate', () => {
     )
   })
 
-  it('creates a chat button with null input', async () => {
+  it('creates a chat button without input for a team manager', async () => {
+    prismaMock.journey.findFirst.mockResolvedValue(
+      journeyWithAccess({ teamRole: 'manager' })
+    )
     prismaMock.chatButton.findMany.mockResolvedValue([])
     prismaMock.chatButton.create.mockResolvedValue({
       id: 'chatButtonId',
