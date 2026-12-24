@@ -93,7 +93,7 @@ _Avoid_: collaborator role, permission
 > **Two role vocabularies, one authorization.** Team roles (`manager`/`member`) and Journey roles (`owner`/`editor`) are distinct axes, but they compose: a **team manager has owner-equivalent authority over every Journey in the team**, even with no `UserJourney` row. Never reason about journey permissions from the `UserJourney` alone — always fold in the caller's Team role on the owning team.
 
 **Invite**:
-An email invitation to join a Team (`UserTeamInvite`) or a single Journey (`UserInvite`). Both follow the same lifecycle: created by a sender, then `acceptedAt` or `removedAt` is stamped. Distinct from `inviteRequested`, which is the _reverse_ direction (a user asking in).
+An email invitation to join a Team (`UserTeamInvite`) or a single Journey (`UserInvite`). Both follow the same lifecycle: created by a sender, then `acceptedAt` or `removedAt` is stamped. An Invite stays pending until its recipient's email is verified. Distinct from `inviteRequested`, which is the _reverse_ direction (a user asking in).
 _Avoid_: request (that is `inviteRequested`), share
 
 **Publisher**:
