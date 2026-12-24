@@ -33,6 +33,10 @@ vi.mock('../../lib/slack', () => ({
   notifyMediaSlackOfOperationFailure: vi.fn()
 }))
 
+vi.mock('../../lib/languages/ensureLanguageHasVideos', () => ({
+  ensureLanguageHasVideosTrue: vi.fn().mockResolvedValue(undefined)
+}))
+
 describe('videoVariantUpload lifecycle API', () => {
   const publisherClient = getClient({
     headers: {
@@ -56,6 +60,9 @@ describe('videoVariantUpload lifecycle API', () => {
       roles: ['publisher']
     })
     ;(processVideoUploadsQueue.add as Mock).mockResolvedValue({ id: 'job-id' })
+    prismaMock.videoVariant.findUniqueOrThrow.mockResolvedValue({
+      videoId: 'video-id'
+    } as any)
   })
 
   it('starts and records a durable upload row', async () => {
@@ -939,7 +946,10 @@ describe('videoVariantUpload lifecycle API', () => {
       slug: 'video-slug/en'
     } as any)
     prismaMock.videoVariant.update.mockResolvedValue({
-      id: 'variant-id'
+      id: 'variant-id',
+      videoId: 'video-id',
+      languageId: '529',
+      edition: 'base'
     } as any)
     prismaMock.videoVariantUpload.update.mockResolvedValue({} as any)
     prismaMock.videoVariantUpload.findUniqueOrThrow.mockResolvedValue({
@@ -1025,7 +1035,10 @@ describe('videoVariantUpload lifecycle API', () => {
       slug: 'video-slug/en'
     } as any)
     prismaMock.videoVariant.update.mockResolvedValue({
-      id: 'variant-id'
+      id: 'variant-id',
+      videoId: 'video-id',
+      languageId: '529',
+      edition: 'base'
     } as any)
     prismaMock.videoVariantUpload.update.mockResolvedValue({} as any)
     prismaMock.videoVariantUpload.findUniqueOrThrow.mockResolvedValue({
