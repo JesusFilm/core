@@ -566,6 +566,20 @@ model McpJourneyActivity {
   @@index([journeyId, expiresAt])
 }
 
+model McpJourneyActivityOperation {
+  id String @id
+  connectionId String
+  journeyId String
+  actorId String
+  clientId String
+  grantVersion Int
+  aiEditingGeneration BigInt
+  expiresAt DateTime
+
+  @@index([journeyId, expiresAt])
+  @@index([expiresAt])
+}
+
 // Retain accepted signal keys so delayed retries cannot restart finished work.
 model McpJourneyActivitySignal {
   connectionId String

@@ -7,8 +7,14 @@ import type {
   McpJourneyActivitySignal,
   PrismaClient
 } from '@core/prisma/journeys/client'
+import { beginJourneyActivityOperation } from '@core/yoga/mcp/journeyActivity'
+import { mockJourneyActivityOperations } from '@core/yoga/mcp/journeyActivity.mock'
 import { type ReadCredential, postJson } from '@core/yoga/mcp/readContract'
 
+import {
+  readAdminJourneyUpdate,
+  subscribeAdminJourneyUpdates
+} from './adminJourneyUpdates'
 import {
   ensureJourneyActivityAfterEdit,
   readJourneyActivity,
@@ -37,6 +43,7 @@ function resolved(value: unknown): never {
 }
 function fixture() {
   const db = mockDeep<PrismaClient>()
+  const operations = mockJourneyActivityOperations(db)
   const activities = new Map<string, McpJourneyActivity>()
   const signals = new Map<string, McpJourneyActivitySignal>()
   const clock = () => new Date()
@@ -138,7 +145,20 @@ function fixture() {
       clock
     )
   const active = () => readJourneyActivity(db, 'journey', config, clock)
-  return { db, signal, active, activities, clock }
+  const begin = () =>
+    beginJourneyActivityOperation(
+      db,
+      {
+        journeyId: 'journey',
+        connectionId: claims.connectionId,
+        actorId: claims.subject,
+        clientId: claims.clientId,
+        grantVersion: claims.grantVersion,
+        aiEditingGeneration: 1n
+      },
+      clock
+    )
+  return { db, signal, active, activities, clock, begin, operations }
 }
 
 describe('journey activity', () => {
@@ -148,6 +168,252 @@ describe('journey activity', () => {
   })
 
   afterEach(() => vi.useRealTimers())
+
+  it.each(['session', 'operation'] as const)(
+    'reports inactive when the %s activity store cannot be read',
+    async (store) => {
+      const { db, active } = fixture()
+      const delegate =
+        store === 'session'
+          ? db.mcpJourneyActivity
+          : db.mcpJourneyActivityOperation
+      delegate.findMany.mockRejectedValue(new Error('activity unavailable'))
+      await expect(active()).resolves.toBe(false)
+    }
+  )
+
+  it('delivers revisions through an operation-store outage and reconnect', async () => {
+    const { db, clock } = fixture()
+    db.$queryRaw.mockImplementation(() => resolved([{ time: clock() }]))
+    db.userRole.findUnique.mockResolvedValue(null)
+    const marker = {
+      journeyId: 'journey',
+      revision: 7n,
+      lastMcpRevision: 6n,
+      lastMcpFocusStepId: 'step',
+      lastTransactionId: null
+    }
+    db.journeyRevision.findUnique.mockResolvedValue(marker)
+    db.mcpJourneyActivityOperation.findMany.mockRejectedValue(
+      new Error('operation store unavailable')
+    )
+    const notice = {
+      revision: '6',
+      currentRevision: '7',
+      focusStepId: 'step',
+      agentActive: false
+    }
+    await expect(
+      readAdminJourneyUpdate(db, 'journey', 'alice', config)
+    ).resolves.toEqual(notice)
+    const stream = subscribeAdminJourneyUpdates(db, 'journey', 'alice', config)
+    try {
+      expect((await stream.next()).value).toEqual(notice)
+      db.journeyRevision.findUnique.mockResolvedValue({
+        ...marker,
+        revision: 8n
+      })
+      const next = stream.next()
+      await vi.advanceTimersByTimeAsync(1000)
+      expect((await next).value).toEqual({ ...notice, currentRevision: '8' })
+    } finally {
+      await stream.return?.()
+    }
+    const reconnect = subscribeAdminJourneyUpdates(
+      db,
+      'journey',
+      'alice',
+      config
+    )
+    try {
+      expect((await reconnect.next()).value).toEqual({
+        ...notice,
+        currentRevision: '8'
+      })
+    } finally {
+      await reconnect.return?.()
+    }
+    expect(db.mcpJourneyActivityOperation.findMany).toHaveBeenCalledTimes(4)
+    expect(db.block.findMany).not.toHaveBeenCalled()
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('still denies subscribers revoked during a failed operation lookup', async () => {
+    const { db, clock } = fixture()
+    db.$queryRaw.mockImplementation(() => resolved([{ time: clock() }]))
+    db.userRole.findUnique.mockResolvedValue(null)
+    db.journeyRevision.findUnique.mockResolvedValue({
+      journeyId: 'journey',
+      revision: 7n,
+      lastMcpRevision: null,
+      lastMcpFocusStepId: null,
+      lastTransactionId: null
+    })
+    await expect(
+      readAdminJourneyUpdate(db, 'journey', 'bob', config)
+    ).rejects.toMatchObject({ extensions: { code: 'FORBIDDEN' } })
+    db.mcpJourneyActivityOperation.findMany.mockImplementationOnce(() => {
+      db.journey.findUnique.mockResolvedValue(null)
+      return Promise.reject(new Error('operation store unavailable')) as never
+    })
+    await expect(
+      readAdminJourneyUpdate(db, 'journey', 'alice', config)
+    ).rejects.toMatchObject({ extensions: { code: 'FORBIDDEN' } })
+  })
+
+  it('renews concurrent operations past session expiry and clears only completed work', async () => {
+    const { db, begin, operations, clock, active, signal } = fixture()
+    await signal('start', randomUUID())
+    const first = await begin()
+    const second = await begin()
+    await vi.advanceTimersByTimeAsync(31 * 60 * 1000)
+    expect(operations.size).toBe(2)
+    expect(await active()).toBe(true)
+    expect(await readJourneyActivity(db, 'other-journey', config, clock)).toBe(
+      false
+    )
+    await first()
+    expect(await active()).toBe(true)
+    await second()
+    expect(await active()).toBe(false)
+    expect(operations.size).toBe(0)
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('expires a disappeared worker and removes its stale operation during cleanup', async () => {
+    const { db, begin, active, operations, clock } = fixture()
+    const finish = await begin()
+    expect(await active()).toBe(true)
+    vi.clearAllTimers()
+    vi.advanceTimersByTime(90_000)
+    expect(await active()).toBe(false)
+    vi.advanceTimersByTime(30 * 86400000)
+    db.mcpEditNamespace.findMany.mockResolvedValue([])
+    await cleanupJourneyEdits(db, config, clock)
+    expect(operations.size).toBe(0)
+    await finish()
+  })
+
+  it.each([
+    'revoked',
+    'disabled',
+    'generation',
+    'membership',
+    'finished',
+    'expired'
+  ])(
+    'does not deliver an operation that becomes %s during authorization',
+    async (change) => {
+      const { db, begin, active } = fixture()
+      const finish = await begin()
+      const journey = await db.journey.findUnique({ where: { id: 'journey' } })
+      vi.mocked(postJson).mockImplementation(async () => {
+        if (change === 'finished') await finish()
+        if (change === 'expired') {
+          vi.clearAllTimers()
+          vi.advanceTimersByTime(90_000)
+        }
+        if (change === 'disabled')
+          db.journey.findUnique.mockResolvedValue({
+            ...journey,
+            aiEditingEnabled: false
+          } as never)
+        if (change === 'generation')
+          db.journey.findUnique.mockResolvedValue({
+            ...journey,
+            aiEditingGeneration: 2n
+          } as never)
+        if (change === 'membership')
+          db.journey.findUnique.mockResolvedValue({
+            ...journey,
+            team: { userTeams: [] }
+          } as never)
+        return { connectionIds: change === 'revoked' ? [] : ['connection'] }
+      })
+      expect(await active()).toBe(false)
+      await finish()
+    }
+  )
+
+  it('keeps the other operation visible when one completes during authorization', async () => {
+    const { begin, active } = fixture()
+    const first = await begin()
+    const second = await begin()
+    vi.mocked(postJson).mockImplementation(async () => {
+      await first()
+      return { connectionIds: ['connection'] }
+    })
+    expect(await active()).toBe(true)
+    await second()
+    expect(await active()).toBe(false)
+  })
+
+  it.each([
+    { grantVersion: 2 },
+    { clientId: 'new-client' },
+    { actorId: 'bob' }
+  ])(
+    'does not display an old identity after the accepted %j identity finishes during authorization',
+    async (identity) => {
+      const { db, begin, active, clock } = fixture()
+      const journey = await db.journey.findUnique({ where: { id: 'journey' } })
+      db.journey.findUnique.mockResolvedValue({
+        ...journey,
+        team: {
+          userTeams: [
+            { userId: 'alice', role: 'member' },
+            { userId: 'bob', role: 'member' }
+          ]
+        }
+      } as never)
+      db.journeyProfile.findMany.mockResolvedValue([
+        { userId: 'alice' },
+        { userId: 'bob' }
+      ] as never)
+      const finishOld = await begin()
+      const currentIdentity = {
+        journeyId: 'journey',
+        connectionId: claims.connectionId,
+        actorId: claims.subject,
+        clientId: claims.clientId,
+        grantVersion: claims.grantVersion,
+        aiEditingGeneration: 1n,
+        ...identity
+      }
+      const finishCurrent = await beginJourneyActivityOperation(
+        db,
+        currentIdentity,
+        clock
+      )
+      vi.mocked(postJson).mockImplementation(async (_url, body) => {
+        const { connections } = body as {
+          connections: Array<{
+            connectionId: string
+            actorId: string
+            clientId: string
+            grantVersion: number
+          }>
+        }
+        await finishCurrent()
+        return {
+          connectionIds: connections
+            .filter(
+              (candidate) =>
+                candidate.grantVersion === currentIdentity.grantVersion &&
+                candidate.clientId === currentIdentity.clientId &&
+                candidate.actorId === currentIdentity.actorId
+            )
+            .map(({ connectionId }) => connectionId)
+        }
+      })
+      try {
+        expect(await active()).toBe(false)
+      } finally {
+        await finishCurrent()
+        await finishOld()
+      }
+    }
+  )
 
   it('starts visible work on an edit and reuses its ID on subsequent edits and signals', async () => {
     const { db, clock, signal, active } = fixture()
@@ -346,6 +612,98 @@ describe('journey activity', () => {
       data: { retiredAt: clock() }
     })
   })
+
+  it.each(['expiry', 'retirement'])(
+    'keeps history cleanup and purge acknowledgment independent of an activity %s deletion failure',
+    async (failure) => {
+      const { db, clock } = fixture()
+      const tx = mockDeep<PrismaClient>()
+      const namespace = {
+        id: 'connection',
+        actorId: 'alice',
+        clientId: 'client',
+        retiredAt: null
+      }
+      db.mcpEditNamespace.findMany
+        .mockResolvedValue([])
+        .mockResolvedValueOnce([namespace] as never)
+      db.$transaction.mockImplementation(async (callback) =>
+        (callback as (transaction: PrismaClient) => Promise<unknown>)(tx)
+      )
+      tx.mcpEditExecution.count.mockResolvedValue(0)
+      const deletionError = new Error('Activity operation table unavailable')
+      if (failure === 'expiry') {
+        db.mcpJourneyActivityOperation.deleteMany.mockRejectedValueOnce(
+          deletionError
+        )
+      } else {
+        db.mcpJourneyActivityOperation.deleteMany.mockImplementation(
+          ({ where } = {}) => {
+            if (where?.connectionId === namespace.id) throw deletionError
+            return resolved({ count: 0 })
+          }
+        )
+        tx.mcpJourneyActivityOperation.deleteMany.mockRejectedValue(
+          deletionError
+        )
+      }
+      vi.mocked(postJson).mockImplementation(async (url) => {
+        if (!url.endsWith('/connections')) return {}
+        return {
+          observedAt: clock().toISOString(),
+          connections: [
+            {
+              id: namespace.id,
+              userId: namespace.actorId,
+              clientId: namespace.clientId,
+              expiresAt: clock().toISOString(),
+              revokedAt: clock().toISOString(),
+              accountRetired: true,
+              historyGeneration: 1,
+              historyPurgeRequestedAt: clock().toISOString()
+            }
+          ]
+        }
+      })
+
+      expect(await cleanupJourneyEdits(db, config, clock)).toBe(1)
+      expect(tx.mcpEditAudit.deleteMany).toHaveBeenCalledWith({
+        where: { namespaceId: namespace.id, expiresAt: { lte: clock() } }
+      })
+      expect(tx.mcpEditHistory.deleteMany).toHaveBeenCalledWith({
+        where: { namespaceId: namespace.id }
+      })
+      expect(tx.mcpEditNamespace.update).toHaveBeenCalledWith({
+        where: { id: namespace.id },
+        data: { retiredAt: clock() }
+      })
+      expect(tx.mcpEditNamespace.update).toHaveBeenCalledWith({
+        where: { id: namespace.id },
+        data: { actorId: null, clientId: null }
+      })
+      expect(postJson).toHaveBeenCalledWith(
+        'https://auth.example/internal/reads/purge-complete',
+        { connectionId: namespace.id, requestedAt: clock().toISOString() },
+        `Bearer ${config.authoritySecret}`
+      )
+      expect(tx.mcpJourneyActivityOperation.deleteMany).not.toHaveBeenCalled()
+      expect(db.mcpJourneyActivityOperation.deleteMany).toHaveBeenCalledWith({
+        where: { connectionId: namespace.id }
+      })
+
+      db.mcpJourneyActivityOperation.deleteMany.mockResolvedValue({ count: 0 })
+      db.mcpEditNamespace.findMany.mockResolvedValueOnce([
+        {
+          ...namespace,
+          retiredAt: clock(),
+          actorId: null,
+          clientId: null
+        }
+      ] as never)
+      expect(await cleanupJourneyEdits(db, config, clock)).toBe(0)
+      expect(db.mcpJourneyActivityOperation.deleteMany).toHaveBeenCalledTimes(4)
+    }
+  )
 
   it('shows planning work, renews on a substantive turn and finishes without touching content or revisions', async () => {
     const { db, signal, active } = fixture()

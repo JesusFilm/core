@@ -18,6 +18,7 @@ import {
   issueAuthoringDecision
 } from '@core/yoga/mcp/authoringContract'
 import { type EditInput } from '@core/yoga/mcp/editContract'
+import { mockJourneyActivityOperations } from '@core/yoga/mcp/journeyActivity.mock'
 import { mediaSourceKey } from '@core/yoga/mcp/mediaContract'
 import {
   type ReadCredential,
@@ -30,6 +31,7 @@ import {
   verifyReadCredential
 } from '@core/yoga/mcp/readContract'
 
+import { subscribeAdminJourneyUpdates } from './adminJourneyUpdates'
 import { readJourneyActivity, signalJourneyActivity } from './mcpActivity'
 import { type JourneyEditHooks, createJourneyEditHandler } from './mcpEdits'
 import { cleanupJourneyEdits, reconcileJourneyEdits } from './mcpEditsStore'
@@ -233,6 +235,72 @@ describe('Last modified after MCP saves', () => {
 })
 
 describe('committed Admin notices', () => {
+  it('keeps advisory activity storage failure out of the edit result', async () => {
+    const { db, invoke, edit, state } = fixture()
+    db.mcpJourneyActivityOperation.create.mockRejectedValueOnce(
+      new Error('Activity store unavailable')
+    )
+    expect((await invoke(edit())).status).toBe(200)
+    expect(state().history).toHaveLength(1)
+  })
+
+  it.each(['timeout', 'cancelled', 'permission denied'])(
+    'clears an edit operation after %s',
+    async (reason) => {
+      const { invoke, edit, activityOperations, state } = fixture({
+        checkpoint: async (point) => {
+          if (point === 'before_accept') throw new Error(reason)
+        }
+      })
+      const response = await invoke(edit())
+      expect(response.status).toBe(403)
+      expect(activityOperations.size).toBe(0)
+      expect(state().history).toHaveLength(0)
+    }
+  )
+
+  it('shows the first edit during a delayed permission response and on editor reconnect', async () => {
+    let permissionReached!: () => void
+    let releasePermission!: () => void
+    const waiting = new Promise<void>((resolve) => {
+      permissionReached = resolve
+    })
+    const permission = new Promise<void>((resolve) => {
+      releasePermission = resolve
+    })
+    const { db, invoke, edit, state, activityOperations } = fixture({
+      checkpoint: async (point) => {
+        if (point !== 'before_accept') return
+        permissionReached()
+        await permission
+      }
+    })
+    const pending = invoke(edit())
+    await waiting
+    try {
+      expect(state().revision).toBe(1n)
+      expect(state().history).toHaveLength(0)
+      expect(await readJourneyActivity(db, 'journey', config)).toBe(true)
+      const reconnect = subscribeAdminJourneyUpdates(
+        db,
+        'journey',
+        'alice',
+        config
+      )
+      expect((await reconnect.next()).value).toMatchObject({
+        agentActive: true,
+        currentRevision: '1'
+      })
+      await reconnect.return?.()
+      expect(await readJourneyActivity(db, 'other-journey', config)).toBe(false)
+    } finally {
+      releasePermission()
+      await pending
+    }
+    expect(activityOperations.size).toBe(0)
+    expect(state().history).toHaveLength(1)
+  })
+
   it('starts visible activity on the first content-changing save without an explicit signal', async () => {
     const now = () => new Date('2026-12-04T00:00:00Z')
     const { db, invoke, edit } = fixture({ now })
@@ -755,6 +823,7 @@ function gatedCommand(
 
 function fixture(hooks: JourneyEditHooks = {}, media = false) {
   const db = mockDeep<PrismaClient>()
+  const activityOperations = mockJourneyActivityOperations(db)
   const journey = {
     id: 'journey',
     slug: 'saved-journey',
@@ -1161,6 +1230,7 @@ function fixture(hooks: JourneyEditHooks = {}, media = false) {
   })
   return {
     db,
+    activityOperations,
     journey,
     invoke,
     invokeRaw,

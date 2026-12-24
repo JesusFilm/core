@@ -13,6 +13,7 @@ import {
   authoringPlan,
   issueAuthoringDecision
 } from '@core/yoga/mcp/authoringContract'
+import { mockJourneyActivityOperations } from '@core/yoga/mcp/journeyActivity.mock'
 import {
   type ReadRequest,
   fingerprint,
@@ -25,6 +26,7 @@ import {
 } from '@core/yoga/mcp/readContract'
 
 import { graphqlRequest } from './gateway/graphqlRequest'
+import { readJourneyActivity } from './mcpActivity'
 import { discoveryCursor } from './mcpDiscovery'
 import { reconcileJourneyEdits } from './mcpEditsStore'
 import { createJourneyReadHandler, useJourneyMcpReads } from './mcpReads'
@@ -282,6 +284,7 @@ describe.each(['read', 'edit'] as const)('%s execution recovery', (owner) => {
 
 function fixture(media = false, languageId = '529') {
   const db = mockDeep<PrismaClient>()
+  const operations = mockJourneyActivityOperations(db)
   const journey = {
     id: 'journey',
     teamId: 'team',
@@ -385,8 +388,140 @@ function fixture(media = false, languageId = '529') {
       })
     )
   }
-  return { db, journey, invoke }
+  return { db, journey, invoke, operations }
 }
+
+describe('in-flight read activity', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  it.each(['lookup', 'lease'] as const)(
+    'returns an authorized read when the advisory %s fails',
+    async (failure) => {
+      const { db, journey, invoke, operations } = fixture()
+      db.journey.findUnique.mockResolvedValue(journey as never)
+      if (failure === 'lookup')
+        db.journey.findUnique.mockRejectedValue(
+          new Error('Activity lookup unavailable')
+        )
+      else
+        db.mcpJourneyActivityOperation.create.mockRejectedValue(
+          new Error('Activity lease unavailable')
+        )
+
+      const response = await invoke()
+
+      expect(response.status).toBe(200)
+      expect(await response.json()).toMatchObject({
+        data: { journeyId: 'journey', revision: '1', view: 'outline' }
+      })
+      expect(db.mcpReadExecution.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({ status: 'settled' })
+        })
+      )
+      expect(operations.size).toBe(0)
+    }
+  )
+
+  it.each(['profile', 'membership', 'authority'] as const)(
+    'still denies a read with invalid %s when the activity lookup fails',
+    async (failure) => {
+      const { db, invoke, operations } = fixture()
+      db.journey.findUnique.mockRejectedValue(
+        new Error('Activity lookup unavailable')
+      )
+      if (failure === 'profile')
+        db.journeyProfile.findUnique.mockResolvedValue(null)
+      if (failure === 'membership')
+        db.journey.findMany.mockResolvedValueOnce([])
+      if (failure === 'authority') {
+        const authority = vi.mocked(postJson).getMockImplementation()!
+        vi.mocked(postJson).mockImplementation(async (url, ...args) => {
+          if (url.endsWith('/accept')) throw new Error('Access denied')
+          return authority(url, ...args)
+        })
+      }
+
+      const response = await invoke()
+
+      expect(response.status).toBe(403)
+      expect(await response.text()).not.toContain('private-title')
+      expect(db.journeyProfile.findUnique).toHaveBeenCalled()
+      expect(operations.size).toBe(0)
+    }
+  )
+
+  it.each(['read', 'media'] as const)(
+    'shows a lock-taking %s while permission is delayed',
+    async (kind) => {
+      const { db, journey, invoke, operations } = fixture(kind === 'media')
+      if (kind === 'media')
+        vi.stubGlobal(
+          'fetch',
+          vi.fn(async () => Response.json({ data: { results: [] } }))
+        )
+      db.journey.findUnique.mockResolvedValue(journey as never)
+      db.journeyProfile.findMany.mockResolvedValue([
+        { userId: 'alice' }
+      ] as never)
+      db.mcpJourneyActivity.findMany.mockResolvedValue([])
+      db.$queryRaw.mockResolvedValue([{ time: new Date() }])
+      let reached!: () => void
+      let release!: () => void
+      const waiting = new Promise<void>((resolve) => {
+        reached = resolve
+      })
+      const permission = new Promise<void>((resolve) => {
+        release = resolve
+      })
+      vi.mocked(postJson).mockImplementation(async (url) => {
+        if (url.endsWith('/prepare')) return { permitId }
+        if (url.endsWith('/activity')) return { connectionIds: ['connection'] }
+        if (url.endsWith('/accept')) {
+          reached()
+          await permission
+        }
+        return {}
+      })
+      const request =
+        kind === 'read'
+          ? input
+          : readRequest.parse({
+              tool: 'journey_media_search',
+              input: { journeyId: 'journey', source: 'unsplash', query: 'sun' }
+            })
+      const pending = invoke(request, {
+        mode: 'edit',
+        scope: 'journeys:edit',
+        requestHash: fingerprint(request)
+      })
+      await waiting
+      try {
+        expect(await readJourneyActivity(db, 'journey', config)).toBe(true)
+        expect(operations.size).toBe(1)
+        const lockIndex = db.$queryRaw.mock.calls.findIndex(([query]) =>
+          ('text' in query ? query.text : query.join('')).includes('FOR SHARE')
+        )
+        expect(lockIndex).toBeGreaterThanOrEqual(0)
+        expect(
+          db.mcpJourneyActivityOperation.create.mock.invocationCallOrder[0]
+        ).toBeLessThan(db.$queryRaw.mock.invocationCallOrder[lockIndex])
+      } finally {
+        release()
+        await pending
+      }
+      expect(operations.size).toBe(0)
+    }
+  )
+
+  it('does not create operation activity for discovery', async () => {
+    const { db, invoke, operations } = fixture()
+    const request = readRequest.parse({ tool: 'journeys_list', input: {} })
+    await invoke(request, { requestHash: fingerprint(request) })
+    expect(operations.size).toBe(0)
+    expect(db.mcpJourneyActivityOperation.create).not.toHaveBeenCalled()
+  })
+})
 
 describe('periodic read receipt cleanup', () => {
   beforeEach(() => vi.clearAllMocks())
