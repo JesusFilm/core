@@ -556,7 +556,8 @@ export function createMediaJobs(
             generationPrompt: input.prompt,
             state: 'dispatch_pending',
             transferCompletedAt: now,
-            providerId: randomUUID(),
+            // Cloudflare Images rejects a bare UUID as a custom ID.
+            providerId: `mcp-${randomUUID()}`,
             admittedAt: now,
             transferDeadline: new Date(now.getTime() + 1800000)
           }

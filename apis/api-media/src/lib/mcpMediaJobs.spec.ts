@@ -579,6 +579,11 @@ describe('media job owner with controlled database and authority', () => {
     ).rejects.toThrow('IDEMPOTENCY_KEY_REUSED')
     expect(f.jobs.size).toBe(1)
     expect(f.generation.dispatch).toHaveBeenCalledOnce()
+    const providerId = f.jobs.get(first)?.providerId
+    expect(providerId).toMatch(
+      /^mcp-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
+    )
+    expect(f.generation.dispatch).toHaveBeenCalledWith(providerId, input.prompt)
   })
 
   it.each(['image_upload', 'video_upload'] as const)(
@@ -1661,6 +1666,31 @@ describe('media job owner with controlled database and authority', () => {
       active: false,
       dispatchedAt: expect.any(Date)
     })
+  })
+
+  it('reconciles a legacy bare UUID without replacing it or dispatching again', async () => {
+    const f = fixture()
+    const providerId = randomUUID()
+    f.generation.dispatch.mockRejectedValueOnce(
+      new Error('Generation handoff unresolved')
+    )
+    f.generation.status.mockResolvedValue('unknown')
+    const id = await f.admit()
+    f.jobs.get(id)!.providerId = providerId
+    await f.service.resume(context, id)
+
+    expect(await f.admit()).toBe(id)
+    await f.service.resume(context, id)
+    expect(f.jobs.get(id)).toMatchObject({
+      state: 'reconciling',
+      active: true,
+      providerId
+    })
+    expect(f.generation.dispatch).toHaveBeenCalledExactlyOnceWith(
+      providerId,
+      'Explicit generation request'
+    )
+    expect(f.generation.status).toHaveBeenLastCalledWith(providerId)
   })
 
   it('keeps an ambiguous generation on the same job and recovers its library asset without redispatch or attachment', async () => {
