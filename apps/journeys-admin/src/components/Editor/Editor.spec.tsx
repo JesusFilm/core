@@ -21,7 +21,7 @@ import {
 import { mockReactFlow } from '../../../test/mockReactFlow'
 import { AuthContext, type User } from '../../libs/auth/authContext'
 import { AI_SETUP_PROFILE } from '../AiSetupBanner/AiSetupBanner'
-import { McpOnboardingProvider } from '../McpOnboarding/McpOnboarding'
+import { McpOnboardingProvider } from '../McpOnboarding'
 import { ThemeProvider } from '../ThemeProvider'
 
 import { GET_STEP_BLOCKS_WITH_POSITION } from './Slider/JourneyFlow/JourneyFlow'

@@ -17,6 +17,7 @@ import {
 } from '@core/yoga/mcp/authoringContract'
 import { commandRegistry } from '@core/yoga/mcp/editContract'
 import { formCommandNames } from '@core/yoga/mcp/formContract'
+import { beginJourneyActivityOperation } from '@core/yoga/mcp/journeyActivity'
 import {
   type MediaAvailability,
   probeMediaAvailability,
@@ -69,7 +70,10 @@ import {
 import { type MediaClientConfig, mediaRequest } from './mcpMediaClient'
 import { uploadMediaRequest } from './mcpMediaUploadClient'
 import { boundedReadPage } from './mcpReadPage'
-import { reconcileJourneyReads } from './mcpReadSettlement'
+import {
+  createJourneyReadCleanup,
+  reconcileJourneyReads
+} from './mcpReadSettlement'
 
 export interface JourneyReadsConfig extends ReadTrust {
   internalSecret: string
@@ -273,6 +277,7 @@ export function createJourneyReadHandler(
   editHooks?: JourneyEditHooks
 ) {
   const edits = createJourneyEditHandler(config, db, editHooks)
+  const cleanupReadReceipts = createJourneyReadCleanup(db, editHooks?.now)
   const authority = (action: string, body: unknown) =>
     postJson(
       new URL(`/internal/reads/${action}`, config.authorityUrl).href,
@@ -282,6 +287,7 @@ export function createJourneyReadHandler(
   const handler = async (request: Request): Promise<Response> => {
     const executorId = randomUUID()
     logger?.info({ event: 'mcp_read_executor_started', executorId })
+    let finishActivity: (() => Promise<void>) | undefined
     let readPermit: string | undefined
     let verifiedCredential: string | undefined
     let pendingPermit: string | undefined
@@ -405,6 +411,30 @@ export function createJourneyReadHandler(
           }
         })
         readPermit = permitId
+      }
+      if (dataRequest.tool !== 'journeys_list' && config.editsEnabled) {
+        const journey = await Promise.resolve(
+          db.journey.findUnique({
+            where: { id: ids[0], deletedAt: null },
+            include: {
+              userJourneys: true,
+              team: { include: { userTeams: true } }
+            }
+          })
+        ).catch(() => null)
+        if (journey && canSignalJourneyActivity(journey, claims.subject))
+          finishActivity = await beginJourneyActivityOperation(
+            db,
+            {
+              journeyId: journey.id,
+              connectionId: claims.connectionId,
+              actorId: claims.subject,
+              clientId: claims.clientId,
+              grantVersion: claims.grantVersion,
+              aiEditingGeneration: journey.aiEditingGeneration
+            },
+            editHooks?.now
+          )
       }
       const librarySearch =
         dataRequest.tool === 'journey_media_search' &&
@@ -699,16 +729,19 @@ export function createJourneyReadHandler(
       }
       // A successful transaction is positive evidence the bounded read settled.
       // If either response is lost, leave the durable permit unresolved.
-      await reconcileJourneyReads(db, config, permitId)
+      await reconcileJourneyReads(db, config, permitId, editHooks?.now)
       return Response.json(
         { data: result },
         { headers: { 'Cache-Control': 'private, no-store' } }
       )
     } catch (error) {
       if (readPermit)
-        await reconcileJourneyReads(db, config, readPermit).catch(
-          () => undefined
-        )
+        await reconcileJourneyReads(
+          db,
+          config,
+          readPermit,
+          editHooks?.now
+        ).catch(() => undefined)
       await authority('deny', {
         credential: verifiedCredential,
         permitId: pendingPermit
@@ -718,11 +751,25 @@ export function createJourneyReadHandler(
         { error: code },
         { status: 403, headers: { 'Cache-Control': 'private, no-store' } }
       )
+    } finally {
+      await finishActivity?.()
     }
   }
   let reconciling = false
   let dispatchingPublicDelivery = false
+  let cleaningReadReceipts = false
   return Object.assign(handler, {
+    async cleanupReadReceipts() {
+      if (cleaningReadReceipts) return
+      cleaningReadReceipts = true
+      try {
+        await cleanupReadReceipts()
+      } catch {
+        logger?.info({ event: 'mcp_read_cleanup_failed' })
+      } finally {
+        cleaningReadReceipts = false
+      }
+    },
     async dispatchPublicDelivery() {
       if (dispatchingPublicDelivery) return
       dispatchingPublicDelivery = true
@@ -738,11 +785,24 @@ export function createJourneyReadHandler(
       if (reconciling) return
       reconciling = true
       try {
-        const failed = await reconcileJourneyReads(db, config)
-        await edits.reconcile()
-        await edits.cleanup()
-        if (failed)
-          logger?.info({ event: 'mcp_read_reconciliation_pending', failed })
+        const sweeps = [
+          {
+            event: 'mcp_read_reconciliation',
+            run: () =>
+              reconcileJourneyReads(db, config, undefined, editHooks?.now)
+          },
+          { event: 'mcp_edit_reconciliation', run: () => edits.reconcile() },
+          { event: 'mcp_edit_cleanup', run: () => edits.cleanup() }
+        ]
+        for (const sweep of sweeps) {
+          try {
+            const failed = await sweep.run()
+            if (failed)
+              logger?.info({ event: `${sweep.event}_pending`, failed })
+          } catch {
+            logger?.info({ event: `${sweep.event}_failed` })
+          }
+        }
       } finally {
         reconciling = false
       }
@@ -1109,6 +1169,7 @@ export function useJourneyMcpReads(
       if (!handler) return
       const recover = () => {
         void handler.reconcile().catch(() => undefined)
+        void handler.cleanupReadReceipts()
         void handler.dispatchPublicDelivery().catch(() => undefined)
       }
       recover()

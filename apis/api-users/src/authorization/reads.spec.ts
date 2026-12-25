@@ -99,7 +99,13 @@ const requests: ReadRequest[] = [
     input: {
       journeyId: 'draft',
       idempotencyKey: 'upload',
-      kind: 'image_upload'
+      kind: 'image_upload',
+      file: {
+        name: 'one.png',
+        mime: 'image/png',
+        size: 100,
+        sha256: 'a'.repeat(64)
+      }
     }
   },
   {

@@ -58,6 +58,13 @@ export async function uploadMediaRequest(
   }
   if (response.errors?.length) {
     if (
+      request.tool === 'journey_media_start' &&
+      response.errors.every(
+        (error) => error.extensions?.code === 'IDEMPOTENCY_KEY_REUSED'
+      )
+    )
+      throw new Error('IDEMPOTENCY_KEY_REUSED')
+    if (
       (request.tool === 'journey_media_status' ||
         request.tool === 'journey_media_report_failure') &&
       response.errors.every(

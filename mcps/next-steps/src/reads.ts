@@ -249,20 +249,14 @@ export function createReadSession(
         if (outputClosed) throw new Error('Sender closed')
         // Project only capabilities after retaining the complete owner hash.
         // authorizeOutput still checks that original payload and the actual wire body.
-        if (
-          config.authoring ||
-          request.tool === 'journey_read' ||
-          request.tool === 'journey_history'
-        ) {
-          if (config.authoring)
-            release.capabilityProjection = {
-              contractVersion: '1',
-              availableFeatures: available
-            }
-          const projected = projectCapabilities(response.data, available)
-          assertStructuredResultSize(projected)
-          return projected
-        }
+        if (config.authoring)
+          release.capabilityProjection = {
+            contractVersion: '1',
+            availableFeatures: available
+          }
+        const projected = projectCapabilities(response.data, available)
+        assertStructuredResultSize(projected)
+        return projected
       }
       return response.data
     },

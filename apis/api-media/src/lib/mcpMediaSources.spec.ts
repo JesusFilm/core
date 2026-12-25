@@ -127,6 +127,124 @@ function fixture() {
 describe('media source owner', () => {
   beforeEach(() => vi.clearAllMocks())
 
+  it('ends an Unsplash search with no results', async () => {
+    const f = fixture()
+    f.providers.searchUnsplash.mockResolvedValue({ items: [], totalPages: 0 })
+    const response = await f.search({
+      source: 'unsplash',
+      query: 'no matches',
+      limit: 2
+    })
+    expect(response.status).toBe(200)
+    expect(await response.json()).toMatchObject({
+      data: { items: [], nextCursor: null }
+    })
+  })
+
+  it.each([
+    { name: 'empty final', count: 0, totalPages: 2, hasMore: false },
+    { name: 'empty intermediate', count: 0, totalPages: 3, hasMore: false },
+    { name: 'short final', count: 1, totalPages: 2, hasMore: false },
+    { name: 'full final', count: 2, totalPages: 2, hasMore: false },
+    { name: 'intermediate', count: 2, totalPages: 3, hasMore: true }
+  ])(
+    'preserves Unsplash filters and cursor behavior on an $name page',
+    async ({ count, totalPages, hasMore }) => {
+      const f = fixture()
+      const items = [
+        {
+          id: 'first',
+          preview: 'https://images.unsplash.com/first',
+          alt: null
+        },
+        {
+          id: 'second',
+          preview: 'https://images.unsplash.com/second',
+          alt: null
+        }
+      ]
+      f.providers.searchUnsplash
+        .mockResolvedValueOnce({ items, totalPages })
+        .mockResolvedValueOnce({ items: items.slice(0, count), totalPages })
+      const filters = { source: 'unsplash', query: '  ocean  ', limit: 2 }
+      const firstResponse = await f.search(filters)
+      expect(firstResponse.status).toBe(200)
+      const first = await firstResponse.json()
+      expect(first.data.items).toEqual(items)
+      expect(first.data.nextCursor).toEqual(expect.any(String))
+
+      const response = await f.search({
+        ...filters,
+        cursor: first.data.nextCursor
+      })
+      expect(response.status).toBe(200)
+      const result = await response.json()
+      expect(result.data).toMatchObject({
+        items: items.slice(0, count),
+        nextCursor: hasMore ? expect.any(String) : null
+      })
+      expect(f.providers.searchUnsplash).toHaveBeenNthCalledWith(
+        1,
+        'ocean',
+        1,
+        2
+      )
+      expect(f.providers.searchUnsplash).toHaveBeenNthCalledWith(
+        2,
+        'ocean',
+        2,
+        2
+      )
+
+      if (!hasMore) return
+      f.providers.searchUnsplash.mockResolvedValueOnce({
+        items: [items[0]],
+        totalPages
+      })
+      const finalResponse = await f.search({
+        ...filters,
+        cursor: result.data.nextCursor
+      })
+      expect(finalResponse.status).toBe(200)
+      expect(await finalResponse.json()).toMatchObject({
+        data: { items: [items[0]], nextCursor: null }
+      })
+      expect(f.providers.searchUnsplash).toHaveBeenNthCalledWith(
+        3,
+        'ocean',
+        3,
+        2
+      )
+    }
+  )
+
+  it.each([{ query: 'forest' }, { limit: 3 }])(
+    'rejects changed Unsplash filters when following a cursor: %j',
+    async (changedFilter) => {
+      const f = fixture()
+      f.providers.searchUnsplash.mockResolvedValue({
+        items: [
+          {
+            id: 'photo',
+            preview: 'https://images.unsplash.com/photo',
+            alt: null
+          }
+        ],
+        totalPages: 2
+      })
+      const filters = { source: 'unsplash', query: 'ocean', limit: 2 }
+      const first = await (await f.search(filters)).json()
+      const response = await f.search({
+        ...filters,
+        ...changedFilter,
+        cursor: first.data.nextCursor
+      })
+      expect(response.status).toBe(403)
+      expect(await response.json()).toEqual({ error: 'REVISION_CONFLICT' })
+      expect(f.providers.searchUnsplash).toHaveBeenCalledOnce()
+    }
+  )
+
   it('requires library authorization in the signed source request', async () => {
     const f = fixture()
     f.media.cloudflareImage.findMany.mockResolvedValue([])

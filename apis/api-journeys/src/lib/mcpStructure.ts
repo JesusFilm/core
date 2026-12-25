@@ -130,6 +130,19 @@ function fail(): never {
 function missing(): never {
   throw new Error('ACCESS_DENIED_OR_NOT_FOUND')
 }
+function isPlacementCommand(
+  command: EditInput['commands'][number]
+): command is Extract<
+  EditInput['commands'][number],
+  { type: 'block_add' | 'step_add' | 'block_duplicate' | 'step_duplicate' }
+> {
+  return (
+    command.type === 'block_add' ||
+    command.type === 'step_add' ||
+    command.type === 'block_duplicate' ||
+    command.type === 'step_duplicate'
+  )
+}
 
 /** Complete gestures are projected before acceptance. No provider or network
  * work occurs here. The caller owns the rights, generation and revision locks. */
@@ -788,12 +801,7 @@ export async function planStructure(
   // Place the complete newly materialized content before deriving shared submits.
   for (const command of commands) {
     activeCommand = command
-    if (
-      command.type === 'block_add' ||
-      command.type === 'step_add' ||
-      command.type === 'block_duplicate' ||
-      command.type === 'step_duplicate'
-    )
+    if (isPlacementCommand(command))
       insert(
         get(locals.get(command.key)!),
         command.type === 'block_add' ? placementFor(command) : command.placement
@@ -1018,23 +1026,19 @@ export async function planStructure(
         claim,
         now,
         media: media
-          ? { ...media, website: state.journey.website === true }
+          ? {
+              ...media,
+              website: state.journey.website === true,
+              languageId:
+                typeof state.journey.languageId === 'string'
+                  ? state.journey.languageId
+                  : media.languageId
+            }
           : undefined
       })
       continue
     }
-    if (
-      command.type === 'step_add' ||
-      command.type === 'block_add' ||
-      command.type === 'step_duplicate' ||
-      command.type === 'block_duplicate'
-    ) {
-      insert(
-        get(locals.get(command.key)!),
-        command.type === 'block_add' ? placementFor(command) : command.placement
-      )
-      continue
-    }
+    if (isPlacementCommand(command)) continue
     if (command.type === 'step_remove' || command.type === 'block_remove') {
       const row =
         command.type === 'step_remove'

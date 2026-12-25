@@ -10,6 +10,10 @@ import {
 } from '@core/prisma/media/client'
 import { isDynamicPolicy } from '@core/yoga/mcp/accessPolicy'
 import {
+  type JourneyActivityIdentity,
+  beginJourneyActivityOperation
+} from '@core/yoga/mcp/journeyActivity'
+import {
   type MediaStart,
   generationDispatchLimit,
   generationWindowMs
@@ -25,6 +29,7 @@ import {
   generatedImageMetadata
 } from './mcpImageGenerationProvider'
 import { mediaJourneyWhere } from './mcpMediaAccess'
+import { reserveMediaAllocation } from './mcpMediaAllocation'
 import { mediaExecutorIdentity, mediaExecutorStopped } from './mcpMediaExecutor'
 
 interface JobContext {
@@ -42,6 +47,7 @@ interface JobConfig {
 }
 type Action = 'admit' | 'transfer' | 'dispatch' | 'cancel' | 'release'
 type Transaction = Prisma.TransactionClient
+type GenerationActivityState = 'processing' | 'uncertain' | 'finished'
 const resultLifetime = 30 * 86400000
 // Allow the bounded execution (up to 65s plus lock acquisition) to start.
 const backgroundFenceDelayMs = 120_000
@@ -58,6 +64,11 @@ async function clock(tx: Transaction) {
 }
 function denied(): never {
   throw new Error('ACCESS_DENIED_OR_NOT_FOUND')
+}
+function generationActivityState(status: unknown): GenerationActivityState {
+  if (status === 'processing') return 'processing'
+  if (status === 'unknown') return 'uncertain'
+  return 'finished'
 }
 
 export function createMediaJobs(
@@ -79,6 +90,175 @@ export function createMediaJobs(
       `Bearer ${config.authoritySecret}`,
       timeoutMs
     )
+  async function beginActivity(
+    context: JobContext,
+    clientId: string,
+    grantVersion: number,
+    dispatchJobId?: string
+  ) {
+    const journey = await journeys.journey
+      .findFirst({
+        where: mediaJourneyWhere(context.userId, context.journeyId)
+      })
+      .catch(() => null)
+    if (!journey) return async () => undefined
+    const identity = {
+      journeyId: context.journeyId,
+      actorId: context.userId,
+      connectionId: context.connectionId,
+      clientId,
+      grantVersion,
+      aiEditingGeneration: journey.aiEditingGeneration
+    }
+    if (dispatchJobId)
+      return beginGenerationOperationActivity(
+        dispatchJobId,
+        identity,
+        'dispatch'
+      )
+    return beginJourneyActivityOperation(journeys, identity)
+  }
+  async function beginGenerationPollActivity(job: McpMediaJob) {
+    const identity = await journeys.mcpJourneyActivityOperation
+      .findUnique({ where: { id: 'media-generation:' + job.id } })
+      .catch(() => null)
+    if (!identity) return async () => undefined
+    return beginGenerationOperationActivity(job.id, identity, 'poll')
+  }
+  async function beginGenerationOperationActivity(
+    jobId: string,
+    identity: JourneyActivityIdentity,
+    kind: 'dispatch' | 'poll'
+  ) {
+    const id = `media-generation-${kind}:${jobId}:${randomUUID()}`
+    const data = {
+      id,
+      journeyId: identity.journeyId,
+      actorId: identity.actorId,
+      connectionId: identity.connectionId,
+      clientId: identity.clientId,
+      grantVersion: identity.grantVersion,
+      aiEditingGeneration: identity.aiEditingGeneration
+    }
+    const clearActivity = () =>
+      journeys.mcpJourneyActivityOperation
+        .deleteMany({ where: { id } })
+        .catch(() => undefined)
+    async function writeActivity(initialize = false) {
+      let transactionFailed = false
+      return media
+        .$transaction(async (tx) => {
+          const current = await lockJob(tx, jobId)
+          if (!current.active || current.state === 'cancel_requested')
+            return false
+          const expiresAt = new Date(Date.now() + 90_000)
+          if (initialize) {
+            await journeys.mcpJourneyActivityOperation.create({
+              data: { ...data, expiresAt }
+            })
+            if (transactionFailed) {
+              await clearActivity()
+              return false
+            }
+            return true
+          }
+          const result = await journeys.mcpJourneyActivityOperation.updateMany({
+            where: { id },
+            data: { expiresAt }
+          })
+          return result.count > 0
+        })
+        .catch(async () => {
+          if (!initialize) return null
+          transactionFailed = true
+          await clearActivity()
+          return false
+        })
+    }
+    if ((await writeActivity(true)) !== true) return async () => undefined
+    let stopped = false
+    let renewal: Promise<unknown> = Promise.resolve()
+    let timer: ReturnType<typeof setTimeout>
+    const schedule = () => {
+      timer = setTimeout(() => {
+        renewal = writeActivity().then((active) => {
+          if (active !== false && !stopped) schedule()
+        })
+      }, 30_000)
+      timer.unref?.()
+    }
+    schedule()
+    return async () => {
+      stopped = true
+      clearTimeout(timer)
+      await renewal
+      await clearActivity()
+    }
+  }
+  async function generationActivity(
+    job: McpMediaJob,
+    state: GenerationActivityState,
+    initialize = false
+  ) {
+    await media
+      .$transaction(async (tx) => {
+        const current = await lockJob(tx, job.id)
+        await updateGenerationActivity(current, state, initialize)
+      })
+      .catch(() => undefined)
+  }
+  async function updateGenerationActivity(
+    job: McpMediaJob,
+    state: GenerationActivityState,
+    initialize = false
+  ) {
+    const id = 'media-generation:' + job.id
+    if (
+      state === 'finished' ||
+      !job.active ||
+      job.state === 'cancel_requested'
+    ) {
+      await journeys.mcpJourneyActivityOperation.deleteMany({
+        where: {
+          OR: [
+            { id },
+            { id: { startsWith: `media-generation-dispatch:${job.id}:` } },
+            { id: { startsWith: `media-generation-poll:${job.id}:` } }
+          ]
+        }
+      })
+      return
+    }
+    const expiresAt = new Date(
+      Date.now() + (state === 'processing' ? 360_000 : 0)
+    )
+    if (!initialize) {
+      await journeys.mcpJourneyActivityOperation.updateMany({
+        where: { id },
+        data: { expiresAt }
+      })
+      return
+    }
+    const journey = await journeys.journey.findFirst({
+      where: mediaJourneyWhere(job.userId, job.journeyId)
+    })
+    if (!journey || job.progressionGrantVersion === null) return
+    const data = {
+      id,
+      journeyId: job.journeyId,
+      connectionId: job.connectionId,
+      actorId: job.userId,
+      clientId: job.clientId,
+      grantVersion: job.progressionGrantVersion,
+      aiEditingGeneration: journey.aiEditingGeneration,
+      expiresAt
+    }
+    await journeys.mcpJourneyActivityOperation.upsert({
+      where: { id },
+      create: data,
+      update: { expiresAt }
+    })
+  }
   async function own(jobId: string, context: JobContext) {
     const job = await media.mcpMediaJob.findUnique({ where: { id: jobId } })
     if (
@@ -115,7 +295,8 @@ export function createMediaJobs(
         accept: () => Promise<void>
       }
     ) => Promise<T>,
-    deferred: boolean | 'output' = false
+    deferred: boolean | 'output' = false,
+    afterCommit?: () => Promise<void>
   ): Promise<T> {
     const resource = await journeys.journey.findUnique({
       where: { id: context.journeyId },
@@ -151,83 +332,98 @@ export function createMediaJobs(
           : {})
       }
     })
+    const finishActivity = await beginActivity(
+      context,
+      prepared.clientId,
+      prepared.grantVersion,
+      action === 'dispatch' ? context.jobId : undefined
+    )
     try {
       await hooks.afterPrepare?.(action)
-      const result = await journeys.$transaction(
-        async (jtx) => {
-          await jtx.$queryRaw`SELECT id FROM "Journey" WHERE id = ${context.journeyId} FOR SHARE`
-          const profile = await jtx.journeyProfile.findUnique({
-            where: { userId: context.userId }
-          })
-          const journey = await jtx.journey.findFirst({
-            where: {
-              ...mediaJourneyWhere(context.userId, context.journeyId),
-              teamId: resource.teamId
-            }
-          })
-          if (
-            !profile?.acceptedTermsAt ||
-            !journey ||
-            !['draft', 'published'].includes(journey.status)
-          ) {
-            await authority('deny', { permitId: prepared.permitId })
-            denied()
-          }
-          if (context.jobId) {
-            const job = await own(context.jobId, context)
-            if (job.teamId !== journey.teamId) denied()
-          }
-          return media.$transaction(
-            async (tx) => {
-              await tx.$queryRaw`SELECT id FROM "McpMediaExecution" WHERE id = ${prepared.permitId} FOR UPDATE`
-              const receipt = await tx.mcpMediaExecution.findUniqueOrThrow({
-                where: { id: prepared.permitId }
-              })
-              if (receipt.status !== 'prepared') denied()
-              let accepted = false
-              const accept = async () => {
-                if (accepted) throw new Error('Permit already accepted')
-                await hooks.beforeAccept?.(action)
-                await authority(
-                  'accept',
-                  { permitId: prepared.permitId },
-                  // Fresh output checks share the gateway's 15-second budget.
-                  deferred === 'output' ? 15000 : undefined
-                )
-                accepted = true
+      let mediaCommitted = false
+      const result = await journeys
+        .$transaction(
+          async (jtx) => {
+            await jtx.$queryRaw`SELECT id FROM "Journey" WHERE id = ${context.journeyId} FOR SHARE`
+            const profile = await jtx.journeyProfile.findUnique({
+              where: { userId: context.userId }
+            })
+            const journey = await jtx.journey.findFirst({
+              where: {
+                ...mediaJourneyWhere(context.userId, context.journeyId),
+                teamId: resource.teamId
               }
-              const value = await operation(tx, {
-                permitId: prepared.permitId,
-                clientId: prepared.clientId,
-                grantVersion: prepared.grantVersion,
-                permissionHash: prepared.permissionHash,
-                accept
-              })
-              if (!accepted) throw new Error('Permit was not accepted')
-              await tx.mcpMediaExecution.update({
-                where: { id: prepared.permitId },
-                data: {
-                  status:
-                    deferred === 'output'
-                      ? 'output'
-                      : action === 'dispatch' || deferred
-                        ? 'accepted'
-                        : 'settled',
-                  completedAt: await clock(tx)
+            })
+            if (
+              !profile?.acceptedTermsAt ||
+              !journey ||
+              !['draft', 'published'].includes(journey.status)
+            ) {
+              await authority('deny', { permitId: prepared.permitId })
+              denied()
+            }
+            if (context.jobId) {
+              const job = await own(context.jobId, context)
+              if (job.teamId !== journey.teamId) denied()
+            }
+            const value = await media.$transaction(
+              async (tx) => {
+                await tx.$queryRaw`SELECT id FROM "McpMediaExecution" WHERE id = ${prepared.permitId} FOR UPDATE`
+                const receipt = await tx.mcpMediaExecution.findUniqueOrThrow({
+                  where: { id: prepared.permitId }
+                })
+                if (receipt.status !== 'prepared') denied()
+                let accepted = false
+                const accept = async () => {
+                  if (accepted) throw new Error('Permit already accepted')
+                  await hooks.beforeAccept?.(action)
+                  await authority(
+                    'accept',
+                    { permitId: prepared.permitId },
+                    // Fresh output checks share the gateway's 15-second budget.
+                    deferred === 'output' ? 15000 : undefined
+                  )
+                  accepted = true
                 }
-              })
-              return value
-            },
-            { maxWait: 10000, timeout: 60000 }
-          )
-        },
-        { maxWait: 10000, timeout: 65000 }
-      )
+                const value = await operation(tx, {
+                  permitId: prepared.permitId,
+                  clientId: prepared.clientId,
+                  grantVersion: prepared.grantVersion,
+                  permissionHash: prepared.permissionHash,
+                  accept
+                })
+                if (!accepted) throw new Error('Permit was not accepted')
+                await tx.mcpMediaExecution.update({
+                  where: { id: prepared.permitId },
+                  data: {
+                    status:
+                      deferred === 'output'
+                        ? 'output'
+                        : action === 'dispatch' || deferred
+                          ? 'accepted'
+                          : 'settled',
+                    completedAt: await clock(tx)
+                  }
+                })
+                return value
+              },
+              { maxWait: 10000, timeout: 60000 }
+            )
+            mediaCommitted = true
+            return value
+          },
+          { maxWait: 10000, timeout: 65000 }
+        )
+        .finally(async () => {
+          if (mediaCommitted) await afterCommit?.()
+        })
       if (action !== 'dispatch' && !deferred) await settle(prepared.permitId)
       return result
     } catch (error) {
       await recoverExecution(prepared.permitId).catch(() => undefined)
       throw error
+    } finally {
+      await finishActivity()
     }
   }
   async function lockJob(tx: Transaction, id: string) {
@@ -323,37 +519,11 @@ export function createMediaJobs(
       context,
       'admit',
       async (tx, { clientId, grantVersion, permissionHash, accept }) => {
-        await tx.mcpMediaUser.upsert({
-          where: { userId: context.userId },
-          create: { userId: context.userId },
-          update: {}
-        })
-        await tx.$queryRaw`SELECT "userId" FROM "McpMediaUser" WHERE "userId" = ${context.userId} FOR UPDATE`
-        if (
-          await tx.mcpMediaCancellation.findUnique({
-            where: {
-              connectionId_key: {
-                connectionId: context.connectionId,
-                key: input.idempotencyKey
-              }
-            }
-          })
-        )
-          throw new Error('IDEMPOTENCY_KEY_REUSED')
-        const prior = await tx.mcpMediaJob.findUnique({
-          where: {
-            connectionId_key: {
-              connectionId: context.connectionId,
-              key: input.idempotencyKey
-            }
-          }
-        })
+        const reservation = await reserveMediaAllocation(tx, context, input)
         const payloadHash = fingerprint([context.journeyId, input])
-        if (prior) {
-          if (prior.payloadHash !== payloadHash)
-            throw new Error('IDEMPOTENCY_KEY_REUSED')
+        if (!reservation.created) {
           await accept()
-          return prior.id
+          return reservation.id
         }
         await checkGenerationUsage(tx, context.userId)
         const active = await tx.mcpMediaJob.count({
@@ -372,6 +542,7 @@ export function createMediaJobs(
         })
         const job = await tx.mcpMediaJob.create({
           data: {
+            id: reservation.id,
             connectionId: context.connectionId,
             userId: context.userId,
             journeyId: context.journeyId,
@@ -385,7 +556,8 @@ export function createMediaJobs(
             generationPrompt: input.prompt,
             state: 'dispatch_pending',
             transferCompletedAt: now,
-            providerId: randomUUID(),
+            // Cloudflare Images rejects a bare UUID as a custom ID.
+            providerId: `mcp-${randomUUID()}`,
             admittedAt: now,
             transferDeadline: new Date(now.getTime() + 1800000)
           }
@@ -477,11 +649,26 @@ export function createMediaJobs(
     return readResult(context, jobId, true)
   }
   async function dispatch(context: JobContext, jobId: string) {
+    const job = await own(jobId, context)
+    const finishActivity = await beginActivity(
+      context,
+      job.clientId,
+      job.progressionGrantVersion ?? 0,
+      jobId
+    )
+    try {
+      await dispatchActive(context, jobId)
+    } finally {
+      await finishActivity()
+    }
+  }
+  async function dispatchActive(context: JobContext, jobId: string) {
     await own(jobId, context)
     const {
       permitId: receiptId,
       providerId,
-      prompt
+      prompt,
+      activityJob
     } = await authorized(
       { ...context, jobId },
       'dispatch',
@@ -510,7 +697,8 @@ export function createMediaJobs(
         return {
           permitId,
           providerId: job.providerId,
-          prompt: job.generationPrompt
+          prompt: job.generationPrompt,
+          activityJob: job
         }
       }
     )
@@ -571,6 +759,7 @@ export function createMediaJobs(
     // Only the executor that committed accepted -> sending may contact the
     // provider. Recovery observes this same identity while the request is open.
     let outcome: 'rejected' | 'processing' | 'ready' | 'unknown'
+    await generationActivity(activityJob, 'uncertain', true)
     try {
       outcome = await generation!.dispatch(providerId, prompt!) // eslint-disable-line @typescript-eslint/no-unnecessary-type-assertion -- Required by TypeScript 7.
       await hooks.afterSend?.()
@@ -608,6 +797,7 @@ export function createMediaJobs(
       })
       return outcome !== 'rejected'
     })
+    await generationActivity(activityJob, generationActivityState(outcome))
     if (acknowledged) await settle(receiptId)
     await reconcileJob(jobId, true)
   }
@@ -665,98 +855,105 @@ export function createMediaJobs(
       !(await reserveGenerationObservation(jobId, immediate))
     )
       return
-    const status =
-      execution.status === 'rejected'
-        ? 'rejected'
-        : ((await generation
-            ?.status(known.providerId)
-            .catch(() => 'unknown' as const)) ?? 'unknown')
-    if (status === 'unknown') {
-      if (known.kind === 'image_generation') {
-        await media.mcpMediaJob.updateMany({
-          where: {
-            id: jobId,
-            active: true,
-            state: 'processing',
-            dispatchedAt: {
-              lte: new Date(
-                Date.now() - (config.generationObservationMs ?? 15 * 60 * 1000)
-              )
-            }
-          },
-          data: { state: 'reconciling' }
-        })
+    const finishActivity = await beginGenerationPollActivity(known)
+    try {
+      const status =
+        execution.status === 'rejected'
+          ? 'rejected'
+          : ((await generation
+              ?.status(known.providerId)
+              .catch(() => 'unknown' as const)) ?? 'unknown')
+      await generationActivity(known, generationActivityState(status))
+      if (status === 'unknown') {
+        if (known.kind === 'image_generation') {
+          await media.mcpMediaJob.updateMany({
+            where: {
+              id: jobId,
+              active: true,
+              state: 'processing',
+              dispatchedAt: {
+                lte: new Date(
+                  Date.now() -
+                    (config.generationObservationMs ?? 15 * 60 * 1000)
+                )
+              }
+            },
+            data: { state: 'reconciling' }
+          })
+        }
+        return
       }
-      return
-    }
-    const settled = await media.$transaction(
-      async (tx) => {
-        await tx.$queryRaw`SELECT id FROM "McpMediaExecution" WHERE id = ${known.dispatchReceiptId} FOR UPDATE`
-        const receipt = await tx.mcpMediaExecution.findUniqueOrThrow({
-          where: { id: known.dispatchReceiptId! }
-        })
-        if (!['sending', 'settled', 'rejected'].includes(receipt.status))
-          return false
-        const job = await lockJob(tx, jobId)
-        if (!job.active) return false
-        if (status === 'rejected') {
-          if (receipt.status !== 'rejected') return false
-          // Reconcile the persisted refusal without repeating the provider send.
-          if (!(await terminalJob(tx, job, 'failed'))) return false
+      const settled = await media.$transaction(
+        async (tx) => {
+          await tx.$queryRaw`SELECT id FROM "McpMediaExecution" WHERE id = ${known.dispatchReceiptId} FOR UPDATE`
+          const receipt = await tx.mcpMediaExecution.findUniqueOrThrow({
+            where: { id: known.dispatchReceiptId! }
+          })
+          if (!['sending', 'settled', 'rejected'].includes(receipt.status))
+            return false
+          const job = await lockJob(tx, jobId)
+          if (!job.active) return false
+          if (status === 'rejected') {
+            if (receipt.status !== 'rejected') return false
+            // Reconcile the persisted refusal without repeating the provider send.
+            if (!(await terminalJob(tx, job, 'failed'))) return false
+            await tx.mcpMediaExecution.update({
+              where: { id: receipt.id },
+              data: { status: 'settled', completedAt: await clock(tx) }
+            })
+            return true
+          }
           await tx.mcpMediaExecution.update({
             where: { id: receipt.id },
             data: { status: 'settled', completedAt: await clock(tx) }
           })
+          if (status === 'processing') {
+            if (job.state !== 'cancel_requested')
+              await tx.mcpMediaJob.update({
+                where: { id: jobId },
+                data: {
+                  state:
+                    job.kind === 'image_generation' &&
+                    job.dispatchedAt &&
+                    job.dispatchedAt.getTime() +
+                      (config.generationObservationMs ?? 15 * 60 * 1000) <=
+                      Date.now()
+                      ? 'reconciling'
+                      : 'processing',
+                  transferCompletedAt:
+                    job.transferCompletedAt ?? (await clock(tx))
+                }
+              })
+            return true
+          }
+          const metadata = generatedImageMetadata.parse(
+            typeof status === 'object' ? status.metadata : undefined
+          )
+          await tx.cloudflareImage.upsert({
+            where: { id: job.providerId },
+            create: {
+              id: job.providerId,
+              userId: job.userId,
+              teamId: job.teamId,
+              uploaded: true,
+              blurhash: metadata.blurhash,
+              isAi: true
+            },
+            update: { uploaded: true, blurhash: metadata.blurhash }
+          })
+          await terminalJob(tx, job, 'ready')
           return true
-        }
-        await tx.mcpMediaExecution.update({
-          where: { id: receipt.id },
-          data: { status: 'settled', completedAt: await clock(tx) }
-        })
-        if (status === 'processing') {
-          if (job.state !== 'cancel_requested')
-            await tx.mcpMediaJob.update({
-              where: { id: jobId },
-              data: {
-                state:
-                  job.kind === 'image_generation' &&
-                  job.dispatchedAt &&
-                  job.dispatchedAt.getTime() +
-                    (config.generationObservationMs ?? 15 * 60 * 1000) <=
-                    Date.now()
-                    ? 'reconciling'
-                    : 'processing',
-                transferCompletedAt:
-                  job.transferCompletedAt ?? (await clock(tx))
-              }
-            })
-          return true
-        }
-        const metadata = generatedImageMetadata.parse(
-          typeof status === 'object' ? status.metadata : undefined
-        )
-        await tx.cloudflareImage.upsert({
-          where: { id: job.providerId },
-          create: {
-            id: job.providerId,
-            userId: job.userId,
-            teamId: job.teamId,
-            uploaded: true,
-            blurhash: metadata.blurhash,
-            isAi: true
-          },
-          update: { uploaded: true, blurhash: metadata.blurhash }
-        })
-        await terminalJob(tx, job, 'ready')
-        return true
-      },
-      { timeout: 60000 }
-    )
-    if (settled) await settle(known.dispatchReceiptId)
+        },
+        { timeout: 60000 }
+      )
+      if (settled) await settle(known.dispatchReceiptId)
+    } finally {
+      await finishActivity()
+    }
   }
   async function cancel(context: JobContext, jobId: string, key: string) {
-    await own(jobId, context)
-    const outcome = await authorized(
+    const job = await own(jobId, context)
+    return authorized(
       { ...context, jobId },
       'cancel',
       async (tx, { accept }) => {
@@ -780,11 +977,16 @@ export function createMediaJobs(
           return prior.outcome
         }
         if (
-          await tx.mcpMediaJob.findUnique({
+          (await tx.mcpMediaAllocation.findUnique({
             where: {
               connectionId_key: { connectionId: context.connectionId, key }
             }
-          })
+          })) ||
+          (await tx.mcpMediaJob.findUnique({
+            where: {
+              connectionId_key: { connectionId: context.connectionId, key }
+            }
+          }))
         )
           throw new Error('IDEMPOTENCY_KEY_REUSED')
         const job = await lockJob(tx, jobId)
@@ -812,9 +1014,10 @@ export function createMediaJobs(
           }
         })
         return outcome
-      }
+      },
+      false,
+      () => generationActivity(job, 'finished')
     )
-    return outcome
   }
   async function recover() {
     let after: string | undefined

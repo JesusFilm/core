@@ -1,6 +1,8 @@
 import { ApolloClient, ApolloLink, InMemoryCache, gql } from '@apollo/client'
 import { Observable, Observer } from 'rxjs'
 
+import { GET_JOURNEY_PUBLISH_PERMISSION } from '../../components/Editor/Toolbar/PublishButton/PublishButton'
+
 import { DebounceLink } from './DebounceLink'
 import { EditorSnapshotLink, editorDispatchLink } from './EditorSnapshotLink'
 
@@ -68,7 +70,8 @@ function setup(debounce = false) {
             variables: { id: 'heading' },
             data: { block: block('Agent') }
           }),
-        client.cache
+        client.cache,
+        [QUERY]
       ),
     read: () =>
       client.cache.readQuery({
@@ -81,6 +84,34 @@ function setup(debounce = false) {
 
 describe('editor snapshot response ordering', () => {
   afterEach(() => vi.useRealTimers())
+
+  it.each([
+    { allowed: true, cached: undefined },
+    { allowed: false, cached: undefined },
+    { allowed: true, cached: false },
+    { allowed: false, cached: true }
+  ])(
+    'preserves a delayed no-cache permission reply of $allowed with cached $cached',
+    async ({ allowed, cached }) => {
+      const view = setup()
+      if (cached != null)
+        view.client.cache.writeQuery({
+          query: GET_JOURNEY_PUBLISH_PERMISSION,
+          variables: { id: 'heading' },
+          data: { journeyPublishPermission: cached }
+        })
+      const permission = view.client.query({
+        query: GET_JOURNEY_PUBLISH_PERMISSION,
+        variables: { id: 'heading' },
+        fetchPolicy: 'no-cache'
+      })
+      view.replace()
+      view.respond({ data: { journeyPublishPermission: allowed } })
+      expect((await permission).data).toEqual({
+        journeyPublishPermission: allowed
+      })
+    }
+  )
 
   it('removes an in-flight optimistic draft and prevents its late response overwriting the applied snapshot', async () => {
     const view = setup()
@@ -127,8 +158,22 @@ describe('editor snapshot response ordering', () => {
       fetchPolicy: 'network-only'
     })
     view.replace()
-    await read
+    expect((await read).data).toMatchObject({ block: { content: 'Agent' } })
     view.respond({ data: { block: block('Old query') } })
+    expect(view.read()).toMatchObject({ block: { content: 'Agent' } })
+  })
+
+  it('lets a content query for another journey finish', async () => {
+    const view = setup()
+    const otherBlock = { ...block('Other journey'), id: 'other-heading' }
+    const read = view.client.query({
+      query: QUERY,
+      variables: { id: 'other-heading' },
+      fetchPolicy: 'network-only'
+    })
+    view.replace()
+    view.respond({ data: { block: otherBlock } })
+    expect((await read).data).toEqual({ block: otherBlock })
     expect(view.read()).toMatchObject({ block: { content: 'Agent' } })
   })
 })

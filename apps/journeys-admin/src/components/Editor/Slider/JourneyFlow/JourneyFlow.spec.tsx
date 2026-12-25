@@ -2,7 +2,7 @@ import type { useMutation } from '@apollo/client/react'
 import { MockLink } from '@apollo/client/testing'
 import { MockedProvider } from '@apollo/client/testing/react'
 import Box from '@mui/material/Box'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { useRouter } from 'next/compat/router'
 import { NextRouter } from 'next/router'
 import { SnackbarProvider } from 'notistack'
@@ -267,6 +267,24 @@ describe('JourneyFlow', () => {
         expect(
           screen.getByRole('button', { name: 'Add Step' })
         ).toBeInTheDocument()
+      }
+    )
+
+    it.each(['hover', 'focus'] as const)(
+      'explains active work on %s while editing stays available',
+      async (trigger) => {
+        renderActiveMap(1200)
+        const chip = screen.getByRole('status')
+        if (trigger === 'hover') fireEvent.mouseOver(chip)
+        else {
+          expect(chip).toHaveAttribute('tabindex', '0')
+          fireEvent.keyDown(document, { key: 'Tab' })
+          act(() => chip.focus())
+        }
+        expect(await screen.findByRole('tooltip')).toHaveTextContent(
+          'An AI agent is making changes to this journey. Try to avoid editing it at the same time.'
+        )
+        expect(screen.getByRole('button', { name: 'Add Step' })).toBeEnabled()
       }
     )
 
@@ -620,7 +638,7 @@ describe('JourneyFlow', () => {
     }
   )
 
-  it('should reorganize graph', async () => {
+  it('saves, undoes and redoes graph positions while an agent is active', async () => {
     const result = vi.fn().mockReturnValue(mockGetStepBlocksWithPosition.result)
     const mockUpdate = vi.fn()
     const mockResult =
@@ -647,7 +665,9 @@ describe('JourneyFlow', () => {
                 <Box sx={{ width: '100vw', height: '100vh' }}>
                   <CommandUndoItem variant="button" />
                   <CommandRedoItem variant="button" />
-                  <JourneyFlow />
+                  <AgentActivityContext.Provider value>
+                    <JourneyFlow />
+                  </AgentActivityContext.Provider>
                 </Box>
               </MuxVideoUploadProvider>
             </EditorProvider>
@@ -709,6 +729,7 @@ describe('JourneyFlow', () => {
     }
 
     await waitFor(() => expect(result).toHaveBeenCalled())
+    expect(screen.getByRole('status')).toHaveTextContent('AI agent active')
     fireEvent.click(screen.getByTestId('ArrowRefresh6Icon'))
     expect(mockUpdate).toHaveBeenCalledWith(mockUpdateExecute)
     mockUpdate.mockClear()

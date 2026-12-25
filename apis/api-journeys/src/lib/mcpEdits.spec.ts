@@ -3,6 +3,7 @@ import { generateKeyPairSync, randomUUID } from 'node:crypto'
 import orderBy from 'lodash/orderBy'
 import { mockDeep } from 'vitest-mock-extended'
 
+import { Prisma as PrismaValues } from '@core/prisma/journeys/client'
 import type {
   JourneyEditEvent,
   McpJourneyActivity,
@@ -17,6 +18,7 @@ import {
   issueAuthoringDecision
 } from '@core/yoga/mcp/authoringContract'
 import { type EditInput } from '@core/yoga/mcp/editContract'
+import { mockJourneyActivityOperations } from '@core/yoga/mcp/journeyActivity.mock'
 import { mediaSourceKey } from '@core/yoga/mcp/mediaContract'
 import {
   type ReadCredential,
@@ -29,11 +31,64 @@ import {
   verifyReadCredential
 } from '@core/yoga/mcp/readContract'
 
+import { subscribeAdminJourneyUpdates } from './adminJourneyUpdates'
 import { readJourneyActivity, signalJourneyActivity } from './mcpActivity'
 import { type JourneyEditHooks, createJourneyEditHandler } from './mcpEdits'
+import { cleanupJourneyEdits, reconcileJourneyEdits } from './mcpEditsStore'
 import { resolveEditMedia } from './mcpMediaClient'
 import { createJourneyReadHandler } from './mcpReads'
 import { emptyBlock } from './mcpStructureState'
+
+describe('active edit recovery', () => {
+  it('preserves an edit paused before acceptance while another handler reconciles', async () => {
+    const now = new Date()
+    const execution = {
+      id: '',
+      executorId: '',
+      status: 'prepared',
+      responseExpiresAt: new Date(now.getTime() + 60000),
+      reportedAt: null
+    }
+    let statusDuringRecovery: string | undefined
+    const { db, invoke, edit, state } = fixture({
+      now: () => now,
+      checkpoint: async (point) => {
+        if (point !== 'before_accept') return
+        db.mcpEditExecution.findMany.mockResolvedValueOnce([execution] as never)
+        await reconcileJourneyEdits(db, config)
+        statusDuringRecovery = execution.status
+      }
+    })
+    db.mcpEditExecution.create.mockImplementation(({ data }) => {
+      Object.assign(execution, data)
+      return resolved(execution)
+    })
+    db.mcpEditExecution.findUnique.mockImplementation(() => resolved(execution))
+    db.mcpEditExecution.findUniqueOrThrow.mockImplementation(() =>
+      resolved(execution)
+    )
+    db.mcpEditExecution.updateMany.mockImplementation(({ data }) => {
+      Object.assign(execution, data)
+      return resolved({ count: 1 })
+    })
+    db.mcpEditExecution.update.mockImplementation(({ data }) => {
+      Object.assign(execution, data)
+      return resolved(execution)
+    })
+
+    const response = await invoke(edit())
+
+    expect(response.status).toBe(200)
+    expect(statusDuringRecovery).toBe('prepared')
+    expect(postJson).not.toHaveBeenCalledWith(
+      expect.stringContaining('/fence'),
+      expect.anything(),
+      expect.anything()
+    )
+    expect(state().history).toHaveLength(1)
+    expect(execution.status).toBe('committed')
+  })
+})
 
 describe('Last modified after MCP saves', () => {
   it('advances the journey timestamp for a block-only save with one history action', async () => {
@@ -180,6 +235,72 @@ describe('Last modified after MCP saves', () => {
 })
 
 describe('committed Admin notices', () => {
+  it('keeps advisory activity storage failure out of the edit result', async () => {
+    const { db, invoke, edit, state } = fixture()
+    db.mcpJourneyActivityOperation.create.mockRejectedValueOnce(
+      new Error('Activity store unavailable')
+    )
+    expect((await invoke(edit())).status).toBe(200)
+    expect(state().history).toHaveLength(1)
+  })
+
+  it.each(['timeout', 'cancelled', 'permission denied'])(
+    'clears an edit operation after %s',
+    async (reason) => {
+      const { invoke, edit, activityOperations, state } = fixture({
+        checkpoint: async (point) => {
+          if (point === 'before_accept') throw new Error(reason)
+        }
+      })
+      const response = await invoke(edit())
+      expect(response.status).toBe(403)
+      expect(activityOperations.size).toBe(0)
+      expect(state().history).toHaveLength(0)
+    }
+  )
+
+  it('shows the first edit during a delayed permission response and on editor reconnect', async () => {
+    let permissionReached!: () => void
+    let releasePermission!: () => void
+    const waiting = new Promise<void>((resolve) => {
+      permissionReached = resolve
+    })
+    const permission = new Promise<void>((resolve) => {
+      releasePermission = resolve
+    })
+    const { db, invoke, edit, state, activityOperations } = fixture({
+      checkpoint: async (point) => {
+        if (point !== 'before_accept') return
+        permissionReached()
+        await permission
+      }
+    })
+    const pending = invoke(edit())
+    await waiting
+    try {
+      expect(state().revision).toBe(1n)
+      expect(state().history).toHaveLength(0)
+      expect(await readJourneyActivity(db, 'journey', config)).toBe(true)
+      const reconnect = subscribeAdminJourneyUpdates(
+        db,
+        'journey',
+        'alice',
+        config
+      )
+      expect((await reconnect.next()).value).toMatchObject({
+        agentActive: true,
+        currentRevision: '1'
+      })
+      await reconnect.return?.()
+      expect(await readJourneyActivity(db, 'other-journey', config)).toBe(false)
+    } finally {
+      releasePermission()
+      await pending
+    }
+    expect(activityOperations.size).toBe(0)
+    expect(state().history).toHaveLength(1)
+  })
+
   it('starts visible activity on the first content-changing save without an explicit signal', async () => {
     const now = () => new Date('2026-12-04T00:00:00Z')
     const { db, invoke, edit } = fixture({ now })
@@ -336,7 +457,95 @@ describe('committed Admin notices', () => {
     )
   })
 
-  it('does not focus a Card for a deletion-only save', async () => {
+  describe.each([
+    'block_remove',
+    'poll_option_remove',
+    'multiselect_option_remove'
+  ] as const)('%s focus', (type) => {
+    it.each(['removal-only', 'edit-then-remove', 'remove-then-edit'] as const)(
+      'records the last directly authored surviving Card for %s',
+      async (order) => {
+        const { invoke, edit, state } = fixture()
+        const setup = await invoke(
+          edit([
+            {
+              type: 'step_add',
+              key: 'second',
+              cardKey: 'second_card',
+              placement: { position: 'end' },
+              content: [
+                {
+                  key: 'second_content',
+                  content:
+                    type === 'block_remove'
+                      ? { kind: 'typography', content: 'Remove me' }
+                      : {
+                          kind:
+                            type === 'poll_option_remove'
+                              ? 'poll'
+                              : 'multiselect',
+                          options: [
+                            { key: 'remove_option', label: 'Remove me' },
+                            { key: 'keep_option', label: 'Keep me' },
+                            { key: 'other_option', label: 'Other' }
+                          ]
+                        }
+                }
+              ]
+            }
+          ])
+        )
+        expect(setup.status).toBe(200)
+        const { data } = await setup.json()
+        const removal: EditInput['commands'][number] = {
+          type,
+          block: {
+            id:
+              type === 'block_remove'
+                ? data.idMap.second_content
+                : data.idMap.remove_option
+          }
+        }
+        const heading: EditInput['commands'][number] = {
+          type: 'typography_set',
+          blockId: 'text',
+          content: 'Changed first Card'
+        }
+        const response = await invoke(
+          edit(
+            order === 'removal-only'
+              ? [removal]
+              : order === 'edit-then-remove'
+                ? [heading, removal]
+                : [removal, heading]
+          )
+        )
+        expect(response.status).toBe(200)
+        expect(state().notice).toEqual({
+          lastMcpRevision: state().revision,
+          lastMcpFocusStepId:
+            order === 'remove-then-edit' ? 'step' : data.idMap.second
+        })
+      }
+    )
+  })
+
+  it('does not focus a Card for a settings-only save', async () => {
+    const { invoke, edit, state } = fixture()
+    expect(
+      (
+        await invoke(
+          edit([{ type: 'journey_details_set', title: 'Updated title' }])
+        )
+      ).status
+    ).toBe(200)
+    expect(state().notice).toEqual({
+      lastMcpRevision: state().revision,
+      lastMcpFocusStepId: null
+    })
+  })
+
+  it('does not focus a Card when its Step is removed', async () => {
     const { db, invoke, edit } = fixture()
     expect(
       (await invoke(edit([{ type: 'step_remove', step: { id: 'step' } }])))
@@ -451,6 +660,119 @@ function resolved(value: unknown): never {
   return Promise.resolve(value) as never
 }
 
+describe('edit result cleanup', () => {
+  beforeEach(() => vi.clearAllMocks())
+
+  it.each([false, true])(
+    'does not rewrite SQL NULL results on repeated cleanup, accountRetired=%s',
+    async (accountRetired) => {
+      const now = new Date('2026-12-20T00:00:00Z')
+      const db = mockDeep<PrismaClient>()
+      const namespace = {
+        id: 'connection',
+        actorId: 'alice',
+        clientId: 'client',
+        retiredAt: null
+      }
+      const operations = [
+        { id: 'expired', result: { saved: true }, resultExpiresAt: now },
+        { id: 'sql-null', result: PrismaValues.DbNull, resultExpiresAt: now },
+        {
+          id: 'json-null',
+          result: PrismaValues.JsonNull,
+          resultExpiresAt: now
+        },
+        {
+          id: 'retained',
+          result: { saved: true },
+          resultExpiresAt: new Date(now.getTime() + 1)
+        }
+      ].map((operation) => ({
+        ...operation,
+        idempotencyKey: operation.id,
+        payloadHash: `fingerprint-${operation.id}`,
+        completedAt: new Date(now.getTime() - 30 * 86400000)
+      }))
+      const markers = () =>
+        operations.map(
+          ({
+            id,
+            idempotencyKey,
+            payloadHash,
+            completedAt,
+            resultExpiresAt
+          }) => ({
+            id,
+            idempotencyKey,
+            payloadHash,
+            completedAt,
+            resultExpiresAt
+          })
+        )
+      const originalMarkers = markers()
+      db.mcpEditNamespace.findMany.mockImplementation(({ where } = {}) =>
+        resolved(where?.id ? [] : [namespace])
+      )
+      db.$transaction.mockImplementation(async (callback) =>
+        (callback as (tx: PrismaClient) => Promise<unknown>)(db)
+      )
+      db.mcpEditExecution.count.mockResolvedValue(1)
+      db.mcpEditOperation.updateMany.mockImplementation(({ where, data }) => {
+        const matches = operations.filter(
+          (operation) =>
+            (where?.result === undefined ||
+              operation.result !== PrismaValues.DbNull) &&
+            (where?.resultExpiresAt === undefined ||
+              operation.resultExpiresAt <= now)
+        )
+        for (const operation of matches) operation.result = data.result as never
+        return resolved({ count: matches.length })
+      })
+      vi.mocked(postJson).mockResolvedValue({
+        observedAt: now.toISOString(),
+        connections: [
+          {
+            id: namespace.id,
+            userId: namespace.actorId,
+            clientId: namespace.clientId,
+            expiresAt: now.toISOString(),
+            revokedAt: null,
+            historyGeneration: 0,
+            accountRetired,
+            historyPurgeRequestedAt: null
+          }
+        ]
+      })
+
+      expect(await cleanupJourneyEdits(db, config, () => now)).toBe(0)
+      expect(
+        await db.mcpEditOperation.updateMany.mock.results[0].value
+      ).toEqual({
+        count: accountRetired ? 3 : 2
+      })
+      expect(await cleanupJourneyEdits(db, config, () => now)).toBe(0)
+      expect(
+        await db.mcpEditOperation.updateMany.mock.results[1].value
+      ).toEqual({
+        count: 0
+      })
+      expect(db.mcpEditOperation.updateMany).toHaveBeenLastCalledWith({
+        where: {
+          namespaceId: namespace.id,
+          result: { not: PrismaValues.DbNull },
+          ...(accountRetired ? {} : { resultExpiresAt: { lte: now } })
+        },
+        data: { result: PrismaValues.DbNull }
+      })
+      expect(markers()).toEqual(originalMarkers)
+      expect(db.mcpEditOperation.deleteMany).not.toHaveBeenCalled()
+      expect(operations[3].result).toEqual(
+        accountRetired ? PrismaValues.DbNull : { saved: true }
+      )
+    }
+  )
+})
+
 function featureAuthority() {
   const disabled = new Set<AuthoringFeature>()
   const requests: AuthoringPlan[] = []
@@ -501,6 +823,7 @@ function gatedCommand(
 
 function fixture(hooks: JourneyEditHooks = {}, media = false) {
   const db = mockDeep<PrismaClient>()
+  const activityOperations = mockJourneyActivityOperations(db)
   const journey = {
     id: 'journey',
     slug: 'saved-journey',
@@ -508,9 +831,10 @@ function fixture(hooks: JourneyEditHooks = {}, media = false) {
     updatedAt: new Date('2026-12-19T00:00:00Z'),
     menuStepBlockId: null,
     logoImageBlockId: null as string | null,
+    languageId: '529',
     teamId: 'team',
     status: 'draft',
-    website: false,
+    website: false as boolean | null,
     aiEditingEnabled: true,
     aiEditingGeneration: 1n,
     template: false,
@@ -795,7 +1119,7 @@ function fixture(hooks: JourneyEditHooks = {}, media = false) {
       revision,
       effects,
       notice,
-      journeyUpdatedAt: journey.updatedAt
+      journey: { ...journey }
     })
     try {
       return await (callback as (tx: PrismaClient) => Promise<unknown>)(db)
@@ -808,7 +1132,7 @@ function fixture(hooks: JourneyEditHooks = {}, media = false) {
       activity = saved.activity
       revision = saved.revision
       notice = saved.notice
-      journey.updatedAt = saved.journeyUpdatedAt
+      Object.assign(journey, saved.journey)
       throw error
     }
   })
@@ -868,7 +1192,7 @@ function fixture(hooks: JourneyEditHooks = {}, media = false) {
       request,
       stage,
       ...(stage === 'read' ? { authoringContractVersion: writerVersion } : {}),
-      ...(stage === 'output' ? { dataHash, outputHash: 'a'.repeat(64) } : {})
+      ...(stage === 'output' ? { outputHash: 'a'.repeat(64), dataHash } : {})
     })
     return (request.tool === 'journey_read' ? readHandler : handler)(
       new Request('https://journeys.example/mcp/reads', {
@@ -906,6 +1230,7 @@ function fixture(hooks: JourneyEditHooks = {}, media = false) {
   })
   return {
     db,
+    activityOperations,
     journey,
     invoke,
     invokeRaw,
@@ -1153,6 +1478,65 @@ describe('stale edit and undo recovery', () => {
     }
   )
 })
+
+async function committedImageMove() {
+  featureAuthority()
+  const current = fixture({}, true)
+  const { db, invoke, edit, state } = current
+  await db.block.create({
+    data: {
+      id: 'source-image',
+      journeyId: 'journey',
+      typename: 'ImageBlock',
+      parentBlockId: 'card',
+      parentOrder: 2,
+      src: 'https://imagedelivery.net/account/source/public'
+    }
+  })
+  const source = { source: 'history' as const, blockId: 'source-image' }
+  vi.mocked(resolveEditMedia).mockImplementation(async () => {
+    const image = state().blocks.find(({ id }) => id === source.blockId)!
+    if (!image.src) throw new Error('ACCESS_DENIED_OR_NOT_FOUND')
+    return {
+      requiresMediaLibrary: true,
+      website: false,
+      sources: new Map([
+        [
+          mediaSourceKey(source),
+          {
+            kind: 'image',
+            src: image.src,
+            width: 800,
+            height: 600,
+            blurhash: 'trusted'
+          }
+        ]
+      ])
+    }
+  })
+  const request = edit([
+    {
+      type: 'block_add',
+      card: { id: 'card' },
+      key: 'destination',
+      content: { kind: 'image' },
+      placement: { position: 'end' }
+    },
+    { type: 'image_set', block: { local: 'destination' }, source },
+    { type: 'image_source_clear', block: { id: source.blockId } }
+  ])
+  const saved = await invoke(request)
+  expect(saved.status).toBe(200)
+  const { data: receipt } = await saved.json()
+  expect(receipt).toEqual(
+    expect.objectContaining({ kind: 'historical_receipt' })
+  )
+  expect(state().blocks.find(({ id }) => id === source.blockId)?.src).toBeNull()
+  expect(
+    state().blocks.find(({ id }) => id === receipt.idMap.destination)?.src
+  ).toBe('https://imagedelivery.net/account/source/public')
+  return { ...current, request, receipt }
+}
 
 describe('dynamic draft and published edit owner', () => {
   beforeEach(() => vi.clearAllMocks())
@@ -2256,6 +2640,222 @@ describe('dynamic draft and published edit owner', () => {
     ).toMatchObject({ media: false })
   })
 
+  it('returns the saved image-move receipt for output and exact retry after clearing its source', async () => {
+    const { invoke, state, request, receipt } = await committedImageMove()
+    const committed = structuredClone(state())
+
+    const output = await invoke(request, {}, 'output', fingerprint(receipt))
+    expect(await output.json()).toEqual({ permitId: expect.any(String) })
+    expect(output.status).toBe(200)
+    const replay = await invoke(request)
+    expect(replay.status).toBe(200)
+    expect((await replay.json()).data).toEqual(receipt)
+    expect(resolveEditMedia).toHaveBeenCalledOnce()
+    expect(state()).toEqual(committed)
+    expect(state().history).toHaveLength(1)
+    expect(state().operations).toHaveLength(1)
+  })
+
+  it('preserves a media resolution failure when no competing save has retained a receipt', async () => {
+    const { invoke, edit, state } = fixture({}, true)
+    vi.mocked(resolveEditMedia).mockRejectedValue(
+      new Error('DEPENDENCY_UNAVAILABLE')
+    )
+    const before = structuredClone(state())
+
+    const response = await invoke(
+      edit([
+        {
+          type: 'image_set',
+          block: { id: 'image' },
+          source: { source: 'history', blockId: 'source-image' }
+        }
+      ])
+    )
+
+    expect(response.status).toBe(403)
+    expect(await response.json()).toEqual({ error: 'DEPENDENCY_UNAVAILABLE' })
+    expect(state()).toEqual(before)
+  })
+
+  it('rejects changed media payloads and mismatched output without resolving the cleared source', async () => {
+    const { invoke, state, request, receipt } = await committedImageMove()
+    if (request.tool !== 'journey_edit') throw new Error('Expected an edit')
+    const committed = structuredClone(state())
+    const changed: ReadRequest = {
+      ...request,
+      input: {
+        ...request.input,
+        commands: [
+          ...request.input.commands,
+          { type: 'image_set', block: { id: 'source-image' }, alt: 'Changed' }
+        ]
+      }
+    }
+
+    expect((await (await invoke(changed)).json()).data).toEqual({
+      contractVersion: '1',
+      kind: 'operation_failure',
+      code: 'IDEMPOTENCY_KEY_REUSED'
+    })
+    expect(
+      (await invoke(changed, {}, 'output', fingerprint(receipt))).status
+    ).toBe(403)
+    expect((await invoke(request, {}, 'output', 'b'.repeat(64))).status).toBe(
+      403
+    )
+    expect(resolveEditMedia).toHaveBeenCalledOnce()
+    expect(state()).toEqual(committed)
+  })
+
+  it.each(['expired', 'missing'] as const)(
+    'reports an %s stored media result without resolving the cleared source',
+    async (condition) => {
+      const { invoke, state, request, receipt } = await committedImageMove()
+      if (condition === 'expired')
+        state().operations[0].resultExpiresAt = new Date(0)
+      else state().operations[0].result = null
+      const committed = structuredClone(state())
+
+      expect((await (await invoke(request)).json()).data).toEqual({
+        contractVersion: '1',
+        kind: 'operation_failure',
+        code: 'RESULT_EXPIRED'
+      })
+      expect(
+        (await invoke(request, {}, 'output', fingerprint(receipt))).status
+      ).toBe(403)
+      expect(resolveEditMedia).toHaveBeenCalledOnce()
+      expect(state()).toEqual(committed)
+    }
+  )
+
+  it.each([
+    'access',
+    'authority',
+    'actor',
+    'client',
+    'retired',
+    'journey'
+  ] as const)(
+    'refuses media receipt recovery and output after losing %s authorization or ownership',
+    async (condition) => {
+      const { db, journey, invoke, state, request, receipt } =
+        await committedImageMove()
+      if (condition === 'access') journey.team.userTeams = []
+      if (condition === 'authority')
+        vi.mocked(postJson).mockRejectedValue(
+          new Error('ACCESS_DENIED_OR_NOT_FOUND')
+        )
+      if (condition === 'journey') state().operations[0].journeyId = 'foreign'
+      if (['actor', 'client', 'retired'].includes(condition))
+        db.mcpEditNamespace.findUniqueOrThrow.mockResolvedValue({
+          id: 'connection',
+          actorId: condition === 'actor' ? 'other' : 'alice',
+          clientId: condition === 'client' ? 'other' : 'client',
+          retiredAt: condition === 'retired' ? new Date() : null
+        } as never)
+      const committed = structuredClone(state())
+
+      const replay = await invoke(request)
+      if (condition === 'journey')
+        expect((await replay.json()).data.code).toBe('RESULT_UNAVAILABLE')
+      else {
+        expect(replay.status).toBe(403)
+        expect(await replay.json()).toEqual({
+          error: 'ACCESS_DENIED_OR_NOT_FOUND'
+        })
+      }
+      expect(
+        (await invoke(request, {}, 'output', fingerprint(receipt))).status
+      ).toBe(403)
+      expect(resolveEditMedia).toHaveBeenCalledOnce()
+      expect(state()).toEqual(committed)
+    }
+  )
+
+  it.each(['resolution', 'resolution rejection', 'acceptance'] as const)(
+    'returns a concurrent media save when its key appears during %s',
+    async (boundary) => {
+      featureAuthority()
+      let compete = () => Promise.resolve()
+      const { db, invoke, edit, state } = fixture(
+        {
+          checkpoint: async (point) => {
+            if (point === 'after_accept' && boundary === 'acceptance')
+              await compete()
+          }
+        },
+        true
+      )
+      await db.block.create({
+        data: {
+          id: 'source-image',
+          journeyId: 'journey',
+          typename: 'ImageBlock',
+          parentBlockId: 'card',
+          parentOrder: 2,
+          src: 'https://imagedelivery.net/account/ready/public'
+        }
+      })
+      const source = { source: 'history' as const, blockId: 'source-image' }
+      const request = edit([
+        {
+          type: 'block_add',
+          card: { id: 'card' },
+          key: 'destination',
+          content: { kind: 'image' },
+          placement: { position: 'end' }
+        },
+        { type: 'image_set', block: { local: 'destination' }, source },
+        { type: 'image_source_clear', block: { id: source.blockId } }
+      ])
+      let competing = false
+      let concurrentReceipt: unknown
+      compete = async () => {
+        if (competing) return
+        competing = true
+        const response = await invoke(request)
+        expect(response.status).toBe(200)
+        concurrentReceipt = (await response.json()).data
+      }
+      vi.mocked(resolveEditMedia).mockImplementation(async () => {
+        const initialResolution = !competing
+        if (boundary !== 'acceptance') await compete()
+        if (boundary === 'resolution rejection' && initialResolution)
+          throw new Error('ACCESS_DENIED_OR_NOT_FOUND')
+        return {
+          requiresMediaLibrary: true,
+          website: false,
+          sources: new Map([
+            [
+              mediaSourceKey(source),
+              {
+                kind: 'image',
+                src: 'https://imagedelivery.net/account/ready/public',
+                width: 800,
+                height: 600,
+                blurhash: 'trusted'
+              }
+            ]
+          ])
+        }
+      })
+
+      const response = await invoke(request)
+      expect(response.status).toBe(200)
+      expect((await response.json()).data).toEqual(concurrentReceipt)
+      expect(state().operations).toHaveLength(1)
+      expect(state().history).toHaveLength(1)
+      expect(
+        state().blocks.filter(({ typename }) => typename === 'ImageBlock')
+      ).toHaveLength(2)
+      expect(
+        state().blocks.find(({ id }) => id === source.blockId)?.src
+      ).toBeNull()
+    }
+  )
+
   it.each(['draft', 'published'])(
     'attaches a ready image and background under dynamic %s authority and saves exact undo/redo with public delivery',
     async (status) => {
@@ -2471,6 +3071,287 @@ describe('dynamic draft and published edit owner', () => {
     })
     expect(undo.status).toBe(403)
     expect(state().history[0].undone).toBe(false)
+  })
+
+  it('restores null Website Mode and foreground Mux fill exactly through undo and redo', async () => {
+    featureAuthority()
+    const { invoke, edit, state, journey } = fixture({}, true)
+    journey.website = null
+    const source = { source: 'mux', videoId: 'ready-video' } as const
+    state().blocks.splice(2, 2, {
+      ...emptyBlock('journey', 'VideoBlock', 'video'),
+      parentBlockId: 'card',
+      parentOrder: 0,
+      source: 'mux',
+      videoId: source.videoId,
+      duration: 60,
+      startAt: 0,
+      endAt: 60,
+      objectFit: 'fill',
+      autoplay: false,
+      muted: false,
+      showGeneratedSubtitles: false,
+      action: null
+    } as unknown as Block)
+    vi.mocked(resolveEditMedia).mockImplementation(async () => ({
+      requiresMediaLibrary: false,
+      website: journey.website,
+      languageId: journey.languageId,
+      sources: new Map([
+        [
+          mediaSourceKey(source),
+          {
+            kind: 'video' as const,
+            source: 'mux' as const,
+            videoId: source.videoId,
+            videoVariantLanguageId: null,
+            title: null,
+            description: null,
+            image: null,
+            duration: 60,
+            subtitleLanguageIds: [],
+            subtitleStatus: 'ready' as const
+          }
+        ]
+      ])
+    }))
+    const before = structuredClone(state().blocks)
+    const saved = await invoke(
+      edit([
+        { type: 'journey_appearance_set', website: true },
+        {
+          type: 'video_settings_set',
+          block: { id: 'video' },
+          objectFit: 'fit'
+        }
+      ])
+    )
+    expect(saved.status).toBe(200)
+    expect(journey.website).toBe(true)
+    expect(state().blocks.find(({ id }) => id === 'video')?.objectFit).toBe(
+      'fit'
+    )
+    const after = structuredClone(state().blocks)
+    const entryId = state().history[0].id
+    for (const tool of ['journey_undo', 'journey_redo'] as const) {
+      const response = await invoke({
+        tool,
+        input: {
+          journeyId: 'journey',
+          expectedRevision: state().revision.toString(),
+          idempotencyKey: randomUUID(),
+          entryId
+        }
+      })
+      expect(response.status, JSON.stringify(await response.json())).toBe(200)
+      expect(journey.website).toBe(tool === 'journey_undo' ? null : true)
+      expect(state().blocks).toEqual(tool === 'journey_undo' ? before : after)
+      expect(state().history[0].undone).toBe(tool === 'journey_undo')
+    }
+    expect(state().history).toHaveLength(1)
+  })
+
+  it('saves planned website logos, removal and exact undo/redo with current rollout approval', async () => {
+    const authority = featureAuthority()
+    const { invoke, edit, state, journey } = fixture({}, true)
+    const source = { source: 'library' as const, id: 'ready-logo' }
+    vi.mocked(resolveEditMedia).mockImplementation(async () => ({
+      requiresMediaLibrary: false,
+      website: journey.website,
+      languageId: journey.languageId,
+      sources: new Map([
+        [
+          mediaSourceKey(source),
+          {
+            kind: 'image' as const,
+            src: 'https://imagedelivery.net/account/logo/public',
+            width: 800,
+            height: 600,
+            blurhash: 'trusted'
+          }
+        ]
+      ])
+    }))
+    const saved = await invoke(
+      edit([
+        { type: 'journey_appearance_set', website: true },
+        {
+          type: 'media_slot_set',
+          target: { slot: 'logo' },
+          media: { kind: 'image', source }
+        }
+      ])
+    )
+    expect(saved.status).toBe(200)
+    const logoId = journey.logoImageBlockId
+    expect(logoId).toEqual(expect.any(String))
+    expect(journey.website).toBe(true)
+    expect(state().history).toHaveLength(1)
+    for (const tool of ['journey_undo', 'journey_redo'] as const) {
+      const response = await invoke({
+        tool,
+        input: {
+          journeyId: 'journey',
+          expectedRevision: state().revision.toString(),
+          idempotencyKey: randomUUID(),
+          entryId: state().history[0].id
+        }
+      })
+      expect(response.status).toBe(200)
+      expect(journey.website).toBe(tool === 'journey_redo')
+      expect(journey.logoImageBlockId).toBe(
+        tool === 'journey_redo' ? logoId : null
+      )
+      expect(
+        state().blocks.find(({ id }) => id === logoId)?.deletedAt === null
+      ).toBe(tool === 'journey_redo')
+    }
+    const removal: EditInput['commands'] = [
+      { type: 'media_slot_clear', target: { slot: 'logo' } },
+      { type: 'journey_appearance_set', website: false }
+    ]
+    authority.disabled.add('websiteMode')
+    expect((await invoke(edit(removal))).status).toBe(403)
+    expect(journey.logoImageBlockId).toBe(logoId)
+    authority.disabled.clear()
+    expect((await invoke(edit(removal))).status).toBe(200)
+    expect(journey).toMatchObject({ website: false, logoImageBlockId: null })
+    const undo = await invoke({
+      tool: 'journey_undo',
+      input: {
+        journeyId: 'journey',
+        expectedRevision: state().revision.toString(),
+        idempotencyKey: randomUUID(),
+        entryId: state().history.at(-1)!.id
+      }
+    })
+    expect(undo.status).toBe(200)
+    expect(journey).toMatchObject({ website: true, logoImageBlockId: logoId })
+    expect(
+      authority.requests.every(({ features }) =>
+        features.includes('websiteMode')
+      )
+    ).toBe(true)
+  })
+
+  describe('language and caption batches', () => {
+    const source = { source: 'mux', videoId: 'captioned-video' } as const
+    function captionFixture(hooks: JourneyEditHooks = {}) {
+      const current = fixture(hooks, true)
+      vi.mocked(resolveEditMedia).mockImplementation(async () => ({
+        requiresMediaLibrary: false,
+        website: current.journey.website,
+        languageId: current.journey.languageId,
+        sources: new Map([
+          [
+            mediaSourceKey(source),
+            {
+              kind: 'video' as const,
+              source: 'mux' as const,
+              videoId: source.videoId,
+              videoVariantLanguageId: null,
+              title: 'Controlled captioned video',
+              description: null,
+              image: null,
+              duration: 60,
+              subtitleLanguageIds: ['529', '21046'],
+              subtitleStatus: 'ready' as const
+            }
+          ]
+        ])
+      }))
+      vi.stubGlobal(
+        'fetch',
+        vi.fn<typeof fetch>(async (_url, options) => {
+          if (typeof options?.body !== 'string')
+            throw new Error('Expected a serialized language request')
+          const { variables } = JSON.parse(options.body) as {
+            variables: { id: string }
+          }
+          return Response.json({ data: { language: { id: variables.id } } })
+        })
+      )
+      return current
+    }
+    function captionCommands(
+      subtitleLanguageId = '21046'
+    ): EditInput['commands'] {
+      return [
+        { type: 'journey_details_set', languageId: '21046' },
+        {
+          type: 'step_add',
+          key: 'video_step',
+          cardKey: 'video_card',
+          content: [{ key: 'video', content: { kind: 'video' } }],
+          placement: { position: 'end' }
+        },
+        {
+          type: 'video_source_set',
+          block: { local: 'video' },
+          source,
+          settings: { showGeneratedSubtitles: true, subtitleLanguageId }
+        }
+      ]
+    }
+
+    it('saves matching planned-language captions and restores them through undo and redo', async () => {
+      const { invoke, edit, state, journey } = captionFixture()
+      const saved = await invoke(edit(captionCommands()))
+      expect(saved.status).toBe(200)
+      expect(journey.languageId).toBe('21046')
+      const video = state().blocks.find(
+        ({ typename }) => typename === 'VideoBlock'
+      )!
+      expect(video).toMatchObject({
+        subtitleLanguageId: '21046',
+        showGeneratedSubtitles: true,
+        deletedAt: null
+      })
+      for (const tool of ['journey_undo', 'journey_redo'] as const) {
+        const response = await invoke({
+          tool,
+          input: {
+            journeyId: 'journey',
+            expectedRevision: state().revision.toString(),
+            idempotencyKey: randomUUID(),
+            entryId: state().history[0].id
+          }
+        })
+        expect(response.status).toBe(200)
+        expect(journey.languageId).toBe(
+          tool === 'journey_redo' ? '21046' : '529'
+        )
+        expect(
+          state().blocks.find(({ id }) => id === video.id)?.deletedAt === null
+        ).toBe(tool === 'journey_redo')
+      }
+      expect(state().history).toHaveLength(1)
+    })
+
+    it('rejects an old-language caption without saving the language or content', async () => {
+      const { invoke, edit, state, journey } = captionFixture()
+      const before = structuredClone(state())
+      expect((await invoke(edit(captionCommands('529')))).status).toBe(403)
+      expect(journey.languageId).toBe('529')
+      expect(state()).toEqual(before)
+    })
+
+    it('rolls back planned language and media when saving fails after content writes', async () => {
+      let reachedContent = false
+      const { invoke, edit, state, journey } = captionFixture({
+        checkpoint: async (point) => {
+          if (point !== 'after_content') return
+          reachedContent = true
+          expect(journey.languageId).toBe('21046')
+          throw new Error('Controlled rollback')
+        }
+      })
+      const before = structuredClone(state())
+      expect((await invoke(edit(captionCommands()))).status).not.toBe(200)
+      expect(reachedContent).toBe(true)
+      expect(journey.languageId).toBe('529')
+      expect(state()).toEqual(before)
+    })
   })
 
   it('saves one batch, recovers its exact receipt and restores the same values through undo and redo', async () => {

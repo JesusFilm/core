@@ -21,6 +21,10 @@ export function availableCommand(
   )
 }
 
+export function availableMediaSlot(slot: string, features: AuthoringFeature[]) {
+  return slot !== 'logo' || features.includes('websiteMode')
+}
+
 /** Only capability fields change. The owner payload and its hash stay separate. */
 export function projectCapabilities(
   data: ReadResult,
@@ -29,11 +33,18 @@ export function projectCapabilities(
   if (data.kind === 'operation_failure' || data.kind === 'read_failure')
     return data
   const projected = structuredClone(data)
-  if (Array.isArray(projected.commands))
-    projected.commands = projected.commands.filter(
-      (command) =>
-        typeof command === 'string' && availableCommand(command, features)
-    )
+  const projectCommands = (capabilities: Record<string, unknown>) => {
+    if (Array.isArray(capabilities.commands))
+      capabilities.commands = capabilities.commands.filter(
+        (command) =>
+          typeof command === 'string' && availableCommand(command, features)
+      )
+  }
+  projectCommands(projected)
+  if (Array.isArray(projected.journeys))
+    for (const journey of projected.journeys)
+      if (journey && typeof journey === 'object')
+        projectCommands(journey as Record<string, unknown>)
   if (
     projected.kind === 'journey_history' &&
     Array.isArray(projected.entries)
@@ -87,6 +98,8 @@ export function projectCommandSchema<T extends Record<string, unknown>>(
       | undefined
     const command = properties?.type?.const
     if (command && !availableCommand(command, features)) return undefined
+    const slot = properties?.slot?.const
+    if (slot && !availableMediaSlot(slot, features)) return undefined
     const result = Object.fromEntries(
       Object.entries(object).map(([key, value]) => [key, visit(value)])
     )

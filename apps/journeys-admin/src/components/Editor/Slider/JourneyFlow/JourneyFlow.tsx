@@ -3,6 +3,7 @@ import Box from '@mui/material/Box'
 import Chip from '@mui/material/Chip'
 import Fade from '@mui/material/Fade'
 import { styled, useTheme } from '@mui/material/styles'
+import Tooltip from '@mui/material/Tooltip'
 import useMediaQuery from '@mui/material/useMediaQuery'
 import {
   Background,
@@ -695,24 +696,33 @@ export function JourneyFlow(): ReactElement {
               }}
             >
               {agentActive && (
-                <AgentActivityChip
-                  role="status"
-                  aria-live="polite"
-                  size="small"
-                  label={t('AI agent active')}
-                  sx={{
-                    gridArea: 'activity',
-                    justifySelf: 'center',
-                    mt: mdUp ? 1 : 0,
-                    height: 'auto',
-                    minHeight: 24,
-                    maxWidth: '100%',
-                    '& .MuiChip-label': {
-                      whiteSpace: 'normal',
-                      textAlign: 'center'
-                    }
-                  }}
-                />
+                <Tooltip
+                  title={t(
+                    'An AI agent is making changes to this journey. Try to avoid editing it at the same time.'
+                  )}
+                  describeChild
+                >
+                  <AgentActivityChip
+                    tabIndex={0}
+                    role="status"
+                    aria-live="polite"
+                    size="small"
+                    label={t('AI agent active')}
+                    sx={{
+                      gridArea: 'activity',
+                      pointerEvents: 'auto',
+                      justifySelf: 'center',
+                      mt: mdUp ? 1 : 0,
+                      height: 'auto',
+                      minHeight: 24,
+                      maxWidth: '100%',
+                      '& .MuiChip-label': {
+                        whiteSpace: 'normal',
+                        textAlign: 'center'
+                      }
+                    }}
+                  />
+                </Tooltip>
               )}
               {showAnalytics !== true && (
                 <Box

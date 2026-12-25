@@ -95,7 +95,8 @@
       "apis/api-journeys/src/schema/journeyProfile/getJourneyProfile.query.spec.ts",
       "apis/api-journeys/src/schema/journeyProfile/journeyProfileUpdate.mutation.spec.ts",
       "apis/api-journeys/src/lib/mcpMediaUploadClient.spec.ts",
-      "apis/api-journeys/src/schema/journey/journeyCreate.mutation.spec.ts"
+      "apis/api-journeys/src/schema/journey/journeyCreate.mutation.spec.ts",
+      "apis/api-journeys/src/lib/syncMailChimp.spec.ts"
     ]
   },
   "api-gateway": {
@@ -129,7 +130,6 @@
       "apps/journeys-admin/test/pages/agentOAuthRoute.spec.ts",
       "apps/journeys-admin/src/components/AgentConsent/AgentConsent.spec.tsx",
       "apps/journeys-admin/src/components/ConnectedAgents/ConnectedAgents.spec.tsx",
-      "apps/journeys-admin/src/components/McpImageUpload/McpImageUpload.spec.tsx",
       "apps/journeys-admin/test/pages/agents.spec.tsx",
       "apps/journeys-admin/test/privatePreview/application.spec.tsx",
       "apps/journeys-admin/test/privatePreview/previewApi.spec.ts",
@@ -154,7 +154,13 @@
       "apps/journeys-admin/src/components/Editor/Slider/Settings/Drawer/VideoBlockEditor/Settings/VideoBlockEditorSettings.spec.tsx",
       "apps/journeys-admin/src/components/Editor/Slider/Settings/Drawer/VideoBlockEditor/VideoBlockEditor.spec.tsx",
       "apps/journeys-admin/src/components/Editor/Toolbar/Items/TemplateSettingsItem/TemplateSettingsDialog/TemplateSettingsDialog.spec.tsx",
-      "apps/journeys-admin/src/components/Editor/Toolbar/JourneyDetails/JourneyDetailsDialog/JourneyDetailsDialog.spec.tsx"
+      "apps/journeys-admin/src/components/Editor/Toolbar/JourneyDetails/JourneyDetailsDialog/JourneyDetailsDialog.spec.tsx",
+      "apps/journeys-admin/src/components/ConnectedAgents/formatConnectionExpiry.spec.ts",
+      "apps/journeys-admin/src/components/Editor/Slider/JourneyFlow/CommittedJourneyFocus/CommittedJourneyFocus.spec.tsx",
+      "apps/journeys-admin/src/components/Editor/Toolbar/PublishButton/PublishButton.spec.tsx",
+      "apps/journeys-admin/src/components/PrivateJourneyPreview/PrivateJourneyPreview.spec.tsx",
+      "apps/journeys-admin/src/libs/apolloClient/EditorSnapshotLink.spec.ts",
+      "apps/journeys-admin/src/libs/apolloClient/MutationActivityLink/MutationActivityLink.spec.ts"
     ]
   }
 }

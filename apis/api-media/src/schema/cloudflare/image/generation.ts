@@ -4,6 +4,7 @@ import { z } from 'zod'
 import { imageByteLimit } from '@core/yoga/mcp/mediaJobContract'
 import { boundedJson } from '@core/yoga/mcp/readContract'
 
+import { isDefinitiveImageProviderRejection } from '../../../lib/cloudflareImageResponse'
 import { imageHash, validateImageInput } from '../../../lib/mcpImageInput'
 
 export const imageGenerationConfiguration = z.object({
@@ -51,20 +52,8 @@ export async function generateImage(
       }
     )
     if (!response.ok) {
-      if ([401, 403, 413, 415].includes(response.status)) {
-        const rejection = z
-          .object({
-            success: z.literal(false),
-            result: z.null().optional(),
-            errors: z.array(z.object({ code: z.number().int() })).min(1)
-          })
-          .safeParse(
-            await boundedJson(new Response(response.body)).catch(
-              () => undefined
-            )
-          )
-        if (rejection.success) return 'rejected' as const
-      }
+      if (await isDefinitiveImageProviderRejection(response))
+        return 'rejected' as const
       throw new Error('Unresolved generation')
     }
     const encodedLimit = Math.ceil(imageByteLimit / 3) * 4

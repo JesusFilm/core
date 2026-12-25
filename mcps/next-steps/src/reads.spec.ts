@@ -5,6 +5,7 @@ import { createLaunchDarklyClient } from '@core/shared/ui/getLaunchDarklyClient'
 import { auth } from '@core/yoga/firebaseClient'
 import { unavailableMedia } from '@core/yoga/mcp/mediaAvailabilityContract'
 import {
+  type ReadRequest,
   fingerprint,
   maxStructuredResultBytes,
   resultContractVersion,
@@ -412,6 +413,108 @@ describe('versioned owning-service results', () => {
   function authoringSession(...args: Parameters<typeof authoringFixture>) {
     return authoringFixture(...args).reads
   }
+
+  it.each(['disabled', 'enabled', 'missing', 'view-only'] as const)(
+    'keeps list rows and individual reads consistent with %s capabilities and preserves owner hashes',
+    async (context) => {
+      const features = [
+        'aiChatEditor',
+        'websiteMode',
+        'editJourneyTrackingMetrics'
+      ] as const
+      const commands = [
+        'typography_set',
+        'tracking_set',
+        'card_chat_set',
+        'menu_create',
+        'menu_remove',
+        'card_slug_set',
+        'media_slot_set',
+        'media_slot_clear'
+      ]
+      const expectedCommands =
+        context === 'enabled'
+          ? commands
+          : context === 'view-only'
+            ? []
+            : ['typography_set', 'media_slot_set', 'media_slot_clear']
+      const editable = {
+        id: 'first',
+        title: 'First journey',
+        commands: context === 'view-only' ? [] : commands,
+        allowedOperations:
+          context === 'view-only'
+            ? ['journey_read']
+            : ['journey_read', 'journey_edit']
+      }
+      const rows = [
+        editable,
+        { ...editable, id: 'second', title: 'Second journey' },
+        { id: 'read-only', commands: [], allowedOperations: ['journey_read'] }
+      ]
+      for (const tool of ['journeys_list', 'journey_read'] as const) {
+        fetchMock
+          .mockReset()
+          .mockResolvedValueOnce(Response.json({ credential: 'signed' }))
+        const evaluate = vi.fn<AuthoringFeatures['evaluate']>(async () =>
+          context === 'disabled' ? [] : [...features]
+        )
+        const reads =
+          context === 'missing'
+            ? session()
+            : authoringSession(
+                evaluate,
+                undefined,
+                context === 'view-only' ? 'view' : 'edit'
+              )
+        const owner = {
+          contractVersion: '1',
+          ...(tool === 'journeys_list'
+            ? { journeys: rows, nextCursor: 'next-page' }
+            : { ...editable, content: 'authorized content' })
+        }
+        fetchMock.mockResolvedValueOnce(Response.json({ data: owner }))
+        const projected = await reads.read(
+          tool === 'journeys_list'
+            ? { tool, input: { limit: 20 } }
+            : { tool, input: { journeyId: 'first', view: 'settings' } }
+        )
+        if (tool === 'journeys_list') {
+          expect(projected.journeys).toEqual([
+            { ...rows[0], commands: expectedCommands },
+            { ...rows[1], commands: expectedCommands },
+            rows[2]
+          ])
+          expect(projected.nextCursor).toBe('next-page')
+        } else {
+          expect(projected.commands).toEqual(expectedCommands)
+          expect(projected.content).toBe('authorized content')
+        }
+        if (context === 'missing' || context === 'view-only')
+          expect(evaluate).not.toHaveBeenCalled()
+        fetchMock.mockResolvedValueOnce(
+          Response.json({ permitId: randomUUID() })
+        )
+        const body = Buffer.from(JSON.stringify(projected))
+        await reads.authorizeOutput(body)
+        const authorization = JSON.parse(
+          fetchMock.mock.calls[2][1]?.body as string
+        )
+        expect(authorization).toMatchObject({
+          stage: 'output',
+          dataHash: fingerprint(owner),
+          outputHash: fingerprint(body.toString('utf8'))
+        })
+        if (context === 'missing')
+          expect(authorization).not.toHaveProperty('capabilityProjection')
+        else
+          expect(authorization.capabilityProjection).toEqual({
+            contractVersion: '1',
+            availableFeatures: context === 'enabled' ? [...features] : []
+          })
+      }
+    }
+  )
 
   it('keeps both flags discoverable when a duplicate Firebase lookup would take 400 ms', async () => {
     vi.useFakeTimers()
@@ -918,11 +1021,12 @@ describe('versioned owning-service results', () => {
     const data = { contractVersion: resultContractVersion, journeys: [] }
     fetchMock.mockResolvedValueOnce(Response.json({ data }))
     const reads = session()
-    expect(await reads.read(request)).toEqual(data)
+    const projected = await reads.read(request)
+    expect(projected).toEqual({ ...data, availableFeatures: [] })
     fetchMock.mockResolvedValueOnce(
       Response.json({ permitId: '6a8ced4d-22fd-433b-824f-d56510717135' })
     )
-    const body = Buffer.from(JSON.stringify({ structuredContent: data }))
+    const body = Buffer.from(JSON.stringify({ structuredContent: projected }))
     await reads.authorizeOutput(body)
     expect(JSON.parse(fetchMock.mock.calls[2][1]?.body as string)).toEqual({
       request,
@@ -1009,6 +1113,70 @@ describe('versioned owning-service results', () => {
     await expect(invalid.read(edit)).rejects.toThrow()
     await invalid.authorizeOutput(Buffer.from('{}'))
     expect(fetchMock).toHaveBeenCalledTimes(5)
+  })
+
+  it('delivers the same media receipt after an exact retry and reauthorizes each output', async () => {
+    const edit: ReadRequest = {
+      tool: 'journey_edit',
+      input: {
+        journeyId: 'journey',
+        expectedRevision: '4',
+        idempotencyKey: randomUUID(),
+        commands: [
+          {
+            type: 'image_set',
+            block: { id: 'destination-image' },
+            source: { source: 'history', blockId: 'source-image' }
+          },
+          { type: 'image_source_clear', block: { id: 'source-image' } }
+        ]
+      }
+    }
+    const receipt = {
+      contractVersion: resultContractVersion,
+      operationId: randomUUID(),
+      journeyId: 'journey',
+      committedRevision: '6',
+      kind: 'historical_receipt',
+      adminLink: 'https://admin.example/journeys/journey',
+      status: 'committed',
+      completedAt: '2026-12-20T00:00:00.000Z',
+      historyId: randomUUID(),
+      changedFields: [
+        { blockId: 'destination-image', fields: ['src'] },
+        { blockId: 'source-image', fields: ['src'] }
+      ],
+      idMap: {},
+      effectIds: [randomUUID()],
+      warnings: []
+    }
+    const wire = Buffer.from(JSON.stringify({ structuredContent: receipt }))
+    for (const attempt of ['initial', 'retry', 'revoked']) {
+      if (attempt !== 'initial')
+        fetchMock.mockResolvedValueOnce(Response.json({ credential: 'signed' }))
+      fetchMock.mockResolvedValueOnce(Response.json({ data: receipt }))
+      const reads = session()
+      expect(await reads.read(edit)).toEqual(receipt)
+      fetchMock.mockResolvedValueOnce(
+        attempt === 'revoked'
+          ? Response.json(
+              { error: 'ACCESS_DENIED_OR_NOT_FOUND' },
+              { status: 403 }
+            )
+          : Response.json({ permitId: randomUUID() })
+      )
+      if (attempt === 'revoked')
+        await expect(reads.authorizeOutput(wire)).rejects.toThrow()
+      else expect(await reads.authorizeOutput(wire)).toEqual(wire)
+      expect(
+        JSON.parse(fetchMock.mock.calls.at(-1)![1]?.body as string)
+      ).toEqual({
+        request: edit,
+        dataHash: fingerprint(receipt),
+        stage: 'output',
+        outputHash: fingerprint(wire.toString('utf8'))
+      })
+    }
   })
 
   it('counts historical errors as protected output requiring a fresh permit', async () => {

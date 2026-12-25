@@ -51,6 +51,95 @@ describe('shared Workers AI generation', () => {
   )
 
   it.each([
+    { success: false, result: { image: 'aW1hZ2U=' } },
+    { success: true, result: null },
+    { success: true, result: { image: 123 } }
+  ])(
+    'maps malformed generation success %j to an unresolved handoff',
+    async (body) => {
+      const fetcher = vi.fn().mockResolvedValue(Response.json(body))
+      vi.stubGlobal('fetch', fetcher)
+      await expect(generateImage('prompt', env)).rejects.toThrow(
+        'Generation handoff unresolved'
+      )
+      expect(fetcher).toHaveBeenCalledTimes(1)
+    }
+  )
+
+  it.each([401, 403, 413, 415])(
+    'recognizes a definitive refusal with HTTP %s',
+    async (status) => {
+      const fetcher = vi.fn().mockResolvedValue(
+        Response.json(
+          {
+            success: false,
+            errors: [{ code: 10000, message: 'private-provider-error' }]
+          },
+          { status }
+        )
+      )
+      vi.stubGlobal('fetch', fetcher)
+      await expect(generateImage('prompt', env)).resolves.toBe('rejected')
+      expect(fetcher).toHaveBeenCalledTimes(1)
+    }
+  )
+
+  it.each([
+    [400, { success: false, errors: [{ code: 5408 }] }],
+    [409, { success: false, errors: [{ code: 10000 }] }],
+    [408, { success: false, errors: [{ code: 10000 }] }],
+    [429, { success: false, errors: [{ code: 10000 }] }],
+    [500, { success: false, errors: [{ code: 10000 }] }],
+    [413, { success: true, result: { image: 'aW1hZ2U=' } }],
+    [415, { success: false, errors: [] }],
+    [401, { success: false, errors: [{ code: '10000' }] }],
+    [401, { success: false, errors: [{ code: 1.5 }] }],
+    [
+      403,
+      {
+        success: false,
+        result: { image: 'aW1hZ2U=' },
+        errors: [{ code: 10000 }]
+      }
+    ]
+  ])(
+    'keeps ambiguous or contradictory HTTP %s replies unresolved',
+    async (status, body) => {
+      const fetcher = vi.fn().mockResolvedValue(Response.json(body, { status }))
+      vi.stubGlobal('fetch', fetcher)
+      await expect(generateImage('prompt', env)).rejects.toThrow(
+        'Generation handoff unresolved'
+      )
+      expect(fetcher).toHaveBeenCalledTimes(1)
+    }
+  )
+
+  it.each([200, 413])(
+    'keeps unreadable HTTP %s replies unresolved',
+    async (status) => {
+      const fetcher = vi
+        .fn()
+        .mockResolvedValue(new Response('not json', { status }))
+      vi.stubGlobal('fetch', fetcher)
+      await expect(generateImage('prompt', env)).rejects.toThrow(
+        'Generation handoff unresolved'
+      )
+      expect(fetcher).toHaveBeenCalledTimes(1)
+    }
+  )
+
+  it('maps transport errors to an unresolved handoff without retrying generation', async () => {
+    const fetcher = vi
+      .fn()
+      .mockRejectedValue(new Error('private-provider-error'))
+    vi.stubGlobal('fetch', fetcher)
+    await expect(generateImage('prompt', env)).rejects.toThrow(
+      'Generation handoff unresolved'
+    )
+    expect(fetcher).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([
     'missing',
     'empty',
     'invalid-base64',

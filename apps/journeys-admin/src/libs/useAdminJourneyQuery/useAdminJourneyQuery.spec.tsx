@@ -1,4 +1,8 @@
+import { ReadableStream } from 'node:stream/web'
+import { TextEncoder } from 'node:util'
+
 import { ApolloLink } from '@apollo/client'
+import { CombinedGraphQLErrors } from '@apollo/client/errors'
 import { MockLink } from '@apollo/client/testing'
 import { MockedProvider } from '@apollo/client/testing/react'
 import Button from '@mui/material/Button'
@@ -407,7 +411,13 @@ function View(): ReactElement {
     </>
   )
 }
-function Connected(): ReactElement {
+function Connected({
+  journeyId = defaultJourney.id,
+  userId = 'alice'
+}: {
+  journeyId?: string
+  userId?: string
+}): ReactElement {
   const {
     data,
     appliedUpdate,
@@ -415,7 +425,7 @@ function Connected(): ReactElement {
     retry,
     accessDenied,
     agentActive
-  } = useAdminJourneyQuery(defaultJourney.id, 'alice')
+  } = useAdminJourneyQuery(journeyId, userId)
   if (accessDenied) return <Typography>Request access</Typography>
   return (
     <>
@@ -553,13 +563,14 @@ function setup(
       new MockLink(mocks)
     )
   ])
-  const view = render(
+  const editor = (journeyId = defaultJourney.id, userId = 'alice') => (
     <MockedProvider cache={cache} link={link}>
       <ThemeProvider>
-        <Connected />
+        <Connected journeyId={journeyId} userId={userId} />
       </ThemeProvider>
     </MockedProvider>
   )
+  const view = render(editor())
   return {
     cache,
     activity,
@@ -577,6 +588,26 @@ function setup(
     disconnect: async () => {
       await waitFor(() => expect(observer).toBeDefined())
       act(() => observer?.error(new Error('offline')))
+    },
+    rejectNotice: async () => {
+      await act(async () => {
+        observer?.next({
+          errors: [
+            new GraphQLError('user is not allowed to view journey', {
+              extensions: { code: 'FORBIDDEN' }
+            })
+          ]
+        })
+      })
+    },
+    endSubscription: async (error?: Error) => {
+      await act(async () => {
+        if (error) observer?.error(error)
+        else observer?.complete()
+      })
+    },
+    changeIdentity: (journeyId: string, userId: string) => {
+      view.rerender(editor(journeyId, userId))
     }
   }
 }
@@ -2013,7 +2044,7 @@ describe('automatic Admin snapshot application', () => {
     expect(screen.getByRole('button', { name: 'Undo' })).toBeEnabled()
     expect(view.operations).toEqual(['AdminJourneyUpdateSubscription'])
     await view.disconnect()
-    expect(screen.queryByRole('status')).not.toBeInTheDocument()
+    expect(screen.getAllByText('AI agent active')).toHaveLength(1)
     await waitFor(
       () =>
         expect(
@@ -2032,6 +2063,176 @@ describe('automatic Admin snapshot application', () => {
       'AdminJourneyUpdateSubscription'
     ])
   })
+
+  it('expires retained activity within 30 seconds of a dropped SSE stream', async () => {
+    const { SSELink } = await vi.importActual<
+      typeof import('../apolloClient/apolloClient')
+    >('../apolloClient/apolloClient')
+    let dropStream: () => void = () => undefined
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(
+          new TextEncoder().encode(
+            `event: next\ndata: ${JSON.stringify({
+              data: {
+                adminJourneyUpdate: {
+                  ...notice,
+                  revision: '0',
+                  currentRevision: '0',
+                  agentActive: true
+                }
+              }
+            })}\n\n`
+          )
+        )
+        dropStream = () => controller.error(new Error('stream disconnected'))
+      }
+    })
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce({ ok: true, body: stream })
+      .mockRejectedValue(new Error('offline'))
+    const cache = createCache()
+    cache.writeQuery({
+      query: GET_ADMIN_JOURNEY,
+      variables: { id: defaultJourney.id },
+      data: { journey: initialJourney }
+    })
+    const link = new SSELink('http://localhost:4000')
+    vi.mocked(getEditorSnapshotLink).mockReturnValue(undefined)
+    vi.stubGlobal('fetch', fetchMock)
+    vi.useFakeTimers()
+    const view = renderHook(
+      () => useAdminJourneyQuery(defaultJourney.id, 'alice'),
+      {
+        wrapper: ({ children }) => (
+          <MockedProvider cache={cache} link={link}>
+            {children}
+          </MockedProvider>
+        )
+      }
+    )
+    try {
+      await act(async () => undefined)
+      expect(view.result.current.agentActive).toBe(true)
+      expect(fetchMock).toHaveBeenCalledOnce()
+      await act(async () => dropStream())
+      expect(view.result.current.agentActive).toBe(true)
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1999)
+      })
+      expect(fetchMock).toHaveBeenCalledOnce()
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1)
+      })
+      expect(fetchMock).toHaveBeenCalledTimes(2)
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(27_999)
+      })
+      expect(view.result.current.agentActive).toBe(true)
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1)
+      })
+      expect(view.result.current.agentActive).toBe(false)
+    } finally {
+      view.unmount()
+      vi.useRealTimers()
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it.each(['error', 'complete'])(
+    'expires retained activity after %s without extending it on repeated disconnects',
+    async (kind) => {
+      const view = setup([])
+      await view.notify({
+        ...notice,
+        revision: '0',
+        currentRevision: '0',
+        agentActive: true
+      })
+      vi.useFakeTimers()
+      try {
+        await view.endSubscription(
+          kind === 'error' ? new Error('offline') : undefined
+        )
+        expect(screen.getByRole('status')).toHaveTextContent('AI agent active')
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(2000)
+        })
+        await view.endSubscription(new Error('still offline'))
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(27_999)
+        })
+        expect(screen.getByRole('status')).toBeInTheDocument()
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(1)
+        })
+        expect(screen.queryByRole('status')).not.toBeInTheDocument()
+      } finally {
+        vi.useRealTimers()
+      }
+    }
+  )
+
+  it.each(['transport', 'result'])(
+    'clears retained activity immediately when the subscription denies access through %s',
+    async (delivery) => {
+      const view = setup([])
+      await view.notify({
+        ...notice,
+        revision: '0',
+        currentRevision: '0',
+        agentActive: true
+      })
+      vi.useFakeTimers()
+      try {
+        await view.endSubscription(new Error('offline'))
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(2000)
+        })
+        if (delivery === 'result') await view.rejectNotice()
+        else
+          await view.endSubscription(
+            new CombinedGraphQLErrors({
+              errors: [
+                new GraphQLError('user is not allowed to view journey', {
+                  extensions: { code: 'FORBIDDEN' }
+                })
+              ]
+            })
+          )
+        expect(screen.getByText('Request access')).toBeInTheDocument()
+        expect(screen.queryByRole('status')).not.toBeInTheDocument()
+      } finally {
+        vi.useRealTimers()
+      }
+    }
+  )
+
+  it.each(['editor', 'journey'])(
+    'clears retained activity on %s change',
+    async (kind) => {
+      const view = setup([])
+      await view.notify({
+        ...notice,
+        revision: '0',
+        currentRevision: '0',
+        agentActive: true
+      })
+      await view.disconnect()
+      view.cache.writeQuery({
+        query: GET_ADMIN_JOURNEY,
+        variables: { id: 'another-journey' },
+        data: { journey: { ...initialJourney, id: 'another-journey' } }
+      })
+      view.changeIdentity(
+        kind === 'journey' ? 'another-journey' : defaultJourney.id,
+        kind === 'editor' ? 'bob' : 'alice'
+      )
+      expect(screen.queryByRole('status')).not.toBeInTheDocument()
+    }
+  )
 
   it('suppresses blur-save throughout parent and canvas frame focus changes', () => {
     const frame = document.createElement('iframe')

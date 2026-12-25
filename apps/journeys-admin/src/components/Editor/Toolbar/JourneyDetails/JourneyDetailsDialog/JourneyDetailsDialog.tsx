@@ -1,12 +1,14 @@
 import { LinkError } from '@apollo/client/errors'
+import { useApolloClient } from '@apollo/client/react'
 import Stack from '@mui/material/Stack'
 import { Theme } from '@mui/material/styles'
 import TextField from '@mui/material/TextField'
 import useMediaQuery from '@mui/material/useMediaQuery'
-import { Form, Formik, FormikValues } from 'formik'
+import { Form, Formik, FormikProps, FormikValues } from 'formik'
 import { useTranslation } from 'next-i18next/pages'
 import { useSnackbar } from 'notistack'
 import { ReactElement, useEffect, useRef, useState } from 'react'
+import { v4 as uuidv4 } from 'uuid'
 import { object, string } from 'yup'
 
 import { useJourney } from '@core/journeys/ui/JourneyProvider'
@@ -21,16 +23,16 @@ import { useTitleDescLanguageUpdateMutation } from '../../../../../libs/useTitle
 import { JourneyAiEditing } from '../../../../JourneyAiEditing'
 import { JourneyAiEditingSave } from '../../../../JourneyAiEditing/JourneyAiEditing'
 
+import {
+  JourneyDetailsRefresh,
+  JourneyDetailsValues,
+  JourneyLanguage
+} from './JourneyDetailsRefresh'
+
 interface JourneyDetailsDialogProps {
   open: boolean
   onClose: () => void
   journey?: Journey
-}
-
-interface JourneyLanguage {
-  id: string
-  localName?: string
-  nativeName?: string
 }
 
 /**
@@ -49,7 +51,9 @@ export function JourneyDetailsDialog({
   journey
 }: JourneyDetailsDialogProps): ReactElement {
   const { t } = useTranslation('apps-journeys-admin')
+  const client = useApolloClient()
   const aiEditingSaveRef = useRef<JourneyAiEditingSave>(null)
+  const formikRef = useRef<FormikProps<JourneyDetailsValues>>(null)
   const [aiEditingDirty, setAiEditingDirty] = useState(false)
   const [saving, setSaving] = useState(false)
   const dialogSessionRef = useRef<object | null>(null)
@@ -88,55 +92,71 @@ export function JourneyDetailsDialog({
       : undefined
 
   async function handleUpdateJourneyDetails(
-    values: FormikValues
+    values: JourneyDetailsValues
   ): Promise<void> {
     const session = dialogSessionRef.current
     if (
       journeyData == null ||
+      values.language == null ||
+      formikRef.current == null ||
       session == null ||
       submittingSessionRef.current === session
     )
       return
+    const language = values.language
     const aiEditingSave = aiEditingSaveRef.current
     submittingSessionRef.current = session
     setSaving(true)
 
     try {
-      const detailsChanged =
-        values.title !== journeyData.title ||
-        values.description !== journeyData.description ||
-        values.language.id !== journeyData.language.id
-      if (detailsChanged) {
+      const baseline = formikRef.current.initialValues
+      const titleChanged =
+        values.title !== baseline.title && values.title !== journeyData.title
+      const descriptionChanged =
+        values.description !== baseline.description &&
+        values.description !== journeyData.description
+      const languageChanged =
+        language.id !== baseline.language?.id &&
+        language.id !== journeyData.language.id
+      if (titleChanged || descriptionChanged || languageChanged) {
+        const optimisticId = uuidv4()
+        client.cache.recordOptimisticTransaction((cache) => {
+          cache.modify({
+            id: cache.identify({ __typename: 'Journey', id: journeyData.id }),
+            fields: {
+              ...(titleChanged && { title: () => values.title }),
+              ...(descriptionChanged && {
+                description: () => values.description
+              }),
+              ...(languageChanged && {
+                language: (_existing, { toReference }) =>
+                  toReference(
+                    {
+                      __typename: 'Language',
+                      id: language.id,
+                      bcp47: null,
+                      iso3: null,
+                      name: [
+                        {
+                          __typename: 'LanguageName',
+                          value: language.nativeName ?? language.localName,
+                          primary: language.nativeName != null
+                        }
+                      ]
+                    },
+                    true
+                  )
+              })
+            }
+          })
+        }, optimisticId)
         const result = await titleDescLanguageUpdate({
           variables: {
             id: journeyData.id,
             input: {
-              title: values.title,
-              description: values.description,
-              languageId: values.language.id
-            }
-          },
-          optimisticResponse: {
-            journeyUpdate: {
-              __typename: 'Journey',
-              id: journeyData.id,
-              title: values.title,
-              description: values.description,
-              language: {
-                __typename: 'Language',
-                id: values.language.id,
-                bcp47: null,
-                iso3: null,
-                name: [
-                  {
-                    __typename: 'LanguageName',
-                    value:
-                      values.language.nativeName ?? values.language.localName,
-                    primary: values.language.nativeName != null
-                  }
-                ]
-              },
-              updatedAt: null
+              ...(titleChanged && { title: values.title }),
+              ...(descriptionChanged && { description: values.description }),
+              ...(languageChanged && { languageId: language.id })
             }
           },
           onError(error) {
@@ -159,8 +179,10 @@ export function JourneyDetailsDialog({
               })
             }
           }
-        })
+        }).finally(() => client.cache.removeOptimistic(optimisticId))
         if (result.error || !result.data) return
+        if (dialogSessionRef.current !== session) return
+        formikRef.current?.resetForm({ values, isSubmitting: true })
       }
       if (dialogSessionRef.current !== session) return
       const saved = await aiEditingSave?.save()
@@ -199,6 +221,7 @@ export function JourneyDetailsDialog({
       {journeyData != null && (
         <Formik
           key={`${journeyData.id}:${snapshotGeneration}:${open}`}
+          innerRef={formikRef}
           initialValues={{
             title: journeyData.title,
             description: journeyData.description,
@@ -232,6 +255,13 @@ export function JourneyDetailsDialog({
               fullscreen={!smUp}
             >
               <Form data-editor-dirty={open && (dirty || aiEditingDirty)}>
+                <JourneyDetailsRefresh
+                  details={{
+                    title: journeyData.title,
+                    description: journeyData.description,
+                    language: journeyLanguage
+                  }}
+                />
                 <Stack spacing={6}>
                   <TextField
                     id="title"

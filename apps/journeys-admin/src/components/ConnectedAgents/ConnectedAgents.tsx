@@ -35,14 +35,14 @@ import {
 } from '../../libs/bannerSetupIntent'
 import { AiButton } from '../AiButton'
 
-import { ConnectionAccess } from './ConnectionAccess'
 import {
   type AccessReview,
   type ConnectionChanges,
   ConnectionEdit,
   type EditReview,
   type SaveResult
-} from './ConnectionEdit/ConnectionEdit'
+} from './ConnectionEdit'
+import { DisconnectConnectionDialog } from './DisconnectConnectionDialog'
 import { formatConnectionExpiry } from './formatConnectionExpiry'
 
 const RefreshButton = styled(IconButton)({
@@ -50,6 +50,33 @@ const RefreshButton = styled(IconButton)({
   height: 40,
   flexShrink: 0
 })
+
+interface RowNotice {
+  renewedExpiry?: string
+  hasError?: boolean
+}
+
+type ConnectionList = ConnectionPage & {
+  notices?: Record<string, RowNotice>
+}
+
+function replaceConnectionPage(
+  current: ConnectionList | undefined,
+  next: ConnectionPage
+): ConnectionList {
+  const previousRows = new Set(current?.connections)
+  const unchangedIds = new Set(
+    next.connections.filter((row) => previousRows.has(row)).map(({ id }) => id)
+  )
+  return {
+    ...next,
+    notices: Object.fromEntries(
+      Object.entries(current?.notices ?? {}).filter(([id]) =>
+        unchangedIds.has(id)
+      )
+    )
+  }
+}
 
 function hasPendingChange(connection: Connection): boolean {
   return (
@@ -74,18 +101,14 @@ export function ConnectedAgents({
   const currentOwner = useRef(userId)
   const lifecycle = useRef(0)
   currentOwner.current = userId
-  const [page, setPage] = useState<ConnectionPage>()
+  const [page, setPage] = useState<ConnectionList>()
   const [owner, setOwner] = useState<string>()
   const [selected, setSelected] = useState<Connection>()
   const [action, setAction] = useState<'edit' | 'disconnect'>('edit')
   const [listBusy, setListBusy] = useState(false)
   const [refreshing, setRefreshing] = useState(false)
   const [error, setError] = useState(false)
-  const [renewedExpiries, setRenewedExpiries] = useState<
-    Record<string, string>
-  >({})
   const [pendingIds, setPendingIds] = useState<Set<string>>(new Set())
-  const [rowErrors, setRowErrors] = useState<Record<string, boolean>>({})
   const pendingRequests = useRef(new Map<string, symbol>())
   const rowRevisions = useRef(new Map<string, number>())
   const listRequest = useRef(0)
@@ -188,12 +211,10 @@ export function ConnectedAgents({
       lifecycle.current === generation &&
       currentOwner.current === userId
     setSelected(undefined)
-    setRenewedExpiries({})
     currentSelection.current = undefined
     pendingRequests.current.clear()
     rowRevisions.current.clear()
     setPendingIds(new Set())
-    setRowErrors({})
     setError(false)
     if (!userId) {
       setListBusy(false)
@@ -265,12 +286,28 @@ export function ConnectedAgents({
         (rowRevisions.current.get(connection.id) ?? 0) + 1
       )
       setPendingIds(new Set(pendingRequests.current.keys()))
-      setRowErrors((current) => ({ ...current, [connection.id]: false }))
+      function setRowError(hasError: boolean): void {
+        setPage((current) => {
+          if (
+            !current ||
+            currentOwner.current !== userId ||
+            lifecycle.current !== generation
+          )
+            return current
+          return {
+            ...current,
+            notices: {
+              ...current.notices,
+              [connection.id]: { ...current.notices?.[connection.id], hasError }
+            }
+          }
+        })
+      }
+      setRowError(false)
       try {
         return await operation(isCurrent)
       } catch (error) {
-        if (isCurrent())
-          setRowErrors((current) => ({ ...current, [connection.id]: true }))
+        if (isCurrent()) setRowError(true)
         throw error
       } finally {
         if (isCurrent()) {
@@ -321,7 +358,7 @@ export function ConnectedAgents({
           !current
         )
           return current
-        return {
+        return replaceConnectionPage(current, {
           ...current,
           connections: current.connections.flatMap((row) => {
             if (row.id !== connection.id) return [row]
@@ -331,7 +368,7 @@ export function ConnectedAgents({
               ]
             return row.version > connection.version ? [row] : []
           })
-        }
+        })
       })
     },
     [readConnections, userId]
@@ -362,7 +399,7 @@ export function ConnectedAgents({
               lifecycle.current !== generation
             )
               return current
-            return {
+            return replaceConnectionPage(current, {
               ...current,
               connections: current.connections.flatMap((row) => {
                 if (row.id !== selected.id || row.version > version)
@@ -377,7 +414,7 @@ export function ConnectedAgents({
                   }
                 ]
               })
-            }
+            })
           })
         } else {
           await reconcileConnection(selected, isCurrent, result.version)
@@ -434,12 +471,12 @@ export function ConnectedAgents({
         const retained = (current?.connections ?? []).filter(
           (row) => !ids.has(row.id) && (after || changed(row.id))
         )
-        return {
+        return replaceConnectionPage(current, {
           ...result,
           connections: after
             ? [...retained, ...connections]
             : [...connections, ...retained]
-        }
+        })
       })
       setOwner(userId)
       announceCompletion(completed)
@@ -531,6 +568,7 @@ export function ConnectedAgents({
     changes: ConnectionChanges,
     review: EditReview
   ): Promise<SaveResult> {
+    const generation = lifecycle.current
     const saved: SaveResult = {}
     let version = connection.version
     let renewedUntil: string | undefined
@@ -624,10 +662,24 @@ export function ConnectedAgents({
             await reconcileConnection(connection, isCurrent, version)
             if (isCurrent() && renewedUntil) {
               const expiry = renewedUntil
-              setRenewedExpiries((current) => ({
-                ...current,
-                [connection.id]: expiry
-              }))
+              setPage((current) => {
+                if (
+                  !current ||
+                  currentOwner.current !== userId ||
+                  lifecycle.current !== generation
+                )
+                  return current
+                return {
+                  ...current,
+                  notices: {
+                    ...current.notices,
+                    [connection.id]: {
+                      ...current.notices?.[connection.id],
+                      renewedExpiry: expiry
+                    }
+                  }
+                }
+              })
             }
           }
         }
@@ -764,7 +816,7 @@ export function ConnectedAgents({
                       }
                     />
                   </Stack>
-                  {rowErrors[connection.id] &&
+                  {page.notices?.[connection.id]?.hasError &&
                     connection.status !== 'disconnected' &&
                     selected?.id !== connection.id && (
                       <Alert severity="error">
@@ -773,14 +825,18 @@ export function ConnectedAgents({
                         )}
                       </Alert>
                     )}
-                  {renewedExpiries[connection.id] && (
-                    <Alert severity="success">
-                      {t(
-                        'Connection renewed until {{expiry}}. Reconnect from your agent and choose this renewed connection to get new credentials.',
-                        { expiry: formatExpiry(renewedExpiries[connection.id]) }
-                      )}
-                    </Alert>
-                  )}
+                  {page.notices?.[connection.id]?.renewedExpiry &&
+                    connection.credentialsPending &&
+                    connection.status === 'pending' &&
+                    page.notices[connection.id].renewedExpiry ===
+                      connection.expiresAt && (
+                      <Alert severity="success">
+                        {t(
+                          'Connection renewed until {{expiry}}. Reconnect from your agent and choose this renewed connection to get new credentials.',
+                          { expiry: formatExpiry(connection.expiresAt) }
+                        )}
+                      </Alert>
+                    )}
                   <Typography>
                     {connection.mode === 'view'
                       ? t('View only')
@@ -806,10 +862,7 @@ export function ConnectedAgents({
                     >
                       <Typography>{t('Connection details')}</Typography>
                     </AccordionSummary>
-                    <AccordionDetails
-                      id={connection.id + '-details'}
-                      sx={{ px: 0 }}
-                    >
+                    <AccordionDetails sx={{ px: 0 }}>
                       <Stack spacing={1} sx={{ overflowWrap: 'anywhere' }}>
                         <Typography>
                           {t('Client: {{clientId}}', {
@@ -907,7 +960,7 @@ export function ConnectedAgents({
             </Button>
           )}
           {selected && action === 'disconnect' && (
-            <ConnectionAccess
+            <DisconnectConnectionDialog
               key={selected.id + page.csrf + action}
               connection={selected}
               defaultLabel={defaultConnectionLabel(selected)}

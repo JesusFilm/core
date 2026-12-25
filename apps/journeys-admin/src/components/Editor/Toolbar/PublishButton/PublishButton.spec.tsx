@@ -1,10 +1,28 @@
+import { ApolloClient, ApolloLink } from '@apollo/client'
+import { ApolloProvider } from '@apollo/client/react'
 import { MockedProvider } from '@apollo/client/testing/react'
-import { fireEvent, render, screen } from '@testing-library/react'
+import Typography from '@mui/material/Typography'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { GraphQLError } from 'graphql'
 import { SnackbarProvider } from 'notistack'
+import { ReactElement } from 'react'
+import { Observable, Observer, of } from 'rxjs'
 
 import { JourneyProvider } from '@core/journeys/ui/JourneyProvider'
 import { journey as fixture } from '@core/journeys/ui/JourneyProvider/JourneyProvider.mock'
+
+import { GetAdminJourney } from '../../../../../__generated__/GetAdminJourney'
+import { JourneyStatus } from '../../../../../__generated__/globalTypes'
+import { PublishDraftJourney } from '../../../../../__generated__/PublishDraftJourney'
+import { getEditorSnapshotLink } from '../../../../libs/apolloClient/apolloClient'
+import { cache as createCache } from '../../../../libs/apolloClient/cache'
+import { EditorSnapshotLink } from '../../../../libs/apolloClient/EditorSnapshotLink'
+import { ADMIN_JOURNEY_AI_EDITING } from '../../../../libs/useAdminJourneyAiEditingQuery'
+import {
+  GET_ADMIN_JOURNEY,
+  JourneyUpdateNotice,
+  useAdminJourneyQuery
+} from '../../../../libs/useAdminJourneyQuery/useAdminJourneyQuery'
 
 import {
   GET_JOURNEY_PUBLISH_PERMISSION,
@@ -12,20 +30,155 @@ import {
   PublishButton
 } from './PublishButton'
 
+vi.mock('../../../../libs/apolloClient', () => ({
+  getMutationActivity: () => ({ pending: 0, revision: 0, settled: 0 })
+}))
+vi.mock('../../../../libs/apolloClient/apolloClient', () => ({
+  getEditorSnapshotLink: vi.fn()
+}))
+
+function RefreshingPublishButton(): ReactElement {
+  const { data } = useAdminJourneyQuery(fixture.id, 'editor')
+  return (
+    <JourneyProvider value={{ journey: data?.journey }}>
+      <Typography>{data?.journey.title}</Typography>
+      <PublishButton />
+    </JourneyProvider>
+  )
+}
+
+describe.each(['initial', 'Admin-only'] as const)(
+  'Publish permission during %s snapshot refresh',
+  (refresh) => {
+    it.each([true, false])(
+      'uses the delayed permission reply of %s',
+      async (allowed) => {
+        const cache = createCache()
+        const journey = { ...fixture, blocks: [] }
+        cache.writeQuery({
+          query: GET_ADMIN_JOURNEY,
+          variables: { id: fixture.id },
+          data: { journey }
+        })
+        const snapshots = new EditorSnapshotLink()
+        vi.mocked(getEditorSnapshotLink).mockReturnValue(snapshots)
+        let permissionObserver: Observer<ApolloLink.Result> | undefined
+        let noticeObserver: Observer<ApolloLink.Result> | undefined
+        let notice: JourneyUpdateNotice = {
+          revision: '2',
+          currentRevision: '2',
+          focusStepId: null,
+          agentActive: false
+        }
+        let title = 'Initial snapshot'
+        const permissionDisposed = vi.fn()
+        const transport = vi.fn((operation: ApolloLink.Operation) => {
+          switch (operation.operationName) {
+            case 'GetJourneyPublishPermission':
+              return new Observable<ApolloLink.Result>((observer) => {
+                permissionObserver = observer
+                return permissionDisposed
+              })
+            case 'AdminJourneyUpdateSubscription':
+              return new Observable<ApolloLink.Result>((observer) => {
+                noticeObserver = observer
+              })
+            case 'AdminJourneyUpdate':
+              return of({ data: { adminJourneyUpdate: notice } })
+            case 'GetAdminJourney':
+              return of({ data: { journey: { ...journey, title } } })
+            case 'GetStepBlocksWithPosition':
+              return of({ data: { blocks: [] } })
+            default:
+              throw new Error(`Unexpected operation ${operation.operationName}`)
+          }
+        })
+        const client = new ApolloClient({
+          cache,
+          link: ApolloLink.from([snapshots, new ApolloLink(transport)])
+        })
+        render(
+          <ApolloProvider client={client}>
+            <RefreshingPublishButton />
+          </ApolloProvider>
+        )
+        await waitFor(() => {
+          expect(permissionObserver).toBeDefined()
+          expect(noticeObserver).toBeDefined()
+        })
+        act(() =>
+          noticeObserver?.next({ data: { adminJourneyUpdate: notice } })
+        )
+        await screen.findByText('Initial snapshot')
+        if (refresh === 'Admin-only') {
+          notice = { ...notice, currentRevision: '3' }
+          title = 'Admin snapshot'
+          act(() =>
+            noticeObserver?.next({ data: { adminJourneyUpdate: notice } })
+          )
+          await screen.findByText('Admin snapshot')
+        }
+        expect(permissionDisposed).not.toHaveBeenCalled()
+        expect(screen.queryByRole('button', { name: 'Publish' })).toBeNull()
+        await act(async () => {
+          permissionObserver?.next({
+            data: { journeyPublishPermission: allowed }
+          })
+          permissionObserver?.complete()
+        })
+        if (allowed)
+          expect(screen.getByRole('button', { name: 'Publish' })).toBeVisible()
+        else
+          expect(screen.queryByRole('button', { name: 'Publish' })).toBeNull()
+        expect(
+          transport.mock.calls.filter(
+            ([operation]) =>
+              operation.operationName === 'GetJourneyPublishPermission'
+          )
+        ).toHaveLength(1)
+        expect(
+          cache.readQuery({
+            query: GET_JOURNEY_PUBLISH_PERMISSION,
+            variables: { id: fixture.id }
+          })
+        ).toBeNull()
+      }
+    )
+  }
+)
+
 describe('ordinary human Publish', () => {
   it('shows Publish only with current Manage permission and invokes the ordinary mutation', async () => {
-    const published = vi.fn(() => ({
+    const cache = createCache()
+    const draft = { ...fixture, blocks: [] }
+    cache.writeQuery({
+      query: GET_ADMIN_JOURNEY,
+      variables: { id: fixture.id },
+      data: { journey: draft }
+    })
+    cache.writeQuery({
+      query: ADMIN_JOURNEY_AI_EDITING,
+      variables: { id: fixture.id },
+      data: {
+        adminJourney: {
+          ...draft,
+          aiEditingEnabled: true
+        }
+      }
+    })
+    const published = vi.fn((): { data: PublishDraftJourney } => ({
       data: {
         journeyPublish: {
-          __typename: 'Journey',
-          id: fixture.id,
-          status: 'published',
+          ...draft,
+          title: 'Published journey',
+          status: JourneyStatus.published,
           publishedAt: '2026-11-20T00:00:00Z'
         }
       }
     }))
     render(
       <MockedProvider
+        cache={cache}
         mocks={[
           {
             request: {
@@ -53,6 +206,23 @@ describe('ordinary human Publish', () => {
     fireEvent.click(await screen.findByRole('button', { name: /^Publish$/ }))
     await screen.findByText('Journey published')
     expect(published).toHaveBeenCalledOnce()
+    expect(
+      cache.readQuery<GetAdminJourney>({
+        query: GET_ADMIN_JOURNEY,
+        variables: { id: fixture.id }
+      })?.journey
+    ).toEqual({
+      ...draft,
+      title: 'Published journey',
+      status: JourneyStatus.published,
+      publishedAt: '2026-11-20T00:00:00Z'
+    })
+    expect(
+      cache.readQuery({
+        query: ADMIN_JOURNEY_AI_EDITING,
+        variables: { id: fixture.id }
+      })?.adminJourney?.aiEditingEnabled
+    ).toBe(true)
   })
 
   it('hides Publish from a journey-only Editor', async () => {

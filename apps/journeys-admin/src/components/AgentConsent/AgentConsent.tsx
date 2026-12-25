@@ -563,7 +563,7 @@ function ConsentSession({
                 </FormLabel>
                 <Select
                   disabled={busy || Boolean(reconnect)}
-                  aria-labelledby="agent-consent-duration"
+                  labelId="agent-consent-duration"
                   value={duration}
                   onChange={(event) => setDuration(event.target.value)}
                 >

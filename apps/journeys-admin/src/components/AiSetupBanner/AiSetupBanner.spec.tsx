@@ -7,13 +7,20 @@ import userEvent from '@testing-library/user-event'
 import { SnackbarProvider } from 'notistack'
 import type { ReactElement } from 'react'
 
+import { JOURNEY_FIELDS } from '@core/journeys/ui/JourneyProvider/journeyFields'
+import { journey as journeyFixture } from '@core/journeys/ui/JourneyProvider/JourneyProvider.mock'
 import { FlagsProvider } from '@core/shared/ui/FlagsProvider'
 
+import type {
+  CreateAiStarter,
+  CreateAiStarterVariables
+} from '../../../__generated__/CreateAiStarter'
+import { JourneyStatus } from '../../../__generated__/globalTypes'
 import { ADMIN_JOURNEY_AI_EDITING } from '../../libs/useAdminJourneyAiEditingQuery'
 import { GET_CUSTOM_DOMAINS } from '../../libs/useCustomDomainsQuery/useCustomDomainsQuery'
 import { AgentPromptProvider } from '../AgentPrompt/AgentPrompt'
-import { AgentSetup } from '../ConnectedAgents/AgentSetup/AgentSetup'
-import { McpOnboardingProvider } from '../McpOnboarding/McpOnboarding'
+import { AgentSetup } from '../ConnectedAgents/AgentSetup'
+import { McpOnboardingProvider } from '../McpOnboarding'
 
 import {
   AI_SETUP_PROFILE,
@@ -111,12 +118,20 @@ const journey = {
 const gospelPrompt =
   'Use NextSteps MCP to update the journey at https://your.nextstep.is/untitled-journey-actual-link. Make it a short, welcoming introduction to the Christian gospel for someone exploring faith.\n\nHelp the reader understand that God loves them and wants them to know him. Explain how sin separates us from God and how Jesus’ death and resurrection make it possible to be reconciled to God. Show what it means to respond by trusting Jesus as Savior and Lord. End with a gentle invitation to respond in faith or keep exploring.\n\nDecide how to split the story across cards so it flows naturally. Give readers meaningful choices they can tap, such as exploring a question, taking a moment to reflect, or continuing to the next part. Use relevant images where they help communicate the point of the card, and keep the text and buttons easy to read.\n\nWhichever path a reader takes, add further-reading links to the final card they land on. Choose resources that fit that ending and use link labels that tell readers what they’ll find.'
 const copied = 'Prompt copied. Paste it into your AI agent to try it out.'
-const starter = {
-  __typename: 'Journey',
+const starter: CreateAiStarter['journeyCreate'] = {
+  ...journeyFixture,
   id: 'created',
+  title: 'Untitled Journey',
   slug: 'untitled-journey-actual-link',
-  status: 'published',
-  team: { __typename: 'Team', id: 'team' }
+  status: JourneyStatus.published,
+  publishedAt: '2026-11-20T00:00:00Z',
+  blocks: [],
+  team: {
+    __typename: 'Team',
+    id: 'team',
+    title: 'My team',
+    publicTitle: null
+  }
 }
 function domainMock(teamId: string, hostname?: string) {
   return {
@@ -141,11 +156,11 @@ function domainMock(teamId: string, hostname?: string) {
   }
 }
 function starterMock(
-  result = vi.fn((_variables: Record<string, unknown>) => ({
+  result = vi.fn((_variables: CreateAiStarterVariables) => ({
     data: { journeyCreate: starter }
   })),
   delay = 0
-): MockedResponse {
+): MockedResponse<CreateAiStarter, CreateAiStarterVariables> {
   return {
     request: { query: CREATE_AI_STARTER, variables: () => true },
     result,
@@ -848,10 +863,10 @@ describe('AiSetupBanner', () => {
     connections([
       { connections: [{ ...grant, mode: 'edit' }], nextCursor: null }
     ])
-    const result = vi.fn((_variables: Record<string, unknown>) => ({
+    const result = vi.fn((_variables: CreateAiStarterVariables) => ({
       data: { journeyCreate: starter }
     }))
-    renderBanner({ mocks: [starterMock(result, 50)] })
+    const { cache } = renderBanner({ mocks: [starterMock(result, 50)] })
     const button = await action('Try now')
     fireEvent.click(button)
     fireEvent.click(button)
@@ -866,6 +881,13 @@ describe('AiSetupBanner', () => {
     expect(push.mock.invocationCallOrder[0]).toBeLessThan(
       writeText.mock.invocationCallOrder[0]
     )
+    expect(
+      cache.readFragment({
+        id: `Journey:${starter.id}`,
+        fragment: JOURNEY_FIELDS,
+        fragmentName: 'JourneyFields'
+      })
+    ).toEqual(starter)
   })
 
   it.each(['home', 'editor'])(
@@ -908,7 +930,7 @@ describe('AiSetupBanner', () => {
     connections([
       { connections: [{ ...grant, mode: 'edit' }], nextCursor: null }
     ])
-    const result = vi.fn((_variables: Record<string, unknown>) => ({
+    const result = vi.fn((_variables: CreateAiStarterVariables) => ({
       data: { journeyCreate: starter }
     }))
     renderBanner({
@@ -1080,7 +1102,7 @@ describe('AiSetupBanner', () => {
       { connections: [{ ...grant, mode: 'edit' }], nextCursor: null }
     ])
     writeText.mockRejectedValueOnce(new Error('denied'))
-    const result = vi.fn((_variables: Record<string, unknown>) => ({
+    const result = vi.fn((_variables: CreateAiStarterVariables) => ({
       data: { journeyCreate: starter }
     }))
     renderBanner({ mocks: [starterMock(result)] })
@@ -1098,7 +1120,7 @@ describe('AiSetupBanner', () => {
     connections([
       { connections: [{ ...grant, mode: 'edit' }], nextCursor: null }
     ])
-    const result = vi.fn((_variables: Record<string, unknown>) => ({
+    const result = vi.fn((_variables: CreateAiStarterVariables) => ({
       data: { journeyCreate: starter }
     }))
     renderBanner({ mocks: [starterMock(result), starterMock(result)] })
@@ -1113,7 +1135,7 @@ describe('AiSetupBanner', () => {
     connections([
       { connections: [{ ...grant, mode: 'edit' }], nextCursor: null }
     ])
-    const result = vi.fn((_variables: Record<string, unknown>) => ({
+    const result = vi.fn((_variables: CreateAiStarterVariables) => ({
       data: { journeyCreate: starter }
     }))
     renderBanner({ mocks: [starterMock(result, 50)] })
@@ -1322,7 +1344,7 @@ describe('AiSetupBanner', () => {
     connections([
       { connections: [{ ...grant, mode: 'edit' }], nextCursor: null }
     ])
-    const result = vi.fn((_variables: Record<string, unknown>) => ({
+    const result = vi.fn((_variables: CreateAiStarterVariables) => ({
       data: { journeyCreate: starter }
     }))
     const view = renderBanner({ mocks: [starterMock(result, 50)] })
@@ -1338,7 +1360,7 @@ describe('AiSetupBanner', () => {
     connections([
       { connections: [{ ...grant, mode: 'edit' }], nextCursor: null }
     ])
-    const result = vi.fn((_variables: Record<string, unknown>) => ({
+    const result = vi.fn((_variables: CreateAiStarterVariables) => ({
       data: { journeyCreate: starter }
     }))
     push.mockResolvedValueOnce(false)

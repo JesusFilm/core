@@ -9,6 +9,7 @@ import { readRequest } from '@core/yoga/mcp/readContract'
 
 import { getClient } from '../../../../test/client'
 import { journeysPrismaMock } from '../../../../test/journeysPrismaMock'
+import { mockMediaAllocations } from '../../../../test/mediaAllocationMock'
 import { prismaMock } from '../../../../test/prismaMock'
 import { cloudflareUploadProvider } from '../../../lib/mcpImageProvider'
 import type { McpUploadContext } from '../../../lib/mcpMediaUpload'
@@ -1114,6 +1115,7 @@ describe('cloudflareImage', () => {
 describe('MCP ordinary image resolvers with controlled authorization', () => {
   const id = 'mcp-d88b28b3-4464-4a6a-a2fc-e6ecbe34a61c'
   function fixture() {
+    mockMediaAllocations(prismaMock)
     const mcpUpload: McpUploadContext = {
       userId: 'alice',
       connectionId: 'connection',

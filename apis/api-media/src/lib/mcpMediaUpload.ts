@@ -1,11 +1,20 @@
-import { createHash } from 'node:crypto'
-
-import { Kind, getOperationAST, parse, valueFromASTUntyped } from 'graphql'
+import {
+  GraphQLError,
+  Kind,
+  getOperationAST,
+  parse,
+  valueFromASTUntyped
+} from 'graphql'
 import { type GraphQLParams } from 'graphql-yoga'
 import { z } from 'zod'
 
 import type { PrismaClient as JourneysDatabase } from '@core/prisma/journeys/client'
-import { Prisma, prisma } from '@core/prisma/media/client'
+import {
+  Prisma,
+  mediaTransactionScope,
+  prisma,
+  sourceTransaction
+} from '@core/prisma/media/client'
 import { assertDynamicRequest } from '@core/yoga/mcp/accessPolicy'
 import {
   mediaUploadKind,
@@ -24,6 +33,7 @@ import type { createVideoByDirectUpload } from '../schema/mux/video/service'
 
 import { resolveJourneyUploadTeamId } from './journeysAccess/journeysAccess'
 import { mediaJourneyWhere } from './mcpMediaAccess'
+import { reserveMediaAllocation } from './mcpMediaAllocation'
 import type { UploadExecutor } from './mcpMediaUploadExecution'
 
 export interface McpUploadContext {
@@ -251,7 +261,9 @@ export function createUploadContext(
 }
 
 /** Reserve the ordinary Media record before the provider call. A concurrent or
- * lost request cannot allocate twice; an uncertain reservation stays uncertain. */
+ * lost request cannot allocate twice; an uncertain reservation stays uncertain.
+ * Roll back fresh probes and retry under the source guard, keeping replay
+ * independent of source contention. */
 export async function reserveMcpUpload(context: McpUploadContext) {
   const request = context.input
   if (
@@ -259,53 +271,65 @@ export async function reserveMcpUpload(context: McpUploadContext) {
     request.input.kind === 'image_generation'
   )
     denied()
-  const digest = createHash('sha256')
-    .update(
-      JSON.stringify([context.connectionId, request.input.idempotencyKey])
-    )
-    .digest('hex')
+  await context.check()
   const image = request.input.kind === 'image_upload'
-  const uuid = `${digest.slice(0, 8)}-${digest.slice(8, 12)}-4${digest.slice(13, 16)}-a${digest.slice(17, 20)}-${digest.slice(20, 32)}`
-  // Cloudflare direct uploads forbid bare UUID custom IDs.
-  const id = image ? `mcp-${uuid}` : uuid
+  const { journeyId: _journeyId, ...input } = request.input
   const binding = {
     connectionId: context.connectionId,
     journeyId: context.journeyId,
     payloadHash: fingerprint(request.input)
   }
-  const existing = image
-    ? await prisma.cloudflareImage.findUnique({ where: { id } })
-    : await prisma.muxVideo.findUnique({ where: { id } })
-  if (existing) {
-    const previous = z
-      .object({ payloadHash: z.string() })
-      .safeParse(existing.mcpUpload)
-    if (
-      existing.userId !== context.userId ||
-      (existing.teamId !== null && existing.teamId !== context.teamId) ||
-      !uploadBindingMatches(existing.mcpUpload, context) ||
-      !previous.success ||
-      previous.data.payloadHash !== binding.payloadHash
-    )
-      denied()
-    if (!existing.uploadUrl) throw new Error('DEPENDENCY_UNAVAILABLE')
-    return { id, created: false }
-  }
-  if (context.stage === 'output') denied()
-  await context.check()
-  const teamId = await resolveJourneyUploadTeamId({
-    journeyId: context.journeyId,
-    userId: context.userId
-  })
-  const data = { id, userId: context.userId, teamId, mcpUpload: binding }
   try {
-    if (image)
-      await prisma.cloudflareImage.create({ data: { ...data, isAi: false } })
-    else
-      await prisma.muxVideo.create({
-        data: { ...data, name: request.input.file?.name }
+    const sourceGuardRequired = new Error('Media source guard required')
+    const reserve = async (tx: Prisma.TransactionClient, guarded = false) => {
+      const reservation = await reserveMediaAllocation(
+        tx,
+        context,
+        input,
+        context.stage === 'read'
+      )
+      const { id, created } = reservation
+      if (!created) {
+        const existing = image
+          ? await tx.cloudflareImage.findUnique({ where: { id } })
+          : await tx.muxVideo.findUnique({ where: { id } })
+        if (!existing) throw new Error('DEPENDENCY_UNAVAILABLE')
+        if (
+          existing.userId !== context.userId ||
+          (existing.teamId !== null && existing.teamId !== context.teamId) ||
+          !uploadBindingMatches(existing.mcpUpload, context)
+        )
+          denied()
+        return { reservation, available: !!existing.uploadUrl }
+      }
+      if (!guarded) throw sourceGuardRequired
+      const teamId = await resolveJourneyUploadTeamId({
+        journeyId: context.journeyId,
+        userId: context.userId
       })
+      const data = { id, userId: context.userId, teamId, mcpUpload: binding }
+      if (image)
+        await tx.cloudflareImage.create({ data: { ...data, isAi: false } })
+      else
+        await tx.muxVideo.create({
+          data: { ...data, name: input.file?.name }
+        })
+      return { reservation, available: true }
+    }
+    const { reservation, available } = await prisma
+      .$transaction((tx) => reserve(tx, !!mediaTransactionScope.getStore()))
+      .catch((error: unknown) => {
+        if (error !== sourceGuardRequired) throw error
+        return sourceTransaction(prisma, (tx) => reserve(tx, true))
+      })
+    await context.check()
+    if (!available) throw new Error('DEPENDENCY_UNAVAILABLE')
+    return reservation
   } catch (error) {
+    if (error instanceof Error && error.message === 'IDEMPOTENCY_KEY_REUSED')
+      throw new GraphQLError('IDEMPOTENCY_KEY_REUSED', {
+        extensions: { code: 'IDEMPOTENCY_KEY_REUSED' }
+      })
     if (
       error instanceof Prisma.PrismaClientKnownRequestError &&
       error.code === 'P2002'
@@ -313,8 +337,6 @@ export async function reserveMcpUpload(context: McpUploadContext) {
       throw new Error('DEPENDENCY_UNAVAILABLE', { cause: error })
     throw error
   }
-  await context.check()
-  return { id, created: true }
 }
 
 async function allocateMcpUpload<T>(
