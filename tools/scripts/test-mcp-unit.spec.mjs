@@ -10,7 +10,8 @@ import {
   symlinkSync,
   writeFileSync
 } from 'node:fs'
-import { dirname, resolve } from 'node:path'
+import { tmpdir } from 'node:os'
+import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { test } from 'vitest'
@@ -18,9 +19,7 @@ import { test } from 'vitest'
 const workspace = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 
 function runFixture(context, source) {
-  const temporaryRoot = '/tmp/phoebe-issue-11271'
-  mkdirSync(temporaryRoot, { recursive: true })
-  const directory = mkdtempSync(resolve(temporaryRoot, 'unit-runner-'))
+  const directory = mkdtempSync(join(tmpdir(), 'mcp-unit-'))
   context.onTestFinished(() =>
     rmSync(directory, { recursive: true, force: true })
   )
