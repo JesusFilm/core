@@ -1,5 +1,6 @@
 import { vi } from 'vitest'
 
+import { Prisma } from '@core/prisma/journeys/client'
 import { getUserFromPayload } from '@core/yoga/firebaseClient'
 
 import { mockQueueAdd } from '../../../test/bullmqMock'
@@ -236,14 +237,38 @@ describe('journeyTemplate', () => {
     expectNoChanges()
   })
 
-  it('does not enqueue work or recalculate if the write fails', async () => {
-    prismaMock.journey.update.mockRejectedValue(new Error('journey changed'))
+  it('asks the caller to reload when the checked journey has changed', async () => {
+    prismaMock.journey.update.mockRejectedValue(
+      new Prisma.PrismaClientKnownRequestError('record not found', {
+        code: 'P2025',
+        clientVersion: '7.0.0'
+      })
+    )
     const result = await setTemplate(
       journeyWithAccess({ journeyRole: 'owner' }),
       true
     )
 
-    expect(result).toHaveProperty('errors')
+    expect(result).toMatchObject({
+      errors: [
+        {
+          message: 'Journey changed. Reload the journey and try again.',
+          extensions: { code: 'CONFLICT' }
+        }
+      ]
+    })
+    expect(mockQueueAdd).not.toHaveBeenCalled()
+    expect(recalculateJourneyCustomizable).not.toHaveBeenCalled()
+  })
+
+  it('propagates other write failures without starting background work', async () => {
+    prismaMock.journey.update.mockRejectedValue(new Error('write failed'))
+    const result = await setTemplate(
+      journeyWithAccess({ journeyRole: 'owner' }),
+      true
+    )
+
+    expect(result).toMatchObject({ errors: [{ message: 'write failed' }] })
     expect(prismaMock.journey.update).toHaveBeenCalledOnce()
     expect(mockQueueAdd).not.toHaveBeenCalled()
     expect(recalculateJourneyCustomizable).not.toHaveBeenCalled()

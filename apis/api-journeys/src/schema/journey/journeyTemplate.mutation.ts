@@ -1,6 +1,6 @@
 import { GraphQLError } from 'graphql'
 
-import { prisma } from '@core/prisma/journeys/client'
+import { Prisma, prisma } from '@core/prisma/journeys/client'
 
 import { recalculateJourneyCustomizable } from '../../lib/recalculateJourneyCustomizable/recalculateJourneyCustomizable'
 import { queue as plausibleQueue } from '../../workers/plausible/queue'
@@ -48,18 +48,32 @@ builder.mutationField('journeyTemplate', (t) =>
             { extensions: { code: 'FORBIDDEN' } }
           )
 
-        const updatedJourney = await prisma.journey.update({
-          ...query,
-          where: {
-            id: journeyId,
-            teamId: journey.teamId,
-            template: journey.template,
-            deletedAt: null
-          },
-          data: {
-            template: args.input.template ?? undefined
-          }
-        })
+        const updatedJourney = await prisma.journey
+          .update({
+            ...query,
+            where: {
+              id: journeyId,
+              teamId: journey.teamId,
+              template: journey.template,
+              deletedAt: null
+            },
+            data: {
+              template: args.input.template ?? undefined
+            }
+          })
+          .catch((error: unknown) => {
+            if (
+              error instanceof Prisma.PrismaClientKnownRequestError &&
+              error.code === 'P2025'
+            )
+              throw new GraphQLError(
+                'Journey changed. Reload the journey and try again.',
+                {
+                  extensions: { code: 'CONFLICT' }
+                }
+              )
+            throw error
+          })
 
         if (args.input.template === true) {
           const FIVE_DAYS = 5 * 24 * 60 * 60
