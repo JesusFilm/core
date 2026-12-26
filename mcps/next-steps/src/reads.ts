@@ -214,8 +214,9 @@ export function createReadSession(
         ? Math.min(15000, deadlineAt - Date.now())
         : 15000
       if (timeoutMs <= 0) throw new Error('DEPENDENCY_UNAVAILABLE')
-      const response = z.object({ data: readResult }).parse(
-        await postJson(
+      let ownerResponse: unknown
+      try {
+        ownerResponse = await postJson(
           new URL('/mcp/reads', config.gatewayUrl).href,
           {
             request,
@@ -232,7 +233,17 @@ export function createReadSession(
           // Owning writes plan and execute within the gateway's 15s budget.
           timeoutMs
         )
-      )
+      } catch (error) {
+        if (
+          request.tool !== 'journey_history' ||
+          withholdHistoryMedia ||
+          outputClosed ||
+          Date.now() >= deadlineAt
+        )
+          throw error
+        return session.read(request, true)
+      }
+      const response = z.object({ data: readResult }).parse(ownerResponse)
       if (outputClosed) throw new Error('Sender closed')
       assertStructuredResultSize(response.data)
       if (

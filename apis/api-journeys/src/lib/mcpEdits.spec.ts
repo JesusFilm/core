@@ -2896,6 +2896,76 @@ describe('dynamic draft and published edit owner', () => {
     }
   )
 
+  it('withholds image undo beside typography redo after the initial Media gate denial', async () => {
+    const { invoke, edit, state, receipt, journey } =
+      await savedImageEdit('clear')
+    const { data: typography } = await (await invoke(edit())).json()
+    expect(
+      (
+        await invoke({
+          tool: 'journey_undo',
+          input: {
+            journeyId: 'journey',
+            entryId: typography.historyId,
+            expectedRevision: state().revision.toString(),
+            idempotencyKey: randomUUID()
+          }
+        })
+      ).status
+    ).toBe(200)
+    const authority = vi.mocked(postJson).getMockImplementation()!
+    vi.mocked(postJson).mockImplementation(async (url, body, token) => {
+      if (url.endsWith('/prepare') && (body as { media?: boolean }).media)
+        throw new Error('ACCESS_DENIED_OR_NOT_FOUND')
+      return authority(url, body, token)
+    })
+    const fetch = vi.fn().mockRejectedValue(new Error('Media unavailable'))
+    vi.stubGlobal('fetch', fetch)
+    const before = structuredClone(state())
+    const request: ReadRequest = {
+      tool: 'journey_history',
+      input: { journeyId: 'journey' }
+    }
+    expect((await invoke(request)).status).toBe(403)
+    expect(postJson).toHaveBeenCalledWith(
+      expect.stringContaining('/prepare'),
+      expect.objectContaining({ stage: 'read', media: true }),
+      expect.any(String)
+    )
+    vi.mocked(postJson).mockClear()
+    const refreshed = await invoke(request, {}, 'read', undefined, '2', true)
+    expect(refreshed.status).toBe(200)
+    const { data: owner } = await refreshed.json()
+    expect(owner).toMatchObject({
+      undoEntryId: receipt.historyId,
+      redoEntryId: typography.historyId,
+      entries: [
+        { entryId: receipt.historyId, eligible: false },
+        { entryId: typography.historyId, eligible: true, requiredFeatures: [] }
+      ]
+    })
+    expect(
+      (await invoke(request, {}, 'output', fingerprint(owner), '2', true))
+        .status
+    ).toBe(200)
+    for (const stage of ['read', 'output'])
+      expect(postJson).toHaveBeenCalledWith(
+        expect.stringContaining('/prepare'),
+        expect.objectContaining({ stage, media: false }),
+        expect.any(String)
+      )
+    expect(
+      (await invoke(request, {}, 'output', fingerprint({}), '2', true)).status
+    ).toBe(403)
+    journey.aiEditingEnabled = false
+    expect(
+      (await invoke(request, {}, 'output', fingerprint(owner), '2', true))
+        .status
+    ).toBe(403)
+    expect(fetch).not.toHaveBeenCalled()
+    expect(state()).toEqual(before)
+  })
+
   it('withholds Media restores on refresh after inspections succeed during read and stall only during output', async () => {
     const { invoke, edit, state, receipt, journey } =
       await savedImageEdit('clear')
