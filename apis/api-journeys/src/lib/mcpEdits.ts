@@ -187,6 +187,8 @@ export function createJourneyEditHandler(
       )
         throw new Error('ACCESS_DENIED_OR_NOT_FOUND')
       const operation = body.request
+      const withholdHistoryMedia =
+        'withholdHistoryMedia' in body && body.withholdHistoryMedia === true
       const historyMediaSignal =
         operation.tool === 'journey_history'
           ? AbortSignal.timeout(3000)
@@ -222,7 +224,11 @@ export function createJourneyEditHandler(
       })
       if (!resource) throw new Error('ACCESS_DENIED_OR_NOT_FOUND')
       let historyRequiresMedia = false
-      if (operation.tool === 'journey_history' && config.media) {
+      if (
+        operation.tool === 'journey_history' &&
+        config.media &&
+        !withholdHistoryMedia
+      ) {
         const entries = await historyEntries(
           db,
           claims.connectionId,
@@ -506,6 +512,16 @@ export function createJourneyEditHandler(
                 const retainedEntry = entries.find(
                   (value) => value.id === entry.entryId
                 )!
+                if (
+                  withholdHistoryMedia &&
+                  historyNeedsMediaInspection(
+                    retainedEntry.changes,
+                    entry.state
+                  )
+                ) {
+                  entry.eligible = false
+                  continue
+                }
                 if (
                   config.media &&
                   !mayReadMedia &&

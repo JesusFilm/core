@@ -38,6 +38,21 @@ journey content. A permission reduction before output still denies release.
 Missing authoring configuration projects an empty feature set. No flag state or
 targeting identity is exposed. See [authoring configuration](README.md#authoring-flags).
 
+If a history output check fails after the initial read, MCP can refresh once
+within the remaining request deadline. The authenticated internal
+`withholdHistoryMedia: true` option makes Journeys withhold next restores that
+need Media inspection in both passes, without calling Media or capturing its
+unrelated gate. Clears and source-independent actions retain their normal
+eligibility checks. MCP verifies that the buffered structured result matches its
+original projection, obtains a fresh owner page and current capabilities, then
+authorizes the replacement using its own full owner hash and exact wire hash.
+A failed refresh or second output check releases nothing. The option is accepted
+only for history reads and output checks, never for a write or public tool input.
+Gateway and Journeys must support this option before MCP uses the refresh path.
+Older participants reject it, so output remains denied rather than releasing a
+stale page during rollout or rollback. This does not change execution permission
+or feature requirements for any restore.
+
 Filtered command lists always remain on journey pages. The optional actor feature
 summary is omitted when it would push an otherwise full authorized page over the
 512 KiB limit; content is preserved. Refresh discovery or a smaller settings page

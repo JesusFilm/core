@@ -1165,7 +1165,8 @@ function fixture(hooks: JourneyEditHooks = {}, media = false) {
     overrides: Record<string, unknown> = {},
     stage: 'read' | 'output' | 'authoring' = 'read',
     dataHash?: string,
-    writerVersion = '2'
+    writerVersion = '2',
+    withholdHistoryMedia = false
   ) => {
     const credential = signEnvelope(
       {
@@ -1191,6 +1192,7 @@ function fixture(hooks: JourneyEditHooks = {}, media = false) {
     const body = JSON.stringify({
       request,
       stage,
+      ...(withholdHistoryMedia ? { withholdHistoryMedia: true } : {}),
       ...(stage === 'read' ? { authoringContractVersion: writerVersion } : {}),
       ...(stage === 'output' ? { outputHash: 'a'.repeat(64), dataHash } : {})
     })
@@ -2893,6 +2895,124 @@ describe('dynamic draft and published edit owner', () => {
       }
     }
   )
+
+  it('withholds Media restores on refresh after inspections succeed during read and stall only during output', async () => {
+    const { invoke, edit, state, receipt, journey } =
+      await savedImageEdit('clear')
+    const { data: typography } = await (await invoke(edit())).json()
+    expect(
+      (
+        await invoke({
+          tool: 'journey_undo',
+          input: {
+            journeyId: 'journey',
+            entryId: typography.historyId,
+            expectedRevision: state().revision.toString(),
+            idempotencyKey: randomUUID()
+          }
+        })
+      ).status
+    ).toBe(200)
+    const request: ReadRequest = {
+      tool: 'journey_history',
+      input: { journeyId: 'journey' }
+    }
+    const fetch = vi
+      .fn<typeof globalThis.fetch>()
+      .mockImplementation(async () =>
+        Response.json({ data: { requiresMediaLibrary: true } })
+      )
+    vi.stubGlobal('fetch', fetch)
+    const { data: original } = await (await invoke(request)).json()
+    expect(original.entries).toMatchObject([
+      { entryId: receipt.historyId, eligible: true },
+      { entryId: typography.historyId, eligible: true }
+    ])
+    expect(fetch).toHaveBeenCalledTimes(2)
+    const before = structuredClone(state())
+    vi.useFakeTimers()
+    const timeout = vi
+      .spyOn(AbortSignal, 'timeout')
+      .mockImplementation((ms) => {
+        const controller = new AbortController()
+        setTimeout(() => controller.abort(new Error('Media stalled')), ms)
+        return controller.signal
+      })
+    fetch.mockImplementation(
+      async (_url, options) =>
+        new Promise((_resolve, reject) => {
+          options!.signal!.addEventListener(
+            'abort',
+            () => reject(new Error('Media stalled')),
+            { once: true }
+          )
+        })
+    )
+    try {
+      const stale = invoke(request, {}, 'output', fingerprint(original))
+      await vi.advanceTimersByTimeAsync(3500)
+      expect((await stale).status).toBe(403)
+      vi.mocked(postJson).mockClear()
+      const pendingRefresh = invoke(request, {}, 'read', undefined, '2', true)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(fetch).toHaveBeenCalledTimes(3)
+      const refreshed = await pendingRefresh
+      expect(refreshed.status).toBe(200)
+      const { data: freshOwner } = await refreshed.json()
+      expect(freshOwner).toMatchObject({
+        undoEntryId: receipt.historyId,
+        redoEntryId: typography.historyId,
+        entries: [
+          { entryId: receipt.historyId, eligible: false },
+          {
+            entryId: typography.historyId,
+            eligible: true,
+            requiredFeatures: []
+          }
+        ]
+      })
+      expect(
+        (
+          await invoke(
+            request,
+            {},
+            'output',
+            fingerprint(freshOwner),
+            '2',
+            true
+          )
+        ).status
+      ).toBe(200)
+      expect(fetch).toHaveBeenCalledTimes(3)
+      for (const stage of ['read', 'output'])
+        expect(postJson).toHaveBeenCalledWith(
+          expect.stringContaining('/prepare'),
+          expect.objectContaining({ stage, media: false }),
+          expect.any(String)
+        )
+      expect(state()).toEqual(before)
+      expect(
+        (await invoke(request, {}, 'output', fingerprint(original), '2', true))
+          .status
+      ).toBe(403)
+      journey.aiEditingEnabled = false
+      expect(
+        (
+          await invoke(
+            request,
+            {},
+            'output',
+            fingerprint(freshOwner),
+            '2',
+            true
+          )
+        ).status
+      ).toBe(403)
+    } finally {
+      timeout.mockRestore()
+      vi.useRealTimers()
+    }
+  })
 
   it('keeps typography history independent of a closed Media source gate through output release', async () => {
     const { invoke, edit } = fixture({}, true)
