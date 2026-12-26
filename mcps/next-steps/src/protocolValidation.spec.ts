@@ -14,14 +14,13 @@ import {
   configuredMedia,
   unavailableMedia
 } from '@core/yoga/mcp/mediaAvailability'
+import { mediaStatusInput } from '@core/yoga/mcp/mediaJobContract'
 import {
   boundedJson,
   isContentWrite,
   maxToolInputBytes,
   readRequest
 } from '@core/yoga/mcp/readContract'
-
-import { mediaStatusInput } from '@core/yoga/mcp/mediaJobContract'
 
 import { createProtocolServer } from './protocol'
 import type { ReadSession } from './reads'
