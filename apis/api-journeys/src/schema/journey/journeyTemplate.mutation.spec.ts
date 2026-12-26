@@ -5,8 +5,8 @@ import { getUserFromPayload } from '@core/yoga/firebaseClient'
 import { mockQueueAdd } from '../../../test/bullmqMock'
 import { getClient } from '../../../test/client'
 import {
-  journeyThemeUser as user,
-  journeyWithAccess
+  journeyWithAccess,
+  journeyThemeUser as user
 } from '../../../test/journeyThemeAccess'
 import { prismaMock } from '../../../test/prismaMock'
 import { graphql } from '../../lib/graphql/subgraphGraphql'
@@ -46,7 +46,7 @@ describe('journeyTemplate', () => {
     })
   }
 
-  function setTemplate(journey: Journey, template: boolean) {
+  function setTemplate(journey: Journey, template?: boolean) {
     prismaMock.journey.findUnique.mockResolvedValue(journey)
     return client({
       document,
@@ -89,10 +89,13 @@ describe('journeyTemplate', () => {
     }
   )
 
-  it('does not grant publishers access to other teams’ local templates', async () => {
-    asPublisher()
-    await expectForbidden({ ...journeyWithAccess(), template: true })
-  })
+  it.each([false, true])(
+    'denies publishers without local access when template is %s',
+    async (template) => {
+      asPublisher()
+      await expectForbidden({ ...journeyWithAccess(), template })
+    }
+  )
 
   it.each([
     ['owner of a new copy', { journeyRole: 'owner' as const }],
@@ -142,23 +145,30 @@ describe('journeyTemplate', () => {
   })
 
   function globalJourney(journey: Journey): Journey {
+    const teamId = 'jfp-team'
     return {
       ...journey,
-      teamId: 'jfp-team',
+      teamId,
       team: {
         ...journey.team,
-        id: 'jfp-team',
-        userTeams: journey.team.userTeams.map((ut) => ({
-          ...ut,
-          teamId: 'jfp-team'
+        id: teamId,
+        userTeams: journey.team.userTeams.map((membership) => ({
+          ...membership,
+          teamId
         }))
       }
     }
   }
 
-  it('lets publishers convert their own copy for the global library', async () => {
+  it.each([
+    [
+      'their global copy',
+      globalJourney(journeyWithAccess({ journeyRole: 'owner' }))
+    ],
+    ['a local journey they edit', journeyWithAccess({ journeyRole: 'editor' })],
+    ['a journey in their team', journeyWithAccess({ teamRole: 'member' })]
+  ] as const)('lets publishers convert %s', async (_role, journey) => {
     asPublisher()
-    const journey = globalJourney(journeyWithAccess({ journeyRole: 'owner' }))
     prismaMock.journey.update.mockResolvedValue({ ...journey, template: true })
 
     const result = await setTemplate(journey, true)
@@ -189,6 +199,24 @@ describe('journeyTemplate', () => {
       await expectForbidden({ ...journey, template })
     }
   )
+
+  it('leaves the status unchanged when an editor omits the flag', async () => {
+    const journey = {
+      ...journeyWithAccess({ journeyRole: 'editor' }),
+      template: true
+    }
+    prismaMock.journey.update.mockResolvedValue(journey)
+
+    const result = await setTemplate(journey)
+
+    expect(result).toMatchObject({
+      data: { journeyTemplate: { template: true } }
+    })
+    expect(prismaMock.journey.update).toHaveBeenCalledWith(
+      expect.objectContaining({ data: { template: undefined } })
+    )
+    expect(mockQueueAdd).not.toHaveBeenCalled()
+  })
 
   it('excludes deleted journeys from the permission check', async () => {
     prismaMock.journey.findUnique.mockResolvedValue(null)
