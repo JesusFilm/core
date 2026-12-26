@@ -599,6 +599,15 @@ export function createJourneyReadHandler(
                   where: { requestId: claims.requestId }
                 })
               : undefined
+          if (
+            (mediaFailure.success ||
+              (witness?.status === 'settled' &&
+                witness.failureCode === 'IDEMPOTENCY_KEY_REUSED')) &&
+            (dataRequest.tool !== 'journey_media_start' ||
+              !config.editsEnabled ||
+              !canSignalJourneyActivity(allowed[0], claims.subject))
+          )
+            throw new Error('Access denied')
           let data: ReadResult
           if (dataRequest.tool === 'journey_activity') {
             await authority('accept', { credential, permitId })
@@ -611,25 +620,12 @@ export function createJourneyReadHandler(
               editHooks?.now
             )
           } else if (witness?.status === 'settled' && witness.failureCode) {
-            if (
-              witness.failureCode === 'IDEMPOTENCY_KEY_REUSED' &&
-              (dataRequest.tool !== 'journey_media_start' ||
-                !config.editsEnabled ||
-                !canSignalJourneyActivity(allowed[0], claims.subject))
-            )
-              throw new Error('Access denied')
             data = readFailure.parse({
               contractVersion: resultContractVersion,
               kind: 'read_failure',
               code: witness.failureCode
             })
           } else if (mediaFailure.success) {
-            if (
-              dataRequest.tool !== 'journey_media_start' ||
-              !config.editsEnabled ||
-              !canSignalJourneyActivity(allowed[0], claims.subject)
-            )
-              throw new Error('Access denied')
             data = mediaFailure.data
           } else {
             try {

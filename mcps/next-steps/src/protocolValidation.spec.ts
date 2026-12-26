@@ -881,9 +881,9 @@ describe('media allocation conflict results', () => {
         original,
         changed: {
           ...original,
-          ...(kind === 'image_generation'
-            ? { prompt: 'A different synthetic landscape' }
-            : { file: { ...original.file!, sha256: 'b'.repeat(64) } })
+          ...('file' in original
+            ? { file: { ...original.file, sha256: 'b'.repeat(64) } }
+            : { prompt: 'A different synthetic landscape' })
         }
       },
       {
@@ -898,7 +898,7 @@ describe('media allocation conflict results', () => {
     'returns the typed conflict at tools/call for $label and preserves the exact retry',
     async ({ original, changed }) => {
       const allocation = {
-        contractVersion: '1',
+        contractVersion: '1' as const,
         kind:
           original.kind === 'image_generation'
             ? 'media_sources'
@@ -909,7 +909,7 @@ describe('media allocation conflict results', () => {
           original.kind === 'image_generation' ? 'queued' : 'provider_allocated'
       }
       const failure = {
-        contractVersion: '1',
+        contractVersion: '1' as const,
         kind: 'read_failure',
         code: 'IDEMPOTENCY_KEY_REUSED'
       }
