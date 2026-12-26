@@ -420,7 +420,11 @@ describe('media status capability routing', () => {
       vi.stubGlobal('fetch', fetch)
       const request = readRequest.parse({
         tool: 'journey_media_status',
-        input: { journeyId: 'journey', jobId: permitId, ...(kind ? { kind } : {}) }
+        input: {
+          journeyId: 'journey',
+          jobId: permitId,
+          ...(kind ? { kind } : {})
+        }
       })
       const response = await invoke(
         request,
@@ -436,7 +440,9 @@ describe('media status capability routing', () => {
       expect(probeMediaAvailability).toHaveBeenCalledTimes(1)
       expect(fetch).not.toHaveBeenCalled()
       expect(
-        vi.mocked(postJson).mock.calls.some(([url]) => url.endsWith('/mcp/media'))
+        vi
+          .mocked(postJson)
+          .mock.calls.some(([url]) => url.endsWith('/mcp/media'))
       ).toBe(false)
     }
   )
