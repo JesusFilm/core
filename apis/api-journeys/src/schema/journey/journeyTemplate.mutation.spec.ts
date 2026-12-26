@@ -1,0 +1,223 @@
+import { vi } from 'vitest'
+
+import { getUserFromPayload } from '@core/yoga/firebaseClient'
+
+import { mockQueueAdd } from '../../../test/bullmqMock'
+import { getClient } from '../../../test/client'
+import {
+  journeyThemeUser as user,
+  journeyWithAccess
+} from '../../../test/journeyThemeAccess'
+import { prismaMock } from '../../../test/prismaMock'
+import { graphql } from '../../lib/graphql/subgraphGraphql'
+import { recalculateJourneyCustomizable } from '../../lib/recalculateJourneyCustomizable/recalculateJourneyCustomizable'
+
+import type { Journey } from './journey.acl'
+
+vi.mock('@core/yoga/firebaseClient', () => ({
+  getUserFromPayload: vi.fn()
+}))
+vi.mock(
+  '../../lib/recalculateJourneyCustomizable/recalculateJourneyCustomizable'
+)
+
+describe('journeyTemplate', () => {
+  const client = getClient({ headers: { authorization: 'token' } })
+  const document = graphql(`
+    mutation JourneyTemplate($id: ID!, $input: JourneyTemplateInput!) {
+      journeyTemplate(id: $id, input: $input) {
+        id
+        template
+      }
+    }
+  `)
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    vi.mocked(getUserFromPayload).mockReturnValue(user)
+    prismaMock.userRole.findUnique.mockResolvedValue(null)
+  })
+
+  function asPublisher(): void {
+    prismaMock.userRole.findUnique.mockResolvedValue({
+      id: 'roleId',
+      userId: user.id,
+      roles: ['publisher']
+    })
+  }
+
+  function setTemplate(journey: Journey, template: boolean) {
+    prismaMock.journey.findUnique.mockResolvedValue(journey)
+    return client({
+      document,
+      variables: { id: journey.id, input: { template } }
+    })
+  }
+
+  function expectNoChanges(): void {
+    expect(prismaMock.journey.update).not.toHaveBeenCalled()
+    expect(mockQueueAdd).not.toHaveBeenCalled()
+    expect(recalculateJourneyCustomizable).not.toHaveBeenCalled()
+  }
+
+  async function expectForbidden(journey: Journey): Promise<void> {
+    const result = await setTemplate(journey, !journey.template)
+
+    expect(result).toMatchObject({
+      errors: [{ extensions: { code: 'FORBIDDEN' } }]
+    })
+    expectNoChanges()
+  }
+
+  it.each([false, true])(
+    'rejects an unrelated guest when template is %s',
+    async (template) => {
+      vi.mocked(getUserFromPayload).mockReturnValue({ ...user, email: null })
+      await expectForbidden({ ...journeyWithAccess(), template })
+    }
+  )
+
+  it.each([
+    ['an unrelated user', {}],
+    ['a pending collaborator', { journeyRole: 'inviteRequested' }],
+    ['an editor', { journeyRole: 'editor' }],
+    ['a team member', { teamRole: 'member' }]
+  ] as const)(
+    'does not let %s convert a regular journey',
+    async (_role, access) => {
+      await expectForbidden(journeyWithAccess(access))
+    }
+  )
+
+  it('does not grant publishers access to other teams’ local templates', async () => {
+    asPublisher()
+    await expectForbidden({ ...journeyWithAccess(), template: true })
+  })
+
+  it.each([
+    ['owner of a new copy', { journeyRole: 'owner' as const }],
+    ['team manager', { teamRole: 'manager' as const }]
+  ])('lets the %s create a local template', async (_role, access) => {
+    const journey = journeyWithAccess(access)
+    prismaMock.journey.update.mockResolvedValue({ ...journey, template: true })
+
+    const result = await setTemplate(journey, true)
+
+    expect(result).toMatchObject({
+      data: { journeyTemplate: { id: journey.id, template: true } }
+    })
+    expect(prismaMock.journey.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          id: journey.id,
+          teamId: journey.teamId,
+          template: false,
+          deletedAt: null
+        },
+        data: { template: true }
+      })
+    )
+    expect(mockQueueAdd).toHaveBeenCalledWith(
+      'create-template-site',
+      expect.objectContaining({ templateId: journey.id }),
+      expect.anything()
+    )
+    expect(recalculateJourneyCustomizable).toHaveBeenCalledWith(journey.id)
+  })
+
+  it.each([
+    ['team member', { teamRole: 'member' as const }],
+    ['journey editor', { journeyRole: 'editor' as const }]
+  ])('lets a %s manage an existing local template', async (_role, access) => {
+    const journey = { ...journeyWithAccess(access), template: true }
+    prismaMock.journey.update.mockResolvedValue({ ...journey, template: false })
+
+    const result = await setTemplate(journey, false)
+
+    expect(result).toMatchObject({
+      data: { journeyTemplate: { template: false } }
+    })
+    expect(mockQueueAdd).not.toHaveBeenCalled()
+    expect(recalculateJourneyCustomizable).toHaveBeenCalledWith(journey.id)
+  })
+
+  function globalJourney(journey: Journey): Journey {
+    return {
+      ...journey,
+      teamId: 'jfp-team',
+      team: {
+        ...journey.team,
+        id: 'jfp-team',
+        userTeams: journey.team.userTeams.map((ut) => ({
+          ...ut,
+          teamId: 'jfp-team'
+        }))
+      }
+    }
+  }
+
+  it('lets publishers convert their own copy for the global library', async () => {
+    asPublisher()
+    const journey = globalJourney(journeyWithAccess({ journeyRole: 'owner' }))
+    prismaMock.journey.update.mockResolvedValue({ ...journey, template: true })
+
+    const result = await setTemplate(journey, true)
+
+    expect(result).toMatchObject({
+      data: { journeyTemplate: { template: true } }
+    })
+    expect(mockQueueAdd).toHaveBeenCalledOnce()
+  })
+
+  it('preserves publisher access to existing global templates', async () => {
+    asPublisher()
+    const journey = globalJourney({ ...journeyWithAccess(), template: true })
+    prismaMock.journey.update.mockResolvedValue({ ...journey, template: false })
+
+    const result = await setTemplate(journey, false)
+
+    expect(result).toMatchObject({
+      data: { journeyTemplate: { template: false } }
+    })
+    expect(mockQueueAdd).not.toHaveBeenCalled()
+  })
+
+  it.each([false, true])(
+    'requires publisher access on the global team when template is %s',
+    async (template) => {
+      const journey = globalJourney(journeyWithAccess({ teamRole: 'manager' }))
+      await expectForbidden({ ...journey, template })
+    }
+  )
+
+  it('excludes deleted journeys from the permission check', async () => {
+    prismaMock.journey.findUnique.mockResolvedValue(null)
+    const result = await client({
+      document,
+      variables: { id: 'missing', input: { template: true } }
+    })
+
+    expect(result).toMatchObject({
+      errors: [{ extensions: { code: 'NOT_FOUND' } }]
+    })
+    expect(prismaMock.journey.findUnique).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: 'missing', deletedAt: null }
+      })
+    )
+    expectNoChanges()
+  })
+
+  it('does not enqueue work or recalculate if the write fails', async () => {
+    prismaMock.journey.update.mockRejectedValue(new Error('journey changed'))
+    const result = await setTemplate(
+      journeyWithAccess({ journeyRole: 'owner' }),
+      true
+    )
+
+    expect(result).toHaveProperty('errors')
+    expect(prismaMock.journey.update).toHaveBeenCalledOnce()
+    expect(mockQueueAdd).not.toHaveBeenCalled()
+    expect(recalculateJourneyCustomizable).not.toHaveBeenCalled()
+  })
+})

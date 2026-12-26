@@ -8,7 +8,7 @@ import { builder } from '../builder'
 
 import { JourneyTemplateInput } from './inputs'
 import { JourneyRef } from './journey'
-import { Action, journeyAcl } from './journey.acl'
+import { Action, canManageTemplateField, journeyAcl } from './journey.acl'
 
 builder.mutationField('journeyTemplate', (t) =>
   t
@@ -24,7 +24,7 @@ builder.mutationField('journeyTemplate', (t) =>
         const journeyId = String(args.id)
 
         const journey = await prisma.journey.findUnique({
-          where: { id: journeyId },
+          where: { id: journeyId, deletedAt: null },
           include: {
             userJourneys: true,
             team: { include: { userTeams: true } }
@@ -35,19 +35,31 @@ builder.mutationField('journeyTemplate', (t) =>
             extensions: { code: 'NOT_FOUND' }
           })
 
-        const isGlobalTemplate = journey.team?.id === 'jfp-team'
-        if (
-          isGlobalTemplate &&
-          !journeyAcl(
-            Action.Manage,
-            { ...journey, template: journey.template },
-            context.user
-          )
-        )
+        const isLocalPromotion =
+          journey.teamId !== 'jfp-team' &&
+          journey.template !== true &&
+          args.input.template === true
+        const canChangeTemplate =
+          canManageTemplateField(journey, context.user) ||
+          (isLocalPromotion && journeyAcl(Action.Manage, journey, context.user))
+        if (!canChangeTemplate)
           throw new GraphQLError(
             'user is not allowed to change journey to or from a template',
             { extensions: { code: 'FORBIDDEN' } }
           )
+
+        const updatedJourney = await prisma.journey.update({
+          ...query,
+          where: {
+            id: journeyId,
+            teamId: journey.teamId,
+            template: journey.template,
+            deletedAt: null
+          },
+          data: {
+            template: args.input.template ?? undefined
+          }
+        })
 
         if (args.input.template === true) {
           const FIVE_DAYS = 5 * 24 * 60 * 60
@@ -64,13 +76,6 @@ builder.mutationField('journeyTemplate', (t) =>
           )
         }
 
-        const updatedJourney = await prisma.journey.update({
-          ...query,
-          where: { id: journeyId },
-          data: {
-            template: args.input.template ?? undefined
-          }
-        })
         await recalculateJourneyCustomizable(journeyId)
         return updatedJourney
       }
