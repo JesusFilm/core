@@ -1,8 +1,8 @@
 import { ApolloClient, ApolloLink, InMemoryCache, gql } from '@apollo/client'
 import { Observable, Observer } from 'rxjs'
 
-import { GET_JOURNEY_PUBLISH_PERMISSION } from '../../components/Editor/Toolbar/PublishButton/PublishButton'
 import { TYPOGRAPHY_BLOCK_UPDATE_CONTENT } from '../../components/Editor/Slider/Content/Canvas/InlineEditWrapper/TypographyEdit/TypographyEdit'
+import { GET_JOURNEY_PUBLISH_PERMISSION } from '../../components/Editor/Toolbar/PublishButton/PublishButton'
 import { ADMIN_JOURNEY_UPDATE_SUBSCRIPTION } from '../useAdminJourneyQuery/useAdminJourneyQuery'
 import { JOURNEY_NOTIFICATION_UPDATE } from '../useJourneyNotificationUpdate/useJourneyNotificationUpdate'
 
