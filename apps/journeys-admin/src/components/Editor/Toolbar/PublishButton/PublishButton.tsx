@@ -3,7 +3,7 @@ import { useMutation, useQuery } from '@apollo/client/react'
 import Button from '@mui/material/Button'
 import { useTranslation } from 'next-i18next/pages'
 import { useSnackbar } from 'notistack'
-import { ReactElement } from 'react'
+import { ReactElement, useEffect, useState } from 'react'
 
 import { useJourney } from '@core/journeys/ui/JourneyProvider'
 import { JOURNEY_FIELDS } from '@core/journeys/ui/JourneyProvider/journeyFields'
@@ -35,6 +35,11 @@ export function PublishButton(): ReactElement | null {
   const { journey } = useJourney()
   const { t } = useTranslation('apps-journeys-admin')
   const { enqueueSnackbar } = useSnackbar()
+  const [publishedJourneyId, setPublishedJourneyId] = useState<string>()
+  useEffect(() => {
+    if (journey?.id === publishedJourneyId && journey?.status !== 'draft')
+      setPublishedJourneyId(undefined)
+  }, [journey?.id, journey?.status, publishedJourneyId])
   const eligible = journey?.status === 'draft' && journey.template !== true
   const { data } = useQuery<
     GetJourneyPublishPermission,
@@ -58,6 +63,7 @@ export function PublishButton(): ReactElement | null {
       })
       if (result.data?.journeyPublish == null)
         throw new Error('Publish refused')
+      setPublishedJourneyId(journey.id)
       enqueueSnackbar(t('Journey published'), { variant: 'success' })
     } catch {
       enqueueSnackbar(
@@ -70,6 +76,7 @@ export function PublishButton(): ReactElement | null {
     <Button
       variant="contained"
       loading={loading}
+      disabled={publishedJourneyId === journey.id}
       onClick={() => {
         void handlePublish()
       }}

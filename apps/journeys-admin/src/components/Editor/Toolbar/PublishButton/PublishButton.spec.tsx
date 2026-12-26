@@ -5,7 +5,7 @@ import Typography from '@mui/material/Typography'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { GraphQLError } from 'graphql'
 import { SnackbarProvider } from 'notistack'
-import { ReactElement } from 'react'
+import { ReactElement, ReactNode } from 'react'
 import { Observable, Observer, of } from 'rxjs'
 
 import { JourneyProvider } from '@core/journeys/ui/JourneyProvider'
@@ -110,6 +110,8 @@ describe('Publish across snapshot replacement', () => {
       )
       vi.mocked(getEditorSnapshotLink).mockReturnValue(snapshots)
       let publishObserver: Observer<ApolloLink.Result> | undefined
+      let refreshObserver: Observer<ApolloLink.Result> | undefined
+      let holdRefresh = false
       let noticeObserver: Observer<ApolloLink.Result> | undefined
       let notice: JourneyUpdateNotice = {
         revision: '0',
@@ -119,6 +121,7 @@ describe('Publish across snapshot replacement', () => {
       }
       let serverJourney = draft
       const publishDisposed = vi.fn()
+      const publishRequested = vi.fn()
       const client = new ApolloClient({
         cache,
         link: ApolloLink.from([
@@ -129,6 +132,7 @@ describe('Publish across snapshot replacement', () => {
               case 'GetJourneyPublishPermission':
                 return of({ data: { journeyPublishPermission: true } })
               case 'PublishDraftJourney':
+                publishRequested()
                 return new Observable((observer) => {
                   publishObserver = observer
                   return publishDisposed
@@ -140,6 +144,10 @@ describe('Publish across snapshot replacement', () => {
               case 'AdminJourneyUpdate':
                 return of({ data: { adminJourneyUpdate: notice } })
               case 'GetAdminJourney':
+                if (holdRefresh)
+                  return new Observable((observer) => {
+                    refreshObserver = observer
+                  })
                 return of({ data: { journey: serverJourney } })
               case 'GetStepBlocksWithPosition':
                 return of({ data: { blocks: [] } })
@@ -190,6 +198,7 @@ describe('Publish across snapshot replacement', () => {
         blocks: [{ ...draft.blocks[0], content: 'Latest server content' }]
       }
       notice = { ...notice, currentRevision: '3' }
+      holdRefresh = true
       await act(async () => {
         if (outcome === 'network error') {
           publishObserver?.error(new Error('offline'))
@@ -218,6 +227,19 @@ describe('Publish across snapshot replacement', () => {
           outcome === 'success' ? errorMessage : 'Journey published'
         )
       ).not.toBeInTheDocument()
+      await waitFor(() => expect(refreshObserver).toBeDefined())
+      const publishButton = screen.getByRole('button', { name: /^Publish$/ })
+      if (outcome === 'success') {
+        expect(publishButton).toBeDisabled()
+        fireEvent.click(publishButton)
+        expect(publishRequested).toHaveBeenCalledOnce()
+      } else {
+        expect(publishButton).toBeEnabled()
+      }
+      act(() => {
+        refreshObserver?.next({ data: { journey: serverJourney } })
+        refreshObserver?.complete()
+      })
       await screen.findByText('Latest server title')
       await waitFor(() =>
         expect(screen.getByTestId('journey-status')).toHaveTextContent(status)
@@ -364,33 +386,46 @@ describe('ordinary human Publish', () => {
         }
       }
     }))
-    render(
-      <MockedProvider
-        cache={cache}
-        mocks={[
-          {
-            request: {
-              query: GET_JOURNEY_PUBLISH_PERMISSION,
-              variables: { id: fixture.id }
-            },
-            result: { data: { journeyPublishPermission: true } }
-          },
-          {
-            request: {
-              query: PUBLISH_DRAFT_JOURNEY,
-              variables: { id: fixture.id }
-            },
-            result: published
-          }
-        ]}
-      >
-        <SnackbarProvider>
-          <JourneyProvider value={{ journey: fixture }}>
-            <PublishButton />
-          </JourneyProvider>
-        </SnackbarProvider>
-      </MockedProvider>
+    const renderButton = (journey = fixture): ReactElement => (
+      <JourneyProvider value={{ journey }}>
+        <PublishButton />
+      </JourneyProvider>
     )
+    const { rerender } = render(renderButton(), {
+      wrapper: ({ children }: { children: ReactNode }): ReactElement => (
+        <MockedProvider
+          cache={cache}
+          mocks={[
+            {
+              request: {
+                query: GET_JOURNEY_PUBLISH_PERMISSION,
+                variables: { id: fixture.id }
+              },
+              maxUsageCount: 3,
+              result: { data: { journeyPublishPermission: true } }
+            },
+            {
+              request: {
+                query: GET_JOURNEY_PUBLISH_PERMISSION,
+                variables: { id: 'another-journey' }
+              },
+              result: { data: { journeyPublishPermission: true } }
+            },
+            {
+              request: {
+                query: PUBLISH_DRAFT_JOURNEY,
+                variables: { id: fixture.id }
+              },
+              result: published
+            }
+          ]}
+        >
+          <SnackbarProvider>
+            <ThemeProvider>{children}</ThemeProvider>
+          </SnackbarProvider>
+        </MockedProvider>
+      )
+    })
     fireEvent.click(await screen.findByRole('button', { name: /^Publish$/ }))
     await screen.findByText('Journey published')
     expect(published).toHaveBeenCalledOnce()
@@ -406,6 +441,18 @@ describe('ordinary human Publish', () => {
         variables: { id: fixture.id }
       })?.adminJourney?.aiEditingEnabled
     ).toBe(true)
+    const publishButton = screen.getByRole('button', { name: /^Publish$/ })
+    expect(publishButton).toBeDisabled()
+    fireEvent.click(publishButton)
+    expect(published).toHaveBeenCalledOnce()
+    rerender(renderButton({ ...fixture, id: 'another-journey' }))
+    expect(await screen.findByRole('button', { name: /^Publish$/ })).toBeEnabled()
+    rerender(renderButton())
+    expect(await screen.findByRole('button', { name: /^Publish$/ })).toBeDisabled()
+    rerender(renderButton({ ...fixture, status: JourneyStatus.published }))
+    expect(screen.queryByRole('button', { name: /^Publish$/ })).toBeNull()
+    rerender(renderButton())
+    expect(await screen.findByRole('button', { name: /^Publish$/ })).toBeEnabled()
   })
 
   it('hides Publish from a journey-only Editor', async () => {
