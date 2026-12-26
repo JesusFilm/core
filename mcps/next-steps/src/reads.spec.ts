@@ -284,12 +284,12 @@ describe('versioned owning-service results', () => {
       try {
         const reads = session()
         fetchMock.mockResolvedValueOnce(Response.json({ data }))
-        await reads.read(request)
+        const bufferedData = await reads.read(request)
         const body = Buffer.from(
           JSON.stringify({
             jsonrpc: '2.0',
             id: 7,
-            result: { structuredContent: data }
+            result: { structuredContent: bufferedData }
           })
         )
         fetchMock
@@ -304,11 +304,14 @@ describe('versioned owning-service results', () => {
           .mockImplementationOnce(async () => {
             if (phase === 'during-read') vi.setSystemTime(deadlineAt)
             return Response.json({
-              data: {
-                ...data,
-                state: 'ready',
-                asset: { id: 'must-not-release' }
-              }
+              data:
+                request.tool === 'journey_history'
+                  ? { ...data, revision: '4' }
+                  : {
+                      ...data,
+                      state: 'ready',
+                      asset: { id: 'must-not-release' }
+                    }
             })
           })
           .mockImplementationOnce(async () => {
