@@ -77,9 +77,6 @@
       "apis/api-journeys/src/lib/mcpStructure.spec.ts",
       "apis/api-journeys/src/lib/mcpMediaClient.spec.ts",
       "apis/api-journeys/src/lib/journeyAiEditing.spec.ts",
-      "apis/api-journeys/src/schema/journey/journeyDuplicate.mutation.spec.ts",
-      "apis/api-journeys/src/lib/journeyAiEditingSchema.spec.ts",
-      "apis/api-journeys/src/schema/journey/journey.aiEditingEnabled.spec.ts",
       "apis/api-journeys/src/lib/mcpDiscovery.spec.ts",
       "apis/api-journeys/src/lib/mcpReads.spec.ts",
       "apis/api-journeys/src/lib/mcpActivity.spec.ts",
@@ -87,16 +84,27 @@
       "apis/api-journeys/src/lib/mcpJourneyPlanning.spec.ts",
       "apis/api-journeys/src/lib/journeyEditEvents.spec.ts",
       "apis/api-journeys/src/lib/adminJourneySaves.spec.ts",
-      "apis/api-journeys/src/lib/adminSaveRouting.spec.ts",
       "apis/api-journeys/src/lib/mcpPublicDelivery.spec.ts",
       "apis/api-journeys/src/workers/revalidate/service/publicDelivery.spec.ts",
       "apis/api-journeys/src/workers/revalidate/service/service.spec.ts",
       "apis/api-journeys/src/lib/adminJourneyUpdates.spec.ts",
-      "apis/api-journeys/src/schema/journeyProfile/getJourneyProfile.query.spec.ts",
-      "apis/api-journeys/src/schema/journeyProfile/journeyProfileUpdate.mutation.spec.ts",
       "apis/api-journeys/src/lib/mcpMediaUploadClient.spec.ts",
-      "apis/api-journeys/src/schema/journey/journeyCreate.mutation.spec.ts",
-      "apis/api-journeys/src/lib/syncMailChimp.spec.ts"
+      "apis/api-journeys/src/lib/syncMailChimp.spec.ts",
+      "apis/api-journeys/src/lib/adminActionScope.spec.ts",
+      "apis/api-journeys/src/lib/createAiStarterJourney.spec.ts",
+      "apis/api-journeys/src/schema/journey/journeyCreation.unit.spec.ts",
+      "apis/api-journeys/src/schema/journeyProfile/journeyProfile.unit.spec.ts"
+    ],
+    "coverageSources": [
+      "apis/api-journeys/src/lib/adminActionScope.ts",
+      "apis/api-journeys/src/lib/adminJourneySaves.ts",
+      "apis/api-journeys/src/lib/createAiStarterJourney.ts",
+      "apis/api-journeys/src/lib/journeyAiEditing.ts",
+      "apis/api-journeys/src/lib/mcpDiscovery.ts",
+      "apis/api-journeys/src/schema/journey/journeyCreate.mutation.ts",
+      "apis/api-journeys/src/schema/journey/journeyDuplicate.mutation.ts",
+      "apis/api-journeys/src/schema/journeyProfile/getJourneyProfile.query.ts",
+      "apis/api-journeys/src/schema/journeyProfile/journeyProfileUpdate.mutation.ts"
     ]
   },
   "api-gateway": {
@@ -117,11 +125,18 @@
       "apis/api-media/src/schema/cloudflare/image/service.spec.ts",
       "apis/api-media/src/schema/mux/video/service.spec.ts",
       "apis/api-media/src/schema/cloudflare/image/generation.spec.ts",
-      "apis/api-media/src/schema/cloudflare/image/image.spec.ts",
       "apis/api-media/src/lib/mcpMediaUpload.spec.ts",
-      "apis/api-media/src/schema/mux/video/video.spec.ts",
       "apis/api-media/src/lib/mcpMediaUploadExecution.spec.ts",
-      "apis/api-media/src/lib/mcpMediaUploadAllocation.spec.ts"
+      "apis/api-media/src/lib/mcpMediaUploadAllocation.spec.ts",
+      "apis/api-media/src/schema/cloudflare/image/image.unit.spec.ts",
+      "apis/api-media/src/schema/mux/video/video.unit.spec.ts",
+      "apis/api-media/src/lib/mcpImageUploadStatus.spec.ts"
+    ],
+    "coverageSources": [
+      "apis/api-media/src/schema/cloudflare/image/image.ts",
+      "apis/api-media/src/schema/mux/video/video.ts",
+      "apis/api-media/src/lib/mcpMediaUpload.ts",
+      "apis/api-media/src/lib/mcpImageUploadStatus.ts"
     ]
   },
   "journeys-admin": {
