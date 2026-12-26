@@ -1065,24 +1065,57 @@ describe('media allocation conflict results', () => {
     }
   )
 
-  it.each(['IDEMPOTENCY_KEY_REUSED', 'ACCESS_DENIED_OR_NOT_FOUND'])(
-    'masks the unverified %s exception at tools/call',
-    async (code) => {
-      const read = vi
-        .fn<ReadSession['read']>()
-        .mockRejectedValue(new Error(code))
-      await withProtocol(read, async (call) => {
-        expect(
-          await call('journey_media_start', startInput('image_upload'))
-        ).toMatchObject({
-          result: {
-            isError: true,
-            structuredContent: { code: 'ACCESS_DENIED_OR_NOT_FOUND' }
-          }
-        })
+  it.each([
+    'IDEMPOTENCY_KEY_REUSED',
+    'LIMIT_EXCEEDED',
+    'ACCESS_DENIED_OR_NOT_FOUND'
+  ])('masks the unverified %s exception at tools/call', async (code) => {
+    const read = vi.fn<ReadSession['read']>().mockRejectedValue(new Error(code))
+    await withProtocol(read, async (call) => {
+      expect(
+        await call('journey_media_start', startInput('image_upload'))
+      ).toMatchObject({
+        result: {
+          isError: true,
+          structuredContent: { code: 'ACCESS_DENIED_OR_NOT_FOUND' }
+        }
       })
+    })
+  })
+})
+
+describe('generation quota protocol', () => {
+  it('returns an authorized quota denial with waiting guidance at tools/call', async () => {
+    const failure = {
+      contractVersion: '1' as const,
+      kind: 'read_failure',
+      code: 'LIMIT_EXCEEDED'
     }
-  )
+    const read = vi.fn<ReadSession['read']>().mockResolvedValue(failure)
+    await withProtocol(read, async (call) => {
+      expect(
+        await call('journey_media_start', {
+          journeyId: 'journey',
+          kind: 'image_generation',
+          prompt: 'A synthetic landscape',
+          idempotencyKey: 'quota'
+        })
+      ).toMatchObject({
+        result: {
+          isError: true,
+          content: [
+            {
+              type: 'text',
+              text: expect.stringMatching(
+                /LIMIT_EXCEEDED:.*generation.*[Ww]ait/
+              )
+            }
+          ],
+          structuredContent: failure
+        }
+      })
+    })
+  })
 })
 
 describe('media start input contract', () => {

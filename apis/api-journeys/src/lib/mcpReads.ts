@@ -458,11 +458,13 @@ export function createJourneyReadHandler(
               where: { requestId: claims.requestId }
             })
           : undefined
-      const settledMediaConflict =
+      const settledMediaFailure =
         settledExecution?.status === 'settled' &&
-        settledExecution.failureCode === 'IDEMPOTENCY_KEY_REUSED'
+        ['IDEMPOTENCY_KEY_REUSED', 'LIMIT_EXCEEDED'].includes(
+          settledExecution.failureCode ?? ''
+        )
       const mediaSearch =
-        !settledMediaConflict &&
+        !settledMediaFailure &&
         (dataRequest.tool === 'journey_media_search' || mediaJob)
           ? isFileUpload(dataRequest)
             ? await uploadMediaRequest(
@@ -602,7 +604,9 @@ export function createJourneyReadHandler(
           if (
             (mediaFailure.success ||
               (witness?.status === 'settled' &&
-                witness.failureCode === 'IDEMPOTENCY_KEY_REUSED')) &&
+                (witness.failureCode === 'IDEMPOTENCY_KEY_REUSED' ||
+                  (dataRequest.tool === 'journey_media_start' &&
+                    witness.failureCode === 'LIMIT_EXCEEDED')))) &&
             (dataRequest.tool !== 'journey_media_start' ||
               !config.editsEnabled ||
               !canSignalJourneyActivity(allowed[0], claims.subject))

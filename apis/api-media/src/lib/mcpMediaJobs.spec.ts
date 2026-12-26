@@ -288,8 +288,8 @@ function fixture(hooks: Parameters<typeof createMediaJobs>[3] = {}) {
     active: (value: number) => {
       active = value
     },
-    advance: () => {
-      now = new Date(now.getTime() + 3600001)
+    advance: (milliseconds = 3600001) => {
+      now = new Date(now.getTime() + milliseconds)
     },
     admit: () =>
       service.admit(context, {
@@ -797,28 +797,82 @@ describe('media job owner with controlled database and authority', () => {
     }
   )
 
-  it('enforces generation concurrency and dispatched usage before effects', async () => {
+  it.each(['concurrency', 'rolling usage'])(
+    'rejects generation over the %s quota before allocation or provider effects',
+    async (limit) => {
+      const f = fixture()
+      if (limit === 'concurrency') f.active(1)
+      else f.usage(10)
+      await expect(f.admit()).rejects.toThrow('LIMIT_EXCEEDED')
+      expect(f.jobs.size).toBe(0)
+      expect(f.allocations.size).toBe(0)
+      expect(f.media.mcpMediaJob.create).not.toHaveBeenCalled()
+      expect(f.providerCallCount()).toBe(0)
+    }
+  )
+
+  it('returns the original generation on an exact retry even when both quotas are full', async () => {
     const f = fixture()
+    const id = await f.start('image_generation')
     f.active(1)
-    await expect(
-      f.service.admit(context, {
-        kind: 'image_generation',
-        idempotencyKey: 'generate',
-        prompt: 'Explicit request'
-      })
-    ).rejects.toThrow('LIMIT_EXCEEDED')
-    f.active(0)
     f.usage(10)
-    await expect(
-      f.service.admit(context, {
-        kind: 'image_generation',
-        idempotencyKey: 'generate',
-        prompt: 'Explicit request'
-      })
-    ).rejects.toThrow('LIMIT_EXCEEDED')
-    expect(f.media.mcpMediaJob.create).not.toHaveBeenCalled()
-    expect(f.generation.dispatch).not.toHaveBeenCalled()
+    expect(await f.start('image_generation')).toBe(id)
+    expect(f.jobs.size).toBe(1)
+    expect(f.allocations.size).toBe(1)
+    expect(f.generation.dispatch).toHaveBeenCalledTimes(1)
   })
+
+  it('excludes a dispatch exactly 24 hours old and future dispatches from the rolling quota', async () => {
+    const f = fixture()
+    const oldest = new Date('2026-12-01T00:00:00.001Z')
+    const dispatches = [
+      oldest,
+      ...Array.from({ length: 9 }, () => new Date('2026-12-01T12:00:00Z')),
+      new Date('2026-12-03T00:00:00Z')
+    ]
+    f.media.mcpMediaJob.count.mockImplementation((args) => {
+      if (!args?.where?.dispatchedAt) return resolved(0)
+      const window = args.where.dispatchedAt as { gt: Date; lte: Date }
+      return resolved(
+        dispatches.filter((time) => time > window.gt && time <= window.lte)
+          .length
+      )
+    })
+    await expect(f.admit()).rejects.toThrow('LIMIT_EXCEEDED')
+    expect(f.jobs.size).toBe(0)
+    expect(f.allocations.size).toBe(0)
+    expect(f.providerCallCount()).toBe(0)
+    f.advance(1)
+    const id = await f.admit()
+    expect(f.jobs.has(id)).toBe(true)
+    expect(f.media.mcpMediaJob.count).toHaveBeenCalledWith({
+      where: {
+        userId: context.userId,
+        kind: 'image_generation',
+        dispatchedAt: {
+          gt: oldest,
+          lte: new Date('2026-12-02T00:00:00.001Z')
+        }
+      }
+    })
+    await f.service.resume(context, id)
+    expect(f.generation.dispatch).toHaveBeenCalledTimes(1)
+  })
+
+  it.each(['concurrency', 'rolling usage'])(
+    'hides the %s quota from a revoked caller',
+    async (limit) => {
+      const f = fixture()
+      if (limit === 'concurrency') f.active(1)
+      else f.usage(10)
+      f.deny()
+      await expect(f.admit()).rejects.toThrow('ACCESS_DENIED_OR_NOT_FOUND')
+      expect(f.media.mcpMediaJob.count).not.toHaveBeenCalled()
+      expect(f.jobs.size).toBe(0)
+      expect(f.allocations.size).toBe(0)
+      expect(f.providerCallCount()).toBe(0)
+    }
+  )
 
   it('dispatches after committing sending even when an advisory job lookup would fail', async () => {
     vi.useFakeTimers({ now: new Date('2026-12-02T00:00:00Z') })

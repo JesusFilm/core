@@ -57,6 +57,11 @@ const uncertainWriteGuidance =
   ' If an outcome is unconfirmed, retry the exact idempotencyKey and payload, including the old expectedRevision. Never use a new key or revision while the outcome remains uncertain.'
 
 function failureMessage(code: string, toolName: string): string {
+  if (code === 'LIMIT_EXCEEDED' && toolName === 'journey_media_start')
+    return (
+      code +
+      ': Image generation allows one active job and ten dispatches per user in a rolling 24-hour window. Wait for the active job to finish or for a dispatch to leave that window before starting another generation.'
+    )
   const contentWrite = [
     'journey_edit',
     'journey_undo',
