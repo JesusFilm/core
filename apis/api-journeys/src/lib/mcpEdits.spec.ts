@@ -3274,10 +3274,14 @@ describe('dynamic draft and published edit owner', () => {
       return current
     }
     function captionCommands(
-      subtitleLanguageId = '21046'
+      subtitleLanguageId = '21046',
+      languageFirst = true
     ): EditInput['commands'] {
-      return [
-        { type: 'journey_details_set', languageId: '21046' },
+      const language: EditInput['commands'][number] = {
+        type: 'journey_details_set',
+        languageId: '21046'
+      }
+      const video: EditInput['commands'] = [
         {
           type: 'step_add',
           key: 'video_step',
@@ -3292,66 +3296,102 @@ describe('dynamic draft and published edit owner', () => {
           settings: { showGeneratedSubtitles: true, subtitleLanguageId }
         }
       ]
+      return languageFirst ? [language, ...video] : [...video, language]
     }
 
-    it('saves matching planned-language captions and restores them through undo and redo', async () => {
-      const { invoke, edit, state, journey } = captionFixture()
-      const saved = await invoke(edit(captionCommands()))
-      expect(saved.status).toBe(200)
-      expect(journey.languageId).toBe('21046')
-      const video = state().blocks.find(
-        ({ typename }) => typename === 'VideoBlock'
-      )!
-      expect(video).toMatchObject({
-        subtitleLanguageId: '21046',
-        showGeneratedSubtitles: true,
-        deletedAt: null
-      })
-      for (const tool of ['journey_undo', 'journey_redo'] as const) {
-        const response = await invoke({
-          tool,
-          input: {
-            journeyId: 'journey',
-            expectedRevision: state().revision.toString(),
-            idempotencyKey: randomUUID(),
-            entryId: state().history[0].id
+    it.each([true, false])(
+      'saves matching captions through the planner and undo/redo, language first: %s',
+      async (languageFirst) => {
+        const { invoke, edit, state, journey } = captionFixture()
+        const saved = await invoke(
+          edit(captionCommands('21046', languageFirst))
+        )
+        expect(saved.status).toBe(200)
+        expect(journey.languageId).toBe('21046')
+        const video = state().blocks.find(
+          ({ typename }) => typename === 'VideoBlock'
+        )!
+        expect(video).toMatchObject({
+          subtitleLanguageId: '21046',
+          showGeneratedSubtitles: true,
+          deletedAt: null
+        })
+        for (const tool of ['journey_undo', 'journey_redo'] as const) {
+          const response = await invoke({
+            tool,
+            input: {
+              journeyId: 'journey',
+              expectedRevision: state().revision.toString(),
+              idempotencyKey: randomUUID(),
+              entryId: state().history[0].id
+            }
+          })
+          expect(response.status).toBe(200)
+          expect(journey.languageId).toBe(
+            tool === 'journey_redo' ? '21046' : '529'
+          )
+          expect(
+            state().blocks.find(({ id }) => id === video.id)?.deletedAt === null
+          ).toBe(tool === 'journey_redo')
+        }
+        expect(state().history).toHaveLength(1)
+      }
+    )
+
+    it.each([true, false])(
+      'rejects a final-language mismatch atomically, language first: %s',
+      async (languageFirst) => {
+        const { invoke, edit, state, journey } = captionFixture()
+        const before = structuredClone(state())
+        const response = await invoke(
+          edit(captionCommands('529', languageFirst))
+        )
+        expect(response.status).toBe(403)
+        expect(journey.languageId).toBe('529')
+        expect(state()).toEqual(before)
+      }
+    )
+
+    it.each(
+      [true, false].flatMap((languageFirst) =>
+        (['after_content', 'after_history'] as const).map((checkpoint) => ({
+          languageFirst,
+          checkpoint
+        }))
+      )
+    )(
+      'rolls back language, media and history at $checkpoint, language first: $languageFirst',
+      async ({ languageFirst, checkpoint }) => {
+        let reachedContent = false
+        const { invoke, edit, state, journey } = captionFixture({
+          checkpoint: async (point) => {
+            if (point !== checkpoint) return
+            reachedContent = true
+            expect(journey.languageId).toBe('21046')
+            expect(state().blocks).toEqual(
+              expect.arrayContaining([
+                expect.objectContaining({
+                  typename: 'VideoBlock',
+                  subtitleLanguageId: '21046',
+                  showGeneratedSubtitles: true
+                })
+              ])
+            )
+            expect(state().history).toHaveLength(
+              checkpoint === 'after_history' ? 1 : 0
+            )
+            throw new Error('Controlled rollback')
           }
         })
-        expect(response.status).toBe(200)
-        expect(journey.languageId).toBe(
-          tool === 'journey_redo' ? '21046' : '529'
-        )
+        const before = structuredClone(state())
         expect(
-          state().blocks.find(({ id }) => id === video.id)?.deletedAt === null
-        ).toBe(tool === 'journey_redo')
+          (await invoke(edit(captionCommands('21046', languageFirst)))).status
+        ).not.toBe(200)
+        expect(reachedContent).toBe(true)
+        expect(journey.languageId).toBe('529')
+        expect(state()).toEqual(before)
       }
-      expect(state().history).toHaveLength(1)
-    })
-
-    it('rejects an old-language caption without saving the language or content', async () => {
-      const { invoke, edit, state, journey } = captionFixture()
-      const before = structuredClone(state())
-      expect((await invoke(edit(captionCommands('529')))).status).toBe(403)
-      expect(journey.languageId).toBe('529')
-      expect(state()).toEqual(before)
-    })
-
-    it('rolls back planned language and media when saving fails after content writes', async () => {
-      let reachedContent = false
-      const { invoke, edit, state, journey } = captionFixture({
-        checkpoint: async (point) => {
-          if (point !== 'after_content') return
-          reachedContent = true
-          expect(journey.languageId).toBe('21046')
-          throw new Error('Controlled rollback')
-        }
-      })
-      const before = structuredClone(state())
-      expect((await invoke(edit(captionCommands()))).status).not.toBe(200)
-      expect(reachedContent).toBe(true)
-      expect(journey.languageId).toBe('529')
-      expect(state()).toEqual(before)
-    })
+    )
   })
 
   it('saves one batch, recovers its exact receipt and restores the same values through undo and redo', async () => {
