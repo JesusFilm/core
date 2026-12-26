@@ -47,12 +47,15 @@ export function PublishButton(): ReactElement | null {
   const [publish, { loading }] = useMutation<
     PublishDraftJourney,
     PublishDraftJourneyVariables
-  >(PUBLISH_DRAFT_JOURNEY)
+  >(PUBLISH_DRAFT_JOURNEY, { fetchPolicy: 'no-cache' })
   if (!eligible || data?.journeyPublishPermission !== true || !journey)
     return null
   const handlePublish = async (): Promise<void> => {
     try {
-      const result = await publish({ variables: { id: journey.id } })
+      const result = await publish({
+        variables: { id: journey.id },
+        context: { editorSnapshotJourneyId: journey.id }
+      })
       if (result.data?.journeyPublish == null)
         throw new Error('Publish refused')
       enqueueSnackbar(t('Journey published'), { variant: 'success' })

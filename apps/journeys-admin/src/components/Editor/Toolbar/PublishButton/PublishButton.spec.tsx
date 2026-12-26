@@ -14,9 +14,11 @@ import { journey as fixture } from '@core/journeys/ui/JourneyProvider/JourneyPro
 import { GetAdminJourney } from '../../../../../__generated__/GetAdminJourney'
 import { JourneyStatus } from '../../../../../__generated__/globalTypes'
 import { PublishDraftJourney } from '../../../../../__generated__/PublishDraftJourney'
+import { getMutationActivity } from '../../../../libs/apolloClient'
 import { getEditorSnapshotLink } from '../../../../libs/apolloClient/apolloClient'
 import { cache as createCache } from '../../../../libs/apolloClient/cache'
 import { EditorSnapshotLink } from '../../../../libs/apolloClient/EditorSnapshotLink'
+import { MutationActivityLink } from '../../../../libs/apolloClient/MutationActivityLink/MutationActivityLink'
 import { ADMIN_JOURNEY_AI_EDITING } from '../../../../libs/useAdminJourneyAiEditingQuery'
 import {
   GET_ADMIN_JOURNEY,
@@ -31,21 +33,204 @@ import {
 } from './PublishButton'
 
 vi.mock('../../../../libs/apolloClient', () => ({
-  getMutationActivity: () => ({ pending: 0, revision: 0, settled: 0 })
+  getMutationActivity: vi.fn(() => ({ pending: 0, revision: 0, settled: 0 }))
 }))
 vi.mock('../../../../libs/apolloClient/apolloClient', () => ({
   getEditorSnapshotLink: vi.fn()
 }))
+
+beforeEach(() => {
+  vi.mocked(getMutationActivity).mockReturnValue({
+    pending: 0,
+    revision: 0,
+    settled: 0
+  })
+})
 
 function RefreshingPublishButton(): ReactElement {
   const { data } = useAdminJourneyQuery(fixture.id, 'editor')
   return (
     <JourneyProvider value={{ journey: data?.journey }}>
       <Typography>{data?.journey.title}</Typography>
+      <Typography data-testid="journey-status">
+        {data?.journey.status}
+      </Typography>
+      <Typography data-testid="journey-content">
+        {
+          data?.journey.blocks?.find(
+            (block) => block.__typename === 'TypographyBlock'
+          )?.content
+        }
+      </Typography>
       <PublishButton />
     </JourneyProvider>
   )
 }
+
+describe('Publish across snapshot replacement', () => {
+  it.each([
+    { outcome: 'success', replace: true },
+    { outcome: 'denied', replace: true },
+    { outcome: 'empty', replace: true },
+    { outcome: 'network error', replace: true },
+    { outcome: 'success', replace: false }
+  ])(
+    'reports the real $outcome and retains current content with replacement=$replace',
+    async ({ outcome, replace }) => {
+      const cache = createCache()
+      const draft = {
+        ...fixture,
+        blocks: [
+          {
+            __typename: 'TypographyBlock' as const,
+            id: 'heading',
+            parentBlockId: null,
+            parentOrder: 0,
+            content: 'Original content',
+            variant: null,
+            color: null,
+            align: null,
+            settings: {
+              __typename: 'TypographyBlockSettings' as const,
+              color: null
+            }
+          }
+        ]
+      }
+      cache.writeQuery({
+        query: GET_ADMIN_JOURNEY,
+        variables: { id: fixture.id },
+        data: { journey: draft }
+      })
+      const snapshots = new EditorSnapshotLink()
+      const activity = new MutationActivityLink()
+      vi.mocked(getMutationActivity).mockImplementation(() =>
+        activity.snapshot()
+      )
+      vi.mocked(getEditorSnapshotLink).mockReturnValue(snapshots)
+      let publishObserver: Observer<ApolloLink.Result> | undefined
+      let noticeObserver: Observer<ApolloLink.Result> | undefined
+      let notice: JourneyUpdateNotice = {
+        revision: '0',
+        currentRevision: '0',
+        focusStepId: null,
+        agentActive: false
+      }
+      let serverJourney = draft
+      const publishDisposed = vi.fn()
+      const client = new ApolloClient({
+        cache,
+        link: ApolloLink.from([
+          snapshots,
+          activity,
+          new ApolloLink((operation) => {
+            switch (operation.operationName) {
+              case 'GetJourneyPublishPermission':
+                return of({ data: { journeyPublishPermission: true } })
+              case 'PublishDraftJourney':
+                return new Observable((observer) => {
+                  publishObserver = observer
+                  return publishDisposed
+                })
+              case 'AdminJourneyUpdateSubscription':
+                return new Observable((observer) => {
+                  noticeObserver = observer
+                })
+              case 'AdminJourneyUpdate':
+                return of({ data: { adminJourneyUpdate: notice } })
+              case 'GetAdminJourney':
+                return of({ data: { journey: serverJourney } })
+              case 'GetStepBlocksWithPosition':
+                return of({ data: { blocks: [] } })
+              default:
+                throw new Error(
+                  `Unexpected operation ${operation.operationName}`
+                )
+            }
+          })
+        ])
+      })
+      render(
+        <ApolloProvider client={client}>
+          <SnackbarProvider>
+            <RefreshingPublishButton />
+          </SnackbarProvider>
+        </ApolloProvider>
+      )
+      fireEvent.click(await screen.findByRole('button', { name: /^Publish$/ }))
+      await waitFor(() => expect(publishObserver).toBeDefined())
+      if (replace) {
+        serverJourney = {
+          ...draft,
+          title: 'Latest agent title',
+          blocks: [{ ...draft.blocks[0], content: 'Latest agent content' }]
+        }
+        notice = { ...notice, revision: '2', currentRevision: '2' }
+        act(() =>
+          noticeObserver?.next({ data: { adminJourneyUpdate: notice } })
+        )
+        await screen.findByText('Latest agent title')
+      }
+      expect(screen.queryByText('Journey published')).not.toBeInTheDocument()
+      expect(
+        screen.queryByText(
+          'Unable to publish. Check your current access and try again.'
+        )
+      ).not.toBeInTheDocument()
+      expect(publishDisposed).not.toHaveBeenCalled()
+      const status =
+        outcome === 'success' ? JourneyStatus.published : JourneyStatus.draft
+      serverJourney = {
+        ...serverJourney,
+        status,
+        title: 'Latest server title',
+        blocks: [{ ...draft.blocks[0], content: 'Latest server content' }]
+      }
+      notice = { ...notice, currentRevision: '3' }
+      await act(async () => {
+        if (outcome === 'network error') {
+          publishObserver?.error(new Error('offline'))
+          return
+        }
+        if (outcome === 'denied')
+          publishObserver?.next({
+            data: { journeyPublish: null },
+            errors: [new GraphQLError('current Manage permission removed')]
+          })
+        else
+          publishObserver?.next({
+            data: {
+              journeyPublish: outcome === 'empty' ? null : { ...draft, status }
+            }
+          })
+        publishObserver?.complete()
+      })
+      const errorMessage =
+        'Unable to publish. Check your current access and try again.'
+      await screen.findByText(
+        outcome === 'success' ? 'Journey published' : errorMessage
+      )
+      expect(
+        screen.queryByText(
+          outcome === 'success' ? errorMessage : 'Journey published'
+        )
+      ).not.toBeInTheDocument()
+      await screen.findByText('Latest server title')
+      await waitFor(() =>
+        expect(screen.getByTestId('journey-status')).toHaveTextContent(status)
+      )
+      expect(screen.getByTestId('journey-content')).toHaveTextContent(
+        'Latest server content'
+      )
+      if (outcome === 'success')
+        expect(
+          screen.queryByRole('button', { name: /^Publish$/ })
+        ).not.toBeInTheDocument()
+      else
+        expect(screen.getByRole('button', { name: /^Publish$/ })).toBeEnabled()
+    }
+  )
+})
 
 describe.each(['initial', 'Admin-only'] as const)(
   'Publish permission during %s snapshot refresh',
@@ -148,7 +333,7 @@ describe.each(['initial', 'Admin-only'] as const)(
 )
 
 describe('ordinary human Publish', () => {
-  it('shows Publish only with current Manage permission and invokes the ordinary mutation', async () => {
+  it('publishes with current Manage permission without caching its mutation fragment', async () => {
     const cache = createCache()
     const draft = { ...fixture, blocks: [] }
     cache.writeQuery({
@@ -211,12 +396,7 @@ describe('ordinary human Publish', () => {
         query: GET_ADMIN_JOURNEY,
         variables: { id: fixture.id }
       })?.journey
-    ).toEqual({
-      ...draft,
-      title: 'Published journey',
-      status: JourneyStatus.published,
-      publishedAt: '2026-11-20T00:00:00Z'
-    })
+    ).toEqual(draft)
     expect(
       cache.readQuery({
         query: ADMIN_JOURNEY_AI_EDITING,

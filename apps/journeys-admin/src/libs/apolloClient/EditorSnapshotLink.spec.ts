@@ -2,6 +2,9 @@ import { ApolloClient, ApolloLink, InMemoryCache, gql } from '@apollo/client'
 import { Observable, Observer } from 'rxjs'
 
 import { GET_JOURNEY_PUBLISH_PERMISSION } from '../../components/Editor/Toolbar/PublishButton/PublishButton'
+import { TYPOGRAPHY_BLOCK_UPDATE_CONTENT } from '../../components/Editor/Slider/Content/Canvas/InlineEditWrapper/TypographyEdit/TypographyEdit'
+import { ADMIN_JOURNEY_UPDATE_SUBSCRIPTION } from '../useAdminJourneyQuery/useAdminJourneyQuery'
+import { JOURNEY_NOTIFICATION_UPDATE } from '../useJourneyNotificationUpdate/useJourneyNotificationUpdate'
 
 import { DebounceLink } from './DebounceLink'
 import { EditorSnapshotLink, editorDispatchLink } from './EditorSnapshotLink'
@@ -9,14 +12,6 @@ import { EditorSnapshotLink, editorDispatchLink } from './EditorSnapshotLink'
 const QUERY = gql`
   query EditorBlock($id: ID!) {
     block(id: $id) {
-      id
-      content
-    }
-  }
-`
-const MUTATION = gql`
-  mutation EditBlock($id: ID!) {
-    blockUpdate(id: $id) {
       id
       content
     }
@@ -120,15 +115,15 @@ describe('editor snapshot response ordering', () => {
     const otherJourneySettled = vi.fn()
     view.snapshots.onSettled('other-journey', otherJourneySettled)
     const save = view.client.mutate({
-      mutation: MUTATION,
-      variables: { id: 'heading' },
-      optimisticResponse: { blockUpdate: block('Draft') }
+      mutation: TYPOGRAPHY_BLOCK_UPDATE_CONTENT,
+      variables: { id: 'heading', content: 'Draft' },
+      optimisticResponse: { typographyBlockUpdate: block('Draft') }
     })
     expect(view.read()).toMatchObject({ block: { content: 'Draft' } })
     view.replace()
     await save
     expect(view.read()).toMatchObject({ block: { content: 'Agent' } })
-    view.respond({ data: { blockUpdate: block('Stale') } })
+    view.respond({ data: { typographyBlockUpdate: block('Stale') } })
     expect(view.read()).toMatchObject({ block: { content: 'Agent' } })
     expect(settled).toHaveBeenCalledOnce()
     expect(otherJourneySettled).not.toHaveBeenCalled()
@@ -138,10 +133,10 @@ describe('editor snapshot response ordering', () => {
     vi.useFakeTimers()
     const view = setup(true)
     const save = view.client.mutate({
-      mutation: MUTATION,
-      variables: { id: 'heading' },
+      mutation: TYPOGRAPHY_BLOCK_UPDATE_CONTENT,
+      variables: { id: 'heading', content: 'Draft' },
       context: { debounceKey: 'TypographyBlock:heading' },
-      optimisticResponse: { blockUpdate: block('Draft') }
+      optimisticResponse: { typographyBlockUpdate: block('Draft') }
     })
     view.replace()
     await save
@@ -175,5 +170,71 @@ describe('editor snapshot response ordering', () => {
     view.respond({ data: { block: otherBlock } })
     expect((await read).data).toEqual({ block: otherBlock })
     expect(view.read()).toMatchObject({ block: { content: 'Agent' } })
+  })
+
+  it('lets a draft mutation for another journey finish', async () => {
+    const view = setup()
+    const settled = vi.fn()
+    view.snapshots.onSettled('journey', settled)
+    const otherBlock = { ...block('Other journey'), id: 'other-heading' }
+    const save = view.client.mutate({
+      mutation: TYPOGRAPHY_BLOCK_UPDATE_CONTENT,
+      variables: { id: otherBlock.id, content: otherBlock.content }
+    })
+    view.replace()
+    view.respond({ data: { typographyBlockUpdate: otherBlock } })
+    expect((await save).data).toEqual({ typographyBlockUpdate: otherBlock })
+    expect(settled).not.toHaveBeenCalled()
+    expect(view.read()).toMatchObject({ block: { content: 'Agent' } })
+  })
+
+  it('preserves a non-content mutation even when its journey matches', async () => {
+    const view = setup()
+    const save = view.client.mutate({
+      mutation: JOURNEY_NOTIFICATION_UPDATE,
+      variables: {
+        input: { journeyId: 'heading', visitorInteractionEmail: true }
+      }
+    })
+    view.replace()
+    const data = {
+      journeyNotificationUpdate: {
+        __typename: 'JourneyNotification',
+        id: 'notification',
+        journeyId: 'heading',
+        userId: 'user',
+        userTeamId: null,
+        userJourneyId: null,
+        visitorInteractionEmail: true
+      }
+    }
+    view.respond({ data })
+    expect((await save).data).toEqual(data)
+  })
+
+  it('leaves matching subscriptions open across replacement', async () => {
+    const view = setup()
+    const next = vi.fn()
+    const complete = vi.fn()
+    const subscription = view.client
+      .subscribe({
+        query: ADMIN_JOURNEY_UPDATE_SUBSCRIPTION,
+        variables: { journeyId: 'heading' },
+        fetchPolicy: 'no-cache'
+      })
+      .subscribe({ next, complete })
+    view.replace()
+    expect(complete).not.toHaveBeenCalled()
+    const data = {
+      adminJourneyUpdate: {
+        revision: '3',
+        currentRevision: '3',
+        focusStepId: null,
+        agentActive: false
+      }
+    }
+    view.respond({ data })
+    expect(next).toHaveBeenCalledWith({ data })
+    subscription.unsubscribe()
   })
 })
