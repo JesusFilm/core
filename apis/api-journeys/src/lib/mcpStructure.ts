@@ -191,6 +191,16 @@ export async function planStructure(
       ? starterPlans.get(command)!.commands
       : [command]
   )
+  const languageCommand = commands.find(
+    (command) =>
+      command.type === 'journey_details_set' && command.languageId !== undefined
+  )
+  const finalLanguageId =
+    languageCommand?.type === 'journey_details_set'
+      ? languageCommand.languageId
+      : typeof state.journey.languageId === 'string'
+        ? state.journey.languageId
+        : media?.languageId
   const originalPositions = commands.some(
     (command) =>
       command.type === 'step_add' || command.type === 'step_duplicate'
@@ -1029,10 +1039,7 @@ export async function planStructure(
           ? {
               ...media,
               website: state.journey.website === true,
-              languageId:
-                typeof state.journey.languageId === 'string'
-                  ? state.journey.languageId
-                  : media.languageId
+              languageId: finalLanguageId
             }
           : undefined
       })
