@@ -2,7 +2,12 @@ import { randomUUID } from 'node:crypto'
 
 import { mockDeep } from 'vitest-mock-extended'
 
-import type { McpMediaExecution, McpMediaJob } from '@core/prisma/media/client'
+import {
+  type McpMediaCancellation,
+  type McpMediaExecution,
+  type McpMediaJob,
+  Prisma
+} from '@core/prisma/media/client'
 import { mockJourneyActivityOperations } from '@core/yoga/mcp/journeyActivity.mock'
 import { fingerprint, postJson, readRequest } from '@core/yoga/mcp/readContract'
 
@@ -297,6 +302,120 @@ function fixture(hooks: Parameters<typeof createMediaJobs>[3] = {}) {
 
 describe('media job owner with controlled database and authority', () => {
   afterEach(() => vi.useRealTimers())
+
+  it.each(['expired', 'fresh', 'retired'] as const)(
+    'clears %s cancellation results only once and preserves their permanent keys',
+    async (lifecycle) => {
+      vi.useFakeTimers({ now: new Date('2026-12-02T00:00:00Z') })
+      const f = fixture()
+      const id = await f.admit()
+      const outcome = await f.service.cancel(context, id, 'cancel-generation')
+      const cancellation = {
+        id: 'cancellation',
+        ...f.media.mcpMediaCancellation.create.mock.calls[0][0].data,
+        resultExpiresAt: new Date(
+          Date.now() + (lifecycle === 'expired' ? -1 : 86400000)
+        )
+      } as McpMediaCancellation
+      const cleared = {
+        ...cancellation,
+        id: 'cleared',
+        key: 'cleared',
+        outcome: null
+      }
+      const cancellations = [cancellation, cleared]
+      f.media.mcpMediaCancellation.findUnique.mockImplementation(({ where }) =>
+        resolved(
+          cancellations.find(
+            (row) =>
+              row.connectionId === where.connectionId_key?.connectionId &&
+              row.key === where.connectionId_key.key
+          ) ?? null
+        )
+      )
+      const changedRows: number[] = []
+      f.media.mcpMediaCancellation.updateMany.mockImplementation(
+        ({ where }) => {
+          const matching = cancellations.filter((row) => {
+            if (where?.connectionId && where.connectionId !== row.connectionId)
+              return false
+            if (where?.outcome?.not === Prisma.DbNull && row.outcome === null)
+              return false
+            const expires = where?.resultExpiresAt
+            if (
+              typeof expires === 'object' &&
+              'lte' in expires &&
+              expires.lte instanceof Date
+            )
+              return row.resultExpiresAt <= expires.lte
+            return true
+          })
+          for (const row of matching) row.outcome = null
+          changedRows.push(matching.length)
+          return resolved({ count: matching.length })
+        }
+      )
+      f.media.mcpMediaExecution.findMany.mockResolvedValue([])
+      f.media.mcpMediaJob.findMany.mockImplementation((args) =>
+        resolved(args?.where?.id ? [] : [f.jobs.get(id)!])
+      )
+      const authority = vi.mocked(postJson).getMockImplementation()!
+      vi.mocked(postJson).mockImplementation(async (url, ...args) => {
+        if (url.endsWith('/lifecycle'))
+          return {
+            connections: [
+              {
+                id: context.connectionId,
+                accountRetired: lifecycle === 'retired'
+              }
+            ]
+          }
+        return authority(url, ...args)
+      })
+
+      await f.service.recover()
+      expect(changedRows.reduce((total, count) => total + count, 0)).toBe(
+        lifecycle === 'fresh' ? 0 : 1
+      )
+      changedRows.length = 0
+
+      await f.service.recover()
+      expect(changedRows.every((count) => count === 0)).toBe(true)
+      expect(
+        cancellations.map(({ id, connectionId, key, jobId }) => ({
+          id,
+          connectionId,
+          key,
+          jobId
+        }))
+      ).toEqual([
+        {
+          id: 'cancellation',
+          connectionId: context.connectionId,
+          key: 'cancel-generation',
+          jobId: id
+        },
+        {
+          id: 'cleared',
+          connectionId: context.connectionId,
+          key: 'cleared',
+          jobId: id
+        }
+      ])
+      expect(cancellation.outcome).toEqual(
+        lifecycle === 'fresh' ? outcome : null
+      )
+      await expect(
+        f.service.cancel(context, id, 'cancel-generation')
+      ).resolves.toEqual(
+        lifecycle === 'fresh' ? outcome : { code: 'RESULT_EXPIRED' }
+      )
+      expect(f.media.mcpMediaCancellation.create).toHaveBeenCalledTimes(1)
+      await expect(f.service.cancel(context, id, 'cleared')).resolves.toEqual({
+        code: 'RESULT_EXPIRED'
+      })
+    }
+  )
 
   it('records activity before the journey lock and keeps it through a permission wait', async () => {
     let reached!: () => void
