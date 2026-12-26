@@ -1,4 +1,7 @@
+import Box from '@mui/material/Box'
+import { getContrastRatio } from '@mui/material/styles'
 import { fireEvent, render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { NextRouter, useRouter } from 'next/router'
 import { type MockedFunction } from 'vitest'
 
@@ -24,6 +27,47 @@ vi.mock('next/legacy/image', () => ({
 const mockedUseRouter = useRouter as MockedFunction<typeof useRouter>
 
 describe('Logo', () => {
+  it.each(['#26262E', '#ffffff'])(
+    'shows a contrasting keyboard focus ring on %s despite inherited Admin text color',
+    async (background) => {
+      const user = userEvent.setup()
+      render(
+        <Box sx={{ color: '#444451', background }}>
+          <JourneyProvider
+            value={{
+              renderMode: 'preview',
+              journey: {
+                logoImageBlock: {
+                  src: 'https://example.com/logo.png',
+                  alt: 'Logo'
+                }
+              } as Journey
+            }}
+          >
+            <Logo />
+          </JourneyProvider>
+        </Box>
+      )
+
+      await user.tab()
+      const home = screen.getByRole('button', { name: 'Home' })
+      expect(home).toHaveFocus()
+      expect(home).toHaveClass('Mui-focusVisible')
+      const style = getComputedStyle(home)
+      expect(style.outline).toBe('2px solid #fff')
+      expect(style.outlineOffset).toBe('2px')
+      expect(style.boxShadow).toBe('0 0 0 4px #000')
+      const outlineColor = style.outline.split(' ').at(-1) ?? ''
+      const shadowColor = style.boxShadow.split(' ').at(-1) ?? ''
+      expect(
+        Math.max(
+          getContrastRatio(outlineColor, background),
+          getContrastRatio(shadowColor, background)
+        )
+      ).toBeGreaterThanOrEqual(3)
+    }
+  )
+
   it('should render logo', () => {
     const journey = {
       __typename: 'Journey',
@@ -102,7 +146,7 @@ describe('Logo', () => {
       </JourneyProvider>
     )
 
-    fireEvent.click(screen.getByRole('img'))
+    fireEvent.click(screen.getByRole('button', { name: 'Home' }))
     expect(mockClick).toHaveBeenCalledWith('/journeySlug')
   })
 })
