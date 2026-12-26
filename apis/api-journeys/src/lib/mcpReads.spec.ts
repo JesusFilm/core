@@ -5,6 +5,7 @@ import { mockDeep } from 'vitest-mock-extended'
 
 import type {
   McpReadExecution,
+  Prisma,
   PrismaClient
 } from '@core/prisma/journeys/client'
 import { dynamicPolicy } from '@core/yoga/mcp/accessPolicy'
@@ -551,7 +552,7 @@ describe('in-flight read activity', () => {
 describe('periodic read receipt cleanup', () => {
   beforeEach(() => vi.clearAllMocks())
 
-  function receiptsFixture() {
+  function receiptsFixture(retainedPrefixLength = 0) {
     const now = new Date('2026-12-20T00:00:00Z')
     const db = mockDeep<PrismaClient>()
     const receipt = (
@@ -581,12 +582,36 @@ describe('periodic read receipt cleanup', () => {
         reportedAt: null
       })
     ]
+    const retainedPrefix = Array.from(
+      { length: retainedPrefixLength },
+      (_, index) =>
+        receipt(`a-retained-${String(index).padStart(6, '0')}`, {
+          failureCode: null
+        })
+    )
     let receipts = [
+      ...retainedPrefix,
       ...Array.from({ length: 205 }, (_, index) =>
         receipt(`expired-${String(index).padStart(3, '0')}`)
       ),
       ...witnesses
     ]
+    const matchesEligibility = (
+      row: McpReadExecution,
+      where?: Prisma.McpReadExecutionWhereInput
+    ) => {
+      const expiryFilter = where?.responseExpiresAt
+      return (
+        (!where?.failureCode || row.failureCode !== null) &&
+        (!where?.reportedAt || row.reportedAt !== null) &&
+        (typeof expiryFilter !== 'object' ||
+          expiryFilter === null ||
+          !('lte' in expiryFilter) ||
+          !(expiryFilter.lte instanceof Date) ||
+          (row.responseExpiresAt !== null &&
+            row.responseExpiresAt <= expiryFilter.lte))
+      )
+    }
     db.mcpReadExecution.findMany.mockImplementation(
       ({ take, where } = {}) =>
         Promise.resolve(
@@ -597,6 +622,7 @@ describe('periodic read receipt cleanup', () => {
                 typeof where.id?.gt !== 'string' ||
                 row.id > where.id.gt
             )
+            .filter((row) => matchesEligibility(row, where))
             .sort((left, right) => left.id.localeCompare(right.id))
             .slice(0, take ?? receipts.length)
         ) as never
@@ -606,12 +632,30 @@ describe('periodic read receipt cleanup', () => {
         typeof where?.id === 'object' && where.id !== null ? where.id.in : []
       const before = receipts.length
       receipts = receipts.filter(
-        ({ id }) => !Array.isArray(ids) || !ids.includes(id)
+        (row) =>
+          !Array.isArray(ids) ||
+          !ids.includes(row.id) ||
+          !matchesEligibility(row, where)
       )
       return Promise.resolve({ count: before - receipts.length }) as never
     })
-    return { db, now, witnesses, receipts: () => receipts }
+    return {
+      db,
+      now,
+      witnesses: [...retainedPrefix, ...witnesses],
+      receipts: () => receipts
+    }
   }
+
+  it('expires late-ordered failures across repeated restarts behind a long retained prefix', async () => {
+    const { db, now, witnesses, receipts } = receiptsFixture(10000)
+    for (const expectedCount of [100, 100, 5, 0]) {
+      const restartedCleanup = createJourneyReadCleanup(db, () => now)
+      expect(await restartedCleanup()).toBe(expectedCount)
+    }
+    expect(receipts()).toEqual(witnesses)
+    expect(db.mcpReadExecution.deleteMany).toHaveBeenCalledTimes(3)
+  })
 
   it('deletes at most 100 eligible failures per pass and preserves witnesses', async () => {
     const { db, now, witnesses, receipts } = receiptsFixture()
@@ -624,15 +668,10 @@ describe('periodic read receipt cleanup', () => {
 
     expect(await cleanup()).toBe(100)
     expect(db.mcpReadExecution.findMany).toHaveBeenCalledExactlyOnceWith({
-      where: {},
+      where: eligibility,
       orderBy: { id: 'asc' },
       take: 100,
-      select: {
-        id: true,
-        failureCode: true,
-        reportedAt: true,
-        responseExpiresAt: true
-      }
+      select: { id: true }
     })
     expect(db.mcpReadExecution.deleteMany).toHaveBeenCalledExactlyOnceWith({
       where: {
@@ -647,7 +686,7 @@ describe('periodic read receipt cleanup', () => {
     })
     expect(await cleanup()).toBe(100)
     expect(db.mcpReadExecution.findMany).toHaveBeenLastCalledWith(
-      expect.objectContaining({ where: { id: { gt: 'expired-099' } } })
+      expect.objectContaining({ where: eligibility })
     )
     expect(await cleanup()).toBe(5)
     expect(await cleanup()).toBe(0)
@@ -668,26 +707,29 @@ describe('periodic read receipt cleanup', () => {
     )
   })
 
-  it('advances past a full page of retained successes without a delete', async () => {
-    const { db, now } = receiptsFixture()
-    const cleanup = createJourneyReadCleanup(db, () => now)
-    db.mcpReadExecution.findMany.mockResolvedValueOnce(
-      Array.from({ length: 100 }, (_, index) => ({
-        id: `a-${String(index).padStart(3, '0')}`,
-        failureCode: null,
-        reportedAt: now,
-        responseExpiresAt: now
-      })) as never
-    )
-    expect(await cleanup()).toBe(0)
-    expect(db.mcpReadExecution.deleteMany).not.toHaveBeenCalled()
-    expect(await cleanup()).toBe(100)
-    expect(db.mcpReadExecution.findMany).toHaveBeenLastCalledWith(
-      expect.objectContaining({ where: { id: { gt: 'a-099' } } })
-    )
-  })
+  it.each<Partial<McpReadExecution>>([
+    { failureCode: null },
+    { reportedAt: null },
+    { responseExpiresAt: null },
+    { responseExpiresAt: new Date('2026-12-21') }
+  ])(
+    'preserves a selected receipt that becomes ineligible: %o',
+    async (changes) => {
+      const { db, now, receipts } = receiptsFixture()
+      const selected = receipts()[0]
+      db.mcpReadExecution.findMany.mockImplementationOnce(() => {
+        const page = [{ id: selected.id }]
+        Object.assign(selected, changes)
+        return Promise.resolve(page) as never
+      })
 
-  it('wraps the cursor to revisit receipts that expire on a later pass', async () => {
+      expect(await createJourneyReadCleanup(db, () => now)()).toBe(0)
+      expect(receipts()).toContain(selected)
+      expect(receipts()).toHaveLength(211)
+    }
+  )
+
+  it('revisits earlier-ordered receipts that expire on a later pass', async () => {
     const { db, now, receipts } = receiptsFixture()
     const cleanup = createJourneyReadCleanup(db, () => now)
     await cleanup()
@@ -698,7 +740,13 @@ describe('periodic read receipt cleanup', () => {
     expect(await cleanup()).toBe(1)
     expect(receipts().map(({ id }) => id)).not.toContain('future')
     expect(db.mcpReadExecution.findMany).toHaveBeenLastCalledWith(
-      expect.objectContaining({ where: {} })
+      expect.objectContaining({
+        where: {
+          failureCode: { not: null },
+          reportedAt: { not: null },
+          responseExpiresAt: { lte: now }
+        }
+      })
     )
   })
 
