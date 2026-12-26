@@ -40,6 +40,41 @@ The privacy client binds `yoga.fetch` to an in-process HTTP executor. It opens n
 
 Run `pnpm exec nx run-many -t test-unit --projects=journeys-admin,api-journeys,api-users` and verify each selected file has nonzero passed assertions in its owner's `coverage/unit-results/<owner>/tests.json`. Keep the `McpImageUpload.spec.tsx` inventory removal from #11186 when reconciling these additions. That retired component's removal is owned by #11186; its obsolete inventory and guide entries are removed here too so either merge order preserves the deletion.
 
+## Review-round inventory correction under #11270
+
+Nine additional assembled GraphQL specs remain in the ordinary workspace suites,
+but are excluded from the MCP inventory. Their existing assertions are retained.
+The replacements exercise owning modules with controlled dependencies:
+
+| Ordinary workspace spec                 | Isolated MCP coverage                                                                                                                                                                                                                                                                      |
+| --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `journeyDuplicate.mutation.spec.ts`     | `journeyCreation.unit.spec.ts` checks inherited AI state reset and draft/publication choices.                                                                                                                                                                                              |
+| `journeyCreate.mutation.spec.ts`        | `journeyCreation.unit.spec.ts` checks ordinary/starter routing; `createAiStarterJourney.spec.ts` checks seed-before-publish, authorization and retry recovery.                                                                                                                             |
+| `adminSaveRouting.spec.ts`              | `adminActionScope.spec.ts` checks request correlation; existing `adminJourneySaves.spec.ts` and `journeyEditEvents.spec.ts` check persisted change capture.                                                                                                                                |
+| `getJourneyProfile.query.spec.ts`       | `journeyProfile.unit.spec.ts` checks current-account reads, including nullable banner dismissal.                                                                                                                                                                                           |
+| `journeyProfileUpdate.mutation.spec.ts` | `journeyProfile.unit.spec.ts` checks account-bound updates and missing-profile denial.                                                                                                                                                                                                     |
+| `journey.aiEditingEnabled.spec.ts`      | `journeyAiEditing.spec.ts` checks the badge access decision without coordinator or revision reads.                                                                                                                                                                                         |
+| `journeyAiEditingSchema.spec.ts`        | Existing `journeyAiEditing.spec.ts`, `mcpDiscovery.spec.ts`, `adminJourneyUpdates.spec.ts` and `mcpPermissions.spec.ts` cover private state, membership, update markers and permission coordination. Assembled schema validation and cache-plugin behavior remain ordinary-suite coverage. |
+| `cloudflare/image/image.spec.ts`        | `image.unit.spec.ts` checks resolver routing/completion; `mcpImageUploadStatus.spec.ts` checks provider readiness, binding, sanitized failures and report races.                                                                                                                           |
+| `mux/video/video.spec.ts`               | `video.unit.spec.ts` checks allocation routing, terminal upload states and playable-asset decisions. Existing upload and job units retain their owning decisions.                                                                                                                          |
+
+The new resolver units record only their module's field definitions through
+`libs/yoga/src/fieldBuilder.mock.ts`. They construct no schema and execute no GraphQL
+request, Yoga app or cache plugin. The helper does not enforce Pothos auth scopes;
+the retained ordinary suites verify that integration.
+
+Run `pnpm exec nx run-many -t test-unit --projects=api-journeys,api-media --parallel=2`.
+The strict runner checks every selected file has nonzero passing assertions and
+no skipped, todo or retried cases. Both owners now emit JSON source coverage and
+declare `coverageSources` in the manifest, so the runner also rejects missing
+execution of the owning decision modules. Branch hits in that report distinguish
+the pending, success and denial paths exercised by the focused cases.
+
+Run the ordinary configs with their workspace roots to retain schema/plugin
+coverage: `pnpm exec vitest run --root apis/api-journeys --config "$PWD/apis/api-journeys/vitest.config.mts"`
+and the equivalent command for `api-media`. These configs still discover all nine
+specs listed above; no integration runner or policy exception is added.
+
 ## Historical #10799 inventory
 
 Current MCP source and unit reports live under `mcps/next-steps` and `coverage/mcps/next-steps`; use owner `mcp-next-steps`. Former names below identify historical evidence. The current inventory is `tools/scripts/mcp-unit-suites.json`, including isolated runtime decision units with a mocked HTTP server and fake timers.
@@ -118,7 +153,7 @@ real-process output executor were removed with their exclusive runtime.
 - `apis/api-media/src/lib/mcpMediaProviders.spec.ts`
 - `apis/api-media/src/lib/mcpMediaUpload.spec.ts`
 - `apis/api-journeys/src/lib/mcpMediaUploadClient.spec.ts`
-- `apis/api-media/src/schema/mux/video/video.spec.ts`
+- `apis/api-media/src/schema/mux/video/video.unit.spec.ts`
 
 ### journeys-admin
 
