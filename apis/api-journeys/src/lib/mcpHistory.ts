@@ -21,7 +21,8 @@ import {
   checkCardLayout,
   contentParents,
   contentSiblings,
-  createdState
+  createdState,
+  hasForegroundVideoConflict
 } from './mcpContent'
 
 type Block = Prisma.BlockGetPayload<Record<string, never>>
@@ -378,13 +379,23 @@ export async function planHistory(
   // Check the completed projection: shifted and revived siblings can both
   // collide with later human additions, while intermediate positions may overlap.
   for (const parentId of orderedParents) {
+    const siblings = await contentSiblings(tx, journeyId, parentId, projected)
+    const parent =
+      projected.get(parentId) ??
+      (await tx.block.findUnique({
+        where: { id: parentId, journeyId, deletedAt: null }
+      }))
+    if (
+      parent?.typename === 'CardBlock' &&
+      hasForegroundVideoConflict(
+        parent.coverBlockId,
+        siblings,
+        await contentSiblings(tx, journeyId, parentId, new Map())
+      )
+    )
+      throw new Error('HISTORY_CONFLICT')
     const positions = new Set<number>()
-    for (const sibling of await contentSiblings(
-      tx,
-      journeyId,
-      parentId,
-      projected
-    )) {
+    for (const sibling of siblings) {
       if (sibling.parentOrder === null) continue
       if (positions.has(sibling.parentOrder))
         throw new Error('HISTORY_CONFLICT')
