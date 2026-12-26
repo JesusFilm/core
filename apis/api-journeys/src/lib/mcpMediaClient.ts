@@ -12,7 +12,9 @@ import {
 import {
   type ReadRequest,
   boundedJson,
-  internalSignature
+  internalSignature,
+  readFailure,
+  readRequest
 } from '@core/yoga/mcp/readContract'
 
 import { mediaLibraryAllowed } from './mcpAuthoringDecision'
@@ -54,12 +56,25 @@ export async function mediaRequest(
             'DEPENDENCY_UNAVAILABLE',
             'VALIDATION_FAILED',
             'LIMIT_EXCEEDED',
-            'REVISION_CONFLICT'
+            'REVISION_CONFLICT',
+            'IDEMPOTENCY_KEY_REUSED'
           ])
           .optional()
       })
       .strict()
-      .parse(await boundedJson(response))
+      .parse(await boundedJson(new Response(response.body)))
+    if (value.error === 'IDEMPOTENCY_KEY_REUSED') {
+      const request = readRequest.parse(body.request)
+      if (
+        request.tool === 'journey_media_start' &&
+        request.input.kind === 'image_generation'
+      )
+        return readFailure.parse({
+          contractVersion: '1',
+          kind: 'read_failure',
+          code: value.error
+        })
+    }
     if (value.error) throw new Error(value.error)
     if (!response.ok || !value.data) throw new Error('DEPENDENCY_UNAVAILABLE')
     return value.data
