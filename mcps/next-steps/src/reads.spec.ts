@@ -3,6 +3,7 @@ import { EventEmitter } from 'node:events'
 
 import { createLaunchDarklyClient } from '@core/shared/ui/getLaunchDarklyClient'
 import { auth } from '@core/yoga/firebaseClient'
+import type { HistoryResult } from '@core/yoga/mcp/editContract'
 import { unavailableMedia } from '@core/yoga/mcp/mediaAvailabilityContract'
 import {
   type ReadRequest,
@@ -245,26 +246,41 @@ describe('versioned owning-service results', () => {
     }
   )
 
-  it.each([
-    'before-refresh',
-    'during-exchange',
-    'during-read',
-    'during-output'
-  ] as const)(
-    'withholds status output when the deadline expires %s',
-    async (phase) => {
+  it.each(
+    ['journey_media_status', 'journey_history'].flatMap((tool) =>
+      ['before-refresh', 'during-exchange', 'during-read', 'during-output'].map(
+        (phase) => ({ tool, phase })
+      )
+    )
+  )(
+    'withholds $tool output when the deadline expires $phase',
+    async ({ tool, phase }) => {
       vi.useFakeTimers()
       const deadlineAt = Date.now() + config().requestDeadlineMs
-      const request = {
-        tool: 'journey_media_status' as const,
-        input: { journeyId: 'journey', jobId: randomUUID(), resume: true }
-      }
-      const data = {
-        contractVersion: '1',
-        kind: 'media_job',
-        state: 'processing',
-        jobId: request.input.jobId
-      }
+      const request: ReadRequest =
+        tool === 'journey_history'
+          ? { tool, input: { journeyId: 'journey' } }
+          : {
+              tool: 'journey_media_status',
+              input: { journeyId: 'journey', jobId: randomUUID(), resume: true }
+            }
+      const data =
+        request.tool === 'journey_history'
+          ? {
+              contractVersion: '1',
+              kind: 'journey_history',
+              journeyId: 'journey',
+              revision: '3',
+              entries: [],
+              undoEntryId: null,
+              redoEntryId: null
+            }
+          : {
+              contractVersion: '1',
+              kind: 'media_job',
+              state: 'processing',
+              jobId: request.input.jobId
+            }
       try {
         const reads = session()
         fetchMock.mockResolvedValueOnce(Response.json({ data }))
@@ -521,6 +537,440 @@ describe('versioned owning-service results', () => {
   function authoringSession(...args: Parameters<typeof authoringFixture>) {
     return authoringFixture(...args).reads
   }
+
+  it.each(
+    ['json', 'sse'].flatMap((format) =>
+      (
+        [
+          'allowed',
+          'feature-disabled',
+          'revoked',
+          'changed-again',
+          'incompatible'
+        ] as const
+      ).map((access) => ({ format, access }))
+    )
+  )(
+    'refreshes an initially denied history read with $format and current access $access',
+    async ({ format, access }) => {
+      const evaluate = vi
+        .fn()
+        .mockResolvedValue(
+          access === 'feature-disabled' ? [] : ['mediaLibrary']
+        )
+      const { reads, credential } = authoringFixture(evaluate)
+      const request: ReadRequest = {
+        tool: 'journey_history',
+        input: { journeyId: 'journey' }
+      }
+      const imageId = randomUUID()
+      const textId = randomUUID()
+      const owner: HistoryResult = {
+        contractVersion: '1',
+        kind: 'journey_history',
+        journeyId: 'journey',
+        revision: '3',
+        undoEntryId: imageId,
+        redoEntryId: textId,
+        entries: [
+          {
+            entryId: imageId,
+            operationId: randomUUID(),
+            label: 'Content and presentation edit',
+            state: 'undo',
+            createdAt: '2026-12-26T00:00:00.000Z',
+            eligible: false
+          },
+          {
+            entryId: textId,
+            operationId: randomUUID(),
+            label: 'Typography edit',
+            state: 'redo',
+            createdAt: '2026-12-26T00:00:01.000Z',
+            eligible: true,
+            requiredFeatures: []
+          }
+        ]
+      }
+      fetchMock
+        .mockResolvedValueOnce(
+          Response.json(
+            { error: 'ACCESS_DENIED_OR_NOT_FOUND' },
+            { status: 403 }
+          )
+        )
+        .mockResolvedValueOnce(Response.json({ credential }))
+        .mockResolvedValueOnce(
+          access === 'revoked' || access === 'incompatible'
+            ? Response.json(
+                {
+                  error:
+                    access === 'revoked'
+                      ? 'ACCESS_DENIED_OR_NOT_FOUND'
+                      : 'VALIDATION_FAILED'
+                },
+                { status: access === 'revoked' ? 403 : 400 }
+              )
+            : Response.json({ data: owner })
+        )
+      if (access === 'revoked' || access === 'incompatible') {
+        await expect(reads.read(request)).rejects.toThrow()
+        expect(fetchMock).toHaveBeenCalledTimes(4)
+        expect(evaluate).not.toHaveBeenCalled()
+        return
+      }
+      const data = await reads.read(request)
+      expect(data).toEqual({
+        ...owner,
+        undoEntryId: null,
+        availableFeatures: []
+      })
+      expect(JSON.parse(fetchMock.mock.calls[3][1]?.body as string)).toEqual({
+        request,
+        stage: 'read',
+        withholdHistoryMedia: true
+      })
+      const payload = JSON.stringify({
+        jsonrpc: '2.0',
+        id: 7,
+        result: { structuredContent: data }
+      })
+      const body = Buffer.from(
+        format === 'json' ? payload : `event: message\ndata: ${payload}\n\n`
+      )
+      fetchMock.mockResolvedValueOnce(
+        access === 'changed-again'
+          ? Response.json(
+              { error: 'ACCESS_DENIED_OR_NOT_FOUND' },
+              { status: 403 }
+            )
+          : Response.json({ permitId: randomUUID() })
+      )
+      const output = reads.authorizeOutput(
+        body,
+        format === 'json' ? 'application/json' : 'text/event-stream'
+      )
+      if (access === 'changed-again') await expect(output).rejects.toThrow()
+      else expect(await output).toEqual(body)
+      expect(fetchMock).toHaveBeenCalledTimes(5)
+      expect(JSON.parse(fetchMock.mock.calls[4][1]?.body as string)).toEqual({
+        request,
+        stage: 'output',
+        withholdHistoryMedia: true,
+        dataHash: fingerprint(owner),
+        outputHash: fingerprint(body.toString('utf8')),
+        capabilityProjection: {
+          contractVersion: '1',
+          availableFeatures:
+            access === 'feature-disabled' ? [] : ['mediaLibrary']
+        }
+      })
+      expect(evaluate).toHaveBeenCalledTimes(1)
+    }
+  )
+
+  it.each([
+    'expired',
+    'expires-during-exchange',
+    'closed',
+    'other-tool'
+  ] as const)(
+    'bounds the initially denied history retry when %s',
+    async (scenario) => {
+      vi.useFakeTimers()
+      const { reads, credential } = authoringFixture(
+        vi.fn().mockResolvedValue([]),
+        Date.now() + 1000
+      )
+      const request: ReadRequest =
+        scenario === 'other-tool'
+          ? {
+              tool: 'journey_read',
+              input: { journeyId: 'journey', view: 'outline' }
+            }
+          : { tool: 'journey_history', input: { journeyId: 'journey' } }
+      fetchMock.mockImplementationOnce(async () => {
+        if (scenario === 'expired') await vi.advanceTimersByTimeAsync(1001)
+        if (scenario === 'closed') await reads.settleOutput()
+        return Response.json(
+          { error: 'ACCESS_DENIED_OR_NOT_FOUND' },
+          { status: 403 }
+        )
+      })
+      if (scenario === 'expires-during-exchange') {
+        fetchMock.mockImplementationOnce(async () => {
+          await vi.advanceTimersByTimeAsync(1001)
+          return Response.json({ credential })
+        })
+      } else if (scenario === 'closed') {
+        fetchMock.mockResolvedValueOnce(Response.json({}))
+      }
+      try {
+        await expect(reads.read(request)).rejects.toThrow(
+          scenario === 'expires-during-exchange'
+            ? 'Request deadline exceeded'
+            : 'ACCESS_DENIED_OR_NOT_FOUND'
+        )
+        expect(fetchMock).toHaveBeenCalledTimes(
+          scenario === 'expires-during-exchange' || scenario === 'closed'
+            ? 3
+            : 2
+        )
+      } finally {
+        vi.useRealTimers()
+      }
+    }
+  )
+
+  it.each(
+    ['json', 'sse', 'sse-crlf', 'sse-keepalive'].flatMap((format) =>
+      (
+        ['allowed', 'feature-disabled', 'revoked', 'changed-again'] as const
+      ).map((access) => ({ format, access }))
+    )
+  )(
+    'refreshes history after output-only Media failure with $format and current access $access',
+    async ({ format, access }) => {
+      const evaluate = vi.fn().mockResolvedValue(['mediaLibrary'])
+      const { reads, credential } = authoringFixture(evaluate)
+      const request: ReadRequest = {
+        tool: 'journey_history',
+        input: { journeyId: 'journey' }
+      }
+      const imageId = randomUUID()
+      const textId = randomUUID()
+      const owner: HistoryResult = {
+        contractVersion: '1',
+        kind: 'journey_history',
+        journeyId: 'journey',
+        revision: '3',
+        undoEntryId: imageId,
+        redoEntryId: textId,
+        entries: [
+          {
+            entryId: imageId,
+            operationId: randomUUID(),
+            label: 'Content and presentation edit',
+            state: 'undo',
+            createdAt: '2026-12-26T00:00:00.000Z',
+            eligible: true,
+            requiredFeatures: ['mediaLibrary']
+          },
+          {
+            entryId: textId,
+            operationId: randomUUID(),
+            label: 'Typography edit',
+            state: 'redo',
+            createdAt: '2026-12-26T00:00:01.000Z',
+            eligible: true,
+            requiredFeatures: []
+          }
+        ]
+      }
+      fetchMock.mockResolvedValueOnce(Response.json({ data: owner }))
+      const data = await reads.read(request)
+      const envelope = {
+        jsonrpc: '2.0',
+        id: 7,
+        result: {
+          content: [{ type: 'text', text: 'Returned authorized history.' }],
+          structuredContent: data
+        }
+      }
+      const newline = format === 'sse-crlf' ? '\r\n' : '\n'
+      const frame = (payload: unknown) =>
+        Buffer.from(
+          format === 'json'
+            ? JSON.stringify(payload)
+            : `${format === 'sse-keepalive' ? ':keepalive\n\n' : ''}event: message${newline}data: ${JSON.stringify(payload)}${newline}${newline}`
+        )
+      const freshOwner = structuredClone(owner)
+      freshOwner.entries[0].eligible = false
+      delete freshOwner.entries[0].requiredFeatures
+      if (access === 'feature-disabled') evaluate.mockResolvedValue([])
+      fetchMock
+        .mockResolvedValueOnce(
+          Response.json({ error: 'ACCESS_DENIED_OR_NOT_FOUND' })
+        )
+        .mockResolvedValueOnce(Response.json({ credential }))
+        .mockResolvedValueOnce(
+          access === 'revoked'
+            ? Response.json({ error: 'ACCESS_DENIED_OR_NOT_FOUND' })
+            : Response.json({ data: freshOwner })
+        )
+        .mockResolvedValueOnce(
+          access === 'changed-again'
+            ? Response.json({ error: 'ACCESS_DENIED_OR_NOT_FOUND' })
+            : Response.json({ permitId: randomUUID() })
+        )
+      if (access === 'revoked' || access === 'changed-again') {
+        await expect(
+          reads.authorizeOutput(
+            frame(envelope),
+            format === 'json' ? 'application/json' : 'text/event-stream'
+          )
+        ).rejects.toThrow()
+        expect(fetchMock).toHaveBeenCalledTimes(access === 'revoked' ? 5 : 6)
+        return
+      }
+      const refreshed = await reads.authorizeOutput(
+        frame(envelope),
+        format === 'json' ? 'application/json' : 'text/event-stream'
+      )
+      const projected = {
+        ...freshOwner,
+        undoEntryId: null,
+        availableFeatures: []
+      }
+      expect(refreshed.toString('utf8')).toEqual(
+        frame({
+          ...envelope,
+          result: {
+            structuredContent: projected,
+            content: envelope.result.content
+          }
+        }).toString('utf8')
+      )
+      expect(fetchMock).toHaveBeenCalledTimes(6)
+      expect(JSON.parse(fetchMock.mock.calls[4][1]?.body as string)).toEqual({
+        request,
+        stage: 'read',
+        withholdHistoryMedia: true
+      })
+      expect(JSON.parse(fetchMock.mock.calls[5][1]?.body as string)).toEqual({
+        request,
+        stage: 'output',
+        withholdHistoryMedia: true,
+        dataHash: fingerprint(freshOwner),
+        outputHash: fingerprint(refreshed.toString('utf8')),
+        capabilityProjection: {
+          contractVersion: '1',
+          availableFeatures: access === 'allowed' ? ['mediaLibrary'] : []
+        }
+      })
+      expect(evaluate).toHaveBeenCalledTimes(2)
+    }
+  )
+
+  it.each([
+    'tampered',
+    'malformed',
+    'multiple-sse',
+    'expired',
+    'closed'
+  ] as const)(
+    'does not refresh history from a %s output buffer',
+    async (scenario) => {
+      const deadlineAt = Date.now() + 1000
+      const reads = authoringSession(vi.fn().mockResolvedValue([]), deadlineAt)
+      const request: ReadRequest = {
+        tool: 'journey_history',
+        input: { journeyId: 'journey' }
+      }
+      fetchMock.mockResolvedValueOnce(
+        Response.json({
+          data: {
+            contractVersion: '1',
+            kind: 'journey_history',
+            journeyId: 'journey',
+            revision: '3',
+            entries: [],
+            undoEntryId: null,
+            redoEntryId: null
+          }
+        })
+      )
+      const data = await reads.read(request)
+      const payload = JSON.stringify({
+        jsonrpc: '2.0',
+        id: 7,
+        result: {
+          structuredContent:
+            scenario === 'tampered' ? { ...data, revision: '0' } : data
+        }
+      })
+      const body = Buffer.from(
+        scenario === 'malformed'
+          ? '{'
+          : scenario === 'multiple-sse'
+            ? `event: message\ndata: ${payload}\n\nevent: message\ndata: ${payload}\n\n`
+            : payload
+      )
+      fetchMock.mockResolvedValueOnce(
+        Response.json({ error: 'ACCESS_DENIED_OR_NOT_FOUND' })
+      )
+      if (scenario === 'closed') await reads.settleOutput()
+      const clock =
+        scenario === 'expired'
+          ? vi.spyOn(Date, 'now').mockReturnValue(deadlineAt)
+          : undefined
+      try {
+        await expect(
+          reads.authorizeOutput(
+            body,
+            scenario === 'multiple-sse'
+              ? 'text/event-stream'
+              : 'application/json'
+          )
+        ).rejects.toThrow()
+      } finally {
+        clock?.mockRestore()
+      }
+      expect(fetchMock).toHaveBeenCalledTimes(scenario === 'expired' ? 2 : 3)
+    }
+  )
+
+  it('ends the history refresh when its remaining deadline expires during exchange', async () => {
+    vi.useFakeTimers()
+    const deadlineAt = Date.now() + 1000
+    const { reads, credential } = authoringFixture(
+      vi.fn().mockResolvedValue([]),
+      deadlineAt
+    )
+    const request: ReadRequest = {
+      tool: 'journey_history',
+      input: { journeyId: 'journey' }
+    }
+    fetchMock.mockResolvedValueOnce(
+      Response.json({
+        data: {
+          contractVersion: '1',
+          kind: 'journey_history',
+          journeyId: 'journey',
+          revision: '3',
+          entries: [],
+          undoEntryId: null,
+          redoEntryId: null
+        }
+      })
+    )
+    try {
+      const data = await reads.read(request)
+      fetchMock
+        .mockResolvedValueOnce(
+          Response.json({ error: 'ACCESS_DENIED_OR_NOT_FOUND' })
+        )
+        .mockImplementationOnce(async (_url, options) => {
+          expect(options?.signal?.aborted).toBe(false)
+          await vi.advanceTimersByTimeAsync(1001)
+          return Response.json({ credential })
+        })
+      await expect(
+        reads.authorizeOutput(
+          Buffer.from(
+            JSON.stringify({
+              jsonrpc: '2.0',
+              id: 7,
+              result: { structuredContent: data }
+            })
+          )
+        )
+      ).rejects.toThrow('Request deadline exceeded')
+      expect(fetchMock).toHaveBeenCalledTimes(4)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 
   it.each(['disabled', 'enabled', 'missing', 'view-only'] as const)(
     'keeps list rows and individual reads consistent with %s capabilities and preserves owner hashes',
