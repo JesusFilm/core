@@ -1,7 +1,8 @@
 import { ReadableStream } from 'node:stream/web'
 import { TextEncoder } from 'node:util'
 
-import { ApolloLink } from '@apollo/client'
+import { ApolloClient, ApolloLink } from '@apollo/client'
+import { ApolloProvider } from '@apollo/client/react'
 import { CombinedGraphQLErrors } from '@apollo/client/errors'
 import { MockLink } from '@apollo/client/testing'
 import { MockedProvider } from '@apollo/client/testing/react'
@@ -38,6 +39,7 @@ import {
   JourneyUpdateContext
 } from '../../components/Editor/JourneyUpdateContext'
 import { InlineEditWrapper } from '../../components/Editor/Slider/Content/Canvas/InlineEditWrapper/InlineEditWrapper'
+import { TYPOGRAPHY_BLOCK_UPDATE_CONTENT } from '../../components/Editor/Slider/Content/Canvas/InlineEditWrapper/TypographyEdit/TypographyEdit'
 import {
   BackgroundColor,
   CARD_BLOCK_BACKDROP_BLUR_UPDATE
@@ -67,6 +69,7 @@ import {
   editorDispatchLink
 } from '../apolloClient/EditorSnapshotLink'
 import { MutationActivityLink } from '../apolloClient/MutationActivityLink/MutationActivityLink'
+import { MutationQueueLink } from '../apolloClient/MutationQueueLink'
 
 import { cancelEditorDrafts, hasUnsavedEditorDraft } from './editorSnapshot'
 import {
@@ -628,6 +631,171 @@ async function setup(
 }
 
 describe('automatic Admin snapshot application', () => {
+  it.each(['before entry', 'during the entry read'] as const)(
+    'preserves a queued Typography save started %s across reopening the editor',
+    async (timing) => {
+      const activity = new MutationActivityLink()
+      const snapshots = new EditorSnapshotLink()
+      vi.mocked(getMutationActivity).mockImplementation(() =>
+        activity.snapshot()
+      )
+      vi.mocked(getEditorSnapshotLink).mockReturnValue(snapshots)
+      let savedJourney = initialJourney
+      let savedRevision = '10'
+      let holdContent = false
+      let contentRead: Observer<ApolloLink.Result> | undefined
+      const writes: Array<{
+        content: string
+        observer: Observer<ApolloLink.Result>
+      }> = []
+      const readContent = vi.fn()
+      const client = new ApolloClient({
+        cache: createCache(),
+        link: ApolloLink.from([
+          snapshots,
+          activity,
+          new DebounceLink(500),
+          new MutationQueueLink(),
+          editorDispatchLink,
+          new ApolloLink(
+            (operation) =>
+              new Observable((observer) => {
+                if (operation.operationType === 'subscription') return
+                if (operation.operationType === 'mutation') {
+                  writes.push({
+                    content: operation.variables.content,
+                    observer
+                  })
+                  return
+                }
+                if (operation.operationName === 'GetAdminJourney') {
+                  readContent()
+                  if (holdContent) {
+                    contentRead = observer
+                    return
+                  }
+                  observer.next({ data: { journey: savedJourney } })
+                } else if (operation.operationName === 'AdminJourneyUpdate') {
+                  observer.next({
+                    data: {
+                      adminJourneyUpdate: {
+                        ...notice,
+                        revision: '7',
+                        currentRevision: savedRevision
+                      }
+                    }
+                  })
+                } else {
+                  observer.next({ data: { blocks: [] } })
+                }
+                observer.complete()
+              })
+          )
+        ])
+      })
+      const page = (open: boolean) => (
+        <ApolloProvider client={client}>
+          <ThemeProvider>
+            {open ? <Connected /> : <Typography>Home</Typography>}
+          </ThemeProvider>
+        </ApolloProvider>
+      )
+      const view = render(page(true))
+      await screen.findByTestId('graph')
+      const startSave = () =>
+        client.mutate({
+          mutation: TYPOGRAPHY_BLOCK_UPDATE_CONTENT,
+          variables: { id: 'heading-a', content: 'Earlier heading' }
+        })
+      let firstSave: ReturnType<typeof startSave>
+      if (timing === 'before entry') {
+        firstSave = startSave()
+        expect(writes).toHaveLength(1)
+        fireEvent.change(screen.getByRole('textbox', { name: '' }), {
+          target: { value: 'Queued heading' }
+        })
+        await act(async () => {
+          await new Promise((resolve) => setTimeout(resolve, 550))
+        })
+        view.rerender(page(false))
+        readContent.mockClear()
+        view.rerender(page(true))
+      } else {
+        view.rerender(page(false))
+        holdContent = true
+        view.rerender(page(true))
+        await waitFor(() => expect(contentRead).toBeDefined())
+        firstSave = startSave()
+        expect(writes).toHaveLength(1)
+        void client.mutate({
+          mutation: TYPOGRAPHY_BLOCK_UPDATE_CONTENT,
+          variables: { id: 'heading-a', content: 'Queued heading' },
+          optimisticResponse: {
+            typographyBlockUpdate: {
+              __typename: 'TypographyBlock',
+              id: 'heading-a',
+              content: 'Queued heading'
+            }
+          }
+        })
+        await act(async () => {
+          contentRead?.next({ data: { journey: initialJourney } })
+          contentRead?.complete()
+        })
+        holdContent = false
+      }
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 300))
+      })
+      expect(activity.snapshot().pending).toBe(2)
+      expect(writes).toHaveLength(1)
+      expect(screen.getByText('Loading journey')).toBeInTheDocument()
+      expect(screen.queryByTestId('graph')).not.toBeInTheDocument()
+      if (timing === 'before entry') expect(readContent).not.toHaveBeenCalled()
+      const settleWrite = (index: number, revision: string) => {
+        const { content, observer } = writes[index]
+        savedRevision = revision
+        savedJourney = {
+          ...initialJourney,
+          blocks: initialJourney.blocks!.map((block) =>
+            block.__typename === 'TypographyBlock'
+              ? { ...block, content }
+              : block
+          )
+        }
+        observer.next({
+          data: {
+            typographyBlockUpdate: {
+              __typename: 'TypographyBlock',
+              id: 'heading-a',
+              content
+            }
+          }
+        })
+        observer.complete()
+      }
+      await act(async () => {
+        settleWrite(0, '11')
+        await firstSave
+      })
+      expect(writes.map(({ content }) => content)).toEqual([
+        'Earlier heading',
+        'Queued heading'
+      ])
+      expect(screen.getByText('Loading journey')).toBeInTheDocument()
+      await act(async () => settleWrite(1, '12'))
+      await waitFor(() =>
+        expect(screen.getByTestId('graph')).toHaveTextContent('Queued heading')
+      )
+      expect(activity.snapshot().pending).toBe(0)
+      expect(screen.getByRole('textbox', { name: '' })).toHaveValue(
+        'Queued heading'
+      )
+      view.unmount()
+      client.stop()
+    }
+  )
+
   it('withholds cached entry content until both payloads have a stable paired revision', async () => {
     const loaded = { ...notice, revision: '7', currentRevision: '10' }
     const missed = { ...notice, revision: '11', currentRevision: '11' }

@@ -142,8 +142,7 @@ export function useAdminJourneyQuery(id: string, signedInUserId?: string) {
       try {
         const activity = getMutationActivity()
         if (
-          initialized &&
-          targetMcpRevision <= appliedMcpRevision &&
+          (!initialized || targetMcpRevision <= appliedMcpRevision) &&
           (activity.pending > 0 || hasUnsavedEditorDraft())
         ) {
           waitingForEdits = true
@@ -187,7 +186,6 @@ export function useAdminJourneyQuery(id: string, signedInUserId?: string) {
           return
         }
         if (
-          initialized &&
           !hasNewMcpEdit &&
           (latestActivity.pending > 0 || hasUnsavedEditorDraft())
         ) {
