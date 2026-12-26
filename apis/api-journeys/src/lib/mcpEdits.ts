@@ -394,8 +394,7 @@ export function createJourneyEditHandler(
       let needsChatGate = false
       let plannedAuthorization: AuthoringPlan | undefined
       const execute = (
-        preflight: boolean,
-        receiptOnly = false
+        phase: 'receiptOnly' | 'preflight' | 'commit'
       ): Promise<OperationResult | HistoryResult | null> =>
         db.$transaction(
           async (tx) => {
@@ -445,7 +444,7 @@ export function createJourneyEditHandler(
                     }
                   })
             const settle = async (status: 'committed' | 'settled') => {
-              if (preflight || !executionId) return
+              if (phase !== 'commit' || !executionId) return
               await tx.mcpEditExecution.update({
                 where: { id: executionId },
                 data: {
@@ -628,7 +627,7 @@ export function createJourneyEditHandler(
               )
                 throw new Error('ACCESS_DENIED_OR_NOT_FOUND')
               if (
-                preflight &&
+                phase !== 'commit' &&
                 executionId &&
                 retained.kind === 'operation_failure'
               )
@@ -636,7 +635,7 @@ export function createJourneyEditHandler(
               await settle('settled')
               return operationResult.parse(retained)
             }
-            if (receiptOnly) return null
+            if (phase === 'receiptOnly') return null
             if (!config.editsEnabled)
               throw new Error('ACCESS_DENIED_OR_NOT_FOUND')
             if (
@@ -720,7 +719,7 @@ export function createJourneyEditHandler(
             for (const feature of plan.requiredFeatures)
               classifiedFeatures.add(feature)
             const languageId = plan.languageId
-            if (preflight) requiredLanguageId = languageId
+            if (phase === 'preflight') requiredLanguageId = languageId
             else if (languageId !== validatedLanguageId)
               throw new Error('VALIDATION_FAILED')
             needsChatGate =
@@ -737,11 +736,11 @@ export function createJourneyEditHandler(
               expectedRevision: operation.input.expectedRevision,
               planHash: plan.hash,
               features: requiredFeatures,
-              phase: preflight ? 'planning' : 'commit'
+              phase: phase === 'preflight' ? 'planning' : 'commit'
             }
-            if (preflight) plannedAuthorization = featurePlan
+            if (phase === 'preflight') plannedAuthorization = featurePlan
             context.operationId ??= randomUUID()
-            if (preflight) return null
+            if (phase === 'preflight') return null
             const decision = requiredFeatures.length
               ? await authorizeFeatures(featurePlan)
               : undefined
@@ -1009,7 +1008,7 @@ export function createJourneyEditHandler(
         )
       // Validate without holding owning locks across coordinator acceptance, then
       // repeat the checks under locks so concurrent Admin changes still win.
-      let result = await execute(true, Boolean(needsMedia))
+      let result = await execute(needsMedia ? 'receiptOnly' : 'preflight')
       if (
         !result &&
         needsMedia &&
@@ -1029,10 +1028,10 @@ export function createJourneyEditHandler(
             initialJourney
           )
         } catch (error) {
-          result = await execute(true, true)
+          result = await execute('receiptOnly')
           if (!result) throw error
         }
-        if (!result) result = await execute(true)
+        if (!result) result = await execute('preflight')
       }
       if (body.stage !== 'read' || result?.kind !== 'operation_failure') {
         await hooks.checkpoint?.('before_accept', context)
@@ -1056,7 +1055,7 @@ export function createJourneyEditHandler(
           await authorizeFeatures(plannedAuthorization)
         await authority('accept', { credential, permitId })
         await hooks.checkpoint?.('after_accept', context)
-        result = await execute(false)
+        result = await execute('commit')
       }
       if (!result) throw new Error('ACCESS_DENIED_OR_NOT_FOUND')
       await hooks.checkpoint?.('after_commit', context)
