@@ -446,13 +446,19 @@ describe('ordinary human Publish', () => {
     fireEvent.click(publishButton)
     expect(published).toHaveBeenCalledOnce()
     rerender(renderButton({ ...fixture, id: 'another-journey' }))
-    expect(await screen.findByRole('button', { name: /^Publish$/ })).toBeEnabled()
+    expect(
+      await screen.findByRole('button', { name: /^Publish$/ })
+    ).toBeEnabled()
     rerender(renderButton())
-    expect(await screen.findByRole('button', { name: /^Publish$/ })).toBeDisabled()
+    expect(
+      await screen.findByRole('button', { name: /^Publish$/ })
+    ).toBeDisabled()
     rerender(renderButton({ ...fixture, status: JourneyStatus.published }))
     expect(screen.queryByRole('button', { name: /^Publish$/ })).toBeNull()
     rerender(renderButton())
-    expect(await screen.findByRole('button', { name: /^Publish$/ })).toBeEnabled()
+    expect(
+      await screen.findByRole('button', { name: /^Publish$/ })
+    ).toBeEnabled()
   })
 
   it('hides Publish from a journey-only Editor', async () => {
