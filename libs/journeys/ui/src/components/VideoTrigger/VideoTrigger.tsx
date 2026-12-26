@@ -96,26 +96,29 @@ export function VideoTrigger({
           }
 
           const nextStepSlug = getNextStepSlug(journey, triggerAction)
-          if (renderMode === 'preview') {
-            handleAction(router, triggerAction, nextStepSlug, renderMode)
+          if (
+            renderMode === 'preview' &&
+            triggerAction.__typename !== 'NavigateToBlockAction'
+          ) {
             return
           }
+          const handleTriggerAction = (): void => {
+            handleAction(router, triggerAction, nextStepSlug, renderMode)
+            if (renderMode !== 'preview') plausible('videoTrigger', input)
+          }
+
           if (renderMode === 'embed' && !isIPhone()) {
-            handleAction(router, triggerAction, nextStepSlug)
-            plausible('videoTrigger', input)
+            handleTriggerAction()
             return
           }
           if (player.isFullscreen() ?? false) {
-            void player.exitFullscreen().then(() => {
-              handleAction(router, triggerAction, nextStepSlug)
-              plausible('videoTrigger', input)
-            })
+            void player.exitFullscreen().then(handleTriggerAction)
+          } else if (fscreen.fullscreenElement != null) {
+            void Promise.resolve(fscreen.exitFullscreen()).then(
+              handleTriggerAction
+            )
           } else {
-            if (fscreen.fullscreenElement != null) {
-              void fscreen.exitFullscreen()
-            }
-            handleAction(router, triggerAction, nextStepSlug)
-            plausible('videoTrigger', input)
+            handleTriggerAction()
           }
         }
       }
