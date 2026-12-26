@@ -65,7 +65,11 @@ import {
   journeyHistoryRequirements,
   planJourneyEdit
 } from './mcpJourneyPlanning'
-import { hasMediaCommands, resolveEditMedia } from './mcpMediaClient'
+import {
+  hasMediaCommands,
+  inspectHistoryMedia,
+  resolveEditMedia
+} from './mcpMediaClient'
 import {
   dispatchPublicRevalidations,
   publicDeliveryKind,
@@ -201,6 +205,7 @@ export function createJourneyEditHandler(
       if (!resource) throw new Error('ACCESS_DENIED_OR_NOT_FOUND')
       const mayReadMedia =
         hasMediaCommands(operation) ||
+        operation.tool === 'journey_history' ||
         operation.tool === 'journey_undo' ||
         operation.tool === 'journey_redo' ||
         (operation.tool === 'journey_edit' &&
@@ -488,6 +493,15 @@ export function createJourneyEditHandler(
                     }
                   ))
                     requirements.add(feature)
+                  const { requiresMediaLibrary } = await inspectHistoryMedia(
+                    config,
+                    credential,
+                    permitId,
+                    operation,
+                    retainedEntry,
+                    entry.state
+                  )
+                  if (requiresMediaLibrary) requirements.add('mediaLibrary')
                   entry.eligible = true
                   entry.requiredFeatures = [...requirements].sort()
                 } catch {

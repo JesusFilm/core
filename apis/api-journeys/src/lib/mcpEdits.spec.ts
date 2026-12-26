@@ -2856,6 +2856,156 @@ describe('dynamic draft and published edit owner', () => {
     }
   )
 
+  it.each(['undo', 'redo'] as const)(
+    'reports the Media requirement for the restored side of an image %s and preserves output authorization',
+    async (direction) => {
+      const authority = featureAuthority()
+      let disableAtCommit = false
+      const { db, invoke, edit, state, journey } = fixture(
+        {
+          checkpoint: async (point) => {
+            if (point === 'after_accept' && disableAtCommit)
+              authority.disabled.add('mediaLibrary')
+          }
+        },
+        true
+      )
+      const src = 'https://imagedelivery.net/account/asset/public'
+      await db.block.create({
+        data: {
+          id: 'image',
+          journeyId: 'journey',
+          typename: 'ImageBlock',
+          parentBlockId: 'card',
+          parentOrder: 2,
+          src: direction === 'undo' ? src : null,
+          width: 800,
+          height: 600,
+          blurhash: 'trusted'
+        }
+      })
+      vi.mocked(resolveEditMedia).mockResolvedValue({
+        requiresMediaLibrary: false,
+        website: false,
+        sources: new Map([
+          [
+            mediaSourceKey({ source: 'library', id: 'asset' }),
+            { kind: 'image', src, width: 800, height: 600, blurhash: 'trusted' }
+          ]
+        ])
+      })
+      const source = { source: 'library' as const, id: 'asset' }
+      const response = await invoke(
+        edit([
+          direction === 'undo'
+            ? { type: 'image_source_clear', block: { id: 'image' } }
+            : { type: 'image_set', block: { id: 'image' }, source }
+        ])
+      )
+      expect(response.status).toBe(200)
+      const { data: receipt } = await response.json()
+      if (direction === 'redo')
+        expect(
+          (
+            await invoke({
+              tool: 'journey_undo',
+              input: {
+                journeyId: 'journey',
+                entryId: receipt.historyId,
+                expectedRevision: state().revision.toString(),
+                idempotencyKey: randomUUID()
+              }
+            })
+          ).status
+        ).toBe(200)
+      const request: ReadRequest = {
+        tool: 'journey_history',
+        input: { journeyId: 'journey' }
+      }
+      const fetch = vi.mocked(globalThis.fetch)
+      const decide = fetch.getMockImplementation()!
+      let requiresMediaLibrary = true
+      fetch.mockImplementation(async (url, options) => {
+        if (url === config.authoringUrl) return decide(url, options)
+        if (typeof options?.body !== 'string')
+          throw new Error('Expected a serialized Media inspection')
+        const body = JSON.parse(options.body)
+        expect(body).toMatchObject({
+          request,
+          history: { entryId: receipt.historyId, direction },
+          sources: [{ source: 'history', blockId: 'image' }]
+        })
+        expect(body.mediaLibraryAllowed).toBeUndefined()
+        return Response.json({ data: { requiresMediaLibrary } })
+      })
+      const before = structuredClone(state())
+      const { data: description } = await (await invoke(request)).json()
+      expect(description.entries[0]).toMatchObject({
+        eligible: true,
+        requiredFeatures: ['mediaLibrary']
+      })
+      expect(
+        (await invoke(request, {}, 'output', fingerprint(description))).status
+      ).toBe(200)
+      authority.disabled.add('mediaLibrary')
+      expect((await (await invoke(request)).json()).data).toEqual(description)
+      requiresMediaLibrary = false
+      const { data: exempt } = await (await invoke(request)).json()
+      expect(exempt.entries[0]).toMatchObject({
+        eligible: true,
+        requiredFeatures: []
+      })
+      expect(
+        (await invoke(request, {}, 'output', fingerprint(description))).status
+      ).toBe(403)
+      expect(state()).toEqual(before)
+      journey.aiEditingEnabled = false
+      expect(
+        (await invoke(request, {}, 'output', fingerprint(exempt))).status
+      ).toBe(403)
+      journey.aiEditingEnabled = true
+      const restore = (): ReadRequest => ({
+        tool: direction === 'undo' ? 'journey_undo' : 'journey_redo',
+        input: {
+          journeyId: 'journey',
+          entryId: receipt.historyId,
+          expectedRevision: state().revision.toString(),
+          idempotencyKey: randomUUID()
+        }
+      })
+      vi.mocked(resolveEditMedia).mockResolvedValue({
+        requiresMediaLibrary: true,
+        website: false,
+        sources: new Map([
+          [
+            'image',
+            { kind: 'image', src, width: 800, height: 600, blurhash: 'trusted' }
+          ]
+        ])
+      })
+      expect((await invoke(restore())).status).toBe(403)
+      expect(state()).toEqual(before)
+      authority.disabled.clear()
+      disableAtCommit = true
+      expect((await invoke(restore())).status).toBe(403)
+      expect(state()).toEqual(before)
+      authority.disabled.clear()
+      disableAtCommit = false
+      expect((await invoke(restore())).status).toBe(200)
+      const mediaCalls = () =>
+        fetch.mock.calls.filter(
+          ([url]) => url === 'https://media.example/mcp/media-sources'
+        ).length
+      const callsBeforeClear = mediaCalls()
+      const { data: clear } = await (await invoke(request)).json()
+      expect(clear.entries[0]).toMatchObject({
+        eligible: true,
+        requiredFeatures: []
+      })
+      expect(mediaCalls()).toBe(callsBeforeClear)
+    }
+  )
+
   it.each(['draft', 'published'])(
     'attaches a ready image and background under dynamic %s authority and saves exact undo/redo with public delivery',
     async (status) => {

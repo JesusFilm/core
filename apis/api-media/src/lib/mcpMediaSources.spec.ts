@@ -37,6 +37,7 @@ function fixture() {
     ...dynamicPolicy,
     subject: 'alice',
     connectionId: 'connection',
+    consentHistoryGeneration: 0,
     journeyIds: ['journey'],
     mode: 'edit',
     scope: 'journeys:edit',
@@ -120,12 +121,167 @@ function fixture() {
     providers,
     claims,
     invoke,
-    search
+    search,
+    post
   }
 }
 
 describe('media source owner', () => {
   beforeEach(() => vi.clearAllMocks())
+
+  it.each(['undo', 'redo'] as const)(
+    'classifies the restored image for %s using current Media provenance without provider effects',
+    async (direction) => {
+      const f = fixture()
+      const request = readRequest.parse({
+        tool: 'journey_history',
+        input: { journeyId: 'journey' }
+      })
+      f.claims.requestHash = fingerprint(request)
+      const image = {
+        typename: 'ImageBlock',
+        deletedAt: null,
+        src: 'https://imagedelivery.net/account/asset/public',
+        width: 800,
+        height: 600,
+        blurhash: 'trusted'
+      }
+      f.journeys.mcpEditHistory.findFirst.mockResolvedValue({
+        changes: [
+          {
+            type: 'structure_restore',
+            blocks: [
+              {
+                id: 'image',
+                before: direction === 'undo' ? image : { ...image, src: null },
+                after: direction === 'redo' ? image : { ...image, src: null }
+              }
+            ]
+          }
+        ]
+      } as never)
+      for (const provenance of [
+        'library',
+        'upload',
+        'generated',
+        'other-connection',
+        'other-journey'
+      ] as const) {
+        f.media.cloudflareImage.findFirst.mockResolvedValue({
+          id: 'asset',
+          mcpUpload:
+            provenance === 'library' || provenance === 'generated'
+              ? null
+              : {
+                  connectionId:
+                    provenance === 'other-connection' ? 'other' : 'connection',
+                  journeyId:
+                    provenance === 'other-journey' ? 'other' : 'journey'
+                }
+        } as never)
+        f.media.mcpMediaJob.findFirst.mockResolvedValue(
+          provenance === 'generated' ? ({ id: 'generation' } as never) : null
+        )
+        const response = await f.post({
+          request,
+          sources: [{ source: 'history', blockId: 'image' }],
+          history: {
+            entryId: '22222222-2222-4222-8222-222222222222',
+            direction
+          }
+        })
+        expect(response.status).toBe(200)
+        expect(await response.json()).toEqual({
+          data: {
+            requiresMediaLibrary: !['upload', 'generated'].includes(provenance)
+          }
+        })
+        expect(f.providers.image).not.toHaveBeenCalled()
+        const restore = readRequest.parse({
+          tool: direction === 'undo' ? 'journey_undo' : 'journey_redo',
+          input: {
+            journeyId: 'journey',
+            entryId: '22222222-2222-4222-8222-222222222222',
+            expectedRevision: '1',
+            idempotencyKey: '11111111-1111-4111-8111-111111111111'
+          }
+        })
+        for (const allowLibrary of [false, true]) {
+          f.claims.requestHash = fingerprint(restore)
+          const restored = await f.post({
+            request: restore,
+            sources: [{ source: 'history', blockId: 'image' }],
+            ...(allowLibrary ? { mediaLibraryAllowed: true } : {})
+          })
+          expect(restored.status).toBe(
+            allowLibrary || ['upload', 'generated'].includes(provenance)
+              ? 200
+              : 403
+          )
+        }
+        f.providers.image.mockClear()
+        f.claims.requestHash = fingerprint(request)
+      }
+      expect(f.journeys.mcpEditHistory.findFirst).toHaveBeenCalledWith({
+        where: {
+          id: '22222222-2222-4222-8222-222222222222',
+          journeyId: 'journey',
+          namespaceId: 'connection',
+          historyGeneration: 0
+        }
+      })
+      expect(f.providers.image).not.toHaveBeenCalled()
+      f.media.cloudflareImage.findFirst.mockResolvedValue(null)
+      expect(
+        (
+          await f.post({
+            request,
+            sources: [{ source: 'history', blockId: 'image' }],
+            history: {
+              entryId: '22222222-2222-4222-8222-222222222222',
+              direction
+            }
+          })
+        ).status
+      ).toBe(403)
+    }
+  )
+
+  it.each([false, true])(
+    'classifies private video provenance without provider calls, current upload: %s',
+    async (uploaded) => {
+      const f = fixture()
+      const request = readRequest.parse({
+        tool: 'journey_history',
+        input: { journeyId: 'journey' }
+      })
+      f.claims.requestHash = fingerprint(request)
+      f.media.muxVideo.findFirst.mockResolvedValue({
+        id: 'video',
+        playbackId: 'playback',
+        duration: 10,
+        name: 'Video',
+        subtitles: [],
+        mcpUpload: uploaded
+          ? { connectionId: 'connection', journeyId: 'journey' }
+          : null
+      } as never)
+      const response = await f.post({
+        request,
+        sources: [{ source: 'mux', videoId: 'video' }],
+        history: {
+          entryId: '22222222-2222-4222-8222-222222222222',
+          direction: 'redo'
+        }
+      })
+      expect(response.status).toBe(200)
+      expect(await response.json()).toEqual({
+        data: { requiresMediaLibrary: !uploaded }
+      })
+      expect(f.providers.catalog).not.toHaveBeenCalled()
+      expect(f.providers.image).not.toHaveBeenCalled()
+    }
+  )
 
   it('ends an Unsplash search with no results', async () => {
     const f = fixture()

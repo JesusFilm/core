@@ -89,6 +89,96 @@ export function hasMediaCommands(request: ReadRequest): boolean {
   )
 }
 
+function videoSource(row: {
+  source: unknown
+  videoId: unknown
+  videoVariantLanguageId: unknown
+}): MediaResolutionSource {
+  if (typeof row.videoId !== 'string') throw new Error('VALIDATION_FAILED')
+  if (
+    row.source === 'internal' &&
+    typeof row.videoVariantLanguageId === 'string'
+  )
+    return {
+      source: 'internal',
+      videoId: row.videoId,
+      languageId: row.videoVariantLanguageId
+    }
+  if (row.source === 'mux' || row.source === 'youTube')
+    return { source: row.source, videoId: row.videoId }
+  throw new Error('VALIDATION_FAILED')
+}
+
+function historyMediaSources(
+  changes: unknown,
+  direction: 'undo' | 'redo'
+): MediaResolutionSource[] {
+  const sources = new Map<string, MediaResolutionSource>()
+  const add = (source: MediaResolutionSource) =>
+    sources.set(mediaSourceKey(source), source)
+  const parsed = z.array(structureInverseSchema).safeParse(changes)
+  if (parsed.success)
+    for (const inverse of parsed.data)
+      for (const change of inverse.blocks) {
+        const row = direction === 'undo' ? change.before : change.after
+        if (row.deletedAt !== null) continue
+        if (
+          row.typename === 'ImageBlock' &&
+          row.src &&
+          change.fields.some((field) => ['src', 'deletedAt'].includes(field))
+        )
+          add({ source: 'history', blockId: change.id })
+        if (
+          row.typename === 'VideoBlock' &&
+          row.videoId &&
+          change.fields.some((field) =>
+            [
+              'source',
+              'videoId',
+              'videoVariantLanguageId',
+              'deletedAt',
+              'startAt',
+              'endAt',
+              'objectFit',
+              'subtitleLanguageId',
+              'showGeneratedSubtitles',
+              'muted',
+              'autoplay'
+            ].includes(field)
+          )
+        )
+          add(videoSource(row))
+      }
+  return [...sources.values()]
+}
+
+/** Inspect Media-owned provenance without resolving provider metadata or authorizing a restore. */
+export async function inspectHistoryMedia(
+  config: JourneyReadsConfig,
+  credential: string,
+  permitId: string,
+  request: Extract<ReadRequest, { tool: 'journey_history' }>,
+  entry: { id: string; changes: unknown },
+  direction: 'undo' | 'redo'
+): Promise<{ requiresMediaLibrary: boolean }> {
+  const sources = historyMediaSources(entry.changes, direction).filter(
+    ({ source }) => source === 'history' || source === 'mux'
+  )
+  if (!sources.length) return { requiresMediaLibrary: false }
+  if (!config.media) throw new Error('DEPENDENCY_UNAVAILABLE')
+  return z
+    .object({ requiresMediaLibrary: z.boolean() })
+    .strict()
+    .parse(
+      await mediaRequest(config.media, credential, {
+        permitId,
+        request,
+        sources,
+        history: { entryId: entry.id, direction }
+      })
+    )
+}
+
 /** Resolve outside the content transaction. The captured source gate remains
  * a dependency through final acceptance and the durable executor receipt.
  */
@@ -108,25 +198,8 @@ export async function resolveEditMedia(
   const sources = new Map<string, MediaResolutionSource>()
   const add = (source: MediaResolutionSource) =>
     sources.set(mediaSourceKey(source), source)
-  const video = (row: {
-    source: unknown
-    videoId: unknown
-    videoVariantLanguageId: unknown
-  }) => {
-    if (typeof row.videoId !== 'string') throw new Error('VALIDATION_FAILED')
-    if (
-      row.source === 'internal' &&
-      typeof row.videoVariantLanguageId === 'string'
-    )
-      add({
-        source: 'internal',
-        videoId: row.videoId,
-        languageId: row.videoVariantLanguageId
-      })
-    else if (row.source === 'mux' || row.source === 'youTube')
-      add({ source: row.source, videoId: row.videoId })
-    else throw new Error('VALIDATION_FAILED')
-  }
+  const video = (row: Parameters<typeof videoSource>[0]) =>
+    add(videoSource(row))
   if (request.tool === 'journey_edit') {
     const duplicates = request.input.commands.filter(
       (command) =>
@@ -190,40 +263,11 @@ export async function resolveEditMedia(
         historyGeneration
       }
     })
-    const parsed = z.array(structureInverseSchema).safeParse(history?.changes)
-    if (parsed.success)
-      for (const inverse of parsed.data)
-        for (const change of inverse.blocks) {
-          const row =
-            request.tool === 'journey_undo' ? change.before : change.after
-          if (row.deletedAt !== null) continue
-          if (
-            row.typename === 'ImageBlock' &&
-            row.src &&
-            change.fields.some((field) => ['src', 'deletedAt'].includes(field))
-          )
-            add({ source: 'history', blockId: change.id })
-          if (
-            row.typename === 'VideoBlock' &&
-            row.videoId &&
-            change.fields.some((field) =>
-              [
-                'source',
-                'videoId',
-                'videoVariantLanguageId',
-                'deletedAt',
-                'startAt',
-                'endAt',
-                'objectFit',
-                'subtitleLanguageId',
-                'showGeneratedSubtitles',
-                'muted',
-                'autoplay'
-              ].includes(field)
-            )
-          )
-            video(row)
-        }
+    for (const source of historyMediaSources(
+      history?.changes,
+      request.tool === 'journey_undo' ? 'undo' : 'redo'
+    ))
+      add(source)
   }
   if (
     request.tool === 'journey_edit' &&
