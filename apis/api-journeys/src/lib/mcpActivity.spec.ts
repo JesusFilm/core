@@ -463,6 +463,169 @@ describe('journey activity', () => {
     await finish()
   })
 
+  it('does not recreate a deleted operation on renewal', async () => {
+    const { db, begin, operations } = fixture()
+    const finish = await begin()
+    expect(operations.size).toBe(1)
+    await db.mcpJourneyActivityOperation.deleteMany({})
+    await vi.advanceTimersByTimeAsync(90_000)
+    expect(operations.size).toBe(0)
+    await finish()
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it.each(['authority', 'deletion'] as const)(
+    'continues bounded retirement pages after a failed first %s and retries without deleting an active owner',
+    async (failure) => {
+      const { db, operations, clock } = fixture()
+      db.mcpEditNamespace.findMany.mockResolvedValue([])
+      for (let index = 0; index < 102; index++) {
+        const id = `operation-${String(index).padStart(3, '0')}`
+        operations.set(id, {
+          id,
+          connectionId: `connection-${index}`,
+          actorId: `actor-${index}`,
+          clientId: 'client',
+          journeyId: 'journey',
+          grantVersion: 1,
+          aiEditingGeneration: 1n,
+          expiresAt: clock()
+        })
+      }
+      let fail = true
+      vi.mocked(postJson).mockImplementation(async (_url, body) => {
+        if (failure === 'authority' && fail) {
+          fail = false
+          throw new Error('Authority unavailable')
+        }
+        const ids = (body as { connectionIds: string[] }).connectionIds
+        expect(ids.length).toBeLessThanOrEqual(100)
+        return {
+          observedAt: clock().toISOString(),
+          connections: ids.map((id) => ({
+            id,
+            userId: `actor-${id.slice('connection-'.length)}`,
+            clientId: 'client',
+            expiresAt: clock().toISOString(),
+            revokedAt: null,
+            accountRetired: id !== 'connection-101',
+            historyGeneration: 0,
+            historyPurgeRequestedAt: null
+          }))
+        }
+      })
+      const deleteMany =
+        db.mcpJourneyActivityOperation.deleteMany.getMockImplementation()!
+      db.mcpJourneyActivityOperation.deleteMany.mockImplementation((args) => {
+        if (failure === 'deletion' && args?.where?.id && fail) {
+          fail = false
+          throw new Error('Activity deletion unavailable')
+        }
+        return deleteMany(args)
+      })
+
+      expect(await cleanupJourneyEdits(db, config, clock)).toBe(100)
+      expect(operations.size).toBe(101)
+      expect(operations.has('operation-100')).toBe(false)
+      expect(operations.has('operation-101')).toBe(true)
+      expect(db.mcpJourneyActivityOperation.findMany).toHaveBeenNthCalledWith(
+        2,
+        expect.objectContaining({
+          where: { id: { gt: 'operation-099' } },
+          take: 100
+        })
+      )
+      expect(await cleanupJourneyEdits(db, config, clock)).toBe(0)
+      expect([...operations.keys()]).toEqual(['operation-101'])
+      expect(
+        db.mcpJourneyActivityOperation.deleteMany
+      ).not.toHaveBeenCalledWith({
+        where: { connectionId: expect.anything() }
+      })
+    }
+  )
+
+  it.each(['first-read', 'Media-only'])(
+    'removes orphaned %s records in one batch without a namespace',
+    async (source) => {
+      const { db, operations, clock } = fixture()
+      db.mcpEditNamespace.findMany.mockResolvedValue([])
+      const ids =
+        source === 'first-read'
+          ? ['first-read-operation']
+          : ['media-generation:job', 'media-generation-dispatch:job:worker']
+      for (const id of ids)
+        operations.set(id, {
+          id,
+          connectionId: 'connection',
+          actorId: 'alice',
+          clientId: 'client',
+          journeyId: 'journey',
+          grantVersion: 1,
+          aiEditingGeneration: 1n,
+          expiresAt: new Date(clock().getTime() + 360_000)
+        })
+      vi.mocked(postJson).mockResolvedValue({
+        observedAt: clock().toISOString(),
+        connections: [
+          {
+            id: 'connection',
+            userId: 'alice',
+            clientId: 'client',
+            expiresAt: clock().toISOString(),
+            revokedAt: null,
+            accountRetired: true,
+            historyGeneration: 0,
+            historyPurgeRequestedAt: null
+          }
+        ]
+      })
+      expect(await cleanupJourneyEdits(db, config, clock)).toBe(0)
+      expect(operations.size).toBe(0)
+      expect(postJson).toHaveBeenCalledWith(
+        'https://auth.example/internal/reads/connections',
+        { connectionIds: ['connection'] },
+        `Bearer ${config.authoritySecret}`
+      )
+      expect(db.mcpJourneyActivityOperation.deleteMany).toHaveBeenCalledWith({
+        where: { id: { in: expect.arrayContaining(ids) } }
+      })
+    }
+  )
+
+  it.each(['missing', 'actor', 'client', 'active', 'revoked'] as const)(
+    'deletes only a confirmed retired operation with %s authority',
+    async (authority) => {
+      const { db, begin, operations, clock } = fixture()
+      const finish = await begin()
+      db.mcpEditNamespace.findMany.mockResolvedValue([])
+      vi.mocked(postJson).mockResolvedValue({
+        observedAt: clock().toISOString(),
+        connections:
+          authority === 'missing'
+            ? []
+            : [
+                {
+                  id: 'connection',
+                  userId: authority === 'actor' ? 'bob' : 'alice',
+                  clientId: authority === 'client' ? 'other-client' : 'client',
+                  expiresAt: clock().toISOString(),
+                  revokedAt:
+                    authority === 'revoked' ? clock().toISOString() : null,
+                  accountRetired: !['active', 'revoked'].includes(authority),
+                  historyGeneration: 0,
+                  historyPurgeRequestedAt: null
+                }
+              ]
+      })
+      expect(await cleanupJourneyEdits(db, config, clock)).toBe(
+        ['missing', 'actor', 'client'].includes(authority) ? 1 : 0
+      )
+      expect(operations.size).toBe(authority === 'revoked' ? 0 : 1)
+      await finish()
+    }
+  )
+
   it.each([
     'revoked',
     'disabled',
@@ -908,16 +1071,18 @@ describe('journey activity', () => {
     expect(db.mcpJourneyActivitySignal.deleteMany).toHaveBeenCalledWith({
       where: { connectionId: 'connection' }
     })
-    expect(db.mcpEditNamespace.update).toHaveBeenCalledWith({
-      where: { id: 'connection' },
+    expect(db.mcpEditNamespace.updateMany).toHaveBeenCalledWith({
+      where: { id: 'connection', retiredAt: null },
       data: { retiredAt: clock() }
     })
   })
 
-  it.each(['expiry', 'retirement'])(
+  it.each(['expiry', 'retirement', 'lookup'])(
     'keeps history cleanup and purge acknowledgment independent of an activity %s deletion failure',
     async (failure) => {
-      const { db, clock } = fixture()
+      const { db, clock, begin, operations } = fixture()
+      const finish = await begin()
+      const operationIds = [...operations.keys()]
       const tx = mockDeep<PrismaClient>()
       const namespace = {
         id: 'connection',
@@ -933,17 +1098,21 @@ describe('journey activity', () => {
       )
       tx.mcpEditExecution.count.mockResolvedValue(0)
       const deletionError = new Error('Activity operation table unavailable')
-      if (failure === 'expiry') {
+      if (failure === 'lookup') {
+        db.mcpJourneyActivityOperation.findMany.mockRejectedValueOnce(
+          deletionError
+        )
+      } else if (failure === 'expiry') {
         db.mcpJourneyActivityOperation.deleteMany.mockRejectedValueOnce(
           deletionError
         )
       } else {
-        db.mcpJourneyActivityOperation.deleteMany.mockImplementation(
-          ({ where } = {}) => {
-            if (where?.connectionId === namespace.id) throw deletionError
-            return resolved({ count: 0 })
-          }
-        )
+        const deleteMany =
+          db.mcpJourneyActivityOperation.deleteMany.getMockImplementation()!
+        db.mcpJourneyActivityOperation.deleteMany.mockImplementation((args) => {
+          if (args?.where?.id) throw deletionError
+          return deleteMany(args)
+        })
         tx.mcpJourneyActivityOperation.deleteMany.mockRejectedValue(
           deletionError
         )
@@ -974,12 +1143,15 @@ describe('journey activity', () => {
       expect(tx.mcpEditHistory.deleteMany).toHaveBeenCalledWith({
         where: { namespaceId: namespace.id }
       })
-      expect(tx.mcpEditNamespace.update).toHaveBeenCalledWith({
-        where: { id: namespace.id },
+      expect(tx.mcpEditNamespace.updateMany).toHaveBeenCalledWith({
+        where: { id: namespace.id, retiredAt: null },
         data: { retiredAt: clock() }
       })
-      expect(tx.mcpEditNamespace.update).toHaveBeenCalledWith({
-        where: { id: namespace.id },
+      expect(tx.mcpEditNamespace.updateMany).toHaveBeenCalledWith({
+        where: {
+          id: namespace.id,
+          OR: [{ actorId: { not: null } }, { clientId: { not: null } }]
+        },
         data: { actorId: null, clientId: null }
       })
       expect(postJson).toHaveBeenCalledWith(
@@ -988,11 +1160,17 @@ describe('journey activity', () => {
         `Bearer ${config.authoritySecret}`
       )
       expect(tx.mcpJourneyActivityOperation.deleteMany).not.toHaveBeenCalled()
-      expect(db.mcpJourneyActivityOperation.deleteMany).toHaveBeenCalledWith({
-        where: { connectionId: namespace.id }
-      })
+      if (failure !== 'lookup')
+        expect(db.mcpJourneyActivityOperation.deleteMany).toHaveBeenCalledWith({
+          where: { id: { in: operationIds } }
+        })
 
-      db.mcpJourneyActivityOperation.deleteMany.mockResolvedValue({ count: 0 })
+      db.mcpJourneyActivityOperation.deleteMany.mockImplementation(
+        ({ where } = {}) => {
+          if (where?.id) operations.clear()
+          return resolved({ count: 0 })
+        }
+      )
       db.mcpEditNamespace.findMany.mockResolvedValueOnce([
         {
           ...namespace,
@@ -1002,7 +1180,8 @@ describe('journey activity', () => {
         }
       ] as never)
       expect(await cleanupJourneyEdits(db, config, clock)).toBe(0)
-      expect(db.mcpJourneyActivityOperation.deleteMany).toHaveBeenCalledTimes(4)
+      expect(operations.size).toBe(0)
+      await finish()
     }
   )
 
