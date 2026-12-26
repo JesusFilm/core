@@ -37,7 +37,11 @@ export const readFailure = z
   .object({
     contractVersion: z.literal(resultContractVersion),
     kind: z.literal('read_failure'),
-    code: z.enum(['REVISION_CONFLICT', 'LIMIT_EXCEEDED'])
+    code: z.enum([
+      'REVISION_CONFLICT',
+      'LIMIT_EXCEEDED',
+      'IDEMPOTENCY_KEY_REUSED'
+    ])
   })
   .strict()
 export type ReadFailure = z.infer<typeof readFailure>
