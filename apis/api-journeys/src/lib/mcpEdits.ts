@@ -187,6 +187,10 @@ export function createJourneyEditHandler(
       )
         throw new Error('ACCESS_DENIED_OR_NOT_FOUND')
       const operation = body.request
+      const historyMediaSignal =
+        operation.tool === 'journey_history'
+          ? AbortSignal.timeout(3000)
+          : undefined
       const payloadHash = canonicalFingerprint(
         operation.tool === 'journey_edit'
           ? operation.input
@@ -542,7 +546,8 @@ export function createJourneyEditHandler(
                     permitId,
                     operation,
                     retainedEntry,
-                    entry.state
+                    entry.state,
+                    historyMediaSignal
                   )
                   if (requiresMediaLibrary) requirements.add('mediaLibrary')
                   entry.eligible = true
@@ -552,6 +557,7 @@ export function createJourneyEditHandler(
                 }
               }
               if (
+                !preflight &&
                 body.stage === 'output' &&
                 fingerprint(description) !== body.dataHash
               )

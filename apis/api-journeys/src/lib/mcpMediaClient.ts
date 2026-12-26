@@ -27,9 +27,11 @@ export interface MediaClientConfig {
 export async function mediaRequest(
   config: MediaClientConfig,
   credential: string,
-  body: Record<string, unknown>
+  body: Record<string, unknown>,
+  signal: AbortSignal = AbortSignal.timeout(15000)
 ): Promise<unknown> {
   try {
+    signal.throwIfAborted()
     const input = { credential, ...body }
     const response = await fetch(config.url, {
       method: 'POST',
@@ -43,7 +45,7 @@ export async function mediaRequest(
       },
       body: JSON.stringify(input),
       redirect: 'error',
-      signal: AbortSignal.timeout(15000)
+      signal
     })
     const value = z
       .object({
@@ -168,7 +170,8 @@ export async function inspectHistoryMedia(
   permitId: string,
   request: Extract<ReadRequest, { tool: 'journey_history' }>,
   entry: { id: string; changes: unknown },
-  direction: 'undo' | 'redo'
+  direction: 'undo' | 'redo',
+  signal?: AbortSignal
 ): Promise<{ requiresMediaLibrary: boolean }> {
   const sources = historyMediaInspectionSources(entry.changes, direction)
   if (!sources.length) return { requiresMediaLibrary: false }
@@ -177,12 +180,17 @@ export async function inspectHistoryMedia(
     .object({ requiresMediaLibrary: z.boolean() })
     .strict()
     .parse(
-      await mediaRequest(config.media, credential, {
-        permitId,
-        request,
-        sources,
-        history: { entryId: entry.id, direction }
-      })
+      await mediaRequest(
+        config.media,
+        credential,
+        {
+          permitId,
+          request,
+          sources,
+          history: { entryId: entry.id, direction }
+        },
+        signal
+      )
     )
 }
 

@@ -2775,6 +2775,125 @@ describe('dynamic draft and published edit owner', () => {
     }
   )
 
+  it.each(['stalled', 'stalled body', 'slow passes'] as const)(
+    'keeps typography redo available within one inspection budget with %s Media',
+    async (latency) => {
+      const { invoke, edit, state, receipt, journey } =
+        await savedImageEdit('clear')
+      const { data: typography } = await (await invoke(edit())).json()
+      expect(
+        (
+          await invoke({
+            tool: 'journey_undo',
+            input: {
+              journeyId: 'journey',
+              entryId: typography.historyId,
+              expectedRevision: state().revision.toString(),
+              idempotencyKey: randomUUID()
+            }
+          })
+        ).status
+      ).toBe(200)
+      vi.useFakeTimers()
+      const timeout = vi
+        .spyOn(AbortSignal, 'timeout')
+        .mockImplementation((ms) => {
+          const controller = new AbortController()
+          setTimeout(
+            () => controller.abort(new Error('Inspection timed out')),
+            ms
+          )
+          return controller.signal
+        })
+      const fetch = vi.fn<typeof globalThis.fetch>(async (_url, options) => {
+        const signal = options!.signal!
+        signal.throwIfAborted()
+        if (latency === 'stalled body')
+          return new Response(
+            new ReadableStream({
+              start(controller) {
+                signal.addEventListener(
+                  'abort',
+                  () => controller.error(signal.reason),
+                  { once: true }
+                )
+              }
+            })
+          )
+        return new Promise<Response>((resolve, reject) => {
+          signal.addEventListener(
+            'abort',
+            () => reject(new Error('Inspection timed out')),
+            { once: true }
+          )
+          if (latency === 'slow passes')
+            setTimeout(
+              () =>
+                resolve(
+                  Response.json({ data: { requiresMediaLibrary: true } })
+                ),
+              2000
+            )
+        })
+      })
+      vi.stubGlobal('fetch', fetch)
+      const request: ReadRequest = {
+        tool: 'journey_history',
+        input: { journeyId: 'journey' }
+      }
+      const before = structuredClone(state())
+      const relay = async (
+        stage: 'read' | 'output',
+        dataHash?: string,
+        status = 200
+      ) => {
+        let response: Response | undefined
+        const pending = invoke(request, {}, stage, dataHash).then((value) => {
+          response = value
+          return value
+        })
+        await vi.advanceTimersByTimeAsync(3500)
+        try {
+          expect(response?.status).toBe(status)
+          return response!
+        } finally {
+          await vi.runAllTimersAsync()
+          await pending
+        }
+      }
+      try {
+        const { data: description } = await (await relay('read')).json()
+        expect(description).toMatchObject({
+          undoEntryId: receipt.historyId,
+          redoEntryId: typography.historyId,
+          entries: [
+            { entryId: receipt.historyId, state: 'undo', eligible: false },
+            {
+              entryId: typography.historyId,
+              state: 'redo',
+              eligible: true,
+              requiredFeatures: []
+            }
+          ]
+        })
+        await relay('output', fingerprint(description))
+        expect(state()).toEqual(before)
+        await relay(
+          'output',
+          fingerprint({ ...description, revision: '0' }),
+          403
+        )
+        journey.aiEditingEnabled = false
+        expect(
+          (await invoke(request, {}, 'output', fingerprint(description))).status
+        ).toBe(403)
+      } finally {
+        timeout.mockRestore()
+        vi.useRealTimers()
+      }
+    }
+  )
+
   it('keeps typography history independent of a closed Media source gate through output release', async () => {
     const { invoke, edit } = fixture({}, true)
     expect((await invoke(edit())).status).toBe(200)
