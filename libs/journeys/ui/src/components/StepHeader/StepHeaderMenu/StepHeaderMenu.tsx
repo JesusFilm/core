@@ -2,6 +2,7 @@ import Box from '@mui/material/Box'
 import IconButton from '@mui/material/IconButton'
 import SvgIcon from '@mui/material/SvgIcon'
 import { useRouter } from 'next/router'
+import { useTranslation } from 'next-i18next/pages'
 import { ReactElement } from 'react'
 
 import X2 from '@core/shared/ui/icons/X2'
@@ -18,6 +19,7 @@ import type { JourneyProviderContext } from '../../../libs/JourneyProvider/Journ
 import { getMenuIcon } from '../utils/getMenuIcon'
 
 export function StepHeaderMenu(): ReactElement {
+  const { t } = useTranslation('libs-journeys-ui')
   const { journey, renderMode } = useJourney()
   const {
     state: { selectedStep }
@@ -113,7 +115,11 @@ export function StepHeaderMenu(): ReactElement {
         <>
           {(renderMode === 'default' || renderMode === 'preview') &&
           menuStepBlock != null ? (
-            <IconButton onClick={handleClick}>
+            <IconButton
+              aria-label={isMenu ? t('Close menu') : t('Open menu')}
+              aria-expanded={isMenu}
+              onClick={handleClick}
+            >
               <Icon
                 data-testid={getIconTestId(Icon, menuButtonIcon, renderMode)}
               />
