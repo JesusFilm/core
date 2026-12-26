@@ -22,10 +22,10 @@ import {
 import type { JourneyFields } from '@core/journeys/ui/JourneyProvider/__generated__/JourneyFields'
 import { journey as fixture } from '@core/journeys/ui/JourneyProvider/JourneyProvider.mock'
 
+import { JourneyMenuButtonIcon } from '../../../__generated__/globalTypes'
 import PreviewPage, {
   getServerSideProps
 } from '../../../pages/journeys/[journeyId]/preview'
-import { JourneyMenuButtonIcon } from '../../../__generated__/globalTypes'
 import { AuthContext, User } from '../../libs/auth/authContext'
 
 import {
@@ -416,10 +416,9 @@ describe('private saved playback', () => {
       expect(closeMenu).toHaveAttribute('aria-expanded', 'true')
       await keyboard.keyboard(activationKey)
       await screen.findByRole('heading', { name: 'default saved content' })
-      expect(screen.getByRole('button', { name: 'Ouvrir le menu' })).toHaveAttribute(
-        'aria-expanded',
-        'false'
-      )
+      expect(
+        screen.getByRole('button', { name: 'Ouvrir le menu' })
+      ).toHaveAttribute('aria-expanded', 'false')
       await keyboard.tab({ shift: true })
       expect(screen.getByRole('button', { name: 'Accueil' })).toHaveFocus()
       await keyboard.keyboard(activationKey)

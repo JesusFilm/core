@@ -86,10 +86,9 @@ describe('StepHeaderMenu', () => {
       )
 
       expect(screen.getByTestId('X2Icon')).toBeInTheDocument()
-      expect(screen.getByRole('button', { name: 'Close menu' })).toHaveAttribute(
-        'aria-expanded',
-        'true'
-      )
+      expect(
+        screen.getByRole('button', { name: 'Close menu' })
+      ).toHaveAttribute('aria-expanded', 'true')
     })
 
     it('should navigate to menu card when clicked', () => {
