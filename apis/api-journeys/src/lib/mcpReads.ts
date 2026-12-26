@@ -466,6 +466,8 @@ export function createJourneyReadHandler(
             ? await probeMediaAvailability(config.media, config)
             : unavailableMedia('disabled')
       if (dataRequest.tool === 'journey_media_status') {
+        if (mediaAvailability.state === 'unavailable')
+          throw new Error('DEPENDENCY_UNAVAILABLE')
         if (
           !mediaStatusInput(mediaAvailability).safeParse(dataRequest.input)
             .success

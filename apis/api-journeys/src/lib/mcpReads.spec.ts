@@ -16,7 +16,8 @@ import {
 import { mockJourneyActivityOperations } from '@core/yoga/mcp/journeyActivity.mock'
 import {
   configuredMedia,
-  probeMediaAvailability
+  probeMediaAvailability,
+  unavailableMedia
 } from '@core/yoga/mcp/mediaAvailability'
 import {
   type ReadRequest,
@@ -397,6 +398,48 @@ function fixture(media = false, languageId = '529') {
 
 describe('media status capability routing', () => {
   afterEach(() => vi.unstubAllGlobals())
+
+  it.each(
+    (['read', 'output'] as const).flatMap((stage) =>
+      ([undefined, 'image_upload', 'video_upload'] as const).map((kind) => ({
+        stage,
+        kind
+      }))
+    )
+  )(
+    'returns a dependency error for $kind status at $stage when the capability probe is unavailable',
+    async ({ stage, kind }) => {
+      const { invoke } = fixture(true)
+      vi.mocked(probeMediaAvailability).mockClear()
+      vi.mocked(probeMediaAvailability).mockResolvedValueOnce(
+        unavailableMedia('unavailable')
+      )
+      const fetch = vi.fn(async () =>
+        Response.json({ data: { state: 'processing' } })
+      )
+      vi.stubGlobal('fetch', fetch)
+      const request = readRequest.parse({
+        tool: 'journey_media_status',
+        input: { journeyId: 'journey', jobId: permitId, ...(kind ? { kind } : {}) }
+      })
+      const response = await invoke(
+        request,
+        {
+          requestHash: fingerprint(request),
+          mode: 'edit',
+          scope: 'journeys:edit'
+        },
+        stage,
+        stage === 'output' ? fingerprint({ state: 'processing' }) : undefined
+      )
+      expect(await response.json()).toEqual({ error: 'DEPENDENCY_UNAVAILABLE' })
+      expect(probeMediaAvailability).toHaveBeenCalledTimes(1)
+      expect(fetch).not.toHaveBeenCalled()
+      expect(
+        vi.mocked(postJson).mock.calls.some(([url]) => url.endsWith('/mcp/media'))
+      ).toBe(false)
+    }
+  )
 
   it.each([
     ['image-only', true, false, false],

@@ -1225,6 +1225,31 @@ describe('media start input contract', () => {
 })
 
 describe('media status protocol forwarding', () => {
+  it.each([{}, { kind: 'image_upload' }, { kind: 'video_upload' }])(
+    'returns the owner dependency error for status %j without corrective field rules',
+    async (fields) => {
+      const read = vi
+        .fn<ReadSession['read']>()
+        .mockRejectedValue(new Error('DEPENDENCY_UNAVAILABLE'))
+      const input = {
+        journeyId: 'journey',
+        jobId: '11111111-1111-4111-8111-111111111111',
+        ...fields
+      }
+      await withProtocol(read, async (call) => {
+        const response = await call('journey_media_status', input)
+        expect(toolFailure.parse(response).result.structuredContent.code).toBe(
+          'DEPENDENCY_UNAVAILABLE'
+        )
+        expect(JSON.stringify(response)).not.toContain('fieldRules')
+        expect(read).toHaveBeenCalledExactlyOnceWith({
+          tool: 'journey_media_status',
+          input
+        })
+      })
+    }
+  )
+
   it.each([
     ['image-only', true, false, false],
     ['uploads-only', true, true, false],
