@@ -53,6 +53,13 @@ export const mediaSourceRequest = z
     request: readRequest,
     sources: z.array(mediaResolutionSource).max(200).optional(),
     search: mediaSearchInput.optional(),
+    history: z
+      .object({
+        entryId: z.string().uuid(),
+        direction: z.enum(['undo', 'redo'])
+      })
+      .strict()
+      .optional(),
     mediaLibraryAllowed: z.literal(true).optional()
   })
   .strict()
@@ -117,6 +124,18 @@ export function createMediaSourceHandler(
         (body.search && body.search.journeyId !== journeyId)
       )
         denied()
+      const inspectingHistory = body.request.tool === 'journey_history'
+      if (
+        inspectingHistory !== Boolean(body.history) ||
+        (inspectingHistory &&
+          (!body.sources ||
+            body.search ||
+            body.mediaLibraryAllowed ||
+            body.sources.some(
+              ({ source }) => source !== 'history' && source !== 'mux'
+            )))
+      )
+        denied()
       let sourceGeneration = -1
       const check = async () => {
         const authority = z
@@ -160,7 +179,7 @@ export function createMediaSourceHandler(
       const mediaLibraryAllowed = body.mediaLibraryAllowed === true
       let requiresMediaLibrary = false
       const requireMediaLibrary = () => {
-        if (!mediaLibraryAllowed) denied()
+        if (!inspectingHistory && !mediaLibraryAllowed) denied()
         requiresMediaLibrary = true
       }
       const owner = journey.team.userTeams.length
@@ -172,7 +191,7 @@ export function createMediaSourceHandler(
         )
       const resolve = async (
         source: MediaResolutionSource
-      ): Promise<ReadyMedia> => {
+      ): Promise<ReadyMedia | null> => {
         if (source.source === 'upload') {
           const uploaded = await media.cloudflareImage.findFirst({
             where: { id: source.jobId, userId: claims.subject, uploaded: true }
@@ -219,20 +238,26 @@ export function createMediaSourceHandler(
             height: number | null
             blurhash: string | null
           } | null
-          if (
-            body.request.tool === 'journey_undo' ||
+          const historyTarget =
+            body.history ??
+            (body.request.tool === 'journey_undo' ||
             body.request.tool === 'journey_redo'
-          ) {
+              ? {
+                  entryId: body.request.input.entryId,
+                  direction:
+                    body.request.tool === 'journey_undo' ? 'undo' : 'redo'
+                }
+              : undefined)
+          if (historyTarget) {
             const history = await journeys.mcpEditHistory.findFirst({
               where: {
-                id: body.request.input.entryId,
+                id: historyTarget.entryId,
                 journeyId,
                 namespaceId: claims.connectionId,
                 historyGeneration: claims.consentHistoryGeneration
               }
             })
-            const side =
-              body.request.tool === 'journey_undo' ? 'before' : 'after'
+            const side = historyTarget.direction === 'undo' ? 'before' : 'after'
             const inverses = z
               .array(
                 z.object({
@@ -305,6 +330,7 @@ export function createMediaSourceHandler(
             )
               requireMediaLibrary()
           } else if (url.hostname !== 'images.unsplash.com') denied()
+          if (inspectingHistory) return null
           return providers.image(src)
         }
         if (source.source === 'unsplash') return providers.unsplash(source.id)
@@ -350,6 +376,7 @@ export function createMediaSourceHandler(
             })
           )
             requireMediaLibrary()
+          if (inspectingHistory) return null
           await providers.catalog(
             `https://stream.mux.com/${video.playbackId}.m3u8`
           )
@@ -418,9 +445,14 @@ export function createMediaSourceHandler(
       let data: unknown
       if (body.sources) {
         const values: Record<string, ReadyMedia> = Object.create(null)
-        for (const source of body.sources)
-          values[mediaSourceKey(source)] = await resolve(source)
-        data = { sources: values, requiresMediaLibrary }
+        for (const source of body.sources) {
+          const resolved = await resolve(source)
+          if (resolved) values[mediaSourceKey(source)] = resolved
+          else if (!inspectingHistory) denied()
+        }
+        data = inspectingHistory
+          ? { requiresMediaLibrary }
+          : { sources: values, requiresMediaLibrary }
       } else {
         const search = body.search!,
           take = search.limit
@@ -514,7 +546,7 @@ export function createMediaSourceHandler(
                 source: 'history',
                 blockId: image.id
               })
-              if (resolved.kind === 'image')
+              if (resolved?.kind === 'image')
                 items.push({
                   blockId: image.id,
                   source: 'history',
