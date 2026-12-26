@@ -7,6 +7,7 @@ import { builder } from '../../builder'
 import {
   authorizeBlockCreate,
   getSiblingsInternal,
+  lockMediaBlockReferences,
   removeExistingCover,
   setJourneyUpdatedAt,
   validateParentBlock
@@ -34,9 +35,14 @@ builder.mutationField('videoBlockCreate', (t) =>
       let input = { ...initialInput, source: initialInput.source ?? 'internal' }
 
       await authorizeBlockCreate(input.journeyId, context.user)
-      await validateParentBlock(input.parentBlockId, input.journeyId)
-      if (input.posterBlockId != null)
-        await validateParentBlock(input.posterBlockId, input.journeyId)
+      const parentBlock = await validateParentBlock(
+        input.parentBlockId,
+        input.journeyId
+      )
+      const posterBlock =
+        input.posterBlockId == null
+          ? undefined
+          : await validateParentBlock(input.posterBlockId, input.journeyId)
 
       switch (input.source) {
         case 'youTube':
@@ -67,6 +73,12 @@ builder.mutationField('videoBlockCreate', (t) =>
       }
 
       return await prisma.$transaction(async (tx) => {
+        await lockMediaBlockReferences(
+          tx,
+          input.journeyId,
+          input.parentBlockId,
+          input.posterBlockId
+        )
         if (input.isCover === true)
           await removeExistingCover(tx, input.parentBlockId, input.journeyId)
 
@@ -82,11 +94,8 @@ builder.mutationField('videoBlockCreate', (t) =>
             id: input.id ?? undefined,
             typename: 'VideoBlock',
             journey: { connect: { id: input.journeyId } },
-            parentBlock: { connect: { id: input.parentBlockId } },
-            posterBlock:
-              input.posterBlockId != null
-                ? { connect: { id: input.posterBlockId } }
-                : undefined,
+            parentBlock,
+            posterBlock,
             parentOrder:
               input.isCover === true
                 ? null
@@ -97,10 +106,7 @@ builder.mutationField('videoBlockCreate', (t) =>
                       tx
                     )
                   ).length,
-            coverBlockParent:
-              input.isCover === true && input.parentBlockId != null
-                ? { connect: { id: input.parentBlockId } }
-                : undefined
+            coverBlockParent: input.isCover === true ? parentBlock : undefined
           },
           include: {
             action: true
@@ -111,6 +117,7 @@ builder.mutationField('videoBlockCreate', (t) =>
         // Duplicate guard: only one VideoBlock per parent
         const existingVideoOnParent = await tx.block.findFirst({
           where: {
+            journeyId: input.journeyId,
             parentBlockId: input.parentBlockId,
             typename: 'VideoBlock',
             id: { not: block.id },

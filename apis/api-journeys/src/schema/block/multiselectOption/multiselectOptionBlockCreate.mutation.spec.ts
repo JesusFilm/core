@@ -116,7 +116,13 @@ describe('multiselectOptionBlockCreate', () => {
         data: expect.objectContaining({
           typename: 'MultiselectOptionBlock',
           journey: { connect: { id: 'journeyId' } },
-          parentBlock: { connect: { id: 'parentId' } }
+          parentBlock: {
+            connect: {
+              id: 'parentId',
+              journeyId: input.journeyId,
+              deletedAt: null
+            }
+          }
         })
       })
     )

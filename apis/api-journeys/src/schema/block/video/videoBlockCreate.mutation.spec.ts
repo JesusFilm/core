@@ -98,6 +98,12 @@ describe('videoBlockCreate', () => {
 
   it('creates video block when authorized', async () => {
     const tx = {
+      $queryRaw: vi
+        .fn()
+        .mockResolvedValue([
+          { id: input.parentBlockId },
+          { id: input.posterBlockId }
+        ]),
       block: {
         create: vi.fn().mockResolvedValue({
           id: 'blockId',
@@ -139,11 +145,32 @@ describe('videoBlockCreate', () => {
         data: expect.objectContaining({
           typename: 'VideoBlock',
           journey: { connect: { id: 'journeyId' } },
-          parentBlock: { connect: { id: 'parentId' } },
-          posterBlock: { connect: { id: input.posterBlockId } }
+          parentBlock: {
+            connect: {
+              id: 'parentId',
+              journeyId: input.journeyId,
+              deletedAt: null
+            }
+          },
+          posterBlock: {
+            connect: {
+              id: input.posterBlockId,
+              journeyId: input.journeyId,
+              deletedAt: null
+            }
+          }
         })
       })
     )
+    expect(tx.block.findFirst).toHaveBeenCalledWith({
+      where: {
+        journeyId: input.journeyId,
+        parentBlockId: input.parentBlockId,
+        typename: 'VideoBlock',
+        id: { not: 'blockId' },
+        deletedAt: null
+      }
+    })
     expect(tx.journey.update).toHaveBeenCalled()
 
     expect(result).toEqual({
@@ -170,6 +197,57 @@ describe('videoBlockCreate', () => {
     expectRejectedBlockReference(result, input.posterBlockId, input.journeyId)
   })
 
+  it('stops before changing the old cover if the poster is no longer live', async () => {
+    const tx = mockDeep<Prisma.TransactionClient>()
+    tx.$queryRaw.mockResolvedValue([{ id: input.parentBlockId }])
+    prismaMock.$transaction.mockImplementation(async (cb) => await cb(tx))
+
+    const result = await authClient({
+      document: VIDEO_BLOCK_CREATE,
+      variables: { input: { ...input, isCover: true } }
+    })
+
+    expect(result).toMatchObject({
+      errors: [{ extensions: { code: 'BAD_USER_INPUT' } }]
+    })
+    expect(tx.$queryRaw).toHaveBeenCalledWith(
+      expect.arrayContaining([
+        expect.stringContaining('"deletedAt" IS NULL'),
+        expect.stringContaining('FOR NO KEY UPDATE')
+      ]),
+      input.journeyId,
+      [input.parentBlockId, input.posterBlockId]
+    )
+    expect(tx.block.findUnique).not.toHaveBeenCalled()
+    expect(tx.block.update).not.toHaveBeenCalled()
+    expect(tx.block.create).not.toHaveBeenCalled()
+  })
+
+  it('still rejects another video on the same parent in this journey', async () => {
+    const tx = mockDeep<Prisma.TransactionClient>()
+    tx.$queryRaw.mockResolvedValue([{ id: input.parentBlockId }])
+    tx.block.findMany.mockResolvedValue([])
+    tx.block.create.mockResolvedValue(
+      mock<Block>({ id: 'new', journeyId: input.journeyId })
+    )
+    tx.block.findFirst.mockResolvedValue(mock<Block>({ id: 'existing' }))
+    prismaMock.$transaction.mockImplementation(async (cb) => await cb(tx))
+
+    const result = await authClient({
+      document: VIDEO_BLOCK_CREATE,
+      variables: { input: { ...input, posterBlockId: null } }
+    })
+
+    expect(result).toMatchObject({
+      errors: [
+        {
+          message: 'Parent block already has an existing video block',
+          extensions: { code: 'BAD_USER_INPUT' }
+        }
+      ]
+    })
+  })
+
   it('replaces a video cover on the same journey without a poster', async () => {
     const oldCover = mock<Block>({
       id: 'oldCover',
@@ -178,6 +256,7 @@ describe('videoBlockCreate', () => {
       parentBlockId: input.parentBlockId
     })
     const tx = mockDeep<Prisma.TransactionClient>()
+    tx.$queryRaw.mockResolvedValue([{ id: input.parentBlockId }])
     tx.block.findUnique.mockResolvedValue(
       mock<Block & { coverBlock: Block }>({ coverBlock: oldCover })
     )
@@ -212,7 +291,13 @@ describe('videoBlockCreate', () => {
       expect.objectContaining({
         data: expect.objectContaining({
           parentOrder: null,
-          coverBlockParent: { connect: { id: input.parentBlockId } },
+          coverBlockParent: {
+            connect: {
+              id: input.parentBlockId,
+              journeyId: input.journeyId,
+              deletedAt: null
+            }
+          },
           posterBlock: undefined
         })
       })

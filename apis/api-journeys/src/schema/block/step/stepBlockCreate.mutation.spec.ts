@@ -181,7 +181,13 @@ describe('stepBlockCreate', () => {
           id: 'customId',
           typename: 'StepBlock',
           locked: true,
-          nextBlock: { connect: { id: 'nextStepId' } },
+          nextBlock: {
+            connect: {
+              id: 'nextStepId',
+              journeyId: input.journeyId,
+              deletedAt: null
+            }
+          },
           x: 100,
           y: 200,
           parentOrder: 3

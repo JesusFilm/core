@@ -8,6 +8,7 @@ import { builder } from '../../builder'
 import {
   authorizeBlockCreate,
   getSiblingsInternal,
+  lockMediaBlockReferences,
   removeExistingCover,
   setJourneyUpdatedAt,
   validateParentBlock
@@ -27,17 +28,22 @@ builder.mutationField('imageBlockCreate', (t) =>
     resolve: async (_parent, args, context) => {
       const { journeyId, parentBlockId, isCover } = args.input
       await authorizeBlockCreate(journeyId, context.user)
-      if (parentBlockId != null)
-        await validateParentBlock(parentBlockId, journeyId)
-      else if (isCover === true)
+      if (isCover === true && parentBlockId == null)
         throw new GraphQLError('parent block id is required for cover blocks', {
           extensions: { code: 'BAD_USER_INPUT' }
         })
+      const parentBlock =
+        parentBlockId == null
+          ? undefined
+          : await validateParentBlock(parentBlockId, journeyId)
 
       const input = await transformInput({ ...args.input })
       const block = await prisma.$transaction(async (tx) => {
-        if (isCover === true && parentBlockId != null)
-          await removeExistingCover(tx, parentBlockId, journeyId)
+        if (parentBlockId != null) {
+          await lockMediaBlockReferences(tx, journeyId, parentBlockId)
+          if (isCover === true)
+            await removeExistingCover(tx, parentBlockId, journeyId)
+        }
 
         const created = await tx.block.create({
           data: {
@@ -45,10 +51,7 @@ builder.mutationField('imageBlockCreate', (t) =>
             id: input.id ?? undefined,
             typename: 'ImageBlock',
             journey: { connect: { id: input.journeyId } },
-            parentBlock:
-              input.parentBlockId != null
-                ? { connect: { id: input.parentBlockId } }
-                : undefined,
+            parentBlock,
             parentOrder:
               input.isCover === true
                 ? null
@@ -59,10 +62,7 @@ builder.mutationField('imageBlockCreate', (t) =>
                       tx
                     )
                   ).length,
-            coverBlockParent:
-              input.isCover === true && input.parentBlockId != null
-                ? { connect: { id: input.parentBlockId } }
-                : undefined
+            coverBlockParent: isCover === true ? parentBlock : undefined
           }
         })
         await setJourneyUpdatedAt(tx, created)

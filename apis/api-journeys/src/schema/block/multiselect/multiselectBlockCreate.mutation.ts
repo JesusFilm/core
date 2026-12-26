@@ -25,7 +25,10 @@ builder.mutationField('multiselectBlockCreate', (t) =>
       const input = { ...initialInput }
 
       await authorizeBlockCreate(input.journeyId, context.user)
-      await validateParentBlock(input.parentBlockId, input.journeyId)
+      const parentBlock = await validateParentBlock(
+        input.parentBlockId,
+        input.journeyId
+      )
 
       return await prisma.$transaction(async (tx) => {
         const block = await tx.block.create({
@@ -42,7 +45,7 @@ builder.mutationField('multiselectBlockCreate', (t) =>
             id: input.id ?? undefined,
             typename: 'MultiselectBlock',
             journey: { connect: { id: input.journeyId } },
-            parentBlock: { connect: { id: input.parentBlockId } },
+            parentBlock,
             parentOrder: (
               await getSiblingsInternal(
                 input.journeyId,

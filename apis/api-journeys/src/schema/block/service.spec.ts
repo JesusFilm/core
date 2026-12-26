@@ -67,9 +67,11 @@ describe('validateParentBlock', () => {
       journeyId: 'journeyId'
     } as any)
 
-    await expect(
-      validateParentBlock('parentId', 'journeyId')
-    ).resolves.toBeUndefined()
+    await expect(validateParentBlock('parentId', 'journeyId')).resolves.toEqual(
+      {
+        connect: { id: 'parentId', journeyId: 'journeyId', deletedAt: null }
+      }
+    )
 
     expect(prismaMock.block.findFirst).toHaveBeenCalledWith({
       where: {
@@ -106,17 +108,13 @@ describe('validateParentBlock', () => {
 })
 
 describe('removeExistingCover', () => {
-  it('refuses to remove a cover belonging to a different journey', async () => {
+  it('allows replacement without removing a cover belonging to another journey', async () => {
     const coverBlock = mock<Block>({ journeyId: 'otherJourney' })
     prismaMock.block.findUnique.mockResolvedValue(
       mock<Block & { coverBlock: Block }>({ coverBlock })
     )
 
-    await expect(
-      removeExistingCover(prismaMock, 'card', 'journeyId')
-    ).rejects.toMatchObject({
-      extensions: { code: 'BAD_USER_INPUT' }
-    })
+    await removeExistingCover(prismaMock, 'card', 'journeyId')
     expect(prismaMock.block.update).not.toHaveBeenCalled()
     expect(prismaMock.journey.update).not.toHaveBeenCalled()
   })

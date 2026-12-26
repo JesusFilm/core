@@ -122,8 +122,27 @@ describe('imageBlockCreate', () => {
     expect(prismaMock.$transaction).not.toHaveBeenCalled()
   })
 
+  it('stops if the parent was removed while processing the image', async () => {
+    prismaMock.$transaction.mockImplementation(
+      async (cb) => await cb(prismaMock)
+    )
+    prismaMock.$queryRaw.mockResolvedValue([])
+
+    const result = await authClient({
+      document: IMAGE_BLOCK_CREATE,
+      variables: { input }
+    })
+
+    expect(transformInput).toHaveBeenCalled()
+    expect(result).toMatchObject({
+      errors: [{ extensions: { code: 'BAD_USER_INPUT' } }]
+    })
+    expect(prismaMock.block.create).not.toHaveBeenCalled()
+  })
+
   it('creates image block when authorized', async () => {
     const tx = {
+      $queryRaw: vi.fn().mockResolvedValue([{ id: input.parentBlockId }]),
       block: {
         create: vi.fn().mockResolvedValue({
           ...mockBlock,
@@ -145,7 +164,13 @@ describe('imageBlockCreate', () => {
         data: expect.objectContaining({
           typename: 'ImageBlock',
           journey: { connect: { id: 'journeyId' } },
-          parentBlock: { connect: { id: 'parentId' } },
+          parentBlock: {
+            connect: {
+              id: 'parentId',
+              journeyId: input.journeyId,
+              deletedAt: null
+            }
+          },
           src: 'https://example.com/image.jpg',
           alt: 'Test image',
           parentOrder: 0
@@ -196,6 +221,7 @@ describe('imageBlockCreate', () => {
       parentBlockId: 'parentId'
     }
     const tx = {
+      $queryRaw: vi.fn().mockResolvedValue([{ id: input.parentBlockId }]),
       block: {
         create: vi.fn().mockResolvedValue({
           ...mockBlock,
@@ -223,6 +249,7 @@ describe('imageBlockCreate', () => {
       variables: { input: coverInput }
     })
 
+    expect(tx.$queryRaw).toHaveBeenCalledBefore(tx.block.findUnique)
     expect(tx.block.findUnique).toHaveBeenCalledWith({
       where: { id: 'parentId', journeyId: 'journeyId', deletedAt: null },
       select: { coverBlock: true }
@@ -238,7 +265,13 @@ describe('imageBlockCreate', () => {
         data: expect.objectContaining({
           typename: 'ImageBlock',
           parentOrder: null,
-          coverBlockParent: { connect: { id: 'parentId' } }
+          coverBlockParent: {
+            connect: {
+              id: 'parentId',
+              journeyId: input.journeyId,
+              deletedAt: null
+            }
+          }
         })
       })
     )
@@ -251,6 +284,47 @@ describe('imageBlockCreate', () => {
         })
       }
     })
+  })
+
+  it('replaces a stale cover link without changing the unrelated block', async () => {
+    prismaMock.$queryRaw.mockResolvedValue([{ id: input.parentBlockId }])
+    const coverBlock = mock<Block>({
+      id: 'oldCover',
+      journeyId: 'otherJourney',
+      deletedAt: null
+    })
+    prismaMock.block.findUnique.mockResolvedValue(
+      mock<Block & { coverBlock: Block }>({ coverBlock })
+    )
+    prismaMock.block.create.mockResolvedValue(
+      mock<Block>({ ...mockBlock, parentOrder: null })
+    )
+    prismaMock.$transaction.mockImplementation(
+      async (cb) => await cb(prismaMock)
+    )
+
+    const result = await authClient({
+      document: IMAGE_BLOCK_CREATE,
+      variables: { input: { ...input, isCover: true } }
+    })
+
+    expect(result).toMatchObject({
+      data: { imageBlockCreate: { id: mockBlock.id } }
+    })
+    expect(prismaMock.block.update).not.toHaveBeenCalled()
+    expect(prismaMock.block.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          coverBlockParent: {
+            connect: {
+              id: input.parentBlockId,
+              journeyId: input.journeyId,
+              deletedAt: null
+            }
+          }
+        })
+      })
+    )
   })
 
   it('creates image block without parentBlockId', async () => {
@@ -305,6 +379,7 @@ describe('imageBlockCreate', () => {
       parentOrder: 2
     }
     const tx = {
+      $queryRaw: vi.fn().mockResolvedValue([{ id: input.parentBlockId }]),
       block: {
         create: vi.fn().mockResolvedValue({
           ...fullBlock,

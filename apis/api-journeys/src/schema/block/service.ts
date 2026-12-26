@@ -44,19 +44,15 @@ export async function authorizeBlockUpdate(blockId: string, user: User) {
 export async function validateParentBlock(
   parentBlockId: string,
   journeyId: string
-): Promise<void> {
-  const parentBlock = await prisma.block.findFirst({
-    where: {
-      id: parentBlockId,
-      journeyId,
-      deletedAt: null
-    }
-  })
+) {
+  const where = { id: parentBlockId, journeyId, deletedAt: null }
+  const parentBlock = await prisma.block.findFirst({ where })
   if (parentBlock == null) {
     throw new GraphQLError('parent block not found in journey', {
       extensions: { code: 'BAD_USER_INPUT' }
     })
   }
+  return { connect: where }
 }
 
 export async function getSiblingsInternal(
@@ -91,6 +87,28 @@ export async function getSiblingsInternal(
       })
 }
 
+// Metadata processing can outlive a reference. Lock live rows in a stable
+// order until the media write commits, before reading or replacing a cover.
+export async function lockMediaBlockReferences(
+  tx: Prisma.TransactionClient,
+  journeyId: string,
+  parentBlockId: string,
+  posterBlockId?: string | null
+): Promise<void> {
+  const ids =
+    posterBlockId == null ? [parentBlockId] : [parentBlockId, posterBlockId]
+  const rows = await tx.$queryRaw<Array<{ id: string }>>`
+    SELECT id FROM "Block"
+    WHERE "journeyId" = ${journeyId} AND id = ANY(${ids}::text[])
+      AND "deletedAt" IS NULL
+    ORDER BY id FOR NO KEY UPDATE
+  `
+  if (rows.length !== new Set(ids).size)
+    throw new GraphQLError('block not found in journey', {
+      extensions: { code: 'BAD_USER_INPUT' }
+    })
+}
+
 export async function removeExistingCover(
   tx: Prisma.TransactionClient,
   parentBlockId: string,
@@ -104,12 +122,11 @@ export async function removeExistingCover(
     throw new GraphQLError('parent block not found', {
       extensions: { code: 'NOT_FOUND' }
     })
-  if (parent.coverBlock == null) return
-  if (parent.coverBlock.journeyId !== journeyId)
-    throw new GraphQLError('cover block not found in journey', {
-      extensions: { code: 'BAD_USER_INPUT' }
-    })
-  if (parent.coverBlock.deletedAt != null) return
+  if (
+    parent.coverBlock?.journeyId !== journeyId ||
+    parent.coverBlock.deletedAt != null
+  )
+    return
   await removeBlockAndChildren(parent.coverBlock, tx)
 }
 

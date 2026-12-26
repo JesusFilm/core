@@ -25,8 +25,10 @@ builder.mutationField('stepBlockCreate', (t) =>
       const input = { ...initialInput }
 
       await authorizeBlockCreate(input.journeyId, context.user)
-      if (input.nextBlockId != null)
-        await validateParentBlock(input.nextBlockId, input.journeyId)
+      const nextBlock =
+        input.nextBlockId == null
+          ? undefined
+          : await validateParentBlock(input.nextBlockId, input.journeyId)
 
       return await prisma.$transaction(async (tx) => {
         const block = await tx.block.create({
@@ -35,10 +37,7 @@ builder.mutationField('stepBlockCreate', (t) =>
             id: input.id ?? undefined,
             typename: 'StepBlock',
             journey: { connect: { id: input.journeyId } },
-            nextBlock:
-              input.nextBlockId != null
-                ? { connect: { id: input.nextBlockId } }
-                : undefined,
+            nextBlock,
             parentOrder: (await getSiblingsInternal(input.journeyId, null, tx))
               .length
           }
