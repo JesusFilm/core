@@ -27,7 +27,13 @@ function runFixture(context, source) {
   mkdirSync(resolve(directory, 'fixture'))
   writeFileSync(
     resolve(directory, 'package.json'),
-    '{"private":true,"type":"module"}'
+    JSON.stringify({
+      private: true,
+      type: 'module',
+      packageManager: JSON.parse(
+        readFileSync(resolve(workspace, 'package.json'), 'utf8')
+      ).packageManager
+    })
   )
   symlinkSync(
     resolve(workspace, 'node_modules'),
