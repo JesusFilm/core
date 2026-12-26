@@ -245,13 +245,109 @@ describe('media source owner', () => {
     }
   )
 
-  it('requires library authorization in the signed source request', async () => {
+  it.each(['library', 'history', 'mux'])(
+    'requires library authorization for %s search in the signed request',
+    async (source) => {
+      const f = fixture()
+      f.media.cloudflareImage.findMany.mockResolvedValue([])
+      f.journeys.block.findMany.mockResolvedValue([])
+      f.media.muxVideo.findMany.mockResolvedValue([])
+      expect((await f.search({ source })).status).toBe(403)
+      expect(f.media.cloudflareImage.findMany).not.toHaveBeenCalled()
+      expect(f.journeys.block.findMany).not.toHaveBeenCalled()
+      expect(f.media.muxVideo.findMany).not.toHaveBeenCalled()
+      const response = await f.search({ source }, true)
+      expect(response.status).toBe(200)
+      expect(await response.json()).toMatchObject({ data: { items: [] } })
+    }
+  )
+
+  it.each(['library', 'history'])(
+    'denies ordinary %s selection without library authorization',
+    async (source) => {
+      const f = fixture()
+      const response = await f.invoke(
+        source === 'library'
+          ? { source, id: 'asset' }
+          : { source, blockId: 'image' }
+      )
+      expect(response.status).toBe(403)
+      expect(f.media.cloudflareImage.findFirst).not.toHaveBeenCalled()
+      expect(f.journeys.block.findFirst).not.toHaveBeenCalled()
+      expect(f.providers.image).not.toHaveBeenCalled()
+    }
+  )
+
+  it('resolves a completed generation without library authorization', async () => {
     const f = fixture()
-    f.media.cloudflareImage.findMany.mockResolvedValue([])
-    expect((await f.search({ source: 'library' })).status).toBe(403)
-    expect(f.media.cloudflareImage.findMany).not.toHaveBeenCalled()
-    expect((await f.search({ source: 'library' }, true)).status).toBe(200)
-    expect(f.media.cloudflareImage.findMany).toHaveBeenCalledOnce()
+    const jobId = 'mcp-11111111-1111-4111-8111-111111111111'
+    f.media.cloudflareImage.findFirst
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({ id: 'generated-image' } as never)
+    f.media.mcpMediaJob.findFirst.mockResolvedValue({
+      providerId: 'generated-image'
+    } as never)
+    const response = await f.invoke({ source: 'upload', jobId })
+    expect(response.status).toBe(200)
+    expect(await response.json()).toMatchObject({
+      data: {
+        requiresMediaLibrary: false,
+        sources: { [`upload:${jobId}`]: { kind: 'image' } }
+      }
+    })
+    expect(f.media.mcpMediaJob.findFirst).toHaveBeenCalledWith({
+      where: {
+        id: jobId,
+        userId: 'alice',
+        connectionId: 'connection',
+        journeyId: 'journey',
+        kind: 'image_generation',
+        state: 'ready',
+        active: false
+      }
+    })
+  })
+
+  it('resolves an Unsplash image without library authorization', async () => {
+    const f = fixture()
+    f.providers.unsplash.mockResolvedValue({
+      kind: 'image',
+      src: 'https://images.unsplash.com/selected',
+      width: 800,
+      height: 600,
+      blurhash: 'trusted'
+    })
+    const response = await f.invoke({ source: 'unsplash', id: 'selected' })
+    expect(response.status).toBe(200)
+    expect(await response.json()).toMatchObject({
+      data: {
+        requiresMediaLibrary: false,
+        sources: { 'unsplash:selected': { kind: 'image' } }
+      }
+    })
+  })
+
+  it('finds a playable YouTube video without library authorization', async () => {
+    const f = fixture()
+    f.providers.youtube.mockResolvedValue({
+      title: 'Controlled video',
+      description: 'Controlled description',
+      image: 'https://i.ytimg.com/vi/abcdefghijk/hqdefault.jpg',
+      duration: 10,
+      subtitleBcp47: [],
+      subtitleStatus: 'ready'
+    })
+    const response = await f.search({
+      source: 'youTube',
+      videoId: 'abcdefghijk'
+    })
+    expect(response.status).toBe(200)
+    expect(await response.json()).toMatchObject({
+      data: {
+        items: [{ source: 'youTube', videoId: 'abcdefghijk', duration: 10 }],
+        nextCursor: null
+      }
+    })
   })
 
   it('resolves a Watch URL by exact variant, in Watch candidate order', async () => {
@@ -466,6 +562,38 @@ describe('media source owner', () => {
           })
         })
       )
+    }
+  )
+
+  it.each(['ordinary', 'other-connection', 'other-journey'])(
+    'requires library authorization to attach an %s Mux video',
+    async (binding) => {
+      const f = fixture()
+      f.media.muxVideo.findFirst.mockResolvedValue({
+        id: 'video',
+        readyToStream: true,
+        playbackId: 'playback',
+        duration: 10,
+        name: 'Uploaded',
+        subtitles: [],
+        mcpUpload:
+          binding === 'ordinary'
+            ? null
+            : {
+                connectionId:
+                  binding === 'other-connection' ? 'other' : 'connection',
+                journeyId: binding === 'other-journey' ? 'other' : 'journey'
+              }
+      } as never)
+      expect((await f.invoke({ source: 'mux', videoId: 'video' })).status).toBe(
+        403
+      )
+      expect(f.providers.catalog).not.toHaveBeenCalled()
+      const response = await f.invoke({ source: 'mux', videoId: 'video' }, true)
+      expect(response.status).toBe(200)
+      expect(await response.json()).toMatchObject({
+        data: { requiresMediaLibrary: true }
+      })
     }
   )
 

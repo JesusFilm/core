@@ -2,12 +2,16 @@ import { InMemoryTransport } from '@modelcontextprotocol/server'
 import { AjvJsonSchemaValidator } from '@modelcontextprotocol/server/validators/ajv'
 import { z } from 'zod'
 
+import { editInput } from '@core/yoga/mcp/editContract'
 import {
   type MediaAvailability,
   configuredMedia,
   unavailableMedia
 } from '@core/yoga/mcp/mediaAvailability'
-import { mediaCommandNames } from '@core/yoga/mcp/mediaContract'
+import {
+  mediaCommandNames,
+  mediaSearchInput
+} from '@core/yoga/mcp/mediaContract'
 import { mediaStartInput } from '@core/yoga/mcp/mediaJobContract'
 
 import { projectMediaTools, readMediaAvailability } from './mediaCapabilities'
@@ -32,6 +36,75 @@ const tools = [
 ]
 
 describe('media discovery', () => {
+  it.each([false, true])(
+    'projects search and image selection while retaining direct Mux attachment, mediaLibrary=%s',
+    (enabled) => {
+      const projected = projectMediaTools<{
+        name: string
+        inputSchema: Record<string, unknown>
+      }>(
+        [
+          {
+            name: 'journey_media_search',
+            inputSchema: z.toJSONSchema(mediaSearchInput, { io: 'input' })
+          },
+          {
+            name: 'journey_edit',
+            inputSchema: z.toJSONSchema(editInput, { io: 'input' })
+          }
+        ],
+        configuredMedia({ MCP_MEDIA_ENABLED: 'true' }),
+        enabled ? ['mediaLibrary'] : []
+      )
+      const search = new AjvJsonSchemaValidator().getValidator(
+        projected[0].inputSchema
+      )
+      for (const source of ['library', 'history', 'mux'])
+        expect(search({ journeyId: 'journey', source }).valid).toBe(enabled)
+      for (const input of [
+        { source: 'internal', query: 'Jesus' },
+        { source: 'languages', query: 'Spanish' },
+        { source: 'youTube', videoId: 'abcdefghijk' }
+      ])
+        expect(search({ journeyId: 'journey', ...input }).valid).toBe(true)
+      const edit = new AjvJsonSchemaValidator().getValidator(
+        projected[1].inputSchema
+      )
+      const accepts = (command: Record<string, unknown>) =>
+        edit({
+          journeyId: 'journey',
+          expectedRevision: '1',
+          idempotencyKey: 'controlled-edit-key',
+          commands: [command]
+        }).valid
+      for (const source of [
+        { source: 'library', id: 'asset' },
+        { source: 'history', blockId: 'image' }
+      ]) {
+        expect(
+          accepts({ type: 'image_set', block: { id: 'image' }, source })
+        ).toBe(enabled)
+        expect(
+          accepts({
+            type: 'media_slot_set',
+            target: { slot: 'social' },
+            media: { kind: 'image', source }
+          })
+        ).toBe(enabled)
+      }
+      expect(
+        accepts({
+          type: 'video_source_set',
+          block: { id: 'video' },
+          source: { source: 'mux', videoId: 'ready-upload' }
+        })
+      ).toBe(true)
+      expect(
+        accepts({ type: 'image_set', block: { id: 'image' }, alt: 'Updated' })
+      ).toBe(true)
+    }
+  )
+
   it.each([
     ['disabled', unavailableMedia('disabled')],
     ['unreachable', unavailableMedia('unavailable')],

@@ -16,35 +16,78 @@ export function readMediaAvailability(data: unknown): MediaAvailability {
   return parsed.success ? parsed.data : unavailableMedia('unavailable')
 }
 
-const mediaEditDescription = (features: AuthoringFeature[]) =>
-  'Media commands: ' +
-  mediaCommandNames.join(', ') +
-  '. image_set preserves omitted metadata and focal fields. image_source_clear retains an ordinary Image. video_source_clear retains an ordinary Video and its playback preferences and layout while clearing the source and owned poster. media_slot_set and media_slot_clear own ' +
-  ['cover', 'poster', 'poll', 'logo', 'social']
-    .filter((slot) => availableMediaSlot(slot, features))
-    .join('/') +
-  ' references and their children, retaining shared provider assets. video_source_set attaches a catalog video variant, canonical YouTube ID or ready Mux ID and can set playback in the same command. video_settings_set enforces fit, timing, captions and background restrictions. ' +
-  'card_starter_apply fills an empty existing Card or a Card created by step_add in the same batch. Supply a unique key prefix and one of video, intro, poll, form, quote or cta with an authorized ready source. Use the recipe’s named text fields to replace sample text. Button and poll routes start empty. The entire starter is one saved edit. ' +
-  'For social-preview fill-in, use journey_media_search to choose a suitable already available image permitted by this connection. Set it through media_slot_set with target: {slot: "social"} only when settings.primaryImageBlockId is null. Preserve any existing social image. ' +
-  'Media placement: When planning a new non-video Card, including a question, choice or ending, look for a relevant existing image using journey_media_search. Use a suitable authorized image as the Card cover by default, even when the user does not mention images. Apply this to a single Card or new Cards across a whole journey. Estimate the full Card height on mobile, including copy, spacing, navigation and controls. Use Contained for a recognizable cover up to about one mobile screen, Expanded for a blurred backdrop on taller cards up to about two screens, and a plain background beyond that. Use plain if no suitable image keeps the content readable. Honor explicit choices and preserve existing covers and layouts during unrelated edits. Contained uses fullscreen: false and Expanded uses fullscreen: true. Both cover layouts use the Card cover slot through media_slot_set, and both can crop the cover. This is Card layout, not a per-image object-fit switch. Choose an image and treatment that keep text and controls readable at narrow and wide widths. For a new Card with a plain background, no cover write is needed. Use a standalone image when a cover would blur or crop details viewers need to see, such as a face or diagram. Create an Image placeholder with block_add or step_add, then use image_set with useful alt text. Keep the Card cover, journey social-share image and Video-owned video poster separate: target.slot is cover with a Card owner, social with no owner, or poster with a Video owner. ' +
-  'Use a Card cover video for short ambient motion behind readable foreground content and navigation. Supported cover playback requires Contained with Card fullscreen: false, autoplay: true and muted: true, subtitleLanguageId: null and showGeneratedSubtitles: false. If the user explicitly chose Expanded, explain that background video requires Contained and ask before changing the layout. When choosing the design yourself, select Contained and attach the video cover together in one journey_edit batch. Viewers must understand the Card and be able to continue without sound or waiting for video completion. For a clip the viewer should watch, make a standalone video the only foreground content on its Card in either Expanded or Contained layout. Prefer a new video-only Card before or after the related content, unless the user wants to replace the existing Card. To replace a Card with standalone video, clear its other foreground blocks in the same save. Put supporting copy and buttons on another Card. Attach the clip with video_source_set and use step_default_set to connect its Step to the intended next Step. Creating the foreground video or setting its Step successor defaults playback-end navigation to that successor when no action is set. An explicit action_set, including a clear, takes precedence. Preserve existing explicit end actions unless the user requests a change. ' +
-  `Placement examples use existing Cards and Image/Video placeholders. Replace illustrative IDs with IDs from journey_read and permitted ready sources from journey_media_search. Each JSON array is the commands field of one current-revision journey_edit batch. The cover image pair uses the same approved library image.
+function mediaEditDescription(
+  media: MediaAvailability,
+  features: AuthoringFeature[]
+): string {
+  const mediaLibraryEnabled = features.includes('mediaLibrary')
+  const canSearchImages = mediaLibraryEnabled || media.unsplash
+  const imageExampleSource = mediaLibraryEnabled
+    ? { source: 'library', id: 'approved-image-id' }
+    : media.unsplash
+      ? { source: 'unsplash', id: 'approved-image-id' }
+      : media.imageUploads || media.imageGeneration
+        ? {
+            source: 'upload',
+            jobId: '11111111-1111-4111-8111-111111111111'
+          }
+        : undefined
+  const imageSourceJson = JSON.stringify(imageExampleSource)
+  const imageExampleGuidance =
+    imageExampleSource?.source === 'upload'
+      ? 'Image examples use the jobId from a completed authorized image upload' +
+        (media.imageGeneration ? ' or explicitly requested generation. ' : '. ')
+      : ''
+  return (
+    'Media commands: ' +
+    mediaCommandNames.join(', ') +
+    '. image_set preserves omitted metadata and focal fields. image_source_clear retains an ordinary Image. video_source_clear retains an ordinary Video and its playback preferences and layout while clearing the source and owned poster. media_slot_set and media_slot_clear own ' +
+    ['cover', 'poster', 'poll', 'logo', 'social']
+      .filter((slot) => availableMediaSlot(slot, features))
+      .join('/') +
+    ' references and their children, retaining shared provider assets. video_source_set attaches a catalog video variant, canonical YouTube ID or ready Mux ID and can set playback in the same command. video_settings_set enforces fit, timing, captions and background restrictions. ' +
+    'card_starter_apply fills an empty existing Card or a Card created by step_add in the same batch. Supply a unique key prefix and one of video, intro, poll, form, quote or cta with an authorized ready source. Use the recipe’s named text fields to replace sample text. Button and poll routes start empty. The entire starter is one saved edit. ' +
+    'Attach an authorized ready direct upload by Mux ID with source: "mux" and videoId when it belongs to the current connection and journey. ' +
+    (mediaLibraryEnabled
+      ? 'Other ready Mux media can be selected from journey_media_search. '
+      : 'Mux search and ordinary Mux selection are unavailable. ') +
+    (canSearchImages
+      ? 'For social-preview fill-in, use journey_media_search to choose a suitable already available image permitted by this connection. Set it through media_slot_set with target: {slot: "social"} only when settings.primaryImageBlockId is null. Preserve any existing social image. '
+      : '') +
+    'Media placement: ' +
+    (canSearchImages
+      ? 'When planning a new non-video Card, including a question, choice or ending, look for a relevant existing image using journey_media_search. Use a suitable authorized image as the Card cover by default, even when the user does not mention images. '
+      : 'Use a suitable authorized ready upload as a Card image when already available; otherwise use a plain background. ') +
+    'Apply this to a single Card or new Cards across a whole journey. Estimate the full Card height on mobile, including copy, spacing, navigation and controls. Use Contained for a recognizable cover up to about one mobile screen, Expanded for a blurred backdrop on taller cards up to about two screens, and a plain background beyond that. Use plain if no suitable image keeps the content readable. Honor explicit choices and preserve existing covers and layouts during unrelated edits. Contained uses fullscreen: false and Expanded uses fullscreen: true. Both cover layouts use the Card cover slot through media_slot_set, and both can crop the cover. This is Card layout, not a per-image object-fit switch. Choose an image and treatment that keep text and controls readable at narrow and wide widths. For a new Card with a plain background, no cover write is needed. Use a standalone image when a cover would blur or crop details viewers need to see, such as a face or diagram. Create an Image placeholder with block_add or step_add, then use image_set with useful alt text. Keep the Card cover, journey social-share image and Video-owned video poster separate: target.slot is cover with a Card owner, social with no owner, or poster with a Video owner. ' +
+    'Use a Card cover video for short ambient motion behind readable foreground content and navigation. Supported cover playback requires Contained with Card fullscreen: false, autoplay: true and muted: true, subtitleLanguageId: null and showGeneratedSubtitles: false. If the user explicitly chose Expanded, explain that background video requires Contained and ask before changing the layout. When choosing the design yourself, select Contained and attach the video cover together in one journey_edit batch. Viewers must understand the Card and be able to continue without sound or waiting for video completion. For a clip the viewer should watch, make a standalone video the only foreground content on its Card in either Expanded or Contained layout. Prefer a new video-only Card before or after the related content, unless the user wants to replace the existing Card. To replace a Card with standalone video, clear its other foreground blocks in the same save. Put supporting copy and buttons on another Card. Attach the clip with video_source_set and use step_default_set to connect its Step to the intended next Step. Creating the foreground video or setting its Step successor defaults playback-end navigation to that successor when no action is set. An explicit action_set, including a clear, takes precedence. Preserve existing explicit end actions unless the user requests a change. ' +
+    `Placement examples use existing Cards and Image/Video placeholders. Replace illustrative IDs with IDs from journey_read and permitted ready sources from journey_media_search. ${imageExampleGuidance}Each JSON array is the commands field of one current-revision journey_edit batch. ${mediaLibraryEnabled ? 'The cover image pair uses the same approved library image.' : ''}
+${
+  imageExampleSource
+    ? `
 Contained cover for up to one mobile screen, with the image alongside readable content:
 \`\`\`json
-[{"type":"card_set","blockId":"contained-card-id","fullscreen":false},{"type":"media_slot_set","target":{"slot":"cover","owner":{"id":"contained-card-id"}},"media":{"kind":"image","source":{"source":"library","id":"approved-image-id"}}}]
+[{"type":"card_set","blockId":"contained-card-id","fullscreen":false},{"type":"media_slot_set","target":{"slot":"cover","owner":{"id":"contained-card-id"}},"media":{"kind":"image","source":${imageSourceJson}}}]
 \`\`\`
 Expanded cover for one to two mobile screens, with a blurred image behind the content:
 \`\`\`json
-[{"type":"card_set","blockId":"expanded-card-id","fullscreen":true},{"type":"media_slot_set","target":{"slot":"cover","owner":{"id":"expanded-card-id"}},"media":{"kind":"image","source":{"source":"library","id":"approved-image-id"}}}]
+[{"type":"card_set","blockId":"expanded-card-id","fullscreen":true},{"type":"media_slot_set","target":{"slot":"cover","owner":{"id":"expanded-card-id"}},"media":{"kind":"image","source":${imageSourceJson}}}]
 \`\`\`
+`
+    : ''
+}
 Plain background for over two mobile screens. Start without a cover and set a solid color:
 \`\`\`json
-[{"type":"card_set","blockId":"plain-card-id","backgroundColor":"#FFFFFF"}]
+[{"type":"card_set","blockId":"plain-card-id","backgroundColor":"#ffffff"}]
 \`\`\`
-Standalone image for understanding a diagram, with alt text tailored to the actual image:
+${
+  imageExampleSource
+    ? `Standalone image for understanding a diagram, with alt text tailored to the actual image:
 \`\`\`json
-[{"type":"image_set","block":{"id":"image-block-id"},"source":{"source":"library","id":"approved-image-id"},"alt":"Diagram of the four laws, numbered in reading order"}]
+[{"type":"image_set","block":{"id":"image-block-id"},"source":${imageSourceJson},"alt":"Diagram of the four laws, numbered in reading order"}]
 \`\`\`
+`
+    : ''
+}
 Ambient cover video behind copy and a Continue button that works immediately:
 \`\`\`json
 [{"type":"card_set","blockId":"ambient-card-id","fullscreen":false},{"type":"media_slot_set","target":{"slot":"cover","owner":{"id":"ambient-card-id"}},"media":{"kind":"video","source":{"source":"internal","videoId":"clip-id","languageId":"529"},"settings":{"autoplay":true,"muted":true,"subtitleLanguageId":null,"showGeneratedSubtitles":false}}}]
@@ -54,6 +97,8 @@ Standalone video, the only foreground content on its Card, with a default next S
 [{"type":"card_set","blockId":"watch-card-id","fullscreen":true},{"type":"video_source_set","block":{"id":"video-block-id"},"source":{"source":"internal","videoId":"clip-id","languageId":"529"}},{"type":"step_default_set","step":{"id":"watch-step-id"},"destination":{"id":"next-step-id"}}]
 \`\`\`
 `
+  )
+}
 
 function mediaToolDescription(
   name: string,
@@ -80,10 +125,17 @@ function mediaToolDescription(
         .filter(Boolean)
         .join(' ')
     case 'journey_media_search':
-      return `Resolve Jesus Film Watch links with source: "internal" and watchUrl for the exact video and language. For other Jesus Film videos, search the internal catalog by title and verify the variant. Use source: "languages" with videoId for video variants or query for Journey language names and codes. Other sources include image library/history, YouTube and ready Mux media${media.unsplash ? ', and Unsplash' : ''}. ${allocationGuidance}`.trim()
+      return `Resolve Jesus Film Watch links with source: "internal" and watchUrl for the exact video and language. For other Jesus Film videos, search the internal catalog by title and verify the variant. Use source: "languages" with videoId for video variants or query for Journey language names and codes. Other sources include ${[
+        features.includes('mediaLibrary') ? 'image library/history' : '',
+        'YouTube',
+        features.includes('mediaLibrary') ? 'ready Mux media' : '',
+        media.unsplash ? 'Unsplash' : ''
+      ]
+        .filter(Boolean)
+        .join(', ')}. ${allocationGuidance}`.trim()
     case 'journey_edit':
       return [
-        media.sources ? mediaEditDescription(features) : '',
+        media.sources ? mediaEditDescription(media, features) : '',
         allocationGuidance,
         `Media participant: ${media.state}. Only advertised media alternatives are configured. Provider operation and current access are checked on use.`
       ]
@@ -143,9 +195,11 @@ export function projectMediaTools<
   features: AuthoringFeature[] = []
 ): T[] {
   const jobs = media.imageUploads || media.videoUploads || media.imageGeneration
-  const visit = (value: unknown): unknown => {
+  const visit = (value: unknown, toolName: string): unknown => {
     if (Array.isArray(value))
-      return value.map(visit).filter((entry) => entry !== undefined)
+      return value
+        .map((entry) => visit(entry, toolName))
+        .filter((entry) => entry !== undefined)
     if (!value || typeof value !== 'object') return value
     const object = value as Record<string, unknown>
     const properties = object.properties as
@@ -160,7 +214,14 @@ export function projectMediaTools<
       )
     )
       return undefined
-    if (properties?.source?.const === 'unsplash' && !media.unsplash)
+    const source = properties?.source?.const
+    if (source === 'unsplash' && !media.unsplash) return undefined
+    if (
+      !features.includes('mediaLibrary') &&
+      (source === 'library' ||
+        source === 'history' ||
+        (source === 'mux' && toolName === 'journey_media_search'))
+    )
       return undefined
     const kind = properties?.kind?.const
     if (
@@ -170,7 +231,10 @@ export function projectMediaTools<
     )
       return undefined
     const result = Object.fromEntries(
-      Object.entries(object).map(([key, entry]) => [key, visit(entry)])
+      Object.entries(object).map(([key, entry]) => [
+        key,
+        visit(entry, toolName)
+      ])
     )
     if (
       properties?.kind &&
@@ -208,7 +272,7 @@ export function projectMediaTools<
             ...z.toJSONSchema(mediaStatusInput(media), { io: 'input' }),
             type: 'object'
           }
-        : visit(tool.inputSchema)) as T['inputSchema'],
+        : visit(tool.inputSchema, tool.name)) as T['inputSchema'],
       description: [
         tool.description,
         mediaToolDescription(tool.name, media, features)
