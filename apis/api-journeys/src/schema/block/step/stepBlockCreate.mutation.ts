@@ -6,7 +6,8 @@ import { builder } from '../../builder'
 import {
   authorizeBlockCreate,
   getSiblingsInternal,
-  setJourneyUpdatedAt
+  setJourneyUpdatedAt,
+  validateParentBlock
 } from '../service'
 
 import { StepBlockCreateInput } from './inputs'
@@ -24,6 +25,8 @@ builder.mutationField('stepBlockCreate', (t) =>
       const input = { ...initialInput }
 
       await authorizeBlockCreate(input.journeyId, context.user)
+      if (input.nextBlockId != null)
+        await validateParentBlock(input.nextBlockId, input.journeyId)
 
       return await prisma.$transaction(async (tx) => {
         const block = await tx.block.create({

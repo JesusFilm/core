@@ -8,8 +8,9 @@ import { builder } from '../../builder'
 import {
   authorizeBlockCreate,
   getSiblingsInternal,
-  removeBlockAndChildren,
-  setJourneyUpdatedAt
+  removeExistingCover,
+  setJourneyUpdatedAt,
+  validateParentBlock
 } from '../service'
 
 import { ImageBlock } from './image'
@@ -24,31 +25,19 @@ builder.mutationField('imageBlockCreate', (t) =>
       input: t.arg({ type: ImageBlockCreateInput, required: true })
     },
     resolve: async (_parent, args, context) => {
+      const { journeyId, parentBlockId, isCover } = args.input
+      await authorizeBlockCreate(journeyId, context.user)
+      if (parentBlockId != null)
+        await validateParentBlock(parentBlockId, journeyId)
+      else if (isCover === true)
+        throw new GraphQLError('parent block id is required for cover blocks', {
+          extensions: { code: 'BAD_USER_INPUT' }
+        })
+
       const input = await transformInput({ ...args.input })
-
-      await authorizeBlockCreate(input.journeyId, context.user)
-
       const block = await prisma.$transaction(async (tx) => {
-        if (input.isCover === true) {
-          if (input.parentBlockId == null) {
-            throw new GraphQLError(
-              'parent block id is required for cover blocks',
-              { extensions: { code: 'BAD_USER_INPUT' } }
-            )
-          }
-          const parentBlock = await tx.block.findUnique({
-            where: { id: input.parentBlockId },
-            include: { coverBlock: true }
-          })
-          if (parentBlock == null) {
-            throw new GraphQLError('parent block not found', {
-              extensions: { code: 'NOT_FOUND' }
-            })
-          }
-          if (parentBlock.coverBlock != null) {
-            await removeBlockAndChildren(parentBlock.coverBlock, tx)
-          }
-        }
+        if (isCover === true && parentBlockId != null)
+          await removeExistingCover(tx, parentBlockId, journeyId)
 
         const created = await tx.block.create({
           data: {

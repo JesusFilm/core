@@ -3,17 +3,13 @@ import omit from 'lodash/omit'
 
 import { prisma } from '@core/prisma/journeys/client'
 
-import {
-  Action,
-  ability,
-  subject as abilitySubject
-} from '../../../lib/auth/ability'
-import { fetchJourneyWithAclIncludes } from '../../../lib/auth/fetchJourneyWithAclIncludes'
 import { builder } from '../../builder'
 import {
+  authorizeBlockCreate,
   getSiblingsInternal,
-  removeBlockAndChildren,
-  setJourneyUpdatedAt
+  removeExistingCover,
+  setJourneyUpdatedAt,
+  validateParentBlock
 } from '../service'
 
 import { VideoBlockCreateInput } from './inputs'
@@ -37,19 +33,10 @@ builder.mutationField('videoBlockCreate', (t) =>
       const { input: initialInput } = args
       let input = { ...initialInput, source: initialInput.source ?? 'internal' }
 
-      // Check permissions using ACL
-      const journey = await fetchJourneyWithAclIncludes(input.journeyId)
-      if (
-        !ability(
-          Action.Update,
-          abilitySubject('Journey', journey),
-          context.user
-        )
-      ) {
-        throw new GraphQLError('user is not allowed to create block', {
-          extensions: { code: 'FORBIDDEN' }
-        })
-      }
+      await authorizeBlockCreate(input.journeyId, context.user)
+      await validateParentBlock(input.parentBlockId, input.journeyId)
+      if (input.posterBlockId != null)
+        await validateParentBlock(input.posterBlockId, input.journeyId)
 
       switch (input.source) {
         case 'youTube':
@@ -80,22 +67,8 @@ builder.mutationField('videoBlockCreate', (t) =>
       }
 
       return await prisma.$transaction(async (tx) => {
-        // Handle cover assignment
-        if (input.isCover === true) {
-          // Ensure parent exists and remove existing cover block if present
-          const parent = await tx.block.findUnique({
-            where: { id: input.parentBlockId },
-            select: { coverBlock: true }
-          })
-          if (!parent) {
-            throw new GraphQLError('parent block not found', {
-              extensions: { code: 'NOT_FOUND' }
-            })
-          }
-          if (parent.coverBlock != null) {
-            await removeBlockAndChildren(parent.coverBlock, tx)
-          }
-        }
+        if (input.isCover === true)
+          await removeExistingCover(tx, input.parentBlockId, input.journeyId)
 
         const block = await tx.block.create({
           data: {

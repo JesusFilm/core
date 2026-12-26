@@ -1,6 +1,10 @@
 import { type MockedFunction, vi } from 'vitest'
+import { mock } from 'vitest-mock-extended'
+
+import { Block } from '@core/prisma/journeys/client'
 
 import { getClient } from '../../../../test/client'
+import { journeyWithAcl } from '../../../../test/journeyWithAcl'
 import { prismaMock } from '../../../../test/prismaMock'
 import { Action, ability } from '../../../lib/auth/ability'
 import { fetchJourneyWithAclIncludes } from '../../../lib/auth/fetchJourneyWithAclIncludes'
@@ -47,9 +51,29 @@ describe('stepBlockCreate', () => {
 
   beforeEach(() => {
     vi.clearAllMocks()
-    ;(fetchJourneyWithAclIncludes as any).mockResolvedValue({ id: 'journeyId' })
+    vi.mocked(fetchJourneyWithAclIncludes).mockResolvedValue(journeyWithAcl())
     mockAbility.mockReturnValue(true)
+    prismaMock.block.findFirst.mockResolvedValue(
+      mock<Block>({ id: 'nextStepId', journeyId: input.journeyId })
+    )
     prismaMock.block.findMany.mockResolvedValue([])
+  })
+
+  it('rejects a next step reference outside the journey before writing', async () => {
+    prismaMock.block.findFirst.mockResolvedValue(null)
+
+    const result = await authClient({
+      document: STEP_BLOCK_CREATE,
+      variables: { input: { ...input, nextBlockId: 'nextStepId' } }
+    })
+
+    expect(result).toMatchObject({
+      errors: [{ extensions: { code: 'BAD_USER_INPUT' } }]
+    })
+    expect(prismaMock.block.findFirst).toHaveBeenCalledWith({
+      where: { id: 'nextStepId', journeyId: input.journeyId, deletedAt: null }
+    })
+    expect(prismaMock.$transaction).not.toHaveBeenCalled()
   })
 
   it('creates step block when authorized', async () => {
@@ -78,6 +102,7 @@ describe('stepBlockCreate', () => {
       variables: { input }
     })
 
+    expect(prismaMock.block.findFirst).not.toHaveBeenCalled()
     expect(tx.block.create).toHaveBeenCalledWith(
       expect.objectContaining({
         data: expect.objectContaining({
@@ -109,6 +134,7 @@ describe('stepBlockCreate', () => {
       variables: { input }
     })
 
+    expect(prismaMock.block.findFirst).not.toHaveBeenCalled()
     expect(result).toEqual({
       data: null,
       errors: [

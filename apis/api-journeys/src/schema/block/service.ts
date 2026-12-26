@@ -91,6 +91,27 @@ export async function getSiblingsInternal(
       })
 }
 
+export async function removeExistingCover(
+  tx: Prisma.TransactionClient,
+  parentBlockId: string,
+  journeyId: string
+): Promise<void> {
+  const parent = await tx.block.findUnique({
+    where: { id: parentBlockId, journeyId, deletedAt: null },
+    select: { coverBlock: true }
+  })
+  if (parent == null)
+    throw new GraphQLError('parent block not found', {
+      extensions: { code: 'NOT_FOUND' }
+    })
+  if (parent.coverBlock == null) return
+  if (parent.coverBlock.journeyId !== journeyId)
+    throw new GraphQLError('cover block not found in journey', {
+      extensions: { code: 'BAD_USER_INPUT' }
+    })
+  await removeBlockAndChildren(parent.coverBlock, tx)
+}
+
 export async function removeBlockAndChildren(
   block: Block,
   tx?: Prisma.TransactionClient
