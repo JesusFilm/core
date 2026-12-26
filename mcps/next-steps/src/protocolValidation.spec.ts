@@ -1069,24 +1069,19 @@ describe('media allocation conflict results', () => {
     'IDEMPOTENCY_KEY_REUSED',
     'LIMIT_EXCEEDED',
     'ACCESS_DENIED_OR_NOT_FOUND'
-  ])(
-    'masks the unverified %s exception at tools/call',
-    async (code) => {
-      const read = vi
-        .fn<ReadSession['read']>()
-        .mockRejectedValue(new Error(code))
-      await withProtocol(read, async (call) => {
-        expect(
-          await call('journey_media_start', startInput('image_upload'))
-        ).toMatchObject({
-          result: {
-            isError: true,
-            structuredContent: { code: 'ACCESS_DENIED_OR_NOT_FOUND' }
-          }
-        })
+  ])('masks the unverified %s exception at tools/call', async (code) => {
+    const read = vi.fn<ReadSession['read']>().mockRejectedValue(new Error(code))
+    await withProtocol(read, async (call) => {
+      expect(
+        await call('journey_media_start', startInput('image_upload'))
+      ).toMatchObject({
+        result: {
+          isError: true,
+          structuredContent: { code: 'ACCESS_DENIED_OR_NOT_FOUND' }
+        }
       })
-    }
-  )
+    })
+  })
 })
 
 describe('generation quota protocol', () => {
@@ -1111,7 +1106,9 @@ describe('generation quota protocol', () => {
           content: [
             {
               type: 'text',
-              text: expect.stringMatching(/LIMIT_EXCEEDED:.*generation.*[Ww]ait/)
+              text: expect.stringMatching(
+                /LIMIT_EXCEEDED:.*generation.*[Ww]ait/
+              )
             }
           ],
           structuredContent: failure
