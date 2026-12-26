@@ -335,6 +335,40 @@ describe('media job owner with controlled database and authority', () => {
     expect(f.operations.size).toBe(0)
   })
 
+  it('does not recreate retired Media-only activity during renewal or interrupt the primary request', async () => {
+    vi.useFakeTimers()
+    let reached!: () => void
+    let release!: () => void
+    const waiting = new Promise<void>((resolve) => {
+      reached = resolve
+    })
+    const permission = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const f = fixture({
+      beforeAccept: async () => {
+        reached()
+        await permission
+      }
+    })
+    const pending = f.admit()
+    await waiting
+    try {
+      expect(f.operations.size).toBe(1)
+      expect(f.journeys.mcpEditNamespace.upsert).not.toHaveBeenCalled()
+      await f.journeys.mcpJourneyActivityOperation.deleteMany({
+        where: { id: { in: [...f.operations.keys()] } }
+      })
+      await vi.advanceTimersByTimeAsync(90_000)
+      expect(f.operations.size).toBe(0)
+    } finally {
+      release()
+      await pending
+    }
+    expect(f.operations.size).toBe(0)
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
   it.each(['timeout', 'cancelled', 'permission denied'])(
     'clears in-flight media activity on %s',
     async (reason) => {

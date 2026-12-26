@@ -394,6 +394,31 @@ function fixture(media = false, languageId = '529') {
 describe('in-flight read activity', () => {
   afterEach(() => vi.unstubAllGlobals())
 
+  it('returns a first read without an edit namespace when the final activity delete fails', async () => {
+    const { db, journey, invoke, operations } = fixture()
+    db.journey.findUnique.mockResolvedValue(journey as never)
+    db.mcpJourneyActivityOperation.deleteMany.mockRejectedValueOnce(
+      new Error('Final activity delete unavailable')
+    )
+
+    const response = await invoke(input, {
+      mode: 'edit',
+      scope: 'journeys:edit'
+    })
+
+    expect(response.status).toBe(200)
+    expect(operations.size).toBe(1)
+    expect(db.mcpEditNamespace.upsert).not.toHaveBeenCalled()
+    expect([...operations.values()]).toMatchObject([
+      {
+        connectionId: 'connection',
+        actorId: 'alice',
+        clientId: 'client',
+        journeyId: 'journey'
+      }
+    ])
+  })
+
   it.each(['lookup', 'lease'] as const)(
     'returns an authorized read when the advisory %s fails',
     async (failure) => {

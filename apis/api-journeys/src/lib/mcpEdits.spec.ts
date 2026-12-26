@@ -663,11 +663,113 @@ function resolved(value: unknown): never {
 describe('edit result cleanup', () => {
   beforeEach(() => vi.clearAllMocks())
 
+  it('preserves the first locked retirement timestamp, avoids repeat marker writes and cleans late effects', async () => {
+    let now = new Date('2026-12-20T00:00:00Z')
+    const firstRetiredAt = new Date('2026-12-19T00:00:00Z')
+    const db = mockDeep<PrismaClient>()
+    mockJourneyActivityOperations(db)
+    const namespace = {
+      id: 'connection',
+      actorId: 'alice' as string | null,
+      clientId: 'client' as string | null,
+      retiredAt: null as Date | null
+    }
+    const effects = new Map([
+      ['completed', 'settled'],
+      ['unfinished', 'pending']
+    ])
+    let unfinished = 1
+    let markerChanges = 0
+    db.mcpEditNamespace.findMany.mockImplementation(({ where } = {}) =>
+      resolved(where?.id ? [] : [{ ...namespace }])
+    )
+    db.$transaction.mockImplementation(async (callback) => {
+      namespace.retiredAt ??= firstRetiredAt
+      return (callback as (tx: PrismaClient) => Promise<unknown>)(db)
+    })
+    db.mcpEditNamespace.update.mockImplementation(({ data }) => {
+      markerChanges++
+      Object.assign(namespace, data)
+      return resolved(namespace)
+    })
+    db.mcpEditNamespace.updateMany.mockImplementation(({ where, data }) => {
+      const matches =
+        (where?.retiredAt !== null || namespace.retiredAt === null) &&
+        (!where?.OR ||
+          namespace.actorId !== null ||
+          namespace.clientId !== null)
+      if (!matches) return resolved({ count: 0 })
+      markerChanges++
+      Object.assign(namespace, data)
+      return resolved({ count: 1 })
+    })
+    db.mcpEditExecution.count.mockImplementation(() => resolved(unfinished))
+    db.mcpEditEffect.deleteMany.mockImplementation(({ where } = {}) => {
+      const statuses = (where?.status as { in: string[] }).in
+      const selected = [...effects].filter(([, status]) =>
+        statuses.includes(status)
+      )
+      for (const [id] of selected) effects.delete(id)
+      return resolved({ count: selected.length })
+    })
+    vi.mocked(postJson).mockImplementation(async () => ({
+      observedAt: now.toISOString(),
+      connections: [
+        {
+          id: 'connection',
+          userId: 'alice',
+          clientId: 'client',
+          expiresAt: now.toISOString(),
+          revokedAt: null,
+          historyGeneration: 0,
+          accountRetired: true,
+          historyPurgeRequestedAt: null
+        }
+      ]
+    }))
+
+    expect(await cleanupJourneyEdits(db, config, () => now)).toBe(0)
+    expect(namespace.retiredAt).toEqual(firstRetiredAt)
+    expect(namespace.actorId).toBe('alice')
+    expect(namespace.clientId).toBe('client')
+    expect([...effects]).toEqual([['unfinished', 'pending']])
+    expect(db.mcpEditOperation.deleteMany).not.toHaveBeenCalled()
+
+    unfinished = 0
+    now = new Date('2026-12-21T00:00:00Z')
+    effects.set('unfinished', 'delivered')
+    expect(await cleanupJourneyEdits(db, config, () => now)).toBe(0)
+    expect(namespace).toEqual({
+      id: 'connection',
+      actorId: null,
+      clientId: null,
+      retiredAt: firstRetiredAt
+    })
+    expect(effects.size).toBe(0)
+    expect(db.mcpEditExecution.deleteMany).toHaveBeenCalledWith({
+      where: { connectionId: 'connection', reportedAt: { not: null } }
+    })
+    expect(db.mcpEditOperation.deleteMany).toHaveBeenCalledWith({
+      where: { namespaceId: 'connection', effects: { none: {} } }
+    })
+
+    markerChanges = 0
+    now = new Date('2026-12-22T00:00:00Z')
+    expect(await cleanupJourneyEdits(db, config, () => now)).toBe(0)
+    expect(markerChanges).toBe(0)
+    expect(namespace.retiredAt).toEqual(firstRetiredAt)
+    effects.set('late', 'settled')
+    expect(await cleanupJourneyEdits(db, config, () => now)).toBe(0)
+    expect(effects.size).toBe(0)
+    expect(markerChanges).toBe(0)
+  })
+
   it.each([false, true])(
     'does not rewrite SQL NULL results on repeated cleanup, accountRetired=%s',
     async (accountRetired) => {
       const now = new Date('2026-12-20T00:00:00Z')
       const db = mockDeep<PrismaClient>()
+      mockJourneyActivityOperations(db)
       const namespace = {
         id: 'connection',
         actorId: 'alice',

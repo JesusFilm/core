@@ -32,10 +32,9 @@ export async function beginJourneyActivityOperation(
   const schedule = () => {
     timer = setTimeout(() => {
       renewal = Promise.resolve(
-        db.mcpJourneyActivityOperation.upsert({
+        db.mcpJourneyActivityOperation.updateMany({
           where: { id },
-          create: { id, ...identity, expiresAt: expiresAt() },
-          update: { expiresAt: expiresAt() }
+          data: { expiresAt: expiresAt() }
         })
       )
         .catch(() => undefined)

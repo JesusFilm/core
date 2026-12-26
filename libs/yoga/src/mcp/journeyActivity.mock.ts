@@ -13,6 +13,12 @@ export function mockJourneyActivityOperations(db: DeepMockProxy<PrismaClient>) {
     where: Prisma.McpJourneyActivityOperationWhereInput = {}
   ): boolean {
     if (typeof where.id === 'string' && row.id !== where.id) return false
+    if (
+      typeof where.id === 'object' &&
+      Array.isArray(where.id.in) &&
+      !where.id.in.includes(row.id)
+    )
+      return false
     if (typeof where.id === 'object' && where.id.gt && row.id <= where.id.gt)
       return false
     if (
