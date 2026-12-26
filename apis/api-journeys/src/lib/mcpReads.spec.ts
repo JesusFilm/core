@@ -1208,6 +1208,37 @@ describe('dynamic private owner release', () => {
     })
   })
 
+  it('preserves ordinary read-size failures during output authorization', async () => {
+    const { invoke, db } = fixture()
+    vi.mocked(graphqlRequest).mockResolvedValue({
+      language: { id: '529', name: [{ value: 'English', primary: true }] }
+    })
+    db.journey.findUniqueOrThrow.mockResolvedValue({
+      languageId: '529',
+      chatButtons: Array.from({ length: 101 }, () => ({}))
+    } as never)
+    const request = readRequest.parse({
+      tool: 'journey_read',
+      input: { journeyId: 'journey', view: 'settings' }
+    })
+    const identity = { requestHash: fingerprint(request) }
+    const failure = {
+      contractVersion: '1',
+      kind: 'read_failure',
+      code: 'LIMIT_EXCEEDED'
+    }
+    const response = await invoke(request, identity)
+    expect(response.status).toBe(200)
+    expect(await response.json()).toEqual({ data: failure })
+    db.mcpReadExecution.findUnique.mockResolvedValue({
+      status: 'settled',
+      failureCode: 'LIMIT_EXCEEDED'
+    } as never)
+    expect(
+      (await invoke(request, identity, 'output', fingerprint(failure))).status
+    ).toBe(200)
+  })
+
   it.each(['allowed', 'revoked', 'expired'] as const)(
     'releases protected library search results only with a fresh decision (%s)',
     async (access) => {
@@ -1364,9 +1395,14 @@ describe('dynamic private owner release', () => {
     ).toBe(403)
   })
 
-  it.each(['image_upload', 'video_upload', 'image_generation'] as const)(
-    'settles an authorized %s key conflict and checks output without replaying allocation',
-    async (kind) => {
+  it.each([
+    { kind: 'image_upload', code: 'IDEMPOTENCY_KEY_REUSED' },
+    { kind: 'video_upload', code: 'IDEMPOTENCY_KEY_REUSED' },
+    { kind: 'image_generation', code: 'IDEMPOTENCY_KEY_REUSED' },
+    { kind: 'image_generation', code: 'LIMIT_EXCEEDED' }
+  ] as const)(
+    'settles an authorized $kind $code and checks output without replaying allocation',
+    async ({ kind, code }) => {
       const { invoke, db, journey } = fixture(true)
       const request = readRequest.parse({
         tool: 'journey_media_start',
@@ -1394,7 +1430,7 @@ describe('dynamic private owner release', () => {
       const failure = {
         contractVersion: '1',
         kind: 'read_failure',
-        code: 'IDEMPOTENCY_KEY_REUSED'
+        code
       }
       const allocation = vi.fn(async () => ({
         errors: [
@@ -1411,7 +1447,7 @@ describe('dynamic private owner release', () => {
       const generation = vi.fn(async () =>
         Response.json(
           {
-            error: 'IDEMPOTENCY_KEY_REUSED'
+            error: code
           },
           { status: 403 }
         )
@@ -1425,12 +1461,12 @@ describe('dynamic private owner release', () => {
           where: { id: permitId },
           data: expect.objectContaining({
             status: 'settled',
-            failureCode: 'IDEMPOTENCY_KEY_REUSED'
+            failureCode: code
           })
         })
         db.mcpReadExecution.findUnique.mockResolvedValue({
           status: 'settled',
-          failureCode: 'IDEMPOTENCY_KEY_REUSED'
+          failureCode: code
         } as never)
         expect(
           (await invoke(request, identity, 'output', fingerprint(failure)))
@@ -1442,15 +1478,21 @@ describe('dynamic private owner release', () => {
               request,
               identity,
               'output',
-              fingerprint({ ...failure, code: 'LIMIT_EXCEEDED' })
+              fingerprint({ ...failure, code: 'REVISION_CONFLICT' })
             )
           ).status
         ).toBe(403)
         journey.aiEditingEnabled = false
-        expect(
-          (await invoke(request, identity, 'output', fingerprint(failure)))
-            .status
-        ).toBe(403)
+        const revoked = await invoke(
+          request,
+          identity,
+          'output',
+          fingerprint(failure)
+        )
+        expect(revoked.status).toBe(403)
+        expect(await revoked.json()).toEqual({
+          error: 'ACCESS_DENIED_OR_NOT_FOUND'
+        })
         journey.aiEditingEnabled = true
         db.journeyProfile.findUnique.mockResolvedValueOnce(null)
         expect(

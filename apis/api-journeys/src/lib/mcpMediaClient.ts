@@ -63,7 +63,10 @@ export async function mediaRequest(
       })
       .strict()
       .parse(await boundedJson(new Response(response.body)))
-    if (value.error === 'IDEMPOTENCY_KEY_REUSED') {
+    if (
+      value.error === 'IDEMPOTENCY_KEY_REUSED' ||
+      value.error === 'LIMIT_EXCEEDED'
+    ) {
       const request = readRequest.parse(body.request)
       if (
         request.tool === 'journey_media_start' &&

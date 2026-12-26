@@ -179,4 +179,48 @@ describe('media upload HTTP boundary without listeners', () => {
       })
     )
   })
+
+  it.each(['LIMIT_EXCEEDED', 'ACCESS_DENIED_OR_NOT_FOUND'])(
+    'returns only the safe %s code when generation admission is denied',
+    async (code) => {
+      const f = fixture()
+      f.jobs.admit.mockRejectedValue(new Error(code))
+      const request = readRequest.parse({
+        tool: 'journey_media_start',
+        input: {
+          journeyId: 'journey',
+          kind: 'image_generation',
+          prompt: 'Explicit generation',
+          idempotencyKey: 'denied'
+        }
+      })
+      vi.mocked(verifyReadCredential).mockReturnValue({
+        requestHash: fingerprint(request)
+      } as never)
+      const body = JSON.stringify({
+        credential: 'synthetic-context',
+        permitId: jobId,
+        request,
+        stage: 'read'
+      })
+      const response = await f.invoke(
+        new Request('https://media.example/mcp/media-jobs', {
+          method: 'POST',
+          body,
+          headers: {
+            'x-mcp-signature': internalSignature(
+              'synthetic-context',
+              body,
+              f.config.internalSecret
+            )
+          }
+        })
+      )
+      expect(response.status).toBe(403)
+      expect(await response.json()).toEqual({ error: code })
+      expect(response.headers.get('Cache-Control')).toBe('private, no-store')
+      expect(f.jobs.resultForOutput).not.toHaveBeenCalled()
+      expect(f.jobs.resume).not.toHaveBeenCalled()
+    }
+  )
 })
