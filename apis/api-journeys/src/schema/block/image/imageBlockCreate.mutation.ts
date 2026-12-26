@@ -8,8 +8,10 @@ import { builder } from '../../builder'
 import {
   authorizeBlockCreate,
   getSiblingsInternal,
-  removeBlockAndChildren,
-  setJourneyUpdatedAt
+  lockMediaBlockReferences,
+  removeExistingCover,
+  setJourneyUpdatedAt,
+  validateParentBlock
 } from '../service'
 
 import { ImageBlock } from './image'
@@ -24,30 +26,23 @@ builder.mutationField('imageBlockCreate', (t) =>
       input: t.arg({ type: ImageBlockCreateInput, required: true })
     },
     resolve: async (_parent, args, context) => {
+      const { journeyId, parentBlockId, isCover } = args.input
+      await authorizeBlockCreate(journeyId, context.user)
+      if (isCover === true && parentBlockId == null)
+        throw new GraphQLError('parent block id is required for cover blocks', {
+          extensions: { code: 'BAD_USER_INPUT' }
+        })
+      const parentBlock =
+        parentBlockId == null
+          ? undefined
+          : await validateParentBlock(parentBlockId, journeyId)
+
       const input = await transformInput({ ...args.input })
-
-      await authorizeBlockCreate(input.journeyId, context.user)
-
       const block = await prisma.$transaction(async (tx) => {
-        if (input.isCover === true) {
-          if (input.parentBlockId == null) {
-            throw new GraphQLError(
-              'parent block id is required for cover blocks',
-              { extensions: { code: 'BAD_USER_INPUT' } }
-            )
-          }
-          const parentBlock = await tx.block.findUnique({
-            where: { id: input.parentBlockId },
-            include: { coverBlock: true }
-          })
-          if (parentBlock == null) {
-            throw new GraphQLError('parent block not found', {
-              extensions: { code: 'NOT_FOUND' }
-            })
-          }
-          if (parentBlock.coverBlock != null) {
-            await removeBlockAndChildren(parentBlock.coverBlock, tx)
-          }
+        if (parentBlockId != null) {
+          await lockMediaBlockReferences(tx, journeyId, parentBlockId)
+          if (isCover === true)
+            await removeExistingCover(tx, parentBlockId, journeyId)
         }
 
         const created = await tx.block.create({
@@ -56,10 +51,7 @@ builder.mutationField('imageBlockCreate', (t) =>
             id: input.id ?? undefined,
             typename: 'ImageBlock',
             journey: { connect: { id: input.journeyId } },
-            parentBlock:
-              input.parentBlockId != null
-                ? { connect: { id: input.parentBlockId } }
-                : undefined,
+            parentBlock,
             parentOrder:
               input.isCover === true
                 ? null
@@ -70,10 +62,7 @@ builder.mutationField('imageBlockCreate', (t) =>
                       tx
                     )
                   ).length,
-            coverBlockParent:
-              input.isCover === true && input.parentBlockId != null
-                ? { connect: { id: input.parentBlockId } }
-                : undefined
+            coverBlockParent: isCover === true ? parentBlock : undefined
           }
         })
         await setJourneyUpdatedAt(tx, created)

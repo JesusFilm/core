@@ -1,6 +1,11 @@
 import { type MockedFunction, vi } from 'vitest'
+import { mock } from 'vitest-mock-extended'
+
+import { Block } from '@core/prisma/journeys/client'
 
 import { getClient } from '../../../../test/client'
+import { expectRejectedBlockReference } from '../../../../test/expectRejectedBlockReference'
+import { journeyWithAcl } from '../../../../test/journeyWithAcl'
 import { prismaMock } from '../../../../test/prismaMock'
 import { Action, ability } from '../../../lib/auth/ability'
 import { fetchJourneyWithAclIncludes } from '../../../lib/auth/fetchJourneyWithAclIncludes'
@@ -46,6 +51,11 @@ describe('multiselectOptionBlockCreate', () => {
 
   beforeEach(() => {
     vi.clearAllMocks()
+    vi.mocked(fetchJourneyWithAclIncludes).mockResolvedValue(journeyWithAcl())
+    mockAbility.mockReturnValue(true)
+    prismaMock.block.findFirst.mockResolvedValue(
+      mock<Block>({ id: 'parentId', journeyId: input.journeyId })
+    )
     prismaMock.block.findMany.mockResolvedValue([])
     prismaMock.block.findUnique.mockResolvedValue({
       id: 'blockId',
@@ -57,10 +67,18 @@ describe('multiselectOptionBlockCreate', () => {
     } as any)
   })
 
-  it('creates multiselect option block when authorized', async () => {
-    ;(fetchJourneyWithAclIncludes as any).mockResolvedValue({ id: 'journeyId' })
-    mockAbility.mockReturnValue(true)
+  it('rejects a parent outside the journey before writing', async () => {
+    prismaMock.block.findFirst.mockResolvedValue(null)
 
+    const result = await authClient({
+      document: MULTISELECT_OPTION_BLOCK_CREATE,
+      variables: { input }
+    })
+
+    expectRejectedBlockReference(result, input.parentBlockId, input.journeyId)
+  })
+
+  it('creates multiselect option block when authorized', async () => {
     const tx = {
       block: {
         create: vi.fn().mockResolvedValue({
@@ -87,7 +105,10 @@ describe('multiselectOptionBlockCreate', () => {
     expect(fetchJourneyWithAclIncludes).toHaveBeenCalledWith('journeyId')
     expect(mockAbility).toHaveBeenCalledWith(
       Action.Update,
-      { subject: 'Journey', object: { id: 'journeyId' } },
+      {
+        subject: 'Journey',
+        object: expect.objectContaining({ id: 'journeyId' })
+      },
       expect.any(Object)
     )
     expect(tx.block.create).toHaveBeenCalledWith(
@@ -95,7 +116,13 @@ describe('multiselectOptionBlockCreate', () => {
         data: expect.objectContaining({
           typename: 'MultiselectOptionBlock',
           journey: { connect: { id: 'journeyId' } },
-          parentBlock: { connect: { id: 'parentId' } }
+          parentBlock: {
+            connect: {
+              id: 'parentId',
+              journeyId: input.journeyId,
+              deletedAt: null
+            }
+          }
         })
       })
     )
@@ -114,7 +141,6 @@ describe('multiselectOptionBlockCreate', () => {
   })
 
   it('returns FORBIDDEN if unauthorized', async () => {
-    ;(fetchJourneyWithAclIncludes as any).mockResolvedValue({ id: 'journeyId' })
     mockAbility.mockReturnValue(false)
 
     const result = await authClient({
@@ -122,6 +148,7 @@ describe('multiselectOptionBlockCreate', () => {
       variables: { input }
     })
 
+    expect(prismaMock.block.findFirst).not.toHaveBeenCalled()
     expect(fetchJourneyWithAclIncludes).toHaveBeenCalledWith('journeyId')
     expect(result).toEqual({
       data: null,

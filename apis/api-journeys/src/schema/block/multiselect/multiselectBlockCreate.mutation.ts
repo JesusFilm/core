@@ -1,16 +1,14 @@
-import { GraphQLError } from 'graphql'
 import omit from 'lodash/omit'
 
 import { prisma } from '@core/prisma/journeys/client'
 
-import {
-  Action,
-  ability,
-  subject as abilitySubject
-} from '../../../lib/auth/ability'
-import { fetchJourneyWithAclIncludes } from '../../../lib/auth/fetchJourneyWithAclIncludes'
 import { builder } from '../../builder'
-import { getSiblingsInternal, setJourneyUpdatedAt } from '../service'
+import {
+  authorizeBlockCreate,
+  getSiblingsInternal,
+  setJourneyUpdatedAt,
+  validateParentBlock
+} from '../service'
 
 import { MultiselectBlockCreateInput } from './inputs'
 import { MultiselectBlock } from './multiselect'
@@ -26,19 +24,11 @@ builder.mutationField('multiselectBlockCreate', (t) =>
       const { input: initialInput } = args
       const input = { ...initialInput }
 
-      // Check permissions using ACL
-      const journey = await fetchJourneyWithAclIncludes(input.journeyId)
-      if (
-        !ability(
-          Action.Update,
-          abilitySubject('Journey', journey),
-          context.user
-        )
-      ) {
-        throw new GraphQLError('user is not allowed to create block', {
-          extensions: { code: 'FORBIDDEN' }
-        })
-      }
+      await authorizeBlockCreate(input.journeyId, context.user)
+      const parentBlock = await validateParentBlock(
+        input.parentBlockId,
+        input.journeyId
+      )
 
       return await prisma.$transaction(async (tx) => {
         const block = await tx.block.create({
@@ -55,7 +45,7 @@ builder.mutationField('multiselectBlockCreate', (t) =>
             id: input.id ?? undefined,
             typename: 'MultiselectBlock',
             journey: { connect: { id: input.journeyId } },
-            parentBlock: { connect: { id: input.parentBlockId } },
+            parentBlock,
             parentOrder: (
               await getSiblingsInternal(
                 input.journeyId,

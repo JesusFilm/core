@@ -1,8 +1,13 @@
 import { type MockedFunction, vi } from 'vitest'
+import { mock } from 'vitest-mock-extended'
+
+import { Block } from '@core/prisma/journeys/client'
 
 import { getClient } from '../../../../test/client'
+import { expectRejectedBlockReference } from '../../../../test/expectRejectedBlockReference'
+import { journeyWithAcl } from '../../../../test/journeyWithAcl'
 import { prismaMock } from '../../../../test/prismaMock'
-import { Action, ability } from '../../../lib/auth/ability'
+import { ability } from '../../../lib/auth/ability'
 import { fetchJourneyWithAclIncludes } from '../../../lib/auth/fetchJourneyWithAclIncludes'
 import { graphql } from '../../../lib/graphql/subgraphGraphql'
 
@@ -47,9 +52,23 @@ describe('stepBlockCreate', () => {
 
   beforeEach(() => {
     vi.clearAllMocks()
-    ;(fetchJourneyWithAclIncludes as any).mockResolvedValue({ id: 'journeyId' })
+    vi.mocked(fetchJourneyWithAclIncludes).mockResolvedValue(journeyWithAcl())
     mockAbility.mockReturnValue(true)
+    prismaMock.block.findFirst.mockResolvedValue(
+      mock<Block>({ id: 'nextStepId', journeyId: input.journeyId })
+    )
     prismaMock.block.findMany.mockResolvedValue([])
+  })
+
+  it('rejects a next step reference outside the journey before writing', async () => {
+    prismaMock.block.findFirst.mockResolvedValue(null)
+
+    const result = await authClient({
+      document: STEP_BLOCK_CREATE,
+      variables: { input: { ...input, nextBlockId: 'nextStepId' } }
+    })
+
+    expectRejectedBlockReference(result, 'nextStepId', input.journeyId)
   })
 
   it('creates step block when authorized', async () => {
@@ -78,6 +97,7 @@ describe('stepBlockCreate', () => {
       variables: { input }
     })
 
+    expect(prismaMock.block.findFirst).not.toHaveBeenCalled()
     expect(tx.block.create).toHaveBeenCalledWith(
       expect.objectContaining({
         data: expect.objectContaining({
@@ -109,6 +129,7 @@ describe('stepBlockCreate', () => {
       variables: { input }
     })
 
+    expect(prismaMock.block.findFirst).not.toHaveBeenCalled()
     expect(result).toEqual({
       data: null,
       errors: [
@@ -160,7 +181,13 @@ describe('stepBlockCreate', () => {
           id: 'customId',
           typename: 'StepBlock',
           locked: true,
-          nextBlock: { connect: { id: 'nextStepId' } },
+          nextBlock: {
+            connect: {
+              id: 'nextStepId',
+              journeyId: input.journeyId,
+              deletedAt: null
+            }
+          },
           x: 100,
           y: 200,
           parentOrder: 3
