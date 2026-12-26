@@ -4063,6 +4063,43 @@ describe('connection mutation reconciliation', () => {
     ).toBeEnabled()
   })
 
+  it('preserves the renewed expiry and reconnect guidance after a later row request fails', async () => {
+    await mount()
+    await reply(await renew(connection.id), {
+      version: 8,
+      expiresAt: '2028-01-01'
+    })
+    await page(await next(''), [
+      {
+        ...connection,
+        version: 8,
+        expiresAt: '2028-01-01',
+        status: 'pending',
+        credentialsPending: true
+      },
+      second
+    ])
+    await reply(await disconnect(connection.id), {}, 503)
+    closeEdit()
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', { hidden: true })
+      ).not.toBeInTheDocument()
+    )
+    expect(
+      screen.getByText(/Connection details changed or are unavailable/)
+    ).toBeVisible()
+    expect(screen.getByText(/Connection renewed until/)).toHaveTextContent(
+      `Connection renewed until ${formatConnectionExpiry('2028-01-01')}. Reconnect from your agent and choose this renewed connection to get new credentials.`
+    )
+    expect(
+      screen.getByText(`Expires at ${formatConnectionExpiry('2028-01-01')}`)
+    ).toBeVisible()
+    expect(
+      screen.getByRole('button', { name: 'Edit connection connection-b' })
+    ).toBeEnabled()
+  })
+
   it.each([
     { status: 'active', credentialsPending: false, expiresAt: '2028-01-01' },
     { status: 'pending', credentialsPending: true, expiresAt: '2028-02-01' },
@@ -4833,6 +4870,70 @@ describe('connection mutation reconciliation', () => {
         version: 7,
         previewExpiresAt: '2028-01-01',
         previousExpiresAt: connection.expiresAt
+      })
+      expect(saveButton()).toBeEnabled()
+    }
+  )
+
+  it.each(['approval', 'reconciliation'])(
+    'discards a successful old account renewal %s without changing the new account row or review',
+    async (phase) => {
+      const view = await mount()
+      let old = await renew(connection.id)
+      if (phase === 'reconciliation') {
+        await reply(old, { version: 8, expiresAt: '2028-01-01' })
+        old = await next('')
+      }
+      session.ownerId = 'bob'
+      session.firebaseId = 'bob'
+      view.rerender(<ConnectedAgents issuer="https://auth.example" />)
+      await page(await next(''), [
+        {
+          ...connection,
+          displayName: 'Bob connection',
+          expiresAt: '2029-01-01'
+        },
+        second
+      ])
+      choose('Renew', connection.id)
+      fireEvent.click(saveButton())
+      const currentReview = await next(`/${connection.id}/review`)
+      const requestCount = requests.length
+      await reply(
+        old,
+        phase === 'approval'
+          ? { version: 8, expiresAt: '2028-01-01' }
+          : {
+              csrf: 'alice-csrf',
+              connections: [
+                {
+                  ...connection,
+                  version: 8,
+                  expiresAt: '2028-01-01',
+                  status: 'pending',
+                  credentialsPending: true
+                }
+              ],
+              nextCursor: null
+            }
+      )
+      expect(requests).toHaveLength(requestCount)
+      expect(
+        screen.getByRole('heading', { name: 'Bob connection', hidden: true })
+      ).toBeInTheDocument()
+      expect(
+        screen.getByText(`Expires at ${formatConnectionExpiry('2029-01-01')}`)
+      ).toBeInTheDocument()
+      expect(
+        screen.queryByText(/Connection renewed until/)
+      ).not.toBeInTheDocument()
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+      expect(saveButton()).toBeDisabled()
+      await reply(currentReview, {
+        reviewToken: 'bob',
+        version: 7,
+        previewExpiresAt: '2029-01-08',
+        previousExpiresAt: '2029-01-01'
       })
       expect(saveButton()).toBeEnabled()
     }
