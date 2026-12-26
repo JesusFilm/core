@@ -137,6 +137,85 @@ describe('media upload HTTP boundary without listeners', () => {
     }
   )
 
+  it.each(['ready', 'failed'] as const)(
+    'observes generation becoming %s without resuming again during output or a fresh poll',
+    async (state) => {
+      const f = fixture()
+      f.jobs.own.mockResolvedValue({ kind: 'image_generation' } as never)
+      const send = async (stage: 'read' | 'output', resume: boolean) => {
+        const request = readRequest.parse({
+          tool: 'journey_media_status',
+          input: { journeyId: 'journey', jobId, resume }
+        })
+        vi.mocked(verifyReadCredential).mockReturnValue({
+          requestHash: fingerprint(request)
+        } as never)
+        const body = JSON.stringify({
+          credential: 'synthetic-context',
+          permitId: jobId,
+          request,
+          stage
+        })
+        return f.invoke(
+          new Request('https://media.example/mcp/media-jobs', {
+            method: 'POST',
+            body,
+            headers: {
+              'x-mcp-signature': internalSignature(
+                'synthetic-context',
+                body,
+                f.config.internalSecret
+              )
+            }
+          })
+        )
+      }
+      const data = {
+        contractVersion: '1',
+        kind: 'media_job',
+        jobId,
+        state: 'processing'
+      }
+      f.jobs.resultForOutput.mockResolvedValue({
+        data,
+        permitId: jobId
+      } as never)
+      expect(await (await send('read', true)).json()).toEqual({ data })
+      const current = {
+        ...data,
+        state,
+        ...(state === 'ready' ? { asset: { source: 'upload', jobId } } : {})
+      }
+      f.jobs.resultForOutput.mockResolvedValue({
+        data: current,
+        permitId: jobId
+      } as never)
+      for (const [stage, resume] of [
+        ['output', true],
+        ['read', false],
+        ['output', false]
+      ] as const) {
+        const response = await send(stage, resume)
+        expect(response.status).toBe(200)
+        expect(await response.json()).toEqual({ data: current })
+      }
+      expect(f.jobs.resume).toHaveBeenCalledExactlyOnceWith(context, jobId, {
+        deferProcessing: true
+      })
+      f.jobs.resultForOutput.mockRejectedValue(
+        new Error('ACCESS_DENIED_OR_NOT_FOUND')
+      )
+      const revoked = await send('output', false)
+      expect(revoked.status).toBe(403)
+      expect(await revoked.json()).toEqual({
+        error: 'ACCESS_DENIED_OR_NOT_FOUND'
+      })
+      f.response.emit('finish')
+      expect(f.jobs.closeOutput).toHaveBeenCalledTimes(4)
+      expect(f.jobs.admit).not.toHaveBeenCalled()
+    }
+  )
+
   it('maps the MCP start to admission and requested generation, without any binary ingress', async () => {
     const f = fixture()
     const request = readRequest.parse({
