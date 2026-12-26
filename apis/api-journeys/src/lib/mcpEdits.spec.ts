@@ -3362,24 +3362,17 @@ describe('dynamic draft and published edit owner', () => {
     )(
       'rolls back language, media and history at $checkpoint, language first: $languageFirst',
       async ({ languageFirst, checkpoint }) => {
-        let reachedContent = false
+        let checkpointState:
+          | { languageId: string; blocks: Block[]; history: History[] }
+          | undefined
         const { invoke, edit, state, journey } = captionFixture({
           checkpoint: async (point) => {
             if (point !== checkpoint) return
-            reachedContent = true
-            expect(journey.languageId).toBe('21046')
-            expect(state().blocks).toEqual(
-              expect.arrayContaining([
-                expect.objectContaining({
-                  typename: 'VideoBlock',
-                  subtitleLanguageId: '21046',
-                  showGeneratedSubtitles: true
-                })
-              ])
-            )
-            expect(state().history).toHaveLength(
-              checkpoint === 'after_history' ? 1 : 0
-            )
+            checkpointState = structuredClone({
+              languageId: journey.languageId,
+              blocks: state().blocks,
+              history: state().history
+            })
             throw new Error('Controlled rollback')
           }
         })
@@ -3387,7 +3380,19 @@ describe('dynamic draft and published edit owner', () => {
         expect(
           (await invoke(edit(captionCommands('21046', languageFirst)))).status
         ).not.toBe(200)
-        expect(reachedContent).toBe(true)
+        expect(checkpointState?.languageId).toBe('21046')
+        expect(checkpointState?.blocks).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({
+              typename: 'VideoBlock',
+              subtitleLanguageId: '21046',
+              showGeneratedSubtitles: true
+            })
+          ])
+        )
+        expect(checkpointState?.history).toHaveLength(
+          checkpoint === 'after_history' ? 1 : 0
+        )
         expect(journey.languageId).toBe('529')
         expect(state()).toEqual(before)
       }
