@@ -64,9 +64,10 @@ describe('StepHeaderMenu', () => {
         </JourneyProvider>
       )
 
-      const button = screen.getByRole('button')
+      const button = screen.getByRole('button', { name: 'Open menu' })
 
       expect(button).toBeInTheDocument()
+      expect(button).toHaveAttribute('aria-expanded', 'false')
       expect(within(button).getByTestId('Home3Icon')).toBeInTheDocument()
     })
 
@@ -85,6 +86,9 @@ describe('StepHeaderMenu', () => {
       )
 
       expect(screen.getByTestId('X2Icon')).toBeInTheDocument()
+      expect(
+        screen.getByRole('button', { name: 'Close menu' })
+      ).toHaveAttribute('aria-expanded', 'true')
     })
 
     it('should navigate to menu card when clicked', () => {
