@@ -2725,9 +2725,12 @@ describe('dynamic draft and published edit owner', () => {
     ).toMatchObject({ media: false })
   })
 
-  it('returns the saved image-move receipt for output and exact retry after clearing its source', async () => {
+  it('returns the saved image-move receipt for output and exact retry while Media is unavailable', async () => {
     const { invoke, state, request, receipt } = await committedImageMove()
     const committed = structuredClone(state())
+    vi.mocked(resolveEditMedia).mockRejectedValue(
+      new Error('DEPENDENCY_UNAVAILABLE')
+    )
 
     const output = await invoke(request, {}, 'output', fingerprint(receipt))
     expect(await output.json()).toEqual({ permitId: expect.any(String) })
@@ -2760,8 +2763,68 @@ describe('dynamic draft and published edit owner', () => {
 
     expect(response.status).toBe(403)
     expect(await response.json()).toEqual({ error: 'DEPENDENCY_UNAVAILABLE' })
+    expect(resolveEditMedia).toHaveBeenCalledOnce()
+    expect(
+      vi.mocked(postJson).mock.calls.some(([url]) => url.endsWith('/accept'))
+    ).toBe(false)
     expect(state()).toEqual(before)
   })
+
+  it.each(['media resolution', 'acceptance'] as const)(
+    'rejects a fresh media edit when its revision changes during %s',
+    async (boundary) => {
+      let change: () => Promise<void> = async () => undefined
+      const { db, invoke, edit, state } = fixture(
+        {
+          checkpoint: async (point) => {
+            if (point === 'after_accept' && boundary === 'acceptance')
+              await change()
+          }
+        },
+        true
+      )
+      await db.block.create({
+        data: {
+          id: 'image',
+          journeyId: 'journey',
+          typename: 'ImageBlock',
+          parentBlockId: 'card',
+          parentOrder: 2
+        }
+      })
+      change = async () => {
+        await db.block.update({
+          where: { id: 'text' },
+          data: { content: 'Human' }
+        })
+      }
+      vi.mocked(resolveEditMedia).mockImplementation(async () => {
+        if (boundary === 'media resolution') await change()
+        return {
+          requiresMediaLibrary: false,
+          website: false,
+          sources: new Map()
+        }
+      })
+
+      const response = await invoke(
+        edit([{ type: 'image_set', block: { id: 'image' }, alt: 'New alt' }])
+      )
+
+      expect(response.status).toBe(200)
+      expect((await response.json()).data).toMatchObject({
+        kind: 'operation_failure',
+        code: 'REVISION_CONFLICT'
+      })
+      expect(resolveEditMedia).toHaveBeenCalledOnce()
+      expect(state().blocks.find(({ id }) => id === 'text')?.content).toBe(
+        'Human'
+      )
+      expect(state().operations).toHaveLength(0)
+      expect(state().history).toHaveLength(0)
+      expect(state().events).toHaveLength(0)
+    }
+  )
 
   it('rejects changed media payloads and mismatched output without resolving the cleared source', async () => {
     const { invoke, state, request, receipt } = await committedImageMove()
@@ -2859,7 +2922,12 @@ describe('dynamic draft and published edit owner', () => {
     }
   )
 
-  it.each(['resolution', 'resolution rejection', 'acceptance'] as const)(
+  it.each([
+    'resolution',
+    'resolution rejection',
+    'dependency loss',
+    'acceptance'
+  ] as const)(
     'returns a concurrent media save when its key appears during %s',
     async (boundary) => {
       featureAuthority()
@@ -2909,6 +2977,8 @@ describe('dynamic draft and published edit owner', () => {
         if (boundary !== 'acceptance') await compete()
         if (boundary === 'resolution rejection' && initialResolution)
           throw new Error('ACCESS_DENIED_OR_NOT_FOUND')
+        if (boundary === 'dependency loss' && initialResolution)
+          throw new Error('DEPENDENCY_UNAVAILABLE')
         return {
           requiresMediaLibrary: true,
           website: false,
