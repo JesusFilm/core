@@ -34,7 +34,7 @@ export function Logo(): ReactElement {
 
   const children: ReactNode = showLogo ? (
     <ButtonBase
-      aria-label={t('Home')}
+      aria-label={renderMode === 'admin' ? t('Journey Appearance') : t('Home')}
       sx={{
         width: 44,
         height: 44,
@@ -44,11 +44,12 @@ export function Logo(): ReactElement {
         alignItems: 'center',
         justifyContent: 'center',
         '&.Mui-focusVisible': {
-          outline: '2px solid currentColor',
-          outlineOffset: 2
+          outline: '2px solid #fff',
+          outlineOffset: 2,
+          boxShadow: '0 0 0 4px #000'
         }
       }}
-      onClick={handleHomeClick}
+      onClick={renderMode === 'admin' ? undefined : handleHomeClick}
     >
       <NextImage
         src={logo.src ?? ''}
