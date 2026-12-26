@@ -235,6 +235,44 @@ describe('media discovery', () => {
           )
         ).toBe(media.imageGeneration)
         if (jobs) {
+          const status = response.find(
+            (tool) => tool.name === 'journey_media_status'
+          )!
+          const validateStatus = new AjvJsonSchemaValidator().getValidator(
+            status.inputSchema
+          )
+          const identity = {
+            journeyId: 'journey',
+            jobId: '11111111-1111-4111-8111-111111111111'
+          }
+          for (const [fields, valid] of [
+            [{}, media.imageGeneration],
+            [{ resume: true }, media.imageGeneration],
+            [{ resume: false }, media.imageGeneration],
+            [{ kind: 'image_upload' }, media.imageUploads],
+            [{ kind: 'video_upload' }, media.videoUploads],
+            [{ kind: 'image_generation' }, false],
+            [{ kind: 'image_upload', resume: true }, false],
+            [{ kind: 'video_upload', resume: false }, false]
+          ] as const) {
+            expect(
+              validateStatus({ ...identity, ...fields }).valid,
+              JSON.stringify(fields)
+            ).toBe(valid)
+          }
+          expect(
+            status.description.includes('For generated images omit kind')
+          ).toBe(media.imageGeneration)
+          expect(status.description.includes('resume: true')).toBe(
+            media.imageGeneration
+          )
+          if (!media.imageGeneration) {
+            expect(status.inputSchema.required).toContain('kind')
+            expect(status.inputSchema.properties).not.toHaveProperty('resume')
+            expect(status.description).not.toMatch(
+              /generation|generated|Prompts/
+            )
+          }
           const start = response.find(
             (tool) => tool.name === 'journey_media_start'
           )!

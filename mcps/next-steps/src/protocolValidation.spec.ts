@@ -14,7 +14,9 @@ import {
   configuredMedia,
   unavailableMedia
 } from '@core/yoga/mcp/mediaAvailability'
+import { mediaStatusInput } from '@core/yoga/mcp/mediaJobContract'
 import {
+  boundedJson,
   isContentWrite,
   maxToolInputBytes,
   readRequest
@@ -1217,6 +1219,142 @@ describe('media start input contract', () => {
           'VALIDATION_FAILED'
         )
         expect(read).not.toHaveBeenCalled()
+      })
+    }
+  )
+})
+
+describe('media status protocol forwarding', () => {
+  it.each([{}, { kind: 'image_upload' }, { kind: 'video_upload' }])(
+    'returns the owner dependency error for status %j without corrective field rules',
+    async (fields) => {
+      const read = vi
+        .fn<ReadSession['read']>()
+        .mockRejectedValue(new Error('DEPENDENCY_UNAVAILABLE'))
+      const input = {
+        journeyId: 'journey',
+        jobId: '11111111-1111-4111-8111-111111111111',
+        ...fields
+      }
+      await withProtocol(read, async (call) => {
+        const response = await call('journey_media_status', input)
+        expect(toolFailure.parse(response).result.structuredContent.code).toBe(
+          'DEPENDENCY_UNAVAILABLE'
+        )
+        expect(JSON.stringify(response)).not.toContain('fieldRules')
+        expect(read).toHaveBeenCalledExactlyOnceWith({
+          tool: 'journey_media_status',
+          input
+        })
+      })
+    }
+  )
+
+  it.each([
+    ['image-only', true, false, false],
+    ['uploads-only', true, true, false],
+    ['all media', true, true, true]
+  ] as const)(
+    'uses the owner status capability snapshot in validation rules for %s',
+    async (_label, imageUploads, videoUploads, imageGeneration) => {
+      const mediaStatusAvailability = configuredMedia({
+        MCP_MEDIA_ENABLED: 'true',
+        MCP_IMAGE_UPLOADS_ENABLED: String(imageUploads),
+        MCP_VIDEO_UPLOADS_ENABLED: String(videoUploads),
+        MCP_IMAGE_GENERATION_ENABLED: String(imageGeneration)
+      })
+      const read = vi.fn<ReadSession['read']>().mockImplementation(async () => {
+        await boundedJson(
+          Response.json(
+            { error: 'VALIDATION_FAILED', mediaStatusAvailability },
+            { status: 403 }
+          )
+        )
+        throw new Error('Expected owner validation rejection')
+      })
+      const input = {
+        journeyId: 'journey',
+        jobId: '11111111-1111-4111-8111-111111111111',
+        ...(imageGeneration ? { kind: 'image_upload', resume: true } : {})
+      }
+      await withProtocol(read, async (call) => {
+        const response = await call('journey_media_status', input)
+        const failure = z
+          .object({
+            result: z.object({
+              isError: z.literal(true),
+              structuredContent: z.object({
+                contractVersion: z.literal('1'),
+                code: z.literal('VALIDATION_FAILED'),
+                fieldRules: z.record(z.string(), z.unknown())
+              })
+            })
+          })
+          .parse(response).result.structuredContent
+        expect(failure.fieldRules).toEqual(
+          z.toJSONSchema(mediaStatusInput(mediaStatusAvailability), {
+            io: 'input'
+          })
+        )
+        const validate = new AjvJsonSchemaValidator().getValidator(
+          failure.fieldRules
+        )
+        expect(validate(input).valid).toBe(false)
+        expect(
+          validate({
+            journeyId: input.journeyId,
+            jobId: input.jobId,
+            kind: 'image_upload'
+          }).valid
+        ).toBe(true)
+        expect(
+          validate({
+            journeyId: input.journeyId,
+            jobId: input.jobId,
+            kind: 'video_upload'
+          }).valid
+        ).toBe(videoUploads)
+        expect(
+          validate({
+            journeyId: input.journeyId,
+            jobId: input.jobId,
+            resume: true
+          }).valid
+        ).toBe(imageGeneration)
+        expect(read).toHaveBeenCalledExactlyOnceWith({
+          tool: 'journey_media_status',
+          input
+        })
+      })
+    }
+  )
+
+  it.each([
+    {},
+    { resume: true },
+    { resume: false },
+    { kind: 'image_upload' },
+    { kind: 'video_upload' }
+  ])(
+    'forwards status %j without adding a discovery release',
+    async (fields) => {
+      const read = vi.fn<ReadSession['read']>().mockResolvedValue({
+        contractVersion: '1',
+        state: 'processing'
+      })
+      const input = {
+        journeyId: 'journey',
+        jobId: '11111111-1111-4111-8111-111111111111',
+        ...fields
+      }
+      await withProtocol(read, async (call) => {
+        expect(await call('journey_media_status', input)).toMatchObject({
+          result: { structuredContent: { state: 'processing' } }
+        })
+        expect(read).toHaveBeenCalledExactlyOnceWith({
+          tool: 'journey_media_status',
+          input
+        })
       })
     }
   )

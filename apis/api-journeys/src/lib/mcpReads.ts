@@ -24,7 +24,11 @@ import {
   unavailableMedia
 } from '@core/yoga/mcp/mediaAvailability'
 import { mediaCommandNames } from '@core/yoga/mcp/mediaContract'
-import { mediaJobTools } from '@core/yoga/mcp/mediaJobContract'
+import {
+  MediaStatusValidationError,
+  mediaJobTools,
+  mediaStatusInput
+} from '@core/yoga/mcp/mediaJobContract'
 import { isFileUpload } from '@core/yoga/mcp/mediaUploadContract'
 import {
   type ReadCredential,
@@ -452,6 +456,24 @@ export function createJourneyReadHandler(
           (revision?.revision ?? 0n).toString()
         )
       }
+      // Capabilities are informational. Reuse the hashed read snapshot during
+      // output checks so transient Media loss cannot invalidate content reads.
+      // Every new read probes again; protected operations still check Media.
+      const mediaAvailability =
+        body.stage === 'output' && body.mediaAvailability
+          ? body.mediaAvailability
+          : claims.mode === 'edit' && config.editsEnabled
+            ? await probeMediaAvailability(config.media, config)
+            : unavailableMedia('disabled')
+      if (dataRequest.tool === 'journey_media_status') {
+        if (mediaAvailability.state === 'unavailable')
+          throw new Error('DEPENDENCY_UNAVAILABLE')
+        if (
+          !mediaStatusInput(mediaAvailability).safeParse(dataRequest.input)
+            .success
+        )
+          throw new MediaStatusValidationError(mediaAvailability)
+      }
       const settledExecution =
         body.stage === 'output' && dataRequest.tool === 'journey_media_start'
           ? await db.mcpReadExecution.findUnique({
@@ -495,15 +517,6 @@ export function createJourneyReadHandler(
               )
           : undefined
       const mediaFailure = readFailure.safeParse(mediaSearch)
-      // Capabilities are informational. Reuse the hashed read snapshot during
-      // output checks so transient Media loss cannot invalidate content reads.
-      // Every new read probes again; protected operations still check Media.
-      const mediaAvailability =
-        body.stage === 'output' && body.mediaAvailability
-          ? body.mediaAvailability
-          : claims.mode === 'edit' && config.editsEnabled
-            ? await probeMediaAvailability(config.media, config)
-            : unavailableMedia('disabled')
       let libraryRelease:
         | { plan: AuthoringPlan; decision: AuthoringDecision }
         | undefined
@@ -770,7 +783,12 @@ export function createJourneyReadHandler(
       }).catch(() => undefined)
       const code = safeReadError(error)
       return Response.json(
-        { error: code },
+        {
+          error: code,
+          ...(error instanceof MediaStatusValidationError
+            ? { mediaStatusAvailability: error.mediaStatusAvailability }
+            : {})
+        },
         { status: 403, headers: { 'Cache-Control': 'private, no-store' } }
       )
     } finally {
