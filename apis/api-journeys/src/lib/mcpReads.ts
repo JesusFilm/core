@@ -471,8 +471,18 @@ export function createJourneyReadHandler(
         )
           throw new Error('VALIDATION_FAILED')
       }
+      const settledExecution =
+        body.stage === 'output' && dataRequest.tool === 'journey_media_start'
+          ? await db.mcpReadExecution.findUnique({
+              where: { requestId: claims.requestId }
+            })
+          : undefined
+      const settledMediaConflict =
+        settledExecution?.status === 'settled' &&
+        settledExecution.failureCode === 'IDEMPOTENCY_KEY_REUSED'
       const mediaSearch =
-        dataRequest.tool === 'journey_media_search' || mediaJob
+        !settledMediaConflict &&
+        (dataRequest.tool === 'journey_media_search' || mediaJob)
           ? isFileUpload(dataRequest)
             ? await uploadMediaRequest(
                 config.audience,
@@ -503,6 +513,7 @@ export function createJourneyReadHandler(
                 }
               )
           : undefined
+      const mediaFailure = readFailure.safeParse(mediaSearch)
       let libraryRelease:
         | { plan: AuthoringPlan; decision: AuthoringDecision }
         | undefined
@@ -598,6 +609,15 @@ export function createJourneyReadHandler(
                   where: { requestId: claims.requestId }
                 })
               : undefined
+          if (
+            (mediaFailure.success ||
+              (witness?.status === 'settled' &&
+                witness.failureCode === 'IDEMPOTENCY_KEY_REUSED')) &&
+            (dataRequest.tool !== 'journey_media_start' ||
+              !config.editsEnabled ||
+              !canSignalJourneyActivity(allowed[0], claims.subject))
+          )
+            throw new Error('Access denied')
           let data: ReadResult
           if (dataRequest.tool === 'journey_activity') {
             await authority('accept', { credential, permitId })
@@ -615,6 +635,8 @@ export function createJourneyReadHandler(
               kind: 'read_failure',
               code: witness.failureCode
             })
+          } else if (mediaFailure.success) {
+            data = mediaFailure.data
           } else {
             try {
               data =

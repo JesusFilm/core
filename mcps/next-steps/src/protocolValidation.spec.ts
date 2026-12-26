@@ -849,6 +849,120 @@ describe('media placement guidance in tool discovery', () => {
   })
 })
 
+describe('media allocation conflict results', () => {
+  const kinds = ['image_upload', 'video_upload', 'image_generation'] as const
+  const startInput = (kind: (typeof kinds)[number]) => ({
+    journeyId: 'journey',
+    idempotencyKey: 'shared-key',
+    kind,
+    ...(kind === 'image_generation'
+      ? { prompt: 'A synthetic landscape' }
+      : {
+          file: {
+            name: kind === 'image_upload' ? 'one.png' : 'one.mp4',
+            mime: kind === 'image_upload' ? 'image/png' : 'video/mp4',
+            size: 100,
+            sha256: 'a'.repeat(64)
+          }
+        })
+  })
+  const cases = kinds.flatMap((kind) => {
+    const original = startInput(kind)
+    return [
+      ...kinds
+        .filter((other) => other !== kind)
+        .map((other) => ({
+          label: `${kind} to ${other}`,
+          original,
+          changed: startInput(other)
+        })),
+      {
+        label: `${kind} with changed payload`,
+        original,
+        changed: {
+          ...original,
+          ...('file' in original
+            ? { file: { ...original.file, sha256: 'b'.repeat(64) } }
+            : { prompt: 'A different synthetic landscape' })
+        }
+      },
+      {
+        label: `${kind} with another authorized journey`,
+        original,
+        changed: { ...original, journeyId: 'another-authorized-journey' }
+      }
+    ]
+  })
+
+  it.each(cases)(
+    'returns the typed conflict at tools/call for $label and preserves the exact retry',
+    async ({ original, changed }) => {
+      const allocation = {
+        contractVersion: '1' as const,
+        kind:
+          original.kind === 'image_generation'
+            ? 'media_sources'
+            : 'media_upload',
+        journeyId: original.journeyId,
+        jobId: '11111111-1111-4111-8111-111111111111',
+        state:
+          original.kind === 'image_generation' ? 'queued' : 'provider_allocated'
+      }
+      const failure = {
+        contractVersion: '1' as const,
+        kind: 'read_failure',
+        code: 'IDEMPOTENCY_KEY_REUSED'
+      }
+      const read = vi
+        .fn<ReadSession['read']>()
+        .mockResolvedValueOnce(allocation)
+        .mockResolvedValueOnce(failure)
+        .mockResolvedValueOnce(allocation)
+      await withProtocol(read, async (call) => {
+        const first = await call('journey_media_start', original)
+        const conflict = await call('journey_media_start', changed)
+        expect(conflict).toMatchObject({
+          result: {
+            isError: true,
+            content: [{ type: 'text', text: 'IDEMPOTENCY_KEY_REUSED' }],
+            structuredContent: failure
+          }
+        })
+        const retried = await call('journey_media_start', original)
+        const result = z.object({ result: z.unknown() })
+        expect(result.parse(retried).result).toEqual(result.parse(first).result)
+        expect(read.mock.calls.map(([request]) => request)).toEqual(
+          [original, changed, original].map((input) =>
+            readRequest.parse({
+              tool: 'journey_media_start',
+              input
+            })
+          )
+        )
+      })
+    }
+  )
+
+  it.each(['IDEMPOTENCY_KEY_REUSED', 'ACCESS_DENIED_OR_NOT_FOUND'])(
+    'masks the unverified %s exception at tools/call',
+    async (code) => {
+      const read = vi
+        .fn<ReadSession['read']>()
+        .mockRejectedValue(new Error(code))
+      await withProtocol(read, async (call) => {
+        expect(
+          await call('journey_media_start', startInput('image_upload'))
+        ).toMatchObject({
+          result: {
+            isError: true,
+            structuredContent: { code: 'ACCESS_DENIED_OR_NOT_FOUND' }
+          }
+        })
+      })
+    }
+  )
+})
+
 describe('media start input contract', () => {
   const image = {
     name: 'image.png',

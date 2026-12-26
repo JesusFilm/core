@@ -143,9 +143,15 @@ describe('owning structure planner', () => {
       ])
     }
 
-    function videoCommands(subtitleLanguageId: string): StructureCommands {
-      return [
-        { type: 'journey_details_set', languageId: '21046' },
+    function videoCommands(
+      subtitleLanguageId: string,
+      languageFirst = true
+    ): StructureCommands {
+      const language: StructureCommands[number] = {
+        type: 'journey_details_set',
+        languageId: '21046'
+      }
+      const video: StructureCommands = [
         {
           type: 'block_add',
           key: 'video',
@@ -160,15 +166,20 @@ describe('owning structure planner', () => {
           settings: { showGeneratedSubtitles: true, subtitleLanguageId }
         }
       ]
+      return languageFirst ? [language, ...video] : [...video, language]
     }
 
-    it.each(['529', '21046'])(
-      'checks caption %s against the planned language during the gesture pass',
-      async (subtitle) => {
+    it.each(
+      [true, false].flatMap((languageFirst) =>
+        ['529', '21046'].map((subtitle) => ({ languageFirst, subtitle }))
+      )
+    )(
+      'checks caption $subtitle against the final language, language first: $languageFirst',
+      async ({ subtitle, languageFirst }) => {
         const saving = planStructure(
           tx,
           { ...journey, languageId: '529' },
-          videoCommands(subtitle),
+          videoCommands(subtitle, languageFirst),
           media
         )
         if (subtitle === '529') {
@@ -202,6 +213,22 @@ describe('owning structure planner', () => {
           return
         }
         await expect(validating).resolves.toBeUndefined()
+      }
+    )
+
+    it.each([true, false])(
+      'preserves source access checks with language first: %s',
+      async (languageFirst) => {
+        await expect(
+          planStructure(
+            tx,
+            { ...journey, languageId: '529' },
+            videoCommands('21046', languageFirst),
+            { ...media, sources: new Map() }
+          )
+        ).rejects.toThrow('ACCESS_DENIED_OR_NOT_FOUND')
+        expect(tx.block.create).not.toHaveBeenCalled()
+        expect(tx.journey.update).not.toHaveBeenCalled()
       }
     )
 
