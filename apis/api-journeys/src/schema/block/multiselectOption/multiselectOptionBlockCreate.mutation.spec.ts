@@ -4,6 +4,7 @@ import { mock } from 'vitest-mock-extended'
 import { Block } from '@core/prisma/journeys/client'
 
 import { getClient } from '../../../../test/client'
+import { expectRejectedBlockReference } from '../../../../test/expectRejectedBlockReference'
 import { journeyWithAcl } from '../../../../test/journeyWithAcl'
 import { prismaMock } from '../../../../test/prismaMock'
 import { Action, ability } from '../../../lib/auth/ability'
@@ -74,17 +75,7 @@ describe('multiselectOptionBlockCreate', () => {
       variables: { input }
     })
 
-    expect(result).toMatchObject({
-      errors: [{ extensions: { code: 'BAD_USER_INPUT' } }]
-    })
-    expect(prismaMock.block.findFirst).toHaveBeenCalledWith({
-      where: {
-        id: input.parentBlockId,
-        journeyId: input.journeyId,
-        deletedAt: null
-      }
-    })
-    expect(prismaMock.$transaction).not.toHaveBeenCalled()
+    expectRejectedBlockReference(result, input.parentBlockId, input.journeyId)
   })
 
   it('creates multiselect option block when authorized', async () => {

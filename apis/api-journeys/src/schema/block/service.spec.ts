@@ -121,6 +121,20 @@ describe('removeExistingCover', () => {
     expect(prismaMock.journey.update).not.toHaveBeenCalled()
   })
 
+  it('leaves an already deleted cover untouched', async () => {
+    const coverBlock = mock<Block>({
+      journeyId: 'journeyId',
+      deletedAt: new Date()
+    })
+    prismaMock.block.findUnique.mockResolvedValue(
+      mock<Block & { coverBlock: Block }>({ coverBlock })
+    )
+
+    await removeExistingCover(prismaMock, 'card', 'journeyId')
+    expect(prismaMock.block.update).not.toHaveBeenCalled()
+    expect(prismaMock.journey.update).not.toHaveBeenCalled()
+  })
+
   it('stops if the card is no longer available in the transaction', async () => {
     prismaMock.block.findUnique.mockResolvedValue(null)
 

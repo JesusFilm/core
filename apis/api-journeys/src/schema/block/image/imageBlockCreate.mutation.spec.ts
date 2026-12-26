@@ -4,9 +4,10 @@ import { mock } from 'vitest-mock-extended'
 import { Block } from '@core/prisma/journeys/client'
 
 import { getClient } from '../../../../test/client'
+import { expectRejectedBlockReference } from '../../../../test/expectRejectedBlockReference'
 import { journeyWithAcl } from '../../../../test/journeyWithAcl'
 import { prismaMock } from '../../../../test/prismaMock'
-import { Action, ability } from '../../../lib/auth/ability'
+import { ability } from '../../../lib/auth/ability'
 import { fetchJourneyWithAclIncludes } from '../../../lib/auth/fetchJourneyWithAclIncludes'
 import { graphql } from '../../../lib/graphql/subgraphGraphql'
 import { recalculateJourneyCustomizable } from '../../../lib/recalculateJourneyCustomizable/recalculateJourneyCustomizable'
@@ -104,18 +105,8 @@ describe('imageBlockCreate', () => {
       variables: { input: { ...input, isCover: true } }
     })
 
-    expect(result).toMatchObject({
-      errors: [{ extensions: { code: 'BAD_USER_INPUT' } }]
-    })
-    expect(prismaMock.block.findFirst).toHaveBeenCalledWith({
-      where: {
-        id: input.parentBlockId,
-        journeyId: input.journeyId,
-        deletedAt: null
-      }
-    })
+    expectRejectedBlockReference(result, input.parentBlockId, input.journeyId)
     expect(transformInput).not.toHaveBeenCalled()
-    expect(prismaMock.$transaction).not.toHaveBeenCalled()
   })
 
   it('requires a parent for cover images before processing the image', async () => {

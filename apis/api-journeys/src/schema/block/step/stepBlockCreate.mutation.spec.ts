@@ -4,9 +4,10 @@ import { mock } from 'vitest-mock-extended'
 import { Block } from '@core/prisma/journeys/client'
 
 import { getClient } from '../../../../test/client'
+import { expectRejectedBlockReference } from '../../../../test/expectRejectedBlockReference'
 import { journeyWithAcl } from '../../../../test/journeyWithAcl'
 import { prismaMock } from '../../../../test/prismaMock'
-import { Action, ability } from '../../../lib/auth/ability'
+import { ability } from '../../../lib/auth/ability'
 import { fetchJourneyWithAclIncludes } from '../../../lib/auth/fetchJourneyWithAclIncludes'
 import { graphql } from '../../../lib/graphql/subgraphGraphql'
 
@@ -67,13 +68,7 @@ describe('stepBlockCreate', () => {
       variables: { input: { ...input, nextBlockId: 'nextStepId' } }
     })
 
-    expect(result).toMatchObject({
-      errors: [{ extensions: { code: 'BAD_USER_INPUT' } }]
-    })
-    expect(prismaMock.block.findFirst).toHaveBeenCalledWith({
-      where: { id: 'nextStepId', journeyId: input.journeyId, deletedAt: null }
-    })
-    expect(prismaMock.$transaction).not.toHaveBeenCalled()
+    expectRejectedBlockReference(result, 'nextStepId', input.journeyId)
   })
 
   it('creates step block when authorized', async () => {

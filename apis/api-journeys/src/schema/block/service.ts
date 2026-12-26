@@ -109,6 +109,7 @@ export async function removeExistingCover(
     throw new GraphQLError('cover block not found in journey', {
       extensions: { code: 'BAD_USER_INPUT' }
     })
+  if (parent.coverBlock.deletedAt != null) return
   await removeBlockAndChildren(parent.coverBlock, tx)
 }
 
