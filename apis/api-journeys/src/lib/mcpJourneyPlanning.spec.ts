@@ -99,6 +99,42 @@ function fixture() {
 }
 
 describe('Journey edit planning', () => {
+  it('rejects spacer redo beside a later standalone video before writing', async () => {
+    const { tx, journey, blocks } = fixture()
+    const creation = await planJourneyEdit(tx, journey, {
+      commands: [
+        {
+          type: 'block_add',
+          key: 'spacer',
+          cardId: 'card',
+          placement: { position: 'end' },
+          block: { kind: 'spacer' }
+        }
+      ]
+    })
+    const saved = await creation.execute()
+    const entry = history(saved.changes)
+    const undo = await planJourneyEdit(tx, journey, {
+      entry,
+      direction: 'undo'
+    })
+    await undo.execute()
+    blocks[2].deletedAt = new Date()
+    blocks.push({
+      ...emptyBlock('journey', 'VideoBlock', 'video'),
+      parentBlockId: 'card',
+      parentOrder: 0
+    } as unknown as (typeof blocks)[number])
+    const before = structuredClone(blocks)
+    tx.block.update.mockClear()
+
+    await expect(
+      planJourneyEdit(tx, journey, { entry, direction: 'redo' })
+    ).rejects.toMatchObject({ code: 'HISTORY_CONFLICT' })
+    expect(blocks).toEqual(before)
+    expect(tx.block.update).not.toHaveBeenCalled()
+  })
+
   it.each([false, true])(
     'reports no saved changes for unchanged commands, mixed batch: %s',
     async (mixed) => {

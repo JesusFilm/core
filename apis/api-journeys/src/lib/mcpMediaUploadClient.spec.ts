@@ -46,7 +46,11 @@ describe('file upload GraphQL client', () => {
           request,
           'read'
         )
-      ).rejects.toThrow(/^IDEMPOTENCY_KEY_REUSED$/)
+      ).resolves.toEqual({
+        contractVersion: '1',
+        kind: 'read_failure',
+        code: 'IDEMPOTENCY_KEY_REUSED'
+      })
     }
   )
 

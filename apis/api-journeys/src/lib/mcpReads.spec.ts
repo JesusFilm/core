@@ -1471,6 +1471,113 @@ describe('dynamic private owner release', () => {
     }
   )
 
+  it.each(['image_upload', 'video_upload', 'image_generation'] as const)(
+    'settles an authorized %s key conflict and checks output without replaying allocation',
+    async (kind) => {
+      const { invoke, db, journey } = fixture(true)
+      const request = readRequest.parse({
+        tool: 'journey_media_start',
+        input: {
+          journeyId: 'journey',
+          kind,
+          idempotencyKey: 'conflict',
+          ...(kind === 'image_generation'
+            ? { prompt: 'A synthetic landscape' }
+            : {
+                file: {
+                  name: kind === 'image_upload' ? 'one.png' : 'one.mp4',
+                  mime: kind === 'image_upload' ? 'image/png' : 'video/mp4',
+                  size: 100,
+                  sha256: 'a'.repeat(64)
+                }
+              })
+        }
+      })
+      const identity = {
+        mode: 'edit',
+        scope: 'journeys:edit',
+        requestHash: fingerprint(request)
+      }
+      const failure = {
+        contractVersion: '1',
+        kind: 'read_failure',
+        code: 'IDEMPOTENCY_KEY_REUSED'
+      }
+      const allocation = vi.fn(async () => ({
+        errors: [
+          {
+            message: 'private provider details',
+            extensions: { code: 'IDEMPOTENCY_KEY_REUSED' }
+          }
+        ]
+      }))
+      vi.mocked(postJson).mockImplementation(async (url) => {
+        if (url === 'https://gateway.example/mcp/media') return allocation()
+        return url.endsWith('/prepare') ? { permitId } : {}
+      })
+      const generation = vi.fn(async () =>
+        Response.json(
+          {
+            error: 'IDEMPOTENCY_KEY_REUSED'
+          },
+          { status: 403 }
+        )
+      )
+      vi.stubGlobal('fetch', generation)
+      try {
+        const response = await invoke(request, identity)
+        expect(response.status).toBe(200)
+        expect(await response.json()).toEqual({ data: failure })
+        expect(db.mcpReadExecution.update).toHaveBeenCalledWith({
+          where: { id: permitId },
+          data: expect.objectContaining({
+            status: 'settled',
+            failureCode: 'IDEMPOTENCY_KEY_REUSED'
+          })
+        })
+        db.mcpReadExecution.findUnique.mockResolvedValue({
+          status: 'settled',
+          failureCode: 'IDEMPOTENCY_KEY_REUSED'
+        } as never)
+        expect(
+          (await invoke(request, identity, 'output', fingerprint(failure)))
+            .status
+        ).toBe(200)
+        expect(
+          (
+            await invoke(
+              request,
+              identity,
+              'output',
+              fingerprint({ ...failure, code: 'LIMIT_EXCEEDED' })
+            )
+          ).status
+        ).toBe(403)
+        journey.aiEditingEnabled = false
+        expect(
+          (await invoke(request, identity, 'output', fingerprint(failure)))
+            .status
+        ).toBe(403)
+        journey.aiEditingEnabled = true
+        db.journeyProfile.findUnique.mockResolvedValueOnce(null)
+        expect(
+          (await invoke(request, identity, 'output', fingerprint(failure)))
+            .status
+        ).toBe(403)
+        journey.team.userTeams = []
+        expect(
+          (await invoke(request, identity, 'output', fingerprint(failure)))
+            .status
+        ).toBe(403)
+        expect(
+          kind === 'image_generation' ? generation : allocation
+        ).toHaveBeenCalledTimes(1)
+      } finally {
+        vi.unstubAllGlobals()
+      }
+    }
+  )
+
   it('routes file allocation and protected output through Gateway without a source gate or upload job', async () => {
     const { invoke, db } = fixture(true)
     const request = readRequest.parse({

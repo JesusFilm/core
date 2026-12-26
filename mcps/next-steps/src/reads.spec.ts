@@ -1316,21 +1316,37 @@ describe('versioned owning-service results', () => {
     })
   })
 
-  it.each(['REVISION_CONFLICT', 'LIMIT_EXCEEDED'])(
-    'counts read failure %s as protected output',
-    async (code) => {
+  it.each(
+    ['REVISION_CONFLICT', 'LIMIT_EXCEEDED', 'IDEMPOTENCY_KEY_REUSED'].flatMap(
+      (code) => ['allowed', 'revoked'].map((access) => ({ code, access }))
+    )
+  )(
+    'counts read failure $code as protected output with $access access',
+    async ({ code, access }) => {
       const request = {
-        tool: 'journey_read' as const,
-        input: { journeyId: 'journey', view: 'steps' as const }
+        tool: 'journey_media_start' as const,
+        input: {
+          journeyId: 'journey',
+          kind: 'image_generation' as const,
+          idempotencyKey: 'conflict',
+          prompt: 'A synthetic landscape'
+        }
       }
       const failure = { contractVersion: '1', kind: 'read_failure', code }
       fetchMock.mockResolvedValueOnce(Response.json({ data: failure }))
       const reads = session()
       expect(await reads.read(request)).toEqual(failure)
       fetchMock.mockResolvedValueOnce(
-        Response.json({ permitId: '6a8ced4d-22fd-433b-824f-d56510717135' })
+        access === 'allowed'
+          ? Response.json({ permitId: '6a8ced4d-22fd-433b-824f-d56510717135' })
+          : Response.json(
+              { error: 'ACCESS_DENIED_OR_NOT_FOUND' },
+              { status: 403 }
+            )
       )
-      await reads.authorizeOutput(Buffer.from(JSON.stringify(failure)))
+      const output = reads.authorizeOutput(Buffer.from(JSON.stringify(failure)))
+      if (access === 'allowed') await expect(output).resolves.toBeDefined()
+      else await expect(output).rejects.toThrow('ACCESS_DENIED_OR_NOT_FOUND')
       expect(
         JSON.parse(fetchMock.mock.calls[2][1]?.body as string)
       ).toMatchObject({
