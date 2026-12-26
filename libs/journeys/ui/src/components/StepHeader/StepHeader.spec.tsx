@@ -58,7 +58,7 @@ describe('StepHeader', () => {
                   parentOrder: null,
                   height: 10,
                   width: 10,
-                  blurhash: null,
+                  blurhash: 'blurhash',
                   scale: 100,
                   focalLeft: 50,
                   focalTop: 50,
