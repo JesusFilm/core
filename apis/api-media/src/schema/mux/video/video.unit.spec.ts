@@ -104,6 +104,85 @@ describe('isolated MCP video resolver decisions', () => {
     }
   )
 
+  it('keeps a waiting upload pending without looking up or writing an asset', async () => {
+    const video = mockDeep<MuxVideo>({
+      id: 'video',
+      uploadId: 'upload',
+      assetId: null,
+      readyToStream: false,
+      playbackId: null
+    })
+    prismaMock.muxVideo.findFirstOrThrow.mockResolvedValue(video)
+    vi.mocked(getUpload).mockResolvedValue({ status: 'waiting' } as never)
+
+    await expect(
+      read({}, null, { id: 'video' }, context)
+    ).resolves.toMatchObject({
+      id: 'video',
+      assetId: null,
+      readyToStream: false,
+      playbackId: null
+    })
+    expect(getUpload).toHaveBeenCalledWith('upload', true)
+    expect(getVideo).not.toHaveBeenCalled()
+    expect(prismaMock.muxVideo.update).not.toHaveBeenCalled()
+    expect(mcpUpload.check).toHaveBeenCalledTimes(2)
+  })
+
+  it('saves a newly created asset before looking up and persisting playable readiness', async () => {
+    const video = mockDeep<MuxVideo>({
+      id: 'video',
+      uploadId: 'upload',
+      assetId: null,
+      readyToStream: false,
+      playbackId: null,
+      downloadable: false,
+      duration: 0
+    })
+    const videoWithAsset = { ...video, assetId: 'new-asset' }
+    const playableVideo = {
+      ...videoWithAsset,
+      readyToStream: true,
+      playbackId: 'playback',
+      duration: 4
+    }
+    prismaMock.muxVideo.findFirstOrThrow.mockResolvedValue(video)
+    vi.mocked(getUpload).mockResolvedValue({
+      status: 'asset_created',
+      asset_id: 'new-asset'
+    } as never)
+    prismaMock.muxVideo.update
+      .mockResolvedValueOnce(videoWithAsset)
+      .mockResolvedValueOnce(playableVideo)
+    vi.mocked(getVideo).mockResolvedValue({
+      status: 'ready',
+      duration: 3.2,
+      playback_ids: [{ id: 'playback' }]
+    } as never)
+
+    await expect(
+      read({}, null, { id: 'video' }, context)
+    ).resolves.toEqual(playableVideo)
+    expect(getUpload).toHaveBeenCalledWith('upload', true)
+    expect(prismaMock.muxVideo.update).toHaveBeenCalledTimes(2)
+    expect(prismaMock.muxVideo.update).toHaveBeenNthCalledWith(1, {
+      where: { id: 'video' },
+      data: { assetId: 'new-asset' }
+    })
+    expect(getVideo).toHaveBeenCalledWith('new-asset', true)
+    expect(prismaMock.muxVideo.update).toHaveBeenNthCalledWith(2, {
+      where: { id: 'video' },
+      data: { readyToStream: true, playbackId: 'playback', duration: 4 }
+    })
+    expect(prismaMock.muxVideo.update.mock.invocationCallOrder[0]).toBeLessThan(
+      vi.mocked(getVideo).mock.invocationCallOrder[0]
+    )
+    expect(vi.mocked(getVideo).mock.invocationCallOrder[0]).toBeLessThan(
+      prismaMock.muxVideo.update.mock.invocationCallOrder[1]
+    )
+    expect(mcpUpload.check).toHaveBeenCalledTimes(2)
+  })
+
   it.each([
     { status: 'errored' },
     { status: 'ready', duration: 2, playback_ids: [{ id: 'playback' }] },
