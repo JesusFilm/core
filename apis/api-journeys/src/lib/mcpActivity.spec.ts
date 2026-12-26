@@ -2,10 +2,12 @@ import { randomUUID } from 'node:crypto'
 
 import { mockDeep } from 'vitest-mock-extended'
 
-import type {
-  McpJourneyActivity,
-  McpJourneyActivitySignal,
-  PrismaClient
+import {
+  type McpJourneyActivity,
+  type McpJourneyActivitySignal,
+  type PrismaClient,
+  UserJourneyRole,
+  UserTeamRole
 } from '@core/prisma/journeys/client'
 import { beginJourneyActivityOperation } from '@core/yoga/mcp/journeyActivity'
 import { mockJourneyActivityOperations } from '@core/yoga/mcp/journeyActivity.mock'
@@ -163,11 +165,178 @@ function fixture() {
 
 describe('journey activity', () => {
   beforeEach(() => {
+    vi.mocked(postJson).mockClear()
     vi.useFakeTimers()
     vi.setSystemTime(new Date('2026-12-04T00:00:00Z'))
   })
 
   afterEach(() => vi.useRealTimers())
+
+  it.each([1, 1000])(
+    'bounds both actor checks for two active readers with %i team members',
+    async (memberCount) => {
+      const { db, signal, active } = fixture()
+      const journey = await db.journey.findUnique({ where: { id: 'journey' } })
+      db.journey.findUnique.mockResolvedValue({
+        ...journey,
+        userJourneys: Array.from({ length: memberCount - 1 }, (_, index) => ({
+          userId: `other-${index}`,
+          role: UserJourneyRole.owner
+        })),
+        team: {
+          userTeams: [
+            { userId: 'alice', role: UserTeamRole.member },
+            ...Array.from({ length: memberCount - 1 }, (_, index) => ({
+              userId: `other-${index}`,
+              role: UserTeamRole.manager
+            }))
+          ]
+        }
+      } as never)
+      db.journey.findUnique.mockClear()
+      await signal('start', randomUUID())
+
+      expect(await Promise.all([active(), active()])).toEqual([true, true])
+      expect(db.journey.findUnique).toHaveBeenCalledTimes(4)
+      for (const [query] of db.journey.findUnique.mock.calls) {
+        expect(query).toEqual({
+          where: {
+            id: 'journey',
+            deletedAt: null,
+            archivedAt: null,
+            trashedAt: null
+          },
+          select: {
+            aiEditingEnabled: true,
+            aiEditingGeneration: true,
+            template: true,
+            templateSite: true,
+            deletedAt: true,
+            archivedAt: true,
+            trashedAt: true,
+            status: true,
+            teamId: true,
+            userJourneys: {
+              where: { userId: { in: ['alice'] } },
+              select: { userId: true, role: true }
+            },
+            team: {
+              select: {
+                userTeams: {
+                  where: { userId: { in: ['alice'] } },
+                  select: { userId: true, role: true }
+                }
+              }
+            }
+          }
+        })
+      }
+      expect(db.journeyProfile.findMany).toHaveBeenCalledTimes(4)
+      for (const [query] of db.journeyProfile.findMany.mock.calls) {
+        expect(query).toEqual({
+          where: { userId: { in: ['alice'] } },
+          select: { userId: true }
+        })
+      }
+      expect(postJson).toHaveBeenCalledTimes(2)
+    }
+  )
+
+  it.each(['session', 'operation'] as const)(
+    'deduplicates %s actors and rechecks only actors accepted by authority',
+    async (store) => {
+      const { db, signal, clock, active, operations } = fixture()
+      const journey = await db.journey.findUnique({ where: { id: 'journey' } })
+      db.journey.findUnique.mockResolvedValue({
+        ...journey,
+        userJourneys: [
+          { userId: 'bob', role: UserJourneyRole.editor },
+          { userId: 'charlie', role: UserJourneyRole.inviteRequested }
+        ]
+      } as never)
+      db.journeyProfile.findMany.mockResolvedValue([
+        { userId: 'alice' },
+        { userId: 'bob' },
+        { userId: 'charlie' }
+      ] as never)
+      for (const [index, [connectionId, actorId]] of [
+        ['connection', 'alice'],
+        ['second', 'alice'],
+        ['third', 'bob'],
+        ['fourth', 'charlie']
+      ].entries()) {
+        if (store === 'session') {
+          await signal('start', randomUUID(), randomUUID(), {
+            ...claims,
+            connectionId,
+            subject: actorId
+          })
+        } else {
+          operations.set(String(index), {
+            id: String(index),
+            journeyId: 'journey',
+            connectionId,
+            actorId,
+            clientId: claims.clientId,
+            grantVersion: claims.grantVersion,
+            aiEditingGeneration: 1n,
+            expiresAt: new Date(clock().getTime() + 90_000)
+          })
+        }
+      }
+      db.journey.findUnique.mockClear()
+      vi.mocked(postJson).mockResolvedValue({ connectionIds: ['third'] })
+      expect(await active()).toBe(true)
+      expect(db.journey.findUnique).toHaveBeenCalledTimes(2)
+      for (const [index, actorIds] of [
+        ['alice', 'bob', 'charlie'],
+        ['bob']
+      ].entries()) {
+        expect(db.journey.findUnique).toHaveBeenNthCalledWith(
+          index + 1,
+          expect.objectContaining({
+            select: expect.objectContaining({
+              userJourneys: {
+                where: { userId: { in: actorIds } },
+                select: { userId: true, role: true }
+              },
+              team: {
+                select: {
+                  userTeams: {
+                    where: { userId: { in: actorIds } },
+                    select: { userId: true, role: true }
+                  }
+                }
+              }
+            })
+          })
+        )
+        expect(db.journeyProfile.findMany).toHaveBeenNthCalledWith(index + 1, {
+          where: { userId: { in: actorIds } },
+          select: { userId: true }
+        })
+      }
+      expect(postJson).toHaveBeenCalledWith(
+        expect.any(String),
+        {
+          journeyId: 'journey',
+          teamId: 'team',
+          connections: [
+            expect.objectContaining({
+              connectionId: 'connection',
+              actorId: 'alice'
+            }),
+            expect.objectContaining({
+              connectionId: 'second',
+              actorId: 'alice'
+            }),
+            expect.objectContaining({ connectionId: 'third', actorId: 'bob' })
+          ]
+        },
+        expect.any(String)
+      )
+    }
+  )
 
   it.each(['session', 'operation'] as const)(
     'reports inactive when the %s activity store cannot be read',
@@ -299,6 +468,7 @@ describe('journey activity', () => {
     'disabled',
     'generation',
     'membership',
+    'team',
     'finished',
     'expired'
   ])(
@@ -327,6 +497,11 @@ describe('journey activity', () => {
           db.journey.findUnique.mockResolvedValue({
             ...journey,
             team: { userTeams: [] }
+          } as never)
+        if (change === 'team')
+          db.journey.findUnique.mockResolvedValue({
+            ...journey,
+            teamId: 'other-team'
           } as never)
         return { connectionIds: change === 'revoked' ? [] : ['connection'] }
       })
@@ -827,6 +1002,7 @@ describe('journey activity', () => {
     'actor-access',
     'ai-disabled',
     'ai-generation',
+    'team-changed',
     'profile-removed',
     'journey-removed'
   ])(
@@ -845,7 +1021,8 @@ describe('journey activity', () => {
             ...journey,
             ...(change === 'actor-access' ? { team: { userTeams: [] } } : {}),
             ...(change === 'ai-disabled' ? { aiEditingEnabled: false } : {}),
-            ...(change === 'ai-generation' ? { aiEditingGeneration: 2n } : {})
+            ...(change === 'ai-generation' ? { aiEditingGeneration: 2n } : {}),
+            ...(change === 'team-changed' ? { teamId: 'other-team' } : {})
           } as never)
         return { connectionIds: ['connection'] }
       })

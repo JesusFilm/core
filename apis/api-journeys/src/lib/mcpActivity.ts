@@ -28,7 +28,17 @@ export interface ActivityAuthority {
 }
 
 export function canSignalJourneyActivity(
-  journey: Journey,
+  journey: Pick<
+    Journey,
+    | 'aiEditingEnabled'
+    | 'template'
+    | 'templateSite'
+    | 'deletedAt'
+    | 'archivedAt'
+    | 'trashedAt'
+    | 'status'
+  > &
+    Parameters<typeof journeyAcl>[1],
   userId: string
 ): boolean {
   return (
@@ -50,6 +60,7 @@ async function readActivityEligibility(
   journeyId: string,
   activities: McpJourneyActivity[]
 ) {
+  const actorIds = [...new Set(activities.map(({ actorId }) => actorId))]
   const [journey, profiles] = await Promise.all([
     db.journey.findUnique({
       where: {
@@ -58,10 +69,32 @@ async function readActivityEligibility(
         archivedAt: null,
         trashedAt: null
       },
-      include: { userJourneys: true, team: { include: { userTeams: true } } }
+      select: {
+        aiEditingEnabled: true,
+        aiEditingGeneration: true,
+        template: true,
+        templateSite: true,
+        deletedAt: true,
+        archivedAt: true,
+        trashedAt: true,
+        status: true,
+        teamId: true,
+        userJourneys: {
+          where: { userId: { in: actorIds } },
+          select: { userId: true, role: true }
+        },
+        team: {
+          select: {
+            userTeams: {
+              where: { userId: { in: actorIds } },
+              select: { userId: true, role: true }
+            }
+          }
+        }
+      }
     }),
     db.journeyProfile.findMany({
-      where: { userId: { in: activities.map(({ actorId }) => actorId) } },
+      where: { userId: { in: actorIds } },
       select: { userId: true }
     })
   ])
