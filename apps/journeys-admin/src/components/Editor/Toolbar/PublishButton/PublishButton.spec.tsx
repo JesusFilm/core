@@ -14,7 +14,6 @@ import { journey as fixture } from '@core/journeys/ui/JourneyProvider/JourneyPro
 import { GetAdminJourney } from '../../../../../__generated__/GetAdminJourney'
 import { JourneyStatus } from '../../../../../__generated__/globalTypes'
 import { PublishDraftJourney } from '../../../../../__generated__/PublishDraftJourney'
-import { ThemeProvider } from '../../../ThemeProvider'
 import { getMutationActivity } from '../../../../libs/apolloClient'
 import { getEditorSnapshotLink } from '../../../../libs/apolloClient/apolloClient'
 import { cache as createCache } from '../../../../libs/apolloClient/cache'
@@ -26,6 +25,7 @@ import {
   JourneyUpdateNotice,
   useAdminJourneyQuery
 } from '../../../../libs/useAdminJourneyQuery/useAdminJourneyQuery'
+import { ThemeProvider } from '../../../ThemeProvider'
 
 import {
   GET_JOURNEY_PUBLISH_PERMISSION,
@@ -39,14 +39,6 @@ vi.mock('../../../../libs/apolloClient', () => ({
 vi.mock('../../../../libs/apolloClient/apolloClient', () => ({
   getEditorSnapshotLink: vi.fn()
 }))
-
-beforeEach(() => {
-  vi.mocked(getMutationActivity).mockReturnValue({
-    pending: 0,
-    revision: 0,
-    settled: 0
-  })
-})
 
 function RefreshingPublishButton(): ReactElement {
   const { data } = useAdminJourneyQuery(fixture.id, 'editor')
@@ -69,6 +61,14 @@ function RefreshingPublishButton(): ReactElement {
 }
 
 describe('Publish across snapshot replacement', () => {
+  afterEach(() => {
+    vi.mocked(getMutationActivity).mockReturnValue({
+      pending: 0,
+      revision: 0,
+      settled: 0
+    })
+  })
+
   it.each([
     { outcome: 'success', replace: true },
     { outcome: 'denied', replace: true },
