@@ -360,6 +360,12 @@ async function readActivity(
       const authorized = (
         await Promise.all(
           batches.map(async (batch) => {
+            const connections = new Map(
+              batch.map(({ connectionId, actorId, clientId, grantVersion }) => [
+                connectionId,
+                { connectionId, actorId, clientId, grantVersion }
+              ])
+            )
             const result = z
               .object({ connectionIds: z.array(z.string()) })
               .parse(
@@ -368,14 +374,7 @@ async function readActivity(
                   {
                     journeyId,
                     teamId: journey.teamId,
-                    connections: batch.map(
-                      ({ connectionId, actorId, clientId, grantVersion }) => ({
-                        connectionId,
-                        actorId,
-                        clientId,
-                        grantVersion
-                      })
-                    )
+                    connections: [...connections.values()]
                   },
                   `Bearer ${config.authoritySecret}`
                 )

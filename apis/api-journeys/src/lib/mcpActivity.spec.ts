@@ -510,18 +510,114 @@ describe('journey activity', () => {
     }
   )
 
-  it('keeps the other operation visible when one completes during authorization', async () => {
+  it('checks authority once per connection for overlapping operations', async () => {
     const { begin, active } = fixture()
     const first = await begin()
     const second = await begin()
-    vi.mocked(postJson).mockImplementation(async () => {
+    vi.mocked(postJson).mockClear()
+    try {
+      expect(await active()).toBe(true)
+      expect(postJson).toHaveBeenCalledExactlyOnceWith(
+        'https://auth.example/internal/reads/activity',
+        {
+          journeyId: 'journey',
+          teamId: 'team',
+          connections: [
+            {
+              connectionId: 'connection',
+              actorId: 'alice',
+              clientId: 'client',
+              grantVersion: 1
+            }
+          ]
+        },
+        `Bearer ${config.authoritySecret}`
+      )
+    } finally {
       await first()
-      return { connectionIds: ['connection'] }
-    })
-    expect(await active()).toBe(true)
-    await second()
-    expect(await active()).toBe(false)
+      await second()
+    }
   })
+
+  it('checks each distinct connection in a compatible batch', async () => {
+    const { db, begin, active, clock } = fixture()
+    const first = await begin()
+    const duplicate = await begin()
+    const second = await beginJourneyActivityOperation(
+      db,
+      {
+        journeyId: 'journey',
+        connectionId: 'second',
+        actorId: 'alice',
+        clientId: 'client',
+        grantVersion: 1,
+        aiEditingGeneration: 1n
+      },
+      clock
+    )
+    vi.mocked(postJson).mockClear()
+    try {
+      expect(await active()).toBe(true)
+      expect(postJson).toHaveBeenCalledExactlyOnceWith(
+        'https://auth.example/internal/reads/activity',
+        {
+          journeyId: 'journey',
+          teamId: 'team',
+          connections: expect.arrayContaining([
+            {
+              connectionId: 'connection',
+              actorId: 'alice',
+              clientId: 'client',
+              grantVersion: 1
+            },
+            {
+              connectionId: 'second',
+              actorId: 'alice',
+              clientId: 'client',
+              grantVersion: 1
+            }
+          ])
+        },
+        `Bearer ${config.authoritySecret}`
+      )
+      expect(vi.mocked(postJson).mock.calls[0][1]).toHaveProperty(
+        'connections.length',
+        2
+      )
+    } finally {
+      await first()
+      await duplicate()
+      await second()
+    }
+  })
+
+  it.each(['first', 'second', 'both'] as const)(
+    'rechecks all operation IDs when %s completes during authorization',
+    async (completed) => {
+      const { begin, active, operations } = fixture()
+      const first = await begin()
+      const firstId = [...operations.keys()][0]
+      const second = await begin()
+      const finishes =
+        firstId === [...operations.keys()].sort()[0]
+          ? [first, second]
+          : [second, first]
+      vi.mocked(postJson).mockImplementation(async () => {
+        if (completed !== 'second') await finishes[0]()
+        if (completed !== 'first') await finishes[1]()
+        return { connectionIds: ['connection'] }
+      })
+      try {
+        expect(await active()).toBe(completed !== 'both')
+        await first()
+        await second()
+        expect(await active()).toBe(false)
+      } finally {
+        await first()
+        await second()
+      }
+    }
+  )
 
   it.each([
     { grantVersion: 2 },
@@ -560,6 +656,7 @@ describe('journey activity', () => {
         currentIdentity,
         clock
       )
+      vi.mocked(postJson).mockClear()
       vi.mocked(postJson).mockImplementation(async (_url, body) => {
         const { connections } = body as {
           connections: Array<{
@@ -583,6 +680,35 @@ describe('journey activity', () => {
       })
       try {
         expect(await active()).toBe(false)
+        expect(postJson).toHaveBeenCalledTimes(2)
+        expect(vi.mocked(postJson).mock.calls.map(([, body]) => body)).toEqual(
+          expect.arrayContaining([
+            {
+              journeyId: 'journey',
+              teamId: 'team',
+              connections: [
+                {
+                  connectionId: 'connection',
+                  actorId: 'alice',
+                  clientId: 'client',
+                  grantVersion: 1
+                }
+              ]
+            },
+            {
+              journeyId: 'journey',
+              teamId: 'team',
+              connections: [
+                {
+                  connectionId: 'connection',
+                  actorId: currentIdentity.actorId,
+                  clientId: currentIdentity.clientId,
+                  grantVersion: currentIdentity.grantVersion
+                }
+              ]
+            }
+          ])
+        )
       } finally {
         await finishCurrent()
         await finishOld()
