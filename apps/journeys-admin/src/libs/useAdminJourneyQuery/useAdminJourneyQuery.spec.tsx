@@ -427,6 +427,7 @@ function Connected({
     agentActive
   } = useAdminJourneyQuery(journeyId, userId)
   if (accessDenied) return <Typography>Request access</Typography>
+  if (!data?.journey) return <Typography>Loading journey</Typography>
   return (
     <>
       <SnapshotEditor journey={data?.journey} appliedUpdate={appliedUpdate} />
@@ -522,13 +523,23 @@ function positionsMock(): MockLink.MockedResponse {
     maxUsageCount: 20
   }
 }
-function setup(
+async function setup(
   mocks: MockLink.MockedResponse[] = [
     revisionMock(),
     journeyMock(),
     positionsMock()
   ],
-  seededJourney = initialJourney
+  seededJourney = initialJourney,
+  loadedNotice: JourneyUpdateNotice = {
+    ...notice,
+    revision: '0',
+    currentRevision: '0'
+  },
+  entryMocks: MockLink.MockedResponse[] = [
+    { ...revisionMock(loadedNotice), maxUsageCount: 2, delay: 0 },
+    journeyMock(seededJourney, 0),
+    positionsMock()
+  ]
 ) {
   const cache = createCache()
   cache.writeQuery({
@@ -560,7 +571,7 @@ function setup(
             return disposed
           })
       ),
-      new MockLink(mocks)
+      new MockLink([...entryMocks, ...mocks])
     )
   ])
   const editor = (journeyId = defaultJourney.id, userId = 'alice') => (
@@ -571,11 +582,15 @@ function setup(
     </MockedProvider>
   )
   const view = render(editor())
+  await screen.findByTestId('graph')
+  const entryOperations = [...operations]
+  operations.splice(0, operations.length, 'AdminJourneyUpdateSubscription')
   return {
     cache,
     activity,
     disposed,
     operations,
+    entryOperations,
     ...view,
     notifyNow: (value: JourneyUpdateNotice) => {
       expect(observer).toBeDefined()
@@ -613,6 +628,143 @@ function setup(
 }
 
 describe('automatic Admin snapshot application', () => {
+  it('withholds cached entry content until both payloads have a stable paired revision', async () => {
+    const loaded = { ...notice, revision: '7', currentRevision: '10' }
+    const missed = { ...notice, revision: '11', currentRevision: '11' }
+    const entry = setup([], initialJourney, loaded, [
+      { ...revisionMock(loaded), maxUsageCount: 1, delay: 0 },
+      journeyMock(initialJourney, 50),
+      positionsMock(),
+      { ...revisionMock(missed), delay: 0 },
+      journeyMock(freshJourney, 0)
+    ])
+    expect(screen.getByText('Loading journey')).toBeInTheDocument()
+    expect(screen.queryByTestId('graph')).not.toBeInTheDocument()
+    expect(screen.queryByRole('textbox')).not.toBeInTheDocument()
+    const view = await entry
+    expect(screen.getByTestId('graph')).toHaveTextContent('MCP heading')
+    expect(screen.getByTestId('graph')).not.toHaveTextContent(
+      'Original heading'
+    )
+    expect(view.entryOperations).toEqual([
+      'AdminJourneyUpdateSubscription',
+      'AdminJourneyUpdate',
+      'GetAdminJourney',
+      'GetStepBlocksWithPosition',
+      'AdminJourneyUpdate',
+      'AdminJourneyUpdate',
+      'GetAdminJourney',
+      'GetStepBlocksWithPosition',
+      'AdminJourneyUpdate'
+    ])
+    const input = screen.getByRole('textbox', { name: 'Local input' })
+    act(() => input.focus())
+    fireEvent.change(input, { target: { value: 'Draft after stable entry' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Local command' }))
+    act(() => input.focus())
+    await view.notify(missed)
+    expect(input).toHaveFocus()
+    expect(input).toHaveValue('Draft after stable entry')
+    expect(screen.getByRole('button', { name: 'Undo' })).toBeEnabled()
+    expect(view.operations).not.toContain('GetAdminJourney')
+  })
+
+  it.each([
+    ['unchanged', false],
+    ['Admin-only save', false],
+    ['unchanged', true],
+    ['Admin-only save', true]
+  ] as const)(
+    'preserves a new draft after the delayed first %s notice, reconnect=%s',
+    async (change, reconnect) => {
+      const loaded = { ...notice, revision: '7', currentRevision: '10' }
+      const delivered = {
+        ...loaded,
+        currentRevision: change === 'unchanged' ? '10' : '11'
+      }
+      const view = await setup([], initialJourney, loaded)
+      fireEvent.click(screen.getByRole('button', { name: 'Local command' }))
+      const input = screen.getByRole('textbox', { name: 'Local input' })
+      act(() => input.focus())
+      fireEvent.change(input, { target: { value: 'Keep the entry draft' } })
+      vi.useFakeTimers()
+      try {
+        if (reconnect) {
+          await view.endSubscription(new Error('offline'))
+          await act(async () => vi.advanceTimersByTimeAsync(2000))
+        }
+        view.notifyNow(delivered)
+        await act(async () => vi.advanceTimersByTimeAsync(1000))
+
+        expect(input).toHaveValue('Keep the entry draft')
+        expect(input).toHaveFocus()
+        expect(screen.getByRole('button', { name: 'Undo' })).toBeEnabled()
+        expect(submit).not.toHaveBeenCalled()
+        expect(view.operations).not.toContain('GetAdminJourney')
+        expect(view.operations).not.toContain('AdminJourneyUpdate')
+      } finally {
+        vi.useRealTimers()
+      }
+    }
+  )
+
+  it.each([false, true])(
+    'applies an agent save missed after entry once, reconnect=%s',
+    async (reconnect) => {
+      const loaded = { ...notice, revision: '7', currentRevision: '10' }
+      const missed = { ...notice, revision: '11', currentRevision: '11' }
+      const view = await setup(
+        [revisionMock(missed), journeyMock(), positionsMock()],
+        initialJourney,
+        loaded
+      )
+      fireEvent.click(screen.getByRole('button', { name: 'Local command' }))
+      const input = screen.getByRole('textbox', { name: 'Local input' })
+      act(() => input.focus())
+      fireEvent.change(input, {
+        target: { value: 'Draft before the missed save' }
+      })
+      if (reconnect) {
+        vi.useFakeTimers()
+        await view.endSubscription(new Error('offline'))
+        await act(async () => vi.advanceTimersByTimeAsync(2000))
+        vi.useRealTimers()
+      }
+      await view.notify(missed)
+      await waitFor(() =>
+        expect(screen.getByTestId('graph')).toHaveTextContent('MCP heading')
+      )
+      expect(screen.getByRole('textbox', { name: 'Local input' })).toHaveValue(
+        'Saved'
+      )
+      expect(input).not.toHaveFocus()
+      expect(screen.getByRole('button', { name: 'Undo' })).toBeDisabled()
+      expect(submit).not.toHaveBeenCalled()
+
+      fireEvent.click(screen.getByRole('button', { name: 'Local command' }))
+      const nextInput = screen.getByRole('textbox', { name: 'Local input' })
+      act(() => nextInput.focus())
+      fireEvent.change(nextInput, {
+        target: { value: 'Draft after the missed save' }
+      })
+      vi.useFakeTimers()
+      try {
+        await view.endSubscription(new Error('offline'))
+        await act(async () => vi.advanceTimersByTimeAsync(2000))
+        view.notifyNow(missed)
+        await act(async () => vi.advanceTimersByTimeAsync(1000))
+        expect(nextInput).toHaveValue('Draft after the missed save')
+        expect(nextInput).toHaveFocus()
+        expect(screen.getByRole('button', { name: 'Undo' })).toBeEnabled()
+        expect(
+          view.operations.filter((name) => name === 'GetAdminJourney')
+        ).toHaveLength(1)
+      } finally {
+        vi.useRealTimers()
+      }
+    }
+  )
+
   describe.each([
     {
       control: 'Spacer Height',
@@ -667,7 +819,7 @@ describe('automatic Admin snapshot application', () => {
             focusStepId: null,
             agentActive: false
           }
-          const view = setup(
+          const view = await setup(
             [
               revisionMock(adminSave),
               journeyMock(seed(pollJourney('Admin label'))),
@@ -675,6 +827,11 @@ describe('automatic Admin snapshot application', () => {
             ],
             seed(initialJourney)
           )
+          if (control === 'Spacer Height') {
+            fireEvent.click(
+              screen.getByRole('button', { name: /Spacer Height/ })
+            )
+          }
           const getSlider = () =>
             control === 'Multiselect'
               ? screen.getByRole('slider', { name: 'Min selections' })
@@ -783,7 +940,10 @@ describe('automatic Admin snapshot application', () => {
     }
     const getPoint = () => screen.getByTestId('focal-point-dot')
     const getImage = () => getPoint().parentElement!
-    const cachedPoint = (view: ReturnType<typeof setup>, optimistic = true) => {
+    const cachedPoint = (
+      view: Awaited<ReturnType<typeof setup>>,
+      optimistic = true
+    ) => {
       const image = view.cache.extract(optimistic)['ImageBlock:image']
       return { focalLeft: image?.focalLeft, focalTop: image?.focalTop }
     }
@@ -828,7 +988,7 @@ describe('automatic Admin snapshot application', () => {
           }
         }
       }))
-      const view = setup(
+      const view = await setup(
         [
           revisionMock(adminSave),
           journeyMock(pollJourney('Admin label')),
@@ -897,7 +1057,7 @@ describe('automatic Admin snapshot application', () => {
 
     it('defers cover removal when a drag starts during the snapshot read', async () => {
       const read = vi.fn(() => ({ data: { journey: freshJourney } }))
-      const view = setup(
+      const view = await setup(
         [
           revisionMock(adminSave),
           { ...journeyMock(freshJourney, 200), result: read },
@@ -930,7 +1090,7 @@ describe('automatic Admin snapshot application', () => {
       async (committedPoint) => {
         const laterAdminSave = { ...notice, currentRevision: '3' }
         const committedJourney = withSliderBlock(freshJourney, 'Image Zoom')
-        const view = setup(
+        const view = await setup(
           [
             { ...revisionMock(), maxUsageCount: 2 },
             journeyMock({
@@ -989,7 +1149,7 @@ describe('automatic Admin snapshot application', () => {
     it.each(['Escape', 'pointercancel', 'no-op release'])(
       'clears the held marker on %s and allows a later Admin refresh',
       async (cancel) => {
-        const view = setup(
+        const view = await setup(
           [
             revisionMock(adminSave),
             journeyMock(pollJourney('Admin label')),
@@ -1041,8 +1201,14 @@ describe('automatic Admin snapshot application', () => {
         agentActive: false
       }
       const getSlider = () => screen.getByRole('slider')
-      const startDrag = () =>
+      const startDrag = () => {
+        if (isSpacer) {
+          const options = screen.getByRole('button', { name: /Spacer Height/ })
+          if (options.getAttribute('aria-expanded') === 'false')
+            fireEvent.click(options)
+        }
         startSliderDrag(getSlider().closest('.MuiSlider-root')!, dragX)
+      }
       const endDrag = () =>
         fireEvent(
           document,
@@ -1070,7 +1236,7 @@ describe('automatic Admin snapshot application', () => {
             ? { spacerBlockUpdate: savedBlock }
             : { imageBlockUpdate: savedBlock }
         }))
-        const view = setup(
+        const view = await setup(
           [
             revisionMock(adminSave),
             journeyMock(savedJourney),
@@ -1141,7 +1307,7 @@ describe('automatic Admin snapshot application', () => {
           isSpacer ? 300 : 180
         )
         const read = vi.fn(() => ({ data: { journey } }))
-        const view = setup(
+        const view = await setup(
           [
             revisionMock(adminSave),
             { ...journeyMock(journey, 200), result: read },
@@ -1170,7 +1336,7 @@ describe('automatic Admin snapshot application', () => {
 
       it('cancels an unchanged draft on MCP refresh without saving on pointer release', async () => {
         const laterAdminSave = { ...notice, currentRevision: '3' }
-        const view = setup(
+        const view = await setup(
           [
             { ...revisionMock(), maxUsageCount: 2 },
             journeyMock(withSliderBlock(freshJourney, control)),
@@ -1224,7 +1390,7 @@ describe('automatic Admin snapshot application', () => {
         }
       }
     }))
-    const view = setup(
+    const view = await setup(
       [
         revisionMock(adminSave),
         journeyMock(withCardBlur(pollJourney('Admin label'), 10)),
@@ -1292,7 +1458,7 @@ describe('automatic Admin snapshot application', () => {
     const read = vi.fn(() => ({
       data: { journey: withCardBlur(freshJourney) }
     }))
-    const view = setup(
+    const view = await setup(
       [
         revisionMock(adminSave),
         { ...journeyMock(withCardBlur(freshJourney), 200), result: read },
@@ -1319,7 +1485,7 @@ describe('automatic Admin snapshot application', () => {
 
   it('cancels an unfinished Backdrop blur drag on MCP refresh without saving on release', async () => {
     const adminSave = { ...notice, currentRevision: '3' }
-    const view = setup(
+    const view = await setup(
       [
         { ...revisionMock(), maxUsageCount: 2 },
         journeyMock(withCardBlur(freshJourney)),
@@ -1365,7 +1531,7 @@ describe('automatic Admin snapshot application', () => {
     'cancels an unchanged %s draft on MCP refresh and allows later Admin refreshes',
     async (label) => {
       const adminSave = { ...notice, currentRevision: '3' }
-      const view = setup(
+      const view = await setup(
         [
           { ...revisionMock(), maxUsageCount: 2 },
           journeyMock(withCardBlur(freshJourney)),
@@ -1429,7 +1595,7 @@ describe('automatic Admin snapshot application', () => {
     'cancels a typed Card Filter %s draft on MCP refresh and allows later Admin refreshes',
     async (field, draft) => {
       const adminSave = { ...notice, currentRevision: '3' }
-      const view = setup(
+      const view = await setup(
         [
           { ...revisionMock(), maxUsageCount: 2 },
           journeyMock(withCardColor(freshJourney)),
@@ -1488,7 +1654,7 @@ describe('automatic Admin snapshot application', () => {
           }
         }
       }))
-      const view = setup(
+      const view = await setup(
         [
           revisionMock(adminSave),
           {
@@ -1581,7 +1747,7 @@ describe('automatic Admin snapshot application', () => {
       focusStepId: null,
       agentActive: false
     }
-    const view = setup(
+    const view = await setup(
       [
         revisionMock(adminSave),
         journeyMock(multiselectJourney(freshJourney, 1, 2)),
@@ -1646,7 +1812,7 @@ describe('automatic Admin snapshot application', () => {
   })
 
   it('cancels a Multiselect bound draft on an MCP refresh even when the bounds are unchanged', async () => {
-    const view = setup(
+    const view = await setup(
       [
         revisionMock(),
         journeyMock(multiselectJourney(freshJourney, 1, 3)),
@@ -1677,7 +1843,6 @@ describe('automatic Admin snapshot application', () => {
   ])(
     'preserves a queued %s picker edit until its save finishes',
     async (kind, localColor) => {
-      vi.useFakeTimers()
       const adminSave = {
         revision: '0',
         currentRevision: '1',
@@ -1712,7 +1877,7 @@ describe('automatic Admin snapshot application', () => {
           settled: 0
         })
       })
-      const view = setup(
+      const view = await setup(
         [
           revisionMock(adminSave),
           journeyMock(withColor(freshJourney, '#000000')),
@@ -1720,6 +1885,7 @@ describe('automatic Admin snapshot application', () => {
         ],
         withColor(initialJourney, '#FFFFFF')
       )
+      vi.useFakeTimers()
       try {
         const picker = screen.getByTestId(kind + '-picker')
         fireEvent.click(picker)
@@ -1847,7 +2013,7 @@ describe('automatic Admin snapshot application', () => {
       focusStepId: null,
       agentActive: false
     }
-    const view = setup(
+    const view = await setup(
       [
         revisionMock(adminSave),
         journeyMock(withCardColor(freshJourney, '#000000')),
@@ -1883,7 +2049,7 @@ describe('automatic Admin snapshot application', () => {
         focusStepId: null,
         agentActive: false
       }
-      const view = setup(
+      const view = await setup(
         [
           revisionMock(adminSave),
           journeyMock({ ...freshJourney, [field]: 'Remote value' }),
@@ -1918,7 +2084,7 @@ describe('automatic Admin snapshot application', () => {
       focusStepId: null,
       agentActive: false
     }
-    const view = setup(
+    const view = await setup(
       [
         revisionMock(adminSave),
         journeyMock(pollJourney('Amigos')),
@@ -1954,7 +2120,7 @@ describe('automatic Admin snapshot application', () => {
       agentActive: false
     }
     const remoteJourney = { ...freshJourney, seoTitle: 'Remote headline' }
-    const view = setup(
+    const view = await setup(
       [
         revisionMock(adminSave),
         journeyMock(remoteJourney, 150),
@@ -1992,7 +2158,7 @@ describe('automatic Admin snapshot application', () => {
       focusStepId: null,
       agentActive: false
     }
-    const view = setup([
+    const view = await setup([
       revisionMock(adminSave),
       journeyMock(),
       positionsMock()
@@ -2026,7 +2192,7 @@ describe('automatic Admin snapshot application', () => {
   })
 
   it('updates presence without content reload, history reset or draft cancellation and recovers on reconnect', async () => {
-    const view = setup([])
+    const view = await setup([])
     const presence = {
       revision: '0',
       currentRevision: '0',
@@ -2098,7 +2264,18 @@ describe('automatic Admin snapshot application', () => {
       variables: { id: defaultJourney.id },
       data: { journey: initialJourney }
     })
-    const link = new SSELink('http://localhost:4000')
+    const link = ApolloLink.split(
+      (operation) => operation.operationType === 'subscription',
+      new SSELink('http://localhost:4000'),
+      new MockLink([
+        {
+          ...revisionMock({ ...notice, revision: '0', currentRevision: '0' }),
+          delay: 0
+        },
+        journeyMock(initialJourney, 0),
+        { ...positionsMock(), delay: 0 }
+      ])
+    )
     vi.mocked(getEditorSnapshotLink).mockReturnValue(undefined)
     vi.stubGlobal('fetch', fetchMock)
     vi.useFakeTimers()
@@ -2113,7 +2290,9 @@ describe('automatic Admin snapshot application', () => {
       }
     )
     try {
-      await act(async () => undefined)
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(100)
+      })
       expect(view.result.current.agentActive).toBe(true)
       expect(fetchMock).toHaveBeenCalledOnce()
       await act(async () => dropStream())
@@ -2144,7 +2323,7 @@ describe('automatic Admin snapshot application', () => {
   it.each(['error', 'complete'])(
     'expires retained activity after %s without extending it on repeated disconnects',
     async (kind) => {
-      const view = setup([])
+      const view = await setup([])
       await view.notify({
         ...notice,
         revision: '0',
@@ -2178,7 +2357,7 @@ describe('automatic Admin snapshot application', () => {
   it.each(['transport', 'result'])(
     'clears retained activity immediately when the subscription denies access through %s',
     async (delivery) => {
-      const view = setup([])
+      const view = await setup([])
       await view.notify({
         ...notice,
         revision: '0',
@@ -2213,7 +2392,7 @@ describe('automatic Admin snapshot application', () => {
   it.each(['editor', 'journey'])(
     'clears retained activity on %s change',
     async (kind) => {
-      const view = setup([])
+      const view = await setup([])
       await view.notify({
         ...notice,
         revision: '0',
@@ -2272,7 +2451,7 @@ describe('automatic Admin snapshot application', () => {
   })
 
   it('applies content and positions with pending saves, retains selection and pane, and clears history once', async () => {
-    const view = setup()
+    const view = await setup()
     fireEvent.click(screen.getByRole('button', { name: 'Local command' }))
     vi.mocked(getMutationActivity).mockReturnValue({
       pending: 1,
@@ -2307,7 +2486,7 @@ describe('automatic Admin snapshot application', () => {
   })
 
   it('abandons the same-field inline draft without dispatching its queued mutation and keeps the block selected', async () => {
-    const view = setup()
+    const view = await setup()
     const inline = await screen.findByRole('textbox', { name: '' })
     fireEvent.change(inline, { target: { value: 'Abandoned heading' } })
     await view.notify()
@@ -2332,7 +2511,7 @@ describe('automatic Admin snapshot application', () => {
   })
 
   it('discards a focused blur-save form without submitting its draft', async () => {
-    const view = setup()
+    const view = await setup()
     const input = screen.getByRole('textbox', { name: 'Local input' })
     input.focus()
     fireEvent.change(input, { target: { value: 'Unsaved form' } })
@@ -2348,7 +2527,7 @@ describe('automatic Admin snapshot application', () => {
   })
 
   it('falls back when the selected block and Card are removed', async () => {
-    const view = setup([
+    const view = await setup([
       revisionMock(),
       journeyMock({
         ...freshJourney,
@@ -2367,7 +2546,7 @@ describe('automatic Admin snapshot application', () => {
   })
 
   it('retains the active draft and history after a failed read, then retries automatically', async () => {
-    const view = setup([
+    const view = await setup([
       revisionMock(),
       {
         request: {
@@ -2401,7 +2580,7 @@ describe('automatic Admin snapshot application', () => {
   })
 
   it('uses the permission-denied path and ends delivery after settled access loss', async () => {
-    const view = setup([
+    const view = await setup([
       {
         request: {
           query: ADMIN_JOURNEY_UPDATE,
@@ -2423,7 +2602,7 @@ describe('automatic Admin snapshot application', () => {
 
   it('coalesces a newer notice during an older read and never applies the older snapshot', async () => {
     const latest = { ...notice, revision: '3', currentRevision: '3' }
-    const view = setup([
+    const view = await setup([
       { ...revisionMock(), maxUsageCount: 1 },
       journeyMock(freshJourney, 60),
       positionsMock(),
@@ -2453,7 +2632,7 @@ describe('automatic Admin snapshot application', () => {
   it('refetches when an Admin save is settled during the snapshot read', async () => {
     const first = { ...notice, revision: '0', focusStepId: null }
     const second = { ...first, currentRevision: '3' }
-    const view = setup([
+    const view = await setup([
       { ...revisionMock(first), maxUsageCount: 1 },
       journeyMock(freshJourney, 80),
       positionsMock(),
@@ -2486,7 +2665,7 @@ describe('automatic Admin snapshot application', () => {
   })
 
   it('reconnects and catches up from the latest recovered notice', async () => {
-    const view = setup()
+    const view = await setup()
     await view.disconnect()
     await waitFor(
       () =>
@@ -2514,7 +2693,7 @@ describe('automatic Admin snapshot application', () => {
       error: new Error('offline'),
       maxUsageCount: 2
     }
-    const view = setup([
+    const view = await setup([
       revisionMock(),
       failure,
       positionsMock(),
