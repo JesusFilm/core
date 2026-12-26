@@ -572,7 +572,7 @@ export function createJourneyEditHandler(
                 }
               }
               if (
-                !preflight &&
+                phase === 'commit' &&
                 body.stage === 'output' &&
                 fingerprint(description) !== body.dataHash
               )
