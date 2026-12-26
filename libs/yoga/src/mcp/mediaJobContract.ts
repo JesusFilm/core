@@ -1,6 +1,9 @@
 import { z } from 'zod'
 
-import type { MediaAvailability } from './mediaAvailabilityContract'
+import {
+  type MediaAvailability,
+  mediaAvailability
+} from './mediaAvailabilityContract'
 
 export const imageByteLimit = 10_000_000
 export const videoByteLimit = 1_000_000_000
@@ -129,6 +132,17 @@ export function mediaStatusInput(media: MediaAvailability) {
   if (!media.imageGeneration) return kinds.length ? upload : z.never()
   const generation = mediaJobInput.omit({ kind: true })
   return kinds.length ? z.union([upload, generation]) : generation
+}
+
+export const mediaStatusValidationFailure = z.object({
+  error: z.literal('VALIDATION_FAILED'),
+  mediaStatusAvailability: mediaAvailability
+})
+
+export class MediaStatusValidationError extends Error {
+  constructor(readonly mediaStatusAvailability: MediaAvailability) {
+    super('VALIDATION_FAILED')
+  }
 }
 
 export const mediaReportFailureInput = z

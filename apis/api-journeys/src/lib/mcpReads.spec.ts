@@ -454,9 +454,14 @@ describe('media status capability routing', () => {
           mode: 'edit',
           scope: 'journeys:edit'
         }
+        vi.mocked(probeMediaAvailability).mockClear()
         const response = await invoke(request, claims)
+        expect(probeMediaAvailability).toHaveBeenCalledTimes(1)
         if (!valid) {
-          expect(await response.json()).toEqual({ error: 'VALIDATION_FAILED' })
+          expect(await response.json()).toEqual({
+            error: 'VALIDATION_FAILED',
+            mediaStatusAvailability: media
+          })
           expect(fetch).not.toHaveBeenCalled()
           expect(
             vi

@@ -18,10 +18,12 @@ import {
 } from '@core/yoga/mcp/editContract'
 import { mediaSearchInput } from '@core/yoga/mcp/mediaContract'
 import {
+  MediaStatusValidationError,
   mediaCancelInput,
   mediaJobInput,
   mediaReportFailureInput,
-  mediaStartInput
+  mediaStartInput,
+  mediaStatusInput
 } from '@core/yoga/mcp/mediaJobContract'
 import {
   InputLimitExceeded,
@@ -163,7 +165,20 @@ export function createProtocolServer(reads?: ReadSession): McpServer {
         structuredContent: {
           contractVersion: resultContractVersion,
           code,
-          ...(code === 'VALIDATION_FAILED' ? { fieldRules } : {}),
+          ...(code === 'VALIDATION_FAILED'
+            ? {
+                fieldRules:
+                  toolName === 'journey_media_status' &&
+                  error instanceof MediaStatusValidationError
+                    ? {
+                        ...z.toJSONSchema(
+                          mediaStatusInput(error.mediaStatusAvailability),
+                          { io: 'input' }
+                        )
+                      }
+                    : fieldRules
+              }
+            : {}),
           ...(code === 'LIMIT_EXCEEDED'
             ? {
                 maxStructuredBytes: maxStructuredResultBytes,

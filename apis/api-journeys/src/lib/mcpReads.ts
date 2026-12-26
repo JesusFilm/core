@@ -25,6 +25,7 @@ import {
 } from '@core/yoga/mcp/mediaAvailability'
 import { mediaCommandNames } from '@core/yoga/mcp/mediaContract'
 import {
+  MediaStatusValidationError,
   mediaJobTools,
   mediaStatusInput
 } from '@core/yoga/mcp/mediaJobContract'
@@ -469,7 +470,7 @@ export function createJourneyReadHandler(
           !mediaStatusInput(mediaAvailability).safeParse(dataRequest.input)
             .success
         )
-          throw new Error('VALIDATION_FAILED')
+          throw new MediaStatusValidationError(mediaAvailability)
       }
       const settledExecution =
         body.stage === 'output' && dataRequest.tool === 'journey_media_start'
@@ -780,7 +781,12 @@ export function createJourneyReadHandler(
       }).catch(() => undefined)
       const code = safeReadError(error)
       return Response.json(
-        { error: code },
+        {
+          error: code,
+          ...(error instanceof MediaStatusValidationError
+            ? { mediaStatusAvailability: error.mediaStatusAvailability }
+            : {})
+        },
         { status: 403, headers: { 'Cache-Control': 'private, no-store' } }
       )
     } finally {

@@ -1,7 +1,10 @@
 import { generateKeyPairSync, randomUUID } from 'node:crypto'
 
+import { configuredMedia, unavailableMedia } from './mediaAvailabilityContract'
+import { MediaStatusValidationError } from './mediaJobContract'
 import {
   assertRequestInputSize,
+  boundedJson,
   maxToolInputBytes,
   maxTransportBytes,
   readRequest,
@@ -149,4 +152,63 @@ describe('restricted journey read credentials', () => {
       }).success
     ).toBe(false)
   })
+})
+
+describe('media status validation transport', () => {
+  const mediaStatusAvailability = configuredMedia({
+    MCP_MEDIA_ENABLED: 'true',
+    MCP_IMAGE_UPLOADS_ENABLED: 'true'
+  })
+
+  it.each([
+    mediaStatusAvailability,
+    unavailableMedia('disabled'),
+    unavailableMedia('unavailable')
+  ])(
+    'preserves only validated status availability for $state media',
+    async (availability) => {
+      await expect(
+        boundedJson(
+          Response.json(
+            {
+              error: 'VALIDATION_FAILED',
+              mediaStatusAvailability: availability,
+              privateDetail: 'private-provider-secret'
+            },
+            { status: 403 }
+          )
+        )
+      ).rejects.toMatchObject({
+        message: 'VALIDATION_FAILED',
+        mediaStatusAvailability: availability
+      })
+    }
+  )
+
+  it.each([
+    { error: 'VALIDATION_FAILED' },
+    {
+      error: 'VALIDATION_FAILED',
+      mediaStatusAvailability: {
+        ...mediaStatusAvailability,
+        imageUploads: 'true'
+      }
+    },
+    {
+      error: 'VALIDATION_FAILED',
+      mediaStatusAvailability: { ...mediaStatusAvailability, state: 'disabled' }
+    },
+    { error: 'ACCESS_DENIED_OR_NOT_FOUND', mediaStatusAvailability }
+  ])(
+    'does not retain status metadata on invalid or unrelated failures %j',
+    async (body) => {
+      const failure = await boundedJson(
+        Response.json(body, { status: 403 })
+      ).catch((error: unknown) => error)
+      expect(failure).toBeInstanceOf(Error)
+      expect(failure).not.toBeInstanceOf(MediaStatusValidationError)
+      expect(failure).not.toHaveProperty('mediaStatusAvailability')
+      expect(failure).toHaveProperty('message', body.error)
+    }
+  )
 })

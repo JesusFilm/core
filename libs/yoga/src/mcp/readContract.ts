@@ -22,10 +22,12 @@ import {
 import { mediaAvailability } from './mediaAvailabilityContract'
 import { mediaSearchInput } from './mediaContract'
 import {
+  MediaStatusValidationError,
   mediaCancelInput,
   mediaJobInput,
   mediaReportFailureInput,
-  mediaStartInput
+  mediaStartInput,
+  mediaStatusValidationFailure
 } from './mediaJobContract'
 
 export const resultContractVersion = '1' as const
@@ -382,6 +384,11 @@ export async function boundedJson(
   }
   const result: unknown = JSON.parse(Buffer.concat(chunks).toString('utf8'))
   if (!response.ok) {
+    const statusFailure = mediaStatusValidationFailure.safeParse(result)
+    if (statusFailure.success)
+      throw new MediaStatusValidationError(
+        statusFailure.data.mediaStatusAvailability
+      )
     const failure = z
       .object({ error: z.enum(safeReadErrors) })
       .safeParse(result)
