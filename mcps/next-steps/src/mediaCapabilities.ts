@@ -1,3 +1,5 @@
+import { z } from 'zod'
+
 import type { AuthoringFeature } from '@core/yoga/mcp/authoringContract'
 import {
   type MediaAvailability,
@@ -5,6 +7,7 @@ import {
   unavailableMedia
 } from '@core/yoga/mcp/mediaAvailability'
 import { mediaCommandNames } from '@core/yoga/mcp/mediaContract'
+import { mediaStatusInput } from '@core/yoga/mcp/mediaJobContract'
 
 import { availableMediaSlot } from './authoringCapabilities'
 
@@ -111,6 +114,18 @@ function mediaToolDescription(
       ]
         .filter(Boolean)
         .join(' ')
+    case 'journey_media_status':
+      return [
+        media.imageUploads || media.videoUploads
+          ? 'For file uploads, supply jobId and kind from allocation. Poll for provider-confirmed readiness under the originating connection and journey. Failed or unfinished transfers cannot attach.'
+          : '',
+        media.imageGeneration
+          ? 'For generated images omit kind. Set resume: true only to explicitly queue the same unsent generation after an authority interruption or request an immediate observation. Background generation observations use persistent backoff and return nextObservationAt; operationsRequired flags unresolved work after 24 hours. Unknown generation outcomes may be unretrievable; never repeat provider creation. Prompts are private and are never returned.'
+          : '',
+        'A ready asset needs a separate current-revision journey_edit image_set, video_source_set or media_slot_set save and its own undo step.'
+      ]
+        .filter(Boolean)
+        .join(' ')
     default:
       return ''
   }
@@ -188,7 +203,12 @@ export function projectMediaTools<
     })
     .map((tool) => ({
       ...tool,
-      inputSchema: visit(tool.inputSchema) as T['inputSchema'],
+      inputSchema: (tool.name === 'journey_media_status'
+        ? {
+            ...z.toJSONSchema(mediaStatusInput(media), { io: 'input' }),
+            type: 'object'
+          }
+        : visit(tool.inputSchema)) as T['inputSchema'],
       description: [
         tool.description,
         mediaToolDescription(tool.name, media, features)

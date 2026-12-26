@@ -24,7 +24,10 @@ import {
   unavailableMedia
 } from '@core/yoga/mcp/mediaAvailability'
 import { mediaCommandNames } from '@core/yoga/mcp/mediaContract'
-import { mediaJobTools } from '@core/yoga/mcp/mediaJobContract'
+import {
+  mediaJobTools,
+  mediaStatusInput
+} from '@core/yoga/mcp/mediaJobContract'
 import { isFileUpload } from '@core/yoga/mcp/mediaUploadContract'
 import {
   type ReadCredential,
@@ -452,6 +455,22 @@ export function createJourneyReadHandler(
           (revision?.revision ?? 0n).toString()
         )
       }
+      // Capabilities are informational. Reuse the hashed read snapshot during
+      // output checks so transient Media loss cannot invalidate content reads.
+      // Every new read probes again; protected operations still check Media.
+      const mediaAvailability =
+        body.stage === 'output' && body.mediaAvailability
+          ? body.mediaAvailability
+          : claims.mode === 'edit' && config.editsEnabled
+            ? await probeMediaAvailability(config.media, config)
+            : unavailableMedia('disabled')
+      if (dataRequest.tool === 'journey_media_status') {
+        if (
+          !mediaStatusInput(mediaAvailability).safeParse(dataRequest.input)
+            .success
+        )
+          throw new Error('VALIDATION_FAILED')
+      }
       const mediaSearch =
         dataRequest.tool === 'journey_media_search' || mediaJob
           ? isFileUpload(dataRequest)
@@ -484,15 +503,6 @@ export function createJourneyReadHandler(
                 }
               )
           : undefined
-      // Capabilities are informational. Reuse the hashed read snapshot during
-      // output checks so transient Media loss cannot invalidate content reads.
-      // Every new read probes again; protected operations still check Media.
-      const mediaAvailability =
-        body.stage === 'output' && body.mediaAvailability
-          ? body.mediaAvailability
-          : claims.mode === 'edit' && config.editsEnabled
-            ? await probeMediaAvailability(config.media, config)
-            : unavailableMedia('disabled')
       let libraryRelease:
         | { plan: AuthoringPlan; decision: AuthoringDecision }
         | undefined

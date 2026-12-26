@@ -188,11 +188,7 @@ export function createProtocolServer(reads?: ReadSession): McpServer {
           mediaStartInput,
           'Reuse the exact key and payload after a lost response. Never allocate again with a new key while the outcome is uncertain.'
         ],
-        [
-          'journey_media_status',
-          mediaJobInput,
-          'For file uploads, supply jobId and kind from allocation. Poll for provider-confirmed readiness under the originating connection and journey. Failed or unfinished transfers cannot attach. For generated images omit kind. Set resume: true only to explicitly queue the same unsent generation after an authority interruption or request an immediate observation. Background generation observations use persistent backoff and return nextObservationAt; operationsRequired flags unresolved work after 24 hours. Unknown generation outcomes may be unretrievable; never repeat provider creation. A ready asset needs a separate current-revision journey_edit image_set, video_source_set or media_slot_set save and its own undo step. Prompts are private and are never returned.'
-        ],
+        ['journey_media_status', mediaJobInput, ''],
         [
           'journey_media_report_failure',
           mediaReportFailureInput,

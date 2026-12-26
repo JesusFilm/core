@@ -986,6 +986,38 @@ describe('media start input contract', () => {
   )
 })
 
+describe('media status protocol forwarding', () => {
+  it.each([
+    {},
+    { resume: true },
+    { resume: false },
+    { kind: 'image_upload' },
+    { kind: 'video_upload' }
+  ])(
+    'forwards status %j without adding a discovery release',
+    async (fields) => {
+      const read = vi.fn<ReadSession['read']>().mockResolvedValue({
+        contractVersion: '1',
+        state: 'processing'
+      })
+      const input = {
+        journeyId: 'journey',
+        jobId: '11111111-1111-4111-8111-111111111111',
+        ...fields
+      }
+      await withProtocol(read, async (call) => {
+        expect(await call('journey_media_status', input)).toMatchObject({
+          result: { structuredContent: { state: 'processing' } }
+        })
+        expect(read).toHaveBeenCalledExactlyOnceWith({
+          tool: 'journey_media_status',
+          input
+        })
+      })
+    }
+  )
+})
+
 describe('image transfer failure reporting protocol', () => {
   it('forwards only the validated allocation identity and HTTP 415 as an edit operation', async () => {
     const read = vi.fn<ReadSession['read']>().mockResolvedValue({

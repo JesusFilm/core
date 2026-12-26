@@ -1,5 +1,7 @@
 import { z } from 'zod'
 
+import type { MediaAvailability } from './mediaAvailabilityContract'
+
 export const imageByteLimit = 10_000_000
 export const videoByteLimit = 1_000_000_000
 export const mediaFile = z
@@ -117,6 +119,18 @@ export const mediaJobInput = z
     resume: z.boolean().optional()
   })
   .strict()
+export function mediaStatusInput(media: MediaAvailability) {
+  const kinds = (['image_upload', 'video_upload'] as const).filter((kind) =>
+    kind === 'image_upload' ? media.imageUploads : media.videoUploads
+  )
+  const upload = mediaJobInput.omit({ resume: true }).extend({
+    kind: z.enum(kinds)
+  })
+  if (!media.imageGeneration) return kinds.length ? upload : z.never()
+  const generation = mediaJobInput.omit({ kind: true })
+  return kinds.length ? z.union([upload, generation]) : generation
+}
+
 export const mediaReportFailureInput = z
   .object({ journeyId, jobId: mediaJobId, httpStatus: z.literal(415) })
   .strict()
