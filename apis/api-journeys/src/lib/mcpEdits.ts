@@ -116,6 +116,19 @@ function editError(error: unknown): string {
   return safeReadError(error)
 }
 
+function historyNeedsMediaInspection(
+  changes: unknown,
+  direction: 'undo' | 'redo'
+): boolean {
+  try {
+    return historyMediaInspectionSources(changes, direction).length > 0
+  } catch (error) {
+    if (error instanceof Error && error.message === 'VALIDATION_FAILED')
+      return false
+    throw error
+  }
+}
+
 /** Execution/recovery lock order: execution, namespace, journey, owned blocks.
  * Coordinator preparation captures gates before authoritative ACL reads. Final
  * acceptance precedes the content transaction. Its local fences and current ACLs
@@ -218,10 +231,10 @@ export function createJourneyEditHandler(
         ].some(
           (entry) =>
             entry &&
-            historyMediaInspectionSources(
+            historyNeedsMediaInspection(
               entry.changes,
               entry.undone ? 'redo' : 'undo'
-            ).length > 0
+            )
         )
       }
       const mayReadMedia =
@@ -492,10 +505,10 @@ export function createJourneyEditHandler(
                 if (
                   config.media &&
                   !mayReadMedia &&
-                  historyMediaInspectionSources(
+                  historyNeedsMediaInspection(
                     retainedEntry.changes,
                     entry.state
-                  ).length > 0
+                  )
                 )
                   throw new Error('ACCESS_DENIED_OR_NOT_FOUND')
                 const requirements = new Set<AuthoringFeature>()

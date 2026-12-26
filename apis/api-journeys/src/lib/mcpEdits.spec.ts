@@ -2687,6 +2687,94 @@ describe('dynamic draft and published edit owner', () => {
     ).toMatchObject({ media: false })
   })
 
+  it.each(['open', 'closed'] as const)(
+    'keeps typography redo available beside an unsupported video undo with the Media gate %s',
+    async (gate) => {
+      const { invoke, edit, state } = fixture({}, true)
+      Object.assign(state().blocks.find((row) => row.id === 'sibling')!, {
+        typename: 'VideoBlock',
+        content: null,
+        source: 'cloudflare',
+        videoId: 'legacy-video'
+      })
+      const removed = await invoke(
+        edit([{ type: 'block_remove', block: { id: 'sibling' } }])
+      )
+      expect(removed.status).toBe(200)
+      const { data: removal } = await removed.json()
+      const changed = await invoke(edit())
+      expect(changed.status).toBe(200)
+      const { data: typography } = await changed.json()
+      expect(
+        (
+          await invoke({
+            tool: 'journey_undo',
+            input: {
+              journeyId: 'journey',
+              entryId: typography.historyId,
+              expectedRevision: state().revision.toString(),
+              idempotencyKey: randomUUID()
+            }
+          })
+        ).status
+      ).toBe(200)
+      const authority = vi.mocked(postJson).getMockImplementation()!
+      vi.mocked(postJson).mockImplementation(async (url, body, token) => {
+        if (
+          gate === 'closed' &&
+          url.endsWith('/prepare') &&
+          (body as { media?: boolean }).media
+        )
+          throw new Error('ACCESS_DENIED_OR_NOT_FOUND')
+        return authority(url, body, token)
+      })
+      const fetch = vi.fn().mockRejectedValue(new Error('Media unavailable'))
+      vi.stubGlobal('fetch', fetch)
+      const before = structuredClone(state())
+      const request: ReadRequest = {
+        tool: 'journey_history',
+        input: { journeyId: 'journey' }
+      }
+
+      const response = await invoke(request)
+
+      expect(response.status).toBe(200)
+      const { data: description } = await response.json()
+      expect(description).toMatchObject({
+        undoEntryId: removal.historyId,
+        redoEntryId: typography.historyId,
+        entries: [
+          { entryId: removal.historyId, state: 'undo', eligible: false },
+          {
+            entryId: typography.historyId,
+            state: 'redo',
+            eligible: true,
+            requiredFeatures: []
+          }
+        ]
+      })
+      expect(
+        (await invoke(request, {}, 'output', fingerprint(description))).status
+      ).toBe(200)
+      expect(fetch).not.toHaveBeenCalled()
+      expect(state()).toEqual(before)
+      vi.mocked(postJson).mockImplementation(authority)
+      const redone = await invoke({
+        tool: 'journey_redo',
+        input: {
+          journeyId: 'journey',
+          entryId: typography.historyId,
+          expectedRevision: state().revision.toString(),
+          idempotencyKey: randomUUID()
+        }
+      })
+      expect(redone.status).toBe(200)
+      expect(state().blocks.find((row) => row.id === 'text')?.content).toBe(
+        'Changed'
+      )
+    }
+  )
+
   it('keeps typography history independent of a closed Media source gate through output release', async () => {
     const { invoke, edit } = fixture({}, true)
     expect((await invoke(edit())).status).toBe(200)
