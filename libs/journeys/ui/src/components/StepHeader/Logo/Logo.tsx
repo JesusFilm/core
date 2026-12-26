@@ -31,10 +31,18 @@ export function Logo(): ReactElement {
   const logo = journey?.logoImageBlock
   const showLogo = logo?.src != null
   const showEmpty = !showLogo && renderMode !== 'admin'
+  const isCustomizing = renderMode === 'customize'
 
   const children: ReactNode = showLogo ? (
-    <ButtonBase
-      aria-label={renderMode === 'admin' ? t('Journey Appearance') : t('Home')}
+    <Box
+      component={isCustomizing ? 'div' : ButtonBase}
+      aria-label={
+        isCustomizing
+          ? undefined
+          : renderMode === 'admin'
+            ? t('Journey Appearance')
+            : t('Home')
+      }
       sx={{
         width: 44,
         height: 44,
@@ -49,7 +57,9 @@ export function Logo(): ReactElement {
           boxShadow: '0 0 0 4px #000'
         }
       }}
-      onClick={renderMode === 'admin' ? undefined : handleHomeClick}
+      onClick={
+        renderMode === 'admin' || isCustomizing ? undefined : handleHomeClick
+      }
     >
       <NextImage
         src={logo.src ?? ''}
@@ -63,7 +73,7 @@ export function Logo(): ReactElement {
           transformOrigin: `${logo.focalLeft}% ${logo.focalTop}%`
         }}
       />
-    </ButtonBase>
+    </Box>
   ) : showEmpty ? (
     <Box
       data-testid="empty-logo"
