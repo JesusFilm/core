@@ -3,6 +3,7 @@ import { MockLink } from '@apollo/client/testing'
 import { MockedProvider } from '@apollo/client/testing/react'
 import { sendGTMEvent } from '@next/third-parties/google'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { GraphQLError } from 'graphql'
 import { type ResourceLanguage, createInstance } from 'i18next'
 import type { GetServerSidePropsContext } from 'next'
@@ -24,6 +25,7 @@ import { journey as fixture } from '@core/journeys/ui/JourneyProvider/JourneyPro
 import PreviewPage, {
   getServerSideProps
 } from '../../../pages/journeys/[journeyId]/preview'
+import { JourneyMenuButtonIcon } from '../../../__generated__/globalTypes'
 import { AuthContext, User } from '../../libs/auth/authContext'
 
 import {
@@ -35,7 +37,9 @@ const { router, plausible } = vi.hoisted(() => ({
   router: {
     query: {},
     pathname: '/journeys/[journeyId]/preview',
-    replace: vi.fn()
+    replace: vi.fn(),
+    push: vi.fn(),
+    back: vi.fn()
   },
   plausible: vi.fn()
 }))
@@ -175,7 +179,8 @@ describe('private saved playback', () => {
 
   function preview(
     website = false,
-    content = <PrivateJourneyPreview journeyId={fixture.id} />
+    content = <PrivateJourneyPreview journeyId={fixture.id} />,
+    journeyOverrides: Partial<JourneyFields> = {}
   ) {
     const link = new MockLink([
       {
@@ -183,7 +188,9 @@ describe('private saved playback', () => {
           query: GET_PRIVATE_JOURNEY_PREVIEW,
           variables: { id: fixture.id }
         },
-        result: { data: { journey: { ...journey, website } } }
+        result: {
+          data: { journey: { ...journey, website, ...journeyOverrides } }
+        }
       }
     ])
     const requests = vi.spyOn(link, 'request')
@@ -337,6 +344,99 @@ describe('private saved playback', () => {
     )
     expect(plausible).not.toHaveBeenCalled()
   })
+
+  it.each([
+    { key: 'Enter', activationKey: '{Enter}' },
+    { key: 'Space', activationKey: ' ' }
+  ])(
+    'navigates Home and toggles the website menu from a later Step using Tab and $key',
+    async ({ activationKey }) => {
+      const keyboard = userEvent.setup()
+      router.query = { stepId: 'default' }
+      const i18n = createInstance()
+      await i18n.init({
+        lng: 'fr',
+        fallbackLng: false,
+        resources: {
+          fr: {
+            'libs-journeys-ui': {
+              Home: 'Accueil',
+              'Open menu': 'Ouvrir le menu',
+              'Close menu': 'Fermer le menu'
+            }
+          }
+        }
+      })
+      const { requests } = preview(
+        true,
+        <I18nextProvider i18n={i18n}>
+          <PrivateJourneyPreview journeyId={fixture.id} />
+        </I18nextProvider>,
+        {
+          menuButtonIcon: JourneyMenuButtonIcon.menu1,
+          menuStepBlock: {
+            __typename: 'StepBlock',
+            id: 'answer-step',
+            parentBlockId: null,
+            parentOrder: 2,
+            locked: true,
+            nextBlockId: null,
+            slug: 'menu'
+          },
+          logoImageBlock: {
+            __typename: 'ImageBlock',
+            id: 'logo',
+            parentBlockId: null,
+            parentOrder: null,
+            src: 'https://example.com/logo.png',
+            alt: 'Journey logo',
+            width: 44,
+            height: 44,
+            blurhash: '',
+            scale: 100,
+            focalTop: 50,
+            focalLeft: 50,
+            customizable: false
+          }
+        }
+      )
+      await screen.findByRole('heading', { name: 'default saved content' })
+      await keyboard.tab()
+      expect(screen.getByRole('link', { name: 'Open in Admin' })).toHaveFocus()
+      await keyboard.tab()
+      expect(screen.getByRole('button', { name: 'Accueil' })).toHaveFocus()
+      await keyboard.tab()
+      const openMenu = screen.getByRole('button', { name: 'Ouvrir le menu' })
+      expect(openMenu).toHaveFocus()
+      expect(openMenu).toHaveAttribute('aria-expanded', 'false')
+      await keyboard.keyboard(activationKey)
+      await screen.findByRole('heading', { name: 'answer-step saved content' })
+      const closeMenu = screen.getByRole('button', { name: 'Fermer le menu' })
+      expect(closeMenu).toHaveFocus()
+      expect(closeMenu).toHaveAttribute('aria-expanded', 'true')
+      await keyboard.keyboard(activationKey)
+      await screen.findByRole('heading', { name: 'default saved content' })
+      expect(screen.getByRole('button', { name: 'Ouvrir le menu' })).toHaveAttribute(
+        'aria-expanded',
+        'false'
+      )
+      await keyboard.tab({ shift: true })
+      expect(screen.getByRole('button', { name: 'Accueil' })).toHaveFocus()
+      await keyboard.keyboard(activationKey)
+      await screen.findByRole('button', { name: 'Answer branch' })
+      expect(
+        screen.queryByRole('heading', { name: 'default saved content' })
+      ).not.toBeInTheDocument()
+      expect(router.push).not.toHaveBeenCalled()
+      expect(router.back).not.toHaveBeenCalled()
+      expect(router.replace).not.toHaveBeenCalled()
+      expect(plausible).not.toHaveBeenCalled()
+      expect(sendGTMEvent).not.toHaveBeenCalled()
+      expect(
+        requests.mock.calls.map(([operation]) => operation.operationName)
+      ).toEqual(['GetPrivateJourneyPreview'])
+    }
+  )
 
   it('denies a warmed Apollo result when the current network read is rejected', async () => {
     const cache = new InMemoryCache()

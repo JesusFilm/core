@@ -102,7 +102,7 @@ describe('Logo', () => {
       </JourneyProvider>
     )
 
-    fireEvent.click(screen.getByRole('img'))
+    fireEvent.click(screen.getByRole('button', { name: 'Home' }))
     expect(mockClick).toHaveBeenCalledWith('/journeySlug')
   })
 })
