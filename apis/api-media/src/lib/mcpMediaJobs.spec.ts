@@ -450,6 +450,7 @@ describe('media job owner with controlled database and authority', () => {
       ).rejects.toThrow('IDEMPOTENCY_KEY_REUSED')
       expect(f.allocations.size).toBe(1)
       expect(await f.start(kind)).toBe(id)
+      expect(f.providerCallCount()).toBe(1)
     }
   )
 

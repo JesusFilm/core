@@ -6,7 +6,11 @@ import {
   mediaUploadKind,
   mediaUploadOperation
 } from '@core/yoga/mcp/mediaUploadContract'
-import { type ReadRequest, postJson } from '@core/yoga/mcp/readContract'
+import {
+  type ReadRequest,
+  postJson,
+  readFailure
+} from '@core/yoga/mcp/readContract'
 
 /** All file allocation and completion goes through Gateway federation. The
  * existing media-jobs endpoint remains only for requested image generation. */
@@ -63,7 +67,11 @@ export async function uploadMediaRequest(
         (error) => error.extensions?.code === 'IDEMPOTENCY_KEY_REUSED'
       )
     )
-      throw new Error('IDEMPOTENCY_KEY_REUSED')
+      return readFailure.parse({
+        contractVersion: '1',
+        kind: 'read_failure',
+        code: 'IDEMPOTENCY_KEY_REUSED'
+      })
     if (
       (request.tool === 'journey_media_status' ||
         request.tool === 'journey_media_report_failure') &&
