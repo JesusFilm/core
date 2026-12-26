@@ -1395,6 +1395,113 @@ describe('dynamic private owner release', () => {
     ).toBe(403)
   })
 
+  it.each(
+    (['video_upload', 'image_generation'] as const).flatMap((kind) =>
+      (['ready', 'failed'] as const).map((state) => ({ kind, state }))
+    )
+  )(
+    'requires the current $kind status hash and authorization after processing becomes $state',
+    async ({ kind, state }) => {
+      const { invoke, journey } = fixture(true)
+      const request = readRequest.parse({
+        tool: 'journey_media_status',
+        input: {
+          journeyId: 'journey',
+          jobId: permitId,
+          ...(kind === 'video_upload' ? { kind } : {}),
+          resume: false
+        }
+      })
+      const identity = {
+        mode: 'edit',
+        scope: 'journeys:edit',
+        requestHash: fingerprint(request)
+      }
+      let currentState = 'processing'
+      vi.mocked(postJson).mockImplementation(async (url) => {
+        if (url !== 'https://gateway.example/mcp/media')
+          return url.endsWith('/prepare') ? { permitId } : {}
+        return currentState === 'failed'
+          ? { errors: [{ extensions: { code: 'MEDIA_UPLOAD_FAILED' } }] }
+          : {
+              data: {
+                getMyMuxVideo: {
+                  id: permitId,
+                  readyToStream: currentState === 'ready',
+                  playbackId: currentState === 'ready' ? 'playback' : null,
+                  duration: 10
+                }
+              }
+            }
+      })
+      vi.stubGlobal(
+        'fetch',
+        vi.fn<typeof fetch>(async () =>
+          Response.json({
+            data: {
+              contractVersion: '1',
+              kind: 'media_job',
+              mediaKind: kind,
+              journeyId: 'journey',
+              jobId: permitId,
+              state: currentState,
+              ...(currentState === 'ready'
+                ? { asset: { source: 'upload', jobId: permitId } }
+                : {})
+            }
+          })
+        )
+      )
+      try {
+        const initial = await invoke(request, identity)
+        expect(initial.status).toBe(200)
+        const { data: processing } = await initial.json()
+        expect(processing.state).toBe('processing')
+        currentState = state
+        expect(
+          (await invoke(request, identity, 'output', fingerprint(processing)))
+            .status
+        ).toBe(403)
+        const observed = await invoke(request, {
+          ...identity,
+          requestId: randomUUID()
+        })
+        expect(observed.status).toBe(200)
+        const { data: current } = await observed.json()
+        expect(current.state).toBe(state)
+        if (state === 'ready') expect(current.asset).toBeDefined()
+        else expect(current.asset).toBeUndefined()
+        const hash = fingerprint(current)
+        expect((await invoke(request, identity, 'output', hash)).status).toBe(
+          200
+        )
+        currentState = state === 'ready' ? 'failed' : 'ready'
+        expect((await invoke(request, identity, 'output', hash)).status).toBe(
+          403
+        )
+        currentState = state
+        expect(
+          (
+            await invoke(
+              request,
+              { ...identity, expiresAt: Date.now() - 1 },
+              'output',
+              hash
+            )
+          ).status
+        ).toBe(403)
+        journey.team.userTeams = []
+        const revoked = await invoke(request, identity, 'output', hash)
+        expect(revoked.status).toBe(403)
+        expect(await revoked.json()).toEqual({
+          error: 'ACCESS_DENIED_OR_NOT_FOUND'
+        })
+      } finally {
+        vi.unstubAllGlobals()
+      }
+    }
+  )
+
   it.each([
     { kind: 'image_upload', code: 'IDEMPOTENCY_KEY_REUSED' },
     { kind: 'video_upload', code: 'IDEMPOTENCY_KEY_REUSED' },
