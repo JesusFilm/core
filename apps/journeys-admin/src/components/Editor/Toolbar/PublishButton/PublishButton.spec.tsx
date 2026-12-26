@@ -14,6 +14,7 @@ import { journey as fixture } from '@core/journeys/ui/JourneyProvider/JourneyPro
 import { GetAdminJourney } from '../../../../../__generated__/GetAdminJourney'
 import { JourneyStatus } from '../../../../../__generated__/globalTypes'
 import { PublishDraftJourney } from '../../../../../__generated__/PublishDraftJourney'
+import { ThemeProvider } from '../../../ThemeProvider'
 import { getMutationActivity } from '../../../../libs/apolloClient'
 import { getEditorSnapshotLink } from '../../../../libs/apolloClient/apolloClient'
 import { cache as createCache } from '../../../../libs/apolloClient/cache'
@@ -153,7 +154,9 @@ describe('Publish across snapshot replacement', () => {
       render(
         <ApolloProvider client={client}>
           <SnackbarProvider>
-            <RefreshingPublishButton />
+            <ThemeProvider>
+              <RefreshingPublishButton />
+            </ThemeProvider>
           </SnackbarProvider>
         </ApolloProvider>
       )
