@@ -160,9 +160,9 @@ describe('isolated MCP video resolver decisions', () => {
       playback_ids: [{ id: 'playback' }]
     } as never)
 
-    await expect(
-      read({}, null, { id: 'video' }, context)
-    ).resolves.toEqual(playableVideo)
+    await expect(read({}, null, { id: 'video' }, context)).resolves.toEqual(
+      playableVideo
+    )
     expect(getUpload).toHaveBeenCalledWith('upload', true)
     expect(prismaMock.muxVideo.update).toHaveBeenCalledTimes(2)
     expect(prismaMock.muxVideo.update).toHaveBeenNthCalledWith(1, {
