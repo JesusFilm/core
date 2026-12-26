@@ -1479,6 +1479,53 @@ describe('stale edit and undo recovery', () => {
   )
 })
 
+async function savedImageEdit(
+  change: 'set' | 'clear',
+  hooks: JourneyEditHooks = {}
+) {
+  const current = fixture(hooks, true)
+  const { db, invoke, edit } = current
+  const image = {
+    kind: 'image' as const,
+    src: 'https://imagedelivery.net/account/asset/public',
+    width: 800,
+    height: 600,
+    blurhash: 'trusted'
+  }
+  await db.block.create({
+    data: {
+      id: 'image',
+      journeyId: 'journey',
+      typename: 'ImageBlock',
+      parentBlockId: 'card',
+      parentOrder: 2,
+      src: change === 'clear' ? image.src : null,
+      width: image.width,
+      height: image.height,
+      blurhash: image.blurhash
+    }
+  })
+  const source = { source: 'library' as const, id: 'asset' }
+  vi.mocked(resolveEditMedia).mockResolvedValue({
+    requiresMediaLibrary: false,
+    website: false,
+    sources: new Map([
+      [mediaSourceKey(source), image],
+      ['image', image]
+    ])
+  })
+  const response = await invoke(
+    edit([
+      change === 'clear'
+        ? { type: 'image_source_clear', block: { id: 'image' } }
+        : { type: 'image_set', block: { id: 'image' }, source }
+    ])
+  )
+  expect(response.status).toBe(200)
+  const { data: receipt } = await response.json()
+  return { ...current, receipt }
+}
+
 async function committedImageMove() {
   featureAuthority()
   const current = fixture({}, true)
@@ -2640,6 +2687,131 @@ describe('dynamic draft and published edit owner', () => {
     ).toMatchObject({ media: false })
   })
 
+  it('keeps typography history independent of a closed Media source gate through output release', async () => {
+    const { invoke, edit } = fixture({}, true)
+    expect((await invoke(edit())).status).toBe(200)
+    const authority = vi.mocked(postJson).getMockImplementation()!
+    vi.mocked(postJson).mockImplementation(async (url, body, token) => {
+      if (url.endsWith('/prepare') && (body as { media?: boolean }).media)
+        throw new Error('ACCESS_DENIED_OR_NOT_FOUND')
+      return authority(url, body, token)
+    })
+    const request: ReadRequest = {
+      tool: 'journey_history',
+      input: { journeyId: 'journey' }
+    }
+
+    const response = await invoke(request)
+
+    expect(response.status).toBe(200)
+    const { data: description } = await response.json()
+    expect(description.entries[0]).toMatchObject({
+      eligible: true,
+      requiredFeatures: []
+    })
+    expect(
+      (await invoke(request, {}, 'output', fingerprint(description))).status
+    ).toBe(200)
+  })
+
+  it.each(['undo', 'redo'] as const)(
+    'keeps an image-clear %s independent of a closed Media source gate through output release',
+    async (direction) => {
+      const { invoke, state, receipt } = await savedImageEdit(
+        direction === 'undo' ? 'set' : 'clear'
+      )
+      if (direction === 'redo')
+        expect(
+          (
+            await invoke({
+              tool: 'journey_undo',
+              input: {
+                journeyId: 'journey',
+                entryId: receipt.historyId,
+                expectedRevision: state().revision.toString(),
+                idempotencyKey: randomUUID()
+              }
+            })
+          ).status
+        ).toBe(200)
+      const authority = vi.mocked(postJson).getMockImplementation()!
+      vi.mocked(postJson).mockImplementation(async (url, body, token) => {
+        if (url.endsWith('/prepare') && (body as { media?: boolean }).media)
+          throw new Error('ACCESS_DENIED_OR_NOT_FOUND')
+        return authority(url, body, token)
+      })
+      const request: ReadRequest = {
+        tool: 'journey_history',
+        input: { journeyId: 'journey' }
+      }
+
+      const response = await invoke(request)
+
+      expect(response.status).toBe(200)
+      const { data: description } = await response.json()
+      expect(description.entries).toEqual([
+        expect.objectContaining({
+          entryId: receipt.historyId,
+          state: direction,
+          eligible: true,
+          requiredFeatures: []
+        })
+      ])
+      expect(
+        (await invoke(request, {}, 'output', fingerprint(description))).status
+      ).toBe(200)
+    }
+  )
+
+  it.each(
+    (['read', 'output'] as const).flatMap((stage) =>
+      (['unchanged', 'execution_prepared', 'after_accept'] as const).map(
+        (checkpoint) => ({ stage, checkpoint })
+      )
+    )
+  )(
+    'rechecks the next history Media dependency under owning locks at $stage when $checkpoint',
+    async ({ stage, checkpoint }) => {
+      let changeHistory = false
+      const { invoke, edit, state } = await savedImageEdit('clear', {
+        checkpoint: async (point) => {
+          if (!changeHistory || point !== checkpoint) return
+          changeHistory = false
+          state().history.pop()
+        }
+      })
+      expect((await invoke(edit())).status).toBe(200)
+      const request: ReadRequest = {
+        tool: 'journey_history',
+        input: { journeyId: 'journey' }
+      }
+      const fetch = vi.fn().mockRejectedValue(new Error('Media unavailable'))
+      vi.stubGlobal('fetch', fetch)
+      const authority = vi.mocked(postJson).getMockImplementation()!
+      vi.mocked(postJson).mockImplementation(async (url, body, token) => {
+        if (url.endsWith('/prepare') && (body as { media?: boolean }).media)
+          throw new Error('ACCESS_DENIED_OR_NOT_FOUND')
+        return authority(url, body, token)
+      })
+      const initial = await invoke(request)
+      expect(initial.status).toBe(200)
+      const { data: description } = await initial.json()
+      expect(description.entries[1]).toMatchObject({
+        eligible: true,
+        requiredFeatures: []
+      })
+      changeHistory = checkpoint !== 'unchanged'
+      const response = await invoke(
+        request,
+        {},
+        stage,
+        fingerprint(description)
+      )
+      expect(response.status).toBe(checkpoint === 'unchanged' ? 200 : 403)
+      expect(fetch).not.toHaveBeenCalled()
+    }
+  )
+
   it('returns the saved image-move receipt for output and exact retry after clearing its source', async () => {
     const { invoke, state, request, receipt } = await committedImageMove()
     const committed = structuredClone(state())
@@ -2947,6 +3119,23 @@ describe('dynamic draft and published edit owner', () => {
       expect(
         (await invoke(request, {}, 'output', fingerprint(description))).status
       ).toBe(200)
+      expect(
+        vi
+          .mocked(postJson)
+          .mock.calls.filter(([url]) => url.endsWith('/prepare'))
+          .at(-1)?.[1]
+      ).toMatchObject({ media: true })
+      const prepare = vi.mocked(postJson).getMockImplementation()!
+      vi.mocked(postJson).mockImplementation(async (url, body, token) => {
+        if (url.endsWith('/prepare') && (body as { media?: boolean }).media)
+          throw new Error('ACCESS_DENIED_OR_NOT_FOUND')
+        return prepare(url, body, token)
+      })
+      expect((await invoke(request)).status).toBe(403)
+      expect(
+        (await invoke(request, {}, 'output', fingerprint(description))).status
+      ).toBe(403)
+      vi.mocked(postJson).mockImplementation(prepare)
       authority.disabled.add('mediaLibrary')
       expect((await (await invoke(request)).json()).data).toEqual(description)
       requiresMediaLibrary = false

@@ -67,6 +67,7 @@ import {
 } from './mcpJourneyPlanning'
 import {
   hasMediaCommands,
+  historyMediaInspectionSources,
   inspectHistoryMedia,
   resolveEditMedia
 } from './mcpMediaClient'
@@ -203,9 +204,29 @@ export function createJourneyEditHandler(
         select: { id: true, teamId: true }
       })
       if (!resource) throw new Error('ACCESS_DENIED_OR_NOT_FOUND')
+      let historyRequiresMedia = false
+      if (operation.tool === 'journey_history' && config.media) {
+        const entries = await historyEntries(
+          db,
+          claims.connectionId,
+          resource.id,
+          claims.consentHistoryGeneration
+        )
+        historyRequiresMedia = [
+          [...entries].reverse().find((entry) => !entry.undone),
+          entries.find((entry) => entry.undone)
+        ].some(
+          (entry) =>
+            entry &&
+            historyMediaInspectionSources(
+              entry.changes,
+              entry.undone ? 'redo' : 'undo'
+            ).length > 0
+        )
+      }
       const mayReadMedia =
         hasMediaCommands(operation) ||
-        operation.tool === 'journey_history' ||
+        historyRequiresMedia ||
         operation.tool === 'journey_undo' ||
         operation.tool === 'journey_redo' ||
         (operation.tool === 'journey_edit' &&
@@ -468,6 +489,15 @@ export function createJourneyEditHandler(
                 const retainedEntry = entries.find(
                   (value) => value.id === entry.entryId
                 )!
+                if (
+                  config.media &&
+                  !mayReadMedia &&
+                  historyMediaInspectionSources(
+                    retainedEntry.changes,
+                    entry.state
+                  ).length > 0
+                )
+                  throw new Error('ACCESS_DENIED_OR_NOT_FOUND')
                 const requirements = new Set<AuthoringFeature>()
                 try {
                   const chat = async () => {

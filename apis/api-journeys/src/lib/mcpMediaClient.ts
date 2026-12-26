@@ -152,6 +152,15 @@ function historyMediaSources(
   return [...sources.values()]
 }
 
+export function historyMediaInspectionSources(
+  changes: unknown,
+  direction: 'undo' | 'redo'
+): MediaResolutionSource[] {
+  return historyMediaSources(changes, direction).filter(
+    ({ source }) => source === 'history' || source === 'mux'
+  )
+}
+
 /** Inspect Media-owned provenance without resolving provider metadata or authorizing a restore. */
 export async function inspectHistoryMedia(
   config: JourneyReadsConfig,
@@ -161,9 +170,7 @@ export async function inspectHistoryMedia(
   entry: { id: string; changes: unknown },
   direction: 'undo' | 'redo'
 ): Promise<{ requiresMediaLibrary: boolean }> {
-  const sources = historyMediaSources(entry.changes, direction).filter(
-    ({ source }) => source === 'history' || source === 'mux'
-  )
+  const sources = historyMediaInspectionSources(entry.changes, direction)
   if (!sources.length) return { requiresMediaLibrary: false }
   if (!config.media) throw new Error('DEPENDENCY_UNAVAILABLE')
   return z
