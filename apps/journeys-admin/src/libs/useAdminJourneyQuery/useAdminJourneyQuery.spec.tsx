@@ -81,8 +81,8 @@ import {
 import { MutationActivityLink } from '../apolloClient/MutationActivityLink/MutationActivityLink'
 import { MutationQueueLink } from '../apolloClient/MutationQueueLink'
 import { CREATE_HOST } from '../useHostCreateMutation/useHostCreateMutation'
-import { UPDATE_JOURNEY_HOST } from '../useUpdateJourneyHostMutation/useUpdateJourneyHostMutation'
 import { useHostUpdateMutation } from '../useHostUpdateMutation/useHostUpdateMutation'
+import { UPDATE_JOURNEY_HOST } from '../useUpdateJourneyHostMutation/useUpdateJourneyHostMutation'
 
 import { cancelEditorDrafts, hasUnsavedEditorDraft } from './editorSnapshot'
 import {
