@@ -39,6 +39,7 @@ import {
   JourneyUpdateContext
 } from '../../components/Editor/JourneyUpdateContext'
 import { InlineEditWrapper } from '../../components/Editor/Slider/Content/Canvas/InlineEditWrapper/InlineEditWrapper'
+import { PUBLISH_DRAFT_JOURNEY } from '../../components/Editor/Toolbar/PublishButton/PublishButton'
 import { TYPOGRAPHY_BLOCK_UPDATE_CONTENT } from '../../components/Editor/Slider/Content/Canvas/InlineEditWrapper/TypographyEdit/TypographyEdit'
 import {
   BackgroundColor,
@@ -631,13 +632,148 @@ async function setup(
 }
 
 describe('automatic Admin snapshot application', () => {
+  it.each([
+    ['before entry', false],
+    ['during the entry read', false],
+    ['settles during the entry read', false],
+    ['before entry', true],
+    ['during the entry read', true]
+  ] as const)(
+    'guards entry with Publish %s only on the journey being opened, sameJourney=%s',
+    async (timing, sameJourney) => {
+      const activity = new MutationActivityLink()
+      const snapshots = new EditorSnapshotLink()
+      vi.mocked(getMutationActivity).mockImplementation((ids) =>
+        activity.snapshot(ids)
+      )
+      vi.mocked(getEditorSnapshotLink).mockReturnValue(snapshots)
+      const nextJourney = { ...initialJourney, id: 'journey-b', blocks: [] }
+      const publishedJourney = sameJourney ? nextJourney : initialJourney
+      const remainsPending = timing !== 'settles during the entry read'
+      let publishObserver: Observer<ApolloLink.Result> | undefined
+      let contentObserver: Observer<ApolloLink.Result> | undefined
+      const publishDisposed = vi.fn()
+      const reads: string[] = []
+      const client = new ApolloClient({
+        cache: createCache(),
+        link: ApolloLink.from([
+          snapshots,
+          activity,
+          new MutationQueueLink(),
+          editorDispatchLink,
+          new ApolloLink(
+            (operation) =>
+              new Observable((observer) => {
+                if (operation.operationType === 'subscription') return
+                if (operation.operationType === 'mutation') {
+                  publishObserver = observer
+                  return publishDisposed
+                }
+                const journeyId =
+                  operation.variables.id ??
+                  operation.variables.journeyId ??
+                  operation.variables.journeyIds[0]
+                reads.push(`${journeyId}:${operation.operationName}`)
+                if (operation.operationName === 'GetAdminJourney') {
+                  if (journeyId === nextJourney.id) {
+                    contentObserver = observer
+                    return
+                  }
+                  observer.next({ data: { journey: initialJourney } })
+                } else if (operation.operationName === 'AdminJourneyUpdate') {
+                  observer.next({ data: { adminJourneyUpdate: notice } })
+                } else {
+                  observer.next({ data: { blocks: [] } })
+                }
+                observer.complete()
+              })
+          )
+        ])
+      })
+      const wrapper = ({ children }: { children: ReactElement }) => (
+        <ApolloProvider client={client}>{children}</ApolloProvider>
+      )
+      const view = renderHook(({ id }) => useAdminJourneyQuery(id, 'alice'), {
+        initialProps: { id: initialJourney.id },
+        wrapper
+      })
+      await waitFor(() => expect(view.result.current.loading).toBe(false))
+      const publish = () =>
+        client.mutate({
+          mutation: PUBLISH_DRAFT_JOURNEY,
+          variables: { id: publishedJourney.id },
+          fetchPolicy: 'no-cache',
+          context: { editorSnapshotJourneyId: publishedJourney.id }
+        })
+      let publication: ReturnType<typeof publish> | undefined
+      const settlePublish = async () => {
+        publishObserver?.next({ data: { journeyPublish: publishedJourney } })
+        publishObserver?.complete()
+        expect(await publication).toMatchObject({
+          data: { journeyPublish: { id: publishedJourney.id } }
+        })
+      }
+      if (timing === 'before entry') publication = publish()
+      view.rerender({ id: nextJourney.id })
+      try {
+        const finishContentRead = async () => {
+          await waitFor(() => expect(contentObserver).toBeDefined())
+          const observer = contentObserver
+          contentObserver = undefined
+          observer?.next({ data: { journey: nextJourney } })
+          observer?.complete()
+        }
+        if (timing !== 'before entry') {
+          await waitFor(() => expect(contentObserver).toBeDefined())
+          publication = publish()
+        }
+        if (!remainsPending) await act(settlePublish)
+        if (timing !== 'before entry' || !sameJourney)
+          await act(finishContentRead)
+        expect(activity.snapshot().pending).toBe(Number(remainsPending))
+        if (remainsPending) expect(publishDisposed).not.toHaveBeenCalled()
+        if (sameJourney) {
+          await act(async () => {
+            await new Promise((resolve) => setTimeout(resolve, 300))
+          })
+          expect(view.result.current.loading).toBe(true)
+          expect(view.result.current.data).toBeUndefined()
+          if (timing === 'before entry')
+            expect(
+              reads.filter((read) => read.startsWith(nextJourney.id))
+            ).toEqual([])
+          await act(settlePublish)
+          await act(finishContentRead)
+        }
+        await waitFor(() => expect(view.result.current.loading).toBe(false))
+        expect(view.result.current.data?.journey.id).toBe(nextJourney.id)
+        if (!sameJourney) {
+          expect(activity.snapshot().pending).toBe(Number(remainsPending))
+          if (remainsPending) expect(publishDisposed).not.toHaveBeenCalled()
+          expect(
+            reads.filter((read) => read.startsWith(nextJourney.id))
+          ).toEqual([
+            'journey-b:AdminJourneyUpdate',
+            'journey-b:GetAdminJourney',
+            'journey-b:GetStepBlocksWithPosition',
+            'journey-b:AdminJourneyUpdate'
+          ])
+        }
+      } finally {
+        if (activity.snapshot().pending) await act(settlePublish)
+        view.unmount()
+        client.stop()
+      }
+    }
+  )
+
   it.each(['before entry', 'during the entry read'] as const)(
     'preserves a queued Typography save started %s across reopening the editor',
     async (timing) => {
       const activity = new MutationActivityLink()
       const snapshots = new EditorSnapshotLink()
-      vi.mocked(getMutationActivity).mockImplementation(() =>
-        activity.snapshot()
+      vi.mocked(getMutationActivity).mockImplementation((ids) =>
+        activity.snapshot(ids)
       )
       vi.mocked(getEditorSnapshotLink).mockReturnValue(snapshots)
       let savedJourney = initialJourney
@@ -1183,8 +1319,8 @@ describe('automatic Admin snapshot application', () => {
         ],
         withSliderBlock(initialJourney, 'Image Zoom')
       )
-      vi.mocked(getMutationActivity).mockImplementation(() =>
-        view.activity.snapshot()
+      vi.mocked(getMutationActivity).mockImplementation((ids) =>
+        view.activity.snapshot(ids)
       )
       try {
         const image = startDrag()
@@ -1431,8 +1567,8 @@ describe('automatic Admin snapshot application', () => {
           ],
           withSliderBlock(initialJourney, control)
         )
-        vi.mocked(getMutationActivity).mockImplementation(() =>
-          view.activity.snapshot()
+        vi.mocked(getMutationActivity).mockImplementation((ids) =>
+          view.activity.snapshot(ids)
         )
         try {
           startDrag()
@@ -1574,8 +1710,8 @@ describe('automatic Admin snapshot application', () => {
       ],
       withCardBlur(initialJourney)
     )
-    vi.mocked(getMutationActivity).mockImplementation(() =>
-      view.activity.snapshot()
+    vi.mocked(getMutationActivity).mockImplementation((ids) =>
+      view.activity.snapshot(ids)
     )
     try {
       startBlurDrag()
@@ -1862,8 +1998,8 @@ describe('automatic Admin snapshot application', () => {
         ],
         multiselectJourney(initialJourney, 1, 3)
       )
-      vi.mocked(getMutationActivity).mockImplementation(() =>
-        view.activity.snapshot()
+      vi.mocked(getMutationActivity).mockImplementation((ids) =>
+        view.activity.snapshot(ids)
       )
       try {
         const input = screen.getByRole('spinbutton', {

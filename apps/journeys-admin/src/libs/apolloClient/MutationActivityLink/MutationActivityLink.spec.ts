@@ -10,6 +10,76 @@ import { MutationActivityLink } from './MutationActivityLink'
 const mutation = parse('mutation Save { save }')
 
 describe('MutationActivityLink', () => {
+  it('scopes pending writes and settlement to journey and nested block references', async () => {
+    const activity = new MutationActivityLink()
+    const observers: Observer<ApolloLink.Result>[] = []
+    const client = new ApolloClient({
+      cache: new InMemoryCache(),
+      link: ApolloLink.from([
+        activity,
+        new MutationQueueLink(),
+        new ApolloLink(
+          () =>
+            new Observable((observer) => {
+              observers.push(observer)
+            })
+        )
+      ])
+    })
+    const journeyA = new Set(['journey-a'])
+    const journeyB = new Set(['journey-b', 'heading-b'])
+    const first = client.mutate({ mutation, variables: { id: 'journey-a' } })
+    const queued = client.mutate({
+      mutation,
+      variables: { input: { blocks: [{ id: 'heading-b' }] } }
+    })
+    expect(observers).toHaveLength(1)
+    expect(activity.snapshot(journeyA)).toMatchObject({
+      pending: 1,
+      settled: 0
+    })
+    expect(activity.snapshot(journeyB)).toMatchObject({
+      pending: 1,
+      settled: 0
+    })
+    observers[0].next({ data: { save: true } })
+    observers[0].complete()
+    await first
+    expect(observers).toHaveLength(2)
+    expect(activity.snapshot(journeyA)).toMatchObject({
+      pending: 0,
+      settled: 1
+    })
+    expect(activity.snapshot(journeyB)).toMatchObject({
+      pending: 1,
+      settled: 0
+    })
+    const contextWrite = client.mutate({
+      mutation,
+      context: { editorSnapshotJourneyId: 'journey-b', skipQueue: true }
+    })
+    const rejected = expect(contextWrite).rejects.toThrow('denied')
+    expect(activity.snapshot(journeyB)).toMatchObject({
+      pending: 2,
+      settled: 0
+    })
+    observers[2].error(new Error('denied'))
+    await rejected
+    expect(activity.snapshot(journeyB)).toMatchObject({
+      pending: 1,
+      settled: 2
+    })
+    observers[1].next({ data: { save: true } })
+    observers[1].complete()
+    await queued
+    expect(activity.snapshot(journeyB)).toMatchObject({
+      pending: 0,
+      settled: 3
+    })
+    expect(activity.snapshot()).toEqual({ pending: 0, revision: 3, settled: 3 })
+    client.stop()
+  })
+
   it('tracks debounced and queued writes until they settle, including skipped queues', async () => {
     const activity = new MutationActivityLink()
     const observers: Observer<ApolloLink.Result>[] = []

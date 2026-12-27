@@ -140,7 +140,16 @@ export function useAdminJourneyQuery(id: string, signedInUserId?: string) {
       if (timer) clearTimeout(timer)
       let waitingForEdits = false
       try {
-        const activity = getMutationActivity()
+        const ids = new Set([
+          id,
+          ...(
+            client.readQuery<GetAdminJourney>({
+              query: GET_ADMIN_JOURNEY,
+              variables: { id }
+            })?.journey?.blocks ?? []
+          ).map((block) => block.id)
+        ])
+        const activity = getMutationActivity(ids)
         if (
           (!initialized || targetMcpRevision <= appliedMcpRevision) &&
           (activity.pending > 0 || hasUnsavedEditorDraft())
@@ -174,7 +183,9 @@ export function useAdminJourneyQuery(id: string, signedInUserId?: string) {
         const revision = BigInt(after.currentRevision)
         const mcpRevision = BigInt(after.revision)
         const hasNewMcpEdit = initialized && mcpRevision > appliedMcpRevision
-        const latestActivity = getMutationActivity()
+        for (const block of content.data?.journey?.blocks ?? [])
+          ids.add(block.id)
+        const latestActivity = getMutationActivity(ids)
         // Bracket both payloads with the shared revision. Never combine reads
         // across a commit, or overwrite a save settled during these reads.
         if (
@@ -195,16 +206,6 @@ export function useAdminJourneyQuery(id: string, signedInUserId?: string) {
         }
         if (!content.data?.journey || !positions.data)
           throw new Error('snapshot unavailable')
-        const ids = new Set([
-          id,
-          ...(content.data.journey.blocks ?? []).map((block) => block.id),
-          ...(
-            client.readQuery<GetAdminJourney>({
-              query: GET_ADMIN_JOURNEY,
-              variables: { id }
-            })?.journey?.blocks ?? []
-          ).map((block) => block.id)
-        ])
         if (hasNewMcpEdit) cancelEditorDrafts()
         const apply = (): void => {
           client.cache.batch({
