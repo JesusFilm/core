@@ -16,6 +16,8 @@ Reports live in `coverage/unit-results/<owner>/tests.json`. Cobertura remains at
 
 The MCP unit workflow runs this inventory without application containers or databases. It generates Prisma clients as build artifacts, then retains unit reports. The portable runtime workflow only compiles/builds an image. The main workflow keeps its existing complete workspace/shard checks with the authority units sharded once under API Users. Deleted integration reports are no longer required.
 
+The JSON reporter records Vitest's retry count in each assertion's `meta.mcpRetryCount`. The gate requires zero retries and no retained failure messages, even when the final assertion status is passed. The `mcp-next-steps` inventory includes `tools/scripts/test-mcp-unit.spec.mjs`, which checks the runner contract using the pinned Vitest version. These fixtures run through the existing MCP unit workflow.
+
 ## Review-round inventory additions under #11197
 
 The six Admin specs below use controlled Apollo/network or React Flow dependencies, synthetic identities, local cache state and clocks. They belong in `journeys-admin.files` alongside the existing component units:
