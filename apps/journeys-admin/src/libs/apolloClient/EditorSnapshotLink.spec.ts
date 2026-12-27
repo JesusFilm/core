@@ -87,6 +87,35 @@ function setup(debounce = false) {
 describe('editor snapshot response ordering', () => {
   afterEach(() => vi.useRealTimers())
 
+  it.each(['heading', 'created-journey'])(
+    'refreshes for Journey creation %s only when the snapshot contains its new ID',
+    async (id) => {
+      const view = setup()
+      const settled = vi.fn()
+      view.snapshots.onSettled('journey', settled)
+      const save = view.client.mutate({
+        mutation: gql`
+          mutation Create($team: ID!, $form: JourneyCreateInput!) {
+            created: journeyCreate(teamId: $team, input: $form) {
+              id
+            }
+          }
+        `,
+        variables: {
+          team: 'heading',
+          form: { id, title: 'heading', languageId: 'heading' }
+        }
+      })
+      view.replace()
+      const data = { created: { __typename: 'Journey', id } }
+      view.respond({ data })
+      expect(await save).toMatchObject({ data })
+      expect(settled).toHaveBeenCalledTimes(Number(id === 'heading'))
+      expect(view.read()).toMatchObject({ block: { content: 'Agent' } })
+      view.client.stop()
+    }
+  )
+
   it.each(['heading', 'source-journey'])(
     'preserves duplication of %s into the snapshot Team without refreshing',
     async (id) => {

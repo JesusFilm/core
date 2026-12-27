@@ -6,6 +6,7 @@ const writeTargetArguments: Readonly<Record<string, readonly string[]>> = {
   hostCreate: [],
   hostUpdate: ['id'],
   hostDelete: ['id'],
+  journeyCreate: ['input'],
   journeyDuplicate: [],
   journeyProfileUpdate: [],
   journeyUpdate: ['id'],
@@ -36,10 +37,16 @@ export function mutationWriteReferences(
     for (const argument of selection.arguments ?? []) {
       if (targetArguments && !targetArguments.includes(argument.name.value))
         continue
-      collectReferences(
-        valueFromASTUntyped(argument.value, operation.variables),
-        references
+      const value: unknown = valueFromASTUntyped(
+        argument.value,
+        operation.variables
       )
+      if (selection.name.value === 'journeyCreate') {
+        if (value != null && typeof value === 'object' && 'id' in value)
+          collectReferences(value.id, references)
+        continue
+      }
+      collectReferences(value, references)
     }
   }
   return references

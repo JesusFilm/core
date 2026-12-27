@@ -83,6 +83,7 @@ import { MutationActivityLink } from '../apolloClient/MutationActivityLink/Mutat
 import { MutationQueueLink } from '../apolloClient/MutationQueueLink'
 import { CREATE_HOST } from '../useHostCreateMutation/useHostCreateMutation'
 import { useHostUpdateMutation } from '../useHostUpdateMutation/useHostUpdateMutation'
+import { CREATE_JOURNEY } from '../useJourneyCreateMutation/useJourneyCreateMutation'
 import { UPDATE_JOURNEY_HOST } from '../useUpdateJourneyHostMutation/useUpdateJourneyHostMutation'
 
 import { cancelEditorDrafts, hasUnsavedEditorDraft } from './editorSnapshot'
@@ -660,7 +661,9 @@ describe('automatic Admin snapshot application', () => {
           'Host creation with absent Host',
           'Journey duplication into the same Team',
           'Journey duplication from the opened Journey',
-          'existing Host assignment'
+          'existing Host assignment',
+          'Journey creation with different Host',
+          'Journey creation with absent Host'
         ].map((write) => ({ cached, timing, write }))
       )
     )
@@ -722,6 +725,49 @@ describe('automatic Admin snapshot application', () => {
               }
             },
             operationName: 'CreateHost'
+          }
+        if (write.startsWith('Journey creation'))
+          return {
+            mutation: CREATE_JOURNEY,
+            variables: {
+              journeyId: 'created-journey',
+              title: nextJourney.id,
+              description: 'Created description',
+              stepId: 'created-step',
+              cardId: 'created-card',
+              imageId: 'created-image',
+              alt: 'Created image',
+              headlineTypographyContent: 'Created headline',
+              bodyTypographyContent: 'Created body',
+              captionTypographyContent: 'Created caption',
+              teamId: 'team-a'
+            },
+            data: {
+              journeyCreate: {
+                ...initialJourney,
+                id: 'created-journey',
+                title: nextJourney.id
+              },
+              stepBlockCreate: { __typename: 'StepBlock', id: 'created-step' },
+              cardBlockCreate: { __typename: 'CardBlock', id: 'created-card' },
+              imageBlockCreate: {
+                __typename: 'ImageBlock',
+                id: 'created-image'
+              },
+              headlineTypographyBlockCreate: {
+                __typename: 'TypographyBlock',
+                id: 'created-headline'
+              },
+              bodyTypographyBlockCreate: {
+                __typename: 'TypographyBlock',
+                id: 'created-body'
+              },
+              captionTypographyBlockCreate: {
+                __typename: 'TypographyBlock',
+                id: 'created-caption'
+              }
+            },
+            operationName: 'CreateJourney'
           }
         if (write.startsWith('Journey duplication'))
           return {

@@ -16,6 +16,57 @@ const mutation = parse(`
 describe('MutationActivityLink', () => {
   it.each([
     {
+      name: 'an aliased Journey creation with renamed variables',
+      document: `mutation Create($team: ID!, $form: JourneyCreateInput!) {
+        created: journeyCreate(teamId: $team, input: $form) { id }
+      }`,
+      variables: {
+        team: 'authorization-team',
+        form: {
+          id: 'created-journey',
+          title: 'journey-b',
+          description: 'authorization-team',
+          languageId: 'journey-b'
+        }
+      },
+      data: { created: { id: 'created-journey' } },
+      targets: ['created-journey']
+    },
+    {
+      name: 'literal Journey creation without a client ID',
+      document: `mutation Create {
+        journeyCreate(teamId: "authorization-team", input: { title: "journey-b", languageId: "journey-b" }) { id }
+      }`,
+      variables: {},
+      data: { journeyCreate: { id: 'created-journey' } },
+      targets: []
+    },
+    {
+      name: 'literal Journey creation combined with owned records and shared writes',
+      document: `mutation CreateAndRename {
+        journeyCreate(teamId: "authorization-team", input: { id: "created-journey", title: "journey-b", languageId: "journey-b" }) { id }
+        stepBlockCreate(input: { id: "created-step", journeyId: "created-journey" }) { id }
+        cardBlockCreate(input: { id: "created-card", parentBlockId: "created-step", journeyId: "created-journey" }) { id }
+        hostUpdate(id: "written-host", teamId: "authorization-team", input: { title: "journey-b" }) { id }
+        teamUpdate(id: "written-team", input: { title: "journey-b" }) { id }
+      }`,
+      variables: {},
+      data: {
+        journeyCreate: { id: 'created-journey' },
+        stepBlockCreate: { id: 'created-step' },
+        cardBlockCreate: { id: 'created-card' },
+        hostUpdate: { id: 'written-host' },
+        teamUpdate: { id: 'written-team' }
+      },
+      targets: [
+        'created-journey',
+        'created-step',
+        'created-card',
+        'written-host',
+        'written-team'
+      ]
+    },
+    {
       name: 'renamed variables and an aliased Host field',
       document: `mutation Rename($host: ID!, $team: ID!, $input: HostUpdateInput) {
         renamed: hostUpdate(id: $host, teamId: $team, input: $input) { id }
