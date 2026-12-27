@@ -4,7 +4,11 @@ import { fakeCampaignWrite } from '../../../../test/campaignWrite'
 import { prismaMock } from '../../../../test/prismaMock'
 import type { AuthenticatedContext } from '../../authScopes'
 import { builder } from '../../builder'
-import { resolveJourneyId } from '../journeyLink'
+import {
+  parseJourneyLink,
+  resolveJourneyId,
+  resolveShareLanguageJourney
+} from '../journeyLink'
 
 import { authorizeRegionLanguageUpdate } from './service'
 
@@ -24,7 +28,11 @@ vi.mock('./inputs', () => ({
   CampaignRegionLanguageUpdateInput: 'CampaignRegionLanguageUpdateInput'
 }))
 vi.mock('../campaignWrite', () => ({ campaignWrite: vi.fn() }))
-vi.mock('../journeyLink', () => ({ resolveJourneyId: vi.fn() }))
+vi.mock('../journeyLink', () => ({
+  parseJourneyLink: vi.fn(() => ({ slug: 'previewed-slug' })),
+  resolveJourneyId: vi.fn(),
+  resolveShareLanguageJourney: vi.fn()
+}))
 vi.mock('./service', () => ({ authorizeRegionLanguageUpdate: vi.fn() }))
 
 const { resolve } = builder as unknown as ReturnType<
@@ -43,7 +51,13 @@ const context: AuthenticatedContext = {
 type SnapshotArgs = {
   id: string
   expectedJourneyId?: string
-  input?: { title: string; description: string; snapshotEdited: boolean }
+  expectedUrlJourneyId?: string
+  input?: {
+    title?: string
+    description?: string
+    snapshotEdited?: boolean
+    url?: string
+  }
 }
 const refresh = resolve<
   [object, null, SnapshotArgs, AuthenticatedContext],
@@ -198,5 +212,126 @@ describe('Share Language snapshot Journey guards', () => {
       ).not.toHaveBeenCalled()
       expect(prismaMock.campaignRegionLanguage.update).not.toHaveBeenCalled()
     })
+  })
+})
+
+describe('Share Language previewed URL Journey guard', () => {
+  const url = 'https://your.nextstep.is/previewed-slug'
+
+  beforeEach(() => {
+    vi.mocked(authorizeRegionLanguageUpdate).mockReset()
+    vi.mocked(resolveShareLanguageJourney).mockReset()
+    fakeCampaignWrite(prismaMock)
+    vi.mocked(authorizeRegionLanguageUpdate).mockResolvedValue(
+      campaignRegionLanguageWithAcl(
+        campaignFactory().withRegion('EUR').build(),
+        'eurRegionId',
+        '529',
+        { journeyId: null }
+      )
+    )
+    vi.mocked(resolveShareLanguageJourney).mockResolvedValue(journey as never)
+    prismaMock.campaignRegionLanguage.findUniqueOrThrow.mockResolvedValue({
+      journeyId: journey.id,
+      qrCode: { toJourneyId: journey.id }
+    } as never)
+    prismaMock.campaignRegionLanguage.update.mockResolvedValue({
+      id: 'eurRegionId-529',
+      journeyId: journey.id,
+      journey
+    } as never)
+  })
+
+  it.each([null, 'previous-journey', 'journey-b'])(
+    'rejects a reassigned URL before any write, even when the current row links %s',
+    async (currentJourneyId) => {
+      prismaMock.campaignRegionLanguage.findUniqueOrThrow.mockResolvedValue({
+        journeyId: currentJourneyId,
+        qrCode: { toJourneyId: 'journey-b' }
+      } as never)
+      vi.mocked(resolveShareLanguageJourney).mockResolvedValue({
+        ...journey,
+        id: 'journey-b',
+        title: 'Old Journey B title'
+      } as never)
+      prismaMock.campaignRegionLanguage.update.mockResolvedValue({
+        id: 'eurRegionId-529',
+        journeyId: 'journey-b',
+        journey: { ...journey, id: 'journey-b', title: 'Old Journey B title' }
+      } as never)
+      await expect(
+        update(
+          {},
+          null,
+          {
+            id: 'eurRegionId-529',
+            expectedUrlJourneyId: journey.id,
+            input: { url }
+          },
+          context
+        )
+      ).rejects.toMatchObject({
+        extensions: { code: 'CONFLICT', field: 'url' }
+      })
+      expect(
+        prismaMock.campaignRegionLanguage.findUniqueOrThrow
+      ).not.toHaveBeenCalled()
+      expect(prismaMock.campaignRegionLanguage.update).not.toHaveBeenCalled()
+    }
+  )
+
+  it('accepts the previewed Journey independently of the previously linked Journey and preserves the actual result', async () => {
+    const result = await update(
+      {},
+      null,
+      {
+        id: 'eurRegionId-529',
+        expectedUrlJourneyId: journey.id,
+        input: { url }
+      },
+      context
+    )
+    expect(result).toMatchObject({ journeyId: journey.id, journey })
+    expect(parseJourneyLink).toHaveBeenCalledWith(url)
+    expect(resolveShareLanguageJourney).toHaveBeenCalledWith(
+      { slug: 'previewed-slug' },
+      'url',
+      context.user
+    )
+    expect(prismaMock.campaignRegionLanguage.update).toHaveBeenCalledTimes(1)
+  })
+
+  it('preserves the Journey access refusal before checking the expected URL target', async () => {
+    const denied = new Error(
+      'You can only link a journey whose stats you can see'
+    )
+    vi.mocked(resolveShareLanguageJourney).mockRejectedValue(denied)
+    await expect(
+      update(
+        {},
+        null,
+        {
+          id: 'eurRegionId-529',
+          expectedUrlJourneyId: journey.id,
+          input: { url }
+        },
+        context
+      )
+    ).rejects.toBe(denied)
+    expect(prismaMock.campaignRegionLanguage.update).not.toHaveBeenCalled()
+  })
+
+  it('preserves legacy URL callers without an expected target', async () => {
+    await expect(
+      update(
+        {},
+        null,
+        {
+          id: 'eurRegionId-529',
+          input: { url }
+        },
+        context
+      )
+    ).resolves.toMatchObject({ journeyId: journey.id, journey })
   })
 })

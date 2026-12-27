@@ -73,6 +73,9 @@ function updateMock(
       variables: {
         id,
         input,
+        ...(typeof input.url === 'string'
+          ? { expectedUrlJourneyId: frJourney.id }
+          : {}),
         ...(expectedJourneyId != null ? { expectedJourneyId } : {})
       }
     },
@@ -84,7 +87,13 @@ function refusedMock(id: string, input: Record<string, unknown>): SpyMock {
   return {
     request: {
       query: CAMPAIGN_REGION_LANGUAGE_UPDATE,
-      variables: { id, input }
+      variables: {
+        id,
+        input,
+        ...(typeof input.url === 'string'
+          ? { expectedUrlJourneyId: frJourney.id }
+          : {})
+      }
     },
     result: vi.fn(() => ({
       errors: [
@@ -270,6 +279,34 @@ describe('useCampaignRegionLanguageLinkCommand', () => {
       expect(
         screen.getByTestId(action === 'Link French' ? 'French' : 'English')
       ).toHaveTextContent(frJourney.id)
+    }
+  )
+
+  it.each(['Link French', 'Swap English'])(
+    'rejects a changed URL during %s without adding a command or changing the row',
+    async (action) => {
+      const row = action === 'Link French' ? eurFrench : eurEnglish
+      const refused = {
+        ...updateMock(row.id, { url: FRENCH_URL }, row),
+        result: vi.fn(() => ({
+          errors: [
+            new GraphQLError(
+              'This journey link changed; refresh and try again',
+              { extensions: { code: 'CONFLICT', field: 'url' } }
+            )
+          ]
+        }))
+      }
+      renderHarness([refused])
+      const rowId = action === 'Link French' ? 'French' : 'English'
+      const before = (await screen.findByTestId(rowId)).textContent
+      fireEvent.click(screen.getByRole('button', { name: action }))
+      expect(await screen.findByTestId('PasteError')).toHaveTextContent(
+        'This journey link changed; refresh and try again'
+      )
+      expect(refused.result).toHaveBeenCalledTimes(1)
+      expect(screen.getByTestId('CommandCount')).toHaveTextContent('0')
+      expect(screen.getByTestId(rowId).textContent).toBe(before)
     }
   )
 

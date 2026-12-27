@@ -48,7 +48,11 @@ export function useCampaignRegionLanguageLinkCommand(): ShareLanguageLinkCommand
       previewLanguageId: state.previewLanguageId
     }
     const { data } = await languageUpdate({
-      variables: { id: regionLanguage.id, input: { url } },
+      variables: {
+        id: regionLanguage.id,
+        input: { url },
+        expectedUrlJourneyId: journey.id
+      },
       context: { editorSnapshotWriteIds: [journey.id] }
     })
     const linkedJourneyId = data?.campaignRegionLanguageUpdate.journeyId
@@ -91,9 +95,11 @@ export function useCampaignRegionLanguageLinkCommand(): ShareLanguageLinkCommand
         await languageUpdate({
           variables: {
             id: regionLanguage.id,
-            input:
-              linkedJourneyId != null ? { journeyId: linkedJourneyId } : { url }
-          }
+            ...(linkedJourneyId != null
+              ? { input: { journeyId: linkedJourneyId } }
+              : { input: { url }, expectedUrlJourneyId: journey.id })
+          },
+          context: { editorSnapshotWriteIds: [linkedJourneyId ?? journey.id] }
         })
     })
   }

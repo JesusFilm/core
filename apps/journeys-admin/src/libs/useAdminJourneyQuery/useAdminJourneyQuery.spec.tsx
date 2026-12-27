@@ -769,7 +769,9 @@ describe('automatic Admin snapshot application', () => {
               ? { id: row.id, expectedJourneyId: linkedId }
               : {
                   id: row.id,
-                  ...(restore ? { expectedJourneyId: linkedId } : {}),
+                  ...(restore
+                    ? { expectedJourneyId: linkedId }
+                    : { expectedUrlJourneyId: linkedId }),
                   input: restore
                     ? {
                         title: 'Restored Share Language title',

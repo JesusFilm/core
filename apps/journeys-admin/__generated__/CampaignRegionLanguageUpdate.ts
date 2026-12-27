@@ -99,6 +99,7 @@ export interface CampaignRegionLanguageUpdate {
    * - FORBIDDEN (field: `url` / `journeyId`): "You can only link a journey whose stats you can see".
    * - BAD_USER_INPUT (field: `url` / `journeyId`): not a journey link, or "Journey not found or not published".
    * - BAD_USER_INPUT (field: `title` / `description`): over the length cap.
+   * - CONFLICT (field: `url`): the URL resolved to a different Journey than expectedUrlJourneyId; refresh the preview and retry.
    * - BAD_USER_INPUT (field: the field): `null` on a field that cannot be null. An omitted field is left alone; a field documented as nullable takes `null`.
    */
   campaignRegionLanguageUpdate: CampaignRegionLanguageUpdate_campaignRegionLanguageUpdate;
@@ -108,4 +109,5 @@ export interface CampaignRegionLanguageUpdateVariables {
   id: string;
   input: CampaignRegionLanguageUpdateInput;
   expectedJourneyId?: string | null;
+  expectedUrlJourneyId?: string | null;
 }

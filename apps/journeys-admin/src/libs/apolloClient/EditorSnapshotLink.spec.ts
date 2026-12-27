@@ -153,7 +153,7 @@ describe('editor snapshot response ordering', () => {
     view.client.stop()
   })
 
-  it.each(['refresh', 'restore'] as const)(
+  it.each(['refresh', 'restore', 'link'] as const)(
     'tracks the linked Journey across snapshot replacement for Share Language %s and preserves its result',
     async (action) => {
       const view = setup()
@@ -172,12 +172,19 @@ describe('editor snapshot response ordering', () => {
             ? { id: eurEnglish.id, expectedJourneyId: journeyId }
             : {
                 id: eurEnglish.id,
-                expectedJourneyId: journeyId,
-                input: {
-                  title: 'Restored text',
-                  description: 'Restored description',
-                  snapshotEdited: true
-                }
+                ...(action === 'link'
+                  ? {
+                      expectedUrlJourneyId: journeyId,
+                      input: { url: 'https://your.nextstep.is/linked' }
+                    }
+                  : {
+                      expectedJourneyId: journeyId,
+                      input: {
+                        title: 'Restored text',
+                        description: 'Restored description',
+                        snapshotEdited: true
+                      }
+                    })
               },
         context: { editorSnapshotWriteIds: [journeyId] }
       })
