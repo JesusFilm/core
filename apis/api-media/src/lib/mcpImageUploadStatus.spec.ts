@@ -3,9 +3,9 @@ import { mockDeep } from 'vitest-mock-extended'
 import { prismaMock } from '../../test/prismaMock'
 
 import { cloudflareUploadProvider } from './mcpImageProvider'
-import { retainUploadObservation } from './mcpMediaUploadEvidence'
 import { mcpImageUploadComplete } from './mcpImageUploadStatus'
 import { type McpUploadContext, uploadBindingMatches } from './mcpMediaUpload'
+import { retainUploadObservation } from './mcpMediaUploadEvidence'
 
 const provider = vi.hoisted(() => ({ status: vi.fn() }))
 vi.mock('./mcpImageProvider', () => ({
