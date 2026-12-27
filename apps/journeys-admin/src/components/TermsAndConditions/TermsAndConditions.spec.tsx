@@ -20,6 +20,7 @@ import { UpdateLastActiveTeamId } from '../../../__generated__/UpdateLastActiveT
 import { User } from '../../libs/auth/authContext'
 import { TEAM_CREATE } from '../../libs/useTeamCreateMutation/useTeamCreateMutation'
 import { ONBOARDING_TEMPLATE_ID } from '../Team/TeamOnboarding/TeamOnboarding'
+import { ThemeProvider } from '../ThemeProvider'
 
 import { JOURNEY_PROFILE_CREATE } from './TermsAndConditions'
 
@@ -421,7 +422,8 @@ describe('TermsAndConditions', () => {
             <TermsAndConditions />
           </TeamProvider>
         </SnackbarProvider>
-      </MockedProvider>
+      </MockedProvider>,
+      { wrapper: ThemeProvider }
     )
 
     fireEvent.click(getByRole('checkbox'))
@@ -735,7 +737,8 @@ describe('TermsAndConditions', () => {
             <TermsAndConditions />
           </TeamProvider>
         </SnackbarProvider>
-      </MockedProvider>
+      </MockedProvider>,
+      { wrapper: ThemeProvider }
     )
 
     // Wait for TeamProvider query to resolve with existing team data

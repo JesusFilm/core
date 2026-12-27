@@ -20,6 +20,7 @@ import { TeamCreate } from '../../../../__generated__/TeamCreate'
 import { UpdateLastActiveTeamId } from '../../../../__generated__/UpdateLastActiveTeamId'
 import { User } from '../../../libs/auth/authContext'
 import { TEAM_CREATE } from '../../../libs/useTeamCreateMutation/useTeamCreateMutation'
+import { ThemeProvider } from '../../ThemeProvider'
 
 import { ONBOARDING_TEMPLATE_ID } from './TeamOnboarding'
 
@@ -366,7 +367,8 @@ describe('TeamOnboarding', () => {
             <TestComponent />
           </TeamProvider>
         </SnackbarProvider>
-      </MockedProvider>
+      </MockedProvider>,
+      { wrapper: ThemeProvider }
     )
     fireEvent.change(getAllByRole('textbox')[0], {
       target: { value: 'Team Title' }

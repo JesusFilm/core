@@ -114,6 +114,19 @@ describe('redirectToApp', () => {
     expect(redirectToApp(buildCtx(value)).redirect.destination).toBe('/')
   })
 
+  it.each(['outside.example', '[', ''])(
+    'only accepts paths for an unknown or invalid host %s',
+    (host) => {
+      expect(
+        redirectToApp(buildCtx('/templates', host)).redirect.destination
+      ).toBe('/templates')
+      expect(
+        redirectToApp(buildCtx('https://admin.nextstep.is/templates', host))
+          .redirect.destination
+      ).toBe('/')
+    }
+  )
+
   it('ignores repeated destinations', () => {
     const result = redirectToApp(buildCtx(['/templates', '/reports']))
     expect(result.redirect.destination).toBe('/')
@@ -121,8 +134,10 @@ describe('redirectToApp', () => {
 
   it.each([
     ['admin-stage.nextstep.is', 'https'],
+    ['admin.nextstep.is:443', 'https'],
     ['journeys-admin-preview-jesusfilm.vercel.app', 'https'],
-    ['localhost:4200', 'http']
+    ['localhost:4200', 'http'],
+    ['localhost:4200', 'https']
   ])('keeps same-origin returns on %s local', (host, protocol) => {
     const path = '/templates/abc/quick?newAccount=true#start'
     const ctx = buildCtx(`${protocol}://${host}${path}`, host, protocol)
@@ -151,6 +166,16 @@ describe('redirectToApp', () => {
       )
     )
     expect(result.redirect.destination).toBe('/journeys/abc')
+  })
+
+  it('normalizes the default port for configured development hosts', () => {
+    process.env.NEXT_PUBLIC_DEV_HOSTS = JSON.stringify({ local: 'dev.example' })
+    const ctx = buildCtx(
+      'http://dev.example/templates',
+      'dev.example:80',
+      'http'
+    )
+    expect(redirectToApp(ctx).redirect.destination).toBe('/templates')
   })
 
   it('rejects absolute URL to a dev host when NEXT_PUBLIC_DEV_HOSTS is unset', () => {

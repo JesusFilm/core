@@ -58,11 +58,7 @@ export function redirectToLogin(ctx: GetServerSidePropsContext): {
   }
 }
 
-const ALLOWED_REDIRECT_HOSTS = [
-  'localhost:4200',
-  'admin.nextstep.is',
-  'admin-stage.nextstep.is'
-]
+const ALLOWED_REDIRECT_HOSTS = ['admin.nextstep.is', 'admin-stage.nextstep.is']
 
 /**
  * In dev, developer hostnames listed in `NEXT_PUBLIC_DEV_HOSTS` (Doppler
@@ -72,23 +68,30 @@ const ALLOWED_REDIRECT_HOSTS = [
  * an optional `:port` suffix.
  * See docs/development/tailscale-dev-access.md.
  */
+function isDevelopmentHost(host: string): boolean {
+  return host === 'localhost:4200' || isDevHost(host.split(':')[0])
+}
+
 export function isAllowedRedirectHost(host: string): boolean {
-  if (allowedHost(host, ALLOWED_REDIRECT_HOSTS)) return true
-  const hostWithoutPort = host.split(':')[0]
-  if (isDevHost(hostWithoutPort)) return true
-  return false
+  return allowedHost(host, ALLOWED_REDIRECT_HOSTS) || isDevelopmentHost(host)
 }
 
 function getRedirectOrigin({
   headers
 }: GetServerSidePropsContext['req']): string | undefined {
   const host = headers.host?.toLowerCase()
-  if (host == null || !isAllowedRedirectHost(host)) return
+  if (host == null) return
 
-  const isLocal = host === 'localhost:4200' || isDevHost(host.split(':')[0])
   const protocol =
-    isLocal && headers['x-forwarded-proto'] !== 'https' ? 'http' : 'https'
-  return `${protocol}://${host}`
+    isDevelopmentHost(host) && headers['x-forwarded-proto'] !== 'https'
+      ? 'http'
+      : 'https'
+  try {
+    const url = new URL(`${protocol}://${host}`)
+    if (isAllowedRedirectHost(url.host)) return url.origin
+  } catch {
+    return
+  }
 }
 
 export function redirectToApp(ctx: GetServerSidePropsContext): {

@@ -1,4 +1,4 @@
-import { ApolloClient, NormalizedCacheObject } from '@apollo/client'
+import { ApolloClient } from '@apollo/client'
 
 import { GetJourneyProfileAndTeams } from '../../../__generated__/GetJourneyProfileAndTeams'
 import { GET_ME } from '../../components/PageWrapper/NavigationDrawer/UserNavigation'
@@ -267,7 +267,10 @@ describe('checkConditionalRedirect', () => {
 
   it.each([
     { search: '' },
-    { search: '?redirect=/templates&redirect=/reports' }
+    { search: '?redirect=/templates&redirect=/reports' },
+    { search: '?redirect=https://outside.example' },
+    { search: '?redirect=/%5Coutside.example' },
+    { search: '?redirect=/one/..//outside.example' }
   ])('uses root after terms for $search', async ({ search }) => {
     const data: GetJourneyProfileAndTeams = {
       getJourneyProfile: {
@@ -573,38 +576,6 @@ describe('checkConditionalRedirect', () => {
         variables: { input: { redirect: '/?redirect=//evil.example' } }
       })
     )
-  })
-
-  it.each([
-    'https://evil.example',
-    '/\\outside.example',
-    '/one/..//outside.example'
-  ])('falls back to root after terms for %s', async (redirect) => {
-    const data: GetJourneyProfileAndTeams = {
-      getJourneyProfile: {
-        id: 'profile.id',
-        userId: 'user.id',
-        acceptedTermsAt: '1970-01-01T00:00:00.000Z',
-        __typename: 'JourneyProfile'
-      },
-      teams: [{ id: 'teamId', __typename: 'Team' }]
-    }
-    const apolloClient = {
-      query: vi
-        .fn()
-        .mockResolvedValue({ data })
-        .mockResolvedValueOnce({ data: meData })
-    } as unknown as ApolloClient
-    expect(
-      await checkConditionalRedirect({
-        apolloClient,
-        resolvedUrl:
-          '/users/terms-and-conditions?redirect=' + encodeURIComponent(redirect)
-      })
-    ).toEqual({
-      destination: '/',
-      permanent: false
-    })
   })
 
   it('skip teams new if teams empty and template quick without teamName', async () => {
