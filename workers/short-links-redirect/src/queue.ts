@@ -72,7 +72,6 @@ export function toRedirectEventRow(event: RedirectEvent): RedirectEventRow {
   }
 }
 
-/** Without trailing slashes; a loop rather than `/\/+$/`, which is quadratic on long runs of `/`. */
 function stripTrailingSlashes(value: string): string {
   let end = value.length
   while (end > 0 && value[end - 1] === '/') end -= 1

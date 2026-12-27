@@ -9,28 +9,21 @@ declare module '@mui/material/styles' {
     overline2: React.CSSProperties
   }
 
-  // allow configuration using `createTheme`
   interface TypographyVariantsOptions {
     overline1?: React.CSSProperties
     overline2?: React.CSSProperties
   }
 }
 
-// Update the Typography's variant prop options
 declare module '@mui/material/Typography' {
   interface TypographyPropsVariantOverrides {
     overline1: true
     overline2: true
-    // Disabling unused variants here disables for all themes
-    // overline: false
-    // caption: false
   }
 }
 
 type ValueOf<T> = T[keyof T]
 
-// Converts pixel to rem
-// px divided by base fontsize returns rem
 const pxToRem = (pixel: number, fontSize: number): number => pixel / fontSize
 
 export const typography = {
@@ -82,7 +75,6 @@ export const typography = {
       fontSize: 33
     }
   },
-  // TODO: H6 on Figma?
   h6: {
     fontSize: 16,
     fontWeight: 500,
@@ -119,9 +111,7 @@ export const typography = {
     lineHeight: pxToRem(20, 14),
     fontFamily: 'var(--font-noto-serif)'
   },
-  // TODO: use same mobile overline styles for both
   overline1: {
-    // overline inherits from body1 so font needs to be overridden
     fontFamily: 'var(--font-apercu-pro)',
     fontSize: 14,
     fontWeight: 700,
@@ -134,7 +124,6 @@ export const typography = {
     }
   },
   overline2: {
-    // overline inherits from body1 so font needs to be overridden
     fontFamily: 'var(--font-apercu-pro)',
     fontSize: 14,
     fontWeight: 700,

@@ -1,6 +1,5 @@
 import { createSvgIcon } from '@mui/material/utils'
 
-// Authored on a 100x100 grid; scaled to the 24x24 SvgIcon viewBox.
 export default createSvgIcon(
   <g transform="scale(0.24)">
     <g transform="translate(5.6,18.2) scale(1.15)">

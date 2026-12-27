@@ -1,3 +1,6 @@
+import { createHash } from 'node:crypto'
+import { readFileSync } from 'node:fs'
+
 const LICENSE =
   /copyright|\(c\)|©|SPDX-License-Identifier|licensed under|\blicen[cs]e:|all rights reserved/i
 const LINK = /https?:\/\/[a-z0-9][\w-]*(?:\.[\w-]+)+/i
@@ -320,11 +323,16 @@ export const noCommentsRule = {
   }
 }
 
+function ruleSourceVersion() {
+  const source = readFileSync(new URL(import.meta.url))
+  return `0.0.0-${createHash('sha256').update(source).digest('hex').slice(0, 12)}`
+}
+
 /**
  * The repo's local ESLint plugin. Register it once per config, under `core`.
  */
 export const corePlugin = {
-  meta: { name: '@core/eslint-rules' },
+  meta: { name: '@core/eslint-rules', version: ruleSourceVersion() },
   rules: { 'no-comments': noCommentsRule }
 }
 

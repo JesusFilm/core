@@ -22,11 +22,11 @@ export async function processSubtitleFile(
   contentLength: number,
   summary: ProcessingSummary
 ): Promise<void> {
-  const match = file.match(SUBTITLE_FILENAME_REGEX)
-  if (!match) return
+  const groups = file.match(SUBTITLE_FILENAME_REGEX)?.groups
+  if (!groups) return
 
-  const [, videoId, editionName, rawLanguageId, extraField, fileExtension] =
-    match
+  const { videoId, editionName, rawLanguageId, extraField, fileExtension } =
+    groups
   const languageId = rawLanguageId.trim()
   const edition = editionName.toLowerCase()
 

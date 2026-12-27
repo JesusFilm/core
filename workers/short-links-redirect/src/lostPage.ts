@@ -1,8 +1,3 @@
-/**
- * The "lost page" 404 (same copy as
- * `apps/short-links/src/app/[hostname]/[...pathname]/not-found.tsx`).
- * Plain HTML with inline CSS so the hot path never fetches an asset.
- */
 export const LOST_PAGE_TITLE = "We've Lost This Page"
 
 export const LOST_PAGE_DESCRIPTION =

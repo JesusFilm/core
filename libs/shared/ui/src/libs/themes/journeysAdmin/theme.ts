@@ -14,5 +14,4 @@ export const adminTheme = {
   ...adminSpacing
 }
 
-// admin only available in light mode
 export const adminLight = createTheme(adminTheme)

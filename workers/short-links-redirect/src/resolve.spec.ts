@@ -51,8 +51,7 @@ describe('resolve', () => {
       kind: 'redirect',
       status: 301,
       source: 'link',
-      pathname: 'abc',
-      resolvedFrom: 'kv',
+      scan: { pathname: 'abc', resolvedFrom: 'kv' },
       location: 'https://www.jesusfilm.org/watch/jesus.html?utm_source=yt'
     })
   })
@@ -158,9 +157,7 @@ describe('resolve', () => {
       location: 'https://domain.example/',
       status: 302,
       source: 'domainFallback',
-      record,
-      pathname: 'abc',
-      resolvedFrom: 'kv'
+      scan: { record, pathname: 'abc', resolvedFrom: 'kv' }
     })
   })
 

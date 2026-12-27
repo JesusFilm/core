@@ -70,7 +70,6 @@ const Template: StoryObj<typeof LanguageAutocomplete> = {
           alignItems: 'flex-start'
         }}
       >
-        {/* LANGUAGE AUTOCOMPLETE */}
         <LanguageAutocomplete
           onChange={noop}
           value={languages[0]}

@@ -5,10 +5,9 @@ import { GetServerSidePropsContext } from 'next'
 import { useRouter } from 'next/router'
 import { useTranslation } from 'next-i18next/pages'
 import { NextSeo } from 'next-seo'
-import { ReactElement, useEffect } from 'react'
+import { ReactElement } from 'react'
 
 import { JourneyProvider } from '@core/journeys/ui/JourneyProvider'
-import { useTeam } from '@core/journeys/ui/TeamProvider'
 import { TemplateView } from '@core/journeys/ui/TemplateView'
 import { GET_JOURNEY, useJourneyQuery } from '@core/journeys/ui/useJourneyQuery'
 import { GET_JOURNEYS } from '@core/journeys/ui/useJourneysQuery'
@@ -38,14 +37,6 @@ function TemplateDetailsPage(): ReactElement {
       skipRoutingFilter: true
     }
   })
-  const { activeTeam, refetch, query } = useTeam()
-
-  useEffect(() => {
-    if (activeTeam == null) {
-      void refetch()
-    }
-  }, [user?.id, query, activeTeam, refetch])
-
   const userSignedIn = user?.id != null
 
   return (

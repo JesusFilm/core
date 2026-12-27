@@ -1,6 +1,5 @@
 import { sharedUiConfig } from '../sharedUiConfig'
 
-// Simple components are not responsive, simplify VR testing
 export const simpleComponentConfig = {
   ...sharedUiConfig,
   parameters: {

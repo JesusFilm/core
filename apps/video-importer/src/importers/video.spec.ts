@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { afterEach, before, describe, it, mock } from 'node:test'
 
-import { createProcessingSummary, type ProcessingSummary } from '../types'
+import { type ProcessingSummary, createProcessingSummary } from '../types'
 
 const validateVideoAndEditionMock = mock.fn()
 const getVideoMetadataMock = mock.fn()

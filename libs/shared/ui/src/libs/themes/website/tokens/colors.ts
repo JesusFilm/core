@@ -1,9 +1,5 @@
-import {
-  ThemeOptions
-  // SimplePaletteColorOptions
-} from '@mui/material/styles'
+import { ThemeOptions } from '@mui/material/styles'
 
-// TODO: clarify palette with UX
 const palette = {
   0: '#FFFFFF'
 }
@@ -49,7 +45,6 @@ export const websiteColorsDark: Required<Pick<ThemeOptions, 'palette'>> = {
       contrastText: palette[0]
     },
     error: websiteColorsLight.palette.error,
-    // TODO: Check this
     text: {
       primary: palette[0],
       secondary: '#4D4D4D',

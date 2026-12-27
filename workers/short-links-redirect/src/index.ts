@@ -28,8 +28,6 @@ function redirectResponse(location: string, status: number): Response {
   })
 }
 
-// Never slugs: well-known probes. Hono dispatches HEAD through the GET
-// handlers and strips the body.
 app.get('/.well-known/*', () => plainNotFound())
 
 app.get('*', async (c) => {
@@ -38,8 +36,6 @@ app.get('*', async (c) => {
 
   const domain = await loadDomain(c.env, c.executionCtx, host)
 
-  // `/favicon.ico` and `/robots.txt` are never slugs either, but on a domain
-  // whose root redirects they follow the domain; no scan event.
   if (isRootAssetPath(url.pathname)) {
     if (domain == null) return plainNotFound()
     const asset = rootAssetBehaviour(domain, url.pathname, url.search)
@@ -66,20 +62,18 @@ app.get('*', async (c) => {
 
   const response = redirectResponse(resolution.location, resolution.status)
 
-  const { record, pathname, resolvedFrom } = resolution
-  if (record == null || pathname == null || resolvedFrom == null) {
-    return response
-  }
+  const { scan } = resolution
+  if (scan == null) return response
 
   try {
     const cf = c.req.raw.cf as IncomingRequestCfProperties | undefined
     const event = buildRedirectEvent({
       hostname: domain.hostname,
-      pathname,
-      record,
+      pathname: scan.pathname,
+      record: scan.record,
       destination: resolution.location,
       status: resolution.status,
-      resolvedFrom,
+      resolvedFrom: scan.resolvedFrom,
       searchParams: url.searchParams,
       headers: c.req.raw.headers,
       country: typeof cf?.country === 'string' ? cf.country : null
