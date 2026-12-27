@@ -38,6 +38,31 @@ describe('MutationActivityLink', () => {
       targets: ['host-a']
     },
     {
+      name: 'an aliased Host creation with renamed variables',
+      document: `mutation Create($team: ID!, $form: HostCreateInput!) {
+        created: hostCreate(teamId: $team, input: $form) { id }
+      }`,
+      variables: {
+        team: 'authorization-team',
+        form: { title: 'journey-b', location: 'authorization-team' }
+      },
+      data: { created: { id: 'new-host' } },
+      targets: []
+    },
+    {
+      name: 'literal Host creation combined with a Journey assignment',
+      document: `mutation CreateAndAssign {
+        hostCreate(teamId: "authorization-team", input: { title: "journey-b" }) { id }
+        journeyUpdate(id: "journey-a", input: { hostId: "new-host" }) { id }
+      }`,
+      variables: {},
+      data: {
+        hostCreate: { id: 'new-host' },
+        journeyUpdate: { id: 'journey-a' }
+      },
+      targets: ['journey-a', 'new-host']
+    },
+    {
       name: 'an aliased Host deletion with renamed variables',
       document: `mutation Delete($host: ID!, $team: ID!) {
         deleted: hostDelete(id: $host, teamId: $team) { id }

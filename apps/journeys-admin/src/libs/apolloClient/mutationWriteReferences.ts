@@ -3,6 +3,7 @@ import { getMainDefinition } from '@apollo/client/utilities'
 import { valueFromASTUntyped } from 'graphql'
 
 const writeTargetArguments: Readonly<Record<string, readonly string[]>> = {
+  hostCreate: [],
   hostUpdate: ['id'],
   hostDelete: ['id'],
   journeyProfileUpdate: [],

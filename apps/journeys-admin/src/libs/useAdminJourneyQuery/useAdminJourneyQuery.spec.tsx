@@ -80,6 +80,8 @@ import {
 } from '../apolloClient/EditorSnapshotLink'
 import { MutationActivityLink } from '../apolloClient/MutationActivityLink/MutationActivityLink'
 import { MutationQueueLink } from '../apolloClient/MutationQueueLink'
+import { CREATE_HOST } from '../useHostCreateMutation/useHostCreateMutation'
+import { UPDATE_JOURNEY_HOST } from '../useUpdateJourneyHostMutation/useUpdateJourneyHostMutation'
 import { useHostUpdateMutation } from '../useHostUpdateMutation/useHostUpdateMutation'
 
 import { cancelEditorDrafts, hasUnsavedEditorDraft } from './editorSnapshot'
@@ -652,7 +654,9 @@ describe('automatic Admin snapshot application', () => {
         [
           'Team preference',
           'different Host deletion',
-          'absent Host deletion'
+          'absent Host deletion',
+          'Host creation with different Host',
+          'Host creation with absent Host'
         ].map((write) => ({ cached, timing, write }))
       )
     )
@@ -674,24 +678,33 @@ describe('automatic Admin snapshot application', () => {
           title: 'Shared team',
           publicTitle: 'Shared public team'
         },
-        host:
-          write === 'absent Host deletion'
-            ? null
-            : {
-                __typename: 'Host' as const,
-                id: 'host-b',
-                teamId: 'team-a',
-                title: 'Opened Journey host',
-                location: null,
-                src1: null,
-                src2: null
-              }
+        host: write.includes('absent Host')
+          ? null
+          : {
+              __typename: 'Host' as const,
+              id: 'host-b',
+              teamId: 'team-a',
+              title: 'Opened Journey host',
+              location: null,
+              src1: null,
+              src2: null
+            }
       }
       const preference = write === 'Team preference'
-      const mutation = preference ? UPDATE_LAST_ACTIVE_TEAM_ID : DELETE_HOST
+      const creation = write.startsWith('Host creation')
+      const mutation = preference
+        ? UPDATE_LAST_ACTIVE_TEAM_ID
+        : creation
+          ? CREATE_HOST
+          : DELETE_HOST
       const variables = preference
         ? { input: { lastActiveTeamId: 'team-a' } }
-        : { id: 'host-a', teamId: 'team-a' }
+        : creation
+          ? {
+              teamId: 'team-a',
+              input: { title: nextJourney.id, location: 'team-a' }
+            }
+          : { id: 'host-a', teamId: 'team-a' }
       const data = preference
         ? {
             journeyProfileUpdate: {
@@ -699,7 +712,15 @@ describe('automatic Admin snapshot application', () => {
               id: 'profile'
             }
           }
-        : { hostDelete: { __typename: 'Host', id: 'host-a' } }
+        : creation
+          ? {
+              hostCreate: {
+                __typename: 'Host',
+                id: 'new-host',
+                title: nextJourney.id
+              }
+            }
+          : { hostDelete: { __typename: 'Host', id: 'host-a' } }
       let writeObserver: Observer<ApolloLink.Result> | undefined
       let finishContent: (() => void) | undefined
       const readContent = vi.fn()
@@ -718,7 +739,11 @@ describe('automatic Admin snapshot application', () => {
                 if (operation.operationType === 'subscription') return
                 if (operation.operationType === 'mutation') {
                   expect(operation.operationName).toBe(
-                    preference ? 'UpdateLastActiveTeamId' : 'DeleteHost'
+                    preference
+                      ? 'UpdateLastActiveTeamId'
+                      : creation
+                        ? 'CreateHost'
+                        : 'DeleteHost'
                   )
                   expect(operation.variables).toEqual(variables)
                   writeObserver = observer
@@ -1224,6 +1249,11 @@ describe('automatic Admin snapshot application', () => {
     ['settles during the entry read', false, 'Publish'],
     ['before entry', true, 'Publish'],
     ['during the entry read', true, 'Publish'],
+    ['before entry', false, 'Host assignment'],
+    ['during the entry read', false, 'Host assignment'],
+    ['settles during the entry read', false, 'Host assignment'],
+    ['before entry', true, 'Host assignment'],
+    ['during the entry read', true, 'Host assignment'],
     ['before entry', true, 'theme save'],
     ['during the entry read', true, 'theme save'],
     ['before entry', true, 'chat removal'],
@@ -1315,31 +1345,46 @@ describe('automatic Admin snapshot application', () => {
       })
       await waitFor(() => expect(view.result.current.loading).toBe(false))
       const { result: mutationResult, ...mutationOptions } =
-        write === 'theme save'
+        write === 'Host assignment'
           ? {
-              mutation: JOURNEY_FONTS_UPDATE,
-              variables: { id: 'theme-b', input: { headerFont: 'Arial' } },
+              mutation: UPDATE_JOURNEY_HOST,
+              variables: {
+                id: publishedJourney.id,
+                input: { hostId: 'new-host' }
+              },
               result: {
-                journeyThemeUpdate: {
-                  ...nextJourney.journeyTheme,
-                  journeyId: nextJourney.id
+                journeyUpdate: {
+                  __typename: 'Journey',
+                  id: publishedJourney.id,
+                  host: { __typename: 'Host', id: 'new-host' }
                 }
               }
             }
-          : write === 'chat removal'
+          : write === 'theme save'
             ? {
-                mutation: JOURNEY_CHAT_BUTTON_REMOVE,
-                variables: { chatButtonRemoveId: 'chat-b' },
+                mutation: JOURNEY_FONTS_UPDATE,
+                variables: { id: 'theme-b', input: { headerFont: 'Arial' } },
                 result: {
-                  chatButtonRemove: { __typename: 'ChatButton', id: 'chat-b' }
+                  journeyThemeUpdate: {
+                    ...nextJourney.journeyTheme,
+                    journeyId: nextJourney.id
+                  }
                 }
               }
-            : {
-                mutation: PUBLISH_DRAFT_JOURNEY,
-                variables: { id: publishedJourney.id },
-                context: { editorSnapshotJourneyId: publishedJourney.id },
-                result: { journeyPublish: publishedJourney }
-              }
+            : write === 'chat removal'
+              ? {
+                  mutation: JOURNEY_CHAT_BUTTON_REMOVE,
+                  variables: { chatButtonRemoveId: 'chat-b' },
+                  result: {
+                    chatButtonRemove: { __typename: 'ChatButton', id: 'chat-b' }
+                  }
+                }
+              : {
+                  mutation: PUBLISH_DRAFT_JOURNEY,
+                  variables: { id: publishedJourney.id },
+                  context: { editorSnapshotJourneyId: publishedJourney.id },
+                  result: { journeyPublish: publishedJourney }
+                }
       const startWrite = () =>
         client.mutate({ ...mutationOptions, fetchPolicy: 'no-cache' })
       let pendingWrite: ReturnType<typeof startWrite> | undefined

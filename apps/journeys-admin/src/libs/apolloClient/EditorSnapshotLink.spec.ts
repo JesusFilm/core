@@ -7,6 +7,7 @@ import { TYPOGRAPHY_BLOCK_UPDATE_CONTENT } from '../../components/Editor/Slider/
 import { DELETE_HOST } from '../../components/Editor/Slider/Settings/CanvasDetails/JourneyAppearance/Host/HostForm/HostForm'
 import { GET_JOURNEY_PUBLISH_PERMISSION } from '../../components/Editor/Toolbar/PublishButton/PublishButton'
 import { ADMIN_JOURNEY_UPDATE_SUBSCRIPTION } from '../useAdminJourneyQuery/useAdminJourneyQuery'
+import { CREATE_HOST } from '../useHostCreateMutation/useHostCreateMutation'
 import { UPDATE_HOST } from '../useHostUpdateMutation/useHostUpdateMutation'
 import { JOURNEY_NOTIFICATION_UPDATE } from '../useJourneyNotificationUpdate/useJourneyNotificationUpdate'
 
@@ -83,6 +84,28 @@ function setup(debounce = false) {
 
 describe('editor snapshot response ordering', () => {
   afterEach(() => vi.useRealTimers())
+
+  it('does not refresh for Host creation referencing the snapshot Team and form text', async () => {
+    const view = setup()
+    const settled = vi.fn()
+    view.snapshots.onSettled('journey', settled)
+    const save = view.client.mutate({
+      mutation: CREATE_HOST,
+      variables: {
+        teamId: 'heading',
+        input: { title: 'heading', location: 'heading' }
+      }
+    })
+    view.replace()
+    const data = {
+      hostCreate: { __typename: 'Host', id: 'new-host', title: 'heading' }
+    }
+    view.respond({ data })
+    expect(await save).toMatchObject({ data })
+    expect(settled).not.toHaveBeenCalled()
+    expect(view.read()).toMatchObject({ block: { content: 'Agent' } })
+    view.client.stop()
+  })
 
   it('does not refresh for a profile preference referencing the snapshot Team', async () => {
     const view = setup()
