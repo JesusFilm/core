@@ -7,7 +7,11 @@ import { deriveSubmitRole } from '@core/yoga/mcp/presentationContract'
 
 import { type FeatureCheck, checkAppearanceHistory } from './mcpAppearance'
 import { planEntityHistory } from './mcpAppearanceEntities'
-import { type ContentBlock, assertOwnedButtonIcon } from './mcpContent'
+import {
+  type ContentBlock,
+  assertOwnedButtonIcon,
+  hasForegroundVideoConflict
+} from './mcpContent'
 import {
   type DestinationAccess,
   validateFormDestinations
@@ -285,6 +289,28 @@ export async function planStructureHistory(
       conflict()
   }
   const projected = state.blocks as unknown as Map<string, ContentBlock>
+  const original = state.originalBlocks as unknown as Map<string, ContentBlock>
+  const compositionParents = new Set([
+    ...inverse.siblings.map(({ parentBlockId }) => parentBlockId),
+    ...inverse.blocks
+      .filter(({ typename }) => typename === 'CardBlock')
+      .map(({ id }) => id)
+  ])
+  for (const parentId of compositionParents) {
+    if (parentId === null) continue
+    const card = projected.get(parentId)
+    if (!card || card.deletedAt || card.typename !== 'CardBlock') continue
+    if (
+      hasForegroundVideoConflict(
+        card.coverBlockId,
+        siblingsFrom(state.blocks, parentId).map((id) => projected.get(id)!),
+        siblingsFrom(state.originalBlocks, parentId)
+          .filter((id) => id !== original.get(parentId)?.coverBlockId)
+          .map((id) => original.get(id)!)
+      )
+    )
+      conflict()
+  }
   for (const change of inverse.blocks) {
     const row = state.blocks.get(change.id)!
     if (!live(row)) continue
