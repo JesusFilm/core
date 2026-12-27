@@ -1,13 +1,26 @@
+import { GraphQLError } from 'graphql'
+
 import { builder } from '../../builder'
 import { MessagePlatform, VideoBlockSource } from '../../enums'
 import { Language } from '../../language/language'
 import { ButtonActionEnum } from '../button/enums'
 import { EventInterface } from '../event'
 
+import { journeyEventReadFilters } from './journeyEventAccess'
+
 export const JourneyEventRef = builder.prismaNode('Event', {
   variant: 'JourneyEvent',
   interfaces: [EventInterface],
   id: { field: 'id' },
+  nullable: true,
+  findUnique: (id, context) => {
+    if (context.type !== 'authenticated' || !context.user.id) {
+      throw new GraphQLError('User not authenticated', {
+        extensions: { code: 'UNAUTHENTICATED' }
+      })
+    }
+    return { id, AND: journeyEventReadFilters(context.user.id) }
+  },
   shareable: true,
   fields: (t) => ({
     action: t.expose('action', { type: ButtonActionEnum, nullable: true }),

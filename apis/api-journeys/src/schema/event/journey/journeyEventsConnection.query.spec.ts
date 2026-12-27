@@ -4,13 +4,12 @@ import { getClient } from '../../../../test/client'
 import { prismaMock } from '../../../../test/prismaMock'
 import { INTERACTION_EVENT_FILTER } from '../capture/captureTypes'
 
+vi.mock('@core/yoga/firebaseClient', () => ({
+  getUserFromPayload: () => ({ id: 'reader', email: 'owner@example.com' })
+}))
+
 describe('journey interaction event lists and counts', () => {
-  const client = getClient({
-    headers: { authorization: 'token' },
-    context: {
-      currentUser: { id: 'userId', email: 'owner@example.com' }
-    }
-  })
+  const client = getClient()
 
   const document = parse(`
     query InteractionEvents($filter: JourneyEventsFilter) {
@@ -41,7 +40,17 @@ describe('journey interaction event lists and counts', () => {
       expect(listWhere).toEqual(countWhere)
       expect(listWhere).toMatchObject({
         journeyId: 'journeyId',
-        AND: expect.arrayContaining([INTERACTION_EVENT_FILTER])
+        AND: expect.arrayContaining([
+          INTERACTION_EVENT_FILTER,
+          {
+            journey: {
+              deletedAt: null,
+              OR: expect.arrayContaining([
+                { userJourneys: { some: { userId: 'reader', role: 'owner' } } }
+              ])
+            }
+          }
+        ])
       })
       if (filter != null) {
         expect(listWhere?.AND).toContainEqual({
