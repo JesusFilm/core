@@ -31,8 +31,8 @@ import {
   verifyReadCredential
 } from '@core/yoga/mcp/readContract'
 
-import { subscribeAdminJourneyUpdates } from './adminJourneyUpdates'
 import { saveAdminContent } from './adminJourneySaves'
+import { subscribeAdminJourneyUpdates } from './adminJourneyUpdates'
 import { readJourneyActivity, signalJourneyActivity } from './mcpActivity'
 import { type JourneyEditHooks, createJourneyEditHandler } from './mcpEdits'
 import { cleanupJourneyEdits, reconcileJourneyEdits } from './mcpEditsStore'
@@ -3045,7 +3045,9 @@ describe('dynamic draft and published edit owner', () => {
       try {
         const saved = await Promise.race([
           save.then(() => true),
-          new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 200))
+          new Promise<boolean>((resolve) =>
+            setTimeout(() => resolve(false), 200)
+          )
         ])
         expect(saved).toBe(true)
         expect(state().blocks.find(({ id }) => id === 'text')?.content).toBe(

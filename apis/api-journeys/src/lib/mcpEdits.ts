@@ -590,7 +590,8 @@ export function createJourneyEditHandler(
                         }),
                         direction: entry.state
                       })
-                    const inspection = historyMediaInspections.get(inspectionKey)
+                    const inspection =
+                      historyMediaInspections.get(inspectionKey)
                     if (inspection?.requiresMediaLibrary === undefined) {
                       entry.eligible = false
                       continue
