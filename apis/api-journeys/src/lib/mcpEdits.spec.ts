@@ -31,6 +31,7 @@ import {
   verifyReadCredential
 } from '@core/yoga/mcp/readContract'
 
+import { saveAdminContent } from './adminJourneySaves'
 import { subscribeAdminJourneyUpdates } from './adminJourneyUpdates'
 import { readJourneyActivity, signalJourneyActivity } from './mcpActivity'
 import { type JourneyEditHooks, createJourneyEditHandler } from './mcpEdits'
@@ -2964,6 +2965,148 @@ describe('dynamic draft and published edit owner', () => {
     }
   )
 
+  it.each([
+    { stage: 'read', direction: 'undo' },
+    { stage: 'read', direction: 'redo' },
+    { stage: 'output', direction: 'undo' },
+    { stage: 'output', direction: 'redo' }
+  ] as const)(
+    'allows a same-Journey Admin save while $stage history $direction Media inspection is pending',
+    async ({ stage, direction }) => {
+      const { db, invoke, state, receipt } = await savedImageEdit(
+        direction === 'undo' ? 'clear' : 'set'
+      )
+      if (direction === 'redo')
+        expect(
+          (
+            await invoke({
+              tool: 'journey_undo',
+              input: {
+                journeyId: 'journey',
+                entryId: receipt.historyId,
+                expectedRevision: state().revision.toString(),
+                idempotencyKey: randomUUID()
+              }
+            })
+          ).status
+        ).toBe(200)
+      const request: ReadRequest = {
+        tool: 'journey_history',
+        input: { journeyId: 'journey' }
+      }
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async () =>
+          Response.json({ data: { requiresMediaLibrary: false } })
+        )
+      )
+      const { data: description } = await (await invoke(request)).json()
+      const transaction = db.$transaction.getMockImplementation()!
+      let transactionFinished = Promise.resolve()
+      db.$transaction.mockImplementation(async (...args) => {
+        const previous = transactionFinished
+        let release!: () => void
+        transactionFinished = new Promise<void>((resolve) => {
+          release = resolve
+        })
+        await previous
+        try {
+          return await transaction(...args)
+        } finally {
+          release()
+        }
+      })
+      let inspectionStarted!: () => void
+      const inspecting = new Promise<void>((resolve) => {
+        inspectionStarted = resolve
+      })
+      let releaseInspection!: () => void
+      const inspection = new Promise<void>((resolve) => {
+        releaseInspection = resolve
+      })
+      vi.mocked(globalThis.fetch).mockImplementation(async () => {
+        inspectionStarted()
+        await inspection
+        return Response.json({ data: { requiresMediaLibrary: false } })
+      })
+      const pending = invoke(request, {}, stage, fingerprint(description))
+      await inspecting
+      const save = db.$transaction(async (tx) =>
+        saveAdminContent(
+          tx,
+          { journeyId: 'journey', entity: 'block', id: 'text' },
+          () =>
+            tx.block.update({
+              where: { id: 'text' },
+              data: { content: 'Concurrent Admin save' }
+            })
+        )
+      )
+      try {
+        const saved = await Promise.race([
+          save.then(() => true),
+          new Promise<boolean>((resolve) =>
+            setTimeout(() => resolve(false), 200)
+          )
+        ])
+        expect(saved).toBe(true)
+        expect(state().blocks.find(({ id }) => id === 'text')?.content).toBe(
+          'Concurrent Admin save'
+        )
+      } finally {
+        releaseInspection()
+        await save
+        const response = await pending
+        expect(response.status).toBe(stage === 'read' ? 200 : 403)
+        if (stage === 'read')
+          expect((await response.json()).data.entries[0].eligible).toBe(false)
+      }
+    }
+  )
+
+  it.each(['selection', 'restored side', 'authorization'] as const)(
+    'rejects stale history provenance when %s changes during inspection',
+    async (change) => {
+      const { invoke, state, journey } = await savedImageEdit('clear')
+      const request: ReadRequest = {
+        tool: 'journey_history',
+        input: { journeyId: 'journey' }
+      }
+      let inspectionStarted!: () => void
+      const inspecting = new Promise<void>((resolve) => {
+        inspectionStarted = resolve
+      })
+      let releaseInspection!: () => void
+      const inspection = new Promise<void>((resolve) => {
+        releaseInspection = resolve
+      })
+      const fetch = vi.fn(async () => {
+        inspectionStarted()
+        await inspection
+        return Response.json({ data: { requiresMediaLibrary: false } })
+      })
+      vi.stubGlobal('fetch', fetch)
+      const pending = invoke(request)
+      await inspecting
+      const entry = state().history[0]
+      if (change === 'selection') entry.id = randomUUID()
+      if (change === 'restored side')
+        entry.changes = JSON.parse(
+          JSON.stringify(entry.changes).replace('/asset/', '/replacement/')
+        ) as Prisma.JsonValue
+      if (change === 'authorization') journey.aiEditingEnabled = false
+      releaseInspection()
+      const response = await pending
+      if (change === 'authorization') {
+        expect(response.status).toBe(403)
+      } else {
+        expect(response.status).toBe(200)
+        expect((await response.json()).data.entries[0].eligible).toBe(false)
+      }
+      expect(fetch).toHaveBeenCalledTimes(1)
+    }
+  )
+
   it.each(['stalled', 'stalled body', 'slow passes'] as const)(
     'keeps typography redo available within one inspection budget with %s Media',
     async (latency) => {
@@ -3056,7 +3199,14 @@ describe('dynamic draft and published edit owner', () => {
           undoEntryId: receipt.historyId,
           redoEntryId: typography.historyId,
           entries: [
-            { entryId: receipt.historyId, state: 'undo', eligible: false },
+            {
+              entryId: receipt.historyId,
+              state: 'undo',
+              eligible: latency === 'slow passes',
+              ...(latency === 'slow passes'
+                ? { requiredFeatures: ['mediaLibrary'] }
+                : {})
+            },
             {
               entryId: typography.historyId,
               state: 'redo',
@@ -3185,7 +3335,7 @@ describe('dynamic draft and published edit owner', () => {
       { entryId: receipt.historyId, eligible: true },
       { entryId: typography.historyId, eligible: true }
     ])
-    expect(fetch).toHaveBeenCalledTimes(2)
+    expect(fetch).toHaveBeenCalledTimes(1)
     const before = structuredClone(state())
     vi.useFakeTimers()
     const timeout = vi
@@ -3212,7 +3362,7 @@ describe('dynamic draft and published edit owner', () => {
       vi.mocked(postJson).mockClear()
       const pendingRefresh = invoke(request, {}, 'read', undefined, '2', true)
       await vi.advanceTimersByTimeAsync(0)
-      expect(fetch).toHaveBeenCalledTimes(3)
+      expect(fetch).toHaveBeenCalledTimes(2)
       const refreshed = await pendingRefresh
       expect(refreshed.status).toBe(200)
       const { data: freshOwner } = await refreshed.json()
@@ -3240,7 +3390,7 @@ describe('dynamic draft and published edit owner', () => {
           )
         ).status
       ).toBe(200)
-      expect(fetch).toHaveBeenCalledTimes(3)
+      expect(fetch).toHaveBeenCalledTimes(2)
       for (const stage of ['read', 'output'])
         expect(postJson).toHaveBeenCalledWith(
           expect.stringContaining('/prepare'),
