@@ -44,13 +44,14 @@ function normalizeAuthorSlug(
 /**
  * Generate a globally unique campaign slug from the title: slugify lower
  * strict, then the first free of `base`, `base-2` … `base-50`, then a nanoid
- * suffix.
+ * suffix. Titles slugify cannot transliterate (e.g. Korean-only) fall back to
+ * a `campaign-xxxxxx` base instead of failing creation.
  */
 export async function generateUniqueCampaignSlug(
   title: string,
   tx: Prisma.TransactionClient = prisma
 ): Promise<string> {
-  const base = slugBase(title, RESERVED_SLUGS)
+  const base = slugBase(title, RESERVED_SLUGS, 'campaign')
   const collisions = await tx.campaign.findMany({
     where: { slug: { startsWith: base } },
     select: { slug: true }
@@ -86,7 +87,7 @@ export async function generateUniqueRegionSlug(
   name: string,
   tx: Prisma.TransactionClient = prisma
 ): Promise<string> {
-  const base = slugBase(name, REGION_RESERVED_SLUGS)
+  const base = slugBase(name, REGION_RESERVED_SLUGS, 'region')
   const regions = await tx.campaignRegion.findMany({
     where: { campaignId: campaign.id, slug: { startsWith: base } },
     select: { slug: true }

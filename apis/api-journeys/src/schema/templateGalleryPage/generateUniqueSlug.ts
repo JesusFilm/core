@@ -89,15 +89,30 @@ export class SlugInvalidError extends GraphQLError {
  * Normalise a title or name to a slug base: slugify lower strict, truncated to
  * SLUG_MAX_LENGTH so the resulting slug never overflows the public-query regex
  * (which rejects slugs longer than 200 chars). Throws SlugReservedError when
- * the result is empty or in `reserved`.
+ * the result is in `reserved`, or empty with nothing slugifiable behind it
+ * (punctuation/symbols only).
+ *
+ * A title written only in a script slugify does not transliterate (Chinese,
+ * Japanese, Korean, Hindi, Kannada, …) slugifies to empty even though it is a
+ * perfectly good title, so it falls back to `${fallbackPrefix}-xxxxxx`
+ * instead of refusing creation. The random suffix keeps two such titles from
+ * colliding on the same base; callers still de-duplicate against existing
+ * slugs via `firstFreeSlug`.
  */
 export function slugBase(
   source: string,
-  reserved: ReadonlySet<string> = RESERVED_SLUGS
+  reserved: ReadonlySet<string> = RESERVED_SLUGS,
+  fallbackPrefix = 'page'
 ): string {
   const normalized = slugify(source, { lower: true, strict: true })
-  if (normalized === '' || reserved.has(normalized)) {
-    throw new SlugReservedError(normalized === '' ? '(empty)' : normalized)
+  if (normalized === '') {
+    if (!/[\p{L}\p{N}]/u.test(source)) {
+      throw new SlugReservedError('(empty)')
+    }
+    return `${fallbackPrefix}-${slugSuffix()}`
+  }
+  if (reserved.has(normalized)) {
+    throw new SlugReservedError(normalized)
   }
   return normalized.slice(0, SLUG_MAX_LENGTH)
 }
