@@ -255,7 +255,7 @@ export function ShareSectionEdit({
             region={region}
             regionLanguage={regionLanguage}
             onRemove={() => requestRemove(regionLanguage)}
-            onLink={(url) => link(regionLanguage, url)}
+            onLink={(url, journey) => link(regionLanguage, url, journey)}
             onUnlink={() => handleUnlink(regionLanguage)}
             onRefresh={() => requestRefresh(regionLanguage)}
             onCreateQrCode={() => handleCreateQrCode(regionLanguage)}

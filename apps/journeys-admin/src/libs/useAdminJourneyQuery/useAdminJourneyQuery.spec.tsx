@@ -40,7 +40,11 @@ import {
   TeamUpdate,
   TeamUpdateVariables
 } from '../../../__generated__/TeamUpdate'
-import { campaign } from '../../components/CampaignEditor/data'
+import {
+  campaign,
+  eurEnglish,
+  eurFrench
+} from '../../components/CampaignEditor/data'
 import {
   AppliedJourneyUpdate,
   JourneyUpdateContext
@@ -90,6 +94,7 @@ import {
 import { MutationActivityLink } from '../apolloClient/MutationActivityLink/MutationActivityLink'
 import { MutationQueueLink } from '../apolloClient/MutationQueueLink'
 import { CAMPAIGN_CREATE } from '../useCampaignCreateMutation'
+import { CAMPAIGN_REGION_LANGUAGE_UPDATE } from '../useCampaignRegionLanguageUpdateMutation'
 import { CREATE_CLOUDFLARE_TEAM_UPLOAD_BY_FILE } from '../useCloudflareTeamUploadByFileMutation/useCloudflareTeamUploadByFileMutation'
 import { CREATE_CLOUDFLARE_TEAM_UPLOAD_BY_URL } from '../useCloudflareTeamUploadByUrlMutation/useCloudflareTeamUploadByUrlMutation'
 import { CREATE_HOST } from '../useHostCreateMutation/useHostCreateMutation'
@@ -665,6 +670,9 @@ describe('automatic Admin snapshot application', () => {
         'settles during the entry read'
       ].flatMap((timing) =>
         [
+          'Share Language link of opened Journey',
+          'Share Language swap of opened Journey',
+          'Share Language link of unrelated Journey',
           'Campaign creation with different Host',
           'Campaign creation with absent Host',
           'Default Journey replacement with different Host',
@@ -726,9 +734,44 @@ describe('automatic Admin snapshot application', () => {
             }
       }
       const selectsOpenedJourney =
-        write === 'Default Journey selection of opened Journey'
-      let savedJourney = nextJourney
+        write === 'Default Journey selection of opened Journey' ||
+        (write.startsWith('Share Language') && write.endsWith('opened Journey'))
+      let savedJourney = write.startsWith('Share Language')
+        ? {
+            ...nextJourney,
+            title: 'Confirmed Journey title',
+            description: 'Confirmed Journey description'
+          }
+        : nextJourney
       const { mutation, variables, data, operationName } = (() => {
+        if (write.startsWith('Share Language')) {
+          const linkedId = selectsOpenedJourney
+            ? nextJourney.id
+            : 'unrelated-journey'
+          const row = write.includes('swap') ? eurEnglish : eurFrench
+          return {
+            mutation: CAMPAIGN_REGION_LANGUAGE_UPDATE,
+            variables: {
+              id: row.id,
+              input: { url: 'https://admin.nextstep.is/journeys/' + linkedId }
+            },
+            data: {
+              campaignRegionLanguageUpdate: {
+                ...row,
+                journeyId: linkedId,
+                journey: {
+                  __typename: 'Journey',
+                  id: linkedId,
+                  slug: 'linked-journey',
+                  status: nextJourney.status,
+                  title: 'Old Journey title',
+                  description: 'Old Journey description'
+                }
+              }
+            },
+            operationName: 'CampaignRegionLanguageUpdate'
+          }
+        }
         if (write.startsWith('Campaign creation'))
           return {
             mutation: CAMPAIGN_CREATE,
@@ -1055,10 +1098,21 @@ describe('automatic Admin snapshot application', () => {
         initialProps: { id: '' },
         wrapper
       })
-      const startSave = () => client.mutate({ mutation, variables })
+      const startSave = () =>
+        client.mutate({
+          mutation,
+          variables,
+          context: write.startsWith('Share Language')
+            ? {
+                editorSnapshotWriteIds: [
+                  selectsOpenedJourney ? nextJourney.id : 'unrelated-journey'
+                ]
+              }
+            : undefined
+        })
       let save: ReturnType<typeof startSave> | undefined
       const settleSave = async () => {
-        if (selectsOpenedJourney)
+        if (write === 'Default Journey selection of opened Journey')
           savedJourney = { ...nextJourney, title: 'Confirmed collection title' }
         writeObserver?.next({ data })
         writeObserver?.complete()

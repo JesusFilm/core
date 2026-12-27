@@ -35,6 +35,7 @@ export function mutationWriteReferences(
   operation: ApolloLink.Operation
 ): Set<string> {
   const references = new Set<string>()
+  collectReferences(operation.getContext().editorSnapshotWriteIds, references)
   const definition = getMainDefinition(operation.query)
   if (definition.kind !== 'OperationDefinition') return references
   for (const selection of definition.selectionSet.selections) {

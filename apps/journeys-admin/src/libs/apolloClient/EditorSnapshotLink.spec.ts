@@ -98,6 +98,59 @@ function setup(debounce = false) {
 describe('editor snapshot response ordering', () => {
   afterEach(() => vi.useRealTimers())
 
+  it('tracks a resolved Share Language Journey across snapshot replacement and preserves the link result', async () => {
+    const view = setup()
+    const mutation = gql`
+      mutation Link($id: ID!, $input: CampaignRegionLanguageUpdateInput!) {
+        campaignRegionLanguageUpdate(id: $id, input: $input) {
+          id
+          journey {
+            id
+            title
+          }
+        }
+      }
+    `
+    const linkedRefresh = vi.fn()
+    const unrelatedRefresh = vi.fn()
+    view.snapshots.onSettled('journey-b', linkedRefresh)
+    view.snapshots.onSettled('journey-c', unrelatedRefresh)
+    const save = view.client.mutate({
+      mutation,
+      variables: {
+        id: 'share-language',
+        input: { url: 'https://public.example/slug' }
+      },
+      context: { editorSnapshotWriteIds: ['journey-b'] }
+    })
+    view.snapshots.replace(
+      'journey-c',
+      new Set(['journey-c']),
+      () => undefined,
+      view.client.cache,
+      []
+    )
+    view.snapshots.replace(
+      'journey-b',
+      new Set(['journey-b']),
+      () => undefined,
+      view.client.cache,
+      []
+    )
+    expect(linkedRefresh).not.toHaveBeenCalled()
+    const data = {
+      campaignRegionLanguageUpdate: {
+        id: 'share-language',
+        journey: { id: 'journey-b', title: 'Linked title' }
+      }
+    }
+    view.respond({ data })
+    expect(await save).toMatchObject({ data })
+    expect(linkedRefresh).toHaveBeenCalledTimes(1)
+    expect(unrelatedRefresh).not.toHaveBeenCalled()
+    view.client.stop()
+  })
+
   it('preserves a Campaign creation result without refreshing for Team or form fields', async () => {
     const view = setup()
     const settled = vi.fn()

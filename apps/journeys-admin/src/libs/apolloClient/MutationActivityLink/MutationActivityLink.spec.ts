@@ -596,6 +596,71 @@ describe('MutationActivityLink', () => {
     }
   )
 
+  it('combines resolved Journey context with actual mutation targets without collecting the URL as a Journey ID', async () => {
+    const activity = new MutationActivityLink()
+    let observer: Observer<ApolloLink.Result> | undefined
+    const client = new ApolloClient({
+      cache: new InMemoryCache(),
+      link: ApolloLink.from([
+        activity,
+        new ApolloLink(
+          () =>
+            new Observable((sink) => {
+              observer = sink
+            })
+        )
+      ])
+    })
+    const save = client.mutate({
+      mutation: parse(`mutation Combined {
+        linked: campaignRegionLanguageUpdate(id: "share-language", input: { url: "https://example.com/slug" }) { id }
+        teamUpdate(id: "written-team", input: { title: "form-value" }) { id }
+        hostUpdate(id: "written-host", teamId: "authorization-team", input: { title: "form-value" }) { id }
+      }`),
+      context: {
+        editorSnapshotWriteIds: ['resolved-journey', 'another-resolved-journey']
+      }
+    })
+    const targets = [
+      'resolved-journey',
+      'another-resolved-journey',
+      'written-team',
+      'written-host'
+    ]
+    for (const id of targets)
+      expect(activity.snapshot(new Set([id]))).toMatchObject({
+        pending: 1,
+        settled: 0
+      })
+    const unrelated = new Set([
+      'unrelated-journey',
+      'authorization-team',
+      'form-value'
+    ])
+    expect(activity.snapshot(unrelated)).toMatchObject({
+      pending: 0,
+      settled: 0
+    })
+    const data = {
+      linked: { id: 'share-language' },
+      teamUpdate: { id: 'written-team' },
+      hostUpdate: { id: 'written-host' }
+    }
+    observer?.next({ data })
+    observer?.complete()
+    expect(await save).toMatchObject({ data })
+    for (const id of targets)
+      expect(activity.snapshot(new Set([id]))).toMatchObject({
+        pending: 0,
+        settled: 1
+      })
+    expect(activity.snapshot(unrelated)).toMatchObject({
+      pending: 0,
+      settled: 0
+    })
+    client.stop()
+  })
+
   it('retains settlement for references first discovered after a write completes', async () => {
     const activity = new MutationActivityLink()
     let observer: Observer<ApolloLink.Result> | undefined

@@ -1,3 +1,5 @@
+import { ApolloLink } from '@apollo/client'
+import { MockLink } from '@apollo/client/testing'
 import Button from '@mui/material/Button'
 import Typography from '@mui/material/Typography'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
@@ -23,9 +25,11 @@ import {
   QueriedEditor,
   SelectionProbe,
   SpyMock,
-  UndoRedo
+  UndoRedo,
+  getCampaignMockFor
 } from '../../testing'
 import { messageOf } from '../messageOf'
+import { MutationActivityLink } from '../../../../libs/apolloClient/MutationActivityLink/MutationActivityLink'
 
 import { useCampaignRegionLanguageLinkCommand } from './useCampaignRegionLanguageLinkCommand'
 
@@ -143,7 +147,7 @@ function Harness(): ReactElement {
 
   function paste(regionLanguage: CampaignRegionLanguage, url: string): void {
     setError(undefined)
-    link(regionLanguage, url).catch((linkError: unknown) =>
+    link(regionLanguage, url, frJourney).catch((linkError: unknown) =>
       setError(messageOf(linkError))
     )
   }
@@ -227,6 +231,42 @@ function FocusControl(): ReactElement {
 
 describe('useCampaignRegionLanguageLinkCommand', () => {
   beforeEach(() => vi.clearAllMocks())
+
+  it.each(['Link French', 'Swap English'])(
+    'tracks the resolved Journey while %s is pending and settles its actual response',
+    async (action) => {
+      const row = action === 'Link French' ? linkedFrench : swappedEnglish
+      const update = updateMock(row.id, { url: FRENCH_URL }, row)
+      update.delay = 150
+      const activity = new MutationActivityLink()
+      const link = ApolloLink.from([
+        activity,
+        new MockLink([getCampaignMockFor(campaignWithRegions), update])
+      ])
+      render(
+        <QueriedEditor campaign={campaignWithRegions} link={link}>
+          <CommandProbe />
+          <Harness />
+        </QueriedEditor>
+      )
+      fireEvent.click(await screen.findByRole('button', { name: action }))
+      await waitFor(() =>
+        expect(activity.snapshot(new Set([frJourney.id])).pending).toBe(1)
+      )
+      expect(activity.snapshot(new Set(['unrelated-journey'])).pending).toBe(0)
+      expect(update.result).not.toHaveBeenCalled()
+      await waitFor(() =>
+        expect(screen.getByTestId('CommandCount')).toHaveTextContent('1')
+      )
+      expect(activity.snapshot(new Set([frJourney.id]))).toMatchObject({
+        pending: 0,
+        settled: 1
+      })
+      expect(
+        screen.getByTestId(action === 'Link French' ? 'French' : 'English')
+      ).toHaveTextContent(frJourney.id)
+    }
+  )
 
   it('restores the originating focus for undo and redo after navigating during a delayed swap', async () => {
     const swap = updateMock(eurEnglish.id, { url: FRENCH_URL }, swappedEnglish)

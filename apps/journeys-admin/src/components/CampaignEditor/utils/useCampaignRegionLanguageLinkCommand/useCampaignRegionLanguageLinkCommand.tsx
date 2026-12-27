@@ -10,7 +10,11 @@ export interface ShareLanguageLinkCommand {
    * accepted the link; a refusal rejects with the API's error and adds
    * nothing to the undo stack.
    */
-  link: (regionLanguage: CampaignRegionLanguage, url: string) => Promise<void>
+  link: (
+    regionLanguage: CampaignRegionLanguage,
+    url: string,
+    journey: { id: string }
+  ) => Promise<void>
 }
 
 /**
@@ -33,7 +37,8 @@ export function useCampaignRegionLanguageLinkCommand(): ShareLanguageLinkCommand
 
   async function link(
     regionLanguage: CampaignRegionLanguage,
-    url: string
+    url: string,
+    journey: { id: string }
   ): Promise<void> {
     const focus: CampaignCommandFocus = {
       pageKind: state.pageKind,
@@ -43,7 +48,8 @@ export function useCampaignRegionLanguageLinkCommand(): ShareLanguageLinkCommand
       previewLanguageId: state.previewLanguageId
     }
     const { data } = await languageUpdate({
-      variables: { id: regionLanguage.id, input: { url } }
+      variables: { id: regionLanguage.id, input: { url } },
+      context: { editorSnapshotWriteIds: [journey.id] }
     })
     const linkedJourneyId = data?.campaignRegionLanguageUpdate.journeyId
 
