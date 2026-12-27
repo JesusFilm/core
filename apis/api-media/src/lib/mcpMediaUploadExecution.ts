@@ -7,6 +7,7 @@ import { fingerprint, postJson } from '@core/yoga/mcp/readContract'
 
 import { mediaExecutorIdentity, mediaExecutorStopped } from './mcpMediaExecutor'
 import type { McpUploadContext } from './mcpMediaUpload'
+import { retainUndispatchedUpload } from './mcpMediaUploadEvidence'
 
 /** File uploads use ordinary records and resolvers. Only their bounded provider
  * effect shares the existing Media permission coordinator and executor journal. */
@@ -25,6 +26,21 @@ export function createUploadExecutor(
       where: { id }
     })
     if (!['upload_settled', 'upload_fenced'].includes(receipt.status)) return
+    const evidence = z
+      .object({
+        undispatched: z.literal(true),
+        uploadClaim: z.object({
+          connectionId: z.string(),
+          key: z.string(),
+          userId: z.string(),
+          kind: z.enum(['image_upload', 'video_upload']),
+          resourceId: z.string(),
+          payloadHash: z.string()
+        })
+      })
+      .safeParse(receipt.staging)
+    if (evidence.success)
+      await retainUndispatchedUpload(db, evidence.data.uploadClaim)
     z.object({ settled: z.literal(true) }).parse(
       await authority('settle', { permitId: id })
     )
@@ -52,10 +68,33 @@ export function createUploadExecutor(
         })
       )
     const id = prepared.permitId
+    const request = context.input
+    const allocation =
+      request.tool === 'journey_media_start'
+        ? await db.mcpMediaAllocation.findUnique({
+            where: {
+              connectionId_key: {
+                connectionId: context.connectionId,
+                key: request.input.idempotencyKey
+              }
+            }
+          })
+        : null
+    const uploadClaim = allocation
+      ? {
+          connectionId: allocation.connectionId,
+          key: allocation.key,
+          userId: allocation.userId,
+          kind: allocation.kind,
+          resourceId: allocation.resourceId,
+          payloadHash: allocation.payloadHash
+        }
+      : undefined
     await db.mcpMediaExecution.create({
       data: {
         id,
         status: 'upload_prepared',
+        ...(uploadClaim ? { staging: { uploadClaim } } : {}),
         executor: await mediaExecutorIdentity()
       }
     })
@@ -82,7 +121,10 @@ export function createUploadExecutor(
         where: { id, status: sending ? 'upload_sending' : 'upload_prepared' },
         data: {
           status: sending ? 'upload_settled' : 'upload_fenced',
-          completedAt: new Date()
+          completedAt: new Date(),
+          ...(!sending && uploadClaim
+            ? { staging: { uploadClaim, undispatched: true } }
+            : {})
         }
       })
       await report(id)
@@ -120,7 +162,22 @@ export function createUploadExecutor(
           // requires positive process/task termination, never elapsed time.
           await db.mcpMediaExecution.updateMany({
             where: { id: receipt.id, status: receipt.status },
-            data: { status: 'upload_fenced', completedAt: new Date() }
+            data: {
+              status: 'upload_fenced',
+              completedAt: new Date(),
+              ...(receipt.status === 'upload_prepared'
+                ? {
+                    staging: {
+                      ...(receipt.staging &&
+                      typeof receipt.staging === 'object' &&
+                      !Array.isArray(receipt.staging)
+                        ? receipt.staging
+                        : {}),
+                      undispatched: true
+                    }
+                  }
+                : {})
+            }
           })
         }
         await report(receipt.id)

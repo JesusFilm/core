@@ -1753,7 +1753,9 @@ describe('dynamic private owner release', () => {
     { kind: 'image_upload', code: 'IDEMPOTENCY_KEY_REUSED' },
     { kind: 'video_upload', code: 'IDEMPOTENCY_KEY_REUSED' },
     { kind: 'image_generation', code: 'IDEMPOTENCY_KEY_REUSED' },
-    { kind: 'image_generation', code: 'LIMIT_EXCEEDED' }
+    { kind: 'image_generation', code: 'LIMIT_EXCEEDED' },
+    { kind: 'image_upload', code: 'LIMIT_EXCEEDED' },
+    { kind: 'video_upload', code: 'LIMIT_EXCEEDED' }
   ] as const)(
     'settles an authorized $kind $code and checks output without replaying allocation',
     async ({ kind, code }) => {
@@ -1790,7 +1792,7 @@ describe('dynamic private owner release', () => {
         errors: [
           {
             message: 'private provider details',
-            extensions: { code: 'IDEMPOTENCY_KEY_REUSED' }
+            extensions: { code }
           }
         ]
       }))

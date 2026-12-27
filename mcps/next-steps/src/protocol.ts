@@ -58,7 +58,20 @@ const historyRevisionGuidance =
 const uncertainWriteGuidance =
   ' If an outcome is unconfirmed, retry the exact idempotencyKey and payload, including the old expectedRevision. Never use a new key or revision while the outcome remains uncertain.'
 
-function failureMessage(code: string, toolName: string): string {
+function failureMessage(
+  code: string,
+  toolName: string,
+  mediaKind?: unknown
+): string {
+  if (
+    code === 'LIMIT_EXCEEDED' &&
+    toolName === 'journey_media_start' &&
+    (mediaKind === 'image_upload' || mediaKind === 'video_upload')
+  )
+    return (
+      code +
+      ': Image and video files share two active upload or processing slots per user across connections. Wait for an existing upload to finish or ask the Media owner to investigate an unresolved provider outcome. Reuse the original key for exact retries.'
+    )
   if (code === 'LIMIT_EXCEEDED' && toolName === 'journey_media_start')
     return (
       code +
@@ -119,7 +132,8 @@ export function createProtocolServer(reads?: ReadSession): McpServer {
     read: () => Promise<ReadResult>,
     summary: string,
     fieldRules: Record<string, unknown>,
-    toolName: string
+    toolName: string,
+    mediaKind?: unknown
   ) => {
     try {
       const data = await read()
@@ -133,7 +147,7 @@ export function createProtocolServer(reads?: ReadSession): McpServer {
           content: [
             {
               type: 'text' as const,
-              text: failureMessage(failure.code, toolName)
+              text: failureMessage(failure.code, toolName, mediaKind)
             }
           ],
           structuredContent: failure
@@ -458,7 +472,8 @@ export function createProtocolServer(reads?: ReadSession): McpServer {
                     ? 'Read the authorized journey page. Preserve omitted content and follow nextCursor.'
                     : 'Returned the authorized historical operation receipt. Its revision and optional activity describe the saved operation at commit; replay does not start or renew activity or confirm it is still live.',
         tool.inputSchema,
-        tool.name
+        tool.name,
+        request.params.arguments?.kind
       )
       return server.server.projectCallToolResult(response, undefined)
     } finally {

@@ -215,16 +215,24 @@ export async function createVideoFromUrl(
 
 export async function getVideo(
   videoId: string,
-  userGenerated: boolean
+  userGenerated: boolean,
+  bounded = false
 ): Promise<Mux.Video.Asset> {
-  return await getClient(userGenerated).video.assets.retrieve(videoId)
+  return await getClient(userGenerated).video.assets.retrieve(
+    videoId,
+    ...(bounded ? [{ maxRetries: 0, timeout: 10000 }] : [])
+  )
 }
 
 export async function getUpload(
   uploadId: string,
-  userGenerated: boolean
+  userGenerated: boolean,
+  bounded = false
 ): Promise<Mux.Video.Upload> {
-  return await getClient(userGenerated).video.uploads.retrieve(uploadId)
+  return await getClient(userGenerated).video.uploads.retrieve(
+    uploadId,
+    ...(bounded ? [{ maxRetries: 0, timeout: 10000 }] : [])
+  )
 }
 
 export async function deleteVideo(
