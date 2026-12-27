@@ -1641,8 +1641,7 @@ describe('dynamic private owner release', () => {
         input: {
           journeyId: 'journey',
           jobId: permitId,
-          ...(kind === 'video_upload' ? { kind } : {}),
-          resume: false
+          ...(kind === 'video_upload' ? { kind } : { resume: false })
         }
       })
       const identity = {
@@ -1684,6 +1683,18 @@ describe('dynamic private owner release', () => {
             }
           })
         )
+      )
+      const originalProbeImplementation = vi
+        .mocked(probeMediaAvailability)
+        .getMockImplementation()!
+      vi.mocked(probeMediaAvailability).mockResolvedValue(
+        configuredMedia({
+          NODE_ENV: 'test',
+          MCP_MEDIA_ENABLED: 'true',
+          MCP_IMAGE_UPLOADS_ENABLED: 'true',
+          MCP_VIDEO_UPLOADS_ENABLED: String(kind === 'video_upload'),
+          MCP_IMAGE_GENERATION_ENABLED: String(kind === 'image_generation')
+        })
       )
       try {
         const initial = await invoke(request, identity)
@@ -1730,6 +1741,9 @@ describe('dynamic private owner release', () => {
           error: 'ACCESS_DENIED_OR_NOT_FOUND'
         })
       } finally {
+        vi.mocked(probeMediaAvailability).mockImplementation(
+          originalProbeImplementation
+        )
         vi.unstubAllGlobals()
       }
     }
