@@ -30,6 +30,11 @@ model McpMediaAllocation {
   kind         String
   payloadHash  String
   resourceId   String
+  uploadProviderId String?
+  uploadAssetId String?
+  uploadTerminal String?
+  uploadObservedAt DateTime?
+  uploadNextObservationAt DateTime?
 
   @@id([connectionId, key])
 }

@@ -56,26 +56,37 @@ export async function reserveMediaAllocation(
       : input.kind === 'image_upload'
         ? `mcp-${uuid}`
         : uuid
-  const inserted = await tx.mcpMediaAllocation.createMany({
-    data: {
-      ...key,
-      userId: owner.userId,
-      journeyId: owner.journeyId,
-      kind: input.kind,
-      payloadHash,
-      resourceId
-    },
-    skipDuplicates: true
-  })
-  const allocation = await tx.mcpMediaAllocation.findUniqueOrThrow({
+  const insert = (
+    id: string,
+    providerId?: string | null,
+    assetId?: string | null
+  ) =>
+    tx.mcpMediaAllocation.createMany({
+      data: {
+        ...key,
+        userId: owner.userId,
+        journeyId: owner.journeyId,
+        kind: input.kind,
+        payloadHash,
+        resourceId: id,
+        ...(input.kind === 'image_upload'
+          ? { uploadProviderId: id }
+          : {
+              ...(providerId ? { uploadProviderId: providerId } : {}),
+              ...(assetId ? { uploadAssetId: assetId } : {})
+            })
+      },
+      skipDuplicates: true
+    })
+  const allocation = await tx.mcpMediaAllocation.findUnique({
     where: { connectionId_key: key }
   })
-  if (allocation.userId !== owner.userId) denied()
+  if (allocation && allocation.userId !== owner.userId) denied()
   const matches =
-    allocation.journeyId === owner.journeyId &&
+    allocation?.journeyId === owner.journeyId &&
     allocation.kind === input.kind &&
     allocation.payloadHash === payloadHash
-  if (!inserted.count && matches)
+  if (allocation && matches)
     return { id: allocation.resourceId, created: false }
 
   const image =
@@ -134,15 +145,60 @@ export async function reserveMediaAllocation(
         job.payloadHash !== fingerprint([owner.journeyId, input]))
     )
       throw new Error('IDEMPOTENCY_KEY_REUSED')
-    if (inserted.count)
-      await tx.mcpMediaAllocation.update({
-        where: { connectionId_key: key },
-        data: { resourceId: prior.id }
-      })
+    if (!allocation)
+      await insert(
+        prior.id,
+        priorUpload && 'uploadId' in priorUpload
+          ? priorUpload.uploadId
+          : undefined,
+        priorUpload && 'assetId' in priorUpload
+          ? priorUpload.assetId
+          : undefined
+      )
     return { id: prior.id, created: false }
   }
-  if (!matches || image || video || job || cancellation)
+  if (allocation || image || video || job || cancellation)
     throw new Error('IDEMPOTENCY_KEY_REUSED')
   if (!allowCreate) denied()
+  if (input.kind !== 'image_generation') {
+    const active = await tx.$queryRaw<
+      Array<{ count: number }>
+    >`SELECT COUNT(*)::int AS count FROM (
+      SELECT "resourceId" AS id, kind FROM "McpMediaAllocation"
+        WHERE "userId" = ${owner.userId}
+        AND kind IN ('image_upload', 'video_upload') AND "uploadTerminal" IS NULL
+      UNION
+      SELECT id, 'image_upload' FROM "CloudflareImage" image
+        WHERE "userId" = ${owner.userId} AND "mcpUpload" IS NOT NULL
+        AND NOT EXISTS (SELECT 1 FROM "McpMediaAllocation" allocation
+          WHERE allocation."resourceId" = image.id AND allocation.kind = 'image_upload')
+      UNION
+      SELECT id, 'video_upload' FROM "MuxVideo" video
+        WHERE "userId" = ${owner.userId} AND "mcpUpload" IS NOT NULL
+        AND NOT EXISTS (SELECT 1 FROM "McpMediaAllocation" allocation
+          WHERE allocation."resourceId" = video.id AND allocation.kind = 'video_upload')
+      UNION
+      SELECT id, kind FROM "McpMediaLegacyUpload" legacy
+        WHERE "userId" = ${owner.userId}
+        AND NOT EXISTS (SELECT 1 FROM "McpMediaAllocation" allocation
+          WHERE allocation."resourceId" = legacy.id AND allocation.kind = legacy.kind)
+      LIMIT 2
+    ) active_file_uploads`
+    if (active[0].count >= 2) throw new Error('LIMIT_EXCEEDED')
+  }
+  const inserted = await insert(resourceId)
+  if (!inserted.count) {
+    const current = await tx.mcpMediaAllocation.findUniqueOrThrow({
+      where: { connectionId_key: key }
+    })
+    if (current.userId !== owner.userId) denied()
+    if (
+      current.journeyId !== owner.journeyId ||
+      current.kind !== input.kind ||
+      current.payloadHash !== payloadHash
+    )
+      throw new Error('IDEMPOTENCY_KEY_REUSED')
+    return { id: current.resourceId, created: false }
+  }
   return { id: resourceId, created: true }
 }

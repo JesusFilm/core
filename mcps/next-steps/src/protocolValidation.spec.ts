@@ -1084,6 +1084,50 @@ describe('media allocation conflict results', () => {
   })
 })
 
+describe('file quota protocol', () => {
+  it.each(['image_upload', 'video_upload'])(
+    'describes shared file capacity for %s',
+    async (kind) => {
+      const failure = {
+        contractVersion: '1' as const,
+        kind: 'read_failure',
+        code: 'LIMIT_EXCEEDED'
+      }
+      await withProtocol(
+        vi.fn<ReadSession['read']>().mockResolvedValue(failure),
+        async (call) => {
+          const response = await call('journey_media_start', {
+            journeyId: 'journey',
+            kind,
+            idempotencyKey: 'file-quota',
+            file: {
+              name: kind === 'image_upload' ? 'one.png' : 'one.mp4',
+              mime: kind === 'image_upload' ? 'image/png' : 'video/mp4',
+              size: 100,
+              sha256: 'a'.repeat(64)
+            }
+          })
+          expect(response).toMatchObject({
+            result: {
+              isError: true,
+              structuredContent: failure,
+              content: [
+                {
+                  type: 'text',
+                  text: expect.stringMatching(
+                    /LIMIT_EXCEEDED:.*two active.*Wait/
+                  )
+                }
+              ]
+            }
+          })
+          expect(JSON.stringify(response)).not.toContain('ten dispatches')
+        }
+      )
+    }
+  )
+})
+
 describe('generation quota protocol', () => {
   it('returns an authorized quota denial with waiting guidance at tools/call', async () => {
     const failure = {

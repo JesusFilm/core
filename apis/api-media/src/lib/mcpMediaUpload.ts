@@ -326,10 +326,15 @@ export async function reserveMcpUpload(context: McpUploadContext) {
     if (!available) throw new Error('DEPENDENCY_UNAVAILABLE')
     return reservation
   } catch (error) {
-    if (error instanceof Error && error.message === 'IDEMPOTENCY_KEY_REUSED')
-      throw new GraphQLError('IDEMPOTENCY_KEY_REUSED', {
-        extensions: { code: 'IDEMPOTENCY_KEY_REUSED' }
+    if (
+      error instanceof Error &&
+      ['IDEMPOTENCY_KEY_REUSED', 'LIMIT_EXCEEDED'].includes(error.message)
+    ) {
+      await context.check()
+      throw new GraphQLError(error.message, {
+        extensions: { code: error.message }
       })
+    }
     if (
       error instanceof Prisma.PrismaClientKnownRequestError &&
       error.code === 'P2002'
@@ -394,6 +399,14 @@ export async function allocateMcpVideoUpload(
     async (id) => {
       try {
         const { id: uploadId, uploadUrl } = await create(id)
+        await prisma.mcpMediaAllocation.updateMany({
+          where: {
+            resourceId: id,
+            kind: 'video_upload',
+            uploadProviderId: null
+          },
+          data: { uploadProviderId: uploadId }
+        })
         return await prisma.muxVideo.update({
           ...query,
           where: { id },

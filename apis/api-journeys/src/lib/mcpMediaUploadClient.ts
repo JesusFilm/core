@@ -64,13 +64,16 @@ export async function uploadMediaRequest(
     if (
       request.tool === 'journey_media_start' &&
       response.errors.every(
-        (error) => error.extensions?.code === 'IDEMPOTENCY_KEY_REUSED'
+        (error) =>
+          ['IDEMPOTENCY_KEY_REUSED', 'LIMIT_EXCEEDED'].includes(
+            error.extensions?.code ?? ''
+          ) && error.extensions?.code === response.errors?.[0].extensions?.code
       )
     )
       return readFailure.parse({
         contractVersion: '1',
         kind: 'read_failure',
-        code: 'IDEMPOTENCY_KEY_REUSED'
+        code: response.errors[0].extensions?.code
       })
     if (
       (request.tool === 'journey_media_status' ||

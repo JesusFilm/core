@@ -23,6 +23,10 @@ import { mediaProviders } from './mcpMediaProviders'
 import { createMediaSourceHandler, useMcpMediaSources } from './mcpMediaSources'
 import { createUploadContext } from './mcpMediaUpload'
 import { createUploadExecutor } from './mcpMediaUploadExecution'
+import {
+  createUploadLifecycle,
+  uploadObserver
+} from './mcpMediaUploadLifecycle'
 
 export function mediaRuntime(
   env: NodeJS.ProcessEnv,
@@ -122,6 +126,10 @@ export function mediaRuntime(
     config,
     dependencies.media ?? mediaRootClient
   )
+  const uploadLifecycle = createUploadLifecycle(
+    dependencies.media ?? mediaRootClient,
+    uploadObserver(env)
+  )
   return {
     mutations,
     jobs,
@@ -161,6 +169,7 @@ export function mediaRuntime(
           }
           dependencies.generation?.scheduleProcessing?.(runProcessing)
           const runBackgroundWork = () => {
+            void uploadLifecycle.recover().catch(() => undefined)
             void uploadExecutor.recover().catch(() => undefined)
             void mutations.recover().catch(() => undefined)
             void jobs?.recover().catch(() => undefined)
