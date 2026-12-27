@@ -393,6 +393,15 @@ export function createJourneyEditHandler(
           ))
       let needsChatGate = false
       let plannedAuthorization: AuthoringPlan | undefined
+      const historyMediaInspections = new Map<
+        string,
+        {
+          entry: { id: string; changes: Prisma.JsonValue }
+          direction: 'undo' | 'redo'
+          requiresMediaLibrary?: boolean
+        }
+      >()
+      let historyMediaCaptured = false
       const execute = (
         phase: 'receiptOnly' | 'preflight' | 'commit'
       ): Promise<OperationResult | HistoryResult | null> =>
@@ -555,16 +564,40 @@ export function createJourneyEditHandler(
                     }
                   ))
                     requirements.add(feature)
-                  const { requiresMediaLibrary } = await inspectHistoryMedia(
-                    config,
-                    credential,
-                    permitId,
-                    operation,
-                    retainedEntry,
-                    entry.state,
-                    historyMediaSignal
-                  )
-                  if (requiresMediaLibrary) requirements.add('mediaLibrary')
+                  if (
+                    historyMediaInspectionSources(
+                      retainedEntry.changes,
+                      entry.state
+                    ).length > 0
+                  ) {
+                    const inspectionKey = canonicalFingerprint({
+                      revision: description.revision,
+                      undoEntryId: description.undoEntryId,
+                      redoEntryId: description.redoEntryId,
+                      entry: {
+                        ...retainedEntry,
+                        ordinal: retainedEntry.ordinal.toString(),
+                        createdAt: retainedEntry.createdAt.toISOString(),
+                        expiresAt: retainedEntry.expiresAt.toISOString()
+                      },
+                      direction: entry.state
+                    })
+                    if (!historyMediaCaptured)
+                      historyMediaInspections.set(inspectionKey, {
+                        entry: structuredClone({
+                          id: retainedEntry.id,
+                          changes: retainedEntry.changes
+                        }),
+                        direction: entry.state
+                      })
+                    const inspection = historyMediaInspections.get(inspectionKey)
+                    if (inspection?.requiresMediaLibrary === undefined) {
+                      entry.eligible = false
+                      continue
+                    }
+                    if (inspection.requiresMediaLibrary)
+                      requirements.add('mediaLibrary')
+                  }
                   entry.eligible = true
                   entry.requiredFeatures = [...requirements].sort()
                 } catch {
@@ -1009,6 +1042,26 @@ export function createJourneyEditHandler(
       // Validate without holding owning locks across coordinator acceptance, then
       // repeat the checks under locks so concurrent Admin changes still win.
       let result = await execute(needsMedia ? 'receiptOnly' : 'preflight')
+      if (operation.tool === 'journey_history') {
+        historyMediaCaptured = true
+        for (const inspection of historyMediaInspections.values()) {
+          try {
+            const { requiresMediaLibrary } = await inspectHistoryMedia(
+              config,
+              credential,
+              permitId,
+              operation,
+              inspection.entry,
+              inspection.direction,
+              historyMediaSignal
+            )
+            inspection.requiresMediaLibrary = requiresMediaLibrary
+          } catch {
+            inspection.requiresMediaLibrary = undefined
+          }
+        }
+        result = await execute('preflight')
+      }
       if (
         !result &&
         needsMedia &&
