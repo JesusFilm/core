@@ -39,8 +39,8 @@ import {
   JourneyUpdateContext
 } from '../../components/Editor/JourneyUpdateContext'
 import { InlineEditWrapper } from '../../components/Editor/Slider/Content/Canvas/InlineEditWrapper/InlineEditWrapper'
-import { PUBLISH_DRAFT_JOURNEY } from '../../components/Editor/Toolbar/PublishButton/PublishButton'
 import { TYPOGRAPHY_BLOCK_UPDATE_CONTENT } from '../../components/Editor/Slider/Content/Canvas/InlineEditWrapper/TypographyEdit/TypographyEdit'
+import { JOURNEY_CHAT_BUTTON_REMOVE } from '../../components/Editor/Slider/Settings/CanvasDetails/JourneyAppearance/Chat/ChatOption/Summary/Summary'
 import {
   BackgroundColor,
   CARD_BLOCK_BACKDROP_BLUR_UPDATE
@@ -57,8 +57,10 @@ import {
 } from '../../components/Editor/Slider/Settings/CanvasDetails/Properties/blocks/Multiselect/Multiselect'
 import { Spacer } from '../../components/Editor/Slider/Settings/CanvasDetails/Properties/blocks/Spacer/Spacer'
 import { SPACER_SPACING_UPDATE } from '../../components/Editor/Slider/Settings/CanvasDetails/Properties/blocks/Spacer/Spacing/Spacing'
+import { JOURNEY_FONTS_UPDATE } from '../../components/Editor/Slider/Settings/CanvasDetails/Properties/blocks/Typography/ThemeBuilderDialog/ThemeBuilderDialog'
 import { DescriptionEdit } from '../../components/Editor/Slider/Settings/SocialDetails/DescriptionEdit/DescriptionEdit'
 import { TitleEdit } from '../../components/Editor/Slider/Settings/SocialDetails/TitleEdit/TitleEdit'
+import { PUBLISH_DRAFT_JOURNEY } from '../../components/Editor/Toolbar/PublishButton/PublishButton'
 import { TextFieldForm } from '../../components/TextFieldForm'
 import { ThemeProvider } from '../../components/ThemeProvider'
 import { getMutationActivity } from '../apolloClient'
@@ -633,26 +635,50 @@ async function setup(
 
 describe('automatic Admin snapshot application', () => {
   it.each([
-    ['before entry', false],
-    ['during the entry read', false],
-    ['settles during the entry read', false],
-    ['before entry', true],
-    ['during the entry read', true]
+    ['before entry', false, 'Publish'],
+    ['during the entry read', false, 'Publish'],
+    ['settles during the entry read', false, 'Publish'],
+    ['before entry', true, 'Publish'],
+    ['during the entry read', true, 'Publish'],
+    ['before entry', true, 'theme save'],
+    ['during the entry read', true, 'theme save'],
+    ['before entry', true, 'chat removal'],
+    ['during the entry read', true, 'chat removal']
   ] as const)(
-    'guards entry with Publish %s only on the journey being opened, sameJourney=%s',
-    async (timing, sameJourney) => {
+    'guards entry %s only on the journey being opened, sameJourney=%s, write=%s',
+    async (timing, sameJourney, write) => {
       const activity = new MutationActivityLink()
       const snapshots = new EditorSnapshotLink()
       vi.mocked(getMutationActivity).mockImplementation((ids) =>
         activity.snapshot(ids)
       )
       vi.mocked(getEditorSnapshotLink).mockReturnValue(snapshots)
-      const nextJourney = { ...initialJourney, id: 'journey-b', blocks: [] }
+      const nextJourney: GetAdminJourney['journey'] = {
+        ...initialJourney,
+        id: 'journey-b',
+        blocks: [],
+        journeyTheme: {
+          __typename: 'JourneyTheme',
+          id: 'theme-b',
+          headerFont: 'Arial',
+          bodyFont: 'Arial',
+          labelFont: 'Arial'
+        },
+        chatButtons: [
+          {
+            __typename: 'ChatButton',
+            id: 'chat-b',
+            link: null,
+            platform: null,
+            customizable: null
+          }
+        ]
+      }
       const publishedJourney = sameJourney ? nextJourney : initialJourney
       const remainsPending = timing !== 'settles during the entry read'
-      let publishObserver: Observer<ApolloLink.Result> | undefined
+      let writeObserver: Observer<ApolloLink.Result> | undefined
       let contentObserver: Observer<ApolloLink.Result> | undefined
-      const publishDisposed = vi.fn()
+      const writeDisposed = vi.fn()
       const reads: string[] = []
       const client = new ApolloClient({
         cache: createCache(),
@@ -666,8 +692,8 @@ describe('automatic Admin snapshot application', () => {
               new Observable((observer) => {
                 if (operation.operationType === 'subscription') return
                 if (operation.operationType === 'mutation') {
-                  publishObserver = observer
-                  return publishDisposed
+                  writeObserver = observer
+                  return writeDisposed
                 }
                 const journeyId =
                   operation.variables.id ??
@@ -690,6 +716,12 @@ describe('automatic Admin snapshot application', () => {
           )
         ])
       })
+      if (write !== 'Publish')
+        client.writeQuery({
+          query: GET_ADMIN_JOURNEY,
+          variables: { id: nextJourney.id },
+          data: { journey: nextJourney }
+        })
       const wrapper = ({ children }: { children: ReactElement }) => (
         <ApolloProvider client={client}>{children}</ApolloProvider>
       )
@@ -698,22 +730,41 @@ describe('automatic Admin snapshot application', () => {
         wrapper
       })
       await waitFor(() => expect(view.result.current.loading).toBe(false))
-      const publish = () =>
-        client.mutate({
-          mutation: PUBLISH_DRAFT_JOURNEY,
-          variables: { id: publishedJourney.id },
-          fetchPolicy: 'no-cache',
-          context: { editorSnapshotJourneyId: publishedJourney.id }
-        })
-      let publication: ReturnType<typeof publish> | undefined
-      const settlePublish = async () => {
-        publishObserver?.next({ data: { journeyPublish: publishedJourney } })
-        publishObserver?.complete()
-        expect(await publication).toMatchObject({
-          data: { journeyPublish: { id: publishedJourney.id } }
-        })
+      const { result: mutationResult, ...mutationOptions } =
+        write === 'theme save'
+          ? {
+              mutation: JOURNEY_FONTS_UPDATE,
+              variables: { id: 'theme-b', input: { headerFont: 'Arial' } },
+              result: {
+                journeyThemeUpdate: {
+                  ...nextJourney.journeyTheme,
+                  journeyId: nextJourney.id
+                }
+              }
+            }
+          : write === 'chat removal'
+            ? {
+                mutation: JOURNEY_CHAT_BUTTON_REMOVE,
+                variables: { chatButtonRemoveId: 'chat-b' },
+                result: {
+                  chatButtonRemove: { __typename: 'ChatButton', id: 'chat-b' }
+                }
+              }
+            : {
+                mutation: PUBLISH_DRAFT_JOURNEY,
+                variables: { id: publishedJourney.id },
+                context: { editorSnapshotJourneyId: publishedJourney.id },
+                result: { journeyPublish: publishedJourney }
+              }
+      const startWrite = () =>
+        client.mutate({ ...mutationOptions, fetchPolicy: 'no-cache' })
+      let pendingWrite: ReturnType<typeof startWrite> | undefined
+      const settleWrite = async () => {
+        writeObserver?.next({ data: mutationResult })
+        writeObserver?.complete()
+        expect(await pendingWrite).toMatchObject({ data: mutationResult })
       }
-      if (timing === 'before entry') publication = publish()
+      if (timing === 'before entry') pendingWrite = startWrite()
       view.rerender({ id: nextJourney.id })
       try {
         const finishContentRead = async () => {
@@ -725,13 +776,13 @@ describe('automatic Admin snapshot application', () => {
         }
         if (timing !== 'before entry') {
           await waitFor(() => expect(contentObserver).toBeDefined())
-          publication = publish()
+          pendingWrite = startWrite()
         }
-        if (!remainsPending) await act(settlePublish)
+        if (!remainsPending) await act(settleWrite)
         if (timing !== 'before entry' || !sameJourney)
           await act(finishContentRead)
         expect(activity.snapshot().pending).toBe(Number(remainsPending))
-        if (remainsPending) expect(publishDisposed).not.toHaveBeenCalled()
+        if (remainsPending) expect(writeDisposed).not.toHaveBeenCalled()
         if (sameJourney) {
           await act(async () => {
             await new Promise((resolve) => setTimeout(resolve, 300))
@@ -742,14 +793,14 @@ describe('automatic Admin snapshot application', () => {
             expect(
               reads.filter((read) => read.startsWith(nextJourney.id))
             ).toEqual([])
-          await act(settlePublish)
+          await act(settleWrite)
           await act(finishContentRead)
         }
         await waitFor(() => expect(view.result.current.loading).toBe(false))
         expect(view.result.current.data?.journey.id).toBe(nextJourney.id)
         if (!sameJourney) {
           expect(activity.snapshot().pending).toBe(Number(remainsPending))
-          if (remainsPending) expect(publishDisposed).not.toHaveBeenCalled()
+          if (remainsPending) expect(writeDisposed).not.toHaveBeenCalled()
           expect(
             reads.filter((read) => read.startsWith(nextJourney.id))
           ).toEqual([
@@ -760,7 +811,7 @@ describe('automatic Admin snapshot application', () => {
           ])
         }
       } finally {
-        if (activity.snapshot().pending) await act(settlePublish)
+        if (activity.snapshot().pending) await act(settleWrite)
         view.unmount()
         client.stop()
       }

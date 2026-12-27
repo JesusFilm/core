@@ -65,6 +65,20 @@ export interface JourneyUpdateNotice {
   agentActive: boolean
 }
 
+function getJourneyEntityIds(journey?: GetAdminJourney['journey']): string[] {
+  return [
+    ...(journey?.blocks ?? []),
+    ...(journey?.chatButtons ?? []),
+    ...(journey?.userJourneys ?? []),
+    ...(journey?.journeyCustomizationFields ?? []),
+    journey?.journeyTheme,
+    journey?.primaryImageBlock,
+    journey?.creatorImageBlock,
+    journey?.logoImageBlock,
+    journey?.menuStepBlock
+  ].flatMap((entity) => (entity == null ? [] : [entity.id]))
+}
+
 export function useAdminJourneyQuery(id: string, signedInUserId?: string) {
   const client = useApolloClient()
   const [loadedFor, setLoadedFor] = useState<{ id: string; userId: string }>()
@@ -142,12 +156,12 @@ export function useAdminJourneyQuery(id: string, signedInUserId?: string) {
       try {
         const ids = new Set([
           id,
-          ...(
+          ...getJourneyEntityIds(
             client.readQuery<GetAdminJourney>({
               query: GET_ADMIN_JOURNEY,
               variables: { id }
-            })?.journey?.blocks ?? []
-          ).map((block) => block.id)
+            })?.journey
+          )
         ])
         const activity = getMutationActivity(ids)
         if (
@@ -183,8 +197,8 @@ export function useAdminJourneyQuery(id: string, signedInUserId?: string) {
         const revision = BigInt(after.currentRevision)
         const mcpRevision = BigInt(after.revision)
         const hasNewMcpEdit = initialized && mcpRevision > appliedMcpRevision
-        for (const block of content.data?.journey?.blocks ?? [])
-          ids.add(block.id)
+        for (const entityId of getJourneyEntityIds(content.data?.journey))
+          ids.add(entityId)
         const latestActivity = getMutationActivity(ids)
         // Bracket both payloads with the shared revision. Never combine reads
         // across a commit, or overwrite a save settled during these reads.
