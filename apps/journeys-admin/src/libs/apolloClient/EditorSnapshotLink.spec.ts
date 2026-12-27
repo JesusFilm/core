@@ -4,6 +4,7 @@ import { Observable, Observer } from 'rxjs'
 import { TYPOGRAPHY_BLOCK_UPDATE_CONTENT } from '../../components/Editor/Slider/Content/Canvas/InlineEditWrapper/TypographyEdit/TypographyEdit'
 import { GET_JOURNEY_PUBLISH_PERMISSION } from '../../components/Editor/Toolbar/PublishButton/PublishButton'
 import { ADMIN_JOURNEY_UPDATE_SUBSCRIPTION } from '../useAdminJourneyQuery/useAdminJourneyQuery'
+import { UPDATE_HOST } from '../useHostUpdateMutation/useHostUpdateMutation'
 import { JOURNEY_NOTIFICATION_UPDATE } from '../useJourneyNotificationUpdate/useJourneyNotificationUpdate'
 
 import { DebounceLink } from './DebounceLink'
@@ -79,6 +80,34 @@ function setup(debounce = false) {
 
 describe('editor snapshot response ordering', () => {
   afterEach(() => vi.useRealTimers())
+
+  it.each(['heading', 'other-host'])(
+    'refreshes for a Host target %s only when the snapshot contains that Host',
+    async (id) => {
+      const view = setup()
+      const settled = vi.fn()
+      view.snapshots.onSettled('journey', settled)
+      const hostUpdate = {
+        __typename: 'Host',
+        id,
+        title: 'Confirmed name',
+        location: null,
+        src1: null,
+        src2: null
+      }
+      const save = view.client.mutate({
+        mutation: UPDATE_HOST,
+        variables: { id, teamId: 'heading', input: { title: 'Confirmed name' } }
+      })
+      view.replace()
+      expect(settled).not.toHaveBeenCalled()
+      view.respond({ data: { hostUpdate } })
+      expect(await save).toMatchObject({ data: { hostUpdate } })
+      expect(settled).toHaveBeenCalledTimes(Number(id === 'heading'))
+      expect(view.read()).toMatchObject({ block: { content: 'Agent' } })
+      view.client.stop()
+    }
+  )
 
   it.each([
     { allowed: true, cached: undefined },

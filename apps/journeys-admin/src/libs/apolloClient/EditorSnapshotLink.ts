@@ -3,6 +3,8 @@ import { getMainDefinition } from '@apollo/client/utilities'
 import { DocumentNode } from 'graphql'
 import { Observable } from 'rxjs'
 
+import { mutationWriteReferences } from './mutationWriteReferences'
+
 interface PendingOperation {
   operation: ApolloLink.Operation
   refreshJourneyId?: string
@@ -103,9 +105,11 @@ export class EditorSnapshotLink extends ApolloLink {
           : []
       })
     )
-    const matching = [...this.pending].filter(({ operation }) =>
-      references(operation.variables, ids)
-    )
+    const matching = [...this.pending].filter(({ operation }) => {
+      if (operation.operationType !== 'mutation')
+        return references(operation.variables, ids)
+      return [...mutationWriteReferences(operation)].some((id) => ids.has(id))
+    })
     matching
       .filter(({ operation }) => operation.operationType === 'mutation')
       .forEach((entry) => {

@@ -647,11 +647,17 @@ describe('automatic Admin snapshot application', () => {
         'during the entry read',
         'settles during the entry read',
         'settled before entry'
-      ].map((timing) => ({ cached, timing }))
+      ].flatMap((timing) =>
+        ['shared', 'different', 'none'].map((hostRelation) => ({
+          cached,
+          timing,
+          hostRelation
+        }))
+      )
     )
   )(
-    'preserves a shared Host save $timing with cached dependencies=$cached',
-    async ({ cached, timing }) => {
+    'handles a Host save $timing with $hostRelation Host and cached dependencies=$cached',
+    async ({ cached, timing, hostRelation }) => {
       const activity = new MutationActivityLink()
       const snapshots = new EditorSnapshotLink()
       vi.mocked(getMutationActivity).mockImplementation((ids) =>
@@ -668,7 +674,24 @@ describe('automatic Admin snapshot application', () => {
         src2: null
       }
       let savedHost = host
-      const nextJourney = { ...initialJourney, id: 'journey-b', host }
+      const sharedHost = hostRelation === 'shared'
+      const team: NonNullable<GetAdminJourney['journey']['team']> = {
+        __typename: 'Team',
+        id: host.teamId,
+        title: 'Shared team',
+        publicTitle: 'Shared public team'
+      }
+      const nextJourney = {
+        ...initialJourney,
+        id: 'journey-b',
+        team,
+        host:
+          hostRelation === 'none'
+            ? null
+            : sharedHost
+              ? host
+              : { ...host, id: 'different-host', title: 'Other host' }
+      }
       let writeObserver: Observer<ApolloLink.Result> | undefined
       let contentRead: (() => void) | undefined
       const readContent = vi.fn()
@@ -697,7 +720,10 @@ describe('automatic Admin snapshot application', () => {
                 }
                 if (operation.operationName === 'GetAdminJourney') {
                   readContent()
-                  const journey = { ...nextJourney, host: savedHost }
+                  const journey = {
+                    ...nextJourney,
+                    host: sharedHost ? savedHost : nextJourney.host
+                  }
                   const finish = () => {
                     observer.next({ data: { journey } })
                     observer.complete()
@@ -721,7 +747,7 @@ describe('automatic Admin snapshot application', () => {
       client.writeQuery({
         query: GET_ADMIN_JOURNEY,
         variables: { id: initialJourney.id },
-        data: { journey: { ...initialJourney, host } }
+        data: { journey: { ...initialJourney, team, host } }
       })
       if (cached)
         client.writeQuery({
@@ -771,7 +797,7 @@ describe('automatic Admin snapshot application', () => {
           })
         if (timing === 'settled before entry') await act(settleSave)
         view.rerender({ id: nextJourney.id })
-        if (cached && timing === 'before entry') {
+        if (sharedHost && cached && timing === 'before entry') {
           await act(async () => {
             await new Promise((resolve) => setTimeout(resolve, 300))
           })
@@ -798,16 +824,30 @@ describe('automatic Admin snapshot application', () => {
           if (timing !== 'settles during the entry read') {
             expect(activity.snapshot().pending).toBe(1)
             expect(writeDisposed).not.toHaveBeenCalled()
-            expect(view.result.current.journey.loading).toBe(true)
-            await act(settleSave)
+            if (sharedHost) {
+              expect(view.result.current.journey.loading).toBe(true)
+              await act(settleSave)
+            }
           }
         }
         await waitFor(() =>
           expect(view.result.current.journey.loading).toBe(false)
         )
-        expect(view.result.current.journey.data?.journey.host?.title).toBe(
-          'Confirmed name'
+        expect(view.result.current.journey.data?.journey.host).toEqual(
+          sharedHost ? { ...host, title: 'Confirmed name' } : nextJourney.host
         )
+        if (!sharedHost && timing !== 'settles during the entry read') {
+          expect(activity.snapshot().pending).toBe(
+            Number(timing !== 'settled before entry')
+          )
+          if (timing !== 'settled before entry') {
+            expect(writeDisposed).not.toHaveBeenCalled()
+            await act(settleSave)
+          }
+          expect(view.result.current.journey.data?.journey.host).toEqual(
+            nextJourney.host
+          )
+        }
         expect(
           client.readQuery<GetAdminJourney>({
             query: GET_ADMIN_JOURNEY,
@@ -815,7 +855,8 @@ describe('automatic Admin snapshot application', () => {
           })?.journey.host?.title
         ).toBe('Confirmed name')
         expect(readContent).toHaveBeenCalledTimes(
-          timing === 'settled before entry' ||
+          !sharedHost ||
+            timing === 'settled before entry' ||
             (cached && timing === 'before entry')
             ? 1
             : 2

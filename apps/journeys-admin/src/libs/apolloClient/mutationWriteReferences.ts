@@ -1,0 +1,35 @@
+import { ApolloLink } from '@apollo/client'
+import { getMainDefinition } from '@apollo/client/utilities'
+import { valueFromASTUntyped } from 'graphql'
+
+function collectReferences(value: unknown, references: Set<string>): void {
+  if (typeof value === 'string') {
+    references.add(value)
+    return
+  }
+  if (value != null && typeof value === 'object')
+    Object.values(value).forEach((item) => collectReferences(item, references))
+}
+
+export function mutationWriteReferences(
+  operation: ApolloLink.Operation
+): Set<string> {
+  const references = new Set<string>()
+  const definition = getMainDefinition(operation.query)
+  if (definition.kind !== 'OperationDefinition') return references
+  for (const selection of definition.selectionSet.selections) {
+    if (selection.kind !== 'Field') {
+      collectReferences(operation.variables, references)
+      continue
+    }
+    for (const argument of selection.arguments ?? []) {
+      if (selection.name.value === 'hostUpdate' && argument.name.value !== 'id')
+        continue
+      collectReferences(
+        valueFromASTUntyped(argument.value, operation.variables),
+        references
+      )
+    }
+  }
+  return references
+}

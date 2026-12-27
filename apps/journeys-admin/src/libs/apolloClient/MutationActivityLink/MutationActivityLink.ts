@@ -1,14 +1,7 @@
 import { ApolloLink } from '@apollo/client'
 import { defer, finalize } from 'rxjs'
 
-function collectReferences(value: unknown, references: Set<string>): void {
-  if (typeof value === 'string') {
-    references.add(value)
-    return
-  }
-  if (value != null && typeof value === 'object')
-    Object.values(value).forEach((item) => collectReferences(item, references))
-}
+import { mutationWriteReferences } from '../mutationWriteReferences'
 
 /** Tracks writes before debouncing and queueing, including writes that skip the queue. */
 export class MutationActivityLink extends ApolloLink {
@@ -48,12 +41,9 @@ export class MutationActivityLink extends ApolloLink {
     if (operation.operationType !== 'mutation') return forward(operation)
 
     return defer(() => {
-      const references = new Set<string>()
-      collectReferences(operation.variables, references)
-      collectReferences(
-        operation.getContext().editorSnapshotJourneyId,
-        references
-      )
+      const references = mutationWriteReferences(operation)
+      const journeyId = operation.getContext().editorSnapshotJourneyId
+      if (typeof journeyId === 'string') references.add(journeyId)
       this.pending.add(references)
       this.revision++
       return defer(() => forward(operation)).pipe(

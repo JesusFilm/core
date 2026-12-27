@@ -7,9 +7,97 @@ import { MutationQueueLink } from '../MutationQueueLink'
 
 import { MutationActivityLink } from './MutationActivityLink'
 
-const mutation = parse('mutation Save { save }')
+const mutation = parse(`
+  mutation Save($id: ID, $input: SaveInput) {
+    save(id: $id, input: $input)
+  }
+`)
 
 describe('MutationActivityLink', () => {
+  it.each([
+    {
+      name: 'renamed variables and an aliased Host field',
+      document: `mutation Rename($host: ID!, $team: ID!, $input: HostUpdateInput) {
+        renamed: hostUpdate(id: $host, teamId: $team, input: $input) { id }
+      }`,
+      variables: {
+        host: 'host-a',
+        team: 'authorization-team',
+        input: { title: 'journey-b' }
+      },
+      data: { renamed: { id: 'host-a' } },
+      targets: ['host-a']
+    },
+    {
+      name: 'literal Host arguments',
+      document: `mutation Rename {
+        hostUpdate(id: "host-a", teamId: "authorization-team", input: { title: "journey-b" }) { id }
+      }`,
+      variables: {},
+      data: { hostUpdate: { id: 'host-a' } },
+      targets: ['host-a']
+    },
+    {
+      name: 'a Host rename combined with a real Team rename',
+      document: `mutation Rename($host: ID!, $authorizationTeam: ID!, $writtenTeam: ID!) {
+        hostUpdate(id: $host, teamId: $authorizationTeam, input: { title: "journey-b" }) { id }
+        teamUpdate(id: $writtenTeam, input: { title: "New team" }) { id }
+      }`,
+      variables: {
+        host: 'host-a',
+        authorizationTeam: 'authorization-team',
+        writtenTeam: 'written-team'
+      },
+      data: {
+        hostUpdate: { id: 'host-a' },
+        teamUpdate: { id: 'written-team' }
+      },
+      targets: ['host-a', 'written-team']
+    }
+  ])(
+    'tracks write targets for $name',
+    async ({ document, variables, data, targets }) => {
+      const activity = new MutationActivityLink()
+      let observer: Observer<ApolloLink.Result> | undefined
+      const client = new ApolloClient({
+        cache: new InMemoryCache(),
+        link: ApolloLink.from([
+          activity,
+          new ApolloLink(
+            () =>
+              new Observable((sink) => {
+                observer = sink
+              })
+          )
+        ])
+      })
+      const save = client.mutate({ mutation: parse(document), variables })
+      for (const id of targets)
+        expect(activity.snapshot(new Set([id]))).toMatchObject({
+          pending: 1,
+          settled: 0
+        })
+      const unrelated = new Set(['authorization-team', 'journey-b'])
+      expect(activity.snapshot(unrelated)).toMatchObject({
+        pending: 0,
+        settled: 0
+      })
+      observer?.next({ data })
+      observer?.complete()
+      expect(await save).toMatchObject({ data })
+      for (const id of targets)
+        expect(activity.snapshot(new Set([id]))).toMatchObject({
+          pending: 0,
+          settled: 1
+        })
+      expect(activity.snapshot(unrelated)).toMatchObject({
+        pending: 0,
+        settled: 0
+      })
+      client.stop()
+    }
+  )
+
   it('retains settlement for references first discovered after a write completes', async () => {
     const activity = new MutationActivityLink()
     let observer: Observer<ApolloLink.Result> | undefined
