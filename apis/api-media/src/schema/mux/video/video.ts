@@ -8,6 +8,10 @@ import {
   resolveJourneyUploadTeamId
 } from '../../../lib/journeysAccess/journeysAccess'
 import { allocateMcpVideoUpload } from '../../../lib/mcpMediaUpload'
+import {
+  retainMuxAssetStatus,
+  retainMuxUploadStatus
+} from '../../../lib/mcpVideoUploadStatus'
 import { notifyMediaSlackOfOperationFailure } from '../../../lib/slack'
 import { queue as processVideoDownloadsQueue } from '../../../workers/processVideoDownloads/queue'
 import { builder } from '../../builder'
@@ -173,6 +177,7 @@ builder.queryFields((t) => ({
       if (video.assetId == null && video.uploadId != null) {
         await mcpUpload?.check()
         const muxUpload = await getUpload(video.uploadId, isUserGenerated)
+        if (isUserGenerated) await retainMuxUploadStatus(video, muxUpload)
         if (
           mcpUpload &&
           ['errored', 'cancelled', 'timed_out'].includes(muxUpload.status)
@@ -195,6 +200,7 @@ builder.queryFields((t) => ({
         (!video.readyToStream || video.playbackId == null)
       ) {
         const muxVideo = await getVideo(video.assetId, isUserGenerated)
+        if (isUserGenerated) await retainMuxAssetStatus(video, muxVideo)
         if (mcpUpload && muxVideo.status === 'errored')
           throw new GraphQLError('Processing failed', {
             extensions: { code: 'MEDIA_UPLOAD_FAILED' }

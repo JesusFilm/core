@@ -1,0 +1,477 @@
+import type { McpMediaAllocation } from '@core/prisma/media/client'
+
+import {
+  mockLegacyUploads,
+  mockMediaAllocations
+} from '../../test/mediaAllocationMock'
+import { prismaMock } from '../../test/prismaMock'
+import { getUpload, getVideo } from '../schema/mux/video/service'
+
+import {
+  createUploadLifecycle,
+  uploadObserver
+} from './mcpMediaUploadLifecycle'
+
+vi.mock('../schema/mux/video/service', () => ({
+  getUpload: vi.fn(),
+  getVideo: vi.fn()
+}))
+function deferred() {
+  let resolve!: () => void
+  const promise = new Promise<void>((complete) => {
+    resolve = complete
+  })
+  return { promise, resolve }
+}
+function fixture(kind: 'image_upload' | 'video_upload' = 'image_upload') {
+  const allocations = mockMediaAllocations(prismaMock)
+  const records = new Map<string, { id: string }>()
+  const seed = (kind: 'image_upload' | 'video_upload', key = 'file') => {
+    const record = { id: kind === 'image_upload' ? 'mcp-' + key : key }
+    const allocation: McpMediaAllocation = {
+      connectionId: 'connection-' + key,
+      key,
+      userId: 'alice',
+      journeyId: 'journey',
+      kind,
+      payloadHash: 'hash',
+      resourceId: record.id,
+      uploadProviderId: kind === 'image_upload' ? record.id : 'mux-upload-id',
+      uploadAssetId: null,
+      uploadTerminal: null,
+      uploadObservedAt: null,
+      uploadNextObservationAt: null
+    }
+    allocations.set(JSON.stringify([allocation.connectionId, key]), allocation)
+    records.set(record.id, record)
+    return record
+  }
+  const record = seed(kind)
+  return { allocations, records, record, seed }
+}
+function legacyFixture(
+  kind: 'image_upload' | 'video_upload' = 'image_upload',
+  tombstoneOnly = false
+) {
+  const f = fixture(kind)
+  f.allocations.clear()
+  const legacy = mockLegacyUploads(prismaMock)
+  const record = {
+    id: f.record.id,
+    kind,
+    userId: 'alice',
+    teamId: 'team',
+    mcpUpload: {
+      connectionId: 'legacy-connection',
+      journeyId: 'journey',
+      payloadHash: 'original-hash'
+    },
+    uploadId: 'original-upload',
+    assetId: null
+  }
+  const ordinary =
+    kind === 'image_upload' ? prismaMock.cloudflareImage : prismaMock.muxVideo
+  ordinary.findUnique.mockResolvedValue(record as never)
+  if (tombstoneOnly) {
+    legacy.set(JSON.stringify([kind, record.id]), {
+      ...record,
+      uploadProviderId: kind === 'image_upload' ? record.id : record.uploadId,
+      uploadAssetId: null,
+      uploadTerminal: null,
+      uploadObservedAt: null,
+      uploadNextObservationAt: null
+    })
+    ordinary.findUnique.mockResolvedValue(null)
+  }
+  const raw = prismaMock.$queryRaw.getMockImplementation()!
+  prismaMock.$queryRaw.mockImplementation((query, ...values) => {
+    if (
+      Array.isArray(query) &&
+      query.join('').includes('upload_observation_candidates')
+    ) {
+      const current = [...legacy.values()][0]
+      return Promise.resolve(
+        current?.uploadTerminal
+          ? []
+          : [
+              {
+                source: 'legacy',
+                userId: 'alice',
+                kind,
+                resourceId: record.id
+              }
+            ]
+      ) as never
+    }
+    return raw(query, ...values)
+  })
+
+  return { ...f, legacy, ordinary, record }
+}
+
+describe('upload lifecycle observations', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-12-18T00:00:00Z'))
+  })
+
+  afterEach(() => vi.useRealTimers())
+
+  it.each(['image_upload', 'video_upload'] as const)(
+    'observes charged legacy %s without replay and retains the original binding',
+    async (kind) => {
+      const { allocations, legacy, ordinary, record } = legacyFixture(kind)
+      const observe = vi.fn(async () => ({
+        terminal:
+          kind === 'image_upload'
+            ? ('cloudflare:ready' as const)
+            : ('mux_asset:ready' as const),
+        ...(kind === 'video_upload' ? { assetId: 'original-asset' } : {})
+      }))
+      await createUploadLifecycle(prismaMock, observe).recover()
+      expect(observe).toHaveBeenCalledOnce()
+      expect([...legacy.values()][0]).toMatchObject({
+        id: record.id,
+        userId: 'alice',
+        mcpUpload: record.mcpUpload,
+        uploadTerminal:
+          kind === 'image_upload' ? 'cloudflare:ready' : 'mux_asset:ready'
+      })
+      expect(allocations.size).toBe(0)
+      ordinary.findUnique.mockResolvedValue(null)
+      await createUploadLifecycle(prismaMock, observe).recover()
+      expect(observe).toHaveBeenCalledOnce()
+    }
+  )
+
+  it.each(['image_upload', 'video_upload'] as const)(
+    'observes a deleted legacy %s on its retained provider identity',
+    async (kind) => {
+      const f = legacyFixture(kind, true)
+      const observe = vi.fn(async () => ({
+        terminal:
+          kind === 'image_upload'
+            ? ('cloudflare:ready' as const)
+            : ('mux_upload:timed_out' as const)
+      }))
+      await createUploadLifecycle(prismaMock, observe).recover()
+      expect(observe).toHaveBeenCalledWith(
+        expect.objectContaining({
+          resourceId: f.record.id,
+          uploadProviderId:
+            kind === 'image_upload' ? f.record.id : 'original-upload'
+        })
+      )
+      expect([...f.legacy.values()][0].uploadTerminal).toBeTruthy()
+    }
+  )
+
+  it('leases legacy observations across replicas and retains inconclusive work after ordinary deletion', async () => {
+    const f = legacyFixture('video_upload'),
+      entered = deferred(),
+      release = deferred()
+    const observe = vi.fn(async () => {
+      entered.resolve()
+      await release.promise
+      return {}
+    })
+    const pending = createUploadLifecycle(prismaMock, observe).recover()
+    await entered.promise
+    f.ordinary.findUnique.mockResolvedValue(null)
+    await createUploadLifecycle(prismaMock, observe).recover()
+    expect(observe).toHaveBeenCalledOnce()
+    release.resolve()
+    await pending
+    expect([...f.legacy.values()][0]).toMatchObject({
+      uploadTerminal: null,
+      uploadProviderId: 'original-upload'
+    })
+  })
+
+  it('keeps terminal evidence when exact replay adopts a legacy claim during observation', async () => {
+    const f = legacyFixture(),
+      entered = deferred(),
+      release = deferred()
+    const pending = createUploadLifecycle(prismaMock, async () => {
+      entered.resolve()
+      await release.promise
+      return { terminal: 'cloudflare:ready' }
+    }).recover()
+    await entered.promise
+    const legacy = [...f.legacy.values()][0]
+    const allocation: McpMediaAllocation = {
+      connectionId: f.record.mcpUpload.connectionId,
+      key: 'original-key',
+      userId: 'alice',
+      journeyId: 'journey',
+      kind: 'image_upload',
+      payloadHash: 'original-hash',
+      resourceId: f.record.id,
+      uploadProviderId: legacy.uploadProviderId,
+      uploadAssetId: null,
+      uploadTerminal: null,
+      uploadObservedAt: null,
+      uploadNextObservationAt: legacy.uploadNextObservationAt
+    }
+    f.allocations.set(
+      JSON.stringify([allocation.connectionId, allocation.key]),
+      allocation
+    )
+    prismaMock.mcpMediaAllocation.findFirst.mockResolvedValue(allocation)
+    f.ordinary.findUnique.mockResolvedValue(null)
+    release.resolve()
+    await pending
+    expect(allocation.uploadTerminal).toBe('cloudflare:ready')
+    expect([...f.legacy.values()][0].uploadTerminal).toBe('cloudflare:ready')
+  })
+
+  it.each(['image_upload', 'video_upload'] as const)(
+    'reconciles %s without client polling or an ordinary record',
+    async (kind) => {
+      const f = fixture(kind)
+      const record = f.record
+      f.records.delete(record.id)
+      const observe = vi.fn(async () => ({
+        terminal:
+          kind === 'image_upload'
+            ? ('cloudflare:ready' as const)
+            : ('mux_asset:ready' as const),
+        ...(kind === 'video_upload' ? { assetId: 'mux-asset' } : {})
+      }))
+      const worker = createUploadLifecycle(prismaMock, observe)
+      await worker.recover()
+      expect(observe).toHaveBeenCalledOnce()
+      const allocation = [...f.allocations.values()][0]
+      expect(allocation.uploadTerminal).toBe(
+        kind === 'image_upload' ? 'cloudflare:ready' : 'mux_asset:ready'
+      )
+      expect(allocation.uploadProviderId).toBe(
+        kind === 'image_upload' ? record.id : 'mux-upload-id'
+      )
+      expect(allocation.uploadObservedAt).toEqual(new Date())
+      await worker.recover()
+      expect(observe).toHaveBeenCalledOnce()
+    }
+  )
+
+  it('retains ambiguous capacity and observes late success on the original identity', async () => {
+    const f = fixture()
+    const record = f.record
+    f.records.clear()
+    const observe = vi
+      .fn()
+      .mockResolvedValueOnce({})
+      .mockRejectedValueOnce(new Error('Unavailable'))
+      .mockResolvedValue({ terminal: 'cloudflare:ready' })
+    const worker = createUploadLifecycle(prismaMock, observe)
+    await worker.recover()
+    vi.setSystemTime(new Date(Date.now() + 86400000))
+    await worker.recover()
+    expect([...f.allocations.values()][0].uploadTerminal).toBeNull()
+    vi.setSystemTime(new Date(Date.now() + 60000))
+    await worker.recover()
+    expect([...f.allocations.values()][0].uploadTerminal).toBe(
+      'cloudflare:ready'
+    )
+    expect(
+      observe.mock.calls.every(
+        ([allocation]) => allocation.resourceId === record.id
+      )
+    ).toBe(true)
+  })
+
+  it('leases provider observation across replicas outside the user transaction', async () => {
+    const f = fixture('video_upload')
+    const entered = deferred(),
+      release = deferred()
+    const observe = vi.fn(async () => {
+      entered.resolve()
+      await release.promise
+      return { terminal: 'mux_upload:timed_out' as const }
+    })
+    const first = createUploadLifecycle(prismaMock, observe)
+    const second = createUploadLifecycle(prismaMock, observe)
+    const pending = first.recover()
+    await entered.promise
+    await second.recover()
+    expect(observe).toHaveBeenCalledOnce()
+    expect([...f.allocations.values()][0].uploadTerminal).toBeNull()
+    release.resolve()
+    await pending
+    expect([...f.allocations.values()][0].uploadTerminal).toBe(
+      'mux_upload:timed_out'
+    )
+  })
+
+  it('discards an observation whose lease was replaced while the provider responded', async () => {
+    const f = fixture()
+    const entered = deferred(),
+      release = deferred()
+    const observe = vi.fn(async () => {
+      entered.resolve()
+      await release.promise
+      return { terminal: 'cloudflare:ready' as const }
+    })
+    const pending = createUploadLifecycle(prismaMock, observe).recover()
+    await entered.promise
+    vi.setSystemTime(new Date(Date.now() + 300001))
+    await createUploadLifecycle(prismaMock, async () => ({})).recover()
+    release.resolve()
+    await pending
+    expect([...f.allocations.values()][0].uploadTerminal).toBeNull()
+  })
+
+  it.each(['errored', 'cancelled', 'timed_out'] as const)(
+    'releases only provider-confirmed Mux %s',
+    async (status) => {
+      const f = fixture('video_upload')
+      vi.mocked(getUpload).mockResolvedValue({
+        id: 'mux-upload-id',
+        status
+      } as never)
+      await createUploadLifecycle(prismaMock, uploadObserver({})).recover()
+      expect([...f.allocations.values()][0].uploadTerminal).toBe(
+        'mux_upload:' + status
+      )
+      expect(getUpload).toHaveBeenCalledWith('mux-upload-id', true, true)
+    }
+  )
+
+  it('preserves the Mux asset identity through an inconclusive asset response', async () => {
+    const f = fixture('video_upload')
+    vi.mocked(getUpload).mockResolvedValue({
+      id: 'mux-upload-id',
+      status: 'asset_created',
+      asset_id: 'original-asset'
+    } as never)
+    vi.mocked(getVideo).mockRejectedValueOnce(new Error('Inconclusive'))
+    const worker = createUploadLifecycle(prismaMock, uploadObserver({}))
+    await worker.recover()
+    expect([...f.allocations.values()][0]).toMatchObject({
+      uploadAssetId: 'original-asset',
+      uploadTerminal: null
+    })
+    f.records.clear()
+    vi.setSystemTime(new Date(Date.now() + 60000))
+    vi.mocked(getVideo).mockResolvedValue({
+      id: 'original-asset',
+      status: 'ready'
+    } as never)
+    await worker.recover()
+    expect(getUpload).toHaveBeenCalledOnce()
+    expect(getVideo).toHaveBeenLastCalledWith('original-asset', true, true)
+    expect([...f.allocations.values()][0].uploadTerminal).toBe(
+      'mux_asset:ready'
+    )
+  })
+
+  it.each([404, 503, 200])(
+    'keeps inconclusive Cloudflare HTTP %s evidence active',
+    async (status) => {
+      const f = fixture()
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async () =>
+          Response.json(
+            {
+              success: true,
+              result: { id: [...f.allocations.values()][0].resourceId }
+            },
+            { status }
+          )
+        )
+      )
+      try {
+        await createUploadLifecycle(
+          prismaMock,
+          uploadObserver({
+            CLOUDFLARE_ACCOUNT_ID: 'account',
+            CLOUDFLARE_IMAGES_TOKEN: 'synthetic'
+          })
+        ).recover()
+        expect([...f.allocations.values()][0].uploadTerminal).toBeNull()
+      } finally {
+        vi.unstubAllGlobals()
+      }
+    }
+  )
+
+  it('records authenticated Cloudflare readiness after deletion of the ordinary asset', async () => {
+    const f = fixture()
+    const image = f.record
+    f.records.clear()
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        Response.json({
+          success: true,
+          result: { id: image.id, uploaded: '2026-12-18T00:00:00Z' }
+        })
+      )
+    )
+    try {
+      await createUploadLifecycle(
+        prismaMock,
+        uploadObserver({
+          CLOUDFLARE_ACCOUNT_ID: 'account',
+          CLOUDFLARE_IMAGES_TOKEN: 'synthetic'
+        })
+      ).recover()
+      expect([...f.allocations.values()][0].uploadTerminal).toBe(
+        'cloudflare:ready'
+      )
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('keeps an explicit Cloudflare draft active despite its uploaded timestamp', async () => {
+    const f = fixture()
+    const image = f.record
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        Response.json({
+          success: true,
+          result: {
+            id: image.id,
+            draft: true,
+            uploaded: '2026-12-18T00:00:00Z'
+          }
+        })
+      )
+    )
+    try {
+      await createUploadLifecycle(
+        prismaMock,
+        uploadObserver({
+          CLOUDFLARE_ACCOUNT_ID: 'account',
+          CLOUDFLARE_IMAGES_TOKEN: 'synthetic'
+        })
+      ).recover()
+      expect([...f.allocations.values()][0].uploadTerminal).toBeNull()
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('bounds each worker observation batch and progresses beyond unresolved claims', async () => {
+    const f = fixture()
+    f.allocations.clear()
+    for (let index = 0; index < 12; index++) {
+      f.seed('image_upload', String(index))
+    }
+    const observe = vi.fn(async () => ({}))
+    const worker = createUploadLifecycle(prismaMock, observe)
+    await worker.recover()
+    expect(observe).toHaveBeenCalledTimes(10)
+    await worker.recover()
+    expect(observe).toHaveBeenCalledTimes(12)
+    expect(
+      [...f.allocations.values()].every(
+        (allocation) => allocation.uploadTerminal === null
+      )
+    ).toBe(true)
+  })
+})

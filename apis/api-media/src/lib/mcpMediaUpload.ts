@@ -34,6 +34,7 @@ import type { createVideoByDirectUpload } from '../schema/mux/video/service'
 import { resolveJourneyUploadTeamId } from './journeysAccess/journeysAccess'
 import { mediaJourneyWhere } from './mcpMediaAccess'
 import { reserveMediaAllocation } from './mcpMediaAllocation'
+import { retainUndispatchedUpload } from './mcpMediaUploadEvidence'
 import type { UploadExecutor } from './mcpMediaUploadExecution'
 
 export interface McpUploadContext {
@@ -322,7 +323,20 @@ export async function reserveMcpUpload(context: McpUploadContext) {
         if (error !== sourceGuardRequired) throw error
         return sourceTransaction(prisma, (tx) => reserve(tx, true))
       })
-    await context.check()
+    try {
+      await context.check()
+    } catch (error) {
+      if (reservation.created)
+        await retainUndispatchedUpload(prisma, {
+          connectionId: context.connectionId,
+          key: input.idempotencyKey,
+          userId: context.userId,
+          kind: input.kind,
+          resourceId: reservation.id,
+          payloadHash: fingerprint(request.input)
+        })
+      throw error
+    }
     if (!available) throw new Error('DEPENDENCY_UNAVAILABLE')
     return reservation
   } catch (error) {
@@ -351,11 +365,33 @@ async function allocateMcpUpload<T>(
 ): Promise<T> {
   await context.check()
   const reservation = await reserveMcpUpload(context)
-  const result = reservation.created
-    ? await context.allocate(() => create(reservation.id))
-    : await replay(reservation.id)
-  await context.check()
-  return result
+  if (!reservation.created) {
+    const result = await replay(reservation.id)
+    await context.check()
+    return result
+  }
+  const request = context.input
+  if (request.tool !== 'journey_media_start') denied()
+  const claim = {
+    connectionId: context.connectionId,
+    key: request.input.idempotencyKey,
+    userId: context.userId,
+    kind: request.input.kind,
+    resourceId: reservation.id,
+    payloadHash: fingerprint(request.input)
+  }
+  let dispatched = false
+  try {
+    const result = await context.allocate(() => {
+      dispatched = true
+      return create(reservation.id)
+    })
+    await context.check()
+    return result
+  } catch (error) {
+    if (!dispatched) await retainUndispatchedUpload(prisma, claim)
+    throw error
+  }
 }
 
 export async function allocateMcpImageUpload(

@@ -7,7 +7,12 @@ import { postJson, readRequest } from '@core/yoga/mcp/readContract'
 
 import { mediaExecutorStopped } from './mcpMediaExecutor'
 import type { McpUploadContext } from './mcpMediaUpload'
+import { retainUndispatchedUpload } from './mcpMediaUploadEvidence'
 import { createUploadExecutor } from './mcpMediaUploadExecution'
+
+vi.mock('./mcpMediaUploadEvidence', () => ({
+  retainUndispatchedUpload: vi.fn(async () => undefined)
+}))
 
 vi.mock('@core/yoga/mcp/readContract', async (original) => ({
   ...(await original<typeof import('@core/yoga/mcp/readContract')>()),
@@ -113,6 +118,15 @@ function fixture() {
     check: () => Promise.resolve(),
     allocate: (operation) => operation()
   }
+  db.mcpMediaAllocation.findUnique.mockResolvedValue({
+    connectionId: 'connection',
+    key: 'file',
+    userId: 'alice',
+    journeyId: 'journey',
+    kind: 'image_upload',
+    resourceId: 'mcp-original',
+    payloadHash: 'original-hash'
+  } as never)
   const executor = createUploadExecutor(config, db)
   return {
     db,
@@ -162,6 +176,10 @@ describe('file provider allocation execution', () => {
     )
     expect(provider).not.toHaveBeenCalled()
     expect([...f.receipts.values()][0].status).toBe('upload_fenced')
+    expect(retainUndispatchedUpload).toHaveBeenCalledWith(
+      f.db,
+      expect.objectContaining({ resourceId: 'mcp-original', key: 'file' })
+    )
   })
 
   it('does not fence a live provider executor merely because recovery runs', async () => {
@@ -199,6 +217,46 @@ describe('file provider allocation execution', () => {
     await f.executor.recover()
     expect(f.receipts.get(id)?.status).toBe('upload_fenced')
     expect(f.permits.get(id)).toBe('settled')
+    expect(retainUndispatchedUpload).not.toHaveBeenCalled()
+  })
+
+  it('keeps a sending failure ambiguous when completion journaling fails', async () => {
+    const f = fixture(),
+      provider = vi.fn(async () => {
+        f.db.mcpMediaExecution.updateMany.mockRejectedValueOnce(
+          new Error('Journal unavailable')
+        )
+        throw new Error('Provider response lost')
+      })
+    await expect(f.executor.run(f.context, provider)).rejects.toThrow(
+      'Journal unavailable'
+    )
+    await f.executor.recover()
+    expect([...f.receipts.values()][0].status).toBe('upload_sending')
+    vi.mocked(mediaExecutorStopped).mockResolvedValue(true)
+    await f.executor.recover()
+    expect([...f.receipts.values()][0].status).toBe('upload_fenced')
+    expect(retainUndispatchedUpload).not.toHaveBeenCalled()
+    expect(provider).toHaveBeenCalledOnce()
+  })
+
+  it('retries a positively undispatched evidence write before settling the original permit', async () => {
+    const f = fixture()
+    f.revoke()
+    vi.mocked(retainUndispatchedUpload).mockRejectedValueOnce(
+      new Error('Evidence write unavailable')
+    )
+    await expect(f.executor.run(f.context, vi.fn())).rejects.toThrow(
+      'Evidence write unavailable'
+    )
+    expect([...f.receipts.values()][0]).toMatchObject({
+      status: 'upload_fenced',
+      reportedAt: null,
+      staging: { undispatched: true }
+    })
+    await f.executor.recover()
+    expect(retainUndispatchedUpload).toHaveBeenCalledTimes(2)
+    expect([...f.permits.values()]).toEqual(['settled'])
   })
 
   it('positively fences an old unsent callback before reporting settlement', async () => {
@@ -207,7 +265,16 @@ describe('file provider allocation execution', () => {
     f.receipts.set(id, {
       id,
       jobId: null,
-      staging: null,
+      staging: {
+        uploadClaim: {
+          connectionId: 'connection',
+          key: 'file',
+          userId: 'alice',
+          kind: 'image_upload',
+          resourceId: 'mcp-original',
+          payloadHash: 'original-hash'
+        }
+      },
       executor: null,
       completedAt: null,
       status: 'upload_prepared',
@@ -218,6 +285,10 @@ describe('file provider allocation execution', () => {
     await f.executor.recover()
     expect(f.receipts.get(id)?.status).toBe('upload_fenced')
     expect(f.permits.get(id)).toBe('settled')
+    expect(retainUndispatchedUpload).toHaveBeenCalledWith(
+      f.db,
+      expect.objectContaining({ resourceId: 'mcp-original' })
+    )
     expect(
       await f.db.mcpMediaExecution.updateMany({
         where: { id, status: 'upload_prepared' },

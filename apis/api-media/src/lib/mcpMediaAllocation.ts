@@ -59,7 +59,11 @@ export async function reserveMediaAllocation(
   const insert = (
     id: string,
     providerId?: string | null,
-    assetId?: string | null
+    assetId?: string | null,
+    evidence?: Pick<
+      Prisma.McpMediaLegacyUploadCreateManyInput,
+      'uploadTerminal' | 'uploadObservedAt' | 'uploadNextObservationAt'
+    >
   ) =>
     tx.mcpMediaAllocation.createMany({
       data: {
@@ -69,6 +73,7 @@ export async function reserveMediaAllocation(
         kind: input.kind,
         payloadHash,
         resourceId: id,
+        ...evidence,
         ...(input.kind === 'image_upload'
           ? { uploadProviderId: id }
           : {
@@ -145,14 +150,45 @@ export async function reserveMediaAllocation(
         job.payloadHash !== fingerprint([owner.journeyId, input]))
     )
       throw new Error('IDEMPOTENCY_KEY_REUSED')
+    const legacyEvidence = priorUpload
+      ? await tx.mcpMediaLegacyUpload.findUnique({
+          where: { kind_id: { kind: input.kind, id: prior.id } }
+        })
+      : null
+    if (legacyEvidence) {
+      const binding = z
+        .object({
+          connectionId: z.string(),
+          journeyId: z.string(),
+          payloadHash: z.string()
+        })
+        .safeParse(legacyEvidence.mcpUpload)
+      if (
+        legacyEvidence.userId !== owner.userId ||
+        !binding.success ||
+        binding.data.connectionId !== owner.connectionId ||
+        binding.data.journeyId !== owner.journeyId ||
+        binding.data.payloadHash !== payloadHash
+      )
+        denied()
+    }
     if (!allocation)
       await insert(
         prior.id,
-        priorUpload && 'uploadId' in priorUpload
-          ? priorUpload.uploadId
-          : undefined,
-        priorUpload && 'assetId' in priorUpload
-          ? priorUpload.assetId
+        legacyEvidence?.uploadProviderId ??
+          (priorUpload && 'uploadId' in priorUpload
+            ? priorUpload.uploadId
+            : undefined),
+        legacyEvidence?.uploadAssetId ??
+          (priorUpload && 'assetId' in priorUpload
+            ? priorUpload.assetId
+            : undefined),
+        legacyEvidence
+          ? {
+              uploadTerminal: legacyEvidence.uploadTerminal,
+              uploadObservedAt: legacyEvidence.uploadObservedAt,
+              uploadNextObservationAt: legacyEvidence.uploadNextObservationAt
+            }
           : undefined
       )
     return { id: prior.id, created: false }
@@ -172,14 +208,18 @@ export async function reserveMediaAllocation(
         WHERE "userId" = ${owner.userId} AND "mcpUpload" IS NOT NULL
         AND NOT EXISTS (SELECT 1 FROM "McpMediaAllocation" allocation
           WHERE allocation."resourceId" = image.id AND allocation.kind = 'image_upload')
+        AND NOT EXISTS (SELECT 1 FROM "McpMediaLegacyUpload" legacy
+          WHERE legacy.id = image.id AND legacy.kind = 'image_upload' AND legacy."uploadTerminal" IS NOT NULL)
       UNION
       SELECT id, 'video_upload' FROM "MuxVideo" video
         WHERE "userId" = ${owner.userId} AND "mcpUpload" IS NOT NULL
         AND NOT EXISTS (SELECT 1 FROM "McpMediaAllocation" allocation
           WHERE allocation."resourceId" = video.id AND allocation.kind = 'video_upload')
+        AND NOT EXISTS (SELECT 1 FROM "McpMediaLegacyUpload" legacy
+          WHERE legacy.id = video.id AND legacy.kind = 'video_upload' AND legacy."uploadTerminal" IS NOT NULL)
       UNION
       SELECT id, kind FROM "McpMediaLegacyUpload" legacy
-        WHERE "userId" = ${owner.userId}
+        WHERE "userId" = ${owner.userId} AND "uploadTerminal" IS NULL
         AND NOT EXISTS (SELECT 1 FROM "McpMediaAllocation" allocation
           WHERE allocation."resourceId" = legacy.id AND allocation.kind = legacy.kind)
       LIMIT 2
