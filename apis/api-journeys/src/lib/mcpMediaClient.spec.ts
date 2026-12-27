@@ -3,8 +3,13 @@ import { mockDeep } from 'vitest-mock-extended'
 import type { PrismaClient } from '@core/prisma/journeys/client'
 import { issueAuthoringDecision } from '@core/yoga/mcp/authoringContract'
 
-import { mediaRequest, resolveEditMedia } from './mcpMediaClient'
+import {
+  inspectHistoryMedia,
+  mediaRequest,
+  resolveEditMedia
+} from './mcpMediaClient'
 import type { JourneyReadsConfig } from './mcpReads'
+import { emptyBlock } from './mcpStructureState'
 
 const config = {
   url: 'http://127.0.0.1:4005/mcp/media-sources',
@@ -26,6 +31,101 @@ const owner: JourneyReadsConfig & { media: typeof config } = {
 
 describe('owning Media transport failures', () => {
   afterEach(() => vi.unstubAllGlobals())
+
+  it.each(['undo', 'redo'] as const)(
+    'inspects only sources restored by %s, excluding cleared, deleted and unrelated blocks',
+    async (direction) => {
+      const image = {
+        ...emptyBlock('journey', 'ImageBlock', 'image'),
+        src: 'https://imagedelivery.net/account/asset/public'
+      }
+      const video = {
+        ...emptyBlock('journey', 'VideoBlock', 'video'),
+        source: 'mux',
+        videoId: 'video'
+      }
+      const rows = [
+        { row: image, fields: ['src'] },
+        { row: video, fields: ['videoId'] },
+        { row: { ...image, id: 'cleared', src: null }, fields: ['src'] },
+        {
+          row: { ...image, id: 'deleted', deletedAt: '2026-12-01T00:00:00Z' },
+          fields: ['deletedAt']
+        },
+        { row: { ...image, id: 'unrelated' }, fields: ['alt'] }
+      ]
+      const entry = {
+        id: 'entry',
+        changes: [
+          {
+            type: 'structure_restore',
+            owners: [],
+            actions: [],
+            journey: [],
+            siblings: [],
+            blocks: rows.map(({ row, fields }) => ({
+              id: row.id,
+              typename: row.typename,
+              parentBlockId: row.parentBlockId,
+              created: false,
+              fields,
+              before:
+                direction === 'undo'
+                  ? row
+                  : { ...row, src: null, videoId: null },
+              after:
+                direction === 'redo'
+                  ? row
+                  : { ...row, src: null, videoId: null }
+            }))
+          }
+        ]
+      }
+      const fetch = vi
+        .fn()
+        .mockResolvedValue(
+          Response.json({ data: { requiresMediaLibrary: true } })
+        )
+      vi.stubGlobal('fetch', fetch)
+      expect(
+        await inspectHistoryMedia(
+          owner,
+          'credential',
+          'permit',
+          {
+            tool: 'journey_history',
+            input: { journeyId: 'journey' }
+          },
+          entry,
+          direction
+        )
+      ).toEqual({ requiresMediaLibrary: true })
+      expect(fetch).toHaveBeenCalledOnce()
+      expect(JSON.parse(fetch.mock.calls[0][1].body)).toMatchObject({
+        sources: [
+          { source: 'history', blockId: 'image' },
+          { source: 'mux', videoId: 'video' }
+        ],
+        history: { entryId: 'entry', direction }
+      })
+      fetch.mockClear()
+      entry.changes[0].blocks = entry.changes[0].blocks.slice(2)
+      expect(
+        await inspectHistoryMedia(
+          { ...owner, media: undefined },
+          'credential',
+          'permit',
+          {
+            tool: 'journey_history',
+            input: { journeyId: 'journey' }
+          },
+          entry,
+          direction
+        )
+      ).toEqual({ requiresMediaLibrary: false })
+      expect(fetch).not.toHaveBeenCalled()
+    }
+  )
 
   it('duplicates content without a provider dependency when no media source is involved', async () => {
     const db = mockDeep<PrismaClient>()

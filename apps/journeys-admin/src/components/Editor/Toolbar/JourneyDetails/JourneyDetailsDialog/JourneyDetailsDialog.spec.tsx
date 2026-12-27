@@ -360,6 +360,78 @@ describe('JourneyDetailsDialog', () => {
     expect(write.mock.calls).toEqual([['TitleDescLanguageUpdate']])
   })
 
+  it('keeps title validation across a description refresh and saves only the corrected title', async () => {
+    const cache = new InMemoryCache()
+    const details = getTitleDescLanguageUpdateMock({
+      title: 'Corrected title',
+      description: 'Another editor description',
+      languageId: '529'
+    })
+    const saveDetails = vi.fn(() => ({
+      data: {
+        journeyUpdate: { ...details.result.data.journeyUpdate, updatedAt: null }
+      }
+    }))
+    const write = renderAiEditingDialog(
+      [
+        aiQuery(),
+        {
+          request: {
+            ...details.request,
+            variables: {
+              id: defaultJourney.id,
+              input: { title: 'Corrected title' }
+            }
+          },
+          result: saveDetails
+        }
+      ],
+      { cache, syncJourneyDetails: true }
+    )
+    await screen.findByRole('switch')
+    const title = screen.getByRole('textbox', { name: 'Title' })
+    fireEvent.change(title, { target: { value: '' } })
+    await screen.findByText('Required')
+    expect(title).toBeInvalid()
+
+    act(() => {
+      cache.writeFragment({
+        id: `Journey:${defaultJourney.id}`,
+        fragment: journeyDetailsFragment,
+        data: {
+          ...defaultJourney,
+          description: 'Another editor description'
+        }
+      })
+    })
+    await waitFor(() =>
+      expect(screen.getByRole('textbox', { name: 'Description' })).toHaveValue(
+        'Another editor description'
+      )
+    )
+    expect(title).toHaveValue('')
+    expect(screen.getByText('Required')).toBeInTheDocument()
+    expect(title).toBeInvalid()
+    expect(hasUnsavedEditorDraft()).toBe(true)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled()
+    )
+    expect(write).not.toHaveBeenCalled()
+    expect(onClose).not.toHaveBeenCalled()
+
+    fireEvent.change(title, { target: { value: 'Corrected title' } })
+    await waitFor(() =>
+      expect(screen.queryByText('Required')).not.toBeInTheDocument()
+    )
+    expect(title).toBeValid()
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(saveDetails).toHaveBeenCalledOnce())
+    await waitFor(() => expect(onClose).toHaveBeenCalledOnce())
+    expect(write.mock.calls).toEqual([['TitleDescLanguageUpdate']])
+  })
+
   it('keeps all fields locked across optimistic details reinitialization and both writes', async () => {
     const details = pendingDetailsSave()
     const ai = pendingAiSave()

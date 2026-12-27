@@ -130,6 +130,44 @@ describe('MCP capability projection', () => {
     ).toBeNull()
   })
 
+  it.each(['undo', 'redo'] as const)(
+    'filters library %s restores with the gate off while preserving clear and exempt actions and the owner hash',
+    (direction) => {
+      for (const provenance of ['library', 'upload', 'generated', 'clear']) {
+        const owner = {
+          contractVersion: '1' as const,
+          kind: 'journey_history',
+          undoEntryId: direction === 'undo' ? 'entry' : null,
+          redoEntryId: direction === 'redo' ? 'entry' : null,
+          entries: [
+            {
+              entryId: 'entry',
+              eligible: true,
+              requiredFeatures: provenance === 'library' ? ['mediaLibrary'] : []
+            }
+          ]
+        }
+        const original = structuredClone(owner)
+        const hash = fingerprint(owner)
+        for (const allowed of [false, true]) {
+          const projected = projectCapabilities(
+            owner,
+            allowed ? ['mediaLibrary'] : []
+          )
+          const eligible = allowed || provenance !== 'library'
+          expect(projected.entries).toMatchObject([
+            { entryId: 'entry', eligible }
+          ])
+          expect(
+            projected[direction === 'undo' ? 'undoEntryId' : 'redoEntryId']
+          ).toBe(eligible ? 'entry' : null)
+          expect(owner).toEqual(original)
+          expect(fingerprint(owner)).toBe(hash)
+        }
+      }
+    }
+  )
+
   it('preserves a full owner page when optional capability metadata would exceed the response bound', () => {
     const owner = { contractVersion: '1' as const, commands: [], content: '' }
     owner.content = 'x'.repeat(

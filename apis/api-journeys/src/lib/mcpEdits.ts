@@ -65,7 +65,12 @@ import {
   journeyHistoryRequirements,
   planJourneyEdit
 } from './mcpJourneyPlanning'
-import { hasMediaCommands, resolveEditMedia } from './mcpMediaClient'
+import {
+  hasMediaCommands,
+  historyMediaInspectionSources,
+  inspectHistoryMedia,
+  resolveEditMedia
+} from './mcpMediaClient'
 import {
   dispatchPublicRevalidations,
   publicDeliveryKind,
@@ -109,6 +114,19 @@ function editError(error: unknown): string {
     if (result.success) return result.data.code
   }
   return safeReadError(error)
+}
+
+function historyNeedsMediaInspection(
+  changes: unknown,
+  direction: 'undo' | 'redo'
+): boolean {
+  try {
+    return historyMediaInspectionSources(changes, direction).length > 0
+  } catch (error) {
+    if (error instanceof Error && error.message === 'VALIDATION_FAILED')
+      return false
+    throw error
+  }
 }
 
 /** Execution/recovery lock order: execution, namespace, journey, owned blocks.
@@ -169,6 +187,12 @@ export function createJourneyEditHandler(
       )
         throw new Error('ACCESS_DENIED_OR_NOT_FOUND')
       const operation = body.request
+      const withholdHistoryMedia =
+        'withholdHistoryMedia' in body && body.withholdHistoryMedia === true
+      const historyMediaSignal =
+        operation.tool === 'journey_history'
+          ? AbortSignal.timeout(3000)
+          : undefined
       const payloadHash = canonicalFingerprint(
         operation.tool === 'journey_edit'
           ? operation.input
@@ -199,8 +223,33 @@ export function createJourneyEditHandler(
         select: { id: true, teamId: true }
       })
       if (!resource) throw new Error('ACCESS_DENIED_OR_NOT_FOUND')
+      let historyRequiresMedia = false
+      if (
+        operation.tool === 'journey_history' &&
+        config.media &&
+        !withholdHistoryMedia
+      ) {
+        const entries = await historyEntries(
+          db,
+          claims.connectionId,
+          resource.id,
+          claims.consentHistoryGeneration
+        )
+        historyRequiresMedia = [
+          [...entries].reverse().find((entry) => !entry.undone),
+          entries.find((entry) => entry.undone)
+        ].some(
+          (entry) =>
+            entry &&
+            historyNeedsMediaInspection(
+              entry.changes,
+              entry.undone ? 'redo' : 'undo'
+            )
+        )
+      }
       const mayReadMedia =
         hasMediaCommands(operation) ||
+        historyRequiresMedia ||
         operation.tool === 'journey_undo' ||
         operation.tool === 'journey_redo' ||
         (operation.tool === 'journey_edit' &&
@@ -345,8 +394,7 @@ export function createJourneyEditHandler(
       let needsChatGate = false
       let plannedAuthorization: AuthoringPlan | undefined
       const execute = (
-        preflight: boolean,
-        receiptOnly = false
+        phase: 'receiptOnly' | 'preflight' | 'commit'
       ): Promise<OperationResult | HistoryResult | null> =>
         db.$transaction(
           async (tx) => {
@@ -396,7 +444,7 @@ export function createJourneyEditHandler(
                     }
                   })
             const settle = async (status: 'committed' | 'settled') => {
-              if (preflight || !executionId) return
+              if (phase !== 'commit' || !executionId) return
               await tx.mcpEditExecution.update({
                 where: { id: executionId },
                 data: {
@@ -463,6 +511,25 @@ export function createJourneyEditHandler(
                 const retainedEntry = entries.find(
                   (value) => value.id === entry.entryId
                 )!
+                if (
+                  withholdHistoryMedia &&
+                  historyNeedsMediaInspection(
+                    retainedEntry.changes,
+                    entry.state
+                  )
+                ) {
+                  entry.eligible = false
+                  continue
+                }
+                if (
+                  config.media &&
+                  !mayReadMedia &&
+                  historyNeedsMediaInspection(
+                    retainedEntry.changes,
+                    entry.state
+                  )
+                )
+                  throw new Error('ACCESS_DENIED_OR_NOT_FOUND')
                 const requirements = new Set<AuthoringFeature>()
                 try {
                   const chat = async () => {
@@ -488,6 +555,16 @@ export function createJourneyEditHandler(
                     }
                   ))
                     requirements.add(feature)
+                  const { requiresMediaLibrary } = await inspectHistoryMedia(
+                    config,
+                    credential,
+                    permitId,
+                    operation,
+                    retainedEntry,
+                    entry.state,
+                    historyMediaSignal
+                  )
+                  if (requiresMediaLibrary) requirements.add('mediaLibrary')
                   entry.eligible = true
                   entry.requiredFeatures = [...requirements].sort()
                 } catch {
@@ -495,6 +572,7 @@ export function createJourneyEditHandler(
                 }
               }
               if (
+                phase === 'commit' &&
                 body.stage === 'output' &&
                 fingerprint(description) !== body.dataHash
               )
@@ -549,7 +627,7 @@ export function createJourneyEditHandler(
               )
                 throw new Error('ACCESS_DENIED_OR_NOT_FOUND')
               if (
-                preflight &&
+                phase !== 'commit' &&
                 executionId &&
                 retained.kind === 'operation_failure'
               )
@@ -557,7 +635,7 @@ export function createJourneyEditHandler(
               await settle('settled')
               return operationResult.parse(retained)
             }
-            if (receiptOnly) return null
+            if (phase === 'receiptOnly') return null
             if (!config.editsEnabled)
               throw new Error('ACCESS_DENIED_OR_NOT_FOUND')
             if (
@@ -641,7 +719,7 @@ export function createJourneyEditHandler(
             for (const feature of plan.requiredFeatures)
               classifiedFeatures.add(feature)
             const languageId = plan.languageId
-            if (preflight) requiredLanguageId = languageId
+            if (phase === 'preflight') requiredLanguageId = languageId
             else if (languageId !== validatedLanguageId)
               throw new Error('VALIDATION_FAILED')
             needsChatGate =
@@ -658,11 +736,11 @@ export function createJourneyEditHandler(
               expectedRevision: operation.input.expectedRevision,
               planHash: plan.hash,
               features: requiredFeatures,
-              phase: preflight ? 'planning' : 'commit'
+              phase: phase === 'preflight' ? 'planning' : 'commit'
             }
-            if (preflight) plannedAuthorization = featurePlan
+            if (phase === 'preflight') plannedAuthorization = featurePlan
             context.operationId ??= randomUUID()
-            if (preflight) return null
+            if (phase === 'preflight') return null
             const decision = requiredFeatures.length
               ? await authorizeFeatures(featurePlan)
               : undefined
@@ -930,7 +1008,7 @@ export function createJourneyEditHandler(
         )
       // Validate without holding owning locks across coordinator acceptance, then
       // repeat the checks under locks so concurrent Admin changes still win.
-      let result = await execute(true, Boolean(needsMedia))
+      let result = await execute(needsMedia ? 'receiptOnly' : 'preflight')
       if (
         !result &&
         needsMedia &&
@@ -950,10 +1028,10 @@ export function createJourneyEditHandler(
             initialJourney
           )
         } catch (error) {
-          result = await execute(true, true)
+          result = await execute('receiptOnly')
           if (!result) throw error
         }
-        if (!result) result = await execute(true)
+        if (!result) result = await execute('preflight')
       }
       if (body.stage !== 'read' || result?.kind !== 'operation_failure') {
         await hooks.checkpoint?.('before_accept', context)
@@ -977,7 +1055,7 @@ export function createJourneyEditHandler(
           await authorizeFeatures(plannedAuthorization)
         await authority('accept', { credential, permitId })
         await hooks.checkpoint?.('after_accept', context)
-        result = await execute(false)
+        result = await execute('commit')
       }
       if (!result) throw new Error('ACCESS_DENIED_OR_NOT_FOUND')
       await hooks.checkpoint?.('after_commit', context)

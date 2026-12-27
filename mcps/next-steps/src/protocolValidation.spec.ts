@@ -142,6 +142,113 @@ const toolFailure = z.object({
 })
 
 describe('authoring capability discovery', () => {
+  it.each(
+    ['enabled', 'disabled', 'unavailable', 'missing'].flatMap((evaluation) =>
+      ['sources', 'uploads', 'generation', 'unsplash'].map((configuration) => ({
+        evaluation,
+        configuration
+      }))
+    )
+  )(
+    'projects media help and valid examples with $evaluation evaluation and $configuration',
+    async ({ evaluation, configuration }) => {
+      const media = configuredMedia({
+        MCP_MEDIA_ENABLED: 'true',
+        MCP_IMAGE_UPLOADS_ENABLED:
+          configuration === 'uploads' || configuration === 'generation'
+            ? 'true'
+            : 'false',
+        MCP_VIDEO_UPLOADS_ENABLED:
+          configuration === 'uploads' || configuration === 'generation'
+            ? 'true'
+            : 'false',
+        MCP_IMAGE_GENERATION_ENABLED:
+          configuration === 'generation' ? 'true' : 'false',
+        ...(configuration === 'unsplash'
+          ? { UNSPLASH_ACCESS_KEY: 'controlled-key' }
+          : {})
+      })
+      const read = vi.fn<ReadSession['read']>().mockResolvedValue({
+        contractVersion: '1',
+        journeys: [],
+        mediaAvailability: media
+      })
+      await withProtocol(
+        read,
+        async (_call, listTools) => {
+          const { tools } = z
+            .object({
+              result: z.object({
+                tools: z.array(
+                  z.object({
+                    name: z.string(),
+                    description: z.string(),
+                    inputSchema: z.record(z.string(), z.unknown())
+                  })
+                )
+              })
+            })
+            .parse(await listTools()).result
+          const edit = tools.find(({ name }) => name === 'journey_edit')!
+          const search = tools.find(
+            ({ name }) => name === 'journey_media_search'
+          )!
+          const enabled = evaluation === 'enabled'
+          expect(search.description.includes('image library/history')).toBe(
+            enabled
+          )
+          expect(search.description.includes('ready Mux media')).toBe(enabled)
+          expect(search.description.includes('Unsplash')).toBe(media.unsplash)
+          expect(edit.description.includes('approved library image')).toBe(
+            enabled
+          )
+          expect(edit.description).toContain(
+            'Attach an authorized ready direct upload by Mux ID'
+          )
+          expect(edit.description).toContain('current connection and journey')
+          const validate = new AjvJsonSchemaValidator().getValidator(
+            edit.inputSchema
+          )
+          const examples = [
+            ...edit.description.matchAll(/```json\n(.*?)\n```/gs)
+          ]
+          expect(examples.length).toBeGreaterThan(0)
+          for (const example of examples) {
+            const result = validate({
+              journeyId: 'journey',
+              expectedRevision: '1',
+              idempotencyKey: 'controlled-example-key',
+              commands: JSON.parse(example[1])
+            })
+            expect(
+              result.valid,
+              JSON.stringify({ example: example[1], result })
+            ).toBe(true)
+          }
+          const schema = JSON.stringify(edit.inputSchema)
+          for (const source of ['library', 'history'])
+            expect(schema.includes(`"const":"${source}"`)).toBe(enabled)
+          expect(schema).toContain('"const":"upload"')
+          expect(schema).toContain('"const":"mux"')
+          expect(tools.some(({ name }) => name === 'journey_media_start')).toBe(
+            configuration === 'uploads' || configuration === 'generation'
+          )
+          if (!enabled && configuration === 'sources') {
+            expect(edit.description).not.toContain(
+              'look for a relevant existing image using journey_media_search'
+            )
+            expect(edit.description).not.toContain(
+              'suitable already available image'
+            )
+          }
+        },
+        evaluation === 'missing'
+          ? undefined
+          : async () => (evaluation === 'enabled' ? ['mediaLibrary'] : [])
+      )
+    }
+  )
+
   it.each(['disabled', 'enabled', 'missing'] as const)(
     'advertises commands, media slots and guidance with %s capabilities',
     async (context) => {
@@ -208,7 +315,10 @@ describe('authoring capability discovery', () => {
                 ? {
                     media: {
                       kind: 'image',
-                      source: { source: 'library', id: 'asset' }
+                      source: {
+                        source: 'upload',
+                        jobId: '11111111-1111-4111-8111-111111111111'
+                      }
                     }
                   }
                 : {})
@@ -481,61 +591,65 @@ describe('social preview authoring discovery', () => {
         journeys: [],
         mediaAvailability: media
       })
-      await withProtocol(read, async (_call, listTools) => {
-        const { tools } = z
-          .object({
-            result: z.object({
-              tools: z.array(
-                z.object({ name: z.string(), description: z.string() })
-              )
+      await withProtocol(
+        read,
+        async (_call, listTools) => {
+          const { tools } = z
+            .object({
+              result: z.object({
+                tools: z.array(
+                  z.object({ name: z.string(), description: z.string() })
+                )
+              })
             })
-          })
-          .parse(await listTools()).result
-        const description = tools.find(
-          (tool) => tool.name === 'journey_edit'
-        )!.description
+            .parse(await listTools()).result
+          const description = tools.find(
+            (tool) => tool.name === 'journey_edit'
+          )!.description
 
-        for (const instruction of [
-          'When authoring or making a substantive content update',
-          'journey_read with view: "settings" before saving',
-          'settings.seoTitle, settings.seoDescription and settings.primaryImageBlockId',
-          'not effectiveDisplayTitle or other derived display values',
-          'Null or whitespace-only text is missing',
-          'a null primaryImageBlockId means the social image is missing',
-          'Derive concise, accurate copy from the current journey',
-          '49 characters for seoTitle and 179 for seoDescription',
-          'journey_social_set with only missing text fields',
-          'Omit every existing value, including a partially completed preview',
-          'A complete preview receives no social-preview writes',
-          'same authoring batch when practical',
-          'current permission and expectedRevision checks',
-          'After a revision conflict, re-read current settings and recompute missing fields',
-          'preserve concurrent human updates',
-          'Leave a missing image empty if no suitable authorized image or advertised media command is available',
-          'Never generate an image implicitly'
-        ]) {
-          expect(description).toContain(instruction)
-        }
-        if (media.sources) {
-          expect(description).toContain('journey_media_search')
-          expect(description).toContain('suitable already available image')
-          expect(description).toContain('permitted by this connection')
-          expect(description).toContain(
-            'media_slot_set with target: {slot: "social"}'
-          )
-          expect(description).toContain(
-            'only when settings.primaryImageBlockId is null'
-          )
-        } else {
-          expect(description).not.toContain('media_slot_set')
-          expect(description).not.toContain('journey_media_search')
-        }
-        expect(read).toHaveBeenCalledOnce()
-        expect(read).toHaveBeenCalledWith({
-          tool: 'journeys_list',
-          input: { limit: 1 }
-        })
-      })
+          for (const instruction of [
+            'When authoring or making a substantive content update',
+            'journey_read with view: "settings" before saving',
+            'settings.seoTitle, settings.seoDescription and settings.primaryImageBlockId',
+            'not effectiveDisplayTitle or other derived display values',
+            'Null or whitespace-only text is missing',
+            'a null primaryImageBlockId means the social image is missing',
+            'Derive concise, accurate copy from the current journey',
+            '49 characters for seoTitle and 179 for seoDescription',
+            'journey_social_set with only missing text fields',
+            'Omit every existing value, including a partially completed preview',
+            'A complete preview receives no social-preview writes',
+            'same authoring batch when practical',
+            'current permission and expectedRevision checks',
+            'After a revision conflict, re-read current settings and recompute missing fields',
+            'preserve concurrent human updates',
+            'Leave a missing image empty if no suitable authorized image or advertised media command is available',
+            'Never generate an image implicitly'
+          ]) {
+            expect(description).toContain(instruction)
+          }
+          if (media.sources) {
+            expect(description).toContain('journey_media_search')
+            expect(description).toContain('suitable already available image')
+            expect(description).toContain('permitted by this connection')
+            expect(description).toContain(
+              'media_slot_set with target: {slot: "social"}'
+            )
+            expect(description).toContain(
+              'only when settings.primaryImageBlockId is null'
+            )
+          } else {
+            expect(description).not.toContain('media_slot_set')
+            expect(description).not.toContain('journey_media_search')
+          }
+          expect(read).toHaveBeenCalledOnce()
+          expect(read).toHaveBeenCalledWith({
+            tool: 'journeys_list',
+            input: { limit: 1 }
+          })
+        },
+        async () => ['mediaLibrary']
+      )
     }
   )
 })
@@ -664,187 +778,386 @@ describe('media placement guidance in tool discovery', () => {
       journeys: [],
       mediaAvailability: media
     })
-    await withProtocol(read, async (_call, listTools) => {
-      const tools = z
-        .object({
-          result: z.object({
-            tools: z.array(
-              z.object({ name: z.string(), description: z.string() })
-            )
+    await withProtocol(
+      read,
+      async (_call, listTools) => {
+        const tools = z
+          .object({
+            result: z.object({
+              tools: z.array(
+                z.object({ name: z.string(), description: z.string() })
+              )
+            })
           })
+          .parse(await listTools()).result.tools
+        expect(read).toHaveBeenCalledWith({
+          tool: 'journeys_list',
+          input: { limit: 1 }
         })
-        .parse(await listTools()).result.tools
-      expect(read).toHaveBeenCalledWith({
-        tool: 'journeys_list',
-        input: { limit: 1 }
-      })
-      const description = tools.find(
-        (tool) => tool.name === 'journey_edit'
-      )!.description
-      expect(description).toContain(
-        'When creating, editing or rebuilding, never add, move or convert a Card so that video opens the journey unless the user explicitly asks to open with video'
-      )
-      expect(description).toContain(
-        'For all video content, embed a matching library video or another supported playable source. If none can be attached, explain the blocker and get explicit approval before adding an external video button.'
-      )
-      expect(description).toContain('journey_details_set.languageId')
-      if (!media.sources) {
-        expect(description).not.toContain('Media placement:')
-        expect(description).not.toContain('approved-image-id')
-        expect(description).not.toContain('Placement examples')
-        expect(description).not.toContain('```json')
-        expect(description).not.toContain('journey_media_search')
-        return
-      }
-      for (const guidance of [
-        'When planning a new non-video Card, including a question, choice or ending, look for a relevant existing image using journey_media_search',
-        'Use a suitable authorized image as the Card cover by default, even when the user does not mention images',
-        'a single Card or new Cards across a whole journey',
-        'Estimate the full Card height on mobile, including copy, spacing, navigation and controls',
-        'Use Contained for a recognizable cover up to about one mobile screen, Expanded for a blurred backdrop on taller cards up to about two screens, and a plain background beyond that',
-        'Contained uses fullscreen: false and Expanded uses fullscreen: true',
-        'Use plain if no suitable image keeps the content readable',
-        'Both cover layouts use the Card cover slot through media_slot_set',
-        'text and controls readable at narrow and wide widths',
-        'Card layout, not a per-image object-fit switch',
-        'both can crop the cover',
-        'Honor explicit choices and preserve existing covers and layouts during unrelated edits',
-        'Use a standalone image when a cover would blur or crop details viewers need to see, such as a face or diagram',
-        'useful alt text',
-        'social-share image',
-        'video poster',
-        'Card cover video for short ambient motion',
-        'Supported cover playback requires Contained with Card fullscreen: false',
-        'If the user explicitly chose Expanded, explain that background video requires Contained and ask before changing the layout',
-        'When choosing the design yourself, select Contained and attach the video cover together in one journey_edit batch',
-        'autoplay: true and muted: true',
-        'subtitleLanguageId: null and showGeneratedSubtitles: false',
-        'without sound or waiting for video completion',
-        'standalone video the only foreground content on its Card in either Expanded or Contained layout',
-        'Prefer a new video-only Card before or after the related content',
-        'unless the user wants to replace the existing Card',
-        'clear its other foreground blocks in the same save',
-        'step_default_set to connect its Step to the intended next Step',
-        'defaults playback-end navigation to that successor when no action is set',
-        'An explicit action_set, including a clear, takes precedence',
-        'Preserve existing explicit end actions'
-      ])
-        expect(description).toContain(guidance)
-      const searchDescription = tools.find(
-        (tool) => tool.name === 'journey_media_search'
-      )!.description
-      expect(searchDescription).toContain(
-        'Resolve Jesus Film Watch links with source: "internal" and watchUrl for the exact video and language'
-      )
-      expect(searchDescription).toContain('watchUrl')
-      expect(searchDescription).toContain(
-        'query for Journey language names and codes'
-      )
-      expect(description).not.toContain(
-        'Prefer a Contained image cover on a new Card'
-      )
-      expect(description).not.toContain('text is the main focus')
-      expect(description).not.toContain('Before placing an image')
-      expect(description).not.toContain(
-        'Use approximate content height as the single default for new Cards'
-      )
-      if (media.imageGeneration) {
-        expect(description).toContain(
-          'Generate only when explicitly requested with journey_media_start'
-        )
-        const generationDescription = tools.find(
-          (tool) => tool.name === 'journey_media_start'
+        const description = tools.find(
+          (tool) => tool.name === 'journey_edit'
         )!.description
-        expect(generationDescription).toContain(
-          'Generate ONLY when the user requests generation or accepts a generation suggestion'
+        expect(description).toContain(
+          'When creating, editing or rebuilding, never add, move or convert a Card so that video opens the journey unless the user explicitly asks to open with video'
         )
-        expect(generationDescription).toContain(
-          'Ordinary text/layout editing, selecting existing media, and an unaccepted suggestion MUST NOT call image_generation'
+        expect(description).toContain(
+          'For all video content, embed a matching internal catalog video or another supported playable source. If none can be attached, explain the blocker and get explicit approval before adding an external video button.'
         )
-      }
-      for (const example of [
-        'Contained cover for up to one mobile screen',
-        'Expanded cover for one to two mobile screens, with a blurred image behind the content:',
-        'Plain background for over two mobile screens',
-        'no cover write is needed'
-      ])
-        expect(description).toContain(example)
+        expect(description).toContain('journey_details_set.languageId')
+        if (!media.sources) {
+          expect(description).not.toContain('Media placement:')
+          expect(description).not.toContain('approved-image-id')
+          expect(description).not.toContain('Placement examples')
+          expect(description).not.toContain('```json')
+          expect(description).not.toContain('journey_media_search')
+          return
+        }
+        for (const guidance of [
+          'When planning a new non-video Card, including a question, choice or ending, look for a relevant existing image using journey_media_search',
+          'Use a suitable authorized image as the Card cover by default, even when the user does not mention images',
+          'a single Card or new Cards across a whole journey',
+          'Estimate the full Card height on mobile, including copy, spacing, navigation and controls',
+          'Use Contained for a recognizable cover up to about one mobile screen, Expanded for a blurred backdrop on taller cards up to about two screens, and a plain background beyond that',
+          'Contained uses fullscreen: false and Expanded uses fullscreen: true',
+          'Use plain if no suitable image keeps the content readable',
+          'Both cover layouts use the Card cover slot through media_slot_set',
+          'text and controls readable at narrow and wide widths',
+          'Card layout, not a per-image object-fit switch',
+          'both can crop the cover',
+          'Honor explicit choices and preserve existing covers and layouts during unrelated edits',
+          'Use a standalone image when a cover would blur or crop details viewers need to see, such as a face or diagram',
+          'useful alt text',
+          'social-share image',
+          'video poster',
+          'Card cover video for short ambient motion',
+          'Supported cover playback requires Contained with Card fullscreen: false',
+          'If the user explicitly chose Expanded, explain that background video requires Contained and ask before changing the layout',
+          'When choosing the design yourself, select Contained and attach the video cover together in one journey_edit batch',
+          'autoplay: true and muted: true',
+          'subtitleLanguageId: null and showGeneratedSubtitles: false',
+          'without sound or waiting for video completion',
+          'standalone video the only foreground content on its Card in either Expanded or Contained layout',
+          'Prefer a new video-only Card before or after the related content',
+          'unless the user wants to replace the existing Card',
+          'clear its other foreground blocks in the same save',
+          'step_default_set to connect its Step to the intended next Step',
+          'defaults playback-end navigation to that successor when no action is set',
+          'An explicit action_set, including a clear, takes precedence',
+          'Preserve existing explicit end actions'
+        ])
+          expect(description).toContain(guidance)
+        const searchDescription = tools.find(
+          (tool) => tool.name === 'journey_media_search'
+        )!.description
+        expect(searchDescription).toContain(
+          'Resolve Jesus Film Watch links with source: "internal" and watchUrl for the exact video and language'
+        )
+        expect(searchDescription).toContain('watchUrl')
+        expect(searchDescription).toContain(
+          'query for Journey language names and codes'
+        )
+        expect(description).not.toContain(
+          'Prefer a Contained image cover on a new Card'
+        )
+        expect(description).not.toContain('text is the main focus')
+        expect(description).not.toContain('Before placing an image')
+        expect(description).not.toContain(
+          'Use approximate content height as the single default for new Cards'
+        )
+        if (media.imageGeneration) {
+          expect(description).toContain(
+            'Generate only when explicitly requested with journey_media_start'
+          )
+          const generationDescription = tools.find(
+            (tool) => tool.name === 'journey_media_start'
+          )!.description
+          expect(generationDescription).toContain(
+            'Generate ONLY when the user requests generation or accepts a generation suggestion'
+          )
+          expect(generationDescription).toContain(
+            'Ordinary text/layout editing, selecting existing media, and an unaccepted suggestion MUST NOT call image_generation'
+          )
+        }
+        for (const example of [
+          'Contained cover for up to one mobile screen',
+          'Expanded cover for one to two mobile screens, with a blurred image behind the content:',
+          'Plain background for over two mobile screens',
+          'no cover write is needed'
+        ])
+          expect(description).toContain(example)
 
-      const examples = [...description.matchAll(/```json\n(.*?)\n```/gs)].map(
-        (match) =>
-          editInput.parse({
-            journeyId: 'controlled-journey',
-            expectedRevision: '1',
-            idempotencyKey: 'controlled-example-key',
-            commands: JSON.parse(match[1])
-          }).commands
-      )
-      expect(examples).toHaveLength(6)
-      expect(examples[0]).toEqual([
-        { type: 'card_set', blockId: 'contained-card-id', fullscreen: false },
-        {
-          type: 'media_slot_set',
-          target: { slot: 'cover', owner: { id: 'contained-card-id' } },
-          media: {
-            kind: 'image',
-            source: { source: 'library', id: 'approved-image-id' }
+        const examples = [...description.matchAll(/```json\n(.*?)\n```/gs)].map(
+          (match) =>
+            editInput.parse({
+              journeyId: 'controlled-journey',
+              expectedRevision: '1',
+              idempotencyKey: 'controlled-example-key',
+              commands: JSON.parse(match[1])
+            }).commands
+        )
+        expect(examples).toHaveLength(6)
+        expect(examples[0]).toEqual([
+          { type: 'card_set', blockId: 'contained-card-id', fullscreen: false },
+          {
+            type: 'media_slot_set',
+            target: { slot: 'cover', owner: { id: 'contained-card-id' } },
+            media: {
+              kind: 'image',
+              source: { source: 'library', id: 'approved-image-id' }
+            }
           }
-        }
-      ])
-      expect(examples[1]).toEqual([
-        { type: 'card_set', blockId: 'expanded-card-id', fullscreen: true },
-        {
-          ...examples[0][1],
-          target: { slot: 'cover', owner: { id: 'expanded-card-id' } }
-        }
-      ])
-      expect(examples[2]).toEqual([
-        {
-          type: 'card_set',
-          blockId: 'plain-card-id',
-          backgroundColor: '#FFFFFF'
-        }
-      ])
-      expect(examples[3]).toContainEqual({
-        type: 'image_set',
-        block: { id: 'image-block-id' },
-        source: { source: 'library', id: 'approved-image-id' },
-        alt: 'Diagram of the four laws, numbered in reading order'
-      })
-      expect(examples[4]).toEqual([
-        { type: 'card_set', blockId: 'ambient-card-id', fullscreen: false },
-        {
-          type: 'media_slot_set',
-          target: { slot: 'cover', owner: { id: 'ambient-card-id' } },
-          media: {
-            kind: 'video',
+        ])
+        expect(examples[1]).toEqual([
+          { type: 'card_set', blockId: 'expanded-card-id', fullscreen: true },
+          {
+            ...examples[0][1],
+            target: { slot: 'cover', owner: { id: 'expanded-card-id' } }
+          }
+        ])
+        expect(examples[2]).toEqual([
+          {
+            type: 'card_set',
+            blockId: 'plain-card-id',
+            backgroundColor: '#ffffff'
+          }
+        ])
+        expect(examples[3]).toContainEqual({
+          type: 'image_set',
+          block: { id: 'image-block-id' },
+          source: { source: 'library', id: 'approved-image-id' },
+          alt: 'Diagram of the four laws, numbered in reading order'
+        })
+        expect(examples[4]).toEqual([
+          { type: 'card_set', blockId: 'ambient-card-id', fullscreen: false },
+          {
+            type: 'media_slot_set',
+            target: { slot: 'cover', owner: { id: 'ambient-card-id' } },
+            media: {
+              kind: 'video',
+              source: {
+                source: 'internal',
+                videoId: 'clip-id',
+                languageId: '529'
+              },
+              settings: {
+                autoplay: true,
+                muted: true,
+                subtitleLanguageId: null,
+                showGeneratedSubtitles: false
+              }
+            }
+          }
+        ])
+        expect(examples[5]).toEqual([
+          { type: 'card_set', blockId: 'watch-card-id', fullscreen: true },
+          {
+            type: 'video_source_set',
+            block: { id: 'video-block-id' },
             source: {
               source: 'internal',
               videoId: 'clip-id',
               languageId: '529'
-            },
-            settings: {
-              autoplay: true,
-              muted: true,
-              subtitleLanguageId: null,
-              showGeneratedSubtitles: false
             }
+          },
+          {
+            type: 'step_default_set',
+            step: { id: 'watch-step-id' },
+            destination: { id: 'next-step-id' }
           }
+        ])
+      },
+      async () => ['mediaLibrary']
+    )
+  })
+})
+
+describe('media allocation conflict results', () => {
+  const kinds = ['image_upload', 'video_upload', 'image_generation'] as const
+  const startInput = (kind: (typeof kinds)[number]) => ({
+    journeyId: 'journey',
+    idempotencyKey: 'shared-key',
+    kind,
+    ...(kind === 'image_generation'
+      ? { prompt: 'A synthetic landscape' }
+      : {
+          file: {
+            name: kind === 'image_upload' ? 'one.png' : 'one.mp4',
+            mime: kind === 'image_upload' ? 'image/png' : 'video/mp4',
+            size: 100,
+            sha256: 'a'.repeat(64)
+          }
+        })
+  })
+  const cases = kinds.flatMap((kind) => {
+    const original = startInput(kind)
+    return [
+      ...kinds
+        .filter((other) => other !== kind)
+        .map((other) => ({
+          label: `${kind} to ${other}`,
+          original,
+          changed: startInput(other)
+        })),
+      {
+        label: `${kind} with changed payload`,
+        original,
+        changed: {
+          ...original,
+          ...('file' in original
+            ? { file: { ...original.file, sha256: 'b'.repeat(64) } }
+            : { prompt: 'A different synthetic landscape' })
         }
-      ])
-      expect(examples[5]).toEqual([
-        { type: 'card_set', blockId: 'watch-card-id', fullscreen: true },
-        {
-          type: 'video_source_set',
-          block: { id: 'video-block-id' },
-          source: { source: 'internal', videoId: 'clip-id', languageId: '529' }
-        },
-        {
-          type: 'step_default_set',
-          step: { id: 'watch-step-id' },
-          destination: { id: 'next-step-id' }
+      },
+      {
+        label: `${kind} with another authorized journey`,
+        original,
+        changed: { ...original, journeyId: 'another-authorized-journey' }
+      }
+    ]
+  })
+
+  it.each(cases)(
+    'returns the typed conflict at tools/call for $label and preserves the exact retry',
+    async ({ original, changed }) => {
+      const allocation = {
+        contractVersion: '1' as const,
+        kind:
+          original.kind === 'image_generation'
+            ? 'media_sources'
+            : 'media_upload',
+        journeyId: original.journeyId,
+        jobId: '11111111-1111-4111-8111-111111111111',
+        state:
+          original.kind === 'image_generation' ? 'queued' : 'provider_allocated'
+      }
+      const failure = {
+        contractVersion: '1' as const,
+        kind: 'read_failure',
+        code: 'IDEMPOTENCY_KEY_REUSED'
+      }
+      const read = vi
+        .fn<ReadSession['read']>()
+        .mockResolvedValueOnce(allocation)
+        .mockResolvedValueOnce(failure)
+        .mockResolvedValueOnce(allocation)
+      await withProtocol(read, async (call) => {
+        const first = await call('journey_media_start', original)
+        const conflict = await call('journey_media_start', changed)
+        expect(conflict).toMatchObject({
+          result: {
+            isError: true,
+            content: [{ type: 'text', text: 'IDEMPOTENCY_KEY_REUSED' }],
+            structuredContent: failure
+          }
+        })
+        const retried = await call('journey_media_start', original)
+        const result = z.object({ result: z.unknown() })
+        expect(result.parse(retried).result).toEqual(result.parse(first).result)
+        expect(read.mock.calls.map(([request]) => request)).toEqual(
+          [original, changed, original].map((input) =>
+            readRequest.parse({
+              tool: 'journey_media_start',
+              input
+            })
+          )
+        )
+      })
+    }
+  )
+
+  it.each([
+    'IDEMPOTENCY_KEY_REUSED',
+    'LIMIT_EXCEEDED',
+    'ACCESS_DENIED_OR_NOT_FOUND'
+  ])('masks the unverified %s exception at tools/call', async (code) => {
+    const read = vi.fn<ReadSession['read']>().mockRejectedValue(new Error(code))
+    await withProtocol(read, async (call) => {
+      expect(
+        await call('journey_media_start', startInput('image_upload'))
+      ).toMatchObject({
+        result: {
+          isError: true,
+          structuredContent: { code: 'ACCESS_DENIED_OR_NOT_FOUND' }
         }
-      ])
+      })
+    })
+  })
+})
+
+describe('file quota protocol', () => {
+  it.each(['image_upload', 'video_upload'])(
+    'describes shared file capacity for %s',
+    async (kind) => {
+      const failure = {
+        contractVersion: '1' as const,
+        kind: 'read_failure',
+        code: 'LIMIT_EXCEEDED'
+      }
+      await withProtocol(
+        vi.fn<ReadSession['read']>().mockResolvedValue(failure),
+        async (call) => {
+          const response = await call('journey_media_start', {
+            journeyId: 'journey',
+            kind,
+            idempotencyKey: 'file-quota',
+            file: {
+              name: kind === 'image_upload' ? 'one.png' : 'one.mp4',
+              mime: kind === 'image_upload' ? 'image/png' : 'video/mp4',
+              size: 100,
+              sha256: 'a'.repeat(64)
+            }
+          })
+          expect(response).toMatchObject({
+            result: {
+              isError: true,
+              structuredContent: failure,
+              content: [
+                {
+                  type: 'text',
+                  text: expect.stringMatching(
+                    /LIMIT_EXCEEDED:.*two active.*Wait/
+                  )
+                }
+              ]
+            }
+          })
+          expect(JSON.stringify(response)).not.toContain('ten dispatches')
+        }
+      )
+    }
+  )
+})
+
+describe('generation quota protocol', () => {
+  it('returns an authorized quota denial with waiting guidance at tools/call', async () => {
+    const failure = {
+      contractVersion: '1' as const,
+      kind: 'read_failure',
+      code: 'LIMIT_EXCEEDED'
+    }
+    const read = vi.fn<ReadSession['read']>().mockResolvedValue(failure)
+    await withProtocol(read, async (call) => {
+      expect(
+        await call('journey_media_start', {
+          journeyId: 'journey',
+          kind: 'image_generation',
+          prompt: 'A synthetic landscape',
+          idempotencyKey: 'quota'
+        })
+      ).toMatchObject({
+        result: {
+          isError: true,
+          content: [
+            {
+              type: 'text',
+              text: expect.stringMatching(
+                /LIMIT_EXCEEDED:.*generation.*[Ww]ait/
+              )
+            }
+          ],
+          structuredContent: failure
+        }
+      })
     })
   })
 })

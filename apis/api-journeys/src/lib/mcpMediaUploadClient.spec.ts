@@ -13,15 +13,22 @@ const file = {
 describe('file upload GraphQL client', () => {
   afterEach(() => vi.unstubAllGlobals())
 
-  it.each(['image_upload', 'video_upload'] as const)(
-    'preserves the typed idempotency mismatch for %s without provider details',
-    async (kind) => {
+  it.each(
+    ['image_upload', 'video_upload'].flatMap((kind) =>
+      ['IDEMPOTENCY_KEY_REUSED', 'LIMIT_EXCEEDED'].map((code) => ({
+        kind,
+        code
+      }))
+    )
+  )(
+    'preserves the typed $code for $kind without provider details',
+    async ({ kind, code }) => {
       vi.stubGlobal('fetch', async () =>
         Response.json({
           errors: [
             {
               message: 'private provider details',
-              extensions: { code: 'IDEMPOTENCY_KEY_REUSED' }
+              extensions: { code }
             }
           ]
         })
@@ -46,7 +53,11 @@ describe('file upload GraphQL client', () => {
           request,
           'read'
         )
-      ).rejects.toThrow(/^IDEMPOTENCY_KEY_REUSED$/)
+      ).resolves.toEqual({
+        contractVersion: '1',
+        kind: 'read_failure',
+        code
+      })
     }
   )
 

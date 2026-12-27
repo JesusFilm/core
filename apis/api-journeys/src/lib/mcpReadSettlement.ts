@@ -11,38 +11,27 @@ export function createJourneyReadCleanup(
   db: PrismaClient,
   clock: () => Date = () => new Date()
 ): () => Promise<number> {
-  let after: string | undefined
   return async () => {
+    const now = clock()
+    const eligibility = {
+      failureCode: { not: null },
+      reportedAt: { not: null },
+      responseExpiresAt: { lte: now }
+    }
     const page = await db.mcpReadExecution.findMany({
-      where: after ? { id: { gt: after } } : {},
+      where: eligibility,
       orderBy: { id: 'asc' },
       take: 100,
-      select: {
-        id: true,
-        failureCode: true,
-        reportedAt: true,
-        responseExpiresAt: true
-      }
+      select: { id: true }
     })
-    const now = clock()
-    const expired = page.filter(
-      (row) =>
-        row.failureCode !== null &&
-        row.reportedAt !== null &&
-        row.responseExpiresAt !== null &&
-        row.responseExpiresAt <= now
-    )
-    const { count } = expired.length
+    const { count } = page.length
       ? await db.mcpReadExecution.deleteMany({
           where: {
-            id: { in: expired.map(({ id }) => id) },
-            failureCode: { not: null },
-            reportedAt: { not: null },
-            responseExpiresAt: { lte: now }
+            id: { in: page.map(({ id }) => id) },
+            ...eligibility
           }
         })
       : { count: 0 }
-    after = page.length === 100 ? page[page.length - 1].id : undefined
     return count
   }
 }

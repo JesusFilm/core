@@ -2,6 +2,7 @@ import { generateKeyPairSync, randomUUID } from 'node:crypto'
 
 import {
   fingerprint,
+  internalSignature,
   readRequest,
   signEnvelope
 } from '@core/yoga/mcp/readContract'
@@ -342,6 +343,58 @@ describe('MCP gateway relay', () => {
     ).toBe(403)
     expect(fetchOwner).not.toHaveBeenCalled()
   })
+
+  it.each(['read', 'output'] as const)(
+    'binds the history Media withholding option into the signed owner %s relay',
+    async (stage) => {
+      const request = {
+        tool: 'journey_history',
+        input: { journeyId: 'journey' }
+      }
+      const token = credential(request, {
+        mode: 'edit',
+        scope: 'journeys:edit',
+        policy: 'eligible-journeys',
+        policyVersion: 1
+      })
+      const body = JSON.stringify({
+        request,
+        stage,
+        withholdHistoryMedia: true,
+        ...(stage === 'output'
+          ? { outputHash: 'a'.repeat(64), dataHash: 'b'.repeat(64) }
+          : {})
+      })
+      fetchOwner.mockResolvedValueOnce(
+        Response.json({ permitId: randomUUID() })
+      )
+      const response = await invoke(
+        new Request('http://gateway/mcp/reads', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `MCP ${token}`
+          },
+          body
+        })
+      )
+      expect(response?.status).toBe(200)
+      expect(fetchOwner).toHaveBeenCalledExactlyOnceWith(
+        config.ownerUrl,
+        expect.objectContaining({
+          headers: expect.objectContaining({
+            'x-mcp-context': token,
+            'x-mcp-signature': internalSignature(
+              token,
+              body,
+              config.internalSecret
+            )
+          }),
+          body
+        })
+      )
+    }
+  )
 
   it('forwards a bound read only to its owner and contains dependency failures', async () => {
     const token = credential()

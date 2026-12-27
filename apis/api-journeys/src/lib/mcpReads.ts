@@ -452,8 +452,20 @@ export function createJourneyReadHandler(
           (revision?.revision ?? 0n).toString()
         )
       }
+      const settledExecution =
+        body.stage === 'output' && dataRequest.tool === 'journey_media_start'
+          ? await db.mcpReadExecution.findUnique({
+              where: { requestId: claims.requestId }
+            })
+          : undefined
+      const settledMediaFailure =
+        settledExecution?.status === 'settled' &&
+        ['IDEMPOTENCY_KEY_REUSED', 'LIMIT_EXCEEDED'].includes(
+          settledExecution.failureCode ?? ''
+        )
       const mediaSearch =
-        dataRequest.tool === 'journey_media_search' || mediaJob
+        !settledMediaFailure &&
+        (dataRequest.tool === 'journey_media_search' || mediaJob)
           ? isFileUpload(dataRequest)
             ? await uploadMediaRequest(
                 config.audience,
@@ -484,6 +496,7 @@ export function createJourneyReadHandler(
                 }
               )
           : undefined
+      const mediaFailure = readFailure.safeParse(mediaSearch)
       // Capabilities are informational. Reuse the hashed read snapshot during
       // output checks so transient Media loss cannot invalidate content reads.
       // Every new read probes again; protected operations still check Media.
@@ -588,6 +601,17 @@ export function createJourneyReadHandler(
                   where: { requestId: claims.requestId }
                 })
               : undefined
+          if (
+            (mediaFailure.success ||
+              (witness?.status === 'settled' &&
+                (witness.failureCode === 'IDEMPOTENCY_KEY_REUSED' ||
+                  (dataRequest.tool === 'journey_media_start' &&
+                    witness.failureCode === 'LIMIT_EXCEEDED')))) &&
+            (dataRequest.tool !== 'journey_media_start' ||
+              !config.editsEnabled ||
+              !canSignalJourneyActivity(allowed[0], claims.subject))
+          )
+            throw new Error('Access denied')
           let data: ReadResult
           if (dataRequest.tool === 'journey_activity') {
             await authority('accept', { credential, permitId })
@@ -605,6 +629,8 @@ export function createJourneyReadHandler(
               kind: 'read_failure',
               code: witness.failureCode
             })
+          } else if (mediaFailure.success) {
+            data = mediaFailure.data
           } else {
             try {
               data =

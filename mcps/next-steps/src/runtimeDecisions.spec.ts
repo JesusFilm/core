@@ -119,7 +119,7 @@ function fixture(
         accept: 'application/json, text/event-stream',
         'mcp-protocol-version': protocolVersion,
         'mcp-method': 'tools/call',
-        'mcp-name': 'journey_media_report_failure'
+        'mcp-name': (body as { params: { name: string } }).params.name
       },
       iterator: async function* () {
         yield Buffer.from(JSON.stringify(body))
@@ -418,34 +418,47 @@ describe('runtime decisions with a controlled HTTP server', () => {
 
   it.each(
     ['2026-07-28', '2025-11-25'].flatMap((protocolVersion) =>
-      (['allowed', 'revoked', 'changed-again', 'oversized'] as const).map(
-        (access) => ({ protocolVersion, access })
+      (['report_failure', 'video_upload', 'image_generation'] as const).flatMap(
+        (kind) =>
+          (kind === 'report_failure' ? ['ready'] : ['ready', 'failed']).flatMap(
+            (state) =>
+              (
+                ['allowed', 'revoked', 'changed-again', 'oversized'] as const
+              ).map((access) => ({ protocolVersion, access, kind, state }))
+          )
       )
     )
   )(
-    'releases the refreshed ready report only after bounded authorization with $protocolVersion and access $access',
-    async ({ protocolVersion, access }) => {
+    'releases $kind status $state only after bounded authorization with $protocolVersion and access $access',
+    async ({ protocolVersion, access, kind, state }) => {
       vi.useRealTimers()
       const request = {
-        tool: 'journey_media_report_failure',
+        tool:
+          kind === 'report_failure'
+            ? 'journey_media_report_failure'
+            : 'journey_media_status',
         input: {
           journeyId: 'journey',
           jobId: '11111111-1111-4111-8111-111111111111',
-          httpStatus: 415
+          ...(kind === 'report_failure'
+            ? { httpStatus: 415 }
+            : { ...(kind === 'video_upload' ? { kind } : {}), resume: true })
         }
       }
-      const failed = {
+      const processing = {
         contractVersion: '1',
-        kind: 'media_upload',
-        mediaKind: 'image_upload',
+        kind: kind === 'image_generation' ? 'media_job' : 'media_upload',
+        mediaKind: kind === 'report_failure' ? 'image_upload' : kind,
         journeyId: 'journey',
         jobId: request.input.jobId,
-        state: 'failed'
+        state: kind === 'report_failure' ? 'failed' : 'processing'
       }
-      const ready = {
-        ...failed,
-        state: 'ready',
-        asset: { source: 'upload', jobId: request.input.jobId },
+      const current = {
+        ...processing,
+        state,
+        ...(state === 'ready'
+          ? { asset: { source: 'upload', jobId: request.input.jobId } }
+          : { failure: { reason: 'PROVIDER_REJECTED' } }),
         ...(access === 'oversized' ? { attachment: 'x'.repeat(5000) } : {})
       }
       const fetchMock = vi
@@ -453,7 +466,7 @@ describe('runtime decisions with a controlled HTTP server', () => {
         .mockImplementation(async () => Response.json({}))
         .mockResolvedValueOnce(Response.json({ active: true }))
         .mockResolvedValueOnce(Response.json({ credential: 'signed' }))
-        .mockResolvedValueOnce(Response.json({ data: failed }))
+        .mockResolvedValueOnce(Response.json({ data: processing }))
         .mockResolvedValueOnce(
           Response.json({ error: 'ACCESS_DENIED_OR_NOT_FOUND' })
         )
@@ -462,7 +475,7 @@ describe('runtime decisions with a controlled HTTP server', () => {
           Response.json(
             access === 'revoked'
               ? { error: 'ACCESS_DENIED_OR_NOT_FOUND' }
-              : { data: ready }
+              : { data: current }
           )
         )
         .mockResolvedValueOnce(
@@ -531,14 +544,17 @@ describe('runtime decisions with a controlled HTTP server', () => {
             : wire
           expect(JSON.parse(payload)).toMatchObject({
             id: 7,
-            result: { structuredContent: ready }
+            result: { structuredContent: current }
           })
           expect(
             JSON.parse(fetchMock.mock.lastCall?.[1]?.body as string)
           ).toMatchObject({
             stage: 'output',
-            request,
-            dataHash: fingerprint(ready),
+            request:
+              kind === 'report_failure'
+                ? request
+                : { ...request, input: { ...request.input, resume: false } },
+            dataHash: fingerprint(current),
             outputHash: fingerprint(body.toString('utf8'))
           })
         } else {

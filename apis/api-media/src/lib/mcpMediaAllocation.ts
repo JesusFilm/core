@@ -56,26 +56,42 @@ export async function reserveMediaAllocation(
       : input.kind === 'image_upload'
         ? `mcp-${uuid}`
         : uuid
-  const inserted = await tx.mcpMediaAllocation.createMany({
-    data: {
-      ...key,
-      userId: owner.userId,
-      journeyId: owner.journeyId,
-      kind: input.kind,
-      payloadHash,
-      resourceId
-    },
-    skipDuplicates: true
-  })
-  const allocation = await tx.mcpMediaAllocation.findUniqueOrThrow({
+  const insert = (
+    id: string,
+    providerId?: string | null,
+    assetId?: string | null,
+    evidence?: Pick<
+      Prisma.McpMediaLegacyUploadCreateManyInput,
+      'uploadTerminal' | 'uploadObservedAt' | 'uploadNextObservationAt'
+    >
+  ) =>
+    tx.mcpMediaAllocation.createMany({
+      data: {
+        ...key,
+        userId: owner.userId,
+        journeyId: owner.journeyId,
+        kind: input.kind,
+        payloadHash,
+        resourceId: id,
+        ...evidence,
+        ...(input.kind === 'image_upload'
+          ? { uploadProviderId: id }
+          : {
+              ...(providerId ? { uploadProviderId: providerId } : {}),
+              ...(assetId ? { uploadAssetId: assetId } : {})
+            })
+      },
+      skipDuplicates: true
+    })
+  const allocation = await tx.mcpMediaAllocation.findUnique({
     where: { connectionId_key: key }
   })
-  if (allocation.userId !== owner.userId) denied()
+  if (allocation && allocation.userId !== owner.userId) denied()
   const matches =
-    allocation.journeyId === owner.journeyId &&
+    allocation?.journeyId === owner.journeyId &&
     allocation.kind === input.kind &&
     allocation.payloadHash === payloadHash
-  if (!inserted.count && matches)
+  if (allocation && matches)
     return { id: allocation.resourceId, created: false }
 
   const image =
@@ -134,15 +150,95 @@ export async function reserveMediaAllocation(
         job.payloadHash !== fingerprint([owner.journeyId, input]))
     )
       throw new Error('IDEMPOTENCY_KEY_REUSED')
-    if (inserted.count)
-      await tx.mcpMediaAllocation.update({
-        where: { connectionId_key: key },
-        data: { resourceId: prior.id }
-      })
+    const legacyEvidence = priorUpload
+      ? await tx.mcpMediaLegacyUpload.findUnique({
+          where: { kind_id: { kind: input.kind, id: prior.id } }
+        })
+      : null
+    if (legacyEvidence) {
+      const binding = z
+        .object({
+          connectionId: z.string(),
+          journeyId: z.string(),
+          payloadHash: z.string()
+        })
+        .safeParse(legacyEvidence.mcpUpload)
+      if (
+        legacyEvidence.userId !== owner.userId ||
+        !binding.success ||
+        binding.data.connectionId !== owner.connectionId ||
+        binding.data.journeyId !== owner.journeyId ||
+        binding.data.payloadHash !== payloadHash
+      )
+        denied()
+    }
+    if (!allocation)
+      await insert(
+        prior.id,
+        legacyEvidence?.uploadProviderId ??
+          (priorUpload && 'uploadId' in priorUpload
+            ? priorUpload.uploadId
+            : undefined),
+        legacyEvidence?.uploadAssetId ??
+          (priorUpload && 'assetId' in priorUpload
+            ? priorUpload.assetId
+            : undefined),
+        legacyEvidence
+          ? {
+              uploadTerminal: legacyEvidence.uploadTerminal,
+              uploadObservedAt: legacyEvidence.uploadObservedAt,
+              uploadNextObservationAt: legacyEvidence.uploadNextObservationAt
+            }
+          : undefined
+      )
     return { id: prior.id, created: false }
   }
-  if (!matches || image || video || job || cancellation)
+  if (allocation || image || video || job || cancellation)
     throw new Error('IDEMPOTENCY_KEY_REUSED')
   if (!allowCreate) denied()
+  if (input.kind !== 'image_generation') {
+    const active = await tx.$queryRaw<
+      Array<{ count: number }>
+    >`SELECT COUNT(*)::int AS count FROM (
+      SELECT "resourceId" AS id, kind FROM "McpMediaAllocation"
+        WHERE "userId" = ${owner.userId}
+        AND kind IN ('image_upload', 'video_upload') AND "uploadTerminal" IS NULL
+      UNION
+      SELECT id, 'image_upload' FROM "CloudflareImage" image
+        WHERE "userId" = ${owner.userId} AND "mcpUpload" IS NOT NULL
+        AND NOT EXISTS (SELECT 1 FROM "McpMediaAllocation" allocation
+          WHERE allocation."resourceId" = image.id AND allocation.kind = 'image_upload')
+        AND NOT EXISTS (SELECT 1 FROM "McpMediaLegacyUpload" legacy
+          WHERE legacy.id = image.id AND legacy.kind = 'image_upload' AND legacy."uploadTerminal" IS NOT NULL)
+      UNION
+      SELECT id, 'video_upload' FROM "MuxVideo" video
+        WHERE "userId" = ${owner.userId} AND "mcpUpload" IS NOT NULL
+        AND NOT EXISTS (SELECT 1 FROM "McpMediaAllocation" allocation
+          WHERE allocation."resourceId" = video.id AND allocation.kind = 'video_upload')
+        AND NOT EXISTS (SELECT 1 FROM "McpMediaLegacyUpload" legacy
+          WHERE legacy.id = video.id AND legacy.kind = 'video_upload' AND legacy."uploadTerminal" IS NOT NULL)
+      UNION
+      SELECT id, kind FROM "McpMediaLegacyUpload" legacy
+        WHERE "userId" = ${owner.userId} AND "uploadTerminal" IS NULL
+        AND NOT EXISTS (SELECT 1 FROM "McpMediaAllocation" allocation
+          WHERE allocation."resourceId" = legacy.id AND allocation.kind = legacy.kind)
+      LIMIT 2
+    ) active_file_uploads`
+    if (active[0].count >= 2) throw new Error('LIMIT_EXCEEDED')
+  }
+  const inserted = await insert(resourceId)
+  if (!inserted.count) {
+    const current = await tx.mcpMediaAllocation.findUniqueOrThrow({
+      where: { connectionId_key: key }
+    })
+    if (current.userId !== owner.userId) denied()
+    if (
+      current.journeyId !== owner.journeyId ||
+      current.kind !== input.kind ||
+      current.payloadHash !== payloadHash
+    )
+      throw new Error('IDEMPOTENCY_KEY_REUSED')
+    return { id: current.resourceId, created: false }
+  }
   return { id: resourceId, created: true }
 }

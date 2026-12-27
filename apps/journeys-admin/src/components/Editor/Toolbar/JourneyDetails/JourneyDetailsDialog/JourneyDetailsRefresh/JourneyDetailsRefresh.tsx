@@ -43,7 +43,7 @@ export function JourneyDetailsRefresh({
     }
     if (isEqual(initialValues, baseline) && isEqual(values, refreshed)) return
     resetForm({ values: baseline })
-    void setValues(refreshed, false)
+    void setValues(refreshed)
   }, [details, initialValues, isSubmitting, resetForm, setValues, values])
 
   return <></>

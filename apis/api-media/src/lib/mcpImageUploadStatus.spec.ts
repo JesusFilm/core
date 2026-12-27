@@ -2,14 +2,19 @@ import { mockDeep } from 'vitest-mock-extended'
 
 import { prismaMock } from '../../test/prismaMock'
 
+import { cloudflareUploadProvider } from './mcpImageProvider'
+import { retainUploadObservation } from './mcpMediaUploadEvidence'
 import { mcpImageUploadComplete } from './mcpImageUploadStatus'
 import { type McpUploadContext, uploadBindingMatches } from './mcpMediaUpload'
 
 const provider = vi.hoisted(() => ({ status: vi.fn() }))
 vi.mock('./mcpImageProvider', () => ({
-  cloudflareUploadProvider: () => provider
+  cloudflareUploadProvider: vi.fn(() => provider)
 }))
 vi.mock('./mcpMediaUpload', () => ({ uploadBindingMatches: vi.fn() }))
+vi.mock('./mcpMediaUploadEvidence', () => ({
+  retainUploadObservation: vi.fn(async () => undefined)
+}))
 
 function fixture() {
   const context = mockDeep<McpUploadContext>()
@@ -20,7 +25,14 @@ function fixture() {
     tool: 'journey_media_report_failure',
     input: { jobId: 'image', httpStatus: 415 }
   } as never
-  const image = { id: 'image', teamId: 'team', uploaded: false, mcpUpload: {} }
+  const image = {
+    id: 'image',
+    userId: 'owner',
+    teamId: 'team',
+    uploaded: false,
+    mcpUpload: {}
+  }
+  vi.mocked(cloudflareUploadProvider).mockReturnValue(provider as never)
   prismaMock.cloudflareImage.findUniqueOrThrow.mockResolvedValue(image as never)
   vi.mocked(uploadBindingMatches).mockReturnValue(true)
   provider.status.mockResolvedValue('processing')
@@ -143,4 +155,87 @@ describe('isolated image upload status decisions', () => {
     ).rejects.toMatchObject({ extensions: { code: 'DEPENDENCY_UNAVAILABLE' } })
     expect(prismaMock.cloudflareImage.updateMany).not.toHaveBeenCalled()
   })
+})
+
+function evidenceFixture() {
+  const image = {
+    id: 'original-image',
+    userId: 'alice',
+    teamId: 'team',
+    uploaded: false,
+    mcpUpload: {
+      connectionId: 'connection',
+      journeyId: 'journey',
+      payloadHash: 'original-hash'
+    }
+  }
+  prismaMock.cloudflareImage.findUniqueOrThrow.mockResolvedValue(image as never)
+  vi.mocked(uploadBindingMatches).mockReturnValue(true)
+  const status = vi.fn(async () => 'ready')
+  vi.mocked(cloudflareUploadProvider).mockReturnValue({ status } as never)
+  const context = {
+    userId: 'alice',
+    connectionId: 'connection',
+    journeyId: 'journey',
+    teamId: 'team',
+    stage: 'read',
+    check: vi.fn(async () => undefined),
+    input: {
+      tool: 'journey_media_report_failure',
+      input: { journeyId: 'journey', jobId: image.id, httpStatus: 415 }
+    }
+  } as unknown as McpUploadContext
+  return { image, status, context }
+}
+
+describe('image completion evidence', () => {
+  beforeEach(() => vi.clearAllMocks())
+
+  it('retains provider readiness before completing the ordinary image', async () => {
+    const f = evidenceFixture()
+    await expect(mcpImageUploadComplete(f.context, f.image.id)).resolves.toBe(
+      true
+    )
+    expect(retainUploadObservation).toHaveBeenCalledWith(
+      prismaMock,
+      expect.objectContaining({
+        id: f.image.id,
+        userId: 'alice',
+        kind: 'image_upload',
+        uploadProviderId: f.image.id,
+        mcpUpload: f.image.mcpUpload
+      }),
+      { terminal: 'cloudflare:ready' }
+    )
+  })
+
+  it('retains late readiness after a client failure report', async () => {
+    const f = evidenceFixture()
+    f.status.mockResolvedValueOnce('processing')
+    await expect(
+      mcpImageUploadComplete(f.context, f.image.id, 415)
+    ).resolves.toBe(true)
+    expect(retainUploadObservation).toHaveBeenCalledOnce()
+  })
+
+  it('retains authenticated evidence but masks output after withdrawal', async () => {
+    const f = evidenceFixture()
+    vi.mocked(f.context.check)
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValueOnce(new Error('ACCESS_DENIED_OR_NOT_FOUND'))
+    await expect(mcpImageUploadComplete(f.context, f.image.id)).rejects.toThrow(
+      'ACCESS_DENIED_OR_NOT_FOUND'
+    )
+    expect(retainUploadObservation).toHaveBeenCalledOnce()
+  })
+
+  it.each(['unknown', 'processing'] as const)(
+    'does not release %s provider state',
+    async (status) => {
+      const f = evidenceFixture()
+      f.status.mockResolvedValue(status)
+      await mcpImageUploadComplete(f.context, f.image.id).catch(() => undefined)
+      expect(retainUploadObservation).not.toHaveBeenCalled()
+    }
+  )
 })

@@ -37,7 +37,11 @@ export const readFailure = z
   .object({
     contractVersion: z.literal(resultContractVersion),
     kind: z.literal('read_failure'),
-    code: z.enum(['REVISION_CONFLICT', 'LIMIT_EXCEEDED'])
+    code: z.enum([
+      'REVISION_CONFLICT',
+      'LIMIT_EXCEEDED',
+      'IDEMPOTENCY_KEY_REUSED'
+    ])
   })
   .strict()
 export type ReadFailure = z.infer<typeof readFailure>
@@ -160,32 +164,40 @@ export function assertRequestInputSize(request: ReadRequest): void {
   )
     throw new InputLimitExceeded()
 }
-export const readTransportRequest = z.discriminatedUnion('stage', [
-  z
-    .object({
-      request: readRequest,
-      stage: z.literal('read'),
-      authoringContractVersion: z.literal('2').optional()
-    })
-    .strict(),
-  z.object({ request: readRequest, stage: z.literal('authoring') }).strict(),
-  z
-    .object({
-      request: readRequest,
-      stage: z.literal('output'),
-      outputHash: z.string().length(64),
-      dataHash: z.string().length(64),
-      mediaAvailability: mediaAvailability.optional(),
-      capabilityProjection: z
-        .object({
-          contractVersion: z.literal('1'),
-          availableFeatures: authoringFeatures
-        })
-        .strict()
-        .optional()
-    })
-    .strict()
-])
+export const readTransportRequest = z
+  .discriminatedUnion('stage', [
+    z
+      .object({
+        request: readRequest,
+        stage: z.literal('read'),
+        withholdHistoryMedia: z.literal(true).optional(),
+        authoringContractVersion: z.literal('2').optional()
+      })
+      .strict(),
+    z.object({ request: readRequest, stage: z.literal('authoring') }).strict(),
+    z
+      .object({
+        request: readRequest,
+        stage: z.literal('output'),
+        withholdHistoryMedia: z.literal(true).optional(),
+        outputHash: z.string().length(64),
+        dataHash: z.string().length(64),
+        mediaAvailability: mediaAvailability.optional(),
+        capabilityProjection: z
+          .object({
+            contractVersion: z.literal('1'),
+            availableFeatures: authoringFeatures
+          })
+          .strict()
+          .optional()
+      })
+      .strict()
+  ])
+  .refine(
+    (body) =>
+      !('withholdHistoryMedia' in body && body.withholdHistoryMedia) ||
+      body.request.tool === 'journey_history'
+  )
 export const safeReadErrors = [
   'ACCESS_DENIED_OR_NOT_FOUND',
   'REVISION_CONFLICT',

@@ -56,6 +56,8 @@ export function createReadSession(
     credential: string
     request: ReadRequest
     dataHash: string
+    bufferedDataHash: string
+    withholdHistoryMedia?: true
     mediaAvailability?: MediaAvailability
     capabilityProjection?: {
       contractVersion: '1'
@@ -64,6 +66,11 @@ export function createReadSession(
   }> = []
   let outputClosed = false
   let dataStarted = false
+  let outputRefreshed = false
+  const assertOutputOpen = () => {
+    if (outputClosed) throw new Error('Sender closed')
+    if (Date.now() >= deadlineAt) throw new Error('Request deadline exceeded')
+  }
   const exchange = async (request: ReadRequest) => {
     dataStarted = true
     return z
@@ -72,7 +79,8 @@ export function createReadSession(
         await postJson(
           `${config.authorityUrl!.origin}/internal/reads/exchange`,
           { token, request, executorId },
-          `Bearer ${config.exchangeSecret!}`
+          `Bearer ${config.exchangeSecret!}`,
+          Math.min(5000, deadlineAt - Date.now())
         )
       )
   }
@@ -141,23 +149,27 @@ export function createReadSession(
     }
   }
   const authorize = async (body: Buffer): Promise<void> => {
-    if (outputClosed) throw new Error('Sender closed')
+    assertOutputOpen()
     for (const release of releases) {
-      if (outputClosed) throw new Error('Sender closed')
+      assertOutputOpen()
       z.object({ permitId: z.string().uuid() }).parse(
         await postJson(
           new URL('/mcp/reads', config.gatewayUrl).href,
           {
-            ...release,
-            credential: undefined,
+            request: release.request,
+            dataHash: release.dataHash,
+            mediaAvailability: release.mediaAvailability,
+            capabilityProjection: release.capabilityProjection,
+            withholdHistoryMedia: release.withholdHistoryMedia,
             stage: 'output',
             outputHash: fingerprint(body.toString('utf8'))
           },
           `MCP ${release.credential}`,
           // Output repeats the owning ACL, media and grant checks.
-          15000
+          Math.min(15000, deadlineAt - Date.now())
         )
       )
+      assertOutputOpen()
     }
   }
   const session = {
@@ -172,12 +184,15 @@ export function createReadSession(
       if (outputClosed) throw new Error('Sender closed')
       return available
     },
-    async read(request: ReadRequest): Promise<ReadResult> {
-      if (outputClosed) throw new Error('Sender closed')
+    async read(
+      request: ReadRequest,
+      withholdHistoryMedia?: true
+    ): Promise<ReadResult> {
+      assertOutputOpen()
       dataStarted = true
       const exchanged = await exchange(request)
       const { credential } = exchanged
-      if (outputClosed) throw new Error('Sender closed')
+      assertOutputOpen()
       if (
         config.authoring &&
         ['journey_edit', 'journey_undo', 'journey_redo'].includes(request.tool)
@@ -193,14 +208,16 @@ export function createReadSession(
               `MCP ${credential}`
             )
           )
-        if (outputClosed) throw new Error('Sender closed')
+        assertOutputOpen()
       }
-      const response = z.object({ data: readResult }).parse(
-        await postJson(
+      let ownerResponse: unknown
+      try {
+        ownerResponse = await postJson(
           new URL('/mcp/reads', config.gatewayUrl).href,
           {
             request,
             stage: 'read',
+            ...(withholdHistoryMedia ? { withholdHistoryMedia } : {}),
             ...(config.authoring &&
             ['journey_edit', 'journey_undo', 'journey_redo'].includes(
               request.tool
@@ -210,10 +227,20 @@ export function createReadSession(
           },
           `MCP ${credential}`,
           // Owning writes plan and execute within the gateway's 15s budget.
-          15000
+          Math.min(15000, deadlineAt - Date.now())
         )
-      )
-      if (outputClosed) throw new Error('Sender closed')
+      } catch (error) {
+        if (
+          request.tool !== 'journey_history' ||
+          withholdHistoryMedia ||
+          outputClosed ||
+          Date.now() >= deadlineAt
+        )
+          throw error
+        return session.read(request, true)
+      }
+      const response = z.object({ data: readResult }).parse(ownerResponse)
+      assertOutputOpen()
       assertStructuredResultSize(response.data)
       if (
         request.tool === 'journey_edit' ||
@@ -231,7 +258,9 @@ export function createReadSession(
       const release: (typeof releases)[number] = {
         credential,
         request,
-        dataHash: fingerprint(response.data)
+        dataHash: fingerprint(response.data),
+        bufferedDataHash: fingerprint(response.data),
+        ...(withholdHistoryMedia ? { withholdHistoryMedia } : {})
       }
       releases.push(release)
       if (request.tool === 'journey_read' || request.tool === 'journeys_list') {
@@ -256,6 +285,7 @@ export function createReadSession(
           }
         const projected = projectCapabilities(response.data, available)
         assertStructuredResultSize(projected)
+        release.bufferedDataHash = fingerprint(projected)
         return projected
       }
       return response.data
@@ -271,9 +301,15 @@ export function createReadSession(
         const release = releases[0]
         if (
           outputClosed ||
+          outputRefreshed ||
           Date.now() >= deadlineAt ||
           releases.length !== 1 ||
-          release.request.tool !== 'journey_media_report_failure'
+          release.withholdHistoryMedia ||
+          ![
+            'journey_media_report_failure',
+            'journey_media_status',
+            'journey_history'
+          ].includes(release.request.tool)
         )
           throw error
         const wire = body.toString('utf8')
@@ -313,15 +349,34 @@ export function createReadSession(
           .safeParse(value)
         if (
           !envelope.success ||
-          envelope.data.result.structuredContent.kind !== 'media_upload' ||
-          envelope.data.result.structuredContent.state !== 'failed' ||
+          (release.request.tool === 'journey_media_report_failure'
+            ? envelope.data.result.structuredContent.kind !== 'media_upload' ||
+              envelope.data.result.structuredContent.state !== 'failed'
+            : release.request.tool === 'journey_history'
+              ? envelope.data.result.structuredContent.kind !==
+                'journey_history'
+              : !['media_upload', 'media_job'].includes(
+                  String(envelope.data.result.structuredContent.kind)
+                )) ||
           fingerprint(envelope.data.result.structuredContent) !==
-            release.dataHash
+            release.bufferedDataHash
         )
           throw error
-        releases.length = 0
-        const data = await session.read(release.request)
-        if (data.kind !== 'media_upload') throw error
+        outputRefreshed = true
+        const observation: ReadRequest =
+          release.request.tool === 'journey_media_status'
+            ? {
+                ...release.request,
+                input: { ...release.request.input, resume: false }
+              }
+            : release.request
+        const data = await session.read(
+          observation,
+          release.request.tool === 'journey_history' ? true : undefined
+        )
+        if (data.kind !== envelope.data.result.structuredContent.kind)
+          throw error
+        releases.shift()
         const payload = JSON.stringify({
           ...envelope.data,
           result: { ...envelope.data.result, structuredContent: data }
