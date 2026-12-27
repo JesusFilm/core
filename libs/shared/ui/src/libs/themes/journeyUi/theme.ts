@@ -33,7 +33,6 @@ export const journeyUiTheme = (
   }
 }
 
-// DeepMerge no longer needed - remove or keep just in case for future?
 export const getJourneyUiLight = (rtl: boolean, locale: string): Theme =>
   createTheme(deepmerge(journeyUiColorsLight(), journeyUiTheme(rtl, locale)))
 

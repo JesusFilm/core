@@ -2,13 +2,13 @@
 
 import { UserCredential, signInWithEmailAndPassword } from 'firebase/auth'
 import Image from 'next/image'
+import { useRouter } from 'next/navigation'
 import { ReactElement, useCallback, useState } from 'react'
 import { useLoadingCallback } from 'react-loading-hook'
 
 import minimalLogo from '../../../assets/minimal-logo.png'
 import { CenterPage } from '../../../components/CenterPage'
 import { getFirebaseAuth, loginWithGoogle } from '../../../libs/auth/firebase'
-import { useRedirectAfterLogin } from '../../../libs/auth/useRedirectAfterLogin'
 import { loginWithCredential } from '../../api'
 
 import { GoogleIcon } from './_GoogleIcon/GoogleIcon'
@@ -19,14 +19,15 @@ import { Spinner } from '@/components/ui/spinner'
 
 export default function SignIn(): ReactElement {
   const [hasLogged, setHasLogged] = useState(false)
-  const redirectAfterLogin = useRedirectAfterLogin()
+  const router = useRouter()
 
   const handleLogin = useCallback(
     async function (credential: UserCredential): Promise<void> {
       await loginWithCredential(credential)
-      redirectAfterLogin()
+      router.push('/')
+      router.refresh()
     },
-    [redirectAfterLogin]
+    [router]
   )
 
   const [handleLoginWithEmailAndPassword, isEmailLoading, emailPasswordError] =

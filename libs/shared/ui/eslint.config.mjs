@@ -1,7 +1,9 @@
 import nextConfig from '../../shared/eslint/next.mjs'
+import { noCommentsConfig } from '../../shared/eslint-rules/noComments.mjs'
 
 export default [
   ...nextConfig,
+  noCommentsConfig,
   {
     ignores: ['libs/shared/ui/vitest.config.mts']
   },

@@ -1,12 +1,3 @@
-/**
- * Edge store record shapes (prds/short-links/TECH-DESIGN.md, "Edge store
- * contracts" as amended on 2026-09-28 and 2026-09-29). api-media publishes
- * these to KV; the Worker only reads them. `v` is the shape version:
- * any record whose `v` is not 1 is treated as a miss for the store it came from
- * so the Worker falls through to the next one. Fields added after the first
- * publish are optional on the wire and normalised in place by the validators.
- */
-
 export const RECORD_VERSION = 1
 
 export type NotFoundBehaviour = 'lostPage' | 'fallback' | 'passthrough'

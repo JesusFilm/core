@@ -1,10 +1,12 @@
-import { ApolloClient, NormalizedCacheObject, gql } from '@apollo/client'
+import { ApolloClient, gql } from '@apollo/client'
 import { signInAnonymously } from 'firebase/auth'
 import { Redirect } from 'next'
 import { SSRConfig } from 'next-i18next/pages'
 import { serverSideTranslations } from 'next-i18next/pages/serverSideTranslations'
 import { v4 as uuidv4 } from 'uuid'
 
+import { GET_LAST_ACTIVE_TEAM_ID_AND_TEAMS } from '@core/journeys/ui/TeamProvider'
+import { GetLastActiveTeamIdAndTeams } from '@core/journeys/ui/TeamProvider/__generated__/GetLastActiveTeamIdAndTeams'
 import { getLaunchDarklyClient } from '@core/shared/ui/getLaunchDarklyClient'
 
 import { AcceptAllInvites } from '../../../__generated__/AcceptAllInvites'
@@ -114,10 +116,18 @@ export async function initAndAuthApp({
   if (
     !(redirect?.destination.startsWith('/users/verify') ?? false) &&
     user?.email != null
-  )
-    await apolloClient.mutate<AcceptAllInvites>({
+  ) {
+    const { data } = await apolloClient.mutate<AcceptAllInvites>({
       mutation: ACCEPT_ALL_INVITES
     })
+
+    if ((data?.userTeamInviteAcceptAll.length ?? 0) > 0) {
+      await apolloClient.query<GetLastActiveTeamIdAndTeams>({
+        query: GET_LAST_ACTIVE_TEAM_ID_AND_TEAMS,
+        fetchPolicy: 'network-only'
+      })
+    }
+  }
 
   return { apolloClient, flags, redirect, translations }
 }

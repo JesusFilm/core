@@ -1,5 +1,5 @@
 import { MockedProvider } from '@apollo/client/testing/react'
-import { fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 
 import { VideoBlockSource } from '../../../__generated__/globalTypes'
 import type { TreeBlock } from '../../libs/block'
@@ -183,6 +183,165 @@ describe('Video', () => {
       `https://stream.mux.com/videoId.m3u8?asset_start_time=${block.startAt}&asset_end_time=${endAt}`
     )
     expect(sourceTag?.getAttribute('type')).toBe('application/x-mpegURL')
+  })
+
+  it.each([
+    { startAt: 36, seek: 1, duration: 22 },
+    { startAt: 37, seek: 2, duration: 21 }
+  ])(
+    'starts a Mux excerpt at $startAt seconds and displays only its duration',
+    async ({ startAt, seek, duration }) => {
+      const canPlayTypeSpy = vi
+        .spyOn(HTMLMediaElement.prototype, 'canPlayType')
+        .mockReturnValue('probably')
+      const master =
+        '#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1000,RESOLUTION=640x360\nvideo.m3u8'
+      const full =
+        '#EXTM3U\n' +
+        Array.from(
+          { length: 12 },
+          (_, index) => `#EXTINF:5,\nhttps://media.example.com/${index}.m4s`
+        ).join('\n') +
+        '\n#EXT-X-ENDLIST'
+      const clip =
+        '#EXTM3U\n' +
+        [7, 8, 9, 10, 11]
+          .map((index) => `#EXTINF:5,\nhttps://media.example.com/${index}.m4s`)
+          .join('\n') +
+        '\n#EXT-X-ENDLIST'
+      const fetchSpy = vi
+        .spyOn(globalThis, 'fetch')
+        .mockImplementation(async (input) => {
+          const url = new URL(
+            typeof input === 'string'
+              ? input
+              : input instanceof URL
+                ? input.href
+                : input.url
+          )
+          const clipped = url.searchParams.has('asset_start_time')
+          return new Response(
+            url.pathname.endsWith('/video.m3u8')
+              ? clipped
+                ? clip
+                : full
+              : master.replace('video.m3u8', `video.m3u8${url.search}`)
+          )
+        })
+
+      try {
+        render(
+          <MockedProvider>
+            <Video
+              {...block}
+              source={VideoBlockSource.mux}
+              videoId="videoId"
+              startAt={startAt}
+              endAt={58}
+              mediaVideo={{
+                __typename: 'MuxVideo',
+                id: 'videoId',
+                assetId: 'videoId',
+                playbackId: 'videoId'
+              }}
+            />
+          </MockedProvider>
+        )
+
+        await waitFor(
+          () =>
+            expect(
+              screen.getByRole('slider', { name: 'mobile-progress-control' })
+            ).toHaveAttribute('aria-valuemax', String(duration)),
+          { timeout: 1000 }
+        )
+        const video = document.querySelector('video')!
+        Object.defineProperty(video, 'readyState', {
+          configurable: true,
+          value: 4
+        })
+        Object.defineProperty(video, 'duration', {
+          configurable: true,
+          value: 25
+        })
+        act(() => {
+          fireEvent.loadedMetadata(video)
+          fireEvent.canPlay(video)
+          fireEvent.seeked(video)
+        })
+        await waitFor(() => expect(video.currentTime).toBe(seek))
+        expect(
+          screen.getByRole('slider', { name: 'mobile-progress-control' })
+        ).toHaveAttribute('aria-valuemin', '0')
+        expect(screen.getAllByText(`0:00 / 0:${duration}`)).toHaveLength(2)
+        expect(video.querySelector('source')).toHaveAttribute(
+          'src',
+          `https://stream.mux.com/videoId.m3u8?asset_start_time=${startAt}&asset_end_time=58`
+        )
+      } finally {
+        fetchSpy.mockRestore()
+        canPlayTypeSpy.mockRestore()
+      }
+    }
+  )
+
+  it('covers unavailable clip timing without hiding the native media element and lets the viewer retry', async () => {
+    const canPlayTypeSpy = vi
+      .spyOn(HTMLMediaElement.prototype, 'canPlayType')
+      .mockReturnValue('probably')
+    const fetchSpy = vi
+      .spyOn(globalThis, 'fetch')
+      .mockRejectedValue(new Error('Network unavailable'))
+    try {
+      render(
+        <MockedProvider>
+          <Video
+            {...block}
+            source={VideoBlockSource.mux}
+            startAt={36}
+            endAt={58}
+            mediaVideo={{
+              __typename: 'MuxVideo',
+              id: 'sample',
+              assetId: 'sample',
+              playbackId: 'sample'
+            }}
+          />
+        </MockedProvider>
+      )
+      expect(await screen.findByRole('alert')).toHaveTextContent(
+        'Something went wrong. Please try again.'
+      )
+      expect(screen.getByTestId('video-container')).toBeVisible()
+      expect(screen.getByTestId('video-start-cover')).toBeVisible()
+      expect(
+        screen.queryByRole('slider', { name: 'mobile-progress-control' })
+      ).not.toBeInTheDocument()
+
+      fetchSpy.mockImplementation(
+        async (input) =>
+          new Response(
+            (typeof input === 'string'
+              ? input
+              : input instanceof URL
+                ? input.href
+                : input.url
+            ).includes('asset_start_time')
+              ? '#EXTM3U\n#EXTINF:25,\nhttps://media.example.com/clip.m4s'
+              : '#EXTM3U\n#EXTINF:35,\nhttps://media.example.com/intro.m4s\n#EXTINF:25,\nhttps://media.example.com/clip.m4s'
+          )
+      )
+      fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+      await waitFor(() =>
+        expect(
+          screen.getByRole('slider', { name: 'mobile-progress-control' })
+        ).toHaveAttribute('aria-valuemax', '22')
+      )
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    } finally {
+      fetchSpy.mockRestore()
+      canPlayTypeSpy.mockRestore()
+    }
   })
 
   it('should render poster block image', () => {

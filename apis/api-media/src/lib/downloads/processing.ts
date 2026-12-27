@@ -41,6 +41,15 @@ function hasMissingDownloadMetadata(download: {
   )
 }
 
+// Rows copied from the legacy downloads and later pointed at Mux kept the
+// legacy file's size and bitrate: populated, but describing another file.
+function hasStaleDownloadMetadata(
+  stored: { size?: number | null; bitrate?: number | null },
+  current: { size?: number | null; bitrate?: number | null }
+): boolean {
+  return stored.size !== current.size || stored.bitrate !== current.bitrate
+}
+
 export const qualityEnumToOrder: Record<VideoVariantDownloadQuality, number> = {
   [VideoVariantDownloadQuality.distroLow]: 0,
   [VideoVariantDownloadQuality.distroSd]: 1,
@@ -407,7 +416,8 @@ export async function createDownloadsFromMuxAsset({
       // Replace a known-legacy row in this quality slot (stale data blocking
       // the Mux-hosted download from landing; not a deliberate alternative
       // like distro* rows or a publisher-set non-Mux URL), or a Mux row that
-      // is stale: missing metadata, or a stored URL that differs from the one
+      // is stale: missing metadata, metadata that disagrees with what Mux
+      // reports for the file, or a stored URL that differs from the one
       // the current asset would produce, whether because it is on a previous
       // playback ID (re-upload) or because the selected rendition changed
       // (e.g. a fallback resolution replaced once its target resolution's
@@ -416,10 +426,13 @@ export async function createDownloadsFromMuxAsset({
         isLegacyDownloadUrl(existingDownload.url) ||
         (isExistingMuxDownload &&
           (hasMissingDownloadMetadata(existingDownload) ||
+            hasStaleDownloadMetadata(existingDownload, download) ||
             existingDownload.url !== download.url))
       ) {
-        await prisma.videoVariantDownload.update({
-          where: { id: existingDownload.id },
+        // Matching the URL read above keeps a publisher URL edit committed
+        // since then from being overwritten.
+        const { count } = await prisma.videoVariantDownload.updateMany({
+          where: { id: existingDownload.id, url: existingDownload.url },
           data: {
             quality: download.quality,
             size: download.size,
@@ -436,7 +449,7 @@ export async function createDownloadsFromMuxAsset({
             assetId: null
           }
         })
-        changedCount++
+        changedCount += count
         continue
       }
 

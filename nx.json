@@ -39,7 +39,8 @@
       "inputs": [
         "default",
         "{workspaceRoot}/.eslintrc.json",
-        "{workspaceRoot}/eslint.config.js"
+        "{workspaceRoot}/eslint.config.js",
+        "{workspaceRoot}/libs/shared/eslint-rules/*.mjs"
       ],
       "cache": true
     },

@@ -1,7 +1,7 @@
 import { expect, test } from '../../fixtures/authenticated'
 import { CustomizationMediaPage } from '../../pages/customization-media-page'
 
-const TEMPLATE_ID = '00dc45d7-9d37-434e-bbc8-7c89eeb6229a'
+const TEMPLATE_ID = '4b0ea0e0-758d-441f-9cfa-3d4144755cdb'
 const YOUTUBE_URL =
   'https://www.youtube.com/watch?v=JHdB1dYAteA&pp=ygUKam9obiBwaXBlcg%3D%3D'
 

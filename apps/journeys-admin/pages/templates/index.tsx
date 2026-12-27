@@ -8,7 +8,6 @@ import { NextSeo } from 'next-seo'
 import { useSnackbar } from 'notistack'
 import { ReactElement, useEffect } from 'react'
 
-import { useTeam } from '@core/journeys/ui/TeamProvider'
 import { TemplateGallery } from '@core/journeys/ui/TemplateGallery'
 import { GET_JOURNEY_TEMPLATE_LANGUAGE_IDS } from '@core/journeys/ui/TemplateGallery/HeaderAndLanguageFilter'
 import { GET_JOURNEYS } from '@core/journeys/ui/useJourneysQuery'
@@ -38,7 +37,6 @@ function TemplateIndexPage(): ReactElement {
   const router = useRouter()
   const { enqueueSnackbar } = useSnackbar()
   const { data } = useQuery<GetMe>(GET_ME)
-  const { query } = useTeam()
   if (
     data?.me?.__typename === 'AuthenticatedUser' &&
     data.me.id != null &&
@@ -46,10 +44,6 @@ function TemplateIndexPage(): ReactElement {
   ) {
     void router.push('/users/verify?redirect=/templates')
   }
-
-  useEffect(() => {
-    void query.refetch()
-  }, [user?.id, query])
 
   useEffect(() => {
     if (!router.isReady || router.query.error !== JOURNEY_NOT_FOUND_ERROR)

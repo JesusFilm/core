@@ -87,7 +87,6 @@ export function buildRedirectEvent({
   }
 }
 
-/** `?qr=1` is the QR marker the admin encodes; any other value is a plain scan. */
 function attributionFor(searchParams: URLSearchParams): Attribution {
   return searchParams.get('qr') === '1' ? 'qr' : 'direct'
 }

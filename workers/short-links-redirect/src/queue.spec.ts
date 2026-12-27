@@ -5,7 +5,7 @@ import {
   getQueueResult
 } from 'cloudflare:test'
 
-import { fetchMock } from '../test/fetchMock'
+import { fetchMock } from '@core/shared/worker-test'
 
 import type { Env } from './env'
 import type { RedirectEvent } from './event'
@@ -166,6 +166,13 @@ describe('insertUrl', () => {
     expect(insertUrl('https://ch.example.com:8443/', 'redirects')).toBe(
       `https://ch.example.com:8443${insertPath}`
     )
+  })
+
+  it('strips trailing slashes in linear time on long runs of slashes', () => {
+    const slashes = '/'.repeat(100_000)
+    expect(
+      insertUrl(`https://ch.example.com${slashes}x${slashes}`, 'redirects')
+    ).toBe(`https://ch.example.com${slashes}x${insertPath}`)
   })
 })
 

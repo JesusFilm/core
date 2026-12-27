@@ -34,7 +34,7 @@ describe('openrouterModel', () => {
 
   beforeEach(() => {
     process.env = { ...originalEnv }
-    delete process.env.GEMINI_MAX_RETRIES
+    delete process.env.AI_MAX_RETRIES
     delete process.env.AI_REQUEST_TIMEOUT_MS
     mockedOpenrouter.chat.mockClear()
   })
@@ -66,7 +66,7 @@ describe('openrouterModel', () => {
     })
 
     it('should fall to second model on 429', async () => {
-      process.env.GEMINI_MAX_RETRIES = '0'
+      process.env.AI_MAX_RETRIES = '0'
       const rateLimitError = Object.assign(new Error('rate limited'), {
         statusCode: 429
       })
@@ -88,7 +88,7 @@ describe('openrouterModel', () => {
     })
 
     it('should fall to second model on 403 key limit', async () => {
-      process.env.GEMINI_MAX_RETRIES = '0'
+      process.env.AI_MAX_RETRIES = '0'
       const keyLimitError = Object.assign(
         new Error('Key limit exceeded (total limit)'),
         { statusCode: 403 }
@@ -111,7 +111,7 @@ describe('openrouterModel', () => {
     })
 
     it('should chain through all 3 models on repeated 429s', async () => {
-      process.env.GEMINI_MAX_RETRIES = '0'
+      process.env.AI_MAX_RETRIES = '0'
       const rateLimitError = Object.assign(new Error('rate limited'), {
         statusCode: 429
       })
@@ -138,7 +138,7 @@ describe('openrouterModel', () => {
     })
 
     it('should chain through 403 then 429 across models', async () => {
-      process.env.GEMINI_MAX_RETRIES = '0'
+      process.env.AI_MAX_RETRIES = '0'
       const keyLimitError = Object.assign(new Error('Key limit exceeded'), {
         statusCode: 403
       })
@@ -167,7 +167,7 @@ describe('openrouterModel', () => {
     })
 
     it('should stick to active model for subsequent calls after fallback', async () => {
-      process.env.GEMINI_MAX_RETRIES = '0'
+      process.env.AI_MAX_RETRIES = '0'
       const rateLimitError = Object.assign(new Error('rate limited'), {
         statusCode: 429
       })
@@ -190,7 +190,7 @@ describe('openrouterModel', () => {
     })
 
     it('should retry with backoff before falling to next model', async () => {
-      process.env.GEMINI_MAX_RETRIES = '2'
+      process.env.AI_MAX_RETRIES = '2'
       const rateLimitError = Object.assign(new Error('rate limited'), {
         statusCode: 429
       })
@@ -225,7 +225,7 @@ describe('openrouterModel', () => {
     })
 
     it('should throw if all models are exhausted', async () => {
-      process.env.GEMINI_MAX_RETRIES = '0'
+      process.env.AI_MAX_RETRIES = '0'
       const rateLimitError = Object.assign(new Error('rate limited'), {
         statusCode: 429
       })
@@ -257,6 +257,19 @@ describe('openrouterModel', () => {
             )
           })
       )
+
+      const promise = session.execute(operation)
+      const assertion = expect(promise).rejects.toBeInstanceOf(
+        AiRequestTimeoutError
+      )
+      await vi.advanceTimersByTimeAsync(5000)
+      await assertion
+    })
+
+    it('should time out when an operation ignores the abort signal', async () => {
+      process.env.AI_REQUEST_TIMEOUT_MS = '5000'
+      const session = createOpenrouterFallbackSession(['only/model'])
+      const operation = vi.fn(() => new Promise<string>(() => undefined))
 
       const promise = session.execute(operation)
       const assertion = expect(promise).rejects.toBeInstanceOf(
@@ -306,7 +319,7 @@ describe('openrouterModel', () => {
     })
 
     it('should chain through models on 403 then 429', async () => {
-      process.env.GEMINI_MAX_RETRIES = '0'
+      process.env.AI_MAX_RETRIES = '0'
       const keyLimitError = Object.assign(new Error('Key limit exceeded'), {
         statusCode: 403
       })

@@ -26,7 +26,6 @@ describe('startRuntimeMetrics', () => {
       stop = startRuntimeMetrics({ logger, now: () => Date.now() })
 
       const stallStartedAt = Date.now() + 100
-      // Block the loop for 2.1s: the clock moves but no timer can fire.
       vi.setSystemTime(Date.now() + 2100)
       vi.advanceTimersByTime(100)
 

@@ -3,8 +3,6 @@ import { type MockedClass } from 'vitest'
 
 import { createApolloClient } from '../apolloClient'
 
-// Apollo Client 4 replaced the `createHttpLink` factory with the `HttpLink`
-// class, so the mock exposes the class instead.
 vi.mock('@apollo/client', () => ({
   ApolloClient: vi.fn(),
   InMemoryCache: vi.fn(),

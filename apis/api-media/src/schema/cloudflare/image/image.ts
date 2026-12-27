@@ -1,3 +1,5 @@
+import { GraphQLError } from 'graphql'
+
 import { Prisma, prisma } from '@core/prisma/media/client'
 
 import {
@@ -7,7 +9,7 @@ import {
 } from '../../../lib/journeysAccess/journeysAccess'
 import { jobName as processImageBlurhashJobName } from '../../../workers/processImageBlurhash/config'
 import { queue as processImageBlurhashQueue } from '../../../workers/processImageBlurhash/queue'
-import { builder, toPrismaDateTimeFilter } from '../../builder'
+import { Context, builder, toPrismaDateTimeFilter } from '../../builder'
 
 import { ImageAspectRatio } from './enums'
 import { ImageInput, VideoImagesFilter } from './inputs'
@@ -21,6 +23,27 @@ import { baseUrl } from './utils/baseUrl'
 
 const TEAM_ID_ARG_DESCRIPTION =
   'The team the upload belongs to when no journey is given; the caller must be a member. Takes precedence over journeyId.'
+
+/**
+ * A video's images are catalogue data, so linking an upload to a video needs the
+ * publisher role. Interop callers have no roles and are refused. Uploads without
+ * a videoId are unaffected.
+ */
+function assertCanLinkVideo(
+  videoId: string | null | undefined,
+  context: Context
+): void {
+  if (videoId == null) return
+  if (
+    context.type === 'authenticated' &&
+    context.currentRoles.includes('publisher')
+  )
+    return
+
+  throw new GraphQLError('videoId requires the publisher role', {
+    extensions: { code: 'FORBIDDEN' }
+  })
+}
 
 builder.prismaObject('CloudflareImage', {
   fields: (t) => ({
@@ -197,8 +220,11 @@ builder.mutationFields((t) => ({
         query,
         _root,
         { input, journeyId, teamId: requestedTeamId },
-        { user }
+        context
       ) => {
+        assertCanLinkVideo(input?.videoId, context)
+
+        const { user } = context
         const teamId = await resolveUploadTeamId({
           journeyId,
           teamId: requestedTeamId,
@@ -241,6 +267,8 @@ builder.mutationFields((t) => ({
         { url, input, journeyId, teamId: requestedTeamId },
         context
       ) => {
+        assertCanLinkVideo(input?.videoId, context)
+
         const user = context.type === 'authenticated' ? context.user : undefined
 
         const teamId = await resolveUploadTeamId({
@@ -280,7 +308,10 @@ builder.mutationFields((t) => ({
         input: t.arg({ type: ImageInput, required: false }),
         journeyId: t.arg.id({ required: false })
       },
-      resolve: async (query, _root, { prompt, input, journeyId }, { user }) => {
+      resolve: async (query, _root, { prompt, input, journeyId }, context) => {
+        assertCanLinkVideo(input?.videoId, context)
+
+        const { user } = context
         const teamId = await resolveJourneyUploadTeamId({
           journeyId,
           userId: user.id

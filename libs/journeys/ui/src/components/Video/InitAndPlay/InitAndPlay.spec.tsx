@@ -75,18 +75,15 @@ describe('InitAndPlay', () => {
       player,
       setPlayer: vi.fn(),
       activeStep: true,
-      triggerTimes: [0],
-      videoEndTime: 100,
       selectedBlock: undefined,
       blockId: 'blockId',
       muted: false,
       startAt: 10,
       endAt: 100,
       autoplay: true,
-      posterBlock: undefined,
       setLoading: vi.fn(),
       setShowPoster: vi.fn(),
-      setVideoEndTime: vi.fn(),
+      onDurationChange: vi.fn(),
       source: VideoBlockSource.internal,
       title: 'video title',
       mediaVideo: {
@@ -253,7 +250,7 @@ describe('InitAndPlay', () => {
       player?.trigger('durationchange')
     })
 
-    expect(defaultProps.setVideoEndTime).toHaveBeenCalledWith(20)
+    expect(defaultProps.onDurationChange).toHaveBeenCalledWith(20)
   })
 
   it('should handle autoplay', () => {
@@ -263,6 +260,273 @@ describe('InitAndPlay', () => {
     render(<InitAndPlay {...defaultProps} />)
 
     expect(playStub).toHaveBeenCalled()
+  })
+
+  it('allows autoplay after metadata while keeping an unfinished clip seek covered', () => {
+    blockHistoryVar([defaultStepBlock])
+    const play = vi.spyOn(player, 'play').mockResolvedValue(undefined)
+    const video = defaultProps.videoRef.current!
+    Object.defineProperty(video, 'readyState', { configurable: true, value: 1 })
+    Object.defineProperty(video, 'seeking', { configurable: true, value: true })
+
+    render(<InitAndPlay {...defaultProps} startAt={1} waitForInitialSeek />)
+
+    expect(play).not.toHaveBeenCalled()
+    act(() => player.trigger('loadedmetadata'))
+    expect(player.currentTime()).toBe(0)
+    expect(play).toHaveBeenCalled()
+    expect(defaultProps.setLoading).not.toHaveBeenCalledWith(false)
+    expect(defaultProps.setShowPoster).not.toHaveBeenCalledWith(false)
+
+    Object.defineProperty(video, 'readyState', { configurable: true, value: 4 })
+    Object.defineProperty(video, 'seeking', {
+      configurable: true,
+      value: false
+    })
+    act(() => player.trigger('seeked'))
+    expect(play).toHaveBeenCalled()
+    expect(player.currentTime()).toBe(1)
+    act(() => player.trigger('playing'))
+    expect(defaultProps.setShowPoster).toHaveBeenCalledWith(false)
+  })
+
+  it('keeps the clip covered until a frame from the requested start is presented without blocking autoplay', () => {
+    blockHistoryVar([defaultStepBlock])
+    const video = defaultProps.videoRef.current!
+    const onInitialFrameReady = vi.fn()
+    const play = vi.spyOn(player, 'play').mockResolvedValue(undefined)
+    let frameCallback: VideoFrameRequestCallback | undefined
+    video.requestVideoFrameCallback = vi.fn((callback) => {
+      frameCallback = callback
+      return 1
+    })
+    video.cancelVideoFrameCallback = vi.fn()
+    Object.defineProperty(video, 'readyState', { configurable: true, value: 4 })
+    Object.defineProperty(video, 'seeking', {
+      configurable: true,
+      value: false
+    })
+    const { unmount } = render(
+      <InitAndPlay
+        {...defaultProps}
+        startAt={1}
+        waitForInitialSeek
+        onInitialFrameReady={onInitialFrameReady}
+      />
+    )
+    act(() => {
+      player.currentTime(1)
+      player.trigger('canplay')
+      player.trigger('seeked')
+    })
+    expect(play).toHaveBeenCalled()
+    expect(onInitialFrameReady).not.toHaveBeenCalled()
+
+    act(() =>
+      frameCallback?.(0, { mediaTime: 0.959 } as VideoFrameCallbackMetadata)
+    )
+    expect(onInitialFrameReady).not.toHaveBeenCalled()
+    act(() =>
+      frameCallback?.(0, { mediaTime: 1.001 } as VideoFrameCallbackMetadata)
+    )
+    expect(onInitialFrameReady).toHaveBeenCalledOnce()
+    unmount()
+    expect(video.cancelVideoFrameCallback).toHaveBeenCalled()
+  })
+
+  it('observes the playing media element when video.js has replaced the React video element', () => {
+    blockHistoryVar([defaultStepBlock])
+    const playingVideo = player
+      .tech({ IWillNotUseThisInPlugins: true })
+      .el() as HTMLVideoElement
+    const replacedVideo = document.createElement('video')
+    const onInitialFrameReady = vi.fn()
+    let frameCallback: VideoFrameRequestCallback | undefined
+    playingVideo.requestVideoFrameCallback = vi.fn((callback) => {
+      frameCallback = callback
+      return 1
+    })
+    playingVideo.cancelVideoFrameCallback = vi.fn()
+    Object.defineProperty(playingVideo, 'seeking', {
+      configurable: true,
+      value: false
+    })
+    render(
+      <InitAndPlay
+        {...defaultProps}
+        videoRef={{ current: replacedVideo }}
+        autoplay={false}
+        startAt={1}
+        waitForInitialSeek
+        onInitialFrameReady={onInitialFrameReady}
+      />
+    )
+    expect(playingVideo.requestVideoFrameCallback).toHaveBeenCalled()
+    act(() =>
+      frameCallback?.(0, { mediaTime: 1.001 } as VideoFrameCallbackMetadata)
+    )
+    expect(onInitialFrameReady).toHaveBeenCalledOnce()
+  })
+
+  it('waits for a fresh frame when native loading discards the original frame callback', () => {
+    blockHistoryVar([defaultStepBlock])
+    const video = player
+      .tech({ IWillNotUseThisInPlugins: true })
+      .el() as HTMLVideoElement
+    const onInitialFrameReady = vi.fn()
+    let frameCallback: VideoFrameRequestCallback | undefined
+    video.requestVideoFrameCallback = vi.fn((callback) => {
+      frameCallback = callback
+      return 1
+    })
+    video.cancelVideoFrameCallback = vi.fn()
+    Object.defineProperty(video, 'seeking', {
+      configurable: true,
+      value: false
+    })
+    render(
+      <InitAndPlay
+        {...defaultProps}
+        autoplay={false}
+        startAt={1}
+        waitForInitialSeek
+        onInitialFrameReady={onInitialFrameReady}
+      />
+    )
+    frameCallback = undefined
+    act(() => player.trigger('loadeddata'))
+    act(() =>
+      frameCallback?.(0, { mediaTime: 1.001 } as VideoFrameCallbackMetadata)
+    )
+    expect(onInitialFrameReady).toHaveBeenCalledOnce()
+  })
+
+  it('hides a caption carried across the cut while paused at the start and restores it on play', () => {
+    blockHistoryVar([defaultStepBlock])
+    const track = player.addTextTrack('captions', 'English', 'en')!
+    track.mode = 'hidden'
+    track.addCue({
+      startTime: 0,
+      endTime: 1.08,
+      text: '35',
+      id: 'previous'
+    } as VTTCue)
+    track.addCue({
+      startTime: 1.08,
+      endTime: 2.08,
+      text: '36',
+      id: 'next'
+    } as VTTCue)
+    const previousCue = track.cues![0] as VTTCue
+    const nextCue = track.cues![1] as VTTCue
+    const video = defaultProps.videoRef.current!
+    Object.defineProperty(video, 'paused', { configurable: true, value: true })
+    player.currentTime(1)
+    const { unmount } = render(
+      <InitAndPlay
+        {...defaultProps}
+        autoplay={false}
+        startAt={1}
+        waitForInitialSeek
+      />
+    )
+    expect(previousCue.text).toBe('')
+    expect(nextCue.text).toBe('36')
+    expect(track.mode).toBe('hidden')
+
+    Object.defineProperty(video, 'paused', { configurable: true, value: false })
+    act(() => player.trigger('play'))
+    expect(previousCue.text).toBe('35')
+
+    Object.defineProperty(video, 'paused', { configurable: true, value: true })
+    act(() => player.trigger('pause'))
+    expect(previousCue.text).toBe('')
+    act(() => {
+      player.currentTime(1.04)
+      player.trigger('seeked')
+    })
+    expect(previousCue.text).toBe('35')
+    act(() => {
+      player.currentTime(1)
+      player.trigger('seeked')
+    })
+    expect(previousCue.text).toBe('')
+    unmount()
+    expect(previousCue.text).toBe('35')
+  })
+
+  it('finishes the initial clip seek on a time update when seeked is not emitted', () => {
+    blockHistoryVar([defaultStepBlock])
+    const video = defaultProps.videoRef.current!
+    Object.defineProperty(video, 'readyState', { configurable: true, value: 1 })
+    Object.defineProperty(video, 'seeking', { configurable: true, value: true })
+    render(<InitAndPlay {...defaultProps} startAt={1} waitForInitialSeek />)
+    act(() => player.trigger('loadedmetadata'))
+    expect(defaultProps.setLoading).not.toHaveBeenCalledWith(false)
+
+    Object.defineProperty(video, 'readyState', { configurable: true, value: 4 })
+    Object.defineProperty(video, 'seeking', {
+      configurable: true,
+      value: false
+    })
+    act(() => player.trigger('timeupdate'))
+    expect(defaultProps.setLoading).toHaveBeenCalledWith(false)
+  })
+
+  it('does not restart the initial clip seek when native media events still report an earlier time', () => {
+    blockHistoryVar([defaultStepBlock])
+    const video = defaultProps.videoRef.current!
+    Object.defineProperty(video, 'readyState', { configurable: true, value: 1 })
+    Object.defineProperty(video, 'seeking', {
+      configurable: true,
+      value: false
+    })
+    const currentTime = vi.spyOn(player, 'currentTime')
+    render(
+      <InitAndPlay
+        {...defaultProps}
+        startAt={1}
+        autoplay={false}
+        waitForInitialSeek
+      />
+    )
+    act(() => player.trigger('loadedmetadata'))
+    expect(currentTime.mock.calls.filter((args) => args[0] === 1)).toHaveLength(
+      0
+    )
+    Object.defineProperty(video, 'readyState', { configurable: true, value: 4 })
+    act(() => player.trigger('canplay'))
+    expect(currentTime.mock.calls.filter((args) => args[0] === 1)).toHaveLength(
+      1
+    )
+    Object.defineProperty(video, 'seeking', { configurable: true, value: true })
+    video.currentTime = 0
+    act(() => {
+      player.trigger('canplay')
+      player.trigger('seeked')
+      player.trigger('timeupdate')
+    })
+    expect(currentTime.mock.calls.filter((args) => args[0] === 1)).toHaveLength(
+      1
+    )
+    expect(defaultProps.setLoading).toHaveBeenCalledWith(false)
+  })
+
+  it('preserves the excerpt position when a rendition reloads its metadata', () => {
+    blockHistoryVar([defaultStepBlock])
+    render(
+      <InitAndPlay
+        {...defaultProps}
+        startAt={1}
+        autoplay={false}
+        waitForInitialSeek
+      />
+    )
+    act(() => {
+      player.currentTime(12)
+      player.trigger('loadedmetadata')
+    })
+    expect(player.currentTime()).toBe(12)
   })
 
   it('should handle autoplay muted for first step', () => {

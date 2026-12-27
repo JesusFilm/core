@@ -107,11 +107,6 @@ interface GraphQlRequest {
   fetchImpl: typeof fetch
 }
 
-/**
- * POSTs one query and returns the parsed body, or null when there is no
- * endpoint or the response is not OK. Throws on a transport error or the
- * timeout; each caller logs that with its own context.
- */
 async function graphQlRequest({
   endpoint,
   query,

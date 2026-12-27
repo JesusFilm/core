@@ -113,7 +113,7 @@ export function MobileControls({
       <Slider
         aria-label="mobile-progress-control"
         min={startAt}
-        max={endAt - 0.25}
+        max={endAt}
         value={progress}
         onChange={handleSeek}
         valueLabelFormat={displayTime}

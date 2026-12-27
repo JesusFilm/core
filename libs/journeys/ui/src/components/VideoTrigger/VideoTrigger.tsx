@@ -24,13 +24,15 @@ type VideoTriggerProps = (
 ) & {
   blockId: string
   player?: Player
+  tolerance?: number
 }
 
 export function VideoTrigger({
   blockId,
   player,
   triggerAction,
-  triggerStart
+  triggerStart,
+  tolerance = 0.25
 }: VideoTriggerProps): ReactElement {
   const router = useRouter()
   const { journey, renderMode } = useJourney()
@@ -55,9 +57,9 @@ export function VideoTrigger({
       !triggeredRef.current &&
       activeBlock?.id != null
     ) {
-      const handleTimeUpdate = (): void => {
+      const handleTrigger = (ended: boolean): void => {
         if (
-          (player.currentTime() ?? 0) >= triggerStart - 0.25 &&
+          (ended || (player.currentTime() ?? 0) >= triggerStart - tolerance) &&
           !(player.scrubbing() ?? false) &&
           !triggeredRef.current
         ) {
@@ -115,12 +117,19 @@ export function VideoTrigger({
           }
         }
       }
+      const handleTimeUpdate = (): void => handleTrigger(false)
+      const handleEnded = (): void => handleTrigger(true)
       player.on('timeupdate', handleTimeUpdate)
-      return () => player.off('timeupdate', handleTimeUpdate)
+      player.on('ended', handleEnded)
+      return () => {
+        player.off('timeupdate', handleTimeUpdate)
+        player.off('ended', handleEnded)
+      }
     }
   }, [
     player,
     triggerStart,
+    tolerance,
     router,
     triggerAction,
     triggered,
