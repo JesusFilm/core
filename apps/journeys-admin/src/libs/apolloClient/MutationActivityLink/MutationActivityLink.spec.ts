@@ -10,6 +10,39 @@ import { MutationActivityLink } from './MutationActivityLink'
 const mutation = parse('mutation Save { save }')
 
 describe('MutationActivityLink', () => {
+  it('retains settlement for references first discovered after a write completes', async () => {
+    const activity = new MutationActivityLink()
+    let observer: Observer<ApolloLink.Result> | undefined
+    const client = new ApolloClient({
+      cache: new InMemoryCache(),
+      link: ApolloLink.from([
+        activity,
+        new ApolloLink(
+          () =>
+            new Observable((sink) => {
+              observer = sink
+            })
+        )
+      ])
+    })
+    const before = activity.snapshot()
+    const save = client.mutate({
+      mutation,
+      variables: { id: 'shared-host', teamId: 'team-a' }
+    })
+    observer?.next({ data: { save: true } })
+    observer?.complete()
+    await save
+    expect(
+      activity.snapshot(new Set(['journey-b', 'shared-host']))
+    ).toMatchObject({ pending: 0, settled: before.settled + 1 })
+    expect(activity.snapshot(new Set(['unrelated-journey']))).toMatchObject({
+      pending: 0,
+      settled: before.settled
+    })
+    client.stop()
+  })
+
   it('scopes pending writes and settlement to journey and nested block references', async () => {
     const activity = new MutationActivityLink()
     const observers: Observer<ApolloLink.Result>[] = []

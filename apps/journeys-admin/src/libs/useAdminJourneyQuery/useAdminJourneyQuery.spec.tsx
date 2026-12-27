@@ -73,6 +73,7 @@ import {
 } from '../apolloClient/EditorSnapshotLink'
 import { MutationActivityLink } from '../apolloClient/MutationActivityLink/MutationActivityLink'
 import { MutationQueueLink } from '../apolloClient/MutationQueueLink'
+import { useHostUpdateMutation } from '../useHostUpdateMutation/useHostUpdateMutation'
 
 import { cancelEditorDrafts, hasUnsavedEditorDraft } from './editorSnapshot'
 import {
@@ -634,6 +635,194 @@ async function setup(
 }
 
 describe('automatic Admin snapshot application', () => {
+  it.each(
+    [false, true].flatMap((cached) =>
+      [
+        'before entry',
+        'during the entry read',
+        'settles during the entry read',
+        'settled before entry'
+      ].map((timing) => ({ cached, timing }))
+    )
+  )(
+    'preserves a shared Host save $timing with cached dependencies=$cached',
+    async ({ cached, timing }) => {
+      const activity = new MutationActivityLink()
+      const snapshots = new EditorSnapshotLink()
+      vi.mocked(getMutationActivity).mockImplementation((ids) =>
+        activity.snapshot(ids)
+      )
+      vi.mocked(getEditorSnapshotLink).mockReturnValue(snapshots)
+      const host: NonNullable<GetAdminJourney['journey']['host']> = {
+        __typename: 'Host',
+        id: 'shared-host',
+        teamId: 'team-a',
+        title: 'Old name',
+        location: null,
+        src1: null,
+        src2: null
+      }
+      let savedHost = host
+      const nextJourney = { ...initialJourney, id: 'journey-b', host }
+      let writeObserver: Observer<ApolloLink.Result> | undefined
+      let contentRead: (() => void) | undefined
+      const readContent = vi.fn()
+      const writeDisposed = vi.fn()
+      let holdContent = timing !== 'settled before entry'
+      const client = new ApolloClient({
+        cache: createCache(),
+        link: ApolloLink.from([
+          snapshots,
+          activity,
+          new MutationQueueLink(),
+          editorDispatchLink,
+          new ApolloLink(
+            (operation) =>
+              new Observable((observer) => {
+                if (operation.operationType === 'subscription') return
+                if (operation.operationType === 'mutation') {
+                  expect(operation.operationName).toBe('UpdateHost')
+                  expect(operation.variables).toEqual({
+                    id: host.id,
+                    teamId: 'team-a',
+                    input: { title: 'Confirmed name' }
+                  })
+                  writeObserver = observer
+                  return writeDisposed
+                }
+                if (operation.operationName === 'GetAdminJourney') {
+                  readContent()
+                  const journey = { ...nextJourney, host: savedHost }
+                  const finish = () => {
+                    observer.next({ data: { journey } })
+                    observer.complete()
+                  }
+                  if (holdContent) {
+                    holdContent = false
+                    contentRead = finish
+                    return
+                  }
+                  finish()
+                  return
+                }
+                if (operation.operationName === 'AdminJourneyUpdate')
+                  observer.next({ data: { adminJourneyUpdate: notice } })
+                else observer.next({ data: { blocks: [] } })
+                observer.complete()
+              })
+          )
+        ])
+      })
+      client.writeQuery({
+        query: GET_ADMIN_JOURNEY,
+        variables: { id: initialJourney.id },
+        data: { journey: { ...initialJourney, host } }
+      })
+      if (cached)
+        client.writeQuery({
+          query: GET_ADMIN_JOURNEY,
+          variables: { id: nextJourney.id },
+          data: { journey: nextJourney }
+        })
+      const wrapper = ({ children }: { children: ReactElement }) => (
+        <ApolloProvider client={client}>{children}</ApolloProvider>
+      )
+      const view = renderHook(
+        ({ id }) => ({
+          journey: useAdminJourneyQuery(id, 'alice'),
+          host: useHostUpdateMutation()
+        }),
+        { initialProps: { id: '' }, wrapper }
+      )
+      const startSave = () =>
+        view.result.current.host.updateHost({
+          id: host.id,
+          teamId: 'team-a',
+          input: { title: 'Confirmed name' }
+        })
+      let save: ReturnType<typeof startSave> | undefined
+      const settleSave = async () => {
+        savedHost = { ...host, title: 'Confirmed name' }
+        writeObserver?.next({ data: { hostUpdate: savedHost } })
+        writeObserver?.complete()
+        expect(await save).toMatchObject({
+          id: host.id,
+          title: 'Confirmed name'
+        })
+      }
+      const finishContentRead = async () => {
+        const finish = contentRead
+        contentRead = undefined
+        finish?.()
+      }
+      try {
+        const startsBeforeEntry =
+          timing === 'before entry' ||
+          timing === 'settled before entry' ||
+          (!cached && timing === 'settles during the entry read')
+        if (startsBeforeEntry)
+          act(() => {
+            save = startSave()
+          })
+        if (timing === 'settled before entry') await act(settleSave)
+        view.rerender({ id: nextJourney.id })
+        if (cached && timing === 'before entry') {
+          await act(async () => {
+            await new Promise((resolve) => setTimeout(resolve, 300))
+          })
+          expect(readContent).not.toHaveBeenCalled()
+          expect(view.result.current.journey.loading).toBe(true)
+          holdContent = false
+          await act(settleSave)
+        } else if (timing !== 'settled before entry') {
+          await waitFor(() => expect(contentRead).toBeDefined())
+          if (!startsBeforeEntry)
+            act(() => {
+              save = startSave()
+            })
+          if (timing === 'settles during the entry read') {
+            await act(settleSave)
+            expect(
+              client.readQuery<GetAdminJourney>({
+                query: GET_ADMIN_JOURNEY,
+                variables: { id: initialJourney.id }
+              })?.journey.host?.title
+            ).toBe('Confirmed name')
+          }
+          await act(finishContentRead)
+          if (timing !== 'settles during the entry read') {
+            expect(activity.snapshot().pending).toBe(1)
+            expect(writeDisposed).not.toHaveBeenCalled()
+            expect(view.result.current.journey.loading).toBe(true)
+            await act(settleSave)
+          }
+        }
+        await waitFor(() =>
+          expect(view.result.current.journey.loading).toBe(false)
+        )
+        expect(view.result.current.journey.data?.journey.host?.title).toBe(
+          'Confirmed name'
+        )
+        expect(
+          client.readQuery<GetAdminJourney>({
+            query: GET_ADMIN_JOURNEY,
+            variables: { id: initialJourney.id }
+          })?.journey.host?.title
+        ).toBe('Confirmed name')
+        expect(readContent).toHaveBeenCalledTimes(
+          timing === 'settled before entry' ||
+            (cached && timing === 'before entry')
+            ? 1
+            : 2
+        )
+      } finally {
+        if (activity.snapshot().pending) await act(settleSave)
+        view.unmount()
+        client.stop()
+      }
+    }
+  )
+
   it.each([
     ['before entry', false, 'Publish'],
     ['during the entry read', false, 'Publish'],

@@ -71,6 +71,7 @@ function getJourneyEntityIds(journey?: GetAdminJourney['journey']): string[] {
     ...(journey?.chatButtons ?? []),
     ...(journey?.userJourneys ?? []),
     ...(journey?.journeyCustomizationFields ?? []),
+    journey?.host,
     journey?.journeyTheme,
     journey?.primaryImageBlock,
     journey?.creatorImageBlock,
@@ -163,6 +164,7 @@ export function useAdminJourneyQuery(id: string, signedInUserId?: string) {
             })?.journey
           )
         ])
+        const settledBeforeRead = getMutationActivity().settled
         const activity = getMutationActivity(ids)
         if (
           (!initialized || targetMcpRevision <= appliedMcpRevision) &&
@@ -205,7 +207,7 @@ export function useAdminJourneyQuery(id: string, signedInUserId?: string) {
         if (
           before.currentRevision !== after.currentRevision ||
           revision < targetRevision ||
-          activity.settled !== latestActivity.settled
+          latestActivity.settled > settledBeforeRead
         ) {
           catchUp = true
           return

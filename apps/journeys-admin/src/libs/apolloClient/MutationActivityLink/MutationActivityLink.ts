@@ -23,14 +23,15 @@ export class MutationActivityLink extends ApolloLink {
     settled: number
   } {
     if (ids) {
-      for (const id of ids)
-        if (!this.settledById.has(id)) this.settledById.set(id, 0)
       return {
         pending: [...this.pending].filter((references) =>
           [...ids].some((id) => references.has(id))
         ).length,
         revision: this.revision,
-        settled: Math.max(0, ...[...ids].map((id) => this.settledById.get(id)!))
+        settled: Math.max(
+          0,
+          ...[...ids].map((id) => this.settledById.get(id) ?? 0)
+        )
       }
     }
     return {
@@ -59,8 +60,7 @@ export class MutationActivityLink extends ApolloLink {
         finalize(() => {
           this.pending.delete(references)
           this.settled++
-          for (const id of references)
-            if (this.settledById.has(id)) this.settledById.set(id, this.settled)
+          for (const id of references) this.settledById.set(id, this.settled)
         })
       )
     })
