@@ -78,6 +78,73 @@ describe('durable upload evidence', () => {
     })
   })
 
+  it.each(['allocation', 'existing legacy', 'new legacy'])(
+    'retains known Mux identities on %s without releasing capacity',
+    async (claim) => {
+      const f = fixture()
+      f.allocation.kind = 'video_upload'
+      f.allocation.uploadProviderId = null
+      const source = {
+        ...f.source,
+        kind: 'video_upload',
+        uploadProviderId: 'original-upload',
+        uploadAssetId: 'original-asset'
+      }
+      if (claim !== 'allocation') f.allocations.clear()
+      if (claim === 'existing legacy')
+        f.legacy.set(JSON.stringify([source.kind, source.id]), {
+          ...source,
+          uploadProviderId: null,
+          uploadAssetId: null,
+          uploadTerminal: null,
+          uploadObservedAt: null,
+          uploadNextObservationAt: null
+        })
+      await retainUploadObservation(prismaMock, source, {
+        assetId: source.uploadAssetId
+      })
+      const retained =
+        claim === 'allocation' ? f.allocation : [...f.legacy.values()][0]
+      expect(retained).toMatchObject({
+        uploadProviderId: 'original-upload',
+        uploadAssetId: 'original-asset',
+        uploadTerminal: null
+      })
+      expect(prismaMock.$transaction).toHaveBeenCalledOnce()
+      expect(prismaMock.$queryRaw).toHaveBeenCalledWith(
+        expect.arrayContaining([expect.stringContaining('FOR UPDATE')]),
+        source.userId
+      )
+      if (claim !== 'allocation')
+        expect(retained).toMatchObject({ mcpUpload: source.mcpUpload })
+    }
+  )
+
+  it('fills a legacy Mux upload ID while its asset is still unknown', async () => {
+    const f = fixture()
+    f.allocations.clear()
+    const source = {
+      ...f.source,
+      kind: 'video_upload',
+      uploadProviderId: 'original-upload',
+      uploadAssetId: null
+    }
+    f.legacy.set(JSON.stringify([source.kind, source.id]), {
+      ...source,
+      uploadProviderId: null,
+      uploadTerminal: null,
+      uploadObservedAt: null,
+      uploadNextObservationAt: null
+    })
+    await retainUploadObservation(prismaMock, source, {})
+    expect([...f.legacy.values()][0]).toMatchObject({
+      uploadProviderId: 'original-upload',
+      uploadAssetId: null,
+      uploadTerminal: null,
+      mcpUpload: source.mcpUpload
+    })
+  })
+
   it('does not overwrite a terminal outcome or original provider identity', async () => {
     const f = fixture()
     f.allocation.uploadTerminal = 'executor:undispatched'

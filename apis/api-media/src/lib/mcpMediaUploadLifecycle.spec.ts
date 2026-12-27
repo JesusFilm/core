@@ -189,6 +189,32 @@ describe('upload lifecycle observations', () => {
     })
   })
 
+  it('retains a deleted legacy Mux claim until its original upload confirms expiry', async () => {
+    const f = legacyFixture('video_upload', true)
+    vi.mocked(getUpload)
+      .mockRejectedValueOnce(new Error('Inconclusive'))
+      .mockResolvedValueOnce({
+        id: 'original-upload',
+        status: 'timed_out'
+      } as never)
+    const worker = createUploadLifecycle(prismaMock, uploadObserver({}))
+    await worker.recover()
+    expect([...f.legacy.values()][0]).toMatchObject({
+      uploadProviderId: 'original-upload',
+      uploadAssetId: null,
+      uploadTerminal: null
+    })
+    vi.setSystemTime(new Date(Date.now() + 300001))
+    await worker.recover()
+    expect(getUpload).toHaveBeenCalledTimes(2)
+    expect(getUpload).toHaveBeenLastCalledWith('original-upload', true, true)
+    expect([...f.legacy.values()][0]).toMatchObject({
+      uploadProviderId: 'original-upload',
+      uploadTerminal: 'mux_upload:timed_out'
+    })
+    expect(f.allocations.size).toBe(0)
+  })
+
   it('keeps terminal evidence when exact replay adopts a legacy claim during observation', async () => {
     const f = legacyFixture(),
       entered = deferred(),

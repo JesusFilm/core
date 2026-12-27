@@ -8,6 +8,7 @@ import {
   resolveJourneyUploadTeamId
 } from '../../../lib/journeysAccess/journeysAccess'
 import { allocateMcpVideoUpload } from '../../../lib/mcpMediaUpload'
+import { retainUploadObservation } from '../../../lib/mcpMediaUploadEvidence'
 import {
   retainMuxAssetStatus,
   retainMuxUploadStatus
@@ -669,6 +670,21 @@ builder.mutationFields((t) => ({
       const video = await prisma.muxVideo.findUniqueOrThrow({
         where
       })
+
+      if (video.mcpUpload)
+        await retainUploadObservation(
+          prisma,
+          {
+            id: video.id,
+            kind: 'video_upload',
+            userId: video.userId,
+            teamId: video.teamId,
+            mcpUpload: video.mcpUpload,
+            uploadProviderId: video.uploadId,
+            uploadAssetId: video.assetId
+          },
+          video.assetId ? { assetId: video.assetId } : {}
+        )
 
       if (video.assetId != null)
         await deleteVideo(video.assetId, isUserGenerated)
