@@ -32,6 +32,7 @@ import { JourneyProvider } from '@core/journeys/ui/JourneyProvider'
 import { RadioOption } from '@core/journeys/ui/RadioOption'
 import { defaultJourney } from '@core/journeys/ui/TemplateView/data'
 import { transformer } from '@core/journeys/ui/transformer'
+import { JOURNEY_DUPLICATE } from '@core/journeys/ui/useJourneyDuplicateMutation'
 import { UPDATE_LAST_ACTIVE_TEAM_ID } from '@core/journeys/ui/useUpdateLastActiveTeamIdMutation'
 
 import { GetAdminJourney } from '../../../__generated__/GetAdminJourney'
@@ -656,7 +657,10 @@ describe('automatic Admin snapshot application', () => {
           'different Host deletion',
           'absent Host deletion',
           'Host creation with different Host',
-          'Host creation with absent Host'
+          'Host creation with absent Host',
+          'Journey duplication into the same Team',
+          'Journey duplication from the opened Journey',
+          'existing Host assignment'
         ].map((write) => ({ cached, timing, write }))
       )
     )
@@ -690,37 +694,73 @@ describe('automatic Admin snapshot application', () => {
               src2: null
             }
       }
-      const preference = write === 'Team preference'
-      const creation = write.startsWith('Host creation')
-      const mutation = preference
-        ? UPDATE_LAST_ACTIVE_TEAM_ID
-        : creation
-          ? CREATE_HOST
-          : DELETE_HOST
-      const variables = preference
-        ? { input: { lastActiveTeamId: 'team-a' } }
-        : creation
-          ? {
+      const { mutation, variables, data, operationName } = (() => {
+        if (write === 'Team preference')
+          return {
+            mutation: UPDATE_LAST_ACTIVE_TEAM_ID,
+            variables: { input: { lastActiveTeamId: 'team-a' } },
+            data: {
+              journeyProfileUpdate: {
+                __typename: 'JourneyProfile',
+                id: 'profile'
+              }
+            },
+            operationName: 'UpdateLastActiveTeamId'
+          }
+        if (write.startsWith('Host creation'))
+          return {
+            mutation: CREATE_HOST,
+            variables: {
               teamId: 'team-a',
               input: { title: nextJourney.id, location: 'team-a' }
-            }
-          : { id: 'host-a', teamId: 'team-a' }
-      const data = preference
-        ? {
-            journeyProfileUpdate: {
-              __typename: 'JourneyProfile',
-              id: 'profile'
-            }
-          }
-        : creation
-          ? {
+            },
+            data: {
               hostCreate: {
                 __typename: 'Host',
                 id: 'new-host',
                 title: nextJourney.id
               }
-            }
-          : { hostDelete: { __typename: 'Host', id: 'host-a' } }
+            },
+            operationName: 'CreateHost'
+          }
+        if (write.startsWith('Journey duplication'))
+          return {
+            mutation: JOURNEY_DUPLICATE,
+            variables: {
+              id: write.endsWith('opened Journey')
+                ? nextJourney.id
+                : initialJourney.id,
+              teamId: 'team-a'
+            },
+            data: {
+              journeyDuplicate: {
+                __typename: 'Journey',
+                id: 'new-journey',
+                template: false
+              }
+            },
+            operationName: 'JourneyDuplicate'
+          }
+        if (write === 'existing Host assignment')
+          return {
+            mutation: UPDATE_JOURNEY_HOST,
+            variables: { id: initialJourney.id, input: { hostId: 'host-b' } },
+            data: {
+              journeyUpdate: {
+                __typename: 'Journey',
+                id: initialJourney.id,
+                host: { __typename: 'Host', id: 'host-b' }
+              }
+            },
+            operationName: 'UpdateJourneyHost'
+          }
+        return {
+          mutation: DELETE_HOST,
+          variables: { id: 'host-a', teamId: 'team-a' },
+          data: { hostDelete: { __typename: 'Host', id: 'host-a' } },
+          operationName: 'DeleteHost'
+        }
+      })()
       let writeObserver: Observer<ApolloLink.Result> | undefined
       let finishContent: (() => void) | undefined
       const readContent = vi.fn()
@@ -738,13 +778,7 @@ describe('automatic Admin snapshot application', () => {
               new Observable((observer) => {
                 if (operation.operationType === 'subscription') return
                 if (operation.operationType === 'mutation') {
-                  expect(operation.operationName).toBe(
-                    preference
-                      ? 'UpdateLastActiveTeamId'
-                      : creation
-                        ? 'CreateHost'
-                        : 'DeleteHost'
-                  )
+                  expect(operation.operationName).toBe(operationName)
                   expect(operation.variables).toEqual(variables)
                   writeObserver = observer
                   return writeDisposed

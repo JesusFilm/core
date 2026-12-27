@@ -60,7 +60,51 @@ describe('MutationActivityLink', () => {
         hostCreate: { id: 'new-host' },
         journeyUpdate: { id: 'journey-a' }
       },
-      targets: ['journey-a', 'new-host']
+      targets: ['journey-a']
+    },
+    {
+      name: 'an aliased Journey duplication with renamed variables',
+      document: `mutation Duplicate($source: ID!, $destination: ID!) {
+        copied: journeyDuplicate(id: $source, teamId: $destination) { id }
+      }`,
+      variables: { source: 'journey-b', destination: 'authorization-team' },
+      data: { copied: { id: 'new-journey' } },
+      targets: []
+    },
+    {
+      name: 'literal Journey duplication combined with a Team rename',
+      document: `mutation DuplicateAndRename {
+        journeyDuplicate(id: "journey-b", teamId: "authorization-team") { id }
+        teamUpdate(id: "written-team", input: { title: "journey-b" }) { id }
+      }`,
+      variables: {},
+      data: {
+        journeyDuplicate: { id: 'new-journey' },
+        teamUpdate: { id: 'written-team' }
+      },
+      targets: ['written-team']
+    },
+    {
+      name: 'an aliased Journey assignment with renamed variables',
+      document: `mutation Assign($journey: ID!, $assignment: JourneyUpdateInput!) {
+        assigned: journeyUpdate(id: $journey, input: $assignment) { id }
+      }`,
+      variables: { journey: 'journey-a', assignment: { hostId: 'journey-b' } },
+      data: { assigned: { id: 'journey-a' } },
+      targets: ['journey-a']
+    },
+    {
+      name: 'literal Journey assignment combined with a Host rename',
+      document: `mutation AssignAndRename {
+        journeyUpdate(id: "journey-a", input: { hostId: "journey-b", title: "authorization-team" }) { id }
+        hostUpdate(id: "host-a", teamId: "authorization-team", input: { title: "journey-b" }) { id }
+      }`,
+      variables: {},
+      data: {
+        journeyUpdate: { id: 'journey-a' },
+        hostUpdate: { id: 'host-a' }
+      },
+      targets: ['journey-a', 'host-a']
     },
     {
       name: 'an aliased Host deletion with renamed variables',
@@ -142,7 +186,12 @@ describe('MutationActivityLink', () => {
           pending: 1,
           settled: 0
         })
-      const unrelated = new Set(['authorization-team', 'journey-b'])
+      const unrelated = new Set([
+        'authorization-team',
+        'journey-b',
+        'new-host',
+        'new-journey'
+      ])
       expect(activity.snapshot(unrelated)).toMatchObject({
         pending: 0,
         settled: 0

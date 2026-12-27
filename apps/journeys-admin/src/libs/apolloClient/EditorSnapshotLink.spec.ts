@@ -1,6 +1,7 @@
 import { ApolloClient, ApolloLink, InMemoryCache, gql } from '@apollo/client'
 import { Observable, Observer } from 'rxjs'
 
+import { JOURNEY_DUPLICATE } from '@core/journeys/ui/useJourneyDuplicateMutation'
 import { UPDATE_LAST_ACTIVE_TEAM_ID } from '@core/journeys/ui/useUpdateLastActiveTeamIdMutation'
 
 import { TYPOGRAPHY_BLOCK_UPDATE_CONTENT } from '../../components/Editor/Slider/Content/Canvas/InlineEditWrapper/TypographyEdit/TypographyEdit'
@@ -10,6 +11,7 @@ import { ADMIN_JOURNEY_UPDATE_SUBSCRIPTION } from '../useAdminJourneyQuery/useAd
 import { CREATE_HOST } from '../useHostCreateMutation/useHostCreateMutation'
 import { UPDATE_HOST } from '../useHostUpdateMutation/useHostUpdateMutation'
 import { JOURNEY_NOTIFICATION_UPDATE } from '../useJourneyNotificationUpdate/useJourneyNotificationUpdate'
+import { UPDATE_JOURNEY_HOST } from '../useUpdateJourneyHostMutation/useUpdateJourneyHostMutation'
 
 import { DebounceLink } from './DebounceLink'
 import { EditorSnapshotLink, editorDispatchLink } from './EditorSnapshotLink'
@@ -84,6 +86,55 @@ function setup(debounce = false) {
 
 describe('editor snapshot response ordering', () => {
   afterEach(() => vi.useRealTimers())
+
+  it.each(['heading', 'source-journey'])(
+    'preserves duplication of %s into the snapshot Team without refreshing',
+    async (id) => {
+      const view = setup()
+      const settled = vi.fn()
+      view.snapshots.onSettled('journey', settled)
+      const save = view.client.mutate({
+        mutation: JOURNEY_DUPLICATE,
+        variables: { id, teamId: 'heading' }
+      })
+      view.replace()
+      const data = {
+        journeyDuplicate: {
+          __typename: 'Journey',
+          id: 'new-journey',
+          template: false
+        }
+      }
+      view.respond({ data })
+      expect(await save).toMatchObject({ data })
+      expect(settled).not.toHaveBeenCalled()
+      expect(view.read()).toMatchObject({ block: { content: 'Agent' } })
+      view.client.stop()
+    }
+  )
+
+  it('preserves assignment of the snapshot Host to another Journey without refreshing', async () => {
+    const view = setup()
+    const settled = vi.fn()
+    view.snapshots.onSettled('journey', settled)
+    const save = view.client.mutate({
+      mutation: UPDATE_JOURNEY_HOST,
+      variables: { id: 'other-journey', input: { hostId: 'heading' } }
+    })
+    view.replace()
+    const data = {
+      journeyUpdate: {
+        __typename: 'Journey',
+        id: 'other-journey',
+        host: { __typename: 'Host', id: 'heading' }
+      }
+    }
+    view.respond({ data })
+    expect(await save).toMatchObject({ data })
+    expect(settled).not.toHaveBeenCalled()
+    expect(view.read()).toMatchObject({ block: { content: 'Agent' } })
+    view.client.stop()
+  })
 
   it('does not refresh for Host creation referencing the snapshot Team and form text', async () => {
     const view = setup()

@@ -6,7 +6,9 @@ const writeTargetArguments: Readonly<Record<string, readonly string[]>> = {
   hostCreate: [],
   hostUpdate: ['id'],
   hostDelete: ['id'],
+  journeyDuplicate: [],
   journeyProfileUpdate: [],
+  journeyUpdate: ['id'],
   teamUpdate: ['id']
 }
 
