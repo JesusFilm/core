@@ -23,6 +23,11 @@ import {
   deleteImage
 } from './service'
 
+vi.mock('../../../lib/mcpMediaUploadEvidence', async (original) => ({
+  ...(await original<typeof import('../../../lib/mcpMediaUploadEvidence')>()),
+  retainUploadObservation: vi.fn(async () => undefined)
+}))
+
 vi.mock('../../../workers/processImageBlurhash/queue', () => ({
   queue: {
     add: vi.fn().mockResolvedValue({ id: 'job-id' })

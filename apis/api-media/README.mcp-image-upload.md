@@ -68,6 +68,11 @@ journey, kind and schema-canonical payload hash. A changed authorized request
 returns `IDEMPOTENCY_KEY_REUSED`; denied requests still fail authorization first.
 Independent connections can reuse a key. JSON property order does not affect replay.
 
+Image and video file uploads share two active slots per person across all
+connections. Provider reconciliation retains ambiguous work and original
+identities. See [MCP file upload capacity](./MCP-FILE-UPLOADS.md) for lifecycle,
+legacy handling and Media owner investigation.
+
 The database admits one claim across service instances. Claim insertion uses
 `createMany` with `skipDuplicates`, and the existing Media user row also serializes
 generation capacity and cancellation checks. A claim and its asset or job are
