@@ -5,6 +5,7 @@ import type {
   PrismaClient
 } from '@core/prisma/media/client'
 
+import { logger } from '../logger'
 import { getUpload, getVideo } from '../schema/mux/video/service'
 
 import { cloudflareUploadProvider } from './mcpImageProvider'
@@ -178,6 +179,7 @@ export function createUploadLifecycle(
     ORDER BY "uploadNextObservationAt" ASC NULLS FIRST, source, "connectionId", key, kind, "resourceId"
     LIMIT 10`
     for (const candidate of candidates) {
+      let phase: 'claim' | 'record_observation' = 'claim'
       await (async () => {
         const claimed = await withUploadUserLock(
           media,
@@ -220,6 +222,7 @@ export function createUploadLifecycle(
         const evidence = await observe(identity(claimed)).catch(
           (): UploadObservation => ({})
         )
+        phase = 'record_observation'
         await withUploadUserLock(media, candidate.userId, async (tx, now) => {
           const current = await read(tx, candidate, true)
           if (
@@ -262,7 +265,9 @@ export function createUploadLifecycle(
               now
             )
         })
-      })().catch(() => undefined)
+      })().catch(() => {
+        logger.error({ event: 'mcp_media_upload_reconciliation_failed', phase })
+      })
     }
   }
   return {
