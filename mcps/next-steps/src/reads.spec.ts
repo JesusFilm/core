@@ -4,7 +4,11 @@ import { EventEmitter } from 'node:events'
 import { createLaunchDarklyClient } from '@core/shared/ui/getLaunchDarklyClient'
 import { auth } from '@core/yoga/firebaseClient'
 import type { HistoryResult } from '@core/yoga/mcp/editContract'
-import { unavailableMedia } from '@core/yoga/mcp/mediaAvailabilityContract'
+import {
+  configuredMedia,
+  unavailableMedia
+} from '@core/yoga/mcp/mediaAvailabilityContract'
+import { mediaStatusInput } from '@core/yoga/mcp/mediaJobContract'
 import {
   type ReadRequest,
   fingerprint,
@@ -99,24 +103,30 @@ describe('versioned owning-service results', () => {
 
   it.each(
     ['json', 'sse', 'sse-crlf', 'sse-keepalive'].flatMap((format) =>
-      (['report_failure', 'video_upload', 'image_generation'] as const).flatMap(
-        (kind) =>
-          (kind === 'report_failure' ? ['ready'] : ['ready', 'failed']).flatMap(
-            (state) =>
-              (
-                [
-                  'allowed',
-                  'revoked',
-                  'revoked-at-output',
-                  'changed-again'
-                ] as const
-              ).map((access) => ({
-                format,
-                kind,
-                state,
-                access
-              }))
-          )
+      (
+        [
+          'report_failure',
+          'image_upload',
+          'video_upload',
+          'image_generation'
+        ] as const
+      ).flatMap((kind) =>
+        (kind === 'report_failure' ? ['ready'] : ['ready', 'failed']).flatMap(
+          (state) =>
+            (
+              [
+                'allowed',
+                'revoked',
+                'revoked-at-output',
+                'changed-again'
+              ] as const
+            ).map((access) => ({
+              format,
+              kind,
+              state,
+              access
+            }))
+        )
       )
     )
   )(
@@ -138,10 +148,19 @@ describe('versioned owning-service results', () => {
               input: {
                 journeyId: 'journey',
                 jobId: randomUUID(),
-                ...(kind === 'video_upload' ? { kind } : {}),
-                resume: true
+                ...(kind === 'image_generation' ? { resume: true } : { kind })
               }
             }
+      const statusInput = mediaStatusInput(
+        configuredMedia({
+          MCP_MEDIA_ENABLED: 'true',
+          MCP_IMAGE_UPLOADS_ENABLED: 'true',
+          MCP_VIDEO_UPLOADS_ENABLED: String(kind === 'video_upload'),
+          MCP_IMAGE_GENERATION_ENABLED: String(kind === 'image_generation')
+        })
+      )
+      if (request.tool === 'journey_media_status')
+        expect(statusInput.safeParse(request.input).success).toBe(true)
       const processing = {
         contractVersion: '1',
         kind: kind === 'image_generation' ? 'media_job' : 'media_upload',
@@ -188,14 +207,27 @@ describe('versioned owning-service results', () => {
           Response.json({ error: 'ACCESS_DENIED_OR_NOT_FOUND' })
         )
         .mockResolvedValueOnce(Response.json({ credential: 'fresh-signed' }))
-        .mockResolvedValueOnce(
-          access === 'revoked'
+        .mockImplementationOnce(async (_url, init) => {
+          const { request: refreshedRequest } = JSON.parse(
+            init?.body as string
+          ) as {
+            request: ReadRequest
+          }
+          if (
+            refreshedRequest.tool === 'journey_media_status' &&
+            !statusInput.safeParse(refreshedRequest.input).success
+          )
+            return Response.json(
+              { error: 'VALIDATION_FAILED' },
+              { status: 403 }
+            )
+          return access === 'revoked'
             ? Response.json(
                 { error: 'ACCESS_DENIED_OR_NOT_FOUND' },
                 { status: 403 }
               )
             : Response.json({ data: current })
-        )
+        })
         .mockResolvedValueOnce(
           access === 'revoked-at-output'
             ? Response.json(
@@ -224,7 +256,7 @@ describe('versioned owning-service results', () => {
       expect(refreshed).toEqual(expectedBody)
       expect(fetchMock).toHaveBeenCalledTimes(6)
       const observation =
-        request.tool === 'journey_media_status'
+        request.tool === 'journey_media_status' && kind === 'image_generation'
           ? { ...request, input: { ...request.input, resume: false } }
           : request
       expect(

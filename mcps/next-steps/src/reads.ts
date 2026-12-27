@@ -364,7 +364,8 @@ export function createReadSession(
           throw error
         outputRefreshed = true
         const observation: ReadRequest =
-          release.request.tool === 'journey_media_status'
+          release.request.tool === 'journey_media_status' &&
+          release.request.input.kind === undefined
             ? {
                 ...release.request,
                 input: { ...release.request.input, resume: false }

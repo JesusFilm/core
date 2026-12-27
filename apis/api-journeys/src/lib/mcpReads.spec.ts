@@ -16,6 +16,11 @@ import {
 } from '@core/yoga/mcp/authoringContract'
 import { mockJourneyActivityOperations } from '@core/yoga/mcp/journeyActivity.mock'
 import {
+  configuredMedia,
+  probeMediaAvailability,
+  unavailableMedia
+} from '@core/yoga/mcp/mediaAvailability'
+import {
   type ReadRequest,
   fingerprint,
   internalSignature,
@@ -391,6 +396,161 @@ function fixture(media = false, languageId = '529') {
   }
   return { db, journey, invoke, operations }
 }
+
+describe('media status capability routing', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  it.each(
+    (['read', 'output'] as const).flatMap((stage) =>
+      ([undefined, 'image_upload', 'video_upload'] as const).map((kind) => ({
+        stage,
+        kind
+      }))
+    )
+  )(
+    'returns a dependency error for $kind status at $stage when the capability probe is unavailable',
+    async ({ stage, kind }) => {
+      const { invoke } = fixture(true)
+      vi.mocked(probeMediaAvailability).mockClear()
+      vi.mocked(probeMediaAvailability).mockResolvedValueOnce(
+        unavailableMedia('unavailable')
+      )
+      const fetch = vi.fn(async () =>
+        Response.json({ data: { state: 'processing' } })
+      )
+      vi.stubGlobal('fetch', fetch)
+      const request = readRequest.parse({
+        tool: 'journey_media_status',
+        input: {
+          journeyId: 'journey',
+          jobId: permitId,
+          ...(kind ? { kind } : {})
+        }
+      })
+      const response = await invoke(
+        request,
+        {
+          requestHash: fingerprint(request),
+          mode: 'edit',
+          scope: 'journeys:edit'
+        },
+        stage,
+        stage === 'output' ? fingerprint({ state: 'processing' }) : undefined
+      )
+      expect(await response.json()).toEqual({ error: 'DEPENDENCY_UNAVAILABLE' })
+      expect(probeMediaAvailability).toHaveBeenCalledTimes(1)
+      expect(fetch).not.toHaveBeenCalled()
+      expect(
+        vi
+          .mocked(postJson)
+          .mock.calls.some(([url]) => url.endsWith('/mcp/media'))
+      ).toBe(false)
+    }
+  )
+
+  it.each([
+    ['image-only', true, false, false],
+    ['uploads-only', true, true, false],
+    ['all media', true, true, true]
+  ] as const)(
+    'rejects unsupported status shapes before routing with %s configuration',
+    async (_label, imageUploads, videoUploads, imageGeneration) => {
+      const media = configuredMedia({
+        NODE_ENV: 'test',
+        MCP_MEDIA_ENABLED: 'true',
+        MCP_IMAGE_UPLOADS_ENABLED: String(imageUploads),
+        MCP_VIDEO_UPLOADS_ENABLED: String(videoUploads),
+        MCP_IMAGE_GENERATION_ENABLED: String(imageGeneration)
+      })
+      const fetch = vi.fn(async () =>
+        Response.json({ data: { state: 'processing' } })
+      )
+      vi.stubGlobal('fetch', fetch)
+      for (const [fields, valid] of [
+        [{}, imageGeneration],
+        [{ resume: true }, imageGeneration],
+        [{ resume: false }, imageGeneration],
+        [{ kind: 'image_upload' }, imageUploads],
+        [{ kind: 'video_upload' }, videoUploads],
+        [{ kind: 'image_upload', resume: true }, false],
+        [{ kind: 'video_upload', resume: false }, false]
+      ] as const) {
+        const { invoke } = fixture(true)
+        vi.mocked(probeMediaAvailability).mockResolvedValueOnce(media)
+        const authority = vi.mocked(postJson).getMockImplementation()!
+        vi.mocked(postJson).mockImplementation(async (url, ...args) =>
+          url.endsWith('/mcp/media')
+            ? {
+                data: {
+                  cloudflareUploadComplete: false,
+                  getMyMuxVideo: {
+                    id: permitId,
+                    readyToStream: false,
+                    playbackId: null,
+                    duration: 0
+                  }
+                }
+              }
+            : authority(url, ...args)
+        )
+        const request = readRequest.parse({
+          tool: 'journey_media_status',
+          input: { journeyId: 'journey', jobId: permitId, ...fields }
+        })
+        fetch.mockClear()
+        vi.mocked(postJson).mockClear()
+        const claims = {
+          requestHash: fingerprint(request),
+          mode: 'edit',
+          scope: 'journeys:edit'
+        }
+        vi.mocked(probeMediaAvailability).mockClear()
+        const response = await invoke(request, claims)
+        expect(probeMediaAvailability).toHaveBeenCalledTimes(1)
+        if (!valid) {
+          expect(await response.json()).toEqual({
+            error: 'VALIDATION_FAILED',
+            mediaStatusAvailability: media
+          })
+          expect(fetch).not.toHaveBeenCalled()
+          expect(
+            vi
+              .mocked(postJson)
+              .mock.calls.some(([url]) => url.endsWith('/mcp/media'))
+          ).toBe(false)
+          continue
+        }
+        expect(response.status).toBe(200)
+        const result = await response.json()
+        expect(result).toMatchObject({
+          data: { state: 'processing' }
+        })
+        vi.mocked(probeMediaAvailability).mockResolvedValueOnce(media)
+        const output = await invoke(
+          request,
+          claims,
+          'output',
+          fingerprint(result.data)
+        )
+        expect(output.status).toBe(200)
+        if ('kind' in fields) {
+          expect(fetch).not.toHaveBeenCalled()
+          expect(postJson).toHaveBeenCalledWith(
+            'https://gateway.example/mcp/media',
+            expect.objectContaining({ request }),
+            expect.any(String),
+            15000
+          )
+          continue
+        }
+        expect(fetch).toHaveBeenCalledWith(
+          'https://media.example/mcp/media-jobs',
+          expect.anything()
+        )
+      }
+    }
+  )
+})
 
 describe('in-flight read activity', () => {
   afterEach(() => vi.unstubAllGlobals())
@@ -1481,8 +1641,7 @@ describe('dynamic private owner release', () => {
         input: {
           journeyId: 'journey',
           jobId: permitId,
-          ...(kind === 'video_upload' ? { kind } : {}),
-          resume: false
+          ...(kind === 'video_upload' ? { kind } : { resume: false })
         }
       })
       const identity = {
@@ -1524,6 +1683,18 @@ describe('dynamic private owner release', () => {
             }
           })
         )
+      )
+      const originalProbeImplementation = vi
+        .mocked(probeMediaAvailability)
+        .getMockImplementation()!
+      vi.mocked(probeMediaAvailability).mockResolvedValue(
+        configuredMedia({
+          NODE_ENV: 'test',
+          MCP_MEDIA_ENABLED: 'true',
+          MCP_IMAGE_UPLOADS_ENABLED: 'true',
+          MCP_VIDEO_UPLOADS_ENABLED: String(kind === 'video_upload'),
+          MCP_IMAGE_GENERATION_ENABLED: String(kind === 'image_generation')
+        })
       )
       try {
         const initial = await invoke(request, identity)
@@ -1570,6 +1741,9 @@ describe('dynamic private owner release', () => {
           error: 'ACCESS_DENIED_OR_NOT_FOUND'
         })
       } finally {
+        vi.mocked(probeMediaAvailability).mockImplementation(
+          originalProbeImplementation
+        )
         vi.unstubAllGlobals()
       }
     }
