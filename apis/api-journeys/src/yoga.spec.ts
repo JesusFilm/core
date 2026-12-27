@@ -47,6 +47,11 @@ describe('yoga response cache', () => {
     expect(useResponseCache).toHaveBeenCalledTimes(1)
   })
 
+  it('keeps individual and batch event lookups out of the shared cache', () => {
+    expect(ttlPerSchemaCoordinate).toHaveProperty(['Query.node'], 0)
+    expect(ttlPerSchemaCoordinate).toHaveProperty(['Query.nodes'], 0)
+  })
+
   it('never caches the campaign reads', () => {
     // `campaigns` and `campaign` are team-ACL'd: with the default TTL a fresh
     // team's first empty list would be cached forever and served to everyone.

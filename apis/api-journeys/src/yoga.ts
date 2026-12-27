@@ -166,6 +166,8 @@ export const yoga = createYoga<
             // serve a publisher's result to any caller repeating the query.
             'Query.journeysByVideo': 0,
             'Query.journeysEmailPreference': 0,
+            'Query.node': 0,
+            'Query.nodes': 0,
             'Query.qrCode': 0,
             'Query.qrCodes': 0,
             'Query.team': 0,

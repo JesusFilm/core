@@ -1,16 +1,11 @@
-import {
-  Prisma,
-  UserJourneyRole,
-  UserTeamRole,
-  prisma
-} from '@core/prisma/journeys/client'
+import { Prisma, prisma } from '@core/prisma/journeys/client'
 
 import { builder } from '../../builder'
 import { PageInfoRef } from '../../visitor/visitorsConnection.query'
-import { INTERACTION_EVENT_FILTER } from '../capture/captureTypes'
 
 import { JourneyEventsFilter } from './inputs'
 import { JourneyEventRef } from './journeyEvent'
+import { journeyEventReadFilters } from './journeyEventAccess'
 
 interface PageInfoShape {
   hasNextPage: boolean
@@ -63,22 +58,17 @@ const JourneyEventsConnectionRef = builder
 
 /** Combine access and optional date/type filters while always excluding captures. */
 function generateEventsWhere(
-  journeyId: string,
-  filter: {
-    typenames?: string[] | null
-    periodRangeStart?: Date | null
-    periodRangeEnd?: Date | null
-  } | null,
-  accessibleEvent: Prisma.EventWhereInput
+  {
+    journeyId,
+    filter
+  }: {
+    journeyId: string
+    filter?: typeof JourneyEventsFilter.$inferInput | null
+  },
+  readerUserId: string
 ): Prisma.EventWhereInput {
-  const where: Prisma.EventWhereInput = {
-    journeyId
-  }
-
-  const andClauses: Prisma.EventWhereInput[] = [
-    accessibleEvent,
-    INTERACTION_EVENT_FILTER
-  ]
+  const where: Prisma.EventWhereInput = { journeyId: String(journeyId) }
+  const andClauses = journeyEventReadFilters(readerUserId)
 
   if (filter?.typenames != null && filter.typenames.length > 0) {
     andClauses.push({ typename: { in: filter.typenames } })
@@ -107,42 +97,10 @@ builder.queryField('journeyEventsConnection', (t) =>
       after: t.arg.string({ required: false })
     },
     resolve: async (_parent, args, context) => {
-      const userId = context.user.id
       const first = args.first ?? 50
       const after = args.after ?? null
 
-      const accessibleEvent: Prisma.EventWhereInput = {
-        journey: {
-          OR: [
-            {
-              team: {
-                userTeams: {
-                  some: {
-                    userId,
-                    role: {
-                      in: [UserTeamRole.manager, UserTeamRole.member]
-                    }
-                  }
-                }
-              }
-            },
-            {
-              userJourneys: {
-                some: {
-                  userId,
-                  role: UserJourneyRole.owner
-                }
-              }
-            }
-          ]
-        }
-      }
-
-      const where = generateEventsWhere(
-        String(args.journeyId),
-        args.filter ?? null,
-        accessibleEvent
-      )
+      const where = generateEventsWhere(args, context.user.id)
 
       const result = await prisma.event.findMany({
         where,
@@ -186,40 +144,7 @@ builder.queryField('journeyEventsCount', (t) =>
       filter: t.arg({ type: JourneyEventsFilter, required: false })
     },
     resolve: async (_parent, args, context) => {
-      const userId = context.user.id
-
-      const accessibleEvent: Prisma.EventWhereInput = {
-        journey: {
-          OR: [
-            {
-              team: {
-                userTeams: {
-                  some: {
-                    userId,
-                    role: {
-                      in: [UserTeamRole.manager, UserTeamRole.member]
-                    }
-                  }
-                }
-              }
-            },
-            {
-              userJourneys: {
-                some: {
-                  userId,
-                  role: UserJourneyRole.owner
-                }
-              }
-            }
-          ]
-        }
-      }
-
-      const where = generateEventsWhere(
-        String(args.journeyId),
-        args.filter ?? null,
-        accessibleEvent
-      )
+      const where = generateEventsWhere(args, context.user.id)
 
       return prisma.event.count({ where })
     }
