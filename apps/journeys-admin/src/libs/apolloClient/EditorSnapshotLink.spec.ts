@@ -7,6 +7,7 @@ import { UPDATE_LAST_ACTIVE_TEAM_ID } from '@core/journeys/ui/useUpdateLastActiv
 import { TYPOGRAPHY_BLOCK_UPDATE_CONTENT } from '../../components/Editor/Slider/Content/Canvas/InlineEditWrapper/TypographyEdit/TypographyEdit'
 import { DELETE_HOST } from '../../components/Editor/Slider/Settings/CanvasDetails/JourneyAppearance/Host/HostForm/HostForm'
 import { GET_JOURNEY_PUBLISH_PERMISSION } from '../../components/Editor/Toolbar/PublishButton/PublishButton'
+import { CREATE_CUSTOM_DOMAIN } from '../../components/Team/CustomDomainDialog/DomainNameForm/DomainNameForm'
 import { USER_TEAM_INVITE_CREATE } from '../../components/Team/UserTeamInviteForm/UserTeamInviteForm'
 import { ADMIN_JOURNEY_UPDATE_SUBSCRIPTION } from '../useAdminJourneyQuery/useAdminJourneyQuery'
 import { CREATE_HOST } from '../useHostCreateMutation/useHostCreateMutation'
@@ -87,6 +88,31 @@ function setup(debounce = false) {
 
 describe('editor snapshot response ordering', () => {
   afterEach(() => vi.useRealTimers())
+
+  it('preserves a Custom Domain connection result without refreshing the Team snapshot', async () => {
+    const view = setup()
+    const settled = vi.fn()
+    view.snapshots.onSettled('journey', settled)
+    const save = view.client.mutate({
+      mutation: CREATE_CUSTOM_DOMAIN,
+      variables: { input: { teamId: 'heading', name: 'heading' } }
+    })
+    view.replace()
+    const data = {
+      customDomainCreate: {
+        __typename: 'CustomDomain',
+        id: 'new-domain',
+        name: 'heading',
+        apexName: 'example.com',
+        journeyCollection: null
+      }
+    }
+    view.respond({ data })
+    expect(await save).toMatchObject({ data })
+    expect(settled).not.toHaveBeenCalled()
+    expect(view.read()).toMatchObject({ block: { content: 'Agent' } })
+    view.client.stop()
+  })
 
   it('preserves a Team invitation result without refreshing the Team snapshot', async () => {
     const view = setup()

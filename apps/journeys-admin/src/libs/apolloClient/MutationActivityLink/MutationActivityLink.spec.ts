@@ -16,6 +16,41 @@ const mutation = parse(`
 describe('MutationActivityLink', () => {
   it.each([
     {
+      name: 'an aliased Custom Domain connection with renamed variables',
+      document: `mutation Connect($form: CustomDomainCreateInput!) {
+        connected: customDomainCreate(input: $form) { id }
+      }`,
+      variables: {
+        form: { teamId: 'authorization-team', name: 'journey-b' }
+      },
+      data: { connected: { id: 'new-domain' } },
+      targets: []
+    },
+    {
+      name: 'literal Custom Domain connection arguments',
+      document: `mutation Connect {
+        customDomainCreate(input: { teamId: "authorization-team", name: "journey-b" }) { id }
+      }`,
+      variables: {},
+      data: { customDomainCreate: { id: 'new-domain' } },
+      targets: []
+    },
+    {
+      name: 'a Custom Domain connection combined with real shared writes',
+      document: `mutation ConnectAndRename {
+        customDomainCreate(input: { teamId: "authorization-team", name: "journey-b" }) { id }
+        teamUpdate(id: "written-team", input: { title: "journey-b" }) { id }
+        hostUpdate(id: "written-host", teamId: "authorization-team", input: { title: "journey-b" }) { id }
+      }`,
+      variables: {},
+      data: {
+        customDomainCreate: { id: 'new-domain' },
+        teamUpdate: { id: 'written-team' },
+        hostUpdate: { id: 'written-host' }
+      },
+      targets: ['written-team', 'written-host']
+    },
+    {
       name: 'an aliased Team invitation with renamed variables',
       document: `mutation Invite($team: ID!, $form: UserTeamInviteCreateInput) {
         invited: userTeamInviteCreate(teamId: $team, input: $form) { id }

@@ -68,6 +68,7 @@ import { JOURNEY_FONTS_UPDATE } from '../../components/Editor/Slider/Settings/Ca
 import { DescriptionEdit } from '../../components/Editor/Slider/Settings/SocialDetails/DescriptionEdit/DescriptionEdit'
 import { TitleEdit } from '../../components/Editor/Slider/Settings/SocialDetails/TitleEdit/TitleEdit'
 import { PUBLISH_DRAFT_JOURNEY } from '../../components/Editor/Toolbar/PublishButton/PublishButton'
+import { CREATE_CUSTOM_DOMAIN } from '../../components/Team/CustomDomainDialog/DomainNameForm/DomainNameForm'
 import { TEAM_UPDATE } from '../../components/Team/TeamUpdateDialog/TeamUpdateDialog'
 import { USER_TEAM_INVITE_CREATE } from '../../components/Team/UserTeamInviteForm/UserTeamInviteForm'
 import { TextFieldForm } from '../../components/TextFieldForm'
@@ -658,6 +659,8 @@ describe('automatic Admin snapshot application', () => {
           'Team preference',
           'Team invitation with different Host',
           'Team invitation with absent Host',
+          'Custom Domain connection with different Host',
+          'Custom Domain connection with absent Host',
           'different Host deletion',
           'absent Host deletion',
           'Host creation with different Host',
@@ -701,6 +704,23 @@ describe('automatic Admin snapshot application', () => {
             }
       }
       const { mutation, variables, data, operationName } = (() => {
+        if (write.startsWith('Custom Domain connection'))
+          return {
+            mutation: CREATE_CUSTOM_DOMAIN,
+            variables: {
+              input: { teamId: 'team-a', name: 'connect.example.com' }
+            },
+            data: {
+              customDomainCreate: {
+                __typename: 'CustomDomain',
+                id: 'new-domain',
+                name: 'connect.example.com',
+                apexName: 'example.com',
+                journeyCollection: null
+              }
+            },
+            operationName: 'CreateCustomDomain'
+          }
         if (write.startsWith('Team invitation'))
           return {
             mutation: USER_TEAM_INVITE_CREATE,
