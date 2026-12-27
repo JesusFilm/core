@@ -7,9 +7,12 @@ import { UPDATE_LAST_ACTIVE_TEAM_ID } from '@core/journeys/ui/useUpdateLastActiv
 import { TYPOGRAPHY_BLOCK_UPDATE_CONTENT } from '../../components/Editor/Slider/Content/Canvas/InlineEditWrapper/TypographyEdit/TypographyEdit'
 import { DELETE_HOST } from '../../components/Editor/Slider/Settings/CanvasDetails/JourneyAppearance/Host/HostForm/HostForm'
 import { GET_JOURNEY_PUBLISH_PERMISSION } from '../../components/Editor/Toolbar/PublishButton/PublishButton'
+import { QR_CODE_CREATE } from '../../components/Editor/Toolbar/Items/ShareItem/QrCodeDialog/QrCodeDialog'
+import { CREATE_JOURNEY_COLLECTION } from '../../components/Team/CustomDomainDialog/DefaultJourneyForm/DefaultJourneyForm'
 import { CREATE_CUSTOM_DOMAIN } from '../../components/Team/CustomDomainDialog/DomainNameForm/DomainNameForm'
 import { USER_TEAM_INVITE_CREATE } from '../../components/Team/UserTeamInviteForm/UserTeamInviteForm'
 import { ADMIN_JOURNEY_UPDATE_SUBSCRIPTION } from '../useAdminJourneyQuery/useAdminJourneyQuery'
+import { CREATE_CLOUDFLARE_TEAM_UPLOAD_BY_URL } from '../useCloudflareTeamUploadByUrlMutation/useCloudflareTeamUploadByUrlMutation'
 import { CREATE_HOST } from '../useHostCreateMutation/useHostCreateMutation'
 import { UPDATE_HOST } from '../useHostUpdateMutation/useHostUpdateMutation'
 import { JOURNEY_NOTIFICATION_UPDATE } from '../useJourneyNotificationUpdate/useJourneyNotificationUpdate'
@@ -88,6 +91,96 @@ function setup(debounce = false) {
 
 describe('editor snapshot response ordering', () => {
   afterEach(() => vi.useRealTimers())
+
+  it.each(['heading', 'selected-journey'])(
+    'refreshes for Default Journey selection of %s only when the response writes that Journey',
+    async (id) => {
+      const view = setup()
+      const settled = vi.fn()
+      view.snapshots.onSettled('journey', settled)
+      const save = view.client.mutate({
+        mutation: CREATE_JOURNEY_COLLECTION,
+        variables: {
+          journeyCollectionInput: {
+            id: 'collection',
+            teamId: 'heading',
+            title: 'heading',
+            journeyIds: [id]
+          },
+          customDomainId: 'domain',
+          customDomainUpdateInput: { journeyCollectionId: 'collection' }
+        }
+      })
+      view.replace()
+      const collection = {
+        __typename: 'JourneyCollection',
+        id: 'collection',
+        journeys: [{ __typename: 'Journey', id, title: 'Confirmed title' }]
+      }
+      const data = {
+        journeyCollectionCreate: collection,
+        customDomainUpdate: {
+          __typename: 'CustomDomain',
+          id: 'domain',
+          journeyCollection: collection
+        }
+      }
+      view.respond({ data })
+      expect(await save).toMatchObject({ data })
+      expect(settled).toHaveBeenCalledTimes(Number(id === 'heading'))
+      expect(view.read()).toMatchObject({ block: { content: 'Agent' } })
+      view.client.stop()
+    }
+  )
+
+  it.each(['QR generation', 'Campaign image URL upload'])(
+    'preserves the %s result without refreshing a matching ownership ID',
+    async (write) => {
+      const view = setup()
+      const settled = vi.fn()
+      view.snapshots.onSettled('journey', settled)
+      const qrCode = write === 'QR generation'
+      const save = view.client.mutate({
+        mutation: qrCode
+          ? QR_CODE_CREATE
+          : CREATE_CLOUDFLARE_TEAM_UPLOAD_BY_URL,
+        variables: qrCode
+          ? { input: { teamId: 'heading', journeyId: 'heading' } }
+          : { teamId: 'heading', journeyId: 'heading', url: 'heading' }
+      })
+      view.replace()
+      const data = qrCode
+        ? {
+            qrCodeCreate: {
+              __typename: 'QrCode',
+              id: 'qr-code',
+              toJourneyId: 'heading',
+              shortLink: {
+                __typename: 'ShortLink',
+                id: 'short-link',
+                pathname: 'qr-code',
+                to: 'heading',
+                domain: {
+                  __typename: 'ShortLinkDomain',
+                  hostname: 'example.com'
+                }
+              }
+            }
+          }
+        : {
+            createCloudflareUploadByUrl: {
+              __typename: 'CloudflareImage',
+              id: 'image',
+              url: 'image-url'
+            }
+          }
+      view.respond({ data })
+      expect(await save).toMatchObject({ data })
+      expect(settled).not.toHaveBeenCalled()
+      expect(view.read()).toMatchObject({ block: { content: 'Agent' } })
+      view.client.stop()
+    }
+  )
 
   it('preserves a Custom Domain connection result without refreshing the Team snapshot', async () => {
     const view = setup()

@@ -16,6 +16,133 @@ const mutation = parse(`
 describe('MutationActivityLink', () => {
   it.each([
     {
+      name: 'an aliased Default Journey selection with renamed variables',
+      document: `mutation Select($form: JourneyCollectionCreateInput!, $route: CustomDomainUpdateInput!) {
+        selected: journeyCollectionCreate(input: $form) { id journeys { id title } }
+        routed: customDomainUpdate(id: "domain", input: $route) { id }
+      }`,
+      variables: {
+        form: {
+          id: 'collection',
+          teamId: 'authorization-team',
+          title: 'journey-b',
+          journeyIds: ['selected-journey']
+        },
+        route: { journeyCollectionId: 'journey-b' }
+      },
+      data: {
+        selected: {
+          id: 'collection',
+          journeys: [{ id: 'selected-journey', title: 'Selected' }]
+        },
+        routed: { id: 'domain' }
+      },
+      targets: ['selected-journey']
+    },
+    {
+      name: 'literal Default Journey selection inputs',
+      document: `mutation Select {
+        journeyCollectionCreate(input: { teamId: "authorization-team", title: "journey-b", journeyIds: ["selected-journey"] }) { id journeys { id title } }
+      }`,
+      variables: {},
+      data: {
+        journeyCollectionCreate: {
+          id: 'collection',
+          journeys: [{ id: 'selected-journey', title: 'Selected' }]
+        }
+      },
+      targets: ['selected-journey']
+    },
+    {
+      name: 'a Default Journey selection combined with genuine shared writes',
+      document: `mutation SelectAndRename {
+        journeyCollectionCreate(input: { teamId: "authorization-team", title: "journey-b", journeyIds: ["selected-journey"] }) { id }
+        teamUpdate(id: "written-team", input: { title: "journey-b" }) { id }
+        hostUpdate(id: "written-host", teamId: "authorization-team", input: { title: "journey-b" }) { id }
+      }`,
+      variables: {},
+      data: {
+        journeyCollectionCreate: { id: 'collection' },
+        teamUpdate: { id: 'written-team' },
+        hostUpdate: { id: 'written-host' }
+      },
+      targets: ['selected-journey', 'written-team', 'written-host']
+    },
+    {
+      name: 'an aliased QR generation with renamed variables',
+      document: `mutation Generate($form: QrCodeCreateInput!) {
+        generated: qrCodeCreate(input: $form) { id }
+      }`,
+      variables: {
+        form: { journeyId: 'journey-b', teamId: 'authorization-team' }
+      },
+      data: { generated: { id: 'qr-code' } },
+      targets: []
+    },
+    {
+      name: 'literal QR generation inputs',
+      document: `mutation Generate {
+        qrCodeCreate(input: { journeyId: "journey-b", teamId: "authorization-team" }) { id }
+      }`,
+      variables: {},
+      data: { qrCodeCreate: { id: 'qr-code' } },
+      targets: []
+    },
+    {
+      name: 'QR generation combined with genuine shared writes',
+      document: `mutation GenerateAndRename {
+        qrCodeCreate(input: { journeyId: "journey-b", teamId: "authorization-team" }) { id }
+        teamUpdate(id: "written-team", input: { title: "journey-b" }) { id }
+        hostUpdate(id: "written-host", teamId: "authorization-team", input: { title: "journey-b" }) { id }
+      }`,
+      variables: {},
+      data: {
+        qrCodeCreate: { id: 'qr-code' },
+        teamUpdate: { id: 'written-team' },
+        hostUpdate: { id: 'written-host' }
+      },
+      targets: ['written-team', 'written-host']
+    },
+    {
+      name: 'an aliased Campaign image URL upload with renamed variables',
+      document: `mutation Upload($team: ID!, $journey: ID, $source: String!) {
+        uploaded: createCloudflareUploadByUrl(teamId: $team, journeyId: $journey, url: $source) { id url }
+      }`,
+      variables: {
+        team: 'authorization-team',
+        journey: 'journey-b',
+        source: 'journey-b'
+      },
+      data: { uploaded: { id: 'image', url: 'image-url' } },
+      targets: []
+    },
+    {
+      name: 'literal Campaign image URL upload arguments',
+      document: `mutation Upload {
+        createCloudflareUploadByUrl(teamId: "authorization-team", journeyId: "journey-b", url: "journey-b") { id url }
+      }`,
+      variables: {},
+      data: { createCloudflareUploadByUrl: { id: 'image', url: 'image-url' } },
+      targets: []
+    },
+    {
+      name: 'a Campaign image URL upload combined with genuine shared writes',
+      document: `mutation UploadAndRename {
+        createCloudflareUploadByUrl(teamId: "authorization-team", url: "journey-b") { id url }
+        teamUpdate(id: "written-team", input: { title: "journey-b" }) { id }
+        hostUpdate(id: "written-host", teamId: "authorization-team", input: { title: "journey-b" }) { id }
+        journeyUpdate(id: "written-journey", input: { title: "journey-b" }) { id }
+      }`,
+      variables: {},
+      data: {
+        createCloudflareUploadByUrl: { id: 'image', url: 'image-url' },
+        teamUpdate: { id: 'written-team' },
+        hostUpdate: { id: 'written-host' },
+        journeyUpdate: { id: 'written-journey' }
+      },
+      targets: ['written-team', 'written-host', 'written-journey']
+    },
+    {
       name: 'an aliased Custom Domain connection with renamed variables',
       document: `mutation Connect($form: CustomDomainCreateInput!) {
         connected: customDomainCreate(input: $form) { id }

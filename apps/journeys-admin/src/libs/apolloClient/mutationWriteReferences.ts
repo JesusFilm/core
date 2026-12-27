@@ -3,14 +3,18 @@ import { getMainDefinition } from '@apollo/client/utilities'
 import { valueFromASTUntyped } from 'graphql'
 
 const writeTargetArguments: Readonly<Record<string, readonly string[]>> = {
+  createCloudflareUploadByUrl: [],
   customDomainCreate: [],
+  customDomainUpdate: ['id'],
   hostCreate: [],
   hostUpdate: ['id'],
   hostDelete: ['id'],
   journeyCreate: ['input'],
+  journeyCollectionCreate: ['input'],
   journeyDuplicate: [],
   journeyProfileUpdate: [],
   journeyUpdate: ['id'],
+  qrCodeCreate: [],
   teamUpdate: ['id'],
   userTeamInviteCreate: []
 }
@@ -46,6 +50,11 @@ export function mutationWriteReferences(
       if (selection.name.value === 'journeyCreate') {
         if (value != null && typeof value === 'object' && 'id' in value)
           collectReferences(value.id, references)
+        continue
+      }
+      if (selection.name.value === 'journeyCollectionCreate') {
+        if (value != null && typeof value === 'object' && 'journeyIds' in value)
+          collectReferences(value.journeyIds, references)
         continue
       }
       collectReferences(value, references)

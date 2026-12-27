@@ -68,6 +68,8 @@ import { JOURNEY_FONTS_UPDATE } from '../../components/Editor/Slider/Settings/Ca
 import { DescriptionEdit } from '../../components/Editor/Slider/Settings/SocialDetails/DescriptionEdit/DescriptionEdit'
 import { TitleEdit } from '../../components/Editor/Slider/Settings/SocialDetails/TitleEdit/TitleEdit'
 import { PUBLISH_DRAFT_JOURNEY } from '../../components/Editor/Toolbar/PublishButton/PublishButton'
+import { QR_CODE_CREATE } from '../../components/Editor/Toolbar/Items/ShareItem/QrCodeDialog/QrCodeDialog'
+import { CREATE_JOURNEY_COLLECTION } from '../../components/Team/CustomDomainDialog/DefaultJourneyForm/DefaultJourneyForm'
 import { CREATE_CUSTOM_DOMAIN } from '../../components/Team/CustomDomainDialog/DomainNameForm/DomainNameForm'
 import { TEAM_UPDATE } from '../../components/Team/TeamUpdateDialog/TeamUpdateDialog'
 import { USER_TEAM_INVITE_CREATE } from '../../components/Team/UserTeamInviteForm/UserTeamInviteForm'
@@ -83,6 +85,7 @@ import {
 } from '../apolloClient/EditorSnapshotLink'
 import { MutationActivityLink } from '../apolloClient/MutationActivityLink/MutationActivityLink'
 import { MutationQueueLink } from '../apolloClient/MutationQueueLink'
+import { CREATE_CLOUDFLARE_TEAM_UPLOAD_BY_URL } from '../useCloudflareTeamUploadByUrlMutation/useCloudflareTeamUploadByUrlMutation'
 import { CREATE_HOST } from '../useHostCreateMutation/useHostCreateMutation'
 import { useHostUpdateMutation } from '../useHostUpdateMutation/useHostUpdateMutation'
 import { CREATE_JOURNEY } from '../useJourneyCreateMutation/useJourneyCreateMutation'
@@ -656,6 +659,13 @@ describe('automatic Admin snapshot application', () => {
         'settles during the entry read'
       ].flatMap((timing) =>
         [
+          'Default Journey selection with different Host',
+          'Default Journey selection with absent Host',
+          'Default Journey selection of opened Journey',
+          'QR generation with different Host',
+          'QR generation with absent Host',
+          'Campaign image URL upload with different Host',
+          'Campaign image URL upload with absent Host',
           'Team preference',
           'Team invitation with different Host',
           'Team invitation with absent Host',
@@ -674,7 +684,7 @@ describe('automatic Admin snapshot application', () => {
       )
     )
   )(
-    'opens during an unrelated $write $timing with cached dependencies=$cached',
+    'handles $write $timing with cached dependencies=$cached',
     async ({ cached, timing, write }) => {
       const activity = new MutationActivityLink()
       const snapshots = new EditorSnapshotLink()
@@ -703,7 +713,85 @@ describe('automatic Admin snapshot application', () => {
               src2: null
             }
       }
+      const selectsOpenedJourney =
+        write === 'Default Journey selection of opened Journey'
+      let savedJourney = nextJourney
       const { mutation, variables, data, operationName } = (() => {
+        if (write.startsWith('Default Journey selection')) {
+          const selectedJourney = {
+            __typename: 'Journey',
+            id: selectsOpenedJourney ? nextJourney.id : initialJourney.id,
+            title: 'Confirmed collection title'
+          }
+          const collection = {
+            __typename: 'JourneyCollection',
+            id: 'new-collection',
+            journeys: [selectedJourney]
+          }
+          return {
+            mutation: CREATE_JOURNEY_COLLECTION,
+            variables: {
+              journeyCollectionInput: {
+                id: collection.id,
+                teamId: 'team-a',
+                journeyIds: [selectedJourney.id],
+                title: nextJourney.id
+              },
+              customDomainId: 'existing-domain',
+              customDomainUpdateInput: { journeyCollectionId: collection.id }
+            },
+            data: {
+              journeyCollectionCreate: collection,
+              customDomainUpdate: {
+                __typename: 'CustomDomain',
+                id: 'existing-domain',
+                journeyCollection: collection
+              }
+            },
+            operationName: 'CreateJourneyCollection'
+          }
+        }
+        if (write.startsWith('QR generation'))
+          return {
+            mutation: QR_CODE_CREATE,
+            variables: {
+              input: { teamId: 'team-a', journeyId: initialJourney.id }
+            },
+            data: {
+              qrCodeCreate: {
+                __typename: 'QrCode',
+                id: 'new-qr-code',
+                toJourneyId: initialJourney.id,
+                shortLink: {
+                  __typename: 'ShortLink',
+                  id: 'new-short-link',
+                  domain: {
+                    __typename: 'ShortLinkDomain',
+                    hostname: 'example.com'
+                  },
+                  pathname: 'new-qr-code',
+                  to: 'https://example.com/journey-a'
+                }
+              }
+            },
+            operationName: 'QrCodeCreate'
+          }
+        if (write.startsWith('Campaign image URL upload'))
+          return {
+            mutation: CREATE_CLOUDFLARE_TEAM_UPLOAD_BY_URL,
+            variables: {
+              teamId: 'team-a',
+              url: 'https://example.com/image.jpg'
+            },
+            data: {
+              createCloudflareUploadByUrl: {
+                __typename: 'CloudflareImage',
+                id: 'new-image',
+                url: 'https://imagedelivery.net/new-image'
+              }
+            },
+            operationName: 'CreateCloudflareTeamUploadByUrl'
+          }
         if (write.startsWith('Custom Domain connection'))
           return {
             mutation: CREATE_CUSTOM_DOMAIN,
@@ -871,8 +959,9 @@ describe('automatic Admin snapshot application', () => {
                 }
                 if (operation.operationName === 'GetAdminJourney') {
                   readContent()
+                  const journey = savedJourney
                   const finish = () => {
-                    observer.next({ data: { journey: nextJourney } })
+                    observer.next({ data: { journey } })
                     observer.complete()
                   }
                   if (holdContent) {
@@ -907,6 +996,8 @@ describe('automatic Admin snapshot application', () => {
       const startSave = () => client.mutate({ mutation, variables })
       let save: ReturnType<typeof startSave> | undefined
       const settleSave = async () => {
+        if (selectsOpenedJourney)
+          savedJourney = { ...nextJourney, title: 'Confirmed collection title' }
         writeObserver?.next({ data })
         writeObserver?.complete()
         expect(await save).toMatchObject({ data })
@@ -917,18 +1008,39 @@ describe('automatic Admin snapshot application', () => {
             save = startSave()
           })
         view.rerender({ id: nextJourney.id })
-        await waitFor(() => expect(finishContent).toBeDefined())
-        if (timing !== 'before entry')
-          act(() => {
-            save = startSave()
+        if (selectsOpenedJourney && timing === 'before entry') {
+          await act(async () => {
+            await new Promise((resolve) => setTimeout(resolve, 300))
           })
-        if (timing === 'settles during the entry read') await act(settleSave)
-        await act(async () => {
-          finishContent?.()
-        })
+          expect(readContent).not.toHaveBeenCalled()
+          expect(view.result.current.loading).toBe(true)
+          holdContent = false
+          await act(settleSave)
+        } else {
+          await waitFor(() => expect(finishContent).toBeDefined())
+          if (timing !== 'before entry')
+            act(() => {
+              save = startSave()
+            })
+          if (timing === 'settles during the entry read') await act(settleSave)
+          await act(async () => {
+            finishContent?.()
+          })
+          if (
+            selectsOpenedJourney &&
+            timing !== 'settles during the entry read'
+          ) {
+            expect(view.result.current.loading).toBe(true)
+            expect(writeDisposed).not.toHaveBeenCalled()
+            await act(settleSave)
+          }
+        }
         await waitFor(() => expect(view.result.current.loading).toBe(false))
-        expect(view.result.current.data?.journey).toMatchObject(nextJourney)
-        if (timing !== 'settles during the entry read') {
+        expect(view.result.current.data?.journey).toMatchObject(savedJourney)
+        if (
+          !selectsOpenedJourney &&
+          timing !== 'settles during the entry read'
+        ) {
           expect(activity.snapshot().pending).toBe(1)
           expect(writeDisposed).not.toHaveBeenCalled()
           await act(settleSave)
@@ -936,8 +1048,10 @@ describe('automatic Admin snapshot application', () => {
         await act(async () => {
           await new Promise((resolve) => setTimeout(resolve, 300))
         })
-        expect(readContent).toHaveBeenCalledTimes(1)
-        expect(view.result.current.data?.journey).toMatchObject(nextJourney)
+        expect(readContent).toHaveBeenCalledTimes(
+          selectsOpenedJourney && timing !== 'before entry' ? 2 : 1
+        )
+        expect(view.result.current.data?.journey).toMatchObject(savedJourney)
       } finally {
         if (activity.snapshot().pending) await act(settleSave)
         view.unmount()
