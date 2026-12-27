@@ -18,7 +18,8 @@
       "tools/scripts/mcp-local.spec.ts",
       "mcps/next-steps/src/runtimeDecisions.spec.ts",
       "mcps/next-steps/src/protocolValidation.spec.ts",
-      "tools/scripts/mcp-connect.spec.mjs"
+      "tools/scripts/mcp-connect.spec.mjs",
+      "tools/scripts/test-mcp-unit.spec.mjs"
     ]
   },
   "api-users": {

@@ -12,6 +12,8 @@ on:
       - 'libs/**'
       - 'tools/scripts/mcp-unit-suites.json'
       - 'tools/scripts/test-mcp-unit.mjs'
+      - 'tools/scripts/test-mcp-unit.spec.mjs'
+      - 'tools/scripts/mcp-unit-reporter.mjs'
       - 'tools/scripts/mcp-acceptance*'
       - 'tools/scripts/mcp-operations*'
       - 'tools/scripts/mcp-release*'
