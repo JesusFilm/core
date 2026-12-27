@@ -76,8 +76,13 @@ describe('redirectToApp', () => {
     process.env = originalEnv
   })
 
-  function buildCtx(redirect: string | undefined): GetServerSidePropsContext {
+  function buildCtx(
+    redirect: string | string[] | undefined,
+    host = 'admin.nextstep.is',
+    protocol = 'https'
+  ): GetServerSidePropsContext {
     return {
+      req: { headers: { host, 'x-forwarded-proto': protocol } },
       query: redirect != null ? { redirect } : {}
     } as unknown as GetServerSidePropsContext
   }
@@ -87,6 +92,58 @@ describe('redirectToApp', () => {
     expect(result.redirect.destination).toBe('/journeys/abc')
   })
 
+  it('preserves encoded query values and fragments through normalization', () => {
+    const destination = '/journeys/abc?title=A%26B%23C&path=%2Fone#step'
+    const result = redirectToApp(buildCtx('/teams/..' + destination))
+    expect(result.redirect.destination).toBe(destination)
+  })
+
+  it.each([
+    'https://admin-stage.nextstep.is/',
+    'http://admin.nextstep.is/',
+    'https://admin.nextstep.is:444/',
+    'https://member@admin.nextstep.is/',
+    'https://outside.example/',
+    '/\\outside.example',
+    '/one/..//outside.example',
+    '/%2Foutside.example',
+    '/%5Coutside.example',
+    '/%zz',
+    'https://['
+  ])('falls back to the dashboard for invalid or non-local %s', (value) => {
+    expect(redirectToApp(buildCtx(value)).redirect.destination).toBe('/')
+  })
+
+  it.each(['outside.example', '[', ''])(
+    'only accepts paths for an unknown or invalid host %s',
+    (host) => {
+      expect(
+        redirectToApp(buildCtx('/templates', host)).redirect.destination
+      ).toBe('/templates')
+      expect(
+        redirectToApp(buildCtx('https://admin.nextstep.is/templates', host))
+          .redirect.destination
+      ).toBe('/')
+    }
+  )
+
+  it('ignores repeated destinations', () => {
+    const result = redirectToApp(buildCtx(['/templates', '/reports']))
+    expect(result.redirect.destination).toBe('/')
+  })
+
+  it.each([
+    ['admin-stage.nextstep.is', 'https'],
+    ['admin.nextstep.is:443', 'https'],
+    ['journeys-admin-preview-jesusfilm.vercel.app', 'https'],
+    ['localhost:4200', 'http'],
+    ['localhost:4200', 'https']
+  ])('keeps same-origin returns on %s local', (host, protocol) => {
+    const path = '/templates/abc/quick?newAccount=true#start'
+    const ctx = buildCtx(`${protocol}://${host}${path}`, host, protocol)
+    expect(redirectToApp(ctx).redirect.destination).toBe(path)
+  })
+
   it('rejects protocol-relative paths', () => {
     const result = redirectToApp(buildCtx('//evil.example.com/'))
     expect(result.redirect.destination).toBe('/')
@@ -94,7 +151,7 @@ describe('redirectToApp', () => {
 
   it('allows absolute URL to admin.nextstep.is', () => {
     const result = redirectToApp(buildCtx('https://admin.nextstep.is/dash'))
-    expect(result.redirect.destination).toBe('https://admin.nextstep.is/dash')
+    expect(result.redirect.destination).toBe('/dash')
   })
 
   it('allows absolute URL to a host listed in NEXT_PUBLIC_DEV_HOSTS', () => {
@@ -103,18 +160,30 @@ describe('redirectToApp', () => {
     })
     const result = redirectToApp(
       buildCtx(
-        'http://tailscale-dev-siyang.taila2a609.ts.net:4200/journeys/abc'
+        'http://tailscale-dev-siyang.taila2a609.ts.net:4200/journeys/abc',
+        'tailscale-dev-siyang.taila2a609.ts.net:4200',
+        'http'
       )
     )
-    expect(result.redirect.destination).toBe(
-      'http://tailscale-dev-siyang.taila2a609.ts.net:4200/journeys/abc'
+    expect(result.redirect.destination).toBe('/journeys/abc')
+  })
+
+  it('normalizes the default port for configured development hosts', () => {
+    process.env.NEXT_PUBLIC_DEV_HOSTS = JSON.stringify({ local: 'dev.example' })
+    const ctx = buildCtx(
+      'http://dev.example/templates',
+      'dev.example:80',
+      'http'
     )
+    expect(redirectToApp(ctx).redirect.destination).toBe('/templates')
   })
 
   it('rejects absolute URL to a dev host when NEXT_PUBLIC_DEV_HOSTS is unset', () => {
     const result = redirectToApp(
       buildCtx(
-        'http://tailscale-dev-siyang.taila2a609.ts.net:4200/journeys/abc'
+        'http://tailscale-dev-siyang.taila2a609.ts.net:4200/journeys/abc',
+        'tailscale-dev-siyang.taila2a609.ts.net:4200',
+        'http'
       )
     )
     expect(result.redirect.destination).toBe('/')

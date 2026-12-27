@@ -1,4 +1,4 @@
-import { ApolloClient, NormalizedCacheObject } from '@apollo/client'
+import { ApolloClient } from '@apollo/client'
 
 import { GetJourneyProfileAndTeams } from '../../../__generated__/GetJourneyProfileAndTeams'
 import { GET_ME } from '../../components/PageWrapper/NavigationDrawer/UserNavigation'
@@ -265,7 +265,13 @@ describe('checkConditionalRedirect', () => {
     })
   })
 
-  it('redirects from terms to root when terms accepted, has teams, and no redirect', async () => {
+  it.each([
+    { search: '' },
+    { search: '?redirect=/templates&redirect=/reports' },
+    { search: '?redirect=https://outside.example' },
+    { search: '?redirect=/%5Coutside.example' },
+    { search: '?redirect=/one/..//outside.example' }
+  ])('uses root after terms for $search', async ({ search }) => {
     const data: GetJourneyProfileAndTeams = {
       getJourneyProfile: {
         id: 'profile.id',
@@ -284,7 +290,7 @@ describe('checkConditionalRedirect', () => {
     expect(
       await checkConditionalRedirect({
         apolloClient,
-        resolvedUrl: '/users/terms-and-conditions'
+        resolvedUrl: '/users/terms-and-conditions' + search
       })
     ).toEqual({
       destination: '/',
@@ -570,33 +576,6 @@ describe('checkConditionalRedirect', () => {
         variables: { input: { redirect: '/?redirect=//evil.example' } }
       })
     )
-  })
-
-  it('ignores external redirect when on terms page and falls back to root', async () => {
-    const data: GetJourneyProfileAndTeams = {
-      getJourneyProfile: {
-        id: 'profile.id',
-        userId: 'user.id',
-        acceptedTermsAt: '1970-01-01T00:00:00.000Z',
-        __typename: 'JourneyProfile'
-      },
-      teams: [{ id: 'teamId', __typename: 'Team' }]
-    }
-    const apolloClient = {
-      query: vi
-        .fn()
-        .mockResolvedValue({ data })
-        .mockResolvedValueOnce({ data: meData })
-    } as unknown as ApolloClient
-    expect(
-      await checkConditionalRedirect({
-        apolloClient,
-        resolvedUrl: '/users/terms-and-conditions?redirect=https://evil.example'
-      })
-    ).toEqual({
-      destination: '/',
-      permanent: false
-    })
   })
 
   it('skip teams new if teams empty and template quick without teamName', async () => {

@@ -6,6 +6,7 @@ import { isDevHost } from '@core/shared/dev-hosts'
 
 import { User } from './authContext'
 import { authConfig } from './config'
+import { getLocalRedirect } from './getLocalRedirect'
 
 export function toUser(tokens: Tokens): User {
   const {
@@ -57,11 +58,7 @@ export function redirectToLogin(ctx: GetServerSidePropsContext): {
   }
 }
 
-const ALLOWED_REDIRECT_HOSTS = [
-  'localhost:4200',
-  'admin.nextstep.is',
-  'admin-stage.nextstep.is'
-]
+const ALLOWED_REDIRECT_HOSTS = ['admin.nextstep.is', 'admin-stage.nextstep.is']
 
 /**
  * In dev, developer hostnames listed in `NEXT_PUBLIC_DEV_HOSTS` (Doppler
@@ -71,38 +68,40 @@ const ALLOWED_REDIRECT_HOSTS = [
  * an optional `:port` suffix.
  * See docs/development/tailscale-dev-access.md.
  */
+function isDevelopmentHost(host: string): boolean {
+  return host === 'localhost:4200' || isDevHost(host.split(':')[0])
+}
+
 export function isAllowedRedirectHost(host: string): boolean {
-  if (allowedHost(host, ALLOWED_REDIRECT_HOSTS)) return true
-  const hostWithoutPort = host.split(':')[0]
-  if (isDevHost(hostWithoutPort)) return true
-  return false
+  return allowedHost(host, ALLOWED_REDIRECT_HOSTS) || isDevelopmentHost(host)
+}
+
+function getRedirectOrigin({
+  headers
+}: GetServerSidePropsContext['req']): string | undefined {
+  const host = headers.host?.toLowerCase()
+  if (host == null) return
+
+  const protocol =
+    isDevelopmentHost(host) && headers['x-forwarded-proto'] !== 'https'
+      ? 'http'
+      : 'https'
+  try {
+    const url = new URL(`${protocol}://${host}`)
+    if (isAllowedRedirectHost(url.host)) return url.origin
+  } catch {
+    return
+  }
 }
 
 export function redirectToApp(ctx: GetServerSidePropsContext): {
   redirect: { permanent: false; destination: string }
 } {
-  const redirectParam =
-    typeof ctx.query.redirect === 'string' ? ctx.query.redirect : null
-
-  if (redirectParam != null) {
-    try {
-      const redirectUrl = decodeURIComponent(redirectParam)
-      if (redirectUrl.startsWith('/') && !redirectUrl.startsWith('//')) {
-        return {
-          redirect: { permanent: false, destination: redirectUrl }
-        }
-      }
-      if (isAllowedRedirectHost(new URL(redirectUrl).host)) {
-        return {
-          redirect: { permanent: false, destination: redirectUrl }
-        }
-      }
-    } catch {
-      // invalid URL, fall through to default
-    }
-  }
-
+  const destination = getLocalRedirect(
+    ctx.query.redirect,
+    getRedirectOrigin(ctx.req)
+  )
   return {
-    redirect: { permanent: false, destination: '/' }
+    redirect: { permanent: false, destination: destination ?? '/' }
   }
 }

@@ -20,6 +20,7 @@ import { UpdateLastActiveTeamId } from '../../../__generated__/UpdateLastActiveT
 import { User } from '../../libs/auth/authContext'
 import { TEAM_CREATE } from '../../libs/useTeamCreateMutation/useTeamCreateMutation'
 import { ONBOARDING_TEMPLATE_ID } from '../Team/TeamOnboarding/TeamOnboarding'
+import { ThemeProvider } from '../ThemeProvider'
 
 import { JOURNEY_PROFILE_CREATE } from './TermsAndConditions'
 
@@ -357,10 +358,17 @@ describe('TermsAndConditions', () => {
     expect(getByRole('button', { name: 'Next' })).not.toBeDisabled()
   })
 
-  it('should pass redirect query location to next page', async () => {
+  it.each([
+    ['/custom-location', '/custom-location'],
+    [
+      'http://localhost/templates?name=A%26B#step',
+      '/templates?name=A%26B#step'
+    ],
+    ['https://outside.example/path', '/?onboarding=true']
+  ])('returns to %s or uses onboarding', async (redirect, expected) => {
     mockUseRouter.mockReturnValue({
       push,
-      query: { redirect: '/custom-location' }
+      query: { redirect }
     } as unknown as NextRouter)
 
     const journeyProfileCreateMockResult = vi
@@ -414,7 +422,8 @@ describe('TermsAndConditions', () => {
             <TermsAndConditions />
           </TeamProvider>
         </SnackbarProvider>
-      </MockedProvider>
+      </MockedProvider>,
+      { wrapper: ThemeProvider }
     )
 
     fireEvent.click(getByRole('checkbox'))
@@ -439,9 +448,7 @@ describe('TermsAndConditions', () => {
       expect(journeyDuplicateMockResult).toHaveBeenCalled()
     })
 
-    expect(push).toHaveBeenCalledWith(
-      new URL('http://localhost/custom-location')
-    )
+    expect(push).toHaveBeenCalledWith(expected)
     await act(async () => {
       await waitFor(() => {
         expect(queryByRole('progressbar')).not.toBeInTheDocument()
@@ -626,10 +633,14 @@ describe('TermsAndConditions', () => {
     })
   })
 
-  it('should skip team creation and journey duplication when user already has a team', async () => {
+  it.each([
+    { redirect: null },
+    { redirect: 'https://outside.example' },
+    { redirect: ['/templates', '/reports'] }
+  ])('keeps the existing team for $redirect', async ({ redirect }) => {
     mockUseRouter.mockReturnValue({
       push,
-      query: { redirect: null }
+      query: { redirect }
     } as unknown as NextRouter)
 
     const existingTeamId = 'existingTeamId'
@@ -726,7 +737,8 @@ describe('TermsAndConditions', () => {
             <TermsAndConditions />
           </TeamProvider>
         </SnackbarProvider>
-      </MockedProvider>
+      </MockedProvider>,
+      { wrapper: ThemeProvider }
     )
 
     // Wait for TeamProvider query to resolve with existing team data

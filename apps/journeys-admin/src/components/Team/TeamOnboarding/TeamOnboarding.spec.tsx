@@ -13,12 +13,16 @@ import {
   useTeam
 } from '@core/journeys/ui/TeamProvider'
 import { GetLastActiveTeamIdAndTeams } from '@core/journeys/ui/TeamProvider/__generated__/GetLastActiveTeamIdAndTeams'
+import { JOURNEY_DUPLICATE } from '@core/journeys/ui/useJourneyDuplicateMutation'
 import { UPDATE_LAST_ACTIVE_TEAM_ID } from '@core/journeys/ui/useUpdateLastActiveTeamIdMutation'
 
 import { TeamCreate } from '../../../../__generated__/TeamCreate'
 import { UpdateLastActiveTeamId } from '../../../../__generated__/UpdateLastActiveTeamId'
 import { User } from '../../../libs/auth/authContext'
 import { TEAM_CREATE } from '../../../libs/useTeamCreateMutation/useTeamCreateMutation'
+import { ThemeProvider } from '../../ThemeProvider'
+
+import { ONBOARDING_TEMPLATE_ID } from './TeamOnboarding'
 
 import { TeamOnboarding } from '.'
 
@@ -288,10 +292,17 @@ describe('TeamOnboarding', () => {
     expect(push).not.toHaveBeenCalled()
   })
 
-  it('should redirect to router query location', async () => {
+  it.each([
+    ['/custom-location', '/custom-location'],
+    [
+      'http://localhost/templates?name=A%26B#step',
+      '/templates?name=A%26B#step'
+    ],
+    ['/\\outside.example', '/?onboarding=true']
+  ])('returns to %s or uses onboarding', async (redirect, expected) => {
     mockUseRouter.mockReturnValue({
       push,
-      query: { redirect: '/custom-location' }
+      query: { redirect }
     } as unknown as NextRouter)
 
     const cache = new InMemoryCache()
@@ -328,7 +339,26 @@ describe('TeamOnboarding', () => {
 
     const { getByRole, getByTestId, getByText, getAllByRole } = render(
       <MockedProvider
-        mocks={[teamMock, getTeams, updateLastActiveTeamIdMock]}
+        mocks={[
+          teamMock,
+          { ...getTeams, maxUsageCount: 2 },
+          { ...updateLastActiveTeamIdMock, maxUsageCount: 2 },
+          {
+            request: {
+              query: JOURNEY_DUPLICATE,
+              variables: { id: ONBOARDING_TEMPLATE_ID, teamId: 'teamId1' }
+            },
+            result: {
+              data: {
+                journeyDuplicate: {
+                  __typename: 'Journey',
+                  id: 'journeyId',
+                  template: false
+                }
+              }
+            }
+          }
+        ]}
         cache={cache}
       >
         <SnackbarProvider>
@@ -337,7 +367,8 @@ describe('TeamOnboarding', () => {
             <TestComponent />
           </TeamProvider>
         </SnackbarProvider>
-      </MockedProvider>
+      </MockedProvider>,
+      { wrapper: ThemeProvider }
     )
     fireEvent.change(getAllByRole('textbox')[0], {
       target: { value: 'Team Title' }
@@ -356,8 +387,6 @@ describe('TeamOnboarding', () => {
       ])
     )
     expect(getByText('Team Title created.')).toBeInTheDocument()
-    expect(push).toHaveBeenCalledWith(
-      new URL('http://localhost/custom-location')
-    )
+    expect(push).toHaveBeenCalledWith(expected)
   })
 })

@@ -1,4 +1,4 @@
-import { ApolloClient, NormalizedCacheObject, gql } from '@apollo/client'
+import { ApolloClient, gql } from '@apollo/client'
 import { Redirect } from 'next'
 
 import { GetJourneyProfileAndTeams } from '../../../__generated__/GetJourneyProfileAndTeams'
@@ -8,6 +8,7 @@ import {
   TeamCreateVariables
 } from '../../../__generated__/TeamCreate'
 import { GET_ME } from '../../components/PageWrapper/NavigationDrawer/UserNavigation'
+import { getLocalRedirect } from '../auth/getLocalRedirect'
 import { TEAM_CREATE } from '../useTeamCreateMutation/useTeamCreateMutation'
 
 export const GET_JOURNEY_PROFILE_AND_TEAMS = gql`
@@ -36,16 +37,12 @@ export async function checkConditionalRedirect({
   teamName,
   allowGuest = false
 }: CheckConditionalRedirectProps): Promise<Redirect | undefined> {
-  const requestedRedirect = new URL(
+  const redirects = new URL(
     resolvedUrl,
     'https://admin.nextstep.is'
-  ).searchParams.get('redirect')
+  ).searchParams.getAll('redirect')
   const currentRedirect =
-    requestedRedirect != null &&
-    requestedRedirect.startsWith('/') &&
-    !requestedRedirect.startsWith('//')
-      ? requestedRedirect
-      : null
+    redirects.length === 1 ? getLocalRedirect(redirects[0]) : undefined
 
   let redirectForApi: string | undefined
   let encodedRedirect = ''
