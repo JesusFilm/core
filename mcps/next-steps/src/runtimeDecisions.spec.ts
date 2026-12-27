@@ -418,14 +418,20 @@ describe('runtime decisions with a controlled HTTP server', () => {
 
   it.each(
     ['2026-07-28', '2025-11-25'].flatMap((protocolVersion) =>
-      (['report_failure', 'video_upload', 'image_generation'] as const).flatMap(
-        (kind) =>
-          (kind === 'report_failure' ? ['ready'] : ['ready', 'failed']).flatMap(
-            (state) =>
-              (
-                ['allowed', 'revoked', 'changed-again', 'oversized'] as const
-              ).map((access) => ({ protocolVersion, access, kind, state }))
-          )
+      (
+        [
+          'report_failure',
+          'image_upload',
+          'video_upload',
+          'image_generation'
+        ] as const
+      ).flatMap((kind) =>
+        (kind === 'report_failure' ? ['ready'] : ['ready', 'failed']).flatMap(
+          (state) =>
+            (['allowed', 'revoked', 'changed-again', 'oversized'] as const).map(
+              (access) => ({ protocolVersion, access, kind, state })
+            )
+        )
       )
     )
   )(
@@ -442,7 +448,9 @@ describe('runtime decisions with a controlled HTTP server', () => {
           jobId: '11111111-1111-4111-8111-111111111111',
           ...(kind === 'report_failure'
             ? { httpStatus: 415 }
-            : { ...(kind === 'video_upload' ? { kind } : {}), resume: true })
+            : kind === 'image_generation'
+              ? { resume: true }
+              : { kind })
         }
       }
       const processing = {
@@ -551,9 +559,9 @@ describe('runtime decisions with a controlled HTTP server', () => {
           ).toMatchObject({
             stage: 'output',
             request:
-              kind === 'report_failure'
-                ? request
-                : { ...request, input: { ...request.input, resume: false } },
+              kind === 'image_generation'
+                ? { ...request, input: { ...request.input, resume: false } }
+                : request,
             dataHash: fingerprint(current),
             outputHash: fingerprint(body.toString('utf8'))
           })
