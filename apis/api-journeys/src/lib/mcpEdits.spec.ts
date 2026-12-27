@@ -2536,6 +2536,83 @@ describe('dynamic draft and published edit owner', () => {
     }
   )
 
+  it.each([false, true])(
+    'rechecks structural spacer redo after an ordered video cover is cleared: %s',
+    async (clearCover) => {
+      const { db, invoke, edit, state } = fixture()
+      await db.block.update({
+        where: { id: 'sibling' },
+        data: { deletedAt: new Date() }
+      })
+      await db.block.update({
+        where: { id: 'text' },
+        data: { typename: 'VideoBlock', content: null }
+      })
+      await db.block.update({
+        where: { id: 'card' },
+        data: { coverBlockId: 'text', fullscreen: false }
+      })
+      const added = await invoke(
+        edit([
+          {
+            type: 'block_add',
+            key: 'spacer',
+            card: { id: 'card' },
+            placement: { position: 'end' },
+            content: { kind: 'spacer' }
+          }
+        ])
+      )
+      expect(added.status).toBe(200)
+      const { data: saved } = await added.json()
+      expect(state().history[0].changes).toMatchObject([
+        { type: 'structure_restore' }
+      ])
+      const historyRequest = (
+        tool: 'journey_undo' | 'journey_redo'
+      ): ReadRequest => ({
+        tool,
+        input: {
+          journeyId: 'journey',
+          entryId: saved.historyId,
+          expectedRevision: state().revision.toString(),
+          idempotencyKey: randomUUID()
+        }
+      })
+      expect((await invoke(historyRequest('journey_undo'))).status).toBe(200)
+      if (clearCover)
+        await db.block.update({
+          where: { id: 'card' },
+          data: { coverBlockId: null }
+        })
+      const before = structuredClone(state())
+      const redone = await invoke(historyRequest('journey_redo'))
+      expect(redone.status).toBe(200)
+      if (clearCover) {
+        expect(await redone.json()).toMatchObject({
+          data: { code: 'HISTORY_CONFLICT' }
+        })
+        expect(state()).toEqual(before)
+        const description = await invoke({
+          tool: 'journey_history',
+          input: { journeyId: 'journey' }
+        })
+        expect(await description.json()).toMatchObject({
+          data: { undoEntryId: null, redoEntryId: saved.historyId }
+        })
+        return
+      }
+      expect(
+        state().blocks.find(({ id }) => id === saved.idMap.spacer)
+      ).toMatchObject({ deletedAt: null, parentOrder: 1 })
+      expect(state().blocks.find(({ id }) => id === 'text')).toEqual(
+        before.blocks.find(({ id }) => id === 'text')
+      )
+      expect(state().history[0].undone).toBe(false)
+      expect(state().revision).toBe(before.revision + 1n)
+    }
+  )
+
   it('rejects history conflicts with a subsequent human value even with a fresh revision', async () => {
     const { db, invoke, edit, state } = fixture()
     const { data } = await (await invoke(edit())).json()
