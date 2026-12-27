@@ -14,6 +14,7 @@ import {
   CampaignPageKind,
   JourneyStatus
 } from '../../../../../__generated__/globalTypes'
+import { MutationActivityLink } from '../../../../libs/apolloClient/MutationActivityLink/MutationActivityLink'
 import { CAMPAIGN_REGION_LANGUAGE_UPDATE } from '../../../../libs/useCampaignRegionLanguageUpdateMutation'
 import {
   CampaignEditorState,
@@ -29,7 +30,6 @@ import {
   getCampaignMockFor
 } from '../../testing'
 import { messageOf } from '../messageOf'
-import { MutationActivityLink } from '../../../../libs/apolloClient/MutationActivityLink/MutationActivityLink'
 
 import { useCampaignRegionLanguageLinkCommand } from './useCampaignRegionLanguageLinkCommand'
 
