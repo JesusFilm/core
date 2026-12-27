@@ -1,3 +1,4 @@
+import { ApolloLink } from '@apollo/client'
 import { MockLink } from '@apollo/client/testing'
 import Button from '@mui/material/Button'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
@@ -7,12 +8,13 @@ import { useCommand } from '@core/journeys/ui/CommandProvider'
 
 import { GetCampaign_campaign_regions_languages as CampaignRegionLanguage } from '../../../../../__generated__/GetCampaign'
 import { CampaignPageKind } from '../../../../../__generated__/globalTypes'
+import { MutationActivityLink } from '../../../../libs/apolloClient/MutationActivityLink/MutationActivityLink'
 import { CAMPAIGN_REGION_LANGUAGE_SNAPSHOT_REFRESH } from '../../../../libs/useCampaignRegionLanguageSnapshotRefreshMutation'
 import { CAMPAIGN_REGION_LANGUAGE_UPDATE } from '../../../../libs/useCampaignRegionLanguageUpdateMutation'
 import { useCampaignEditor } from '../../CampaignEditorProvider'
 import { campaignWithRegions, eurEnglish } from '../../data'
 import { blockOf, blockUpdateMock } from '../../styleTesting'
-import { CommandProbe, QueriedEditor } from '../../testing'
+import { CommandProbe, QueriedEditor, getCampaignMockFor } from '../../testing'
 import { useCampaignBlockFieldsCommand } from '../useCampaignBlockFieldsCommand'
 
 import { useCampaignRegionLanguageSnapshotRefreshCommand } from './useCampaignRegionLanguageSnapshotRefreshCommand'
@@ -97,7 +99,8 @@ const refusal = { errors: [{ message: 'The request was refused' }] }
 
 function renderHook(
   english: CampaignRegionLanguage,
-  mocks: MockLink.MockedResponse[] = [refreshMock, undoMock]
+  mocks: MockLink.MockedResponse[] = [refreshMock, undoMock],
+  link?: ApolloLink
 ): ReturnType<typeof render> {
   return render(
     <QueriedEditor
@@ -115,6 +118,7 @@ function renderHook(
         selectedBlockId: 'regionShareId'
       }}
       mocks={mocks}
+      link={link}
     >
       <CommandProbe />
       <Probe />
@@ -124,6 +128,50 @@ function renderHook(
 
 describe('useCampaignRegionLanguageSnapshotRefreshCommand', () => {
   beforeEach(() => vi.clearAllMocks())
+
+  it('tracks the linked Journey through refresh, undo and redo while unrelated Journeys stay independent', async () => {
+    const activity = new MutationActivityLink()
+    const campaign = {
+      ...campaignWithRegions,
+      regions: campaignWithRegions.regions.map((region) =>
+        region.id === 'eurRegionId'
+          ? { ...region, languages: [edited, ...region.languages.slice(1)] }
+          : region
+      )
+    }
+    const link = ApolloLink.from([
+      activity,
+      new MockLink([
+        getCampaignMockFor(campaign),
+        { ...refreshMock, delay: 200 },
+        { ...undoMock, delay: 200 }
+      ])
+    ])
+    renderHook(edited, [], link)
+    fireEvent.click(await screen.findByText('Refresh'))
+    fireEvent.click(screen.getByText('Confirm'))
+    const journeyIds = new Set([edited.journey!.id])
+    for (const [action, result, count, settled] of [
+      [undefined, refreshMock.result, 1, 1],
+      ['Undo', undoMock.result, 1, 2],
+      ['Redo', refreshMock.result, 2, 3]
+    ] as const) {
+      if (action != null) fireEvent.click(screen.getByText(action))
+      await waitFor(() => expect(activity.snapshot(journeyIds).pending).toBe(1))
+      expect(activity.snapshot(new Set(['unrelated-journey'])).pending).toBe(0)
+      expect(result).toHaveBeenCalledTimes(count - 1)
+      await waitFor(() => expect(result).toHaveBeenCalledTimes(count))
+      await waitFor(() =>
+        expect(activity.snapshot(journeyIds)).toMatchObject({
+          pending: 0,
+          settled
+        })
+      )
+    }
+    expect(screen.getByTestId('Snapshot')).toHaveTextContent(
+      'Outreach in Europe 2026|The journey as it reads now.'
+    )
+  })
 
   it('captures each queued refresh snapshot at execution and retains it through replay', async () => {
     const slow = {

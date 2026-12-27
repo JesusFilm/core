@@ -268,6 +268,61 @@ describe('useCampaignRegionLanguageLinkCommand', () => {
     }
   )
 
+  it('tracks the previous Journey during snapshot-text restoration after swap undo', async () => {
+    const swap = updateMock(eurEnglish.id, { url: FRENCH_URL }, swappedEnglish)
+    const restoreJourney = updateMock(
+      eurEnglish.id,
+      { journeyId: eurEnglish.journeyId },
+      eurEnglish
+    )
+    const restoreText = updateMock(
+      eurEnglish.id,
+      {
+        title: editedEnglish.title,
+        description: editedEnglish.description,
+        snapshotEdited: true
+      },
+      editedEnglish
+    )
+    restoreText.delay = 200
+    const activity = new MutationActivityLink()
+    const link = ApolloLink.from([
+      activity,
+      new MockLink([
+        getCampaignMockFor(editedCampaign),
+        swap,
+        restoreJourney,
+        restoreText
+      ])
+    ])
+    render(
+      <QueriedEditor campaign={editedCampaign} link={link}>
+        <UndoRedo />
+        <CommandProbe />
+        <Harness />
+      </QueriedEditor>
+    )
+    fireEvent.click(await screen.findByRole('button', { name: 'Swap English' }))
+    await waitFor(() =>
+      expect(screen.getByTestId('CommandCount')).toHaveTextContent('1')
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
+    await waitFor(() => expect(restoreJourney.result).toHaveBeenCalledTimes(1))
+    const journeyIds = new Set([eurEnglish.journey!.id])
+    await waitFor(() => expect(activity.snapshot(journeyIds).pending).toBe(1))
+    expect(restoreText.result).not.toHaveBeenCalled()
+    expect(activity.snapshot(new Set([frJourney.id])).pending).toBe(0)
+    expect(activity.snapshot(new Set(['unrelated-journey'])).pending).toBe(0)
+    await waitFor(() => expect(restoreText.result).toHaveBeenCalledTimes(1))
+    expect(activity.snapshot(journeyIds)).toMatchObject({
+      pending: 0,
+      settled: 3
+    })
+    expect(screen.getByTestId('English')).toHaveTextContent(
+      'eurJourneyId|My Outreach title|true'
+    )
+  })
+
   it('restores the originating focus for undo and redo after navigating during a delayed swap', async () => {
     const swap = updateMock(eurEnglish.id, { url: FRENCH_URL }, swappedEnglish)
     swap.delay = 150

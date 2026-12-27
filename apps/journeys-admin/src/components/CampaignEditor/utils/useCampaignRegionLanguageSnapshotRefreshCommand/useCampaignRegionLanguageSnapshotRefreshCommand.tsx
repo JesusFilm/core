@@ -72,6 +72,7 @@ export function useCampaignRegionLanguageSnapshotRefreshCommand(): CampaignRegio
         }
         return await snapshotRefresh({
           variables: { id: regionLanguage.id },
+          context: { editorSnapshotWriteIds: [journey.id] },
           optimisticResponse: {
             campaignRegionLanguageSnapshotRefresh: {
               ...regionLanguage,
@@ -84,6 +85,7 @@ export function useCampaignRegionLanguageSnapshotRefreshCommand(): CampaignRegio
         if (previous == null) return
         return await languageUpdate({
           variables: { id: regionLanguage.id, input: previous },
+          context: { editorSnapshotWriteIds: [journey.id] },
           optimisticResponse: {
             campaignRegionLanguageUpdate: { ...regionLanguage, ...previous }
           }

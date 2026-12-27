@@ -4,7 +4,7 @@ import { Observable, Observer } from 'rxjs'
 import { JOURNEY_DUPLICATE } from '@core/journeys/ui/useJourneyDuplicateMutation'
 import { UPDATE_LAST_ACTIVE_TEAM_ID } from '@core/journeys/ui/useUpdateLastActiveTeamIdMutation'
 
-import { campaign } from '../../components/CampaignEditor/data'
+import { campaign, eurEnglish } from '../../components/CampaignEditor/data'
 import { TYPOGRAPHY_BLOCK_UPDATE_CONTENT } from '../../components/Editor/Slider/Content/Canvas/InlineEditWrapper/TypographyEdit/TypographyEdit'
 import { DELETE_HOST } from '../../components/Editor/Slider/Settings/CanvasDetails/JourneyAppearance/Host/HostForm/HostForm'
 import { QR_CODE_CREATE } from '../../components/Editor/Toolbar/Items/ShareItem/QrCodeDialog/QrCodeDialog'
@@ -17,6 +17,8 @@ import { CREATE_CUSTOM_DOMAIN } from '../../components/Team/CustomDomainDialog/D
 import { USER_TEAM_INVITE_CREATE } from '../../components/Team/UserTeamInviteForm/UserTeamInviteForm'
 import { ADMIN_JOURNEY_UPDATE_SUBSCRIPTION } from '../useAdminJourneyQuery/useAdminJourneyQuery'
 import { CAMPAIGN_CREATE } from '../useCampaignCreateMutation'
+import { CAMPAIGN_REGION_LANGUAGE_SNAPSHOT_REFRESH } from '../useCampaignRegionLanguageSnapshotRefreshMutation'
+import { CAMPAIGN_REGION_LANGUAGE_UPDATE } from '../useCampaignRegionLanguageUpdateMutation'
 import { CREATE_CLOUDFLARE_TEAM_UPLOAD_BY_FILE } from '../useCloudflareTeamUploadByFileMutation/useCloudflareTeamUploadByFileMutation'
 import { CREATE_CLOUDFLARE_TEAM_UPLOAD_BY_URL } from '../useCloudflareTeamUploadByUrlMutation/useCloudflareTeamUploadByUrlMutation'
 import { CREATE_HOST } from '../useHostCreateMutation/useHostCreateMutation'
@@ -150,6 +152,55 @@ describe('editor snapshot response ordering', () => {
     expect(unrelatedRefresh).not.toHaveBeenCalled()
     view.client.stop()
   })
+
+  it.each(['refresh', 'restore'] as const)(
+    'tracks the linked Journey across snapshot replacement for Share Language %s and preserves its result',
+    async (action) => {
+      const view = setup()
+      const linkedRefresh = vi.fn()
+      const unrelatedRefresh = vi.fn()
+      const journeyId = eurEnglish.journey!.id
+      view.snapshots.onSettled(journeyId, linkedRefresh)
+      view.snapshots.onSettled('unrelated-journey', unrelatedRefresh)
+      const save = view.client.mutate({
+        mutation:
+          action === 'refresh'
+            ? CAMPAIGN_REGION_LANGUAGE_SNAPSHOT_REFRESH
+            : CAMPAIGN_REGION_LANGUAGE_UPDATE,
+        variables:
+          action === 'refresh'
+            ? { id: eurEnglish.id }
+            : {
+                id: eurEnglish.id,
+                input: {
+                  title: 'Restored text',
+                  description: 'Restored description',
+                  snapshotEdited: true
+                }
+              },
+        context: { editorSnapshotWriteIds: [journeyId] }
+      })
+      for (const id of [journeyId, 'unrelated-journey'])
+        view.snapshots.replace(
+          id,
+          new Set([id]),
+          () => undefined,
+          view.client.cache,
+          []
+        )
+      expect(linkedRefresh).not.toHaveBeenCalled()
+      const data = {
+        [action === 'refresh'
+          ? 'campaignRegionLanguageSnapshotRefresh'
+          : 'campaignRegionLanguageUpdate']: eurEnglish
+      }
+      view.respond({ data })
+      expect(await save).toMatchObject({ data })
+      expect(linkedRefresh).toHaveBeenCalledTimes(1)
+      expect(unrelatedRefresh).not.toHaveBeenCalled()
+      view.client.stop()
+    }
+  )
 
   it('preserves a Campaign creation result without refreshing for Team or form fields', async () => {
     const view = setup()

@@ -94,6 +94,7 @@ import {
 import { MutationActivityLink } from '../apolloClient/MutationActivityLink/MutationActivityLink'
 import { MutationQueueLink } from '../apolloClient/MutationQueueLink'
 import { CAMPAIGN_CREATE } from '../useCampaignCreateMutation'
+import { CAMPAIGN_REGION_LANGUAGE_SNAPSHOT_REFRESH } from '../useCampaignRegionLanguageSnapshotRefreshMutation'
 import { CAMPAIGN_REGION_LANGUAGE_UPDATE } from '../useCampaignRegionLanguageUpdateMutation'
 import { CREATE_CLOUDFLARE_TEAM_UPLOAD_BY_FILE } from '../useCloudflareTeamUploadByFileMutation/useCloudflareTeamUploadByFileMutation'
 import { CREATE_CLOUDFLARE_TEAM_UPLOAD_BY_URL } from '../useCloudflareTeamUploadByUrlMutation/useCloudflareTeamUploadByUrlMutation'
@@ -670,6 +671,12 @@ describe('automatic Admin snapshot application', () => {
         'settles during the entry read'
       ].flatMap((timing) =>
         [
+          'Share Language refresh of opened Journey',
+          'Share Language refresh of unrelated Journey',
+          'Share Language refresh undo of opened Journey',
+          'Share Language refresh undo of unrelated Journey',
+          'Share Language swap undo text restoration of opened Journey',
+          'Share Language swap undo text restoration of unrelated Journey',
           'Share Language link of opened Journey',
           'Share Language swap of opened Journey',
           'Share Language link of unrelated Journey',
@@ -749,14 +756,29 @@ describe('automatic Admin snapshot application', () => {
             ? nextJourney.id
             : 'unrelated-journey'
           const row = write.includes('swap') ? eurEnglish : eurFrench
+          const refresh = write.includes('refresh') && !write.includes('undo')
+          const restore = write.includes('undo')
+          const responseField = refresh
+            ? 'campaignRegionLanguageSnapshotRefresh'
+            : 'campaignRegionLanguageUpdate'
           return {
-            mutation: CAMPAIGN_REGION_LANGUAGE_UPDATE,
-            variables: {
-              id: row.id,
-              input: { url: 'https://admin.nextstep.is/journeys/' + linkedId }
-            },
+            mutation: refresh
+              ? CAMPAIGN_REGION_LANGUAGE_SNAPSHOT_REFRESH
+              : CAMPAIGN_REGION_LANGUAGE_UPDATE,
+            variables: refresh
+              ? { id: row.id }
+              : {
+                  id: row.id,
+                  input: restore
+                    ? {
+                        title: 'Restored Share Language title',
+                        description: 'Restored Share Language description',
+                        snapshotEdited: true
+                      }
+                    : { url: 'https://admin.nextstep.is/journeys/' + linkedId }
+                },
             data: {
-              campaignRegionLanguageUpdate: {
+              [responseField]: {
                 ...row,
                 journeyId: linkedId,
                 journey: {
@@ -769,7 +791,9 @@ describe('automatic Admin snapshot application', () => {
                 }
               }
             },
-            operationName: 'CampaignRegionLanguageUpdate'
+            operationName: refresh
+              ? 'CampaignRegionLanguageSnapshotRefresh'
+              : 'CampaignRegionLanguageUpdate'
           }
         }
         if (write.startsWith('Campaign creation'))

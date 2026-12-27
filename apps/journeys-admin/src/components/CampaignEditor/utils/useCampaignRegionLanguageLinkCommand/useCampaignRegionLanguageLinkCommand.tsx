@@ -76,7 +76,8 @@ export function useCampaignRegionLanguageLinkCommand(): ShareLanguageLinkCommand
             description: regionLanguage.description,
             snapshotEdited: true
           }
-        }
+        },
+        context: { editorSnapshotWriteIds: [regionLanguage.journeyId] }
       })
     }
 
