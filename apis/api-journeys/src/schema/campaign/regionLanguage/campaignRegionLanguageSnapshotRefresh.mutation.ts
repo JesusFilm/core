@@ -21,7 +21,12 @@ builder.mutationField('campaignRegionLanguageSnapshotRefresh', (t) =>
           'The Journey the caller expects to refresh. A changed or removed link returns CONFLICT without writing a snapshot or returning another Journey. Refresh the Share Language before retrying.'
       })
     },
-    resolve: async (query, _parent, { id: rawId, expectedJourneyId }, context) => {
+    resolve: async (
+      query,
+      _parent,
+      { id: rawId, expectedJourneyId },
+      context
+    ) => {
       const id = String(rawId)
       const regionLanguage = await authorizeRegionLanguageUpdate(
         id,
