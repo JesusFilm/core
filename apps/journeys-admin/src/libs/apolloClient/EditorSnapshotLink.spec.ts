@@ -12,6 +12,7 @@ import { CREATE_JOURNEY_COLLECTION } from '../../components/Team/CustomDomainDia
 import { CREATE_CUSTOM_DOMAIN } from '../../components/Team/CustomDomainDialog/DomainNameForm/DomainNameForm'
 import { USER_TEAM_INVITE_CREATE } from '../../components/Team/UserTeamInviteForm/UserTeamInviteForm'
 import { ADMIN_JOURNEY_UPDATE_SUBSCRIPTION } from '../useAdminJourneyQuery/useAdminJourneyQuery'
+import { CREATE_CLOUDFLARE_TEAM_UPLOAD_BY_FILE } from '../useCloudflareTeamUploadByFileMutation/useCloudflareTeamUploadByFileMutation'
 import { CREATE_CLOUDFLARE_TEAM_UPLOAD_BY_URL } from '../useCloudflareTeamUploadByUrlMutation/useCloudflareTeamUploadByUrlMutation'
 import { CREATE_HOST } from '../useHostCreateMutation/useHostCreateMutation'
 import { UPDATE_HOST } from '../useHostUpdateMutation/useHostUpdateMutation'
@@ -181,6 +182,29 @@ describe('editor snapshot response ordering', () => {
       view.client.stop()
     }
   )
+
+  it('preserves a Campaign image file allocation result without refreshing the Team snapshot', async () => {
+    const view = setup()
+    const settled = vi.fn()
+    view.snapshots.onSettled('journey', settled)
+    const save = view.client.mutate({
+      mutation: CREATE_CLOUDFLARE_TEAM_UPLOAD_BY_FILE,
+      variables: { teamId: 'heading' }
+    })
+    view.replace()
+    const data = {
+      createCloudflareUploadByFile: {
+        __typename: 'CloudflareImage',
+        id: 'new-image',
+        uploadUrl: 'https://upload.imagedelivery.net/new-image'
+      }
+    }
+    view.respond({ data })
+    expect(await save).toMatchObject({ data })
+    expect(settled).not.toHaveBeenCalled()
+    expect(view.read()).toMatchObject({ block: { content: 'Agent' } })
+    view.client.stop()
+  })
 
   it('preserves a Custom Domain connection result without refreshing the Team snapshot', async () => {
     const view = setup()

@@ -85,6 +85,7 @@ import {
 } from '../apolloClient/EditorSnapshotLink'
 import { MutationActivityLink } from '../apolloClient/MutationActivityLink/MutationActivityLink'
 import { MutationQueueLink } from '../apolloClient/MutationQueueLink'
+import { CREATE_CLOUDFLARE_TEAM_UPLOAD_BY_FILE } from '../useCloudflareTeamUploadByFileMutation/useCloudflareTeamUploadByFileMutation'
 import { CREATE_CLOUDFLARE_TEAM_UPLOAD_BY_URL } from '../useCloudflareTeamUploadByUrlMutation/useCloudflareTeamUploadByUrlMutation'
 import { CREATE_HOST } from '../useHostCreateMutation/useHostCreateMutation'
 import { useHostUpdateMutation } from '../useHostUpdateMutation/useHostUpdateMutation'
@@ -666,6 +667,8 @@ describe('automatic Admin snapshot application', () => {
           'QR generation with absent Host',
           'Campaign image URL upload with different Host',
           'Campaign image URL upload with absent Host',
+          'Campaign image file allocation with different Host',
+          'Campaign image file allocation with absent Host',
           'Team preference',
           'Team invitation with different Host',
           'Team invitation with absent Host',
@@ -775,6 +778,19 @@ describe('automatic Admin snapshot application', () => {
               }
             },
             operationName: 'QrCodeCreate'
+          }
+        if (write.startsWith('Campaign image file allocation'))
+          return {
+            mutation: CREATE_CLOUDFLARE_TEAM_UPLOAD_BY_FILE,
+            variables: { teamId: 'team-a' },
+            data: {
+              createCloudflareUploadByFile: {
+                __typename: 'CloudflareImage',
+                id: 'new-image',
+                uploadUrl: 'https://upload.imagedelivery.net/new-image'
+              }
+            },
+            operationName: 'CreateCloudflareTeamUploadByFile'
           }
         if (write.startsWith('Campaign image URL upload'))
           return {

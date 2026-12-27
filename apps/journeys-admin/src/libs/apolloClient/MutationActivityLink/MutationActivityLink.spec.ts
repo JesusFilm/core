@@ -16,6 +16,47 @@ const mutation = parse(`
 describe('MutationActivityLink', () => {
   it.each([
     {
+      name: 'an aliased Campaign image file allocation with renamed variables',
+      document: `mutation Allocate($team: ID!, $journey: ID, $form: ImageInput) {
+        allocated: createCloudflareUploadByFile(teamId: $team, journeyId: $journey, input: $form) { id uploadUrl }
+      }`,
+      variables: {
+        team: 'authorization-team',
+        journey: 'journey-b',
+        form: { videoId: 'journey-b' }
+      },
+      data: { allocated: { id: 'image', uploadUrl: 'upload-url' } },
+      targets: []
+    },
+    {
+      name: 'literal Campaign image file allocation arguments',
+      document: `mutation Allocate {
+        createCloudflareUploadByFile(teamId: "authorization-team", journeyId: "journey-b", input: { videoId: "journey-b" }) { id uploadUrl }
+      }`,
+      variables: {},
+      data: {
+        createCloudflareUploadByFile: { id: 'image', uploadUrl: 'upload-url' }
+      },
+      targets: []
+    },
+    {
+      name: 'a Campaign image file allocation combined with genuine shared writes',
+      document: `mutation AllocateAndRename {
+        createCloudflareUploadByFile(teamId: "authorization-team", journeyId: "journey-b") { id uploadUrl }
+        teamUpdate(id: "written-team", input: { title: "journey-b" }) { id }
+        hostUpdate(id: "written-host", teamId: "authorization-team", input: { title: "journey-b" }) { id }
+        journeyUpdate(id: "written-journey", input: { title: "journey-b" }) { id }
+      }`,
+      variables: {},
+      data: {
+        createCloudflareUploadByFile: { id: 'image', uploadUrl: 'upload-url' },
+        teamUpdate: { id: 'written-team' },
+        hostUpdate: { id: 'written-host' },
+        journeyUpdate: { id: 'written-journey' }
+      },
+      targets: ['written-team', 'written-host', 'written-journey']
+    },
+    {
       name: 'an aliased Default Journey selection with renamed variables',
       document: `mutation Select($form: JourneyCollectionCreateInput!, $route: CustomDomainUpdateInput!) {
         selected: journeyCollectionCreate(input: $form) { id journeys { id title } }
