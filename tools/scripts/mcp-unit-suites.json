@@ -132,6 +132,7 @@
       "apis/api-media/src/schema/cloudflare/image/image.unit.spec.ts",
       "apis/api-media/src/schema/mux/video/video.unit.spec.ts",
       "apis/api-media/src/lib/mcpMediaUploadLifecycle.spec.ts",
+      "apis/api-media/src/lib/mcpMediaRuntime.spec.ts",
       "apis/api-media/src/lib/mcpImageUploadStatus.spec.ts",
       "apis/api-media/src/lib/mcpVideoUploadStatus.spec.ts",
       "apis/api-media/src/lib/mcpMediaUploadEvidence.spec.ts"

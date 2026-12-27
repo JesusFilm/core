@@ -5,12 +5,15 @@ import {
   mockMediaAllocations
 } from '../../test/mediaAllocationMock'
 import { prismaMock } from '../../test/prismaMock'
+import { logger } from '../logger'
 import { getUpload, getVideo } from '../schema/mux/video/service'
 
 import {
   createUploadLifecycle,
   uploadObserver
 } from './mcpMediaUploadLifecycle'
+
+vi.mock('../logger', () => ({ logger: { error: vi.fn() } }))
 
 vi.mock('../schema/mux/video/service', () => ({
   getUpload: vi.fn(),
@@ -117,6 +120,90 @@ describe('upload lifecycle observations', () => {
   })
 
   afterEach(() => vi.useRealTimers())
+
+  it('rejects a failed candidate query and can retry the pass', async () => {
+    const f = fixture()
+    prismaMock.$queryRaw.mockRejectedValueOnce(
+      new Error('candidate query failed')
+    )
+    const observe = vi.fn(async () => ({
+      terminal: 'cloudflare:ready' as const
+    }))
+    const worker = createUploadLifecycle(prismaMock, observe)
+
+    await expect(worker.recover()).rejects.toThrow('candidate query failed')
+    expect(observe).not.toHaveBeenCalled()
+    expect([...f.allocations.values()][0].uploadTerminal).toBeNull()
+    await worker.recover()
+    expect(observe).toHaveBeenCalledOnce()
+    expect([...f.allocations.values()][0].uploadTerminal).toBe(
+      'cloudflare:ready'
+    )
+  })
+
+  it('logs a failed claim without leaking error details and processes the next candidate', async () => {
+    const f = fixture()
+    f.seed('video_upload', 'next')
+    prismaMock.mcpMediaUser.createMany.mockRejectedValueOnce(
+      new Error(
+        'alice connection-file mcp-file https://upload.example/?secret=synthetic'
+      )
+    )
+    const observe = vi.fn(async () => ({
+      terminal: 'mux_asset:ready' as const
+    }))
+    const worker = createUploadLifecycle(prismaMock, observe)
+
+    await worker.recover()
+
+    expect(logger.error).toHaveBeenCalledExactlyOnceWith({
+      event: 'mcp_media_upload_reconciliation_failed',
+      phase: 'claim'
+    })
+    expect(observe).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ resourceId: 'next' })
+    )
+    expect(
+      [...f.allocations.values()].map((row) => row.uploadTerminal)
+    ).toEqual([null, 'mux_asset:ready'])
+    await worker.recover()
+    expect(observe).toHaveBeenCalledTimes(2)
+  })
+
+  it('keeps capacity charged after a failed terminal write, isolates candidates and retries after the lease', async () => {
+    const f = fixture()
+    f.seed('image_upload', 'next')
+    const update = prismaMock.mcpMediaAllocation.update.getMockImplementation()!
+    prismaMock.mcpMediaAllocation.update
+      .mockImplementationOnce(update)
+      .mockRejectedValueOnce(
+        new Error('alice mcp-file signed-url secret provider-payload')
+      )
+    const observe = vi.fn(async () => ({
+      terminal: 'cloudflare:ready' as const
+    }))
+    const worker = createUploadLifecycle(prismaMock, observe)
+
+    await worker.recover()
+
+    expect(logger.error).toHaveBeenCalledExactlyOnceWith({
+      event: 'mcp_media_upload_reconciliation_failed',
+      phase: 'record_observation'
+    })
+    expect(observe).toHaveBeenCalledTimes(2)
+    expect([...f.allocations.values()]).toMatchObject([
+      { uploadTerminal: null, uploadObservedAt: null },
+      { uploadTerminal: 'cloudflare:ready' }
+    ])
+    await worker.recover()
+    expect(observe).toHaveBeenCalledTimes(2)
+    vi.advanceTimersByTime(300000)
+    await worker.recover()
+    expect(observe).toHaveBeenCalledTimes(3)
+    expect([...f.allocations.values()][0].uploadTerminal).toBe(
+      'cloudflare:ready'
+    )
+  })
 
   it.each(['image_upload', 'video_upload'] as const)(
     'observes charged legacy %s without replay and retains the original binding',
@@ -295,6 +382,7 @@ describe('upload lifecycle observations', () => {
     vi.setSystemTime(new Date(Date.now() + 86400000))
     await worker.recover()
     expect([...f.allocations.values()][0].uploadTerminal).toBeNull()
+    expect(logger.error).not.toHaveBeenCalled()
     vi.setSystemTime(new Date(Date.now() + 60000))
     await worker.recover()
     expect([...f.allocations.values()][0].uploadTerminal).toBe(
