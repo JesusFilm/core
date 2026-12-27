@@ -16,6 +16,59 @@ const mutation = parse(`
 describe('MutationActivityLink', () => {
   it.each([
     {
+      name: 'an aliased Default Journey replacement with renamed variables',
+      document: `mutation Replace($collection: ID!, $form: JourneyCollectionUpdateInput!) {
+        replaced: journeyCollectionUpdate(id: $collection, input: $form) { id journeys { id } }
+      }`,
+      variables: {
+        collection: 'existing-collection',
+        form: { journeyIds: ['journey-b'], title: 'authorization-team' }
+      },
+      data: {
+        replaced: { id: 'existing-collection', journeys: [{ id: 'journey-b' }] }
+      },
+      targets: ['existing-collection']
+    },
+    {
+      name: 'literal Default Journey replacement arguments',
+      document: `mutation Replace {
+        journeyCollectionUpdate(id: "existing-collection", input: { journeyIds: ["journey-b"], title: "authorization-team" }) { id journeys { id } }
+      }`,
+      variables: {},
+      data: {
+        journeyCollectionUpdate: {
+          id: 'existing-collection',
+          journeys: [{ id: 'journey-b' }]
+        }
+      },
+      targets: ['existing-collection']
+    },
+    {
+      name: 'a Default Journey replacement combined with genuine shared writes',
+      document: `mutation ReplaceAndRename {
+        journeyCollectionUpdate(id: "existing-collection", input: { journeyIds: ["journey-b"] }) { id journeys { id } }
+        journeyUpdate(id: "written-journey", input: { title: "journey-b" }) { id }
+        teamUpdate(id: "written-team", input: { title: "journey-b" }) { id }
+        hostUpdate(id: "written-host", teamId: "authorization-team", input: { title: "journey-b" }) { id }
+      }`,
+      variables: {},
+      data: {
+        journeyCollectionUpdate: {
+          id: 'existing-collection',
+          journeys: [{ id: 'journey-b' }]
+        },
+        journeyUpdate: { id: 'written-journey' },
+        teamUpdate: { id: 'written-team' },
+        hostUpdate: { id: 'written-host' }
+      },
+      targets: [
+        'existing-collection',
+        'written-journey',
+        'written-team',
+        'written-host'
+      ]
+    },
+    {
       name: 'an aliased Campaign image file allocation with renamed variables',
       document: `mutation Allocate($team: ID!, $journey: ID, $form: ImageInput) {
         allocated: createCloudflareUploadByFile(teamId: $team, journeyId: $journey, input: $form) { id uploadUrl }

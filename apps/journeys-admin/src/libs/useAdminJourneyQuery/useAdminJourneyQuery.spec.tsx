@@ -69,7 +69,10 @@ import { DescriptionEdit } from '../../components/Editor/Slider/Settings/SocialD
 import { TitleEdit } from '../../components/Editor/Slider/Settings/SocialDetails/TitleEdit/TitleEdit'
 import { QR_CODE_CREATE } from '../../components/Editor/Toolbar/Items/ShareItem/QrCodeDialog/QrCodeDialog'
 import { PUBLISH_DRAFT_JOURNEY } from '../../components/Editor/Toolbar/PublishButton/PublishButton'
-import { CREATE_JOURNEY_COLLECTION } from '../../components/Team/CustomDomainDialog/DefaultJourneyForm/DefaultJourneyForm'
+import {
+  CREATE_JOURNEY_COLLECTION,
+  UPDATE_JOURNEY_COLLECTION
+} from '../../components/Team/CustomDomainDialog/DefaultJourneyForm/DefaultJourneyForm'
 import { CREATE_CUSTOM_DOMAIN } from '../../components/Team/CustomDomainDialog/DomainNameForm/DomainNameForm'
 import { TEAM_UPDATE } from '../../components/Team/TeamUpdateDialog/TeamUpdateDialog'
 import { USER_TEAM_INVITE_CREATE } from '../../components/Team/UserTeamInviteForm/UserTeamInviteForm'
@@ -660,6 +663,8 @@ describe('automatic Admin snapshot application', () => {
         'settles during the entry read'
       ].flatMap((timing) =>
         [
+          'Default Journey replacement with different Host',
+          'Default Journey replacement with absent Host',
           'Default Journey selection with different Host',
           'Default Journey selection with absent Host',
           'Default Journey selection of opened Journey',
@@ -720,6 +725,22 @@ describe('automatic Admin snapshot application', () => {
         write === 'Default Journey selection of opened Journey'
       let savedJourney = nextJourney
       const { mutation, variables, data, operationName } = (() => {
+        if (write.startsWith('Default Journey replacement'))
+          return {
+            mutation: UPDATE_JOURNEY_COLLECTION,
+            variables: {
+              id: 'existing-collection',
+              input: { journeyIds: [nextJourney.id] }
+            },
+            data: {
+              journeyCollectionUpdate: {
+                __typename: 'JourneyCollection',
+                id: 'existing-collection',
+                journeys: [{ __typename: 'Journey', id: nextJourney.id }]
+              }
+            },
+            operationName: 'UpdateJourneyCollection'
+          }
         if (write.startsWith('Default Journey selection')) {
           const selectedJourney = {
             __typename: 'Journey',

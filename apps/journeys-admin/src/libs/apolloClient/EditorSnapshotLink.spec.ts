@@ -8,7 +8,10 @@ import { TYPOGRAPHY_BLOCK_UPDATE_CONTENT } from '../../components/Editor/Slider/
 import { DELETE_HOST } from '../../components/Editor/Slider/Settings/CanvasDetails/JourneyAppearance/Host/HostForm/HostForm'
 import { QR_CODE_CREATE } from '../../components/Editor/Toolbar/Items/ShareItem/QrCodeDialog/QrCodeDialog'
 import { GET_JOURNEY_PUBLISH_PERMISSION } from '../../components/Editor/Toolbar/PublishButton/PublishButton'
-import { CREATE_JOURNEY_COLLECTION } from '../../components/Team/CustomDomainDialog/DefaultJourneyForm/DefaultJourneyForm'
+import {
+  CREATE_JOURNEY_COLLECTION,
+  UPDATE_JOURNEY_COLLECTION
+} from '../../components/Team/CustomDomainDialog/DefaultJourneyForm/DefaultJourneyForm'
 import { CREATE_CUSTOM_DOMAIN } from '../../components/Team/CustomDomainDialog/DomainNameForm/DomainNameForm'
 import { USER_TEAM_INVITE_CREATE } from '../../components/Team/UserTeamInviteForm/UserTeamInviteForm'
 import { ADMIN_JOURNEY_UPDATE_SUBSCRIPTION } from '../useAdminJourneyQuery/useAdminJourneyQuery'
@@ -92,6 +95,35 @@ function setup(debounce = false) {
 
 describe('editor snapshot response ordering', () => {
   afterEach(() => vi.useRealTimers())
+
+  it.each(['heading', 'existing-collection'])(
+    'tracks Default Journey replacement collection %s without refreshing for membership or form fields',
+    async (id) => {
+      const view = setup()
+      const settled = vi.fn()
+      view.snapshots.onSettled('journey', settled)
+      const save = view.client.mutate({
+        mutation: UPDATE_JOURNEY_COLLECTION,
+        variables: {
+          id,
+          input: { journeyIds: ['heading'], title: 'heading' }
+        }
+      })
+      view.replace()
+      const data = {
+        journeyCollectionUpdate: {
+          __typename: 'JourneyCollection',
+          id,
+          journeys: [{ __typename: 'Journey', id: 'heading' }]
+        }
+      }
+      view.respond({ data })
+      expect(await save).toMatchObject({ data })
+      expect(settled).toHaveBeenCalledTimes(Number(id === 'heading'))
+      expect(view.read()).toMatchObject({ block: { content: 'Agent' } })
+      view.client.stop()
+    }
+  )
 
   it.each(['heading', 'selected-journey'])(
     'refreshes for Default Journey selection of %s only when the response writes that Journey',

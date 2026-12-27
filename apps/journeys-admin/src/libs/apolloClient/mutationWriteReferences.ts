@@ -12,6 +12,7 @@ const writeTargetArguments: Readonly<Record<string, readonly string[]>> = {
   hostDelete: ['id'],
   journeyCreate: ['input'],
   journeyCollectionCreate: ['input'],
+  journeyCollectionUpdate: ['id'],
   journeyDuplicate: [],
   journeyProfileUpdate: [],
   journeyUpdate: ['id'],
