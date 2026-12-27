@@ -7,6 +7,7 @@ import { UPDATE_LAST_ACTIVE_TEAM_ID } from '@core/journeys/ui/useUpdateLastActiv
 import { TYPOGRAPHY_BLOCK_UPDATE_CONTENT } from '../../components/Editor/Slider/Content/Canvas/InlineEditWrapper/TypographyEdit/TypographyEdit'
 import { DELETE_HOST } from '../../components/Editor/Slider/Settings/CanvasDetails/JourneyAppearance/Host/HostForm/HostForm'
 import { GET_JOURNEY_PUBLISH_PERMISSION } from '../../components/Editor/Toolbar/PublishButton/PublishButton'
+import { USER_TEAM_INVITE_CREATE } from '../../components/Team/UserTeamInviteForm/UserTeamInviteForm'
 import { ADMIN_JOURNEY_UPDATE_SUBSCRIPTION } from '../useAdminJourneyQuery/useAdminJourneyQuery'
 import { CREATE_HOST } from '../useHostCreateMutation/useHostCreateMutation'
 import { UPDATE_HOST } from '../useHostUpdateMutation/useHostUpdateMutation'
@@ -86,6 +87,30 @@ function setup(debounce = false) {
 
 describe('editor snapshot response ordering', () => {
   afterEach(() => vi.useRealTimers())
+
+  it('preserves a Team invitation result without refreshing the Team snapshot', async () => {
+    const view = setup()
+    const settled = vi.fn()
+    view.snapshots.onSettled('journey', settled)
+    const save = view.client.mutate({
+      mutation: USER_TEAM_INVITE_CREATE,
+      variables: { teamId: 'heading', input: { email: 'heading' } }
+    })
+    view.replace()
+    const data = {
+      userTeamInviteCreate: {
+        __typename: 'UserTeamInvite',
+        id: 'new-invite',
+        email: 'heading',
+        teamId: 'heading'
+      }
+    }
+    view.respond({ data })
+    expect(await save).toMatchObject({ data })
+    expect(settled).not.toHaveBeenCalled()
+    expect(view.read()).toMatchObject({ block: { content: 'Agent' } })
+    view.client.stop()
+  })
 
   it.each(['heading', 'created-journey'])(
     'refreshes for Journey creation %s only when the snapshot contains its new ID',

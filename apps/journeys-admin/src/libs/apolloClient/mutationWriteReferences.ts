@@ -10,7 +10,8 @@ const writeTargetArguments: Readonly<Record<string, readonly string[]>> = {
   journeyDuplicate: [],
   journeyProfileUpdate: [],
   journeyUpdate: ['id'],
-  teamUpdate: ['id']
+  teamUpdate: ['id'],
+  userTeamInviteCreate: []
 }
 
 function collectReferences(value: unknown, references: Set<string>): void {

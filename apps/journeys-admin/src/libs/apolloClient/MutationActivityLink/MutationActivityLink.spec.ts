@@ -16,6 +16,42 @@ const mutation = parse(`
 describe('MutationActivityLink', () => {
   it.each([
     {
+      name: 'an aliased Team invitation with renamed variables',
+      document: `mutation Invite($team: ID!, $form: UserTeamInviteCreateInput) {
+        invited: userTeamInviteCreate(teamId: $team, input: $form) { id }
+      }`,
+      variables: {
+        team: 'authorization-team',
+        form: { email: 'journey-b' }
+      },
+      data: { invited: { id: 'new-invite' } },
+      targets: []
+    },
+    {
+      name: 'literal Team invitation arguments',
+      document: `mutation Invite {
+        userTeamInviteCreate(teamId: "authorization-team", input: { email: "journey-b" }) { id }
+      }`,
+      variables: {},
+      data: { userTeamInviteCreate: { id: 'new-invite' } },
+      targets: []
+    },
+    {
+      name: 'a Team invitation combined with real shared writes',
+      document: `mutation InviteAndRename {
+        userTeamInviteCreate(teamId: "authorization-team", input: { email: "journey-b" }) { id }
+        teamUpdate(id: "written-team", input: { title: "journey-b" }) { id }
+        hostUpdate(id: "written-host", teamId: "authorization-team", input: { title: "journey-b" }) { id }
+      }`,
+      variables: {},
+      data: {
+        userTeamInviteCreate: { id: 'new-invite' },
+        teamUpdate: { id: 'written-team' },
+        hostUpdate: { id: 'written-host' }
+      },
+      targets: ['written-team', 'written-host']
+    },
+    {
       name: 'an aliased Journey creation with renamed variables',
       document: `mutation Create($team: ID!, $form: JourneyCreateInput!) {
         created: journeyCreate(teamId: $team, input: $form) { id }

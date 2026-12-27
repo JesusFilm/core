@@ -69,6 +69,7 @@ import { DescriptionEdit } from '../../components/Editor/Slider/Settings/SocialD
 import { TitleEdit } from '../../components/Editor/Slider/Settings/SocialDetails/TitleEdit/TitleEdit'
 import { PUBLISH_DRAFT_JOURNEY } from '../../components/Editor/Toolbar/PublishButton/PublishButton'
 import { TEAM_UPDATE } from '../../components/Team/TeamUpdateDialog/TeamUpdateDialog'
+import { USER_TEAM_INVITE_CREATE } from '../../components/Team/UserTeamInviteForm/UserTeamInviteForm'
 import { TextFieldForm } from '../../components/TextFieldForm'
 import { ThemeProvider } from '../../components/ThemeProvider'
 import { getMutationActivity } from '../apolloClient'
@@ -655,6 +656,8 @@ describe('automatic Admin snapshot application', () => {
       ].flatMap((timing) =>
         [
           'Team preference',
+          'Team invitation with different Host',
+          'Team invitation with absent Host',
           'different Host deletion',
           'absent Host deletion',
           'Host creation with different Host',
@@ -698,6 +701,23 @@ describe('automatic Admin snapshot application', () => {
             }
       }
       const { mutation, variables, data, operationName } = (() => {
+        if (write.startsWith('Team invitation'))
+          return {
+            mutation: USER_TEAM_INVITE_CREATE,
+            variables: {
+              teamId: 'team-a',
+              input: { email: 'invitee@example.com' }
+            },
+            data: {
+              userTeamInviteCreate: {
+                __typename: 'UserTeamInvite',
+                id: 'new-invite',
+                teamId: 'team-a',
+                email: 'invitee@example.com'
+              }
+            },
+            operationName: 'UserTeamInviteCreate'
+          }
         if (write === 'Team preference')
           return {
             mutation: UPDATE_LAST_ACTIVE_TEAM_ID,
