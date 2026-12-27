@@ -49,7 +49,7 @@ builder.queryFields((t) => ({
 
         const subtitleTrack = await prisma.muxSubtitleTrack.findFirst({
           ...query,
-          where: { muxVideoId, bcp47 },
+          where: { muxVideoId, bcp47, muxVideo: { userId: user.id } },
           include: { muxVideo: true }
         })
 

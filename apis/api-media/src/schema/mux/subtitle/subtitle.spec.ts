@@ -73,12 +73,7 @@ describe('mux/subtitle', () => {
         }
       `)
 
-      it('should return existing subtitle track when found', async () => {
-        ;(prismaMock.userMediaRole.findUnique as Mock).mockResolvedValue({
-          id: 'userId',
-          userId: 'userId',
-          roles: ['publisher']
-        })
+      it('should return an existing subtitle track to the video owner', async () => {
         ;(prismaMock.muxSubtitleTrack.findFirst as Mock).mockResolvedValue({
           id: 'subtitleTrackId',
           trackId: 'trackId',
@@ -88,7 +83,7 @@ describe('mux/subtitle', () => {
           muxVideoId: 'muxVideoId',
           muxVideo: {
             id: 'muxVideoId',
-            userId: 'userId'
+            userId: 'testUserId'
           }
         })
 
@@ -125,10 +120,60 @@ describe('mux/subtitle', () => {
           'muxVideoId'
         )
         expect(prismaMock.muxSubtitleTrack.findFirst).toHaveBeenCalledWith({
-          where: { muxVideoId: 'muxVideoId', bcp47: 'en' },
+          where: {
+            muxVideoId: 'muxVideoId',
+            bcp47: 'en',
+            muxVideo: { userId: 'testUserId' }
+          },
           include: { muxVideo: true }
         })
+        expect(getMuxTrackByBcp47).not.toHaveBeenCalled()
       })
+
+      it.each([
+        { role: 'user', roles: [] },
+        { role: 'publisher', roles: ['publisher'] }
+      ])(
+        'should deny a $role who does not own the video',
+        async ({ roles }) => {
+          ;(prismaMock.userMediaRole.findUnique as Mock).mockResolvedValue({
+            userId: 'testUserId',
+            roles
+          })
+          prismaMock.muxSubtitleTrack.findFirst.mockResolvedValue(null)
+          prismaMock.muxVideo.findUniqueOrThrow.mockRejectedValue(
+            new Error('Video not found')
+          )
+
+          const result = await authClient({
+            document: GET_MY_GENERATED_MUX_SUBTITLE_TRACK,
+            variables: {
+              muxVideoId: 'otherVideoId',
+              bcp47: 'en',
+              userGenerated: false
+            }
+          })
+
+          expect(prismaMock.muxSubtitleTrack.findFirst).toHaveBeenCalledWith(
+            expect.objectContaining({
+              where: {
+                muxVideoId: 'otherVideoId',
+                bcp47: 'en',
+                muxVideo: { userId: 'testUserId' }
+              }
+            })
+          )
+          expect(prismaMock.muxVideo.findUniqueOrThrow).toHaveBeenCalledWith({
+            where: { id: 'otherVideoId', userId: 'testUserId' }
+          })
+          expect(result).toHaveProperty('data.getMyGeneratedMuxSubtitleTrack', {
+            message: 'Video not found'
+          })
+          expect(getMuxTrackByBcp47).not.toHaveBeenCalled()
+          expect(prismaMock.muxSubtitleTrack.create).not.toHaveBeenCalled()
+          expect(prismaMock.muxSubtitleTrack.update).not.toHaveBeenCalled()
+        }
+      )
 
       it('should create new subtitle track when not found in database', async () => {
         ;(prismaMock.userMediaRole.findUnique as Mock).mockResolvedValue({
