@@ -13,6 +13,7 @@ import { postJson, readRequest } from '@core/yoga/mcp/readContract'
 import { journeysPrismaMock } from '../../test/journeysPrismaMock'
 import { mockMediaAllocations } from '../../test/mediaAllocationMock'
 import { prismaMock } from '../../test/prismaMock'
+import { getUpload, getVideo } from '../schema/mux/video/service'
 
 import { mediaExecutorStopped } from './mcpMediaExecutor'
 import {
@@ -26,7 +27,6 @@ import {
   createUploadLifecycle,
   uploadObserver
 } from './mcpMediaUploadLifecycle'
-import { getUpload, getVideo } from '../schema/mux/video/service'
 
 vi.mock('../schema/mux/video/service', () => ({
   getUpload: vi.fn(),
@@ -743,6 +743,7 @@ describe('Media upload allocation lifecycle', () => {
       expect(f.records.size).toBe(0)
     }
   )
+
   it('keeps capacity independent for different users', async () => {
     const f = fixture()
     await f.allocate()
@@ -1041,6 +1042,7 @@ describe('Media upload allocation lifecycle', () => {
     await expect(f.allocate()).rejects.toThrow('ACCESS_DENIED_OR_NOT_FOUND')
     expect(f.provider).toHaveBeenCalledTimes(2)
   })
+
   it('bounds each worker observation batch and progresses beyond unresolved claims', async () => {
     const f = fixture()
     for (let index = 0; index < 12; index++) {

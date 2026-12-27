@@ -4,8 +4,9 @@ import type {
   PrismaClient
 } from '@core/prisma/media/client'
 
-import { cloudflareUploadProvider } from './mcpImageProvider'
 import { getUpload, getVideo } from '../schema/mux/video/service'
+
+import { cloudflareUploadProvider } from './mcpImageProvider'
 
 export interface UploadObservation {
   terminal?:
