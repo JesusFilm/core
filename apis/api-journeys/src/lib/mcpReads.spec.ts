@@ -5,6 +5,7 @@ import { mockDeep } from 'vitest-mock-extended'
 
 import type {
   McpReadExecution,
+  Prisma,
   PrismaClient
 } from '@core/prisma/journeys/client'
 import { dynamicPolicy } from '@core/yoga/mcp/accessPolicy'
@@ -554,6 +555,31 @@ describe('media status capability routing', () => {
 describe('in-flight read activity', () => {
   afterEach(() => vi.unstubAllGlobals())
 
+  it('returns a first read without an edit namespace when the final activity delete fails', async () => {
+    const { db, journey, invoke, operations } = fixture()
+    db.journey.findUnique.mockResolvedValue(journey as never)
+    db.mcpJourneyActivityOperation.deleteMany.mockRejectedValueOnce(
+      new Error('Final activity delete unavailable')
+    )
+
+    const response = await invoke(input, {
+      mode: 'edit',
+      scope: 'journeys:edit'
+    })
+
+    expect(response.status).toBe(200)
+    expect(operations.size).toBe(1)
+    expect(db.mcpEditNamespace.upsert).not.toHaveBeenCalled()
+    expect([...operations.values()]).toMatchObject([
+      {
+        connectionId: 'connection',
+        actorId: 'alice',
+        clientId: 'client',
+        journeyId: 'journey'
+      }
+    ])
+  })
+
   it.each(['lookup', 'lease'] as const)(
     'returns an authorized read when the advisory %s fails',
     async (failure) => {
@@ -686,7 +712,7 @@ describe('in-flight read activity', () => {
 describe('periodic read receipt cleanup', () => {
   beforeEach(() => vi.clearAllMocks())
 
-  function receiptsFixture() {
+  function receiptsFixture(retainedPrefixLength = 0) {
     const now = new Date('2026-12-20T00:00:00Z')
     const db = mockDeep<PrismaClient>()
     const receipt = (
@@ -716,12 +742,36 @@ describe('periodic read receipt cleanup', () => {
         reportedAt: null
       })
     ]
+    const retainedPrefix = Array.from(
+      { length: retainedPrefixLength },
+      (_, index) =>
+        receipt(`a-retained-${String(index).padStart(6, '0')}`, {
+          failureCode: null
+        })
+    )
     let receipts = [
+      ...retainedPrefix,
       ...Array.from({ length: 205 }, (_, index) =>
         receipt(`expired-${String(index).padStart(3, '0')}`)
       ),
       ...witnesses
     ]
+    const matchesEligibility = (
+      row: McpReadExecution,
+      where?: Prisma.McpReadExecutionWhereInput
+    ) => {
+      const expiryFilter = where?.responseExpiresAt
+      return (
+        (!where?.failureCode || row.failureCode !== null) &&
+        (!where?.reportedAt || row.reportedAt !== null) &&
+        (typeof expiryFilter !== 'object' ||
+          expiryFilter === null ||
+          !('lte' in expiryFilter) ||
+          !(expiryFilter.lte instanceof Date) ||
+          (row.responseExpiresAt !== null &&
+            row.responseExpiresAt <= expiryFilter.lte))
+      )
+    }
     db.mcpReadExecution.findMany.mockImplementation(
       ({ take, where } = {}) =>
         Promise.resolve(
@@ -732,6 +782,7 @@ describe('periodic read receipt cleanup', () => {
                 typeof where.id?.gt !== 'string' ||
                 row.id > where.id.gt
             )
+            .filter((row) => matchesEligibility(row, where))
             .sort((left, right) => left.id.localeCompare(right.id))
             .slice(0, take ?? receipts.length)
         ) as never
@@ -741,12 +792,30 @@ describe('periodic read receipt cleanup', () => {
         typeof where?.id === 'object' && where.id !== null ? where.id.in : []
       const before = receipts.length
       receipts = receipts.filter(
-        ({ id }) => !Array.isArray(ids) || !ids.includes(id)
+        (row) =>
+          !Array.isArray(ids) ||
+          !ids.includes(row.id) ||
+          !matchesEligibility(row, where)
       )
       return Promise.resolve({ count: before - receipts.length }) as never
     })
-    return { db, now, witnesses, receipts: () => receipts }
+    return {
+      db,
+      now,
+      witnesses: [...retainedPrefix, ...witnesses],
+      receipts: () => receipts
+    }
   }
+
+  it('expires late-ordered failures across repeated restarts behind a long retained prefix', async () => {
+    const { db, now, witnesses, receipts } = receiptsFixture(10000)
+    for (const expectedCount of [100, 100, 5, 0]) {
+      const restartedCleanup = createJourneyReadCleanup(db, () => now)
+      expect(await restartedCleanup()).toBe(expectedCount)
+    }
+    expect(receipts()).toEqual(witnesses)
+    expect(db.mcpReadExecution.deleteMany).toHaveBeenCalledTimes(3)
+  })
 
   it('deletes at most 100 eligible failures per pass and preserves witnesses', async () => {
     const { db, now, witnesses, receipts } = receiptsFixture()
@@ -759,15 +828,10 @@ describe('periodic read receipt cleanup', () => {
 
     expect(await cleanup()).toBe(100)
     expect(db.mcpReadExecution.findMany).toHaveBeenCalledExactlyOnceWith({
-      where: {},
+      where: eligibility,
       orderBy: { id: 'asc' },
       take: 100,
-      select: {
-        id: true,
-        failureCode: true,
-        reportedAt: true,
-        responseExpiresAt: true
-      }
+      select: { id: true }
     })
     expect(db.mcpReadExecution.deleteMany).toHaveBeenCalledExactlyOnceWith({
       where: {
@@ -782,7 +846,7 @@ describe('periodic read receipt cleanup', () => {
     })
     expect(await cleanup()).toBe(100)
     expect(db.mcpReadExecution.findMany).toHaveBeenLastCalledWith(
-      expect.objectContaining({ where: { id: { gt: 'expired-099' } } })
+      expect.objectContaining({ where: eligibility })
     )
     expect(await cleanup()).toBe(5)
     expect(await cleanup()).toBe(0)
@@ -803,26 +867,29 @@ describe('periodic read receipt cleanup', () => {
     )
   })
 
-  it('advances past a full page of retained successes without a delete', async () => {
-    const { db, now } = receiptsFixture()
-    const cleanup = createJourneyReadCleanup(db, () => now)
-    db.mcpReadExecution.findMany.mockResolvedValueOnce(
-      Array.from({ length: 100 }, (_, index) => ({
-        id: `a-${String(index).padStart(3, '0')}`,
-        failureCode: null,
-        reportedAt: now,
-        responseExpiresAt: now
-      })) as never
-    )
-    expect(await cleanup()).toBe(0)
-    expect(db.mcpReadExecution.deleteMany).not.toHaveBeenCalled()
-    expect(await cleanup()).toBe(100)
-    expect(db.mcpReadExecution.findMany).toHaveBeenLastCalledWith(
-      expect.objectContaining({ where: { id: { gt: 'a-099' } } })
-    )
-  })
+  it.each<Partial<McpReadExecution>>([
+    { failureCode: null },
+    { reportedAt: null },
+    { responseExpiresAt: null },
+    { responseExpiresAt: new Date('2026-12-21') }
+  ])(
+    'preserves a selected receipt that becomes ineligible: %o',
+    async (changes) => {
+      const { db, now, receipts } = receiptsFixture()
+      const selected = receipts()[0]
+      db.mcpReadExecution.findMany.mockImplementationOnce(() => {
+        const page = [{ id: selected.id }]
+        Object.assign(selected, changes)
+        return Promise.resolve(page) as never
+      })
 
-  it('wraps the cursor to revisit receipts that expire on a later pass', async () => {
+      expect(await createJourneyReadCleanup(db, () => now)()).toBe(0)
+      expect(receipts()).toContain(selected)
+      expect(receipts()).toHaveLength(211)
+    }
+  )
+
+  it('revisits earlier-ordered receipts that expire on a later pass', async () => {
     const { db, now, receipts } = receiptsFixture()
     const cleanup = createJourneyReadCleanup(db, () => now)
     await cleanup()
@@ -833,7 +900,13 @@ describe('periodic read receipt cleanup', () => {
     expect(await cleanup()).toBe(1)
     expect(receipts().map(({ id }) => id)).not.toContain('future')
     expect(db.mcpReadExecution.findMany).toHaveBeenLastCalledWith(
-      expect.objectContaining({ where: {} })
+      expect.objectContaining({
+        where: {
+          failureCode: { not: null },
+          reportedAt: { not: null },
+          responseExpiresAt: { lte: now }
+        }
+      })
     )
   })
 
@@ -1368,6 +1441,37 @@ describe('dynamic private owner release', () => {
     })
   })
 
+  it('preserves ordinary read-size failures during output authorization', async () => {
+    const { invoke, db } = fixture()
+    vi.mocked(graphqlRequest).mockResolvedValue({
+      language: { id: '529', name: [{ value: 'English', primary: true }] }
+    })
+    db.journey.findUniqueOrThrow.mockResolvedValue({
+      languageId: '529',
+      chatButtons: Array.from({ length: 101 }, () => ({}))
+    } as never)
+    const request = readRequest.parse({
+      tool: 'journey_read',
+      input: { journeyId: 'journey', view: 'settings' }
+    })
+    const identity = { requestHash: fingerprint(request) }
+    const failure = {
+      contractVersion: '1',
+      kind: 'read_failure',
+      code: 'LIMIT_EXCEEDED'
+    }
+    const response = await invoke(request, identity)
+    expect(response.status).toBe(200)
+    expect(await response.json()).toEqual({ data: failure })
+    db.mcpReadExecution.findUnique.mockResolvedValue({
+      status: 'settled',
+      failureCode: 'LIMIT_EXCEEDED'
+    } as never)
+    expect(
+      (await invoke(request, identity, 'output', fingerprint(failure))).status
+    ).toBe(200)
+  })
+
   it.each(['allowed', 'revoked', 'expired'] as const)(
     'releases protected library search results only with a fresh decision (%s)',
     async (access) => {
@@ -1524,9 +1628,121 @@ describe('dynamic private owner release', () => {
     ).toBe(403)
   })
 
-  it.each(['image_upload', 'video_upload', 'image_generation'] as const)(
-    'settles an authorized %s key conflict and checks output without replaying allocation',
-    async (kind) => {
+  it.each(
+    (['video_upload', 'image_generation'] as const).flatMap((kind) =>
+      (['ready', 'failed'] as const).map((state) => ({ kind, state }))
+    )
+  )(
+    'requires the current $kind status hash and authorization after processing becomes $state',
+    async ({ kind, state }) => {
+      const { invoke, journey } = fixture(true)
+      const request = readRequest.parse({
+        tool: 'journey_media_status',
+        input: {
+          journeyId: 'journey',
+          jobId: permitId,
+          ...(kind === 'video_upload' ? { kind } : {}),
+          resume: false
+        }
+      })
+      const identity = {
+        mode: 'edit',
+        scope: 'journeys:edit',
+        requestHash: fingerprint(request)
+      }
+      let currentState = 'processing'
+      vi.mocked(postJson).mockImplementation(async (url) => {
+        if (url !== 'https://gateway.example/mcp/media')
+          return url.endsWith('/prepare') ? { permitId } : {}
+        return currentState === 'failed'
+          ? { errors: [{ extensions: { code: 'MEDIA_UPLOAD_FAILED' } }] }
+          : {
+              data: {
+                getMyMuxVideo: {
+                  id: permitId,
+                  readyToStream: currentState === 'ready',
+                  playbackId: currentState === 'ready' ? 'playback' : null,
+                  duration: 10
+                }
+              }
+            }
+      })
+      vi.stubGlobal(
+        'fetch',
+        vi.fn<typeof fetch>(async () =>
+          Response.json({
+            data: {
+              contractVersion: '1',
+              kind: 'media_job',
+              mediaKind: kind,
+              journeyId: 'journey',
+              jobId: permitId,
+              state: currentState,
+              ...(currentState === 'ready'
+                ? { asset: { source: 'upload', jobId: permitId } }
+                : {})
+            }
+          })
+        )
+      )
+      try {
+        const initial = await invoke(request, identity)
+        expect(initial.status).toBe(200)
+        const { data: processing } = await initial.json()
+        expect(processing.state).toBe('processing')
+        currentState = state
+        expect(
+          (await invoke(request, identity, 'output', fingerprint(processing)))
+            .status
+        ).toBe(403)
+        const observed = await invoke(request, {
+          ...identity,
+          requestId: randomUUID()
+        })
+        expect(observed.status).toBe(200)
+        const { data: current } = await observed.json()
+        expect(current.state).toBe(state)
+        if (state === 'ready') expect(current.asset).toBeDefined()
+        else expect(current.asset).toBeUndefined()
+        const hash = fingerprint(current)
+        expect((await invoke(request, identity, 'output', hash)).status).toBe(
+          200
+        )
+        currentState = state === 'ready' ? 'failed' : 'ready'
+        expect((await invoke(request, identity, 'output', hash)).status).toBe(
+          403
+        )
+        currentState = state
+        expect(
+          (
+            await invoke(
+              request,
+              { ...identity, expiresAt: Date.now() - 1 },
+              'output',
+              hash
+            )
+          ).status
+        ).toBe(403)
+        journey.team.userTeams = []
+        const revoked = await invoke(request, identity, 'output', hash)
+        expect(revoked.status).toBe(403)
+        expect(await revoked.json()).toEqual({
+          error: 'ACCESS_DENIED_OR_NOT_FOUND'
+        })
+      } finally {
+        vi.unstubAllGlobals()
+      }
+    }
+  )
+
+  it.each([
+    { kind: 'image_upload', code: 'IDEMPOTENCY_KEY_REUSED' },
+    { kind: 'video_upload', code: 'IDEMPOTENCY_KEY_REUSED' },
+    { kind: 'image_generation', code: 'IDEMPOTENCY_KEY_REUSED' },
+    { kind: 'image_generation', code: 'LIMIT_EXCEEDED' }
+  ] as const)(
+    'settles an authorized $kind $code and checks output without replaying allocation',
+    async ({ kind, code }) => {
       const { invoke, db, journey } = fixture(true)
       const request = readRequest.parse({
         tool: 'journey_media_start',
@@ -1554,7 +1770,7 @@ describe('dynamic private owner release', () => {
       const failure = {
         contractVersion: '1',
         kind: 'read_failure',
-        code: 'IDEMPOTENCY_KEY_REUSED'
+        code
       }
       const allocation = vi.fn(async () => ({
         errors: [
@@ -1571,7 +1787,7 @@ describe('dynamic private owner release', () => {
       const generation = vi.fn(async () =>
         Response.json(
           {
-            error: 'IDEMPOTENCY_KEY_REUSED'
+            error: code
           },
           { status: 403 }
         )
@@ -1585,12 +1801,12 @@ describe('dynamic private owner release', () => {
           where: { id: permitId },
           data: expect.objectContaining({
             status: 'settled',
-            failureCode: 'IDEMPOTENCY_KEY_REUSED'
+            failureCode: code
           })
         })
         db.mcpReadExecution.findUnique.mockResolvedValue({
           status: 'settled',
-          failureCode: 'IDEMPOTENCY_KEY_REUSED'
+          failureCode: code
         } as never)
         expect(
           (await invoke(request, identity, 'output', fingerprint(failure)))
@@ -1602,15 +1818,21 @@ describe('dynamic private owner release', () => {
               request,
               identity,
               'output',
-              fingerprint({ ...failure, code: 'LIMIT_EXCEEDED' })
+              fingerprint({ ...failure, code: 'REVISION_CONFLICT' })
             )
           ).status
         ).toBe(403)
         journey.aiEditingEnabled = false
-        expect(
-          (await invoke(request, identity, 'output', fingerprint(failure)))
-            .status
-        ).toBe(403)
+        const revoked = await invoke(
+          request,
+          identity,
+          'output',
+          fingerprint(failure)
+        )
+        expect(revoked.status).toBe(403)
+        expect(await revoked.json()).toEqual({
+          error: 'ACCESS_DENIED_OR_NOT_FOUND'
+        })
         journey.aiEditingEnabled = true
         db.journeyProfile.findUnique.mockResolvedValueOnce(null)
         expect(

@@ -2,7 +2,12 @@ import { randomUUID } from 'node:crypto'
 
 import { mockDeep } from 'vitest-mock-extended'
 
-import type { McpMediaExecution, McpMediaJob } from '@core/prisma/media/client'
+import {
+  type McpMediaCancellation,
+  type McpMediaExecution,
+  type McpMediaJob,
+  Prisma
+} from '@core/prisma/media/client'
 import { mockJourneyActivityOperations } from '@core/yoga/mcp/journeyActivity.mock'
 import { fingerprint, postJson, readRequest } from '@core/yoga/mcp/readContract'
 
@@ -283,8 +288,8 @@ function fixture(hooks: Parameters<typeof createMediaJobs>[3] = {}) {
     active: (value: number) => {
       active = value
     },
-    advance: () => {
-      now = new Date(now.getTime() + 3600001)
+    advance: (milliseconds = 3600001) => {
+      now = new Date(now.getTime() + milliseconds)
     },
     admit: () =>
       service.admit(context, {
@@ -297,6 +302,120 @@ function fixture(hooks: Parameters<typeof createMediaJobs>[3] = {}) {
 
 describe('media job owner with controlled database and authority', () => {
   afterEach(() => vi.useRealTimers())
+
+  it.each(['expired', 'fresh', 'retired'] as const)(
+    'clears %s cancellation results only once and preserves their permanent keys',
+    async (lifecycle) => {
+      vi.useFakeTimers({ now: new Date('2026-12-02T00:00:00Z') })
+      const f = fixture()
+      const id = await f.admit()
+      const outcome = await f.service.cancel(context, id, 'cancel-generation')
+      const cancellation = {
+        id: 'cancellation',
+        ...f.media.mcpMediaCancellation.create.mock.calls[0][0].data,
+        resultExpiresAt: new Date(
+          Date.now() + (lifecycle === 'expired' ? -1 : 86400000)
+        )
+      } as McpMediaCancellation
+      const cleared = {
+        ...cancellation,
+        id: 'cleared',
+        key: 'cleared',
+        outcome: null
+      }
+      const cancellations = [cancellation, cleared]
+      f.media.mcpMediaCancellation.findUnique.mockImplementation(({ where }) =>
+        resolved(
+          cancellations.find(
+            (row) =>
+              row.connectionId === where.connectionId_key?.connectionId &&
+              row.key === where.connectionId_key.key
+          ) ?? null
+        )
+      )
+      const changedRows: number[] = []
+      f.media.mcpMediaCancellation.updateMany.mockImplementation(
+        ({ where }) => {
+          const matching = cancellations.filter((row) => {
+            if (where?.connectionId && where.connectionId !== row.connectionId)
+              return false
+            if (where?.outcome?.not === Prisma.DbNull && row.outcome === null)
+              return false
+            const expires = where?.resultExpiresAt
+            if (
+              typeof expires === 'object' &&
+              'lte' in expires &&
+              expires.lte instanceof Date
+            )
+              return row.resultExpiresAt <= expires.lte
+            return true
+          })
+          for (const row of matching) row.outcome = null
+          changedRows.push(matching.length)
+          return resolved({ count: matching.length })
+        }
+      )
+      f.media.mcpMediaExecution.findMany.mockResolvedValue([])
+      f.media.mcpMediaJob.findMany.mockImplementation((args) =>
+        resolved(args?.where?.id ? [] : [f.jobs.get(id)!])
+      )
+      const authority = vi.mocked(postJson).getMockImplementation()!
+      vi.mocked(postJson).mockImplementation(async (url, ...args) => {
+        if (url.endsWith('/lifecycle'))
+          return {
+            connections: [
+              {
+                id: context.connectionId,
+                accountRetired: lifecycle === 'retired'
+              }
+            ]
+          }
+        return authority(url, ...args)
+      })
+
+      await f.service.recover()
+      expect(changedRows.reduce((total, count) => total + count, 0)).toBe(
+        lifecycle === 'fresh' ? 0 : 1
+      )
+      changedRows.length = 0
+
+      await f.service.recover()
+      expect(changedRows.every((count) => count === 0)).toBe(true)
+      expect(
+        cancellations.map(({ id, connectionId, key, jobId }) => ({
+          id,
+          connectionId,
+          key,
+          jobId
+        }))
+      ).toEqual([
+        {
+          id: 'cancellation',
+          connectionId: context.connectionId,
+          key: 'cancel-generation',
+          jobId: id
+        },
+        {
+          id: 'cleared',
+          connectionId: context.connectionId,
+          key: 'cleared',
+          jobId: id
+        }
+      ])
+      expect(cancellation.outcome).toEqual(
+        lifecycle === 'fresh' ? outcome : null
+      )
+      await expect(
+        f.service.cancel(context, id, 'cancel-generation')
+      ).resolves.toEqual(
+        lifecycle === 'fresh' ? outcome : { code: 'RESULT_EXPIRED' }
+      )
+      expect(f.media.mcpMediaCancellation.create).toHaveBeenCalledTimes(1)
+      await expect(f.service.cancel(context, id, 'cleared')).resolves.toEqual({
+        code: 'RESULT_EXPIRED'
+      })
+    }
+  )
 
   it('records activity before the journey lock and keeps it through a permission wait', async () => {
     let reached!: () => void
@@ -333,6 +452,40 @@ describe('media job owner with controlled database and authority', () => {
       await pending
     }
     expect(f.operations.size).toBe(0)
+  })
+
+  it('does not recreate retired Media-only activity during renewal or interrupt the primary request', async () => {
+    vi.useFakeTimers()
+    let reached!: () => void
+    let release!: () => void
+    const waiting = new Promise<void>((resolve) => {
+      reached = resolve
+    })
+    const permission = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const f = fixture({
+      beforeAccept: async () => {
+        reached()
+        await permission
+      }
+    })
+    const pending = f.admit()
+    await waiting
+    try {
+      expect(f.operations.size).toBe(1)
+      expect(f.journeys.mcpEditNamespace.upsert).not.toHaveBeenCalled()
+      await f.journeys.mcpJourneyActivityOperation.deleteMany({
+        where: { id: { in: [...f.operations.keys()] } }
+      })
+      await vi.advanceTimersByTimeAsync(90_000)
+      expect(f.operations.size).toBe(0)
+    } finally {
+      release()
+      await pending
+    }
+    expect(f.operations.size).toBe(0)
+    expect(vi.getTimerCount()).toBe(0)
   })
 
   it.each(['timeout', 'cancelled', 'permission denied'])(
@@ -644,28 +797,82 @@ describe('media job owner with controlled database and authority', () => {
     }
   )
 
-  it('enforces generation concurrency and dispatched usage before effects', async () => {
+  it.each(['concurrency', 'rolling usage'])(
+    'rejects generation over the %s quota before allocation or provider effects',
+    async (limit) => {
+      const f = fixture()
+      if (limit === 'concurrency') f.active(1)
+      else f.usage(10)
+      await expect(f.admit()).rejects.toThrow('LIMIT_EXCEEDED')
+      expect(f.jobs.size).toBe(0)
+      expect(f.allocations.size).toBe(0)
+      expect(f.media.mcpMediaJob.create).not.toHaveBeenCalled()
+      expect(f.providerCallCount()).toBe(0)
+    }
+  )
+
+  it('returns the original generation on an exact retry even when both quotas are full', async () => {
     const f = fixture()
+    const id = await f.start('image_generation')
     f.active(1)
-    await expect(
-      f.service.admit(context, {
-        kind: 'image_generation',
-        idempotencyKey: 'generate',
-        prompt: 'Explicit request'
-      })
-    ).rejects.toThrow('LIMIT_EXCEEDED')
-    f.active(0)
     f.usage(10)
-    await expect(
-      f.service.admit(context, {
-        kind: 'image_generation',
-        idempotencyKey: 'generate',
-        prompt: 'Explicit request'
-      })
-    ).rejects.toThrow('LIMIT_EXCEEDED')
-    expect(f.media.mcpMediaJob.create).not.toHaveBeenCalled()
-    expect(f.generation.dispatch).not.toHaveBeenCalled()
+    expect(await f.start('image_generation')).toBe(id)
+    expect(f.jobs.size).toBe(1)
+    expect(f.allocations.size).toBe(1)
+    expect(f.generation.dispatch).toHaveBeenCalledTimes(1)
   })
+
+  it('excludes a dispatch exactly 24 hours old and future dispatches from the rolling quota', async () => {
+    const f = fixture()
+    const oldest = new Date('2026-12-01T00:00:00.001Z')
+    const dispatches = [
+      oldest,
+      ...Array.from({ length: 9 }, () => new Date('2026-12-01T12:00:00Z')),
+      new Date('2026-12-03T00:00:00Z')
+    ]
+    f.media.mcpMediaJob.count.mockImplementation((args) => {
+      if (!args?.where?.dispatchedAt) return resolved(0)
+      const window = args.where.dispatchedAt as { gt: Date; lte: Date }
+      return resolved(
+        dispatches.filter((time) => time > window.gt && time <= window.lte)
+          .length
+      )
+    })
+    await expect(f.admit()).rejects.toThrow('LIMIT_EXCEEDED')
+    expect(f.jobs.size).toBe(0)
+    expect(f.allocations.size).toBe(0)
+    expect(f.providerCallCount()).toBe(0)
+    f.advance(1)
+    const id = await f.admit()
+    expect(f.jobs.has(id)).toBe(true)
+    expect(f.media.mcpMediaJob.count).toHaveBeenCalledWith({
+      where: {
+        userId: context.userId,
+        kind: 'image_generation',
+        dispatchedAt: {
+          gt: oldest,
+          lte: new Date('2026-12-02T00:00:00.001Z')
+        }
+      }
+    })
+    await f.service.resume(context, id)
+    expect(f.generation.dispatch).toHaveBeenCalledTimes(1)
+  })
+
+  it.each(['concurrency', 'rolling usage'])(
+    'hides the %s quota from a revoked caller',
+    async (limit) => {
+      const f = fixture()
+      if (limit === 'concurrency') f.active(1)
+      else f.usage(10)
+      f.deny()
+      await expect(f.admit()).rejects.toThrow('ACCESS_DENIED_OR_NOT_FOUND')
+      expect(f.media.mcpMediaJob.count).not.toHaveBeenCalled()
+      expect(f.jobs.size).toBe(0)
+      expect(f.allocations.size).toBe(0)
+      expect(f.providerCallCount()).toBe(0)
+    }
+  )
 
   it('dispatches after committing sending even when an advisory job lookup would fail', async () => {
     vi.useFakeTimers({ now: new Date('2026-12-02T00:00:00Z') })

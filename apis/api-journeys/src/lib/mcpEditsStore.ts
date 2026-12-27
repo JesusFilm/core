@@ -57,6 +57,59 @@ const connectionLifecycle = z.object({
   )
 })
 
+async function cleanupJourneyActivityOperations(
+  db: PrismaClient,
+  config: AuthorityConfig
+): Promise<number> {
+  let failed = 0
+  let after: string | undefined
+  while (true) {
+    const operations = await db.mcpJourneyActivityOperation.findMany({
+      where: after ? { id: { gt: after } } : {},
+      orderBy: { id: 'asc' },
+      take: 100,
+      select: { id: true, connectionId: true, actorId: true, clientId: true }
+    })
+    if (!operations.length) return failed
+    after = operations[operations.length - 1].id
+    try {
+      const { connections } = connectionLifecycle.parse(
+        await postJson(
+          new URL('/internal/reads/connections', config.authorityUrl).href,
+          {
+            connectionIds: [
+              ...new Set(operations.map(({ connectionId }) => connectionId))
+            ]
+          },
+          `Bearer ${config.authoritySecret}`
+        )
+      )
+      const retiredIds: string[] = []
+      for (const operation of operations) {
+        const connection = connections.find(
+          ({ id }) => id === operation.connectionId
+        )
+        if (
+          !connection ||
+          connection.userId !== operation.actorId ||
+          connection.clientId !== operation.clientId
+        ) {
+          failed++
+          continue
+        }
+        if (connection.revokedAt || connection.accountRetired)
+          retiredIds.push(operation.id)
+      }
+      if (retiredIds.length)
+        await db.mcpJourneyActivityOperation.deleteMany({
+          where: { id: { in: retiredIds } }
+        })
+    } catch {
+      failed += operations.length
+    }
+  }
+}
+
 /** Consent/result/inverse cleanup has no media participant. Namespace tombstones
  * remain permanently closed before any accepted-key marker is removed.
  */
@@ -74,6 +127,11 @@ export async function cleanupJourneyEdits(
         }
       }
     })
+  } catch {
+    failed++
+  }
+  try {
+    failed += await cleanupJourneyActivityOperations(db, config)
   } catch {
     failed++
   }
@@ -113,15 +171,6 @@ export async function cleanupJourneyEdits(
         const retired = Boolean(
           connection.revokedAt || connection.accountRetired
         )
-        if (retired) {
-          try {
-            await db.mcpJourneyActivityOperation.deleteMany({
-              where: { connectionId: namespace.id }
-            })
-          } catch {
-            failed++
-          }
-        }
         try {
           await db.$transaction(async (tx) => {
             await tx.$queryRaw`SELECT id FROM "McpEditNamespace" WHERE id = ${namespace.id} FOR UPDATE`
@@ -138,9 +187,9 @@ export async function cleanupJourneyEdits(
               }
             })
             if (retired) {
-              await tx.mcpEditNamespace.update({
-                where: { id: namespace.id },
-                data: { retiredAt: namespace.retiredAt ?? now }
+              await tx.mcpEditNamespace.updateMany({
+                where: { id: namespace.id, retiredAt: null },
+                data: { retiredAt: now }
               })
               await tx.mcpJourneyActivity.deleteMany({
                 where: { connectionId: namespace.id }
@@ -207,8 +256,11 @@ export async function cleanupJourneyEdits(
             await tx.mcpEditOperation.deleteMany({
               where: { namespaceId: namespace.id, effects: { none: {} } }
             })
-            await tx.mcpEditNamespace.update({
-              where: { id: namespace.id },
+            await tx.mcpEditNamespace.updateMany({
+              where: {
+                id: namespace.id,
+                OR: [{ actorId: { not: null } }, { clientId: { not: null } }]
+              },
               data: { actorId: null, clientId: null }
             })
           })

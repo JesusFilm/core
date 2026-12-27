@@ -1085,7 +1085,10 @@ export function createMediaJobs(
         }
         if (retired)
           await media.mcpMediaCancellation.updateMany({
-            where: { connectionId: job.connectionId },
+            where: {
+              connectionId: job.connectionId,
+              outcome: { not: Prisma.DbNull }
+            },
             data: { outcome: Prisma.DbNull }
           })
         if (retired)
@@ -1112,7 +1115,10 @@ export function createMediaJobs(
       }
     })
     await media.mcpMediaCancellation.updateMany({
-      where: { resultExpiresAt: { lte: new Date() } },
+      where: {
+        resultExpiresAt: { lte: new Date() },
+        outcome: { not: Prisma.DbNull }
+      },
       data: { outcome: Prisma.DbNull }
     })
   }
