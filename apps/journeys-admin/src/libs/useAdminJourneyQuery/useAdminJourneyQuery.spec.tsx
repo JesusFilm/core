@@ -40,6 +40,7 @@ import {
   TeamUpdate,
   TeamUpdateVariables
 } from '../../../__generated__/TeamUpdate'
+import { campaign } from '../../components/CampaignEditor/data'
 import {
   AppliedJourneyUpdate,
   JourneyUpdateContext
@@ -88,6 +89,7 @@ import {
 } from '../apolloClient/EditorSnapshotLink'
 import { MutationActivityLink } from '../apolloClient/MutationActivityLink/MutationActivityLink'
 import { MutationQueueLink } from '../apolloClient/MutationQueueLink'
+import { CAMPAIGN_CREATE } from '../useCampaignCreateMutation'
 import { CREATE_CLOUDFLARE_TEAM_UPLOAD_BY_FILE } from '../useCloudflareTeamUploadByFileMutation/useCloudflareTeamUploadByFileMutation'
 import { CREATE_CLOUDFLARE_TEAM_UPLOAD_BY_URL } from '../useCloudflareTeamUploadByUrlMutation/useCloudflareTeamUploadByUrlMutation'
 import { CREATE_HOST } from '../useHostCreateMutation/useHostCreateMutation'
@@ -663,6 +665,8 @@ describe('automatic Admin snapshot application', () => {
         'settles during the entry read'
       ].flatMap((timing) =>
         [
+          'Campaign creation with different Host',
+          'Campaign creation with absent Host',
           'Default Journey replacement with different Host',
           'Default Journey replacement with absent Host',
           'Default Journey selection with different Host',
@@ -725,6 +729,27 @@ describe('automatic Admin snapshot application', () => {
         write === 'Default Journey selection of opened Journey'
       let savedJourney = nextJourney
       const { mutation, variables, data, operationName } = (() => {
+        if (write.startsWith('Campaign creation'))
+          return {
+            mutation: CAMPAIGN_CREATE,
+            variables: {
+              input: {
+                teamId: 'team-a',
+                title: nextJourney.id,
+                defaultLanguageId: '529'
+              }
+            },
+            data: {
+              campaignCreate: {
+                ...campaign,
+                id: 'new-campaign',
+                teamId: 'team-a',
+                team: { ...campaign.team, id: 'team-a' },
+                title: nextJourney.id
+              }
+            },
+            operationName: 'CampaignCreate'
+          }
         if (write.startsWith('Default Journey replacement'))
           return {
             mutation: UPDATE_JOURNEY_COLLECTION,

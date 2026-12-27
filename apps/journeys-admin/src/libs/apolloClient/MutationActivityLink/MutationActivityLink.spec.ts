@@ -16,6 +16,47 @@ const mutation = parse(`
 describe('MutationActivityLink', () => {
   it.each([
     {
+      name: 'an aliased Campaign creation with renamed variables',
+      document: `mutation Create($form: CampaignCreateInput!) {
+        created: campaignCreate(input: $form) { id }
+      }`,
+      variables: {
+        form: {
+          teamId: 'authorization-team',
+          title: 'journey-b',
+          defaultLanguageId: 'journey-b'
+        }
+      },
+      data: { created: { id: 'new-campaign' } },
+      targets: []
+    },
+    {
+      name: 'literal Campaign creation arguments',
+      document: `mutation Create {
+        campaignCreate(input: { teamId: "authorization-team", title: "journey-b", defaultLanguageId: "journey-b" }) { id }
+      }`,
+      variables: {},
+      data: { campaignCreate: { id: 'new-campaign' } },
+      targets: []
+    },
+    {
+      name: 'a Campaign creation combined with genuine shared writes',
+      document: `mutation CreateAndRename {
+        campaignCreate(input: { teamId: "authorization-team", title: "journey-b", defaultLanguageId: "journey-b" }) { id }
+        journeyUpdate(id: "written-journey", input: { title: "journey-b" }) { id }
+        teamUpdate(id: "written-team", input: { title: "journey-b" }) { id }
+        hostUpdate(id: "written-host", teamId: "authorization-team", input: { title: "journey-b" }) { id }
+      }`,
+      variables: {},
+      data: {
+        campaignCreate: { id: 'new-campaign' },
+        journeyUpdate: { id: 'written-journey' },
+        teamUpdate: { id: 'written-team' },
+        hostUpdate: { id: 'written-host' }
+      },
+      targets: ['written-journey', 'written-team', 'written-host']
+    },
+    {
       name: 'an aliased Default Journey replacement with renamed variables',
       document: `mutation Replace($collection: ID!, $form: JourneyCollectionUpdateInput!) {
         replaced: journeyCollectionUpdate(id: $collection, input: $form) { id journeys { id } }
