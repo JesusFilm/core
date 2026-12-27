@@ -34,7 +34,10 @@ import type { createVideoByDirectUpload } from '../schema/mux/video/service'
 import { resolveJourneyUploadTeamId } from './journeysAccess/journeysAccess'
 import { mediaJourneyWhere } from './mcpMediaAccess'
 import { reserveMediaAllocation } from './mcpMediaAllocation'
-import { retainUndispatchedUpload } from './mcpMediaUploadEvidence'
+import {
+  retainUndispatchedUpload,
+  withUploadUserLock
+} from './mcpMediaUploadEvidence'
 import type { UploadExecutor } from './mcpMediaUploadExecution'
 
 export interface McpUploadContext {
@@ -435,14 +438,17 @@ export async function allocateMcpVideoUpload(
     async (id) => {
       try {
         const { id: uploadId, uploadUrl } = await create(id)
-        await prisma.mcpMediaAllocation.updateMany({
-          where: {
-            resourceId: id,
-            kind: 'video_upload',
-            uploadProviderId: null
-          },
-          data: { uploadProviderId: uploadId }
-        })
+        await withUploadUserLock(prisma, context.userId, (tx) =>
+          tx.mcpMediaAllocation.updateMany({
+            where: {
+              resourceId: id,
+              kind: 'video_upload',
+              userId: context.userId,
+              uploadProviderId: null
+            },
+            data: { uploadProviderId: uploadId }
+          })
+        )
         return await prisma.muxVideo.update({
           ...query,
           where: { id },

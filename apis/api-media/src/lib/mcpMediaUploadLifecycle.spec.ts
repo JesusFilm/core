@@ -348,6 +348,54 @@ describe('upload lifecycle observations', () => {
     expect([...f.allocations.values()][0].uploadTerminal).toBeNull()
   })
 
+  it('observes a Mux identity retained after a null-identity lease and ordinary deletion', async () => {
+    const f = fixture('video_upload')
+    const allocation = [...f.allocations.values()][0]
+    allocation.uploadProviderId = null
+    f.records.clear()
+    prismaMock.muxVideo.findUnique.mockResolvedValue(null)
+    const entered = deferred()
+    const release = deferred()
+    const observe = vi
+      .fn()
+      .mockImplementationOnce(async () => {
+        entered.resolve()
+        await release.promise
+        return {}
+      })
+      .mockResolvedValue({ terminal: 'mux_upload:timed_out' })
+    const worker = createUploadLifecycle(prismaMock, observe)
+    const pending = worker.recover()
+    await entered.promise
+    await prismaMock.$transaction((tx) =>
+      tx.mcpMediaAllocation.update({
+        where: {
+          connectionId_key: {
+            connectionId: allocation.connectionId,
+            key: allocation.key
+          }
+        },
+        data: { uploadProviderId: 'late-upload-id' }
+      })
+    )
+    release.resolve()
+    await pending
+    expect(allocation).toMatchObject({
+      uploadProviderId: 'late-upload-id',
+      uploadTerminal: null,
+      uploadObservedAt: null
+    })
+    vi.setSystemTime(new Date(Date.now() + 300000))
+    await worker.recover()
+    expect(observe).toHaveBeenLastCalledWith({
+      kind: 'video_upload',
+      resourceId: allocation.resourceId,
+      uploadProviderId: 'late-upload-id',
+      uploadAssetId: null
+    })
+    expect(allocation.uploadTerminal).toBe('mux_upload:timed_out')
+  })
+
   it.each(['errored', 'cancelled', 'timed_out'] as const)(
     'releases only provider-confirmed Mux %s',
     async (status) => {

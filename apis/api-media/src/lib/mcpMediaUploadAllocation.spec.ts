@@ -297,6 +297,87 @@ describe('Media upload allocation lifecycle', () => {
     expect(prismaMock.mcpMediaJob.create).not.toHaveBeenCalled()
   })
 
+  it.each([false, true])(
+    'retains a returned Mux identity after a concurrent lease with ordinary deletion %s',
+    async (deleted) => {
+      const f = fixture('video_upload')
+      const providerEntered = deferred()
+      const providerRelease = deferred()
+      const leaseEntered = deferred()
+      const leaseRelease = deferred()
+      const retentionEntered = deferred()
+      const provider = f.provider.getMockImplementation()!
+      f.provider.mockImplementationOnce(async (id) => {
+        providerEntered.resolve()
+        await providerRelease.promise
+        return provider(id)
+      })
+      const pending = f.allocate()
+      const result = deleted
+        ? expect(pending).rejects.toThrow('DEPENDENCY_UNAVAILABLE')
+        : expect(pending).resolves.toMatchObject({ uploadId: 'mux-upload-id' })
+      await providerEntered.promise
+      const original = [...f.allocations.values()][0]
+      if (deleted) {
+        f.records.delete(original.resourceId)
+        f.delegate.update.mockRejectedValueOnce(new Error('Missing video'))
+      }
+      const lease = prismaMock.$transaction(async (tx) => {
+        await tx.$queryRaw`SELECT "userId" FROM "McpMediaUser" WHERE "userId" = ${original.userId} FOR UPDATE`
+        const snapshot = structuredClone(
+          await tx.mcpMediaAllocation.findUniqueOrThrow({
+            where: {
+              connectionId_key: {
+                connectionId: original.connectionId,
+                key: original.key
+              }
+            }
+          })
+        )
+        leaseEntered.resolve()
+        await leaseRelease.promise
+        await tx.mcpMediaAllocation.update({
+          where: {
+            connectionId_key: {
+              connectionId: original.connectionId,
+              key: original.key
+            }
+          },
+          data: {
+            uploadProviderId: snapshot.uploadProviderId,
+            uploadAssetId: snapshot.uploadAssetId,
+            uploadNextObservationAt: new Date(Date.now() + 300000)
+          }
+        })
+      })
+      await leaseEntered.promise
+      const transaction = prismaMock.$transaction.getMockImplementation()!
+      prismaMock.$transaction.mockImplementation((...args) => {
+        retentionEntered.resolve()
+        return transaction(...args)
+      })
+      const update =
+        prismaMock.mcpMediaAllocation.updateMany.getMockImplementation()!
+      prismaMock.mcpMediaAllocation.updateMany.mockImplementation((...args) => {
+        const updated = update(...args)
+        retentionEntered.resolve()
+        return updated
+      })
+      providerRelease.resolve()
+      await retentionEntered.promise
+      leaseRelease.resolve()
+      await lease
+      await result
+      expect([...f.allocations.values()][0]).toMatchObject({
+        uploadProviderId: 'mux-upload-id',
+        uploadAssetId: null,
+        uploadTerminal: null
+      })
+      expect(f.provider).toHaveBeenCalledOnce()
+      expect(f.records.size).toBe(deleted ? 0 : 1)
+    }
+  )
+
   it.each(['image_upload', 'video_upload'] as const)(
     'replays the exact %s allocation without another provider call',
     async (kind) => {
