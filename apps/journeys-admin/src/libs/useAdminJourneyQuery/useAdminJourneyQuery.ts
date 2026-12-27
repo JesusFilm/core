@@ -72,6 +72,7 @@ function getJourneyEntityIds(journey?: GetAdminJourney['journey']): string[] {
     ...(journey?.userJourneys ?? []),
     ...(journey?.journeyCustomizationFields ?? []),
     journey?.host,
+    journey?.team,
     journey?.journeyTheme,
     journey?.primaryImageBlock,
     journey?.creatorImageBlock,
