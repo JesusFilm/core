@@ -7,9 +7,8 @@ export function hasTouchScreen(): boolean {
     if (mQ?.media === '(pointer:coarse)') {
       hasTouchScreen = !!mQ.matches
     } else if ('orientation' in window) {
-      hasTouchScreen = true // deprecated, but good fallback
+      hasTouchScreen = true
     } else {
-      // Only as a last resort, fall back to user agent sniffing
       const UA = (navigator as Navigator).userAgent
       hasTouchScreen =
         /\b(BlackBerry|webOS|iPhone|IEMobile)\b/i.test(UA) ||
@@ -19,7 +18,6 @@ export function hasTouchScreen(): boolean {
   return hasTouchScreen
 }
 
-// TODO: should only resort to user agent sniffing as a last resport
 export function isIPhone(): boolean {
   if (
     typeof navigator === 'undefined' ||
@@ -31,7 +29,6 @@ export function isIPhone(): boolean {
   return userAgent.includes('iPhone')
 }
 
-// TODO: should only resort to user agent sniffing as a last resport
 export function isIOS(): boolean {
   if (
     typeof navigator === 'undefined' ||
@@ -43,7 +40,6 @@ export function isIOS(): boolean {
   return /iPad|iPhone|Macintosh|iPod/.test(userAgent)
 }
 
-// TODO: should only resort to user agent sniffing as a last resport
 export function isIOSTouchScreen(): boolean {
   if (
     typeof navigator === 'undefined' ||
@@ -60,7 +56,6 @@ export function isIOSTouchScreen(): boolean {
   )
 }
 
-// TODO: should only resort to user agent sniffing as a last resport
 export function isMobile(): boolean {
   if (
     typeof navigator === 'undefined' ||

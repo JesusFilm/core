@@ -8,13 +8,11 @@
 export function hardenPrompt(prompt: string): string {
   if (prompt == null) return ''
 
-  // Escape special characters to prevent breaking out of markers
   const escaped = prompt
-    .replace(/\\/g, '\\\\') // Escape backslashes first
-    .replace(/`/g, '\\`') // Escape backticks
-    .replace(/«/g, '\\u00AB') // Escape opening guillemet
-    .replace(/»/g, '\\u00BB') // Escape closing guillemet
+    .replace(/\\/g, '\\\\')
+    .replace(/`/g, '\\`')
+    .replace(/«/g, '\\u00AB')
+    .replace(/»/g, '\\u00BB')
 
-  // Use guillemets (angle quotes) as boundary markers
   return `«${escaped}»`
 }

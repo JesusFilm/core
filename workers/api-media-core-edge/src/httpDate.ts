@@ -65,7 +65,11 @@ interface Timestamp {
   second: number
 }
 
-function rawUtc(time: Timestamp): number {
+function clampLeapSecond(second: number): number {
+  return Math.min(second, 59)
+}
+
+function utcWithLiteralYear(time: Timestamp): number {
   const date = new Date(
     Date.UTC(2000, time.month, time.day, time.hour, time.minute, time.second)
   )
@@ -73,8 +77,8 @@ function rawUtc(time: Timestamp): number {
   return date.getTime()
 }
 
-function utc(time: Timestamp): number | null {
-  const result = rawUtc(time)
+function utcIfDayExists(time: Timestamp): number | null {
+  const result = utcWithLiteralYear(time)
   return new Date(result).getUTCDate() === time.day ? result : null
 }
 
@@ -113,12 +117,12 @@ export function parseHttpDate(
     day: Number(parts.day),
     hour,
     minute,
-    second: Math.min(second, 59)
+    second: clampLeapSecond(second)
   }
-  if (parts.year.length === 4) return utc(timestamp)
+  if (parts.year.length === 4) return utcIfDayExists(timestamp)
 
   const boundary = fiftyYearsAfter(now)
   let year = (Math.floor(now.getUTCFullYear() / 100) + 1) * 100 + timestamp.year
-  while (rawUtc({ ...timestamp, year }) > boundary) year -= 100
-  return utc({ ...timestamp, year })
+  while (utcWithLiteralYear({ ...timestamp, year }) > boundary) year -= 100
+  return utcIfDayExists({ ...timestamp, year })
 }

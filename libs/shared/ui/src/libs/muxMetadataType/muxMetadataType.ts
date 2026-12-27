@@ -6,16 +6,16 @@
 export interface MuxMetadata extends HighPriority, Optional, Overridable {}
 
 interface HighPriority {
-  env_key: string // From Mux dashboard
+  env_key: string
   video_id?: string
   video_title?: string
-  video_user_id?: string // Unique ID
+  video_user_id?: string
 }
 
 interface Optional {
   experiment_name?: string
   page_type?: string
-  player_init_time?: number //Milliseconds since Epoch
+  player_init_time?: number
   player_name?: string
   player_version?: string
   sub_property_id?: string
@@ -25,7 +25,7 @@ interface Optional {
   video_content_type?: string
   view_drm_type?: string
   view_drm_level?: string
-  video_duration?: number //Milliseconds
+  video_duration?: number
   video_encoding_variant?: string
   video_language_code?: string
   video_producer?: string
@@ -33,7 +33,7 @@ interface Optional {
   video_stream_type?: string
   video_variant_name?: string
   video_variant_id?: string
-  view_session_id?: string // Unique ID
+  view_session_id?: string
   view_dropped?: boolean
   client_application_name?: string
   client_application_version?: string
@@ -62,23 +62,23 @@ interface Optional {
 
 interface Overridable {
   browser?: string
-  browser_version?: string // Version (e.g. 66.0.3359.158)
+  browser_version?: string
   cdn?: string
   operating_system?: string
   operating_system_version?: string
-  page_url?: string // URL
+  page_url?: string
   player_autoplay?: boolean
-  player_height?: number // Logical pixels
-  player_instance_id?: string // Unique ID
+  player_height?: number
+  player_instance_id?: string
   player_language?: string
-  player_poster?: string // URL
+  player_poster?: string
   player_preload?: boolean
   player_remote_played?: boolean
   player_software_name?: string
   player_software_version?: string
-  player_source_height?: number // Pixels
-  player_source_width?: number // Pixels
-  player_width?: number // Logical pixels
+  player_source_height?: number
+  player_source_width?: number
+  player_width?: number
   source_type?: string
   used_fullscreen?: boolean
   viewer_connection_type?: string

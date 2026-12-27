@@ -1,9 +1,3 @@
-/**
- * A small, dependency-free user-agent classifier for the queue consumer. It
- * only needs to be good enough for dashboard breakdowns (device class, OS,
- * browser); the raw user agent is dropped after parsing and never stored.
- */
-
 export type DeviceClass = 'mobile' | 'tablet' | 'desktop' | 'bot' | 'unknown'
 
 export type OperatingSystem =
@@ -62,7 +56,6 @@ function detectOs(userAgent: string): OperatingSystem {
 }
 
 function detectBrowser(userAgent: string): Browser {
-  // Order matters: most of these also carry "Chrome" and "Safari" tokens.
   if (/Edg(e|A|iOS)?\//.test(userAgent)) return 'Edge'
   if (/SamsungBrowser\//.test(userAgent)) return 'Samsung Internet'
   if (/OPR\/|Opera/.test(userAgent)) return 'Opera'

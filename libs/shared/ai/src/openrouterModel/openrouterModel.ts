@@ -2,15 +2,10 @@ import { openrouter } from '@openrouter/ai-sdk-provider'
 
 type AIModel = ReturnType<typeof openrouter.chat>
 
-/**
- * An AI operation receives the resolved model and an {@link AbortSignal}.
- *
- * Operations should forward the signal to the underlying AI SDK call
- * (e.g. `generateText({ abortSignal })`) so a hung request can be
- * cancelled when the per-request timeout elapses. Operations that ignore
- * the signal still run, but will not be cancellable on timeout.
- */
-type AIOperation<T> = (model: AIModel, abortSignal: AbortSignal) => Promise<T>
+export type AIOperation<T> = (
+  model: AIModel,
+  abortSignal: AbortSignal
+) => Promise<T>
 
 const DEFAULT_MAX_RETRIES = 3
 const BACKOFF_BASE_MS = 1000
@@ -29,8 +24,15 @@ export class AiRequestTimeoutError extends Error {
   }
 }
 
+class ModelSwitchedError extends Error {
+  constructor() {
+    super('Another call already switched the session to a different model')
+    this.name = 'ModelSwitchedError'
+  }
+}
+
 function getMaxRetries(): number {
-  const envValue = process.env.GEMINI_MAX_RETRIES?.trim()
+  const envValue = process.env.AI_MAX_RETRIES?.trim()
   if (envValue == null || envValue === '') return DEFAULT_MAX_RETRIES
   const parsed = Number(envValue)
   if (!Number.isInteger(parsed) || parsed < 0) return DEFAULT_MAX_RETRIES
@@ -68,11 +70,6 @@ function isFallbackEligible(error: unknown): boolean {
   return code === 429 || code === 403
 }
 
-/**
- * Runs a single operation attempt, aborting it if it does not settle within
- * `timeoutMs`. A timed-out attempt rejects with {@link AiRequestTimeoutError}
- * regardless of how the underlying SDK surfaces the abort.
- */
 async function runWithTimeout<T>(
   model: AIModel,
   operation: AIOperation<T>,
@@ -81,14 +78,16 @@ async function runWithTimeout<T>(
   const controller = new AbortController()
   if (timeoutMs <= 0) return operation(model, controller.signal)
 
-  const timer = setTimeout(() => {
-    controller.abort(new AiRequestTimeoutError(timeoutMs))
-  }, timeoutMs)
+  const timeoutError = new AiRequestTimeoutError(timeoutMs)
+  const timedOut = new Promise<never>((_resolve, reject) => {
+    controller.signal.addEventListener('abort', () => reject(timeoutError))
+  })
+  const timer = setTimeout(() => controller.abort(timeoutError), timeoutMs)
 
   try {
-    return await operation(model, controller.signal)
+    return await Promise.race([operation(model, controller.signal), timedOut])
   } catch (error) {
-    if (controller.signal.aborted) throw new AiRequestTimeoutError(timeoutMs)
+    if (controller.signal.aborted) throw timeoutError
     throw error
   } finally {
     clearTimeout(timer)
@@ -100,7 +99,7 @@ async function retryWithBackoff<T>(
   operation: AIOperation<T>,
   maxRetries: number,
   timeoutMs: number,
-  shouldAbort?: () => boolean
+  hasSwitchedModel?: () => boolean
 ): Promise<T> {
   const clampedMaxRetries = Math.max(0, maxRetries)
   let lastError: unknown
@@ -108,7 +107,7 @@ async function retryWithBackoff<T>(
     if (attempt > 0) {
       const delayMs = BACKOFF_BASE_MS * Math.pow(2, attempt - 1)
       await new Promise((resolve) => setTimeout(resolve, delayMs))
-      if (shouldAbort?.()) break
+      if (hasSwitchedModel?.()) throw new ModelSwitchedError()
     }
     try {
       return await runWithTimeout(model, operation, timeoutMs)
@@ -143,8 +142,8 @@ export function createOpenrouterFallbackSession(
   const timeoutMs = getRequestTimeoutMs()
   let activeModelIndex = 0
 
-  const hasAborted = (snapshot: number): boolean =>
-    activeModelIndex !== snapshot
+  const hasSwitchedFrom = (modelIndex: number): boolean =>
+    activeModelIndex !== modelIndex
 
   return {
     async execute<T>(operation: AIOperation<T>): Promise<T> {
@@ -157,9 +156,10 @@ export function createOpenrouterFallbackSession(
             operation,
             maxRetries,
             timeoutMs,
-            () => hasAborted(modelIndex)
+            () => hasSwitchedFrom(modelIndex)
           )
         } catch (error) {
+          if (error instanceof ModelSwitchedError) continue
           if (!isFallbackEligible(error)) throw error
 
           if (activeModelIndex < models.length - 1) {

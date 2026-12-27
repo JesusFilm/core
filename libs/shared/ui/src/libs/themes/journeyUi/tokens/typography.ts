@@ -6,8 +6,6 @@ import {
   baseTypographyUrdu
 } from '../../base/tokens/typography'
 
-// should match base values until we have a need for different values
-
 declare module '@mui/material/styles' {
   interface TypographyPropsVariantOverrides {
     button: false

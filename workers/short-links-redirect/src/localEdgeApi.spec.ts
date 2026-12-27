@@ -9,7 +9,6 @@ import { clearDomainCache } from './store'
 
 const API = 'http://localhost:8788/client/v4/accounts/account'
 
-/** One request through the `wrangler dev` entry, the way api-media's Cloudflare client sends it. */
 async function localRequest(
   url: string,
   init: RequestInit = {}
@@ -140,8 +139,7 @@ describe('local edge API', () => {
     expect(response.status).toBe(400)
   })
 
-  it('answers 404 for Cloudflare endpoints it does not implement', async () => {
-    // the single-key write: api-media must not use it (it stores a wrapper)
+  it('answers 404 for the single-key write, which api-media must not use', async () => {
     const response = await localRequest(
       `${API}/storage/kv/namespaces/SHORT_LINKS_KV/values/some-key`,
       { method: 'PUT', body: '{}' }

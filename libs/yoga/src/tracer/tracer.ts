@@ -17,7 +17,6 @@ import { PrismaInstrumentation } from '@prisma/instrumentation'
 
 const envAttributes = process.env.OTEL_RESOURCE_ATTRIBUTES ?? ''
 
-// Parse the environment variable string into an object
 const attributes = envAttributes
   .split(',')
   .reduce<Record<string, string>>((acc, curr) => {
@@ -36,13 +35,6 @@ const resource = resourceFromAttributes({
 export const provider = new NodeTracerProvider({
   resource,
   spanProcessors: [
-    // Batch, not Simple: SimpleSpanProcessor serializes and sends one gRPC
-    // export per finished span on the request thread, and the OTLP exporter
-    // drops any export once 30 are in flight ('Concurrent export limit
-    // reached'). A heavy operation ends dozens of Prisma spans at once, so
-    // spans went missing from prod traces. Batching sends one export per
-    // second (or per 512 spans) and queues up to 2048 between exports.
-    // Up to a second of spans can be lost when a task stops.
     new BatchSpanProcessor(
       new OTLPTraceExporter({
         url: 'http://0.0.0.0:4317'
@@ -57,8 +49,6 @@ provider.register()
 registerInstrumentations({
   instrumentations: [
     new HttpInstrumentation({
-      // Health checks: the readiness endpoint, and Yoga's /health liveness
-      // endpoint that load balancers may poll every few seconds.
       ignoreIncomingRequestHook: (req) =>
         (req.url?.includes('/.well-known/apollo/server-health') ?? false) ||
         req.url === '/health' ||

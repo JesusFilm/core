@@ -33,7 +33,7 @@ function weakMatch(header: string, etag: string): boolean {
   return entityTags(header).some((tag) => opaque(tag) === opaque(etag))
 }
 
-function lastModified(object: Validators): number {
+function lastModifiedAsSent(object: Validators): number {
   return Math.floor(object.uploaded.getTime() / 1000) * 1000
 }
 
@@ -53,7 +53,7 @@ export function evaluatePreconditions(
     const ifUnmodifiedSince = parseHttpDate(headers.get('if-unmodified-since'))
     if (
       ifUnmodifiedSince !== null &&
-      lastModified(object) > ifUnmodifiedSince
+      lastModifiedAsSent(object) > ifUnmodifiedSince
     ) {
       return 'failed'
     }
@@ -64,7 +64,10 @@ export function evaluatePreconditions(
     return weakMatch(ifNoneMatch, object.httpEtag) ? 'not-modified' : 'proceed'
   }
   const ifModifiedSince = parseHttpDate(headers.get('if-modified-since'))
-  if (ifModifiedSince !== null && lastModified(object) <= ifModifiedSince) {
+  if (
+    ifModifiedSince !== null &&
+    lastModifiedAsSent(object) <= ifModifiedSince
+  ) {
     return 'not-modified'
   }
   return 'proceed'

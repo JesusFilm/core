@@ -7,7 +7,7 @@ Not a domain — the shared vocabulary of calling LLM providers (`libs/shared/ai
 ### Model resilience
 
 **Fallback Session**:
-A short-lived, process-local object holding "which model are we on" state across several AI calls that belong to one logical piece of work. Once a model is Exhausted, every later call in the same session skips straight to the next model — including calls already sleeping between retries, which abort and re-route. Two flavors: the Gemini session (one primary + one fallback model) and the OpenRouter session (an ordered Model Chain).
+A short-lived, process-local object holding "which model are we on" state across several AI calls that belong to one logical piece of work. Once a model is Exhausted, every later call in the same session skips straight to the next model — including calls already sleeping between retries, which abort and re-route. The session walks an ordered Model Chain.
 _Avoid_: "session" unqualified (collides with visitor/browser sessions — this is neither)
 
 **Model Chain**:
@@ -17,7 +17,7 @@ The ordered list of OpenRouter model names a session walks through, first to las
 A model that has burned all its retries on rate limits, or hit any other Fallback-Eligible Error. Exhaustion is permanent for the session — the session never returns to an earlier model.
 
 **Fallback-Eligible Error**:
-An error that advances the session to the next model rather than surfacing: rate limit (429), key/quota denial (403), or a request timeout. Anything else (bad request, auth, content) is the caller's problem and is thrown immediately. The Gemini flavor is narrower — only 429 is eligible.
+An error that advances the session to the next model rather than surfacing: rate limit (429), key/quota denial (403), or a request timeout. Anything else (bad request, auth, content) is the caller's problem and is thrown immediately.
 
 ### Prompt safety
 
@@ -50,6 +50,3 @@ The vision helper that asks a Model Chain for a 1–2 sentence description of an
 
 **"Card" collision**:
 A Simple Card is not the Journeys context's `CardBlock` — it corresponds to a whole Step (plus its Card). Say "Simple Card" when in this vocabulary.
-
-**Env-name trap**:
-`GEMINI_MAX_RETRIES` governs retry counts for _both_ flavors, including OpenRouter sessions that never touch Gemini.

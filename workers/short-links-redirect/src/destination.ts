@@ -1,4 +1,3 @@
-/** Query parameters the short URL consumes itself and never forwards. */
 const STRIPPED_PARAMS: ReadonlySet<string> = new Set(['qr'])
 
 /**

@@ -5,15 +5,6 @@ import { createStubModel } from '../testModel'
 
 import { getImageDescription } from './getImageDescription'
 
-/**
- * Runs the real `generateText` against a stub model rather than mocking the
- * `ai` module, so the SDK's own prompt handling actually executes. That matters
- * because the image reaching the model is the whole point of this function, and
- * the SDK normalises the content part we hand it — a breakage there surfaces as
- * a runtime throw or a silently dropped image, never as a type error.
- */
-
-// Only the model-resolution seam is mocked — `ai` itself stays real.
 vi.mock('../openrouterModel', () => ({
   withOpenrouterFallback: vi.fn()
 }))
@@ -39,8 +30,6 @@ describe('getImageDescription', () => {
   it('sends the image and prompt to the model and returns the description', async () => {
     const model = createStubModel({
       text: 'A person standing on a hill',
-      // Real vision providers declare the URL schemes they accept; without
-      // this the SDK downloads the image itself and the test hits the network.
       supportedUrls: { 'image/*': [/^https?:\/\//] }
     })
     vi.mocked(withOpenrouterFallback).mockImplementation((operation) =>
@@ -55,8 +44,6 @@ describe('getImageDescription', () => {
 
     expect(description).toBe('A person standing on a hill')
 
-    // The SDK resolves our string `data` to a URL reference rather than
-    // inlining it as base64 — the image must reach the model as a link.
     const [call] = model.doGenerateCalls
     expect(call.prompt).toHaveLength(1)
     expect(call.prompt[0].role).toBe('user')

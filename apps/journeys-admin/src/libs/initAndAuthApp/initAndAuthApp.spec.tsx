@@ -1,4 +1,4 @@
-import { ApolloClient, NormalizedCacheObject } from '@apollo/client'
+import { ApolloClient } from '@apollo/client'
 import { LDClient } from '@launchdarkly/node-server-sdk'
 import { signInAnonymously } from 'firebase/auth'
 import { SSRConfig } from 'next-i18next/pages'
@@ -72,7 +72,11 @@ describe('initAndAuthApp', () => {
     } as unknown as LDClient)
 
     // mock ApolloClient
-    apolloClient = { mutate: vi.fn() }
+    apolloClient = {
+      mutate: vi.fn().mockResolvedValue({
+        data: { userTeamInviteAcceptAll: [], userInviteAcceptAll: [] }
+      })
+    }
     createApolloClientMock.mockReturnValueOnce(apolloClient as ApolloClient)
 
     // mock checkConditionalRedirect

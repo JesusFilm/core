@@ -407,12 +407,15 @@ describe('processVideoDownloads service', () => {
         } as any)
         .mockResolvedValueOnce(null)
       prismaMock.videoVariantDownload.create.mockResolvedValue({} as any)
-      prismaMock.videoVariantDownload.update.mockResolvedValue({} as any)
+      prismaMock.videoVariantDownload.updateMany.mockResolvedValue({ count: 1 })
 
       await service(mockJob, mockLogger)
 
-      expect(prismaMock.videoVariantDownload.update).toHaveBeenCalledWith({
-        where: { id: 'existing-sd-download' },
+      expect(prismaMock.videoVariantDownload.updateMany).toHaveBeenCalledWith({
+        where: {
+          id: 'existing-sd-download',
+          url: 'https://stream.mux.com/test-playback-id/360p.mp4'
+        },
         data: expect.objectContaining({
           quality: 'sd',
           size: 52428800,

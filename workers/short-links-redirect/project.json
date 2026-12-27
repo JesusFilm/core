@@ -33,7 +33,7 @@
     "type-check": {
       "executor": "nx:run-commands",
       "options": {
-        "command": "pnpm exec tsc -p workers/short-links-redirect/tsconfig.app.json --noEmit"
+        "command": "pnpm exec tsc -p workers/short-links-redirect/tsconfig.app.json --noEmit && pnpm exec tsc -p workers/short-links-redirect/tsconfig.spec.json --noEmit"
       }
     },
     "deploy": {
