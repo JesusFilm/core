@@ -5,6 +5,7 @@ import { builder } from '../../builder'
 import { snapshotOf } from '../block/journey/snapshot'
 import { CampaignRegionLanguageRef } from '../campaignRegionLanguage'
 import { campaignWrite } from '../campaignWrite'
+import { conflict } from '../errors'
 import { JourneyWithPublicUrl } from '../getJourneyPublicUrl'
 import { parseJourneyLink, resolveShareLanguageJourney } from '../journeyLink'
 import {
@@ -30,9 +31,19 @@ builder.mutationField('campaignRegionLanguageUpdate', (t) =>
     nullable: false,
     args: {
       id: t.arg({ type: 'ID', required: true }),
+      expectedJourneyId: t.arg.id({
+        required: false,
+        description:
+          'The Journey the caller expects to be linked before this edit. Checked under the Share Language write lock. A changed or removed link returns CONFLICT; refresh the Share Language before retrying.'
+      }),
       input: t.arg({ type: CampaignRegionLanguageUpdateInput, required: true })
     },
-    resolve: async (query, _parent, { id: rawId, input }, context) => {
+    resolve: async (
+      query,
+      _parent,
+      { id: rawId, input, expectedJourneyId },
+      context
+    ) => {
       const id = String(rawId)
       const regionLanguage = await authorizeRegionLanguageUpdate(
         id,
@@ -93,6 +104,14 @@ builder.mutationField('campaignRegionLanguageUpdate', (t) =>
             where: { id },
             include: { qrCode: true }
           })
+          if (
+            expectedJourneyId != null &&
+            current.journeyId !== expectedJourneyId
+          )
+            throw conflict(
+              'another journey was just linked; refresh and try again',
+              'journeyId'
+            )
 
           if (journey === null && current.journeyId != null) {
             // Unlink: the QR row and its short link stay, still pointing at

@@ -71,6 +71,7 @@ export function useCampaignRegionLanguageLinkCommand(): ShareLanguageLinkCommand
       await languageUpdate({
         variables: {
           id: regionLanguage.id,
+          expectedJourneyId: regionLanguage.journeyId,
           input: {
             title: regionLanguage.title,
             description: regionLanguage.description,

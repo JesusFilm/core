@@ -766,9 +766,10 @@ describe('automatic Admin snapshot application', () => {
               ? CAMPAIGN_REGION_LANGUAGE_SNAPSHOT_REFRESH
               : CAMPAIGN_REGION_LANGUAGE_UPDATE,
             variables: refresh
-              ? { id: row.id }
+              ? { id: row.id, expectedJourneyId: linkedId }
               : {
                   id: row.id,
+                  ...(restore ? { expectedJourneyId: linkedId } : {}),
                   input: restore
                     ? {
                         title: 'Restored Share Language title',

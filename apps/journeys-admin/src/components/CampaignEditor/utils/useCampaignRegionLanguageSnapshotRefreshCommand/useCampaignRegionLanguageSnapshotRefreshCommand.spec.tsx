@@ -2,6 +2,7 @@ import { ApolloLink } from '@apollo/client'
 import { MockLink } from '@apollo/client/testing'
 import Button from '@mui/material/Button'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { GraphQLError } from 'graphql'
 import { ReactElement } from 'react'
 
 import { useCommand } from '@core/journeys/ui/CommandProvider'
@@ -35,7 +36,7 @@ const edited: CampaignRegionLanguage = {
 const refreshMock = {
   request: {
     query: CAMPAIGN_REGION_LANGUAGE_SNAPSHOT_REFRESH,
-    variables: { id: 'eurRegionId-529' }
+    variables: { id: 'eurRegionId-529', expectedJourneyId: edited.journey!.id }
   },
   maxUsageCount: 2,
   result: vi.fn(() => ({
@@ -55,6 +56,7 @@ const undoMock = {
     query: CAMPAIGN_REGION_LANGUAGE_UPDATE,
     variables: {
       id: 'eurRegionId-529',
+      expectedJourneyId: edited.journey!.id,
       input: {
         title: 'My Outreach title',
         description: 'My own description.',
@@ -129,6 +131,46 @@ function renderHook(
 describe('useCampaignRegionLanguageSnapshotRefreshCommand', () => {
   beforeEach(() => vi.clearAllMocks())
 
+  it.each(['refresh', 'undo', 'redo'] as const)(
+    'reports a changed Journey link and rolls back the optimistic %s',
+    async (action) => {
+      const message = 'another journey was just linked; refresh and try again'
+      const conflict = {
+        errors: [
+          new GraphQLError(message, {
+            extensions: { code: 'CONFLICT', field: 'journeyId' }
+          })
+        ]
+      }
+      const refusedRefresh = { ...refreshMock, result: conflict }
+      const refusedUndo = { ...undoMock, result: conflict }
+      renderHook(
+        edited,
+        action === 'refresh'
+          ? [refusedRefresh]
+          : action === 'undo'
+            ? [refreshMock, refusedUndo]
+            : [{ ...refreshMock, maxUsageCount: 1 }, undoMock, refusedRefresh]
+      )
+      fireEvent.click(await screen.findByText('Refresh'))
+      fireEvent.click(screen.getByText('Confirm'))
+      if (action !== 'refresh') {
+        await waitFor(() => expect(refreshMock.result).toHaveBeenCalledTimes(1))
+        fireEvent.click(screen.getByText('Undo'))
+      }
+      if (action === 'redo') {
+        await waitFor(() => expect(undoMock.result).toHaveBeenCalledTimes(1))
+        fireEvent.click(screen.getByText('Redo'))
+      }
+      expect(await screen.findByText(message)).toBeInTheDocument()
+      expect(screen.getByTestId('Snapshot')).toHaveTextContent(
+        action === 'undo'
+          ? 'Outreach in Europe 2026|The journey as it reads now.'
+          : 'My Outreach title|My own description.'
+      )
+    }
+  )
+
   it('tracks the linked Journey through refresh, undo and redo while unrelated Journeys stay independent', async () => {
     const activity = new MutationActivityLink()
     const campaign = {
@@ -189,7 +231,11 @@ describe('useCampaignRegionLanguageSnapshotRefreshCommand', () => {
     const restoreRefreshed = {
       request: {
         query: CAMPAIGN_REGION_LANGUAGE_UPDATE,
-        variables: { id: eurEnglish.id, input: refreshed }
+        variables: {
+          id: eurEnglish.id,
+          expectedJourneyId: eurEnglish.journey!.id,
+          input: refreshed
+        }
       },
       result: vi.fn(() => ({
         data: { campaignRegionLanguageUpdate: { ...eurEnglish, ...refreshed } }
@@ -201,6 +247,7 @@ describe('useCampaignRegionLanguageSnapshotRefreshCommand', () => {
         query: CAMPAIGN_REGION_LANGUAGE_UPDATE,
         variables: {
           id: eurEnglish.id,
+          expectedJourneyId: eurEnglish.journey!.id,
           input: {
             title: eurEnglish.title,
             description: eurEnglish.description,

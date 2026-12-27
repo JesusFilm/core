@@ -71,7 +71,7 @@ export function useCampaignRegionLanguageSnapshotRefreshCommand(): CampaignRegio
           }
         }
         return await snapshotRefresh({
-          variables: { id: regionLanguage.id },
+          variables: { id: regionLanguage.id, expectedJourneyId: journey.id },
           context: { editorSnapshotWriteIds: [journey.id] },
           optimisticResponse: {
             campaignRegionLanguageSnapshotRefresh: {
@@ -84,7 +84,11 @@ export function useCampaignRegionLanguageSnapshotRefreshCommand(): CampaignRegio
       async undo() {
         if (previous == null) return
         return await languageUpdate({
-          variables: { id: regionLanguage.id, input: previous },
+          variables: {
+            id: regionLanguage.id,
+            input: previous,
+            expectedJourneyId: journey.id
+          },
           context: { editorSnapshotWriteIds: [journey.id] },
           optimisticResponse: {
             campaignRegionLanguageUpdate: { ...regionLanguage, ...previous }

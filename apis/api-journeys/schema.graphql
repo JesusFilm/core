@@ -5495,7 +5495,15 @@ type Mutation {
   - BAD_USER_INPUT (field: `title` / `description`): over the length cap.
   - BAD_USER_INPUT (field: the field): `null` on a field that cannot be null. An omitted field is left alone; a field documented as nullable takes `null`.
   """
-  campaignRegionLanguageUpdate(id: ID!, input: CampaignRegionLanguageUpdateInput!): CampaignRegionLanguage!
+  campaignRegionLanguageUpdate(
+    id: ID!
+
+    """
+    The Journey the caller expects to be linked before this edit. Checked under the Share Language write lock. A changed or removed link returns CONFLICT; refresh the Share Language before retrying.
+    """
+    expectedJourneyId: ID
+    input: CampaignRegionLanguageUpdateInput!
+  ): CampaignRegionLanguage!
 
   """
   "Refresh from journey": re-read the linked journey’s title and description from the public journey and replace the Share Language’s snapshot with them. The snapshot is the journey’s own language, so only those two values change; nothing else on the row is touched. Never automatic — the editor runs it on request, as a Command whose undo writes the previous snapshot back through `campaignRegionLanguageUpdate`.
@@ -5509,7 +5517,14 @@ type Mutation {
   - BAD_USER_INPUT (field: `url`): "Journey not found or not published" — the linked journey is no longer live.
   - CONFLICT (field: `journeyId`): a concurrent call linked another journey; retry.
   """
-  campaignRegionLanguageSnapshotRefresh(id: ID!): CampaignRegionLanguage!
+  campaignRegionLanguageSnapshotRefresh(
+    id: ID!
+
+    """
+    The Journey the caller expects to refresh. A changed or removed link returns CONFLICT without writing a snapshot or returning another Journey. Refresh the Share Language before retrying.
+    """
+    expectedJourneyId: ID
+  ): CampaignRegionLanguage!
 
   """
   Remove an unlinked Share Language from a Campaign Region; a linked one must be unlinked first. A Campaign QR Code the language kept from an earlier link goes with it: its `QrCode` row is deleted in the same transaction and its short link queued for deletion once it commits, so printed copies stop redirecting; a QR code another Share Language still holds is kept. There is no restore, so the editor confirms first when the language has a QR code; a later link of a re-added language mints a new one. The journey and its own QR codes are untouched. The remaining languages are renumbered. Returns the deleted row; only its scalar fields are readable.

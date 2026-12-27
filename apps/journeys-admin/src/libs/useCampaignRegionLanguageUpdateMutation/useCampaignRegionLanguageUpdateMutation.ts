@@ -12,8 +12,13 @@ export const CAMPAIGN_REGION_LANGUAGE_UPDATE = gql`
   mutation CampaignRegionLanguageUpdate(
     $id: ID!
     $input: CampaignRegionLanguageUpdateInput!
+    $expectedJourneyId: ID
   ) {
-    campaignRegionLanguageUpdate(id: $id, input: $input) {
+    campaignRegionLanguageUpdate(
+      id: $id
+      input: $input
+      expectedJourneyId: $expectedJourneyId
+    ) {
       ...CampaignRegionLanguageFields
     }
   }

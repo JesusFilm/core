@@ -107,4 +107,5 @@ export interface CampaignRegionLanguageUpdate {
 export interface CampaignRegionLanguageUpdateVariables {
   id: string;
   input: CampaignRegionLanguageUpdateInput;
+  expectedJourneyId?: string | null;
 }

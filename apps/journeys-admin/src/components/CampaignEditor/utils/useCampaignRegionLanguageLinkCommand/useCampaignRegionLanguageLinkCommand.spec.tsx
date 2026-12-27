@@ -64,12 +64,17 @@ const editedCampaign: Campaign = {
 function updateMock(
   id: string,
   input: Record<string, unknown>,
-  row: CampaignRegionLanguage
+  row: CampaignRegionLanguage,
+  expectedJourneyId?: string
 ): SpyMock {
   return {
     request: {
       query: CAMPAIGN_REGION_LANGUAGE_UPDATE,
-      variables: { id, input }
+      variables: {
+        id,
+        input,
+        ...(expectedJourneyId != null ? { expectedJourneyId } : {})
+      }
     },
     result: vi.fn(() => ({ data: { campaignRegionLanguageUpdate: row } }))
   }
@@ -282,7 +287,8 @@ describe('useCampaignRegionLanguageLinkCommand', () => {
         description: editedEnglish.description,
         snapshotEdited: true
       },
-      editedEnglish
+      editedEnglish,
+      eurEnglish.journey!.id
     )
     restoreText.delay = 200
     const activity = new MutationActivityLink()
@@ -443,7 +449,8 @@ describe('useCampaignRegionLanguageLinkCommand', () => {
         description: 'A journey for Europe.',
         snapshotEdited: true
       },
-      editedEnglish
+      editedEnglish,
+      eurEnglish.journey!.id
     )
     renderHarness([swapMock, swapBackMock, restoreSnapshotMock], editedCampaign)
     expect(await screen.findByTestId('English')).toHaveTextContent(

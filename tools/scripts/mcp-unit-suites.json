@@ -94,7 +94,8 @@
       "apis/api-journeys/src/lib/adminActionScope.spec.ts",
       "apis/api-journeys/src/lib/createAiStarterJourney.spec.ts",
       "apis/api-journeys/src/schema/journey/journeyCreation.unit.spec.ts",
-      "apis/api-journeys/src/schema/journeyProfile/journeyProfile.unit.spec.ts"
+      "apis/api-journeys/src/schema/journeyProfile/journeyProfile.unit.spec.ts",
+      "apis/api-journeys/src/schema/campaign/regionLanguage/snapshotJourneyGuard.unit.spec.ts"
     ],
     "coverageSources": [
       "apis/api-journeys/src/lib/adminActionScope.ts",
@@ -105,7 +106,9 @@
       "apis/api-journeys/src/schema/journey/journeyCreate.mutation.ts",
       "apis/api-journeys/src/schema/journey/journeyDuplicate.mutation.ts",
       "apis/api-journeys/src/schema/journeyProfile/getJourneyProfile.query.ts",
-      "apis/api-journeys/src/schema/journeyProfile/journeyProfileUpdate.mutation.ts"
+      "apis/api-journeys/src/schema/journeyProfile/journeyProfileUpdate.mutation.ts",
+      "apis/api-journeys/src/schema/campaign/regionLanguage/campaignRegionLanguageSnapshotRefresh.mutation.ts",
+      "apis/api-journeys/src/schema/campaign/regionLanguage/campaignRegionLanguageUpdate.mutation.ts"
     ]
   },
   "api-gateway": {

@@ -169,9 +169,10 @@ describe('editor snapshot response ordering', () => {
             : CAMPAIGN_REGION_LANGUAGE_UPDATE,
         variables:
           action === 'refresh'
-            ? { id: eurEnglish.id }
+            ? { id: eurEnglish.id, expectedJourneyId: journeyId }
             : {
                 id: eurEnglish.id,
+                expectedJourneyId: journeyId,
                 input: {
                   title: 'Restored text',
                   description: 'Restored description',
