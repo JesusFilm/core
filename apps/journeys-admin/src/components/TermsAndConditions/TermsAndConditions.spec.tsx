@@ -357,10 +357,17 @@ describe('TermsAndConditions', () => {
     expect(getByRole('button', { name: 'Next' })).not.toBeDisabled()
   })
 
-  it('should pass redirect query location to next page', async () => {
+  it.each([
+    ['/custom-location', '/custom-location'],
+    [
+      'http://localhost/templates?name=A%26B#step',
+      '/templates?name=A%26B#step'
+    ],
+    ['https://outside.example/path', '/?onboarding=true']
+  ])('returns to %s or uses onboarding', async (redirect, expected) => {
     mockUseRouter.mockReturnValue({
       push,
-      query: { redirect: '/custom-location' }
+      query: { redirect }
     } as unknown as NextRouter)
 
     const journeyProfileCreateMockResult = vi
@@ -439,9 +446,7 @@ describe('TermsAndConditions', () => {
       expect(journeyDuplicateMockResult).toHaveBeenCalled()
     })
 
-    expect(push).toHaveBeenCalledWith(
-      new URL('http://localhost/custom-location')
-    )
+    expect(push).toHaveBeenCalledWith(expected)
     await act(async () => {
       await waitFor(() => {
         expect(queryByRole('progressbar')).not.toBeInTheDocument()
@@ -626,10 +631,14 @@ describe('TermsAndConditions', () => {
     })
   })
 
-  it('should skip team creation and journey duplication when user already has a team', async () => {
+  it.each([
+    { redirect: null },
+    { redirect: 'https://outside.example' },
+    { redirect: ['/templates', '/reports'] }
+  ])('keeps the existing team for $redirect', async ({ redirect }) => {
     mockUseRouter.mockReturnValue({
       push,
-      query: { redirect: null }
+      query: { redirect }
     } as unknown as NextRouter)
 
     const existingTeamId = 'existingTeamId'

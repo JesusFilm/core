@@ -6,6 +6,7 @@ import { isDevHost } from '@core/shared/dev-hosts'
 
 import { User } from './authContext'
 import { authConfig } from './config'
+import { getLocalRedirect } from './getLocalRedirect'
 
 export function toUser(tokens: Tokens): User {
   const {
@@ -78,31 +79,26 @@ export function isAllowedRedirectHost(host: string): boolean {
   return false
 }
 
+function getRedirectOrigin({
+  headers
+}: GetServerSidePropsContext['req']): string | undefined {
+  const host = headers.host?.toLowerCase()
+  if (host == null || !isAllowedRedirectHost(host)) return
+
+  const isLocal = host === 'localhost:4200' || isDevHost(host.split(':')[0])
+  const protocol =
+    isLocal && headers['x-forwarded-proto'] !== 'https' ? 'http' : 'https'
+  return `${protocol}://${host}`
+}
+
 export function redirectToApp(ctx: GetServerSidePropsContext): {
   redirect: { permanent: false; destination: string }
 } {
-  const redirectParam =
-    typeof ctx.query.redirect === 'string' ? ctx.query.redirect : null
-
-  if (redirectParam != null) {
-    try {
-      const redirectUrl = decodeURIComponent(redirectParam)
-      if (redirectUrl.startsWith('/') && !redirectUrl.startsWith('//')) {
-        return {
-          redirect: { permanent: false, destination: redirectUrl }
-        }
-      }
-      if (isAllowedRedirectHost(new URL(redirectUrl).host)) {
-        return {
-          redirect: { permanent: false, destination: redirectUrl }
-        }
-      }
-    } catch {
-      // invalid URL, fall through to default
-    }
-  }
-
+  const destination = getLocalRedirect(
+    ctx.query.redirect,
+    getRedirectOrigin(ctx.req)
+  )
   return {
-    redirect: { permanent: false, destination: '/' }
+    redirect: { permanent: false, destination: destination ?? '/' }
   }
 }

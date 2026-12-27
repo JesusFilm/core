@@ -265,7 +265,10 @@ describe('checkConditionalRedirect', () => {
     })
   })
 
-  it('redirects from terms to root when terms accepted, has teams, and no redirect', async () => {
+  it.each([
+    { search: '' },
+    { search: '?redirect=/templates&redirect=/reports' }
+  ])('uses root after terms for $search', async ({ search }) => {
     const data: GetJourneyProfileAndTeams = {
       getJourneyProfile: {
         id: 'profile.id',
@@ -284,7 +287,7 @@ describe('checkConditionalRedirect', () => {
     expect(
       await checkConditionalRedirect({
         apolloClient,
-        resolvedUrl: '/users/terms-and-conditions'
+        resolvedUrl: '/users/terms-and-conditions' + search
       })
     ).toEqual({
       destination: '/',
@@ -572,7 +575,11 @@ describe('checkConditionalRedirect', () => {
     )
   })
 
-  it('ignores external redirect when on terms page and falls back to root', async () => {
+  it.each([
+    'https://evil.example',
+    '/\\outside.example',
+    '/one/..//outside.example'
+  ])('falls back to root after terms for %s', async (redirect) => {
     const data: GetJourneyProfileAndTeams = {
       getJourneyProfile: {
         id: 'profile.id',
@@ -591,7 +598,8 @@ describe('checkConditionalRedirect', () => {
     expect(
       await checkConditionalRedirect({
         apolloClient,
-        resolvedUrl: '/users/terms-and-conditions?redirect=https://evil.example'
+        resolvedUrl:
+          '/users/terms-and-conditions?redirect=' + encodeURIComponent(redirect)
       })
     ).toEqual({
       destination: '/',

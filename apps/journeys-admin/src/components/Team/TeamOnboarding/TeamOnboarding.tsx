@@ -16,6 +16,7 @@ import InformationCircleContainedIcon from '@core/shared/ui/icons/InformationCir
 import { TeamCreate } from '../../../../__generated__/TeamCreate'
 import { UpdateLastActiveTeamId } from '../../../../__generated__/UpdateLastActiveTeamId'
 import { User } from '../../../libs/auth'
+import { getLocalRedirect } from '../../../libs/auth/getLocalRedirect'
 import { TeamCreateForm } from '../TeamCreateForm'
 
 export const ONBOARDING_TEMPLATE_ID = '9d9ca229-9fb5-4d06-a18c-2d1a4ceba457'
@@ -50,11 +51,8 @@ export function TeamOnboarding({ user }: TeamOnboardingProps): ReactElement {
         }
       }),
       await router.push(
-        router.query.redirect != null
-          ? new URL(
-              `${window.location.origin}${router.query.redirect as string}`
-            )
-          : '/?onboarding=true'
+        getLocalRedirect(router.query.redirect, window.location.origin) ??
+          '/?onboarding=true'
       ),
       query.refetch()
     ])

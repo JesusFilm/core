@@ -23,6 +23,7 @@ import UsersProfiles2Icon from '@core/shared/ui/icons/UsersProfiles2'
 import { JourneyProfileCreate } from '../../../__generated__/JourneyProfileCreate'
 import { UpdateLastActiveTeamId } from '../../../__generated__/UpdateLastActiveTeamId'
 import { useAuth } from '../../libs/auth'
+import { getLocalRedirect } from '../../libs/auth/getLocalRedirect'
 import { useTeamCreateMutation } from '../../libs/useTeamCreateMutation'
 import { ONBOARDING_TEMPLATE_ID } from '../Team/TeamOnboarding/TeamOnboarding'
 
@@ -127,11 +128,8 @@ export function TermsAndConditions(): ReactElement {
         void query.refetch()
 
         await router.push(
-          router.query.redirect != null
-            ? new URL(router.query.redirect as string, window.location.origin)
-            : hasExistingTeam
-              ? '/'
-              : '/?onboarding=true'
+          getLocalRedirect(router.query.redirect, window.location.origin) ??
+            (hasExistingTeam ? '/' : '/?onboarding=true')
         )
       }
     } catch {
