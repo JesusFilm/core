@@ -1143,7 +1143,9 @@ describe('mux/video', () => {
           document: DELETE_MUX_VIDEO,
           variables: { id: 'videoId' }
         })
-        expect(result).toMatchObject({ errors: [{ message: expect.any(String) }] })
+        expect(result).toMatchObject({
+          errors: [{ message: expect.any(String) }]
+        })
         expect(prismaMock.muxVideo.delete).not.toHaveBeenCalled()
         expect(deleteVideo).not.toHaveBeenCalled()
       })
