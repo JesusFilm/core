@@ -1,7 +1,10 @@
 import { ApolloClient, ApolloLink, InMemoryCache, gql } from '@apollo/client'
 import { Observable, Observer } from 'rxjs'
 
+import { UPDATE_LAST_ACTIVE_TEAM_ID } from '@core/journeys/ui/useUpdateLastActiveTeamIdMutation'
+
 import { TYPOGRAPHY_BLOCK_UPDATE_CONTENT } from '../../components/Editor/Slider/Content/Canvas/InlineEditWrapper/TypographyEdit/TypographyEdit'
+import { DELETE_HOST } from '../../components/Editor/Slider/Settings/CanvasDetails/JourneyAppearance/Host/HostForm/HostForm'
 import { GET_JOURNEY_PUBLISH_PERMISSION } from '../../components/Editor/Toolbar/PublishButton/PublishButton'
 import { ADMIN_JOURNEY_UPDATE_SUBSCRIPTION } from '../useAdminJourneyQuery/useAdminJourneyQuery'
 import { UPDATE_HOST } from '../useHostUpdateMutation/useHostUpdateMutation'
@@ -80,6 +83,45 @@ function setup(debounce = false) {
 
 describe('editor snapshot response ordering', () => {
   afterEach(() => vi.useRealTimers())
+
+  it('does not refresh for a profile preference referencing the snapshot Team', async () => {
+    const view = setup()
+    const settled = vi.fn()
+    view.snapshots.onSettled('journey', settled)
+    const save = view.client.mutate({
+      mutation: UPDATE_LAST_ACTIVE_TEAM_ID,
+      variables: { input: { lastActiveTeamId: 'heading' } }
+    })
+    view.replace()
+    const data = {
+      journeyProfileUpdate: { __typename: 'JourneyProfile', id: 'profile' }
+    }
+    view.respond({ data })
+    expect(await save).toMatchObject({ data })
+    expect(settled).not.toHaveBeenCalled()
+    expect(view.read()).toMatchObject({ block: { content: 'Agent' } })
+    view.client.stop()
+  })
+
+  it.each(['heading', 'other-host'])(
+    'refreshes for a deleted Host %s only when the snapshot contains that Host',
+    async (id) => {
+      const view = setup()
+      const settled = vi.fn()
+      view.snapshots.onSettled('journey', settled)
+      const save = view.client.mutate({
+        mutation: DELETE_HOST,
+        variables: { id, teamId: 'heading' }
+      })
+      view.replace()
+      const data = { hostDelete: { __typename: 'Host', id } }
+      view.respond({ data })
+      expect(await save).toMatchObject({ data })
+      expect(settled).toHaveBeenCalledTimes(Number(id === 'heading'))
+      expect(view.read()).toMatchObject({ block: { content: 'Agent' } })
+      view.client.stop()
+    }
+  )
 
   it.each(['heading', 'other-host'])(
     'refreshes for a Host target %s only when the snapshot contains that Host',

@@ -38,6 +38,46 @@ describe('MutationActivityLink', () => {
       targets: ['host-a']
     },
     {
+      name: 'an aliased Host deletion with renamed variables',
+      document: `mutation Delete($host: ID!, $team: ID!) {
+        deleted: hostDelete(id: $host, teamId: $team) { id }
+      }`,
+      variables: { host: 'host-a', team: 'authorization-team' },
+      data: { deleted: { id: 'host-a' } },
+      targets: ['host-a']
+    },
+    {
+      name: 'literal Host deletion arguments',
+      document: `mutation Delete {
+        hostDelete(id: "host-a", teamId: "authorization-team") { id }
+      }`,
+      variables: {},
+      data: { hostDelete: { id: 'host-a' } },
+      targets: ['host-a']
+    },
+    {
+      name: 'an aliased profile preference with a renamed variable',
+      document: `mutation Preference($preference: JourneyProfileUpdateInput!) {
+        saved: journeyProfileUpdate(input: $preference) { id }
+      }`,
+      variables: { preference: { lastActiveTeamId: 'authorization-team' } },
+      data: { saved: { id: 'profile-a' } },
+      targets: []
+    },
+    {
+      name: 'a literal profile preference combined with a real Team rename',
+      document: `mutation PreferenceAndRename {
+        journeyProfileUpdate(input: { lastActiveTeamId: "authorization-team" }) { id }
+        teamUpdate(id: "written-team", input: { title: "journey-b" }) { id }
+      }`,
+      variables: {},
+      data: {
+        journeyProfileUpdate: { id: 'profile-a' },
+        teamUpdate: { id: 'written-team' }
+      },
+      targets: ['written-team']
+    },
+    {
       name: 'a Host rename combined with a real Team rename',
       document: `mutation Rename($host: ID!, $authorizationTeam: ID!, $writtenTeam: ID!) {
         hostUpdate(id: $host, teamId: $authorizationTeam, input: { title: "journey-b" }) { id }

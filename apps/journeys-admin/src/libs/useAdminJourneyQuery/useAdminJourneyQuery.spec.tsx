@@ -32,6 +32,7 @@ import { JourneyProvider } from '@core/journeys/ui/JourneyProvider'
 import { RadioOption } from '@core/journeys/ui/RadioOption'
 import { defaultJourney } from '@core/journeys/ui/TemplateView/data'
 import { transformer } from '@core/journeys/ui/transformer'
+import { UPDATE_LAST_ACTIVE_TEAM_ID } from '@core/journeys/ui/useUpdateLastActiveTeamIdMutation'
 
 import { GetAdminJourney } from '../../../__generated__/GetAdminJourney'
 import {
@@ -45,6 +46,7 @@ import {
 import { InlineEditWrapper } from '../../components/Editor/Slider/Content/Canvas/InlineEditWrapper/InlineEditWrapper'
 import { TYPOGRAPHY_BLOCK_UPDATE_CONTENT } from '../../components/Editor/Slider/Content/Canvas/InlineEditWrapper/TypographyEdit/TypographyEdit'
 import { JOURNEY_CHAT_BUTTON_REMOVE } from '../../components/Editor/Slider/Settings/CanvasDetails/JourneyAppearance/Chat/ChatOption/Summary/Summary'
+import { DELETE_HOST } from '../../components/Editor/Slider/Settings/CanvasDetails/JourneyAppearance/Host/HostForm/HostForm'
 import {
   BackgroundColor,
   CARD_BLOCK_BACKDROP_BLUR_UPDATE
@@ -640,6 +642,165 @@ async function setup(
 }
 
 describe('automatic Admin snapshot application', () => {
+  it.each(
+    [false, true].flatMap((cached) =>
+      [
+        'before entry',
+        'during the entry read',
+        'settles during the entry read'
+      ].flatMap((timing) =>
+        [
+          'Team preference',
+          'different Host deletion',
+          'absent Host deletion'
+        ].map((write) => ({ cached, timing, write }))
+      )
+    )
+  )(
+    'opens during an unrelated $write $timing with cached dependencies=$cached',
+    async ({ cached, timing, write }) => {
+      const activity = new MutationActivityLink()
+      const snapshots = new EditorSnapshotLink()
+      vi.mocked(getMutationActivity).mockImplementation((ids) =>
+        activity.snapshot(ids)
+      )
+      vi.mocked(getEditorSnapshotLink).mockReturnValue(snapshots)
+      const nextJourney = {
+        ...initialJourney,
+        id: 'journey-b',
+        team: {
+          __typename: 'Team' as const,
+          id: 'team-a',
+          title: 'Shared team',
+          publicTitle: 'Shared public team'
+        },
+        host:
+          write === 'absent Host deletion'
+            ? null
+            : {
+                __typename: 'Host' as const,
+                id: 'host-b',
+                teamId: 'team-a',
+                title: 'Opened Journey host',
+                location: null,
+                src1: null,
+                src2: null
+              }
+      }
+      const preference = write === 'Team preference'
+      const mutation = preference ? UPDATE_LAST_ACTIVE_TEAM_ID : DELETE_HOST
+      const variables = preference
+        ? { input: { lastActiveTeamId: 'team-a' } }
+        : { id: 'host-a', teamId: 'team-a' }
+      const data = preference
+        ? {
+            journeyProfileUpdate: {
+              __typename: 'JourneyProfile',
+              id: 'profile'
+            }
+          }
+        : { hostDelete: { __typename: 'Host', id: 'host-a' } }
+      let writeObserver: Observer<ApolloLink.Result> | undefined
+      let finishContent: (() => void) | undefined
+      const readContent = vi.fn()
+      const writeDisposed = vi.fn()
+      let holdContent = true
+      const client = new ApolloClient({
+        cache: createCache(),
+        link: ApolloLink.from([
+          snapshots,
+          activity,
+          new MutationQueueLink(),
+          editorDispatchLink,
+          new ApolloLink(
+            (operation) =>
+              new Observable((observer) => {
+                if (operation.operationType === 'subscription') return
+                if (operation.operationType === 'mutation') {
+                  expect(operation.operationName).toBe(
+                    preference ? 'UpdateLastActiveTeamId' : 'DeleteHost'
+                  )
+                  expect(operation.variables).toEqual(variables)
+                  writeObserver = observer
+                  return writeDisposed
+                }
+                if (operation.operationName === 'GetAdminJourney') {
+                  readContent()
+                  const finish = () => {
+                    observer.next({ data: { journey: nextJourney } })
+                    observer.complete()
+                  }
+                  if (holdContent) {
+                    holdContent = false
+                    finishContent = finish
+                    return
+                  }
+                  finish()
+                  return
+                }
+                if (operation.operationName === 'AdminJourneyUpdate')
+                  observer.next({ data: { adminJourneyUpdate: notice } })
+                else observer.next({ data: { blocks: [] } })
+                observer.complete()
+              })
+          )
+        ])
+      })
+      if (cached)
+        client.writeQuery({
+          query: GET_ADMIN_JOURNEY,
+          variables: { id: nextJourney.id },
+          data: { journey: nextJourney }
+        })
+      const wrapper = ({ children }: { children: ReactElement }) => (
+        <ApolloProvider client={client}>{children}</ApolloProvider>
+      )
+      const view = renderHook(({ id }) => useAdminJourneyQuery(id, 'alice'), {
+        initialProps: { id: '' },
+        wrapper
+      })
+      const startSave = () => client.mutate({ mutation, variables })
+      let save: ReturnType<typeof startSave> | undefined
+      const settleSave = async () => {
+        writeObserver?.next({ data })
+        writeObserver?.complete()
+        expect(await save).toMatchObject({ data })
+      }
+      try {
+        if (timing === 'before entry')
+          act(() => {
+            save = startSave()
+          })
+        view.rerender({ id: nextJourney.id })
+        await waitFor(() => expect(finishContent).toBeDefined())
+        if (timing !== 'before entry')
+          act(() => {
+            save = startSave()
+          })
+        if (timing === 'settles during the entry read') await act(settleSave)
+        await act(async () => {
+          finishContent?.()
+        })
+        await waitFor(() => expect(view.result.current.loading).toBe(false))
+        expect(view.result.current.data?.journey).toMatchObject(nextJourney)
+        if (timing !== 'settles during the entry read') {
+          expect(activity.snapshot().pending).toBe(1)
+          expect(writeDisposed).not.toHaveBeenCalled()
+          await act(settleSave)
+        }
+        await act(async () => {
+          await new Promise((resolve) => setTimeout(resolve, 300))
+        })
+        expect(readContent).toHaveBeenCalledTimes(1)
+        expect(view.result.current.data?.journey).toMatchObject(nextJourney)
+      } finally {
+        if (activity.snapshot().pending) await act(settleSave)
+        view.unmount()
+        client.stop()
+      }
+    }
+  )
+
   it.each(
     [false, true].flatMap((cached) =>
       [

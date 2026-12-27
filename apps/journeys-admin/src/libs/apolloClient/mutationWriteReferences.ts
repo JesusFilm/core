@@ -2,6 +2,13 @@ import { ApolloLink } from '@apollo/client'
 import { getMainDefinition } from '@apollo/client/utilities'
 import { valueFromASTUntyped } from 'graphql'
 
+const writeTargetArguments: Readonly<Record<string, readonly string[]>> = {
+  hostUpdate: ['id'],
+  hostDelete: ['id'],
+  journeyProfileUpdate: [],
+  teamUpdate: ['id']
+}
+
 function collectReferences(value: unknown, references: Set<string>): void {
   if (typeof value === 'string') {
     references.add(value)
@@ -22,8 +29,9 @@ export function mutationWriteReferences(
       collectReferences(operation.variables, references)
       continue
     }
+    const targetArguments = writeTargetArguments[selection.name.value]
     for (const argument of selection.arguments ?? []) {
-      if (selection.name.value === 'hostUpdate' && argument.name.value !== 'id')
+      if (targetArguments && !targetArguments.includes(argument.name.value))
         continue
       collectReferences(
         valueFromASTUntyped(argument.value, operation.variables),
