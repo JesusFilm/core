@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { promisify } from 'node:util'
 import { gunzip as gunzipCallback, gzip as gzipCallback } from 'node:zlib'
 
@@ -26,9 +27,7 @@ const gunzip = promisify(gunzipCallback)
  *
  * Responses such as media-components with expand=languageIds run to several
  * MB of JSON, so one compressed copy per key keeps Redis well under its
- * memory limit. Keys used to hold plain JSON plus a separate `:stale` copy.
- * Until those copies expire, a key with no compressed entry still serves its
- * `:stale` copy, as older releases did.
+ * memory limit.
  */
 
 export const connection = {
@@ -64,14 +63,6 @@ interface CacheEntry<T> {
   data: T
 }
 
-// Every gzip stream starts with these two bytes. A value without them is
-// plain JSON written before entries were compressed.
-const GZIP_MAGIC = Buffer.from([0x1f, 0x8b])
-
-function isCompressed(value: Buffer): boolean {
-  return value.subarray(0, 2).equals(GZIP_MAGIC)
-}
-
 async function readValue(key: string): Promise<Buffer | null> {
   return await Promise.race([
     redis.getBuffer(key),
@@ -84,26 +75,10 @@ async function readValue(key: string): Promise<Buffer | null> {
 async function getFromCache<T>(key: string): Promise<CacheEntry<T> | null> {
   try {
     const value = await readValue(key)
-    if (value == null || !isCompressed(value)) return null
+    if (value == null) return null
     return JSON.parse((await gunzip(value)).toString('utf8'))
   } catch (err) {
     logger.error({ error: err, key }, 'Failed to get key from cache')
-    return null
-  }
-}
-
-/**
- * The plain-JSON `:stale` copy an older release wrote for this key. They are
- * no longer written, so remove this once STALE_TTL has passed since this
- * release shipped.
- */
-async function getLegacyStale<T>(key: string): Promise<T | null> {
-  try {
-    const value = await readValue(`${key}:stale`)
-    if (value == null || isCompressed(value)) return null
-    return JSON.parse(value.toString('utf8'))
-  } catch (err) {
-    logger.error({ error: err, key }, 'Failed to get legacy stale copy')
     return null
   }
 }
@@ -123,8 +98,6 @@ async function writeEntry<T>(
 
 async function setInCache<T>(key: string, data: T): Promise<void> {
   try {
-    // Leave any older `:stale` copy in place: tasks still on the previous
-    // release fall back to it during a rollout, and it expires on its own.
     await writeEntry(key, data, DEFAULT_TTL, STALE_TTL)
   } catch (error) {
     logger.error({ error, key }, 'Failed to set key in cache')
@@ -202,12 +175,6 @@ export async function getWithStaleCache<T>(
         void refreshCacheInBackground(key, fetchFn)
       }
       return cached.data
-    }
-
-    const legacyStale = await getLegacyStale<T>(key)
-    if (legacyStale != null) {
-      void refreshCacheInBackground(key, fetchFn)
-      return legacyStale
     }
 
     // No cache hit - fetch fresh data
@@ -298,6 +265,27 @@ export async function getWithStrictCache<T>(
   }
 }
 
-export function generateCacheKey(parts: (string | number)[]): string {
-  return parts.join(':')
+// Bump when a release must not read entries written by an earlier one. They are
+// left in Redis and expire on their own.
+const CACHE_KEY_VERSION = 'v2'
+
+/**
+ * Builds the cache key for one response. `parts` must hold everything the
+ * cached data depends on. Each value is hashed whole together with its name,
+ * so different requests never share an entry.
+ *
+ * @param name - Stays readable in the key. Keys for one media component include
+ *   its id here, so its entries can be found by prefix.
+ */
+export function generateCacheKey(
+  name: string,
+  parts: Record<
+    string,
+    string | number | boolean | readonly string[] | null | undefined
+  >
+): string {
+  const digest = createHash('sha256')
+    .update(JSON.stringify(parts))
+    .digest('hex')
+  return `arclight:${CACHE_KEY_VERSION}:${name}:${digest}`
 }

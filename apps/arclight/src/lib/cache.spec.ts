@@ -1,7 +1,11 @@
 // @vitest-environment node
 import { gunzipSync } from 'node:zlib'
 
-import { getWithStaleCache, getWithStrictCache } from './cache'
+import {
+  generateCacheKey,
+  getWithStaleCache,
+  getWithStrictCache
+} from './cache'
 
 const { store, ttls } = vi.hoisted(() => ({
   store: new Map<string, Buffer | string>(),
@@ -91,33 +95,6 @@ describe('getWithStaleCache', () => {
     expect(fetchFn).toHaveBeenCalledTimes(1)
   })
 
-  it('serves an older release’s :stale copy and refreshes in the background', async () => {
-    store.set('k', JSON.stringify('old'))
-    store.set('k:stale', JSON.stringify('old'))
-    const fetchFn = vi.fn().mockResolvedValue('new')
-
-    await expect(getWithStaleCache('k', fetchFn)).resolves.toBe('old')
-    await vi.waitFor(() => expect(storedEntry('k').data).toBe('new'))
-    // Left for tasks still on the older release; it expires on its own.
-    expect(store.get('k:stale')).toBe(JSON.stringify('old'))
-  })
-
-  it('still serves an older :stale copy when the refresh fails', async () => {
-    store.set('k:stale', JSON.stringify('old'))
-    const fetchFn = vi.fn().mockRejectedValue(new Error('upstream down'))
-
-    await expect(getWithStaleCache('k', fetchFn)).resolves.toBe('old')
-    await vi.waitFor(() => expect(fetchFn).toHaveBeenCalledTimes(1))
-  })
-
-  it('fetches when only an older plain JSON primary is left', async () => {
-    store.set('k', JSON.stringify('old'))
-    const fetchFn = vi.fn().mockResolvedValue('new')
-
-    await expect(getWithStaleCache('k', fetchFn)).resolves.toBe('new')
-    expect(storedEntry('k').data).toBe('new')
-  })
-
   it('fetches and caches when bypass is set', async () => {
     await getWithStaleCache('k', async () => 'first')
     const fetchFn = vi.fn().mockResolvedValue('second')
@@ -144,5 +121,39 @@ describe('getWithStrictCache', () => {
     })
     expect(fetchFn).not.toHaveBeenCalled()
     expect(ttls.get('s')).toBe(60)
+  })
+})
+
+describe('generateCacheKey', () => {
+  it('is stable for the same parts', () => {
+    expect(generateCacheKey('videos', { page: 1, ids: ['1'] })).toBe(
+      generateCacheKey('videos', { page: 1, ids: ['1'] })
+    )
+  })
+
+  it('carries the version, so entries under older keys are ignored', () => {
+    expect(generateCacheKey('videos', { ids: ['1'] })).toMatch(
+      /^arclight:v2:videos:[0-9a-f]{64}$/
+    )
+  })
+
+  it('tells apart the same value under different names', () => {
+    expect(generateCacheKey('videos', { ids: ['529'] })).not.toBe(
+      generateCacheKey('videos', { languageIds: ['529'] })
+    )
+  })
+
+  it('tells apart values that contain separators', () => {
+    expect(generateCacheKey('videos', { ids: ['a', 'b'] })).not.toBe(
+      generateCacheKey('videos', { ids: ['a,b'] })
+    )
+  })
+
+  it('tells apart long lists that differ only at the end', () => {
+    const ids = Array.from({ length: 500 }, (_, i) => `${i}`)
+
+    expect(generateCacheKey('videos', { ids: [...ids, 'a'] })).not.toBe(
+      generateCacheKey('videos', { ids: [...ids, 'b'] })
+    )
   })
 })

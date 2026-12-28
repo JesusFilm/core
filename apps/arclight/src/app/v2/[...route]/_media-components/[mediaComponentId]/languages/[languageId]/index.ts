@@ -5,8 +5,12 @@ import { prisma as mediaPrisma } from '@core/prisma/media/client'
 
 import { generateCacheKey } from '../../../../../../../lib/cache'
 import { getWithStaleCacheForRequest } from '../../../../../../../lib/cacheBypass'
-import { findDownloadWithFallback } from '../../../../../../../lib/downloadHelpers'
+import {
+  findDownloadWithFallback,
+  usesDistroDownloads
+} from '../../../../../../../lib/downloadHelpers'
 import { getDefaultPlatformForApiKey } from '../../../../../../../lib/getPlatformFromApiKey'
+import { buildLinkHref } from '../../../../../../../lib/links'
 import {
   getWebEmbedPlayer,
   getWebEmbedSharePlayer
@@ -157,14 +161,19 @@ mediaComponentLanguage.openapi(route, async (c) => {
 
   const apiSessionId = c.req.query('apiSessionId') ?? '6622f10d2260a8.05128925'
 
-  const cacheKey = generateCacheKey([
-    'media-component-language',
-    mediaComponentId ?? '',
-    languageId ?? '',
-    expand,
-    platform,
-    apiKey ?? ''
-  ])
+  const distroDownloads = usesDistroDownloads(apiKey)
+
+  const cacheKey = generateCacheKey(
+    `media-component-language:${mediaComponentId}`,
+    {
+      mediaComponentId,
+      languageId,
+      expand,
+      platform,
+      apiKey,
+      apiSessionId
+    }
+  )
 
   const cachedData = await getWithStaleCacheForRequest(
     c,
@@ -523,13 +532,21 @@ mediaComponentLanguage.openapi(route, async (c) => {
           openGraphVideoPlayer: 'https://jesusfilm.org/',
           _links: {
             self: {
-              href: c.req.url
+              href: buildLinkHref(
+                `media-components/${mediaComponentId}/languages/${languageId}`,
+                { platform, expand: expand || undefined },
+                { distroDownloads }
+              )
             },
             mediaComponent: {
-              href: `http://api.arclight.org/v2/media-components/${mediaComponentId}?apiKey=${apiKey ?? ''}`
+              href: buildLinkHref(
+                `media-components/${mediaComponentId}`,
+                { platform },
+                { distroDownloads }
+              )
             },
             mediaLanguage: {
-              href: `http://api.arclight.org/v2/media-languages/${languageId}?apiKey=${apiKey ?? ''}`
+              href: buildLinkHref(`media-languages/${languageId}`)
             }
           },
           ...(expand.includes('contains') &&
@@ -564,13 +581,21 @@ mediaComponentLanguage.openapi(route, async (c) => {
                     socialMediaUrls: {},
                     _links: {
                       self: {
-                        href: `http://api.arclight.org/v2/media-components/${child.id}/languages/${languageId}?apiKey=${apiKey ?? ''}`
+                        href: buildLinkHref(
+                          `media-components/${child.id}/languages/${languageId}`,
+                          { platform },
+                          { distroDownloads }
+                        )
                       },
                       mediaComponent: {
-                        href: `http://api.arclight.org/v2/media-components/${child.id}?apiKey=${apiKey ?? ''}`
+                        href: buildLinkHref(
+                          `media-components/${child.id}`,
+                          { platform },
+                          { distroDownloads }
+                        )
                       },
                       mediaLanguage: {
-                        href: `http://api.arclight.org/v2/media-languages/${languageId}?apiKey=${apiKey ?? ''}`
+                        href: buildLinkHref(`media-languages/${languageId}`)
                       }
                     }
                   }

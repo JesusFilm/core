@@ -39,7 +39,7 @@ function matchLocales(metadataLanguageTag: string): string | undefined {
 }
 
 async function fetchLanguageId(languageTag: string): Promise<string> {
-  const cacheKey = generateCacheKey(['bcp47', languageTag])
+  const cacheKey = generateCacheKey('bcp47', { languageTag })
   return await getWithStaleCache(cacheKey, async () => {
     const language = await languagesPrisma.language.findFirst({
       where: { bcp47: languageTag }

@@ -172,7 +172,9 @@ async function request<T>(
 ): Promise<T> {
   let pending: Promise<{ value: T }> | undefined
   const { value } = await getWithStaleCache(
-    generateCacheKey(['agents', name, JSON.stringify(variables)]),
+    generateCacheKey(`agents:${name}`, {
+      variables: JSON.stringify(variables)
+    }),
     () => (pending ??= load(name, query, variables, notFoundValue))
   )
   return value

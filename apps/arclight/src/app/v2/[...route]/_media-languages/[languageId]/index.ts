@@ -7,6 +7,7 @@ import { getApolloClient } from '../../../../../lib/apolloClient'
 import { generateCacheKey } from '../../../../../lib/cache'
 import { getWithStaleCacheForRequest } from '../../../../../lib/cacheBypass'
 import { getLanguageIdsFromTags } from '../../../../../lib/getLanguageIdsFromTags'
+import { buildLinkHref } from '../../../../../lib/links'
 
 const GET_LANGUAGE = graphql(`
   query GetLanguage(
@@ -156,12 +157,8 @@ mediaLanguage.openapi(route, async (c) => {
 
   const { metadataLanguageId, fallbackLanguageId } = languageResult
 
-  const queryObject = c.req.query()
-  const cacheKey = generateCacheKey([
-    'media-language',
-    languageId ?? '',
-    ...metadataLanguageTags
-  ])
+  const params = { metadataLanguageTags }
+  const cacheKey = generateCacheKey('media-language', { languageId, ...params })
 
   const response = await getWithStaleCacheForRequest(c, cacheKey, async () => {
     const { data } = await getApolloClient().query({
@@ -191,7 +188,6 @@ mediaLanguage.openapi(route, async (c) => {
         logref: 406
       }
     }
-    const queryString = new URLSearchParams(queryObject).toString()
 
     return {
       languageId: Number(language.id),
@@ -252,7 +248,7 @@ mediaLanguage.openapi(route, async (c) => {
       metadataLanguageTag: metadataLanguageTags[0] ?? 'en',
       _links: {
         self: {
-          href: `http://api.arclight.org/v2/media-languages/${languageId}?${queryString}`
+          href: buildLinkHref(`media-languages/${languageId}`, params)
         }
       }
     }

@@ -5,6 +5,7 @@ import { ResultOf, graphql } from '@core/shared/gql'
 import { getApolloClient } from '../../../../lib/apolloClient'
 import { generateCacheKey } from '../../../../lib/cache'
 import { getWithStaleCacheForRequest } from '../../../../lib/cacheBypass'
+import { buildLinkHref } from '../../../../lib/links'
 
 const GET_COUNTRIES_LANGUAGES = graphql(`
   query GetCountriesLanguages {
@@ -84,9 +85,8 @@ const route = createRoute({
 
 mediaCountryLinks.openapi(route, async (c) => {
   const ids = c.req.query('ids')?.split(',') ?? []
-  const apiKey = c.req.query('apikey')
 
-  const cacheKey = generateCacheKey(['media-country-links', ...ids])
+  const cacheKey = generateCacheKey('media-country-links', { ids })
 
   const response = await getWithStaleCacheForRequest(c, cacheKey, async () => {
     const { data } = await getApolloClient().query({
@@ -128,7 +128,7 @@ mediaCountryLinks.openapi(route, async (c) => {
     return {
       _links: {
         self: {
-          href: `http://api.arclight.org/v2/media-country-links?$apikey=${apiKey}`
+          href: buildLinkHref('media-country-links')
         }
       },
       _embedded: {

@@ -1,5 +1,6 @@
 import { OpenAPIHono, createRoute, z } from '@hono/zod-openapi'
 
+import { buildLinkHref } from '../../../../../lib/links'
 import { languages } from '../languages'
 
 const QuerySchema = z.object({
@@ -53,7 +54,6 @@ const route = createRoute({
 export const metadataLanguageTag = new OpenAPIHono()
 metadataLanguageTag.openapi(route, async (c) => {
   const metadataLanguageTag = c.req.param('metadataLanguageTag')
-  const apiKey = c.req.query('apiKey') ?? ''
 
   if (!metadataLanguageTag) {
     return c.json(
@@ -83,10 +83,10 @@ metadataLanguageTag.openapi(route, async (c) => {
       nameNative: language.nameNative,
       _links: {
         self: {
-          href: `http://api.arclight.org/v2/metadata-language-tags/${language.tag}?apiKey=${apiKey}`
+          href: buildLinkHref(`metadata-language-tags/${language.tag}`)
         },
         metadataLanguageTags: {
-          href: `http://api.arclight.org/v2/metadata-language-tags?apiKey=${apiKey}`
+          href: buildLinkHref('metadata-language-tags')
         }
       }
     }

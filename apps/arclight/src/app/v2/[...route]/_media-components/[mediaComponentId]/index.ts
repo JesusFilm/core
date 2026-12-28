@@ -6,8 +6,10 @@ import { ResultOf, graphql } from '@core/shared/gql'
 import { getApolloClient } from '../../../../../lib/apolloClient'
 import { generateCacheKey } from '../../../../../lib/cache'
 import { getWithStaleCacheForRequest } from '../../../../../lib/cacheBypass'
+import { usesDistroDownloads } from '../../../../../lib/downloadHelpers'
 import { getLanguageIdsFromTags } from '../../../../../lib/getLanguageIdsFromTags'
 import { getDefaultPlatformForApiKey } from '../../../../../lib/getPlatformFromApiKey'
+import { buildLinkHref } from '../../../../../lib/links'
 import { getComponentType } from '../../../../../lib/mediaComponentType'
 import { mediaComponentSchema } from '../../mediaComponent.schema'
 
@@ -174,15 +176,16 @@ mediaComponent.openapi(route, async (c) => {
 
   const { metadataLanguageId, fallbackLanguageId } = languageResult
 
-  const cacheKey = generateCacheKey([
-    'media-component',
-    mediaComponentId ?? '',
+  const distroDownloads = usesDistroDownloads(apiKey)
+
+  const cacheKey = generateCacheKey(`media-component:${mediaComponentId}`, {
+    mediaComponentId,
     expand,
     filter,
     platform,
-    apiKey ?? '',
-    ...metadataLanguageTags.slice(0, 20)
-  ])
+    distroDownloads,
+    metadataLanguageTags
+  })
 
   const cachedData = await getWithStaleCacheForRequest(
     c,
@@ -261,10 +264,14 @@ mediaComponent.openapi(route, async (c) => {
         metadataLanguageTag: video.title[0]?.language.bcp47 ?? 'en',
         _links: {
           self: {
-            href: `http://api.arclight.org/v2/media-components/${mediaComponentId}`
+            href: buildLinkHref(
+              `media-components/${mediaComponentId}`,
+              {},
+              { distroDownloads }
+            )
           },
           mediaComponentLinks: {
-            href: `http://api.arclight.org/v2/media-component-links/${mediaComponentId}`
+            href: buildLinkHref(`media-component-links/${mediaComponentId}`)
           }
         }
       }
@@ -337,16 +344,24 @@ mediaComponent.openapi(route, async (c) => {
         metadataLanguageTag: video.title[0]?.language.bcp47 ?? 'en',
         _links: {
           sampleMediaComponentLanguage: {
-            href: `http://api.arclight.org/v2/media-components/${mediaComponentId}/languages/529?platform=${platform}&apiKey=${apiKey}`
+            href: buildLinkHref(
+              `media-components/${mediaComponentId}/languages/529`,
+              { platform },
+              { distroDownloads }
+            )
           },
           osisBibleBooks: {
-            href: `http://api.arclight.org/v2/taxonomies/osisBibleBooks?apiKey=${apiKey}`
+            href: buildLinkHref('taxonomies/osisBibleBooks')
           },
           self: {
-            href: `http://api.arclight.org/v2/media-components/${mediaComponentId}?apiKey=${apiKey}`
+            href: buildLinkHref(
+              `media-components/${mediaComponentId}`,
+              { platform },
+              { distroDownloads }
+            )
           },
           mediaComponentLinks: {
-            href: `http://api.arclight.org/v2/media-component-links/${mediaComponentId}?apiKey=${apiKey}`
+            href: buildLinkHref(`media-component-links/${mediaComponentId}`)
           }
         }
       }

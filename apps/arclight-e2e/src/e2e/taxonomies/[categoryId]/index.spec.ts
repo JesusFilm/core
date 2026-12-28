@@ -34,10 +34,10 @@ test.describe('GET /v2/taxonomies/[category]', () => {
       },
       _links: {
         self: {
-          href: expect.stringMatching(/\/v2\/taxonomies\/types\?apiKey=.+/)
+          href: expect.stringMatching(/\/v2\/taxonomies\/types$/)
         },
         taxonomies: {
-          href: expect.stringMatching(/\/v2\/taxonomies\?apiKey=.+/)
+          href: expect.stringMatching(/\/v2\/taxonomies$/)
         }
       }
     })

@@ -88,13 +88,12 @@ export async function getBrightcoveUrl(
     throw new Error('Brightcove environment variables not configured')
   }
 
-  const cacheKey = generateCacheKey([
-    'bc-url',
-    ACCOUNT_ID,
+  const cacheKey = generateCacheKey('bc-url', {
+    accountId: ACCOUNT_ID,
     brightcoveId,
     type,
-    bitrate || ''
-  ])
+    bitrate
+  })
 
   return getWithStrictCache(
     cacheKey,
