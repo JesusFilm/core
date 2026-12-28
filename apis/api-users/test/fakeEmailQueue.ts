@@ -28,6 +28,15 @@ export class FakeEmailQueue {
       this.strings.set(key, { value, expiresAt: Date.now() + ttlMs })
       return 'OK'
     },
+    eval: async (
+      _script: string,
+      _keyCount: number,
+      key: string,
+      value: string
+    ) => {
+      if (read(this.strings, key)?.value !== value) return 0
+      return this.strings.delete(key) ? 1 : 0
+    },
     del: async (key: string) => (this.strings.delete(key) ? 1 : 0),
     zrem: async (key: string, member: string) =>
       read(this.sortedSets, key)?.value.delete(member) === true ? 1 : 0,

@@ -12,6 +12,9 @@ export const SENDING_TIMEOUT_MS = 10 * 1000
 
 const KEY_PREFIX = 'api-users:email-verification'
 
+const DELETE_IF_EQUAL =
+  "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) end return 0"
+
 export type AttemptSource = 'owner' | 'other'
 
 export interface IssuedCode {
@@ -21,6 +24,11 @@ export interface IssuedCode {
 
 export interface Reservation {
   key: string
+  id: string
+}
+
+export interface SendingClaim {
+  userId: string
   id: string
 }
 
@@ -78,21 +86,27 @@ export async function releaseCode(code: IssuedCode): Promise<void> {
   await client.del(`${codeKey(code)}:used`)
 }
 
-export async function claimSending(userId: string): Promise<boolean> {
+export async function claimSending(
+  userId: string
+): Promise<SendingClaim | null> {
   const client = await queue.client
+  const claim = { userId, id: randomUUID() }
   const result = await client.set(
     sendingKey(userId),
-    '1',
+    claim.id,
     'PX',
     SENDING_TIMEOUT_MS,
     'NX'
   )
-  return result === 'OK'
+  return result === 'OK' ? claim : null
 }
 
-export async function releaseSending(userId: string): Promise<void> {
+export async function releaseSending({
+  userId,
+  id
+}: SendingClaim): Promise<void> {
   const client = await queue.client
-  await client.del(sendingKey(userId))
+  await client.eval(DELETE_IF_EQUAL, 1, sendingKey(userId), id)
 }
 
 function sendingKey(userId: string): string {

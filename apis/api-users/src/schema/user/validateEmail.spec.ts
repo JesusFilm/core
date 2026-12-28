@@ -42,6 +42,12 @@ async function currentCode(): Promise<string> {
   return job.data.token
 }
 
+async function sendOverlapping(count: number): Promise<boolean[]> {
+  return await Promise.all(
+    Array.from({ length: count }, () => verifyUser(userId, userEmail))
+  )
+}
+
 function wrongCode(code: string): string {
   return code === '100000' ? '100001' : '100000'
 }
@@ -275,16 +281,58 @@ describe('validateEmail', () => {
 
   it('should count overlapping requests that send one code once', async () => {
     const add = vi.spyOn(emailQueue, 'add')
-    expect(
-      await Promise.all(
-        Array.from({ length: 3 }, () => verifyUser(userId, userEmail))
-      )
-    ).toEqual([true, true, true])
+    expect(await sendOverlapping(3)).toEqual([true, true, true])
     expect(add).toHaveBeenCalledTimes(1)
-    add.mockRestore()
 
     for (let sent = 1; sent < 10; sent++)
       expect(await verifyUser(userId, userEmail)).toBe(true)
+    expect(await verifyUser(userId, userEmail)).toBe(false)
+    expect(add).toHaveBeenCalledTimes(10)
+  })
+
+  it('should share the last code allowed with overlapping requests', async () => {
+    for (let sent = 0; sent < 9; sent++) await verifyUser(userId, userEmail)
+
+    expect(await sendOverlapping(3)).toEqual([true, true, true])
+    expect(await verifyUser(userId, userEmail)).toBe(false)
+  })
+
+  it('should send a code when the request it overlaps fails', async () => {
+    const add = vi.spyOn(emailQueue, 'add')
+    add.mockRejectedValueOnce(new Error('queue down'))
+    const results = await Promise.allSettled([
+      verifyUser(userId, userEmail),
+      verifyUser(userId, userEmail)
+    ])
+
+    expect(results.map(({ status }) => status).sort()).toEqual([
+      'fulfilled',
+      'rejected'
+    ])
+    expect(add).toHaveBeenCalledTimes(2)
+    expect(await validateEmail(userId, userEmail, await currentCode())).toBe(
+      true
+    )
+  })
+
+  it('should not share a code sent with other details', async () => {
+    const add = vi.spyOn(emailQueue, 'add')
+    expect(
+      await Promise.all([
+        verifyUser(userId, userEmail, '/first'),
+        verifyUser(userId, userEmail, '/second')
+      ])
+    ).toEqual([true, true])
+    expect(add).toHaveBeenCalledTimes(2)
+  })
+
+  it('should count a sent code when clearing up afterwards fails', async () => {
+    const client = await emailQueue.client
+    for (let sent = 0; sent < 9; sent++) await verifyUser(userId, userEmail)
+    vi.spyOn(client, 'eval').mockRejectedValueOnce(new Error('redis down'))
+
+    expect(await verifyUser(userId, userEmail)).toBe(true)
+    vi.setSystemTime(Date.now() + 11 * 1000)
     expect(await verifyUser(userId, userEmail)).toBe(false)
   })
 
