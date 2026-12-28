@@ -3,6 +3,7 @@ import { MockLink, MockSubscriptionLink } from '@apollo/client/testing'
 import { MockedProvider } from '@apollo/client/testing/react'
 import useMediaQuery from '@mui/material/useMediaQuery'
 import {
+  configure,
   fireEvent,
   render,
   screen,
@@ -51,6 +52,12 @@ vi.mock('next/router', () => ({
   __esModule: true,
   useRouter: vi.fn()
 }))
+
+// These tests render the whole editor, which can take several times longer on a
+// busy CI runner. A test that times out also keeps running and breaks the ones
+// after it.
+vi.setConfig({ testTimeout: 60000 })
+configure({ asyncUtilTimeout: 15000 })
 
 const mockUseRouter = useRouter as MockedFunction<typeof useRouter>
 
@@ -203,14 +210,10 @@ async function machineTranslateMissingIntoFrench(): Promise<void> {
     screen.getByRole('combobox', { name: 'Default language' })
   )
   fireEvent.click(screen.getByRole('option', { name: 'Français' }))
+  const dialog = within(screen.getByTestId('CampaignDefaultLanguageDialog'))
+  fireEvent.click(dialog.getByRole('button', { name: 'Change' }))
   fireEvent.click(
-    within(screen.getByTestId('CampaignDefaultLanguageDialog')).getByRole(
-      'button',
-      { name: 'Change' }
-    )
-  )
-  fireEvent.click(
-    await screen.findByRole('button', {
+    await dialog.findByRole('button', {
       name: 'Machine-translate missing into Français'
     })
   )

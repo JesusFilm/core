@@ -1,4 +1,9 @@
-import { ErrorLike, NormalizedCacheObject, gql } from '@apollo/client'
+import {
+  ApolloClient,
+  ErrorLike,
+  NormalizedCacheObject,
+  gql
+} from '@apollo/client'
 import { useApolloClient, useMutation } from '@apollo/client/react'
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore'
 import Accordion from '@mui/material/Accordion'
@@ -70,10 +75,7 @@ function ValidateEmail({
   const [disableValidationButton, setDisableValidationButton] = useState(false)
   const [disableResendButton, setDisableResendButton] = useState(false)
   const [validateEmail] = useMutation(VALIDATE_EMAIL, {
-    variables: { email, token },
-    onError(error) {
-      setError(error)
-    }
+    variables: { email, token }
   })
 
   const [resendValidationEmail] = useMutation<CreateVerificationRequest>(
@@ -91,22 +93,31 @@ function ValidateEmail({
 
   const handleReValidateEmail = async (values: FormikValues): Promise<void> => {
     setDisableValidationButton(true)
-    await validateEmail({
-      variables: { email, token: values.token },
-      onCompleted: async () => {
-        await router.push({
-          pathname: '/users/terms-and-conditions',
-          query: { redirect: router.query.redirect }
-        })
-      }
-    })
+    try {
+      await validateEmail({
+        variables: { email, token: values.token },
+        onCompleted: async () => {
+          await router.push({
+            pathname: '/users/terms-and-conditions',
+            query: { redirect: router.query.redirect }
+          })
+        }
+      })
+    } catch (error) {
+      setError(error as ErrorLike)
+    }
     setTimeout(() => {
       setDisableValidationButton(false)
     }, 10000)
   }
 
   const handleResendValidationEmail = async (): Promise<void> => {
-    await resendValidationEmail()
+    try {
+      await resendValidationEmail()
+      setError(null)
+    } catch (error) {
+      setError(error as ErrorLike)
+    }
     setDisableResendButton(true)
     setTimeout(() => {
       setDisableResendButton(false)
@@ -248,6 +259,26 @@ function ValidateEmail({
   )
 }
 
+async function isEmailAlreadyVerified(
+  apolloClient: ApolloClient,
+  email: string,
+  redirect: string | undefined
+): Promise<boolean> {
+  try {
+    const { data } = await apolloClient.query<GetMe>({
+      query: GET_ME,
+      variables: { input: { redirect } }
+    })
+    return (
+      data?.me?.__typename === 'AuthenticatedUser' &&
+      data.me.emailVerified &&
+      data.me.email.toLowerCase() === email.toLowerCase()
+    )
+  } catch {
+    return false
+  }
+}
+
 export const getServerSideProps = async (ctx: GetServerSidePropsContext) => {
   const tokens = await getAuthTokens(ctx)
   if (tokens == null) return redirectToLogin(ctx)
@@ -269,10 +300,16 @@ export const getServerSideProps = async (ctx: GetServerSidePropsContext) => {
   // This prevents stale cookies from a previous session (e.g. Google login)
   // short-circuiting the verification for the current guest user.
   if (email != null && token != null) {
+    const redirect =
+      typeof ctx.query.redirect === 'string' ? ctx.query.redirect : undefined
     const redirectQuery =
-      typeof ctx.query.redirect === 'string'
-        ? `?redirect=${encodeURIComponent(ctx.query.redirect)}`
-        : ''
+      redirect != null ? `?redirect=${encodeURIComponent(redirect)}` : ''
+    const termsAndConditionsRedirect = {
+      redirect: {
+        destination: `/users/terms-and-conditions${redirectQuery}`,
+        permanent: false
+      }
+    }
 
     try {
       await apolloClient.mutate<ValidateEmailType, ValidateEmailVariables>({
@@ -283,13 +320,10 @@ export const getServerSideProps = async (ctx: GetServerSidePropsContext) => {
       // as the client-side manual-code path (handleReValidateEmail). This
       // ensures a journey profile is created even when server-side cookies
       // belong to a different user than the client-side Firebase auth.
-      return {
-        redirect: {
-          destination: `/users/terms-and-conditions${redirectQuery}`,
-          permanent: false
-        }
-      }
+      return termsAndConditionsRedirect
     } catch {
+      if (await isEmailAlreadyVerified(apolloClient, email, redirect))
+        return termsAndConditionsRedirect
       return {
         props: {
           email,
