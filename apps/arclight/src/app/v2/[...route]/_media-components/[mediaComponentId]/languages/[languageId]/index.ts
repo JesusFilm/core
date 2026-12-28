@@ -534,7 +534,7 @@ mediaComponentLanguage.openapi(route, async (c) => {
             self: {
               href: buildLinkHref(
                 `media-components/${mediaComponentId}/languages/${languageId}`,
-                { platform, expand },
+                { platform, expand: expand || undefined },
                 { distroDownloads }
               )
             },

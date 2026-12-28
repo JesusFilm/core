@@ -136,7 +136,11 @@ mediaComponentLinks.openapi(route, async (c) => {
       return {
         _links: {
           self: {
-            href: buildLinkHref('media-component-links', params)
+            href: buildLinkHref('media-component-links', {
+              ...params,
+              // An empty value matches nothing, but a missing one matches all.
+              ids: ids?.join(',')
+            })
           }
         },
         _embedded: {

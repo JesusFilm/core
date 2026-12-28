@@ -24,8 +24,8 @@ type QueryValue = string | number | readonly string[] | null | undefined
  * `query`. In a cached response, pass only values that are in its cache key.
  *
  * @param path - Path under /v2/ with no leading slash.
- * @param query - Query params to add. Lists are joined with commas and empty
- *   values are left out.
+ * @param query - Query params to add. Lists are joined with commas. Missing
+ *   values and empty lists are left out, but an empty string is kept.
  * @param options.distroDownloads - Adds the one fixed key that selects distro
  *   downloads, so following the link returns the same files. It must be part
  *   of the cache key too.
@@ -37,8 +37,9 @@ export function buildLinkHref(
 ): string {
   const url = new URL(path, API_BASE_URL)
   for (const [name, value] of Object.entries(query)) {
-    const text = value?.toString() ?? ''
-    if (text !== '' && !isCallerParam(name)) url.searchParams.set(name, text)
+    if (value == null || isCallerParam(name)) continue
+    if (Array.isArray(value) && value.length === 0) continue
+    url.searchParams.set(name, value.toString())
   }
   if (distroDownloads) url.searchParams.set('apiKey', SPECIAL_API_KEY)
   return url.toString()

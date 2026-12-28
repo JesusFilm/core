@@ -21,16 +21,18 @@ describe('buildLinkHref', () => {
     )
   })
 
-  it('joins lists and leaves out empty values', () => {
+  it('joins lists and leaves out missing values and empty lists', () => {
     expect(
       buildLinkHref('media-components', {
         ids: ['a', 'b'],
         languageIds: [],
-        expand: '',
+        metadataLanguageTags: '',
         subTypes: undefined,
         page: 2
       })
-    ).toBe('http://api.arclight.org/v2/media-components?ids=a%2Cb&page=2')
+    ).toBe(
+      'http://api.arclight.org/v2/media-components?ids=a%2Cb&metadataLanguageTags=&page=2'
+    )
   })
 
   it('adds the distro key, never the caller’s, when distroDownloads is set', () => {

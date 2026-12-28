@@ -323,6 +323,37 @@ describe('v2 response cache', () => {
     }
   )
 
+  it.each([
+    'media-components',
+    'media-components?metadataLanguageTags=',
+    'media-components?ids=a,b&subTypes=film&languageIds=529&expand=languageIds&page=2&limit=10',
+    'media-components/1_jf-0-0/languages',
+    'media-components/1_jf-0-0/languages?languageIds=529,496&platform=web',
+    'media-components/1_jf-0-0/languages/529',
+    'media-components/1_jf-0-0/languages/529?expand=contains&platform=web',
+    'media-component-links',
+    'media-component-links?ids=',
+    'media-component-links?ids=a,b&metadataLanguageTags=en',
+    'media-countries',
+    'media-countries?ids=US&expand=mediaLanguages&metadataLanguageTags=en',
+    'media-countries/US?expand=mediaLanguages&metadataLanguageTags=en',
+    'media-languages',
+    'media-languages?ids=529&bcp47=en&iso3=eng&term=e&metadataLanguageTags=en',
+    'media-languages/529?metadataLanguageTags=en'
+  ])(
+    'reaches the same cache entry through the self link of %s',
+    async (path) => {
+      const { body } = await get(path)
+      const entries = [...store.keys()]
+      const { self } = (body as { _links: { self: Link } })._links
+
+      await get(self.href.replace('http://api.arclight.org/v2/', ''))
+
+      expect(entries).not.toHaveLength(0)
+      expect([...store.keys()]).toEqual(entries)
+    }
+  )
+
   it('returns each caller their own apiSessionId from one media-components entry', async () => {
     const first = await get('media-components?ids=1_jf-0-0&apiSessionId=first')
     const second = await get(

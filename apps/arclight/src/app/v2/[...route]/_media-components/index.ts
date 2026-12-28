@@ -161,14 +161,19 @@ mediaComponents.openapi(route, async (c) => {
     ids,
     subTypes,
     languageIds,
-    expand,
+    expand: expand || undefined,
     metadataLanguageTags,
     page,
     limit
   }
   const cacheKey = generateCacheKey('media-components', params)
   const pageHref = (targetPage: number): string =>
-    buildLinkHref('media-components', { ...params, page: targetPage })
+    buildLinkHref('media-components', {
+      ...params,
+      // An empty value turns the filter off, but a missing one means English.
+      metadataLanguageTags: metadataLanguageTags.join(','),
+      page: targetPage
+    })
 
   const response = await getWithStaleCacheForRequest(c, cacheKey, async () => {
     const metadataLanguages =
