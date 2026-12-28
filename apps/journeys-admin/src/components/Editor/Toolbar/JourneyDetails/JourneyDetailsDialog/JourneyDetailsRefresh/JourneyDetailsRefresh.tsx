@@ -30,20 +30,30 @@ export function JourneyDetailsRefresh({
   })
 
   useEffect(() => {
-    if (isSubmitting) return
     const previous = previousRefresh.current
     const pendingTitle =
-      details.title !== previous.details.title ||
-      (previous.pending.title &&
-        initialValues.title === previous.baseline.title)
+      initialValues.title === previous.baseline.title &&
+      (details.title !== previous.details.title || previous.pending.title)
     const pendingDescription =
-      details.description !== previous.details.description ||
-      (previous.pending.description &&
-        initialValues.description === previous.baseline.description)
+      initialValues.description === previous.baseline.description &&
+      (details.description !== previous.details.description ||
+        previous.pending.description)
     const pendingLanguage =
-      !isEqual(details.language, previous.details.language) ||
-      (previous.pending.language &&
-        isEqual(initialValues.language, previous.baseline.language))
+      isEqual(initialValues.language, previous.baseline.language) &&
+      (!isEqual(details.language, previous.details.language) ||
+        previous.pending.language)
+    if (isSubmitting) {
+      previousRefresh.current = {
+        details,
+        baseline: initialValues,
+        pending: {
+          title: pendingTitle,
+          description: pendingDescription,
+          language: pendingLanguage
+        }
+      }
+      return
+    }
     const cleanTitle = values.title === initialValues.title && pendingTitle
     const cleanDescription =
       values.description === initialValues.description && pendingDescription

@@ -913,12 +913,29 @@ describe('JourneyDetailsDialog', () => {
   describe.each(['before AI failure', 'after revert', 'during retry'] as const)(
     'when Details notifications arrive %s',
     (notificationOrder) => {
-      it.each([
-        ['title', 'Title', 'Changed title'],
-        ['description', 'Description', 'Changed description']
-      ] as const)(
-        'keeps an intentional %s revert after metadata succeeds and AI saving fails',
-        async (field, label, changedValue) => {
+      it.each(
+        (
+          [
+            ['title', 'Title', 'Changed title'],
+            ['description', 'Description', 'Changed description']
+          ] as const
+        ).flatMap(([field, label, changedValue]) =>
+          (['success', 'failure', 'failure after newer refresh'] as const)
+            .filter(
+              (retryOutcome) =>
+                notificationOrder === 'during retry' ||
+                retryOutcome === 'success'
+            )
+            .map((retryOutcome) => ({
+              field,
+              label,
+              changedValue,
+              retryOutcome
+            }))
+        )
+      )(
+        'keeps an intentional $field revert after partial saving with retry outcome $retryOutcome',
+        async ({ field, label, changedValue, retryOutcome }) => {
           const cache = new InMemoryCache()
           const onDetailsRefresh = vi.fn()
           const watch = cache.watch.bind(cache)
@@ -939,10 +956,10 @@ describe('JourneyDetailsDialog', () => {
               }
             })
           )
-          async function releaseDetails() {
+          async function releaseDetails(notification = deliverDetails) {
             holdDetails = false
-            expect(deliverDetails).toBeDefined()
-            await act(async () => deliverDetails?.())
+            expect(notification).toBeDefined()
+            await act(async () => notification?.())
           }
           const details = getTitleDescLanguageUpdateMock({
             title: defaultJourney.title,
@@ -972,6 +989,7 @@ describe('JourneyDetailsDialog', () => {
           const mutations = vi.fn()
           const completeDetails: Array<() => void> = []
           let failAi: (() => void) | undefined
+          let failRetryAi: (() => void) | undefined
           const detailsLink = new ApolloLink((operation, forward) => {
             if (operation.operationType === 'mutation') {
               mutations(operation.operationName, operation.variables)
@@ -990,6 +1008,16 @@ describe('JourneyDetailsDialog', () => {
             if (operation.operationName === 'JourneyAiEditingSet' && !failAi) {
               return new Observable((observer) => {
                 failAi = () => observer.error(new Error('unavailable'))
+              })
+            }
+            if (
+              operation.operationName === 'JourneyAiEditingSet' &&
+              retryOutcome !== 'success' &&
+              !failRetryAi
+            ) {
+              return new Observable((observer) => {
+                failRetryAi = () =>
+                  observer.error(new Error('unavailable again'))
               })
             }
             return forward(operation)
@@ -1017,6 +1045,7 @@ describe('JourneyDetailsDialog', () => {
             ['TitleDescLanguageUpdate'],
             ['JourneyAiEditingSet']
           ])
+          const deliverFirstSavedDetails = deliverDetails
           if (notificationOrder === 'before AI failure') {
             await releaseDetails()
             await waitFor(() =>
@@ -1052,21 +1081,71 @@ describe('JourneyDetailsDialog', () => {
           fireEvent.click(screen.getByRole('button', { name: 'Save' }))
           await waitFor(() => expect(completeDetails).toHaveLength(2))
           expectDetailsDisabled(true)
-          if (notificationOrder === 'during retry') await releaseDetails()
+          if (notificationOrder === 'during retry') {
+            await releaseDetails(deliverFirstSavedDetails)
+            await waitFor(() =>
+              expect(onDetailsRefresh).toHaveBeenLastCalledWith(
+                expect.objectContaining({ [field]: changedValue })
+              )
+            )
+          }
+          holdDetails = retryOutcome !== 'success'
           await act(async () => completeDetails[1]())
+          if (retryOutcome !== 'success') {
+            await waitFor(() => expect(failRetryAi).toBeDefined())
+            expectDetailsDisabled(true)
+            expect(
+              cache.extract()[`Journey:${defaultJourney.id}`]
+            ).toMatchObject({
+              [field]: defaultJourney[field]
+            })
+            expect(onDetailsRefresh).toHaveBeenLastCalledWith(
+              expect.objectContaining({ [field]: changedValue })
+            )
+            if (retryOutcome === 'failure after newer refresh') {
+              act(() => {
+                cache.modify({
+                  id: `Journey:${defaultJourney.id}`,
+                  fields: { [field]: () => 'Newer editor value' }
+                })
+              })
+              await releaseDetails()
+              await waitFor(() =>
+                expect(onDetailsRefresh).toHaveBeenLastCalledWith(
+                  expect.objectContaining({ [field]: 'Newer editor value' })
+                )
+              )
+            }
+            await act(async () => failRetryAi?.())
+            expect(await screen.findByRole('alert')).toHaveTextContent(
+              'The setting could not be confirmed'
+            )
+            await waitFor(() => expectDetailsDisabled(false))
+            expect(onClose).not.toHaveBeenCalled()
+            expect(screen.getByRole('textbox', { name: label })).toHaveValue(
+              retryOutcome === 'failure after newer refresh'
+                ? 'Newer editor value'
+                : defaultJourney[field]
+            )
+            fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+          }
           await waitFor(() => expect(onClose).toHaveBeenCalledOnce())
           expect(revertDetails).toHaveBeenCalledOnce()
           expect(retryAi).toHaveBeenCalledOnce()
           expect(cache.extract()[`Journey:${defaultJourney.id}`]).toMatchObject(
             {
-              [field]: defaultJourney[field]
+              [field]:
+                retryOutcome === 'failure after newer refresh'
+                  ? 'Newer editor value'
+                  : defaultJourney[field]
             }
           )
           expect(write.mock.calls).toEqual([
             ['TitleDescLanguageUpdate'],
             ['JourneyAiEditingSet'],
             ['TitleDescLanguageUpdate'],
-            ['JourneyAiEditingSet']
+            ['JourneyAiEditingSet'],
+            ...(retryOutcome !== 'success' ? [['JourneyAiEditingSet']] : [])
           ])
           expect(mutations.mock.calls).toEqual([
             [
@@ -1084,7 +1163,10 @@ describe('JourneyDetailsDialog', () => {
                 input: { [field]: defaultJourney[field] }
               }
             ],
-            ['JourneyAiEditingSet', aiMutation.variables]
+            ['JourneyAiEditingSet', aiMutation.variables],
+            ...(retryOutcome !== 'success'
+              ? [['JourneyAiEditingSet', aiMutation.variables]]
+              : [])
           ])
         }
       )
