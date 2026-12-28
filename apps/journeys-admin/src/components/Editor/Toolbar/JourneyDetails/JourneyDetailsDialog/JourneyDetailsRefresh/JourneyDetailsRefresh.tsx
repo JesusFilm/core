@@ -34,7 +34,8 @@ export function JourneyDetailsRefresh({
     const previous = previousRefresh.current
     const pendingTitle =
       details.title !== previous.details.title ||
-      (previous.pending.title && initialValues.title === previous.baseline.title)
+      (previous.pending.title &&
+        initialValues.title === previous.baseline.title)
     const pendingDescription =
       details.description !== previous.details.description ||
       (previous.pending.description &&
@@ -43,8 +44,7 @@ export function JourneyDetailsRefresh({
       !isEqual(details.language, previous.details.language) ||
       (previous.pending.language &&
         isEqual(initialValues.language, previous.baseline.language))
-    const cleanTitle =
-      values.title === initialValues.title && pendingTitle
+    const cleanTitle = values.title === initialValues.title && pendingTitle
     const cleanDescription =
       values.description === initialValues.description && pendingDescription
     const cleanLanguage =
