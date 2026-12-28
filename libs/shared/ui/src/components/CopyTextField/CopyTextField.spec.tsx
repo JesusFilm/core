@@ -80,7 +80,6 @@ describe('CopyTextField', () => {
         buttonVariant="button"
       />
     )
-    // Check that the TextField wrapper received the sx styling
     const filledInputRoot = container.querySelector('.MuiFilledInput-root')
     expect(filledInputRoot).toHaveStyle('background-color: rgb(255, 255, 255)')
   })

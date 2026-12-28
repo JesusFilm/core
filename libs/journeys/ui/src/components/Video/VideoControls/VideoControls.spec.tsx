@@ -108,6 +108,142 @@ describe('VideoControls', () => {
     )
   })
 
+  it('replays the excerpt from its start after reaching its end', () => {
+    const play = vi.spyOn(player, 'play').mockResolvedValue(undefined)
+    render(
+      <MockedProvider>
+        <VideoControls
+          player={player}
+          startAt={1}
+          endAt={23}
+          source={VideoBlockSource.mux}
+        />
+      </MockedProvider>
+    )
+    act(() => {
+      player.currentTime(23)
+      player.trigger('timeupdate')
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'bar-play-button' }))
+    expect(player.currentTime()).toBe(1)
+    expect(play).toHaveBeenCalled()
+  })
+
+  it('clamps native seeks to the excerpt boundaries', () => {
+    render(
+      <MockedProvider>
+        <VideoControls
+          player={player}
+          startAt={1}
+          endAt={23}
+          source={VideoBlockSource.mux}
+        />
+      </MockedProvider>
+    )
+    act(() => {
+      player.currentTime(0)
+      player.trigger('seeking')
+    })
+    expect(player.currentTime()).toBe(1)
+    act(() => {
+      player.currentTime(24)
+      player.trigger('seeking')
+    })
+    expect(player.currentTime()).toBe(23)
+  })
+
+  it('starts a Mux clip without seeking before native media has loaded data', () => {
+    const video = player
+      .tech({ IWillNotUseThisInPlugins: true })
+      .el() as HTMLVideoElement
+    Object.defineProperty(video, 'readyState', { configurable: true, value: 1 })
+    const currentTime = vi.spyOn(player, 'currentTime')
+    const play = vi.spyOn(player, 'play').mockResolvedValue(undefined)
+    render(
+      <MockedProvider>
+        <VideoControls
+          player={player}
+          startAt={1}
+          endAt={23}
+          source={VideoBlockSource.mux}
+        />
+      </MockedProvider>
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'bar-play-button' }))
+    act(() => player.trigger('play'))
+    expect(play).toHaveBeenCalled()
+    expect(currentTime.mock.calls.filter((args) => args[0] === 1)).toHaveLength(
+      0
+    )
+  })
+
+  it('does not repeatedly correct the same pending native Mux seek', () => {
+    const video = player
+      .tech({ IWillNotUseThisInPlugins: true })
+      .el() as HTMLVideoElement
+    Object.defineProperty(video, 'seeking', { configurable: true, value: true })
+    const currentTime = vi.spyOn(player, 'currentTime')
+    render(
+      <MockedProvider>
+        <VideoControls
+          player={player}
+          startAt={1}
+          endAt={23}
+          source={VideoBlockSource.mux}
+        />
+      </MockedProvider>
+    )
+    act(() => {
+      video.currentTime = 0
+      player.trigger('seeking')
+      player.trigger('timeupdate')
+      video.currentTime = 0
+      player.trigger('seeking')
+    })
+    expect(currentTime.mock.calls.filter((args) => args[0] === 1)).toHaveLength(
+      1
+    )
+    Object.defineProperty(video, 'seeking', {
+      configurable: true,
+      value: false
+    })
+    act(() => {
+      video.currentTime = 1
+      player.trigger('timeupdate')
+      video.currentTime = 0
+      player.trigger('seeking')
+    })
+    expect(currentTime.mock.calls.filter((args) => args[0] === 1)).toHaveLength(
+      2
+    )
+  })
+
+  it('maps the excerpt progress bar to the clipped stream and displays relative time', () => {
+    render(
+      <MockedProvider>
+        <VideoControls
+          player={player}
+          startAt={1}
+          endAt={23}
+          source={VideoBlockSource.mux}
+        />
+      </MockedProvider>
+    )
+    const slider = screen.getByRole('slider', {
+      name: 'desktop-progress-control'
+    })
+    expect(slider).toHaveAttribute('aria-valuemin', '0')
+    expect(slider).toHaveAttribute('aria-valuemax', '22')
+    fireEvent.change(slider, { target: { value: '10' } })
+    expect(player.currentTime()).toBe(11)
+    act(() => player.trigger('timeupdate'))
+    expect(screen.getAllByText('0:10 / 0:22')).toHaveLength(2)
+    fireEvent.keyDown(slider, { key: 'Home' })
+    expect(player.currentTime()).toBe(1)
+    fireEvent.keyDown(slider, { key: 'End' })
+    expect(player.currentTime()).toBe(23)
+  })
+
   it('pauses the video via video region click', async () => {
     vi.spyOn(player, 'on').mockImplementation((type, fn) => {
       if (type === 'play') fn()

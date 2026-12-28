@@ -41,7 +41,6 @@ export const baseTheme = (
   }
 }
 
-// DeepMerge no longer needed - remove or keep just in case for future?
 export const getBaseLight = (
   rtl: boolean,
   locale: string,

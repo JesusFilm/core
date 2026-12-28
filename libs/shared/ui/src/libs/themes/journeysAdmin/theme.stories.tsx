@@ -193,7 +193,6 @@ export const Colors = {
   }
 }
 
-// Make sure this is consistent with palette in colors.ts
 const palette: Record<string, string> = {
   error: '#B62D1C',
   success: '#3AA74A',

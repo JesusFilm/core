@@ -34,9 +34,6 @@ export const createBaseComponents = (
         styleOverrides: {
           root: {
             borderRadius: 8,
-            // Plain nested selectors (not the `variants` array) so that the
-            // per-palette ButtonGroup rules in `colors.ts` survive the
-            // `deepmerge` in `theme.ts` — deepmerge replaces arrays.
             [`&.${buttonGroupClasses.contained}.${buttonGroupClasses.vertical} .${buttonGroupClasses.grouped}`]:
               {
                 margin: 0
@@ -108,7 +105,6 @@ export const createBaseComponents = (
           }
         }
       },
-      // TODO: Use Mui-filled
       MuiOutlinedInput: {
         styleOverrides: {
           root: {

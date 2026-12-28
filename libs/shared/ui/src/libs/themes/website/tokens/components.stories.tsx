@@ -31,8 +31,6 @@ const ComponentsDemo: Meta<typeof Button> = {
   }
 }
 
-// StoryObj<ComponentProps<typeof Button>>
-
 const ComponentStories = (): ReactElement => {
   const [value, setValue] = useState(0)
 
@@ -90,7 +88,6 @@ const ComponentStories = (): ReactElement => {
     >
       <Typography variant="h1">Header 1</Typography>
       <Typography variant="body1">body 1</Typography>
-      {/* BUTTONS */}
       <Stack direction="row" spacing={2} sx={{ alignItems: 'center' }}>
         <Button
           startIcon={<AddIcon fontSize="large" />}
@@ -164,7 +161,6 @@ const ComponentStories = (): ReactElement => {
       <IconButton color="primary">
         <ShareOutlinedIcon />
       </IconButton>
-      {/* TEXT FIELD */}
       <TextField
         fullWidth
         id="embedLink"
@@ -176,7 +172,6 @@ const ComponentStories = (): ReactElement => {
           }
         }}
       />
-      {/* SELECT FIELD */}
       <TextField
         select
         fullWidth
@@ -187,14 +182,12 @@ const ComponentStories = (): ReactElement => {
         <MenuItem value="high">High (59.83 MB)</MenuItem>
         <MenuItem value="low">Low (12 MB)</MenuItem>
       </TextField>
-      {/* LANGUAGE AUTOCOMPLETE */}
       <LanguageAutocomplete
         onChange={noop}
         value={languages[0]}
         languages={languages}
         loading={false}
       />
-      {/* TABS */}
       <Tabs value={value} onChange={handleChange} aria-label="tabs example">
         <Tab label="Description" {...tabA11yProps('description', 0)} />
         <Tab label="Discussion" {...tabA11yProps('discussion', 1)} />

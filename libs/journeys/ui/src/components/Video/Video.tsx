@@ -1,11 +1,16 @@
 import VideocamRounded from '@mui/icons-material/VideocamRounded'
 import Box from '@mui/material/Box'
+import Button from '@mui/material/Button'
 import Paper from '@mui/material/Paper'
+import Stack from '@mui/material/Stack'
 import { ThemeProvider, styled, useTheme } from '@mui/material/styles'
+import Typography from '@mui/material/Typography'
 import get from 'lodash/get'
+import { useTranslation } from 'next-i18next/pages'
 import {
   CSSProperties,
   ReactElement,
+  useCallback,
   useEffect,
   useMemo,
   useRef,
@@ -35,6 +40,7 @@ import { VideoTriggerFields } from '../VideoTrigger/__generated__/VideoTriggerFi
 import { VideoFields } from './__generated__/VideoFields'
 import { InitAndPlay } from './InitAndPlay'
 import type { SubtitleTrack } from './InitAndPlay'
+import { useMuxClipStart } from './useMuxClipStart'
 import VideoJsPlayer from './utils/videoJsTypes'
 import { VideoControls } from './VideoControls'
 import { CAPTIONS_ABOVE_CONTROLS_CLASS } from './VideoControls/useCaptionOffset'
@@ -50,7 +56,7 @@ const StyledVideo = styled('video')(() => ({}))
 export type VideoProps = TreeBlock<VideoFields> & {
   /** Subtitle files to offer as text tracks beside the stream's own; none by default. */
   subtitleTracks?: SubtitleTrack[]
-  /** Re-set a server-rendered source once the player is ready (the campaign page); off by default. */
+  /** Reapply a server-rendered source once ready; Mux sources always do this. */
   reapplyServerSource?: boolean
 }
 
@@ -77,6 +83,7 @@ export function Video({
   subtitleTracks,
   reapplyServerSource
 }: VideoProps): ReactElement {
+  const { t } = useTranslation('libs-journeys-ui')
   const theme = useTheme()
   const hundredVh = use100vh()
 
@@ -118,10 +125,6 @@ export function Video({
       .map((block) => (block as VideoTriggerFields).triggerStart)
   }, [children])
 
-  const [videoEndTime, setVideoEndTime] = useState(
-    Math.min(...triggerTimes, endAt ?? 10000)
-  )
-
   const isWebsite = journey?.website === true
 
   // Set video layout
@@ -156,9 +159,51 @@ export function Video({
 
   const effectiveStartAt = startAt ?? 0
   const effectiveEndAt = endAt ?? 10000
-  // Mux video clipping handles timestamps internally, so videos must start at 0 to avoid extra clipping
-  const videoControlsStartAt =
-    mediaVideo?.__typename === 'MuxVideo' ? 0 : effectiveStartAt
+  const isMuxVideo = mediaVideo?.__typename === 'MuxVideo'
+  const muxSource = isMuxVideo
+    ? `https://stream.mux.com/${mediaVideo.playbackId}.m3u8?asset_start_time=${effectiveStartAt}&asset_end_time=${effectiveEndAt}`
+    : undefined
+  const needsMuxClipTiming =
+    isMuxVideo && renderMode !== 'admin' && renderMode !== 'customize'
+  const muxClip = useMuxClipStart(
+    needsMuxClipTiming ? (mediaVideo.playbackId ?? undefined) : undefined,
+    effectiveStartAt,
+    effectiveEndAt
+  )
+  const timelineOffset = isMuxVideo
+    ? needsMuxClipTiming
+      ? muxClip.start
+      : effectiveStartAt
+    : 0
+  const videoControlsStartAt = effectiveStartAt - timelineOffset
+  const sourceKey = muxSource ?? videoId ?? ''
+  const [readyFrameSource, setReadyFrameSource] = useState<string>()
+  const handleInitialFrameReady = useCallback(() => {
+    setReadyFrameSource(sourceKey)
+  }, [sourceKey])
+  const [videoDuration, setVideoDuration] = useState<{
+    source: string
+    duration: number
+  }>()
+  const videoEndTime = Math.min(
+    ...triggerTimes.map((time) => time - timelineOffset),
+    effectiveEndAt - timelineOffset,
+    videoDuration?.source === sourceKey ? videoDuration.duration : Infinity
+  )
+  const handleDurationChange = useCallback(
+    (duration: number) => {
+      setVideoDuration({ source: sourceKey, duration })
+    },
+    [sourceKey]
+  )
+
+  useEffect(() => {
+    if (!muxClip.ready) {
+      player?.pause()
+      setLoading(true)
+      setShowPoster(true)
+    }
+  }, [muxClip.ready, player])
 
   useEffect(() => {
     setActiveStep(isActiveBlockOrDescendant(blockId))
@@ -190,33 +235,37 @@ export function Video({
         }
       }}
     >
-      <InitAndPlay
-        videoRef={videoRef}
-        player={player}
-        setPlayer={setPlayer}
-        triggerTimes={triggerTimes}
-        videoEndTime={videoEndTime}
-        selectedBlock={selectedBlock}
-        blockId={blockId}
-        muted={muted}
-        startAt={videoControlsStartAt}
-        endAt={effectiveEndAt}
-        autoplay={autoplay}
-        posterBlock={posterBlock}
-        setLoading={setLoading}
-        setShowPoster={setShowPoster}
-        setVideoEndTime={setVideoEndTime}
-        source={source}
-        activeStep={activeStep}
-        title={title}
-        mediaVideo={mediaVideo}
-        videoVariantLanguageId={videoVariantLanguageId}
-        subtitleLanguage={subtitleLanguage}
-        showGeneratedSubtitles={showGeneratedSubtitles}
-        subtitleTracks={subtitleTracks}
-        reapplyServerSource={reapplyServerSource}
-      />
+      {muxClip.ready && (
+        <InitAndPlay
+          videoRef={videoRef}
+          player={player}
+          setPlayer={setPlayer}
+          selectedBlock={selectedBlock}
+          blockId={blockId}
+          muted={muted}
+          startAt={videoControlsStartAt}
+          endAt={effectiveEndAt}
+          autoplay={autoplay}
+          setLoading={setLoading}
+          setShowPoster={setShowPoster}
+          onDurationChange={handleDurationChange}
+          source={source}
+          activeStep={activeStep}
+          title={title}
+          mediaVideo={mediaVideo}
+          videoVariantLanguageId={videoVariantLanguageId}
+          subtitleLanguage={subtitleLanguage}
+          showGeneratedSubtitles={showGeneratedSubtitles}
+          subtitleTracks={subtitleTracks}
+          reapplyServerSource={reapplyServerSource || isMuxVideo}
+          waitForInitialSeek={isMuxVideo}
+          onInitialFrameReady={isMuxVideo ? handleInitialFrameReady : undefined}
+          sourceUrl={muxSource}
+        />
+      )}
       {activeStep &&
+        muxClip.ready &&
+        (!isMuxVideo || !loading) &&
         player != null &&
         eventVideoTitle != null &&
         eventVideoId != null && (
@@ -307,12 +356,21 @@ export function Video({
                 />
               )}
               {mediaVideo?.__typename === 'MuxVideo' && (
-                <source
-                  src={`https://stream.mux.com/${mediaVideo.playbackId}.m3u8?asset_start_time=${effectiveStartAt}&asset_end_time=${effectiveEndAt}`}
-                  type="application/x-mpegURL"
-                />
+                <source src={muxSource} type="application/x-mpegURL" />
               )}
             </StyledVideo>
+            {isMuxVideo &&
+              (loading || !muxClip.ready || readyFrameSource !== sourceKey) && (
+                <Box
+                  data-testid="video-start-cover"
+                  sx={{
+                    position: 'absolute',
+                    inset: 0,
+                    backgroundColor: VIDEO_BACKGROUND_COLOR,
+                    pointerEvents: 'none'
+                  }}
+                />
+              )}
           </Box>
           {player != null && (
             <ThemeProvider theme={{ ...theme, direction: 'ltr' }}>
@@ -323,6 +381,7 @@ export function Video({
                 isYoutube={source === VideoBlockSource.youTube}
                 source={source}
                 loading={loading}
+                disabled={isMuxVideo && !muxClip.ready}
                 autoplay={autoplay ?? false}
                 muted={muted ?? false}
                 activeStep={activeStep}
@@ -331,12 +390,13 @@ export function Video({
           )}
           {/* TODO: Add back VideoTriggers when we have a way to add them in admin */}
           {/* Default navigate to next card on video end */}
-          {action != null && (
+          {action != null && activeStep && muxClip.ready && (
             <VideoTrigger
               blockId={blockId}
               player={player}
               triggerStart={videoEndTime}
               triggerAction={action}
+              tolerance={isMuxVideo ? 0 : undefined}
             />
           )}
         </>
@@ -398,6 +458,25 @@ export function Video({
           layout="fill"
           objectFit="cover"
         />
+      )}
+      {muxClip.failed && (
+        <Stack
+          role="alert"
+          sx={{
+            position: 'absolute',
+            inset: 0,
+            alignItems: 'center',
+            justifyContent: 'center',
+            zIndex: 2,
+            bgcolor: VIDEO_BACKGROUND_COLOR,
+            color: VIDEO_FOREGROUND_COLOR
+          }}
+        >
+          <Typography>
+            {t('Something went wrong. Please try again.')}
+          </Typography>
+          <Button onClick={muxClip.retry}>{t('Retry')}</Button>
+        </Stack>
       )}
     </Box>
   )

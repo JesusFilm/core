@@ -2,10 +2,8 @@ import Stack from '@mui/material/Stack'
 import Typography from '@mui/material/Typography'
 import { Meta, StoryObj } from '@storybook/nextjs-vite'
 
-// import CircularProgress from '@mui/material/CircularProgress'
 import { simpleComponentConfig } from '../../libs/simpleComponentConfig'
 
-// import { CenterCheck } from './CenterCheck'
 import { Icon, IconName } from './Icon'
 
 const iconNames: IconName[] = [
@@ -350,10 +348,6 @@ const Template: StoryObj<typeof Icon> = {
               <Typography variant="body2">
                 {<Icon name={name} /> != null ? name : null}
               </Typography>
-              {/* Use to test icon centering */}
-              {/* <CenterCheck name={name} /> */}
-              {/* Use to test loading state locally */}
-              {/* <CircularProgress size="16px" /> */}
               <Icon name={name} fontSize="small" />
               <Icon name={name} />
               <Icon name={name} fontSize="large" />
