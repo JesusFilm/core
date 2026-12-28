@@ -273,6 +273,28 @@ describe('validateEmail', () => {
     expect(await verifyUser(userId, userEmail)).toBe(false)
   })
 
+  it('should count overlapping requests that send one code once', async () => {
+    const add = vi.spyOn(emailQueue, 'add')
+    expect(
+      await Promise.all(
+        Array.from({ length: 3 }, () => verifyUser(userId, userEmail))
+      )
+    ).toEqual([true, true, true])
+    expect(add).toHaveBeenCalledTimes(1)
+    add.mockRestore()
+
+    for (let sent = 1; sent < 10; sent++)
+      expect(await verifyUser(userId, userEmail)).toBe(true)
+    expect(await verifyUser(userId, userEmail)).toBe(false)
+  })
+
+  it('should send a code straight after one that could not be sent', async () => {
+    vi.spyOn(emailQueue, 'add').mockRejectedValueOnce(new Error('queue down'))
+    await expect(verifyUser(userId, userEmail)).rejects.toThrow('queue down')
+
+    expect(await validateEmail(userId, userEmail, await sendCode())).toBe(true)
+  })
+
   it('should count codes over the preceding 24 hours', async () => {
     await verifyUser(userId, userEmail)
     vi.advanceTimersByTime(23 * HOUR_MS)

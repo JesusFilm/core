@@ -3,7 +3,12 @@ import crypto from 'crypto'
 import { queue } from '../../workers/email/queue'
 
 import { type AppType } from './enums/app'
-import { releaseReservation, reserveCodeRequest } from './verificationLimits'
+import {
+  claimSending,
+  releaseReservation,
+  releaseSending,
+  reserveCodeRequest
+} from './verificationLimits'
 
 export function generateSixDigitNumber(): string {
   return crypto.randomInt(100000, 999999).toString()
@@ -19,10 +24,27 @@ export async function verifyUser(
   if (request == null) return false
 
   try {
-    await sendCode(userId, email, redirect, app)
+    const sent = await sendCodeOnce(userId, email, redirect, app)
+    if (!sent) await releaseReservation(request)
   } catch (error) {
     await releaseReservation(request)
     throw error
+  }
+  return true
+}
+
+async function sendCodeOnce(
+  userId: string,
+  email: string,
+  redirect?: string,
+  app?: AppType | undefined
+): Promise<boolean> {
+  if (!(await claimSending(userId))) return false
+
+  try {
+    await sendCode(userId, email, redirect, app)
+  } finally {
+    await releaseSending(userId)
   }
   return true
 }

@@ -8,6 +8,7 @@ export const CODE_LIFETIME_MS = DAY_MS
 export const MAX_ATTEMPTS_PER_CODE = 5
 export const MAX_CODES_PER_EMAIL = 10
 export const CODE_REQUEST_WINDOW_MS = DAY_MS
+export const SENDING_TIMEOUT_MS = 10 * 1000
 
 const KEY_PREFIX = 'api-users:email-verification'
 
@@ -75,6 +76,27 @@ export async function claimCode(code: IssuedCode): Promise<boolean> {
 export async function releaseCode(code: IssuedCode): Promise<void> {
   const client = await queue.client
   await client.del(`${codeKey(code)}:used`)
+}
+
+export async function claimSending(userId: string): Promise<boolean> {
+  const client = await queue.client
+  const result = await client.set(
+    sendingKey(userId),
+    '1',
+    'PX',
+    SENDING_TIMEOUT_MS,
+    'NX'
+  )
+  return result === 'OK'
+}
+
+export async function releaseSending(userId: string): Promise<void> {
+  const client = await queue.client
+  await client.del(sendingKey(userId))
+}
+
+function sendingKey(userId: string): string {
+  return `${KEY_PREFIX}:sending:${userId}`
 }
 
 function codeKey({ userId, issuedAt }: IssuedCode): string {

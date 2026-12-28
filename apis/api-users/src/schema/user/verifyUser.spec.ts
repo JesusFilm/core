@@ -8,7 +8,9 @@ const removeJob = vi.fn()
 const reserveCodeRequest = vi.hoisted(() => vi.fn())
 
 vi.mock('./verificationLimits', () => ({
+  claimSending: vi.fn().mockResolvedValue(true),
   releaseReservation: vi.fn(),
+  releaseSending: vi.fn(),
   reserveCodeRequest
 }))
 
