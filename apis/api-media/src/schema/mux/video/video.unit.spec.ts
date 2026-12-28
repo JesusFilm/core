@@ -236,8 +236,7 @@ describe('isolated MCP video resolver decisions', () => {
     const f = deletionFixture(false)
     const update = prismaMock.mcpMediaAllocation.update.getMockImplementation()!
     prismaMock.mcpMediaAllocation.update.mockImplementation((args) => {
-      if (args.data.uploadTerminal)
-        throw new Error('evidence write failed')
+      if (args.data.uploadTerminal) throw new Error('evidence write failed')
       return update(args)
     })
     vi.mocked(deleteVideo).mockResolvedValue(true)
