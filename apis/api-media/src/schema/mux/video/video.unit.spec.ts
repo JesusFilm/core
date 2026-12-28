@@ -232,6 +232,28 @@ describe('isolated MCP video resolver decisions', () => {
     expect(prismaMock.muxVideo.delete).not.toHaveBeenCalled()
   })
 
+  it('retries confirmed deletion evidence in a fresh transaction after a write failure', async () => {
+    const f = deletionFixture(false)
+    const update = prismaMock.mcpMediaAllocation.update.getMockImplementation()!
+    let failed = false
+    prismaMock.mcpMediaAllocation.update.mockImplementation((args) => {
+      if (args.data.uploadTerminal && !failed) {
+        failed = true
+        throw new Error('evidence write failed')
+      }
+      return update(args)
+    })
+    vi.mocked(deleteVideo).mockResolvedValue(true)
+
+    await expect(remove(null, { id: 'video' }, context)).resolves.toBe(true)
+
+    expect([...f.allocations.values()][0].uploadTerminal).toBe(
+      'mux_asset:deleted'
+    )
+    expect(deleteVideo).toHaveBeenCalledOnce()
+    expect(prismaMock.muxVideo.delete).toHaveBeenCalledOnce()
+  })
+
   it('preserves the ordinary row when confirmed deletion evidence cannot be saved', async () => {
     const f = deletionFixture(false)
     const update = prismaMock.mcpMediaAllocation.update.getMockImplementation()!

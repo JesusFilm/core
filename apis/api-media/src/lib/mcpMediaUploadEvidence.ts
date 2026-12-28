@@ -1,10 +1,13 @@
+import { AsyncLocalStorage } from 'node:async_hooks'
+
 import { z } from 'zod'
 
-import type {
-  McpMediaAllocation,
-  McpMediaLegacyUpload,
-  Prisma,
-  PrismaClient
+import {
+  type McpMediaAllocation,
+  type McpMediaLegacyUpload,
+  type Prisma,
+  type PrismaClient,
+  mediaTransactionScope
 } from '@core/prisma/media/client'
 
 const uploadBinding = z.object({
@@ -65,6 +68,28 @@ export async function retainLegacyUpload(
   return current
 }
 
+const rollbackObservations = new AsyncLocalStorage<
+  Array<{ source: LegacyUploadSource; observation: UploadObservation }>
+>()
+
+/** Retain confirmed provider effects after the owning source transaction rolls back. */
+export async function withUploadObservationRecovery<T>(
+  media: PrismaClient,
+  operation: () => Promise<T>
+): Promise<T> {
+  const observations: Array<{
+    source: LegacyUploadSource
+    observation: UploadObservation
+  }> = []
+  try {
+    return await rollbackObservations.run(observations, operation)
+  } catch (error) {
+    for (const { source, observation } of observations)
+      await retainUploadObservation(media, source, observation)
+    throw error
+  }
+}
+
 function observationData(observation: UploadObservation, now: Date) {
   return {
     ...(observation.assetId ? { uploadAssetId: observation.assetId } : {}),
@@ -121,35 +146,48 @@ export async function retainUploadObservation(
   source: LegacyUploadSource,
   observation: UploadObservation
 ) {
-  return withUploadUserLock(media, source.userId, async (tx, now) => {
-    const allocated = await retainAllocatedUploadObservation(
-      tx,
-      source,
-      observation,
-      now
-    )
-    if (allocated) return
-    const data = observationData(observation, now)
-    const current = await retainLegacyUpload(tx, source)
-    if (
-      current.uploadTerminal ||
-      (current.uploadProviderId &&
-        current.uploadProviderId !== source.uploadProviderId) ||
-      (current.uploadAssetId &&
-        observation.assetId &&
-        current.uploadAssetId !== observation.assetId)
-    )
-      return
-    await tx.mcpMediaLegacyUpload.update({
-      where: { kind_id: { kind: source.kind, id: source.id } },
-      data: {
-        ...data,
-        ...(source.uploadProviderId
-          ? { uploadProviderId: source.uploadProviderId }
-          : {})
-      }
+  if (observation.terminal === 'mux_asset:deleted')
+    rollbackObservations.getStore()?.push({ source, observation })
+  const retain = () =>
+    withUploadUserLock(media, source.userId, async (tx, now) => {
+      const allocated = await retainAllocatedUploadObservation(
+        tx,
+        source,
+        observation,
+        now
+      )
+      if (allocated) return
+      const data = observationData(observation, now)
+      const current = await retainLegacyUpload(tx, source)
+      if (
+        current.uploadTerminal ||
+        (current.uploadProviderId &&
+          current.uploadProviderId !== source.uploadProviderId) ||
+        (current.uploadAssetId &&
+          observation.assetId &&
+          current.uploadAssetId !== observation.assetId)
+      )
+        return
+      await tx.mcpMediaLegacyUpload.update({
+        where: { kind_id: { kind: source.kind, id: source.id } },
+        data: {
+          ...data,
+          ...(source.uploadProviderId
+            ? { uploadProviderId: source.uploadProviderId }
+            : {})
+        }
+      })
     })
-  })
+  try {
+    return await retain()
+  } catch (error) {
+    if (
+      observation.terminal !== 'mux_asset:deleted' ||
+      mediaTransactionScope.getStore()
+    )
+      throw error
+    return retain()
+  }
 }
 
 /** Only a callback that can no longer run establishes this non-provider outcome. */

@@ -15,6 +15,8 @@ import {
 } from '@core/prisma/media/client'
 import { fingerprint, postJson } from '@core/yoga/mcp/readContract'
 
+import { withUploadObservationRecovery } from './mcpMediaUploadEvidence'
+
 interface MutationConfig {
   authorityUrl: string
   authoritySecret: string
@@ -133,24 +135,26 @@ export function createMediaMutationGuard(
       })
     }
     try {
-      const value = await db.$transaction(
-        async (tx) => {
-          await tx.$queryRaw`SELECT id FROM "McpMediaMutation" WHERE id = ${receipt.id} FOR UPDATE`
-          const current = await tx.mcpMediaMutation.findUniqueOrThrow({
-            where: { id: receipt.id }
-          })
-          if (current.status !== (external ? 'external' : 'prepared'))
-            throw new Error('Media mutation fenced')
-          const value = await active.run(true, () =>
-            mediaTransactionScope.run(tx, operation)
-          )
-          await tx.mcpMediaMutation.update({
-            where: { id: receipt.id },
-            data: { status: 'committed', completedAt: new Date() }
-          })
-          return value
-        },
-        { maxWait: 10000, timeout: 120000, ...transactionOptions }
+      const value = await withUploadObservationRecovery(db, () =>
+        db.$transaction(
+          async (tx) => {
+            await tx.$queryRaw`SELECT id FROM "McpMediaMutation" WHERE id = ${receipt.id} FOR UPDATE`
+            const current = await tx.mcpMediaMutation.findUniqueOrThrow({
+              where: { id: receipt.id }
+            })
+            if (current.status !== (external ? 'external' : 'prepared'))
+              throw new Error('Media mutation fenced')
+            const value = await active.run(true, () =>
+              mediaTransactionScope.run(tx, operation)
+            )
+            await tx.mcpMediaMutation.update({
+              where: { id: receipt.id },
+              data: { status: 'committed', completedAt: new Date() }
+            })
+            return value
+          },
+          { maxWait: 10000, timeout: 120000, ...transactionOptions }
+        )
       )
       await report(receipt.id, 'committed')
       return value
