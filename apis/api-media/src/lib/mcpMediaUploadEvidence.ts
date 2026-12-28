@@ -25,6 +25,7 @@ export interface UploadObservation {
     | 'mux_upload:timed_out'
     | 'mux_asset:ready'
     | 'mux_asset:errored'
+    | 'mux_asset:deleted'
   assetId?: string
 }
 

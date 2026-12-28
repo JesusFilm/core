@@ -686,8 +686,23 @@ builder.mutationFields((t) => ({
           video.assetId ? { assetId: video.assetId } : {}
         )
 
-      if (video.assetId != null)
-        await deleteVideo(video.assetId, isUserGenerated)
+      if (video.assetId != null) {
+        const deleted = await deleteVideo(video.assetId, isUserGenerated)
+        if (deleted && video.mcpUpload)
+          await retainUploadObservation(
+            prisma,
+            {
+              id: video.id,
+              kind: 'video_upload',
+              userId: video.userId,
+              teamId: video.teamId,
+              mcpUpload: video.mcpUpload,
+              uploadProviderId: video.uploadId,
+              uploadAssetId: video.assetId
+            },
+            { assetId: video.assetId, terminal: 'mux_asset:deleted' }
+          )
+      }
 
       await prisma.muxVideo.delete({ where: { id } })
 

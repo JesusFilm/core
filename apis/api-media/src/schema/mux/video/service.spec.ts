@@ -406,9 +406,9 @@ describe('MuxVideoService', () => {
   })
 
   describe('deleteVideo', () => {
-    it('accepts a confirmed missing provider asset but preserves uncertain failures', async () => {
+    it('distinguishes a missing provider asset from confirmed deletion and preserves uncertain failures', async () => {
       mockMux.video.assets.delete.mockRejectedValueOnce({ status: 404 })
-      await expect(deleteVideo('already-gone', false)).resolves.toBeUndefined()
+      await expect(deleteVideo('already-gone', false)).resolves.toBe(false)
       mockMux.video.assets.delete.mockRejectedValueOnce(
         new Error('controlled network uncertainty')
       )
@@ -422,7 +422,7 @@ describe('MuxVideoService', () => {
         undefined as any
       )
 
-      await deleteVideo('asset-id', false)
+      await expect(deleteVideo('asset-id', false)).resolves.toBe(true)
 
       expect(mockMux.video.assets.delete).toHaveBeenCalledWith('asset-id')
     })
@@ -432,7 +432,7 @@ describe('MuxVideoService', () => {
         undefined as any
       )
 
-      await deleteVideo('ugc-asset-id', true)
+      await expect(deleteVideo('ugc-asset-id', true)).resolves.toBe(true)
 
       expect(MockedMux).toHaveBeenCalledWith({
         tokenId: 'mux_ugc_access_token',

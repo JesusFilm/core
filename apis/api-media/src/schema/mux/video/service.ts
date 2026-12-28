@@ -238,9 +238,10 @@ export async function getUpload(
 export async function deleteVideo(
   videoId: string,
   userGenerated: boolean
-): Promise<void> {
+): Promise<boolean> {
   try {
     await getClient(userGenerated).video.assets.delete(videoId)
+    return true
   } catch (error) {
     if (
       !error ||
@@ -249,6 +250,7 @@ export async function deleteVideo(
       error.status !== 404
     )
       throw error
+    return false
   }
 }
 
