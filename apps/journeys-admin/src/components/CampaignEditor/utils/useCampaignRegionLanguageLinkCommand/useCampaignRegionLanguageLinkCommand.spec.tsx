@@ -1,3 +1,5 @@
+import { ApolloLink } from '@apollo/client'
+import { MockLink } from '@apollo/client/testing'
 import Button from '@mui/material/Button'
 import Typography from '@mui/material/Typography'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
@@ -12,6 +14,7 @@ import {
   CampaignPageKind,
   JourneyStatus
 } from '../../../../../__generated__/globalTypes'
+import { MutationActivityLink } from '../../../../libs/apolloClient/MutationActivityLink/MutationActivityLink'
 import { CAMPAIGN_REGION_LANGUAGE_UPDATE } from '../../../../libs/useCampaignRegionLanguageUpdateMutation'
 import {
   CampaignEditorState,
@@ -23,7 +26,8 @@ import {
   QueriedEditor,
   SelectionProbe,
   SpyMock,
-  UndoRedo
+  UndoRedo,
+  getCampaignMockFor
 } from '../../testing'
 import { messageOf } from '../messageOf'
 
@@ -60,12 +64,20 @@ const editedCampaign: Campaign = {
 function updateMock(
   id: string,
   input: Record<string, unknown>,
-  row: CampaignRegionLanguage
+  row: CampaignRegionLanguage,
+  expectedJourneyId?: string
 ): SpyMock {
   return {
     request: {
       query: CAMPAIGN_REGION_LANGUAGE_UPDATE,
-      variables: { id, input }
+      variables: {
+        id,
+        input,
+        ...(typeof input.url === 'string'
+          ? { expectedUrlJourneyId: frJourney.id }
+          : {}),
+        ...(expectedJourneyId != null ? { expectedJourneyId } : {})
+      }
     },
     result: vi.fn(() => ({ data: { campaignRegionLanguageUpdate: row } }))
   }
@@ -75,7 +87,13 @@ function refusedMock(id: string, input: Record<string, unknown>): SpyMock {
   return {
     request: {
       query: CAMPAIGN_REGION_LANGUAGE_UPDATE,
-      variables: { id, input }
+      variables: {
+        id,
+        input,
+        ...(typeof input.url === 'string'
+          ? { expectedUrlJourneyId: frJourney.id }
+          : {})
+      }
     },
     result: vi.fn(() => ({
       errors: [
@@ -143,7 +161,7 @@ function Harness(): ReactElement {
 
   function paste(regionLanguage: CampaignRegionLanguage, url: string): void {
     setError(undefined)
-    link(regionLanguage, url).catch((linkError: unknown) =>
+    link(regionLanguage, url, frJourney).catch((linkError: unknown) =>
       setError(messageOf(linkError))
     )
   }
@@ -227,6 +245,126 @@ function FocusControl(): ReactElement {
 
 describe('useCampaignRegionLanguageLinkCommand', () => {
   beforeEach(() => vi.clearAllMocks())
+
+  it.each(['Link French', 'Swap English'])(
+    'tracks the resolved Journey while %s is pending and settles its actual response',
+    async (action) => {
+      const row = action === 'Link French' ? linkedFrench : swappedEnglish
+      const update = updateMock(row.id, { url: FRENCH_URL }, row)
+      update.delay = 150
+      const activity = new MutationActivityLink()
+      const link = ApolloLink.from([
+        activity,
+        new MockLink([getCampaignMockFor(campaignWithRegions), update])
+      ])
+      render(
+        <QueriedEditor campaign={campaignWithRegions} link={link}>
+          <CommandProbe />
+          <Harness />
+        </QueriedEditor>
+      )
+      fireEvent.click(await screen.findByRole('button', { name: action }))
+      await waitFor(() =>
+        expect(activity.snapshot(new Set([frJourney.id])).pending).toBe(1)
+      )
+      expect(activity.snapshot(new Set(['unrelated-journey'])).pending).toBe(0)
+      expect(update.result).not.toHaveBeenCalled()
+      await waitFor(() =>
+        expect(screen.getByTestId('CommandCount')).toHaveTextContent('1')
+      )
+      expect(activity.snapshot(new Set([frJourney.id]))).toMatchObject({
+        pending: 0,
+        settled: 1
+      })
+      expect(
+        screen.getByTestId(action === 'Link French' ? 'French' : 'English')
+      ).toHaveTextContent(frJourney.id)
+    }
+  )
+
+  it.each(['Link French', 'Swap English'])(
+    'rejects a changed URL during %s without adding a command or changing the row',
+    async (action) => {
+      const row = action === 'Link French' ? eurFrench : eurEnglish
+      const refused = {
+        ...updateMock(row.id, { url: FRENCH_URL }, row),
+        result: vi.fn(() => ({
+          errors: [
+            new GraphQLError(
+              'This journey link changed; refresh and try again',
+              { extensions: { code: 'CONFLICT', field: 'url' } }
+            )
+          ]
+        }))
+      }
+      renderHarness([refused])
+      const rowId = action === 'Link French' ? 'French' : 'English'
+      const before = (await screen.findByTestId(rowId)).textContent
+      fireEvent.click(screen.getByRole('button', { name: action }))
+      expect(await screen.findByTestId('PasteError')).toHaveTextContent(
+        'This journey link changed; refresh and try again'
+      )
+      expect(refused.result).toHaveBeenCalledTimes(1)
+      expect(screen.getByTestId('CommandCount')).toHaveTextContent('0')
+      expect(screen.getByTestId(rowId).textContent).toBe(before)
+    }
+  )
+
+  it('tracks the previous Journey during snapshot-text restoration after swap undo', async () => {
+    const swap = updateMock(eurEnglish.id, { url: FRENCH_URL }, swappedEnglish)
+    const restoreJourney = updateMock(
+      eurEnglish.id,
+      { journeyId: eurEnglish.journeyId },
+      eurEnglish
+    )
+    const restoreText = updateMock(
+      eurEnglish.id,
+      {
+        title: editedEnglish.title,
+        description: editedEnglish.description,
+        snapshotEdited: true
+      },
+      editedEnglish,
+      eurEnglish.journey!.id
+    )
+    restoreText.delay = 200
+    const activity = new MutationActivityLink()
+    const link = ApolloLink.from([
+      activity,
+      new MockLink([
+        getCampaignMockFor(editedCampaign),
+        swap,
+        restoreJourney,
+        restoreText
+      ])
+    ])
+    render(
+      <QueriedEditor campaign={editedCampaign} link={link}>
+        <UndoRedo />
+        <CommandProbe />
+        <Harness />
+      </QueriedEditor>
+    )
+    fireEvent.click(await screen.findByRole('button', { name: 'Swap English' }))
+    await waitFor(() =>
+      expect(screen.getByTestId('CommandCount')).toHaveTextContent('1')
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
+    await waitFor(() => expect(restoreJourney.result).toHaveBeenCalledTimes(1))
+    const journeyIds = new Set([eurEnglish.journey!.id])
+    await waitFor(() => expect(activity.snapshot(journeyIds).pending).toBe(1))
+    expect(restoreText.result).not.toHaveBeenCalled()
+    expect(activity.snapshot(new Set([frJourney.id])).pending).toBe(0)
+    expect(activity.snapshot(new Set(['unrelated-journey'])).pending).toBe(0)
+    await waitFor(() => expect(restoreText.result).toHaveBeenCalledTimes(1))
+    expect(activity.snapshot(journeyIds)).toMatchObject({
+      pending: 0,
+      settled: 3
+    })
+    expect(screen.getByTestId('English')).toHaveTextContent(
+      'eurJourneyId|My Outreach title|true'
+    )
+  })
 
   it('restores the originating focus for undo and redo after navigating during a delayed swap', async () => {
     const swap = updateMock(eurEnglish.id, { url: FRENCH_URL }, swappedEnglish)
@@ -348,7 +486,8 @@ describe('useCampaignRegionLanguageLinkCommand', () => {
         description: 'A journey for Europe.',
         snapshotEdited: true
       },
-      editedEnglish
+      editedEnglish,
+      eurEnglish.journey!.id
     )
     renderHarness([swapMock, swapBackMock, restoreSnapshotMock], editedCampaign)
     expect(await screen.findByTestId('English')).toHaveTextContent(

@@ -439,7 +439,10 @@ function AccountBanner({
       }
       const result = await createStarter({
         variables: { id: starterAttempt.current.id, teamId },
-        context: { expectedUserId: accountId }
+        context: {
+          expectedUserId: accountId,
+          editorSnapshotWriteIds: [teamId]
+        }
       })
       if (!isCurrent() || activeTeamId.current !== teamId) return
       const created = result.data?.journeyCreate

@@ -69,7 +69,7 @@ interface ShareLanguageRowProps {
   regionLanguage: CampaignRegionLanguage
   /** The parent confirms first when this language retains a QR code. */
   onRemove: () => void
-  onLink: (url: string) => Promise<void>
+  onLink: (url: string, journey: { id: string }) => Promise<void>
   onUnlink: () => Promise<void>
   onRefresh: () => void
   /** Mint the Campaign QR Code and short link for the linked journey when the row has none. */
@@ -130,8 +130,11 @@ export function ShareLanguageRow({
     t('Download QR code')
   )
 
-  async function handleLink(url: string): Promise<void> {
-    await onLink(url)
+  async function handleLink(
+    url: string,
+    journey: { id: string }
+  ): Promise<void> {
+    await onLink(url, journey)
     setPasting(false)
   }
 

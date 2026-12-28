@@ -10,7 +10,11 @@ export interface ShareLanguageLinkCommand {
    * accepted the link; a refusal rejects with the API's error and adds
    * nothing to the undo stack.
    */
-  link: (regionLanguage: CampaignRegionLanguage, url: string) => Promise<void>
+  link: (
+    regionLanguage: CampaignRegionLanguage,
+    url: string,
+    journey: { id: string }
+  ) => Promise<void>
 }
 
 /**
@@ -33,7 +37,8 @@ export function useCampaignRegionLanguageLinkCommand(): ShareLanguageLinkCommand
 
   async function link(
     regionLanguage: CampaignRegionLanguage,
-    url: string
+    url: string,
+    journey: { id: string }
   ): Promise<void> {
     const focus: CampaignCommandFocus = {
       pageKind: state.pageKind,
@@ -43,7 +48,12 @@ export function useCampaignRegionLanguageLinkCommand(): ShareLanguageLinkCommand
       previewLanguageId: state.previewLanguageId
     }
     const { data } = await languageUpdate({
-      variables: { id: regionLanguage.id, input: { url } }
+      variables: {
+        id: regionLanguage.id,
+        input: { url },
+        expectedUrlJourneyId: journey.id
+      },
+      context: { editorSnapshotWriteIds: [journey.id] }
     })
     const linkedJourneyId = data?.campaignRegionLanguageUpdate.journeyId
 
@@ -65,12 +75,14 @@ export function useCampaignRegionLanguageLinkCommand(): ShareLanguageLinkCommand
       await languageUpdate({
         variables: {
           id: regionLanguage.id,
+          expectedJourneyId: regionLanguage.journeyId,
           input: {
             title: regionLanguage.title,
             description: regionLanguage.description,
             snapshotEdited: true
           }
-        }
+        },
+        context: { editorSnapshotWriteIds: [regionLanguage.journeyId] }
       })
     }
 
@@ -83,9 +95,11 @@ export function useCampaignRegionLanguageLinkCommand(): ShareLanguageLinkCommand
         await languageUpdate({
           variables: {
             id: regionLanguage.id,
-            input:
-              linkedJourneyId != null ? { journeyId: linkedJourneyId } : { url }
-          }
+            ...(linkedJourneyId != null
+              ? { input: { journeyId: linkedJourneyId } }
+              : { input: { url }, expectedUrlJourneyId: journey.id })
+          },
+          context: { editorSnapshotWriteIds: [linkedJourneyId ?? journey.id] }
         })
     })
   }

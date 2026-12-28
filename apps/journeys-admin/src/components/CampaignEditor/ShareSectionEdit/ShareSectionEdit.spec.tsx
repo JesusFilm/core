@@ -199,6 +199,7 @@ const linkMock = {
     query: CAMPAIGN_REGION_LANGUAGE_UPDATE,
     variables: {
       id: eurFrench.id,
+      expectedUrlJourneyId: journey.id,
       input: { url: 'https://admin.nextstep.is/journeys/frJourneyId' }
     }
   },
@@ -240,6 +241,7 @@ const swapMock = {
     query: CAMPAIGN_REGION_LANGUAGE_UPDATE,
     variables: {
       id: 'eurRegionId-529',
+      expectedUrlJourneyId: journey.id,
       input: { url: 'https://admin.nextstep.is/journeys/frJourneyId' }
     }
   },
@@ -290,6 +292,7 @@ const restoreSnapshotMock = {
     query: CAMPAIGN_REGION_LANGUAGE_UPDATE,
     variables: {
       id: 'eurRegionId-529',
+      expectedJourneyId: eurEnglish.journeyId,
       input: {
         title: 'My Outreach title',
         description: 'A journey for Europe.',
@@ -313,6 +316,7 @@ const linkFailureMock = {
     query: CAMPAIGN_REGION_LANGUAGE_UPDATE,
     variables: {
       id: 'eurRegionId-496',
+      expectedUrlJourneyId: journey.id,
       input: { url: 'https://your.nextstep.is/noel-europe' }
     }
   },
@@ -379,7 +383,10 @@ const editedEnglish = {
 const refreshMock = {
   request: {
     query: CAMPAIGN_REGION_LANGUAGE_SNAPSHOT_REFRESH,
-    variables: { id: 'eurRegionId-529' }
+    variables: {
+      id: 'eurRegionId-529',
+      expectedJourneyId: eurEnglish.journeyId
+    }
   },
   result: vi.fn(() => ({
     data: {

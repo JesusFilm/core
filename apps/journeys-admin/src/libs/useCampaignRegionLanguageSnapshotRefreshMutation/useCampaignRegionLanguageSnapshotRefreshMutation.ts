@@ -9,8 +9,14 @@ import { CAMPAIGN_REGION_LANGUAGE_FIELDS } from '../useCampaignQuery'
 
 export const CAMPAIGN_REGION_LANGUAGE_SNAPSHOT_REFRESH = gql`
   ${CAMPAIGN_REGION_LANGUAGE_FIELDS}
-  mutation CampaignRegionLanguageSnapshotRefresh($id: ID!) {
-    campaignRegionLanguageSnapshotRefresh(id: $id) {
+  mutation CampaignRegionLanguageSnapshotRefresh(
+    $id: ID!
+    $expectedJourneyId: ID
+  ) {
+    campaignRegionLanguageSnapshotRefresh(
+      id: $id
+      expectedJourneyId: $expectedJourneyId
+    ) {
       ...CampaignRegionLanguageFields
     }
   }

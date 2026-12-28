@@ -267,13 +267,13 @@ export function hasPendingDebouncedWrites(): boolean {
   return browserDebounceLink?.hasPending() ?? false
 }
 
-export function getMutationActivity(): {
+export function getMutationActivity(ids?: ReadonlySet<string>): {
   pending: number
   revision: number
   settled: number
 } {
   return (
-    browserMutationActivityLink?.snapshot() ?? {
+    browserMutationActivityLink?.snapshot(ids) ?? {
       pending: 0,
       revision: 0,
       settled: 0

@@ -14,14 +14,32 @@ builder.mutationField('campaignRegionLanguageSnapshotRefresh', (t) =>
     type: CampaignRegionLanguageRef,
     nullable: false,
     args: {
-      id: t.arg({ type: 'ID', required: true })
+      id: t.arg({ type: 'ID', required: true }),
+      expectedJourneyId: t.arg.id({
+        required: false,
+        description:
+          'The Journey the caller expects to refresh. A changed or removed link returns CONFLICT without writing a snapshot or returning another Journey. Refresh the Share Language before retrying.'
+      })
     },
-    resolve: async (query, _parent, { id: rawId }, context) => {
+    resolve: async (
+      query,
+      _parent,
+      { id: rawId, expectedJourneyId },
+      context
+    ) => {
       const id = String(rawId)
       const regionLanguage = await authorizeRegionLanguageUpdate(
         id,
         context.user
       )
+      if (
+        expectedJourneyId != null &&
+        regionLanguage.journeyId !== expectedJourneyId
+      )
+        throw conflict(
+          'another journey was just linked; refresh and try again',
+          'journeyId'
+        )
       if (regionLanguage.journeyId == null)
         throw badUserInput('No journey is linked', 'journeyId')
       const journey = await resolveJourneyId(regionLanguage.journeyId, 'url')
@@ -36,6 +54,14 @@ builder.mutationField('campaignRegionLanguageSnapshotRefresh', (t) =>
             where: { id },
             select: { journeyId: true }
           })
+          if (
+            expectedJourneyId != null &&
+            current.journeyId !== expectedJourneyId
+          )
+            throw conflict(
+              'another journey was just linked; refresh and try again',
+              'journeyId'
+            )
           if (current.journeyId == null)
             throw badUserInput('No journey is linked', 'journeyId')
           if (current.journeyId !== journey.id)
