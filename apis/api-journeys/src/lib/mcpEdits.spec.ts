@@ -17,9 +17,13 @@ import {
   authoringPlan,
   issueAuthoringDecision
 } from '@core/yoga/mcp/authoringContract'
-import { type EditInput } from '@core/yoga/mcp/editContract'
+import {
+  type EditInput,
+  historyResult,
+  operationReceipt
+} from '@core/yoga/mcp/editContract'
 import { mockJourneyActivityOperations } from '@core/yoga/mcp/journeyActivity.mock'
-import { mediaSourceKey } from '@core/yoga/mcp/mediaContract'
+import { type ReadyMedia, mediaSourceKey } from '@core/yoga/mcp/mediaContract'
 import {
   type ReadCredential,
   type ReadRequest,
@@ -1693,6 +1697,347 @@ describe('dynamic draft and published edit owner', () => {
   beforeEach(() => vi.clearAllMocks())
 
   afterEach(() => vi.unstubAllGlobals())
+
+  it.each([
+    'full',
+    'reversed evidence',
+    'before commit',
+    'after commit',
+    'two images'
+  ] as const)(
+    'restores the Round 2 layout and replays redo without another save: %s',
+    async (scenario) => {
+      featureAuthority()
+      let loseResponse = false
+      let failMedia = false
+      const { invoke, edit, state, db } = fixture(
+        {
+          checkpoint: async (point) => {
+            if (point !== 'after_commit' || !loseResponse) return
+            loseResponse = false
+            throw new Error('DEPENDENCY_UNAVAILABLE')
+          }
+        },
+        true
+      )
+      const upload = { source: 'upload' as const, jobId: randomUUID() }
+      const unsplash = { source: 'unsplash' as const, id: 'controlled-photo' }
+      const image = (src: string) => ({
+        kind: 'image' as const,
+        src,
+        width: 800,
+        height: 600,
+        blurhash: 'trusted'
+      })
+      const images = new Map([
+        [
+          mediaSourceKey(upload),
+          image('https://imagedelivery.net/account/upload/public')
+        ],
+        [
+          mediaSourceKey(unsplash),
+          image('https://images.unsplash.com/controlled-photo')
+        ]
+      ])
+      const videos =
+        scenario === 'two images'
+          ? []
+          : [
+              {
+                source: 'internal' as const,
+                videoId: 'film',
+                languageId: '529'
+              },
+              { source: 'mux' as const, videoId: 'ready-upload' },
+              { source: 'youTube' as const, videoId: 'abcdefghijk' }
+            ]
+      vi.mocked(resolveEditMedia).mockImplementation(async () => {
+        if (failMedia) {
+          failMedia = false
+          throw new Error('DEPENDENCY_UNAVAILABLE')
+        }
+        const sources = new Map<string, ReadyMedia>(images)
+        for (const row of state().blocks) {
+          if (row.typename !== 'ImageBlock' || !row.src) continue
+          for (const source of ['existingImage', 'history'] as const)
+            sources.set(
+              mediaSourceKey({ source, blockId: row.id }),
+              image(row.src)
+            )
+        }
+        for (const source of videos)
+          sources.set(mediaSourceKey(source), {
+            kind: 'video',
+            source: source.source,
+            videoId: source.videoId,
+            videoVariantLanguageId:
+              source.source === 'internal' ? source.languageId : null,
+            title: 'Controlled video',
+            description: null,
+            image: null,
+            duration: 60,
+            subtitleLanguageIds: [],
+            subtitleStatus: 'ready'
+          })
+        return {
+          sources:
+            scenario === 'reversed evidence'
+              ? new Map([...sources].reverse())
+              : sources,
+          requiresMediaLibrary: false,
+          website: false,
+          languageId: '529'
+        }
+      })
+      const decide = vi.mocked(globalThis.fetch).getMockImplementation()!
+      vi.mocked(globalThis.fetch).mockImplementation(async (url, options) =>
+        url === config.authoringUrl
+          ? decide(url, options)
+          : Response.json({ data: { requiresMediaLibrary: false } })
+      )
+      const save = async (commands: EditInput['commands']) => {
+        const response = await invoke(edit(commands))
+        const result = await response.json()
+        expect(response.status, JSON.stringify(result)).toBe(200)
+        expect(result.data.kind).toBe('historical_receipt')
+        return operationReceipt.parse(result.data)
+      }
+      await save([
+        { type: 'typography_set', blockId: 'text', content: 'Saved smoke text' }
+      ])
+      const inventoryCommands: EditInput['commands'] = [
+        {
+          type: 'block_add',
+          key: 'button',
+          card: { id: 'card' },
+          placement: { position: 'end' },
+          content: { kind: 'button', label: 'Continue' }
+        },
+        {
+          type: 'block_add',
+          key: 'spacer',
+          card: { id: 'card' },
+          placement: { position: 'end' },
+          content: { kind: 'spacer', spacing: 40 }
+        },
+        {
+          type: 'block_add',
+          key: 'poll',
+          card: { id: 'card' },
+          placement: { position: 'end' },
+          content: {
+            kind: 'poll',
+            options: [
+              { key: 'yes', label: 'Yes' },
+              { key: 'no', label: 'No' }
+            ]
+          }
+        },
+        {
+          type: 'block_add',
+          key: 'choices',
+          card: { id: 'card' },
+          placement: { position: 'end' },
+          content: {
+            kind: 'multiselect',
+            options: [
+              { key: 'one', label: 'One' },
+              { key: 'two', label: 'Two' }
+            ]
+          }
+        },
+        {
+          type: 'block_add',
+          key: 'response',
+          card: { id: 'card' },
+          placement: { position: 'end' },
+          content: { kind: 'response', label: 'Your response' }
+        },
+        ...['upload', 'unsplash'].map((key) => ({
+          type: 'block_add' as const,
+          key,
+          card: { id: 'card' },
+          placement: { position: 'end' as const },
+          content: { kind: 'image' as const }
+        })),
+        ...videos.flatMap((source, index): EditInput['commands'] => [
+          {
+            type: 'step_add',
+            key: `step_${index}`,
+            cardKey: `card_${index}`,
+            placement: { position: 'end' },
+            content: [{ key: `video_${index}`, content: { kind: 'video' } }]
+          },
+          {
+            type: 'video_source_set',
+            block: { local: `video_${index}` },
+            source
+          }
+        ])
+      ]
+      const inventory = await save(
+        scenario === 'two images'
+          ? inventoryCommands.filter(
+              (command) =>
+                'key' in command && ['upload', 'unsplash'].includes(command.key)
+            )
+          : inventoryCommands
+      )
+      await save([
+        {
+          type: 'image_set',
+          block: { id: inventory.idMap.upload },
+          source: upload,
+          alt: 'Uploaded image'
+        },
+        {
+          type: 'image_set',
+          block: { id: inventory.idMap.unsplash },
+          source: unsplash,
+          alt: 'Unsplash image'
+        }
+      ])
+      const liveLayout = () =>
+        structuredClone(
+          state().blocks.filter(({ deletedAt }) => deletedAt === null)
+        )
+      const readLayout = async () => {
+        const revision = await db.journeyRevision.findUnique({
+          where: { journeyId: 'journey' }
+        })
+        expect(revision?.revision).toBe(state().revision)
+        return structuredClone(
+          await db.block.findMany({
+            where: { journeyId: 'journey', deletedAt: null }
+          })
+        )
+      }
+      const before = liveLayout()
+      const beforeRead = await readLayout()
+      const duplicated = await save([
+        {
+          type: 'block_duplicate',
+          source: { id: 'text' },
+          key: 'text_copy',
+          placement: { position: 'after', anchor: { id: 'text' } }
+        },
+        {
+          type: 'step_duplicate',
+          source: { id: 'step' },
+          key: 'step_copy',
+          placement: { position: 'after', anchor: { id: 'step' } }
+        }
+      ])
+      const after = liveLayout()
+      for (const mapping of duplicated.duplicateMaps?.step_copy ?? []) {
+        const source = after.find(({ id }) => id === mapping.sourceId)!
+        const copy = after.find(({ id }) => id === mapping.blockId)!
+        expect(copy.typename).toBe(source.typename)
+        if (source.typename === 'StepBlock') continue
+        expect(copy).toMatchObject({
+          parentBlockId: duplicated.duplicateMaps?.step_copy.find(
+            ({ sourceId }) => sourceId === source.parentBlockId
+          )?.blockId,
+          parentOrder: source.parentOrder,
+          content: source.content,
+          label: source.label,
+          src: source.src,
+          alt: source.alt
+        })
+      }
+      const afterRead = await readLayout()
+      const siblings = (parentBlockId: string | null) =>
+        liveLayout()
+          .filter((row) => row.parentBlockId === parentBlockId)
+          .sort((a, b) => a.parentOrder! - b.parentOrder!)
+          .map(({ id }) => id)
+      expect(siblings(null)).toEqual([
+        'step',
+        duplicated.idMap.step_copy,
+        ...videos.map((_, index) => inventory.idMap[`step_${index}`])
+      ])
+      expect(siblings('card').slice(0, 3)).toEqual([
+        'text',
+        duplicated.idMap.text_copy,
+        'sibling'
+      ])
+      const history = async () => {
+        const response = await invoke({
+          tool: 'journey_history',
+          input: { journeyId: 'journey' }
+        })
+        expect(response.status).toBe(200)
+        return historyResult.parse((await response.json()).data)
+      }
+      for (const tool of ['journey_undo', 'journey_redo'] as const) {
+        const description = await history()
+        const entryId =
+          tool === 'journey_undo'
+            ? description.undoEntryId
+            : description.redoEntryId
+        expect(entryId).toBe(duplicated.historyId)
+        if (!entryId) throw new Error('Missing next history entry')
+        const request: Extract<
+          ReadRequest,
+          { tool: 'journey_undo' | 'journey_redo' }
+        > = {
+          tool,
+          input: {
+            journeyId: 'journey',
+            expectedRevision: description.revision,
+            entryId,
+            idempotencyKey: randomUUID()
+          }
+        }
+        if (
+          tool === 'journey_redo' &&
+          ['before commit', 'after commit'].includes(scenario)
+        ) {
+          failMedia = scenario === 'before commit'
+          loseResponse = scenario === 'after commit'
+          const beforeAttempt = structuredClone(state())
+          const failed = await invoke(request)
+          expect(failed.status).toBe(403)
+          expect(await failed.json()).toEqual({
+            error: 'DEPENDENCY_UNAVAILABLE'
+          })
+          expect(await readLayout()).toEqual(
+            scenario === 'before commit' ? beforeRead : afterRead
+          )
+          if (scenario === 'before commit')
+            expect(state()).toEqual(beforeAttempt)
+          else
+            expect(state().operations).toHaveLength(
+              beforeAttempt.operations.length + 1
+            )
+        }
+        const response = await invoke(request)
+        const result = await response.json()
+        expect(response.status, JSON.stringify(result)).toBe(200)
+        expect(result.data).toMatchObject({
+          kind: 'historical_receipt',
+          historyAction: tool === 'journey_undo' ? 'undo' : 'redo'
+        })
+        expect(liveLayout()).toEqual(tool === 'journey_undo' ? before : after)
+        expect(await readLayout()).toEqual(
+          tool === 'journey_undo' ? beforeRead : afterRead
+        )
+        expect(
+          state()
+            .events.map(({ kind }) => kind)
+            .slice(-2)
+        ).toEqual(tool === 'journey_undo' ? ['edit', 'undo'] : ['undo', 'redo'])
+        const committed = structuredClone(state())
+        const replay = await invoke(request)
+        expect(await replay.json()).toEqual(result)
+        expect(state()).toEqual(committed)
+        expect(
+          (await invoke(request, {}, 'output', fingerprint(result.data))).status
+        ).toBe(200)
+        expect(state()).toEqual(committed)
+      }
+    }
+  )
 
   it('saves the chosen catalog language ID with translated content in one batch', async () => {
     const { db, journey, invoke, edit, state } = fixture()

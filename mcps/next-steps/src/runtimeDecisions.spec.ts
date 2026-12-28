@@ -8,6 +8,7 @@ import {
 import { Readable } from 'node:stream'
 
 import pino from 'pino'
+import { z } from 'zod'
 
 import { createLaunchDarklyClient } from '@core/shared/ui/getLaunchDarklyClient'
 import { fingerprint } from '@core/yoga/mcp/readContract'
@@ -46,11 +47,12 @@ function fixture(
     evaluate: vi.fn(),
     close: vi.fn(async () => undefined)
   }
+  const logger = pino({ enabled: false })
   const runtime = createRuntime(
     { ...config(), ...overrides },
     {
       features,
-      logger: pino({ enabled: false })
+      logger
     }
   )
   const handler = vi
@@ -131,7 +133,7 @@ function fixture(
     )
     return { response, done }
   }
-  return { runtime, server, features, probe, call }
+  return { runtime, server, features, probe, call, logger }
 }
 
 const protectedConfig = {
@@ -577,6 +579,131 @@ describe('runtime decisions with a controlled HTTP server', () => {
         expect(fetchMock).toHaveBeenCalledTimes(access === 'revoked' ? 6 : 7)
       } finally {
         response.emit('close')
+        await runtime.shutdown()
+        vi.unstubAllGlobals()
+      }
+    }
+  )
+
+  it.each(['2025-11-25', '2026-07-28'])(
+    'withholds a committed redo receipt on output dependency failure and releases exact retry with %s',
+    async (protocolVersion) => {
+      vi.useRealTimers()
+      const request = {
+        tool: 'journey_redo',
+        input: {
+          journeyId: 'journey',
+          expectedRevision: '8',
+          entryId: '11111111-1111-4111-8111-111111111111',
+          idempotencyKey: '22222222-2222-4222-8222-222222222222'
+        }
+      }
+      const receipt = {
+        contractVersion: '1',
+        kind: 'historical_receipt',
+        operationId: '33333333-3333-4333-8333-333333333333',
+        journeyId: 'journey',
+        committedRevision: '9',
+        status: 'committed',
+        completedAt: '2026-12-28T00:00:00.000Z',
+        adminLink: 'https://admin.example/journeys/journey',
+        historyId: request.input.entryId,
+        historyAction: 'redo',
+        changedFields: [],
+        idMap: {},
+        effectIds: [],
+        warnings: []
+      }
+      const ownerRequests: unknown[] = []
+      let outputAttempts = 0
+      const fetchMock = vi.fn<typeof fetch>(async (url, options) => {
+        if (typeof url !== 'string' || typeof options?.body !== 'string')
+          throw new Error('Expected a serialized dependency request')
+        const body = JSON.parse(options.body)
+        if (url.endsWith('/authenticate'))
+          return Response.json({ active: true })
+        if (url.endsWith('/exchange'))
+          return Response.json({ credential: 'signed' })
+        if (body.stage === 'read') {
+          ownerRequests.push(body.request)
+          return Response.json({ data: receipt })
+        }
+        if (body.stage === 'output') {
+          expect(body.request).toEqual(request)
+          expect(body.dataHash).toBe(fingerprint(receipt))
+          outputAttempts++
+          if (outputAttempts === 1)
+            throw new Error('controlled-output-dependency-failure')
+          return Response.json({
+            permitId: '44444444-4444-4444-8444-444444444444'
+          })
+        }
+        return Response.json({})
+      })
+      vi.stubGlobal('fetch', fetchMock)
+      const { runtime, server, call, logger } = fixture(protectedConfig)
+      const info = vi.spyOn(logger, 'info')
+      const warn = vi.spyOn(logger, 'warn')
+      try {
+        for (const attempt of ['initial', 'retry']) {
+          const { response, done } = call(
+            {
+              jsonrpc: '2.0',
+              id: 7,
+              method: 'tools/call',
+              params: {
+                name: request.tool,
+                arguments: request.input,
+                _meta:
+                  protocolVersion === '2025-11-25'
+                    ? undefined
+                    : {
+                        'io.modelcontextprotocol/protocolVersion':
+                          protocolVersion,
+                        'io.modelcontextprotocol/clientCapabilities': {},
+                        'io.modelcontextprotocol/clientInfo': {
+                          name: 'controlled-client',
+                          version: '1'
+                        }
+                      }
+              }
+            },
+            protocolVersion
+          )
+          await done
+          expect(response.writeHead).toHaveBeenCalledWith(
+            attempt === 'initial' ? 500 : 200,
+            expect.anything()
+          )
+          const wire = String(response.end.mock.calls[0][0])
+          if (attempt === 'initial')
+            expect(JSON.parse(wire)).toEqual({ error: 'Request failed' })
+          else expect(wire).toContain('"committedRevision":"9"')
+          response.emit('close')
+        }
+        expect(server.listen).not.toHaveBeenCalled()
+        expect(ownerRequests).toEqual([request, request])
+        expect(info).toHaveBeenCalledWith(
+          expect.objectContaining({
+            stage: 'owner',
+            outcome: 'receipt_received',
+            committedRevision: '9'
+          })
+        )
+        const observation = z.object({
+          outcome: z.string(),
+          executorId: z.string()
+        })
+        const withheld = info.mock.calls
+          .map(([entry]) => observation.safeParse(entry))
+          .find((entry) => entry.success && entry.data.outcome === 'withheld')
+        expect(withheld?.success).toBe(true)
+        if (!withheld?.success) throw new Error('Missing withheld observation')
+        expect(warn).toHaveBeenCalledWith({
+          event: 'request_failed',
+          executorId: withheld.data.executorId
+        })
+      } finally {
         await runtime.shutdown()
         vi.unstubAllGlobals()
       }

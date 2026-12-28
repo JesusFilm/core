@@ -44,7 +44,7 @@ describe('versioned owning-service results', () => {
   const fetchMock = vi.fn<typeof fetch>()
   const discoveryLog = vi.fn()
   const request = { tool: 'journeys_list' as const, input: { limit: 20 } }
-  const session = () =>
+  const session = (logger?: Parameters<typeof createReadSession>[5]) =>
     createReadSession(
       {
         ...config(),
@@ -54,7 +54,10 @@ describe('versioned owning-service results', () => {
         exchangeSecret: 'controlled-exchange-secret-at-least-32'
       },
       'controlled-token',
-      '0b276608-2afd-4d72-8567-09c90e7433dc'
+      '0b276608-2afd-4d72-8567-09c90e7433dc',
+      undefined,
+      undefined,
+      logger
     )
 
   beforeEach(() => {
@@ -1652,6 +1655,94 @@ describe('versioned owning-service results', () => {
       mediaAvailability: availability
     })
   })
+
+  it.each(['owner failure', 'output failure', 'success'] as const)(
+    'records safe redo stages and the known revision after %s',
+    async (outcome) => {
+      const request: ReadRequest = {
+        tool: 'journey_redo',
+        input: {
+          journeyId: 'private-journey-sentinel',
+          expectedRevision: '8',
+          idempotencyKey: randomUUID(),
+          entryId: randomUUID()
+        }
+      }
+      const receipt = {
+        contractVersion: '1',
+        kind: 'historical_receipt',
+        operationId: randomUUID(),
+        journeyId: request.input.journeyId,
+        committedRevision: '9',
+        adminLink: 'https://admin.example/private-journey-sentinel',
+        status: 'committed',
+        completedAt: '2026-12-28T00:00:00.000Z',
+        historyId: request.input.entryId,
+        historyAction: 'redo',
+        changedFields: [],
+        idMap: {},
+        effectIds: [],
+        warnings: []
+      }
+      const info = vi.fn()
+      const reads = session({ info })
+      if (outcome === 'owner failure') {
+        fetchMock.mockRejectedValueOnce(
+          new Error('private-dependency-sentinel')
+        )
+        await expect(reads.read(request)).rejects.toThrow()
+      } else {
+        fetchMock.mockResolvedValueOnce(Response.json({ data: receipt }))
+        expect(await reads.read(request)).toEqual(receipt)
+        const wire = Buffer.from(JSON.stringify({ structuredContent: receipt }))
+        if (outcome === 'output failure') {
+          fetchMock.mockRejectedValueOnce(
+            new Error('private-dependency-sentinel')
+          )
+          await expect(reads.authorizeOutput(wire)).rejects.toThrow()
+        } else {
+          fetchMock.mockResolvedValueOnce(
+            Response.json({ permitId: randomUUID() })
+          )
+          expect(await reads.authorizeOutput(wire)).toEqual(wire)
+        }
+      }
+      const observation = {
+        event: 'mcp_content_write',
+        executorId: '0b276608-2afd-4d72-8567-09c90e7433dc',
+        operation: 'journey_redo',
+        expectedRevision: '8'
+      }
+      expect(info.mock.calls.map(([entry]) => entry)).toEqual([
+        { ...observation, stage: 'owner', outcome: 'started' },
+        ...(outcome === 'owner failure'
+          ? [{ ...observation, stage: 'owner', outcome: 'unconfirmed' }]
+          : [
+              {
+                ...observation,
+                stage: 'owner',
+                outcome: 'receipt_received',
+                committedRevision: '9'
+              },
+              {
+                ...observation,
+                stage: 'output',
+                outcome: 'started',
+                committedRevision: '9'
+              },
+              {
+                ...observation,
+                stage: 'output',
+                outcome: outcome === 'output failure' ? 'withheld' : 'released',
+                committedRevision: '9'
+              }
+            ])
+      ])
+      expect(JSON.stringify(info.mock.calls)).not.toMatch(
+        /private-|signed|credential|entryId|idempotencyKey|adminLink/
+      )
+    }
+  )
 
   it('validates saved result structure before authorizing historical receipt output', async () => {
     const edit = {

@@ -329,7 +329,10 @@ export function createRuntime(
         tooLarge ? 413 : 500,
         tooLarge ? 'Request size limit' : 'Request failed'
       )
-      logger.warn({ event: tooLarge ? 'request_size_limit' : 'request_failed' })
+      logger.warn({
+        event: tooLarge ? 'request_size_limit' : 'request_failed',
+        executorId: requestExecutorId
+      })
     })
   })
   server.maxHeadersCount = 64
