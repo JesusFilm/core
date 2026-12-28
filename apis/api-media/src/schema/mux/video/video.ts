@@ -1,6 +1,6 @@
 import { GraphQLError } from 'graphql'
 
-import { Prisma, prisma } from '@core/prisma/media/client'
+import { Prisma, mediaRootClient, prisma } from '@core/prisma/media/client'
 import type { MuxVideo as PrismaMuxVideo } from '@core/prisma/media/client'
 
 import {
@@ -673,7 +673,7 @@ builder.mutationFields((t) => ({
 
       if (video.mcpUpload)
         await retainUploadObservation(
-          prisma,
+          mediaRootClient,
           {
             id: video.id,
             kind: 'video_upload',

@@ -31,7 +31,6 @@ import {
   verifyReadCredential
 } from '@core/yoga/mcp/readContract'
 
-import { saveAdminContent } from './adminJourneySaves'
 import { subscribeAdminJourneyUpdates } from './adminJourneyUpdates'
 import { readJourneyActivity, signalJourneyActivity } from './mcpActivity'
 import { type JourneyEditHooks, createJourneyEditHandler } from './mcpEdits'
@@ -3048,7 +3047,7 @@ describe('dynamic draft and published edit owner', () => {
     { stage: 'output', direction: 'undo' },
     { stage: 'output', direction: 'redo' }
   ] as const)(
-    'allows a same-Journey Admin save while $stage history $direction Media inspection is pending',
+    'allows a competing same-Journey write while $stage history $direction Media inspection is pending',
     async ({ stage, direction }) => {
       const { db, invoke, state, receipt } = await savedImageEdit(
         direction === 'undo' ? 'clear' : 'set'
@@ -3108,16 +3107,11 @@ describe('dynamic draft and published edit owner', () => {
       })
       const pending = invoke(request, {}, stage, fingerprint(description))
       await inspecting
-      const save = db.$transaction(async (tx) =>
-        saveAdminContent(
-          tx,
-          { journeyId: 'journey', entity: 'block', id: 'text' },
-          () =>
-            tx.block.update({
-              where: { id: 'text' },
-              data: { content: 'Concurrent Admin save' }
-            })
-        )
+      const save = db.$transaction((tx) =>
+        tx.block.update({
+          where: { id: 'text' },
+          data: { content: 'Concurrent Admin save' }
+        })
       )
       try {
         const saved = await Promise.race([

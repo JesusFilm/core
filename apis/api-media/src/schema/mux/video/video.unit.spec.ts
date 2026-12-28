@@ -1,6 +1,11 @@
 import { mockDeep } from 'vitest-mock-extended'
 
-import type { MuxVideo } from '@core/prisma/media/client'
+import {
+  type MuxVideo,
+  type Prisma,
+  mediaRootClient,
+  mediaTransactionScope
+} from '@core/prisma/media/client'
 
 import { prismaMock } from '../../../../test/prismaMock'
 import {
@@ -120,7 +125,7 @@ describe('isolated MCP video resolver decisions', () => {
     expect(retainUploadObservation).toHaveBeenCalledTimes(2)
     expect(retainUploadObservation).toHaveBeenNthCalledWith(
       1,
-      prismaMock,
+      expect.anything(),
       f.source,
       { assetId: 'asset' }
     )
@@ -146,6 +151,47 @@ describe('isolated MCP video resolver decisions', () => {
     })
   })
 
+  it('routes identity through the independent client before waiting for deletion', async () => {
+    const f = deletionFixture()
+    const sourceTransaction = mockDeep<Prisma.TransactionClient>()
+    let deletionStarted!: () => void
+    const deleting = new Promise<void>((resolve) => {
+      deletionStarted = resolve
+    })
+    let confirmDeletion!: (deleted: boolean) => void
+    const deletion = new Promise<boolean>((resolve) => {
+      confirmDeletion = resolve
+    })
+    vi.mocked(deleteVideo).mockImplementationOnce(() => {
+      deletionStarted()
+      return deletion
+    })
+    const pending = mediaTransactionScope.run(sourceTransaction, () =>
+      remove(null, { id: 'video' }, context)
+    )
+    await deleting
+    try {
+      expect(retainUploadObservation).toHaveBeenCalledOnce()
+      expect(
+        vi.mocked(retainUploadObservation).mock.calls[0][0] === mediaRootClient
+      ).toBe(true)
+      expect(vi.mocked(retainUploadObservation).mock.calls[0].slice(1)).toEqual([
+        f.source,
+        { assetId: 'asset' }
+      ])
+      expect(prismaMock.muxVideo.delete).not.toHaveBeenCalled()
+    } finally {
+      confirmDeletion(true)
+      await pending
+    }
+    expect(retainUploadObservation).toHaveBeenNthCalledWith(
+      2,
+      prismaMock,
+      f.source,
+      { assetId: 'asset', terminal: 'mux_asset:deleted' }
+    )
+  })
+
   it('keeps a missing provider asset inconclusive', async () => {
     const f = deletionFixture()
     vi.mocked(deleteVideo).mockResolvedValue(false)
@@ -153,7 +199,7 @@ describe('isolated MCP video resolver decisions', () => {
     await expect(remove(null, { id: 'video' }, context)).resolves.toBe(true)
 
     expect(retainUploadObservation).toHaveBeenCalledExactlyOnceWith(
-      prismaMock,
+      expect.anything(),
       f.source,
       { assetId: 'asset' }
     )
@@ -167,7 +213,7 @@ describe('isolated MCP video resolver decisions', () => {
     await expect(remove(null, { id: 'video' }, context)).resolves.toBe(true)
 
     expect(retainUploadObservation).toHaveBeenCalledExactlyOnceWith(
-      prismaMock,
+      expect.anything(),
       { ...f.source, uploadAssetId: null },
       {}
     )
@@ -183,7 +229,7 @@ describe('isolated MCP video resolver decisions', () => {
     )
 
     expect(retainUploadObservation).toHaveBeenCalledExactlyOnceWith(
-      prismaMock,
+      expect.anything(),
       f.source,
       { assetId: 'asset' }
     )
