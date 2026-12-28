@@ -175,10 +175,9 @@ describe('isolated MCP video resolver decisions', () => {
       expect(
         vi.mocked(retainUploadObservation).mock.calls[0][0] === mediaRootClient
       ).toBe(true)
-      expect(vi.mocked(retainUploadObservation).mock.calls[0].slice(1)).toEqual([
-        f.source,
-        { assetId: 'asset' }
-      ])
+      expect(vi.mocked(retainUploadObservation).mock.calls[0].slice(1)).toEqual(
+        [f.source, { assetId: 'asset' }]
+      )
       expect(prismaMock.muxVideo.delete).not.toHaveBeenCalled()
     } finally {
       confirmDeletion(true)
