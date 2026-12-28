@@ -3,6 +3,7 @@ import { OpenAPIHono, createRoute, z } from '@hono/zod-openapi'
 import { ResultOf, graphql } from '@core/shared/gql'
 
 import { getApolloClient } from '../../../../../lib/apolloClient'
+import { usesDistroDownloads } from '../../../../../lib/downloadHelpers'
 import { buildLinkHref } from '../../../../../lib/links'
 import { getComponentType } from '../../../../../lib/mediaComponentType'
 import { mediaComponentSchema } from '../../mediaComponent.schema'
@@ -282,7 +283,11 @@ mediaComponentLinksWithId.openapi(route, async (c) => {
       },
       mediaComponent: [
         {
-          href: buildLinkHref(`media-components/${mediaComponentId}`)
+          href: buildLinkHref(
+            `media-components/${mediaComponentId}`,
+            {},
+            { distroDownloads: usesDistroDownloads(c.req.query('apiKey')) }
+          )
         },
         {
           href: 'http://api.arclight.org/v2/media-components/{mediaComponentId}{?apiKey}',

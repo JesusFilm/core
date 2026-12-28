@@ -1,10 +1,10 @@
 export const getWebEmbedPlayer = (
   variantId: string,
-  apiSessionId?: string
+  apiSessionId: string
 ): string => {
   return cleanString(`
     <div class="arc-cont">
-      <iframe src="https://api.arclight.org/videoPlayerUrl?refId=${variantId}&apiSessionId=${apiSessionId}&player=bc.vanilla6&dtm=0&playerStyle=vanilla" allowfullscreen webkitallowfullscreen mozallowfullscreen></iframe>
+      <iframe src="https://api.arclight.org/videoPlayerUrl?refId=${variantId}&apiSessionId=${encodeURIComponent(apiSessionId)}&player=bc.vanilla6&dtm=0&playerStyle=vanilla" allowfullscreen webkitallowfullscreen mozallowfullscreen></iframe>
       <style>
         .arc-cont {
           position: relative;
@@ -33,11 +33,11 @@ export const getWebEmbedPlayer = (
 
 export const getWebEmbedSharePlayer = (
   variantId: string,
-  apiSessionId?: string
+  apiSessionId: string
 ): string => {
   return cleanString(`
       <div class="arc-cont">
-        <iframe src="https://api.arclight.org/videoPlayerUrl?refId=${variantId}&apiSessionId=${apiSessionId}&player=bc.vanilla6&dtm=0&playerStyle=default" allowfullscreen webkitallowfullscreen mozallowfullscreen></iframe>
+        <iframe src="https://api.arclight.org/videoPlayerUrl?refId=${variantId}&apiSessionId=${encodeURIComponent(apiSessionId)}&player=bc.vanilla6&dtm=0&playerStyle=default" allowfullscreen webkitallowfullscreen mozallowfullscreen></iframe>
         <style>
           .arc-cont {
             position: relative;

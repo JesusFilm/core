@@ -6,6 +6,7 @@ import { ResultOf, graphql } from '@core/shared/gql'
 import { getApolloClient } from '../../../../../lib/apolloClient'
 import { generateCacheKey } from '../../../../../lib/cache'
 import { getWithStaleCacheForRequest } from '../../../../../lib/cacheBypass'
+import { usesDistroDownloads } from '../../../../../lib/downloadHelpers'
 import { getLanguageIdsFromTags } from '../../../../../lib/getLanguageIdsFromTags'
 import { getDefaultPlatformForApiKey } from '../../../../../lib/getPlatformFromApiKey'
 import { buildLinkHref } from '../../../../../lib/links'
@@ -175,11 +176,14 @@ mediaComponent.openapi(route, async (c) => {
 
   const { metadataLanguageId, fallbackLanguageId } = languageResult
 
+  const distroDownloads = usesDistroDownloads(apiKey)
+
   const cacheKey = generateCacheKey(`media-component:${mediaComponentId}`, {
     mediaComponentId,
     expand,
     filter,
     platform,
+    distroDownloads,
     metadataLanguageTags
   })
 
@@ -260,7 +264,11 @@ mediaComponent.openapi(route, async (c) => {
         metadataLanguageTag: video.title[0]?.language.bcp47 ?? 'en',
         _links: {
           self: {
-            href: buildLinkHref(`media-components/${mediaComponentId}`)
+            href: buildLinkHref(
+              `media-components/${mediaComponentId}`,
+              {},
+              { distroDownloads }
+            )
           },
           mediaComponentLinks: {
             href: buildLinkHref(`media-component-links/${mediaComponentId}`)
@@ -338,16 +346,19 @@ mediaComponent.openapi(route, async (c) => {
           sampleMediaComponentLanguage: {
             href: buildLinkHref(
               `media-components/${mediaComponentId}/languages/529`,
-              { platform }
+              { platform },
+              { distroDownloads }
             )
           },
           osisBibleBooks: {
             href: buildLinkHref('taxonomies/osisBibleBooks')
           },
           self: {
-            href: buildLinkHref(`media-components/${mediaComponentId}`, {
-              platform
-            })
+            href: buildLinkHref(
+              `media-components/${mediaComponentId}`,
+              { platform },
+              { distroDownloads }
+            )
           },
           mediaComponentLinks: {
             href: buildLinkHref(`media-component-links/${mediaComponentId}`)

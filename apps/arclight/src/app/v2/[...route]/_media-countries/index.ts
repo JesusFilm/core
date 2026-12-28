@@ -161,19 +161,8 @@ mediaCountries.openapi(route, async (c) => {
 
   const { metadataLanguageId, fallbackLanguageId } = languageResult
 
-  const queryObject = {
-    ...c.req.query(),
-    page: page.toString(),
-    limit: limit.toString()
-  }
-
-  const cacheKey = generateCacheKey('media-countries', {
-    page,
-    limit,
-    ids,
-    expand,
-    metadataLanguageTags
-  })
+  const params = { ids, expand, metadataLanguageTags, page, limit }
+  const cacheKey = generateCacheKey('media-countries', params)
 
   const response = await getWithStaleCacheForRequest(c, cacheKey, async () => {
     const { data } = await getApolloClient().query({
@@ -187,10 +176,7 @@ mediaCountries.openapi(route, async (c) => {
     })
 
     const pageHref = (targetPage: number): string =>
-      buildLinkHref('media-countries', {
-        ...queryObject,
-        page: targetPage.toString()
-      })
+      buildLinkHref('media-countries', { ...params, page: targetPage })
 
     const mediaCountries = data.countries
       .slice(offset, offset + limit)

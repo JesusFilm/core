@@ -157,11 +157,8 @@ mediaLanguage.openapi(route, async (c) => {
 
   const { metadataLanguageId, fallbackLanguageId } = languageResult
 
-  const queryObject = c.req.query()
-  const cacheKey = generateCacheKey('media-language', {
-    languageId,
-    metadataLanguageTags
-  })
+  const params = { metadataLanguageTags }
+  const cacheKey = generateCacheKey('media-language', { languageId, ...params })
 
   const response = await getWithStaleCacheForRequest(c, cacheKey, async () => {
     const { data } = await getApolloClient().query({
@@ -251,7 +248,7 @@ mediaLanguage.openapi(route, async (c) => {
       metadataLanguageTag: metadataLanguageTags[0] ?? 'en',
       _links: {
         self: {
-          href: buildLinkHref(`media-languages/${languageId}`, queryObject)
+          href: buildLinkHref(`media-languages/${languageId}`, params)
         }
       }
     }

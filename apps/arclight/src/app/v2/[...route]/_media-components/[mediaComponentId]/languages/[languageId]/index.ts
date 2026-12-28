@@ -5,7 +5,10 @@ import { prisma as mediaPrisma } from '@core/prisma/media/client'
 
 import { generateCacheKey } from '../../../../../../../lib/cache'
 import { getWithStaleCacheForRequest } from '../../../../../../../lib/cacheBypass'
-import { findDownloadWithFallback } from '../../../../../../../lib/downloadHelpers'
+import {
+  findDownloadWithFallback,
+  usesDistroDownloads
+} from '../../../../../../../lib/downloadHelpers'
 import { getDefaultPlatformForApiKey } from '../../../../../../../lib/getPlatformFromApiKey'
 import { buildLinkHref } from '../../../../../../../lib/links'
 import {
@@ -158,6 +161,8 @@ mediaComponentLanguage.openapi(route, async (c) => {
 
   const apiSessionId = c.req.query('apiSessionId') ?? '6622f10d2260a8.05128925'
 
+  const distroDownloads = usesDistroDownloads(apiKey)
+
   const cacheKey = generateCacheKey(
     `media-component-language:${mediaComponentId}`,
     {
@@ -165,7 +170,8 @@ mediaComponentLanguage.openapi(route, async (c) => {
       languageId,
       expand,
       platform,
-      apiKey
+      apiKey,
+      apiSessionId
     }
   )
 
@@ -528,13 +534,16 @@ mediaComponentLanguage.openapi(route, async (c) => {
             self: {
               href: buildLinkHref(
                 `media-components/${mediaComponentId}/languages/${languageId}`,
-                { platform, ...(expand !== '' && { expand }) }
+                { platform, expand },
+                { distroDownloads }
               )
             },
             mediaComponent: {
-              href: buildLinkHref(`media-components/${mediaComponentId}`, {
-                platform
-              })
+              href: buildLinkHref(
+                `media-components/${mediaComponentId}`,
+                { platform },
+                { distroDownloads }
+              )
             },
             mediaLanguage: {
               href: buildLinkHref(`media-languages/${languageId}`)
@@ -574,13 +583,16 @@ mediaComponentLanguage.openapi(route, async (c) => {
                       self: {
                         href: buildLinkHref(
                           `media-components/${child.id}/languages/${languageId}`,
-                          { platform }
+                          { platform },
+                          { distroDownloads }
                         )
                       },
                       mediaComponent: {
-                        href: buildLinkHref(`media-components/${child.id}`, {
-                          platform
-                        })
+                        href: buildLinkHref(
+                          `media-components/${child.id}`,
+                          { platform },
+                          { distroDownloads }
+                        )
                       },
                       mediaLanguage: {
                         href: buildLinkHref(`media-languages/${languageId}`)

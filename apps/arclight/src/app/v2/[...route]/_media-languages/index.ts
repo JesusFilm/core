@@ -229,15 +229,16 @@ mediaLanguages.openapi(route, async (c) => {
 
   const { metadataLanguageId, fallbackLanguageId } = languageResult
 
-  const cacheKey = generateCacheKey('media-languages', {
-    page,
-    limit,
+  const params = {
     ids,
     bcp47,
     iso3,
     term,
-    metadataLanguageTags
-  })
+    metadataLanguageTags,
+    page,
+    limit
+  }
+  const cacheKey = generateCacheKey('media-languages', params)
 
   const response = await getWithStaleCacheForRequest(c, cacheKey, async () => {
     try {
@@ -270,12 +271,6 @@ mediaLanguages.openapi(route, async (c) => {
       })
 
       const languages = data.languages
-
-      const queryObject = {
-        ...c.req.query(),
-        page: page.toString(),
-        limit: limit.toString()
-      }
 
       const totalPages = Math.ceil(totalCount / limit)
 
@@ -361,10 +356,7 @@ mediaLanguages.openapi(route, async (c) => {
       })
 
       const pageHref = (targetPage: number): string =>
-        buildLinkHref('media-languages', {
-          ...queryObject,
-          page: targetPage.toString()
-        })
+        buildLinkHref('media-languages', { ...params, page: targetPage })
 
       return {
         page,

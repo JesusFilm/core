@@ -88,7 +88,6 @@ mediaComponentLinks.openapi(route, async (c) => {
   const ids = c.req.query('ids')?.split(',').filter(Boolean) ?? undefined
   const metadataLanguageTags =
     c.req.query('metadataLanguageTags')?.split(',') ?? []
-  const queryObject = c.req.query()
 
   const languageResult = await getLanguageIdsFromTags(metadataLanguageTags)
   if (languageResult instanceof HTTPException) {
@@ -97,10 +96,8 @@ mediaComponentLinks.openapi(route, async (c) => {
 
   const { metadataLanguageId, fallbackLanguageId } = languageResult
 
-  const cacheKey = generateCacheKey('media-component-links', {
-    ids,
-    metadataLanguageTags
-  })
+  const params = { ids, metadataLanguageTags }
+  const cacheKey = generateCacheKey('media-component-links', params)
 
   const response = await getWithStaleCacheForRequest(c, cacheKey, async () => {
     try {
@@ -139,7 +136,7 @@ mediaComponentLinks.openapi(route, async (c) => {
       return {
         _links: {
           self: {
-            href: buildLinkHref('media-component-links', queryObject)
+            href: buildLinkHref('media-component-links', params)
           }
         },
         _embedded: {

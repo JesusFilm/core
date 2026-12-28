@@ -21,6 +21,37 @@ describe('buildLinkHref', () => {
     )
   })
 
+  it('joins lists and leaves out empty values', () => {
+    expect(
+      buildLinkHref('media-components', {
+        ids: ['a', 'b'],
+        languageIds: [],
+        expand: '',
+        subTypes: undefined,
+        page: 2
+      })
+    ).toBe('http://api.arclight.org/v2/media-components?ids=a%2Cb&page=2')
+  })
+
+  it('adds the distro key, never the caller’s, when distroDownloads is set', () => {
+    expect(
+      buildLinkHref(
+        'media-components/1',
+        { platform: 'ios', apiKey: 'abc' },
+        { distroDownloads: true }
+      )
+    ).toBe(
+      'http://api.arclight.org/v2/media-components/1?platform=ios&apiKey=607f41540b2ca6.32427244'
+    )
+    expect(
+      buildLinkHref(
+        'media-components/1',
+        { apiKey: '607f41540b2ca6.32427244' },
+        { distroDownloads: false }
+      )
+    ).toBe('http://api.arclight.org/v2/media-components/1')
+  })
+
   it('leaves no trailing question mark when nothing is left', () => {
     expect(buildLinkHref('taxonomies', { apiKey: 'abc' })).toBe(
       'http://api.arclight.org/v2/taxonomies'

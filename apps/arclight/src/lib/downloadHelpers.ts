@@ -12,7 +12,13 @@ interface Download {
   bitrate: number
 }
 
-const SPECIAL_API_KEY = '607f41540b2ca6.32427244'
+export const SPECIAL_API_KEY = '607f41540b2ca6.32427244'
+
+/** Whether downloads for this API key prefer the distro quality variants. */
+export function usesDistroDownloads(apiKey?: string): boolean {
+  return apiKey === SPECIAL_API_KEY
+}
+
 /**
  * Maps standard quality to distro quality variants
  */
@@ -34,7 +40,7 @@ export function findDownloadWithFallback(
 ): Download | undefined {
   if (!downloads) return undefined
 
-  const isSpecialApiKey = apiKey === SPECIAL_API_KEY
+  const isSpecialApiKey = usesDistroDownloads(apiKey)
   const distroQuality = qualityMapping[standardQuality]
 
   if (isSpecialApiKey && distroQuality) {

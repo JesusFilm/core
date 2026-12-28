@@ -62,6 +62,8 @@ vi.mock('algoliasearch', () => ({
   })
 }))
 
+const DISTRO_KEY = '607f41540b2ca6.32427244'
+
 const variant = {
   id: '1_529-jf-0-0',
   languageId: '529',
@@ -220,15 +222,12 @@ describe('v2 response cache', () => {
   })
 
   it.each([
-    ['media-components/1_jf-0-0', []],
-    [
-      'media-components/1_jf-0-0/languages',
-      ['http://api.arclight.org/v2/media-components/1_jf-0-0']
-    ],
-    ['media-components/1_jf-0-0/languages/529?expand=contains', []]
+    'media-components/1_jf-0-0',
+    'media-components/1_jf-0-0/languages',
+    'media-components/1_jf-0-0/languages/529?expand=contains'
   ])(
-    'links from %s keep the platform that the apiKey selected, except %j',
-    async (path, linksWithoutPlatform) => {
+    'links from %s keep the platform that the apiKey selected',
+    async (path) => {
       apolloQuery.mockResolvedValue({
         data: { ...upstream, arclightApiKeyByKey: { defaultPlatform: 'web' } }
       })
@@ -241,11 +240,9 @@ describe('v2 response cache', () => {
       )
 
       expect(platformLinks).not.toHaveLength(0)
-      expect(
-        platformLinks.filter(
-          (href) => new URL(href).searchParams.get('platform') !== 'web'
-        )
-      ).toEqual(linksWithoutPlatform)
+      for (const href of platformLinks) {
+        expect(new URL(href).searchParams.get('platform')).toBe('web')
+      }
     }
   )
 
@@ -267,6 +264,88 @@ describe('v2 response cache', () => {
     }
   )
 
+  it.each([
+    'media-components/1_jf-0-0?platform=ios',
+    'media-components/1_jf-0-0?platform=ios&filter=descriptorsonly',
+    'media-components/1_jf-0-0/languages?platform=ios',
+    'media-components/1_jf-0-0/languages/529?platform=ios&expand=contains',
+    'media-component-links/1_jf-0-0?rel=contains'
+  ])(
+    'keeps the distro key in media component links from %s, and no other key',
+    async (path) => {
+      const keysInLinks = async (
+        apiKey: string
+      ): Promise<{
+        component: (string | null)[]
+        other: (string | null)[]
+      }> => {
+        const { body } = await get(`${path}&apiKey=${apiKey}`)
+        const keys = (links: string[]): (string | null)[] => [
+          ...new Set(
+            links.map((href) => new URL(href).searchParams.get('apiKey'))
+          )
+        ]
+        const isComponent = (href: string): boolean =>
+          href.includes('/v2/media-components/')
+        return {
+          component: keys(hrefs(body).filter(isComponent)),
+          other: keys(hrefs(body).filter((href) => !isComponent(href)))
+        }
+      }
+
+      expect(await keysInLinks('other-key')).toEqual({
+        component: [null],
+        other: [null]
+      })
+      expect(await keysInLinks(DISTRO_KEY)).toEqual({
+        component: [DISTRO_KEY],
+        other: [null]
+      })
+    }
+  )
+
+  it.each([
+    'media-components?ids=1_jf-0-0&page=2&limit=10',
+    'media-component-links?ids=1_jf-0-0',
+    'media-countries?ids=US&page=2',
+    'media-countries/US?expand=mediaLanguages',
+    'media-languages?ids=529&page=2',
+    'media-languages/529?metadataLanguageTags=en'
+  ])(
+    'leaves params outside the cache key out of links from %s',
+    async (path) => {
+      const first = await get(`${path}&stray=1&sessionId=first`)
+      const second = await get(path)
+
+      expect(hrefs(second.body)).not.toHaveLength(0)
+      expect(hrefs(second.body).join()).not.toMatch(/stray|sessionId/)
+      expect(hrefs(first.body)).toEqual(hrefs(second.body))
+    }
+  )
+
+  it('returns each caller their own apiSessionId from one media-components entry', async () => {
+    const first = await get('media-components?ids=1_jf-0-0&apiSessionId=first')
+    const second = await get(
+      'media-components?ids=1_jf-0-0&apiSessionId=second'
+    )
+
+    expect(first.body).toMatchObject({ apiSessionId: 'first' })
+    expect(second.body).toMatchObject({ apiSessionId: 'second' })
+    expect(findManyVideos).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([
+    'media-components/1_jf-0-0/languages',
+    'media-components/1_jf-0-0/languages/529'
+  ])('escapes the apiSessionId in the embed players from %s', async (path) => {
+    const { body } = await get(
+      `${path}?platform=web&apiSessionId=${encodeURIComponent('a" b="c')}`
+    )
+    const text = JSON.stringify(body)
+
+    expect(text.match(/&apiSessionId=a%22%20b%3D%22c&player/g)).toHaveLength(2)
+  })
+
   it('keeps the other query params in pagination links', async () => {
     const { body } = await get(
       'media-components?ids=a,b&page=2&limit=10&apiKey=first-key'
@@ -275,10 +354,10 @@ describe('v2 response cache', () => {
     expect(body).toMatchObject({
       _links: {
         self: {
-          href: 'http://api.arclight.org/v2/media-components?ids=a%2Cb&page=2&limit=10'
+          href: 'http://api.arclight.org/v2/media-components?ids=a%2Cb&metadataLanguageTags=en&page=2&limit=10'
         },
         next: {
-          href: 'http://api.arclight.org/v2/media-components?ids=a%2Cb&page=3&limit=10'
+          href: 'http://api.arclight.org/v2/media-components?ids=a%2Cb&metadataLanguageTags=en&page=3&limit=10'
         }
       }
     })
@@ -317,11 +396,19 @@ describe('v2 response cache', () => {
     ['media-countries?ids=a,b', 'media-countries?ids=a&expand=b'],
     [
       'media-components/1/languages?platform=ios&apiKey=other-key',
-      'media-components/1/languages?platform=ios&apiKey=607f41540b2ca6.32427244'
+      `media-components/1/languages?platform=ios&apiKey=${DISTRO_KEY}`
+    ],
+    [
+      'media-components/1?platform=ios&apiKey=other-key',
+      `media-components/1?platform=ios&apiKey=${DISTRO_KEY}`
+    ],
+    [
+      'media-components/1/languages/529?apiSessionId=a',
+      'media-components/1/languages/529?apiSessionId=b'
     ],
     [
       'media-components/1/languages/529?platform=ios&apiKey=other-key',
-      'media-components/1/languages/529?platform=ios&apiKey=607f41540b2ca6.32427244'
+      `media-components/1/languages/529?platform=ios&apiKey=${DISTRO_KEY}`
     ]
   ])('does not share an entry between %s and %s', async (first, second) => {
     const upstreamCalls = (): number =>

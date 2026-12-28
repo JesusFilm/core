@@ -157,15 +157,18 @@ mediaComponents.openapi(route, async (c) => {
     .filter(Boolean) ?? ['en']
   const apiSessionId = c.req.query('apiSessionId') ?? '6622f10d2260a8.05128925'
 
-  const cacheKey = generateCacheKey('media-components', {
-    page,
-    limit,
-    expand,
+  const params = {
+    ids,
     subTypes,
     languageIds,
-    ids,
-    metadataLanguageTags
-  })
+    expand,
+    metadataLanguageTags,
+    page,
+    limit
+  }
+  const cacheKey = generateCacheKey('media-components', params)
+  const pageHref = (targetPage: number): string =>
+    buildLinkHref('media-components', { ...params, page: targetPage })
 
   const response = await getWithStaleCacheForRequest(c, cacheKey, async () => {
     const metadataLanguages =
@@ -341,22 +344,15 @@ mediaComponents.openapi(route, async (c) => {
             limit,
             pages: 1,
             total: 0,
-            apiSessionId: apiSessionId,
             _links: {
               self: {
-                href: buildLinkHref('media-components', c.req.query())
+                href: pageHref(page)
               },
               first: {
-                href: buildLinkHref('media-components', {
-                  ...c.req.query(),
-                  page: '1'
-                })
+                href: pageHref(1)
               },
               last: {
-                href: buildLinkHref('media-components', {
-                  ...c.req.query(),
-                  page: '1'
-                })
+                href: pageHref(1)
               }
             },
             _embedded: { mediaComponents: [] }
@@ -365,12 +361,6 @@ mediaComponents.openapi(route, async (c) => {
         }
       }
       throw error
-    }
-
-    const queryObject = {
-      ...c.req.query(),
-      page: page.toString(),
-      limit: limit.toString()
     }
 
     const lastPage =
@@ -462,19 +452,12 @@ mediaComponents.openapi(route, async (c) => {
       }
     })
 
-    const pageHref = (targetPage: number): string =>
-      buildLinkHref('media-components', {
-        ...queryObject,
-        page: targetPage.toString()
-      })
-
     return {
       data: {
         page,
         limit,
         pages: lastPage,
         total: totalCount,
-        apiSessionId: apiSessionId,
         _links: {
           self: {
             href: pageHref(page)
@@ -504,5 +487,5 @@ mediaComponents.openapi(route, async (c) => {
     }
   })
 
-  return c.json(response.data)
+  return c.json({ ...response.data, apiSessionId })
 })
