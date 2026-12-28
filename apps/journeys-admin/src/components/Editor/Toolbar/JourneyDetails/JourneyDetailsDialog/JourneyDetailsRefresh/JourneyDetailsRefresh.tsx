@@ -23,20 +23,32 @@ export function JourneyDetailsRefresh({
 }: JourneyDetailsRefreshProps): ReactElement {
   const { values, initialValues, isSubmitting, resetForm, setValues } =
     useFormikContext<JourneyDetailsValues>()
-  const previousDetails = useRef(details)
+  const previousRefresh = useRef({
+    details,
+    baseline: initialValues,
+    pending: { title: false, description: false, language: false }
+  })
 
   useEffect(() => {
     if (isSubmitting) return
+    const previous = previousRefresh.current
+    const pendingTitle =
+      details.title !== previous.details.title ||
+      (previous.pending.title && initialValues.title === previous.baseline.title)
+    const pendingDescription =
+      details.description !== previous.details.description ||
+      (previous.pending.description &&
+        initialValues.description === previous.baseline.description)
+    const pendingLanguage =
+      !isEqual(details.language, previous.details.language) ||
+      (previous.pending.language &&
+        isEqual(initialValues.language, previous.baseline.language))
     const cleanTitle =
-      values.title === initialValues.title &&
-      details.title !== previousDetails.current.title
+      values.title === initialValues.title && pendingTitle
     const cleanDescription =
-      values.description === initialValues.description &&
-      details.description !== previousDetails.current.description
+      values.description === initialValues.description && pendingDescription
     const cleanLanguage =
-      values.language?.id === initialValues.language?.id &&
-      !isEqual(details.language, previousDetails.current.language)
-    previousDetails.current = details
+      values.language?.id === initialValues.language?.id && pendingLanguage
     const baseline = {
       title: cleanTitle ? details.title : initialValues.title,
       description: cleanDescription
@@ -48,6 +60,15 @@ export function JourneyDetailsRefresh({
       title: cleanTitle ? details.title : values.title,
       description: cleanDescription ? details.description : values.description,
       language: cleanLanguage ? details.language : values.language
+    }
+    previousRefresh.current = {
+      details,
+      baseline,
+      pending: {
+        title: pendingTitle && !cleanTitle,
+        description: pendingDescription && !cleanDescription,
+        language: pendingLanguage && !cleanLanguage
+      }
     }
     if (isEqual(initialValues, baseline) && isEqual(values, refreshed)) return
     resetForm({ values: baseline })

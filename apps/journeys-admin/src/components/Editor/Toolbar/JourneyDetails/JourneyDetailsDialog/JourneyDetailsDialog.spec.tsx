@@ -379,6 +379,191 @@ describe('JourneyDetailsDialog', () => {
     expect(write.mock.calls).toEqual([['TitleDescLanguageUpdate']])
   })
 
+  it.each([
+    ['title', 'Title', 'Latest title'],
+    ['description', 'Description', 'Latest description']
+  ] as const)(
+    'applies a deferred %s refresh when its draft clears',
+    async (field, label, latestValue) => {
+      const cache = new InMemoryCache()
+      const onDetailsRefresh = vi.fn()
+      const write = renderAiEditingDialog(
+        [
+          aiQuery(),
+          {
+            request: aiMutation,
+            result: { data: { journeyAiEditingSet: enabledAiState } }
+          }
+        ],
+        { cache, syncJourneyDetails: true, onDetailsRefresh }
+      )
+      await screen.findByRole('switch')
+      const input = screen.getByRole('textbox', { name: label })
+      fireEvent.change(input, { target: { value: 'My draft' } })
+      for (const incomingValue of ['Earlier refresh', latestValue]) {
+        act(() => {
+          cache.writeFragment({
+            id: `Journey:${defaultJourney.id}`,
+            fragment: journeyDetailsFragment,
+            data: { ...defaultJourney, [field]: incomingValue }
+          })
+        })
+        await waitFor(() =>
+          expect(onDetailsRefresh).toHaveBeenLastCalledWith(
+            expect.objectContaining({ [field]: incomingValue })
+          )
+        )
+        expect(input).toHaveValue('My draft')
+        expect(hasUnsavedEditorDraft()).toBe(true)
+      }
+
+      fireEvent.change(input, { target: { value: defaultJourney[field] } })
+      await waitFor(() => expect(input).toHaveValue(latestValue))
+      expect(hasUnsavedEditorDraft()).toBe(false)
+      fireEvent.click(screen.getByRole('switch'))
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+      await waitFor(() => expect(onClose).toHaveBeenCalledOnce())
+      expect(write.mock.calls).toEqual([['JourneyAiEditingSet']])
+    }
+  )
+
+  it('applies a deferred language refresh when its draft clears', async () => {
+    const cache = new InMemoryCache()
+    const onDetailsRefresh = vi.fn()
+    const write = renderAiEditingDialog(
+      [
+        aiQuery(),
+        {
+          request: aiMutation,
+          result: { data: { journeyAiEditingSet: enabledAiState } }
+        }
+      ],
+      { cache, syncJourneyDetails: true, onDetailsRefresh }
+    )
+    await screen.findByRole('switch')
+    const language = screen.getByRole('combobox', { name: 'Language' })
+    fireEvent.focus(language)
+    fireEvent.change(language, { target: { value: 'French' } })
+    fireEvent.click(
+      await screen.findByRole('option', { name: 'French Français' })
+    )
+    const incomingLanguage = {
+      ...defaultJourney.language,
+      id: '528',
+      name: [{ __typename: 'LanguageName', value: 'Spanish', primary: true }]
+    }
+    act(() => {
+      cache.writeFragment({
+        id: `Journey:${defaultJourney.id}`,
+        fragment: journeyDetailsFragment,
+        data: { ...defaultJourney, language: incomingLanguage }
+      })
+    })
+    await waitFor(() =>
+      expect(onDetailsRefresh).toHaveBeenLastCalledWith(
+        expect.objectContaining({ language: incomingLanguage })
+      )
+    )
+    expect(language).toHaveValue('French')
+    expect(hasUnsavedEditorDraft()).toBe(true)
+    fireEvent.change(language, { target: { value: 'English' } })
+    fireEvent.click(await screen.findByRole('option', { name: 'English' }))
+    await waitFor(() => expect(language).toHaveValue('Spanish'))
+    expect(hasUnsavedEditorDraft()).toBe(false)
+    fireEvent.click(screen.getByRole('switch'))
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(onClose).toHaveBeenCalledOnce())
+    expect(write.mock.calls).toEqual([['JourneyAiEditingSet']])
+  })
+
+  it.each([
+    ['title', 'Title'],
+    ['description', 'Description']
+  ] as const)(
+    'retires a deferred %s refresh after a confirmed metadata save and AI failure',
+    async (field, label) => {
+      const cache = new InMemoryCache()
+      const onDetailsRefresh = vi.fn()
+      const watch = cache.watch.bind(cache)
+      let holdDetails = false
+      vi.spyOn(cache, 'watch').mockImplementation((options) =>
+        watch({
+          ...options,
+          callback: (diff, lastDiff) => {
+            if (holdDetails && options.id === `Journey:${defaultJourney.id}`)
+              return
+            options.callback(diff, lastDiff)
+          }
+        })
+      )
+      const details = getTitleDescLanguageUpdateMock({
+        title: defaultJourney.title,
+        description: defaultJourney.description,
+        languageId: defaultJourney.language.id
+      })
+      renderAiEditingDialog(
+        [
+          aiQuery(),
+          {
+            request: {
+              ...details.request,
+              variables: {
+                id: defaultJourney.id,
+                input: { [field]: 'My draft' }
+              }
+            },
+            result: {
+              data: {
+                journeyUpdate: {
+                  ...details.result.data.journeyUpdate,
+                  [field]: 'My draft',
+                  updatedAt: null
+                }
+              }
+            }
+          },
+          { request: aiMutation, error: new Error('unavailable') }
+        ],
+        { cache, syncJourneyDetails: true, onDetailsRefresh }
+      )
+      fireEvent.click(await screen.findByRole('switch'))
+      const input = screen.getByRole('textbox', { name: label })
+      fireEvent.change(input, { target: { value: 'My draft' } })
+      act(() => {
+        cache.writeFragment({
+          id: `Journey:${defaultJourney.id}`,
+          fragment: journeyDetailsFragment,
+          data: { ...defaultJourney, [field]: 'Another editor value' }
+        })
+      })
+      await waitFor(() =>
+        expect(onDetailsRefresh).toHaveBeenLastCalledWith(
+          expect.objectContaining({ [field]: 'Another editor value' })
+        )
+      )
+      expect(input).toHaveValue('My draft')
+      holdDetails = true
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+      expect(await screen.findByRole('alert')).toHaveTextContent(
+        'The setting could not be confirmed'
+      )
+      await waitFor(() => expectDetailsDisabled(false))
+      expect(cache.extract()[`Journey:${defaultJourney.id}`]).toMatchObject({
+        [field]: 'My draft'
+      })
+      expect(onDetailsRefresh).toHaveBeenLastCalledWith(
+        expect.objectContaining({ [field]: 'Another editor value' })
+      )
+      expect(input).toHaveValue('My draft')
+      await act(async () => {
+        fireEvent.change(input, { target: { value: defaultJourney[field] } })
+      })
+      expect(input).toHaveValue(defaultJourney[field])
+      expect(hasUnsavedEditorDraft()).toBe(true)
+      expect(onClose).not.toHaveBeenCalled()
+    }
+  )
+
   it('keeps title validation across a description refresh and saves only the corrected title', async () => {
     const cache = new InMemoryCache()
     const details = getTitleDescLanguageUpdateMock({
