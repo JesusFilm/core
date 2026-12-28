@@ -138,7 +138,8 @@
       "apis/api-media/src/lib/mcpMediaRuntime.spec.ts",
       "apis/api-media/src/lib/mcpImageUploadStatus.spec.ts",
       "apis/api-media/src/lib/mcpVideoUploadStatus.spec.ts",
-      "apis/api-media/src/lib/mcpMediaUploadEvidence.spec.ts"
+      "apis/api-media/src/lib/mcpMediaUploadEvidence.spec.ts",
+      "apis/api-media/src/lib/mcpMediaAllocation.spec.ts"
     ],
     "coverageSources": [
       "apis/api-media/src/schema/cloudflare/image/image.ts",

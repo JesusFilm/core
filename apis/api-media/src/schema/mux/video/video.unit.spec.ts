@@ -1,18 +1,13 @@
 import { mockDeep } from 'vitest-mock-extended'
 
-import type { McpMediaAllocation, MuxVideo } from '@core/prisma/media/client'
-import { mediaStartInput } from '@core/yoga/mcp/mediaJobContract'
+import type { MuxVideo } from '@core/prisma/media/client'
 
-import {
-  mockLegacyUploads,
-  mockMediaAllocations
-} from '../../../../test/mediaAllocationMock'
 import { prismaMock } from '../../../../test/prismaMock'
-import { reserveMediaAllocation } from '../../../lib/mcpMediaAllocation'
 import {
   type McpUploadContext,
   allocateMcpVideoUpload
 } from '../../../lib/mcpMediaUpload'
+import { retainUploadObservation } from '../../../lib/mcpMediaUploadEvidence'
 import { builder } from '../../builder'
 
 import {
@@ -45,6 +40,9 @@ vi.mock('../../../lib/slack', () => ({}))
 vi.mock('../../../lib/mcpMediaUpload', () => ({
   allocateMcpVideoUpload: vi.fn()
 }))
+vi.mock('../../../lib/mcpMediaUploadEvidence', () => ({
+  retainUploadObservation: vi.fn()
+}))
 vi.mock('./service', () => ({
   createVideoByDirectUpload: vi.fn(),
   deleteVideo: vi.fn(),
@@ -74,44 +72,31 @@ const remove = resolve<
   Promise<boolean>
 >('deleteMuxVideo')
 
-function deletionFixture(legacy: boolean) {
-  const allocations = mockMediaAllocations(prismaMock)
-  const legacyUploads = mockLegacyUploads(prismaMock)
-  const allocation: McpMediaAllocation = {
-    connectionId: 'connection',
-    key: 'file',
+function deletionFixture() {
+  const video = mockDeep<MuxVideo>({
+    id: 'video',
     userId: 'owner',
-    journeyId: 'journey',
-    kind: 'video_upload',
-    resourceId: 'video',
-    payloadHash: 'hash',
-    uploadProviderId: 'upload',
-    uploadAssetId: 'asset',
-    uploadTerminal: null,
-    uploadObservedAt: null,
-    uploadNextObservationAt: null
-  }
-  if (!legacy)
-    allocations.set(
-      JSON.stringify([allocation.connectionId, allocation.key]),
-      allocation
-    )
-  const video: MuxVideo = {
-    ...mockDeep<MuxVideo>(),
-    id: allocation.resourceId,
-    userId: allocation.userId,
     teamId: 'team',
-    uploadId: allocation.uploadProviderId,
-    assetId: allocation.uploadAssetId,
+    uploadId: 'upload',
+    assetId: 'asset',
     readyToStream: false,
     mcpUpload: {
-      connectionId: allocation.connectionId,
-      journeyId: allocation.journeyId,
-      payloadHash: allocation.payloadHash
+      connectionId: 'connection',
+      journeyId: 'journey',
+      payloadHash: 'hash'
     }
+  })
+  const source = {
+    id: video.id,
+    kind: 'video_upload',
+    userId: video.userId,
+    teamId: video.teamId,
+    uploadProviderId: video.uploadId,
+    uploadAssetId: video.assetId,
+    mcpUpload: video.mcpUpload
   }
   prismaMock.muxVideo.findUniqueOrThrow.mockResolvedValue(video)
-  return { allocations, legacyUploads, allocation, video }
+  return { video, source }
 }
 
 describe('isolated MCP video resolver decisions', () => {
@@ -124,152 +109,106 @@ describe('isolated MCP video resolver decisions', () => {
 
   beforeEach(() => vi.clearAllMocks())
 
-  it.each([false, true])(
-    'retains confirmed deletion before removing a processing MCP video, legacy: %s',
-    async (legacy) => {
-      const f = deletionFixture(legacy)
-      vi.mocked(deleteVideo).mockResolvedValue(true)
-      prismaMock.muxVideo.delete.mockImplementation(() => {
-        const retained = legacy
-          ? [...f.legacyUploads.values()][0]
-          : f.allocation
-        expect(retained).toMatchObject({
-          uploadProviderId: 'upload',
-          uploadAssetId: 'asset',
-          uploadTerminal: 'mux_asset:deleted',
-          uploadObservedAt: expect.any(Date)
-        })
-        return Promise.resolve(f.video) as never
-      })
-
-      await expect(remove(null, { id: 'video' }, context)).resolves.toBe(true)
-      expect(deleteVideo).toHaveBeenCalledWith('asset', true)
-      expect(prismaMock.$queryRaw).toHaveBeenCalledWith(
-        expect.arrayContaining([expect.stringContaining('FOR UPDATE')]),
-        'owner'
-      )
-      expect(prismaMock.muxVideo.delete).toHaveBeenCalledOnce()
-    }
-  )
-
-  it('admits a new upload after confirmed deletion frees one of two slots', async () => {
-    const f = deletionFixture(false)
-    f.allocations.set('other', {
-      ...f.allocation,
-      connectionId: 'other-connection',
-      resourceId: 'other-video'
-    })
-    const input = mediaStartInput.parse({
-      journeyId: 'journey',
-      kind: 'video_upload',
-      idempotencyKey: 'new-file',
-      file: {
-        name: 'new.mp4',
-        mime: 'video/mp4',
-        size: 100,
-        sha256: 'a'.repeat(64)
-      }
-    })
-    const reserve = () =>
-      prismaMock.$transaction((tx) =>
-        reserveMediaAllocation(
-          tx,
-          {
-            userId: 'owner',
-            connectionId: 'new-connection',
-            journeyId: 'journey'
-          },
-          input
-        )
-      )
-    await expect(reserve()).rejects.toThrow('LIMIT_EXCEEDED')
+  it('retains confirmed deletion before removing a processing MCP video', async () => {
+    const f = deletionFixture()
     vi.mocked(deleteVideo).mockResolvedValue(true)
-
-    await remove(null, { id: 'video' }, context)
-
-    await expect(reserve()).resolves.toMatchObject({ created: true })
-    expect(f.allocations.size).toBe(3)
-  })
-
-  it.each([false, true])(
-    'keeps a missing provider asset charged, legacy: %s',
-    async (legacy) => {
-      const f = deletionFixture(legacy)
-      vi.mocked(deleteVideo).mockResolvedValue(false)
-
-      await expect(remove(null, { id: 'video' }, context)).resolves.toBe(true)
-
-      const retained = legacy ? [...f.legacyUploads.values()][0] : f.allocation
-      expect(retained).toMatchObject({
-        uploadProviderId: 'upload',
-        uploadAssetId: 'asset',
-        uploadTerminal: null
-      })
-      expect(prismaMock.muxVideo.delete).toHaveBeenCalledOnce()
-    }
-  )
-
-  it('retains an upload with an unknown asset without claiming deletion', async () => {
-    const f = deletionFixture(false)
-    f.video.assetId = null
-    f.allocation.uploadAssetId = null
+    prismaMock.muxVideo.delete.mockResolvedValue(f.video)
 
     await expect(remove(null, { id: 'video' }, context)).resolves.toBe(true)
 
-    expect(f.allocation.uploadTerminal).toBeNull()
+    expect(deleteVideo).toHaveBeenCalledWith('asset', true)
+    expect(retainUploadObservation).toHaveBeenCalledTimes(2)
+    expect(retainUploadObservation).toHaveBeenNthCalledWith(
+      1,
+      prismaMock,
+      f.source,
+      { assetId: 'asset' }
+    )
+    expect(retainUploadObservation).toHaveBeenNthCalledWith(
+      2,
+      prismaMock,
+      f.source,
+      { assetId: 'asset', terminal: 'mux_asset:deleted' }
+    )
+    const observationCalls = vi.mocked(retainUploadObservation).mock
+      .invocationCallOrder
+    expect(observationCalls[0]).toBeLessThan(
+      vi.mocked(deleteVideo).mock.invocationCallOrder[0]
+    )
+    expect(vi.mocked(deleteVideo).mock.invocationCallOrder[0]).toBeLessThan(
+      observationCalls[1]
+    )
+    expect(observationCalls[1]).toBeLessThan(
+      prismaMock.muxVideo.delete.mock.invocationCallOrder[0]
+    )
+    expect(prismaMock.muxVideo.delete).toHaveBeenCalledWith({
+      where: { id: 'video' }
+    })
+  })
+
+  it('keeps a missing provider asset inconclusive', async () => {
+    const f = deletionFixture()
+    vi.mocked(deleteVideo).mockResolvedValue(false)
+
+    await expect(remove(null, { id: 'video' }, context)).resolves.toBe(true)
+
+    expect(retainUploadObservation).toHaveBeenCalledExactlyOnceWith(
+      prismaMock,
+      f.source,
+      { assetId: 'asset' }
+    )
+    expect(prismaMock.muxVideo.delete).toHaveBeenCalledOnce()
+  })
+
+  it('retains an upload with an unknown asset without claiming deletion', async () => {
+    const f = deletionFixture()
+    f.video.assetId = null
+
+    await expect(remove(null, { id: 'video' }, context)).resolves.toBe(true)
+
+    expect(retainUploadObservation).toHaveBeenCalledExactlyOnceWith(
+      prismaMock,
+      { ...f.source, uploadAssetId: null },
+      {}
+    )
     expect(deleteVideo).not.toHaveBeenCalled()
   })
 
-  it('preserves the row and charged slot after an uncertain provider failure', async () => {
-    const f = deletionFixture(false)
+  it('preserves the row after an uncertain provider failure', async () => {
+    const f = deletionFixture()
     vi.mocked(deleteVideo).mockRejectedValueOnce(new Error('provider timeout'))
 
     await expect(remove(null, { id: 'video' }, context)).rejects.toThrow(
       'provider timeout'
     )
 
-    expect(f.allocation.uploadTerminal).toBeNull()
+    expect(retainUploadObservation).toHaveBeenCalledExactlyOnceWith(
+      prismaMock,
+      f.source,
+      { assetId: 'asset' }
+    )
     expect(prismaMock.muxVideo.delete).not.toHaveBeenCalled()
   })
 
-  it('retries confirmed deletion evidence in a fresh transaction after a write failure', async () => {
-    const f = deletionFixture(false)
-    const update = prismaMock.mcpMediaAllocation.update.getMockImplementation()!
-    let failed = false
-    prismaMock.mcpMediaAllocation.update.mockImplementation((args) => {
-      if (args.data.uploadTerminal && !failed) {
-        failed = true
-        throw new Error('evidence write failed')
-      }
-      return update(args)
-    })
-    vi.mocked(deleteVideo).mockResolvedValue(true)
+  it.each(['identity', 'deletion'])(
+    'preserves the ordinary row when %s evidence cannot be saved',
+    async (failure) => {
+      deletionFixture()
+      vi.mocked(deleteVideo).mockResolvedValue(true)
+      if (failure === 'deletion')
+        vi.mocked(retainUploadObservation).mockResolvedValueOnce(undefined)
+      vi.mocked(retainUploadObservation).mockRejectedValueOnce(
+        new Error('evidence write failed')
+      )
 
-    await expect(remove(null, { id: 'video' }, context)).resolves.toBe(true)
+      await expect(remove(null, { id: 'video' }, context)).rejects.toThrow(
+        'evidence write failed'
+      )
 
-    expect([...f.allocations.values()][0].uploadTerminal).toBe(
-      'mux_asset:deleted'
-    )
-    expect(deleteVideo).toHaveBeenCalledOnce()
-    expect(prismaMock.muxVideo.delete).toHaveBeenCalledOnce()
-  })
-
-  it('preserves the ordinary row when confirmed deletion evidence cannot be saved', async () => {
-    const f = deletionFixture(false)
-    const update = prismaMock.mcpMediaAllocation.update.getMockImplementation()!
-    prismaMock.mcpMediaAllocation.update.mockImplementation((args) => {
-      if (args.data.uploadTerminal) throw new Error('evidence write failed')
-      return update(args)
-    })
-    vi.mocked(deleteVideo).mockResolvedValue(true)
-
-    await expect(remove(null, { id: 'video' }, context)).rejects.toThrow(
-      'evidence write failed'
-    )
-
-    expect([...f.allocations.values()][0].uploadTerminal).toBeNull()
-    expect(prismaMock.muxVideo.delete).not.toHaveBeenCalled()
-  })
+      expect(prismaMock.muxVideo.delete).not.toHaveBeenCalled()
+      expect(deleteVideo).toHaveBeenCalledTimes(failure === 'identity' ? 0 : 1)
+    }
+  )
 
   it.each([
     { currentRoles: [], userGenerated: false, expectedUserGenerated: true },
@@ -286,7 +225,7 @@ describe('isolated MCP video resolver decisions', () => {
   ])(
     'preserves ordinary deletion for roles $currentRoles and userGenerated $userGenerated',
     async ({ currentRoles, userGenerated, expectedUserGenerated }) => {
-      const f = deletionFixture(false)
+      const f = deletionFixture()
       f.video.mcpUpload = null
       vi.mocked(deleteVideo).mockResolvedValue(true)
 
@@ -305,7 +244,7 @@ describe('isolated MCP video resolver decisions', () => {
           : { id: 'video', userId: 'owner' }
       })
       expect(prismaMock.$transaction).not.toHaveBeenCalled()
-      expect(f.allocation.uploadTerminal).toBeNull()
+      expect(retainUploadObservation).not.toHaveBeenCalled()
     }
   )
 

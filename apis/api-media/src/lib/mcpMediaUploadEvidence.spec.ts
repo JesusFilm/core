@@ -1,9 +1,7 @@
 import {
   type McpMediaAllocation,
-  transactionScopedMediaClient
+  mediaTransactionScope
 } from '@core/prisma/media/client'
-import { mediaStartInput } from '@core/yoga/mcp/mediaJobContract'
-import { postJson } from '@core/yoga/mcp/readContract'
 
 import {
   mockLegacyUploads,
@@ -11,17 +9,11 @@ import {
 } from '../../test/mediaAllocationMock'
 import { prismaMock } from '../../test/prismaMock'
 
-import { reserveMediaAllocation } from './mcpMediaAllocation'
-import { createMediaMutationGuard } from './mcpMediaMutations'
 import {
   retainUndispatchedUpload,
-  retainUploadObservation
+  retainUploadObservation,
+  withUploadObservationRecovery
 } from './mcpMediaUploadEvidence'
-
-vi.mock('@core/yoga/mcp/readContract', async (original) => ({
-  ...(await original<typeof import('@core/yoga/mcp/readContract')>()),
-  postJson: vi.fn()
-}))
 
 function fixture() {
   const allocations = mockMediaAllocations(prismaMock)
@@ -74,91 +66,34 @@ describe('durable upload evidence', () => {
       f.allocation.uploadProviderId = 'original-upload'
       f.allocation.uploadAssetId = 'original-asset'
       if (legacy) f.allocations.clear()
-      f.allocations.set('other', {
-        ...f.allocation,
-        connectionId: 'other',
-        resourceId: 'other-video'
-      })
+
       const source = {
         ...f.source,
         kind: 'video_upload',
         uploadProviderId: 'original-upload',
         uploadAssetId: 'original-asset'
       }
-      const scoped = transactionScopedMediaClient(prismaMock)
-      let status = 'external'
-      let failed = false
-      prismaMock.mcpMediaMutation.findFirst.mockResolvedValue(null)
-      prismaMock.mcpMediaMutation.create.mockResolvedValue({
-        id: 'receipt'
-      } as never)
-      prismaMock.mcpMediaMutation.findUniqueOrThrow.mockImplementation(
-        () => Promise.resolve({ id: 'receipt', status }) as never
-      )
-      prismaMock.mcpMediaMutation.update.mockImplementation(({ data }) => {
-        if (typeof data.status === 'string') status = data.status
-        return Promise.resolve({ id: 'receipt', status }) as never
-      })
-      vi.mocked(postJson).mockImplementation(async (url) => ({
-        status: url.endsWith('/begin') ? 'ready' : 'complete'
-      }))
-      const originalQuery = prismaMock.$queryRaw.getMockImplementation()!
-      const query = vi.fn((sql: TemplateStringsArray, ...values: unknown[]) => {
-        if (sql.join('').includes('active_file_uploads'))
-          return Promise.resolve([
-            {
-              count: [...f.allocations.values(), ...f.legacy.values()].filter(
-                (row) => row.userId === values[0] && !row.uploadTerminal
-              ).length
-            }
-          ]) as never
-        return originalQuery(sql, ...values)
-      })
-      prismaMock.$transaction.mockImplementation(async (operation) => {
+      const sourceTransaction = async () => {
         const allocations = structuredClone([...f.allocations])
         const legacyUploads = structuredClone([...f.legacy])
-        const priorStatus = status
-        let owner = false
-        let sourceTransaction = false
-        const tx = new Proxy(prismaMock, {
-          get(target, property) {
-            if (property !== '$queryRaw') return Reflect.get(target, property)
-            return async (sql: TemplateStringsArray, ...values: unknown[]) => {
-              if (sql.join('').includes('pg_try_advisory_xact_lock')) {
-                owner = true
-                return [{ acquired: true }]
-              }
-              if (sql.join('').includes('McpMediaMutation'))
-                sourceTransaction = true
-              return query(sql, ...values)
-            }
-          }
-        })
         try {
-          const value = await (typeof operation === 'function'
-            ? operation(tx)
-            : Promise.all(operation))
-          if (
-            sourceTransaction &&
-            status === 'committed' &&
-            failure === 'commit' &&
-            !failed
-          ) {
-            failed = true
-            throw new Error('commit failed')
-          }
-          return value
+          await mediaTransactionScope.run(prismaMock, async () => {
+            await retainUploadObservation(prismaMock, source, {
+              assetId: 'original-asset',
+              terminal: 'mux_asset:deleted'
+            })
+            if (failure === 'cleanup') throw new Error('cleanup failed')
+          })
+          throw new Error('commit failed')
         } catch (error) {
-          if (!owner) {
-            f.allocations.clear()
-            for (const [key, row] of allocations) f.allocations.set(key, row)
-            f.legacy.clear()
-            for (const [key, row] of legacyUploads) f.legacy.set(key, row)
-            status = priorStatus
-          }
+          f.allocations.clear()
+          for (const [key, row] of allocations) f.allocations.set(key, row)
+          f.legacy.clear()
+          for (const [key, row] of legacyUploads) f.legacy.set(key, row)
           throw error
         }
-      })
+      }
+      let failed = false
       const delegate = legacy
         ? prismaMock.mcpMediaLegacyUpload
         : prismaMock.mcpMediaAllocation
@@ -170,27 +105,13 @@ describe('durable upload evidence', () => {
         }
         return update(args as never) as never
       })
-      const guard = createMediaMutationGuard(
-        {
-          authorityUrl: 'https://authority.example',
-          authoritySecret: 'controlled-secret'
-        },
-        prismaMock
-      )
-
       await expect(
-        guard.run(
-          { id: source.id },
-          async () => {
-            await retainUploadObservation(scoped, source, {
-              assetId: 'original-asset',
-              terminal: 'mux_asset:deleted'
-            })
-            if (failure === 'cleanup') throw new Error('cleanup failed')
-          },
-          true
-        )
+        withUploadObservationRecovery(prismaMock, sourceTransaction)
       ).rejects.toThrow(failure + ' failed')
+
+      expect(prismaMock.$transaction).toHaveBeenCalledTimes(2)
+      expect(delegate.update).toHaveBeenCalledTimes(2)
+      expect(mediaTransactionScope.getStore()).toBeUndefined()
 
       const retained = legacy
         ? [...f.legacy.values()][0]
@@ -203,41 +124,63 @@ describe('durable upload evidence', () => {
         uploadTerminal: 'mux_asset:deleted',
         uploadObservedAt: expect.any(Date)
       })
-      const input = mediaStartInput.parse({
-        journeyId: 'journey',
-        kind: 'video_upload',
-        idempotencyKey: 'fresh',
-        file: {
-          name: 'fresh.mp4',
-          mime: 'video/mp4',
-          size: 100,
-          sha256: 'a'.repeat(64)
-        }
-      })
-      await expect(
-        prismaMock.$transaction((tx) =>
-          reserveMediaAllocation(
-            tx,
-            {
-              userId: 'alice',
-              connectionId: 'fresh-connection',
-              journeyId: 'journey'
-            },
-            input
-          )
-        )
-      ).resolves.toMatchObject({ created: true })
-      expect(status).toBe('external')
-      await retainUploadObservation(scoped, source, {
+
+      await retainUploadObservation(prismaMock, source, {
         assetId: 'original-asset'
       })
       expect(retained.uploadTerminal).toBe('mux_asset:deleted')
-      expect(query).toHaveBeenCalledWith(
+      expect(prismaMock.$queryRaw).toHaveBeenCalledWith(
         expect.arrayContaining([expect.stringContaining('FOR UPDATE')]),
         'alice'
       )
     }
   )
+
+  it.each([false, true])(
+    'retries a standalone confirmed deletion write in a fresh transaction, legacy: %s',
+    async (legacy) => {
+      const f = fixture()
+      f.allocation.kind = 'video_upload'
+      const source = { ...f.source, kind: 'video_upload' }
+      if (legacy) f.allocations.clear()
+      const delegate = legacy
+        ? prismaMock.mcpMediaLegacyUpload
+        : prismaMock.mcpMediaAllocation
+      delegate.update.mockRejectedValueOnce(new Error('evidence write failed'))
+
+      await retainUploadObservation(prismaMock, source, {
+        assetId: 'original-asset',
+        terminal: 'mux_asset:deleted'
+      })
+
+      expect(prismaMock.$transaction).toHaveBeenCalledTimes(2)
+      expect(delegate.update).toHaveBeenCalledTimes(2)
+      const retained = legacy
+        ? [...f.legacy.values()][0]
+        : [...f.allocations.values()][0]
+      expect(retained).toMatchObject({
+        uploadAssetId: 'original-asset',
+        uploadTerminal: 'mux_asset:deleted'
+      })
+    }
+  )
+
+  it('reports a confirmed deletion write failure after the fresh retry fails', async () => {
+    const f = fixture()
+    prismaMock.mcpMediaAllocation.update.mockRejectedValue(
+      new Error('evidence write failed')
+    )
+
+    await expect(
+      retainUploadObservation(prismaMock, f.source, {
+        assetId: 'original-asset',
+        terminal: 'mux_asset:deleted'
+      })
+    ).rejects.toThrow('evidence write failed')
+
+    expect(prismaMock.$transaction).toHaveBeenCalledTimes(2)
+    expect([...f.allocations.values()][0].uploadTerminal).toBeNull()
+  })
 
   it('keeps confirmed readiness after ordinary records are deleted', async () => {
     const f = fixture()
