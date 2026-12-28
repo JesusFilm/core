@@ -4,6 +4,45 @@ Saved-operation receipts include `adminLink` for the ordinary journey editor.
 Share this link for review; the author can open Preview from the editor to play
 the current saved content. Publication remains a human action in Admin.
 
+## Investigating an unconfirmed save
+
+An HTTP 500 does not establish whether an edit, undo or redo committed. Output
+authorization can fail after the owner returns a committed receipt. Preserve the
+exact request and idempotency key privately, fresh-read the revision and affected
+layout, then replay that same request, including its original expected revision.
+A retained receipt returns the original committed revision without another save.
+Current authorization still gates receipt release.
+
+The runtime emits `mcp_content_write` events with `executorId`, operation, stage,
+expected revision and outcome. `owner` events distinguish `receipt_received`,
+`rejected` and `unconfirmed`. `output` events distinguish `released` and
+`withheld`. A received receipt adds `committedRevision`; it does not prove the
+client received it. Correlate these events with `mcp_output_executor_started`
+and `request_failed` using `executorId`. Logs omit credentials, request bodies,
+idempotency keys, Journey IDs and provider data. Keep request payloads out of
+shared evidence; record only the stage, correlation identifier, revisions and
+outcome.
+
+Issue #11326 adds a controlled full-layout regression to `mcpEdits.spec.ts`.
+It covers all supported content creations, separate internal/Mux/YouTube video
+Cards, uploaded and Unsplash images, adjacent text/Step duplication, history,
+undo, redo, controlled-store readback and exact replay. Controls reverse Media response
+ordering, fail before commit, lose the response after commit and retain the
+smaller two-image layout. Separate `mcpMediaClient.spec.ts` units check that
+copy and redo resolve the affected image sources, exclude unrelated video Cards
+and accept either response order. `runtimeDecisions.spec.ts` demonstrates
+HTTP 500 after a committed redo receipt when output authorization fails, for
+protocols 2025-11-25 and 2026-07-28. These use controlled dependencies and do not
+identify the cause or committed state of the original promotion smoke failure.
+The coordinator still owns exact-pair Local CI and the full #11177 smoke with
+real participants and captured request/replay evidence.
+
+The regression found that copying a Step after duplicating one of its children
+in the same batch could copy a pending, null sibling order. That child was hidden
+in the copied Step and remained hidden after redo. Structural planning now
+propagates the placed child order into copies before recording history. This
+content defect does not establish the cause of the reported HTTP 500.
+
 ## Journey metadata, appearance and menus
 
 `appearanceCommandRegistry` in `libs/yoga/src/mcp/appearanceContract.ts` registers

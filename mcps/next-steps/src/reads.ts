@@ -17,6 +17,7 @@ import {
   activityResult,
   assertStructuredResultSize,
   fingerprint,
+  isContentWrite,
   postJson,
   readFailure,
   readResult,
@@ -57,6 +58,7 @@ export function createReadSession(
     request: ReadRequest
     dataHash: string
     bufferedDataHash: string
+    committedRevision?: string
     withholdHistoryMedia?: true
     mediaAvailability?: MediaAvailability
     capabilityProjection?: {
@@ -67,6 +69,30 @@ export function createReadSession(
   let outputClosed = false
   let dataStarted = false
   let outputRefreshed = false
+  const observeWrite = (
+    request: ReadRequest,
+    stage: 'owner' | 'output',
+    outcome:
+      | 'started'
+      | 'receipt_received'
+      | 'rejected'
+      | 'unconfirmed'
+      | 'released'
+      | 'withheld',
+    committedRevision?: string
+  ) => {
+    if (!isContentWrite(request.tool) || !('expectedRevision' in request.input))
+      return
+    logger.info({
+      event: 'mcp_content_write',
+      executorId,
+      operation: request.tool,
+      expectedRevision: request.input.expectedRevision,
+      stage,
+      outcome,
+      ...(committedRevision ? { committedRevision } : {})
+    })
+  }
   const assertOutputOpen = () => {
     if (outputClosed) throw new Error('Sender closed')
     if (Date.now() >= deadlineAt) throw new Error('Request deadline exceeded')
@@ -149,27 +175,49 @@ export function createReadSession(
     }
   }
   const authorize = async (body: Buffer): Promise<void> => {
-    assertOutputOpen()
+    if (!releases.length) assertOutputOpen()
     for (const release of releases) {
-      assertOutputOpen()
-      z.object({ permitId: z.string().uuid() }).parse(
-        await postJson(
-          new URL('/mcp/reads', config.gatewayUrl).href,
-          {
-            request: release.request,
-            dataHash: release.dataHash,
-            mediaAvailability: release.mediaAvailability,
-            capabilityProjection: release.capabilityProjection,
-            withholdHistoryMedia: release.withholdHistoryMedia,
-            stage: 'output',
-            outputHash: fingerprint(body.toString('utf8'))
-          },
-          `MCP ${release.credential}`,
-          // Output repeats the owning ACL, media and grant checks.
-          Math.min(15000, deadlineAt - Date.now())
-        )
+      observeWrite(
+        release.request,
+        'output',
+        'started',
+        release.committedRevision
       )
-      assertOutputOpen()
+      try {
+        assertOutputOpen()
+        z.object({ permitId: z.string().uuid() }).parse(
+          await postJson(
+            new URL('/mcp/reads', config.gatewayUrl).href,
+            {
+              request: release.request,
+              dataHash: release.dataHash,
+              mediaAvailability: release.mediaAvailability,
+              capabilityProjection: release.capabilityProjection,
+              withholdHistoryMedia: release.withholdHistoryMedia,
+              stage: 'output',
+              outputHash: fingerprint(body.toString('utf8'))
+            },
+            `MCP ${release.credential}`,
+            // Output repeats the owning ACL, media and grant checks.
+            Math.min(15000, deadlineAt - Date.now())
+          )
+        )
+        assertOutputOpen()
+        observeWrite(
+          release.request,
+          'output',
+          'released',
+          release.committedRevision
+        )
+      } catch (error) {
+        observeWrite(
+          release.request,
+          'output',
+          'withheld',
+          release.committedRevision
+        )
+        throw error
+      }
     }
   }
   const session = {
@@ -211,6 +259,7 @@ export function createReadSession(
         assertOutputOpen()
       }
       let ownerResponse: unknown
+      observeWrite(request, 'owner', 'started')
       try {
         ownerResponse = await postJson(
           new URL('/mcp/reads', config.gatewayUrl).href,
@@ -230,6 +279,7 @@ export function createReadSession(
           Math.min(15000, deadlineAt - Date.now())
         )
       } catch (error) {
+        observeWrite(request, 'owner', 'unconfirmed')
         if (
           request.tool !== 'journey_history' ||
           withholdHistoryMedia ||
@@ -239,17 +289,26 @@ export function createReadSession(
           throw error
         return session.read(request, true)
       }
-      const response = z.object({ data: readResult }).parse(ownerResponse)
+      let response: { data: ReadResult }
+      try {
+        response = z.object({ data: readResult }).parse(ownerResponse)
+      } catch (error) {
+        observeWrite(request, 'owner', 'unconfirmed')
+        throw error
+      }
       assertOutputOpen()
       assertStructuredResultSize(response.data)
+      let committedRevision: string | undefined
       if (
         request.tool === 'journey_edit' ||
         request.tool === 'journey_operation_get' ||
         request.tool === 'journey_undo' ||
         request.tool === 'journey_redo'
-      )
-        operationResult.parse(response.data)
-      else if (request.tool === 'journey_activity')
+      ) {
+        const operation = operationResult.parse(response.data)
+        if (operation.kind === 'historical_receipt')
+          committedRevision = operation.committedRevision
+      } else if (request.tool === 'journey_activity')
         activityResult.parse(response.data)
       else if (request.tool === 'journey_history')
         historyResult.or(operationResult).parse(response.data)
@@ -261,6 +320,19 @@ export function createReadSession(
         dataHash: fingerprint(response.data),
         bufferedDataHash: fingerprint(response.data),
         ...(withholdHistoryMedia ? { withholdHistoryMedia } : {})
+      }
+      if (isContentWrite(request.tool)) {
+        if (committedRevision) {
+          release.committedRevision = committedRevision
+          observeWrite(
+            request,
+            'owner',
+            'receipt_received',
+            release.committedRevision
+          )
+        } else {
+          observeWrite(request, 'owner', 'rejected')
+        }
       }
       releases.push(release)
       if (request.tool === 'journey_read' || request.tool === 'journeys_list') {

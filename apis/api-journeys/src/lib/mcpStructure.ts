@@ -212,6 +212,7 @@ export async function planStructure(
   const duplicateIdMap: Record<string, string> = Object.create(null)
   const duplicateMaps: StructurePlan['duplicateMaps'] = Object.create(null)
   const copiedImageSources = new Map<string, ReadyImage>()
+  const copiedChildOrders = new Map<string, string>()
   const explicitWrites = new Set<string>()
   let activeCommand: (typeof commands)[number] | undefined
   const actionClaims = new Map<
@@ -778,6 +779,7 @@ export async function planStructure(
         )
           row.submitEnabled = false
         if (original.id === source.id) row.parentOrder = null
+        else copiedChildOrders.set(id, idOf(original))
         state.blocks.set(id, row)
         state.created.add(id)
         duplicateIdMap[idOf(original)] = id
@@ -816,6 +818,13 @@ export async function planStructure(
         get(locals.get(command.key)!),
         command.type === 'block_add' ? placementFor(command) : command.placement
       )
+  }
+  for (const [id, sourceId] of copiedChildOrders) {
+    const row = get(id)
+    const sourceOrder = get(sourceId).parentOrder
+    if (row.parentOrder === sourceOrder) continue
+    row.parentOrder = sourceOrder
+    state.siblingParents.add(parentOf(row))
   }
   activeCommand = undefined
   for (const [id, locale] of formLocales) {

@@ -2582,6 +2582,37 @@ describe('owning structure planner', () => {
     ).rejects.toThrow('VALIDATION_FAILED')
   })
 
+  it('copies the placed text duplicate when its Step is duplicated in the same batch', async () => {
+    readRows(base().slice(0, 3))
+    const result = await plan([
+      {
+        type: 'block_duplicate',
+        source: { id: 'text' },
+        key: 'text_copy',
+        placement: { position: 'after', anchor: { id: 'text' } }
+      },
+      {
+        type: 'step_duplicate',
+        source: { id: 'a' },
+        key: 'step_copy',
+        placement: { position: 'after', anchor: { id: 'a' } }
+      }
+    ])
+    const mappings = result.duplicateMaps.step_copy
+    const copiedCardId = mappings.find(
+      ({ sourceId }) => sourceId === 'ac'
+    )!.blockId
+    const copiedText = result.blockWrites
+      .map(({ create }) => create)
+      .filter((row) => row?.parentBlockId === copiedCardId)
+      .map((row) => ({ content: row!.content, parentOrder: row!.parentOrder }))
+      .sort((a, b) => Number(a.parentOrder) - Number(b.parentOrder))
+    expect(copiedText).toEqual([
+      { content: 'Human text', parentOrder: 0 },
+      { content: 'Human text', parentOrder: 1 }
+    ])
+  })
+
   it('copies a complete Step with new owned icon references and the source default cleared', async () => {
     const result = await plan([
       {
