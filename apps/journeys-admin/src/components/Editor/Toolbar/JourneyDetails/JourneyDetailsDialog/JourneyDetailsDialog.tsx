@@ -110,14 +110,9 @@ export function JourneyDetailsDialog({
 
     try {
       const baseline = formikRef.current.initialValues
-      const titleChanged =
-        values.title !== baseline.title && values.title !== journeyData.title
-      const descriptionChanged =
-        values.description !== baseline.description &&
-        values.description !== journeyData.description
-      const languageChanged =
-        language.id !== baseline.language?.id &&
-        language.id !== journeyData.language.id
+      const titleChanged = values.title !== baseline.title
+      const descriptionChanged = values.description !== baseline.description
+      const languageChanged = language.id !== baseline.language?.id
       if (titleChanged || descriptionChanged || languageChanged) {
         const optimisticId = uuidv4()
         client.cache.recordOptimisticTransaction((cache) => {

@@ -1,6 +1,6 @@
 import { useFormikContext } from 'formik'
 import isEqual from 'lodash/isEqual'
-import { ReactElement, useEffect } from 'react'
+import { ReactElement, useEffect, useRef } from 'react'
 
 export interface JourneyLanguage {
   id: string
@@ -23,12 +23,20 @@ export function JourneyDetailsRefresh({
 }: JourneyDetailsRefreshProps): ReactElement {
   const { values, initialValues, isSubmitting, resetForm, setValues } =
     useFormikContext<JourneyDetailsValues>()
+  const previousDetails = useRef(details)
 
   useEffect(() => {
     if (isSubmitting) return
-    const cleanTitle = values.title === initialValues.title
-    const cleanDescription = values.description === initialValues.description
-    const cleanLanguage = values.language?.id === initialValues.language?.id
+    const cleanTitle =
+      values.title === initialValues.title &&
+      details.title !== previousDetails.current.title
+    const cleanDescription =
+      values.description === initialValues.description &&
+      details.description !== previousDetails.current.description
+    const cleanLanguage =
+      values.language?.id === initialValues.language?.id &&
+      !isEqual(details.language, previousDetails.current.language)
+    previousDetails.current = details
     const baseline = {
       title: cleanTitle ? details.title : initialValues.title,
       description: cleanDescription
