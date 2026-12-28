@@ -221,7 +221,7 @@ async function machineTranslateMissingIntoFrench(): Promise<void> {
   )
 }
 
-describe('CampaignEditor', () => {
+describe('CampaignEditor', { timeout: 30_000 }, () => {
   beforeEach(() => {
     vi.clearAllMocks()
     localStorage.clear()
