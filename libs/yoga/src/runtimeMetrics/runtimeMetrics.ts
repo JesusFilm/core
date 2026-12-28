@@ -66,6 +66,29 @@ function gcKindName(detail: unknown): string {
   return GC_KIND_NAMES[kind] ?? 'unknown'
 }
 
+function startStallDetector({
+  now,
+  intervalMs,
+  thresholdMs,
+  onStall
+}: {
+  now: () => number
+  intervalMs: number
+  thresholdMs: number
+  onStall: (blockedMs: number) => void
+}): () => void {
+  let expectedAt = now() + intervalMs
+  const timer = setInterval(() => {
+    const firedAt = now()
+    const blockedMs = firedAt - expectedAt
+    expectedAt = firedAt + intervalMs
+    if (blockedMs < thresholdMs) return
+    onStall(blockedMs)
+  }, intervalMs)
+  timer.unref()
+  return () => clearInterval(timer)
+}
+
 /**
  * Starts logging event loop stalls, long GC pauses and a periodic runtime
  * summary. Timers are unref'd so they never keep the process alive.
@@ -83,26 +106,24 @@ export function startRuntimeMetrics({
   let gc = emptyTotals()
   let majorGc = emptyTotals()
 
-  let expectedAt = now() + stallCheckIntervalMs
-  const stallTimer = setInterval(() => {
-    const firedAt = now()
-    const blockedMs = firedAt - expectedAt
-    expectedAt = firedAt + stallCheckIntervalMs
-    if (blockedMs < stallThresholdMs) return
-
-    addPause(stalls, blockedMs)
-    logger.warn(
-      {
-        runtime: {
-          stallMs: Math.round(blockedMs),
-          stallStartedAt: new Date(Date.now() - blockedMs).toISOString(),
-          heapUsedMb: toMb(process.memoryUsage().heapUsed)
-        }
-      },
-      'event loop stalled'
-    )
-  }, stallCheckIntervalMs)
-  stallTimer.unref()
+  const stopStallDetector = startStallDetector({
+    now,
+    intervalMs: stallCheckIntervalMs,
+    thresholdMs: stallThresholdMs,
+    onStall: (blockedMs) => {
+      addPause(stalls, blockedMs)
+      logger.warn(
+        {
+          runtime: {
+            stallMs: Math.round(blockedMs),
+            stallStartedAt: new Date(Date.now() - blockedMs).toISOString(),
+            heapUsedMb: toMb(process.memoryUsage().heapUsed)
+          }
+        },
+        'event loop stalled'
+      )
+    }
+  })
 
   const gcObserver = new PerformanceObserver((list) => {
     for (const entry of list.getEntries()) {
@@ -132,7 +153,7 @@ export function startRuntimeMetrics({
   })
   delayHistogram.enable()
 
-  function delayMs(nanoseconds: number): number {
+  function delayBeyondSamplingMs(nanoseconds: number): number {
     if (delayHistogram.count === 0) return 0
     return Math.max(0, Math.round(nanoseconds / 1e6 - HISTOGRAM_RESOLUTION_MS))
   }
@@ -149,9 +170,9 @@ export function startRuntimeMetrics({
       {
         runtime: {
           eventLoopDelayMs: {
-            p50: delayMs(delayHistogram.percentile(50)),
-            p99: delayMs(delayHistogram.percentile(99)),
-            max: delayMs(delayHistogram.max)
+            p50: delayBeyondSamplingMs(delayHistogram.percentile(50)),
+            p99: delayBeyondSamplingMs(delayHistogram.percentile(99)),
+            max: delayBeyondSamplingMs(delayHistogram.max)
           },
           eventLoopUtilization:
             Math.round(utilization.utilization * 1000) / 1000,
@@ -174,7 +195,7 @@ export function startRuntimeMetrics({
   summaryTimer.unref()
 
   return () => {
-    clearInterval(stallTimer)
+    stopStallDetector()
     clearInterval(summaryTimer)
     gcObserver.disconnect()
     delayHistogram.disable()

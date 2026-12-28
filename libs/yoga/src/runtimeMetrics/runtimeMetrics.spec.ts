@@ -7,6 +7,10 @@ function createLogger() {
   return { info: vi.fn(), warn: vi.fn() }
 }
 
+function blockEventLoopFor(ms: number): void {
+  vi.setSystemTime(Date.now() + ms)
+}
+
 describe('startRuntimeMetrics', () => {
   let stop: (() => void) | undefined
 
@@ -26,7 +30,7 @@ describe('startRuntimeMetrics', () => {
       stop = startRuntimeMetrics({ logger, now: () => Date.now() })
 
       const stallStartedAt = Date.now() + 100
-      vi.setSystemTime(Date.now() + 2100)
+      blockEventLoopFor(2100)
       vi.advanceTimersByTime(100)
 
       expect(logger.warn).toHaveBeenCalledTimes(1)
@@ -46,7 +50,7 @@ describe('startRuntimeMetrics', () => {
       stop = startRuntimeMetrics({ logger, now: () => Date.now() })
 
       vi.advanceTimersByTime(1000)
-      vi.setSystemTime(Date.now() + 150)
+      blockEventLoopFor(150)
       vi.advanceTimersByTime(100)
 
       expect(logger.warn).not.toHaveBeenCalled()
@@ -60,9 +64,9 @@ describe('startRuntimeMetrics', () => {
         summaryIntervalMs: 1000
       })
 
-      vi.setSystemTime(Date.now() + 500)
+      blockEventLoopFor(500)
       vi.advanceTimersByTime(100)
-      vi.setSystemTime(Date.now() + 300)
+      blockEventLoopFor(300)
       vi.advanceTimersByTime(900)
 
       expect(logger.info).toHaveBeenCalledTimes(1)
@@ -105,11 +109,34 @@ describe('startRuntimeMetrics', () => {
       })
       stop()
 
-      vi.setSystemTime(Date.now() + 5000)
+      blockEventLoopFor(5000)
       vi.advanceTimersByTime(5000)
 
       expect(logger.warn).not.toHaveBeenCalled()
       expect(logger.info).not.toHaveBeenCalled()
+    })
+  })
+
+  describe('event loop delay', () => {
+    it('reports 0 for an idle loop', () => {
+      vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] })
+      const logger = createLogger()
+      stop = startRuntimeMetrics({
+        logger,
+        now: () => Date.now(),
+        summaryIntervalMs: 1000
+      })
+
+      vi.advanceTimersByTime(1000)
+
+      expect(logger.info).toHaveBeenCalledWith(
+        {
+          runtime: expect.objectContaining({
+            eventLoopDelayMs: { p50: 0, p99: 0, max: 0 }
+          })
+        },
+        'runtime metrics'
+      )
     })
   })
 
