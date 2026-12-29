@@ -3,7 +3,7 @@ import { createRequire } from 'node:module'
 import { initContextCache } from '@pothos/core'
 import { type Mock, vi } from 'vitest'
 
-import { MuxVideo } from '@core/prisma/media/client'
+import { MuxVideo, mediaRootClient } from '@core/prisma/media/client'
 import { graphql } from '@core/shared/gql'
 import { readRequest } from '@core/yoga/mcp/readContract'
 
@@ -1107,8 +1107,9 @@ describe('mux/video', () => {
             variables: { id: video.id }
           })
           expect(result).toHaveProperty('data.deleteMuxVideo', true)
-          expect(retainUploadObservation).toHaveBeenCalledWith(
-            prismaMock,
+          expect(retainUploadObservation).toHaveBeenNthCalledWith(
+            1,
+            mediaRootClient,
             {
               id: video.id,
               kind: 'video_upload',
