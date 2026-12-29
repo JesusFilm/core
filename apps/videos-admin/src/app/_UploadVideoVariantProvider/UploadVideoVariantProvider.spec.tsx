@@ -9,6 +9,7 @@ import { type Mock } from 'vitest'
 import { getExtension } from '../(dashboard)/videos/[videoId]/audio/add/_utils/getExtension'
 import { refreshToken } from '../api'
 
+import { mp4File } from './_utils/mp4File.mock'
 import {
   COMPLETE_R2_MULTIPART,
   CREATE_VIDEO_VARIANT_UPLOAD_MUX,
@@ -312,10 +313,14 @@ const createWrapper = (mocks: any[] = []) => {
   }
 }
 
-async function startTestUpload(result: any, onComplete?: () => void) {
+async function startTestUpload(
+  result: any,
+  onComplete?: () => void,
+  file = new File(['test'], 'test.mp4', { type: 'video/mp4' })
+) {
   await act(async () => {
     await result.current.startUpload(
-      new File(['test'], 'test.mp4', { type: 'video/mp4' }),
+      file,
       'video-id',
       'language-id',
       'en',
@@ -397,10 +402,48 @@ describe('UploadVideoVariantContext', () => {
     await startTestUpload(result)
 
     await waitFor(() => {
-      expect(result.current.uploadState.error).toBe(
-        'Unable to read video metadata'
+      expect(result.current.uploadState.error).toMatch(
+        /^Unable to read video metadata/
       )
       expect(prepareR2MultipartMock.result).not.toHaveBeenCalled()
+    })
+  })
+
+  it('uploads a video whose codec the browser cannot decode', async () => {
+    mockBrowserVideoMetadata({
+      duration: 5,
+      durationMs: 5000,
+      width: 0,
+      height: 0
+    })
+    const file = mp4File({ width: 1280, height: 720 })
+    const startResult = vi.fn(() => startVideoVariantUploadMock.result)
+
+    const { result } = renderHook(() => useUploadVideoVariant(), {
+      wrapper: createWrapper([
+        {
+          request: {
+            query: START_VIDEO_VARIANT_UPLOAD,
+            variables: {
+              input: {
+                ...startVideoVariantUploadMock.request.variables.input,
+                contentLength: file.size,
+                duration: 5,
+                durationMs: 5000,
+                width: 1280,
+                height: 720
+              }
+            }
+          },
+          result: startResult
+        }
+      ])
+    })
+
+    await startTestUpload(result, undefined, file)
+
+    await waitFor(() => {
+      expect(startResult).toHaveBeenCalled()
     })
   })
 

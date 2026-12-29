@@ -87,3 +87,16 @@ vi.mock('next/image', () => ({
   // eslint-disable-next-line @next/next/no-img-element
   default: ({ src, alt }) => <img src={src} alt={alt} />
 }))
+
+// The installed jsdom does not implement Blob.arrayBuffer.
+if (Blob.prototype.arrayBuffer == null) {
+  Blob.prototype.arrayBuffer = async function (this: Blob) {
+    return await new Promise<ArrayBuffer>((resolve, reject) => {
+      const reader = new FileReader()
+      reader.onload = () => resolve(reader.result as ArrayBuffer)
+      reader.onerror = () =>
+        reject(reader.error ?? new Error('Could not read blob'))
+      reader.readAsArrayBuffer(this)
+    })
+  }
+}
