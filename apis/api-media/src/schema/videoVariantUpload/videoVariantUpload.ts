@@ -7,7 +7,13 @@ import { Language } from '../language'
 import { MaxResolutionTier } from '../mux/video/enums'
 import { assertVideoCanHavePlayableVariant } from '../video/lib/videoLabelRules/videoLabelRules'
 
-import { createMuxVideoForUpload, resumeVideoVariantUpload } from './service'
+import {
+  claimVideoVariantUpload,
+  clearVideoVariantUpload,
+  createMuxVideoForUpload,
+  getVideoVariantUploadClearableAt,
+  resumeVideoVariantUpload
+} from './service'
 
 export const VideoVariantUploadStatus = builder.enumType(
   'VideoVariantUploadStatus',
@@ -105,6 +111,14 @@ export const VideoVariantUpload = builder.prismaObject('VideoVariantUpload', {
     }),
     videoVariantId: t.exposeID('videoVariantId'),
     errorMessage: t.exposeString('errorMessage'),
+    clearedAt: t.expose('clearedAt', { type: 'DateTime', nullable: true }),
+    clearableAt: t.field({
+      type: 'DateTime',
+      nullable: true,
+      description:
+        'When videoVariantUploadClear will accept this upload, if it stays idle. Null if it never will.',
+      resolve: (parent) => getVideoVariantUploadClearableAt(parent)
+    }),
     createdAt: t.expose('createdAt', { type: 'DateTime', nullable: false }),
     updatedAt: t.expose('updatedAt', { type: 'DateTime', nullable: false }),
     r2Asset: t.relation('r2Asset'),
@@ -139,6 +153,7 @@ builder.queryFields((t) => ({
       return await prisma.videoVariantUpload.findMany({
         ...query,
         where: {
+          clearedAt: null,
           status:
             input?.statuses != null && input.status != null
               ? { in: [input.status, ...input.statuses] }
@@ -202,6 +217,7 @@ builder.mutationFields((t) => ({
         r2AssetId: t.arg.id({ required: true })
       },
       resolve: async (query, _root, { id, r2AssetId }) => {
+        await claimVideoVariantUpload(id)
         return await prisma.videoVariantUpload.update({
           ...query,
           where: { id },
@@ -235,6 +251,8 @@ builder.mutationFields((t) => ({
         if (upload.r2AssetId == null || upload.r2Asset?.publicUrl == null) {
           throw new Error('Upload has no linked R2 asset public URL')
         }
+
+        await claimVideoVariantUpload(id)
 
         return await prisma.videoVariantUpload.update({
           ...query,
@@ -303,6 +321,33 @@ builder.mutationFields((t) => ({
         userId: user.id,
         downloadable,
         maxResolution
+      })
+      return await prisma.videoVariantUpload.findUniqueOrThrow({
+        ...query,
+        where: { id }
+      })
+    }
+  }),
+  videoVariantUploadClear: t.withAuth({ isPublisher: true }).prismaField({
+    type: 'VideoVariantUpload',
+    nullable: false,
+    description:
+      'Hide an unfinished upload from upload lists. Keeps the row, and never deletes the variant, R2 object or Mux asset.',
+    args: {
+      id: t.arg.id({ required: true }),
+      discardCompletedFile: t.arg.boolean({
+        required: false,
+        defaultValue: false,
+        description:
+          'Required to clear an upload whose file is complete and could still be finished.'
+      })
+    },
+    resolve: async (query, _root, { id, discardCompletedFile }, { user }) => {
+      if (user == null) throw new Error('User not found')
+      await clearVideoVariantUpload({
+        uploadId: id,
+        userId: user.id,
+        discardCompletedFile: discardCompletedFile ?? false
       })
       return await prisma.videoVariantUpload.findUniqueOrThrow({
         ...query,

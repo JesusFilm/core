@@ -8,8 +8,10 @@ import InfoOutlinedIcon from '@mui/icons-material/InfoOutlined'
 import ReplayIcon from '@mui/icons-material/Replay'
 import Box from '@mui/material/Box'
 import Button from '@mui/material/Button'
+import Checkbox from '@mui/material/Checkbox'
 import Chip from '@mui/material/Chip'
 import Collapse from '@mui/material/Collapse'
+import FormControlLabel from '@mui/material/FormControlLabel'
 import IconButton from '@mui/material/IconButton'
 import ListItem from '@mui/material/ListItem'
 import Stack from '@mui/material/Stack'
@@ -17,6 +19,8 @@ import Tooltip from '@mui/material/Tooltip'
 import Typography from '@mui/material/Typography'
 import { useSnackbar } from 'notistack'
 import { type ReactElement, useCallback, useMemo, useState } from 'react'
+
+import { Dialog } from '@core/shared/ui/Dialog'
 
 type VideoVariantUploadStatus =
   | 'created'
@@ -49,6 +53,7 @@ export interface VideoVariantUploadRow {
   videoVariantId?: string | null
   updatedAt?: string | null
   createdAt?: string | null
+  clearableAt?: string | null
 }
 
 export const incompleteUploadStatuses: VideoVariantUploadStatus[] = [
@@ -77,8 +82,10 @@ interface IncompleteVideoVariantUploadItemsProps {
   supersededUploads: VideoVariantUploadRow[]
   resumingUploadId: string | null
   isResumeRequestInFlight: boolean
+  clearingUploadId: string | null
   onAddAudioLanguage: () => void
   onResumeUpload: (uploadId: string) => void
+  onClearUpload: (uploadId: string, discardCompletedFile: boolean) => void
 }
 
 interface SupersededUploadGroup {
@@ -343,14 +350,126 @@ function getIncompleteUploadDisplayState(
   }
 }
 
+function getClearableAtMs(upload: VideoVariantUploadRow): number | null {
+  if (upload.clearableAt == null) return null
+  if (upload.status === 'muxCreated' && !isStaleMuxProcessing(upload))
+    return null
+
+  return Date.parse(upload.clearableAt)
+}
+
+function hasCompletedFile(upload: VideoVariantUploadRow): boolean {
+  return upload.status === 'r2Uploaded' || upload.status === 'muxReady'
+}
+
+interface ClearUploadActionProps {
+  upload: VideoVariantUploadRow
+  disabled: boolean
+  isClearing: boolean
+  onClear: (upload: VideoVariantUploadRow) => void
+}
+
+function ClearUploadAction({
+  upload,
+  disabled,
+  isClearing,
+  onClear
+}: ClearUploadActionProps): ReactElement | null {
+  const clearableAtMs = getClearableAtMs(upload)
+  if (clearableAtMs == null) return null
+
+  const isWaiting = clearableAtMs > Date.now()
+
+  return (
+    <Stack sx={{ alignItems: 'flex-end' }}>
+      <Button
+        size="small"
+        color="inherit"
+        disabled={disabled || isWaiting}
+        onClick={() => onClear(upload)}
+      >
+        {isClearing ? 'Clearing...' : 'Clear'}
+      </Button>
+      {isWaiting && (
+        <Typography variant="caption" sx={{ color: 'text.secondary' }}>
+          Can be cleared after {new Date(clearableAtMs).toLocaleString()}
+        </Typography>
+      )}
+    </Stack>
+  )
+}
+
+interface ClearUploadDialogProps {
+  upload: VideoVariantUploadRow
+  onClose: () => void
+  onConfirm: (discardCompletedFile: boolean) => void
+}
+
+function ClearUploadDialog({
+  upload,
+  onClose,
+  onConfirm
+}: ClearUploadDialogProps): ReactElement {
+  const [isDiscardAcknowledged, setIsDiscardAcknowledged] = useState(false)
+  const requiresAcknowledgement = hasCompletedFile(upload)
+
+  return (
+    <Dialog
+      open
+      onClose={onClose}
+      dialogTitle={{ title: 'Clear upload', closeButton: true }}
+      dialogActionChildren={
+        <>
+          <Button onClick={onClose}>Cancel</Button>
+          <Button
+            disabled={requiresAcknowledgement && !isDiscardAcknowledged}
+            onClick={() => onConfirm(requiresAcknowledgement)}
+          >
+            Clear
+          </Button>
+        </>
+      }
+    >
+      <Typography variant="body2">
+        Remove the {getUploadLanguageLabel(upload)} upload of{' '}
+        {upload.originalFilename ?? 'an unknown file'} from this list for
+        everyone? Published audio languages are not affected.
+      </Typography>
+      {requiresAcknowledgement && (
+        <>
+          <Typography variant="body2" sx={{ color: 'error.main', mt: 2 }}>
+            This file uploaded successfully and can still be finished. Once
+            cleared, you would have to upload it again.
+          </Typography>
+          <FormControlLabel
+            label="Discard this uploaded file"
+            control={
+              <Checkbox
+                checked={isDiscardAcknowledged}
+                onChange={(event) =>
+                  setIsDiscardAcknowledged(event.target.checked)
+                }
+              />
+            }
+          />
+        </>
+      )}
+    </Dialog>
+  )
+}
+
 interface SupersededUploadGroupItemProps {
   group: SupersededUploadGroup
+  clearingUploadId: string | null
   onCopyDetails: (upload: VideoVariantUploadRow) => void
+  onClear: (upload: VideoVariantUploadRow) => void
 }
 
 function SupersededUploadGroupItem({
   group,
-  onCopyDetails
+  clearingUploadId,
+  onCopyDetails,
+  onClear
 }: SupersededUploadGroupItemProps): ReactElement {
   const [expanded, setExpanded] = useState(false)
   const languageLabel = getUploadLanguageLabel(group.attempts[0])
@@ -453,15 +572,23 @@ function SupersededUploadGroupItem({
                     </Typography>
                   )}
                 </Box>
-                <Tooltip title="Copy upload details" arrow>
-                  <IconButton
-                    size="small"
-                    aria-label="copy upload details"
-                    onClick={() => onCopyDetails(upload)}
-                  >
-                    <ContentCopyIcon fontSize="small" />
-                  </IconButton>
-                </Tooltip>
+                <Stack direction="row" sx={{ gap: 0.5, alignItems: 'center' }}>
+                  <Tooltip title="Copy upload details" arrow>
+                    <IconButton
+                      size="small"
+                      aria-label="copy upload details"
+                      onClick={() => onCopyDetails(upload)}
+                    >
+                      <ContentCopyIcon fontSize="small" />
+                    </IconButton>
+                  </Tooltip>
+                  <ClearUploadAction
+                    upload={upload}
+                    disabled={clearingUploadId != null}
+                    isClearing={clearingUploadId === upload.id}
+                    onClear={onClear}
+                  />
+                </Stack>
               </Box>
             )
           })}
@@ -476,10 +603,14 @@ export function IncompleteVideoVariantUploadItems({
   supersededUploads,
   resumingUploadId,
   isResumeRequestInFlight,
+  clearingUploadId,
   onAddAudioLanguage,
-  onResumeUpload
+  onResumeUpload,
+  onClearUpload
 }: IncompleteVideoVariantUploadItemsProps) {
   const { enqueueSnackbar } = useSnackbar()
+  const [uploadToClear, setUploadToClear] =
+    useState<VideoVariantUploadRow | null>(null)
 
   const handleCopyUploadDetails = useCallback(
     async (upload: VideoVariantUploadRow) => {
@@ -622,7 +753,11 @@ export function IncompleteVideoVariantUploadItems({
                   <ReplayIcon />
                 )
               }
-              disabled={resumingUploadId != null || isResumeRequestInFlight}
+              disabled={
+                resumingUploadId != null ||
+                isResumeRequestInFlight ||
+                clearingUploadId === upload.id
+              }
               onClick={() => {
                 if (displayState.action === 'addAgain') {
                   onAddAudioLanguage()
@@ -635,6 +770,14 @@ export function IncompleteVideoVariantUploadItems({
               {isResuming ? 'Working...' : displayState.actionLabel}
             </Button>
           )}
+          <ClearUploadAction
+            upload={upload}
+            disabled={
+              clearingUploadId != null || isResuming || isResumeRequestInFlight
+            }
+            isClearing={clearingUploadId === upload.id}
+            onClear={setUploadToClear}
+          />
         </Stack>
       </ListItem>
     )
@@ -647,9 +790,21 @@ export function IncompleteVideoVariantUploadItems({
         <SupersededUploadGroupItem
           key={group.key}
           group={group}
+          clearingUploadId={clearingUploadId}
           onCopyDetails={(upload) => void handleCopyUploadDetails(upload)}
+          onClear={setUploadToClear}
         />
       ))}
+      {uploadToClear != null && (
+        <ClearUploadDialog
+          upload={uploadToClear}
+          onClose={() => setUploadToClear(null)}
+          onConfirm={(discardCompletedFile) => {
+            setUploadToClear(null)
+            onClearUpload(uploadToClear.id, discardCompletedFile)
+          }}
+        />
+      )}
     </>
   )
 }

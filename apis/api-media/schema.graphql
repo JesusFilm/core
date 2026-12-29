@@ -521,6 +521,18 @@ type Mutation {
   videoVariantUploadMarkR2Complete(id: ID!): VideoVariantUpload!
   videoVariantUploadCreateMux(id: ID!, muxVideoId: ID, downloadable: Boolean = true, maxResolution: MaxResolutionTier = uhd): VideoVariantUpload!
   videoVariantUploadResume(id: ID!, downloadable: Boolean = true, maxResolution: MaxResolutionTier = uhd): VideoVariantUpload!
+
+  """
+  Hide an unfinished upload from upload lists. Keeps the row, and never deletes the variant, R2 object or Mux asset.
+  """
+  videoVariantUploadClear(
+    id: ID!
+
+    """
+    Required to clear an upload whose file is complete and could still be finished.
+    """
+    discardCompletedFile: Boolean = false
+  ): VideoVariantUpload!
   videoVariantReconciliationRetry(id: ID!): VideoVariantReconciliation
 
   """
@@ -2324,6 +2336,12 @@ type VideoVariantUpload {
   muxNonStandardInputDetectedAt: DateTime
   videoVariantId: ID
   errorMessage: String
+  clearedAt: DateTime
+
+  """
+  When videoVariantUploadClear will accept this upload, if it stays idle. Null if it never will.
+  """
+  clearableAt: DateTime
   createdAt: DateTime!
   updatedAt: DateTime!
   r2Asset: CloudflareR2

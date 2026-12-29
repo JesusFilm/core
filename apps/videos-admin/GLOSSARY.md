@@ -72,6 +72,10 @@ A UI-only pseudo-value: "auto" asks Mux to generate the real qualities (high/sd/
 The multi-step lifecycle for getting a video file into a Variant: start → R2 prepared → R2 complete → Mux enqueued. It is resumable, and "complete" means _accepted by Mux_, not playable — encoding finishes in the background.
 _Avoid_: Upload = playable
 
+**Cleared Upload**:
+An unfinished Variant Upload a Publisher has hidden from the upload lists for everyone. The record is kept, and nothing about the Variant or the stored files changes. An upload that may still be sending or processing cannot be cleared.
+_Avoid_: Deleted upload, cancelled upload (clearing stops nothing)
+
 **Asset Upload**:
 The separate single-shot R2 upload used for subtitles and download files. Not the Variant Upload lifecycle.
 

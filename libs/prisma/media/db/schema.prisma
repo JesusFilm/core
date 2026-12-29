@@ -324,6 +324,9 @@ model VideoVariantUpload {
   videoVariantId                String?
   videoVariant                  VideoVariant?            @relation(fields: [videoVariantId], references: [id])
   errorMessage                  String?
+  /// Set when a publisher hides an unfinished upload. The row is kept as history.
+  clearedAt                     DateTime?
+  clearedByUserId               String?
   createdAt                     DateTime                 @default(now())
   updatedAt                     DateTime                 @default(now()) @updatedAt
 

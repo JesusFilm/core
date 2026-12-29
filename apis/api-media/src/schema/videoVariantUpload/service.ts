@@ -9,11 +9,16 @@ import { GraphQLError } from 'graphql'
 import { Logger } from 'pino'
 
 import { prisma } from '@core/prisma/media/client'
-import type { MuxVideo, VideoVariantUpload } from '@core/prisma/media/client'
+import type {
+  MuxVideo,
+  VideoVariantUpload,
+  VideoVariantUploadStatus
+} from '@core/prisma/media/client'
 
 import { notifyMediaSlackOfOperationFailure } from '../../lib/slack'
 import { jobName as processVideoUploadsJobName } from '../../workers/processVideoUploads/config'
 import { queue as processVideoUploadsQueue } from '../../workers/processVideoUploads/queue'
+import { MULTIPART_PRESIGN_EXPIRES_IN_SECONDS } from '../cloudflare/r2/asset'
 import {
   createVideoFromUrl,
   getMaxResolutionValue,
@@ -22,6 +27,32 @@ import {
 import { saveUploadedVideoVariant } from '../videoVariant/service/service'
 
 const FIVE_DAYS = 5 * 24 * 60 * 60
+
+const MINUTE_MS = 60 * 1000
+const HOUR_MS = 60 * MINUTE_MS
+
+// The server hears nothing while a browser sends parts to R2, so an unfinished
+// upload is only provably abandoned once its part URLs have expired. The extra
+// hour covers a last part that started just before expiry.
+const BROWSER_UPLOAD_WINDOW_MS =
+  MULTIPART_PRESIGN_EXPIRES_IN_SECONDS * 1000 + HOUR_MS
+// Covers a mutation that has claimed the row and is still calling R2 or Mux.
+const IN_FLIGHT_REQUEST_MS = 2 * MINUTE_MS
+// The longest the admin treats Mux processing as healthy.
+const MUX_PROCESSING_MS = 2 * HOUR_MS
+
+const CLEARABLE_AFTER_IDLE_MS: Record<VideoVariantUploadStatus, number | null> =
+  {
+    created: BROWSER_UPLOAD_WINDOW_MS,
+    r2Prepared: BROWSER_UPLOAD_WINDOW_MS,
+    r2Uploaded: IN_FLIGHT_REQUEST_MS,
+    muxCreated: MUX_PROCESSING_MS,
+    muxReady: IN_FLIGHT_REQUEST_MS,
+    variantCreated: null,
+    failed: IN_FLIGHT_REQUEST_MS
+  }
+
+const FINISHED_JOB_STATES = ['completed', 'failed', 'unknown']
 
 function getErrorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
@@ -228,6 +259,129 @@ export async function createOrUpdateVideoVariant({
   }
 }
 
+export function getVideoVariantUploadClearableAt({
+  status,
+  updatedAt
+}: Pick<VideoVariantUpload, 'status' | 'updatedAt'>): Date | null {
+  const idleMs = CLEARABLE_AFTER_IDLE_MS[status]
+  if (idleMs == null) return null
+
+  return new Date(updatedAt.getTime() + idleMs)
+}
+
+/**
+ * Call before doing work on an upload. It rejects cleared uploads, and bumping
+ * updatedAt stops the upload being cleared while that work is in flight.
+ */
+export async function claimVideoVariantUpload(uploadId: string): Promise<void> {
+  const { count } = await prisma.videoVariantUpload.updateMany({
+    where: { id: uploadId, clearedAt: null },
+    data: { updatedAt: new Date() }
+  })
+
+  if (count === 0) {
+    throw new GraphQLError(
+      'This upload was cleared. Add this audio language again.',
+      { extensions: { code: 'BAD_USER_INPUT' } }
+    )
+  }
+}
+
+function refuseToClear(message: string): never {
+  throw new GraphQLError(message, { extensions: { code: 'BAD_USER_INPUT' } })
+}
+
+async function assertMuxIsNotProcessing(
+  upload: VideoVariantUpload & { muxVideo: MuxVideo | null }
+): Promise<void> {
+  const stillProcessing =
+    'This upload is still being processed. Try again when it has finished.'
+
+  const job = await processVideoUploadsQueue.getJob(`mux:${upload.muxVideoId}`)
+  const jobState = await job?.getState()
+  if (jobState != null && !FINISHED_JOB_STATES.includes(jobState))
+    refuseToClear(stillProcessing)
+
+  if (upload.muxVideo?.assetId == null) return
+
+  let muxStatus: string
+  try {
+    muxStatus = (await getVideo(upload.muxVideo.assetId, false)).status ?? ''
+  } catch (error) {
+    if (isUnrecoverableMuxAssetLookupError(error)) return
+
+    refuseToClear('Could not check this upload with Mux. Try again shortly.')
+  }
+
+  if (muxStatus === 'preparing') refuseToClear(stillProcessing)
+  if (muxStatus === 'ready' && upload.status === 'muxCreated') {
+    refuseToClear('Mux finished processing this upload. Retry to finish it.')
+  }
+}
+
+export async function clearVideoVariantUpload({
+  uploadId,
+  userId,
+  discardCompletedFile
+}: {
+  uploadId: string
+  userId: string
+  discardCompletedFile: boolean
+}): Promise<void> {
+  const upload = await prisma.videoVariantUpload.findUnique({
+    where: { id: uploadId },
+    include: { muxVideo: true }
+  })
+
+  if (upload == null) {
+    throw new GraphQLError('Video variant upload not found', {
+      extensions: { code: 'NOT_FOUND' }
+    })
+  }
+
+  if (upload.clearedAt != null) return
+
+  const clearableAt = getVideoVariantUploadClearableAt(upload)
+  if (clearableAt == null)
+    refuseToClear('This upload finished and cannot be cleared.')
+  if (clearableAt.getTime() > Date.now()) {
+    refuseToClear(
+      'This upload may still be in progress and cannot be cleared yet.'
+    )
+  }
+
+  if (
+    !discardCompletedFile &&
+    (upload.status === 'r2Uploaded' || upload.status === 'muxReady')
+  ) {
+    refuseToClear(
+      'This upload has a complete file and can still be finished. Confirm that you want to discard it.'
+    )
+  }
+
+  if (upload.muxVideoId != null) await assertMuxIsNotProcessing(upload)
+
+  // Matching on status and updatedAt makes any concurrent transition win.
+  const { count } = await prisma.videoVariantUpload.updateMany({
+    where: {
+      id: upload.id,
+      clearedAt: null,
+      status: upload.status,
+      updatedAt: upload.updatedAt
+    },
+    data: {
+      clearedAt: new Date(),
+      clearedByUserId: userId,
+      // Keep the time the upload last progressed, for debugging.
+      updatedAt: upload.updatedAt
+    }
+  })
+
+  if (count === 0) {
+    refuseToClear('This upload changed while it was being cleared. Try again.')
+  }
+}
+
 export async function queueVideoUploadProcessing(upload: {
   id: string
   videoId: string
@@ -301,6 +455,8 @@ export async function createMuxVideoForUpload({
       extensions: { code: 'NOT_FOUND' }
     })
   }
+
+  await claimVideoVariantUpload(upload.id)
 
   if (upload.muxVideoId != null) {
     try {
@@ -463,6 +619,8 @@ export async function resumeVideoVariantUpload({
       'This upload cannot be resumed because the browser did not finish sending the file to R2. Add this audio language again.'
     )
   }
+
+  await claimVideoVariantUpload(upload.id)
 
   if (upload.muxVideoId == null) {
     return await createMuxVideoForUpload({

@@ -87,6 +87,7 @@ const GET_VIDEO_VARIANT_UPLOADS = graphql(`
       videoVariantId
       updatedAt
       createdAt
+      clearableAt
     }
   }
 `)
@@ -147,6 +148,18 @@ const RESUME_VIDEO_VARIANT_UPLOAD = graphql(`
   }
 `)
 
+const CLEAR_VIDEO_VARIANT_UPLOAD = graphql(`
+  mutation ClearVideoVariantUpload($id: ID!, $discardCompletedFile: Boolean) {
+    videoVariantUploadClear(
+      id: $id
+      discardCompletedFile: $discardCompletedFile
+    ) {
+      id
+      clearedAt
+    }
+  }
+`)
+
 // A pending publish only lands on api-media's 15-minute reconciliation sweep
 // (workers/videoVariantReconciliation/config.ts), and each poll refetches the
 // whole variant list, so polling faster than this buys nothing.
@@ -163,6 +176,7 @@ export default function ClientLayout({
   const [reloadOnPathChange, setReloadOnPathChange] = useState(false)
   const [resumingUploadId, setResumingUploadId] = useState<string | null>(null)
   const [isResumeRequestInFlight, setIsResumeRequestInFlight] = useState(false)
+  const [clearingUploadId, setClearingUploadId] = useState<string | null>(null)
   const { videoId } = useParams<{ videoId: string }>()
 
   const {
@@ -206,6 +220,7 @@ export default function ClientLayout({
   })
 
   const [resumeVideoVariantUpload] = useMutation(RESUME_VIDEO_VARIANT_UPLOAD)
+  const [clearVideoVariantUpload] = useMutation(CLEAR_VIDEO_VARIANT_UPLOAD)
 
   const { outstandingUploads, supersededUploads } = useMemo(
     () =>
@@ -396,6 +411,27 @@ export default function ClientLayout({
     ]
   )
 
+  const handleClearUpload = useCallback(
+    async (uploadId: string, discardCompletedFile: boolean) => {
+      setClearingUploadId(uploadId)
+      try {
+        await clearVideoVariantUpload({
+          variables: { id: uploadId, discardCompletedFile }
+        })
+        enqueueSnackbar('Upload cleared', { variant: 'success' })
+      } catch (error) {
+        enqueueSnackbar(
+          error instanceof Error ? error.message : 'Could not clear upload',
+          { variant: 'error' }
+        )
+      }
+      // Refetch after a refusal too: it usually means the row has moved on.
+      await refetchUploads()
+      setClearingUploadId(null)
+    },
+    [clearVideoVariantUpload, enqueueSnackbar, refetchUploads]
+  )
+
   const renderContent = () => {
     if (loading) {
       return (
@@ -465,6 +501,10 @@ export default function ClientLayout({
             supersededUploads={supersededUploads}
             resumingUploadId={resumingUploadId}
             isResumeRequestInFlight={isResumeRequestInFlight}
+            clearingUploadId={clearingUploadId}
+            onClearUpload={(uploadId, discardCompletedFile) =>
+              void handleClearUpload(uploadId, discardCompletedFile)
+            }
             onAddAudioLanguage={handleAddAudioLanguage}
             onResumeUpload={(uploadId) => void handleResumeUpload(uploadId)}
           />

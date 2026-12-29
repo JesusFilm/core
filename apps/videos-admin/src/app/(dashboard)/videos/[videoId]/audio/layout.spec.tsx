@@ -1,7 +1,13 @@
 import { NetworkStatus, OperationVariables } from '@apollo/client'
 import { useMutation, useQuery } from '@apollo/client/react'
 import { MockedProvider } from '@apollo/client/testing/react'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within
+} from '@testing-library/react'
 import { SnackbarProvider } from 'notistack'
 import { type MockedFunction } from 'vitest'
 
@@ -2315,6 +2321,205 @@ describe('ClientLayout', () => {
 
       expect(start).not.toHaveBeenCalled()
       expect(screen.queryByText('Publishing...')).not.toBeInTheDocument()
+    })
+  })
+
+  describe('clearing an unfinished upload', () => {
+    const PAST = '2026-06-18T00:00:00.000Z'
+    const FUTURE = '2999-01-01T00:00:00.000Z'
+
+    const clearMutation = vi.fn()
+
+    function queryResult(data: unknown): any {
+      return {
+        data,
+        loading: false,
+        refetch: mockRefetch,
+        startPolling: vi.fn(),
+        stopPolling: vi.fn()
+      }
+    }
+
+    function makeUpload(overrides: Record<string, unknown>) {
+      return {
+        id: 'upload-id',
+        source: 'videos-admin',
+        status: 'failed',
+        videoId: 'video123',
+        languageId: 'lang-a',
+        language: { id: 'lang-a', name: [{ value: 'Upload English' }] },
+        edition: 'base',
+        originalFilename: 'wrong-file.mp4',
+        errorMessage: null,
+        muxVideoId: null,
+        videoVariantId: null,
+        updatedAt: PAST,
+        createdAt: PAST,
+        clearableAt: PAST,
+        ...overrides
+      }
+    }
+
+    function renderWithUploads(
+      incomplete: unknown[],
+      successful: unknown[] = []
+    ) {
+      const mockedUseQuery = useQuery as MockedFunction<typeof useQuery>
+      mockedUseQuery.mockImplementation(((_document: unknown, options: any) => {
+        const statuses: string[] | undefined = options.variables.input?.statuses
+        if (statuses == null)
+          return queryResult({
+            adminVideo: { id: 'video123', slug: 'test-video', variants: [] }
+          })
+
+        return queryResult({
+          videoVariantUploads: statuses.includes('variantCreated')
+            ? successful
+            : incomplete
+        })
+      }) as any)
+      const mockedUseMutation = useMutation as MockedFunction<
+        typeof useMutation
+      >
+      mockedUseMutation.mockImplementation(((document: any) => [
+        document.definitions[0].name.value === 'ClearVideoVariantUpload'
+          ? clearMutation
+          : vi.fn(),
+        { loading: false }
+      ]) as any)
+
+      render(
+        <ClientLayout>
+          <div>Child content</div>
+        </ClientLayout>
+      )
+    }
+
+    function confirmClear(): void {
+      fireEvent.click(
+        within(screen.getByRole('dialog')).getByRole('button', {
+          name: 'Clear'
+        })
+      )
+    }
+
+    beforeEach(() => {
+      clearMutation.mockReset().mockResolvedValue({ data: {} })
+    })
+
+    it('clears a failed upload after confirmation and refreshes the list', async () => {
+      renderWithUploads([makeUpload({})])
+
+      fireEvent.click(screen.getByRole('button', { name: 'Clear' }))
+      expect(screen.getByRole('dialog')).toHaveTextContent('wrong-file.mp4')
+      expect(clearMutation).not.toHaveBeenCalled()
+
+      confirmClear()
+
+      await waitFor(() =>
+        expect(mockEnqueueSnackbar).toHaveBeenCalledWith('Upload cleared', {
+          variant: 'success'
+        })
+      )
+      expect(clearMutation).toHaveBeenCalledWith({
+        variables: { id: 'upload-id', discardCompletedFile: false }
+      })
+      expect(mockRefetch).toHaveBeenCalled()
+    })
+
+    it('does nothing when the confirmation is cancelled', async () => {
+      renderWithUploads([makeUpload({})])
+
+      fireEvent.click(screen.getByRole('button', { name: 'Clear' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+      expect(clearMutation).not.toHaveBeenCalled()
+    })
+
+    it('waits until a browser can no longer be sending the file', () => {
+      renderWithUploads([
+        makeUpload({ status: 'r2Prepared', clearableAt: FUTURE })
+      ])
+
+      expect(screen.getByRole('button', { name: 'Clear' })).toBeDisabled()
+      expect(screen.getByText(/Can be cleared after/)).toBeInTheDocument()
+    })
+
+    it('offers no clear action while Mux is processing', () => {
+      renderWithUploads([
+        makeUpload({
+          status: 'muxCreated',
+          updatedAt: new Date().toISOString(),
+          clearableAt: FUTURE
+        })
+      ])
+
+      expect(screen.getByText('Processing')).toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: 'Clear' })).toBeNull()
+    })
+
+    it('requires an extra acknowledgement to discard a finished file', async () => {
+      renderWithUploads([makeUpload({ status: 'r2Uploaded' })])
+
+      fireEvent.click(screen.getByRole('button', { name: 'Clear' }))
+      const dialog = within(screen.getByRole('dialog'))
+      expect(dialog.getByRole('button', { name: 'Clear' })).toBeDisabled()
+
+      fireEvent.click(dialog.getByRole('checkbox'))
+      confirmClear()
+
+      await waitFor(() =>
+        expect(clearMutation).toHaveBeenCalledWith({
+          variables: { id: 'upload-id', discardCompletedFile: true }
+        })
+      )
+    })
+
+    it('clears a superseded attempt', async () => {
+      renderWithUploads(
+        [makeUpload({ id: 'old-attempt' })],
+        [
+          makeUpload({
+            id: 'success',
+            status: 'variantCreated',
+            createdAt: '2026-06-19T00:00:00.000Z',
+            clearableAt: null
+          })
+        ]
+      )
+
+      fireEvent.click(
+        screen.getByRole('button', {
+          name: 'Upload English previous attempts'
+        })
+      )
+      fireEvent.click(screen.getByRole('button', { name: 'Clear' }))
+      confirmClear()
+
+      await waitFor(() =>
+        expect(clearMutation).toHaveBeenCalledWith({
+          variables: { id: 'old-attempt', discardCompletedFile: false }
+        })
+      )
+    })
+
+    it('shows why the server refused to clear an upload', async () => {
+      clearMutation.mockRejectedValue(
+        new Error('This upload is still being processed.')
+      )
+      renderWithUploads([makeUpload({})])
+
+      fireEvent.click(screen.getByRole('button', { name: 'Clear' }))
+      confirmClear()
+
+      await waitFor(() =>
+        expect(mockEnqueueSnackbar).toHaveBeenCalledWith(
+          'This upload is still being processed.',
+          { variant: 'error' }
+        )
+      )
+      expect(mockRefetch).toHaveBeenCalled()
     })
   })
 })

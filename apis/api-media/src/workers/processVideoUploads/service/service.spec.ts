@@ -65,6 +65,27 @@ describe('processVideoUploads service', () => {
     })
   })
 
+  it('leaves a cleared upload alone when a late job arrives', async () => {
+    prismaMock.muxVideo.findUnique.mockResolvedValue({
+      id: 'mux-video-id',
+      assetId: 'asset-id'
+    } as any)
+    prismaMock.videoVariantUpload.findUnique.mockResolvedValue({
+      id: 'upload-id',
+      clearedAt: new Date()
+    } as any)
+
+    await service(
+      { data: { ...mockJob.data, uploadId: 'upload-id' } } as typeof mockJob,
+      mockLogger
+    )
+
+    expect(getVideo).not.toHaveBeenCalled()
+    expect(prismaMock.videoVariantUpload.update).not.toHaveBeenCalled()
+    expect(prismaMock.videoVariant.create).not.toHaveBeenCalled()
+    expect(prismaMock.videoVariant.update).not.toHaveBeenCalled()
+  })
+
   it('creates or updates variant when mux video is ready', async () => {
     prismaMock.muxVideo.findUnique.mockResolvedValue({
       id: 'mux-video-id',

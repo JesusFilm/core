@@ -70,7 +70,8 @@ export async function service(
             select: {
               id: true,
               muxNonStandardInputDetectedAt: true,
-              published: true
+              published: true,
+              clearedAt: true
             }
           })
         : await prisma.videoVariantUpload.findFirst({
@@ -78,9 +79,18 @@ export async function service(
             select: {
               id: true,
               muxNonStandardInputDetectedAt: true,
-              published: true
+              published: true,
+              clearedAt: true
             }
           })
+
+    if (durableUpload?.clearedAt != null) {
+      logger?.warn(
+        { videoId, muxVideoId, uploadId: durableUpload.id },
+        'Skipping video upload processing for a cleared upload'
+      )
+      return
+    }
 
     const durableUploadId = uploadId ?? durableUpload?.id
     const muxCompletion = await waitForMuxVideoCompletion(

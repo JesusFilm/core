@@ -16,7 +16,8 @@ vi.mock('../mux/video/service', async () => ({
 
 vi.mock('../../workers/processVideoUploads/queue', () => ({
   queue: {
-    add: vi.fn().mockResolvedValue({ id: 'job-id' })
+    add: vi.fn().mockResolvedValue({ id: 'job-id' }),
+    getJob: vi.fn()
   }
 }))
 
@@ -56,6 +57,8 @@ describe('videoVariantUpload lifecycle API', () => {
       roles: ['publisher']
     })
     ;(processVideoUploadsQueue.add as Mock).mockResolvedValue({ id: 'job-id' })
+    ;(processVideoUploadsQueue.getJob as Mock).mockResolvedValue(undefined)
+    prismaMock.videoVariantUpload.updateMany.mockResolvedValue({ count: 1 })
   })
 
   it('starts and records a durable upload row', async () => {
@@ -1090,5 +1093,346 @@ describe('videoVariantUpload lifecycle API', () => {
       'This upload cannot be resumed because the browser did not finish sending the file to R2'
     )
     expect(createVideoFromUrl).not.toHaveBeenCalled()
+  })
+
+  describe('clearing an unfinished upload', () => {
+    const CLEAR_UPLOAD = graphql(`
+      mutation ClearVideoVariantUpload(
+        $id: ID!
+        $discardCompletedFile: Boolean
+      ) {
+        videoVariantUploadClear(
+          id: $id
+          discardCompletedFile: $discardCompletedFile
+        ) {
+          id
+        }
+      }
+    `)
+
+    const MINUTE = 60 * 1000
+    const HOUR = 60 * MINUTE
+
+    function mockUpload({
+      idleFor,
+      ...overrides
+    }: { idleFor: number } & Record<string, unknown>): { updatedAt: Date } {
+      const upload = {
+        id: 'upload-id',
+        status: 'failed',
+        clearedAt: null,
+        muxVideoId: null,
+        muxVideo: null,
+        updatedAt: new Date(Date.now() - idleFor),
+        ...overrides
+      }
+      prismaMock.videoVariantUpload.findUnique.mockResolvedValue(upload as any)
+      prismaMock.videoVariantUpload.findUniqueOrThrow.mockResolvedValue(
+        upload as any
+      )
+      return upload
+    }
+
+    const linkedMux = {
+      muxVideoId: 'mux-id',
+      muxVideo: {
+        id: 'mux-id',
+        assetId: 'mux-asset-id',
+        readyToStream: false
+      }
+    }
+
+    async function clear(discardCompletedFile?: boolean): Promise<any> {
+      return await publisherClient({
+        document: CLEAR_UPLOAD,
+        variables: { id: 'upload-id', discardCompletedFile }
+      })
+    }
+
+    function expectRefused(result: any, message: string): void {
+      expect(result.errors?.[0].message).toContain(message)
+      expect(prismaMock.videoVariantUpload.updateMany).not.toHaveBeenCalled()
+    }
+
+    it.each([
+      ['created', 6 * HOUR],
+      ['r2Prepared', 6 * HOUR],
+      ['failed', 5 * MINUTE]
+    ])(
+      'marks a %s upload as cleared without deleting anything',
+      async (status, idleFor) => {
+        const { updatedAt } = mockUpload({ status, idleFor })
+
+        const result = await clear()
+
+        expect(result).toHaveProperty('data.videoVariantUploadClear', {
+          id: 'upload-id'
+        })
+        expect(prismaMock.videoVariantUpload.updateMany).toHaveBeenCalledWith({
+          where: { id: 'upload-id', clearedAt: null, status, updatedAt },
+          data: {
+            clearedAt: expect.any(Date),
+            clearedByUserId: 'testUserId',
+            updatedAt
+          }
+        })
+        expect(prismaMock.videoVariantUpload.delete).not.toHaveBeenCalled()
+        expect(prismaMock.videoVariant.delete).not.toHaveBeenCalled()
+        expect(prismaMock.cloudflareR2.delete).not.toHaveBeenCalled()
+        expect(prismaMock.muxVideo.delete).not.toHaveBeenCalled()
+      }
+    )
+
+    it.each([
+      ['created', 4 * HOUR],
+      ['r2Prepared', 4 * HOUR],
+      ['r2Uploaded', MINUTE],
+      ['muxCreated', HOUR],
+      ['muxReady', MINUTE],
+      ['failed', MINUTE]
+    ])(
+      'refuses a %s upload that may still be in progress',
+      async (status, idleFor) => {
+        mockUpload({ status, idleFor })
+
+        expectRefused(await clear(true), 'may still be in progress')
+      }
+    )
+
+    it('refuses a finished upload', async () => {
+      mockUpload({ status: 'variantCreated', idleFor: 24 * HOUR })
+
+      expectRefused(await clear(true), 'finished')
+    })
+
+    it.each(['r2Uploaded', 'muxReady'])(
+      'only clears a %s upload when discarding its file is confirmed',
+      async (status) => {
+        mockUpload({ status, idleFor: HOUR })
+
+        expectRefused(await clear(), 'can still be finished')
+
+        const result = await clear(true)
+
+        expect(result).toHaveProperty('data.videoVariantUploadClear.id')
+        expect(prismaMock.videoVariantUpload.updateMany).toHaveBeenCalledTimes(
+          1
+        )
+      }
+    )
+
+    it.each(['active', 'waiting', 'delayed', 'prioritized'])(
+      'refuses an upload whose processing job is %s',
+      async (state) => {
+        mockUpload({ idleFor: HOUR, ...linkedMux })
+        ;(processVideoUploadsQueue.getJob as Mock).mockResolvedValue({
+          getState: vi.fn().mockResolvedValue(state)
+        })
+
+        expectRefused(await clear(), 'still being processed')
+        expect(processVideoUploadsQueue.getJob).toHaveBeenCalledWith(
+          'mux:mux-id'
+        )
+      }
+    )
+
+    it('refuses an upload that Mux is still preparing', async () => {
+      mockUpload({ idleFor: HOUR, ...linkedMux })
+      ;(getVideo as Mock).mockResolvedValue({ status: 'preparing' })
+
+      expectRefused(await clear(), 'still being processed')
+    })
+
+    it('refuses when Mux cannot be checked', async () => {
+      mockUpload({ idleFor: HOUR, ...linkedMux })
+      ;(getVideo as Mock).mockRejectedValue(new Error('socket hang up'))
+
+      expectRefused(await clear(), 'Could not check')
+    })
+
+    it.each([
+      [
+        'errored',
+        () => (getVideo as Mock).mockResolvedValue({ status: 'errored' })
+      ],
+      [
+        'missing',
+        () => (getVideo as Mock).mockRejectedValue(new Error('404 not_found'))
+      ]
+    ])(
+      'clears a stuck muxCreated upload whose Mux asset is %s',
+      async (_state, mockAsset) => {
+        mockUpload({ status: 'muxCreated', idleFor: 3 * HOUR, ...linkedMux })
+        ;(processVideoUploadsQueue.getJob as Mock).mockResolvedValue({
+          getState: vi.fn().mockResolvedValue('failed')
+        })
+        mockAsset()
+
+        const result = await clear()
+
+        expect(result).toHaveProperty('data.videoVariantUploadClear.id')
+        expect(prismaMock.videoVariantUpload.updateMany).toHaveBeenCalled()
+      }
+    )
+
+    it('refuses a stuck muxCreated upload that Mux finished, so it can be retried', async () => {
+      mockUpload({ status: 'muxCreated', idleFor: 3 * HOUR, ...linkedMux })
+      ;(getVideo as Mock).mockResolvedValue({ status: 'ready' })
+
+      expectRefused(await clear(true), 'Retry')
+    })
+
+    it('reports a conflict when the upload changes while being cleared', async () => {
+      mockUpload({ idleFor: HOUR })
+      prismaMock.videoVariantUpload.updateMany.mockResolvedValue({ count: 0 })
+
+      const result = await clear()
+
+      expect(result.errors?.[0].message).toContain('changed')
+    })
+
+    it('succeeds without writing again when the upload is already cleared', async () => {
+      mockUpload({ idleFor: HOUR, clearedAt: new Date() })
+
+      const result = await clear()
+
+      expect(result).toHaveProperty('data.videoVariantUploadClear.id')
+      expect(prismaMock.videoVariantUpload.updateMany).not.toHaveBeenCalled()
+    })
+
+    it('reports an unknown upload', async () => {
+      prismaMock.videoVariantUpload.findUnique.mockResolvedValue(null)
+
+      const result = await clear()
+
+      expect(result).toHaveProperty('errors.0.extensions.code', 'NOT_FOUND')
+    })
+
+    it('is limited to publishers', async () => {
+      ;(prismaMock.userMediaRole.findUnique as Mock).mockResolvedValue({
+        id: 'role-id',
+        userId: 'testUserId',
+        roles: []
+      })
+
+      const result = await clear()
+
+      expectRefused(result, 'Not authorized')
+    })
+
+    it('hides cleared uploads from the list', async () => {
+      prismaMock.videoVariantUpload.findMany.mockResolvedValue([])
+
+      await publisherClient({
+        document: graphql(`
+          query UnclearedVideoVariantUploads {
+            videoVariantUploads {
+              id
+            }
+          }
+        `)
+      })
+
+      expect(prismaMock.videoVariantUpload.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({ clearedAt: null })
+        })
+      )
+    })
+
+    it('reports when each upload becomes clearable', async () => {
+      const updatedAt = new Date('2026-06-18T00:00:00.000Z')
+      prismaMock.videoVariantUpload.findMany.mockResolvedValue([
+        { id: 'sending', status: 'r2Prepared', updatedAt },
+        { id: 'broken', status: 'failed', updatedAt },
+        { id: 'done', status: 'variantCreated', updatedAt }
+      ] as any)
+
+      const result = await publisherClient({
+        document: graphql(`
+          query ClearableVideoVariantUploads {
+            videoVariantUploads {
+              id
+              clearableAt
+            }
+          }
+        `)
+      })
+
+      expect(result).toHaveProperty('data.videoVariantUploads', [
+        { id: 'sending', clearableAt: '2026-06-18T05:00:00.000Z' },
+        { id: 'broken', clearableAt: '2026-06-18T00:02:00.000Z' },
+        { id: 'done', clearableAt: null }
+      ])
+    })
+
+    it.each([
+      [
+        'resumed',
+        graphql(`
+          mutation ResumeClearedUpload($id: ID!) {
+            videoVariantUploadResume(id: $id) {
+              id
+            }
+          }
+        `),
+        { id: 'upload-id' }
+      ],
+      [
+        'sent to Mux',
+        graphql(`
+          mutation CreateMuxForClearedUpload($id: ID!) {
+            videoVariantUploadCreateMux(id: $id) {
+              id
+            }
+          }
+        `),
+        { id: 'upload-id' }
+      ],
+      [
+        'marked R2 prepared',
+        graphql(`
+          mutation PrepareClearedUpload($id: ID!, $r2AssetId: ID!) {
+            videoVariantUploadMarkR2Prepared(id: $id, r2AssetId: $r2AssetId) {
+              id
+            }
+          }
+        `),
+        { id: 'upload-id', r2AssetId: 'r2-id' }
+      ],
+      [
+        'marked R2 complete',
+        graphql(`
+          mutation CompleteClearedUpload($id: ID!) {
+            videoVariantUploadMarkR2Complete(id: $id) {
+              id
+            }
+          }
+        `),
+        { id: 'upload-id' }
+      ]
+    ])('cannot be %s once cleared', async (_action, document, variables) => {
+      mockUpload({
+        idleFor: HOUR,
+        clearedAt: new Date(),
+        r2AssetId: 'r2-id',
+        r2Asset: { publicUrl: 'https://cdn.example.com/video.mp4' }
+      })
+      prismaMock.videoVariantUpload.updateMany.mockResolvedValue({ count: 0 })
+
+      const result: any = await publisherClient({
+        document,
+        variables
+      } as Parameters<typeof publisherClient>[0])
+
+      expect(result.errors?.[0].message).toContain('was cleared')
+      expect(prismaMock.videoVariantUpload.updateMany).toHaveBeenCalledWith({
+        where: { id: 'upload-id', clearedAt: null },
+        data: { updatedAt: expect.any(Date) }
+      })
+      expect(prismaMock.videoVariantUpload.update).not.toHaveBeenCalled()
+      expect(createVideoFromUrl).not.toHaveBeenCalled()
+      expect(processVideoUploadsQueue.add).not.toHaveBeenCalled()
+    })
   })
 })
