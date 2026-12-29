@@ -17,6 +17,8 @@ import { graphql } from '@core/shared/gql'
 import { getExtension } from '../(dashboard)/videos/[videoId]/audio/add/_utils/getExtension'
 import { refreshToken } from '../../app/api'
 
+import { readVideoMetadata } from './_utils/readVideoMetadata'
+
 export const START_VIDEO_VARIANT_UPLOAD = graphql(`
   mutation StartVideoVariantUpload($input: VideoVariantUploadStartInput!) {
     videoVariantUploadStart(input: $input) {
@@ -154,13 +156,6 @@ const MIN_MULTIPART_PART_SIZE = 5 * 1024 * 1024
 const DEFAULT_MULTIPART_PART_SIZE = 64 * 1024 * 1024
 const MAX_MULTIPART_PARTS = 10000
 
-interface BrowserVideoMetadata {
-  duration: number
-  durationMs: number
-  width: number
-  height: number
-}
-
 function calculateMultipartPartSize(fileSize: number): number {
   if (fileSize <= DEFAULT_MULTIPART_PART_SIZE) {
     return Math.max(fileSize, MIN_MULTIPART_PART_SIZE)
@@ -172,60 +167,6 @@ function calculateMultipartPartSize(fileSize: number): number {
 
   const sizedForMaxParts = Math.ceil(fileSize / MAX_MULTIPART_PARTS)
   return Math.max(MIN_MULTIPART_PART_SIZE, sizedForMaxParts)
-}
-
-function isValidVideoMetadata(metadata: BrowserVideoMetadata): boolean {
-  return (
-    Number.isFinite(metadata.duration) &&
-    Number.isFinite(metadata.durationMs) &&
-    Number.isFinite(metadata.width) &&
-    Number.isFinite(metadata.height) &&
-    metadata.duration > 0 &&
-    metadata.durationMs > 0 &&
-    metadata.width > 0 &&
-    metadata.height > 0
-  )
-}
-
-async function readBrowserVideoMetadata(
-  file: File
-): Promise<BrowserVideoMetadata> {
-  if (typeof document === 'undefined' || typeof URL === 'undefined') {
-    throw new Error('Video metadata can only be read in the browser')
-  }
-
-  const objectUrl = URL.createObjectURL(file)
-  const video = document.createElement('video')
-
-  try {
-    const metadata = await new Promise<BrowserVideoMetadata>(
-      (resolve, reject) => {
-        video.preload = 'metadata'
-        video.onloadedmetadata = () => {
-          const duration = Math.round(video.duration)
-          const durationMs = Math.round(video.duration * 1000)
-          const width = video.videoWidth
-          const height = video.videoHeight
-
-          resolve({ duration, durationMs, width, height })
-        }
-        video.onerror = () => {
-          reject(new Error('Unable to read video metadata'))
-        }
-        video.src = objectUrl
-      }
-    )
-
-    if (!isValidVideoMetadata(metadata)) {
-      throw new Error('Video metadata is missing duration or dimensions')
-    }
-
-    return metadata
-  } finally {
-    video.removeAttribute('src')
-    video.load()
-    URL.revokeObjectURL(objectUrl)
-  }
 }
 
 type UploadAction =
@@ -375,14 +316,15 @@ export function UploadVideoVariantProvider({
       languageId,
       edition,
       fileName: file.name,
-      fileSize: file.size
+      fileSize: file.size,
+      fileType: file.type
     }
 
     try {
       console.info('Starting video upload', logContext)
       await syncUploadAuthToken()
       startUploadAuthRefresh()
-      const metadata = await readBrowserVideoMetadata(file)
+      const metadata = await readVideoMetadata(file)
       await requireUploadAuthToken()
       const uploadResponse = await startVideoVariantUpload({
         variables: {
