@@ -36,8 +36,9 @@ const HOUR_MS = 60 * MINUTE_MS
 // hour covers a last part that started just before expiry.
 const BROWSER_UPLOAD_WINDOW_MS =
   MULTIPART_PRESIGN_EXPIRES_IN_SECONDS * 1000 + HOUR_MS
-// Covers a mutation that has claimed the row and is still calling R2 or Mux.
-const IN_FLIGHT_REQUEST_MS = 2 * MINUTE_MS
+// Covers a mutation that has claimed the row and is still calling R2 or Mux. The
+// Mux client gives a request up to about three minutes, counting its retries.
+const IN_FLIGHT_REQUEST_MS = 5 * MINUTE_MS
 // The longest the admin treats Mux processing as healthy.
 const MUX_PROCESSING_MS = 2 * HOUR_MS
 
@@ -52,7 +53,18 @@ const CLEARABLE_AFTER_IDLE_MS: Record<VideoVariantUploadStatus, number | null> =
     failed: IN_FLIGHT_REQUEST_MS
   }
 
-const FINISHED_JOB_STATES = ['completed', 'failed', 'unknown']
+const INACTIVE_JOB_STATES = ['completed', 'failed', 'unknown']
+
+// Clearing one of these can throw away a file that only needed finishing.
+const MAY_HOLD_FINISHABLE_FILE: VideoVariantUploadStatus[] = [
+  'r2Uploaded',
+  'muxCreated',
+  'muxReady'
+]
+
+function getProcessVideoUploadJobId(muxVideoId: string | null): string {
+  return `mux:${muxVideoId}`
+}
 
 function getErrorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
@@ -280,14 +292,13 @@ export async function claimVideoVariantUpload(uploadId: string): Promise<void> {
   })
 
   if (count === 0) {
-    throw new GraphQLError(
-      'This upload was cleared. Add this audio language again.',
-      { extensions: { code: 'BAD_USER_INPUT' } }
+    rejectUploadRequest(
+      'This upload was cleared. Add this audio language again.'
     )
   }
 }
 
-function refuseToClear(message: string): never {
+function rejectUploadRequest(message: string): never {
   throw new GraphQLError(message, { extensions: { code: 'BAD_USER_INPUT' } })
 }
 
@@ -297,26 +308,27 @@ async function assertMuxIsNotProcessing(
   const stillProcessing =
     'This upload is still being processed. Try again when it has finished.'
 
-  const job = await processVideoUploadsQueue.getJob(`mux:${upload.muxVideoId}`)
+  const job = await processVideoUploadsQueue.getJob(
+    getProcessVideoUploadJobId(upload.muxVideoId)
+  )
   const jobState = await job?.getState()
-  if (jobState != null && !FINISHED_JOB_STATES.includes(jobState))
-    refuseToClear(stillProcessing)
+  if (jobState != null && !INACTIVE_JOB_STATES.includes(jobState))
+    rejectUploadRequest(stillProcessing)
 
   if (upload.muxVideo?.assetId == null) return
 
-  let muxStatus: string
   try {
-    muxStatus = (await getVideo(upload.muxVideo.assetId, false)).status ?? ''
+    const muxAsset = await getVideo(upload.muxVideo.assetId, false)
+    if (muxAsset.status !== 'preparing') return
   } catch (error) {
     if (isUnrecoverableMuxAssetLookupError(error)) return
 
-    refuseToClear('Could not check this upload with Mux. Try again shortly.')
+    rejectUploadRequest(
+      'Could not check this upload with Mux. Try again shortly.'
+    )
   }
 
-  if (muxStatus === 'preparing') refuseToClear(stillProcessing)
-  if (muxStatus === 'ready' && upload.status === 'muxCreated') {
-    refuseToClear('Mux finished processing this upload. Retry to finish it.')
-  }
+  rejectUploadRequest(stillProcessing)
 }
 
 export async function clearVideoVariantUpload({
@@ -343,19 +355,19 @@ export async function clearVideoVariantUpload({
 
   const clearableAt = getVideoVariantUploadClearableAt(upload)
   if (clearableAt == null)
-    refuseToClear('This upload finished and cannot be cleared.')
+    rejectUploadRequest('This upload finished and cannot be cleared.')
   if (clearableAt.getTime() > Date.now()) {
-    refuseToClear(
+    rejectUploadRequest(
       'This upload may still be in progress and cannot be cleared yet.'
     )
   }
 
   if (
     !discardCompletedFile &&
-    (upload.status === 'r2Uploaded' || upload.status === 'muxReady')
+    MAY_HOLD_FINISHABLE_FILE.includes(upload.status)
   ) {
-    refuseToClear(
-      'This upload has a complete file and can still be finished. Confirm that you want to discard it.'
+    rejectUploadRequest(
+      'This upload has a file that may still be finished. Confirm that you want to discard it.'
     )
   }
 
@@ -378,7 +390,9 @@ export async function clearVideoVariantUpload({
   })
 
   if (count === 0) {
-    refuseToClear('This upload changed while it was being cleared. Try again.')
+    rejectUploadRequest(
+      'This upload changed while it was being cleared. Try again.'
+    )
   }
 }
 
@@ -423,7 +437,7 @@ export async function queueVideoUploadProcessing(upload: {
       originalFilename: upload.originalFilename ?? ''
     },
     {
-      jobId: `mux:${upload.muxVideoId}`,
+      jobId: getProcessVideoUploadJobId(upload.muxVideoId),
       attempts: 5,
       backoff: { type: 'exponential', delay: 2000 },
       removeOnComplete: true,

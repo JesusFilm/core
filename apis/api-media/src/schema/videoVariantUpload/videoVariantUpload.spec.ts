@@ -1157,7 +1157,7 @@ describe('videoVariantUpload lifecycle API', () => {
     it.each([
       ['created', 6 * HOUR],
       ['r2Prepared', 6 * HOUR],
-      ['failed', 5 * MINUTE]
+      ['failed', 6 * MINUTE]
     ])(
       'marks a %s upload as cleared without deleting anything',
       async (status, idleFor) => {
@@ -1189,7 +1189,7 @@ describe('videoVariantUpload lifecycle API', () => {
       ['r2Uploaded', MINUTE],
       ['muxCreated', HOUR],
       ['muxReady', MINUTE],
-      ['failed', MINUTE]
+      ['failed', 4 * MINUTE]
     ])(
       'refuses a %s upload that may still be in progress',
       async (status, idleFor) => {
@@ -1205,12 +1205,12 @@ describe('videoVariantUpload lifecycle API', () => {
       expectRefused(await clear(true), 'finished')
     })
 
-    it.each(['r2Uploaded', 'muxReady'])(
+    it.each(['r2Uploaded', 'muxCreated', 'muxReady'])(
       'only clears a %s upload when discarding its file is confirmed',
       async (status) => {
-        mockUpload({ status, idleFor: HOUR })
+        mockUpload({ status, idleFor: 3 * HOUR })
 
-        expectRefused(await clear(), 'can still be finished')
+        expectRefused(await clear(), 'may still be finished')
 
         const result = await clear(true)
 
@@ -1252,6 +1252,10 @@ describe('videoVariantUpload lifecycle API', () => {
 
     it.each([
       [
+        'ready',
+        () => (getVideo as Mock).mockResolvedValue({ status: 'ready' })
+      ],
+      [
         'errored',
         () => (getVideo as Mock).mockResolvedValue({ status: 'errored' })
       ],
@@ -1268,19 +1272,12 @@ describe('videoVariantUpload lifecycle API', () => {
         })
         mockAsset()
 
-        const result = await clear()
+        const result = await clear(true)
 
         expect(result).toHaveProperty('data.videoVariantUploadClear.id')
         expect(prismaMock.videoVariantUpload.updateMany).toHaveBeenCalled()
       }
     )
-
-    it('refuses a stuck muxCreated upload that Mux finished, so it can be retried', async () => {
-      mockUpload({ status: 'muxCreated', idleFor: 3 * HOUR, ...linkedMux })
-      ;(getVideo as Mock).mockResolvedValue({ status: 'ready' })
-
-      expectRefused(await clear(true), 'Retry')
-    })
 
     it('reports a conflict when the upload changes while being cleared', async () => {
       mockUpload({ idleFor: HOUR })
@@ -1361,7 +1358,7 @@ describe('videoVariantUpload lifecycle API', () => {
 
       expect(result).toHaveProperty('data.videoVariantUploads', [
         { id: 'sending', clearableAt: '2026-06-18T05:00:00.000Z' },
-        { id: 'broken', clearableAt: '2026-06-18T00:02:00.000Z' },
+        { id: 'broken', clearableAt: '2026-06-18T00:05:00.000Z' },
         { id: 'done', clearableAt: null }
       ])
     })

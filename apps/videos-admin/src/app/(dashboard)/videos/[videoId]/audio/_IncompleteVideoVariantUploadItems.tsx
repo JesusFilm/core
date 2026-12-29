@@ -18,7 +18,13 @@ import Stack from '@mui/material/Stack'
 import Tooltip from '@mui/material/Tooltip'
 import Typography from '@mui/material/Typography'
 import { useSnackbar } from 'notistack'
-import { type ReactElement, useCallback, useMemo, useState } from 'react'
+import {
+  type ReactElement,
+  useCallback,
+  useEffect,
+  useMemo,
+  useState
+} from 'react'
 
 import { Dialog } from '@core/shared/ui/Dialog'
 
@@ -358,8 +364,28 @@ function getClearableAtMs(upload: VideoVariantUploadRow): number | null {
   return Date.parse(upload.clearableAt)
 }
 
-function hasCompletedFile(upload: VideoVariantUploadRow): boolean {
-  return upload.status === 'r2Uploaded' || upload.status === 'muxReady'
+function mayHoldFinishableFile(upload: VideoVariantUploadRow): boolean {
+  return (
+    upload.status === 'r2Uploaded' ||
+    upload.status === 'muxCreated' ||
+    upload.status === 'muxReady'
+  )
+}
+
+// Superseded rows are not polled, so nothing else re-renders when a wait ends.
+function useRenderAt(timeMs: number | null): void {
+  const [, setRenderedAt] = useState(0)
+
+  useEffect(() => {
+    if (timeMs == null) return
+
+    const delayMs = timeMs - Date.now()
+    // setTimeout fires immediately for delays beyond a signed 32-bit integer.
+    if (delayMs <= 0 || delayMs > 2 ** 31 - 1) return
+
+    const timeout = setTimeout(() => setRenderedAt(timeMs), delayMs)
+    return () => clearTimeout(timeout)
+  }, [timeMs])
 }
 
 interface ClearUploadActionProps {
@@ -376,6 +402,7 @@ function ClearUploadAction({
   onClear
 }: ClearUploadActionProps): ReactElement | null {
   const clearableAtMs = getClearableAtMs(upload)
+  useRenderAt(clearableAtMs)
   if (clearableAtMs == null) return null
 
   const isWaiting = clearableAtMs > Date.now()
@@ -411,7 +438,7 @@ function ClearUploadDialog({
   onConfirm
 }: ClearUploadDialogProps): ReactElement {
   const [isDiscardAcknowledged, setIsDiscardAcknowledged] = useState(false)
-  const requiresAcknowledgement = hasCompletedFile(upload)
+  const requiresAcknowledgement = mayHoldFinishableFile(upload)
 
   return (
     <Dialog
@@ -434,11 +461,13 @@ function ClearUploadDialog({
         Remove the {getUploadLanguageLabel(upload)} upload of{' '}
         {upload.originalFilename ?? 'an unknown file'} from this list for
         everyone? Published audio languages are not affected.
+        {upload.status === 'failed' &&
+          ' You will no longer be able to retry it.'}
       </Typography>
       {requiresAcknowledgement && (
         <>
           <Typography variant="body2" sx={{ color: 'error.main', mt: 2 }}>
-            This file uploaded successfully and can still be finished. Once
+            This file uploaded successfully and may still be finished. Once
             cleared, you would have to upload it again.
           </Typography>
           <FormControlLabel

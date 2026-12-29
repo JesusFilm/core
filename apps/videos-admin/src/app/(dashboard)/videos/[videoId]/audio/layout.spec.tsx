@@ -2,6 +2,7 @@ import { NetworkStatus, OperationVariables } from '@apollo/client'
 import { useMutation, useQuery } from '@apollo/client/react'
 import { MockedProvider } from '@apollo/client/testing/react'
 import {
+  act,
   fireEvent,
   render,
   screen,
@@ -2444,6 +2445,33 @@ describe('ClientLayout', () => {
 
       expect(screen.getByRole('button', { name: 'Clear' })).toBeDisabled()
       expect(screen.getByText(/Can be cleared after/)).toBeInTheDocument()
+    })
+
+    it('enables Clear once the wait is over, without new data', () => {
+      vi.useFakeTimers()
+      renderWithUploads([
+        makeUpload({
+          status: 'r2Prepared',
+          clearableAt: new Date(Date.now() + 60_000).toISOString()
+        })
+      ])
+      expect(screen.getByRole('button', { name: 'Clear' })).toBeDisabled()
+
+      act(() => {
+        vi.advanceTimersByTime(60_000)
+      })
+
+      expect(screen.getByRole('button', { name: 'Clear' })).toBeEnabled()
+    })
+
+    it('requires the acknowledgement for stale Mux processing', () => {
+      renderWithUploads([makeUpload({ status: 'muxCreated' })])
+
+      fireEvent.click(screen.getByRole('button', { name: 'Clear' }))
+
+      expect(
+        within(screen.getByRole('dialog')).getByRole('checkbox')
+      ).toBeInTheDocument()
     })
 
     it('offers no clear action while Mux is processing', () => {

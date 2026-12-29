@@ -41,7 +41,7 @@ A single downloadable file of a Variant at one Quality (e.g. `sd`, `high`, `dist
 _Avoid_: File, render, asset
 
 **Upload**:
-An in-progress ingestion of new footage that will become a Variant — a source file moving through a status lifecycle (created → processing → ready/error) as it is transcoded. Distinct from the finished Variant it produces.
+An in-progress ingestion of new footage that will become a Variant — a source file moving through a status lifecycle (created → processing → ready/error) as it is transcoded. Distinct from the finished Variant it produces. A publisher can clear an unfinished Upload, which hides it and keeps the record.
 _Avoid_: Import, ingest job, upload (as a noun for the finished file)
 
 **Subtitle**:
