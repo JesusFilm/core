@@ -30,6 +30,11 @@ model McpMediaAllocation {
   kind         String
   payloadHash  String
   resourceId   String
+  uploadProviderId String?
+  uploadAssetId String?
+  uploadTerminal String?
+  uploadObservedAt DateTime?
+  uploadNextObservationAt DateTime?
 
   @@id([connectionId, key])
 }
@@ -40,6 +45,11 @@ model McpMediaLegacyUpload {
   userId    String
   teamId    String?
   mcpUpload Json
+  uploadProviderId String?
+  uploadAssetId String?
+  uploadTerminal String?
+  uploadObservedAt DateTime?
+  uploadNextObservationAt DateTime?
 
   @@id([kind, id])
 }

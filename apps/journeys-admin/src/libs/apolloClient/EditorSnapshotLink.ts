@@ -3,10 +3,63 @@ import { getMainDefinition } from '@apollo/client/utilities'
 import { DocumentNode } from 'graphql'
 import { Observable } from 'rxjs'
 
+import { mutationWriteReferences } from './mutationWriteReferences'
+
 interface PendingOperation {
   operation: ApolloLink.Operation
-  abandonedJourneyId?: string
+  refreshJourneyId?: string
   cancel: () => void
+}
+
+const draftMutationFields = new Set([
+  ...[
+    'button',
+    'card',
+    'icon',
+    'image',
+    'multiselect',
+    'multiselectOption',
+    'radioOption',
+    'radioQuestion',
+    'signUp',
+    'spacer',
+    'step',
+    'textResponse',
+    'typography',
+    'video',
+    'videoTrigger'
+  ].flatMap((type) => [`${type}BlockCreate`, `${type}BlockUpdate`]),
+  'blockDelete',
+  'blockRestore',
+  'blockDuplicate',
+  'blockOrderUpdate',
+  'stepBlockPositionUpdate',
+  'blockUpdateAction',
+  'blockDeleteAction',
+  'blockUpdateChatAction',
+  'blockUpdateEmailAction',
+  'blockUpdateLinkAction',
+  'blockUpdateNavigateToBlockAction',
+  'blockUpdatePhoneAction',
+  'journeyUpdate',
+  'journeyThemeCreate',
+  'journeyThemeUpdate',
+  'journeyThemeDelete',
+  'chatButtonCreate',
+  'chatButtonUpdate',
+  'chatButtonRemove'
+])
+
+function isDraftMutation(operation: ApolloLink.Operation): boolean {
+  const definition = getMainDefinition(operation.query)
+  return (
+    definition.kind === 'OperationDefinition' &&
+    definition.selectionSet.selections.every(
+      (selection) =>
+        selection.kind === 'Field' &&
+        draftMutationFields.has(selection.name.value)
+    )
+  )
 }
 
 function references(value: unknown, ids: Set<string>): boolean {
@@ -19,8 +72,9 @@ function references(value: unknown, ids: Set<string>): boolean {
   )
 }
 
-/** Ends abandoned observers before replacing the cache. Already dispatched
- * writes still settle on the server, then request another authoritative read.
+/** Replaces draft edits and named queries with an authoritative snapshot.
+ * Dispatched drafts settle on the server; lifecycle actions keep their results.
+ * editorSnapshotJourneyId requests a refresh when a no-cache mutation settles.
  */
 export class EditorSnapshotLink extends ApolloLink {
   private pending = new Set<PendingOperation>()
@@ -51,14 +105,16 @@ export class EditorSnapshotLink extends ApolloLink {
           : []
       })
     )
-    const matching = [...this.pending].filter(({ operation }) =>
-      references(operation.variables, ids)
-    )
+    const matching = [...this.pending].filter(({ operation }) => {
+      if (operation.operationType !== 'mutation')
+        return references(operation.variables, ids)
+      return [...mutationWriteReferences(operation)].some((id) => ids.has(id))
+    })
     matching
       .filter(({ operation }) => operation.operationType === 'mutation')
       .forEach((entry) => {
-        entry.abandonedJourneyId = journeyId
-        entry.cancel()
+        entry.refreshJourneyId = journeyId
+        if (isDraftMutation(entry.operation)) entry.cancel()
       })
     apply()
     matching
@@ -93,6 +149,7 @@ export class EditorSnapshotLink extends ApolloLink {
       let finished = false
       const entry: PendingOperation = {
         operation,
+        refreshJourneyId: operation.getContext().editorSnapshotJourneyId,
         cancel: () => {
           abandoned = true
           const definition = getMainDefinition(operation.query)
@@ -121,18 +178,18 @@ export class EditorSnapshotLink extends ApolloLink {
         error: (error) => {
           finished = true
           if (!abandoned) observer.error(error)
-          else if (entry.abandonedJourneyId)
+          if (entry.refreshJourneyId)
             this.listeners
-              .get(entry.abandonedJourneyId)
+              .get(entry.refreshJourneyId)
               ?.forEach((listener) => listener())
           this.pending.delete(entry)
         },
         complete: () => {
           finished = true
           if (!abandoned) observer.complete()
-          else if (entry.abandonedJourneyId)
+          if (entry.refreshJourneyId)
             this.listeners
-              .get(entry.abandonedJourneyId)
+              .get(entry.refreshJourneyId)
               ?.forEach((listener) => listener())
           this.pending.delete(entry)
         }

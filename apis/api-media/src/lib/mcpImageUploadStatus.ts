@@ -8,6 +8,7 @@ import {
 
 import { cloudflareUploadProvider } from './mcpImageProvider'
 import { type McpUploadContext, uploadBindingMatches } from './mcpMediaUpload'
+import { retainUploadObservation } from './mcpMediaUploadEvidence'
 
 function uploadStatusUnavailable(): GraphQLError {
   return new GraphQLError('Upload status unavailable', {
@@ -39,7 +40,21 @@ export async function mcpImageUploadComplete(
     throw new Error('ACCESS_DENIED_OR_NOT_FOUND')
   const provider = cloudflareUploadProvider(process.env)
   const status = await provider.status(id)
+  const retainReadiness = () =>
+    retainUploadObservation(
+      prisma,
+      {
+        id: image.id,
+        kind: 'image_upload',
+        userId: image.userId,
+        teamId: image.teamId,
+        mcpUpload: image.mcpUpload!,
+        uploadProviderId: id
+      },
+      { terminal: 'cloudflare:ready' }
+    )
   if (status === 'ready') {
+    await retainReadiness()
     await context.check()
     return true
   }
@@ -76,6 +91,7 @@ export async function mcpImageUploadComplete(
     const latestStatus = await provider.status(id)
     if (latestStatus === 'unknown') throw uploadStatusUnavailable()
     if (latestStatus === 'ready') {
+      await retainReadiness()
       await context.check()
       return true
     }

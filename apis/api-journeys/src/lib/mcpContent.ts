@@ -125,6 +125,30 @@ export async function contentSiblings(
   return [...siblings.values()].filter((block) => !block.deletedAt)
 }
 
+/** Reject new foreground siblings beside video while preserving legacy Cards. */
+export function hasForegroundVideoConflict(
+  coverBlockId: string | null | undefined,
+  siblings: readonly ContentBlock[],
+  originalSiblings: readonly ContentBlock[]
+): boolean {
+  const foreground = siblings.filter(
+    (block) => block.parentOrder !== null && block.id !== coverBlockId
+  )
+  if (
+    foreground.length < 2 ||
+    !foreground.some((block) => block.typename === 'VideoBlock')
+  )
+    return false
+  const originalIds = new Set(
+    originalSiblings
+      .filter(
+        (block) => block.parentOrder !== null && block.id !== coverBlockId
+      )
+      .map((block) => block.id)
+  )
+  return foreground.some((block) => !originalIds.has(block.id))
+}
+
 /** Resolve the real containment chain, including owned Button icons and Cards. */
 export async function contentParents(
   tx: Prisma.TransactionClient,
@@ -169,6 +193,7 @@ export async function planContent(
 ) {
   const plans: ContentPlan[] = []
   const projected = new Map<string, ContentBlock>()
+  const affectedCards = new Map<string, ContentBlock>()
   const requestedWrites = new Map<string, Set<PresentationField>>()
   // Track requested fields before no-op filtering. Internal defaults and sibling
   // shifts are derived writes; separate explicit commands cannot overwrite one
@@ -253,17 +278,11 @@ export async function planContent(
     const parent = await contentParents(tx, journeyId, block)
     if (command.type === 'block_add') {
       if (idMap[command.key]) throw new Error('VALIDATION_FAILED')
+      affectedCards.set(block.id, block)
       const siblings = await contentSiblings(tx, journeyId, block.id, projected)
       const ordered = siblings
         .filter((item) => item.parentOrder !== null)
         .sort((a, b) => a.parentOrder! - b.parentOrder!)
-      if (
-        ordered.some(
-          (item) =>
-            item.typename === 'VideoBlock' && item.id !== block.coverBlockId
-        )
-      )
-        throw new Error('VALIDATION_FAILED')
       const placement = command.placement
       const anchorId =
         placement.position === 'end' ? undefined : resolve(placement.blockId)
@@ -498,6 +517,16 @@ export async function planContent(
         : {}),
       fields: applied.fields
     })
+  }
+  for (const card of affectedCards.values()) {
+    if (
+      hasForegroundVideoConflict(
+        card.coverBlockId,
+        await contentSiblings(tx, journeyId, card.id, projected),
+        await contentSiblings(tx, journeyId, card.id, new Map())
+      )
+    )
+      throw new Error('VALIDATION_FAILED')
   }
   if (new Set(plans.map(({ blockId }) => blockId)).size > 200)
     throw new Error('LIMIT_EXCEEDED')

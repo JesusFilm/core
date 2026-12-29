@@ -6,6 +6,7 @@ import { journeyWithAcl } from '../../test/journeyWithAcl'
 import type { AuthenticatedContext, Context } from '../schema/authScopes'
 
 import {
+  canReadJourneyAiEditing,
   changeJourneyAiEditing,
   readJourneyAiEditing
 } from './journeyAiEditing'
@@ -70,6 +71,19 @@ function fixture() {
 }
 
 describe('human journey AI editing setting', () => {
+  it.each([false, true])(
+    'allows badge access for authorized editors with saved enabled=%s',
+    (enabled) => {
+      const { journey } = fixture()
+      journey.aiEditingEnabled = enabled
+      expect(canReadJourneyAiEditing(journey, context)).toBe(true)
+      expect(canReadJourneyAiEditing(null, context)).toBe(false)
+      expect(canReadJourneyAiEditing(journey, { type: 'public' })).toBe(false)
+      journey.team.userTeams = []
+      expect(canReadJourneyAiEditing(journey, context)).toBe(false)
+    }
+  )
+
   it('returns persisted Off and the shared revision to a second authorized session', async () => {
     const { db } = fixture()
     await expect(

@@ -1,10 +1,14 @@
 import { generateKeyPairSync, randomUUID } from 'node:crypto'
 
+import { configuredMedia, unavailableMedia } from './mediaAvailabilityContract'
+import { MediaStatusValidationError } from './mediaJobContract'
 import {
   assertRequestInputSize,
+  boundedJson,
   maxToolInputBytes,
   maxTransportBytes,
   readRequest,
+  readTransportRequest,
   signEnvelope,
   verifyEnvelope,
   verifyReadCredential
@@ -14,6 +18,61 @@ describe('restricted journey read credentials', () => {
   const keys = generateKeyPairSync('rsa', { modulusLength: 2048 })
   const privateKey = keys.privateKey.export({ format: 'jwk' })
   const publicKey = keys.publicKey.export({ format: 'jwk' })
+
+  it.each(['read', 'output'] as const)(
+    'permits withholding Media only on internal history %s transport',
+    (stage) => {
+      const body = {
+        stage,
+        withholdHistoryMedia: true,
+        ...(stage === 'output'
+          ? { dataHash: 'a'.repeat(64), outputHash: 'b'.repeat(64) }
+          : {})
+      }
+      const history = {
+        tool: 'journey_history',
+        input: { journeyId: 'journey' }
+      }
+      expect(readTransportRequest.parse({ ...body, request: history })).toEqual(
+        {
+          ...body,
+          request: history
+        }
+      )
+      for (const request of [
+        { tool: 'journeys_list', input: {} },
+        {
+          tool: 'journey_edit',
+          input: {
+            journeyId: 'journey',
+            expectedRevision: '1',
+            idempotencyKey: randomUUID(),
+            commands: [
+              { type: 'typography_set', blockId: 'text', content: 'New' }
+            ]
+          }
+        },
+        {
+          tool: 'journey_undo',
+          input: {
+            journeyId: 'journey',
+            expectedRevision: '1',
+            idempotencyKey: randomUUID(),
+            entryId: randomUUID()
+          }
+        }
+      ]) {
+        expect(readRequest.safeParse(request).success).toBe(true)
+        expect(
+          readTransportRequest.safeParse({ ...body, request }).success
+        ).toBe(false)
+      }
+      expect(
+        readRequest.safeParse({ ...history, withholdHistoryMedia: true })
+          .success
+      ).toBe(false)
+    }
+  )
 
   it('binds a signed credential to its purpose, audience and environment', () => {
     const token = signEnvelope(
@@ -149,4 +208,63 @@ describe('restricted journey read credentials', () => {
       }).success
     ).toBe(false)
   })
+})
+
+describe('media status validation transport', () => {
+  const mediaStatusAvailability = configuredMedia({
+    MCP_MEDIA_ENABLED: 'true',
+    MCP_IMAGE_UPLOADS_ENABLED: 'true'
+  })
+
+  it.each([
+    mediaStatusAvailability,
+    unavailableMedia('disabled'),
+    unavailableMedia('unavailable')
+  ])(
+    'preserves only validated status availability for $state media',
+    async (availability) => {
+      await expect(
+        boundedJson(
+          Response.json(
+            {
+              error: 'VALIDATION_FAILED',
+              mediaStatusAvailability: availability,
+              privateDetail: 'private-provider-secret'
+            },
+            { status: 403 }
+          )
+        )
+      ).rejects.toMatchObject({
+        message: 'VALIDATION_FAILED',
+        mediaStatusAvailability: availability
+      })
+    }
+  )
+
+  it.each([
+    { error: 'VALIDATION_FAILED' },
+    {
+      error: 'VALIDATION_FAILED',
+      mediaStatusAvailability: {
+        ...mediaStatusAvailability,
+        imageUploads: 'true'
+      }
+    },
+    {
+      error: 'VALIDATION_FAILED',
+      mediaStatusAvailability: { ...mediaStatusAvailability, state: 'disabled' }
+    },
+    { error: 'ACCESS_DENIED_OR_NOT_FOUND', mediaStatusAvailability }
+  ])(
+    'does not retain status metadata on invalid or unrelated failures %j',
+    async (body) => {
+      const failure = await boundedJson(
+        Response.json(body, { status: 403 })
+      ).catch((error: unknown) => error)
+      expect(failure).toBeInstanceOf(Error)
+      expect(failure).not.toBeInstanceOf(MediaStatusValidationError)
+      expect(failure).not.toHaveProperty('mediaStatusAvailability')
+      expect(failure).toHaveProperty('message', body.error)
+    }
+  )
 })

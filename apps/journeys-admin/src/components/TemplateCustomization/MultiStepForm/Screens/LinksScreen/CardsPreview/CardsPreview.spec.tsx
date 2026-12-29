@@ -1,4 +1,11 @@
-import { fireEvent, render, screen } from '@testing-library/react'
+import { MockedProvider } from '@apollo/client/testing/react'
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within
+} from '@testing-library/react'
 import React from 'react'
 
 import { TreeBlock } from '@core/journeys/ui/block'
@@ -21,6 +28,7 @@ function buildSteps(count: number): Array<TreeBlock<any>> {
         parentOrder: 0,
         themeName: 'base',
         themeMode: 'dark',
+        children: [],
         showAssistant: null,
         expandChatByDefault: null
       } as unknown as TreeBlock<any>
@@ -29,6 +37,58 @@ function buildSteps(count: number): Array<TreeBlock<any>> {
 }
 
 describe('CardsPreview', () => {
+  it('renders website logos statically inside customization thumbnail frames', async () => {
+    const { container } = render(
+      <MockedProvider>
+        <JourneyProvider
+          value={{
+            renderMode: 'customize',
+            journey: {
+              ...defaultJourney,
+              website: true,
+              logoImageBlock: {
+                __typename: 'ImageBlock',
+                id: 'logoImageBlockId',
+                src: 'https://example.com/logo.png',
+                alt: 'Template logo',
+                parentBlockId: null,
+                parentOrder: null,
+                height: 300,
+                width: 300,
+                blurhash: '',
+                scale: 100,
+                focalLeft: 50,
+                focalTop: 50,
+                customizable: null
+              }
+            }
+          }}
+        >
+          <CardsPreview steps={buildSteps(2)} />
+        </JourneyProvider>
+      </MockedProvider>
+    )
+
+    const frames = container.querySelectorAll('iframe')
+    expect(frames).toHaveLength(2)
+    for (const frame of frames) {
+      const thumbnail = within(frame.contentDocument!.body)
+      await waitFor(() =>
+        expect(
+          thumbnail.getByRole('img', { name: 'Template logo' })
+        ).toBeInTheDocument()
+      )
+      expect(
+        thumbnail.queryByRole('button', { name: 'Home' })
+      ).not.toBeInTheDocument()
+      expect(
+        thumbnail
+          .getByRole('img', { name: 'Template logo' })
+          .closest('button, a[href], [tabindex]')
+      ).toBeNull()
+    }
+  })
+
   it('should render cards', () => {
     const steps = buildSteps(3)
     render(

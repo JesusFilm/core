@@ -3,7 +3,7 @@ import { createRequire } from 'node:module'
 import { initContextCache } from '@pothos/core'
 import { type Mock, vi } from 'vitest'
 
-import { MuxVideo } from '@core/prisma/media/client'
+import { MuxVideo, mediaRootClient } from '@core/prisma/media/client'
 import { graphql } from '@core/shared/gql'
 import { readRequest } from '@core/yoga/mcp/readContract'
 
@@ -12,6 +12,7 @@ import { journeysPrismaMock } from '../../../../test/journeysPrismaMock'
 import { mockMediaAllocations } from '../../../../test/mediaAllocationMock'
 import { prismaMock } from '../../../../test/prismaMock'
 import type { McpUploadContext } from '../../../lib/mcpMediaUpload'
+import { retainUploadObservation } from '../../../lib/mcpMediaUploadEvidence'
 import { notifyMediaSlackOfOperationFailure } from '../../../lib/slack'
 import { schema } from '../../index'
 
@@ -70,6 +71,13 @@ vi.mock('../../../workers/processVideoDownloads/queue', () => ({
 
 vi.mock('../../../lib/slack', () => ({
   notifyMediaSlackOfOperationFailure: vi.fn()
+}))
+
+vi.mock('../../../lib/mcpMediaUploadEvidence', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('../../../lib/mcpMediaUploadEvidence')
+  >()),
+  retainUploadObservation: vi.fn(async () => undefined)
 }))
 
 const mockedNotifyMediaSlackOfOperationFailure = vi.mocked(
@@ -1071,6 +1079,78 @@ describe('mux/video', () => {
         }
       `)
 
+      it.each([null, 'original-asset'])(
+        'retains MCP provider identities before cleanup with asset %s',
+        async (assetId) => {
+          const video = {
+            id: 'videoId',
+            userId: 'testUserId',
+            teamId: 'team',
+            uploadId: 'original-upload',
+            assetId,
+            mcpUpload: {
+              connectionId: 'connection',
+              journeyId: 'journey',
+              payloadHash: 'hash'
+            }
+          } as unknown as MuxVideo
+          prismaMock.muxVideo.findUniqueOrThrow.mockResolvedValue(video)
+          prismaMock.muxVideo.delete.mockResolvedValue(video)
+          vi.mocked(retainUploadObservation).mockImplementationOnce(
+            async () => {
+              expect(prismaMock.muxVideo.delete).not.toHaveBeenCalled()
+              expect(deleteVideo).not.toHaveBeenCalled()
+            }
+          )
+          const result = await authClient({
+            document: DELETE_MUX_VIDEO,
+            variables: { id: video.id }
+          })
+          expect(result).toHaveProperty('data.deleteMuxVideo', true)
+          expect(retainUploadObservation).toHaveBeenNthCalledWith(
+            1,
+            mediaRootClient,
+            {
+              id: video.id,
+              kind: 'video_upload',
+              userId: video.userId,
+              teamId: video.teamId,
+              mcpUpload: video.mcpUpload,
+              uploadProviderId: video.uploadId,
+              uploadAssetId: video.assetId
+            },
+            assetId ? { assetId } : {}
+          )
+          expect(prismaMock.muxVideo.delete).toHaveBeenCalledWith({
+            where: { id: video.id }
+          })
+          if (assetId) expect(deleteVideo).toHaveBeenCalledWith(assetId, true)
+          else expect(deleteVideo).not.toHaveBeenCalled()
+        }
+      )
+
+      it('keeps the ordinary MCP record if durable identity retention fails', async () => {
+        prismaMock.muxVideo.findUniqueOrThrow.mockResolvedValue({
+          id: 'videoId',
+          userId: 'testUserId',
+          uploadId: 'original-upload',
+          assetId: 'original-asset',
+          mcpUpload: { connectionId: 'connection' }
+        } as unknown as MuxVideo)
+        vi.mocked(retainUploadObservation).mockRejectedValueOnce(
+          new Error('Evidence unavailable')
+        )
+        const result = await authClient({
+          document: DELETE_MUX_VIDEO,
+          variables: { id: 'videoId' }
+        })
+        expect(result).toMatchObject({
+          errors: [{ message: expect.any(String) }]
+        })
+        expect(prismaMock.muxVideo.delete).not.toHaveBeenCalled()
+        expect(deleteVideo).not.toHaveBeenCalled()
+      })
+
       it('should return true IF publisher', async () => {
         prismaMock.muxVideo.findUniqueOrThrow.mockResolvedValue({
           assetId: 'assetId'
@@ -1109,6 +1189,8 @@ describe('mux/video', () => {
         })
         expect(result).toHaveProperty('data.deleteMuxVideo', true)
         expect(deleteVideo).toHaveBeenCalledWith('assetId', false)
+        expect(prismaMock.$transaction).not.toHaveBeenCalled()
+        expect(retainUploadObservation).not.toHaveBeenCalled()
       })
 
       it('should return true if not publisher', async () => {
@@ -1149,6 +1231,8 @@ describe('mux/video', () => {
         })
         expect(result).toHaveProperty('data.deleteMuxVideo', true)
         expect(deleteVideo).toHaveBeenCalledWith('assetId', true)
+        expect(prismaMock.$transaction).not.toHaveBeenCalled()
+        expect(retainUploadObservation).not.toHaveBeenCalled()
       })
     })
 

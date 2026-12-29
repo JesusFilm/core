@@ -136,7 +136,7 @@ describe('videoVariant', () => {
     vi.clearAllMocks()
     mockedVideoCacheReset.mockImplementation(() => Promise.resolve())
     mockedVideoVariantCacheReset.mockImplementation(() => Promise.resolve())
-    mockedDeleteVideo.mockResolvedValue(undefined)
+    mockedDeleteVideo.mockResolvedValue(true)
     mockedDeleteR2File.mockResolvedValue(undefined)
     mockedEnqueueVideoAlgoliaSync.mockResolvedValue(undefined)
     mockedAddLanguageToVideo.mockResolvedValue(undefined)

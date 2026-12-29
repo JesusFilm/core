@@ -17,9 +17,13 @@ import {
   authoringPlan,
   issueAuthoringDecision
 } from '@core/yoga/mcp/authoringContract'
-import { type EditInput } from '@core/yoga/mcp/editContract'
+import {
+  type EditInput,
+  historyResult,
+  operationReceipt
+} from '@core/yoga/mcp/editContract'
 import { mockJourneyActivityOperations } from '@core/yoga/mcp/journeyActivity.mock'
-import { mediaSourceKey } from '@core/yoga/mcp/mediaContract'
+import { type ReadyMedia, mediaSourceKey } from '@core/yoga/mcp/mediaContract'
 import {
   type ReadCredential,
   type ReadRequest,
@@ -663,11 +667,113 @@ function resolved(value: unknown): never {
 describe('edit result cleanup', () => {
   beforeEach(() => vi.clearAllMocks())
 
+  it('preserves the first locked retirement timestamp, avoids repeat marker writes and cleans late effects', async () => {
+    let now = new Date('2026-12-20T00:00:00Z')
+    const firstRetiredAt = new Date('2026-12-19T00:00:00Z')
+    const db = mockDeep<PrismaClient>()
+    mockJourneyActivityOperations(db)
+    const namespace = {
+      id: 'connection',
+      actorId: 'alice' as string | null,
+      clientId: 'client' as string | null,
+      retiredAt: null as Date | null
+    }
+    const effects = new Map([
+      ['completed', 'settled'],
+      ['unfinished', 'pending']
+    ])
+    let unfinished = 1
+    let markerChanges = 0
+    db.mcpEditNamespace.findMany.mockImplementation(({ where } = {}) =>
+      resolved(where?.id ? [] : [{ ...namespace }])
+    )
+    db.$transaction.mockImplementation(async (callback) => {
+      namespace.retiredAt ??= firstRetiredAt
+      return (callback as (tx: PrismaClient) => Promise<unknown>)(db)
+    })
+    db.mcpEditNamespace.update.mockImplementation(({ data }) => {
+      markerChanges++
+      Object.assign(namespace, data)
+      return resolved(namespace)
+    })
+    db.mcpEditNamespace.updateMany.mockImplementation(({ where, data }) => {
+      const matches =
+        (where?.retiredAt !== null || namespace.retiredAt === null) &&
+        (!where?.OR ||
+          namespace.actorId !== null ||
+          namespace.clientId !== null)
+      if (!matches) return resolved({ count: 0 })
+      markerChanges++
+      Object.assign(namespace, data)
+      return resolved({ count: 1 })
+    })
+    db.mcpEditExecution.count.mockImplementation(() => resolved(unfinished))
+    db.mcpEditEffect.deleteMany.mockImplementation(({ where } = {}) => {
+      const statuses = (where?.status as { in: string[] }).in
+      const selected = [...effects].filter(([, status]) =>
+        statuses.includes(status)
+      )
+      for (const [id] of selected) effects.delete(id)
+      return resolved({ count: selected.length })
+    })
+    vi.mocked(postJson).mockImplementation(async () => ({
+      observedAt: now.toISOString(),
+      connections: [
+        {
+          id: 'connection',
+          userId: 'alice',
+          clientId: 'client',
+          expiresAt: now.toISOString(),
+          revokedAt: null,
+          historyGeneration: 0,
+          accountRetired: true,
+          historyPurgeRequestedAt: null
+        }
+      ]
+    }))
+
+    expect(await cleanupJourneyEdits(db, config, () => now)).toBe(0)
+    expect(namespace.retiredAt).toEqual(firstRetiredAt)
+    expect(namespace.actorId).toBe('alice')
+    expect(namespace.clientId).toBe('client')
+    expect([...effects]).toEqual([['unfinished', 'pending']])
+    expect(db.mcpEditOperation.deleteMany).not.toHaveBeenCalled()
+
+    unfinished = 0
+    now = new Date('2026-12-21T00:00:00Z')
+    effects.set('unfinished', 'delivered')
+    expect(await cleanupJourneyEdits(db, config, () => now)).toBe(0)
+    expect(namespace).toEqual({
+      id: 'connection',
+      actorId: null,
+      clientId: null,
+      retiredAt: firstRetiredAt
+    })
+    expect(effects.size).toBe(0)
+    expect(db.mcpEditExecution.deleteMany).toHaveBeenCalledWith({
+      where: { connectionId: 'connection', reportedAt: { not: null } }
+    })
+    expect(db.mcpEditOperation.deleteMany).toHaveBeenCalledWith({
+      where: { namespaceId: 'connection', effects: { none: {} } }
+    })
+
+    markerChanges = 0
+    now = new Date('2026-12-22T00:00:00Z')
+    expect(await cleanupJourneyEdits(db, config, () => now)).toBe(0)
+    expect(markerChanges).toBe(0)
+    expect(namespace.retiredAt).toEqual(firstRetiredAt)
+    effects.set('late', 'settled')
+    expect(await cleanupJourneyEdits(db, config, () => now)).toBe(0)
+    expect(effects.size).toBe(0)
+    expect(markerChanges).toBe(0)
+  })
+
   it.each([false, true])(
     'does not rewrite SQL NULL results on repeated cleanup, accountRetired=%s',
     async (accountRetired) => {
       const now = new Date('2026-12-20T00:00:00Z')
       const db = mockDeep<PrismaClient>()
+      mockJourneyActivityOperations(db)
       const namespace = {
         id: 'connection',
         actorId: 'alice',
@@ -1165,7 +1271,8 @@ function fixture(hooks: JourneyEditHooks = {}, media = false) {
     overrides: Record<string, unknown> = {},
     stage: 'read' | 'output' | 'authoring' = 'read',
     dataHash?: string,
-    writerVersion = '2'
+    writerVersion = '2',
+    withholdHistoryMedia = false
   ) => {
     const credential = signEnvelope(
       {
@@ -1191,6 +1298,7 @@ function fixture(hooks: JourneyEditHooks = {}, media = false) {
     const body = JSON.stringify({
       request,
       stage,
+      ...(withholdHistoryMedia ? { withholdHistoryMedia: true } : {}),
       ...(stage === 'read' ? { authoringContractVersion: writerVersion } : {}),
       ...(stage === 'output' ? { outputHash: 'a'.repeat(64), dataHash } : {})
     })
@@ -1479,6 +1587,53 @@ describe('stale edit and undo recovery', () => {
   )
 })
 
+async function savedImageEdit(
+  change: 'set' | 'clear',
+  hooks: JourneyEditHooks = {}
+) {
+  const current = fixture(hooks, true)
+  const { db, invoke, edit } = current
+  const image = {
+    kind: 'image' as const,
+    src: 'https://imagedelivery.net/account/asset/public',
+    width: 800,
+    height: 600,
+    blurhash: 'trusted'
+  }
+  await db.block.create({
+    data: {
+      id: 'image',
+      journeyId: 'journey',
+      typename: 'ImageBlock',
+      parentBlockId: 'card',
+      parentOrder: 2,
+      src: change === 'clear' ? image.src : null,
+      width: image.width,
+      height: image.height,
+      blurhash: image.blurhash
+    }
+  })
+  const source = { source: 'library' as const, id: 'asset' }
+  vi.mocked(resolveEditMedia).mockResolvedValue({
+    requiresMediaLibrary: false,
+    website: false,
+    sources: new Map([
+      [mediaSourceKey(source), image],
+      ['image', image]
+    ])
+  })
+  const response = await invoke(
+    edit([
+      change === 'clear'
+        ? { type: 'image_source_clear', block: { id: 'image' } }
+        : { type: 'image_set', block: { id: 'image' }, source }
+    ])
+  )
+  expect(response.status).toBe(200)
+  const { data: receipt } = await response.json()
+  return { ...current, receipt }
+}
+
 async function committedImageMove() {
   featureAuthority()
   const current = fixture({}, true)
@@ -1542,6 +1697,347 @@ describe('dynamic draft and published edit owner', () => {
   beforeEach(() => vi.clearAllMocks())
 
   afterEach(() => vi.unstubAllGlobals())
+
+  it.each([
+    'full',
+    'reversed evidence',
+    'before commit',
+    'after commit',
+    'two images'
+  ] as const)(
+    'restores the Round 2 layout and replays redo without another save: %s',
+    async (scenario) => {
+      featureAuthority()
+      let loseResponse = false
+      let failMedia = false
+      const { invoke, edit, state, db } = fixture(
+        {
+          checkpoint: async (point) => {
+            if (point !== 'after_commit' || !loseResponse) return
+            loseResponse = false
+            throw new Error('DEPENDENCY_UNAVAILABLE')
+          }
+        },
+        true
+      )
+      const upload = { source: 'upload' as const, jobId: randomUUID() }
+      const unsplash = { source: 'unsplash' as const, id: 'controlled-photo' }
+      const image = (src: string) => ({
+        kind: 'image' as const,
+        src,
+        width: 800,
+        height: 600,
+        blurhash: 'trusted'
+      })
+      const images = new Map([
+        [
+          mediaSourceKey(upload),
+          image('https://imagedelivery.net/account/upload/public')
+        ],
+        [
+          mediaSourceKey(unsplash),
+          image('https://images.unsplash.com/controlled-photo')
+        ]
+      ])
+      const videos =
+        scenario === 'two images'
+          ? []
+          : [
+              {
+                source: 'internal' as const,
+                videoId: 'film',
+                languageId: '529'
+              },
+              { source: 'mux' as const, videoId: 'ready-upload' },
+              { source: 'youTube' as const, videoId: 'abcdefghijk' }
+            ]
+      vi.mocked(resolveEditMedia).mockImplementation(async () => {
+        if (failMedia) {
+          failMedia = false
+          throw new Error('DEPENDENCY_UNAVAILABLE')
+        }
+        const sources = new Map<string, ReadyMedia>(images)
+        for (const row of state().blocks) {
+          if (row.typename !== 'ImageBlock' || !row.src) continue
+          for (const source of ['existingImage', 'history'] as const)
+            sources.set(
+              mediaSourceKey({ source, blockId: row.id }),
+              image(row.src)
+            )
+        }
+        for (const source of videos)
+          sources.set(mediaSourceKey(source), {
+            kind: 'video',
+            source: source.source,
+            videoId: source.videoId,
+            videoVariantLanguageId:
+              source.source === 'internal' ? source.languageId : null,
+            title: 'Controlled video',
+            description: null,
+            image: null,
+            duration: 60,
+            subtitleLanguageIds: [],
+            subtitleStatus: 'ready'
+          })
+        return {
+          sources:
+            scenario === 'reversed evidence'
+              ? new Map([...sources].reverse())
+              : sources,
+          requiresMediaLibrary: false,
+          website: false,
+          languageId: '529'
+        }
+      })
+      const decide = vi.mocked(globalThis.fetch).getMockImplementation()!
+      vi.mocked(globalThis.fetch).mockImplementation(async (url, options) =>
+        url === config.authoringUrl
+          ? decide(url, options)
+          : Response.json({ data: { requiresMediaLibrary: false } })
+      )
+      const save = async (commands: EditInput['commands']) => {
+        const response = await invoke(edit(commands))
+        const result = await response.json()
+        expect(response.status, JSON.stringify(result)).toBe(200)
+        expect(result.data.kind).toBe('historical_receipt')
+        return operationReceipt.parse(result.data)
+      }
+      await save([
+        { type: 'typography_set', blockId: 'text', content: 'Saved smoke text' }
+      ])
+      const inventoryCommands: EditInput['commands'] = [
+        {
+          type: 'block_add',
+          key: 'button',
+          card: { id: 'card' },
+          placement: { position: 'end' },
+          content: { kind: 'button', label: 'Continue' }
+        },
+        {
+          type: 'block_add',
+          key: 'spacer',
+          card: { id: 'card' },
+          placement: { position: 'end' },
+          content: { kind: 'spacer', spacing: 40 }
+        },
+        {
+          type: 'block_add',
+          key: 'poll',
+          card: { id: 'card' },
+          placement: { position: 'end' },
+          content: {
+            kind: 'poll',
+            options: [
+              { key: 'yes', label: 'Yes' },
+              { key: 'no', label: 'No' }
+            ]
+          }
+        },
+        {
+          type: 'block_add',
+          key: 'choices',
+          card: { id: 'card' },
+          placement: { position: 'end' },
+          content: {
+            kind: 'multiselect',
+            options: [
+              { key: 'one', label: 'One' },
+              { key: 'two', label: 'Two' }
+            ]
+          }
+        },
+        {
+          type: 'block_add',
+          key: 'response',
+          card: { id: 'card' },
+          placement: { position: 'end' },
+          content: { kind: 'response', label: 'Your response' }
+        },
+        ...['upload', 'unsplash'].map((key) => ({
+          type: 'block_add' as const,
+          key,
+          card: { id: 'card' },
+          placement: { position: 'end' as const },
+          content: { kind: 'image' as const }
+        })),
+        ...videos.flatMap((source, index): EditInput['commands'] => [
+          {
+            type: 'step_add',
+            key: `step_${index}`,
+            cardKey: `card_${index}`,
+            placement: { position: 'end' },
+            content: [{ key: `video_${index}`, content: { kind: 'video' } }]
+          },
+          {
+            type: 'video_source_set',
+            block: { local: `video_${index}` },
+            source
+          }
+        ])
+      ]
+      const inventory = await save(
+        scenario === 'two images'
+          ? inventoryCommands.filter(
+              (command) =>
+                'key' in command && ['upload', 'unsplash'].includes(command.key)
+            )
+          : inventoryCommands
+      )
+      await save([
+        {
+          type: 'image_set',
+          block: { id: inventory.idMap.upload },
+          source: upload,
+          alt: 'Uploaded image'
+        },
+        {
+          type: 'image_set',
+          block: { id: inventory.idMap.unsplash },
+          source: unsplash,
+          alt: 'Unsplash image'
+        }
+      ])
+      const liveLayout = () =>
+        structuredClone(
+          state().blocks.filter(({ deletedAt }) => deletedAt === null)
+        )
+      const readLayout = async () => {
+        const revision = await db.journeyRevision.findUnique({
+          where: { journeyId: 'journey' }
+        })
+        expect(revision?.revision).toBe(state().revision)
+        return structuredClone(
+          await db.block.findMany({
+            where: { journeyId: 'journey', deletedAt: null }
+          })
+        )
+      }
+      const before = liveLayout()
+      const beforeRead = await readLayout()
+      const duplicated = await save([
+        {
+          type: 'block_duplicate',
+          source: { id: 'text' },
+          key: 'text_copy',
+          placement: { position: 'after', anchor: { id: 'text' } }
+        },
+        {
+          type: 'step_duplicate',
+          source: { id: 'step' },
+          key: 'step_copy',
+          placement: { position: 'after', anchor: { id: 'step' } }
+        }
+      ])
+      const after = liveLayout()
+      for (const mapping of duplicated.duplicateMaps?.step_copy ?? []) {
+        const source = after.find(({ id }) => id === mapping.sourceId)!
+        const copy = after.find(({ id }) => id === mapping.blockId)!
+        expect(copy.typename).toBe(source.typename)
+        if (source.typename === 'StepBlock') continue
+        expect(copy).toMatchObject({
+          parentBlockId: duplicated.duplicateMaps?.step_copy.find(
+            ({ sourceId }) => sourceId === source.parentBlockId
+          )?.blockId,
+          parentOrder: source.parentOrder,
+          content: source.content,
+          label: source.label,
+          src: source.src,
+          alt: source.alt
+        })
+      }
+      const afterRead = await readLayout()
+      const siblings = (parentBlockId: string | null) =>
+        liveLayout()
+          .filter((row) => row.parentBlockId === parentBlockId)
+          .sort((a, b) => a.parentOrder! - b.parentOrder!)
+          .map(({ id }) => id)
+      expect(siblings(null)).toEqual([
+        'step',
+        duplicated.idMap.step_copy,
+        ...videos.map((_, index) => inventory.idMap[`step_${index}`])
+      ])
+      expect(siblings('card').slice(0, 3)).toEqual([
+        'text',
+        duplicated.idMap.text_copy,
+        'sibling'
+      ])
+      const history = async () => {
+        const response = await invoke({
+          tool: 'journey_history',
+          input: { journeyId: 'journey' }
+        })
+        expect(response.status).toBe(200)
+        return historyResult.parse((await response.json()).data)
+      }
+      for (const tool of ['journey_undo', 'journey_redo'] as const) {
+        const description = await history()
+        const entryId =
+          tool === 'journey_undo'
+            ? description.undoEntryId
+            : description.redoEntryId
+        expect(entryId).toBe(duplicated.historyId)
+        if (!entryId) throw new Error('Missing next history entry')
+        const request: Extract<
+          ReadRequest,
+          { tool: 'journey_undo' | 'journey_redo' }
+        > = {
+          tool,
+          input: {
+            journeyId: 'journey',
+            expectedRevision: description.revision,
+            entryId,
+            idempotencyKey: randomUUID()
+          }
+        }
+        if (
+          tool === 'journey_redo' &&
+          ['before commit', 'after commit'].includes(scenario)
+        ) {
+          failMedia = scenario === 'before commit'
+          loseResponse = scenario === 'after commit'
+          const beforeAttempt = structuredClone(state())
+          const failed = await invoke(request)
+          expect(failed.status).toBe(403)
+          expect(await failed.json()).toEqual({
+            error: 'DEPENDENCY_UNAVAILABLE'
+          })
+          expect(await readLayout()).toEqual(
+            scenario === 'before commit' ? beforeRead : afterRead
+          )
+          if (scenario === 'before commit')
+            expect(state()).toEqual(beforeAttempt)
+          else
+            expect(state().operations).toHaveLength(
+              beforeAttempt.operations.length + 1
+            )
+        }
+        const response = await invoke(request)
+        const result = await response.json()
+        expect(response.status, JSON.stringify(result)).toBe(200)
+        expect(result.data).toMatchObject({
+          kind: 'historical_receipt',
+          historyAction: tool === 'journey_undo' ? 'undo' : 'redo'
+        })
+        expect(liveLayout()).toEqual(tool === 'journey_undo' ? before : after)
+        expect(await readLayout()).toEqual(
+          tool === 'journey_undo' ? beforeRead : afterRead
+        )
+        expect(
+          state()
+            .events.map(({ kind }) => kind)
+            .slice(-2)
+        ).toEqual(tool === 'journey_undo' ? ['edit', 'undo'] : ['undo', 'redo'])
+        const committed = structuredClone(state())
+        const replay = await invoke(request)
+        expect(await replay.json()).toEqual(result)
+        expect(state()).toEqual(committed)
+        expect(
+          (await invoke(request, {}, 'output', fingerprint(result.data))).status
+        ).toBe(200)
+        expect(state()).toEqual(committed)
+      }
+    }
+  )
 
   it('saves the chosen catalog language ID with translated content in one batch', async () => {
     const { db, journey, invoke, edit, state } = fixture()
@@ -2299,6 +2795,168 @@ describe('dynamic draft and published edit owner', () => {
     expect(db.mcpEditAudit.create).toHaveBeenCalledTimes(8)
   })
 
+  it.each([
+    { cover: false, parentOrder: 0, fullscreen: true },
+    { cover: false, parentOrder: 0, fullscreen: false },
+    { cover: true, parentOrder: null, fullscreen: false },
+    { cover: true, parentOrder: 0, fullscreen: false }
+  ])(
+    'rechecks foreground composition on spacer redo, cover: $cover, order: $parentOrder, fullscreen: $fullscreen',
+    async ({ cover, parentOrder, fullscreen }) => {
+      const { db, invoke, edit, state } = fixture()
+      await db.block.update({
+        where: { id: 'sibling' },
+        data: { deletedAt: new Date() }
+      })
+      await db.block.update({
+        where: { id: 'card' },
+        data: { fullscreen }
+      })
+      const added = await invoke(
+        edit([
+          {
+            type: 'block_add',
+            key: 'spacer',
+            cardId: 'card',
+            placement: { position: 'end' },
+            block: { kind: 'spacer' }
+          }
+        ])
+      )
+      expect(added.status).toBe(200)
+      const { data: saved } = await added.json()
+      const historyRequest = (
+        tool: 'journey_undo' | 'journey_redo'
+      ): ReadRequest => ({
+        tool,
+        input: {
+          journeyId: 'journey',
+          entryId: saved.historyId,
+          expectedRevision: state().revision.toString(),
+          idempotencyKey: randomUUID()
+        }
+      })
+      expect((await invoke(historyRequest('journey_undo'))).status).toBe(200)
+      await db.block.update({
+        where: { id: 'text' },
+        data: { deletedAt: new Date() }
+      })
+      await db.block.create({
+        data: {
+          id: 'human-video',
+          journeyId: 'journey',
+          typename: 'VideoBlock',
+          parentBlockId: 'card',
+          parentOrder
+        }
+      })
+      if (cover)
+        await db.block.update({
+          where: { id: 'card' },
+          data: { coverBlockId: 'human-video' }
+        })
+      const before = structuredClone(state())
+      const redone = await invoke(historyRequest('journey_redo'))
+      expect(redone.status).toBe(200)
+      if (!cover) {
+        expect(await redone.json()).toMatchObject({
+          data: { code: 'HISTORY_CONFLICT' }
+        })
+        expect(state()).toEqual(before)
+        const description = await invoke({
+          tool: 'journey_history',
+          input: { journeyId: 'journey' }
+        })
+        expect(await description.json()).toMatchObject({
+          data: { undoEntryId: null, redoEntryId: saved.historyId }
+        })
+        return
+      }
+      expect(
+        state().blocks.find(({ id }) => id === saved.idMap.spacer)
+      ).toMatchObject({ deletedAt: null, parentOrder: 1 })
+      expect(state().history[0].undone).toBe(false)
+      expect(state().revision).toBeGreaterThan(before.revision)
+    }
+  )
+
+  it.each([false, true])(
+    'rechecks structural spacer redo after an ordered video cover is cleared: %s',
+    async (clearCover) => {
+      const { db, invoke, edit, state } = fixture()
+      await db.block.update({
+        where: { id: 'sibling' },
+        data: { deletedAt: new Date() }
+      })
+      await db.block.update({
+        where: { id: 'text' },
+        data: { typename: 'VideoBlock', content: null }
+      })
+      await db.block.update({
+        where: { id: 'card' },
+        data: { coverBlockId: 'text', fullscreen: false }
+      })
+      const added = await invoke(
+        edit([
+          {
+            type: 'block_add',
+            key: 'spacer',
+            card: { id: 'card' },
+            placement: { position: 'end' },
+            content: { kind: 'spacer' }
+          }
+        ])
+      )
+      expect(added.status).toBe(200)
+      const { data: saved } = await added.json()
+      expect(state().history[0].changes).toMatchObject([
+        { type: 'structure_restore' }
+      ])
+      const historyRequest = (
+        tool: 'journey_undo' | 'journey_redo'
+      ): ReadRequest => ({
+        tool,
+        input: {
+          journeyId: 'journey',
+          entryId: saved.historyId,
+          expectedRevision: state().revision.toString(),
+          idempotencyKey: randomUUID()
+        }
+      })
+      expect((await invoke(historyRequest('journey_undo'))).status).toBe(200)
+      if (clearCover)
+        await db.block.update({
+          where: { id: 'card' },
+          data: { coverBlockId: null }
+        })
+      const before = structuredClone(state())
+      const redone = await invoke(historyRequest('journey_redo'))
+      expect(redone.status).toBe(200)
+      if (clearCover) {
+        expect(await redone.json()).toMatchObject({
+          data: { code: 'HISTORY_CONFLICT' }
+        })
+        expect(state()).toEqual(before)
+        const description = await invoke({
+          tool: 'journey_history',
+          input: { journeyId: 'journey' }
+        })
+        expect(await description.json()).toMatchObject({
+          data: { undoEntryId: null, redoEntryId: saved.historyId }
+        })
+        return
+      }
+      expect(
+        state().blocks.find(({ id }) => id === saved.idMap.spacer)
+      ).toMatchObject({ deletedAt: null, parentOrder: 1 })
+      expect(state().blocks.find(({ id }) => id === 'text')).toEqual(
+        before.blocks.find(({ id }) => id === 'text')
+      )
+      expect(state().history[0].undone).toBe(false)
+      expect(state().revision).toBe(before.revision + 1n)
+    }
+  )
+
   it('rejects history conflicts with a subsequent human value even with a fresh revision', async () => {
     const { db, invoke, edit, state } = fixture()
     const { data } = await (await invoke(edit())).json()
@@ -2640,9 +3298,676 @@ describe('dynamic draft and published edit owner', () => {
     ).toMatchObject({ media: false })
   })
 
-  it('returns the saved image-move receipt for output and exact retry after clearing its source', async () => {
+  it.each(['open', 'closed'] as const)(
+    'keeps typography redo available beside an unsupported video undo with the Media gate %s',
+    async (gate) => {
+      const { invoke, edit, state } = fixture({}, true)
+      Object.assign(state().blocks.find((row) => row.id === 'sibling')!, {
+        typename: 'VideoBlock',
+        content: null,
+        source: 'cloudflare',
+        videoId: 'legacy-video'
+      })
+      const removed = await invoke(
+        edit([{ type: 'block_remove', block: { id: 'sibling' } }])
+      )
+      expect(removed.status).toBe(200)
+      const { data: removal } = await removed.json()
+      const changed = await invoke(edit())
+      expect(changed.status).toBe(200)
+      const { data: typography } = await changed.json()
+      expect(
+        (
+          await invoke({
+            tool: 'journey_undo',
+            input: {
+              journeyId: 'journey',
+              entryId: typography.historyId,
+              expectedRevision: state().revision.toString(),
+              idempotencyKey: randomUUID()
+            }
+          })
+        ).status
+      ).toBe(200)
+      const authority = vi.mocked(postJson).getMockImplementation()!
+      vi.mocked(postJson).mockImplementation(async (url, body, token) => {
+        if (
+          gate === 'closed' &&
+          url.endsWith('/prepare') &&
+          (body as { media?: boolean }).media
+        )
+          throw new Error('ACCESS_DENIED_OR_NOT_FOUND')
+        return authority(url, body, token)
+      })
+      const fetch = vi.fn().mockRejectedValue(new Error('Media unavailable'))
+      vi.stubGlobal('fetch', fetch)
+      const before = structuredClone(state())
+      const request: ReadRequest = {
+        tool: 'journey_history',
+        input: { journeyId: 'journey' }
+      }
+
+      const response = await invoke(request)
+
+      expect(response.status).toBe(200)
+      const { data: description } = await response.json()
+      expect(description).toMatchObject({
+        undoEntryId: removal.historyId,
+        redoEntryId: typography.historyId,
+        entries: [
+          { entryId: removal.historyId, state: 'undo', eligible: false },
+          {
+            entryId: typography.historyId,
+            state: 'redo',
+            eligible: true,
+            requiredFeatures: []
+          }
+        ]
+      })
+      expect(
+        (await invoke(request, {}, 'output', fingerprint(description))).status
+      ).toBe(200)
+      expect(fetch).not.toHaveBeenCalled()
+      expect(state()).toEqual(before)
+      vi.mocked(postJson).mockImplementation(authority)
+      const redone = await invoke({
+        tool: 'journey_redo',
+        input: {
+          journeyId: 'journey',
+          entryId: typography.historyId,
+          expectedRevision: state().revision.toString(),
+          idempotencyKey: randomUUID()
+        }
+      })
+      expect(redone.status).toBe(200)
+      expect(state().blocks.find((row) => row.id === 'text')?.content).toBe(
+        'Changed'
+      )
+    }
+  )
+
+  it.each([
+    { stage: 'read', direction: 'undo' },
+    { stage: 'read', direction: 'redo' },
+    { stage: 'output', direction: 'undo' },
+    { stage: 'output', direction: 'redo' }
+  ] as const)(
+    'allows a competing same-Journey write while $stage history $direction Media inspection is pending',
+    async ({ stage, direction }) => {
+      const { db, invoke, state, receipt } = await savedImageEdit(
+        direction === 'undo' ? 'clear' : 'set'
+      )
+      if (direction === 'redo')
+        expect(
+          (
+            await invoke({
+              tool: 'journey_undo',
+              input: {
+                journeyId: 'journey',
+                entryId: receipt.historyId,
+                expectedRevision: state().revision.toString(),
+                idempotencyKey: randomUUID()
+              }
+            })
+          ).status
+        ).toBe(200)
+      const request: ReadRequest = {
+        tool: 'journey_history',
+        input: { journeyId: 'journey' }
+      }
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async () =>
+          Response.json({ data: { requiresMediaLibrary: false } })
+        )
+      )
+      const { data: description } = await (await invoke(request)).json()
+      const transaction = db.$transaction.getMockImplementation()!
+      let transactionFinished = Promise.resolve()
+      db.$transaction.mockImplementation(async (...args) => {
+        const previous = transactionFinished
+        let release!: () => void
+        transactionFinished = new Promise<void>((resolve) => {
+          release = resolve
+        })
+        await previous
+        try {
+          return await transaction(...args)
+        } finally {
+          release()
+        }
+      })
+      let inspectionStarted!: () => void
+      const inspecting = new Promise<void>((resolve) => {
+        inspectionStarted = resolve
+      })
+      let releaseInspection!: () => void
+      const inspection = new Promise<void>((resolve) => {
+        releaseInspection = resolve
+      })
+      vi.mocked(globalThis.fetch).mockImplementation(async () => {
+        inspectionStarted()
+        await inspection
+        return Response.json({ data: { requiresMediaLibrary: false } })
+      })
+      const pending = invoke(request, {}, stage, fingerprint(description))
+      await inspecting
+      const save = db.$transaction((tx) =>
+        tx.block.update({
+          where: { id: 'text' },
+          data: { content: 'Concurrent Admin save' }
+        })
+      )
+      try {
+        const saved = await Promise.race([
+          save.then(() => true),
+          new Promise<boolean>((resolve) =>
+            setTimeout(() => resolve(false), 200)
+          )
+        ])
+        expect(saved).toBe(true)
+        expect(state().blocks.find(({ id }) => id === 'text')?.content).toBe(
+          'Concurrent Admin save'
+        )
+      } finally {
+        releaseInspection()
+        await save
+        const response = await pending
+        expect(response.status).toBe(stage === 'read' ? 200 : 403)
+        if (stage === 'read')
+          expect((await response.json()).data.entries[0].eligible).toBe(false)
+      }
+    }
+  )
+
+  it.each(['selection', 'restored side', 'authorization'] as const)(
+    'rejects stale history provenance when %s changes during inspection',
+    async (change) => {
+      const { invoke, state, journey } = await savedImageEdit('clear')
+      const request: ReadRequest = {
+        tool: 'journey_history',
+        input: { journeyId: 'journey' }
+      }
+      let inspectionStarted!: () => void
+      const inspecting = new Promise<void>((resolve) => {
+        inspectionStarted = resolve
+      })
+      let releaseInspection!: () => void
+      const inspection = new Promise<void>((resolve) => {
+        releaseInspection = resolve
+      })
+      const fetch = vi.fn(async () => {
+        inspectionStarted()
+        await inspection
+        return Response.json({ data: { requiresMediaLibrary: false } })
+      })
+      vi.stubGlobal('fetch', fetch)
+      const pending = invoke(request)
+      await inspecting
+      const entry = state().history[0]
+      if (change === 'selection') entry.id = randomUUID()
+      if (change === 'restored side')
+        entry.changes = JSON.parse(
+          JSON.stringify(entry.changes).replace('/asset/', '/replacement/')
+        ) as Prisma.JsonValue
+      if (change === 'authorization') journey.aiEditingEnabled = false
+      releaseInspection()
+      const response = await pending
+      if (change === 'authorization') {
+        expect(response.status).toBe(403)
+      } else {
+        expect(response.status).toBe(200)
+        expect((await response.json()).data.entries[0].eligible).toBe(false)
+      }
+      expect(fetch).toHaveBeenCalledTimes(1)
+    }
+  )
+
+  it.each(['stalled', 'stalled body', 'slow passes'] as const)(
+    'keeps typography redo available within one inspection budget with %s Media',
+    async (latency) => {
+      const { invoke, edit, state, receipt, journey } =
+        await savedImageEdit('clear')
+      const { data: typography } = await (await invoke(edit())).json()
+      expect(
+        (
+          await invoke({
+            tool: 'journey_undo',
+            input: {
+              journeyId: 'journey',
+              entryId: typography.historyId,
+              expectedRevision: state().revision.toString(),
+              idempotencyKey: randomUUID()
+            }
+          })
+        ).status
+      ).toBe(200)
+      vi.useFakeTimers()
+      const timeout = vi
+        .spyOn(AbortSignal, 'timeout')
+        .mockImplementation((ms) => {
+          const controller = new AbortController()
+          setTimeout(
+            () => controller.abort(new Error('Inspection timed out')),
+            ms
+          )
+          return controller.signal
+        })
+      const fetch = vi.fn<typeof globalThis.fetch>(async (_url, options) => {
+        const signal = options!.signal!
+        signal.throwIfAborted()
+        if (latency === 'stalled body')
+          return new Response(
+            new ReadableStream({
+              start(controller) {
+                signal.addEventListener(
+                  'abort',
+                  () => controller.error(signal.reason),
+                  { once: true }
+                )
+              }
+            })
+          )
+        return new Promise<Response>((resolve, reject) => {
+          signal.addEventListener(
+            'abort',
+            () => reject(new Error('Inspection timed out')),
+            { once: true }
+          )
+          if (latency === 'slow passes')
+            setTimeout(
+              () =>
+                resolve(
+                  Response.json({ data: { requiresMediaLibrary: true } })
+                ),
+              2000
+            )
+        })
+      })
+      vi.stubGlobal('fetch', fetch)
+      const request: ReadRequest = {
+        tool: 'journey_history',
+        input: { journeyId: 'journey' }
+      }
+      const before = structuredClone(state())
+      const relay = async (
+        stage: 'read' | 'output',
+        dataHash?: string,
+        status = 200
+      ) => {
+        let response: Response | undefined
+        const pending = invoke(request, {}, stage, dataHash).then((value) => {
+          response = value
+          return value
+        })
+        await vi.advanceTimersByTimeAsync(3500)
+        try {
+          expect(response?.status).toBe(status)
+          return response!
+        } finally {
+          await vi.runAllTimersAsync()
+          await pending
+        }
+      }
+      try {
+        const { data: description } = await (await relay('read')).json()
+        expect(description).toMatchObject({
+          undoEntryId: receipt.historyId,
+          redoEntryId: typography.historyId,
+          entries: [
+            {
+              entryId: receipt.historyId,
+              state: 'undo',
+              eligible: latency === 'slow passes',
+              ...(latency === 'slow passes'
+                ? { requiredFeatures: ['mediaLibrary'] }
+                : {})
+            },
+            {
+              entryId: typography.historyId,
+              state: 'redo',
+              eligible: true,
+              requiredFeatures: []
+            }
+          ]
+        })
+        await relay('output', fingerprint(description))
+        expect(state()).toEqual(before)
+        await relay(
+          'output',
+          fingerprint({ ...description, revision: '0' }),
+          403
+        )
+        journey.aiEditingEnabled = false
+        expect(
+          (await invoke(request, {}, 'output', fingerprint(description))).status
+        ).toBe(403)
+      } finally {
+        timeout.mockRestore()
+        vi.useRealTimers()
+      }
+    }
+  )
+
+  it('withholds image undo beside typography redo after the initial Media gate denial', async () => {
+    const { invoke, edit, state, receipt, journey } =
+      await savedImageEdit('clear')
+    const { data: typography } = await (await invoke(edit())).json()
+    expect(
+      (
+        await invoke({
+          tool: 'journey_undo',
+          input: {
+            journeyId: 'journey',
+            entryId: typography.historyId,
+            expectedRevision: state().revision.toString(),
+            idempotencyKey: randomUUID()
+          }
+        })
+      ).status
+    ).toBe(200)
+    const authority = vi.mocked(postJson).getMockImplementation()!
+    vi.mocked(postJson).mockImplementation(async (url, body, token) => {
+      if (url.endsWith('/prepare') && (body as { media?: boolean }).media)
+        throw new Error('ACCESS_DENIED_OR_NOT_FOUND')
+      return authority(url, body, token)
+    })
+    const fetch = vi.fn().mockRejectedValue(new Error('Media unavailable'))
+    vi.stubGlobal('fetch', fetch)
+    const before = structuredClone(state())
+    const request: ReadRequest = {
+      tool: 'journey_history',
+      input: { journeyId: 'journey' }
+    }
+    expect((await invoke(request)).status).toBe(403)
+    expect(postJson).toHaveBeenCalledWith(
+      expect.stringContaining('/prepare'),
+      expect.objectContaining({ stage: 'read', media: true }),
+      expect.any(String)
+    )
+    vi.mocked(postJson).mockClear()
+    const refreshed = await invoke(request, {}, 'read', undefined, '2', true)
+    expect(refreshed.status).toBe(200)
+    const { data: owner } = await refreshed.json()
+    expect(owner).toMatchObject({
+      undoEntryId: receipt.historyId,
+      redoEntryId: typography.historyId,
+      entries: [
+        { entryId: receipt.historyId, eligible: false },
+        { entryId: typography.historyId, eligible: true, requiredFeatures: [] }
+      ]
+    })
+    expect(
+      (await invoke(request, {}, 'output', fingerprint(owner), '2', true))
+        .status
+    ).toBe(200)
+    for (const stage of ['read', 'output'])
+      expect(postJson).toHaveBeenCalledWith(
+        expect.stringContaining('/prepare'),
+        expect.objectContaining({ stage, media: false }),
+        expect.any(String)
+      )
+    expect(
+      (await invoke(request, {}, 'output', fingerprint({}), '2', true)).status
+    ).toBe(403)
+    journey.aiEditingEnabled = false
+    expect(
+      (await invoke(request, {}, 'output', fingerprint(owner), '2', true))
+        .status
+    ).toBe(403)
+    expect(fetch).not.toHaveBeenCalled()
+    expect(state()).toEqual(before)
+  })
+
+  it('withholds Media restores on refresh after inspections succeed during read and stall only during output', async () => {
+    const { invoke, edit, state, receipt, journey } =
+      await savedImageEdit('clear')
+    const { data: typography } = await (await invoke(edit())).json()
+    expect(
+      (
+        await invoke({
+          tool: 'journey_undo',
+          input: {
+            journeyId: 'journey',
+            entryId: typography.historyId,
+            expectedRevision: state().revision.toString(),
+            idempotencyKey: randomUUID()
+          }
+        })
+      ).status
+    ).toBe(200)
+    const request: ReadRequest = {
+      tool: 'journey_history',
+      input: { journeyId: 'journey' }
+    }
+    const fetch = vi
+      .fn<typeof globalThis.fetch>()
+      .mockImplementation(async () =>
+        Response.json({ data: { requiresMediaLibrary: true } })
+      )
+    vi.stubGlobal('fetch', fetch)
+    const { data: original } = await (await invoke(request)).json()
+    expect(original.entries).toMatchObject([
+      { entryId: receipt.historyId, eligible: true },
+      { entryId: typography.historyId, eligible: true }
+    ])
+    expect(fetch).toHaveBeenCalledTimes(1)
+    const before = structuredClone(state())
+    vi.useFakeTimers()
+    const timeout = vi
+      .spyOn(AbortSignal, 'timeout')
+      .mockImplementation((ms) => {
+        const controller = new AbortController()
+        setTimeout(() => controller.abort(new Error('Media stalled')), ms)
+        return controller.signal
+      })
+    fetch.mockImplementation(
+      async (_url, options) =>
+        new Promise((_resolve, reject) => {
+          options!.signal!.addEventListener(
+            'abort',
+            () => reject(new Error('Media stalled')),
+            { once: true }
+          )
+        })
+    )
+    try {
+      const stale = invoke(request, {}, 'output', fingerprint(original))
+      await vi.advanceTimersByTimeAsync(3500)
+      expect((await stale).status).toBe(403)
+      vi.mocked(postJson).mockClear()
+      const pendingRefresh = invoke(request, {}, 'read', undefined, '2', true)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(fetch).toHaveBeenCalledTimes(2)
+      const refreshed = await pendingRefresh
+      expect(refreshed.status).toBe(200)
+      const { data: freshOwner } = await refreshed.json()
+      expect(freshOwner).toMatchObject({
+        undoEntryId: receipt.historyId,
+        redoEntryId: typography.historyId,
+        entries: [
+          { entryId: receipt.historyId, eligible: false },
+          {
+            entryId: typography.historyId,
+            eligible: true,
+            requiredFeatures: []
+          }
+        ]
+      })
+      expect(
+        (
+          await invoke(
+            request,
+            {},
+            'output',
+            fingerprint(freshOwner),
+            '2',
+            true
+          )
+        ).status
+      ).toBe(200)
+      expect(fetch).toHaveBeenCalledTimes(2)
+      for (const stage of ['read', 'output'])
+        expect(postJson).toHaveBeenCalledWith(
+          expect.stringContaining('/prepare'),
+          expect.objectContaining({ stage, media: false }),
+          expect.any(String)
+        )
+      expect(state()).toEqual(before)
+      expect(
+        (await invoke(request, {}, 'output', fingerprint(original), '2', true))
+          .status
+      ).toBe(403)
+      journey.aiEditingEnabled = false
+      expect(
+        (
+          await invoke(
+            request,
+            {},
+            'output',
+            fingerprint(freshOwner),
+            '2',
+            true
+          )
+        ).status
+      ).toBe(403)
+    } finally {
+      timeout.mockRestore()
+      vi.useRealTimers()
+    }
+  })
+
+  it('keeps typography history independent of a closed Media source gate through output release', async () => {
+    const { invoke, edit } = fixture({}, true)
+    expect((await invoke(edit())).status).toBe(200)
+    const authority = vi.mocked(postJson).getMockImplementation()!
+    vi.mocked(postJson).mockImplementation(async (url, body, token) => {
+      if (url.endsWith('/prepare') && (body as { media?: boolean }).media)
+        throw new Error('ACCESS_DENIED_OR_NOT_FOUND')
+      return authority(url, body, token)
+    })
+    const request: ReadRequest = {
+      tool: 'journey_history',
+      input: { journeyId: 'journey' }
+    }
+
+    const response = await invoke(request)
+
+    expect(response.status).toBe(200)
+    const { data: description } = await response.json()
+    expect(description.entries[0]).toMatchObject({
+      eligible: true,
+      requiredFeatures: []
+    })
+    expect(
+      (await invoke(request, {}, 'output', fingerprint(description))).status
+    ).toBe(200)
+  })
+
+  it.each(['undo', 'redo'] as const)(
+    'keeps an image-clear %s independent of a closed Media source gate through output release',
+    async (direction) => {
+      const { invoke, state, receipt } = await savedImageEdit(
+        direction === 'undo' ? 'set' : 'clear'
+      )
+      if (direction === 'redo')
+        expect(
+          (
+            await invoke({
+              tool: 'journey_undo',
+              input: {
+                journeyId: 'journey',
+                entryId: receipt.historyId,
+                expectedRevision: state().revision.toString(),
+                idempotencyKey: randomUUID()
+              }
+            })
+          ).status
+        ).toBe(200)
+      const authority = vi.mocked(postJson).getMockImplementation()!
+      vi.mocked(postJson).mockImplementation(async (url, body, token) => {
+        if (url.endsWith('/prepare') && (body as { media?: boolean }).media)
+          throw new Error('ACCESS_DENIED_OR_NOT_FOUND')
+        return authority(url, body, token)
+      })
+      const request: ReadRequest = {
+        tool: 'journey_history',
+        input: { journeyId: 'journey' }
+      }
+
+      const response = await invoke(request)
+
+      expect(response.status).toBe(200)
+      const { data: description } = await response.json()
+      expect(description.entries).toEqual([
+        expect.objectContaining({
+          entryId: receipt.historyId,
+          state: direction,
+          eligible: true,
+          requiredFeatures: []
+        })
+      ])
+      expect(
+        (await invoke(request, {}, 'output', fingerprint(description))).status
+      ).toBe(200)
+    }
+  )
+
+  it.each(
+    (['read', 'output'] as const).flatMap((stage) =>
+      (['unchanged', 'execution_prepared', 'after_accept'] as const).map(
+        (checkpoint) => ({ stage, checkpoint })
+      )
+    )
+  )(
+    'rechecks the next history Media dependency under owning locks at $stage when $checkpoint',
+    async ({ stage, checkpoint }) => {
+      let changeHistory = false
+      const { invoke, edit, state } = await savedImageEdit('clear', {
+        checkpoint: async (point) => {
+          if (!changeHistory || point !== checkpoint) return
+          changeHistory = false
+          state().history.pop()
+        }
+      })
+      expect((await invoke(edit())).status).toBe(200)
+      const request: ReadRequest = {
+        tool: 'journey_history',
+        input: { journeyId: 'journey' }
+      }
+      const fetch = vi.fn().mockRejectedValue(new Error('Media unavailable'))
+      vi.stubGlobal('fetch', fetch)
+      const authority = vi.mocked(postJson).getMockImplementation()!
+      vi.mocked(postJson).mockImplementation(async (url, body, token) => {
+        if (url.endsWith('/prepare') && (body as { media?: boolean }).media)
+          throw new Error('ACCESS_DENIED_OR_NOT_FOUND')
+        return authority(url, body, token)
+      })
+      const initial = await invoke(request)
+      expect(initial.status).toBe(200)
+      const { data: description } = await initial.json()
+      expect(description.entries[1]).toMatchObject({
+        eligible: true,
+        requiredFeatures: []
+      })
+      changeHistory = checkpoint !== 'unchanged'
+      const response = await invoke(
+        request,
+        {},
+        stage,
+        fingerprint(description)
+      )
+      expect(response.status).toBe(checkpoint === 'unchanged' ? 200 : 403)
+      expect(fetch).not.toHaveBeenCalled()
+    }
+  )
+
+  it('returns the saved image-move receipt for output and exact retry while Media is unavailable', async () => {
     const { invoke, state, request, receipt } = await committedImageMove()
     const committed = structuredClone(state())
+    vi.mocked(resolveEditMedia).mockRejectedValue(
+      new Error('DEPENDENCY_UNAVAILABLE')
+    )
 
     const output = await invoke(request, {}, 'output', fingerprint(receipt))
     expect(await output.json()).toEqual({ permitId: expect.any(String) })
@@ -2675,8 +4000,68 @@ describe('dynamic draft and published edit owner', () => {
 
     expect(response.status).toBe(403)
     expect(await response.json()).toEqual({ error: 'DEPENDENCY_UNAVAILABLE' })
+    expect(resolveEditMedia).toHaveBeenCalledOnce()
+    expect(
+      vi.mocked(postJson).mock.calls.some(([url]) => url.endsWith('/accept'))
+    ).toBe(false)
     expect(state()).toEqual(before)
   })
+
+  it.each(['media resolution', 'acceptance'] as const)(
+    'rejects a fresh media edit when its revision changes during %s',
+    async (boundary) => {
+      let change: () => Promise<void> = async () => undefined
+      const { db, invoke, edit, state } = fixture(
+        {
+          checkpoint: async (point) => {
+            if (point === 'after_accept' && boundary === 'acceptance')
+              await change()
+          }
+        },
+        true
+      )
+      await db.block.create({
+        data: {
+          id: 'image',
+          journeyId: 'journey',
+          typename: 'ImageBlock',
+          parentBlockId: 'card',
+          parentOrder: 2
+        }
+      })
+      change = async () => {
+        await db.block.update({
+          where: { id: 'text' },
+          data: { content: 'Human' }
+        })
+      }
+      vi.mocked(resolveEditMedia).mockImplementation(async () => {
+        if (boundary === 'media resolution') await change()
+        return {
+          requiresMediaLibrary: false,
+          website: false,
+          sources: new Map()
+        }
+      })
+
+      const response = await invoke(
+        edit([{ type: 'image_set', block: { id: 'image' }, alt: 'New alt' }])
+      )
+
+      expect(response.status).toBe(200)
+      expect((await response.json()).data).toMatchObject({
+        kind: 'operation_failure',
+        code: 'REVISION_CONFLICT'
+      })
+      expect(resolveEditMedia).toHaveBeenCalledOnce()
+      expect(state().blocks.find(({ id }) => id === 'text')?.content).toBe(
+        'Human'
+      )
+      expect(state().operations).toHaveLength(0)
+      expect(state().history).toHaveLength(0)
+      expect(state().events).toHaveLength(0)
+    }
+  )
 
   it('rejects changed media payloads and mismatched output without resolving the cleared source', async () => {
     const { invoke, state, request, receipt } = await committedImageMove()
@@ -2774,7 +4159,12 @@ describe('dynamic draft and published edit owner', () => {
     }
   )
 
-  it.each(['resolution', 'resolution rejection', 'acceptance'] as const)(
+  it.each([
+    'resolution',
+    'resolution rejection',
+    'dependency loss',
+    'acceptance'
+  ] as const)(
     'returns a concurrent media save when its key appears during %s',
     async (boundary) => {
       featureAuthority()
@@ -2824,6 +4214,8 @@ describe('dynamic draft and published edit owner', () => {
         if (boundary !== 'acceptance') await compete()
         if (boundary === 'resolution rejection' && initialResolution)
           throw new Error('ACCESS_DENIED_OR_NOT_FOUND')
+        if (boundary === 'dependency loss' && initialResolution)
+          throw new Error('DEPENDENCY_UNAVAILABLE')
         return {
           requiresMediaLibrary: true,
           website: false,
@@ -2853,6 +4245,173 @@ describe('dynamic draft and published edit owner', () => {
       expect(
         state().blocks.find(({ id }) => id === source.blockId)?.src
       ).toBeNull()
+    }
+  )
+
+  it.each(['undo', 'redo'] as const)(
+    'reports the Media requirement for the restored side of an image %s and preserves output authorization',
+    async (direction) => {
+      const authority = featureAuthority()
+      let disableAtCommit = false
+      const { db, invoke, edit, state, journey } = fixture(
+        {
+          checkpoint: async (point) => {
+            if (point === 'after_accept' && disableAtCommit)
+              authority.disabled.add('mediaLibrary')
+          }
+        },
+        true
+      )
+      const src = 'https://imagedelivery.net/account/asset/public'
+      await db.block.create({
+        data: {
+          id: 'image',
+          journeyId: 'journey',
+          typename: 'ImageBlock',
+          parentBlockId: 'card',
+          parentOrder: 2,
+          src: direction === 'undo' ? src : null,
+          width: 800,
+          height: 600,
+          blurhash: 'trusted'
+        }
+      })
+      vi.mocked(resolveEditMedia).mockResolvedValue({
+        requiresMediaLibrary: false,
+        website: false,
+        sources: new Map([
+          [
+            mediaSourceKey({ source: 'library', id: 'asset' }),
+            { kind: 'image', src, width: 800, height: 600, blurhash: 'trusted' }
+          ]
+        ])
+      })
+      const source = { source: 'library' as const, id: 'asset' }
+      const response = await invoke(
+        edit([
+          direction === 'undo'
+            ? { type: 'image_source_clear', block: { id: 'image' } }
+            : { type: 'image_set', block: { id: 'image' }, source }
+        ])
+      )
+      expect(response.status).toBe(200)
+      const { data: receipt } = await response.json()
+      if (direction === 'redo')
+        expect(
+          (
+            await invoke({
+              tool: 'journey_undo',
+              input: {
+                journeyId: 'journey',
+                entryId: receipt.historyId,
+                expectedRevision: state().revision.toString(),
+                idempotencyKey: randomUUID()
+              }
+            })
+          ).status
+        ).toBe(200)
+      const request: ReadRequest = {
+        tool: 'journey_history',
+        input: { journeyId: 'journey' }
+      }
+      const fetch = vi.mocked(globalThis.fetch)
+      const decide = fetch.getMockImplementation()!
+      let requiresMediaLibrary = true
+      fetch.mockImplementation(async (url, options) => {
+        if (url === config.authoringUrl) return decide(url, options)
+        if (typeof options?.body !== 'string')
+          throw new Error('Expected a serialized Media inspection')
+        const body = JSON.parse(options.body)
+        expect(body).toMatchObject({
+          request,
+          history: { entryId: receipt.historyId, direction },
+          sources: [{ source: 'history', blockId: 'image' }]
+        })
+        expect(body.mediaLibraryAllowed).toBeUndefined()
+        return Response.json({ data: { requiresMediaLibrary } })
+      })
+      const before = structuredClone(state())
+      const { data: description } = await (await invoke(request)).json()
+      expect(description.entries[0]).toMatchObject({
+        eligible: true,
+        requiredFeatures: ['mediaLibrary']
+      })
+      expect(
+        (await invoke(request, {}, 'output', fingerprint(description))).status
+      ).toBe(200)
+      expect(
+        vi
+          .mocked(postJson)
+          .mock.calls.filter(([url]) => url.endsWith('/prepare'))
+          .at(-1)?.[1]
+      ).toMatchObject({ media: true })
+      const prepare = vi.mocked(postJson).getMockImplementation()!
+      vi.mocked(postJson).mockImplementation(async (url, body, token) => {
+        if (url.endsWith('/prepare') && (body as { media?: boolean }).media)
+          throw new Error('ACCESS_DENIED_OR_NOT_FOUND')
+        return prepare(url, body, token)
+      })
+      expect((await invoke(request)).status).toBe(403)
+      expect(
+        (await invoke(request, {}, 'output', fingerprint(description))).status
+      ).toBe(403)
+      vi.mocked(postJson).mockImplementation(prepare)
+      authority.disabled.add('mediaLibrary')
+      expect((await (await invoke(request)).json()).data).toEqual(description)
+      requiresMediaLibrary = false
+      const { data: exempt } = await (await invoke(request)).json()
+      expect(exempt.entries[0]).toMatchObject({
+        eligible: true,
+        requiredFeatures: []
+      })
+      expect(
+        (await invoke(request, {}, 'output', fingerprint(description))).status
+      ).toBe(403)
+      expect(state()).toEqual(before)
+      journey.aiEditingEnabled = false
+      expect(
+        (await invoke(request, {}, 'output', fingerprint(exempt))).status
+      ).toBe(403)
+      journey.aiEditingEnabled = true
+      const restore = (): ReadRequest => ({
+        tool: direction === 'undo' ? 'journey_undo' : 'journey_redo',
+        input: {
+          journeyId: 'journey',
+          entryId: receipt.historyId,
+          expectedRevision: state().revision.toString(),
+          idempotencyKey: randomUUID()
+        }
+      })
+      vi.mocked(resolveEditMedia).mockResolvedValue({
+        requiresMediaLibrary: true,
+        website: false,
+        sources: new Map([
+          [
+            'image',
+            { kind: 'image', src, width: 800, height: 600, blurhash: 'trusted' }
+          ]
+        ])
+      })
+      expect((await invoke(restore())).status).toBe(403)
+      expect(state()).toEqual(before)
+      authority.disabled.clear()
+      disableAtCommit = true
+      expect((await invoke(restore())).status).toBe(403)
+      expect(state()).toEqual(before)
+      authority.disabled.clear()
+      disableAtCommit = false
+      expect((await invoke(restore())).status).toBe(200)
+      const mediaCalls = () =>
+        fetch.mock.calls.filter(
+          ([url]) => url === 'https://media.example/mcp/media-sources'
+        ).length
+      const callsBeforeClear = mediaCalls()
+      const { data: clear } = await (await invoke(request)).json()
+      expect(clear.entries[0]).toMatchObject({
+        eligible: true,
+        requiredFeatures: []
+      })
+      expect(mediaCalls()).toBe(callsBeforeClear)
     }
   )
 
@@ -3274,10 +4833,14 @@ describe('dynamic draft and published edit owner', () => {
       return current
     }
     function captionCommands(
-      subtitleLanguageId = '21046'
+      subtitleLanguageId = '21046',
+      languageFirst = true
     ): EditInput['commands'] {
-      return [
-        { type: 'journey_details_set', languageId: '21046' },
+      const language: EditInput['commands'][number] = {
+        type: 'journey_details_set',
+        languageId: '21046'
+      }
+      const video: EditInput['commands'] = [
         {
           type: 'step_add',
           key: 'video_step',
@@ -3292,66 +4855,107 @@ describe('dynamic draft and published edit owner', () => {
           settings: { showGeneratedSubtitles: true, subtitleLanguageId }
         }
       ]
+      return languageFirst ? [language, ...video] : [...video, language]
     }
 
-    it('saves matching planned-language captions and restores them through undo and redo', async () => {
-      const { invoke, edit, state, journey } = captionFixture()
-      const saved = await invoke(edit(captionCommands()))
-      expect(saved.status).toBe(200)
-      expect(journey.languageId).toBe('21046')
-      const video = state().blocks.find(
-        ({ typename }) => typename === 'VideoBlock'
-      )!
-      expect(video).toMatchObject({
-        subtitleLanguageId: '21046',
-        showGeneratedSubtitles: true,
-        deletedAt: null
-      })
-      for (const tool of ['journey_undo', 'journey_redo'] as const) {
-        const response = await invoke({
-          tool,
-          input: {
-            journeyId: 'journey',
-            expectedRevision: state().revision.toString(),
-            idempotencyKey: randomUUID(),
-            entryId: state().history[0].id
+    it.each([true, false])(
+      'saves matching captions through the planner and undo/redo, language first: %s',
+      async (languageFirst) => {
+        const { invoke, edit, state, journey } = captionFixture()
+        const saved = await invoke(
+          edit(captionCommands('21046', languageFirst))
+        )
+        expect(saved.status).toBe(200)
+        expect(journey.languageId).toBe('21046')
+        const video = state().blocks.find(
+          ({ typename }) => typename === 'VideoBlock'
+        )!
+        expect(video).toMatchObject({
+          subtitleLanguageId: '21046',
+          showGeneratedSubtitles: true,
+          deletedAt: null
+        })
+        for (const tool of ['journey_undo', 'journey_redo'] as const) {
+          const response = await invoke({
+            tool,
+            input: {
+              journeyId: 'journey',
+              expectedRevision: state().revision.toString(),
+              idempotencyKey: randomUUID(),
+              entryId: state().history[0].id
+            }
+          })
+          expect(response.status).toBe(200)
+          expect(journey.languageId).toBe(
+            tool === 'journey_redo' ? '21046' : '529'
+          )
+          expect(
+            state().blocks.find(({ id }) => id === video.id)?.deletedAt === null
+          ).toBe(tool === 'journey_redo')
+        }
+        expect(state().history).toHaveLength(1)
+      }
+    )
+
+    it.each([true, false])(
+      'rejects a final-language mismatch atomically, language first: %s',
+      async (languageFirst) => {
+        const { invoke, edit, state, journey } = captionFixture()
+        const before = structuredClone(state())
+        const response = await invoke(
+          edit(captionCommands('529', languageFirst))
+        )
+        expect(response.status).toBe(403)
+        expect(journey.languageId).toBe('529')
+        expect(state()).toEqual(before)
+      }
+    )
+
+    it.each(
+      [true, false].flatMap((languageFirst) =>
+        (['after_content', 'after_history'] as const).map((checkpoint) => ({
+          languageFirst,
+          checkpoint
+        }))
+      )
+    )(
+      'rolls back language, media and history at $checkpoint, language first: $languageFirst',
+      async ({ languageFirst, checkpoint }) => {
+        let checkpointState:
+          | { languageId: string; blocks: Block[]; history: History[] }
+          | undefined
+        const { invoke, edit, state, journey } = captionFixture({
+          checkpoint: async (point) => {
+            if (point !== checkpoint) return
+            checkpointState = structuredClone({
+              languageId: journey.languageId,
+              blocks: state().blocks,
+              history: state().history
+            })
+            throw new Error('Controlled rollback')
           }
         })
-        expect(response.status).toBe(200)
-        expect(journey.languageId).toBe(
-          tool === 'journey_redo' ? '21046' : '529'
-        )
+        const before = structuredClone(state())
         expect(
-          state().blocks.find(({ id }) => id === video.id)?.deletedAt === null
-        ).toBe(tool === 'journey_redo')
+          (await invoke(edit(captionCommands('21046', languageFirst)))).status
+        ).not.toBe(200)
+        expect(checkpointState?.languageId).toBe('21046')
+        expect(checkpointState?.blocks).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({
+              typename: 'VideoBlock',
+              subtitleLanguageId: '21046',
+              showGeneratedSubtitles: true
+            })
+          ])
+        )
+        expect(checkpointState?.history).toHaveLength(
+          checkpoint === 'after_history' ? 1 : 0
+        )
+        expect(journey.languageId).toBe('529')
+        expect(state()).toEqual(before)
       }
-      expect(state().history).toHaveLength(1)
-    })
-
-    it('rejects an old-language caption without saving the language or content', async () => {
-      const { invoke, edit, state, journey } = captionFixture()
-      const before = structuredClone(state())
-      expect((await invoke(edit(captionCommands('529')))).status).toBe(403)
-      expect(journey.languageId).toBe('529')
-      expect(state()).toEqual(before)
-    })
-
-    it('rolls back planned language and media when saving fails after content writes', async () => {
-      let reachedContent = false
-      const { invoke, edit, state, journey } = captionFixture({
-        checkpoint: async (point) => {
-          if (point !== 'after_content') return
-          reachedContent = true
-          expect(journey.languageId).toBe('21046')
-          throw new Error('Controlled rollback')
-        }
-      })
-      const before = structuredClone(state())
-      expect((await invoke(edit(captionCommands()))).status).not.toBe(200)
-      expect(reachedContent).toBe(true)
-      expect(journey.languageId).toBe('529')
-      expect(state()).toEqual(before)
-    })
+    )
   })
 
   it('saves one batch, recovers its exact receipt and restores the same values through undo and redo', async () => {

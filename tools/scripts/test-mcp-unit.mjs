@@ -43,7 +43,7 @@ const result = spawnSync(
     resolve(workspace, suite.root, 'vitest.unit.config.mts'),
     '--maxWorkers=2',
     '--reporter=default',
-    '--reporter=json',
+    `--reporter=${resolve(workspace, 'tools/scripts/mcp-unit-reporter.mjs')}`,
     `--outputFile=${report}`
   ],
   { cwd: workspace, stdio: 'inherit' }
@@ -67,7 +67,12 @@ if (
   execution.testResults.some(
     (file) =>
       !file.assertionResults.length ||
-      file.assertionResults.some((test) => test.status !== 'passed')
+      file.assertionResults.some(
+        (test) =>
+          test.status !== 'passed' ||
+          test.failureMessages?.length > 0 ||
+          test.meta?.mcpRetryCount !== 0
+      )
   )
 )
   throw new Error('MCP unit inventory was not completely executed')

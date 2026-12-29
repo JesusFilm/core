@@ -1,8 +1,9 @@
 import { ReadableStream } from 'node:stream/web'
 import { TextEncoder } from 'node:util'
 
-import { ApolloLink } from '@apollo/client'
+import { ApolloClient, ApolloLink } from '@apollo/client'
 import { CombinedGraphQLErrors } from '@apollo/client/errors'
+import { ApolloProvider } from '@apollo/client/react'
 import { MockLink } from '@apollo/client/testing'
 import { MockedProvider } from '@apollo/client/testing/react'
 import Button from '@mui/material/Button'
@@ -31,13 +32,27 @@ import { JourneyProvider } from '@core/journeys/ui/JourneyProvider'
 import { RadioOption } from '@core/journeys/ui/RadioOption'
 import { defaultJourney } from '@core/journeys/ui/TemplateView/data'
 import { transformer } from '@core/journeys/ui/transformer'
+import { JOURNEY_DUPLICATE } from '@core/journeys/ui/useJourneyDuplicateMutation'
+import { UPDATE_LAST_ACTIVE_TEAM_ID } from '@core/journeys/ui/useUpdateLastActiveTeamIdMutation'
 
 import { GetAdminJourney } from '../../../__generated__/GetAdminJourney'
+import {
+  TeamUpdate,
+  TeamUpdateVariables
+} from '../../../__generated__/TeamUpdate'
+import {
+  campaign,
+  eurEnglish,
+  eurFrench
+} from '../../components/CampaignEditor/data'
 import {
   AppliedJourneyUpdate,
   JourneyUpdateContext
 } from '../../components/Editor/JourneyUpdateContext'
 import { InlineEditWrapper } from '../../components/Editor/Slider/Content/Canvas/InlineEditWrapper/InlineEditWrapper'
+import { TYPOGRAPHY_BLOCK_UPDATE_CONTENT } from '../../components/Editor/Slider/Content/Canvas/InlineEditWrapper/TypographyEdit/TypographyEdit'
+import { JOURNEY_CHAT_BUTTON_REMOVE } from '../../components/Editor/Slider/Settings/CanvasDetails/JourneyAppearance/Chat/ChatOption/Summary/Summary'
+import { DELETE_HOST } from '../../components/Editor/Slider/Settings/CanvasDetails/JourneyAppearance/Host/HostForm/HostForm'
 import {
   BackgroundColor,
   CARD_BLOCK_BACKDROP_BLUR_UPDATE
@@ -54,8 +69,18 @@ import {
 } from '../../components/Editor/Slider/Settings/CanvasDetails/Properties/blocks/Multiselect/Multiselect'
 import { Spacer } from '../../components/Editor/Slider/Settings/CanvasDetails/Properties/blocks/Spacer/Spacer'
 import { SPACER_SPACING_UPDATE } from '../../components/Editor/Slider/Settings/CanvasDetails/Properties/blocks/Spacer/Spacing/Spacing'
+import { JOURNEY_FONTS_UPDATE } from '../../components/Editor/Slider/Settings/CanvasDetails/Properties/blocks/Typography/ThemeBuilderDialog/ThemeBuilderDialog'
 import { DescriptionEdit } from '../../components/Editor/Slider/Settings/SocialDetails/DescriptionEdit/DescriptionEdit'
 import { TitleEdit } from '../../components/Editor/Slider/Settings/SocialDetails/TitleEdit/TitleEdit'
+import { QR_CODE_CREATE } from '../../components/Editor/Toolbar/Items/ShareItem/QrCodeDialog/QrCodeDialog'
+import { PUBLISH_DRAFT_JOURNEY } from '../../components/Editor/Toolbar/PublishButton/PublishButton'
+import {
+  CREATE_JOURNEY_COLLECTION,
+  UPDATE_JOURNEY_COLLECTION
+} from '../../components/Team/CustomDomainDialog/DefaultJourneyForm/DefaultJourneyForm'
+import { CREATE_CUSTOM_DOMAIN } from '../../components/Team/CustomDomainDialog/DomainNameForm/DomainNameForm'
+import { TEAM_UPDATE } from '../../components/Team/TeamUpdateDialog/TeamUpdateDialog'
+import { USER_TEAM_INVITE_CREATE } from '../../components/Team/UserTeamInviteForm/UserTeamInviteForm'
 import { TextFieldForm } from '../../components/TextFieldForm'
 import { ThemeProvider } from '../../components/ThemeProvider'
 import { getMutationActivity } from '../apolloClient'
@@ -67,6 +92,16 @@ import {
   editorDispatchLink
 } from '../apolloClient/EditorSnapshotLink'
 import { MutationActivityLink } from '../apolloClient/MutationActivityLink/MutationActivityLink'
+import { MutationQueueLink } from '../apolloClient/MutationQueueLink'
+import { CAMPAIGN_CREATE } from '../useCampaignCreateMutation'
+import { CAMPAIGN_REGION_LANGUAGE_SNAPSHOT_REFRESH } from '../useCampaignRegionLanguageSnapshotRefreshMutation'
+import { CAMPAIGN_REGION_LANGUAGE_UPDATE } from '../useCampaignRegionLanguageUpdateMutation'
+import { CREATE_CLOUDFLARE_TEAM_UPLOAD_BY_FILE } from '../useCloudflareTeamUploadByFileMutation/useCloudflareTeamUploadByFileMutation'
+import { CREATE_CLOUDFLARE_TEAM_UPLOAD_BY_URL } from '../useCloudflareTeamUploadByUrlMutation/useCloudflareTeamUploadByUrlMutation'
+import { CREATE_HOST } from '../useHostCreateMutation/useHostCreateMutation'
+import { useHostUpdateMutation } from '../useHostUpdateMutation/useHostUpdateMutation'
+import { CREATE_JOURNEY } from '../useJourneyCreateMutation/useJourneyCreateMutation'
+import { UPDATE_JOURNEY_HOST } from '../useUpdateJourneyHostMutation/useUpdateJourneyHostMutation'
 
 import { cancelEditorDrafts, hasUnsavedEditorDraft } from './editorSnapshot'
 import {
@@ -427,6 +462,7 @@ function Connected({
     agentActive
   } = useAdminJourneyQuery(journeyId, userId)
   if (accessDenied) return <Typography>Request access</Typography>
+  if (!data?.journey) return <Typography>Loading journey</Typography>
   return (
     <>
       <SnapshotEditor journey={data?.journey} appliedUpdate={appliedUpdate} />
@@ -522,13 +558,23 @@ function positionsMock(): MockLink.MockedResponse {
     maxUsageCount: 20
   }
 }
-function setup(
+async function setup(
   mocks: MockLink.MockedResponse[] = [
     revisionMock(),
     journeyMock(),
     positionsMock()
   ],
-  seededJourney = initialJourney
+  seededJourney = initialJourney,
+  loadedNotice: JourneyUpdateNotice = {
+    ...notice,
+    revision: '0',
+    currentRevision: '0'
+  },
+  entryMocks: MockLink.MockedResponse[] = [
+    { ...revisionMock(loadedNotice), maxUsageCount: 2, delay: 0 },
+    journeyMock(seededJourney, 0),
+    positionsMock()
+  ]
 ) {
   const cache = createCache()
   cache.writeQuery({
@@ -560,7 +606,7 @@ function setup(
             return disposed
           })
       ),
-      new MockLink(mocks)
+      new MockLink([...entryMocks, ...mocks])
     )
   ])
   const editor = (journeyId = defaultJourney.id, userId = 'alice') => (
@@ -571,11 +617,15 @@ function setup(
     </MockedProvider>
   )
   const view = render(editor())
+  await screen.findByTestId('graph')
+  const entryOperations = [...operations]
+  operations.splice(0, operations.length, 'AdminJourneyUpdateSubscription')
   return {
     cache,
     activity,
     disposed,
     operations,
+    entryOperations,
     ...view,
     notifyNow: (value: JourneyUpdateNotice) => {
       expect(observer).toBeDefined()
@@ -613,6 +663,1469 @@ function setup(
 }
 
 describe('automatic Admin snapshot application', () => {
+  it.each(
+    [false, true].flatMap((cached) =>
+      [
+        'before entry',
+        'during the entry read',
+        'settles during the entry read'
+      ].flatMap((timing) =>
+        [
+          'Share Language refresh of opened Journey',
+          'Share Language refresh of unrelated Journey',
+          'Share Language refresh undo of opened Journey',
+          'Share Language refresh undo of unrelated Journey',
+          'Share Language swap undo text restoration of opened Journey',
+          'Share Language swap undo text restoration of unrelated Journey',
+          'Share Language link of opened Journey',
+          'Share Language swap of opened Journey',
+          'Share Language link of unrelated Journey',
+          'Campaign creation with different Host',
+          'Campaign creation with absent Host',
+          'Default Journey replacement with different Host',
+          'Default Journey replacement with absent Host',
+          'Default Journey selection with different Host',
+          'Default Journey selection with absent Host',
+          'Default Journey selection of opened Journey',
+          'QR generation with different Host',
+          'QR generation with absent Host',
+          'Campaign image URL upload with different Host',
+          'Campaign image URL upload with absent Host',
+          'Campaign image file allocation with different Host',
+          'Campaign image file allocation with absent Host',
+          'Team preference',
+          'Team invitation with different Host',
+          'Team invitation with absent Host',
+          'Custom Domain connection with different Host',
+          'Custom Domain connection with absent Host',
+          'different Host deletion',
+          'absent Host deletion',
+          'Host creation with different Host',
+          'Host creation with absent Host',
+          'Journey duplication into the same Team',
+          'Journey duplication from the opened Journey',
+          'existing Host assignment',
+          'Journey creation with different Host',
+          'Journey creation with absent Host'
+        ].map((write) => ({ cached, timing, write }))
+      )
+    )
+  )(
+    'handles $write $timing with cached dependencies=$cached',
+    async ({ cached, timing, write }) => {
+      const activity = new MutationActivityLink()
+      const snapshots = new EditorSnapshotLink()
+      vi.mocked(getMutationActivity).mockImplementation((ids) =>
+        activity.snapshot(ids)
+      )
+      vi.mocked(getEditorSnapshotLink).mockReturnValue(snapshots)
+      const nextJourney = {
+        ...initialJourney,
+        id: 'journey-b',
+        team: {
+          __typename: 'Team' as const,
+          id: 'team-a',
+          title: 'Shared team',
+          publicTitle: 'Shared public team'
+        },
+        host: write.includes('absent Host')
+          ? null
+          : {
+              __typename: 'Host' as const,
+              id: 'host-b',
+              teamId: 'team-a',
+              title: 'Opened Journey host',
+              location: null,
+              src1: null,
+              src2: null
+            }
+      }
+      const selectsOpenedJourney =
+        write === 'Default Journey selection of opened Journey' ||
+        (write.startsWith('Share Language') && write.endsWith('opened Journey'))
+      let savedJourney = write.startsWith('Share Language')
+        ? {
+            ...nextJourney,
+            title: 'Confirmed Journey title',
+            description: 'Confirmed Journey description'
+          }
+        : nextJourney
+      const { mutation, variables, data, operationName } = (() => {
+        if (write.startsWith('Share Language')) {
+          const linkedId = selectsOpenedJourney
+            ? nextJourney.id
+            : 'unrelated-journey'
+          const row = write.includes('swap') ? eurEnglish : eurFrench
+          const refresh = write.includes('refresh') && !write.includes('undo')
+          const restore = write.includes('undo')
+          const responseField = refresh
+            ? 'campaignRegionLanguageSnapshotRefresh'
+            : 'campaignRegionLanguageUpdate'
+          return {
+            mutation: refresh
+              ? CAMPAIGN_REGION_LANGUAGE_SNAPSHOT_REFRESH
+              : CAMPAIGN_REGION_LANGUAGE_UPDATE,
+            variables: refresh
+              ? { id: row.id, expectedJourneyId: linkedId }
+              : {
+                  id: row.id,
+                  ...(restore
+                    ? { expectedJourneyId: linkedId }
+                    : { expectedUrlJourneyId: linkedId }),
+                  input: restore
+                    ? {
+                        title: 'Restored Share Language title',
+                        description: 'Restored Share Language description',
+                        snapshotEdited: true
+                      }
+                    : { url: 'https://admin.nextstep.is/journeys/' + linkedId }
+                },
+            data: {
+              [responseField]: {
+                ...row,
+                journeyId: linkedId,
+                journey: {
+                  __typename: 'Journey',
+                  id: linkedId,
+                  slug: 'linked-journey',
+                  status: nextJourney.status,
+                  title: 'Old Journey title',
+                  description: 'Old Journey description'
+                }
+              }
+            },
+            operationName: refresh
+              ? 'CampaignRegionLanguageSnapshotRefresh'
+              : 'CampaignRegionLanguageUpdate'
+          }
+        }
+        if (write.startsWith('Campaign creation'))
+          return {
+            mutation: CAMPAIGN_CREATE,
+            variables: {
+              input: {
+                teamId: 'team-a',
+                title: nextJourney.id,
+                defaultLanguageId: '529'
+              }
+            },
+            data: {
+              campaignCreate: {
+                ...campaign,
+                id: 'new-campaign',
+                teamId: 'team-a',
+                team: { ...campaign.team, id: 'team-a' },
+                title: nextJourney.id
+              }
+            },
+            operationName: 'CampaignCreate'
+          }
+        if (write.startsWith('Default Journey replacement'))
+          return {
+            mutation: UPDATE_JOURNEY_COLLECTION,
+            variables: {
+              id: 'existing-collection',
+              input: { journeyIds: [nextJourney.id] }
+            },
+            data: {
+              journeyCollectionUpdate: {
+                __typename: 'JourneyCollection',
+                id: 'existing-collection',
+                journeys: [{ __typename: 'Journey', id: nextJourney.id }]
+              }
+            },
+            operationName: 'UpdateJourneyCollection'
+          }
+        if (write.startsWith('Default Journey selection')) {
+          const selectedJourney = {
+            __typename: 'Journey',
+            id: selectsOpenedJourney ? nextJourney.id : initialJourney.id,
+            title: 'Confirmed collection title'
+          }
+          const collection = {
+            __typename: 'JourneyCollection',
+            id: 'new-collection',
+            journeys: [selectedJourney]
+          }
+          return {
+            mutation: CREATE_JOURNEY_COLLECTION,
+            variables: {
+              journeyCollectionInput: {
+                id: collection.id,
+                teamId: 'team-a',
+                journeyIds: [selectedJourney.id],
+                title: nextJourney.id
+              },
+              customDomainId: 'existing-domain',
+              customDomainUpdateInput: { journeyCollectionId: collection.id }
+            },
+            data: {
+              journeyCollectionCreate: collection,
+              customDomainUpdate: {
+                __typename: 'CustomDomain',
+                id: 'existing-domain',
+                journeyCollection: collection
+              }
+            },
+            operationName: 'CreateJourneyCollection'
+          }
+        }
+        if (write.startsWith('QR generation'))
+          return {
+            mutation: QR_CODE_CREATE,
+            variables: {
+              input: { teamId: 'team-a', journeyId: initialJourney.id }
+            },
+            data: {
+              qrCodeCreate: {
+                __typename: 'QrCode',
+                id: 'new-qr-code',
+                toJourneyId: initialJourney.id,
+                shortLink: {
+                  __typename: 'ShortLink',
+                  id: 'new-short-link',
+                  domain: {
+                    __typename: 'ShortLinkDomain',
+                    hostname: 'example.com'
+                  },
+                  pathname: 'new-qr-code',
+                  to: 'https://example.com/journey-a'
+                }
+              }
+            },
+            operationName: 'QrCodeCreate'
+          }
+        if (write.startsWith('Campaign image file allocation'))
+          return {
+            mutation: CREATE_CLOUDFLARE_TEAM_UPLOAD_BY_FILE,
+            variables: { teamId: 'team-a' },
+            data: {
+              createCloudflareUploadByFile: {
+                __typename: 'CloudflareImage',
+                id: 'new-image',
+                uploadUrl: 'https://upload.imagedelivery.net/new-image'
+              }
+            },
+            operationName: 'CreateCloudflareTeamUploadByFile'
+          }
+        if (write.startsWith('Campaign image URL upload'))
+          return {
+            mutation: CREATE_CLOUDFLARE_TEAM_UPLOAD_BY_URL,
+            variables: {
+              teamId: 'team-a',
+              url: 'https://example.com/image.jpg'
+            },
+            data: {
+              createCloudflareUploadByUrl: {
+                __typename: 'CloudflareImage',
+                id: 'new-image',
+                url: 'https://imagedelivery.net/new-image'
+              }
+            },
+            operationName: 'CreateCloudflareTeamUploadByUrl'
+          }
+        if (write.startsWith('Custom Domain connection'))
+          return {
+            mutation: CREATE_CUSTOM_DOMAIN,
+            variables: {
+              input: { teamId: 'team-a', name: 'connect.example.com' }
+            },
+            data: {
+              customDomainCreate: {
+                __typename: 'CustomDomain',
+                id: 'new-domain',
+                name: 'connect.example.com',
+                apexName: 'example.com',
+                journeyCollection: null
+              }
+            },
+            operationName: 'CreateCustomDomain'
+          }
+        if (write.startsWith('Team invitation'))
+          return {
+            mutation: USER_TEAM_INVITE_CREATE,
+            variables: {
+              teamId: 'team-a',
+              input: { email: 'invitee@example.com' }
+            },
+            data: {
+              userTeamInviteCreate: {
+                __typename: 'UserTeamInvite',
+                id: 'new-invite',
+                teamId: 'team-a',
+                email: 'invitee@example.com'
+              }
+            },
+            operationName: 'UserTeamInviteCreate'
+          }
+        if (write === 'Team preference')
+          return {
+            mutation: UPDATE_LAST_ACTIVE_TEAM_ID,
+            variables: { input: { lastActiveTeamId: 'team-a' } },
+            data: {
+              journeyProfileUpdate: {
+                __typename: 'JourneyProfile',
+                id: 'profile'
+              }
+            },
+            operationName: 'UpdateLastActiveTeamId'
+          }
+        if (write.startsWith('Host creation'))
+          return {
+            mutation: CREATE_HOST,
+            variables: {
+              teamId: 'team-a',
+              input: { title: nextJourney.id, location: 'team-a' }
+            },
+            data: {
+              hostCreate: {
+                __typename: 'Host',
+                id: 'new-host',
+                title: nextJourney.id
+              }
+            },
+            operationName: 'CreateHost'
+          }
+        if (write.startsWith('Journey creation'))
+          return {
+            mutation: CREATE_JOURNEY,
+            variables: {
+              journeyId: 'created-journey',
+              title: nextJourney.id,
+              description: 'Created description',
+              stepId: 'created-step',
+              cardId: 'created-card',
+              imageId: 'created-image',
+              alt: 'Created image',
+              headlineTypographyContent: 'Created headline',
+              bodyTypographyContent: 'Created body',
+              captionTypographyContent: 'Created caption',
+              teamId: 'team-a'
+            },
+            data: {
+              journeyCreate: {
+                ...initialJourney,
+                id: 'created-journey',
+                title: nextJourney.id
+              },
+              stepBlockCreate: { __typename: 'StepBlock', id: 'created-step' },
+              cardBlockCreate: { __typename: 'CardBlock', id: 'created-card' },
+              imageBlockCreate: {
+                __typename: 'ImageBlock',
+                id: 'created-image'
+              },
+              headlineTypographyBlockCreate: {
+                __typename: 'TypographyBlock',
+                id: 'created-headline'
+              },
+              bodyTypographyBlockCreate: {
+                __typename: 'TypographyBlock',
+                id: 'created-body'
+              },
+              captionTypographyBlockCreate: {
+                __typename: 'TypographyBlock',
+                id: 'created-caption'
+              }
+            },
+            operationName: 'CreateJourney'
+          }
+        if (write.startsWith('Journey duplication'))
+          return {
+            mutation: JOURNEY_DUPLICATE,
+            variables: {
+              id: write.endsWith('opened Journey')
+                ? nextJourney.id
+                : initialJourney.id,
+              teamId: 'team-a'
+            },
+            data: {
+              journeyDuplicate: {
+                __typename: 'Journey',
+                id: 'new-journey',
+                template: false
+              }
+            },
+            operationName: 'JourneyDuplicate'
+          }
+        if (write === 'existing Host assignment')
+          return {
+            mutation: UPDATE_JOURNEY_HOST,
+            variables: { id: initialJourney.id, input: { hostId: 'host-b' } },
+            data: {
+              journeyUpdate: {
+                __typename: 'Journey',
+                id: initialJourney.id,
+                host: { __typename: 'Host', id: 'host-b' }
+              }
+            },
+            operationName: 'UpdateJourneyHost'
+          }
+        return {
+          mutation: DELETE_HOST,
+          variables: { id: 'host-a', teamId: 'team-a' },
+          data: { hostDelete: { __typename: 'Host', id: 'host-a' } },
+          operationName: 'DeleteHost'
+        }
+      })()
+      let writeObserver: Observer<ApolloLink.Result> | undefined
+      let finishContent: (() => void) | undefined
+      const readContent = vi.fn()
+      const writeDisposed = vi.fn()
+      let holdContent = true
+      const client = new ApolloClient({
+        cache: createCache(),
+        link: ApolloLink.from([
+          snapshots,
+          activity,
+          new MutationQueueLink(),
+          editorDispatchLink,
+          new ApolloLink(
+            (operation) =>
+              new Observable((observer) => {
+                if (operation.operationType === 'subscription') return
+                if (operation.operationType === 'mutation') {
+                  expect(operation.operationName).toBe(operationName)
+                  expect(operation.variables).toEqual(variables)
+                  writeObserver = observer
+                  return writeDisposed
+                }
+                if (operation.operationName === 'GetAdminJourney') {
+                  readContent()
+                  const journey = savedJourney
+                  const finish = () => {
+                    observer.next({ data: { journey } })
+                    observer.complete()
+                  }
+                  if (holdContent) {
+                    holdContent = false
+                    finishContent = finish
+                    return
+                  }
+                  finish()
+                  return
+                }
+                if (operation.operationName === 'AdminJourneyUpdate')
+                  observer.next({ data: { adminJourneyUpdate: notice } })
+                else observer.next({ data: { blocks: [] } })
+                observer.complete()
+              })
+          )
+        ])
+      })
+      if (cached)
+        client.writeQuery({
+          query: GET_ADMIN_JOURNEY,
+          variables: { id: nextJourney.id },
+          data: { journey: nextJourney }
+        })
+      const wrapper = ({ children }: { children: ReactElement }) => (
+        <ApolloProvider client={client}>{children}</ApolloProvider>
+      )
+      const view = renderHook(({ id }) => useAdminJourneyQuery(id, 'alice'), {
+        initialProps: { id: '' },
+        wrapper
+      })
+      const startSave = () =>
+        client.mutate({
+          mutation,
+          variables,
+          context: write.startsWith('Share Language')
+            ? {
+                editorSnapshotWriteIds: [
+                  selectsOpenedJourney ? nextJourney.id : 'unrelated-journey'
+                ]
+              }
+            : undefined
+        })
+      let save: ReturnType<typeof startSave> | undefined
+      const settleSave = async () => {
+        if (write === 'Default Journey selection of opened Journey')
+          savedJourney = { ...nextJourney, title: 'Confirmed collection title' }
+        writeObserver?.next({ data })
+        writeObserver?.complete()
+        expect(await save).toMatchObject({ data })
+      }
+      try {
+        if (timing === 'before entry')
+          act(() => {
+            save = startSave()
+          })
+        view.rerender({ id: nextJourney.id })
+        if (selectsOpenedJourney && timing === 'before entry') {
+          await act(async () => {
+            await new Promise((resolve) => setTimeout(resolve, 300))
+          })
+          expect(readContent).not.toHaveBeenCalled()
+          expect(view.result.current.loading).toBe(true)
+          holdContent = false
+          await act(settleSave)
+        } else {
+          await waitFor(() => expect(finishContent).toBeDefined())
+          if (timing !== 'before entry')
+            act(() => {
+              save = startSave()
+            })
+          if (timing === 'settles during the entry read') await act(settleSave)
+          await act(async () => {
+            finishContent?.()
+          })
+          if (
+            selectsOpenedJourney &&
+            timing !== 'settles during the entry read'
+          ) {
+            expect(view.result.current.loading).toBe(true)
+            expect(writeDisposed).not.toHaveBeenCalled()
+            await act(settleSave)
+          }
+        }
+        await waitFor(() => expect(view.result.current.loading).toBe(false))
+        expect(view.result.current.data?.journey).toMatchObject(savedJourney)
+        if (
+          !selectsOpenedJourney &&
+          timing !== 'settles during the entry read'
+        ) {
+          expect(activity.snapshot().pending).toBe(1)
+          expect(writeDisposed).not.toHaveBeenCalled()
+          await act(settleSave)
+        }
+        await act(async () => {
+          await new Promise((resolve) => setTimeout(resolve, 300))
+        })
+        expect(readContent).toHaveBeenCalledTimes(
+          selectsOpenedJourney && timing !== 'before entry' ? 2 : 1
+        )
+        expect(view.result.current.data?.journey).toMatchObject(savedJourney)
+      } finally {
+        if (activity.snapshot().pending) await act(settleSave)
+        view.unmount()
+        client.stop()
+      }
+    }
+  )
+
+  it.each(
+    [false, true].flatMap((cached) =>
+      [
+        'before entry',
+        'during the entry read',
+        'settles during the entry read',
+        'settled before entry'
+      ].flatMap((timing) =>
+        ['shared', 'different', 'none'].map((hostRelation) => ({
+          cached,
+          timing,
+          hostRelation
+        }))
+      )
+    )
+  )(
+    'handles a Host save $timing with $hostRelation Host and cached dependencies=$cached',
+    async ({ cached, timing, hostRelation }) => {
+      const activity = new MutationActivityLink()
+      const snapshots = new EditorSnapshotLink()
+      vi.mocked(getMutationActivity).mockImplementation((ids) =>
+        activity.snapshot(ids)
+      )
+      vi.mocked(getEditorSnapshotLink).mockReturnValue(snapshots)
+      const host: NonNullable<GetAdminJourney['journey']['host']> = {
+        __typename: 'Host',
+        id: 'shared-host',
+        teamId: 'team-a',
+        title: 'Old name',
+        location: null,
+        src1: null,
+        src2: null
+      }
+      let savedHost = host
+      const sharedHost = hostRelation === 'shared'
+      const team: NonNullable<GetAdminJourney['journey']['team']> = {
+        __typename: 'Team',
+        id: host.teamId,
+        title: 'Shared team',
+        publicTitle: 'Shared public team'
+      }
+      const nextJourney = {
+        ...initialJourney,
+        id: 'journey-b',
+        team,
+        host:
+          hostRelation === 'none'
+            ? null
+            : sharedHost
+              ? host
+              : { ...host, id: 'different-host', title: 'Other host' }
+      }
+      let writeObserver: Observer<ApolloLink.Result> | undefined
+      let contentRead: (() => void) | undefined
+      const readContent = vi.fn()
+      const writeDisposed = vi.fn()
+      let holdContent = timing !== 'settled before entry'
+      const client = new ApolloClient({
+        cache: createCache(),
+        link: ApolloLink.from([
+          snapshots,
+          activity,
+          new MutationQueueLink(),
+          editorDispatchLink,
+          new ApolloLink(
+            (operation) =>
+              new Observable((observer) => {
+                if (operation.operationType === 'subscription') return
+                if (operation.operationType === 'mutation') {
+                  expect(operation.operationName).toBe('UpdateHost')
+                  expect(operation.variables).toEqual({
+                    id: host.id,
+                    teamId: 'team-a',
+                    input: { title: 'Confirmed name' }
+                  })
+                  writeObserver = observer
+                  return writeDisposed
+                }
+                if (operation.operationName === 'GetAdminJourney') {
+                  readContent()
+                  const journey = {
+                    ...nextJourney,
+                    host: sharedHost ? savedHost : nextJourney.host
+                  }
+                  const finish = () => {
+                    observer.next({ data: { journey } })
+                    observer.complete()
+                  }
+                  if (holdContent) {
+                    holdContent = false
+                    contentRead = finish
+                    return
+                  }
+                  finish()
+                  return
+                }
+                if (operation.operationName === 'AdminJourneyUpdate')
+                  observer.next({ data: { adminJourneyUpdate: notice } })
+                else observer.next({ data: { blocks: [] } })
+                observer.complete()
+              })
+          )
+        ])
+      })
+      client.writeQuery({
+        query: GET_ADMIN_JOURNEY,
+        variables: { id: initialJourney.id },
+        data: { journey: { ...initialJourney, team, host } }
+      })
+      if (cached)
+        client.writeQuery({
+          query: GET_ADMIN_JOURNEY,
+          variables: { id: nextJourney.id },
+          data: { journey: nextJourney }
+        })
+      const wrapper = ({ children }: { children: ReactElement }) => (
+        <ApolloProvider client={client}>{children}</ApolloProvider>
+      )
+      const view = renderHook(
+        ({ id }) => ({
+          journey: useAdminJourneyQuery(id, 'alice'),
+          host: useHostUpdateMutation()
+        }),
+        { initialProps: { id: '' }, wrapper }
+      )
+      const startSave = () =>
+        view.result.current.host.updateHost({
+          id: host.id,
+          teamId: 'team-a',
+          input: { title: 'Confirmed name' }
+        })
+      let save: ReturnType<typeof startSave> | undefined
+      const settleSave = async () => {
+        savedHost = { ...host, title: 'Confirmed name' }
+        writeObserver?.next({ data: { hostUpdate: savedHost } })
+        writeObserver?.complete()
+        expect(await save).toMatchObject({
+          id: host.id,
+          title: 'Confirmed name'
+        })
+      }
+      const finishContentRead = async () => {
+        const finish = contentRead
+        contentRead = undefined
+        finish?.()
+      }
+      try {
+        const startsBeforeEntry =
+          timing === 'before entry' ||
+          timing === 'settled before entry' ||
+          (!cached && timing === 'settles during the entry read')
+        if (startsBeforeEntry)
+          act(() => {
+            save = startSave()
+          })
+        if (timing === 'settled before entry') await act(settleSave)
+        view.rerender({ id: nextJourney.id })
+        if (sharedHost && cached && timing === 'before entry') {
+          await act(async () => {
+            await new Promise((resolve) => setTimeout(resolve, 300))
+          })
+          expect(readContent).not.toHaveBeenCalled()
+          expect(view.result.current.journey.loading).toBe(true)
+          holdContent = false
+          await act(settleSave)
+        } else if (timing !== 'settled before entry') {
+          await waitFor(() => expect(contentRead).toBeDefined())
+          if (!startsBeforeEntry)
+            act(() => {
+              save = startSave()
+            })
+          if (timing === 'settles during the entry read') {
+            await act(settleSave)
+            expect(
+              client.readQuery<GetAdminJourney>({
+                query: GET_ADMIN_JOURNEY,
+                variables: { id: initialJourney.id }
+              })?.journey.host?.title
+            ).toBe('Confirmed name')
+          }
+          await act(finishContentRead)
+          if (timing !== 'settles during the entry read') {
+            expect(activity.snapshot().pending).toBe(1)
+            expect(writeDisposed).not.toHaveBeenCalled()
+            if (sharedHost) {
+              expect(view.result.current.journey.loading).toBe(true)
+              await act(settleSave)
+            }
+          }
+        }
+        await waitFor(() =>
+          expect(view.result.current.journey.loading).toBe(false)
+        )
+        expect(view.result.current.journey.data?.journey.host).toEqual(
+          sharedHost ? { ...host, title: 'Confirmed name' } : nextJourney.host
+        )
+        if (!sharedHost && timing !== 'settles during the entry read') {
+          expect(activity.snapshot().pending).toBe(
+            Number(timing !== 'settled before entry')
+          )
+          if (timing !== 'settled before entry') {
+            expect(writeDisposed).not.toHaveBeenCalled()
+            await act(settleSave)
+          }
+          expect(view.result.current.journey.data?.journey.host).toEqual(
+            nextJourney.host
+          )
+        }
+        expect(
+          client.readQuery<GetAdminJourney>({
+            query: GET_ADMIN_JOURNEY,
+            variables: { id: initialJourney.id }
+          })?.journey.host?.title
+        ).toBe('Confirmed name')
+        expect(readContent).toHaveBeenCalledTimes(
+          !sharedHost ||
+            timing === 'settled before entry' ||
+            (cached && timing === 'before entry')
+            ? 1
+            : 2
+        )
+      } finally {
+        if (activity.snapshot().pending) await act(settleSave)
+        view.unmount()
+        client.stop()
+      }
+    }
+  )
+
+  it.each(
+    [false, true].flatMap((cached) =>
+      [
+        'before entry',
+        'during the entry read',
+        'settles during the entry read',
+        'settled before entry'
+      ].map((timing) => ({ cached, timing }))
+    )
+  )(
+    'preserves a shared Team save $timing with cached dependencies=$cached',
+    async ({ cached, timing }) => {
+      const activity = new MutationActivityLink()
+      const snapshots = new EditorSnapshotLink()
+      vi.mocked(getMutationActivity).mockImplementation((ids) =>
+        activity.snapshot(ids)
+      )
+      vi.mocked(getEditorSnapshotLink).mockReturnValue(snapshots)
+      const team: NonNullable<GetAdminJourney['journey']['team']> = {
+        __typename: 'Team',
+        id: 'shared-team',
+        title: 'Old name',
+        publicTitle: 'Old public name'
+      }
+      let savedTeam = team
+      const nextJourney = { ...initialJourney, id: 'journey-b', team }
+      let writeObserver: Observer<ApolloLink.Result> | undefined
+      let contentRead: (() => void) | undefined
+      const readContent = vi.fn()
+      const writeDisposed = vi.fn()
+      let holdContent = timing !== 'settled before entry'
+      const client = new ApolloClient({
+        cache: createCache(),
+        link: ApolloLink.from([
+          snapshots,
+          activity,
+          new MutationQueueLink(),
+          editorDispatchLink,
+          new ApolloLink(
+            (operation) =>
+              new Observable((observer) => {
+                if (operation.operationType === 'subscription') return
+                if (operation.operationType === 'mutation') {
+                  expect(operation.operationName).toBe('TeamUpdate')
+                  expect(operation.variables).toEqual({
+                    id: team.id,
+                    input: {
+                      title: 'Confirmed name',
+                      publicTitle: 'Confirmed public name'
+                    }
+                  })
+                  writeObserver = observer
+                  return writeDisposed
+                }
+                if (operation.operationName === 'GetAdminJourney') {
+                  readContent()
+                  const journey = { ...nextJourney, team: savedTeam }
+                  const finish = () => {
+                    observer.next({ data: { journey } })
+                    observer.complete()
+                  }
+                  if (holdContent) {
+                    holdContent = false
+                    contentRead = finish
+                    return
+                  }
+                  finish()
+                  return
+                }
+                if (operation.operationName === 'AdminJourneyUpdate')
+                  observer.next({ data: { adminJourneyUpdate: notice } })
+                else observer.next({ data: { blocks: [] } })
+                observer.complete()
+              })
+          )
+        ])
+      })
+      client.writeQuery({
+        query: GET_ADMIN_JOURNEY,
+        variables: { id: initialJourney.id },
+        data: { journey: { ...initialJourney, team } }
+      })
+      if (cached)
+        client.writeQuery({
+          query: GET_ADMIN_JOURNEY,
+          variables: { id: nextJourney.id },
+          data: { journey: nextJourney }
+        })
+      const wrapper = ({ children }: { children: ReactElement }) => (
+        <ApolloProvider client={client}>{children}</ApolloProvider>
+      )
+      const view = renderHook(({ id }) => useAdminJourneyQuery(id, 'alice'), {
+        initialProps: { id: '' },
+        wrapper
+      })
+      const startSave = () =>
+        client.mutate<TeamUpdate, TeamUpdateVariables>({
+          mutation: TEAM_UPDATE,
+          variables: {
+            id: team.id,
+            input: {
+              title: 'Confirmed name',
+              publicTitle: 'Confirmed public name'
+            }
+          }
+        })
+      let save: ReturnType<typeof startSave> | undefined
+      const settleSave = async () => {
+        savedTeam = {
+          ...team,
+          title: 'Confirmed name',
+          publicTitle: 'Confirmed public name'
+        }
+        writeObserver?.next({ data: { teamUpdate: savedTeam } })
+        writeObserver?.complete()
+        expect(await save).toMatchObject({
+          data: { teamUpdate: savedTeam }
+        })
+      }
+      const finishContentRead = async () => {
+        const finish = contentRead
+        contentRead = undefined
+        finish?.()
+      }
+      try {
+        const startsBeforeEntry =
+          timing === 'before entry' ||
+          timing === 'settled before entry' ||
+          (!cached && timing === 'settles during the entry read')
+        if (startsBeforeEntry)
+          act(() => {
+            save = startSave()
+          })
+        if (timing === 'settled before entry') await act(settleSave)
+        view.rerender({ id: nextJourney.id })
+        if (cached && timing === 'before entry') {
+          await act(async () => {
+            await new Promise((resolve) => setTimeout(resolve, 300))
+          })
+          expect(readContent).not.toHaveBeenCalled()
+          expect(view.result.current.loading).toBe(true)
+          holdContent = false
+          await act(settleSave)
+        } else if (timing !== 'settled before entry') {
+          await waitFor(() => expect(contentRead).toBeDefined())
+          if (!startsBeforeEntry)
+            act(() => {
+              save = startSave()
+            })
+          if (timing === 'settles during the entry read') {
+            await act(settleSave)
+            expect(
+              client.readQuery<GetAdminJourney>({
+                query: GET_ADMIN_JOURNEY,
+                variables: { id: initialJourney.id }
+              })?.journey.team?.title
+            ).toBe('Confirmed name')
+          }
+          await act(finishContentRead)
+          if (timing !== 'settles during the entry read') {
+            expect(activity.snapshot().pending).toBe(1)
+            expect(writeDisposed).not.toHaveBeenCalled()
+            expect(view.result.current.loading).toBe(true)
+            await act(settleSave)
+          }
+        }
+        await waitFor(() => expect(view.result.current.loading).toBe(false))
+        expect(view.result.current.data?.journey.team).toEqual(savedTeam)
+        expect(
+          client.readQuery<GetAdminJourney>({
+            query: GET_ADMIN_JOURNEY,
+            variables: { id: initialJourney.id }
+          })?.journey.team
+        ).toEqual(savedTeam)
+        expect(readContent).toHaveBeenCalledTimes(
+          timing === 'settled before entry' ||
+            (cached && timing === 'before entry')
+            ? 1
+            : 2
+        )
+      } finally {
+        if (activity.snapshot().pending) await act(settleSave)
+        view.unmount()
+        client.stop()
+      }
+    }
+  )
+
+  it.each([
+    ['before entry', false, 'Publish'],
+    ['during the entry read', false, 'Publish'],
+    ['settles during the entry read', false, 'Publish'],
+    ['before entry', true, 'Publish'],
+    ['during the entry read', true, 'Publish'],
+    ['before entry', false, 'Host assignment'],
+    ['during the entry read', false, 'Host assignment'],
+    ['settles during the entry read', false, 'Host assignment'],
+    ['before entry', true, 'Host assignment'],
+    ['during the entry read', true, 'Host assignment'],
+    ['before entry', true, 'theme save'],
+    ['during the entry read', true, 'theme save'],
+    ['before entry', true, 'chat removal'],
+    ['during the entry read', true, 'chat removal']
+  ] as const)(
+    'guards entry %s only on the journey being opened, sameJourney=%s, write=%s',
+    async (timing, sameJourney, write) => {
+      const activity = new MutationActivityLink()
+      const snapshots = new EditorSnapshotLink()
+      vi.mocked(getMutationActivity).mockImplementation((ids) =>
+        activity.snapshot(ids)
+      )
+      vi.mocked(getEditorSnapshotLink).mockReturnValue(snapshots)
+      const nextJourney: GetAdminJourney['journey'] = {
+        ...initialJourney,
+        id: 'journey-b',
+        blocks: [],
+        journeyTheme: {
+          __typename: 'JourneyTheme',
+          id: 'theme-b',
+          headerFont: 'Arial',
+          bodyFont: 'Arial',
+          labelFont: 'Arial'
+        },
+        chatButtons: [
+          {
+            __typename: 'ChatButton',
+            id: 'chat-b',
+            link: null,
+            platform: null,
+            customizable: null
+          }
+        ]
+      }
+      const publishedJourney = sameJourney ? nextJourney : initialJourney
+      const remainsPending = timing !== 'settles during the entry read'
+      let writeObserver: Observer<ApolloLink.Result> | undefined
+      let contentObserver: Observer<ApolloLink.Result> | undefined
+      const writeDisposed = vi.fn()
+      const reads: string[] = []
+      const client = new ApolloClient({
+        cache: createCache(),
+        link: ApolloLink.from([
+          snapshots,
+          activity,
+          new MutationQueueLink(),
+          editorDispatchLink,
+          new ApolloLink(
+            (operation) =>
+              new Observable((observer) => {
+                if (operation.operationType === 'subscription') return
+                if (operation.operationType === 'mutation') {
+                  writeObserver = observer
+                  return writeDisposed
+                }
+                const journeyId =
+                  operation.variables.id ??
+                  operation.variables.journeyId ??
+                  operation.variables.journeyIds[0]
+                reads.push(`${journeyId}:${operation.operationName}`)
+                if (operation.operationName === 'GetAdminJourney') {
+                  if (journeyId === nextJourney.id) {
+                    contentObserver = observer
+                    return
+                  }
+                  observer.next({ data: { journey: initialJourney } })
+                } else if (operation.operationName === 'AdminJourneyUpdate') {
+                  observer.next({ data: { adminJourneyUpdate: notice } })
+                } else {
+                  observer.next({ data: { blocks: [] } })
+                }
+                observer.complete()
+              })
+          )
+        ])
+      })
+      if (write !== 'Publish')
+        client.writeQuery({
+          query: GET_ADMIN_JOURNEY,
+          variables: { id: nextJourney.id },
+          data: { journey: nextJourney }
+        })
+      const wrapper = ({ children }: { children: ReactElement }) => (
+        <ApolloProvider client={client}>{children}</ApolloProvider>
+      )
+      const view = renderHook(({ id }) => useAdminJourneyQuery(id, 'alice'), {
+        initialProps: { id: initialJourney.id },
+        wrapper
+      })
+      await waitFor(() => expect(view.result.current.loading).toBe(false))
+      const { result: mutationResult, ...mutationOptions } =
+        write === 'Host assignment'
+          ? {
+              mutation: UPDATE_JOURNEY_HOST,
+              variables: {
+                id: publishedJourney.id,
+                input: { hostId: 'new-host' }
+              },
+              result: {
+                journeyUpdate: {
+                  __typename: 'Journey',
+                  id: publishedJourney.id,
+                  host: { __typename: 'Host', id: 'new-host' }
+                }
+              }
+            }
+          : write === 'theme save'
+            ? {
+                mutation: JOURNEY_FONTS_UPDATE,
+                variables: { id: 'theme-b', input: { headerFont: 'Arial' } },
+                result: {
+                  journeyThemeUpdate: {
+                    ...nextJourney.journeyTheme,
+                    journeyId: nextJourney.id
+                  }
+                }
+              }
+            : write === 'chat removal'
+              ? {
+                  mutation: JOURNEY_CHAT_BUTTON_REMOVE,
+                  variables: { chatButtonRemoveId: 'chat-b' },
+                  result: {
+                    chatButtonRemove: { __typename: 'ChatButton', id: 'chat-b' }
+                  }
+                }
+              : {
+                  mutation: PUBLISH_DRAFT_JOURNEY,
+                  variables: { id: publishedJourney.id },
+                  context: { editorSnapshotJourneyId: publishedJourney.id },
+                  result: { journeyPublish: publishedJourney }
+                }
+      const startWrite = () =>
+        client.mutate({ ...mutationOptions, fetchPolicy: 'no-cache' })
+      let pendingWrite: ReturnType<typeof startWrite> | undefined
+      const settleWrite = async () => {
+        writeObserver?.next({ data: mutationResult })
+        writeObserver?.complete()
+        expect(await pendingWrite).toMatchObject({ data: mutationResult })
+      }
+      if (timing === 'before entry') pendingWrite = startWrite()
+      view.rerender({ id: nextJourney.id })
+      try {
+        const finishContentRead = async () => {
+          await waitFor(() => expect(contentObserver).toBeDefined())
+          const observer = contentObserver
+          contentObserver = undefined
+          observer?.next({ data: { journey: nextJourney } })
+          observer?.complete()
+        }
+        if (timing !== 'before entry') {
+          await waitFor(() => expect(contentObserver).toBeDefined())
+          pendingWrite = startWrite()
+        }
+        if (!remainsPending) await act(settleWrite)
+        if (timing !== 'before entry' || !sameJourney)
+          await act(finishContentRead)
+        expect(activity.snapshot().pending).toBe(Number(remainsPending))
+        if (remainsPending) expect(writeDisposed).not.toHaveBeenCalled()
+        if (sameJourney) {
+          await act(async () => {
+            await new Promise((resolve) => setTimeout(resolve, 300))
+          })
+          expect(view.result.current.loading).toBe(true)
+          expect(view.result.current.data).toBeUndefined()
+          if (timing === 'before entry')
+            expect(
+              reads.filter((read) => read.startsWith(nextJourney.id))
+            ).toEqual([])
+          await act(settleWrite)
+          await act(finishContentRead)
+        }
+        await waitFor(() => expect(view.result.current.loading).toBe(false))
+        expect(view.result.current.data?.journey.id).toBe(nextJourney.id)
+        if (!sameJourney) {
+          expect(activity.snapshot().pending).toBe(Number(remainsPending))
+          if (remainsPending) expect(writeDisposed).not.toHaveBeenCalled()
+          expect(
+            reads.filter((read) => read.startsWith(nextJourney.id))
+          ).toEqual([
+            'journey-b:AdminJourneyUpdate',
+            'journey-b:GetAdminJourney',
+            'journey-b:GetStepBlocksWithPosition',
+            'journey-b:AdminJourneyUpdate'
+          ])
+        }
+      } finally {
+        if (activity.snapshot().pending) await act(settleWrite)
+        view.unmount()
+        client.stop()
+      }
+    }
+  )
+
+  it.each(['before entry', 'during the entry read'] as const)(
+    'preserves a queued Typography save started %s across reopening the editor',
+    async (timing) => {
+      const activity = new MutationActivityLink()
+      const snapshots = new EditorSnapshotLink()
+      vi.mocked(getMutationActivity).mockImplementation((ids) =>
+        activity.snapshot(ids)
+      )
+      vi.mocked(getEditorSnapshotLink).mockReturnValue(snapshots)
+      let savedJourney = initialJourney
+      let savedRevision = '10'
+      let holdContent = false
+      let contentRead: Observer<ApolloLink.Result> | undefined
+      const writes: Array<{
+        content: string
+        observer: Observer<ApolloLink.Result>
+      }> = []
+      const readContent = vi.fn()
+      const client = new ApolloClient({
+        cache: createCache(),
+        link: ApolloLink.from([
+          snapshots,
+          activity,
+          new DebounceLink(500),
+          new MutationQueueLink(),
+          editorDispatchLink,
+          new ApolloLink(
+            (operation) =>
+              new Observable((observer) => {
+                if (operation.operationType === 'subscription') return
+                if (operation.operationType === 'mutation') {
+                  writes.push({
+                    content: operation.variables.content,
+                    observer
+                  })
+                  return
+                }
+                if (operation.operationName === 'GetAdminJourney') {
+                  readContent()
+                  if (holdContent) {
+                    contentRead = observer
+                    return
+                  }
+                  observer.next({ data: { journey: savedJourney } })
+                } else if (operation.operationName === 'AdminJourneyUpdate') {
+                  observer.next({
+                    data: {
+                      adminJourneyUpdate: {
+                        ...notice,
+                        revision: '7',
+                        currentRevision: savedRevision
+                      }
+                    }
+                  })
+                } else {
+                  observer.next({ data: { blocks: [] } })
+                }
+                observer.complete()
+              })
+          )
+        ])
+      })
+      const page = (open: boolean) => (
+        <ApolloProvider client={client}>
+          <ThemeProvider>
+            {open ? <Connected /> : <Typography>Home</Typography>}
+          </ThemeProvider>
+        </ApolloProvider>
+      )
+      const view = render(page(true))
+      await screen.findByTestId('graph')
+      const startSave = () =>
+        client.mutate({
+          mutation: TYPOGRAPHY_BLOCK_UPDATE_CONTENT,
+          variables: { id: 'heading-a', content: 'Earlier heading' }
+        })
+      let firstSave: ReturnType<typeof startSave>
+      if (timing === 'before entry') {
+        firstSave = startSave()
+        expect(writes).toHaveLength(1)
+        fireEvent.change(screen.getByRole('textbox', { name: '' }), {
+          target: { value: 'Queued heading' }
+        })
+        await act(async () => {
+          await new Promise((resolve) => setTimeout(resolve, 550))
+        })
+        view.rerender(page(false))
+        readContent.mockClear()
+        view.rerender(page(true))
+      } else {
+        view.rerender(page(false))
+        holdContent = true
+        view.rerender(page(true))
+        await waitFor(() => expect(contentRead).toBeDefined())
+        firstSave = startSave()
+        expect(writes).toHaveLength(1)
+        void client.mutate({
+          mutation: TYPOGRAPHY_BLOCK_UPDATE_CONTENT,
+          variables: { id: 'heading-a', content: 'Queued heading' },
+          optimisticResponse: {
+            typographyBlockUpdate: {
+              __typename: 'TypographyBlock',
+              id: 'heading-a',
+              content: 'Queued heading'
+            }
+          }
+        })
+        await act(async () => {
+          contentRead?.next({ data: { journey: initialJourney } })
+          contentRead?.complete()
+        })
+        holdContent = false
+      }
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 300))
+      })
+      expect(activity.snapshot().pending).toBe(2)
+      expect(writes).toHaveLength(1)
+      expect(screen.getByText('Loading journey')).toBeInTheDocument()
+      expect(screen.queryByTestId('graph')).not.toBeInTheDocument()
+      if (timing === 'before entry') expect(readContent).not.toHaveBeenCalled()
+      const settleWrite = (index: number, revision: string) => {
+        const { content, observer } = writes[index]
+        savedRevision = revision
+        savedJourney = {
+          ...initialJourney,
+          blocks: initialJourney.blocks!.map((block) =>
+            block.__typename === 'TypographyBlock'
+              ? { ...block, content }
+              : block
+          )
+        }
+        observer.next({
+          data: {
+            typographyBlockUpdate: {
+              __typename: 'TypographyBlock',
+              id: 'heading-a',
+              content
+            }
+          }
+        })
+        observer.complete()
+      }
+      await act(async () => {
+        settleWrite(0, '11')
+        await firstSave
+      })
+      expect(writes.map(({ content }) => content)).toEqual([
+        'Earlier heading',
+        'Queued heading'
+      ])
+      expect(screen.getByText('Loading journey')).toBeInTheDocument()
+      await act(async () => settleWrite(1, '12'))
+      await waitFor(() =>
+        expect(screen.getByTestId('graph')).toHaveTextContent('Queued heading')
+      )
+      expect(activity.snapshot().pending).toBe(0)
+      expect(screen.getByRole('textbox', { name: '' })).toHaveValue(
+        'Queued heading'
+      )
+      view.unmount()
+      client.stop()
+    }
+  )
+
+  it('withholds cached entry content until both payloads have a stable paired revision', async () => {
+    const loaded = { ...notice, revision: '7', currentRevision: '10' }
+    const missed = { ...notice, revision: '11', currentRevision: '11' }
+    const entry = setup([], initialJourney, loaded, [
+      { ...revisionMock(loaded), maxUsageCount: 1, delay: 0 },
+      journeyMock(initialJourney, 50),
+      positionsMock(),
+      { ...revisionMock(missed), delay: 0 },
+      journeyMock(freshJourney, 0)
+    ])
+    expect(screen.getByText('Loading journey')).toBeInTheDocument()
+    expect(screen.queryByTestId('graph')).not.toBeInTheDocument()
+    expect(screen.queryByRole('textbox')).not.toBeInTheDocument()
+    const view = await entry
+    expect(screen.getByTestId('graph')).toHaveTextContent('MCP heading')
+    expect(screen.getByTestId('graph')).not.toHaveTextContent(
+      'Original heading'
+    )
+    expect(view.entryOperations).toEqual([
+      'AdminJourneyUpdateSubscription',
+      'AdminJourneyUpdate',
+      'GetAdminJourney',
+      'GetStepBlocksWithPosition',
+      'AdminJourneyUpdate',
+      'AdminJourneyUpdate',
+      'GetAdminJourney',
+      'GetStepBlocksWithPosition',
+      'AdminJourneyUpdate'
+    ])
+    const input = screen.getByRole('textbox', { name: 'Local input' })
+    act(() => input.focus())
+    fireEvent.change(input, { target: { value: 'Draft after stable entry' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Local command' }))
+    act(() => input.focus())
+    await view.notify(missed)
+    expect(input).toHaveFocus()
+    expect(input).toHaveValue('Draft after stable entry')
+    expect(screen.getByRole('button', { name: 'Undo' })).toBeEnabled()
+    expect(view.operations).not.toContain('GetAdminJourney')
+  })
+
+  it.each([
+    ['unchanged', false],
+    ['Admin-only save', false],
+    ['unchanged', true],
+    ['Admin-only save', true]
+  ] as const)(
+    'preserves a new draft after the delayed first %s notice, reconnect=%s',
+    async (change, reconnect) => {
+      const loaded = { ...notice, revision: '7', currentRevision: '10' }
+      const delivered = {
+        ...loaded,
+        currentRevision: change === 'unchanged' ? '10' : '11'
+      }
+      const view = await setup([], initialJourney, loaded)
+      fireEvent.click(screen.getByRole('button', { name: 'Local command' }))
+      const input = screen.getByRole('textbox', { name: 'Local input' })
+      act(() => input.focus())
+      fireEvent.change(input, { target: { value: 'Keep the entry draft' } })
+      vi.useFakeTimers()
+      try {
+        if (reconnect) {
+          await view.endSubscription(new Error('offline'))
+          await act(async () => vi.advanceTimersByTimeAsync(2000))
+        }
+        view.notifyNow(delivered)
+        await act(async () => vi.advanceTimersByTimeAsync(1000))
+
+        expect(input).toHaveValue('Keep the entry draft')
+        expect(input).toHaveFocus()
+        expect(screen.getByRole('button', { name: 'Undo' })).toBeEnabled()
+        expect(submit).not.toHaveBeenCalled()
+        expect(view.operations).not.toContain('GetAdminJourney')
+        expect(view.operations).not.toContain('AdminJourneyUpdate')
+      } finally {
+        vi.useRealTimers()
+      }
+    }
+  )
+
+  it.each([false, true])(
+    'applies an agent save missed after entry once, reconnect=%s',
+    async (reconnect) => {
+      const loaded = { ...notice, revision: '7', currentRevision: '10' }
+      const missed = { ...notice, revision: '11', currentRevision: '11' }
+      const view = await setup(
+        [revisionMock(missed), journeyMock(), positionsMock()],
+        initialJourney,
+        loaded
+      )
+      fireEvent.click(screen.getByRole('button', { name: 'Local command' }))
+      const input = screen.getByRole('textbox', { name: 'Local input' })
+      act(() => input.focus())
+      fireEvent.change(input, {
+        target: { value: 'Draft before the missed save' }
+      })
+      if (reconnect) {
+        vi.useFakeTimers()
+        await view.endSubscription(new Error('offline'))
+        await act(async () => vi.advanceTimersByTimeAsync(2000))
+        vi.useRealTimers()
+      }
+      await view.notify(missed)
+      await waitFor(() =>
+        expect(screen.getByTestId('graph')).toHaveTextContent('MCP heading')
+      )
+      expect(screen.getByRole('textbox', { name: 'Local input' })).toHaveValue(
+        'Saved'
+      )
+      expect(input).not.toHaveFocus()
+      expect(screen.getByRole('button', { name: 'Undo' })).toBeDisabled()
+      expect(submit).not.toHaveBeenCalled()
+
+      fireEvent.click(screen.getByRole('button', { name: 'Local command' }))
+      const nextInput = screen.getByRole('textbox', { name: 'Local input' })
+      act(() => nextInput.focus())
+      fireEvent.change(nextInput, {
+        target: { value: 'Draft after the missed save' }
+      })
+      vi.useFakeTimers()
+      try {
+        await view.endSubscription(new Error('offline'))
+        await act(async () => vi.advanceTimersByTimeAsync(2000))
+        view.notifyNow(missed)
+        await act(async () => vi.advanceTimersByTimeAsync(1000))
+        expect(nextInput).toHaveValue('Draft after the missed save')
+        expect(nextInput).toHaveFocus()
+        expect(screen.getByRole('button', { name: 'Undo' })).toBeEnabled()
+        expect(
+          view.operations.filter((name) => name === 'GetAdminJourney')
+        ).toHaveLength(1)
+      } finally {
+        vi.useRealTimers()
+      }
+    }
+  )
+
   describe.each([
     {
       control: 'Spacer Height',
@@ -667,7 +2180,7 @@ describe('automatic Admin snapshot application', () => {
             focusStepId: null,
             agentActive: false
           }
-          const view = setup(
+          const view = await setup(
             [
               revisionMock(adminSave),
               journeyMock(seed(pollJourney('Admin label'))),
@@ -675,6 +2188,11 @@ describe('automatic Admin snapshot application', () => {
             ],
             seed(initialJourney)
           )
+          if (control === 'Spacer Height') {
+            fireEvent.click(
+              screen.getByRole('button', { name: /Spacer Height/ })
+            )
+          }
           const getSlider = () =>
             control === 'Multiselect'
               ? screen.getByRole('slider', { name: 'Min selections' })
@@ -783,7 +2301,10 @@ describe('automatic Admin snapshot application', () => {
     }
     const getPoint = () => screen.getByTestId('focal-point-dot')
     const getImage = () => getPoint().parentElement!
-    const cachedPoint = (view: ReturnType<typeof setup>, optimistic = true) => {
+    const cachedPoint = (
+      view: Awaited<ReturnType<typeof setup>>,
+      optimistic = true
+    ) => {
       const image = view.cache.extract(optimistic)['ImageBlock:image']
       return { focalLeft: image?.focalLeft, focalTop: image?.focalTop }
     }
@@ -828,7 +2349,7 @@ describe('automatic Admin snapshot application', () => {
           }
         }
       }))
-      const view = setup(
+      const view = await setup(
         [
           revisionMock(adminSave),
           journeyMock(pollJourney('Admin label')),
@@ -855,8 +2376,8 @@ describe('automatic Admin snapshot application', () => {
         ],
         withSliderBlock(initialJourney, 'Image Zoom')
       )
-      vi.mocked(getMutationActivity).mockImplementation(() =>
-        view.activity.snapshot()
+      vi.mocked(getMutationActivity).mockImplementation((ids) =>
+        view.activity.snapshot(ids)
       )
       try {
         const image = startDrag()
@@ -897,7 +2418,7 @@ describe('automatic Admin snapshot application', () => {
 
     it('defers cover removal when a drag starts during the snapshot read', async () => {
       const read = vi.fn(() => ({ data: { journey: freshJourney } }))
-      const view = setup(
+      const view = await setup(
         [
           revisionMock(adminSave),
           { ...journeyMock(freshJourney, 200), result: read },
@@ -930,7 +2451,7 @@ describe('automatic Admin snapshot application', () => {
       async (committedPoint) => {
         const laterAdminSave = { ...notice, currentRevision: '3' }
         const committedJourney = withSliderBlock(freshJourney, 'Image Zoom')
-        const view = setup(
+        const view = await setup(
           [
             { ...revisionMock(), maxUsageCount: 2 },
             journeyMock({
@@ -989,7 +2510,7 @@ describe('automatic Admin snapshot application', () => {
     it.each(['Escape', 'pointercancel', 'no-op release'])(
       'clears the held marker on %s and allows a later Admin refresh',
       async (cancel) => {
-        const view = setup(
+        const view = await setup(
           [
             revisionMock(adminSave),
             journeyMock(pollJourney('Admin label')),
@@ -1041,8 +2562,14 @@ describe('automatic Admin snapshot application', () => {
         agentActive: false
       }
       const getSlider = () => screen.getByRole('slider')
-      const startDrag = () =>
+      const startDrag = () => {
+        if (isSpacer) {
+          const options = screen.getByRole('button', { name: /Spacer Height/ })
+          if (options.getAttribute('aria-expanded') === 'false')
+            fireEvent.click(options)
+        }
         startSliderDrag(getSlider().closest('.MuiSlider-root')!, dragX)
+      }
       const endDrag = () =>
         fireEvent(
           document,
@@ -1070,7 +2597,7 @@ describe('automatic Admin snapshot application', () => {
             ? { spacerBlockUpdate: savedBlock }
             : { imageBlockUpdate: savedBlock }
         }))
-        const view = setup(
+        const view = await setup(
           [
             revisionMock(adminSave),
             journeyMock(savedJourney),
@@ -1097,8 +2624,8 @@ describe('automatic Admin snapshot application', () => {
           ],
           withSliderBlock(initialJourney, control)
         )
-        vi.mocked(getMutationActivity).mockImplementation(() =>
-          view.activity.snapshot()
+        vi.mocked(getMutationActivity).mockImplementation((ids) =>
+          view.activity.snapshot(ids)
         )
         try {
           startDrag()
@@ -1141,7 +2668,7 @@ describe('automatic Admin snapshot application', () => {
           isSpacer ? 300 : 180
         )
         const read = vi.fn(() => ({ data: { journey } }))
-        const view = setup(
+        const view = await setup(
           [
             revisionMock(adminSave),
             { ...journeyMock(journey, 200), result: read },
@@ -1170,7 +2697,7 @@ describe('automatic Admin snapshot application', () => {
 
       it('cancels an unchanged draft on MCP refresh without saving on pointer release', async () => {
         const laterAdminSave = { ...notice, currentRevision: '3' }
-        const view = setup(
+        const view = await setup(
           [
             { ...revisionMock(), maxUsageCount: 2 },
             journeyMock(withSliderBlock(freshJourney, control)),
@@ -1224,7 +2751,7 @@ describe('automatic Admin snapshot application', () => {
         }
       }
     }))
-    const view = setup(
+    const view = await setup(
       [
         revisionMock(adminSave),
         journeyMock(withCardBlur(pollJourney('Admin label'), 10)),
@@ -1240,8 +2767,8 @@ describe('automatic Admin snapshot application', () => {
       ],
       withCardBlur(initialJourney)
     )
-    vi.mocked(getMutationActivity).mockImplementation(() =>
-      view.activity.snapshot()
+    vi.mocked(getMutationActivity).mockImplementation((ids) =>
+      view.activity.snapshot(ids)
     )
     try {
       startBlurDrag()
@@ -1292,7 +2819,7 @@ describe('automatic Admin snapshot application', () => {
     const read = vi.fn(() => ({
       data: { journey: withCardBlur(freshJourney) }
     }))
-    const view = setup(
+    const view = await setup(
       [
         revisionMock(adminSave),
         { ...journeyMock(withCardBlur(freshJourney), 200), result: read },
@@ -1319,7 +2846,7 @@ describe('automatic Admin snapshot application', () => {
 
   it('cancels an unfinished Backdrop blur drag on MCP refresh without saving on release', async () => {
     const adminSave = { ...notice, currentRevision: '3' }
-    const view = setup(
+    const view = await setup(
       [
         { ...revisionMock(), maxUsageCount: 2 },
         journeyMock(withCardBlur(freshJourney)),
@@ -1365,7 +2892,7 @@ describe('automatic Admin snapshot application', () => {
     'cancels an unchanged %s draft on MCP refresh and allows later Admin refreshes',
     async (label) => {
       const adminSave = { ...notice, currentRevision: '3' }
-      const view = setup(
+      const view = await setup(
         [
           { ...revisionMock(), maxUsageCount: 2 },
           journeyMock(withCardBlur(freshJourney)),
@@ -1429,7 +2956,7 @@ describe('automatic Admin snapshot application', () => {
     'cancels a typed Card Filter %s draft on MCP refresh and allows later Admin refreshes',
     async (field, draft) => {
       const adminSave = { ...notice, currentRevision: '3' }
-      const view = setup(
+      const view = await setup(
         [
           { ...revisionMock(), maxUsageCount: 2 },
           journeyMock(withCardColor(freshJourney)),
@@ -1488,7 +3015,7 @@ describe('automatic Admin snapshot application', () => {
           }
         }
       }))
-      const view = setup(
+      const view = await setup(
         [
           revisionMock(adminSave),
           {
@@ -1528,8 +3055,8 @@ describe('automatic Admin snapshot application', () => {
         ],
         multiselectJourney(initialJourney, 1, 3)
       )
-      vi.mocked(getMutationActivity).mockImplementation(() =>
-        view.activity.snapshot()
+      vi.mocked(getMutationActivity).mockImplementation((ids) =>
+        view.activity.snapshot(ids)
       )
       try {
         const input = screen.getByRole('spinbutton', {
@@ -1581,7 +3108,7 @@ describe('automatic Admin snapshot application', () => {
       focusStepId: null,
       agentActive: false
     }
-    const view = setup(
+    const view = await setup(
       [
         revisionMock(adminSave),
         journeyMock(multiselectJourney(freshJourney, 1, 2)),
@@ -1646,7 +3173,7 @@ describe('automatic Admin snapshot application', () => {
   })
 
   it('cancels a Multiselect bound draft on an MCP refresh even when the bounds are unchanged', async () => {
-    const view = setup(
+    const view = await setup(
       [
         revisionMock(),
         journeyMock(multiselectJourney(freshJourney, 1, 3)),
@@ -1677,7 +3204,6 @@ describe('automatic Admin snapshot application', () => {
   ])(
     'preserves a queued %s picker edit until its save finishes',
     async (kind, localColor) => {
-      vi.useFakeTimers()
       const adminSave = {
         revision: '0',
         currentRevision: '1',
@@ -1712,7 +3238,7 @@ describe('automatic Admin snapshot application', () => {
           settled: 0
         })
       })
-      const view = setup(
+      const view = await setup(
         [
           revisionMock(adminSave),
           journeyMock(withColor(freshJourney, '#000000')),
@@ -1720,6 +3246,7 @@ describe('automatic Admin snapshot application', () => {
         ],
         withColor(initialJourney, '#FFFFFF')
       )
+      vi.useFakeTimers()
       try {
         const picker = screen.getByTestId(kind + '-picker')
         fireEvent.click(picker)
@@ -1847,7 +3374,7 @@ describe('automatic Admin snapshot application', () => {
       focusStepId: null,
       agentActive: false
     }
-    const view = setup(
+    const view = await setup(
       [
         revisionMock(adminSave),
         journeyMock(withCardColor(freshJourney, '#000000')),
@@ -1883,7 +3410,7 @@ describe('automatic Admin snapshot application', () => {
         focusStepId: null,
         agentActive: false
       }
-      const view = setup(
+      const view = await setup(
         [
           revisionMock(adminSave),
           journeyMock({ ...freshJourney, [field]: 'Remote value' }),
@@ -1918,7 +3445,7 @@ describe('automatic Admin snapshot application', () => {
       focusStepId: null,
       agentActive: false
     }
-    const view = setup(
+    const view = await setup(
       [
         revisionMock(adminSave),
         journeyMock(pollJourney('Amigos')),
@@ -1954,7 +3481,7 @@ describe('automatic Admin snapshot application', () => {
       agentActive: false
     }
     const remoteJourney = { ...freshJourney, seoTitle: 'Remote headline' }
-    const view = setup(
+    const view = await setup(
       [
         revisionMock(adminSave),
         journeyMock(remoteJourney, 150),
@@ -1992,7 +3519,7 @@ describe('automatic Admin snapshot application', () => {
       focusStepId: null,
       agentActive: false
     }
-    const view = setup([
+    const view = await setup([
       revisionMock(adminSave),
       journeyMock(),
       positionsMock()
@@ -2026,7 +3553,7 @@ describe('automatic Admin snapshot application', () => {
   })
 
   it('updates presence without content reload, history reset or draft cancellation and recovers on reconnect', async () => {
-    const view = setup([])
+    const view = await setup([])
     const presence = {
       revision: '0',
       currentRevision: '0',
@@ -2098,7 +3625,18 @@ describe('automatic Admin snapshot application', () => {
       variables: { id: defaultJourney.id },
       data: { journey: initialJourney }
     })
-    const link = new SSELink('http://localhost:4000')
+    const link = ApolloLink.split(
+      (operation) => operation.operationType === 'subscription',
+      new SSELink('http://localhost:4000'),
+      new MockLink([
+        {
+          ...revisionMock({ ...notice, revision: '0', currentRevision: '0' }),
+          delay: 0
+        },
+        journeyMock(initialJourney, 0),
+        { ...positionsMock(), delay: 0 }
+      ])
+    )
     vi.mocked(getEditorSnapshotLink).mockReturnValue(undefined)
     vi.stubGlobal('fetch', fetchMock)
     vi.useFakeTimers()
@@ -2113,7 +3651,9 @@ describe('automatic Admin snapshot application', () => {
       }
     )
     try {
-      await act(async () => undefined)
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(100)
+      })
       expect(view.result.current.agentActive).toBe(true)
       expect(fetchMock).toHaveBeenCalledOnce()
       await act(async () => dropStream())
@@ -2144,7 +3684,7 @@ describe('automatic Admin snapshot application', () => {
   it.each(['error', 'complete'])(
     'expires retained activity after %s without extending it on repeated disconnects',
     async (kind) => {
-      const view = setup([])
+      const view = await setup([])
       await view.notify({
         ...notice,
         revision: '0',
@@ -2178,7 +3718,7 @@ describe('automatic Admin snapshot application', () => {
   it.each(['transport', 'result'])(
     'clears retained activity immediately when the subscription denies access through %s',
     async (delivery) => {
-      const view = setup([])
+      const view = await setup([])
       await view.notify({
         ...notice,
         revision: '0',
@@ -2213,7 +3753,7 @@ describe('automatic Admin snapshot application', () => {
   it.each(['editor', 'journey'])(
     'clears retained activity on %s change',
     async (kind) => {
-      const view = setup([])
+      const view = await setup([])
       await view.notify({
         ...notice,
         revision: '0',
@@ -2272,7 +3812,7 @@ describe('automatic Admin snapshot application', () => {
   })
 
   it('applies content and positions with pending saves, retains selection and pane, and clears history once', async () => {
-    const view = setup()
+    const view = await setup()
     fireEvent.click(screen.getByRole('button', { name: 'Local command' }))
     vi.mocked(getMutationActivity).mockReturnValue({
       pending: 1,
@@ -2307,7 +3847,7 @@ describe('automatic Admin snapshot application', () => {
   })
 
   it('abandons the same-field inline draft without dispatching its queued mutation and keeps the block selected', async () => {
-    const view = setup()
+    const view = await setup()
     const inline = await screen.findByRole('textbox', { name: '' })
     fireEvent.change(inline, { target: { value: 'Abandoned heading' } })
     await view.notify()
@@ -2332,7 +3872,7 @@ describe('automatic Admin snapshot application', () => {
   })
 
   it('discards a focused blur-save form without submitting its draft', async () => {
-    const view = setup()
+    const view = await setup()
     const input = screen.getByRole('textbox', { name: 'Local input' })
     input.focus()
     fireEvent.change(input, { target: { value: 'Unsaved form' } })
@@ -2348,7 +3888,7 @@ describe('automatic Admin snapshot application', () => {
   })
 
   it('falls back when the selected block and Card are removed', async () => {
-    const view = setup([
+    const view = await setup([
       revisionMock(),
       journeyMock({
         ...freshJourney,
@@ -2367,7 +3907,7 @@ describe('automatic Admin snapshot application', () => {
   })
 
   it('retains the active draft and history after a failed read, then retries automatically', async () => {
-    const view = setup([
+    const view = await setup([
       revisionMock(),
       {
         request: {
@@ -2401,7 +3941,7 @@ describe('automatic Admin snapshot application', () => {
   })
 
   it('uses the permission-denied path and ends delivery after settled access loss', async () => {
-    const view = setup([
+    const view = await setup([
       {
         request: {
           query: ADMIN_JOURNEY_UPDATE,
@@ -2423,7 +3963,7 @@ describe('automatic Admin snapshot application', () => {
 
   it('coalesces a newer notice during an older read and never applies the older snapshot', async () => {
     const latest = { ...notice, revision: '3', currentRevision: '3' }
-    const view = setup([
+    const view = await setup([
       { ...revisionMock(), maxUsageCount: 1 },
       journeyMock(freshJourney, 60),
       positionsMock(),
@@ -2453,7 +3993,7 @@ describe('automatic Admin snapshot application', () => {
   it('refetches when an Admin save is settled during the snapshot read', async () => {
     const first = { ...notice, revision: '0', focusStepId: null }
     const second = { ...first, currentRevision: '3' }
-    const view = setup([
+    const view = await setup([
       { ...revisionMock(first), maxUsageCount: 1 },
       journeyMock(freshJourney, 80),
       positionsMock(),
@@ -2486,7 +4026,7 @@ describe('automatic Admin snapshot application', () => {
   })
 
   it('reconnects and catches up from the latest recovered notice', async () => {
-    const view = setup()
+    const view = await setup()
     await view.disconnect()
     await waitFor(
       () =>
@@ -2514,7 +4054,7 @@ describe('automatic Admin snapshot application', () => {
       error: new Error('offline'),
       maxUsageCount: 2
     }
-    const view = setup([
+    const view = await setup([
       revisionMock(),
       failure,
       positionsMock(),

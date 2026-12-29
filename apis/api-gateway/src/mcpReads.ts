@@ -1,6 +1,7 @@
 import type { GatewayPlugin } from '@graphql-hive/gateway'
 import { z } from 'zod'
 
+import { MediaStatusValidationError } from '@core/yoga/mcp/mediaJobContract'
 import {
   mediaUploadOperation,
   mediaUploadTransport
@@ -144,7 +145,13 @@ export function useMcpReads(config?: GatewayReadsConfig): GatewayPlugin {
         )
         payload.endResponse(
           Response.json(
-            { error: code },
+            {
+              error: code,
+              ...(ownerRequestStarted &&
+              error instanceof MediaStatusValidationError
+                ? { mediaStatusAvailability: error.mediaStatusAvailability }
+                : {})
+            },
             { status: 403, headers: { 'Cache-Control': 'no-store' } }
           )
         )

@@ -264,6 +264,27 @@ export function ConnectedAgents({
     return () => router.events.off('routeChangeStart', handleRouteChange)
   }, [router.events])
 
+  const patchRowNotice = useCallback(
+    (connectionId: string, generation: number, patch: RowNotice): void => {
+      setPage((current) => {
+        if (
+          !current ||
+          currentOwner.current !== userId ||
+          lifecycle.current !== generation
+        )
+          return current
+        return {
+          ...current,
+          notices: {
+            ...current.notices,
+            [connectionId]: { ...current.notices?.[connectionId], ...patch }
+          }
+        }
+      })
+    },
+    [userId]
+  )
+
   const runRowRequest = useCallback(
     async <T,>(
       connection: Connection,
@@ -286,28 +307,12 @@ export function ConnectedAgents({
         (rowRevisions.current.get(connection.id) ?? 0) + 1
       )
       setPendingIds(new Set(pendingRequests.current.keys()))
-      function setRowError(hasError: boolean): void {
-        setPage((current) => {
-          if (
-            !current ||
-            currentOwner.current !== userId ||
-            lifecycle.current !== generation
-          )
-            return current
-          return {
-            ...current,
-            notices: {
-              ...current.notices,
-              [connection.id]: { ...current.notices?.[connection.id], hasError }
-            }
-          }
-        })
-      }
-      setRowError(false)
+      patchRowNotice(connection.id, generation, { hasError: false })
       try {
         return await operation(isCurrent)
       } catch (error) {
-        if (isCurrent()) setRowError(true)
+        if (isCurrent())
+          patchRowNotice(connection.id, generation, { hasError: true })
         throw error
       } finally {
         if (isCurrent()) {
@@ -320,7 +325,7 @@ export function ConnectedAgents({
         }
       }
     },
-    [userId]
+    [patchRowNotice, userId]
   )
 
   const reconcileConnection = useCallback(
@@ -660,27 +665,10 @@ export function ConnectedAgents({
         } finally {
           if (isCurrent() && (saved.renewed || saved.accessSaved)) {
             await reconcileConnection(connection, isCurrent, version)
-            if (isCurrent() && renewedUntil) {
-              const expiry = renewedUntil
-              setPage((current) => {
-                if (
-                  !current ||
-                  currentOwner.current !== userId ||
-                  lifecycle.current !== generation
-                )
-                  return current
-                return {
-                  ...current,
-                  notices: {
-                    ...current.notices,
-                    [connection.id]: {
-                      ...current.notices?.[connection.id],
-                      renewedExpiry: expiry
-                    }
-                  }
-                }
+            if (isCurrent() && renewedUntil)
+              patchRowNotice(connection.id, generation, {
+                renewedExpiry: renewedUntil
               })
-            }
           }
         }
         if (isCurrent() && currentSelection.current?.id === connection.id)

@@ -8,6 +8,7 @@ import {
 import { Readable } from 'node:stream'
 
 import pino from 'pino'
+import { z } from 'zod'
 
 import { createLaunchDarklyClient } from '@core/shared/ui/getLaunchDarklyClient'
 import { fingerprint } from '@core/yoga/mcp/readContract'
@@ -46,11 +47,12 @@ function fixture(
     evaluate: vi.fn(),
     close: vi.fn(async () => undefined)
   }
+  const logger = pino({ enabled: false })
   const runtime = createRuntime(
     { ...config(), ...overrides },
     {
       features,
-      logger: pino({ enabled: false })
+      logger
     }
   )
   const handler = vi
@@ -119,7 +121,7 @@ function fixture(
         accept: 'application/json, text/event-stream',
         'mcp-protocol-version': protocolVersion,
         'mcp-method': 'tools/call',
-        'mcp-name': 'journey_media_report_failure'
+        'mcp-name': (body as { params: { name: string } }).params.name
       },
       iterator: async function* () {
         yield Buffer.from(JSON.stringify(body))
@@ -131,7 +133,7 @@ function fixture(
     )
     return { response, done }
   }
-  return { runtime, server, features, probe, call }
+  return { runtime, server, features, probe, call, logger }
 }
 
 const protectedConfig = {
@@ -418,34 +420,55 @@ describe('runtime decisions with a controlled HTTP server', () => {
 
   it.each(
     ['2026-07-28', '2025-11-25'].flatMap((protocolVersion) =>
-      (['allowed', 'revoked', 'changed-again', 'oversized'] as const).map(
-        (access) => ({ protocolVersion, access })
+      (
+        [
+          'report_failure',
+          'image_upload',
+          'video_upload',
+          'image_generation'
+        ] as const
+      ).flatMap((kind) =>
+        (kind === 'report_failure' ? ['ready'] : ['ready', 'failed']).flatMap(
+          (state) =>
+            (['allowed', 'revoked', 'changed-again', 'oversized'] as const).map(
+              (access) => ({ protocolVersion, access, kind, state })
+            )
+        )
       )
     )
   )(
-    'releases the refreshed ready report only after bounded authorization with $protocolVersion and access $access',
-    async ({ protocolVersion, access }) => {
+    'releases $kind status $state only after bounded authorization with $protocolVersion and access $access',
+    async ({ protocolVersion, access, kind, state }) => {
       vi.useRealTimers()
       const request = {
-        tool: 'journey_media_report_failure',
+        tool:
+          kind === 'report_failure'
+            ? 'journey_media_report_failure'
+            : 'journey_media_status',
         input: {
           journeyId: 'journey',
           jobId: '11111111-1111-4111-8111-111111111111',
-          httpStatus: 415
+          ...(kind === 'report_failure'
+            ? { httpStatus: 415 }
+            : kind === 'image_generation'
+              ? { resume: true }
+              : { kind })
         }
       }
-      const failed = {
+      const processing = {
         contractVersion: '1',
-        kind: 'media_upload',
-        mediaKind: 'image_upload',
+        kind: kind === 'image_generation' ? 'media_job' : 'media_upload',
+        mediaKind: kind === 'report_failure' ? 'image_upload' : kind,
         journeyId: 'journey',
         jobId: request.input.jobId,
-        state: 'failed'
+        state: kind === 'report_failure' ? 'failed' : 'processing'
       }
-      const ready = {
-        ...failed,
-        state: 'ready',
-        asset: { source: 'upload', jobId: request.input.jobId },
+      const current = {
+        ...processing,
+        state,
+        ...(state === 'ready'
+          ? { asset: { source: 'upload', jobId: request.input.jobId } }
+          : { failure: { reason: 'PROVIDER_REJECTED' } }),
         ...(access === 'oversized' ? { attachment: 'x'.repeat(5000) } : {})
       }
       const fetchMock = vi
@@ -453,7 +476,7 @@ describe('runtime decisions with a controlled HTTP server', () => {
         .mockImplementation(async () => Response.json({}))
         .mockResolvedValueOnce(Response.json({ active: true }))
         .mockResolvedValueOnce(Response.json({ credential: 'signed' }))
-        .mockResolvedValueOnce(Response.json({ data: failed }))
+        .mockResolvedValueOnce(Response.json({ data: processing }))
         .mockResolvedValueOnce(
           Response.json({ error: 'ACCESS_DENIED_OR_NOT_FOUND' })
         )
@@ -462,7 +485,7 @@ describe('runtime decisions with a controlled HTTP server', () => {
           Response.json(
             access === 'revoked'
               ? { error: 'ACCESS_DENIED_OR_NOT_FOUND' }
-              : { data: ready }
+              : { data: current }
           )
         )
         .mockResolvedValueOnce(
@@ -531,14 +554,17 @@ describe('runtime decisions with a controlled HTTP server', () => {
             : wire
           expect(JSON.parse(payload)).toMatchObject({
             id: 7,
-            result: { structuredContent: ready }
+            result: { structuredContent: current }
           })
           expect(
             JSON.parse(fetchMock.mock.lastCall?.[1]?.body as string)
           ).toMatchObject({
             stage: 'output',
-            request,
-            dataHash: fingerprint(ready),
+            request:
+              kind === 'image_generation'
+                ? { ...request, input: { ...request.input, resume: false } }
+                : request,
+            dataHash: fingerprint(current),
             outputHash: fingerprint(body.toString('utf8'))
           })
         } else {
@@ -553,6 +579,131 @@ describe('runtime decisions with a controlled HTTP server', () => {
         expect(fetchMock).toHaveBeenCalledTimes(access === 'revoked' ? 6 : 7)
       } finally {
         response.emit('close')
+        await runtime.shutdown()
+        vi.unstubAllGlobals()
+      }
+    }
+  )
+
+  it.each(['2025-11-25', '2026-07-28'])(
+    'withholds a committed redo receipt on output dependency failure and releases exact retry with %s',
+    async (protocolVersion) => {
+      vi.useRealTimers()
+      const request = {
+        tool: 'journey_redo',
+        input: {
+          journeyId: 'journey',
+          expectedRevision: '8',
+          entryId: '11111111-1111-4111-8111-111111111111',
+          idempotencyKey: '22222222-2222-4222-8222-222222222222'
+        }
+      }
+      const receipt = {
+        contractVersion: '1',
+        kind: 'historical_receipt',
+        operationId: '33333333-3333-4333-8333-333333333333',
+        journeyId: 'journey',
+        committedRevision: '9',
+        status: 'committed',
+        completedAt: '2026-12-28T00:00:00.000Z',
+        adminLink: 'https://admin.example/journeys/journey',
+        historyId: request.input.entryId,
+        historyAction: 'redo',
+        changedFields: [],
+        idMap: {},
+        effectIds: [],
+        warnings: []
+      }
+      const ownerRequests: unknown[] = []
+      let outputAttempts = 0
+      const fetchMock = vi.fn<typeof fetch>(async (url, options) => {
+        if (typeof url !== 'string' || typeof options?.body !== 'string')
+          throw new Error('Expected a serialized dependency request')
+        const body = JSON.parse(options.body)
+        if (url.endsWith('/authenticate'))
+          return Response.json({ active: true })
+        if (url.endsWith('/exchange'))
+          return Response.json({ credential: 'signed' })
+        if (body.stage === 'read') {
+          ownerRequests.push(body.request)
+          return Response.json({ data: receipt })
+        }
+        if (body.stage === 'output') {
+          expect(body.request).toEqual(request)
+          expect(body.dataHash).toBe(fingerprint(receipt))
+          outputAttempts++
+          if (outputAttempts === 1)
+            throw new Error('controlled-output-dependency-failure')
+          return Response.json({
+            permitId: '44444444-4444-4444-8444-444444444444'
+          })
+        }
+        return Response.json({})
+      })
+      vi.stubGlobal('fetch', fetchMock)
+      const { runtime, server, call, logger } = fixture(protectedConfig)
+      const info = vi.spyOn(logger, 'info')
+      const warn = vi.spyOn(logger, 'warn')
+      try {
+        for (const attempt of ['initial', 'retry']) {
+          const { response, done } = call(
+            {
+              jsonrpc: '2.0',
+              id: 7,
+              method: 'tools/call',
+              params: {
+                name: request.tool,
+                arguments: request.input,
+                _meta:
+                  protocolVersion === '2025-11-25'
+                    ? undefined
+                    : {
+                        'io.modelcontextprotocol/protocolVersion':
+                          protocolVersion,
+                        'io.modelcontextprotocol/clientCapabilities': {},
+                        'io.modelcontextprotocol/clientInfo': {
+                          name: 'controlled-client',
+                          version: '1'
+                        }
+                      }
+              }
+            },
+            protocolVersion
+          )
+          await done
+          expect(response.writeHead).toHaveBeenCalledWith(
+            attempt === 'initial' ? 500 : 200,
+            expect.anything()
+          )
+          const wire = String(response.end.mock.calls[0][0])
+          if (attempt === 'initial')
+            expect(JSON.parse(wire)).toEqual({ error: 'Request failed' })
+          else expect(wire).toContain('"committedRevision":"9"')
+          response.emit('close')
+        }
+        expect(server.listen).not.toHaveBeenCalled()
+        expect(ownerRequests).toEqual([request, request])
+        expect(info).toHaveBeenCalledWith(
+          expect.objectContaining({
+            stage: 'owner',
+            outcome: 'receipt_received',
+            committedRevision: '9'
+          })
+        )
+        const observation = z.object({
+          outcome: z.string(),
+          executorId: z.string()
+        })
+        const withheld = info.mock.calls
+          .map(([entry]) => observation.safeParse(entry))
+          .find((entry) => entry.success && entry.data.outcome === 'withheld')
+        expect(withheld?.success).toBe(true)
+        if (!withheld?.success) throw new Error('Missing withheld observation')
+        expect(warn).toHaveBeenCalledWith({
+          event: 'request_failed',
+          executorId: withheld.data.executorId
+        })
+      } finally {
         await runtime.shutdown()
         vi.unstubAllGlobals()
       }

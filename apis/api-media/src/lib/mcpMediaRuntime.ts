@@ -11,6 +11,8 @@ import {
 import { createMediaAvailabilityHandler } from '@core/yoga/mcp/mediaAvailability'
 import { readTrustSchema, serviceUrl } from '@core/yoga/mcp/readContract'
 
+import { logger } from '../logger'
+
 import {
   type ImageGenerationProvider,
   cloudflareGenerationProvider
@@ -23,6 +25,10 @@ import { mediaProviders } from './mcpMediaProviders'
 import { createMediaSourceHandler, useMcpMediaSources } from './mcpMediaSources'
 import { createUploadContext } from './mcpMediaUpload'
 import { createUploadExecutor } from './mcpMediaUploadExecution'
+import {
+  createUploadLifecycle,
+  uploadObserver
+} from './mcpMediaUploadLifecycle'
 
 export function mediaRuntime(
   env: NodeJS.ProcessEnv,
@@ -122,6 +128,10 @@ export function mediaRuntime(
     config,
     dependencies.media ?? mediaRootClient
   )
+  const uploadLifecycle = createUploadLifecycle(
+    dependencies.media ?? mediaRootClient,
+    uploadObserver(env)
+  )
   return {
     mutations,
     jobs,
@@ -161,15 +171,26 @@ export function mediaRuntime(
           }
           dependencies.generation?.scheduleProcessing?.(runProcessing)
           const runBackgroundWork = () => {
+            void uploadLifecycle.recover().catch(() => {
+              logger.error({
+                event: 'mcp_media_upload_reconciliation_failed',
+                phase: 'recover'
+              })
+            })
             void uploadExecutor.recover().catch(() => undefined)
             void mutations.recover().catch(() => undefined)
             void jobs?.recover().catch(() => undefined)
             if (jobs && !dependencies.generation?.scheduleProcessing)
               void runProcessing().catch(() => undefined)
           }
-          if (dependencies.scheduleBackgroundWork)
-            dependencies.scheduleBackgroundWork(runBackgroundWork)
-          else setInterval(runBackgroundWork, 10000).unref()
+          try {
+            if (dependencies.scheduleBackgroundWork)
+              dependencies.scheduleBackgroundWork(runBackgroundWork)
+            else setInterval(runBackgroundWork, 10000).unref()
+          } catch (error) {
+            logger.error({ event: 'mcp_media_background_schedule_failed' })
+            throw error
+          }
         }
       }
     ]

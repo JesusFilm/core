@@ -65,13 +65,31 @@ export interface JourneyUpdateNotice {
   agentActive: boolean
 }
 
+function getJourneyEntityIds(journey?: GetAdminJourney['journey']): string[] {
+  return [
+    ...(journey?.blocks ?? []),
+    ...(journey?.chatButtons ?? []),
+    ...(journey?.userJourneys ?? []),
+    ...(journey?.journeyCustomizationFields ?? []),
+    journey?.host,
+    journey?.team,
+    journey?.journeyTheme,
+    journey?.primaryImageBlock,
+    journey?.creatorImageBlock,
+    journey?.logoImageBlock,
+    journey?.menuStepBlock
+  ].flatMap((entity) => (entity == null ? [] : [entity.id]))
+}
+
 export function useAdminJourneyQuery(id: string, signedInUserId?: string) {
   const client = useApolloClient()
+  const [loadedFor, setLoadedFor] = useState<{ id: string; userId: string }>()
+  const ready = loadedFor?.id === id && loadedFor?.userId === signedInUserId
   const query = useQuery<GetAdminJourney, GetAdminJourneyVariables>(
     GET_ADMIN_JOURNEY,
     {
       variables: { id },
-      skip: id == null
+      skip: id == null || !ready
     }
   )
   const [accessDeniedId, setAccessDeniedId] = useState<string>()
@@ -83,23 +101,24 @@ export function useAdminJourneyQuery(id: string, signedInUserId?: string) {
     active: boolean
   }>()
   const retryRef = useRef<() => void>(() => undefined)
-  const ready = query.data?.journey != null
 
   useEffect(() => {
-    if (!signedInUserId || !ready || !id) return
+    if (!signedInUserId || !id) return
     const activityUserId = signedInUserId
     let stopped = false
     let running = false
+    let initialized = false
     let targetRevision = 0n
     let appliedRevision = 0n
     let targetMcpRevision = 0n
     let appliedMcpRevision = 0n
     let failures = 0
-    let catchUp = false
+    let catchUp = true
     let timer: ReturnType<typeof setTimeout> | undefined
     let reconnectTimer: ReturnType<typeof setTimeout> | undefined
     let activityExpiryTimer: ReturnType<typeof setTimeout> | undefined
     let subscription: { unsubscribe: () => void } | undefined
+    setLoadedFor(undefined)
     setRefreshFailed(false)
     setAppliedUpdate(undefined)
     setAgentActivity(undefined)
@@ -137,9 +156,19 @@ export function useAdminJourneyQuery(id: string, signedInUserId?: string) {
       if (timer) clearTimeout(timer)
       let waitingForEdits = false
       try {
-        const activity = getMutationActivity()
+        const ids = new Set([
+          id,
+          ...getJourneyEntityIds(
+            client.readQuery<GetAdminJourney>({
+              query: GET_ADMIN_JOURNEY,
+              variables: { id }
+            })?.journey
+          )
+        ])
+        const settledBeforeRead = getMutationActivity().settled
+        const activity = getMutationActivity(ids)
         if (
-          targetMcpRevision <= appliedMcpRevision &&
+          (!initialized || targetMcpRevision <= appliedMcpRevision) &&
           (activity.pending > 0 || hasUnsavedEditorDraft())
         ) {
           waitingForEdits = true
@@ -170,14 +199,16 @@ export function useAdminJourneyQuery(id: string, signedInUserId?: string) {
         recordTarget(after)
         const revision = BigInt(after.currentRevision)
         const mcpRevision = BigInt(after.revision)
-        const hasNewMcpEdit = mcpRevision > appliedMcpRevision
-        const latestActivity = getMutationActivity()
+        const hasNewMcpEdit = initialized && mcpRevision > appliedMcpRevision
+        for (const entityId of getJourneyEntityIds(content.data?.journey))
+          ids.add(entityId)
+        const latestActivity = getMutationActivity(ids)
         // Bracket both payloads with the shared revision. Never combine reads
         // across a commit, or overwrite a save settled during these reads.
         if (
           before.currentRevision !== after.currentRevision ||
           revision < targetRevision ||
-          activity.settled !== latestActivity.settled
+          latestActivity.settled > settledBeforeRead
         ) {
           catchUp = true
           return
@@ -192,16 +223,6 @@ export function useAdminJourneyQuery(id: string, signedInUserId?: string) {
         }
         if (!content.data?.journey || !positions.data)
           throw new Error('snapshot unavailable')
-        const ids = new Set([
-          id,
-          ...(content.data.journey.blocks ?? []).map((block) => block.id),
-          ...(
-            client.readQuery<GetAdminJourney>({
-              query: GET_ADMIN_JOURNEY,
-              variables: { id }
-            })?.journey?.blocks ?? []
-          ).map((block) => block.id)
-        ])
         if (hasNewMcpEdit) cancelEditorDrafts()
         const apply = (): void => {
           client.cache.batch({
@@ -226,8 +247,12 @@ export function useAdminJourneyQuery(id: string, signedInUserId?: string) {
           ])
         else apply()
         appliedRevision = revision
+        appliedMcpRevision = mcpRevision
+        if (!initialized) {
+          initialized = true
+          setLoadedFor({ id, userId: activityUserId })
+        }
         if (hasNewMcpEdit) {
-          appliedMcpRevision = mcpRevision
           setAppliedUpdate(after)
         }
         failures = 0
@@ -324,6 +349,7 @@ export function useAdminJourneyQuery(id: string, signedInUserId?: string) {
         })
     }
     connect()
+    void reload()
     return () => {
       stopped = true
       clearTimeout(timer)
@@ -335,11 +361,14 @@ export function useAdminJourneyQuery(id: string, signedInUserId?: string) {
     }
     // Payload changes must not restart the subscription or its applied revision.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [client, id, signedInUserId, ready])
+  }, [client, id, signedInUserId])
 
   const retry = useCallback(() => retryRef.current(), [])
   return {
     ...query,
+    data: ready ? query.data : undefined,
+    loading:
+      !ready && !refreshFailed && accessDeniedId !== id ? true : query.loading,
     appliedUpdate,
     agentActive: Boolean(
       ready &&

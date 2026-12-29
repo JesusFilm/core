@@ -1,11 +1,20 @@
-import { InMemoryCache } from '@apollo/client'
+import { ApolloClient, ApolloLink, InMemoryCache } from '@apollo/client'
+import { ApolloProvider } from '@apollo/client/react'
 import type { MockedResponse } from '@apollo/client/testing'
 import { MockedProvider } from '@apollo/client/testing/react'
 import Box from '@mui/material/Box'
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import {
+  act,
+  fireEvent,
+  render,
+  renderHook,
+  screen,
+  waitFor
+} from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { SnackbarProvider } from 'notistack'
 import type { ReactElement } from 'react'
+import { Observable, type Observer } from 'rxjs'
 
 import { JOURNEY_FIELDS } from '@core/journeys/ui/JourneyProvider/journeyFields'
 import { journey as journeyFixture } from '@core/journeys/ui/JourneyProvider/JourneyProvider.mock'
@@ -16,7 +25,20 @@ import type {
   CreateAiStarterVariables
 } from '../../../__generated__/CreateAiStarter'
 import { JourneyStatus } from '../../../__generated__/globalTypes'
+import { getMutationActivity } from '../../libs/apolloClient'
+import { getEditorSnapshotLink } from '../../libs/apolloClient/apolloClient'
+import { cache as createCache } from '../../libs/apolloClient/cache'
+import {
+  EditorSnapshotLink,
+  editorDispatchLink
+} from '../../libs/apolloClient/EditorSnapshotLink'
+import { MutationActivityLink } from '../../libs/apolloClient/MutationActivityLink/MutationActivityLink'
+import { MutationQueueLink } from '../../libs/apolloClient/MutationQueueLink'
 import { ADMIN_JOURNEY_AI_EDITING } from '../../libs/useAdminJourneyAiEditingQuery'
+import {
+  GET_ADMIN_JOURNEY,
+  useAdminJourneyQuery
+} from '../../libs/useAdminJourneyQuery/useAdminJourneyQuery'
 import { GET_CUSTOM_DOMAINS } from '../../libs/useCustomDomainsQuery/useCustomDomainsQuery'
 import { AgentPromptProvider } from '../AgentPrompt/AgentPrompt'
 import { AgentSetup } from '../ConnectedAgents/AgentSetup'
@@ -35,6 +57,12 @@ const session = vi.hoisted(() => ({
   anonymous: false,
   signedIn: true,
   teamId: 'team'
+}))
+vi.mock('../../libs/apolloClient', () => ({
+  getMutationActivity: vi.fn()
+}))
+vi.mock('../../libs/apolloClient/apolloClient', () => ({
+  getEditorSnapshotLink: vi.fn()
 }))
 const authStateReady = vi.hoisted(() =>
   vi.fn(async (): Promise<void> => undefined)
@@ -858,6 +886,224 @@ describe('AiSetupBanner', () => {
     expect(onJourneyDetails).not.toHaveBeenCalled()
     expect(push).not.toHaveBeenCalled()
   })
+
+  it.each(
+    [false, true].flatMap((cached) =>
+      [false, true].flatMap((sharedTeam) =>
+        [
+          'before entry',
+          'during the entry read',
+          'settles during the entry read',
+          'settled before entry'
+        ].map((timing) => ({ cached, sharedTeam, timing }))
+      )
+    )
+  )(
+    'preserves Team names with an AI starter $timing, cached=$cached, sharedTeam=$sharedTeam',
+    async ({ cached, sharedTeam, timing }) => {
+      connections([
+        { connections: [{ ...grant, mode: 'edit' }], nextCursor: null }
+      ])
+      const activity = new MutationActivityLink()
+      const snapshots = new EditorSnapshotLink()
+      vi.mocked(getMutationActivity).mockImplementation((ids) =>
+        activity.snapshot(ids)
+      )
+      vi.mocked(getEditorSnapshotLink).mockReturnValue(snapshots)
+      const team = {
+        __typename: 'Team' as const,
+        id: sharedTeam ? 'team' : 'other-team',
+        title: 'Confirmed name',
+        publicTitle: 'Confirmed public name'
+      }
+      const openedJourney = {
+        ...starter,
+        id: 'opened-journey',
+        slug: 'opened-journey',
+        team
+      }
+      let writeObserver: Observer<ApolloLink.Result> | undefined
+      let finishRead: (() => void) | undefined
+      let holdRead = timing !== 'settled before entry'
+      let starterId: string | undefined
+      let loadingWhilePending: boolean | undefined
+      const readContent = vi.fn()
+      const disposed = vi.fn()
+      const refreshed = vi.fn()
+      snapshots.onSettled('snapshot-probe', refreshed)
+      const client = new ApolloClient({
+        cache: createCache(),
+        link: ApolloLink.from([
+          snapshots,
+          activity,
+          new MutationQueueLink(),
+          editorDispatchLink,
+          new ApolloLink(
+            (operation) =>
+              new Observable((observer) => {
+                if (operation.operationType === 'subscription') return
+                if (operation.operationName === 'CreateAiStarter') {
+                  expect(operation.variables).toEqual({
+                    id: expect.any(String),
+                    teamId: 'team'
+                  })
+                  expect(operation.getContext().expectedUserId).toBe('alice')
+                  starterId = operation.variables.id
+                  writeObserver = observer
+                  return disposed
+                }
+                if (operation.operationName === 'GetAdminJourney') {
+                  readContent()
+                  const finish = () => {
+                    observer.next({ data: { journey: openedJourney } })
+                    observer.complete()
+                  }
+                  if (holdRead) {
+                    holdRead = false
+                    finishRead = finish
+                    return
+                  }
+                  finish()
+                  return
+                }
+                const data =
+                  operation.operationName === 'AiSetupProfile'
+                    ? { getJourneyProfile: bannerProfile(false) }
+                    : operation.operationName === 'AdminJourneyUpdate'
+                      ? {
+                          adminJourneyUpdate: {
+                            revision: '0',
+                            currentRevision: '0',
+                            focusStepId: null,
+                            agentActive: false
+                          }
+                        }
+                      : operation.operationName === 'GetStepBlocksWithPosition'
+                        ? { blocks: [] }
+                        : operation.operationName === 'AdminJourneyAiEditing'
+                          ? {
+                              adminJourney: {
+                                __typename: 'Journey',
+                                id: starterId,
+                                aiEditingEnabled: true
+                              }
+                            }
+                          : { customDomains: [] }
+                observer.next({ data })
+                observer.complete()
+              })
+          )
+        ])
+      })
+      const existingJourney = { ...openedJourney, id: 'existing-journey' }
+      for (const seededJourney of [
+        existingJourney,
+        ...(cached ? [openedJourney] : [])
+      ])
+        client.writeQuery({
+          query: GET_ADMIN_JOURNEY,
+          variables: { id: seededJourney.id },
+          data: { journey: seededJourney }
+        })
+      const wrapper = ({ children }: { children: ReactElement }) => (
+        <ApolloProvider client={client}>
+          <SnackbarProvider>
+            <FlagsProvider flags={{ nextstepsMcp: true }}>
+              <McpOnboardingProvider
+                value={{
+                  issuer: 'https://auth.example',
+                  publicUrl: 'https://mcp.example/mcp'
+                }}
+              >
+                <AgentPromptProvider>{children}</AgentPromptProvider>
+              </McpOnboardingProvider>
+            </FlagsProvider>
+          </SnackbarProvider>
+        </ApolloProvider>
+      )
+      const banner = render(<AiSetupBanner />, { wrapper })
+      const entry = renderHook(({ id }) => useAdminJourneyQuery(id, 'alice'), {
+        initialProps: { id: '' },
+        wrapper
+      })
+      const start = async () => {
+        fireEvent.click(await action('Try now'))
+        await waitFor(() => expect(writeObserver).toBeDefined())
+      }
+      const settle = async () => {
+        snapshots.replace(
+          'snapshot-probe',
+          new Set([openedJourney.id, team.id]),
+          () => undefined,
+          client.cache,
+          []
+        )
+        await act(async () => {
+          writeObserver?.next({
+            data: { journeyCreate: { ...starter, id: starterId } }
+          })
+          writeObserver?.complete()
+        })
+        await screen.findByText(copied)
+        expect(push).toHaveBeenCalledWith('/journeys/' + starterId)
+        expect(writeText).toHaveBeenCalledWith(gospelPrompt)
+      }
+      try {
+        const startsBeforeEntry =
+          timing === 'before entry' ||
+          timing === 'settled before entry' ||
+          (!cached && timing === 'settles during the entry read')
+        if (startsBeforeEntry) await start()
+        if (timing === 'settled before entry') await settle()
+        entry.rerender({ id: openedJourney.id })
+        if (sharedTeam && cached && timing === 'before entry') {
+          await act(async () => {
+            await new Promise((resolve) => setTimeout(resolve, 150))
+          })
+          expect(readContent).not.toHaveBeenCalled()
+          expect(entry.result.current.loading).toBe(true)
+          holdRead = false
+          await settle()
+        } else if (timing !== 'settled before entry') {
+          await waitFor(() => expect(finishRead).toBeDefined())
+          if (!startsBeforeEntry) await start()
+          if (timing === 'settles during the entry read') await settle()
+          await act(async () => finishRead?.())
+          if (timing !== 'settles during the entry read') {
+            expect(activity.snapshot().pending).toBe(1)
+            expect(disposed).not.toHaveBeenCalled()
+            loadingWhilePending = entry.result.current.loading
+            if (!sharedTeam)
+              await waitFor(() =>
+                expect(entry.result.current.loading).toBe(false)
+              )
+            await settle()
+          }
+        }
+        await waitFor(() => expect(entry.result.current.loading).toBe(false))
+        expect(entry.result.current.data?.journey.team).toEqual(team)
+        expect(
+          client.readQuery({
+            query: GET_ADMIN_JOURNEY,
+            variables: { id: existingJourney.id }
+          })
+        ).toMatchObject({ journey: { team } })
+        if (loadingWhilePending !== undefined)
+          expect(loadingWhilePending).toBe(sharedTeam)
+        expect(refreshed).toHaveBeenCalledTimes(sharedTeam ? 1 : 0)
+        expect(activity.snapshot().pending).toBe(0)
+        expect(disposed).toHaveBeenCalledOnce()
+      } finally {
+        if (activity.snapshot().pending)
+          await act(async () => {
+            writeObserver?.complete()
+          })
+        entry.unmount()
+        banner.unmount()
+        client.stop()
+      }
+    }
+  )
 
   it('confirms AI editing through the Admin query after creating a published starter, then opens it and copies its link', async () => {
     connections([

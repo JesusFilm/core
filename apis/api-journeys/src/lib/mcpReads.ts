@@ -24,7 +24,11 @@ import {
   unavailableMedia
 } from '@core/yoga/mcp/mediaAvailability'
 import { mediaCommandNames } from '@core/yoga/mcp/mediaContract'
-import { mediaJobTools } from '@core/yoga/mcp/mediaJobContract'
+import {
+  MediaStatusValidationError,
+  mediaJobTools,
+  mediaStatusInput
+} from '@core/yoga/mcp/mediaJobContract'
 import { isFileUpload } from '@core/yoga/mcp/mediaUploadContract'
 import {
   type ReadCredential,
@@ -452,8 +456,38 @@ export function createJourneyReadHandler(
           (revision?.revision ?? 0n).toString()
         )
       }
+      // Capabilities are informational. Reuse the hashed read snapshot during
+      // output checks so transient Media loss cannot invalidate content reads.
+      // Every new read probes again; protected operations still check Media.
+      const mediaAvailability =
+        body.stage === 'output' && body.mediaAvailability
+          ? body.mediaAvailability
+          : claims.mode === 'edit' && config.editsEnabled
+            ? await probeMediaAvailability(config.media, config)
+            : unavailableMedia('disabled')
+      if (dataRequest.tool === 'journey_media_status') {
+        if (mediaAvailability.state === 'unavailable')
+          throw new Error('DEPENDENCY_UNAVAILABLE')
+        if (
+          !mediaStatusInput(mediaAvailability).safeParse(dataRequest.input)
+            .success
+        )
+          throw new MediaStatusValidationError(mediaAvailability)
+      }
+      const settledExecution =
+        body.stage === 'output' && dataRequest.tool === 'journey_media_start'
+          ? await db.mcpReadExecution.findUnique({
+              where: { requestId: claims.requestId }
+            })
+          : undefined
+      const settledMediaFailure =
+        settledExecution?.status === 'settled' &&
+        ['IDEMPOTENCY_KEY_REUSED', 'LIMIT_EXCEEDED'].includes(
+          settledExecution.failureCode ?? ''
+        )
       const mediaSearch =
-        dataRequest.tool === 'journey_media_search' || mediaJob
+        !settledMediaFailure &&
+        (dataRequest.tool === 'journey_media_search' || mediaJob)
           ? isFileUpload(dataRequest)
             ? await uploadMediaRequest(
                 config.audience,
@@ -484,15 +518,7 @@ export function createJourneyReadHandler(
                 }
               )
           : undefined
-      // Capabilities are informational. Reuse the hashed read snapshot during
-      // output checks so transient Media loss cannot invalidate content reads.
-      // Every new read probes again; protected operations still check Media.
-      const mediaAvailability =
-        body.stage === 'output' && body.mediaAvailability
-          ? body.mediaAvailability
-          : claims.mode === 'edit' && config.editsEnabled
-            ? await probeMediaAvailability(config.media, config)
-            : unavailableMedia('disabled')
+      const mediaFailure = readFailure.safeParse(mediaSearch)
       let libraryRelease:
         | { plan: AuthoringPlan; decision: AuthoringDecision }
         | undefined
@@ -588,6 +614,17 @@ export function createJourneyReadHandler(
                   where: { requestId: claims.requestId }
                 })
               : undefined
+          if (
+            (mediaFailure.success ||
+              (witness?.status === 'settled' &&
+                (witness.failureCode === 'IDEMPOTENCY_KEY_REUSED' ||
+                  (dataRequest.tool === 'journey_media_start' &&
+                    witness.failureCode === 'LIMIT_EXCEEDED')))) &&
+            (dataRequest.tool !== 'journey_media_start' ||
+              !config.editsEnabled ||
+              !canSignalJourneyActivity(allowed[0], claims.subject))
+          )
+            throw new Error('Access denied')
           let data: ReadResult
           if (dataRequest.tool === 'journey_activity') {
             await authority('accept', { credential, permitId })
@@ -605,6 +642,8 @@ export function createJourneyReadHandler(
               kind: 'read_failure',
               code: witness.failureCode
             })
+          } else if (mediaFailure.success) {
+            data = mediaFailure.data
           } else {
             try {
               data =
@@ -748,7 +787,12 @@ export function createJourneyReadHandler(
       }).catch(() => undefined)
       const code = safeReadError(error)
       return Response.json(
-        { error: code },
+        {
+          error: code,
+          ...(error instanceof MediaStatusValidationError
+            ? { mediaStatusAvailability: error.mediaStatusAvailability }
+            : {})
+        },
         { status: 403, headers: { 'Cache-Control': 'private, no-store' } }
       )
     } finally {

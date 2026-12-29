@@ -105,4 +105,5 @@ export interface CampaignRegionLanguageSnapshotRefresh {
 
 export interface CampaignRegionLanguageSnapshotRefreshVariables {
   id: string;
+  expectedJourneyId?: string | null;
 }

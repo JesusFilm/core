@@ -1,7 +1,9 @@
 import { generateKeyPairSync, randomUUID } from 'node:crypto'
 
+import { configuredMedia } from '@core/yoga/mcp/mediaAvailabilityContract'
 import {
   fingerprint,
+  internalSignature,
   readRequest,
   signEnvelope
 } from '@core/yoga/mcp/readContract'
@@ -62,6 +64,43 @@ describe('MCP gateway relay', () => {
   })
 
   afterEach(() => vi.unstubAllGlobals())
+
+  it('preserves the owner capability snapshot on status validation failure', async () => {
+    const request = readRequest.parse({
+      tool: 'journey_media_status',
+      input: { journeyId: 'journey', jobId: randomUUID() }
+    })
+    const mediaStatusAvailability = configuredMedia({
+      MCP_MEDIA_ENABLED: 'true',
+      MCP_IMAGE_UPLOADS_ENABLED: 'true'
+    })
+    fetchOwner.mockResolvedValueOnce(
+      Response.json(
+        {
+          error: 'VALIDATION_FAILED',
+          mediaStatusAvailability,
+          privateDetail: 'private-provider-secret'
+        },
+        { status: 403 }
+      )
+    )
+    const response = await invoke(
+      new Request('http://gateway/mcp/reads', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `MCP ${credential(request, { mode: 'edit', scope: 'journeys:edit' })}`
+        },
+        body: JSON.stringify({ request, stage: 'read' })
+      })
+    )
+    expect(response?.status).toBe(403)
+    expect(await response?.json()).toEqual({
+      error: 'VALIDATION_FAILED',
+      mediaStatusAvailability
+    })
+    expect(fetchOwner).toHaveBeenCalledTimes(1)
+  })
 
   it('forwards Admin identity and Undo/Redo metadata only to the owning API', async () => {
     const propagate = commonConfig.propagateHeaders?.fromClientToSubgraphs
@@ -342,6 +381,58 @@ describe('MCP gateway relay', () => {
     ).toBe(403)
     expect(fetchOwner).not.toHaveBeenCalled()
   })
+
+  it.each(['read', 'output'] as const)(
+    'binds the history Media withholding option into the signed owner %s relay',
+    async (stage) => {
+      const request = {
+        tool: 'journey_history',
+        input: { journeyId: 'journey' }
+      }
+      const token = credential(request, {
+        mode: 'edit',
+        scope: 'journeys:edit',
+        policy: 'eligible-journeys',
+        policyVersion: 1
+      })
+      const body = JSON.stringify({
+        request,
+        stage,
+        withholdHistoryMedia: true,
+        ...(stage === 'output'
+          ? { outputHash: 'a'.repeat(64), dataHash: 'b'.repeat(64) }
+          : {})
+      })
+      fetchOwner.mockResolvedValueOnce(
+        Response.json({ permitId: randomUUID() })
+      )
+      const response = await invoke(
+        new Request('http://gateway/mcp/reads', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `MCP ${token}`
+          },
+          body
+        })
+      )
+      expect(response?.status).toBe(200)
+      expect(fetchOwner).toHaveBeenCalledExactlyOnceWith(
+        config.ownerUrl,
+        expect.objectContaining({
+          headers: expect.objectContaining({
+            'x-mcp-context': token,
+            'x-mcp-signature': internalSignature(
+              token,
+              body,
+              config.internalSecret
+            )
+          }),
+          body
+        })
+      )
+    }
+  )
 
   it('forwards a bound read only to its owner and contains dependency failures', async () => {
     const token = credential()

@@ -1,6 +1,8 @@
 import Box from '@mui/material/Box'
+import ButtonBase from '@mui/material/ButtonBase'
 import IconButton from '@mui/material/IconButton'
 import { useRouter } from 'next/router'
+import { useTranslation } from 'next-i18next/pages'
 import { ReactElement, ReactNode } from 'react'
 
 import DiamondIcon from '@core/shared/ui/icons/Diamond'
@@ -10,6 +12,7 @@ import { blockHistoryVar, treeBlocksVar } from '../../../libs/block'
 import { useJourney } from '../../../libs/JourneyProvider'
 
 export function Logo(): ReactElement {
+  const { t } = useTranslation('libs-journeys-ui')
   const { journey, renderMode } = useJourney()
   const router = useRouter()
 
@@ -28,9 +31,18 @@ export function Logo(): ReactElement {
   const logo = journey?.logoImageBlock
   const showLogo = logo?.src != null
   const showEmpty = !showLogo && renderMode !== 'admin'
+  const isCustomizing = renderMode === 'customize'
 
   const children: ReactNode = showLogo ? (
     <Box
+      component={isCustomizing ? 'div' : ButtonBase}
+      aria-label={
+        isCustomizing
+          ? undefined
+          : renderMode === 'admin'
+            ? t('Journey Appearance')
+            : t('Home')
+      }
       sx={{
         width: 44,
         height: 44,
@@ -39,9 +51,15 @@ export function Logo(): ReactElement {
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'center',
-        cursor: 'pointer'
+        '&.Mui-focusVisible': {
+          outline: '2px solid #fff',
+          outlineOffset: 2,
+          boxShadow: '0 0 0 4px #000'
+        }
       }}
-      onClick={handleHomeClick}
+      onClick={
+        renderMode === 'admin' || isCustomizing ? undefined : handleHomeClick
+      }
     >
       <NextImage
         src={logo.src ?? ''}

@@ -121,6 +121,26 @@ describe('campaignRegionLanguageUpdate', () => {
     }
   `)
 
+  const GUARDED_UPDATE = graphql(`
+    mutation CampaignRegionLanguagePreviewedUrlUpdate(
+      $id: ID!
+      $input: CampaignRegionLanguageUpdateInput!
+      $expectedUrlJourneyId: ID
+    ) {
+      campaignRegionLanguageUpdate(
+        id: $id
+        input: $input
+        expectedUrlJourneyId: $expectedUrlJourneyId
+      ) {
+        id
+        journeyId
+        title
+        description
+        qrCodeId
+      }
+    }
+  `)
+
   let fixture: CampaignFixture
   let writes: CampaignWriteCall[]
 
@@ -274,6 +294,109 @@ describe('campaignRegionLanguageUpdate', () => {
         field: 'url'
       })
       expect(prismaMock.journey.findFirst).not.toHaveBeenCalled()
+    })
+  })
+
+  describe('previewed URL target', () => {
+    async function confirm(url: string) {
+      return await authClient({
+        document: GUARDED_UPDATE,
+        variables: {
+          id: 'eurRegionId-529',
+          input: { url },
+          expectedUrlJourneyId: 'journeyId'
+        }
+      })
+    }
+
+    describe.each(['link', 'swap'] as const)('%s', (action) => {
+      beforeEach(() => {
+        if (action === 'swap')
+          prismaMock.campaignRegionLanguage.findUnique.mockResolvedValue(
+            linked('previousJourneyId')
+          )
+      })
+
+      it.each([
+        'https://your.nextstep.is/outreach-europe',
+        'https://your.nextstep.is/embed/outreach-europe'
+      ])(
+        'rejects a reassigned slug at %s without writing or returning the new Journey',
+        async (url) => {
+          prismaMock.journey.findFirst.mockResolvedValue(
+            journeyRow('otherJourneyId', 'outreach-europe') as never
+          )
+          const result = await confirm(url)
+          expect(result.errors?.[0]).toMatchObject({
+            message: 'This journey link changed; refresh and try again',
+            extensions: { code: 'CONFLICT', field: 'url' }
+          })
+          expect(result.data).toBeNull()
+          expect(
+            prismaMock.campaignRegionLanguage.update
+          ).not.toHaveBeenCalled()
+          expect(prismaMock.qrCode.create).not.toHaveBeenCalled()
+          expect(prismaMock.qrCode.update).not.toHaveBeenCalled()
+          expect(createShortLink).not.toHaveBeenCalled()
+          expect(updateShortLink).not.toHaveBeenCalled()
+          expect(writes).toEqual([])
+        }
+      )
+
+      it.each([
+        'https://your.nextstep.is/outreach-europe',
+        'https://admin.nextstep.is/journeys/journeyId'
+      ])(
+        'keeps URL resolution and the actual result when the preview still matches %s',
+        async (url) => {
+          const result = await confirm(url)
+          expect(result.errors).toBeUndefined()
+          expect(result.data.campaignRegionLanguageUpdate).toMatchObject({
+            journeyId: 'journeyId',
+            title: 'outreach-europe title',
+            description: 'outreach-europe description'
+          })
+          expect(prismaMock.journey.findFirst).toHaveBeenCalledWith(
+            expect.objectContaining({
+              where: expect.objectContaining({
+                ...(url.includes('/journeys/')
+                  ? { id: 'journeyId' }
+                  : { slug: 'outreach-europe' }),
+                status: { in: ['published'] },
+                deletedAt: null
+              })
+            })
+          )
+          expect(
+            action === 'link' ? createShortLink : updateShortLink
+          ).toHaveBeenCalledTimes(1)
+        }
+      )
+    })
+
+    it('preserves URL validation with an expected target', async () => {
+      const result = await confirm('not a link')
+      expect(result.errors?.[0].extensions).toMatchObject({
+        code: 'BAD_USER_INPUT',
+        field: 'url'
+      })
+      expect(prismaMock.journey.findFirst).not.toHaveBeenCalled()
+      expect(writes).toEqual([])
+    })
+
+    it('preserves Journey access checks before the target mismatch refusal', async () => {
+      prismaMock.journey.findFirst.mockResolvedValue(
+        journeyRow('otherJourneyId', 'outreach-europe', {
+          team: { id: 'otherTeamId', customDomains: [], userTeams: [] },
+          userJourneys: []
+        }) as never
+      )
+      const result = await confirm('https://your.nextstep.is/outreach-europe')
+      expect(result.errors?.[0].extensions).toMatchObject({
+        code: 'FORBIDDEN',
+        field: 'url'
+      })
+      expect(writes).toEqual([])
     })
   })
 
