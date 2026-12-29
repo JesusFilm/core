@@ -9,7 +9,7 @@ function uint32(...values: number[]): Uint8Array<ArrayBuffer> {
   return bytes
 }
 
-function text(value: string): Uint8Array<ArrayBuffer> {
+export function text(value: string): Uint8Array<ArrayBuffer> {
   return new Uint8Array([...value].map((character) => character.charCodeAt(0)))
 }
 

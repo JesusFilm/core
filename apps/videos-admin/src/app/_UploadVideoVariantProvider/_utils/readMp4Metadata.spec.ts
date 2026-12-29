@@ -1,4 +1,4 @@
-import { box, mp4File } from './mp4File.mock'
+import { box, mp4File, text } from './mp4File.mock'
 import { readMp4Metadata } from './readMp4Metadata'
 
 describe('readMp4Metadata', () => {
@@ -39,12 +39,21 @@ describe('readMp4Metadata', () => {
     ],
     [
       'has a truncated track header',
-      new File([box('moov', box('trak', box('tkhd')))], 'bad.mp4')
+      new File(
+        [
+          box(
+            'moov',
+            box(
+              'trak',
+              box('tkhd'),
+              box('mdia', box('hdlr', new Uint8Array(8), text('vide')))
+            )
+          )
+        ],
+        'bad.mp4'
+      )
     ]
-  ])('returns null or no dimensions when the file %s', async (_, file) => {
-    const metadata = await readMp4Metadata(file)
-
-    expect(metadata?.width ?? 0).toBe(0)
-    expect(metadata?.height ?? 0).toBe(0)
+  ])('returns null when the file %s', async (_, file) => {
+    await expect(readMp4Metadata(file)).resolves.toBeNull()
   })
 })
