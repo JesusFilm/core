@@ -378,6 +378,93 @@ describe('Media upload allocation lifecycle', () => {
     }
   )
 
+  it.each(['write', 'commit'] as const)(
+    'retains the returned Mux identity after an identity transaction %s failure',
+    async (failure) => {
+      const f = fixture('video_upload')
+      const transaction = prismaMock.$transaction.getMockImplementation()!
+      let failed = false
+      prismaMock.$transaction.mockImplementation((operation) =>
+        transaction(async (tx) => {
+          const result = await (typeof operation === 'function'
+            ? operation(tx)
+            : Promise.all(operation))
+          if (
+            failure === 'commit' &&
+            !failed &&
+            [...f.allocations.values()].some(
+              (allocation) => allocation.uploadProviderId === 'mux-upload-id'
+            )
+          ) {
+            failed = true
+            throw new Error('identity commit failed')
+          }
+          return result
+        })
+      )
+      if (failure === 'write')
+        prismaMock.mcpMediaAllocation.updateMany.mockRejectedValueOnce(
+          new Error('identity write failed')
+        )
+
+      const allocated = await f.allocate()
+
+      expect(allocated).toMatchObject({
+        uploadId: 'mux-upload-id',
+        uploadUrl: 'https://provider.example/controlled-video'
+      })
+      expect([...f.allocations.values()][0]).toMatchObject({
+        uploadProviderId: 'mux-upload-id',
+        uploadTerminal: null
+      })
+      expect(prismaMock.mcpMediaAllocation.updateMany).toHaveBeenCalledTimes(2)
+      f.context.stage = 'output'
+      await expect(f.allocate()).resolves.toEqual(allocated)
+      expect(f.provider).toHaveBeenCalledExactlyOnceWith(allocated.id)
+      if (f.context.input.tool !== 'journey_media_start')
+        throw new Error('Wrong fixture')
+      f.context.stage = 'read'
+      f.context.input.input.idempotencyKey = 'second'
+      await f.allocate()
+      f.context.input.input.idempotencyKey = 'third'
+      await expect(f.allocate()).rejects.toMatchObject({
+        extensions: { code: 'LIMIT_EXCEEDED' }
+      })
+      const original = [...f.allocations.values()][0]
+      original.uploadTerminal = 'mux_upload:timed_out'
+      await expect(f.allocate()).resolves.toBeDefined()
+      expect(f.provider).toHaveBeenCalledTimes(3)
+    }
+  )
+
+  it('keeps an unresolved Mux allocation charged when both identity writes fail', async () => {
+    const f = fixture('video_upload')
+    prismaMock.mcpMediaAllocation.updateMany.mockRejectedValue(
+      new Error('identity unavailable')
+    )
+
+    await expect(f.allocate()).rejects.toThrow('DEPENDENCY_UNAVAILABLE')
+    await expect(f.allocate()).rejects.toThrow('DEPENDENCY_UNAVAILABLE')
+
+    expect(prismaMock.mcpMediaAllocation.updateMany).toHaveBeenCalledTimes(2)
+    expect(f.provider).toHaveBeenCalledOnce()
+    expect([...f.allocations.values()][0]).toMatchObject({
+      uploadProviderId: null,
+      uploadTerminal: null
+    })
+    expect(f.delegate.update).not.toHaveBeenCalled()
+    if (f.context.input.tool !== 'journey_media_start')
+      throw new Error('Wrong fixture')
+    prismaMock.mcpMediaAllocation.updateMany.mockResolvedValue({ count: 1 })
+    f.context.input.input.idempotencyKey = 'second'
+    await f.allocate()
+    f.context.input.input.idempotencyKey = 'third'
+    await expect(f.allocate()).rejects.toMatchObject({
+      extensions: { code: 'LIMIT_EXCEEDED' }
+    })
+    expect(f.provider).toHaveBeenCalledTimes(2)
+  })
+
   it.each(['image_upload', 'video_upload'] as const)(
     'replays the exact %s allocation without another provider call',
     async (kind) => {

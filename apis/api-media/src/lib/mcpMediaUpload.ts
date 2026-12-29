@@ -438,17 +438,19 @@ export async function allocateMcpVideoUpload(
     async (id) => {
       try {
         const { id: uploadId, uploadUrl } = await create(id)
-        await withUploadUserLock(prisma, context.userId, (tx) =>
-          tx.mcpMediaAllocation.updateMany({
-            where: {
-              resourceId: id,
-              kind: 'video_upload',
-              userId: context.userId,
-              uploadProviderId: null
-            },
-            data: { uploadProviderId: uploadId }
-          })
-        )
+        const retainIdentity = () =>
+          withUploadUserLock(prisma, context.userId, (tx) =>
+            tx.mcpMediaAllocation.updateMany({
+              where: {
+                resourceId: id,
+                kind: 'video_upload',
+                userId: context.userId,
+                uploadProviderId: null
+              },
+              data: { uploadProviderId: uploadId }
+            })
+          )
+        await retainIdentity().catch(() => retainIdentity())
         return await prisma.muxVideo.update({
           ...query,
           where: { id },
