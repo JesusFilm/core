@@ -276,6 +276,46 @@ describe('upload lifecycle observations', () => {
     })
   })
 
+  it('uses a deletion tombstone when the ordinary image disappears after candidate selection', async () => {
+    const f = legacyFixture('image_upload')
+    const raw = prismaMock.$queryRaw.getMockImplementation()!
+    prismaMock.$queryRaw.mockImplementation((query, ...values) => {
+      if (
+        Array.isArray(query) &&
+        query.join('').includes('upload_observation_candidates')
+      ) {
+        f.ordinary.findUnique.mockResolvedValue(null)
+        f.legacy.set(JSON.stringify(['image_upload', f.record.id]), {
+          id: f.record.id,
+          kind: 'image_upload',
+          userId: f.record.userId,
+          teamId: f.record.teamId,
+          mcpUpload: f.record.mcpUpload,
+          uploadProviderId: f.record.id,
+          uploadAssetId: null,
+          uploadTerminal: null,
+          uploadObservedAt: null,
+          uploadNextObservationAt: null
+        })
+      }
+      return raw(query, ...values)
+    })
+    const observe = vi.fn(async () => ({}))
+    const lifecycle = createUploadLifecycle(prismaMock, observe)
+    await lifecycle.recover()
+
+    expect(observe).toHaveBeenCalledExactlyOnceWith({
+      kind: 'image_upload',
+      resourceId: f.record.id,
+      uploadProviderId: f.record.id,
+      uploadAssetId: null
+    })
+    expect([...f.legacy.values()][0]).toMatchObject({
+      mcpUpload: f.record.mcpUpload,
+      uploadTerminal: null
+    })
+  })
+
   it('retains a deleted legacy Mux claim until its original upload confirms expiry', async () => {
     const f = legacyFixture('video_upload', true)
     vi.mocked(getUpload)

@@ -362,25 +362,25 @@ builder.mutationFields((t) => ({
         where
       })
 
-      if (image.userId === user.id) {
-        if (image.mcpUpload) {
-          const status = await cloudflareUploadProvider(process.env).status(id)
-          if (status === 'ready')
-            await retainUploadObservation(
-              mediaRootClient,
-              {
-                id: image.id,
-                kind: 'image_upload',
-                userId: image.userId,
-                teamId: image.teamId,
-                mcpUpload: image.mcpUpload,
-                uploadProviderId: id
-              },
-              { terminal: 'cloudflare:ready' }
-            )
-        }
-        await deleteImage(id)
+      if (image.mcpUpload) {
+        const status =
+          image.userId === user.id
+            ? await cloudflareUploadProvider(process.env).status(id)
+            : 'unknown'
+        await retainUploadObservation(
+          mediaRootClient,
+          {
+            id: image.id,
+            kind: 'image_upload',
+            userId: image.userId,
+            teamId: image.teamId,
+            mcpUpload: image.mcpUpload,
+            uploadProviderId: id
+          },
+          status === 'ready' ? { terminal: 'cloudflare:ready' } : {}
+        )
       }
+      if (image.userId === user.id) await deleteImage(id)
 
       await prisma.cloudflareImage.delete({ where: { id } })
       return true

@@ -83,6 +83,15 @@ lock before observation. It retains the original owner, team, binding and
 provider IDs without inventing an idempotency key. Confirmed legacy outcomes
 stop charging both the ordinary row and its tombstone.
 
+Image deletion also retains an unresolved legacy claim under the upload owner's
+lock before removing the ordinary row. This includes deletion by another
+authorized publisher, which still skips provider cleanup. Retention commits
+through the independent Media client before cleanup, and preserves any existing
+claim, evidence and observation schedule. Deletion and the worker's first
+snapshot serialize on the same user lock. A missing ordinary row and an
+inconclusive provider response leave this claim active until positive evidence
+arrives.
+
 An existing exact retry can adopt a legacy claim even at capacity. Adoption
 copies the retained provider identities, evidence and observation schedule into
 the original connection/key claim. A legacy observation completing during
