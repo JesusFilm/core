@@ -24,8 +24,37 @@ export function mockMediaAllocations(media: DeepMockProxy<PrismaClient>) {
               (!row.uploadNextObservationAt ||
                 row.uploadNextObservationAt <= new Date())
           )
+          .sort((left, right) => {
+            const position = (row: McpMediaAllocation) =>
+              [
+                'allocation',
+                row.connectionId,
+                row.key,
+                row.kind,
+                row.resourceId
+              ].join('\0')
+            const priority = (row: McpMediaAllocation) => {
+              const scheduled = row.uploadNextObservationAt !== null
+              const cursor = values[scheduled ? 2 : 1] as string[]
+              return [
+                Number(scheduled === values[0]),
+                Number(position(row) > cursor.join('\0'))
+              ]
+            }
+            const leftPriority = priority(left)
+            const rightPriority = priority(right)
+            return (
+              rightPriority[0] - leftPriority[0] ||
+              rightPriority[1] - leftPriority[1] ||
+              (position(left) < position(right) ? -1 : 1)
+            )
+          })
           .slice(0, 10)
-          .map((row) => ({ source: 'allocation', ...structuredClone(row) }))
+          .map((row) => ({
+            source: 'allocation',
+            scheduled: row.uploadNextObservationAt !== null,
+            ...structuredClone(row)
+          }))
       ) as never
     }
     if (
