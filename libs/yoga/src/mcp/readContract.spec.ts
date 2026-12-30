@@ -49,7 +49,12 @@ describe('restricted journey read credentials', () => {
           journeyId: 'journey',
           idempotencyKey: 'upload',
           kind: 'image_upload',
-          file: { name: 'one.png', mime: 'image/png', size: 100, sha256: 'a'.repeat(64) }
+          file: {
+            name: 'one.png',
+            mime: 'image/png',
+            size: 100,
+            sha256: 'a'.repeat(64)
+          }
         }
       }
     ]
@@ -62,7 +67,8 @@ describe('restricted journey read credentials', () => {
           observeMediaJob: true
         }).success
       ).toBe(
-        (request.tool === 'journey_media_start' && request.input.kind === 'image_generation') ||
+        (request.tool === 'journey_media_start' &&
+          request.input.kind === 'image_generation') ||
           request.tool === 'journey_media_cancel'
       )
       expect(

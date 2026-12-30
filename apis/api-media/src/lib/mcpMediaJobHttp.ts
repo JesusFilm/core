@@ -4,11 +4,11 @@ import type { Plugin } from 'graphql-yoga'
 import { z } from 'zod'
 
 import {
+  type ReadRequest,
   boundedJson,
   fingerprint,
   internalSignature,
   maxTransportBytes,
-  type ReadRequest,
   readRequest,
   safeReadError,
   sameSecret,
