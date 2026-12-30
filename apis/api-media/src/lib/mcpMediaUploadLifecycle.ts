@@ -56,7 +56,7 @@ export function uploadObserver(env: NodeJS.ProcessEnv): UploadObserver {
   }
 }
 
-type Candidate =
+type Candidate = { scheduled: boolean } & (
   | {
       source: 'allocation'
       connectionId: string
@@ -66,6 +66,7 @@ type Candidate =
       resourceId: string
     }
   | { source: 'legacy'; userId: string; kind: string; resourceId: string }
+)
 type UploadRecord = McpMediaAllocation | McpMediaLegacyUpload
 
 /** Leases only schedule observation. They never prove that provider work ended. */
@@ -74,6 +75,9 @@ export function createUploadLifecycle(
   observe: UploadObserver
 ) {
   let running: Promise<void> | undefined
+  let preferScheduled = false
+  let unscheduledCursor: string[] = []
+  let overdueCursor: string[] = []
   const identity = (current: UploadRecord): UploadIdentity => ({
     kind: current.kind,
     resourceId: 'resourceId' in current ? current.resourceId : current.id,
@@ -150,7 +154,8 @@ export function createUploadLifecycle(
     })
   }
   async function recover() {
-    const candidates = await media.$queryRaw<Candidate[]>`SELECT * FROM (
+    const candidates = await media.$queryRaw<Candidate[]>`SELECT *,
+      "uploadNextObservationAt" IS NOT NULL AS scheduled FROM (
       SELECT 'allocation' AS source, "connectionId", key, "userId", kind,
         "resourceId", "uploadNextObservationAt" FROM "McpMediaAllocation"
         WHERE kind IN ('image_upload', 'video_upload') AND "uploadTerminal" IS NULL
@@ -176,9 +181,23 @@ export function createUploadLifecycle(
           WHERE legacy.kind = 'video_upload' AND legacy.id = video.id)
     ) upload_observation_candidates
     WHERE "uploadNextObservationAt" IS NULL OR "uploadNextObservationAt" <= clock_timestamp()
-    ORDER BY "uploadNextObservationAt" ASC NULLS FIRST, source, "connectionId", key, kind, "resourceId"
+    ORDER BY ("uploadNextObservationAt" IS NOT NULL) = ${preferScheduled} DESC,
+      ARRAY[source, COALESCE("connectionId", ''), COALESCE(key, ''), kind, "resourceId"] >
+        CASE WHEN "uploadNextObservationAt" IS NULL THEN ${unscheduledCursor}::text[]
+          ELSE ${overdueCursor}::text[] END DESC,
+      source, COALESCE("connectionId", ''), COALESCE(key, ''), kind, "resourceId"
     LIMIT 10`
+    preferScheduled = !preferScheduled
     for (const candidate of candidates) {
+      const cursor = [
+        candidate.source,
+        candidate.source === 'allocation' ? candidate.connectionId : '',
+        candidate.source === 'allocation' ? candidate.key : '',
+        candidate.kind,
+        candidate.resourceId
+      ]
+      if (candidate.scheduled) overdueCursor = cursor
+      else unscheduledCursor = cursor
       let phase: 'claim' | 'record_observation' = 'claim'
       await (async () => {
         const claimed = await withUploadUserLock(

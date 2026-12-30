@@ -54,6 +54,14 @@ replicas use the durable lease. Unknown results retry after one minute. A crash
 leaves the lease recoverable after five minutes. These intervals schedule work;
 they never establish termination or change provider upload lifetimes.
 
+Selection alternates priority between unscheduled and overdue identities on
+successive passes. Each group rotates by source and immutable record identity,
+wrapping after its own cursor. A selected identity advances that cursor before
+claiming, including when the lock or schedule write fails. Either group can
+fill unused batch capacity. Cursors and priority live in the worker instance
+and restart from the beginning after process replacement; replica leases remain
+durable. Selection still returns at most ten identities per pass.
+
 Cloudflare's authenticated image details response confirms readiness only when
 the recorded identity has an uploaded timestamp and is no longer a draft. A
 missing image, a draft past its apparent lifetime, a client-reported HTTP 415,
@@ -177,3 +185,20 @@ or real-provider behavior.
 
 Round 3 assembled restart, real-provider and client qualification remain with
 the coordinator under #11332 and the promotion checklist in #11177.
+
+## Local verification for issue #11337
+
+Controlled lifecycle units cover persistent lock and schedule-write failures in
+both unscheduled and overdue batches, recovery after those failures stop, and
+ten fresh arrivals on each pass alongside an overdue retry. Existing replica
+lease cases remain in the passing Media unit inventory.
+
+A disposable PostgreSQL observation in `media_issue_11337_rotation_20261230`
+used the production lifecycle and evidence modules, separate Prisma clients,
+synthetic allocations and legacy records, injected claim failures and controlled
+provider callbacks. It confirmed progress past ten failed claims, overdue
+progress during repeated fresh arrivals, the ten-observation budget and no
+duplicate observation under a live lease. Fixtures and output are under
+`/tmp/phoebe-issue-11337/`. No real provider, deployed authority, browser or
+Claude/ChatGPT qualification ran; those checks remain with the Round 3
+coordinator under #11332 and #11177.

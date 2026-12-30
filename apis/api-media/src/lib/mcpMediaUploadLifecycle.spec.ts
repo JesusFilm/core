@@ -99,6 +99,7 @@ function legacyFixture(
           : [
               {
                 source: 'legacy',
+                scheduled: current?.uploadNextObservationAt != null,
                 userId: 'alice',
                 kind,
                 resourceId: record.id
@@ -675,5 +676,93 @@ describe('upload lifecycle observations', () => {
         (allocation) => allocation.uploadTerminal === null
       )
     ).toBe(true)
+  })
+
+  it.each([
+    ['lock', false],
+    ['update', false],
+    ['lock', true],
+    ['update', true]
+  ] as const)(
+    'rotates past ten persistent claim %s failures with scheduled=%s to observe ready work',
+    async (failure, scheduled) => {
+      const f = fixture()
+      f.allocations.clear()
+      for (let index = 0; index < 10; index++)
+        f.seed('image_upload', `a-failing-${index}`)
+      f.seed('image_upload', 'z-ready')
+      if (scheduled)
+        for (const allocation of f.allocations.values())
+          allocation.uploadNextObservationAt = new Date(Date.now() - 60000)
+      const update =
+        prismaMock.mcpMediaAllocation.update.getMockImplementation()!
+      if (failure === 'lock') {
+        prismaMock.mcpMediaUser.createMany.mockImplementation(
+          ({ data } = { data: [] }) => {
+            if (!Array.isArray(data) && data.userId === 'alice')
+              throw new Error('Unavailable')
+            return Promise.resolve({ count: 0 }) as never
+          }
+        )
+        for (const allocation of f.allocations.values())
+          if (allocation.key === 'z-ready') allocation.userId = 'bob'
+      } else {
+        prismaMock.mcpMediaAllocation.update.mockImplementation((args) => {
+          if (args.where.connectionId_key?.key.startsWith('a-failing'))
+            throw new Error('Unavailable')
+          return update(args)
+        })
+      }
+      const observe = vi.fn(async () => ({
+        terminal: 'cloudflare:ready' as const
+      }))
+      const worker = createUploadLifecycle(prismaMock, observe)
+
+      for (let pass = 0; pass < 3; pass++) {
+        const observations = observe.mock.calls.length
+        await worker.recover()
+        expect(observe.mock.calls.length - observations).toBeLessThanOrEqual(10)
+      }
+
+      expect(observe).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ resourceId: 'mcp-z-ready' })
+      )
+      expect(
+        [...f.allocations.values()].find((row) => row.key === 'z-ready')
+      ).toMatchObject({ uploadTerminal: 'cloudflare:ready' })
+      expect(
+        [...f.allocations.values()].filter((row) => !row.uploadTerminal)
+      ).toHaveLength(10)
+      prismaMock.mcpMediaUser.createMany.mockResolvedValue({ count: 0 })
+      prismaMock.mcpMediaAllocation.update.mockImplementation(update)
+      await worker.recover()
+      expect(
+        [...f.allocations.values()].every((row) => row.uploadTerminal)
+      ).toBe(true)
+    }
+  )
+
+  it('observes an overdue retry despite ten fresh arrivals on every pass', async () => {
+    const f = fixture()
+    const overdue = [...f.allocations.values()][0]
+    overdue.uploadNextObservationAt = new Date(Date.now() - 60000)
+    const observe = vi.fn(async () => ({
+      terminal: 'cloudflare:ready' as const
+    }))
+    const worker = createUploadLifecycle(prismaMock, observe)
+
+    for (let pass = 0; pass < 3; pass++) {
+      for (let index = 0; index < 10; index++)
+        f.seed('image_upload', `new-${pass}-${index}`)
+      const observations = observe.mock.calls.length
+      await worker.recover()
+      expect(observe.mock.calls.length - observations).toBeLessThanOrEqual(10)
+      vi.advanceTimersByTime(60000)
+    }
+
+    expect(overdue.uploadTerminal).toBe('cloudflare:ready')
+    expect(observe).toHaveBeenCalledWith(
+      expect.objectContaining({ resourceId: f.record.id })
+    )
   })
 })
