@@ -10,9 +10,14 @@ import { prismaMock } from '../../test/prismaMock'
 import { reserveMediaAllocation } from './mcpMediaAllocation'
 
 describe('Media file capacity admission', () => {
-  it.each([false, true])(
-    'admits a fresh file with one active slot and seeded deletion evidence, legacy: %s',
-    async (legacy) => {
+  it.each([
+    { legacy: false, kind: 'video_upload', terminal: 'mux_asset:deleted' },
+    { legacy: true, kind: 'video_upload', terminal: 'mux_asset:deleted' },
+    { legacy: false, kind: 'image_upload', terminal: 'cloudflare:ready' },
+    { legacy: true, kind: 'image_upload', terminal: 'cloudflare:ready' }
+  ])(
+    'admits a fresh file with one active slot and seeded $terminal evidence, legacy: $legacy',
+    async ({ legacy, kind, terminal }) => {
       const allocations = mockMediaAllocations(prismaMock)
       const legacyUploads = mockLegacyUploads(prismaMock)
       const claim: McpMediaAllocation = {
@@ -20,11 +25,12 @@ describe('Media file capacity admission', () => {
         key: 'original-file',
         userId: 'alice',
         journeyId: 'journey',
-        kind: 'video_upload',
-        resourceId: 'original-video',
+        kind,
+        resourceId: 'original-file',
         payloadHash: 'original-hash',
-        uploadProviderId: 'original-upload',
-        uploadAssetId: 'original-asset',
+        uploadProviderId:
+          kind === 'image_upload' ? 'original-file' : 'original-upload',
+        uploadAssetId: kind === 'image_upload' ? null : 'original-asset',
         uploadTerminal: null,
         uploadObservedAt: null,
         uploadNextObservationAt: null
@@ -90,12 +96,12 @@ describe('Media file capacity admission', () => {
       await expect(reserve()).rejects.toThrow('LIMIT_EXCEEDED')
       expect(prismaMock.mcpMediaAllocation.createMany).not.toHaveBeenCalled()
       const deleted = legacy ? legacyClaim : claim
-      deleted.uploadTerminal = 'mux_asset:deleted'
+      deleted.uploadTerminal = terminal
 
       await expect(reserve()).resolves.toMatchObject({ created: true })
 
       expect(other.uploadTerminal).toBeNull()
-      expect(deleted.uploadTerminal).toBe('mux_asset:deleted')
+      expect(deleted.uploadTerminal).toBe(terminal)
       expect(prismaMock.mcpMediaAllocation.createMany).toHaveBeenCalledOnce()
       expect(prismaMock.$queryRaw).toHaveBeenCalledWith(
         expect.arrayContaining([expect.stringContaining('FOR UPDATE')]),

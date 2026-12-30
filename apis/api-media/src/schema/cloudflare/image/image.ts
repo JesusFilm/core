@@ -1,17 +1,19 @@
 import { GraphQLError } from 'graphql'
 
-import { Prisma, prisma } from '@core/prisma/media/client'
+import { Prisma, mediaRootClient, prisma } from '@core/prisma/media/client'
 
 import {
   assertTeamMembership,
   resolveJourneyUploadTeamId,
   resolveUploadTeamId
 } from '../../../lib/journeysAccess/journeysAccess'
+import { cloudflareUploadProvider } from '../../../lib/mcpImageProvider'
 import { mcpImageUploadComplete } from '../../../lib/mcpImageUploadStatus'
 import {
   type McpUploadContext,
   allocateMcpImageUpload
 } from '../../../lib/mcpMediaUpload'
+import { retainUploadObservation } from '../../../lib/mcpMediaUploadEvidence'
 import { jobName as processImageBlurhashJobName } from '../../../workers/processImageBlurhash/config'
 import { queue as processImageBlurhashQueue } from '../../../workers/processImageBlurhash/queue'
 import { builder, toPrismaDateTimeFilter } from '../../builder'
@@ -360,8 +362,25 @@ builder.mutationFields((t) => ({
         where
       })
 
-      // only delete cloudflare asset if original user
-      if (image.userId === user.id) await deleteImage(id)
+      if (image.userId === user.id) {
+        if (image.mcpUpload) {
+          const status = await cloudflareUploadProvider(process.env).status(id)
+          if (status === 'ready')
+            await retainUploadObservation(
+              mediaRootClient,
+              {
+                id: image.id,
+                kind: 'image_upload',
+                userId: image.userId,
+                teamId: image.teamId,
+                mcpUpload: image.mcpUpload,
+                uploadProviderId: id
+              },
+              { terminal: 'cloudflare:ready' }
+            )
+        }
+        await deleteImage(id)
+      }
 
       await prisma.cloudflareImage.delete({ where: { id } })
       return true

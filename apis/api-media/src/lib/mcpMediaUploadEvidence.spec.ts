@@ -307,15 +307,18 @@ describe('durable upload evidence', () => {
     expect(f.allocations.size).toBe(1)
   })
 
-  it('rejects evidence from a different replay binding', async () => {
-    const f = fixture()
-    f.source.mcpUpload.payloadHash = 'other-payload'
-    await retainUploadObservation(prismaMock, f.source, {
-      terminal: 'cloudflare:ready'
-    })
-    expect(f.allocation.uploadTerminal).toBeNull()
-    expect(f.legacy.size).toBe(0)
-  })
+  it.each(['connectionId', 'journeyId', 'payloadHash'] as const)(
+    'rejects readiness from a different replay %s',
+    async (field) => {
+      const f = fixture()
+      f.source.mcpUpload[field] = 'unrelated'
+      await retainUploadObservation(prismaMock, f.source, {
+        terminal: 'cloudflare:ready'
+      })
+      expect(f.allocation.uploadTerminal).toBeNull()
+      expect(f.legacy.size).toBe(0)
+    }
+  )
 
   it('does not overwrite an already recorded Mux asset identity', async () => {
     const f = fixture()

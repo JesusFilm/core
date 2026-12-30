@@ -27,6 +27,14 @@ under the same user lock before ordinary completion writes, playable checks
 or cleanup. Output still requires current authority. A later missing provider
 record cannot erase an already retained confirmation.
 
+Owner deletion of an MCP-bound Cloudflare image reads authenticated readiness
+before deleting the provider image. A ready response is committed through the
+independent Media client under the upload owner's lock and binding checks before
+cleanup starts, so an ordinary deletion rollback cannot erase it. Provider reads
+stay outside that lock. Drafts and missing images supply no terminal evidence;
+deleting them does not release their retained upload claims. Ordinary editor
+images do not use this readiness path.
+
 The existing Media background callback selects at most ten due identities per
 invocation across allocations, MCP-bound ordinary records and legacy tombstones. Each observation claims a five-minute scheduling lease under the
 user lock, calls the provider outside the transaction, then reacquires the user
