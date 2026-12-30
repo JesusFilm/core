@@ -1,3 +1,5 @@
+import { GraphQLError } from 'graphql'
+
 import {
   UserJourneyRole,
   UserTeamRole,
@@ -16,7 +18,12 @@ import { Language } from '../language'
 import { UserJourneyRef } from '../userJourney/userJourney'
 
 import { JourneyMenuButtonIcon } from './enums'
-import { Action, Journey, journeyAcl } from './journey.acl'
+import {
+  Action,
+  Journey,
+  journeyAcl,
+  journeyReadAccessWhere
+} from './journey.acl'
 import { getSimpleJourney, updateSimpleJourney } from './simple'
 
 const Tag = builder.externalRef('Tag', builder.selection<{ id: string }>('id'))
@@ -405,12 +412,29 @@ builder.asEntity(JourneyRef, {
 })
 
 builder.queryField('journeySimpleGet', (t) =>
-  t.field({
+  t.withAuth({ $any: { isAuthenticated: true, isAnonymous: true } }).field({
     type: 'Json',
     args: {
       id: t.arg({ type: 'ID', required: true })
     },
-    resolve: async (_parent, { id }) => getSimpleJourney(id)
+    resolve: async (_parent, { id }, context) => {
+      const journey = await prisma.journey.findFirst({
+        where: {
+          AND: [
+            { id },
+            journeyReadAccessWhere(context.user.id, {
+              roles: context.currentRoles
+            })
+          ]
+        },
+        select: { id: true }
+      })
+      if (journey == null)
+        throw new GraphQLError('journey not found', {
+          extensions: { code: 'NOT_FOUND' }
+        })
+      return await getSimpleJourney(journey.id)
+    }
   })
 )
 

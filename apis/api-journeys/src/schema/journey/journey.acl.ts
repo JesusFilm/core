@@ -7,6 +7,7 @@ import {
 import { User as BaseUser } from '@core/yoga/firebaseClient'
 
 import { Action } from '../../lib/auth/ability'
+import type { Context } from '../authScopes'
 
 export { Action } from '../../lib/auth/ability'
 
@@ -54,6 +55,24 @@ export function journeyReadAccessWhere(
       { userJourneys: { some: { userId, role: UserJourneyRole.editor } } },
       { template: true, status: JourneyStatus.published },
       ...(isPublisher ? [{ template: true }] : [])
+    ]
+  }
+}
+
+/**
+ * Journeys a caller may see when they are reached through something else, such
+ * as a QR code or a journey collection: published ones, plus any the caller
+ * can open in the admin.
+ */
+export function visibleJourneyWhere(
+  context: Context
+): Prisma.JourneyWhereInput {
+  const published = { status: JourneyStatus.published }
+  if (context.type !== 'authenticated') return published
+  return {
+    OR: [
+      published,
+      journeyReadAccessWhere(context.user.id, { roles: context.currentRoles })
     ]
   }
 }

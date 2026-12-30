@@ -73,24 +73,38 @@ describe('integration access', () => {
   `)
 
   const SYNC_INTEGRATION = graphql(`
-    query SyncIntegration($journeyId: ID!) {
-      googleSheetsSyncs(filter: { journeyId: $journeyId }) {
+    query SyncIntegration($integrationId: ID!) {
+      googleSheetsSyncs(filter: { integrationId: $integrationId }) {
         id
+        email
         integration {
           id
           ... on IntegrationGoogle {
             accountEmail
-            userId
-            user {
-              id
-            }
           }
-          ... on IntegrationGrowthSpaces {
-            accessId
-            accessSecretPart
-            routes {
-              id
-            }
+        }
+      }
+    }
+  `)
+
+  const SYNC_DELETE = graphql(`
+    mutation SyncDelete($id: ID!) {
+      googleSheetsSyncDelete(id: $id) {
+        id
+        email
+      }
+    }
+  `)
+
+  const INTEGRATION_DELETE = graphql(`
+    mutation IntegrationDeleteDetails($id: ID!) {
+      integrationDelete(id: $id) {
+        id
+        ... on IntegrationGoogle {
+          accountEmail
+          userId
+          user {
+            id
           }
         }
       }
@@ -210,74 +224,74 @@ describe('integration access', () => {
   })
 
   describe('details of an integration reached another way', () => {
-    beforeEach(() => {
-      prismaMock.googleSheetsSync.findMany.mockResolvedValue([
-        { id: 'sync1', integration: googleIntegration },
-        { id: 'sync2', integration: growthSpacesIntegration }
-      ] as any)
-      // Owns the journey, which allows reading its syncs, whatever their team.
-      prismaMock.journey.findUnique.mockImplementation(
-        () =>
-          Promise.resolve({
-            id: 'journeyId',
-            team: { userTeams: [] },
-            userJourneys: [
-              { userId: 'memberId', role: 'owner' },
-              { userId: 'outsiderId', role: 'owner' }
-            ]
-          }) as any
+    const sync = {
+      id: 'syncId',
+      teamId: 'teamId',
+      email: 'linked@example.com',
+      integration: googleIntegration
+    }
+
+    it('are hidden from an integration owner who left the team', async () => {
+      signIn('ownerId')
+      prismaMock.integration.findUnique.mockResolvedValue({
+        ...googleIntegration,
+        team: { userTeams: [] }
+      } as any)
+      prismaMock.$transaction.mockImplementation(
+        async (callback: any) => await callback(prismaMock)
       )
-    })
+      prismaMock.integration.delete.mockResolvedValue(googleIntegration as any)
+      prismaMock.googleSheetsSync.findUnique.mockResolvedValue({
+        ...sync,
+        team: { userTeams: [] }
+      } as any)
+      prismaMock.googleSheetsSync.update.mockResolvedValue(sync as any)
 
-    it('are hidden from a user outside the team', async () => {
-      signIn('outsiderId')
-
-      const result = await client({
-        document: SYNC_INTEGRATION,
-        variables: { journeyId: 'journeyId' }
-      })
-
-      expect(result).toEqual({
+      expect(
+        await client({
+          document: INTEGRATION_DELETE,
+          variables: { id: 'googleId' }
+        })
+      ).toEqual({
         data: {
-          googleSheetsSyncs: [
-            {
-              id: 'sync1',
-              integration: {
-                id: 'googleId',
-                accountEmail: null,
-                userId: null,
-                user: null
-              }
-            },
-            {
-              id: 'sync2',
-              integration: {
-                id: 'growthSpacesId',
-                accessId: null,
-                accessSecretPart: null,
-                routes: null
-              }
-            }
-          ]
+          integrationDelete: {
+            id: 'googleId',
+            accountEmail: null,
+            userId: null,
+            user: null
+          }
         }
       })
-      expect(axiosGet).not.toHaveBeenCalled()
+      expect(
+        await client({ document: SYNC_DELETE, variables: { id: 'syncId' } })
+      ).toEqual({
+        data: { googleSheetsSyncDelete: { id: 'syncId', email: null } }
+      })
     })
 
     it('are returned to a member of the team', async () => {
       signIn('memberId')
+      prismaMock.integration.findUnique.mockResolvedValue({
+        ...googleIntegration,
+        team: { userTeams: [] }
+      } as any)
+      prismaMock.googleSheetsSync.findMany.mockResolvedValue([sync] as any)
 
-      const result = await client({
-        document: SYNC_INTEGRATION,
-        variables: { journeyId: 'journeyId' }
-      })
-
-      expect(result).toMatchObject({
+      expect(
+        await client({
+          document: SYNC_INTEGRATION,
+          variables: { integrationId: 'googleId' }
+        })
+      ).toEqual({
         data: {
           googleSheetsSyncs: [
-            { integration: { accountEmail: 'linked@example.com' } },
             {
-              integration: { accessId: 'accessId', accessSecretPart: 'secret' }
+              id: 'syncId',
+              email: 'linked@example.com',
+              integration: {
+                id: 'googleId',
+                accountEmail: 'linked@example.com'
+              }
             }
           ]
         }

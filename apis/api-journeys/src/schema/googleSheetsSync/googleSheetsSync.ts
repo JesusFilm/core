@@ -1,5 +1,6 @@
 import { builder } from '../builder'
 import { IntegrationRef } from '../integration/integration'
+import { INTEGRATION_DETAILS_ACCESS } from '../integration/integrationDetailsAccess'
 import { JourneyRef } from '../journey/journey'
 
 export const GoogleSheetsSync = builder.prismaObject('GoogleSheetsSync', {
@@ -11,7 +12,10 @@ export const GoogleSheetsSync = builder.prismaObject('GoogleSheetsSync', {
     spreadsheetId: t.exposeID('spreadsheetId', { nullable: false }),
     sheetName: t.exposeString('sheetName'),
     folderId: t.exposeString('folderId', { nullable: true }),
-    email: t.exposeString('email', { nullable: true }),
+    email: t.exposeString('email', {
+      ...INTEGRATION_DETAILS_ACCESS,
+      nullable: true
+    }),
     deletedAt: t.expose('deletedAt', { type: 'DateTime', nullable: true }),
     createdAt: t.expose('createdAt', { type: 'DateTime', nullable: false }),
     updatedAt: t.expose('updatedAt', { type: 'DateTime', nullable: false }),

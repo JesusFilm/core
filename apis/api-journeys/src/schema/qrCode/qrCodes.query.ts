@@ -4,6 +4,7 @@ import { builder } from '../builder'
 
 import { QrCodesFilter } from './inputs'
 import { QrCodeRef } from './qrCode'
+import { qrCodeReadAccessWhere } from './qrCode.acl'
 
 builder.queryField('qrCodes', (t) =>
   t
@@ -14,10 +15,16 @@ builder.queryField('qrCodes', (t) =>
       args: {
         where: t.arg({ type: QrCodesFilter, required: true })
       },
-      resolve: async (query, _parent, args) => {
+      resolve: async (query, _parent, args, context) => {
         // A Campaign QR Code is not a journey QR Code, wherever its journey points.
         const filter: Prisma.QrCodeWhereInput = {
-          campaignRegionLanguages: { none: {} }
+          campaignRegionLanguages: { none: {} },
+          AND: [
+            qrCodeReadAccessWhere({
+              ...context.user,
+              roles: context.currentRoles
+            })
+          ]
         }
         if (args.where.journeyId)
           filter.journeyId = String(args.where.journeyId)
