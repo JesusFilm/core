@@ -131,7 +131,7 @@ export function createProtocolServer(reads?: ReadSession): McpServer {
   const result = async (
     read: () => Promise<ReadResult>,
     summary: string,
-    fieldRules: Record<string, unknown>,
+    fieldRules: Record<string, unknown> | undefined,
     toolName: string,
     mediaKind?: unknown
   ) => {
@@ -170,6 +170,16 @@ export function createProtocolServer(reads?: ReadSession): McpServer {
           !(error instanceof InputLimitExceeded))
           ? 'ACCESS_DENIED_OR_NOT_FOUND'
           : unsafeCode
+      const validationRules =
+        toolName === 'journey_media_status' &&
+        error instanceof MediaStatusValidationError
+          ? {
+              ...z.toJSONSchema(
+                mediaStatusInput(error.mediaStatusAvailability),
+                { io: 'input' }
+              )
+            }
+          : fieldRules
       return {
         isError: true,
         content: [
@@ -185,18 +195,12 @@ export function createProtocolServer(reads?: ReadSession): McpServer {
           contractVersion: resultContractVersion,
           code,
           ...(code === 'VALIDATION_FAILED'
-            ? {
-                fieldRules:
-                  toolName === 'journey_media_status' &&
-                  error instanceof MediaStatusValidationError
-                    ? {
-                        ...z.toJSONSchema(
-                          mediaStatusInput(error.mediaStatusAvailability),
-                          { io: 'input' }
-                        )
-                      }
-                    : fieldRules
-              }
+            ? validationRules
+              ? { fieldRules: validationRules }
+              : {
+                  retry:
+                    'Refresh tools/list for current tool availability and input rules, then correct the request.'
+                }
             : {}),
           ...(code === 'LIMIT_EXCEEDED'
             ? {
@@ -383,15 +387,17 @@ export function createProtocolServer(reads?: ReadSession): McpServer {
     if (definition.issues) throw new Error('Invalid tool definition')
     return definition.value
   })
+  let advertisedTools: typeof tools | undefined
   server.server.setRequestHandler('tools/list', async () => {
+    advertisedTools = undefined
     const features = (await reads.features?.()) ?? []
     const discovery = await reads.read({
       tool: 'journeys_list',
       input: { limit: 1 }
     })
     const media = readMediaAvailability(discovery.mediaAvailability)
-    return {
-      tools: projectMediaTools(tools, media, features).map((tool) => {
+    const projectedTools = projectMediaTools(tools, media, features).map(
+      (tool) => {
         if (tool.name === 'journey_edit')
           return {
             ...tool,
@@ -431,8 +437,10 @@ export function createProtocolServer(reads?: ReadSession): McpServer {
               ' Restoring enabled AI chat or changing either chat setting requires current feature access. Unrelated history and removing content remain available subject to permissions and history conflicts. Refresh journey_history for current eligibility.'
           }
         return tool
-      })
-    }
+      }
+    )
+    advertisedTools = projectedTools
+    return { tools: projectedTools }
   })
   // Validate inside our result boundary so SDK schema failures cannot produce
   // unversioned tool errors or echo rejected arguments. Keep protocol validation
@@ -471,7 +479,7 @@ export function createProtocolServer(reads?: ReadSession): McpServer {
                   : tool.name === 'journey_read'
                     ? 'Read the authorized journey page. Preserve omitted content and follow nextCursor.'
                     : 'Returned the authorized historical operation receipt. Its revision and optional activity describe the saved operation at commit; replay does not start or renew activity or confirm it is still live.',
-        tool.inputSchema,
+        advertisedTools?.find(({ name }) => name === tool.name)?.inputSchema,
         tool.name,
         request.params.arguments?.kind
       )

@@ -145,6 +145,293 @@ const toolFailure = z.object({
 
 describe('authoring capability discovery', () => {
   it.each(
+    ['enabled', 'disabled', 'missing'].flatMap((evaluation) =>
+      ['full', 'upload-only', 'disabled', 'unavailable'].map(
+        (configuration) => ({
+          evaluation,
+          configuration
+        })
+      )
+    )
+  )(
+    'uses advertised validation rules with $evaluation features and $configuration media',
+    async ({ evaluation, configuration }) => {
+      const media =
+        configuration === 'disabled' || configuration === 'unavailable'
+          ? unavailableMedia(configuration)
+          : configuredMedia({
+              MCP_MEDIA_ENABLED: 'true',
+              MCP_IMAGE_UPLOADS_ENABLED: 'true',
+              MCP_VIDEO_UPLOADS_ENABLED: 'true',
+              MCP_IMAGE_GENERATION_ENABLED: String(configuration === 'full')
+            })
+      const read = vi.fn<ReadSession['read']>().mockResolvedValue({
+        contractVersion: '1',
+        journeys: [],
+        mediaAvailability: media
+      })
+      await withProtocol(
+        read,
+        async (call, listTools) => {
+          const discovery = z
+            .object({
+              result: z.object({
+                tools: z.array(
+                  z.object({
+                    name: z.string(),
+                    inputSchema: z.record(z.string(), z.unknown())
+                  })
+                )
+              })
+            })
+            .parse(await listTools()).result.tools
+          read.mockClear()
+          for (const tool of [
+            'journey_media_search',
+            'journey_edit',
+            'journey_media_status'
+          ]) {
+            const response = await call(tool, {})
+            const failure = z
+              .object({
+                result: z.object({
+                  isError: z.literal(true),
+                  structuredContent: z.object({
+                    code: z.literal('VALIDATION_FAILED'),
+                    fieldRules: z.record(z.string(), z.unknown()).optional(),
+                    retry: z.string().optional()
+                  })
+                })
+              })
+              .parse(response).result.structuredContent
+            expect(failure.fieldRules).toEqual(
+              discovery.find(({ name }) => name === tool)?.inputSchema
+            )
+            if (!failure.fieldRules) {
+              expect(failure.retry).toContain('tools/list')
+              continue
+            }
+            const validate = new AjvJsonSchemaValidator().getValidator(
+              failure.fieldRules
+            )
+            const libraryEnabled = evaluation === 'enabled'
+            if (tool === 'journey_media_search') {
+              for (const source of ['library', 'history', 'mux'])
+                expect(validate({ journeyId: 'journey', source }).valid).toBe(
+                  libraryEnabled
+                )
+              expect(
+                validate({ journeyId: 'journey', source: 'languages' }).valid
+              ).toBe(true)
+            }
+            if (tool === 'journey_edit') {
+              for (const source of [
+                { source: 'library', id: 'asset' },
+                { source: 'history', blockId: 'image' }
+              ])
+                expect(
+                  validate({
+                    journeyId: 'journey',
+                    expectedRevision: '1',
+                    idempotencyKey: 'controlled-edit-key',
+                    commands: [
+                      { type: 'image_set', block: { id: 'image' }, source }
+                    ]
+                  }).valid
+                ).toBe(media.sources && libraryEnabled)
+              expect(JSON.stringify(failure.fieldRules)).not.toContain(
+                '"const":"card_chat_set"'
+              )
+            }
+            if (tool === 'journey_media_status') {
+              const identity = {
+                journeyId: 'journey',
+                jobId: '11111111-1111-4111-8111-111111111111'
+              }
+              expect(validate(identity).valid).toBe(media.imageGeneration)
+              expect(validate({ ...identity, resume: true }).valid).toBe(
+                media.imageGeneration
+              )
+              expect(
+                validate({ ...identity, kind: 'image_upload' }).valid
+              ).toBe(true)
+              if (!media.imageGeneration)
+                expect(JSON.stringify(failure.fieldRules)).not.toContain(
+                  'resume'
+                )
+            }
+          }
+          expect(read).not.toHaveBeenCalled()
+        },
+        evaluation === 'missing'
+          ? undefined
+          : async () => (evaluation === 'enabled' ? ['mediaLibrary'] : [])
+      )
+    }
+  )
+
+  it('directs local validation failures without a listing to current tools/list', async () => {
+    const read = vi.fn<ReadSession['read']>()
+    await withProtocol(read, async (call) => {
+      for (const tool of [
+        'journey_media_search',
+        'journey_edit',
+        'journey_media_status'
+      ]) {
+        const response = await call(tool, {})
+        expect(response).toMatchObject({
+          result: {
+            isError: true,
+            structuredContent: {
+              code: 'VALIDATION_FAILED',
+              retry: expect.stringContaining('tools/list')
+            }
+          }
+        })
+        expect(JSON.stringify(response)).not.toContain('fieldRules')
+      }
+      expect(read).not.toHaveBeenCalled()
+    })
+  })
+
+  it.each(['features', 'owner'] as const)(
+    'discards prior validation rules when a new listing fails at %s',
+    async (failure) => {
+      const read = vi.fn<ReadSession['read']>().mockResolvedValue({
+        contractVersion: '1',
+        journeys: [],
+        mediaAvailability: configuredMedia({ MCP_MEDIA_ENABLED: 'true' })
+      })
+      const features = vi
+        .fn<NonNullable<ReadSession['features']>>()
+        .mockResolvedValue(['mediaLibrary'])
+      await withProtocol(
+        read,
+        async (call, listTools) => {
+          await listTools()
+          if (failure === 'features')
+            features.mockRejectedValueOnce(
+              new Error('controlled-feature-failure')
+            )
+          else read.mockRejectedValueOnce(new Error('DEPENDENCY_UNAVAILABLE'))
+          expect(await listTools()).toHaveProperty('error')
+          read.mockClear()
+          const response = await call('journey_media_search', {})
+          expect(response).toMatchObject({
+            result: {
+              structuredContent: {
+                code: 'VALIDATION_FAILED',
+                retry: expect.stringContaining('tools/list')
+              }
+            }
+          })
+          expect(JSON.stringify(response)).not.toContain('fieldRules')
+          expect(read).not.toHaveBeenCalled()
+        },
+        features
+      )
+    }
+  )
+
+  it('refreshes corrective help when the evaluated feature projection changes', async () => {
+    const read = vi.fn<ReadSession['read']>().mockResolvedValue({
+      contractVersion: '1',
+      journeys: [],
+      mediaAvailability: configuredMedia({ MCP_MEDIA_ENABLED: 'true' })
+    })
+    const features = vi
+      .fn<NonNullable<ReadSession['features']>>()
+      .mockResolvedValueOnce(['mediaLibrary'])
+      .mockResolvedValue([])
+    await withProtocol(
+      read,
+      async (call, listTools) => {
+        await listTools()
+        expect(
+          JSON.stringify(await call('journey_media_search', {}))
+        ).toContain('"const":"library"')
+        await listTools()
+        expect(
+          JSON.stringify(await call('journey_media_search', {}))
+        ).not.toContain('"const":"library"')
+      },
+      features
+    )
+  })
+
+  it.each(['image_upload', 'video_upload'] as const)(
+    'keeps permitted direct %s and attachment usable with library access off',
+    async (kind) => {
+      const read = vi.fn<ReadSession['read']>().mockResolvedValue({
+        contractVersion: '1',
+        journeys: [],
+        mediaAvailability: configuredMedia({
+          MCP_MEDIA_ENABLED: 'true',
+          MCP_IMAGE_UPLOADS_ENABLED: 'true',
+          MCP_VIDEO_UPLOADS_ENABLED: 'true'
+        })
+      })
+      await withProtocol(
+        read,
+        async (call, listTools) => {
+          await listTools()
+          read.mockClear()
+          read.mockResolvedValue({ contractVersion: '1', state: 'ready' })
+          const jobId = '11111111-1111-4111-8111-111111111111'
+          const image = kind === 'image_upload'
+          const requests = [
+            {
+              tool: 'journey_media_start',
+              input: {
+                journeyId: 'journey',
+                idempotencyKey: 'controlled-upload-key',
+                kind,
+                file: {
+                  name: image ? 'image.png' : 'video.mp4',
+                  mime: image ? 'image/png' : 'video/mp4',
+                  size: 100,
+                  sha256: 'a'.repeat(64)
+                }
+              }
+            },
+            {
+              tool: 'journey_media_status',
+              input: { journeyId: 'journey', jobId, kind }
+            },
+            {
+              tool: 'journey_edit',
+              input: {
+                journeyId: 'journey',
+                expectedRevision: '1',
+                idempotencyKey: 'controlled-attach-key',
+                commands: [
+                  image
+                    ? {
+                        type: 'image_set',
+                        block: { id: 'image' },
+                        source: { source: 'upload', jobId }
+                      }
+                    : {
+                        type: 'video_source_set',
+                        block: { id: 'video' },
+                        source: { source: 'mux', videoId: 'ready-upload' }
+                      }
+                ]
+              }
+            }
+          ]
+          for (const { tool, input } of requests)
+            expect(await call(tool, input)).toMatchObject({
+              result: { structuredContent: { state: 'ready' } }
+            })
+          expect(read.mock.calls.map(([request]) => request)).toEqual(requests)
+        },
+        async () => []
+      )
+    }
+  )
+
+  it.each(
     ['enabled', 'disabled', 'unavailable', 'missing'].flatMap((evaluation) =>
       ['sources', 'uploads', 'generation', 'unsplash'].map((configuration) => ({
         evaluation,
